@@ -1765,7 +1765,7 @@ test('拆成另一張表：自動找出重複的內容，先說明會消失什�
   await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶名稱', op: 'is', value: '山海' }, { field: '等級', op: 'is', value: '重要' }], sorts: [], hidden: [] } })
   await ok('POST', url('tables', '訂單', 'views'), { kind: 'form', name: '填單', config: { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '', fields: ['名稱', '客戶編號', '電話', '金額'], required: ['客戶編號'] } } })
   // 兩個客戶裡有一個的電話不一致，不主動建議，但仍然可以選。
-  expect(await ok('GET', url('splits'))).toEqual([{ table: '訂單', by: '客戶編號', fields: ['客戶名稱', '等級'] }])
+  expect(await ok('GET', url('splits'))).toEqual([{ table: '訂單', by: '客戶編號', fields: ['客戶名稱', '等級'], example: 'C01', count: 4 }])
 
   const preview = await ok('POST', url('tables', '訂單', 'split', 'preview'), byCode)
   expect(preview).toEqual({
@@ -1941,4 +1941,24 @@ test('改成連結時，寫法不同的可以指出是哪一筆，選項與長�
   expect((await connect('a', { same, acceptLoss: 1 })).status).toBe(200)
   expect((await connect('b', { same })).status).toBe(200)
   expect((await query('q')).rows.map((r) => [r.values['a'], r.values['b']])).toEqual([[ids[0], ids[0]], [ids[1], ids[1]], [null, ids[0]], [ids[0], null]])
+})
+
+test('打開表格時提一件值得整理的事：大多已經在別張表的內容，或一直重抄的內容', async () => {
+  const advice = (name: string, cookie = owner) => ok('GET', url('tables', name, 'advice'), undefined, cookie)
+  await table('廠商', { name: '電話', kind: 'text' })
+  for (const [名稱, 電話] of [['山海', '1'], ['日日', '2'], ['青田', '3']]) await add('廠商', { 名稱, 電話 })
+  await table('叫修', { name: '找誰', kind: 'text' }, { name: '地點', kind: 'text' })
+  for (const [名稱, 找誰, 地點] of [['一', '山海', '三樓'], ['二', ' 日日', '四樓'], ['三', '山海', '五樓'], ['四', '新來的', '三樓']]) await add('叫修', { 名稱, 找誰, 地點 })
+  expect(await advice('叫修')).toEqual([{ connect: { field: '找誰', to: '廠商', values: 3, found: 2, example: '山海' } }])
+  // 名冊自己的名稱和別張表相同，不是在提到別張表。
+  expect(await advice('廠商')).toEqual([])
+  await ok('POST', url('tables', '叫修', 'fields', '找誰', 'connect'), { to: '廠商', add: true })
+  expect(await advice('叫修')).toEqual([])
+
+  await orders()
+  expect((await advice('訂單')).at(-1)).toEqual({ split: { table: '訂單', by: '客戶編號', fields: ['客戶名稱', '等級'], example: 'C01', count: 4 } })
+  const sid = await signUp('sid2@example.com')
+  await ok('POST', url('members'), { email: 'sid2@example.com', access: 'edit' })
+  expect(await advice('訂單', sid)).toEqual([])
+  await ok('DELETE', url('members', (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'sid2@example.com').userId))
 })

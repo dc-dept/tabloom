@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { canSplit, canSplitBy, type Split, type SplitPreview, type Table } from '../../shared/types.ts'
+import { SplitPicture } from './Advice.tsx'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog } from './ui.tsx'
@@ -103,6 +104,7 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
               <div className="split-result" role="status">
                 <strong>「{table.name}」的 {preview.rows.toLocaleString()} 筆，會整理出 {preview.groups.toLocaleString()} 筆「{title || '新的表'}」</strong>
                 {preview.groups === preview.rows && <p className="hint">「{by}」目前沒有重複，拆開的好處不大。</p>}
+                {ready && fields.length > 0 && ready.samples[0] && <SplitPicture table={table.name} to={title || '新的表'} sample={ready.samples[0]} />}
                 {ready && <div className="scroll"><table>
                   <thead><tr>{columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
                   <tbody>{ready.samples.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{v}</td>)}</tr>)}

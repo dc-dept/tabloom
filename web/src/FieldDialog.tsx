@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../../shared/types.ts'
+import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableNamed, type Table } from '../../shared/types.ts'
+import { FillChoice } from './Advice.tsx'
 import { useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
@@ -43,14 +44,17 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const incoming = tables.flatMap((t) => t.fields.flatMap((f) => (f.linkTable === table.name && !f.lookup ? [{ table: t.name, link: f.name }] : [])))
   const [rollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
   const operands = usable(table)
-  const guessed = named ? 'lookup' : /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : kindFromName(name.trim())
+  // 名稱正好是某張表裡的東西時，先當成從那裡挑，並問他要不要。
+  const listed = field ? undefined : tableNamed(name, tables)
+  const guessed = named ? 'lookup' : /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : listed ? 'link' : kindFromName(name.trim())
   const kind = chosen ?? guessed
   const [formula, setFormula] = useState<Formula | null>(() => field?.formula ?? (operands.length ? guessFormula(operands) : null))
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
   // 打字的欄位改成連結時，用名稱對應到已經有的表。
   const connectable = field !== null && canConnect(field)
   const linkable = tables.filter((t) => t.primaryKey && (!connectable || (t.labelField && t !== table)))
-  const [linkTable, setLinkTable] = useState(field?.linkTable ?? (connectable ? linkable.find((t) => field.name.includes(t.name) || t.name.includes(field.name))?.name : linkable[0]?.name) ?? '')
+  const [pickedTable, setLinkTable] = useState(field?.linkTable ?? (connectable ? linkable.find((t) => field.name.includes(t.name) || t.name.includes(field.name))?.name : linkable[0]?.name) ?? '')
+  const linkTable = (chosen === null ? listed?.name : undefined) ?? pickedTable
   const [untouched] = useState<string[]>(() => table.fields.flatMap((f) => (field && f.lookup?.link === field.name ? [f.lookup.field] : [])))
   const [shown, setShown] = useState(untouched)
   const target = kind === 'link' ? tables.find((t) => t.name === linkTable) : undefined
@@ -168,9 +172,12 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
             {(field?.formula || (!field && formula)) && <option value="formula">自動計算（從其他欄位算出來）</option>}
           </select>
         </label>
+        {listed && (kind === 'text' || (kind === 'link' && linkTable === listed.name)) && (
+          <FillChoice field={name.trim()} to={listed.name} pick={kind === 'link'} onPick={(pick) => { setLinkTable(listed.name); setChosen(pick ? 'link' : 'text'); setShown([]) }} />
+        )}
         {kind === 'rollup' && <RollupEditor from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={setRollup} />}
         {kind === 'formula' && formula && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
-        {(kind === 'link' || kind === 'links') && (
+        {(kind === 'link' || kind === 'links') && !(kind === 'link' && listed?.name === linkTable) && (
           <label>從哪張表挑選
             <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLinkTable(e.target.value); setShown([]); setAdding(null); setSame({}); setError('') }}>
               {!linkTable && <option value="" disabled>請選擇</option>}

@@ -178,9 +178,9 @@ export async function splitTable(tx: pg.PoolClient, cat: Catalog, table: Table, 
 /** 每張表只看前幾筆，用來提示哪裡可能值得拆開；實際的數字由 previewSplit 算。 */
 const SCAN = 10_000
 
-export async function suggestSplits(db: Db, cat: Catalog): Promise<SplitSuggestion[]> {
-  const found: SplitSuggestion[] = []
-  for (const table of cat.tables) {
+export async function suggestSplits(db: Db, cat: Catalog, only = cat.tables): Promise<(SplitSuggestion & { example: string; count: number })[]> {
+  const found: (SplitSuggestion & { example: string; count: number })[] = []
+  for (const table of only) {
     const fields = table.fields.filter(canSplit)
     if (!table.can.alter || !table.primaryKey || !fields.some(canSplitBy) || fields.length < 2) continue
     const { rows } = await db.query<(string | null)[]>({
@@ -188,7 +188,10 @@ export async function suggestSplits(db: Db, cat: Catalog): Promise<SplitSuggesti
       rowMode: 'array',
     })
     const best = findSplit(fields, rows)
-    if (best) found.push({ table: table.name, ...best })
+    if (!best) continue
+    const { rows: [most] } = await db.query<{ example: string; count: number }>(
+      `select min(btrim(${quote(best.by)}::text)) as example, count(*)::int as count from ${cat.ref(table)} where ${filled(cat.field(table, best.by))} group by ${keyOf(cat.field(table, best.by))} order by 2 desc, 1 limit 1`)
+    found.push({ table: table.name, ...best, ...most! })
   }
   return found
 }

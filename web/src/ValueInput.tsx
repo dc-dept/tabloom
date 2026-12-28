@@ -1,11 +1,15 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { sortIds, splitMulti, type CellValue, type Field } from '../../shared/types.ts'
+import { sortIds, splitMulti, type CellValue, type Field, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
+import { recordFor } from './history.ts'
 import { isComposing } from './ui.tsx'
 
 /** 直接在格子裡新增選項；沒有權限時是 null。 */
 export const AddOption = createContext<((field: Field, option: string) => Promise<void>) | null>(null)
+
+/** 挑選時名單裡沒有，就當場加到那張表。db 用來記下可以復原的修改。 */
+export const LinkedTables = createContext<{ db: string; tables: Table[] }>({ db: '', tables: [] })
 
 interface Props {
   id?: string
@@ -128,7 +132,8 @@ function LinkInput({ id, table, value, label, autoFocus, multi, onChange }: {
   // 能新增選項的人，也能調整欄位。
   const canAdjust = useContext(AddOption) !== null
   const [search, setSearch] = useState('')
-  const [choices, setChoices] = useState<Choice[] | null>(null)
+  const [found, setFound] = useState<{ search: string; choices: Choice[] } | null>(null)
+  const choices = found?.choices ?? null
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
   // 打開時已經挑好的排在最前面；挑選途中不重新排列，免得按錯。
@@ -139,11 +144,25 @@ function LinkInput({ id, table, value, label, autoFocus, multi, onChange }: {
     const abort = new AbortController()
     const timer = setTimeout(() => {
       api.choices(table, search, abort.signal).then(
-        (c) => { setChoices(c); setError('') },
+        (c) => { setFound({ search, choices: c }); setError('') },
         (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     }, search ? 150 : 0)
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, open, search, table])
+
+  const { db, tables } = useContext(LinkedTables)
+  const target = tables.find((t) => t.name === table)
+  const typed = search.trim()
+  // 等這次打的字找完才問，免得把已經有的再加一次；只看得到部分資料的人不知道是不是已經有了。
+  const missing = typed !== '' && found?.search === search && !found.choices.some((c) => c.label?.trim().toLowerCase() === typed.toLowerCase())
+  const addable = missing && !!target?.can.insert && !target.limit && !!target.labelField && !target.fields.find((f) => f.name === target.labelField)!.readonly
+  const others = target?.fields.filter((f) => f.required && f.name !== target.labelField).map((f) => `「${f.name}」`) ?? []
+  const createWith = (use: (c: Choice) => void) => (addable && !others.length ? { label: `＋ 把「${typed}」加到「${table}」`, run: async () => {
+    const row = await api.insert(table, { [target!.labelField!]: typed })
+    recordFor(db, table, { remove: [row.id!] })
+    use({ id: row.id!, label: typed })
+  } } : null)
+  const none = error || (addable && others.length ? `「${table}」裡沒有。新增時還要填${others.join('、')}，請到那張表加` : `「${table}」裡沒有符合的`)
 
   if (multi) {
     const names = splitMulti(label)
@@ -155,13 +174,13 @@ function LinkInput({ id, table, value, label, autoFocus, multi, onChange }: {
     const isPicked = (c: Choice) => picked.some((p) => p.id === c.id)
     return (
       <Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
-        onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={error || '沒有符合的資料'} clear={value ? '清除' : null} create={null}
+        onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={none} clear={value ? '清除' : null} create={createWith((c) => save([...picked, c]))}
         onPick={(c) => save(!c ? [] : isPicked(c) ? picked.filter((p) => p.id !== c.id) : [...picked, c])} />
     )
   }
   return (
     <Picker id={id} autoFocus={autoFocus} placeholder={`搜尋「${table}」`} text={value ? label || `#${value}` : ''} search={search} onSearch={setSearch}
-      onOpen={setOpen} choices={choices} empty={error || '沒有符合的資料'} clear={value ? '清除' : null} create={null} note={canAdjust ? '想挑好幾筆？點欄位名稱，把類型改成「挑好幾筆」。' : undefined}
+      onOpen={setOpen} choices={choices} empty={none} clear={value ? '清除' : null} create={createWith((c) => onChange(c.id, c.label))} note={canAdjust ? '想挑好幾筆？點欄位名稱，把類型改成「挑好幾筆」。' : undefined}
       onPick={(c) => onChange(c?.id ?? null, c?.label ?? null)} />
   )
 }
@@ -207,7 +226,7 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
           {create && <li aria-selected={at === items.length} className="create" onClick={add}>{create.label}</li>}
           {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => (document.activeElement as HTMLElement).blur()}>完成</button></li>}
           {note && !search && <li className="hint note">{note}</li>}
-          {choices && !items.length && empty && <li className="hint">{empty}</li>}
+          {choices && !items.length && empty && !create && <li className="hint">{empty}</li>}
         </ul>
       )}
     </div>

@@ -5,8 +5,8 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { canArrange, MAX_CHANGES, ruleFields } from '../shared/types.ts'
-import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, Rollup, RowLimit, RuleCheck, SameAs, Shared, Split, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
-import { connectField, previewConnect } from './connect.ts'
+import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, Rollup, RowLimit, RuleCheck, SameAs, Shared, Split, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import { connectField, previewConnect, suggestConnect } from './connect.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
@@ -549,6 +549,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }))
 
   // ---- 把重複的內容拆成另一張表 ----
+
+  /** 打開表格時，最多提一件值得整理的事。 */
+  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/advice', async (req): Promise<Advice[]> => {
+    const { target, cat, access } = await load(req)
+    const table = cat.table(req.params.table)
+    if (!table.can.alter || !table.primaryKey || table.limit) return []
+    const connect = await suggestConnect(target, cat, table)
+    const [split] = access === 'view' || access === 'edit' ? [] : await suggestSplits(target, cat, [table])
+    return [...(connect ? [{ connect }] : []), ...(split ? [{ split }] : [])]
+  })
 
   app.get<Params>('/api/databases/:db/splits', async (req) => {
     const { target, cat, access } = await load(req)

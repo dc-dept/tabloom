@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { canConnect, ruleFields, ruleText, type ConnectPreview, type Field, type SameAs, type Table } from '../shared/types.ts'
+import { canConnect, ruleFields, ruleText, type ConnectPreview, type Field, type ConnectSuggestion, type SameAs, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -48,6 +48,38 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
     // 其他欄位一定要填時，只有名稱加不進去。
     canAdd: target.can.insert && !target.limit && !target.fields.some((f) => f.required && f.name !== label),
   }
+}
+
+/** 只看前幾筆，用來提示；實際的數字由 previewConnect 算。 */
+const SCAN = 10_000
+
+/** 找出哪一欄打的內容，其實大多已經在另一張表裡。 */
+export async function suggestConnect(db: Db, cat: Catalog, table: Table): Promise<ConnectSuggestion | null> {
+  const fields = table.fields.filter((f) => canConnect(f) && !table.rules.some((r) => ruleFields(r).includes(f.name)) && !table.views.some((v) => v.config.by === f.name))
+  const targets = cat.tables.filter((t) => t !== table && t.primaryKey && t.labelField && !t.limit)
+  if (!fields.length || !targets.length) return null
+  const { rows } = await db.query<(string | null)[]>({
+    text: `select ${fields.map((f) => `nullif(btrim(${quote(f.name)}::text), '')`).join(', ')} from ${cat.ref(table)} limit ${SCAN}`, rowMode: 'array' })
+  const typed = fields.map((f, i) => {
+    const filled = rows.flatMap((r) => r[i] ?? [])
+    const values = new Map(filled.map((v) => [v.toLowerCase(), v]))
+    // 每一筆都不同的名稱是這張表自己的內容，不是在提到別張表。
+    return { field: f.name, values, own: f.name === table.labelField && values.size === filled.length }
+  }).filter((t) => !t.own && t.values.size > 1)
+  if (!typed.length) return null
+  const all = [...new Set(typed.flatMap((t) => [...t.values.keys()]))]
+  let best: ConnectSuggestion | null = null
+  for (const target of targets) {
+    const { rows: known } = await db.query<{ k: string }>(`select ${keyOf(target.labelField!)} as k from ${cat.ref(target)} where ${keyOf(target.labelField!)} = any($1) group by 1 having count(*) = 1`, [all])
+    const names = new Set(known.map((r) => r.k))
+    for (const { field, values } of typed) {
+      const found = [...values.keys()].filter((v) => names.has(v))
+      // 剛好有一兩個相同不算，大部分都要對得到。
+      if (found.length < 2 || found.length * 10 < values.size * 6 || (best && found.length <= best.found)) continue
+      best = { field, to: target.name, values: values.size, found: found.length, example: values.get(found[0]!)! }
+    }
+  }
+  return best
 }
 
 /** add 表示對不到的先加到對方那張表；acceptLoss 是使用者看過預覽後，同意變成空白的筆數。 */

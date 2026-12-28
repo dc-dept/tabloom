@@ -440,8 +440,8 @@ export async function linkChoices(db: Db, cat: Catalog, table: Table, search: st
   const label = labelOf(table, 'l')
   const { rows } = await db.query<{ id: string; label: string | null }>(
     `select l.${quote(pk)}::text as id, ${label} as label from ${cat.ref(table)} l
-      where $1 = '' or ${label} ilike $2 order by ${label} nulls last, l.${quote(pk)} limit 50`,
-    [search, likePattern(search)])
+      where $1 = '' or ${label} ilike $2 order by lower(btrim(${label})) = lower($1) desc nulls last, ${label} nulls last, l.${quote(pk)} limit 50`,
+    [search.trim(), likePattern(search.trim())])
   return rows
 }
 

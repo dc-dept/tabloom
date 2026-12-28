@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useMemo } from 'react'
 import type { Condition, Database, DatabaseContents, Me } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
 import { Ask } from './Ask.tsx'
@@ -15,6 +15,7 @@ import { Reminders } from './Reminders.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { TableView } from './TableView.tsx'
+import { LinkedTables } from './ValueInput.tsx'
 import { Dialog, Logo, MenuItem, Popover } from './ui.tsx'
 
 export function App() {
@@ -120,10 +121,11 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     else if (action === 'paste' || action === 'example') { setAsking(false); setPasting({ from: null, example: action === 'example' }) }
     else setModal(action)
   }
+  const linked = useMemo(() => ({ db: id ?? '', tables: current?.tables ?? [] }), [id, current])
   const helpButton = database && ready && <button className="link help-button" aria-expanded={help} onClick={() => { setHelp(!help); setSmall(false) }}>怎麼用</button>
 
   return (
-    <ApiContext value={api}>
+    <ApiContext value={api}><LinkedTables value={linked}>
       <div className="app" data-help={help}>
         <div className="topbar"><button onClick={() => setListOpen(true)}>☰ 所有表格</button>{helpButton}</div>
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen}>
@@ -244,6 +246,6 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onCreate={async (name, fields, hiddenFrom) => { const t = await api!.createTable(name, fields, hiddenFrom); await reload(); go(id, t.name) }} />
         )}
       </div>
-    </ApiContext>
+    </LinkedTables></ApiContext>
   )
 }

@@ -594,3 +594,17 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .ask-button { padding: 7px 10px; border-color: transparent; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .ask-button[aria-current] { border-color: var(--accent); }
 .ask-body .notice button { display: block; max-width: 100%; margin-top: 8px; white-space: normal; text-align: left; }
+
+/* 建表時的引導 */
+.advice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--accent-soft); }
+.advice p { flex: 1 1 320px; margin: 0; }
+.advice strong { margin-right: 6px; }
+.fill-choice { width: 100%; }
+.fill-choice .hint { margin-left: 8px; }
+.picture { display: flex; align-items: center; gap: 12px; }
+.picture figure { flex: 1; min-width: 0; margin: 0; }
+.picture figcaption { margin-bottom: 4px; color: var(--muted); font-size: 13px; }
+.picture-after { display: flex; align-items: center; gap: 12px; }
+.picture-after ul { display: grid; gap: 4px; }
+.picture td { font-size: 13px; }
+@media (max-width: 760px) { .picture { display: grid; } }

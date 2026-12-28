@@ -436,6 +436,19 @@ export interface ConnectPreview {
   /** 對方現有而且不重複的名稱，用來指出寫法不同的其實是哪一筆；太多時是空的。 */
   names: { id: string; name: string }[]
 }
+/** 這一欄打的內容，大多已經在另一張表裡；values 是不同的內容有幾個。 */
+export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string }
+/** 這張表最值得整理的一件事。count 是同樣的內容最多抄了幾次，example 是哪一個。 */
+export type Advice = { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
+
+/** 欄位取的名稱正好是哪張表裡的東西，例如「客戶」或「客戶名稱」對應到「客戶名單」。 */
+export function tableNamed(field: string, tables: Table[]) {
+  const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
+  const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
+  const name = thing(field)
+  return name ? tables.find((t) => t.primaryKey && t.labelField && [t.name.trim().toLowerCase(), list(t.name)].includes(name)) : undefined
+}
+
 /** 寫法不同時，由使用者指出這個內容就是對方的哪一筆。 */
 export interface SameAs { value: string; id: string }
 
