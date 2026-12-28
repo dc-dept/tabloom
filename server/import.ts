@@ -119,7 +119,7 @@ async function insertAll(tx: pg.PoolClient, cat: Catalog, table: Table, fields: 
 }
 
 /** 依 key 欄位找出檔案的每一列對應到哪一筆，以及哪幾格不一樣。空白或格式不符的格子保留原本的內容，不算不一樣。 */
-export async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells, key: number) {
+async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells, key: number) {
   const keyField = fields[key]
   if (!table.primaryKey || !keyField || !canMatch(keyField)) throw new UserError('不能依這個欄位找出同一筆資料，請換一個。')
   const seen = new Set<string>()

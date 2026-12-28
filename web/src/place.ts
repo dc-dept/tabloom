@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-export interface Place { db: string; table: string; view: string }
+interface Place { db: string; table: string; view: string }
 
 /** 網址記住目前的資料庫、表格與檢視，重新整理或分享連結時會回到同一處。 */
 function read(): Place {

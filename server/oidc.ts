@@ -14,7 +14,7 @@ export interface OidcOptions {
 export interface Identity { issuer: string; subject: string; email: string | null }
 
 /** 畫面依代碼顯示說明；不把文字放進網址，才不會被人用來顯示假訊息。 */
-export type SignInProblem = 'unavailable' | 'cancelled' | 'expired' | 'failed' | 'email' | 'conflict' | 'inactive'
+type SignInProblem = 'unavailable' | 'cancelled' | 'expired' | 'failed' | 'email' | 'conflict' | 'inactive'
 export class SignInError extends Error {
   readonly problem: SignInProblem
   constructor(problem: SignInProblem, cause?: unknown) {

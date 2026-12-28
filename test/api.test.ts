@@ -602,6 +602,15 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
   expect((await query('資產')).rows[0]!.values).toMatchObject({ 借出次數: '1' })
   await ok('DELETE', url('tables', '出借', 'fields', '日數'))
   expect((await meta('資產')).fields.map((f) => f.name)).toEqual(['id', '名稱', '次數', '最近', '借出次數'])
+  // 這種欄位不在 PostgreSQL 裡，要由 tabloom 擋下不能調整表格的人。
+  const eve = await signUp('eve@example.com')
+  await ok('POST', url('members'), { email: 'eve@example.com', access: 'edit' })
+  expect((await send('DELETE', url('tables', '資產', 'fields', '次數'), undefined, eve)).status).toBe(403)
+  expect((await send('PUT', url('tables', '資產', 'rollups'), { name: 'x', rollup: { table: '出借', link: '品項' } }, eve)).status).toBe(403)
+  expect((await meta('資產')).fields.map((f) => f.name)).toContain('次數')
+  const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'eve@example.com')
+  await ok('DELETE', url('members', userId))
+
   await ok('DELETE', url('tables', '出借'))
   expect((await meta('資產')).fields.map((f) => f.name)).toEqual(['id', '名稱'])
 })

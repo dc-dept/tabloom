@@ -29,6 +29,11 @@ function checkOptions(raw: string[]) {
   return options
 }
 
+/** 帶出來與統計的欄位只存在設定資料庫，PostgreSQL 不會檢查能不能改。 */
+function checkCanAlter(table: Table) {
+  if (!table.can.alter) throw new UserError('只有建立這張表的人可以調整欄位。', 403)
+}
+
 /** 帶出來的欄位不在資料庫裡，所以同名時 PostgreSQL 不會擋。 */
 export function checkFree(table: Table, name: string) {
   if (table.fields.some((f) => f.name === name)) throw new UserError(`這張表已經有「${name}」這個欄位。`, 409)
@@ -54,6 +59,7 @@ const rollupsOf = (cat: Catalog, table: Table, field?: Field) => cat.tables.flat
 
 /** was 是要修改的欄位；沒有就新增。 */
 export async function saveRollup(cat: Catalog, table: Table, was: Field | null, rawName: string, rollup: Rollup) {
+  checkCanAlter(table)
   const name = checkName(rawName, '欄位')
   const source = cat.table(rollup.table)
   if (!table.primaryKey || cat.field(source, rollup.link).linkTable !== table.name) throw new UserError(`「${source.name}」沒有用「${rollup.link}」連到這張表。`)
@@ -83,6 +89,7 @@ async function forgetBorrowed(cat: Catalog, table: string, name: string) {
 
 /** 選擇要從連結對象帶出哪些欄位；沒選的就移除。 */
 export async function setLookups(cat: Catalog, table: Table, link: Field, fields: string[]) {
+  checkCanAlter(table)
   if (link.kind !== 'link') throw new UserError(`「${link.name}」不是連結欄位。`)
   const target = cat.table(link.linkTable!)
   const shown = table.fields.filter((f) => f.lookup?.link === link.name)
@@ -153,7 +160,10 @@ export async function addField(db: Db, cat: Catalog, table: Table, spec: NewFiel
 
 export async function dropField(db: Db, cat: Catalog, table: Table, field: Field) {
   if (field.primaryKey) throw new UserError('主鍵用來辨識每一筆資料，不能刪除。')
-  if (isBorrowed(field)) return forgetBorrowed(cat, table.name, field.name)
+  if (isBorrowed(field)) {
+    checkCanAlter(table)
+    return forgetBorrowed(cat, table.name, field.name)
+  }
   checkUnused(table, field.name)
   await checkUnlimited(cat, table, field.name)
   await db.query(`alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
