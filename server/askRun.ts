@@ -1,4 +1,5 @@
 import type { AskCalc, AskFilter, AskPlan, Answer, Filter, Table } from '../shared/types.ts'
+import { unitRate } from './askWords.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -17,18 +18,24 @@ function days(cat: Catalog, table: Table, from: string, to: string) {
   return `(${valueExpr(cat, table, b)} - ${valueExpr(cat, table, a)})`
 }
 
+/** 連過來的資料有幾筆，或某個欄位的合計；exists 用的是同一段 from。 */
+function incoming(cat: Catalog, table: Table, f: Pick<AskFilter, 'field' | 'from' | 'where' | 'sum'>, params: Params, viewer: Viewer) {
+  const source = cat.table(f.field)
+  if (!table.primaryKey) throw new UserError(`「${table.name}」沒有可以連結的編號。`)
+  const also = (f.where ?? []).map((w) => (w.link === undefined ? filterSql(cat, source, w, params, viewer, 'k') : linked(cat, source, { ...w, link: w.link }, params, viewer, 'k'))).filter((c) => c !== null)
+  const from = `from ${cat.ref(source)} k where ${[linksTo(cat, source, cat.field(source, f.from!), 'k', `r.${quote(table.primaryKey)}`), ...also].join(' and ')}`
+  const added = f.sum === undefined ? null : cat.field(source, f.sum)
+  if (added && (added.kind !== 'number' || added.lookup || added.rollup)) throw new UserError(`「${f.sum}」不能加起來。`)
+  return { from, size: `(select ${added ? `coalesce(sum(${valueExpr(cat, source, added, 'k')}), 0)` : 'count(*)'} ${from})` }
+}
+
 function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, viewer: Viewer): string | null {
   if (f.from !== undefined) {
-    const source = cat.table(f.field)
-    if (!table.primaryKey) throw new UserError(`「${table.name}」沒有可以連結的編號。`)
-    const also = (f.where ?? []).map((w) => (w.link === undefined ? filterSql(cat, source, w, params, viewer, 'k') : linked(cat, source, { ...w, link: w.link }, params, viewer, 'k'))).filter((c) => c !== null)
-    const from = `from ${cat.ref(source)} k where ${[linksTo(cat, source, cat.field(source, f.from), 'k', `r.${quote(table.primaryKey)}`), ...also].join(' and ')}`
+    const { from, size } = incoming(cat, table, f, params, viewer)
     if (f.op === 'isTrue' || f.op === 'isFalse') return `${f.op === 'isFalse' ? 'not ' : ''}exists (select ${from})`
     if (!Object.hasOwn(COMPARE, f.op)) throw new UserError(`「${f.field}」不能這樣比。`)
-    const added = f.sum === undefined ? null : cat.field(source, f.sum)
-    if (added && (added.kind !== 'number' || added.lookup || added.rollup)) throw new UserError(`「${f.sum}」不能加起來。`)
     if (!f.than && !/^-?\d{1,15}(\.\d{1,6})?$/.test(f.value ?? '')) throw new UserError('要比的數字不完整。')
-    return `(select ${added ? `coalesce(sum(${valueExpr(cat, source, added, 'k')}), 0)` : 'count(*)'} ${from}) ${COMPARE[f.op]} ${f.than ? expected(cat, table, f.than) : `${params.add(f.value)}::numeric`}`
+    return `${size} ${COMPARE[f.op]} ${f.than ? expected(cat, table, f.than) : `${params.add(f.value)}::numeric`}`
   }
   if (f.to !== undefined) {
     if (!Object.hasOwn(COMPARE, f.op) || !/^\d{1,5}$/.test(f.value ?? '')) throw new UserError('天數的條件不完整。')
@@ -90,7 +97,8 @@ function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc
   return via ? `(select ${valueExpr(cat, owner, f, 'l')} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(via.name)})` : valueExpr(cat, table, f)
 }
 
-function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies, minus, days: from }: AskCalc, today: string, share: string | null) {
+function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies, minus, days: from, unit }: AskCalc, today: string, share: string | null) {
+  if (unit !== undefined && (share || from || to !== undefined || per !== undefined || copies !== undefined || minus !== undefined || !['sum', 'avg', 'min', 'max', 'spread'].includes(op))) throw new UserError('換算單位的算法不完整。')
   if (share) {
     const f = op === 'sum' ? cat.field(table, field!) : null
     if (f ? f.kind !== 'number' : op !== 'count') throw new UserError('比例的算法不完整。')
@@ -111,8 +119,14 @@ function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies,
     if (f.kind !== 'number' || by.kind !== 'number') throw new UserError('平均的算法不完整。')
     return `trim_scale(round(sum(${valueExpr(cat, table, f)})::numeric / nullif(sum(${valueExpr(cat, table, by)}), 0), 2))::text`
   }
+  if (unit !== undefined) {
+    const rate = f.kind === 'number' ? unitRate(f.name, unit) : null
+    if (rate === null) throw new UserError(`「${f.name}」不能換成${unit}。`)
+    const one = `(${valueExpr(cat, table, f)}${times ? ` * ${factor(cat, table, times)}` : ''})`
+    return `trim_scale(round((${op === 'spread' ? `max(${one}) - min(${one})` : `${op}(${one})`})::numeric * ${rate.toFixed(12)}, 2))::text`
+  }
   if (times && f.kind !== 'number') throw new UserError(`「${f.name}」不能用來相乘。`)
-  if (copies !== undefined) return `trim_scale((${op}(${valueExpr(cat, table, f)}) * ${Number(copies)})::numeric)::text`
+  if (copies !== undefined) return `trim_scale(round((${op}(${valueExpr(cat, table, f)}) * ${Number(copies)})::numeric, 2))::text`
   if (minus !== undefined && (f.kind !== 'number' || to !== undefined)) throw new UserError(`「${f.name}」不能用來相減。`)
   const plain = to !== undefined ? days(cat, table, f.name, to) : times ? `(${valueExpr(cat, table, f)} * ${factor(cat, table, times)})` : valueExpr(cat, table, f)
   const value = minus === undefined ? plain : `(${plain} - ${factor(cat, table, { field: minus })})`
@@ -129,13 +143,22 @@ function bothFilled(cat: Catalog, table: Table, a: string, b: string) {
   }).join(' and ')
 }
 
+/** 這個欄位和連過來的合計比。 */
+function compared(cat: Catalog, table: Table, { op, field, against, ...others }: AskCalc, params: Params, viewer: Viewer) {
+  const f = cat.field(table, field!), { as, ...f2 } = against!
+  if (op !== 'sum' || f.kind !== 'number' || others.also !== undefined || others.unit !== undefined || others.minus !== undefined || others.per !== undefined || others.times || others.copies !== undefined || others.to !== undefined || others.days || others.share) throw new UserError('和別張表比的算法不完整。')
+  const [mine, theirs] = [valueExpr(cat, table, f), incoming(cat, table, f2, params, viewer).size]
+  if (as === 'cover') return `trim_scale(round(sum(${mine})::numeric / nullif(sum(${theirs}), 0), 2))::text`
+  return as === 'times' ? `trim_scale(round(sum(${theirs})::numeric / nullif(sum(${mine}), 0), 2))::text` : `trim_scale(sum(${as === 'left' ? `${mine} - ${theirs}` : `${theirs} - ${mine}`})::numeric)::text`
+}
+
 async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc: AskCalc, viewer: Viewer) {
   const params = new Params()
   const [where] = whereOf(cat, table, plan, viewer)(params)
-  const value = amount(cat, table, calc, calc.days ? `${params.add(viewer.clock?.today ?? new Date().toISOString().slice(0, 10))}::date` : '',
+  const value = calc.against ? compared(cat, table, calc, params, viewer) : amount(cat, table, calc, calc.days ? `${params.add(viewer.clock?.today ?? new Date().toISOString().slice(0, 10))}::date` : '',
     calc.share ? whereOf(cat, table, { match: 'all', filters: calc.share, sorts: [], take: null }, viewer)(params)[0]! : null)
   const { by, top, having } = calc
-  if (calc.also !== undefined && (!['sum', 'avg', 'min', 'max'].includes(calc.op) || calc.minus !== undefined || calc.per !== undefined || calc.times || calc.copies !== undefined || calc.to !== undefined || calc.days || calc.share)) throw new UserError('放在一起比的算法不完整。')
+  if (calc.also !== undefined && (!['sum', 'avg', 'min', 'max'].includes(calc.op) || calc.minus !== undefined || calc.unit !== undefined || calc.per !== undefined || calc.times || calc.copies !== undefined || calc.to !== undefined || calc.days || calc.share)) throw new UserError('放在一起比的算法不完整。')
   const other = calc.also ?? (calc.times ? undefined : calc.minus)
   const both = other === undefined ? '' : bothFilled(cat, table, calc.field!, other)
   const beside = calc.also === undefined ? '' : `, ${amount(cat, table, { op: calc.op, field: calc.also! }, '', null)} as also`

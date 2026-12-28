@@ -110,6 +110,46 @@ test('兩個數字一起問：都要回答，而且只算兩個都有填的', as
   await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/部門費用`, undefined)
 })
 
+test('連過來的資料要符合條件：沒買過、這一季沒下單、合計比庫存多', async () => {
+  const table = (name: string, fields: object[]) => call(rules, 'POST', `/databases/${db}/tables`, { name, fields })
+  const add = async (name: string, values: object) => (await call(rules, 'POST', `/databases/${db}/tables/${name}/rows`, { values })).id as string
+  await table('商品', [{ name: '品名', kind: 'text' }, { name: '類別', kind: 'select', options: ['螢幕', '印表機'] }, { name: '庫存', kind: 'number' }, { name: '重量（公斤）', kind: 'number' }])
+  await table('客戶', [{ name: '名稱', kind: 'text' }, { name: '地區', kind: 'select', options: ['北部', '南部'] }])
+  await table('訂單', [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '商品', kind: 'link', linkTable: '商品' }, { name: '數量', kind: 'number' }, { name: '下單日', kind: 'date' }, { name: '狀態', kind: 'select', options: ['報價中', '已下單', '已出貨'] }])
+  const [screen, printer] = [await add('商品', { 品名: 'S1', 類別: '螢幕', 庫存: '5', '重量（公斤）': '6' }), await add('商品', { 品名: 'R1', 類別: '印表機', 庫存: '9', '重量（公斤）': '2' })]
+  const [east, west, none] = [await add('客戶', { 名稱: '大山', 地區: '北部' }), await add('客戶', { 名稱: '小河', 地區: '南部' }), await add('客戶', { 名稱: '新來', 地區: '北部' })]
+  expect(none).toBeTruthy()
+  for (const [單號, 客戶, 商品, 數量, 下單日, 狀態] of [['A1', east, screen, '3', '2026-11-02', '已下單'], ['A2', east, screen, '4', '2026-12-02', '已下單'], ['A3', west, printer, '8', '2026-08-02', '已下單'], ['A4', west, printer, '8', '2026-08-05', '已出貨']]) await add('訂單', { 單號, 客戶, 商品, 數量, 下單日, 狀態 })
+  const list = async (q: string) => { const a = await ask(q, { clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } }); return [a.rows.map((r) => r.values['名稱'] ?? r.values['品名']).sort().join(), ...a.unsure] }
+  expect(await list('這一季沒下單的客戶')).toEqual(['小河,新來'])
+  expect(await list('超過 90 天沒下單的北部客戶')).toEqual(['新來'])
+  expect(await list('上一季有下單、這一季沒有的客戶')).toEqual(['小河'])
+  expect(await list('沒買過螢幕的客戶')).toEqual(['小河,新來'])
+  expect(await list('買過印表機但沒買過螢幕的客戶')).toEqual(['小河'])
+  for (const q of ['已下單的量加起來比庫存多的商品', '哪些商品的庫存不夠出已下單的']) expect(await list(q), q).toEqual(['S1'])
+  expect(await list('訂單數量加起來超過庫存的商品')).toEqual(['R1,S1'])
+  expect(await list('沒買過印表機的客戶，報價跟已出貨的不算')).toEqual(['大山,新來'])
+  expect(await list('從來沒買過印表機的客戶，已出貨才算買')).toEqual(['大山,新來'])
+  expect(await list('手上沒有任何已出貨訂單的客戶')).toEqual(['大山,新來'])
+  // 自己的數字和連過來的合計相減、相除。
+  await call(rules, 'POST', `/databases/${db}/tables/商品/rows`, { values: { 品名: 'PR-330', 類別: '印表機', 庫存: '10' } }).then((p) => add('訂單', { 單號: 'A5', 客戶: west, 商品: p.id, 數量: '25', 下單日: '2026-12-05', 狀態: '已下單' }))
+  for (const [q, n] of [['PR-330 庫存扣掉已下單的還剩多少', -15], ['PR-330 已下單的加起來比庫存多幾台', 15], ['假設已下單的 PR-330 全部出掉，庫存還剩多少', -15], ['PR-330 已下單的數量是庫存的幾倍', 2.5]] as const) {
+    const a = await ask(q); expect([Number(a.value), a.unsure], q).toEqual([n, []])
+  }
+  expect((await ask('每一支已下單的數量是庫存的幾倍')).groups?.map((g) => [g.label, Number(g.value)])).toEqual([['PR-330', 2.5], ['S1', 1.4], ['R1', 0.89]])
+  expect(Number((await ask('PR-330 的庫存是已下單數量的幾倍')).value)).toBe(0.4)
+  // 期間、狀態的各種說法都是同一件事。
+  const idle = (await ask('10 月 1 號到今天沒下單的客戶，只算已下單和已出貨')).rows.map((r) => r.id)
+  expect(idle.length).toBeGreaterThan(0)
+  for (const q of ['第四季（10 月 1 號到今天）沒下單的客戶，報價中的不算下單', '哪些客戶 10 月 1 號到今天沒有已下單或已出貨的訂單', '10 月 1 號到今天沒下單的客戶有誰，已下單跟已出貨才算，沒買過的也算進來']) {
+    const a = await ask(q); expect([a.rows.map((r) => r.id), a.unsure], q).toEqual([idle, []])
+  }
+  // 看不懂的條件要說出來，不能當成從來沒下過單。
+  expect((await list('沒買過會發光的客戶')).length).toBeGreaterThan(1)
+  expect(await list('5 磅以下的商品')).toEqual(['R1'])
+  for (const name of ['訂單', '客戶', '商品']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`, undefined)
+})
+
 test('從問題看出要查哪張表，也可以指定', async () => {
   const a = await ask('王小明的分機')
   expect(a.table).toBe('通訊錄')
