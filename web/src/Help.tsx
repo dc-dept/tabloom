@@ -53,7 +53,8 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     (canCreate || (editable && table.can.insert && table.can.update)) && {
       title: '把手上的清單放進來', open: canCreate ? { action: 'example', label: '用範例試一次' } : { action: 'paste', label: '打開「貼上資料」' },
       steps: ['在 Excel 或網頁選取整份清單，連同第一列的欄位名稱一起複製。', '按左邊的「＋ 貼上資料」貼上。',
-        `tabloom 會建議放進哪張表，並標出哪些是新的、哪些會修改。${canCreate ? '沒有合適的表就建立新表。' : ''}按下寫入之前都不會改到資料。`],
+        `tabloom 會建議放進哪張表，並標出哪些是新的、哪些會修改。${canCreate ? '沒有合適的表就建立新表。' : ''}按下寫入之前都不會改到資料。`,
+        canCreate && database.owner && '建立新表時會列出誰看得到，不想給誰看就先取消勾選。'].filter(Boolean),
     },
     canCreate && {
       title: '從頭建立一張表', open: { action: 'newTable', label: '新增表格' },

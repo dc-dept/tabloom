@@ -95,7 +95,7 @@ export const databaseApi = (db: string) => {
   const at = (...parts: string[]) => path('databases', db, ...parts)
   return {
     tables: () => request<DatabaseContents>('GET', at('tables')),
-    createTable: (name: string, fields: NewField[]) => request<{ name: string }>('POST', at('tables'), { name, fields }),
+    createTable: (name: string, fields: NewField[], hiddenFrom: string[]) => request<{ name: string }>('POST', at('tables'), { name, fields, hiddenFrom }),
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),
 
@@ -130,7 +130,7 @@ export const databaseApi = (db: string) => {
     exportCsv: (table: string, { match, filters, sorts, group, subgroup }: ViewConfig, search: string, fields: string[]) =>
       request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, subgroup, search, fields, ...clock() }),
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
-    importTable: (data: ImportData & { name: string; kinds: EditableKind[] }) => request<ImportResult>('POST', at('import'), data),
+    importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom: string[] }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     rowHistory: (table: string, id: string) => request<HistoryEntry[]>('GET', at('tables', table, 'rows', id, 'history')),
     reminders: () => request<Reminder[]>('POST', at('reminders'), clock()),

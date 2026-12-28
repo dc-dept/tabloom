@@ -1,8 +1,25 @@
 import { expect, test } from 'vitest'
-import { daysLeft, daysText } from '../web/src/format.ts'
+import { labelFieldOf } from '../server/catalog.ts'
+import { daysLeft, daysText, display } from '../web/src/format.ts'
 import type { Field } from '../shared/types.ts'
 
 const field = (kind: 'date' | 'datetime'): Field => ({ name: '到期', kind, pgType: '', primaryKey: false, readonly: false, required: false })
+
+test('代號不加千分位，數量才加', () => {
+  const shown = (name: string) => display({ ...field('date'), name, kind: 'number' }, { id: null, values: { [name]: '6012' }, labels: {} })
+  expect([shown('分機'), shown('數量')]).toEqual(['6012', '6,012'])
+})
+
+test('代表一筆資料的欄位：姓名優先於排在前面的工號', () => {
+  const label = (...names: string[]) => labelFieldOf(names.map((name) => ({ name, kind: 'text' })))
+  expect(label('工號', '姓名', '分機')).toBe('姓名')
+  expect(label('部門', '姓名')).toBe('姓名')
+  expect(label('編號', '部門', '員工姓名')).toBe('員工姓名')
+  // 第一欄不是代號時，後面的姓名多半是另一個人。
+  expect(label('客戶', '聯絡人姓名')).toBe('客戶')
+  expect(label('單號', '部門', '備註')).toBe('單號')
+  expect(label()).toBeNull()
+})
 
 test('還剩幾天以日曆上的日期計算，和現在幾點無關', () => {
   const now = new Date(2026, 11, 28, 23, 50)

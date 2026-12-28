@@ -135,7 +135,7 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
                 <option value="edit">可以改：和你一起新增、修改和刪除資料</option>
                 <option value="create">可以改，也能建立新表：建立的表由對方和你一起管理</option>
               </select>
-              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個，之後隨時能換。' : ''}包含這個資料庫裡的所有表格，以及之後新增的表格。邀請後可以在下面藏起某些表格，或限制對方看得到哪些資料。`}</span>
+              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個，之後隨時能換。' : ''}包含這個資料庫裡的所有表格，以及之後新增的表格；建立新表時可以選誰看不到。邀請後可以在下面藏起某些表格，或限制對方看得到哪些資料。`}</span>
             </label>
             <details>
               <summary>進階設定</summary>

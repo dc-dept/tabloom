@@ -1,3 +1,4 @@
+import { CODE_NAME } from '../../shared/csv.ts'
 import { formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Rollup, type Row, type Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
@@ -56,7 +57,7 @@ export function display(field: Field, row: Row): string {
   switch (field.kind) {
     case 'link': return row.labels[field.name] || `#${v}`
     case 'links': return linkedNames(field, row).join('、')
-    case 'number': return groupDigits(String(v))
+    case 'number': return CODE_NAME.test(field.name) ? String(v) : groupDigits(String(v))
     case 'date': return String(v).replaceAll('-', '/')
     case 'datetime': {
       const d = new Date(String(v))

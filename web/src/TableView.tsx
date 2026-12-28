@@ -418,7 +418,7 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
         <p className="toast" role="status">{notice.text}{notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
-      {modal?.type === 'import' && <ImportDialog into={table} onClose={() => setModal(null)} onDone={async (r) => {
+      {modal?.type === 'import' && <ImportDialog into={table} db={db} manager={manager} onClose={() => setModal(null)} onDone={async (r) => {
         history.record(r.undo ?? null)
         const { merge } = r
         say(merge ? `已更新 ${merge.updated.toLocaleString()} 筆，新增 ${merge.added.toLocaleString()} 筆` : `已匯入 ${r.rows.toLocaleString()} 筆`, !!r.undo)

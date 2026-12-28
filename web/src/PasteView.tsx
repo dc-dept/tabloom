@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fieldNames, guessKind, normalizeCell } from '../../shared/csv.ts'
 import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
-import { canMatch, splitMulti, type CompareResult, type DatabaseContents, type EditableKind, type Field, type Row, type Table, type TableMatch } from '../../shared/types.ts'
+import { canMatch, splitMulti, type CompareResult, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
 import { arrive } from './history.ts'
@@ -36,6 +37,8 @@ export function PasteView({ db, manager, contents, from, example = false, onClos
   const [error, setError] = useState('')
   // null 是建立新表。
   const [target, setTarget] = useState<string | null>(null)
+  // 改了貼上的內容，選好的人也要留著。
+  const [hidden, setHidden] = useState<Member[]>([])
   const pasted = useMemo(() => readPasted(text), [text])
   const rows = pasted && 'rows' in pasted ? pasted.rows : null
   const head = pasted && 'rows' in pasted && pasted.headed || headed
@@ -80,10 +83,10 @@ export function PasteView({ db, manager, contents, from, example = false, onClos
         </div>
         {data && data.rows.length > 0 ? (
           <div className="paste-result">
-            {trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表，同事也看得到；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
+            {trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
               : <Destination data={data} contents={contents} target={target} onPick={setTarget} />}
             {table ? <Compare key={`${table.name} ${text} ${data.head !== null}`} db={db} table={table} data={data} onClose={onClose} onDone={onDone} reload={reload} />
-              : contents.canCreateTables ? <Create key={`${text} ${data.head !== null}`} initial={trying ? freeName('範例：設備清單', contents) : ''} data={data} onClose={onClose} onDone={(name) => { arrive(db, name, null, `已建立「${name}」，放入 ${data.rows.length.toLocaleString()} 筆`); return onDone(name, true) }} />
+              : contents.canCreateTables ? <Create key={`${text} ${data.head !== null}`} db={db} manager={manager} hidden={hidden} onHide={setHidden} initial={trying ? freeName('範例：設備清單', contents) : ''} data={data} onClose={onClose} onDone={(name) => { arrive(db, name, null, `已建立「${name}」，放入 ${data.rows.length.toLocaleString()} 筆${hidden.length ? `，${hidden.length > 3 ? `${hidden.length} 位同事` : hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
                 : (
                   <>
                     <div className="paste-scroll">
@@ -158,19 +161,20 @@ function Destination({ data, contents, target, onPick }: { data: Data; contents:
   )
 }
 
-function Create({ initial, data, onClose, onDone }: { initial: string; data: Data; onClose: () => void; onDone: (name: string) => Promise<void> }) {
+function Create({ db, manager, hidden, onHide, initial, data, onClose, onDone }: { db: string; manager: string | null; hidden: Member[]; onHide: (hidden: Member[]) => void; initial: string; data: Data; onClose: () => void; onDone: (name: string) => Promise<void> }) {
   const api = useApi()
   const [name, setName] = useState(initial)
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
-  const [kinds, setKinds] = useState<EditableKind[]>(() => data.rows[0]!.map((_, i) => guessKind(data.rows.map((r) => r[i]!))))
+  const [kinds, setKinds] = useState<EditableKind[]>(() => data.rows[0]!.map((_, i) => guessKind(data.rows.map((r) => r[i]!), names[i])))
   const { error, busy, run } = useAction(async () => {
-    const made = await api.importTable({ name, fields: names, kinds, rows: data.rows, check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    const made = await api.importTable({ name, fields: names, kinds, rows: data.rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
     await onDone(made.table)
   }, () => {})
   return (
     <>
       <div className="paste-scroll">
         <label className="new-name">新表的名稱<input value={name} placeholder="例如：活動報名" onChange={(e) => setName(e.target.value)} /></label>
+        <Audience db={db} manager={manager} hidden={hidden} onChange={onHide} />
         <div className="paste-table">
           <table>
             <thead><tr>{names.map((n, i) => (
@@ -268,7 +272,7 @@ function Compare({ db, table, data, onClose, onDone, reload }: {
   const [made, setMade] = useState('')
   const adding = useAction(async () => {
     const next = [...map]
-    for (const i of addable) next[i] = (await api.addField(table.name, { name: titleOf(i), kind: guessKind(cells.map((r) => r[i]!)) })).name
+    for (const i of addable) next[i] = (await api.addField(table.name, { name: titleOf(i), kind: guessKind(cells.map((r) => r[i]!), titleOf(i)) })).name
     await reload()
     setMap(next)
     setMade(addable.map((i) => `「${titleOf(i)}」`).join('、'))

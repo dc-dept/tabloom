@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 import { fieldNames, guessHeader, guessKind, parseCsv, splitHeader } from '../../shared/csv.ts'
-import { canMatch, type EditableKind, type ImportResult, type Table } from '../../shared/types.ts'
+import { canMatch, type EditableKind, type ImportResult, type Member, type Table } from '../../shared/types.ts'
 import { isOldExcel, isZip, openXlsx, type Sheet, type SheetData } from '../../shared/xlsx.ts'
 import { useApi } from './api.ts'
+import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
 import { Dialog } from './ui.tsx'
@@ -52,7 +53,7 @@ async function firstSheet(sheets: Sheet[]) {
 const SKIP = ''
 
 /** into 是 null 時建立新表格，否則加到既有的表格。tables 用來發現其實已經有同名的表格。 */
-export function ImportDialog({ into, tables = [], onClose, onDone }: { into: Table | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
+export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }: { into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
   const api = useApi()
   const [table, setTable] = useState(into)
   const [source, setSource] = useState<Source | null>(null)
@@ -60,6 +61,7 @@ export function ImportDialog({ into, tables = [], onClose, onDone }: { into: Tab
   const [headerAt, setHeaderAt] = useState(0)
   const file = useMemo(() => sheet && splitHeader(sheet.data.rows, headerAt), [sheet, headerAt])
   const [name, setName] = useState('')
+  const [hiddenFrom, setHiddenFrom] = useState<Member[]>([])
   // 每一欄的去處：新表格是欄位類型，既有表格是欄位名稱；空字串表示不匯入。
   const [targets, setTargets] = useState<string[]>([])
   const [checked, setChecked] = useState<ImportResult | null>(null)
@@ -77,7 +79,7 @@ export function ImportDialog({ into, tables = [], onClose, onDone }: { into: Tab
     setMatch('')
     setTargets(to
       ? header.map((h, i) => (writableIn(to).some((w) => w.name === h) && header.indexOf(h) === i ? h : SKIP))
-      : header.map((_, i) => guessKind(data.map((r) => r[i]!))))
+      : header.map((h, i) => guessKind(data.map((r) => r[i]!), h)))
   }
   const show = ({ name: fileName, sheets }: Source, index: number, data: SheetData) => {
     if (data.rows.length < 2) throw new Error(`「${sheets[index]!.name}」裡沒有資料。`)
@@ -102,7 +104,7 @@ export function ImportDialog({ into, tables = [], onClose, onDone }: { into: Tab
     const options = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
       ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), ...options })
-      : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, ...options })
+      : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...options })
   }
   const check = useAction(async (by: string) => { setMatch(by); setChecked(null); setChecked(await send(true, by)) }, () => {})
   const commit = useAction(async () => onDone(await send(false)), onClose)
@@ -166,6 +168,7 @@ export function ImportDialog({ into, tables = [], onClose, onDone }: { into: Tab
                 </tbody>
               </table>
             </div>
+            {!table && !twin && <Audience db={db} manager={manager} hidden={hiddenFrom} onChange={setHiddenFrom} />}
             {sheet!.data.uncalculated > 0 && (
               <div className="notice warn" role="status">
                 <strong>有 {sheet!.data.uncalculated.toLocaleString()} 格公式沒有存下結果</strong>，匯入後會是空白。在 Excel 打開檔案並儲存一次，再重新匯入就會有內容。

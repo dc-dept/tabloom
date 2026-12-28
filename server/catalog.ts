@@ -1,3 +1,4 @@
+import { CODE_NAME } from '../shared/csv.ts'
 import { canLookUp, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -125,6 +126,18 @@ function readRule(r: RuleRow): Rule | null {
   return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], resource: r.used_fields.find((f) => !period.includes(f)) ?? null }
 }
 
+/**
+ * 用哪一欄代表一筆資料：有姓名、名稱就用它，否則是第一個文字欄位。
+ * 名冊常把工號放在最前面，但認人要看姓名。
+ */
+export function labelFieldOf(fields: Pick<Field, 'name' | 'kind'>[]): string | null {
+  const texts = fields.filter((f) => f.kind === 'text' || f.kind === 'longtext').map((f) => f.name)
+  const first = texts[0]
+  if (first === undefined) return null
+  return texts.find((n) => /^(姓名|名字|名稱|品名|標題|name|title)$/i.test(n.trim()))
+    ?? (CODE_NAME.test(first.trim()) ? texts.find((n) => /(姓名|名稱|品名|標題)$/.test(n.trim())) : undefined) ?? first
+}
+
 function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): FieldKind {
   if (linkable) return 'link'
   if (c.enum_options) return 'select'
@@ -182,8 +195,8 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     if (c.computed && extra?.kind === 'formula') field.formula = extra.options
     if (kind === 'link') field.linkTable = c.link_table!
     table.fields.push(field)
-    if (!table.labelField && (kind === 'text' || kind === 'longtext')) table.labelField = field.name
   }
+  for (const table of tables.values()) table.labelField = labelFieldOf(table.fields)
   // 連到好幾筆的欄位：配對的表格只用來存放，不另外列出來。
   for (const { table: name, name: field, via, was } of pairings) {
     const table = tables.get(name)

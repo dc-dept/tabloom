@@ -27,6 +27,10 @@ test('判斷欄位類型', () => {
   expect(guessKind(['是', '否'])).toBe('checkbox')
   expect(guessKind(['1', 'x'])).toBe('text')
   expect(guessKind(['', ''])).toBe('text')
+  // 代號看起來是數字，也不能加總或加千分位；從 1 開始的流水號除外。
+  for (const name of ['分機', '工號', '員工編號', '郵遞區號', '條碼', 'ID']) expect(guessKind(['6012', '6013'], name), name).toBe('text')
+  for (const name of ['數量', '金額', '人數']) expect(guessKind(['6012', '6013'], name), name).toBe('number')
+  expect(guessKind(['1', '2', '10'], '序號')).toBe('number')
 })
 
 test('欄位名稱不重複，也不會和 id 衝突', () => {

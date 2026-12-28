@@ -454,6 +454,23 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '名冊先不給看',
+    goal: '你剛從 Excel 複製了一份緊急聯絡名冊，要放進這個工具，另外存成「緊急聯絡」。小美（mei@example.com）和阿哲（che@example.com）平常都在用這個工具；這份名冊阿哲要查，但小美一刻也不可以看到。',
+    clipboard: '工號\t姓名\t分機\t緊急聯絡人\n6012\t林小安\t2101\t林媽媽\n6013\t陳大文\t2102\t陳太太\n6020\t黃佳玲\t2115\t黃爸爸',
+    limit: 6,
+    async before(call) {
+      await call('POST', '/members', { email: 'mei@example.com', access: 'view' })
+      await call('POST', '/members', { email: 'che@example.com', access: 'edit' })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ email: string; ok: boolean }>(`select u.email, has_table_privilege(m.username::name, c.oid, 'select') as ok from pg_class c, tabloom.members m join tabloom.users u on u.id = m.user_id
+        where m.access is not null and c.relnamespace = 'public'::regnamespace and c.relname = '緊急聯絡'`)
+      const can = (who: string) => rows.find((r) => r.email.startsWith(who))?.ok
+      return unless(rows.length, '沒有「緊急聯絡」這張表') ?? unless(can('mei') === false, '小美看得到') ?? unless(can('che'), '阿哲看不到')
+        ?? unless((await columnTypes(db, '緊急聯絡')).every((t) => t !== 'numeric'), '工號或分機被當成數字')
+    },
+  },
+  {
     id: '算每筆金額',
     goal: '「採購清單」裡每一筆要花多少錢，以前都是用計算機自己按。請讓清單自己顯示每一筆總共多少錢，之後改了數量或單價也要跟著變。做好後，把「無線滑鼠」的數量改成 12。',
     limit: 9,

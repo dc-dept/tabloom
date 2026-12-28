@@ -86,11 +86,15 @@ const BOOLEAN = /^(true|false|yes|no|是|否)$/i
 /** Excel 算不出來的公式；判斷類型時不看，匯入前的檢查會列出來。 */
 const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!)$/
 
-/** 所有值都符合才採用；0912 這類開頭是 0 的編號保留為文字。 */
-export function guessKind(values: string[]): EditableKind {
+/** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
+export const CODE_NAME = /號|碼$|統編|分機|電話|手機|傳真|郵遞區號|^(id|ext|tel|phone|code|zip)\.?$/i
+
+/** 所有值都符合才採用；0912 這類開頭是 0 的編號，以及分機、工號這類代號保留為文字。 */
+export function guessKind(values: string[], name = ''): EditableKind {
   const filled = values.map((v) => v.trim()).filter((v) => v && !FORMULA_ERROR.test(v))
   const all = (pattern: RegExp) => filled.length > 0 && filled.every((v) => pattern.test(v))
-  if (all(NUMBER)) return 'number'
+  // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。
+  if (all(NUMBER)) return CODE_NAME.test(name.trim()) && !filled.includes('1') ? 'text' : 'number'
   if (all(DATE)) return 'date'
   if (filled.length > 0 && filled.every((v) => DATE_TIME.test(v) || DATE.test(v))) return 'datetime'
   if (all(BOOLEAN)) return 'checkbox'

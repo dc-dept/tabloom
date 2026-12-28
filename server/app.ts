@@ -16,7 +16,7 @@ import { previewFormula, saveFormula } from './formulas.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
-import { applyLimit, previewLimit } from './limits.ts'
+import { applyLimit, previewLimit, type Managed } from './limits.ts'
 import { Meta } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import * as rows from './rows.ts'
@@ -348,14 +348,25 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return table
   }
 
-  /** 建立表格，並記下由誰負責調整。 */
-  const create = async <T>(req: DbRequest, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<{ result: T; name: string }>) => {
+  /** 建立表格，並記下由誰負責調整；hiddenFrom 是看不到這張表的同事，只有管理者能指定。 */
+  const create = async <T>(req: DbRequest & { body: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<{ result: T; name: string }>) => {
     const { db } = req.params as DatabaseParams
+    const hidden: Managed[] = []
+    for (const user of new Set((req.body as { hiddenFrom?: string[] }).hiddenFrom)) hidden.push(await databases.managedMember(db, req.me!.id, user))
     const { access } = await databases.connect(db, req.me!.id)
     if (access === 'view' || access === 'edit') throw new UserError('你不能建立新表，請管理者建立或開放。', 403)
     return alter(req, check, async (tx, cat) => {
       const { result, name } = await run(tx, cat)
       if (access === 'create') await cat.meta.addManager(name, await tableOid(tx, cat, name), req.me!.id)
+      // 和建立表格在同一個交易裡，所以對方從頭到尾都看不到。
+      if (hidden.length) {
+        const now = await Catalog.load(tx, cat.schema, cat.meta)
+        const limit: RowLimit = { match: 'all', filters: [], hidden: true }
+        for (const member of hidden) {
+          await applyLimit(tx, now, now.table(name), limit, member)
+          await now.meta.saveLimit(name, member.user, limit)
+        }
+      }
       return result
     })
   }
@@ -418,8 +429,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return { tables: cat.tables, canCreateTables: r!.ok }
   })
 
-  app.post<Params & { Body: { name: string; fields?: schemaOps.NewField[] } }>('/api/databases/:db/tables',
-    { schema: { body: object({ name, fields: list(newField) }, ['name']) } },
+  app.post<Params & { Body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[] } }>('/api/databases/:db/tables',
+    { schema: { body: object({ name, fields: list(newField), hiddenFrom: list(name) }, ['name']) } },
     (req) => create(req, (mine) => { for (const f of req.body.fields ?? []) if (f.linkTable !== undefined) mine.table(f.linkTable) }, async (tx, cat) => {
       const { fields } = req.body
       const created = await schemaOps.createTable(tx, cat, req.body.name, !fields?.length)
@@ -669,7 +680,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })))
 
   app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
-    { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200) }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
+    { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200), hiddenFrom: list(name) }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
     (req) => dryRun(req, (done) => create(req, () => {}, async (tx, cat) => {
       await useTimeZone(tx, req.body.timeZone)
       const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta)))
