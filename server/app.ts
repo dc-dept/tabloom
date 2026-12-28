@@ -267,6 +267,20 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.delete<{ Params: DatabaseParams & { user: string } }>('/api/databases/:db/members/:user',
     async (req) => ({ leftover: await databases.removeMember(req.params.db, req.me!.id, req.params.user) }))
 
+  app.get<Params>('/api/databases/:db/accounts', async (req) => databases.accounts(req.params.db, req.me!.id))
+
+  app.post<Params & { Body: { name: string; access: Access } }>('/api/databases/:db/accounts',
+    { schema: { body: object({ name, access }, ['name', 'access']) } },
+    async (req) => databases.addAccount(req.params.db, req.me!.id, req.body.name, req.body.access))
+
+  type AccountRequest = { Params: DatabaseParams & { id: string } }
+  const accountParams = { schema: { params: object({ db: id, id }, ['db', 'id']) } }
+  app.post<AccountRequest>('/api/databases/:db/accounts/:id/password', accountParams,
+    async (req) => databases.resetAccount(req.params.db, req.me!.id, req.params.id))
+
+  app.delete<AccountRequest>('/api/databases/:db/accounts/:id', accountParams,
+    async (req) => { await databases.removeAccount(req.params.db, req.me!.id, req.params.id); return {} })
+
   // ---- 表格 ----
 
   type DbRequest = { params: unknown; me: Me | null }

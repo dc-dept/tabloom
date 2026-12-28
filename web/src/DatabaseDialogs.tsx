@@ -82,8 +82,8 @@ export function CredentialsForm({ database, onSaved }: { database: Database; onS
 }
 
 const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改' }
-const names = (list: string[]) => `「${list.join('」、「')}」`
-export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。對方已經無法從 tabloom 使用。`
+export const names = (list: string[]) => `「${list.join('」、「')}」`
+export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。同事已經無法從 tabloom 使用，但直接連線的程式在刪除前仍然連得進來。`
 
 export function MembersDialog({ database, me, company, onClose }: { database: Database; me: Me; company: boolean; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
@@ -187,9 +187,18 @@ function InviteLink({ email, url, company }: { email: string; url: string; compa
   )
 }
 
-function RemoveButton({ label, text, action }: { label: string; text: string; action: () => Promise<void> }) {
+/** 有 confirm 時要按兩次才會執行，用在別人正在使用、又不能復原的操作。 */
+export function RemoveButton({ label, text, confirm, action }: { label: string; text: string; confirm?: string; action: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false)
   const { error, busy, run } = useAction(action, () => {})
-  return <button className="link" aria-label={label} title={error || undefined} disabled={busy} onClick={run}>{error ? '失敗，再試一次' : text}</button>
+  const click = () => {
+    setAsking(!!confirm && !asking)
+    if (!confirm || asking) run()
+  }
+  return (
+    <button className={asking ? 'link danger-text' : 'link'} aria-label={asking ? `${label}：${confirm}` : label} title={error || undefined}
+      disabled={busy} onClick={click} onBlur={() => setAsking(false)}>{asking ? confirm : error ? '失敗，再試一次' : text}</button>
+  )
 }
 
 export function UsersDialog({ me, company, onClose }: { me: Me; company: boolean; onClose: () => void }) {

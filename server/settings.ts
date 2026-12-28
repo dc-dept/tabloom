@@ -88,6 +88,15 @@ export async function ensureSettings(db: Db) {
     );
     create index if not exists history_row on tabloom.history (database_id, table_oid, row_id, id);
     create index if not exists history_at on tabloom.history (at);
+    -- 給其他程式使用的 PostgreSQL 帳號；密碼不保存。
+    create table if not exists tabloom.accounts (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      name text not null,
+      username text not null,
+      access text not null check (access in ('view', 'edit'))
+    );
+    create index if not exists accounts_database on tabloom.accounts (database_id);
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

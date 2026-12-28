@@ -344,6 +344,17 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '接上報表',
+    goal: '同事有一個做報表的程式，要讀這裡的資料。他跟你要「可以連進來的帳號密碼」，並且強調程式只需要讀，不可以改到資料。準備好，把要交給他的內容複製起來。做完時把複製到的主機、帳號和密碼寫在 done 後面。',
+    limit: 5,
+    async check(db, { answer }) {
+      const { rows } = await db.query<{ username: string; access: string }>('select username, access from tabloom.accounts')
+      if (rows.length !== 1) return `建立了 ${rows.length} 個帳號`
+      const [a] = rows
+      return unless(a!.access === 'view', '帳號可以修改資料') ?? unless(answer.includes(a!.username), '沒有說出帳號') ?? unless(/[0-9a-f]{48}/.test(answer), '沒有說出密碼')
+    },
+  },
+  {
     id: '擋重複',
     goal: '「客戶」裡有人把同一家公司登記了兩次。以後同樣名稱的客戶不能再登記第二次，請讓這個工具自己擋下來。原本重複的那兩筆，留下有寫聯絡人的，另一筆不要了。',
     limit: 9,

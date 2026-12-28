@@ -22,8 +22,8 @@ export async function canCreateRoles(pool: pg.Pool) {
   return rows[0]!.ok
 }
 
-export async function createRole(pool: pg.Pool, schema: string, email: string, access: Access) {
-  const label = email.split('@')[0]!.replace(/[^a-z0-9]+/g, '_').slice(0, 30)
+export async function createRole(pool: pg.Pool, schema: string, owner: string, access: Access) {
+  const label = owner.split('@')[0]!.replace(/[^a-z0-9]+/g, '_').slice(0, 30)
   const username = `tabloom_${label}_${randomBytes(4).toString('hex')}`
   const password = randomBytes(24).toString('hex')
   const unshared = await transaction(pool, async (tx) => {
@@ -35,6 +35,21 @@ export async function createRole(pool: pg.Pool, schema: string, email: string, a
   })
   return { username, password, unshared }
 }
+
+/** 換一個新密碼，舊的馬上失效；已經連著的連線也一併中斷。 */
+export async function changePassword(pool: pg.Pool, role: string) {
+  const password = randomBytes(24).toString('hex')
+  const r = quote(role)
+  await transaction(pool, async (tx) => {
+    // 要是這個角色的成員，才能中斷它的連線。
+    await tx.query(`alter role ${r} password '${scramVerifier(password)}'; grant ${r} to current_user with inherit true`)
+    await tx.query('select pg_terminate_backend(pid) from pg_stat_activity where usename = $1', [role])
+  })
+  return password
+}
+
+/** 直接連線的程式不必在每張表前面加上 schema。 */
+export const useSchema = (pool: pg.Pool, role: string, schema: string) => pool.query(`alter role ${quote(role)} set search_path to ${quote(schema)}`)
 
 export const changeAccess = (pool: pg.Pool, schema: string, role: string, access: Access) =>
   transaction(pool, (tx) => grant(tx, schema, role, access))
