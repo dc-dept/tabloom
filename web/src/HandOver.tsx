@@ -4,6 +4,7 @@ import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display, linkedNames, personName, rowTitle } from './format.ts'
 import { Dialog } from './ui.tsx'
+import { AddOption, ValueInput } from './ValueInput.tsx'
 
 interface Place { table: Table; field: Field }
 interface Part extends Place { rows: Row[] }
@@ -25,10 +26,10 @@ export const placesOf = (tables: Table[], name: string): Place[] => tables.flatM
 export const aboutPeople = (places: Place[]) => places.some(({ field }) => field.kind === 'person' || PEOPLE.test(field.name))
 
 /** 這個名稱正好是這一格的內容（或其中一個），而不是備註裡提到。 */
-const holds = (f: Field, row: Row, name: string) => (f.kind === 'multi' ? splitMulti(row.values[f.name]).includes(name)
+export const holds = (f: Field, row: Row, name: string) => (f.kind === 'multi' ? splitMulti(row.values[f.name]).includes(name)
   : f.kind === 'links' ? linkedNames(f, row).includes(name) : f.kind === 'person' ? personName(f, display(f, row)) === name || display(f, row) === name : display(f, row) === name)
 
-const finished = (row: Row, table: Table) => table.fields.some((f) => f.kind === 'select' && DONE.test(String(row.values[f.name] ?? '')))
+export const finished = (row: Row, table: Table) => table.fields.some((f) => f.kind === 'select' && DONE.test(String(row.values[f.name] ?? '')))
 const keyOf = ({ table, field }: Place) => JSON.stringify([table.name, field.name])
 
 /** 一個人（或一個名稱）出現在好幾張表的欄位裡，一次全部換成另一個。 */
@@ -37,6 +38,8 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
   const [parts, setParts] = useState<Part[] | null>(null)
   const [failed, setFailed] = useState('')
   const [to, setTo] = useState('')
+  /** 名單裡沒有、自己加的。 */
+  const [extra, setExtra] = useState<string[]>([])
   const [skip, setSkip] = useState<ReadonlySet<string>>(new Set())
   const people = aboutPeople(parts ?? places)
   const id = (p: Place, r: Row) => `${keyOf(p)} ${r.id}`
@@ -110,7 +113,7 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
     const [[first, own], ...others] = [...byTable].map(([table, items]) => [table, [...items.values()]] as const) as [readonly [string, NonNullable<Change['update']>], ...(readonly [string, NonNullable<Change['update']>])[]]
     const { undo, skipped } = await api.change(first, { update: own, others: others.map(([table, update]) => ({ table, update })) })
     const done = [[first, own.length - skipped] as const, ...others.map(([t, u]) => [t, u.length] as const)]
-    onDone(`已經把 ${done.reduce((n, [, c]) => n + c, 0).toLocaleString()} 筆的「${name}」換成「${heir}」：${done.map(([t, c]) => `${t} ${c.toLocaleString()} 筆`).join('、')}${skipped ? `。有 ${skipped} 筆剛被別人改過，沒有動` : ''}`,
+    onDone(`已經把 ${done.reduce((n, [, c]) => n + c, 0).toLocaleString()} 筆的「${name}」換成「${heir}」：${done.map(([t, c]) => `${t} ${c.toLocaleString()} 筆`).join('、')}${skipped ? `。有 ${skipped} 筆剛被別人改過，沒有動` : ''}${parts!.some((p) => picked(p).length < p.rows.length) ? `。沒勾的 ${parts!.reduce((n, p) => n + p.rows.length - picked(p).length, 0).toLocaleString()} 筆保留「${name}」` : ''}`,
       undo && (async () => { await api.change(first, { ...undo, revive: true }) }))
   }, onClose)
 
@@ -119,12 +122,15 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
   return (
     <Dialog wide title={people ? `把「${name}」負責的交給別人` : `把「${name}」全部換成別的`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <label>{people ? '交給誰' : '換成什麼'}<input autoFocus list="heirs" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-        <datalist id="heirs">{known.map((o) => <option key={o} value={o} />)}</datalist>
+        <label htmlFor="heir">{people ? '交給誰' : '換成什麼'}</label>
+        <AddOption value={async (_, option) => setExtra([...extra, option])}>
+          <ValueInput id="heir" autoFocus field={{ name: people ? '交給誰' : '換成什麼', kind: 'select', options: [...known, ...extra] } as Field} value={to || null} onChange={(v) => setTo(String(v ?? ''))} />
+        </AddOption>
         {failed && <p className="error" role="alert">{failed}</p>}
         {!parts && !failed && <p className="hint" role="status">正在找每一張表…</p>}
         {parts?.length === 0 && <p>沒有哪一欄正好填「{name}」，只是在別的內容裡提到。</p>}
         {parts && parts.length > 0 && <p className="hint">只換欄位正好是「{name}」的。備註之類只是提到的不動。</p>}
+        {total > 0 && <p role="status">{parts!.filter((p) => picked(p).length).map((p) => `${p.table.name} ${picked(p).length.toLocaleString()}`).join('、')}，一共換 <strong>{total.toLocaleString()} 筆</strong></p>}
         {parts?.map((p) => {
           const keys = p.rows.map((r) => id(p, r)), on = picked(p).length, over = p.rows.filter((r) => finished(r, p.table)).length
           return (

@@ -106,6 +106,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const form = useRef<HTMLFormElement>(null)
   /** 連續新增時，第幾筆。 */
   const [round, setRound] = useState(0)
+  // 接著填下一筆時從最上面開始，第一欄的名稱才不會被捲掉。
+  useEffect(() => { if (round) form.current?.scrollTo(0, 0) }, [round])
   /** 進貨還是領用要自己按過；先幫他選好的話，領用會記成進貨。 */
   const [sided, setSided] = useState<Record<string, 'in' | 'out'>>({})
   const undecided = table.fields.find((f) => f.name in draft && !sided[f.name] && /^\s*\d/.test(String(draft[f.name] ?? '')) && !/^\d/.test(String(row?.values[f.name] ?? '')) && isInOut(table, f, tables))
