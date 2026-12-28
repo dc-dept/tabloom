@@ -67,6 +67,16 @@ export function display(field: Field, row: Row): string {
   }
 }
 
+/** 離今天還有幾天，以日曆上的日期計算；負數是已經過了。 */
+export function daysLeft(field: Field, v: CellValue | undefined, now = new Date()): number | null {
+  if (!v) return null
+  const d = field.kind === 'datetime' ? new Date(String(v)) : null
+  const [year, month, day] = d ? [d.getFullYear(), d.getMonth() + 1, d.getDate()] : String(v).split('-').map(Number)
+  const days = Math.round((Date.UTC(year!, month! - 1, day) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86_400_000)
+  return Number.isNaN(days) ? null : days
+}
+export const daysText = (days: number) => (days === 0 ? '今天' : days > 0 ? `剩 ${days} 天` : `過了 ${-days} 天`)
+
 /** 複製到試算表的內容：數字不加千分位，才能直接計算。 */
 export const copyText = (field: Field, row: Row) =>
   field.kind === 'checkbox' ? (row.values[field.name] === true ? 'TRUE' : 'FALSE')

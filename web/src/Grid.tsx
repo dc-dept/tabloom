@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { flushSync } from 'react-dom'
 import { parseCsv, toTsv } from '../../shared/csv.ts'
 import { splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
-import { copyText, display, fieldIcon, fieldText, linkedNames, rowTitle, totalLabel, totalText } from './format.ts'
+import { copyText, daysLeft, daysText, display, fieldIcon, fieldText, linkedNames, rowTitle, totalLabel, totalText } from './format.ts'
 import { Chip, Found, isComposing, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -14,6 +14,8 @@ interface Props {
   terms: string[]
   /** 分組的欄位，由外到內。 */
   groupBy: Field[]
+  /** 正在用「幾天內到期」篩選的欄位，旁邊顯示還剩幾天。 */
+  due: ReadonlySet<string>
   /** 收合或展開一組。 */
   onToggleGroup: (path: GroupPath) => void
   arrangement: Arrangement
@@ -47,7 +49,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ table, fields, page, terms, groupBy, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField }: Props) {
+export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField }: Props) {
   const { rows } = page
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
@@ -195,7 +197,7 @@ export function Grid({ table, fields, page, terms, groupBy, onToggleGroup, arran
     }
   })
 
-  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? WIDTH[f.kind] ?? 168)
+  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0))
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
@@ -361,7 +363,7 @@ export function Grid({ table, fields, page, terms, groupBy, onToggleGroup, arran
               </div>
             ) : (
               <>
-                {row ? <Cell field={f} row={row} terms={terms} /> : c === 0 && <span className="hint">＋ 在這裡打字，新增一筆</span>}
+                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} /> : c === 0 && <span className="hint">＋ 在這裡打字，新增一筆</span>}
                 {selected && editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}
@@ -449,7 +451,7 @@ function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: (
   return <div ref={box} className="popover menu at-pointer" style={at}>{children}</div>
 }
 
-function Cell({ field, row, terms }: { field: Field; row: Row; terms: string[] }) {
+function Cell({ field, row, terms, due }: { field: Field; row: Row; terms: string[]; due: boolean }) {
   const v = row.values[field.name]
   if (field.kind === 'checkbox') return <span className="check" data-on={v === true}>{v === true ? '✓' : ''}</span>
   const text = display(field, row)
@@ -458,5 +460,7 @@ function Cell({ field, row, terms }: { field: Field; row: Row; terms: string[] }
   if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} terms={terms} />)}</span>
   if (field.kind === 'links') return <span className="chips">{linkedNames(field, row).map((name, i) => <span className="linked" key={i}><Found text={name} terms={terms} /></span>)}</span>
   if (field.kind === 'link') return <span className="linked"><Found text={text} terms={terms} /></span>
+  const days = due ? daysLeft(field, v) : null
+  if (days !== null) return <span className="ellipsis"><Found text={text} terms={terms} /> <span className="due" data-late={days < 0}>{daysText(days)}</span></span>
   return <span className="ellipsis"><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }

@@ -225,6 +225,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     const badge = p.page.getByRole('region', { name: '提醒' }).locator('.badge')
     await p.page.getByText('共 1 筆').waitFor(); await expect.poll(() => badge.textContent()).toBe('1')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-remind2.png` })
+    // 不必自己算還有幾天。
+    expect(await p.page.locator('td .due').allTextContents()).toEqual([expect.stringMatching(/^(剩|過了) \d+ 天$|^今天$/)])
     // 重新打開、改看別張表，仍然看得到；日期改了數字也跟著變。
     await p.page.goto(p.page.url().split('#')[0]!); await p.page.reload()
     await expect.poll(() => badge.textContent()).toBe('1')
