@@ -97,7 +97,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
     <Dialog use="import" title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
         {!file ? (
-          <label>{open.busy ? '讀取中…' : '選擇 Excel（.xlsx）或 CSV 檔，最大 10 MB'}
+          <label>{open.busy ? '讀取中…' : '選擇 Excel 或 CSV 檔，最大 10 MB'}
             <input type="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy}
               // 修正後再選同一個檔案，也要重新讀取。
               onClick={(e) => { e.currentTarget.value = '' }}
