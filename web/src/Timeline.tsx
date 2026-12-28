@@ -651,8 +651,8 @@ export function Timeline(props: LayoutProps) {
         onSave={async (list) => {
           const text = await outdated(list.map(({ b }) => b.row.id!), '再按一次')
           if (text) return text
-          const extra = pushed(new Map(list.flatMap(({ b, days }) => [...newDays([b], days)]))), way = (d: number) => `${d > 0 ? '延後' : '提前'} ${Math.abs(d)} 天`
-          const said = `已改好 ${list.length} 件：${list.slice(0, 4).map(({ b, days }) => `「${rowTitle(table.labelField, b.row)}」${way(days)}`).join('、')}${list.length > 4 ? '…' : ''}${alsoSaid(extra)}`
+          const extra = pushed(new Map(list.flatMap(({ b, days }) => [...newDays([b], days)])))
+          const said = `已改好 ${list.length} 件的日期${alsoSaid(extra)}`
           void props.onShift([...list.flatMap(({ b, days }) => shifted([b], days)), ...extraMoves(extra)], said)
           return ''
         }} />}

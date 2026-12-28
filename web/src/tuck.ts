@@ -25,7 +25,7 @@ export function useTuck(header: RefObject<HTMLElement | null>, on: boolean, key:
       if (want) main.dataset.tuck = ''; else delete main.dataset.tuck
       const freed = before - content.getBoundingClientRect().top
       // 剩下的不夠捲，收起來反而會跳回最上面。
-      if (want && (at < freed || el.scrollHeight - el.clientHeight < at - freed)) { delete main.dataset.tuck; return }
+      if (want && (at < freed || el.scrollHeight - el.clientHeight < at - freed)) { delete main.dataset.tuck; /* 收起來時捲動的位置會被瀏覽器推回最上面。 */ el.scrollTop = at; last.set(el, at); return }
       if (at > 8) el.scrollTop = at - freed
       last.set(el, el.scrollTop)
     }

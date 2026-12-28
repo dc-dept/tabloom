@@ -1936,7 +1936,7 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     expect((await world.pool.query(`select from tabloom.views where kind = 'chart' and table_name = '部門費用'`)).rowCount).toBe(0)
     await page.getByRole('dialog').getByRole('button', { name: /^建立/ }).click()
     await page.getByRole('dialog').waitFor({ state: 'detached' })
-    await page.getByText('「預算」合計 2,000，「實際支出」合計 2,200，「實際支出」比「預算」多 200（是「預算」的 110%）。超出最多的是2026/02，多 300。只算「預算」「實際支出」都有填的 2 筆（2026/01 到 2026/02），另外 1 筆還沒填齊。').waitFor()
+    await page.getByText('「實際支出」比「預算」多 200（是「預算」的 110%）。超出最多的是2026/02，多 300。「預算」合計 2,000，「實際支出」合計 2,200，只算都有填的 2 筆（2026/01 到 2026/02），另外 1 筆還沒填齊。').waitFor()
     await page.locator('table.numbers tbody tr').first().waitFor()
     expect((await page.locator('table.numbers tbody tr').allInnerTexts()).map((t) => t.split(/\s+/))).toEqual([['2026/01', '1,000', '900', '-100', '90%'], ['2026/02', '1,000', '1,300', '+300', '130%'], ['2026/03', '1,000', '－', '－', '－']])
     // 四種畫法都畫得出兩個數字。
@@ -2098,7 +2098,7 @@ test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變�
     await page.getByText('改成 01/06 到 01/10').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-many.png` })
     await page.getByRole('button', { name: '儲存這 2 件' }).click()
-    await page.getByText('已改好 2 件：「打包」延後 2 天、「驗收」提前 1 天').waitFor()
+    await page.getByText('已改好 2 件的日期').waitFor()
     expect((await world.pool.query(`select "開始日"::text as d from "搬遷" where "項目" in ('打包', '驗收') order by 1`)).rows.map((r) => r.d)).toEqual(['2027-01-06', '2027-01-17'])
   } finally { await page.context().close(); await world.close() }
 })
@@ -2114,8 +2114,8 @@ test('同一個月裡有的只填了一半：並排比只算填齊的，整個�
     await page.locator('.sidebar').getByText('部門費用', { exact: true }).click()
     await page.getByRole('button', { name: '每月比', exact: true }).click()
     // 二月的預算是總務的、實際是資訊的；兩個相減會說成多花，結論就反了。
-    await page.getByText('「預算」合計 2,000，「實際支出」合計 1,850，「實際支出」比「預算」少 150').waitFor()
-    await page.getByText('「2026/02」還不能比：有的只填了「預算」、有的只填了「實際支出」。').waitFor()
+    await page.getByText('「實際支出」比「預算」少 150（是「預算」的 93%）。「預算」合計 2,000，「實際支出」合計 1,850').waitFor()
+    await page.getByText('「2026/02」還不能比，兩個數字不是同一筆的。').waitFor()
     expect(await page.locator('g[data-pale]').count()).toBe(1)
     expect(await page.locator('.compared').innerText()).not.toContain('最多的是')
     await page.locator('table.numbers tbody tr').first().waitFor()
@@ -2186,6 +2186,23 @@ test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳�
     await page.getByRole('button', { name: '還有 2 筆沒有日期' }).waitFor()
     await wheel(2000); await search.waitFor({ state: 'hidden' })
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tuck2.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('手機上內容只多出一點點時也捲得下去，不會彈回最上面', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機甘特圖：一次改好幾件')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('搬遷', { exact: true }).first().click()
+    await page.getByRole('button', { name: '時程' }).click()
+    const last = page.locator('.time-row[aria-label="啟用典禮"]')
+    await last.waitFor()
+    expect((await last.boundingBox())!.y).toBeGreaterThan(640)
+    await page.mouse.move(200, 500); await page.mouse.wheel(0, 400); await page.waitForTimeout(500)
+    expect((await last.boundingBox())!.y).toBeLessThan(620)
   } finally { await page.context().close(); await world.close() }
 })
 
