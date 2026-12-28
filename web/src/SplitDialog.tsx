@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { canSplit, canSplitBy, type Split, type SplitPreview, type Table } from '../../shared/types.ts'
+import { SplitPicture } from './Advice.tsx'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog } from './ui.tsx'
@@ -71,12 +72,10 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
     await onDone(created.name, columns)
   }, onClose)
 
-  return (
-    <Dialog wide title="拆成另一張表" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (ready) run() }}>
-        <p>同樣的內容每一筆都抄一次時，可以搬到新的表只記一次。「{table.name}」看起來和現在一樣，但以後只要改一個地方。</p>
+  const settings = (
+    <>
         <label>哪一欄的內容一直重複？
-          <select autoFocus value={by} onChange={(e) => { touched.current = true; setBy(e.target.value); setChosen(null) }}>
+          <select autoFocus={!start} value={by} onChange={(e) => { touched.current = true; setBy(e.target.value); setChosen(null) }}>
             {!by && <option value="" disabled>{searched ? '請選擇，例如客戶名稱' : '正在找…'}</option>}
             {choices.map((f) => <option key={f.name}>{f.name}</option>)}
           </select>
@@ -97,12 +96,21 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
         )}
         {existing && <p className="notice">已經有「{existing}」這張表了。如果「{by}」就是裡面的名稱，不用拆開：在「{by}」的欄位設定裡，把類型改成「從另一張表挑一筆」。</p>}
         {by && <label>新的表叫什麼？<input value={title} onChange={(e) => setName(e.target.value)} /></label>}
+    </>
+  )
+
+  return (
+    <Dialog wide title={start ? `「${by}」的內容只記一次` : '拆成另一張表'} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (ready) run() }}>
+        <p>同樣的內容每一筆都抄一次時，可以搬到新的表只記一次。「{table.name}」看起來和現在一樣，但以後只要改一個地方。</p>
+        {!start && settings}
         {preview && by && (
           <>
             {preview.groups > 0 ? (
               <div className="split-result" role="status">
                 <strong>「{table.name}」的 {preview.rows.toLocaleString()} 筆，會整理出 {preview.groups.toLocaleString()} 筆「{title || '新的表'}」</strong>
                 {preview.groups === preview.rows && <p className="hint">「{by}」目前沒有重複，拆開的好處不大。</p>}
+                {ready && fields.length > 0 && ready.samples[0] && <SplitPicture table={table.name} to={title || '新的表'} sample={ready.samples[0]} />}
                 {ready && <div className="scroll"><table>
                   <thead><tr>{columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
                   <tbody>{ready.samples.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{v}</td>)}</tr>)}
@@ -125,16 +133,21 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
               </div>
             )}
             {preview.groups > 0 && <ul className="hint split-notes">
+              <li>「{table.name}」的每一筆都還在，內容也看得到。</li>
+              <li>後悔的話，按「{preview.link}」這一欄的名稱，選「改回自己打字」，就會變回一張表。</li>
               <li>看得到「{table.name}」的同事，也看得到新的表。</li>
-              <li>拆開後不能按「復原」退回。這幾欄以前的修改紀錄不再顯示，之前刪除的資料救回來時也不會有這幾欄。</li>
-              <li>如果有報表之類的程式直接讀「{table.name}」，它的設定也要跟著改。</li>
             </ul>}
+            {preview.groups > 0 && <details className="split-adjust"><summary>以前的修改紀錄、連接的報表會怎樣</summary><ul className="hint split-notes">
+              <li>搬走的欄位，以前的修改紀錄不再顯示。之前刪除的資料救回來時，也不會有這幾欄。</li>
+              <li>有報表之類的程式直接讀「{table.name}」的話，它的設定也要跟著改。</li>
+            </ul></details>}
           </>
         )}
+        {start && <details className="split-adjust"><summary>調整要搬哪些內容、新的表叫什麼</summary><div>{settings}</div></details>}
         {(error || shown?.error) && <p className="error" role="alert">{error || shown?.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className={ready?.lost ? 'danger' : 'primary'} disabled={busy || !ready?.groups || !title.trim()}>{ready?.lost ? `拆開，並捨棄 ${ready.lost.toLocaleString()} 處內容` : '拆開'}</button>
+          <button className={ready?.lost ? 'danger' : 'primary'} disabled={busy || !ready?.groups || !title.trim()}>{ready?.lost ? `拆開，並捨棄 ${ready.lost.toLocaleString()} 處內容` : start ? '就這樣整理' : '拆開'}</button>
         </div>
       </form>
     </Dialog>

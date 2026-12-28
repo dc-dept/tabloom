@@ -57,6 +57,8 @@ interface Props {
   onRules: ((field: Field) => void) | null
   /** 用這一欄拆成另一張表；不能拆時是 null。 */
   onConnect: ((field: Field) => void) | null
+  /** 從另一張表挑的欄位改回自己打字；不能調整欄位時是 null。 */
+  onRelease: ((field: Field) => void) | null
   onSplit: ((field: Field) => void) | null
 }
 
@@ -72,7 +74,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onLook, onMark, onSplit, onConnect, fresh }: Props) {
+export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
   const { rows } = page
   const paintRow = usePaint(table)
   const [sel, setSel] = useState<Pos | null>(null)
@@ -525,6 +527,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
             {table.can.alter && item(f.formula || f.rollup || f.lookup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}
+            {onRelease && (f.kind === 'link' || f.kind === 'links') && !f.readonly && !f.lookup && !f.primaryKey && item('改回自己打字', onRelease)}
             {onSplit && canSplitBy(f) && item('內容一直重複，拆成另一張表', onSplit)}
           </RowMenu>
         )

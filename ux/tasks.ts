@@ -22,7 +22,7 @@ export interface Task {
   /** 用手機大小的畫面。 */
   phone?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST', path: string, payload?: object) => Promise<any>) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>) => Promise<void>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
@@ -52,6 +52,10 @@ const borrowing: Task['before'] = async (call) => {
     ['盤點收尾', 'S-03', '掃描器', '一樓櫃台', null, '阿德', '2026-12-11'],
   ]) await call('POST', '/tables/借用紀錄/rows', { values: Object.fromEntries(names.map((n, i) => [n, row[i]])) })
 }
+/** 每叫一次修就把廠商的電話再抄一遍的清單。 */
+const repairs = ['日期,地點,問題,廠商,廠商電話,廠商窗口', '2026/11/02,三樓,卡紙,快修影印,02-2111-2222,林先生', '2026/11/05,一樓,冷氣不冷,涼風冷氣,02-2333-4444,陳小姐',
+  '2026/11/12,三樓,印不清楚,快修影印,02-2111-2222,林先生', '2026/11/20,二樓,燈不亮,明亮水電,02-2555-6666,王先生', '2026/12/01,四樓,漏水,明亮水電,02-2555-6666,王先生',
+  '2026/12/03,二樓,卡紙,快修影印,02-2111-2222,林先生', '2026/12/08,三樓,冷氣滴水,涼風冷氣,02-2333-4444,陳小姐', '2026/12/15,一樓,不能掃描,快修影印,02-2111-2222,林先生'].join('\n')
 const pgName = (s: string) => `"${s.replaceAll('"', '""')}"`
 const columnNames = async (db: pg.Pool, table: string) =>
   (await db.query<{ name: string }>(`select column_name as name from information_schema.columns where table_schema = 'public' and table_name = $1`, [table])).rows.map((r) => r.name)
@@ -931,6 +935,49 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '廠商換電話',
+    goal: '桌面上的「叫修紀錄.csv」是你一直在用的清單，每叫一次修就多一列。最麻煩的是廠商換電話時，要把那家廠商的每一列都改一遍。請把這份清單放進這個工具，並弄成以後廠商換電話只要改一個地方。弄好之後，把「快修影印」的電話改成 02-9999-0000。',
+    files: { '叫修紀錄.csv': repairs },
+    limit: 11,
+    async check(db) {
+      const { rows } = await db.query<{ from: string; to: string }>(`select a.relname as from, b.relname as to from pg_constraint k join pg_class a on a.oid = k.conrelid join pg_class b on b.oid = k.confrelid where k.contype = 'f' and k.connamespace = 'public'::regnamespace and a.relname not in ('專案', '工作')`)
+      if (rows.length !== 1) return '沒有整理成兩張連在一起的表'
+      const { rows: vendors } = await db.query<{ row: Record<string, string> }>(`select to_jsonb(t) as row from public.${pgName(rows[0]!.to)} t`)
+      const mine = vendors.filter((v) => Object.values(v.row).includes('快修影印'))
+      if (vendors.length !== 3 || mine.length !== 1) return '不是每家廠商剛好一筆'
+      return unless(Object.values(mine[0]!.row).includes('02-9999-0000'), '電話沒有改在廠商那一筆')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from public.${pgName(rows[0]!.from)}`))!.n === '8', '叫修紀錄少了或多了')
+    },
+  },
+  {
+    id: '開始記拜訪',
+    goal: '你要開始記錄每次拜訪客戶的情形：拜訪了哪個客戶、哪一天去、談了什麼。公司的客戶已經有一份「客戶」清單，你希望拜訪紀錄裡的客戶和那份清單是同一批，不要各寫各的。請弄出這張新表，然後記第一筆：今天拜訪了「新月書店」（第一次合作，清單裡還沒有），談了「書架報價」。',
+    limit: 17,
+    async check(db) {
+      const { rows } = await db.query<{ from: string; field: string }>(`select a.relname as from, c.attname as field from pg_constraint k join pg_class a on a.oid = k.conrelid join pg_attribute c on c.attrelid = a.oid and c.attnum = k.conkey[1] where k.contype = 'f' and k.confrelid = 'public."客戶"'::regclass and a.relname <> '專案'`)
+      if (rows.length !== 1) return '新的表沒有從客戶清單挑選'
+      const { rows: visits } = await db.query<{ row: Record<string, string>; customer: string }>(`select to_jsonb(t) as row, c."名稱" as customer from public.${pgName(rows[0]!.from)} t left join public."客戶" c on c.id = t.${pgName(rows[0]!.field)}`)
+      return unless(visits.some((v) => v.customer === '新月書店' && Object.values(v.row).some((x) => String(x).includes('書架報價'))), '沒有記下新月書店的拜訪')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from public."客戶" where "名稱" = '新月書店'`))!.n === '1', '客戶清單裡不是剛好一筆新月書店')
+    },
+  },
+  {
+    id: '誰參加過',
+    goal: '桌面上的「會議紀錄.csv」記著每次會議有誰參加。請放進這個工具，而且參加的人要和「同仁」那份名單是同一批人，以後也從名單挑，不要再自己打字。每次會議原本記的人都不能少。',
+    files: { '會議紀錄.csv': '會議,日期,參加的人\n週會,2026/12/01,林小安、陳大文\n預算討論,2026/12/03,王雅婷\n新系統說明,2026/12/08,陳大文、李美玲、林小安\n週會,2026/12/15,張志明、陳大文' },
+    limit: 7,
+    async before(call) {
+      await call('POST', '/tables', { name: '同仁', fields: [{ name: '姓名', kind: 'text' }, { name: '部門', kind: 'text' }] })
+      for (const [姓名, 部門] of [['林小安', '資訊'], ['王雅婷', '行政'], ['陳大文', '資訊'], ['張志明', '業務'], ['李美玲', '行政']]) await call('POST', '/tables/同仁/rows', { values: { 姓名, 部門 } })
+    },
+    async check(db) {
+      const f = await one<{ via: string }>(db, `select options ->> 'via' as via from tabloom.fields where kind = 'links'`)
+      if (!f) return '參加的人沒有連到同仁'
+      return unless((await one<{ n: string }>(db, `select count(*) as n from public.${pgName(f.via)}`))!.n === '8', '參加的人少了或多了')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from public."同仁"`))!.n === '5', '同仁多了或少了')
+    },
+  },
+  {
     id: '不用再打客戶名稱',
     goal: '「報價單」的「客戶」是大家自己打字填的，常常打得不一樣。公司的客戶其實都已經整理在「客戶」這張表。請把「報價單」改成以後只能從那張表裡挑客戶，已經填好的 5 筆報價單都要接好，一筆都不能變成空白，而且在「報價單」就看得到每一筆客戶的聯絡人。',
     limit: 5,
@@ -947,10 +994,36 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '改回自己打字',
+    goal: '上週有同事把「報價單」的「客戶」改成只能從名單挑，聯絡人也跟著從那邊帶過來。你們試了一週，臨時的客戶太多，決定改回可以自己隨便打字。已經填好的客戶與聯絡人都不能不見。改好後，把 Q-03 的客戶直接改成「路過的散客」。',
+    limit: 7,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '報價單', fields: [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'text' }, { name: '金額', kind: 'number' }] })
+      for (const [單號, 客戶, 金額] of [['Q-01', '山海精機', 12000], ['Q-02', '日日選物', 8000], ['Q-03', '山海精機', 5000]]) await call('POST', '/tables/報價單/rows', { values: { 單號, 客戶, 金額 } })
+      await call('POST', '/tables/報價單/fields/客戶/connect', { to: '客戶' })
+      await call('PUT', '/tables/報價單/fields/客戶/lookups', { fields: ['聯絡人'] })
+    },
+    async check(db) {
+      const typed = await one<{ n: string }>(db, `select count(*) as n from information_schema.columns where table_schema = 'public' and table_name = '報價單' and column_name in ('客戶', '聯絡人') and data_type = 'text'`)
+      if (typed!.n !== '2') return '客戶還是用挑的，或聯絡人不見了'
+      const r = await one<{ all: string }>(db, `select string_agg("客戶" || '/' || ("聯絡人" is not null), ',' order by "單號") as all from public."報價單"`)
+      return unless(r!.all === '山海精機/true,日日選物/true,路過的散客/true', `客戶或聯絡人不對：${r!.all}`)
+    },
+  },
+  {
+    id: '客戶來電',
+    goal: '「山海精機」打電話來，說要多做一個叫「展場佈置」的專案。請先看看他們現在有哪些專案，再把新的這個加進去，要記得是山海精機的。最後在 done 後面寫下：加上新的以後，他們一共有幾個專案。',
+    limit: 8,
+    async check(db, { answer }) {
+      const r = await one<{ n: string; added: string }>(db, `select count(*) as n, count(*) filter (where p."名稱" = '展場佈置') as added from public."專案" p join public."客戶" c on c.id = p."客戶" where c."名稱" = '山海精機'`)
+      return unless(r!.added === '1', '展場佈置沒有加到山海精機') ?? unless(answer.includes(r!.n), `應該是 ${r!.n} 個`)
+    },
+  },
+  {
     id: '看懂怎麼連',
     goal: '你剛接手這份資料，想先弄清楚這幾張表彼此有什麼關係，不必一張一張打開看。請在這個工具裡找到答案：「工作」連到哪一張表？一個「客戶」可以有好幾個「專案」，還是只能有一個？把兩個答案寫在 done 後面。不要改任何資料。',
     as: 'view',
-    limit: 1,
+    limit: 2,
     check: async (_db, { answer }) => unless(answer.includes('專案') && /好幾|多/.test(answer), '答案不對'),
   },
   {

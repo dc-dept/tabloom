@@ -76,7 +76,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     },
     !!table && {
       title: '看表格怎麼連在一起', open: { action: 'relations', label: '打開關係圖' },
-      steps: ['按左邊的「表格之間的關係」，看每張表記了什麼、和誰連在一起。',
+      steps: ['按左上角資料庫名稱旁的「⋯」，選「表格之間的關係」，看每張表記了什麼、和誰連在一起。',
         table.can.alter && '按「＋ 連起兩張表」，之後就能從另一張表挑選，不必重打。',
         canCreate && table.can.alter && '同樣的內容一直重複時，按表格名稱旁的「⋯」，選「拆成另一張表」，以後只要改一次。'].filter(Boolean),
     },
