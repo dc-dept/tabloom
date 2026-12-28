@@ -471,7 +471,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
             {fields.map((f, c) => (
               <th key={f.name} data-field={f.name} onPointerDown={(e) => startMove(e, c)} style={place(c)}
                 className={`${frozen(c)} ${moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}`}>
-                <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${fieldText(f)}。點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
+                <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${f.note ? `${f.note}\n` : ''}${fieldText(f)}。點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
                   onClick={(e) => {
                     const { left, bottom } = e.currentTarget.getBoundingClientRect()
                     if (!moved.current) setHeadMenu({ x: left, y: bottom, field: f })

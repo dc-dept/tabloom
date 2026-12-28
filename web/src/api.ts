@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, Answer, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, User, View, ViewConfig, ViewKind,
+  Access, Answer, AccessKey, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -86,6 +86,11 @@ export const account = {
     request<{ connection: AppConnection; unshared: string[] }>('POST', path('databases', id, 'accounts'), { name, access }),
   resetAccount: (id: string, account: string) => request<AppConnection>('POST', path('databases', id, 'accounts', account, 'password'), {}),
   removeAccount: (id: string, account: string) => request('DELETE', path('databases', id, 'accounts', account)),
+  keys: (id: string) => request<AccessKey[]>('GET', path('databases', id, 'keys')),
+  addKey: (id: string, name: string, tables: string[]) => request<{ token: string }>('POST', path('databases', id, 'keys'), { name, tables }),
+  setKeyTables: (id: string, key: string, tables: string[]) => request('PUT', path('databases', id, 'keys', key), { tables }),
+  renewKey: (id: string, key: string) => request<{ token: string }>('POST', path('databases', id, 'keys', key, 'token'), {}),
+  removeKey: (id: string, key: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'keys', key)),
   removeMember: (id: string, user: string) =>
     request<{ leftover: string[] }>('DELETE', path('databases', id, 'members', user)).then((r) => r.leftover),
 }
@@ -99,6 +104,7 @@ export const databaseApi = (db: string) => {
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),
 
+    saveNotes: (table: string, notes: { table?: string; fields: Record<string, string> }) => request('PUT', at('tables', table, 'notes'), notes),
     addField: (table: string, field: NewField) =>
       request<{ name: string }>('POST', at('tables', table, 'fields'), field),
     setLookups: (table: string, link: string, fields: string[]) => request('PUT', at('tables', table, 'fields', link, 'lookups'), { fields }),

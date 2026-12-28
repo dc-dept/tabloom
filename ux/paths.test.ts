@@ -283,11 +283,32 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.getByLabel('資料庫選項'))
     await p.click('給其他程式或 AI 使用')
     await p.type('每月報表')
+    await p.click(p.page.getByRole('radio', { name: '報表工具' }))
     await p.click('建立帳號')
     await p.click('複製')
     await p.page.getByRole('button', { name: '已複製' }).waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-app.png` })
     p.answer = await p.page.evaluate(() => navigator.clipboard.readText())
+  },
+  async 'AI 查資料'(p) {
+    await p.click(p.page.getByLabel('資料庫選項'))
+    await p.click('給其他程式或 AI 使用')
+    await p.type('客服的 AI 助理')
+    await p.click(p.page.locator('dialog .people').getByText('客戶', { exact: true }))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-key.png` })
+    await p.click('建立金鑰')
+    await p.click('複製')
+    await p.page.getByRole('button', { name: '已複製' }).waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-key-done.png` })
+    p.answer = await p.page.evaluate(() => navigator.clipboard.readText())
+  },
+  async 寫說明(p) {
+    await p.click(p.page.getByLabel('表格選項'))
+    await p.click('寫說明')
+    await p.fill('產業', '統計用的分類，照財務部的寫法')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-notes.png` })
+    await p.click('儲存')
+    await p.page.getByText('說明已經儲存').waitFor()
   },
   async 一起維護(p) {
     await p.click('＋ 邀請同事、設定權限')

@@ -594,3 +594,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .ask-button { padding: 7px 10px; border-color: transparent; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .ask-button[aria-current] { border-color: var(--accent); }
 .ask-body .notice button { display: block; max-width: 100%; margin-top: 8px; white-space: normal; text-align: left; }
+
+.notes { display: grid; gap: 6px; max-height: 44vh; overflow: auto; }
+.dialog .notes label { display: grid; grid-template-columns: minmax(80px, 160px) 1fr; align-items: center; gap: 10px; }
+.dialog h3 { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
