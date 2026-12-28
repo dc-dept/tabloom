@@ -149,7 +149,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 含稅再算一次(p) {
     await p.click(p.page.locator('.sidebar').getByText('採購', { exact: true }))
     await p.click('＋ 新增欄位'); await p.type('含稅')
-    await p.page.getByLabel('類型').selectOption('自動計算（用同一筆的其他欄位算）')
+    await p.page.getByLabel('類型').selectOption('自動計算（相加減、數量 × 單價、相差幾天…）')
     await p.page.getByLabel('從哪個欄位開始算').selectOption('小計')
     await p.page.getByLabel('第 1 步怎麼算').selectOption('*')
     await p.page.getByLabel('第 1 步用什麼算').selectOption('')
