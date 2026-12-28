@@ -154,8 +154,8 @@ const theirs = [...[1, 4, 6, 9, 12, 14].map((i) => { const v = ours[i]!; return 
 
 /** 組織調整：人事給了調整名單，設備清冊上的部門是以前手打的，早就有幾筆不對。 */
 const office = Array.from({ length: 26 }, (_, i) => [`${'周郭許鄭謝洪邱'[i % 7]}${'明德佳玲承恩'[(i * 5) % 6]}${'華芳宏儀'[Math.floor(i / 7)]}`, units[(i * 3) % 5]!, String(4100 + i * 3)])
-const moves = [2, 5, 9, 13, 18, 21, 24].map((i, n) => [office[i]![0]!, ['研發一部', '研發二部', '採購部'][n % 3]!])
-const nowIn = (n: string) => moves.find((m) => m[0] === n)?.[1] ?? office.find((o) => o[0] === n)![1]!
+const shifted = [2, 5, 9, 13, 18, 21, 24].map((i, n) => [office[i]![0]!, ['研發一部', '研發二部', '採購部'][n % 3]!])
+const nowIn = (n: string) => shifted.find((m) => m[0] === n)?.[1] ?? office.find((o) => o[0] === n)![1]!
 const kit = Array.from({ length: 34 }, (_, i) => { const o = office[(i * 7) % 26]!; return [`KT-${701 + i}`, ['筆電', '螢幕', '平板', '手機'][i % 4]!, o[0]!, i % 9 === 4 ? units[(units.indexOf(o[1]!) + 2) % 5]! : o[1]!] })
 const kitOf = (unit: string) => kit.filter((k) => nowIn(k[2]!) === unit).length
 
@@ -169,7 +169,7 @@ export const HARDER: Task[] = [
   {
     id: '難題：組織調整',
     goal: `公司組織調整，人事給你一份調整名單（姓名、新部門），已經複製好了，其他人不動。(1) 把「同仁名冊」的部門改成最新的。(2) 「設備清冊」也寫了每件設備保管人的部門，那是以前手打的，有幾筆本來就不對。讓設備清冊上的部門都和名冊一樣，而且以後名冊改了，這裡要自己跟著變，不用改兩次。(3) 存一個畫面，看得出每個部門各有幾件設備。做完在 done 後面寫：採購部和總務部現在各有幾件設備。`,
-    clipboard: tsv(['姓名', '新部門'], moves),
+    clipboard: tsv(['姓名', '新部門'], shifted),
     before: async (call) => {
       await call('POST', '/import', { ...zone, name: '同仁名冊', fields: ['姓名', '部門', '分機'], kinds: ['text', 'text', 'text'], rows: office })
       await call('POST', '/import', { ...zone, name: '設備清冊', fields: ['設備編號', '名稱', '保管人', '部門'], kinds: ['text', 'text', 'text', 'text'], rows: kit })
