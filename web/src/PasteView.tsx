@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { fieldNames, guessKind, normalizeCell } from '../../shared/csv.ts'
+import { fieldNames, guessKind, guessKinds, normalizeCell } from '../../shared/csv.ts'
 import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
 import { canMatch, splitMulti, type CompareResult, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
@@ -179,7 +179,7 @@ function Create({ db, manager, hidden, onHide, initial, data, about, onClose, on
   const api = useApi()
   const [name, setName] = useState(initial)
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
-  const [kinds, setKinds] = useState<EditableKind[]>(() => data.rows[0]!.map((_, i) => guessKind(data.rows.map((r) => r[i]!), names[i])))
+  const [kinds, setKinds] = useState<EditableKind[]>(() => guessKinds(names, data.rows))
   const { error, busy, run } = useAction(async () => {
     const made = await api.importTable({ name, fields: names, kinds, rows: data.rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
     await onDone(made.table)
