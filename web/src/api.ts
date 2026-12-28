@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, Answer, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, User, View, ViewConfig, ViewKind,
+  Access, Advice, Answer, AskPlan, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 import type { UsageReport } from '../../shared/usage.ts'
@@ -117,9 +117,11 @@ export const databaseApi = (db: string) => {
     previewConversion: (table: string, field: string, to: EditableKind) =>
       request<ConvertPreview>('GET', `${at('tables', table, 'fields', field, 'conversion')}?to=${to}`),
 
-    previewConnect: (table: string, field: string, to: string, signal?: AbortSignal) =>
-      request<ConnectPreview>('POST', at('tables', table, 'fields', field, 'connect', 'preview'), { to }, signal),
-    connect: (table: string, field: string, body: { to: string; add: boolean; acceptLoss: number; same: SameAs[] }) => request('POST', at('tables', table, 'fields', field, 'connect'), body),
+    previewConnect: (table: string, field: string, to: string, many: boolean, signal?: AbortSignal) =>
+      request<ConnectPreview>('POST', at('tables', table, 'fields', field, 'connect', 'preview'), { to, many }, signal),
+    connect: (table: string, field: string, body: { to: string; add: boolean; acceptLoss: number; same: SameAs[]; many: boolean }) => request('POST', at('tables', table, 'fields', field, 'connect'), body),
+    disconnect: (table: string, field: string) => request('POST', at('tables', table, 'fields', field, 'disconnect')),
+    advice: (table: string) => request<Advice[]>('GET', at('tables', table, 'advice')),
     splits: () => request<SplitSuggestion[]>('GET', at('splits')),
     previewSplit: (table: string, split: Split, signal?: AbortSignal) => request<SplitPreview>('POST', at('tables', table, 'split', 'preview'), split, signal),
     split: (table: string, split: Split & { name: string; acceptLoss: number }) => request<{ name: string }>('POST', at('tables', table, 'split'), split),
@@ -146,7 +148,7 @@ export const databaseApi = (db: string) => {
     importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom: string[] }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     rowHistory: (table: string, id: string) => request<HistoryEntry[]>('GET', at('tables', table, 'rows', id, 'history')),
-    ask: (question: string, table?: string, condition?: Condition) => request<Answer>('POST', at('ask'), { question, table, condition, clock: clock() }),
+    ask: (question: string, table?: string, plan?: AskPlan, limit?: number) => request<Answer>('POST', at('ask'), { question, table, plan, limit, clock: clock() }),
     reminders: () => request<Reminder[]>('POST', at('reminders'), clock()),
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),

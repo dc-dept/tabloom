@@ -1,0 +1,167 @@
+// 第一組雜亂的檔案。每一份都是真的會收到的樣子：好幾種問題同時出現。
+import { DATA } from './data.ts'
+import { lay, MESS as m, type Mess, type Sheet, type Style } from './sheet.ts'
+
+export interface Case { name: string; as: 'xlsx' | 'csv' | 'big5' | 'semicolon' | 'utf16' | 'paste'; sheets: Sheet[]; /** 答案在哪一張。 */ sheet: Sheet; /** 檔案裡其他要讓人知道的東西。 */ extras: string[] }
+
+export const cases: Case[] = []
+type Styles = Record<string, Style | Style[]>
+function add(name: string, data: keyof typeof DATA, styles: Styles, mess: Mess[], as: Case['as'] = 'xlsx') {
+  const sheet = lay(DATA[data], styles)
+  for (const change of mess) change(sheet)
+  cases.push({ name, as, sheets: [sheet], sheet, extras: sheet.extras })
+}
+/** 多張工作表；答案在 at。 */
+function book(name: string, sheets: Sheet[], at: number, extras: string[] = []) {
+  cases.push({ name, as: 'xlsx', sheets, sheet: sheets[at]!, extras: [...sheets[at]!.extras, ...extras] })
+}
+const made = (data: keyof typeof DATA, styles: Styles = {}, ...mess: Mess[]) => { const s = lay(DATA[data], styles); mess.forEach((x) => x(s)); return s }
+const plain = (name: string, rows: Sheet['rows']): Sheet => ({ ...lay({ header: [], kinds: [], rows: [] }), name, rows })
+
+// ---- 標題、說明與位置 ----
+add('大標題跨欄置中', 'equipment', {}, [m.title('113 年度設備清單')])
+add('大標題沒有合併', 'equipment', {}, [m.title('設備清單', false)])
+add('大標題加製表資訊', 'expenses', {}, [m.meta('製表日期：2025/4/1', null, '製表人：黃詩涵'), m.title('第一季零用金')])
+add('標題後空兩列', 'contacts', {}, [m.blank(2), m.title('公司通訊錄')])
+add('從 C4 開始', 'stock', {}, [m.offset(3, 2)])
+add('從 B2 開始又有標題', 'vehicles', {}, [m.title('公務車清冊'), m.offset(1, 1)])
+add('中間多一欄空白', 'contracts', {}, [m.spacer('起始日')])
+add('資料中間空一列', 'issues', {}, [m.gap(3)])
+add('兩行標題都合併', 'training', {}, [m.title('（單位：人）'), m.title('教育訓練時程表')])
+add('標題列前有三行說明', 'donors', { 生日: 'slash' }, [m.meta('填寫說明：每人一列，勿合併儲存格'), m.meta('有問題請洽總務部'), m.meta('更新時間 2026/8/1')])
+
+// ---- 後面的合計、說明、簽核 ----
+add('最後一列合計', 'expenses', {}, [m.total('合計', '金額', '稅額')])
+add('總計前有空格', 'budget', {}, [m.total('總　計', '1月', '2月', '3月', '4月', '5月', '6月')])
+add('沒寫合計，只有加總的數字', 'equipment', {}, [m.total('', '數量')])
+add('後面有備註', 'stock', {}, [m.foot([], ['備註：低於安全存量請通知採購'], ['※ 盤點日為每月最後一個工作日'])])
+add('後面有簽核欄', 'expenses', { 金額: 'comma' }, [m.total('合計', '金額'), m.foot([], ['製表：', null, '覆核：', null, '核准：'])])
+add('每組小計加總計', 'equipment', {}, [m.subtotals('類別', '數量'), m.custom((s) => { s.rows.push(['總計', null, null, null, null, 53]); s.extras.push('總計', '53') })])
+add('最後一列寫共幾人', 'contacts', {}, [m.custom((s) => { s.rows.push(['共 7 人']); s.extras.push('共 7 人') })])
+add('標題、合計、備註都有', 'contracts', { 金額: 'nt' }, [m.total('合計', '金額'), m.title('合約總表'), m.foot(['註：金額均含稅'])])
+
+// ---- 合併的儲存格 ----
+add('部門上下合併', 'contacts', {}, [m.mergeSame('部門')])
+add('兩欄都上下合併', 'equipment', {}, [m.mergeSame('類別', '保管人')])
+add('合併加大標題', 'stock', {}, [m.mergeSame('倉別'), m.title('庫存盤點表')])
+add('合併的日期', 'equipment', {}, [m.mergeSame('購入日期')])
+add('組名只寫第一筆，沒有合併', 'contacts', {}, [m.onlyFirst('部門')])
+add('貼上：合併的部門', 'contacts', {}, [m.onlyFirst('部門')], 'paste')
+add('合併、標題與民國日期', 'contacts', { 到職日: 'roc' }, [m.mergeSame('部門'), m.title('人員清冊')])
+
+// ---- 欄位名稱有好幾列 ----
+add('兩列欄位名稱', 'budget', {}, [m.twoRowHead({ 第一季: ['1月', '2月', '3月'], 第二季: ['4月', '5月', '6月'] })])
+add('兩列欄位名稱，沒有合併', 'budget', {}, [m.twoRowHead({ 第一季: ['1月', '2月', '3月'], 第二季: ['4月', '5月', '6月'] }, false)])
+add('兩列欄位名稱加標題', 'contacts', {}, [m.twoRowHead({ 聯絡方式: ['分機', '手機', 'Email'] }), m.title('通訊錄')])
+add('兩列欄位名稱，貼上', 'contracts', {}, [m.twoRowHead({ 合約期間: ['起始日', '到期日'] })], 'paste')
+add('欄位名稱下面一列單位', 'equipment', {}, [m.units({ 數量: '(台)', 單價: '(元)' })])
+add('兩列欄位名稱加合計', 'stock', {}, [m.twoRowHead({ 存量: ['庫存量', '安全存量'] }), m.total('合計', '存量 庫存量')])
+add('中英對照的兩列', 'vehicles', {}, [m.custom((s) => {
+  const en = ['Plate', 'Type', 'Dept', 'Mileage', 'Last', 'Next', 'Status']
+  s.rows.splice(1, 0, en)
+  s.want.header = s.want.header.map((h, i) => `${h} ${en[i]}`)
+  s.top++
+})])
+add('欄位名稱裡有換行', 'equipment', {}, [m.head({ 存放地點: '存放\n地點', 購入日期: '購入\n日期', 單價: ['單價\n(含稅)', '單價 (含稅)'] })])
+add('欄位名稱用空格對齊', 'contacts', {}, [m.head({ 部門: '部　門', 姓名: '姓　名', 分機: '分  機' })])
+
+// ---- 分組的列 ----
+add('組名單獨一列', 'contacts', {}, [m.sections('部門', { name: '分組' })])
+add('組名單獨一列，有寫是什麼', 'contacts', {}, [m.sections('部門', { text: (g) => `部門：${g}` })])
+add('組名沒有合併', 'stock', {}, [m.sections('倉別', { merged: false, name: '分組' })])
+add('每組各有欄位名稱', 'equipment', {}, [m.sections('類別', { repeat: true, name: '分組' })])
+add('每 3 列重複欄位名稱', 'contacts', {}, [m.repeatHead(3)])
+add('重複的欄位名稱加標題', 'issues', {}, [m.repeatHead(2), m.title('問題追蹤表')])
+
+// ---- 日期 ----
+const date = (name: string, style: Style | Style[], data: 'equipment' | 'stock' | 'contacts' | 'vehicles' | 'contracts' | 'expenses' | 'donors' | 'issues', as: Case['as'] = 'xlsx') => {
+  const { header, kinds } = DATA[data]
+  add(name, data, Object.fromEntries(header.filter((_, i) => kinds[i] === 'date').map((h) => [h, style])), [], as)
+}
+date('民國日期 113/5/1', 'roc', 'equipment')
+date('民國日期 113.05.01', 'rocDots', 'contacts')
+date('民國 113 年 5 月 1 日', 'rocLong', 'contracts')
+date('113年5月1日', 'rocShort', 'vehicles')
+date('民國七碼 1130501', 'rocDigits', 'donors')
+date('民國七碼存成數字', 'rocNumber', 'expenses')
+date('民國格式的真日期', 'rocFormat', 'stock')
+date('2024.5.1', 'dots', 'issues')
+date('2024年5月1日', 'long', 'vehicles')
+date('八碼 20240501', 'digits', 'equipment')
+date('八碼存成數字', 'digitsNumber', 'contracts')
+date('日期後面有星期', 'weekday', 'expenses')
+date('英文月份', 'english', 'contracts')
+date('1-May-2024', 'dayMonth', 'equipment')
+date('真日期混民國文字', ['date', 'roc'], 'contacts')
+date('五種寫法混在一起', ['date', 'roc', 'dots', 'long', 'rocLong'], 'equipment')
+date('全形的日期', 'wideDate', 'stock')
+date('日在前面 14/05/2024', 'dayFirst', 'equipment')
+date('月在前面 5/14/2024', 'monthFirst', 'equipment')
+add('日期有一格待確認', 'vehicles', { 上次保養: 'slash', 下次保養: 'slash' }, [m.put('下次保養', 1, '待確認', '待確認'), m.custom((s) => s.want.rows.forEach((r) => { if (r[5] !== '待確認') r[5] = r[5]!.split('-').map(Number).join('/') })), m.kind('下次保養', 'text')])
+add('日期有幾格是橫線', 'contracts', { 到期日: 'roc' }, [m.put('到期日', 1, '-', null), m.put('到期日', 3, '無', null)])
+add('時間寫上午下午', 'training', { 開始時間: 'noon' }, [])
+add('時間寫 PM', 'training', { 開始時間: 'pm' }, [])
+add('民國日期加時間', 'training', { 開始時間: 'rocTime' }, [m.title('訓練時程')])
+add('民國日期、星期與時間', 'training', { 開始時間: 'weekdayTime' }, [])
+
+// ---- 數字 ----
+add('NT$ 與千分位', 'equipment', { 單價: 'nt' }, [])
+add('$ 與千分位', 'expenses', { 金額: 'dollar', 稅額: 'dollar' }, [])
+add('數字後面有元', 'contracts', { 金額: 'yuan' }, [m.custom((s) => { s.extras.push('元') })])
+add('全形數字', 'stock', { 庫存量: 'wide', 安全存量: 'wide' }, [])
+add('數字前後有空白', 'budget', { '1月': 'spaced', '2月': 'spaced' }, [])
+add('0 寫成橫線', 'budget', { '1月': 'zeroDash', '3月': 'zeroDash', '5月': 'zeroDash' }, [m.title('預算表')])
+add('金額混合寫法', 'expenses', { 金額: ['number', 'comma', 'nt', 'ntSpace', 'dollar'] }, [])
+add('數量後面有單位', 'equipment', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { s.rows[i + 1]![5] = `${r[5]} 台` }); s.extras.push('台') })])
+add('會計用括號表示負數', 'budget', {}, [m.put('3月', 0, '(1,200)', '-1200'), m.put('3月', 1, '△500', '-500'), m.put('3月', 2, '-3,000', '-3000')])
+add('百分比的文字', 'training', {}, [m.custom((s) => {
+  s.rows[0]!.push('出席率'); s.want.header.push('出席率'); s.want.kinds.push('number')
+  const v = ['95%', '100%', '87.5%', '60%', '0%']
+  s.want.rows.forEach((r, i) => { s.rows[i + 1]!.push(v[i]!); r.push(String(Number.parseFloat(v[i]!) / 100)) })
+})])
+add('公式算不出來', 'expenses', {}, [m.put('稅額', 2, { v: '#DIV/0!', formula: 'D4/0' }, null), m.custom((s) => { s.extras.push('#DIV/0!') })])
+
+// ---- 勾選與文字 ----
+add('打勾或空白', 'donors', { 會員: 'tick' }, [])
+add('寫 V 或空白', 'expenses', { 已核銷: 'letterV' }, [m.title('核銷清單')])
+add('圈與叉', 'donors', { 會員: 'circle' }, [])
+add('方框', 'expenses', { 已核銷: 'box' }, [])
+add('文字前後有全形空白', 'contacts', { 姓名: 'padded', 部門: 'nbsp' }, [])
+add('格子裡有換行', 'donors', {}, [m.put('地址', 0, '台中市西區\n示範路 12 號', '台中市西區\n示範路 12 號'), m.kind('地址', 'longtext')])
+add('料號用格式補零', 'stock', { 料號: 'leadingZero' }, [])
+add('手機掉了開頭的 0', 'contacts', { 手機: 'lostZero' }, [])
+
+// ---- 看得到、但不在格子裡的東西 ----
+add('有附註', 'equipment', {}, [m.note('設備名稱', 1, '燈泡已於三月更換'), m.note('保管人', 3, '七月起改由新同仁保管')])
+add('用顏色標示', 'issues', {}, [m.fill('問題描述', 0), m.fill('處理狀態', 3)])
+add('劃掉的資料', 'contacts', {}, [m.strike('姓名', 2)])
+add('超連結', 'contracts', {}, [m.link('合約名稱', 0, 'https://docs.example.com/c2024-01'), m.link('合約名稱', 2, 'https://docs.example.com/c2024-03')])
+add('插入的圖片', 'equipment', {}, [m.images(3)])
+add('隱藏的列與欄', 'contacts', {}, [m.hideRows(2, 3), m.hideColumn('手機')])
+
+// ---- 好幾張工作表、好幾份表格 ----
+book('隱藏的工作表', [made('equipment'), { ...made('contacts'), name: '舊資料', hidden: true }], 0, ['舊資料'])
+book('第一張是說明', [plain('說明', [['填寫說明'], ['1. 每人一列'], ['2. 日期請填西元年']]), { ...made('contacts'), name: '名冊' }], 1, ['說明'])
+book('第二張也有資料', [{ ...made('expenses'), name: '費用' }, { ...made('vehicles'), name: '車輛' }], 0, ['車輛'])
+add('下面還有另一份表格', 'equipment', {}, [m.foot([], [], ['保管人', '分機'], ['林佩蓉', '2201'], ['陳柏宇', '3101'])])
+add('旁邊還有另一份表格', 'contacts', {}, [m.custom((s) => { [['部門', '主管'], ['業務部', '王怡婷'], ['總務部', '吳建宏']].forEach((r, i) => { s.rows[i] = [...s.rows[i]!, null, ...r]; s.extras.push(...r) }) })])
+add('左右兩半是同一份', 'issues', {}, [m.custom((s) => {
+  const [head, ...rows] = s.rows as [Sheet['rows'][number], ...Sheet['rows']]
+  s.rows = [[...head, null, ...head], ...rows.slice(0, 3).map((r, i) => [...r, null, ...rows[i + 3]!])]
+})])
+
+// ---- CSV ----
+add('Big5 的 CSV', 'contacts', {}, [], 'big5')
+add('CSV 上面有標題列', 'expenses', { 金額: 'comma' }, [m.meta('製表日期：2025/4/1'), m.title('零用金明細', false)], 'csv')
+add('分號分隔，前面有說明', 'stock', {}, [m.title('庫存, 單位：個', false)], 'semicolon')
+add('UTF-16 的 CSV', 'donors', { 生日: 'roc' }, [], 'utf16')
+add('CSV 有合計與民國日期', 'equipment', { 購入日期: 'roc', 單價: 'nt' }, [m.total('合計', '數量')], 'csv')
+
+// ---- 貼上 ----
+add('貼上：標題、民國日期、合計', 'expenses', { 日期: 'roc', 金額: 'nt' }, [m.total('合計', '金額'), m.title('一月零用金')], 'paste')
+add('貼上：小計列', 'equipment', {}, [m.subtotals('類別', '數量')], 'paste')
+add('貼上：重複的欄位名稱', 'contacts', {}, [m.repeatHead(3)], 'paste')
+
+// ---- 沒有欄位名稱 ----
+add('沒有欄位名稱', 'expenses', {}, [m.custom((s) => { s.rows.shift(); s.top = 0; s.want.header = s.want.header.map((_, i) => `欄位 ${i + 1}`) })])
+add('沒有欄位名稱，有標題', 'contacts', {}, [m.custom((s) => { s.rows.shift(); s.top = 0; s.want.header = s.want.header.map((_, i) => `欄位 ${i + 1}`); s.want.kinds[2] = 'number'; s.rows.unshift(['業務與總務名單']); s.extras.push('業務與總務名單') })])

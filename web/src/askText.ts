@@ -1,0 +1,59 @@
+import { opNeedsValue, type Answer, type AskCalc, type AskFilter, type AskPlan, type Field, type Table } from '../../shared/types.ts'
+import { display, opLabel, personName } from './format.ts'
+
+// 把「問問看」理解成的查詢寫成看得懂的話，讓提問的人確認沒有會錯意。
+
+const find = (table: Table, name: string | undefined) => table.fields.find((f) => f.name === name)
+const ownerOf = (table: Table, tables: Table[], link: string | undefined) => (link === undefined ? table : tables.find((t) => t.name === find(table, link)?.linkTable) ?? table)
+const COMPARE: Record<string, string> = { gt: '超過', gte: '至少', lt: '不到', lte: '最多', is: '剛好', isNot: '不是' }
+
+export function filterText(table: Table, tables: Table[], f: AskFilter): string {
+  if (f.from !== undefined) return `${f.op === 'isFalse' ? '沒有' : '有'}「${f.field}」的資料`
+  if (f.to !== undefined) return `從${f.field}到${f.to} ${COMPARE[f.op] ?? ''} ${f.value} 天`
+  const name = f.link === undefined ? f.field : `${f.link}的${f.field}`
+  const field = find(ownerOf(table, tables, f.link), f.field)
+  if (f.op === 'oneOf') return `${name} 是 ${f.value!.split('、').join(' 或 ')}`
+  if (f.op === 'isTrue' || f.op === 'isFalse') return `${name}：${f.op === 'isTrue' ? '是' : '否'}`
+  return field ? `${name} ${opLabel(f.op, field.kind)}${opNeedsValue(f.op) ? ` ${field.kind === 'person' ? personName(field, f.value!) : f.value}` : ''}` : name
+}
+
+const isDate = (f: Field | undefined) => f?.kind === 'date' || f?.kind === 'datetime'
+
+/** 這個數字算的是什麼，例如「金額的合計」。 */
+export function calcText(table: Table, calc: AskCalc): string {
+  const { op, field = '', to, times, per, copies, days } = calc
+  if (op === 'count') return '筆數'
+  if (op === 'distinct') return `有幾種不同的${field}`
+  if (days) return days === 'since' ? `${field}到今天過了幾天` : `離${field}還有幾天`
+  if (per !== undefined) return `平均每 1 ${per}的${field}`
+  const what = to !== undefined ? `從${field}到${to}的天數` : times ? `${field} × ${times.link === undefined ? '' : `${times.link}的`}${times.field}` : copies !== undefined ? `${field} × ${copies.toLocaleString()}` : field
+  const dated = isDate(find(table, field)) && to === undefined
+  const how = { sum: '合計', avg: '平均', min: dated ? '最早' : '最小', max: dated ? '最晚' : '最大', spread: '最大與最小的差距' }[op]
+  return copies !== undefined ? what : `${what}的${how}`
+}
+
+/** 算出來的數字。直接用欄位本身的值時，照欄位的顯示方式（例如 NT$）。 */
+export function valueText(table: Table, calc: AskCalc, value: string | null): string {
+  if (value === null) return '－'
+  const field = find(table, calc.field)
+  if (field && calc.to === undefined && !calc.days && !calc.times && !['count', 'distinct'].includes(calc.op)) {
+    return display({ ...field, look: field.look?.style === 'stars' || field.look?.style === 'bar' ? undefined : field.look }, { id: null, values: { [field.name]: value }, labels: {} })
+  }
+  const n = Number(value)
+  return `${Number.isFinite(n) ? n.toLocaleString('zh-TW', { maximumFractionDigits: 2 }) : value}${calc.op === 'count' ? ' 筆' : calc.to !== undefined || calc.days ? ' 天' : ''}`
+}
+
+/** 依什麼排、取前幾筆。 */
+export function takeText(table: Table, { sorts, take }: AskPlan): string {
+  const s = sorts[0]
+  if (!s || take === null) return ''
+  const what = s.to !== undefined ? `從${s.field}到${s.to}的天數` : s.times !== undefined ? `${s.field} × ${s.times}` : s.field
+  const dated = isDate(find(table, s.field)) && s.to === undefined
+  return `${what}${dated ? (s.desc ? '最晚' : '最早') : s.desc ? '最大' : '最小'}的${take > 1 ? `前 ${take} 名` : '一筆'}`
+}
+
+/** 分組的名稱。 */
+export const groupText = (by: NonNullable<AskCalc['by']>) => (by.link === undefined ? by.field : `${by.link}的${by.field}`)
+
+/** 一般的篩選做得到時，才能帶著條件打開表格。 */
+export const canShow = ({ filters, take }: Answer) => take === null && filters.every((f) => f.link === undefined && f.from === undefined && f.to === undefined)

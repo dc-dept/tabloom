@@ -49,8 +49,9 @@ if (process.argv[1]?.endsWith('score.ts')) {
   for (const file of batches().filter((f) => f.includes(part))) {
     const count = { right: 0, noted: 0, honest: 0, wrong: 0 }
     for (const q of questions(file)) {
-      const a = await bank.ask(q.ask)
-      const v = await judge(q, a, bank.sql)
+      // 出錯時使用者看到的是錯誤訊息，不是答案，所以算老實，但一定是沒答對。
+      const a = await bank.ask(q.ask).catch((e: Error): Answer => ({ table: null, match: 'all', filters: [], sorts: [], take: null, calc: null, versus: null, unsure: [`出錯：${e.message}`], by: 'rules', rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe: [] }))
+      const v = a.unsure[0]?.startsWith('出錯') ? 'honest' : await judge(q, a, bank.sql)
       count[v]++; sum[v]++
       if (v !== 'right' || process.argv.includes('--all')) {
         console.log(`${{ right: '○', noted: '◇', honest: '△', wrong: '✕' }[v]} ${q.ask}${q.missing ? `〔沒有：${q.missing}〕` : ''}\n    ${plan(a)}${v === 'right' || !q.sql ? '' : `\n    應該是 ${JSON.stringify((await bank.sql(q.sql)).slice(0, 5))}`}`)

@@ -2,7 +2,7 @@ import { CODE_NAME } from '../shared/csv.ts'
 import { canLookUp, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import type { Meta, SavedKind } from './meta.ts'
+import { seenOnly, type Meta, type SavedKind } from './meta.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
 
@@ -238,10 +238,12 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     if (rule && ruleFields(rule).every((name) => table.fields.some((f) => f.name === name))) table.rules.push(rule)
   }
   for (const [name, limit] of await meta.myLimits()) { const table = tables.get(name); if (table) table.limit = limit }
-  for (const { table_name, ...view } of views) {
+  for (const { table_name, config: whole, ...rest } of views) {
     const table = tables.get(table_name)
-    if (view.kind !== 'base') table?.views.push(view as View)
-    else if (table) {
+    if (!table) continue
+    const view = { ...rest, config: seenOnly(table, whole) }
+    if (view.kind !== 'base') table.views.push(view as View)
+    else {
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       // 已經不適用的條件就略過。
       table.marks = (view.config.marks ?? []).filter((m) => { const f = table.fields.find((x) => x.name === m.field); return f && OPS[f.kind].includes(m.op) })

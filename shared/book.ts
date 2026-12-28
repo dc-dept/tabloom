@@ -1,0 +1,54 @@
+// 打開使用者選的檔案：Excel 或 CSV，回傳每一張工作表。前後端都能用。
+import { parseCsvLines } from './csv.ts'
+import { tidy, type Grid, type Note } from './tidy.ts'
+import { isOldExcel, isZip, openXlsx, type Sheet, type SheetData } from './xlsx.ts'
+
+/** 去掉空白的列與欄，記得原本的位置。 */
+export function toGrid(all: string[][]): Grid {
+  const lines = all.flatMap((r, i) => (r.some((c) => c.trim() !== '') ? [i] : []))
+  const used = new Set<number>()
+  for (const l of lines) all[l]!.forEach((c, i) => { if (c.trim() !== '') used.add(i) })
+  const columns = [...used].sort((a, b) => a - b)
+  return { rows: lines.map((l) => columns.map((c) => all[l]![c] ?? '')), lines, columns }
+}
+
+/** 台灣的 Excel 存 CSV 時常用 Big5，所以不是 UTF-8 時改用 Big5 讀。 */
+function decode(bytes: Uint8Array<ArrayBuffer>) {
+  const [a, b] = bytes
+  if (a === 0xff && b === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
+  if (a === 0xfe && b === 0xff) return new TextDecoder('utf-16be').decode(bytes)
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('big5').decode(bytes)
+  }
+}
+
+export async function openBook(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<Sheet[]> {
+  if (isZip(bytes)) return openXlsx(bytes)
+  const text = isOldExcel(bytes) ? '' : decode(bytes)
+  // 有些系統下載的 .xls 其實是網頁。
+  if (isOldExcel(bytes) || /^\uFEFF?\s*<(!doctype|html|\?xml|table)/i.test(text)) {
+    throw new Error('這是舊版的 Excel 檔，或設了開啟密碼。請在 Excel 打開，取消密碼並另存成「Excel 活頁簿 (.xlsx)」，再匯入一次。')
+  }
+  return [{ name, read: async () => ({ ...toGrid(parseCsvLines(text)), uncalculated: 0 }) }]
+}
+
+/** 第一張像表格的工作表；只有一欄的常是說明，藏起來的常是舊資料，沒有別張時才用。 */
+export async function firstSheet(sheets: Sheet[]): Promise<{ index: number; data: SheetData }> {
+  let spare: { index: number; data: SheetData } | null = null
+  for (const [index, sheet] of sheets.entries()) {
+    const data = await sheet.read()
+    if (data.rows.length < 2) continue
+    if (data.rows[0]!.length > 1 && !sheet.hidden && tidy(data).rows.length) return { index, data }
+    if (!spare || sheets[spare.index]!.hidden && !sheet.hidden) spare = { index, data }
+  }
+  if (!spare) throw new Error('檔案裡沒有資料。要有一列欄位名稱，資料從下一列開始。')
+  return spare
+}
+
+/** 這次沒有匯入的工作表。 */
+export function otherSheets(sheets: Sheet[], index: number): Note[] {
+  const others = sheets.filter((_, i) => i !== index)
+  return others.length ? [{ text: `這次只匯入「${sheets[index]!.name}」。其他工作表沒有放進來：${others.map((s) => `「${s.name}」${s.hidden ? '（在 Excel 裡是隱藏的）' : ''}`).join('、')}。` }] : []
+}

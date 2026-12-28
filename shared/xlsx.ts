@@ -1,13 +1,13 @@
 // 讀取 Excel 活頁簿（.xlsx）裡的文字；沒有相依套件，前後端都能用。
 // 內容照 Excel 儲存的值：公式用上次算好的結果，日期寫成 2026-12-28。
 
-export interface SheetData {
-  /** 已經去掉完全空白的列與欄。 */
-  rows: string[][]
+import type { Grid } from './tidy.ts'
+
+export interface SheetData extends Grid {
   /** 沒有存下計算結果的公式有幾格；這些格子是空白的。 */
   uncalculated: number
 }
-export interface Sheet { name: string; read: () => Promise<SheetData> }
+export interface Sheet { name: string; /** 在 Excel 裡藏起來的工作表。 */ hidden?: boolean; read: () => Promise<SheetData> }
 
 const DAMAGED = '這個檔案打不開，可能已經損壞。請在 Excel 打開並另存一份，再試一次。'
 const NOT_XLSX = '這不是 Excel 活頁簿（.xlsx）。請在 Excel 打開並另存成「Excel 活頁簿 (.xlsx)」，再匯入一次。'
@@ -68,7 +68,7 @@ const unescapeXml = (s: string) => (s.includes('&')
   : s)
 
 type Attribute = (name: RegExp) => string | undefined
-const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904']
+const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904', 'hidden', 'min', 'max', 'fillId', 'fontId', 'patternType', 'rgb', 'theme', 'val', 'location', 'display']
   .map((n) => [n, new RegExp(`\\s(?:\\w+:)?${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)])) as Record<string, RegExp>
 
 /** 依序走過每個標籤；忽略命名空間的前綴。text 是最後一個標籤之後的文字。 */
@@ -160,17 +160,29 @@ function readSharedStrings(xml: string) {
   return strings
 }
 
+interface Style { format: Format; colored: boolean; struck: boolean }
+
 /** 每一種儲存格樣式的格式，依樣式編號排列。 */
 function readStyles(xml: string) {
   const custom = new Map<string, Format>()
-  const styles: Format[] = []
+  const styles: Style[] = []
+  const fills: boolean[] = [], struck: boolean[] = []
   let inside = ''
   walk(xml, (tag, attr) => {
-    if (tag === 'numFmts' || tag === 'cellXfs') inside = tag
+    if (['numFmts', 'cellXfs', 'fills', 'fonts'].includes(tag)) inside = tag
+    else if (inside === 'fills') {
+      if (tag === 'fill') fills.push(false)
+      else if (tag === 'patternFill') fills[fills.length - 1] = !['none', 'gray125', undefined].includes(attr(ATTR.patternType!))
+      // 白色看起來就是沒有顏色。
+      else if (tag === 'fgColor' && (/^(FF|00)?FFFFFF$/i.test(attr(ATTR.rgb!) ?? '') || attr(ATTR.theme!) === '0')) fills[fills.length - 1] = false
+    } else if (inside === 'fonts') {
+      if (tag === 'font') struck.push(false)
+      else if (tag === 'strike') struck[struck.length - 1] = !/^(0|false)$/.test(attr(ATTR.val!) ?? '')
+    }
     else if (tag === 'numFmt' && inside === 'numFmts') custom.set(attr(ATTR.numFmtId!)!, readFormat(attr(ATTR.formatCode!) ?? ''))
     else if (tag === 'xf' && inside === 'cellXfs') {
       const id = attr(ATTR.numFmtId!) ?? '0'
-      styles.push(custom.get(id) ?? (BUILT_IN[id] ? { kind: BUILT_IN[id] } : null))
+      styles.push({ format: custom.get(id) ?? (BUILT_IN[id] ? { kind: BUILT_IN[id] } : null), colored: fills[Number(attr(ATTR.fillId!) ?? 0)] ?? false, struck: struck[Number(attr(ATTR.fontId!) ?? 0)] ?? false })
     }
   }, (tag) => { if (tag === inside) inside = '' })
   return styles
@@ -185,11 +197,28 @@ function position(ref: string) {
   return { row: Number(row), column: column - 1 }
 }
 
-function readSheet(xml: string, strings: string[], styles: Format[], date1904: boolean): SheetData {
+/** 格子以外的內容：附註、超連結的網址與圖片。 */
+interface Attached { notes: { ref: string; text: string }[]; links: Map<string, string>; images: number }
+
+function readNotes(xml: string) {
+  const notes: Attached['notes'] = []
+  let [ref, text] = ['', '']
+  walk(xml, (tag, attr) => { if (tag === 'comment') { ref = attr(ATTR.ref!) ?? ''; text = '' } }, (tag, value) => {
+    if (tag === 't') text += value
+    // 新版的留言會附上一段英文說明，後面才是內容。
+    else if (tag === 'comment') notes.push({ ref, text: unescapeText(text).replace(/^\[Threaded comment\][\s\S]*?Comment:\s*/, '').trim() })
+  })
+  return notes.filter((n) => n.text)
+}
+
+function readSheet(xml: string, strings: string[], styles: Style[], date1904: boolean, { notes, links, images }: Attached): SheetData {
   const rows = new Map<number, string[]>()
   const merges: string[] = []
+  const aside: { row: number; column: number; kind: 'link' | 'note' | 'color' | 'strike'; text: string }[] = []
+  const hiddenRows = new Set<number>()
+  const hiddenColumns: [number, number][] = []
   let uncalculated = 0
-  let [row, column, last] = [0, -1, 0]
+  let [row, column] = [0, -1]
   let cells: string[] = []
   let [type, style, value, formula, phonetic] = ['n', 0, '', false, false]
   walk(xml, (tag, attr) => {
@@ -203,50 +232,78 @@ function readSheet(xml: string, strings: string[], styles: Format[], date1904: b
       row = Number(attr(ATTR.r!) ?? row + 1)
       column = -1
       cells = []
+      if (/^(1|true)$/.test(attr(ATTR.hidden!) ?? '')) hiddenRows.add(row)
     } else if (tag === 'f') formula = true
     else if (tag === 'rPh') phonetic = true
     else if (tag === 'mergeCell') merges.push(attr(ATTR.ref!) ?? '')
+    else if (tag === 'col' && /^(1|true)$/.test(attr(ATTR.hidden!) ?? '')) hiddenColumns.push([Number(attr(ATTR.min!)) - 1, Number(attr(ATTR.max!)) - 1])
+    else if (tag === 'hyperlink') {
+      const at = position((attr(ATTR.ref!) ?? '').split(':')[0]!)
+      const url = links.get(attr(ATTR.id!) ?? '')
+      // 連到同一個檔案裡的位置，離開檔案就沒有用。
+      if (at && url) aside.push({ ...at, kind: 'link', text: url })
+    }
   }, (tag, text) => {
     if (tag === 'v') value = text
     else if (tag === 't' && !phonetic) value += text
     else if (tag === 'rPh') phonetic = false
     else if (tag === 'row') {
-      if (cells.some((c) => c.trim() !== '')) { rows.set(row, cells); last = Math.max(last, row) }
+      if (cells.some((c) => c.trim() !== '')) rows.set(row, cells)
     } else if (tag === 'c') {
       if (formula && value === '' && type !== 'str') uncalculated++
+      const look = styles[style]
       const shown = type === 's' ? strings[Number(value)] ?? ''
         : type === 'str' || type === 'inlineStr' ? unescapeText(value)
           : type === 'b' ? (value === '' ? '' : value === '1' || value === 'true' ? 'TRUE' : 'FALSE')
             : type === 'd' ? value.replace('T', ' ').replace(/Z$/, '').replace(/ 00:00(:00(\.0+)?)?$/, '')
-              : type === 'e' ? value : formatNumber(value, styles[style] ?? null, date1904)
-      if (shown !== '') cells[column] = shown
+              : type === 'e' ? value : formatNumber(value, look?.format ?? null, date1904)
+      if (shown === '') return
+      cells[column] = shown
+      if (look?.colored) aside.push({ row, column, kind: 'color', text: shown })
+      if (look?.struck) aside.push({ row, column, kind: 'strike', text: shown })
     }
   })
-  // 上下合併的儲存格只有第一格有值，補到每一列；左右合併的通常是標題，不補。
-  for (const [from, to] of merges.map((m) => m.split(':').map(position))) {
-    const text = from && rows.get(from.row)?.[from.column]
-    if (!from || !to || !text) continue
-    for (let r = from.row + 1; r <= Math.min(to.row, last); r++) {
-      const target = rows.get(r)
-      if (target) target[from.column] ??= text
-    }
+  for (const n of notes) {
+    const at = position(n.ref)
+    if (at) aside.push({ ...at, kind: 'note', text: n.text })
   }
+
+  // 只留有內容的列與欄，並記得原本的位置，才看得出哪裡隔開。
+  const lines = [...rows.keys()].sort((a, b) => a - b)
   const used = new Set<number>()
   for (const r of rows.values()) r.forEach((c, i) => { if (c.trim() !== '') used.add(i) })
   const columns = [...used].sort((a, b) => a - b)
-  return { rows: [...rows].sort(([a], [b]) => a - b).map(([, r]) => columns.map((c) => r[c] ?? '')), uncalculated }
+  const rowAt = new Map(lines.map((l, i) => [l, i]))
+  const columnAt = new Map(columns.map((c, i) => [c, i]))
+  /** 原本的範圍裡，留下來的第一個與最後一個。 */
+  const within = (list: number[], from: number, to: number) => [list.findIndex((x) => x >= from), list.findLastIndex((x) => x <= to)] as const
+  return {
+    rows: lines.map((l) => columns.map((c) => rows.get(l)![c] ?? '')), lines, columns, uncalculated, images,
+    merges: merges.flatMap((m) => {
+      const [from, to] = m.split(':').map(position)
+      if (!from || !to || !rowAt.has(from.row) || !columnAt.has(from.column)) return []
+      const [top, bottom] = within(lines, from.row, to.row)
+      const [left, right] = within(columns, from.column, to.column)
+      return [{ top, left, bottom, right, wide: to.column - from.column + 1 }]
+    }),
+    aside: aside.flatMap((a) => (rowAt.has(a.row) && columnAt.has(a.column) ? [{ ...a, row: rowAt.get(a.row)!, column: columnAt.get(a.column)! }] : a.kind === 'note' ? [{ ...a, row: -1, column: -1 }] : [])),
+    hiddenRows: lines.flatMap((l, i) => (hiddenRows.has(l) ? [i] : [])),
+    hiddenColumns: columns.flatMap((c, i) => (hiddenColumns.some(([min, max]) => c >= min && c <= max) ? [i] : [])),
+  }
 }
 
-/** 列出看得到的工作表；內容在 read 時才讀取。 */
+/** 列出工作表；內容在 read 時才讀取。 */
 export async function openXlsx(bytes: Uint8Array<ArrayBuffer>): Promise<Sheet[]> {
   /** 讀取某個檔案指向的其他檔案。 */
   const links = async (path: string) => {
     const folder = path.slice(0, path.lastIndexOf('/') + 1)
-    const found = new Map<string, { type: string; path: string }>()
+    const found = new Map<string, { type: string; path: string; url: string }>()
     walk(await zip(`${folder}_rels/${path.slice(folder.length)}.rels`) ?? '', (tag, attr) => {
       if (tag !== 'Relationship') return
-      const target = new URL(attr(ATTR.Target!) ?? '', `http://x/${folder}`).pathname.slice(1)
-      found.set(attr(ATTR.Id!)!, { type: attr(ATTR.Type!)?.split('/').at(-1) ?? '', path: decodeURIComponent(target) })
+      const type = attr(ATTR.Type!)?.split('/').at(-1) ?? ''
+      const url = attr(ATTR.Target!) ?? ''
+      // 超連結的網址可能寫錯，不能因此打不開整個檔案。
+      found.set(attr(ATTR.Id!)!, { type, url, path: type === 'hyperlink' ? '' : decodeURIComponent(new URL(url, `http://x/${folder}`).pathname.slice(1)) })
     }, () => {})
     return found
   }
@@ -265,7 +322,7 @@ export async function openXlsx(bytes: Uint8Array<ArrayBuffer>): Promise<Sheet[]>
     const workbook = main?.endsWith('.xml') ? await zip(main) : null
     if (!workbook) throw new Error(NOT_XLSX)
     const parts = await links(main!)
-    const sheets: { name: string; path: string }[] = []
+    const sheets: { name: string; path: string; hidden: boolean }[] = []
     let date1904 = false
     let spreadsheet = false
     walk(workbook, (tag, attr) => {
@@ -273,7 +330,7 @@ export async function openXlsx(bytes: Uint8Array<ArrayBuffer>): Promise<Sheet[]>
       else if (tag === 'workbookPr') date1904 = /^(1|true)$/.test(attr(ATTR.date1904!) ?? '')
       else if (tag === 'sheet') {
         const part = parts.get(attr(ATTR.id!) ?? '')
-        if (part?.type === 'worksheet' && (attr(ATTR.state!) ?? 'visible') === 'visible') sheets.push({ name: attr(ATTR.name!) ?? '', path: part.path })
+        if (part?.type === 'worksheet') sheets.push({ name: attr(ATTR.name!) ?? '', path: part.path, hidden: (attr(ATTR.state!) ?? 'visible') !== 'visible' })
       }
     }, () => {})
     if (!spreadsheet) throw new Error(NOT_XLSX)
@@ -281,14 +338,21 @@ export async function openXlsx(bytes: Uint8Array<ArrayBuffer>): Promise<Sheet[]>
       const path = [...parts.values()].find((p) => p.type === type)?.path
       return (path && await zip(path)) || ''
     }
-    let shared: Promise<[string[], Format[]]> | undefined
-    return sheets.map(({ name, path }) => ({
-      name,
+    let shared: Promise<[string[], Style[]]> | undefined
+    return sheets.map(({ name, path, hidden }) => ({
+      name, hidden,
       read: () => safely(async () => {
-        const [strings, styles] = await (shared ??= (async () => [readSharedStrings(await part('sharedStrings')), readStyles(await part('styles'))] as [string[], Format[]])())
+        const [strings, styles] = await (shared ??= (async () => [readSharedStrings(await part('sharedStrings')), readStyles(await part('styles'))] as [string[], Style[]])())
         const xml = await zip(path)
         if (xml === null) throw new Error(DAMAGED)
-        return readSheet(xml, strings, styles, date1904)
+        const attached = await links(path)
+        const more = async (type: string) => Promise.all([...attached.values()].filter((l) => l.type === type).map(async (l) => await zip(l.path) ?? ''))
+        const drawings = await more('drawing')
+        return readSheet(xml, strings, styles, date1904, {
+          notes: (await more('comments')).flatMap(readNotes),
+          links: new Map([...attached].flatMap(([id, l]) => (l.type === 'hyperlink' ? [[id, l.url] as const] : []))),
+          images: drawings.reduce((n, d) => n + (d.match(/<(?:\w+:)?(pic|graphicFrame)[\s>]/g)?.length ?? 0), 0),
+        })
       }),
     }))
   })

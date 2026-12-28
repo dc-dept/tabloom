@@ -19,6 +19,14 @@ const likePattern = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`
 /** 不管大小寫與標點。 */
 export const plain = (v: string) => `regexp_replace(lower(${v}), '[\\s.\\-_/]+', '', 'g')`
 
+/** 文字裡有沒有這段字，不分大小寫。資料多時 ilike 很慢；中文與數字沒有大小寫，英文字母用 C 的規則轉成小寫就好。 */
+function hasText(sql: string, value: string, params: Params) {
+  const cased = [...value].filter((c) => c.toLowerCase() !== c.toUpperCase())
+  if (!cased.length) return `(${sql}) collate "C" like ${params.add(likePattern(value))}`
+  if (cased.every((c) => /[a-z]/i.test(c))) return `lower((${sql}) collate "C") like ${params.add(likePattern(value.toLowerCase()))}`
+  return `(${sql}) ilike ${params.add(likePattern(value))}`
+}
+
 export function labelOf(target: Table, alias: string) {
   return `${alias}.${quote(target.labelField ?? target.primaryKey!)}::text`
 }
@@ -66,6 +74,27 @@ export function textExpr(cat: Catalog, table: Table, f: Field, row = 'r') {
   return `(select ${labelOf(target, 'l')} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${col})`
 }
 
+/** 數字與日期顯示出來只會有這些字，搜尋其他的字時不必看。 */
+const NUMERIC = /^[\d.,:/+\-eE]+$/
+
+/**
+ * 欄位顯示出來的文字符不符合 test。內容在別張表的，先找出對方符合的是哪幾筆，不必替每一筆資料各查一次。
+ * 結果可能是 null，要當成不符合。
+ */
+function textMatches(cat: Catalog, table: Table, f: Field, row: string, test: (sql: string) => string) {
+  const link = f.lookup ? cat.field(table, f.lookup.link) : f.kind === 'link' ? f : null
+  if (!link) return test(textExpr(cat, table, f, row))
+  const target = cat.table(link.linkTable!)
+  const text = f.lookup ? textExpr(cat, target, cat.field(target, f.lookup.field), 'm') : labelOf(target, 'm')
+  return `${row}.${quote(link.name)} in (select m.${quote(target.primaryKey!)} from ${cat.ref(target)} m where ${test(text)})`
+}
+
+/** 搜尋的一段字在不在這個欄位；null 表示不可能在。 */
+function searchSql(cat: Catalog, table: Table, f: Field, term: string, params: Params) {
+  if (['number', 'date', 'datetime'].includes(f.kind) && !NUMERIC.test(term)) return null
+  return textMatches(cat, table, f, 'r', (sql) => hasText(sql, term, params))
+}
+
 /** 誰在看、他的今天是哪一天。 */
 export interface Viewer { email: string; clock?: Clock }
 
@@ -79,7 +108,7 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
 
   const col = valueExpr(cat, table, f, row)
   const cast = { number: 'numeric', date: 'date', datetime: 'timestamptz' }[f.kind as string]
-  const typedCol = cast ? col : f.kind === 'link' ? textExpr(cat, table, f, row) : `${col}::text`
+  const typedCol = cast ? col : `${col}::text`
   if (filter.op === 'isMe') return `lower(${col}) = ${params.add(viewer.email)}`
   if (filter.op === 'within') {
     if (!/^\d{1,4}$/.test(value)) throw new UserError('天數請填 0 到 9999 的整數。')
@@ -105,11 +134,14 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   }
 
   switch (filter.op) {
-    case 'contains': return `${textExpr(cat, table, f, row)} ilike ${params.add(likePattern(value))}`
-    case 'notContains': return `coalesce(${textExpr(cat, table, f, row)}, '') not ilike ${params.add(likePattern(value))}`
-    case 'is': return `${typedCol} = ${param()}`
-    case 'oneOf': return `${f.kind === 'link' ? typedCol : `${col}::text`} = any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*'))`
-    case 'isNot': return `${typedCol} is distinct from ${param()}`
+    case 'contains': return textMatches(cat, table, f, row, (sql) => hasText(sql, value, params))
+    case 'notContains': return `not coalesce(${textMatches(cat, table, f, row, (sql) => hasText(sql, value, params))}, false)`
+    case 'is': return f.kind === 'link' ? textMatches(cat, table, f, row, (sql) => `${sql} = ${param()}`) : `${typedCol} = ${param()}`
+    case 'oneOf': {
+      const listed = () => `any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*'))`
+      return f.kind === 'link' ? textMatches(cat, table, f, row, (sql) => `${sql} = ${listed()}`) : `${col}::text = ${listed()}`
+    }
+    case 'isNot': return f.kind === 'link' ? `not coalesce(${textMatches(cat, table, f, row, (sql) => `${sql} = ${param()}`)}, false)` : `${typedCol} is distinct from ${param()}`
     case 'gt': return `${col} > ${param()}`
     case 'gte': return `${col} >= ${param()}`
     case 'lt': return `${col} < ${param()}`
@@ -212,8 +244,7 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
   const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
   for (const term of searchTerms(q.search)) {
-    const pattern = params.add(likePattern(term))
-    where.push(searchable.length ? `(${searchable.map((f) => `${textExpr(cat, table, f)} ilike ${pattern}`).join(' or ')})` : 'false')
+    where.push(`(${searchable.map((f) => searchSql(cat, table, f, term, params)).filter((c) => c !== null).join(' or ') || 'false'})`)
   }
   const from = `from ${cat.ref(table)} r where ${where.join(' and ') || 'true'}`
   const orderBy = () => {
@@ -477,11 +508,39 @@ function withinLimit(table: Table, values: Record<string, CellValue>) {
   return Object.fromEntries(table.limit.filters.flatMap((f) => (f.op === 'is' && (values[f.field] ?? null) === null ? [[f.field, f.value!]] : [])))
 }
 
+/**
+ * 外鍵由 PostgreSQL 用擁有者的權限檢查，連到看不到的資料也會成功，所以從結果猜得出有沒有那一筆。
+ * 只看得到部分資料的人，要連的對象自己也要看得到。
+ */
+async function checkLinks(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>, id?: string) {
+  for (const [name, value] of Object.entries(values)) {
+    const f = cat.field(table, name)
+    if (f.kind !== 'link' || value === null || value === '') continue
+    const target = cat.table(f.linkTable!)
+    if (!target.limit) continue
+    const same = id === undefined ? 'false' : `exists (select from ${cat.ref(table)} r where r.${quote(table.primaryKey!)}::text = $2 and r.${quote(name)}::text = $1)`
+    const { rows: [r] } = await db.query<{ ok: boolean }>(
+      `select exists (select from ${cat.ref(target)} l where l.${quote(target.primaryKey!)}::text = $1) or ${same} as ok`, [String(value), ...(id === undefined ? [] : [id])])
+    if (!r!.ok) throw new UserError('這筆資料和其他表格的連結有衝突：連結的對象不存在，或還有資料連到它。', 409)
+  }
+}
+
+/**
+ * 「客戶是甲」這種限制用名稱判斷。能改客戶名稱的人，把乙改成甲就看得到乙的訂單，
+ * 所以決定自己看得到什麼的名稱，自己不能改。
+ */
+function checkDeciding(cat: Catalog, table: Table, values: Record<string, CellValue>) {
+  if (table.labelField === null || !(table.labelField in values)) return
+  const by = cat.tables.find((t) => t.limit?.filters.some((f) => t.fields.some((x) => x.name === f.field && x.linkTable === table.name)))
+  if (by) throw new UserError(`「${table.labelField}」決定你看得到「${by.name}」的哪些資料，所以你不能修改。請管理者處理。`, 403)
+}
+
 export async function insertRow(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>): Promise<Row> {
   const pk = writable(table)
   // 沒有權限時每一欄都不能改，要先說明原因，不能說成是自動產生的。
   if (!table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
   const cells = prepare(cat, table, { ...values, ...withinLimit(table, values) })
+  await checkLinks(db, cat, table, values)
   const body = cells.length
     ? `(${cells.map((c) => c.column).join(', ')}) values (${cells.map((c, i) => c.param(i + 1)).join(', ')})`
     : 'default values'
@@ -494,6 +553,8 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
 export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<Row> {
   const pk = writable(table)
   const cells = prepare(cat, table, values)
+  checkDeciding(cat, table, values)
+  await checkLinks(db, cat, table, values, id)
   if (!cells.length) {
     if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
     await saveLinks(db, cat, table, id, values)
@@ -514,8 +575,8 @@ export async function linkChoices(db: Db, cat: Catalog, table: Table, search: st
   const label = labelOf(table, 'l')
   const { rows } = await db.query<{ id: string; label: string | null }>(
     `select l.${quote(pk)}::text as id, ${label} as label from ${cat.ref(table)} l
-      where $1 = '' or ${label} ilike $2 order by ${label} nulls last, l.${quote(pk)} limit 50`,
-    [search, likePattern(search)])
+      where $1 = '' or ${label} ilike $2 order by lower(btrim(${label})) = lower($1) desc nulls last, ${label} nulls last, l.${quote(pk)} limit 50`,
+    [search.trim(), likePattern(search.trim())])
   return rows
 }
 
@@ -526,7 +587,7 @@ export async function backlinks(db: Db, cat: Catalog, table: Table, id: string):
     if (!source.primaryKey) continue
     const { rows } = await db.query<{ id: string; label: string | null; total: string }>(
       `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total
-         from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} limit 20`, [id])
+         from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} desc limit 20`, [id])
     result.push({
       table: source.name, field: field.name, total: Number(rows[0]?.total ?? 0),
       rows: rows.map((r) => ({ id: r.id, label: r.label })),
