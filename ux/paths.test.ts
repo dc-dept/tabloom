@@ -220,6 +220,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('有 1 筆和別人的時段重疊').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-overlap.png` })
     await p.click('到表格上看這 2 筆')
+    await p.page.getByText('共 2 筆').waitFor()
     await p.click(p.page.getByLabel('打開「面試」'))
     await p.fill(p.page.locator('.panel').getByLabel(/開始時間/), '2026-12-29T16:00'); await p.fill(p.page.locator('.panel').getByLabel(/結束時間/), '2026-12-29T17:00')
     await p.click('儲存')
@@ -227,7 +228,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await open()
     await p.click('開始擋下')
     await p.page.getByText('已開始檢查').waitFor()
-    await p.page.getByRole('gridcell', { name: '2026/12/29 16:00' }).waitFor()
+    await p.page.getByRole('gridcell', { name: '2026/12/29 17:00' }).waitFor()
     // 打開一筆改成撞期的時間，會說和誰衝突。
     await p.page.getByLabel('打開「面試」').click()
     await p.page.locator('.panel').getByLabel(/開始時間/).fill('2026-12-29T15:00')
