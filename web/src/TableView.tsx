@@ -542,7 +542,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           </div>}
           {dirty && !layout?.page && (
             <span className="draft">
-              {shared && '這樣的畫面要常用嗎？'}
+              {shared && <span title="資料改了就已經存好，這裡存的只是畫面的樣子，例如篩選與顏色">{layout ? '資料都已存好。' : ''}這樣的畫面要常用嗎？</span>}
               {shared && view && <button onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」，大家看到的都是這個樣子`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」，大家都會看到</button>}
               {shared && <button className="link" onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '存成常用畫面'}</button>}
               <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>放棄這些調整</button>
@@ -598,6 +598,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         {layout && (layout.free !== undefined || by && layout.kinds.includes(by.kind) ? (
           <AddOption value={table.can.alter ? addOption : null}>
             <layout.component onConfig={(patch) => (layout.page ? editPage(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} onVisit={(name, v) => go(db, name, v)}
+              onShare={(patch) => { if (!view || !shared || dirty) return change({ ...config, ...patch }); api.updateView(view.id, { config: { ...saved, ...arrangement, ...patch } }).then(reload).then(() => say(`已存在「${view.name}」，大家看到的都是這樣`, false), fail) }}
               onNewField={table.can.alter ? async (field) => { try { const { name } = await api.addField(table.name, field); await reload(); return name } catch (e) { fail(e as Error); return null } } : null}
               onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
               onOpen={(row) => setPanel({ row })} onAdd={(preset) => setPanel({ row: null, preset })}

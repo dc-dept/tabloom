@@ -195,6 +195,8 @@ export function Timeline(props: LayoutProps) {
     void onEdit!(table, { update: [{ id: then.row.id!, values: { [wait!.name]: wait!.kind === 'links' ? [...list.map((x) => x.row.id!), first.row.id!].join('\n') : first.row.id! } }] }, `「${b}」要等「${a}」做完`)
   }
   const [said, setSaid] = useState('')
+  /** 先後是工作內容的一部分，標了就讓大家都看到，不必再存一次畫面。 */
+  const share = (patch: TimelineConfig) => (props.onShare ? props.onShare({ timeline: { ...saved, ...patch } }) : set(patch))
   const canJoin = !!wait && !wait.readonly && table.can.update && !!onEdit && !phone && !props.paper
   const startJoin = (e: React.PointerEvent, b: Bar) => {
     if (e.button !== 0) return
@@ -332,10 +334,10 @@ export function Timeline(props: LayoutProps) {
           </label>
           {(ownLinks.length > 0 || props.onNewField) && <label>先後順序
             <select value={wait?.name ?? ''} onChange={(e) => {
-              if (e.target.value !== NEW_WAIT) return set({ wait: e.target.value || undefined })
+              if (e.target.value !== NEW_WAIT) return void share({ wait: e.target.value || undefined })
               let name = '要等哪幾件'
               for (let n = 2; table.fields.some((f) => f.name === name); n++) name = `要等哪幾件 ${n}`
-              void props.onNewField!({ name, kind: 'links', linkTable: table.name }).then((made) => { if (made) set({ wait: made }) })
+              void props.onNewField!({ name, kind: 'links', linkTable: table.name }).then((made) => { if (made) share({ wait: made }) })
             }}>
               <option value="">不標</option>
               {ownLinks.map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}

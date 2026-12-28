@@ -238,10 +238,11 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
       {open && (
         <ul ref={list} style={fixedAt} className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
           {error && <li className="hint error">{error}</li>}
-          {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
           {items.map((c, i) => <li key={c.id} aria-selected={i === at} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}
           {create && <li aria-selected={at === items.length} className="create" onClick={add}>{create.label}</li>}
           {hint && !search && items.length > 0 && <li className="hint">{hint}</li>}
+          {/* 放在最後面：打開選單就按，不會不小心清成空白。 */}
+          {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
           {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => (document.activeElement as HTMLElement).blur()}>完成</button></li>}
           {note && !search && <li className="note create" onClick={note.run}>{note.text}</li>}
           {choices && !items.length && empty && !create && <li className="hint">{empty}</li>}

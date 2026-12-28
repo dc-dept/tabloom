@@ -284,6 +284,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
               {legend}
               {how}
               {drawing}
+              {measured && stackable && !cross && !years && chart.shape !== 'pie' && slots.length > 1 && <p className="compared">合計 <strong>{text(add(slots.map((s) => s.total)))}</strong></p>}
             </div>
             {shown.length < slots.length && <p><button className="link" onClick={() => setAll(true)}>再顯示 {slots.length - shown.length} 組</button></p>}
             {cross && !stackable && current.splits.length > series.length && chart.split && <p className="notice warn">「{chart.split}」有 {current.splits.length} 種，只列出 {series.length} 種。用篩選縮小範圍。</p>}

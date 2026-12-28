@@ -7,6 +7,7 @@ import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, pointAt, type HelpAction } from './Help.tsx'
 import { arrive, forgetAll, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
+import { PlanDialog } from './PlanDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { MyEmail } from './marks.ts'
 import { go, lastView, linkTo, rememberView, usePlace } from './place.ts'
@@ -53,7 +54,7 @@ export function App() {
   return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'rename' | 'remove' | 'users' | 'newTable' | 'import'
+type Modal = 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import'
 
 function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -262,8 +263,9 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           arrive(id!, name, undo ?? null, [what, ...linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].join('，'))
           await reload(); setImported(imported + 1); go(id, name)
         }} />}
+        {modal === 'plan' && <PlanDialog tables={current?.tables ?? []} onClose={close} onCreated={async (name, view) => { await reload(); go(id, name, view) }} />}
         {modal === 'newTable' && (
-          <NewTableDialog db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close} onExample={() => { close(); setPasting({ from: null, example: true }) }}
+          <NewTableDialog onPlan={() => setModal('plan')} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close} onExample={() => { close(); setPasting({ from: null, example: true }) }}
             onCreate={async (name, fields, hiddenFrom) => { const t = await api!.createTable(name, fields, hiddenFrom); await reload(); go(id, t.name) }} />
         )}
       </div>

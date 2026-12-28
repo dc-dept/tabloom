@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { CellValue, ChartPick, Field, Filter, Row, Table } from '../../shared/types.ts'
-import { rowTitle } from './format.ts'
+import { display, rowTitle } from './format.ts'
 import { Cell } from './Grid.tsx'
 import { useRows, type Edit, type LayoutProps } from './layout.ts'
 import { isComposing } from './ui.tsx'
@@ -11,22 +11,32 @@ const STEP = 20
 /** 這張表的內容可以在圖或報告上改。 */
 export const canEditHere = (table: Table) => table.can.update && !!table.primaryKey
 
+/** 沒有名稱的（例如每月計畫）用日期說是哪一筆。 */
+export function nameOf(table: Table, row: Row) {
+  const label = table.fields.find((f) => f.name === table.labelField)
+  if (label && !label.primaryKey && display(label, row)) return rowTitle(table.labelField, row)
+  const day = table.fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && display(f, row))
+  return day ? display(day, row) : rowTitle(table.labelField, row)
+}
+
 /** 點一下就能改的一格：選好、按 Enter 或點別的地方就存，按 Esc 不改。 */
 export function EditCell({ table, field, row, mark, onEdit }: { table: Table; field: Field; row: Row; mark?: number; onEdit: Edit }) {
   const [draft, setDraft] = useState<{ value: CellValue; label: string | null } | null>(null)
   const done = useRef(false)
   if (field.readonly || field.primaryKey) return <span className="edit-fixed" title="這一格是自動算出來的，不能直接改"><Cell field={field} row={row} terms={[]} due={false} mark={mark} /></span>
   const was = row.values[field.name] ?? null
-  const finish = (save: boolean, value = draft?.value ?? null) => {
+  const finish = (save: boolean, value = draft?.value ?? null, label = draft?.label ?? null) => {
     if (done.current) return
     done.current = true
     setDraft(null)
     const next = value === '' ? null : value
-    if (save && String(next ?? '') !== String(was ?? '')) void onEdit(table, { update: [{ id: row.id!, values: { [field.name]: next } }] }, `已把「${rowTitle(table.labelField, row)}」的「${field.name}」改好，圖和數字也跟著更新了`)
+    if (!save || String(next ?? '') === String(was ?? '')) return
+    const [old, now] = [row, { ...row, values: { ...row.values, [field.name]: next }, labels: { ...row.labels, [field.name]: label } }].map((r) => (field.kind === 'checkbox' ? (r.values[field.name] ? '勾選' : '沒有勾選') : display(field, r).replaceAll('\n', '、').slice(0, 30) || '空白'))
+    void onEdit(table, { update: [{ id: row.id!, values: { [field.name]: next } }] }, `「${nameOf(table, row)}」的「${field.name}」從 ${old} 改成 ${now}`)
   }
   if (!draft) {
     return (
-      <button className="edit-cell" aria-label={`改「${rowTitle(table.labelField, row)}」的「${field.name}」`} onClick={(e) => {
+      <button className="edit-cell" aria-label={`改「${nameOf(table, row)}」的「${field.name}」`} onClick={(e) => {
         e.stopPropagation()
         done.current = false
         if (field.kind === 'checkbox') return finish(true, was !== true)
@@ -43,7 +53,7 @@ export function EditCell({ table, field, row, mark, onEdit }: { table: Table; fi
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false) } else if (e.key === 'Enter' && !(field.kind === 'longtext' && e.shiftKey)) { e.preventDefault(); finish(true) }
         }}>
         <ValueInput field={field} value={draft.value} label={draft.label} autoFocus onChange={(value, label = null) => {
-          if (['link', 'select', 'person'].includes(field.kind)) finish(true, value)
+          if (['link', 'select', 'person'].includes(field.kind)) finish(true, value, label)
           else setDraft({ value, label })
         }} />
       </div>
