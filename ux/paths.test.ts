@@ -194,6 +194,41 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByLabel('打開「門市庫存盤點」').click(); await p.page.getByRole('button', { name: '刪除這筆' }).click()
     await expect.poll(() => badge.textContent()).toBe('0')
   },
+  async 查窗口(p) {
+    await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
+    await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()
+    // 只能看的人不該看到改不了的東西。
+    for (const name of ['＋ 看板、日曆、表單', '↶ 復原', '提醒', '＋ 新增欄位']) expect(await p.page.getByText(name).count()).toBe(0)
+    await p.fill('搜尋這張表', '林 影印機')
+    await p.page.getByText('共 1 筆').waitFor()
+    await p.page.locator('mark', { hasText: '影印機' }).waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-find.png` })
+    await p.click(p.cell(0, 0))
+    await p.page.getByText('機身背面的序號').last().waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-found.png` })
+    p.answer = await p.page.locator('.panel').innerText()
+    // 找不到時要說明，並能一下回到全部。
+    await p.page.getByLabel('搜尋這張表').fill('不存在的廠商')
+    await p.page.getByRole('button', { name: '清除搜尋' }).click()
+    await p.page.getByText('共 230 筆').waitFor()
+  },
+  async 手機查窗口(p) {
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-phone0.png` })
+    await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
+    await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()
+    await p.fill('搜尋這張表', '林 影印機')
+    await p.page.getByText('共 1 筆').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-phone1.png` })
+    await p.click(p.cell(0, 0))
+    expect(await p.page.locator('.panel a').getAttribute('href')).toBe('tel:0229991234')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-phone2.png` })
+    p.answer = await p.page.locator('.panel').innerText()
+    // 從別的表也回得到清單。
+    await p.page.getByLabel('關閉', { exact: true }).click()
+    await p.page.getByRole('button', { name: '☰ 所有表格' }).click()
+    await p.page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await p.page.getByRole('heading', { name: '客戶' }).waitFor()
+  },
 }
 
 let browser: Browser
@@ -205,7 +240,7 @@ for (const task of TASKS) {
   test(task.id, { timeout: 30_000 }, async () => {
     const world = await newWorld()
     await task.before?.(world.call)
-    const page = await world.open(browser)
+    const page = await world.open(browser, task)
     try {
       page.setDefaultTimeout(5000)
       if (task.clipboard) await page.evaluate((t) => navigator.clipboard.writeText(t), task.clipboard)

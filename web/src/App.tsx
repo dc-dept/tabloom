@@ -42,6 +42,9 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
+  // 手機放不下側欄：還沒選表格時先顯示清單，選好就收起來。
+  const [listOpen, setListOpen] = useState(!place.table)
+  useEffect(() => { if (place.table) setListOpen(false) }, [place])
   const close = () => setModal(null)
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
@@ -77,8 +80,9 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   return (
     <ApiContext value={api}>
       <div className="app">
-        <nav className="sidebar" aria-label="資料庫與表格">
-          <div className="brand"><Logo /> tabloom</div>
+        <div className="topbar"><button onClick={() => setListOpen(true)}>☰ 所有表格</button></div>
+        <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen}>
+          <div className="brand"><Logo /> tabloom{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
           {database && (
             <div className="database anchor">
               <select aria-label="資料庫" value={id} onChange={(e) => go(e.target.value)}>
@@ -96,11 +100,11 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
               )}
             </div>
           )}
-          {current && <Reminders contents={current} current={view?.id} onOpen={(r) => go(id, r.table, r.view)} />}
+          {current && <Reminders contents={current} current={view?.id} onOpen={(r) => { setListOpen(false); go(id, r.table, r.view) }} />}
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table ? 'page' : undefined} onClick={() => go(id, t.name, lastView(id!, t.name))}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table ? 'page' : undefined} onClick={() => { setListOpen(false); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
               </li>
             ))}
           </ul>

@@ -71,11 +71,13 @@ export const fromLocalInput = (s: string) => {
   return s && !Number.isNaN(d.getTime()) ? d.toISOString() : ''
 }
 
-/** 整格是網址或 Email 時，回傳可以打開的連結。 */
+/** 整格是網址、Email 或電話時，回傳可以打開的連結。 */
 export function linkOf(field: Field, v: CellValue | undefined): string | null {
   if (field.kind !== 'text' && field.kind !== 'longtext' || typeof v !== 'string') return null
   const t = v.trim()
   if (/^(https?:\/\/|www\.)[^\s]+$/i.test(t)) return /^www\./i.test(t) ? `https://${t}` : t
+  // 編號也常是一串數字，欄位名稱說是電話才算。
+  if (/電話|手機|行動/.test(field.name) && /^\+?[\d\s()-]{7,}$/.test(t)) return `tel:${t.replace(/[^\d+]/g, '')}`
   return /^[^\s@:/?]+@[^\s@:/?]+\.[^\s@:/?]+$/.test(t) ? `mailto:${t}` : null
 }
 

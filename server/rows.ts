@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { OPS, opNeedsValue, splitMulti, totalsFor, type Backlink, type CellValue, type Clock, type Field, type Filter, type Group, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { OPS, opNeedsValue, searchTerms, splitMulti, totalsFor, type Backlink, type CellValue, type Clock, type Field, type Filter, type Group, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -152,9 +152,9 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   const conditions = q.filters.map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   const where = (q.within ?? []).map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
-  if (q.search) {
-    const pattern = params.add(likePattern(q.search))
-    const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
+  const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
+  for (const term of searchTerms(q.search)) {
+    const pattern = params.add(likePattern(term))
     where.push(searchable.length ? `(${searchable.map((f) => `${textExpr(cat, f)} ilike ${pattern}`).join(' or ')})` : 'false')
   }
   const from = `from ${cat.ref(table)} r ${where.length ? `where ${where.join(' and ')}` : ''}`
