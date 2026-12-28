@@ -21,11 +21,12 @@
 - 給其他程式的帳號（`tabloom.accounts`、`roles.ts`、`AccountsDialog.tsx`）：密碼只顯示一次、不保存，可以更換。直接寫入不經過 tabloom，沒有修改紀錄。
 - 貼上資料（`PasteView.tsx`、`server/compare.ts`、`shared/match.ts`）：建議放進哪張表，逐筆分出新增、修改、一樣與很像的，寫入時走 `/paste`。空白不蓋掉原本的內容，比對後被別人改過的列會跳過（`expect`）。同一筆的判斷和匯入共用 `sameKey` 與 `KEY_NAME`，另外支援由好幾個欄位組成的唯一規則。目前不用 AI，一段文章拆不出欄位；要不要用 AI、用哪個模型由使用者決定。
 - 分組可以分兩層、收合、只看數字（`rows.ts` 的 `listGroups`）：分頁時展開的組占它的筆數，收合的組占一列（`items`）。「只看數字」存在檢視裡，個別展開或收合只影響自己的畫面。
+- 每個人看到不同的資料（`server/limits.ts`、`LimitDialog.tsx`、`Filters.tsx`）：用 PostgreSQL 的資料列權限（RLS）。受限制的表格有一條所有人適用的 `tabloom_everyone`，再替每個受限制的角色加一條只會縮小範圍的 `tabloom_rows_…`；最後一個限制移除時，表格恢復原狀。條件也存在 `tabloom.limits`，畫面才顯示得出來。只適用於 tabloom 建立帳號的同事。
 - 開發閉環：`ux/` 的新手任務、最短路徑測試與盲測工具。
 
 ## 進行中
 
-- 每個人看到不同的資料（PostgreSQL 的 RLS，管理者替每位同事設定條件）：分支 `claude/project-thread-nvfa9m`。會改設定資料庫。
+- 自動計算（PostgreSQL 的 generated column）：分支 `claude/project-thread-nvfa9m`。
 
 ## 接下來
 

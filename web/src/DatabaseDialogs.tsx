@@ -156,7 +156,7 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
                 <>
                 <button className={m.limits.some((l) => !l.active) ? 'link danger-text' : 'link'} aria-label={`${m.email} 看得到哪些資料`}
                   title={m.limits.map((l) => l.table).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
-                  {m.limits.some((l) => !l.active) ? '限制已失效' : m.limits.length ? '看得到部分資料' : '看得到全部'}
+                  {m.limits.some((l) => !l.active) ? '限制已失效，重新設定' : `${m.limits.length ? '看得到部分資料' : '看得到全部'}（更改）`}
                 </button>
                 <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => void change(m.userId, e.target.value as Access)}>
                   {Object.entries(ACCESS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
@@ -227,6 +227,7 @@ export function UsersDialog({ me, company, onClose }: { me: Me; company: boolean
 
   return (
     <Dialog title="使用者" onClose={onClose}>
+      <p className="hint">這裡管理誰能登入。誰看得到、改得了哪些資料，在左邊的「邀請同事、設定權限」。</p>
       <ul className="people">
         {users.map((u) => (
           <li key={u.id}>

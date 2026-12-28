@@ -95,5 +95,5 @@ export async function renameLimitValues(tx: pg.PoolClient, cat: Catalog, table: 
 /** 條件用到的欄位不能刪除或換類型，否則限制會跟著消失。 */
 export async function checkUnlimited(cat: Catalog, table: Table, field: string) {
   const who = (await cat.meta.limits(table.name)).filter((l) => l.limit.filters.some((f) => f.field === field)).map((l) => l.email)
-  if (who.length) throw new UserError(`「${field}」用來決定 ${who.join('、')} 看得到哪些資料。請先到「邀請與管理同事」改掉條件。`, 409)
+  if (who.length) throw new UserError(`「${field}」用來決定 ${who.join('、')} 看得到哪些資料。請先到「邀請同事、設定權限」改掉條件。`, 409)
 }

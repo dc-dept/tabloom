@@ -102,7 +102,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('已把「會員系統更新」移到「進行中」').waitFor()
   },
   async 分享給同事(p) {
-    await p.click('＋ 邀請同事')
+    await p.click('＋ 邀請同事、設定權限')
     await p.type('mei@example.com')
     await p.click('邀請')
     await p.click('複製')
@@ -243,7 +243,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     p.answer = await p.page.evaluate(() => navigator.clipboard.readText())
   },
   async 只看業務部(p) {
-    await p.click('＋ 邀請同事')
+    await p.click('＋ 邀請同事、設定權限')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-members.png` })
     await p.click(p.page.getByLabel('mei@example.com 看得到哪些資料'))
     await p.choose('哪一張表', '通訊錄')
