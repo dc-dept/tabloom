@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { type Advice, type Split, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
+import { type Advice, type Split, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined } from './Advice.tsx'
 import { CHANGED, useApi } from './api.ts'
 import { clean } from './config.ts'
@@ -11,7 +11,7 @@ import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { closeGains, gainsClosed, gainsOf, type Gain, type GainAction } from './gains.ts'
 import { Grid } from './Grid.tsx'
-import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory } from './history.ts'
+import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
@@ -80,7 +80,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string } | null>(null)
-  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
+  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const next = doneText(table)
@@ -312,11 +312,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     api.insert(table.name, copy).then((created) => { history.record({ remove: [created.id!] }); say(`已再製「${rowTitle(table.labelField, row)}」，放在最後面${blank.size ? `；${[...blank].map((n) => `「${n}」`).join('、')}不能重複，先留白` : ''}`); refresh() }, fail)
   }
 
-  const step = (run: () => Promise<ChangeResult | null>) => {
+  const step = (run: () => Promise<Stepped | null>) => {
     // 等前面的修改都存好，才知道要還原哪一個。
     queue.last = queue.last.then(run).then((result) => {
-      setNotice(null)
+      setNotice(result?.undone && !result.skipped ? { text: `已復原：${result.undone}`, undo: false, redo: true } : null)
       setError(result?.skipped ? `有 ${result.skipped} 筆後來又被改過，保留現在的內容。` : '')
+      // 打開著的那一筆也要換成復原後的內容。
+      setPanel((p) => { const row = p?.row && result?.rows.find((r) => r.id === p.row!.id); return row ? { ...p, row } : p })
       refresh()
     }, fail)
   }
@@ -687,6 +689,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           ? <button className="link" onClick={() => { const back = notice.undo as () => Promise<unknown>; setNotice(null); back().then(reload).catch((e: Error) => setError(e.message)) }}>復原</button>
           : notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
           {notice.review && <button className="link" onClick={() => { setNotice(null); setModal({ type: 'recent' }) }}>只改回其中幾筆</button>}
+          {notice.redo && redo && <button className="link" onClick={() => step(redo)}>不要復原</button>}
           {notice.also && <button className="link" onClick={() => { const { update, done } = notice.also!; setNotice(null); history.apply({ update }).then(() => { say(done); refresh() }, fail) }}>{notice.also.text}</button>}
           {notice.next && ('href' in notice.next ? <a className="link" href={notice.next.href}>{notice.next.text}</a>
             : <button className="link" onClick={() => { const { run } = notice.next as { run: () => Promise<void> }; setNotice(null); run().catch(fail) }}>{notice.next.text}</button>)}
