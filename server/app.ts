@@ -36,7 +36,7 @@ const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxIte
 /** 一列一列的文字，來自貼上或匯入的內容。 */
 const cells = (max: number) => list({ type: 'array', maxItems: 200, items: { type: 'string' } }, max)
 
-const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'link'] }
+const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'link', 'links'] }
 const filters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
 const access = { type: 'string', enum: ['view', 'edit'] }

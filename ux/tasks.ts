@@ -444,6 +444,21 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '挑好幾位',
+    goal: '每個「專案」都有好幾位同仁一起做，名單在「同仁」那張表。請在「專案」記下有誰參與，名字要從「同仁」挑選，不要自己打字。設定好之後，記下「會員系統更新」由林小安和陳大文參與。',
+    limit: 13,
+    async before(call) {
+      await call('POST', '/tables', { name: '同仁', fields: [{ name: '姓名', kind: 'text' }, { name: '部門', kind: 'text' }] })
+      for (const [姓名, 部門] of [['林小安', '資訊'], ['王雅婷', '行政'], ['陳大文', '資訊'], ['張志明', '業務'], ['李美玲', '行政']]) await call('POST', '/tables/同仁/rows', { values: { 姓名, 部門 } })
+    },
+    async check(db) {
+      const { rows: [f] } = await db.query<{ via: string }>(`select options ->> 'via' as via from tabloom.fields where table_name = '專案' and kind = 'links'`)
+      if (!f) return '專案上沒有可以挑好幾位的欄位'
+      const { rows } = await db.query<{ who: string }>(`select string_agg(t."姓名", '、' order by t.id) as who from "${f.via}" v join "同仁" t on t.id = v."同仁" join "專案" p on p.id = v."專案" where p."名稱" = '會員系統更新'`)
+      return unless(rows[0]!.who === '林小安、陳大文', `會員系統更新的參與者是：${rows[0]!.who ?? '沒有'}`)
+    },
+  },
+  {
     id: '擋重複',
     goal: '「客戶」裡有人把同一家公司登記了兩次。以後同樣名稱的客戶不能再登記第二次，請讓這個工具自己擋下來。原本重複的那兩筆，留下有寫聯絡人的，另一筆不要了。',
     limit: 9,

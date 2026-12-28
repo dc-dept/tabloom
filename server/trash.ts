@@ -17,6 +17,8 @@ interface Payload {
   columns: { attnum: number; name: string }[]
   /** 刪除時會被清成空白的連結。 */
   links: { table: number; attnum: number; ids: string[] }[]
+  /** 連到好幾筆的配對；mine 是這筆資料在配對表格的哪一欄。 */
+  pairs?: { table: number; mine: 'from' | 'to'; ids: string[] }[]
 }
 
 /**
@@ -54,7 +56,7 @@ export class Trash {
     const columns = [...await columnNames(tx, cat.ref(table))].map(([attnum, name]) => ({ attnum, name }))
     const links = new Map<string, Payload['links']>(found.map((f) => [f.id, []]))
     for (const { table: source, field } of cat.incomingLinks(table.name)) {
-      if (!source.primaryKey) continue
+      if (!source.primaryKey || field.via) continue
       const { rows } = await tx.query<{ id: string; ids: string[] }>(
         `select l.${quote(field.name)}::text as id, array_agg(l.${quote(source.primaryKey)}::text) as ids
            from ${cat.ref(source)} l where l.${quote(field.name)} = ${key} group by 1`, [ids])
@@ -64,9 +66,17 @@ export class Trash {
       for (const r of rows) links.get(r.id)?.push({ table: oid, attnum, ids: r.ids })
     }
 
+    const pairs = new Map<string, NonNullable<Payload['pairs']>>(found.map((f) => [f.id, []]))
+    for (const side of pairings(cat, table)) {
+      const { rows } = await tx.query<{ id: string; ids: string[] }>(
+        `select ${side.own}::text as id, array_agg(${side.other}::text) as ids from ${cat.ref(side.via)} where ${side.own} = ${key} group by 1`, [ids])
+      const oid = await tableOid(tx, cat, side.via)
+      for (const r of rows) pairs.get(r.id)?.push({ table: oid, mine: side.mine, ids: r.ids })
+    }
+
     // 先存好再刪除：萬一中途失敗，最多是多一筆可以復原的紀錄，不會兩邊都沒有。
     const payloads = found.map((f) => {
-      const payload: Payload = { label: f.label, row: f.row, columns, links: links.get(f.id)! }
+      const payload: Payload = { label: f.label, row: f.row, columns, links: links.get(f.id)!, pairs: pairs.get(f.id)! }
       return this.#secrets.encrypt(JSON.stringify(payload), `${owner.database}/${owner.user}`)
     })
     const { rows: saved } = await this.#db.query<{ id: string }>(
@@ -138,24 +148,46 @@ export class Trash {
 
     // 只補回現在還是空白的連結；刪除後改連到別筆的保留新的。
     const pkColumn = [...current].find(([, name]) => name === table.primaryKey)![0]
+    const idOf = (p: Payload) => String(JSON.parse(p.row)[p.columns.find((c) => c.attnum === pkColumn)!.name])
     for (const { table: source, field } of cat.incomingLinks(table.name)) {
-      if (field.readonly || !source.can.update || !source.primaryKey) continue
+      if (field.via || field.readonly || !source.can.update || !source.primaryKey) continue
       const oid = await tableOid(tx, cat, source)
       const attnum = [...await columnNames(tx, cat.ref(source))].find(([, name]) => name === field.name)?.[0]
       const pairs = payloads.flatMap((p) => {
-        const id = String(JSON.parse(p.row)[p.columns.find((c) => c.attnum === pkColumn)!.name])
-        return p.links.filter((l) => l.table === oid && l.attnum === attnum).flatMap((l) => l.ids.map((from) => [from, id] as const))
+        return p.links.filter((l) => l.table === oid && l.attnum === attnum).flatMap((l) => l.ids.map((from) => [from, idOf(p)] as const))
       })
       if (!pairs.length) continue
       await tx.query(
         `update ${cat.ref(source)} s set ${quote(field.name)} = l.id from unnest($1::text[], $2::text[]::${field.pgType}[]) as l(source, id)
           where s.${quote(field.name)} is null and s.${quote(source.primaryKey)}::text = l.source`, [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
     }
+    for (const side of pairings(cat, table)) {
+      if (!side.writable) continue
+      const oid = await tableOid(tx, cat, side.via)
+      const pairs = payloads.flatMap((p) => (p.pairs ?? []).filter((x) => x.table === oid && x.mine === side.mine)
+        .flatMap((x) => x.ids.map((other) => [idOf(p), other] as const)))
+      if (!pairs.length) continue
+      // 對方後來也被刪除的就不接回去。
+      await tx.query(
+        `insert into ${cat.ref(side.via)} (${side.own}, ${side.other})
+         select a::${cat.field(table, table.primaryKey!).pgType}, l.${side.otherKey} from unnest($1::text[], $2::text[]) as u(a, b) join ${cat.ref(side.target)} l on l.${side.otherKey}::text = u.b on conflict do nothing`,
+        [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
+    }
     return restored.map((r) => r.id)
   }
 }
 
-export async function tableOid(db: Db, cat: Catalog, table: Table) {
+/** 和這張表有關的配對表格；連到自己的欄位，兩邊各算一次。 */
+const pairings = (cat: Catalog, table: Table) => cat.tables.flatMap((source) => source.fields.flatMap(({ via, linkTable, readonly }) => {
+  if (!via) return []
+  const [from, to] = [quote(via.from), quote(via.to)]
+  const side = (mine: 'from' | 'to', target: Table) => ({
+    via: via.table, mine, own: mine === 'from' ? from : to, other: mine === 'from' ? to : from, target, otherKey: quote(target.primaryKey!), writable: !readonly,
+  })
+  return [...(source === table ? [side('from', cat.table(linkTable!))] : []), ...(linkTable === table.name ? [side('to', source)] : [])]
+}))
+
+export async function tableOid(db: Db, cat: Catalog, table: Table | string) {
   const { rows } = await db.query<{ oid: string }>('select $1::regclass::oid::text as oid', [cat.ref(table)])
   return Number(rows[0]!.oid)
 }

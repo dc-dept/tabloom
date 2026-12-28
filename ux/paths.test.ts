@@ -300,6 +300,20 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByRole('button', { name: '儲存' }).click()
     await expect.poll(() => p.page.getByRole('gridcell', { name: '2026/12/15' }).count()).toBe(0)
   },
+  async 挑好幾位(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.click('＋ 新增欄位'); await p.type('參與同仁'); await p.choose('類型', 'links'); await p.choose('從哪張表挑選', '同仁')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-links.png` })
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByRole('columnheader', { name: '參與同仁' }).waitFor()
+    const cell = p.page.locator('tr', { hasText: '會員系統更新' }).locator('td[data-kind=links]')
+    await p.click(cell); await p.click(cell.locator('.arrow'))
+    for (const name of ['陳大文', '林小安']) await p.click(p.page.locator('.choices').getByText(name))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-links2.png` })
+    await p.click(p.page.locator('.choices').getByText('完成'))
+    await expect.poll(() => cell.locator('.linked').allTextContents()).toEqual(['林小安', '陳大文'])
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-links3.png` })
+  },
   async 查窗口(p) {
     await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
     await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()

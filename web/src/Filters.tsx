@@ -38,7 +38,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
             </select>
             {opNeedsValue(f.op) ? (
               // 連結是用名稱篩選，所以輸入文字就好。
-              <ValueInput field={f.op === 'within' ? { ...field, kind: 'number' } : field.kind === 'link' || field.kind === 'longtext' ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
+              <ValueInput field={f.op === 'within' ? { ...field, kind: 'number' } : ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
                 value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />
             ) : <span />}
             <button type="button" className="icon" aria-label="移除條件" onClick={() => set(filters.toSpliced(i, 1))}>✕</button>

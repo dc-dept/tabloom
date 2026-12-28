@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CellValue, Field, FieldEdit, HistoryEntry, Table } from '../../shared/types.ts'
+import { splitMulti, type CellValue, type Field, type FieldEdit, type HistoryEntry, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { display } from './format.ts'
 
@@ -8,7 +8,7 @@ const ACTION: Record<HistoryEntry['action'], string> = { insert: '新增了這�
 
 function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
   if (field.kind === 'checkbox') return v === true ? '已勾選' : '未勾選'
-  const label = v === null ? null : labels[String(v)] ?? null
+  const label = v === null ? null : field.via ? splitMulti(v).map((id) => labels[id] ?? '').join('\n') : labels[String(v)] ?? null
   return display(field, { id: null, values: { [field.name]: v }, labels: { [field.name]: label } }) || '空白'
 }
 

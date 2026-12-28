@@ -1,12 +1,12 @@
 import type pg from 'pg'
-import { normalizeCell } from '../shared/csv.ts'
-import { canMatch, MAX_CHANGES, splitMulti, type EditableKind, type Field, type ImportResult, type Table } from '../shared/types.ts'
+import { normalizeCell, splitCell } from '../shared/csv.ts'
+import { canMatch, MAX_CHANGES, sortIds, splitMulti, type EditableKind, type Field, type ImportResult, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
 import { quote } from './db.ts'
 import type { Entry } from './history.ts'
 import { UserError } from './errors.ts'
-import { labelOf } from './rows.ts'
+import { labelOf, valueExpr } from './rows.ts'
 import { addField, createTable } from './schema.ts'
 
 export interface ImportRequest {
@@ -31,14 +31,20 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
       if (same.length === 1) values[i] = same[0]!
     })
   }
-  if (f.kind === 'link') {
+  if (f.kind === 'link' || f.via) {
     const target = cat.table(f.linkTable!)
     const label = labelOf(target, 'l')
     const { rows } = await tx.query<{ label: string; id: string }>(
       `select ${label} as label, min(l.${quote(target.primaryKey!)}::text) as id from ${cat.ref(target)} l
-        where ${label} = any($1::text[]) group by 1 having count(*) = 1`, [[...new Set(values.filter((v) => v !== null))]])
+        where ${label} = any($1::text[]) group by 1 having count(*) = 1`, [[...new Set(values.flatMap((v) => (v === null ? [] : f.via ? [v, ...splitCell(v)] : [v])))]])
     const ids = new Map(rows.map((r) => [r.label, r.id]))
-    return values.map((v) => (v === null ? null : ids.get(v)))
+    return values.map((v) => {
+      if (v === null) return null
+      // 名稱裡本來就有頓號或逗號時，整格就是一筆。
+      if (!f.via || ids.has(v)) return ids.get(v)
+      const each = splitCell(v).map((name) => ids.get(name))
+      return each.every((id) => id !== undefined) ? sortIds(each).join('\n') : undefined
+    })
   }
   if (f.kind === 'person' || f.kind === 'select' && !f.fixedOptions) return values.map((v) => (v === null || f.options!.includes(v) ? v : undefined))
   if (f.kind === 'multi') return values.map((v) => (splitMulti(v).every((o) => f.options!.includes(o)) ? v : undefined))
@@ -109,13 +115,25 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
 /** 一句寫入全部，任何一筆不符合限制就全部不寫。回傳新增的編號；太多而不能一次復原時是 null。 */
 async function insertAll(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells, at: number[]): Promise<string[] | null> {
   if (!at.length) return []
+  // 連到好幾筆的內容要等資料有編號之後才能寫入。
+  const linked = fields.flatMap((f, i) => (f.via ? [{ via: f.via, column: columns[i]!, type: cat.field(cat.table(f.linkTable!), cat.table(f.linkTable!).primaryKey!).pgType }] : []))
+  if (linked.length) {
+    columns = columns.filter((_, i) => !fields[i]!.via)
+    fields = fields.filter((f) => !f.via)
+    if (!fields.length) throw new UserError('請至少再放進一個其他的欄位。')
+  }
   const { rows } = await tx.query<{ id: string }>(
     `insert into ${cat.ref(table)} (${fields.map((f) => quote(f.name)).join(', ')})
      select ${fields.map((f, i) => cast(f, `u.c${i}`)).join(', ')}
        from unnest(${fields.map((_, i) => `$${i + 1}::text[]`).join(', ')}) with ordinality as u(${fields.map((_, i) => `c${i}`).join(', ')}, n)
-      order by u.n ${table.primaryKey && at.length <= MAX_CHANGES ? `returning ${quote(table.primaryKey)}::text as id` : ''}`,
+      order by u.n ${table.primaryKey && (linked.length || at.length <= MAX_CHANGES) ? `returning ${quote(table.primaryKey)}::text as id` : ''}`,
     columns.map((col) => at.map((i) => col[i] ?? null)))
-  return rows.length ? rows.map((r) => r.id) : null
+  for (const { via, column, type } of linked) {
+    const pairs = at.flatMap((i, n) => splitMulti(column[i] ?? null).map((to) => [rows[n]!.id, to] as const))
+    await tx.query(`insert into ${cat.ref(via.table)} (${quote(via.from)}, ${quote(via.to)}) select * from unnest($1::text[]::${cat.field(table, table.primaryKey!).pgType}[], $2::text[]::${type}[])`,
+      [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
+  }
+  return rows.length && rows.length <= MAX_CHANGES ? rows.map((r) => r.id) : null
 }
 
 /** 依 key 欄位找出檔案的每一列對應到哪一筆，以及哪幾格不一樣。空白或格式不符的格子保留原本的內容，不算不一樣。 */
@@ -132,7 +150,7 @@ async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fields: F
   const differs = fields.map((f, i) => {
     // 只差大小寫或空白也算同一筆，不必為此更新。
     if (i === key) return 'false'
-    const old = `r.${quote(f.name)}`, now = cast(f, `u.c${i}`)
+    const old = valueExpr(cat, table, f), now = cast(f, `u.c${i}`)
     const differ = isText(f) ? `coalesce(${old}::text, '') <> coalesce(u.c${i}, '')` : f.kind === 'checkbox' ? `coalesce(${old}, false) <> coalesce(${now}, false)` : `${old} is distinct from ${now}`
     return `not u.b${i} and ${differ}`
   })
@@ -178,7 +196,7 @@ export async function importTable(tx: pg.PoolClient, cat: Catalog, spec: NewTabl
   let current = await reload()
   for (const [i, field] of spec.fields.entries()) {
     const kind = spec.kinds[i]!
-    if (kind === 'link') throw new UserError('連結欄位請在匯入後另外建立。')
+    if (kind === 'link' || kind === 'links') throw new UserError('連結欄位請在匯入後另外建立。')
     // 選項取自檔案裡的值。
     const options = kind === 'select' || kind === 'multi'
       ? [...new Set(spec.rows.flatMap((r) => { const v = normalizeCell(r[i] ?? '', kind); return kind === 'multi' ? splitMulti(v) : v ?? [] }))] : undefined

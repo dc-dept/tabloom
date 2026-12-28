@@ -57,7 +57,7 @@ export async function ensureSettings(db: Db) {
       name text not null,
       config jsonb not null
     );
-    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup'));
+    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links'));
     -- 帶出來與統計的欄位依建立的先後排列。
     alter table tabloom.fields add column if not exists id bigint generated always as identity;
     -- 公司帳號的身分。登入服務保證 subject 不會改變，email 則可能換人使用。

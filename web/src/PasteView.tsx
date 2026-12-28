@@ -148,7 +148,7 @@ function Create({ data, onClose, onDone }: { data: Data; onClose: () => void; on
               <th key={i}>
                 <input aria-label={`第 ${i + 1} 欄的名稱`} value={n} onChange={(e) => setNames(names.with(i, e.target.value))} />
                 <select aria-label={`「${n}」的類型`} value={kinds[i]} onChange={(e) => setKinds(kinds.with(i, e.target.value as EditableKind))}>
-                  {KINDS.filter((k) => k !== 'link').map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                  {KINDS.filter((k) => k !== 'link' && k !== 'links').map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
                 </select>
               </th>
             ))}</tr></thead>

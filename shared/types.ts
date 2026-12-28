@@ -2,6 +2,8 @@
 
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
+  /** 連到好幾筆：編號用換行隔開，和複選一樣。 */
+  | 'links'
   /** 認不得的 PostgreSQL 型別（json、陣列…）：以文字顯示，不能編輯。 */
   | 'other'
 
@@ -22,6 +24,8 @@ export interface Field {
   /** 選項來自 PostgreSQL enum，不能在這裡修改。 */
   fixedOptions?: boolean
   linkTable?: string
+  /** 連到好幾筆時，配對存在這張表；from 是這邊的編號，to 是對方的。 */
+  via?: { table: string; from: string; to: string }
   /** 由其他欄位算出來的。 */
   formula?: Formula
   /** 從連結對象帶出來的內容，只是顯示，資料仍然在對方的表格。 */
@@ -80,6 +84,11 @@ export function formulaText({ first, steps }: Formula, quote = (name: string) =>
 /** 複選是用換行隔開的選項；選項名稱不會有換行。 */
 export type CellValue = string | number | boolean | null
 export const splitMulti = (v: CellValue | undefined) => (v ? String(v).split('\n') : [])
+/** 同樣幾筆連結的寫法固定，比較與復原才不會出錯；順序和資料庫讀出來的相同。 */
+export const sortIds = (ids: string[]) => {
+  const numbers = ids.every((id) => /^-?\d+$/.test(id))
+  return [...new Set(ids)].sort((a, b) => (numbers ? (BigInt(a) < BigInt(b) ? -1 : 1) : a < b ? -1 : 1))
+}
 
 export type FilterOp =
   | 'contains' | 'notContains' | 'is' | 'isNot'
@@ -101,7 +110,7 @@ export const totalsFor = (kind: FieldKind): Total[] => [
 ]
 
 /** 可以用來分組的欄位；多行文字和精確的時間幾乎每筆都不同。 */
-export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'other'].includes(kind)
+export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'links', 'other'].includes(kind)
 
 /** 表格的排版。調整後直接存起來，不必按儲存。 */
 export interface Arrangement {
@@ -369,6 +378,7 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
   person: ['isMe', 'is', 'isNot', 'empty', 'notEmpty'],
   link: ['contains', 'notContains', 'empty', 'notEmpty'],
+  links: ['contains', 'notContains', 'empty', 'notEmpty'],
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
 }
 

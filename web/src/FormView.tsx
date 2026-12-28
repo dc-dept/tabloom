@@ -83,7 +83,7 @@ export function FormView({ table, view, onSubmit, onWithdraw }: {
                 <ValueInput id={id} field={f} value={values[f.name] ?? null} label={labels[f.name]}
                   onChange={(v, label) => {
                     setValues((all) => ({ ...all, [f.name]: v }))
-                    if (f.kind === 'link') setLabels((all) => ({ ...all, [f.name]: label ?? null }))
+                    if (f.linkTable) setLabels((all) => ({ ...all, [f.name]: label ?? null }))
                   }} />
                 {problem && <p className="error" role="alert">{problem}</p>}
               </div>

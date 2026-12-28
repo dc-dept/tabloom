@@ -1,12 +1,12 @@
-import { formulaText, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Rollup, type Row, type Total } from '../../shared/types.ts'
+import { formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Rollup, type Row, type Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
-  datetime: '日期時間', select: '單選（從選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（從同事裡挑選）', link: '連結（從另一張表挑選）', other: '其他（唯讀）',
+  datetime: '日期時間', select: '單選（從選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（從同事裡挑選）', link: '連結（從另一張表挑一筆）', links: '多筆連結（從另一張表挑好幾筆）', other: '其他（唯讀）',
 }
 
 const KIND_ICON: Record<FieldKind, string> = {
-  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', link: '⇄', other: '…',
+  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', link: '⇄', links: '⇶', other: '…',
 }
 
 /** 不是自己填的欄位，用不同的符號與說明。 */
@@ -15,7 +15,7 @@ export const fieldText = (f: Field) => (f.formula ? `自動計算：${formulaTex
   : f.lookup ? `從「${f.lookup.link}」帶出來的「${f.lookup.field}」` : f.rollup ? rollupText(f.rollup, f.kind) : KIND_LABEL[f.kind])
 const rollupText = ({ table, total }: Rollup, kind: FieldKind) => (total ? `「${table}」裡「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡有幾筆`)
 
-export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link']
+export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link', 'links']
 
 const TEXT_OPS: Record<FilterOp, string> = {
   contains: '包含', notContains: '不包含', is: '是', isNot: '不是',
@@ -44,11 +44,18 @@ export const totalText = (field: Field, total: Total, value: string | null | und
 
 const dateTime = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 
+/** 連到的每一筆的名稱，和編號的順序相同。 */
+export const linkedNames = (field: Field, row: Row) => {
+  const names = splitMulti(row.labels[field.name])
+  return splitMulti(row.values[field.name]).map((id, i) => names[i] || `#${id}`)
+}
+
 export function display(field: Field, row: Row): string {
   const v = row.values[field.name]
   if (v === null || v === undefined) return ''
   switch (field.kind) {
     case 'link': return row.labels[field.name] || `#${v}`
+    case 'links': return linkedNames(field, row).join('、')
     case 'number': return groupDigits(String(v))
     case 'date': return String(v).replaceAll('-', '/')
     case 'datetime': {
