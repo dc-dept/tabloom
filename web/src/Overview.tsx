@@ -312,10 +312,11 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
           <thead><tr>{shown.map((f) => <th key={f.name} data-kind={f.kind} data-main={f.name === table.labelField || undefined}>{f.name}</th>)}</tr></thead>
           <tbody>{page.rows.slice(0, limit).map((row, i) => {
             const painted = paintRow(row)
-            return <tr key={row.id ?? i} onClick={onEdit ? undefined : open}>{shown.map((f) => { const { base, chip } = cellPaint(f, row, painted); return <td key={f.name} data-kind={f.kind} {...tint(base)}>{onEdit ? <EditCell table={table} field={f} row={row} mark={chip} onEdit={onEdit} /> : <Cell field={f} row={row} terms={[]} due={false} mark={chip} />}</td> })}</tr>
+            return <tr key={row.id ?? i} onClick={onEdit ? undefined : open}>{shown.map((f) => { const { base, chip } = cellPaint(f, row, painted); return <td key={f.name} data-kind={f.kind} data-label={f.name} data-main={f.name === table.labelField || undefined} {...tint(base)}>{onEdit ? <EditCell table={table} field={f} row={row} mark={chip} onEdit={onEdit} /> : <Cell field={f} row={row} terms={[]} due={false} mark={chip} />}</td> })}</tr>
           })}</tbody>
         </table>
       )}
+      {onEdit && view && view.config.filters.length > 0 && <p className="hint screen-only">這裡只列「{view.name}」。找不到要改的那一筆時，點上面的數字或圖，就會列出來。</p>}
       {own && !span && <Kept text={`只列${own.text}。`} />}
       {span && !day && <Kept text="這張表沒有日期，所以仍然是全部。" />}
       {page && page.total > limit && <p className="hint">只列出前 {limit} 筆{limit === ON_SCREEN ? page.total <= ON_PAPER ? '，印出來時會全部列出' : `，印出來時會列 ${ON_PAPER} 筆` : ''}。</p>}

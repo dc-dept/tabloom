@@ -20,11 +20,13 @@ interface Props {
   autoFocus?: boolean
   /** 挑連結時，把「加到某張表」說成新增這個，例如大項；沒有開頭相同的時，按 Enter 就是新增。已經有的（first）排在前面，not 是自己，不列出來。 */
   fresh?: Fresh
+  /** 自己是哪一筆：連到同一張表時不列出來，例如不能要等自己做完。 */
+  self?: string
   onChange: (value: CellValue, label?: string | null) => void
 }
 
 /** 依欄位類型顯示對應的輸入方式；格子編輯與單筆資料面板共用。 */
-export function ValueInput({ id, field, value, label, autoFocus, fresh, onChange }: Props) {
+export function ValueInput({ id, field, value, label, autoFocus, fresh, self, onChange }: Props) {
   const text = value === null || value === undefined ? '' : String(value)
   switch (field.kind) {
     case 'longtext':
@@ -45,9 +47,9 @@ export function ValueInput({ id, field, value, label, autoFocus, fresh, onChange
     case 'multi':
       return <SelectInput id={id} field={field} value={text} autoFocus={autoFocus} multi onChange={(v) => onChange(v || null)} />
     case 'link':
-      return <LinkInput fresh={fresh} id={id} table={field.linkTable!} field={field.name} value={text} label={label ?? null} autoFocus={autoFocus} onChange={onChange} />
+      return <LinkInput fresh={fresh} self={self} id={id} table={field.linkTable!} field={field.name} value={text} label={label ?? null} autoFocus={autoFocus} onChange={onChange} />
     case 'links':
-      return <LinkInput id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} multi onChange={onChange} />
+      return <LinkInput self={self} id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} multi onChange={onChange} />
     default:
       return <input id={id} autoFocus={autoFocus} value={text} onChange={(e) => onChange(e.target.value)} />
   }
@@ -130,8 +132,8 @@ function SelectInput({ id, field, value, autoFocus, multi, onChange }: {
   )
 }
 
-function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, onChange }: {
-  fresh?: Fresh
+function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, self, onChange }: {
+  fresh?: Fresh; self?: string
   id?: string; table: string; /** 只能挑一筆時才有。 */ field?: string; value: string; label: string | null; autoFocus?: boolean
   /** 可以挑好幾筆；編號與名稱都用換行隔開，順序相同。 */
   multi?: boolean
@@ -141,7 +143,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, on
   const [search, setSearch] = useState('')
   const [found, setFound] = useState<{ search: string; choices: Choice[] } | null>(null)
   const ahead = fresh && found && !found.search ? fresh.first : []
-  const choices = found ? [...ahead, ...found.choices.filter((c) => !ahead.some((a) => a.id === c.id))].filter((c) => c.id !== fresh?.not) : null
+  const choices = found ? [...ahead, ...found.choices.filter((c) => !ahead.some((a) => a.id === c.id))].filter((c) => c.id !== fresh?.not && c.id !== self) : null
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
   // 打開時已經挑好的排在最前面；挑選途中不重新排列，免得按錯。
@@ -212,7 +214,7 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
   // 篩選框會捲動，清單放在裡面會被切掉，所以固定在輸入框下面；下面放不下就往上開。
   const [fixedAt, setFixedAt] = useState<React.CSSProperties>()
   useLayoutEffect(() => {
-    if (!open || !box.current!.closest('.popover, .dialog')) return setFixedAt(undefined)
+    if (!open || !box.current!.closest('.popover, .dialog, .bar-card, .edit-rows')) return setFixedAt(undefined)
     const place = () => {
       const { left, top, bottom, width } = box.current!.getBoundingClientRect()
       const below = innerHeight - bottom - 8
@@ -223,7 +225,7 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
     return () => { removeEventListener('scroll', place, true); removeEventListener('resize', place) }
   }, [open])
   // 靠近畫面底部時，清單會被切掉。
-  useEffect(() => { if (open && !box.current!.closest('.popover, .dialog')) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
+  useEffect(() => { if (open && !box.current!.closest('.popover, .dialog, .bar-card, .edit-rows')) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
   const setOpen = (o: boolean) => { setOpenState(o); onOpen?.(o) }
   const items = choices ?? []
   const at = active < 0 ? (create && createFirst ? items.length : 0) : Math.min(active, items.length - 1 + (create ? 1 : 0))

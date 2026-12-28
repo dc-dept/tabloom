@@ -98,3 +98,9 @@ export const EDITING: Task[] = [
     },
   },
 ]
+
+// 同樣的事拿著手機做：人在現場或會議上，不一定有電腦。
+for (const id of ['直接改：開會時更正月報', '直接改：搬遷時程']) {
+  const task = EDITING.find((t) => t.id === id)!
+  EDITING.push({ ...task, id: id.replace('直接改', '手機直接改'), phone: true })
+}

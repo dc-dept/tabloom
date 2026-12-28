@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import { openXlsx } from '../shared/xlsx.ts'
 import { emptyConfig } from '../shared/types.ts'
 import { Person, typeText } from './person.ts'
+import { EDITING } from './editing.ts'
 import { HARDER } from './harder.ts'
 import { MESSY } from './messy.ts'
 import { TASKS } from './tasks.ts'
@@ -1977,6 +1978,47 @@ test('從空白的圖開始畫計畫：拖長條就存進表格，也能復原�
   }
 })
 
+test('手機上的報告：清單一筆一段、看得到完整內容；清單面板開著也能換表', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '直接改：開會時更正月報')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
+    await page.locator('.views').getByText('維修月報', { exact: true }).click()
+    const row = page.locator('.tile-list tbody tr').first()
+    await row.scrollIntoViewIfNeeded()
+    // 每一欄都寫得完整，不會只剩「20…」。
+    const cut = () => page.locator('.tile-list td').evaluateAll((all) => all.filter((td) => [td, ...td.querySelectorAll('*')].some((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0)).map((td) => td.textContent))
+    expect(await cut()).toEqual([])
+    await page.getByRole('button', { name: '改資料' }).click()
+    await row.locator('td[data-label="費用"] button').click()
+    await page.keyboard.type('7777'); await page.keyboard.press('Enter')
+    await expect.poll(async () => (await world.pool.query('select count(*)::int as n from public."維修紀錄" where "費用" = 7777')).rows[0].n).toBe(1)
+    expect(await cut()).toEqual([])
+    // 列出底下那幾筆的面板在畫面下半部，打開「所有表格」時要讓開。
+    await page.locator('.tile-number').first().click()
+    // 三位試用者都滑不動：窄螢幕的樣式曾經把捲動關掉，只看得到第一筆。
+    await page.locator('.edit-rows .card').last().waitFor()
+    const box = (await page.locator('.edit-rows').boundingBox())!
+    await page.mouse.move(box.x + 100, box.y + 200); await page.mouse.wheel(0, 3000)
+    await expect.poll(async () => (await page.locator('.edit-rows .card').last().boundingBox())!.y).toBeLessThan(box.y + box.height - 40)
+    // 改完不必關掉面板，就看得到「已改好」。
+    await page.locator('.edit-rows .card').last().getByRole('button').nth(1).click()
+    await page.keyboard.type('8888'); await page.keyboard.press('Enter')
+    const said = page.locator('.toast', { hasText: '8,888' })
+    await said.waitFor()
+    expect((await said.boundingBox())!.y + (await said.boundingBox())!.height).toBeLessThanOrEqual(box.y)
+    await page.getByRole('button', { name: /所有表格/ }).click()
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.locator('h1', { hasText: '客戶' }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('報告平常只是看；按「改資料」才能改清單與圖底下的資料，數字跟著變，也能復原', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   const rows = [['冷氣', '2026/12/03', '一樓', '500', '處理中'], ['門禁', '2026/12/05', '一樓', '300', '完成'], ['燈具', '2026/12/02', '倉庫', '900', '處理中']]
@@ -2051,7 +2093,7 @@ test('甘特圖：從空白拖出一條就新增；點一下改內容；標出�
     await edit.getByText('還沒儲存。').waitFor()
     await edit.getByRole('button', { name: '不要了' }).click(); await edit.waitFor({ state: 'detached' })
     // 先後
-    await page.getByRole('button', { name: '標出先後、里程碑、大項…' }).click()
+    await page.getByRole('button', { name: '標出先後、里程碑、大項' }).click()
     await page.getByRole('checkbox', { name: '先後' }).check(); await page.getByRole('button', { name: '好了' }).click()
     // 沒有日期、圖上看不到的前置工作，多拉一條線時要留著。
     await page.getByText(/已存到「時程」/).waitFor()
@@ -2096,7 +2138,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     await page.getByRole('button', { name: '時程' }).click()
     const bar = (name: string) => page.locator('.time-bar', { has: page.getByRole('button', { name: new RegExp(`^${name}，`) }) })
     await bar('簽約').waitFor()
-    await page.getByRole('button', { name: '標出先後、里程碑、大項…' }).click()
+    await page.getByRole('button', { name: '標出先後、里程碑、大項' }).click()
     for (const name of ['里程碑', '大項小項', '和原定計畫比']) { await page.getByRole('checkbox', { name }).check(); await expect.poll(() => page.getByRole('checkbox', { name }).isChecked()).toBe(true); await expect.poll(() => page.getByRole('checkbox', { name }).isEnabled()).toBe(true) }
     await shot('marks')
     await page.getByRole('button', { name: '好了' }).click()
