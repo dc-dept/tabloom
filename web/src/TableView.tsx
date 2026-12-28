@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { canArrange, canGroup, canSplitBy, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
+import { canArrange, canChartTotal, canGroup, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, searchTerms } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
@@ -8,8 +8,10 @@ import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { Grid } from './Grid.tsx'
-import { arrivalAt, clearArrival, forgetFor, useHistory } from './history.ts'
+import { arrivalAt, arrive, clearArrival, forgetFor, useHistory } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
+import { LookDialog } from './LookDialog.tsx'
+import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import type { Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
@@ -24,7 +26,7 @@ import { Toolbar, type Tool } from './Toolbar.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { showCards, useCards, usePhone } from './phone.ts'
 import { NotesDialog } from './NotesDialog.tsx'
-import { MenuItem, Popover } from './ui.tsx'
+import { MenuItem, Popover, ViewIcon } from './ui.tsx'
 import { AddOption } from './ValueInput.tsx'
 
 import { parseCsv, unescapeFormula } from '../../shared/csv.ts'
@@ -36,7 +38,7 @@ const isPlain = (f: Field) => !['number', 'checkbox', 'date', 'datetime'].includ
 const PAGE = 100
 
 const same = (a: ViewConfig, b: ViewConfig) =>
-  a.match === b.match && a.by === b.by && a.group === b.group && a.subgroup === b.subgroup && !a.folded === !b.folded && ['filters', 'sorts', 'hidden'].every((k) => {
+  a.match === b.match && a.by === b.by && a.group === b.group && a.subgroup === b.subgroup && !a.folded === !b.folded && JSON.stringify(a.chart) === JSON.stringify(b.chart) && ['filters', 'sorts', 'hidden'].every((k) => {
     const key = k as 'filters' | 'sorts' | 'hidden'
     return JSON.stringify(a[key]) === JSON.stringify(b[key])
   })
@@ -45,6 +47,8 @@ const same = (a: ViewConfig, b: ViewConfig) =>
 function clean(config: ViewConfig, table: Table): ViewConfig {
   const known = (name: string) => table.fields.some((f) => f.name === name)
   const [group, subgroup] = [config.group, config.subgroup].filter((name, i, all) => all.indexOf(name) === i && table.fields.some((f) => f.name === name && canGroup(f.kind)))
+  const { chart } = config
+  const total = chart?.total && table.fields.some((f) => f.name === chart.total!.field && canChartTotal(f)) ? chart.total : undefined
   return {
     match: config.match,
     filters: config.filters.filter((f) => known(f.field)).map(({ field, op, value }) => ({ field, op, value })),
@@ -53,6 +57,7 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
     ...(config.by && known(config.by) && { by: config.by }),
     ...(group && { group, ...(subgroup && { subgroup }), ...(config.folded && { folded: true }) }),
     ...(config.remind && { remind: true }),
+    ...(chart && { chart: { shape: chart.shape, ...(total && { total: { op: total.op, field: total.field } }), ...(chart.split && known(chart.split) && { split: chart.split }), ...(chart.every && { every: chart.every }) } }),
   }
 }
 
@@ -61,7 +66,7 @@ const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.ever
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null; connect?: boolean } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'notes' | 'remind' | 'editForm' | 'shareForm' }
+type Modal = { type: 'field'; field: Field | null; connect?: boolean } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind } | { type: 'look'; field: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'notes' | 'remind' | 'editForm' | 'shareForm' }
 
 export function TableView({ canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -77,7 +82,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean } | null>(null)
-  const [notice, setNotice] = useState<{ text: string; undo: boolean } | null>(() => arrivalAt(db, table.name))
+  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>) } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const history = useHistory(db, table.name)
@@ -166,7 +171,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
   }, [api, table, layout, isForm, queryKey, version])
 
   const fail = (e: Error) => { setError(e.message); refresh() }
-  const say = (text: string, undo = true) => { setError(''); setNotice({ text, undo }) }
+  const say = (text: string, undo: boolean | (() => Promise<unknown>) = true) => { setError(''); setNotice({ text, undo }) }
 
   // 畫面先更新，再依序存檔。剛新增的資料要等拿到編號，才能存後面填的欄位。
   const enqueue = (key: string, regroup: boolean, save: (id: string) => Promise<Row>) => {
@@ -385,18 +390,18 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
         <div className="views" role="navigation" aria-label="檢視">
           <button aria-current={!view ? 'page' : undefined} onClick={() => go(db, table.name)}>全部資料</button>
           {table.views.map((v) => (
-            <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}>{v.name}</button>
+            <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}><ViewIcon kind={v.kind} />{v.name}</button>
           ))}
           {shared && <div className="anchor">
-            <button className="link" data-guide="views" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板、日曆、表單</button>
+            <button className="link" data-guide="views" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板、日曆、圖表、表單</button>
             {adding && (
               <Popover onClose={closeAdding} className="layouts">
                 <p className="hint">同一份資料，換個方式看或填寫。</p>
                 {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).map(([kind, l]) => (
-                  <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong>{l.label}</strong><span className="hint">{l.hint}</span></button>
+                  <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong><ViewIcon kind={kind} />{l.label}</strong><span className="hint">{l.hint}</span></button>
                 ))}
-                {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong>表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
-                <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong>表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
+                {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong><ViewIcon kind="form" />表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
+                <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong><ViewIcon kind="grid" />表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
               </Popover>
             )}
           </div>}
@@ -414,7 +419,8 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
-        ) : <Toolbar open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onPrint={layout ? null : printAll} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+        ) : <Toolbar open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onPrint={layout ? null : printAll} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+      {!isForm && !layout?.summary && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: [{ field: m.field, op: m.op, value: m.value }] }) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
@@ -426,7 +432,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
       <div className="content">
         {layout && (by && layout.kinds.includes(by.kind) ? (
           <AddOption value={table.can.alter ? addOption : null}>
-            <layout.component table={table} by={by} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
+            <layout.component onConfig={(patch) => change({ ...config, ...patch })} table={table} by={by} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
               onOpen={(row) => setPanel({ row })} onAdd={(preset) => setPanel({ row: null, preset })}
               onChange={(row, values, done) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); refresh() }, fail)} />
           </AddOption>
@@ -449,7 +455,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
-              onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
+              onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
               onFilter={(f) => { change({ ...config, filters: [...config.filters.filter((x) => x.field !== f.name), newFilter(f)] }); setTool('filter') }}
               onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); setTool('group') }}
               onConnect={table.can.alter && tables.some((t) => t !== table && t.primaryKey && t.labelField) ? (field) => setModal({ type: 'field', field, connect: true }) : null}
@@ -504,7 +510,9 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
         )}
       </footer>}
       {notice && (
-        <p className="toast" role="status">{notice.text}{notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
+        <p className="toast" role="status">{notice.text}{typeof notice.undo === 'function'
+          ? <button className="link" onClick={() => { const back = notice.undo as () => Promise<unknown>; setNotice(null); back().then(reload).catch((e: Error) => setError(e.message)) }}>復原</button>
+          : notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
       {modal?.type === 'bulk' && <BulkDialog table={table} rows={modal.rows} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
@@ -514,7 +522,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
           say(`已改好 ${modal.rows.length} 筆的「${field.name}」`)
           refresh()
         }} />}
-      {printing && <PrintSheet {...printing} fields={fields} groupBy={groupBy} arrangement={arrangement} onDone={() => setPrinting(null)} />}
+      {printing && <PrintSheet {...printing} table={table} fields={fields} groupBy={groupBy} arrangement={arrangement} onDone={() => setPrinting(null)} />}
       {modal?.type === 'import' && <ImportDialog into={table} db={db} manager={manager} onClose={() => setModal(null)} onDone={async (r) => {
         history.record(r.undo ?? null)
         const { merge } = r
@@ -534,6 +542,8 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
               filters: rows.map((r) => ({ field: table.primaryKey!, op: 'is', value: r.id! })), sorts: sortBy.map((field) => ({ field, desc: false })) })
           }} />
       )}
+      {modal?.type === 'look' && <LookDialog table={table} field={modal.field} samples={page?.rows ?? []} onClose={() => setModal(null)} onDone={async () => { await reload(); say(`已改變「${modal.field.name}」的顯示方式，資料本身沒有變`, () => api.saveLook(table.name, modal.field.name, modal.field.look ?? {})) }} />}
+      {modal?.type === 'marks' && <MarksDialog table={table} field={modal.field} onClose={() => setModal(null)} onDone={async (n) => { const was = table.marks; await reload(); say(n ? '已經上色，大家看到的都一樣' : '已經取消上色', () => api.saveMarks(table.name, was)) }} />}
       {modal?.type === 'split' && <SplitDialog table={table} tables={tables} field={modal.field?.name} onClose={() => setModal(null)} onDone={async (created, moved) => {
         forgetFor(db, table.name)
         await reload()
@@ -551,7 +561,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
       )}
       {modal?.type === 'layout' && (
         <NewViewDialog table={table} kind={modal.kind} config={{ ...config, remind: undefined }} onClose={() => setModal(null)}
-          onCreated={async (id) => { await reload(); go(db, table.name, id) }} />
+          onCreated={async (id, name) => { arrive(db, table.name, null, `「${name}」已經存好，大家都看得到`); await reload(); go(db, table.name, id) }} />
       )}
       {modal?.type === 'remind' && <ReminderDialog table={table} onClose={() => setModal(null)} onCreated={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'newForm' && <FormDialog table={table} onClose={() => setModal(null)} onSaved={async (id) => { await reload(); go(db, table.name, id) }} />}

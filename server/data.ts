@@ -14,8 +14,8 @@ export interface Reader {
   link: (table: string, row?: string) => string
 }
 
-/** 每種欄位可以用的條件。金鑰不是某個人，也不知道對方的今天，所以沒有「是我自己」與「幾天內到期」。 */
-const opsFor = (kind: FieldKind): FilterOp[] => OPS[kind].filter((op) => op !== 'isMe' && op !== 'within')
+/** 每種欄位可以用的條件。金鑰不是某個人，也不知道對方的今天，所以沒有「是我自己」與和今天比較的條件。 */
+const opsFor = (kind: FieldKind): FilterOp[] => OPS[kind].filter((op) => !['isMe', 'within', 'past'].includes(op))
 
 const TOTAL = { count: '有幾筆', sum: '合計', avg: '平均', min: '最小', max: '最大' }
 /** 內容怎麼來的，光看名稱看不出來。 */
@@ -26,13 +26,20 @@ function origin(table: Table, f: Field) {
   return ''
 }
 
+/** 畫面上另外加的單位，只看數字會誤會。 */
+function unit({ look }: Field) {
+  if (look?.style === 'ratio') return '0.25 表示 25%'
+  if (look?.style === 'percent' || look?.style === 'bar') return '單位是 %'
+  return [look?.prefix && `前面寫「${look.prefix}」`, look?.unit && `單位是「${look.unit}」`].filter(Boolean).join('，')
+}
+
 export function listTables({ cat, link }: Reader) {
   const kinds = new Set<FieldKind>()
   const tables = cat.tables.map((t) => ({
     name: t.name, ...(t.note && { description: t.note }), link: link(t.name),
     fields: t.fields.map((f) => {
       kinds.add(f.kind)
-      const description = [f.note, origin(t, f)].filter(Boolean).join('。')
+      const description = [f.note, unit(f), origin(t, f)].filter(Boolean).join('。')
       return {
         name: f.name, type: f.kind, ...(description && { description }),
         // 同事的 email 不列出來；資料裡有的才看得到。

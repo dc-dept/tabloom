@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
-import { canBeUnique, canConnect, canSplitBy, canGroup, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
-import { copyText, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { canBeUnique, canGroup, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
+import { cellPaint, tint, usePaint } from './marks.ts'
+import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -44,6 +45,9 @@ interface Props {
   onHide: (field: Field) => void
   /** 剛新增的那一筆，捲過去並標出來。 */
   fresh: string | null
+  /** 不能調整大家看到的畫面時是 null。 */
+  onLook: ((field: Field) => void) | null
+  onMark: ((field: Field) => void) | null
   /** 不能設定規則時是 null。 */
   onRules: ((field: Field) => void) | null
   /** 用這一欄拆成另一張表；不能拆時是 null。 */
@@ -63,8 +67,9 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onConnect, onSplit, fresh }: Props) {
+export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onLook, onMark, onSplit, onConnect, fresh }: Props) {
   const { rows } = page
+  const paintRow = usePaint(table)
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
   const [anchor, setAnchor] = useState<Pos | null>(null)
@@ -271,7 +276,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
     }
   })
 
-  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0))
+  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
@@ -299,7 +304,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
   const fit = (f: Field, c: number) => {
     const texts = grid.current!.querySelectorAll(`tbody tr:not(.new-row) [data-cell$="-${c}"] > :first-child, thead th:nth-child(${c + 2}) .ellipsis`)
     const measure = document.createRange()
-    setWidth(f, 28 + Math.max(...[...texts].map((el) => { measure.selectNodeContents(el); return measure.getBoundingClientRect().width + (el.closest('th') ? 26 : 12) })))
+    setWidth(f, 28 + Math.max(...[...texts].map((el) => { measure.selectNodeContents(el); return measure.getBoundingClientRect().width + (el.closest('th') ? 43 : 12) })))
   }
   const startMove = (e: React.PointerEvent<HTMLElement>, from: number) => {
     if (e.button !== 0 || e.pointerType === 'touch') return
@@ -386,7 +391,9 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
   const toggle = (id: string) => { const next = new Set(checked); if (!next.delete(id)) next.add(id); onCheck(next) }
   const menuRows = menu && checked.has(menu.row.id!) ? rows.filter((r) => checked.has(r.id!)) : menu ? [menu.row] : []
 
-  const line = (row: Row | undefined, r: number) => (
+  const line = (row: Row | undefined, r: number) => {
+    const painted = row && paintRow(row)
+    return (
     <tr key={row ? row.key ?? row.id ?? r : 'new'} data-id={row?.id ?? undefined} className={row ? row.id && checked.has(row.id) ? 'checked' : '' : 'new-row'}
       onContextMenu={(e) => { if (row?.id && !edit) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, row }) } }}>
       <td className="rownum">
@@ -403,7 +410,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
         const selected = pos?.r === r && pos.c === c
         const editable = !f.readonly && (row ? canEdit : canAppend)
         return (
-          <td key={f.name} data-cell={`${r}-${c}`} data-kind={f.kind} role="gridcell" aria-selected={inRange(r, c)}
+          <td key={f.name} data-cell={`${r}-${c}`} {...tint(row && painted && cellPaint(f, row, painted).base)} data-kind={f.kind} role="gridcell" aria-selected={inRange(r, c)}
             className={`${selected ? 'selected' : ''} ${inRange(r, c) && !selected ? 'in-range' : ''} ${editing ? 'editing' : ''} ${f.readonly ? 'readonly' : ''} ${frozen(c)}`}
             style={place(c)}
             onPointerDown={(e) => {
@@ -440,7 +447,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
               </div>
             ) : (
               <>
-                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
+                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
                 {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}
@@ -449,7 +456,8 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
       })}
       <td className="add" />
     </tr>
-  )
+    )
+  }
 
   return (
     <div className={`grid ${canEdit ? '' : 'lookup'}`} ref={grid} tabIndex={0} role="grid" aria-label={table.name} aria-rowcount={rows.length}
@@ -472,6 +480,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
               <th key={f.name} data-field={f.name} onPointerDown={(e) => startMove(e, c)} style={place(c)}
                 className={`${frozen(c)} ${moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}`}>
                 <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${f.note ? `${f.note}\n` : ''}${fieldText(f)}。點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
+                  onContextMenu={(e) => { e.preventDefault(); e.currentTarget.click() }}
                   onClick={(e) => {
                     const { left, bottom } = e.currentTarget.getBoundingClientRect()
                     if (!moved.current) setHeadMenu({ x: left, y: bottom, field: f })
@@ -483,6 +492,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
                   }}>
                   <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>
                   <span className="ellipsis">{f.name}</span>
+                  <span className="caret" aria-hidden>▾</span>
                 </button>
                 {c === frozenTo && passed.length > 0 && (
                   <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })}>◂ 左邊還有 {passed.length} 欄</button>
@@ -512,6 +522,8 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
             {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
+            {onLook && canDress(f) && item(dressLabel(f), onLook)}
+            {onMark && item('依條件上色', onMark)}
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.formula || f.rollup || f.lookup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
@@ -553,16 +565,18 @@ function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: (
   return <div ref={box} className="popover menu at-pointer" style={at}>{children}</div>
 }
 
-export function Cell({ field, row, terms, due }: { field: Field; row: Row; terms: string[]; due: boolean }) {
+export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row; terms: string[]; due: boolean; /** 標籤的顏色 */ mark?: number }) {
   const v = row.values[field.name]
   if (field.kind === 'checkbox') return <span className="check" data-on={v === true}>{v === true ? '✓' : ''}</span>
   const text = display(field, row)
   if (!text) return null
-  if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} terms={terms} />
+  if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} terms={terms} mark={mark} />
   if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} terms={terms} />)}</span>
   if (field.kind === 'links') return <span className="chips">{linkedNames(field, row).map((name, i) => <span className="linked" key={i}><Found text={name} terms={terms} /></span>)}</span>
   if (field.kind === 'link') return <span className="linked"><Found text={text} terms={terms} /></span>
   const days = due ? daysLeft(field, v) : null
+  if (field.kind === 'number' && field.look?.style === 'bar') return <span className="meter"><i aria-hidden><i style={{ width: `${Math.max(0, Math.min(100, Number(v)))}%` }} /></i>{text}</span>
+  if (field.kind === 'number' && field.look?.style === 'stars' && text.includes('☆') || text === '★★★★★') return <span className="stars" title={String(v)} aria-label={`${v} 顆星`}>{text}</span>
   if (days !== null) return <span className="ellipsis"><Found text={text} terms={terms} /> <span className="due" data-late={days < 0}>{daysText(days)}</span></span>
   return <span className="ellipsis"><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }

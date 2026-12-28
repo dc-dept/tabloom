@@ -332,6 +332,7 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
           ? `update ${ref} set ${col} = array(select case o ${cases} else o end from unnest(${col}) with ordinality as u(o, i) order by i) where ${col} && ${was}`
           : `update ${ref} set ${col} = case ${col} ${cases} else ${col} end where ${col} = any(${was})`,
           [...renames.flatMap((o) => [o.was, o.name.trim()]), renames.map((o) => o.was)])
+        await cat.meta.renameOptions(table.name, field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
         await renameLimitValues(db, cat, table, field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
       }
     }

@@ -1,5 +1,5 @@
 import { CODE_NAME } from '../shared/csv.ts'
-import { canLookUp, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
+import { canLookUp, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import type { Meta, SavedKind } from './meta.ts'
@@ -169,7 +169,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
   for (const c of rows) {
     let table = tables.get(c.table_name)
     if (!table) {
-      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], rules: [], layout: {}, ...(c.table_note && { note: c.table_note }), can: {
+      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], rules: [], layout: {}, marks: [], ...(c.table_note && { note: c.table_note }), can: {
         insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter || managed.get(c.table_name) === c.table_oid,
       }, restorable: c.restorable }
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
@@ -210,6 +210,9 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
       readonly: !(from.can_insert && from.can_delete) || !(table.can.insert || table.can.update) })
   }
   for (const { table, name, via } of pairings) if (tables.get(table)?.fields.some((f) => f.name === name && f.via)) tables.delete(via)
+  const looks = new Map(views.flatMap((v) => (v.kind === 'base' && v.config.looks ? [[v.table_name, v.config.looks]] : [])))
+  const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name]; if (look) field.look = look }
+  for (const table of tables.values()) for (const field of table.fields) dress(table, field)
   // 帶出來與統計的欄位放在最後。對方的欄位不在了、沒有權限，或名稱被別的程式用掉時就不顯示。
   const borrowed = [...tables.values()].flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
     if (table.fields.some((f) => f.name === name)) return []
@@ -219,17 +222,18 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
       const from = source?.fields.find((f) => f.name === total?.field)
       if (!table.primaryKey || source?.fields.find((f) => f.name === via.link)?.linkTable !== table.name || (total && !(from && rollupOps(from).includes(total.op)))) return []
       const date = from && from.kind !== 'number'
-      return [{ table, field: { name, kind: date ? from.kind : 'number', pgType: date ? from.pgType : 'numeric', primaryKey: false, readonly: true, required: false, rollup: extra.options } satisfies Field }]
+      return [{ table, field: { name, kind: date ? from.kind : 'number', pgType: date ? from.pgType : 'numeric', primaryKey: false, readonly: true, required: false, rollup: extra.options, ...(from?.look && { look: from.look }) } satisfies Field }]
     }
     if (extra.kind !== 'lookup') return []
     const link = table.fields.find((f) => f.name === extra.options.link)
     const from = tables.get(link?.linkTable ?? '')?.fields.find((f) => f.name === extra.options.field)
     if (link?.kind !== 'link' || !from || !canLookUp(from)) return []
-    const { kind, pgType, options, fixedOptions, note } = from
-    return [{ table, field: { name, ...(note && { note }), pgType, primaryKey: false, readonly: true, required: false, lookup: extra.options,
+    const { kind, pgType, options, fixedOptions, look, note } = from
+    return [{ table, field: { name, ...(note && { note }), pgType, primaryKey: false, readonly: true, required: false, lookup: extra.options, ...(look && { look }),
       ...(kind === 'link' || kind === 'links' ? { kind: 'text' as const } : { kind, ...(options && { options, fixedOptions }) }) } satisfies Field }]
   }))
-  for (const { table, field } of borrowed) table.fields.push(field)
+  // 沒有另外設定時，和對方的欄位顯示得一樣。
+  for (const { table, field } of borrowed) { dress(table, field); table.fields.push(field) }
   const { rows: rules } = await db.query<RuleRow>(RULES, [schema])
   for (const r of rules) {
     const table = tables.get(r.table_name)
@@ -241,7 +245,11 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
   for (const { table_name, ...view } of views) {
     const table = tables.get(table_name)
     if (view.kind !== 'base') table?.views.push(view as View)
-    else if (table) table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
+    else if (table) {
+      table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
+      // 已經不適用的條件就略過。
+      table.marks = (view.config.marks ?? []).filter((m) => { const f = table.fields.find((x) => x.name === m.field); return f && OPS[f.kind].includes(m.op) })
+    }
   }
   return [...tables.values()]
 }
