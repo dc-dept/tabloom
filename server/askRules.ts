@@ -126,6 +126,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   // 長的先比，「Y.2 22110」才不會只對到「Y.2」；一樣長時，這張表自己的優先，其次是代表那一筆的名稱。
   const rank = (w: Word) => (w.source.link ? 0 : 2) + (w.source.f.name === w.source.owner.labelField ? 1 : 0)
   words.sort((a, b) => b.text.length - a.text.length || rank(b) - rank(a))
+  // 「會員系統更新」是專案的名稱，裡面的「系統」不是閒聊。
+  for (const w of words) if (w.text.length > 2) for (const m of t.all.matchAll(pattern(w.text) ?? /(?!)/g)) t.rest = t.rest.slice(0, m.index) + m[0] + t.rest.slice(m.index + m[0].length)
   /** 只有一個字的選項（例如等級 A），要連著欄位名稱的字才算，例如「A 級」「等級 A」。 */
   for (const w of words) {
     if (w.text.length > 1) { for (const h of t.take(w.text).slice(0, 1)) hit(h, w.source, w.value, w.op, w.single); continue }
@@ -801,7 +803,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
 
   let loosely = false
   if (pair) {
-    const adjective = bigger(t.all.slice(Math.max(0, pair.span.from)))
+    const adjective = bigger(t.all.slice(pair.span.to)) ?? bigger(t.all.slice(Math.max(0, pair.span.from)))
     const labels = pair.sides.every((s) => s.filters.some((f) => f.field === table.labelField && !f.link))
     const f = adjective && adjective.concept ? (adjective.only || !target ? numeric.find((n) => adjective.concept!.includes(keyOf(n.concept))) : undefined) ?? target : target
     loosely = !!f && f !== target && !adjective?.only
