@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { afterAll, beforeAll, expect, test } from 'vitest'
+import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -119,7 +119,8 @@ async function build() {
     await limit('薪資', { hidden: true })
   }
   await ok('DELETE', url('members', ids.gone!))
-  at.key = (await ok('POST', url('keys'), { name: '客服的 AI', tables: ['客戶'] })).id
+  at.token = (await ok('POST', url('keys'), { name: '客服的 AI', tables: ['訂單', '活動'] })).token
+  at.key = (await ok('GET', url('keys')))[0].id
 }
 
 beforeAll(async () => {
@@ -480,3 +481,65 @@ test('改回自己打字時，帶出來的欄位不會把藏起來的表格內�
   await ok('PUT', url('tables', '場地', 'fields', '用在', 'lookups'), { fields: ['日期'] })
   await ok('POST', url('tables', '場地', 'fields', '用在', 'disconnect'), undefined, cookie.lcreate)
 }, 60_000)
+
+test('金鑰只讀得到選好的表格，也不能拿來做別的事', async () => {
+  await build()
+  const before = await guarded('stranger')
+  // 沒有開放客戶與薪資：它們的內容、欄位名稱，以及連過去才看得到的名稱都不能出現。訂單自己的「密C」可以。
+  const secret = /薪|密P|密客|密0|密職|7777|8888|02-1|@/
+  // 每分鐘的次數有上限，所以每 250 次就當作過了一分鐘。
+  let asked = 0
+  const now = Date.now
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + Math.floor(asked / 250) * 60_000)
+  const ask = async (method: Method, path: string, payload?: object) => {
+    asked++
+    const res = await app.inject({ method, url: encodeURI(path), payload, headers: { host: 'localhost:3000', authorization: `Bearer ${at.token}` } })
+    return { status: res.statusCode, text: res.body }
+  }
+  const tool = (name: string, args: object) => ask('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+  const { tables } = JSON.parse((await ask('GET', '/api/v1/tables')).text) as { tables: { name: string; fields: { name: string }[] }[] }
+  expect(tables.map((t) => t.name).toSorted()).toEqual(['活動', '訂單'])
+  const found: string[] = []
+  let read = 0
+  const look = async (what: string, { status, text }: { status: number; text: string }, said: string[]) => {
+    if (status === 200) read++
+    // 負責人是訂單自己的內容；錯誤訊息會重複要求裡的名稱。
+    const rest = [...said, 'ledit@example.com'].toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), text)
+    if (status >= 500 || status === 429 || secret.test(rest)) found.push(`${what} → ${status} ${rest.slice(0, 300)}`)
+  }
+  await look('列出表格', await ask('GET', '/api/v1/tables'), [])
+  const names = [...new Set([...FIELDS, ...tables.flatMap((t) => t.fields.map((f) => f.name))])]
+  for (const t of [...TABLES, '訂單的參與', '訂單的薪級', 'pg_authid', `${SCHEMA}.薪資`]) {
+    const queries: object[] = [{}, { search: '密P' }, { search: '甲' }, ...names.flatMap((f) => [{ filters: [{ field: f, op: 'notEmpty' }] }, { filters: [{ field: f, op: 'contains', value: '密' }] }, { sorts: [{ field: f }] }, { fields: [f] }, { totals: { [f]: 'filled' } }, { totals: { [f]: 'max' } }])]
+    for (const q of queries) {
+      await look(`${t} ${JSON.stringify(q)}`, await ask('POST', `/api/v1/tables/${t}/query`, q), [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
+      await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
+    }
+    for (const id of ['1', '2', '3']) {
+      await look(`${t} ${id}`, await ask('GET', `/api/v1/tables/${t}/rows/${id}`), [t])
+      await look(`MCP ${t} ${id}`, await tool('get_row', { table: t, id }), [t])
+    }
+  }
+  expect(found).toEqual([])
+  expect(read).toBeGreaterThan(50)
+  // 找不到看不到的內容，筆數也不會透露。
+  expect(JSON.parse((await ask('POST', '/api/v1/tables/訂單/query', { search: '密P5' })).text).total).toBe(0)
+  // 畫面用的 API 一律不認金鑰。
+  for (const [method, path, body] of [['GET', '/api/databases'], ['GET', url('tables')], ['POST', url('tables', '訂單', 'changes'), { remove: [at.A] }], ['GET', url('keys')], ['POST', url('keys'), { name: 'x', tables: ['薪資'] }]] as [Method, string, object?][]) {
+    const res = await app.inject({ method, url: path, payload: body, headers: { host: 'localhost:3000', authorization: `Bearer ${at.token}` } })
+    expect([path, res.statusCode]).toEqual([path, 401])
+  }
+  // 就算直接用它的資料庫帳號，也只能讀這幾張。
+  const { rows: [{ username: role }] } = await pool.query('select username from tabloom.keys where id = $1', [at.key])
+  await pool.query(`alter role "${role}" password 'direct'`)
+  const direct = createPool({ host: hostname, port: Number(port), database: target.database, user: role, password: 'direct', max: 1 })
+  try {
+    const { rows } = await direct.query(`select relname, relkind from pg_class where relnamespace = $1::regnamespace and relkind in ('r', 'S') and case relkind when 'S' then has_sequence_privilege(oid, 'select, usage, update') else has_table_privilege(oid, 'select') end order by 1`, [SCHEMA])
+    expect(rows.map((r) => r.relname).toSorted()).toEqual(['活動', '訂單'])
+    for (const sql of [`update ${SCHEMA}."訂單" set "名稱" = 'x'`, `delete from ${SCHEMA}."活動"`, `insert into ${SCHEMA}."活動" ("名稱") values ('x')`, `create table ${SCHEMA}.x ()`, 'select * from tabloom.keys', `alter table ${SCHEMA}."訂單" disable row level security`]) {
+      await expect(direct.query(sql), sql).rejects.toThrow(/permission denied|must be owner/)
+    }
+  } finally { await direct.end() }
+  vi.restoreAllMocks()
+  expect(await guarded('stranger')).toEqual(before)
+}, 120_000)
