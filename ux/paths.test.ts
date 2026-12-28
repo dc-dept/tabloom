@@ -1895,8 +1895,13 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     await page.getByRole('button', { name: /圖表、報告/ }).click()
     await page.getByText('圖表', { exact: true }).first().click()
     await page.getByRole('button', { name: '每月預算和實際支出', exact: true }).click()
+    // 還沒存就看得到答案。
+    await page.getByRole('dialog').getByText('「實際支出」比「預算」多 200').waitFor()
+    expect((await world.pool.query(`select from tabloom.views where kind = 'chart' and table_name = '部門費用'`)).rowCount).toBe(0)
     await page.getByRole('dialog').getByRole('button', { name: /^建立/ }).click()
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
     await page.getByText('「預算」合計 2,000，「實際支出」合計 2,200，「實際支出」比「預算」多 200（是「預算」的 110%）。多最多的是2026/02，多 300。只算「預算」「實際支出」都有填的 2 筆（2026/01 到 2026/02），另外 1 筆還沒填齊。').waitFor()
+    await page.locator('table.numbers tbody tr').first().waitFor()
     expect((await page.locator('table.numbers tbody tr').allInnerTexts()).map((t) => t.split(/\s+/))).toEqual([['2026/01', '1,000', '900', '-100', '90%'], ['2026/02', '1,000', '1,300', '+300', '130%'], ['2026/03', '1,000', '－', '－', '－']])
     // 四種畫法都畫得出兩個數字。
     for (const [shape, shown] of [['橫條', '.fill[data-series="1"]'], ['交叉表', '.cross th:has-text("實際支出")'], ['折線', 'path.stroke[data-hue="2"]'], ['直條', '.fill[data-series="1"]']] as const) {
@@ -1919,6 +1924,8 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     await page.locator('.pick').getByRole('button', { name: '關閉' }).click()
     // 拖「實際支出」那一條，「預算」不變。
     await page.getByRole('button', { name: '改資料' }).click()
+    await page.getByText(/就能改數字/).waitFor()
+    await page.waitForTimeout(200)
     const bar = (await page.locator('.fill[data-series="1"]').first().boundingBox())!
     await page.mouse.move(bar.x + bar.width / 2, bar.y + 5); await page.mouse.down(); await page.mouse.move(bar.x + bar.width / 2, bar.y - 20, { steps: 4 }); await page.mouse.up()
     await page.getByText(/已把「2026\/01」的「實際支出」改成/).waitFor()
