@@ -411,7 +411,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get('/api/v1/openapi.json', { config: open }, async () => openApi(url))
   app.get('/api/v1/tables', { config: open }, async (req, reply) => listTables(await reader(req, reply)))
-  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500) } },
+  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500, true) } },
     async (req, reply) => queryTable(await reader(req, reply), req.params.table, req.body))
   app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
     async (req, reply) => getRecord(await reader(req, reply), req.params.table, req.params.id))
