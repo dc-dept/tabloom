@@ -110,8 +110,13 @@ export interface RuleCheck {
   reversed: { total: number; rows: Row[] }
 }
 
+/** 某位同事在一張表裡只看得到符合條件的資料。 */
+export interface RowLimit { match: 'all' | 'any'; filters: Filter[] }
+
 export interface Table {
   name: string
+  /** 管理者替目前這個人設定的範圍；沒有就是全部看得到。 */
+  limit?: RowLimit
   /** 單一欄位的主鍵；沒有的話整張表唯讀。 */
   primaryKey: string | null
   /** 其他表連過來時，用哪個欄位代表這筆資料。 */
@@ -165,12 +170,16 @@ export interface Member {
   access: Access | null
   /** 還有沒用過的設定連結，通常是還沒設定密碼。 */
   pending: boolean
+  /** 只看得到部分資料的表格。 */
+  limits: MemberLimit[]
 }
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
 export interface AppAccount { id: string; name: string; username: string; access: Access }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
 
+/** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
+export interface MemberLimit extends RowLimit { table: string; active: boolean }
 export interface Members { members: Member[]; canCreateAccounts: boolean }
 /** unshared 是目前的帳號沒有資格分享的表格。 */
 export interface Shared { token: string | null; unshared: string[] }

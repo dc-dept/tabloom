@@ -6,7 +6,7 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 
 // SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
-class Params {
+export class Params {
   readonly values: unknown[] = []
   add(value: unknown) {
     this.values.push(value)
@@ -21,8 +21,8 @@ export function labelOf(target: Table, alias: string) {
 }
 
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
-export function textExpr(cat: Catalog, f: Field) {
-  const col = `r.${quote(f.name)}`
+export function textExpr(cat: Catalog, f: Field, row = 'r') {
+  const col = `${row}.${quote(f.name)}`
   if (f.kind === 'multi') return `array_to_string(${col}, '、')`
   if (f.kind !== 'link') return `${col}::text`
   const target = cat.table(f.linkTable!)
@@ -32,14 +32,15 @@ export function textExpr(cat: Catalog, f: Field) {
 /** 誰在看、他的今天是哪一天。 */
 export interface Viewer { email: string; clock?: Clock }
 
-function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params, viewer: Viewer): string | null {
+/** row 是這筆資料在 SQL 裡的名稱。 */
+export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params, viewer: Viewer, row = 'r'): string | null {
   const f = cat.field(table, filter.field)
   if (!OPS[f.kind].includes(filter.op)) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
   const value = filter.value ?? ''
   // 還沒填完的條件不影響結果。
   if (opNeedsValue(filter.op) && value === '') return null
 
-  const col = `r.${quote(f.name)}`
+  const col = `${row}.${quote(f.name)}`
   const cast = { number: 'numeric', date: 'date', datetime: 'timestamptz' }[f.kind as string]
   const typedCol = cast ? col : `${col}::text`
   if (filter.op === 'isMe') return `lower(${col}) = ${params.add(viewer.email)}`
@@ -62,8 +63,8 @@ function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params, v
   }
 
   switch (filter.op) {
-    case 'contains': return `${textExpr(cat, f)} ilike ${params.add(likePattern(value))}`
-    case 'notContains': return `coalesce(${textExpr(cat, f)}, '') not ilike ${params.add(likePattern(value))}`
+    case 'contains': return `${textExpr(cat, f, row)} ilike ${params.add(likePattern(value))}`
+    case 'notContains': return `coalesce(${textExpr(cat, f, row)}, '') not ilike ${params.add(likePattern(value))}`
     case 'is': return `${typedCol} = ${param()}`
     case 'isNot': return `${typedCol} is distinct from ${param()}`
     case 'gt': return `${col} > ${param()}`
@@ -342,9 +343,15 @@ function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) 
   })
 }
 
+/** 只看得到「部門是業務」的人新增資料時，沒填的部門就是業務，否則存不進去。 */
+function withinLimit(table: Table, values: Record<string, CellValue>) {
+  if (!table.limit || (table.limit.match === 'any' && table.limit.filters.length > 1)) return {}
+  return Object.fromEntries(table.limit.filters.flatMap((f) => (f.op === 'is' && (values[f.field] ?? null) === null ? [[f.field, f.value!]] : [])))
+}
+
 export async function insertRow(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>): Promise<Row> {
   const pk = writable(table)
-  const cells = prepare(cat, table, values)
+  const cells = prepare(cat, table, { ...values, ...withinLimit(table, values) })
   const body = cells.length
     ? `(${cells.map((c) => c.column).join(', ')}) values (${cells.map((c, i) => c.param(i + 1)).join(', ')})`
     : 'default values'

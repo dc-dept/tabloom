@@ -1,7 +1,9 @@
+import type pg from 'pg'
 import { CONVERTIBLE, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
+import { checkUnlimited, renameLimitValues } from './limits.ts'
 
 const PG_TYPE: Record<Exclude<EditableKind, 'link'>, string> = {
   text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text',
@@ -77,6 +79,7 @@ export async function addField(db: Db, cat: Catalog, table: Table, spec: NewFiel
 
 export async function dropField(db: Db, cat: Catalog, table: Table, field: Field) {
   if (field.primaryKey) throw new UserError('主鍵用來辨識每一筆資料，不能刪除。')
+  await checkUnlimited(cat, table, field.name)
   await db.query(`alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
   await cat.meta.saveField(table.name, field.name, 'text')
   await cat.meta.rewriteViews(table.name, field.name, null)
@@ -118,13 +121,14 @@ export interface FieldChange {
   acceptLoss?: number
 }
 
-export async function changeField(db: Db, cat: Catalog, table: Table, field: Field, change: FieldChange) {
+export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table, field: Field, change: FieldChange) {
   const col = quote(field.name)
   const ref = cat.ref(table)
   const kind = change.kind ?? field.kind
 
   if (kind !== field.kind) {
     checkConversion(table, field, kind)
+    await checkUnlimited(cat, table, field.name)
     const to = kind as Exclude<EditableKind, 'link'>
     // 先鎖表再預檢，確保檢查過的資料就是要轉換的資料。
     await db.query(`lock table ${ref} in access exclusive mode`)
@@ -157,6 +161,7 @@ export async function changeField(db: Db, cat: Catalog, table: Table, field: Fie
           ? `update ${ref} set ${col} = array(select case o ${cases} else o end from unnest(${col}) with ordinality as u(o, i) order by i) where ${col} && ${was}`
           : `update ${ref} set ${col} = case ${col} ${cases} else ${col} end where ${col} = any(${was})`,
           [...renames.flatMap((o) => [o.was, o.name.trim()]), renames.map((o) => o.was)])
+        await renameLimitValues(db, cat, table, field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
       }
     }
     if (kind === 'multi' && field.kind !== 'multi') {

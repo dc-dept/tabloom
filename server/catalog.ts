@@ -49,7 +49,10 @@ const COLUMNS = `
          pg_has_role(c.relowner, 'usage') as can_alter,
          -- 要能讀到整筆才存得完整；連帶刪除的其他資料與多欄位的連結則無法一起保留。
          has_table_privilege(c.oid, 'select') and has_table_privilege(c.oid, 'insert') and not exists (
-           select from pg_constraint r where r.confrelid = c.oid and r.contype = 'f' and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1)
+           select from pg_constraint r where r.confrelid = c.oid and r.contype = 'f' and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
+              -- 連過來的資料有些看不到，就沒辦法把連結接回去。
+              or exists (select from pg_policy p where p.polrelid = r.conrelid and not p.polpermissive
+                          and (select oid from pg_roles where rolname = current_user) = any(p.polroles)))
          ) as restorable
     from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
@@ -172,6 +175,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     // 用到看不見的欄位時不列出來。
     if (rule && ruleFields(rule).every((name) => table.fields.some((f) => f.name === name))) table.rules.push(rule)
   }
+  for (const [name, limit] of await meta.myLimits()) { const table = tables.get(name); if (table) table.limit = limit }
   for (const { table_name, ...view } of views) {
     const table = tables.get(table_name)
     if (view.kind !== 'base') table?.views.push(view as View)

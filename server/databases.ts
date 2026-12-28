@@ -1,7 +1,8 @@
 import type pg from 'pg'
-import type { Access, AppAccount, AppConnection, Database, Members, SslMode } from '../shared/types.ts'
+import type { Access, AppAccount, AppConnection, Database, Member, MemberLimit, Members, SslMode } from '../shared/types.ts'
 import { createPool, type Db } from './db.ts'
 import { explainConnectError, UserError } from './errors.ts'
+import { limitedTables } from './limits.ts'
 import { canCreateRoles, changeAccess, changePassword, createRole, dropRole, useSchema } from './roles.ts'
 import { Secrets } from './secrets.ts'
 
@@ -237,17 +238,34 @@ export class Databases {
 
   async members(id: string, userId: string): Promise<Members> {
     await this.#owned(id, userId)
-    const { rows } = await this.#db.query<Members['members'][number]>(
-      `select u.id::text as "userId", u.email, u.id = d.owner_id as owner, m.username is not null as connected, m.access,
+    const { rows } = await this.#db.query<Omit<Member, 'limits'> & { username: string | null; saved: Omit<MemberLimit, 'active'>[] }>(
+      `select u.id::text as "userId", m.username, coalesce((select json_agg(l.config || jsonb_build_object('table', l.table_name) order by l.table_name)
+                from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id), '[]') as saved,
+              u.email, u.id = d.owner_id as owner, m.username is not null as connected, m.access,
               u.oidc_subject is null and exists (select from tabloom.invites i where i.email = u.email) as pending
          from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id
         where d.id = $1 order by owner desc, u.email`, [id])
-    const { pool } = await this.connect(id, userId)
+    const { pool, schema } = await this.connect(id, userId)
     try {
-      return { members: rows, canCreateAccounts: await canCreateRoles(pool) }
+      const members: Member[] = []
+      for (const { username, saved, ...m } of rows) {
+        const active = saved.length ? await limitedTables(pool, schema, username!) : null
+        members.push({ ...m, limits: saved.map((l) => ({ ...l, active: active!.has(l.table) })) })
+      }
+      return { members, canCreateAccounts: await canCreateRoles(pool) }
     } catch (e) {
       throw explainConnectError(e) ?? e
     }
+  }
+
+  /** tabloom 替他建立帳號的同事；使用自己帳號的人，權限不歸這裡管。 */
+  async managedMember(id: string, ownerId: string, memberId: string) {
+    await this.#owned(id, ownerId)
+    const { rows: [m] } = await this.#db.query<{ email: string; username: string }>(
+      `select u.email, m.username from tabloom.members m join tabloom.users u on u.id = m.user_id
+        where m.database_id = $1 and u.id::text = $2 and m.access is not null and m.username is not null`, [id, memberId])
+    if (!m) throw new UserError('只能設定由 tabloom 建立帳號的同事。使用自己帳號的人，請資料庫管理者設定。', 409)
+    return m
   }
 
   /** 加入成員或改變權限。access 是 null 時，對方要自己輸入 PostgreSQL 帳號。回傳沒有資格分享的表格。 */

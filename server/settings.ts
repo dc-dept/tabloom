@@ -97,6 +97,15 @@ export async function ensureSettings(db: Db) {
       access text not null check (access in ('view', 'edit'))
     );
     create index if not exists accounts_database on tabloom.accounts (database_id);
+    -- 每位同事看得到哪些資料；實際的限制是使用者資料庫裡的資料列權限。
+    create table if not exists tabloom.limits (
+      database_id bigint not null,
+      user_id bigint not null,
+      table_name text not null,
+      config jsonb not null,
+      primary key (database_id, user_id, table_name),
+      foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

@@ -242,6 +242,19 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-app.png` })
     p.answer = await p.page.evaluate(() => navigator.clipboard.readText())
   },
+  async 只看業務部(p) {
+    await p.click('＋ 邀請同事')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-members.png` })
+    await p.click(p.page.getByLabel('mei@example.com 看得到哪些資料'))
+    await p.choose('哪一張表', '通訊錄')
+    await p.click(p.page.locator('dialog .field-choices').getByText('部門'))
+    await p.page.locator('dialog .condition input').click()
+    await p.type('業務'); await p.press('Enter')
+    await p.page.getByText('對方看得到 107 筆').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-limit.png` })
+    await p.click('儲存')
+    await p.page.getByText('看得到部分資料').waitFor()
+  },
   async 查窗口(p) {
     await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
     await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()

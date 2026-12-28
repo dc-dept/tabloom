@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Access, Database, Me, Members, SslMode, User } from '../../shared/types.ts'
+import type { Access, Database, Me, Member, Members, Table, SslMode, User } from '../../shared/types.ts'
 import { account, type NewDatabase } from './api.ts'
+import { LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
 import { Dialog } from './ui.tsx'
 
@@ -85,12 +86,13 @@ const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改' }
 export const names = (list: string[]) => `「${list.join('」、「')}」`
 export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。同事已經無法從 tabloom 使用，但直接連線的程式在刪除前仍然連得進來。`
 
-export function MembersDialog({ database, me, company, onClose }: { database: Database; me: Me; company: boolean; onClose: () => void }) {
+export function MembersDialog({ database, tables, me, company, onClose }: { database: Database; tables: Table[]; me: Me; company: boolean; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
   const [email, setEmail] = useState('')
   const [access, setAccess] = useState<Access | 'own'>('view')
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
   const [message, setMessage] = useState('')
+  const [limiting, setLimiting] = useState<Member | null>(null)
   const own = access === 'own' || !data?.canCreateAccounts
 
   const load = useCallback(() => account.members(database.id).then(setData), [database.id])
@@ -115,8 +117,9 @@ export function MembersDialog({ database, me, company, onClose }: { database: Da
   }
   useEffect(() => { list.run() }, [load])
 
+  if (limiting) return <LimitDialog database={database.id} member={limiting} tables={tables} onDone={load} onClose={() => setLimiting(null)} />
   return (
-    <Dialog title={`邀請同事使用「${database.name}」`} onClose={onClose}>
+    <Dialog wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
         <label>同事的 email<input type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         {data && !data.canCreateAccounts
@@ -128,7 +131,7 @@ export function MembersDialog({ database, me, company, onClose }: { database: Da
                 <option value="edit">可以改：能新增、修改和刪除資料</option>
                 <option value="own">使用對方自己的 PostgreSQL 帳號</option>
               </select>
-              <span className="hint">{own ? '看得到哪些表格由對方的帳號決定。' : '包含這個資料庫裡的所有表格，以及之後新增的表格。'}</span>
+              <span className="hint">{own ? '看得到哪些表格由對方的帳號決定。' : '包含這個資料庫裡的所有表格，以及之後新增的表格。邀請後可以在下面限制他看得到哪些資料。'}</span>
             </label>
           )}
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
@@ -150,9 +153,15 @@ export function MembersDialog({ database, me, company, onClose }: { database: Da
             {m.owner || !m.access
               ? <span className="hint">{m.owner ? '管理者' : m.connected ? '使用自己的帳號' : '尚未輸入帳號'}</span>
               : (
+                <>
+                <button className={m.limits.some((l) => !l.active) ? 'link danger-text' : 'link'} aria-label={`${m.email} 看得到哪些資料`}
+                  title={m.limits.map((l) => l.table).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
+                  {m.limits.some((l) => !l.active) ? '限制已失效' : m.limits.length ? '看得到部分資料' : '看得到全部'}
+                </button>
                 <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => void change(m.userId, e.target.value as Access)}>
                   {Object.entries(ACCESS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                 </select>
+                </>
               )}
             {!m.owner && <RemoveButton label={`移除 ${m.email}`} text="移除" action={async () => {
               const left = await account.removeMember(database.id, m.userId)

@@ -3,6 +3,7 @@ import type pg from 'pg'
 import type { Access } from '../shared/types.ts'
 import { quote, transaction } from './db.ts'
 import { UserError } from './errors.ts'
+import { dropLimits } from './limits.ts'
 
 // 替成員建立專屬的 PostgreSQL 角色。權限仍由資料庫執行，tabloom 只負責授權。
 
@@ -105,6 +106,9 @@ export async function dropRole(pool: pg.Pool, role: string) {
   const { rowCount } = await pool.query('select from pg_roles where rolname = $1', [role])
   if (!rowCount) return
   const r = quote(role)
-  await transaction(pool, (tx) => tx.query(`grant ${r} to current_user with inherit true, set true;
-    reassign owned by ${r} to current_user; drop owned by ${r}; drop role ${r}`))
+  await transaction(pool, async (tx) => {
+    await dropLimits(tx, role)
+    await tx.query(`grant ${r} to current_user with inherit true, set true;
+      reassign owned by ${r} to current_user; drop owned by ${r}; drop role ${r}`)
+  })
 }

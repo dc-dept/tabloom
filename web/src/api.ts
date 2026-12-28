@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, GroupPath, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
+  Access, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, GroupPath, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowLimit, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -78,6 +78,9 @@ export const account = {
   addMember: (id: string, email: string, access: Access | null) =>
     request<Shared>('POST', path('databases', id, 'members'), { email, ...(access && { access }) }),
   setAccess: (id: string, user: string, access: Access) => request<Shared>('PATCH', path('databases', id, 'members', user), { access }),
+  previewLimit: (id: string, user: string, table: string, limit: RowLimit) =>
+    request<{ total: number; visible: number }>('POST', path('databases', id, 'members', user, 'limits', table, 'preview'), limit),
+  setLimit: (id: string, user: string, table: string, limit: RowLimit) => request('PUT', path('databases', id, 'members', user, 'limits', table), limit),
   accounts: (id: string) => request<{ accounts: AppAccount[]; canCreateAccounts: boolean }>('GET', path('databases', id, 'accounts')),
   addAccount: (id: string, name: string, access: Access) =>
     request<{ connection: AppConnection; unshared: string[] }>('POST', path('databases', id, 'accounts'), { name, access }),

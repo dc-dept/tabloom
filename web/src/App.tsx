@@ -180,7 +180,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         </main>
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
-        {modal === 'members' && <MembersDialog database={database!} me={me} company={company} onClose={close} />}
+        {modal === 'members' && <MembersDialog tables={current?.tables ?? []} database={database!} me={me} company={company} onClose={close} />}
         {modal === 'accounts' && <AccountsDialog database={database!} onClose={close} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>
