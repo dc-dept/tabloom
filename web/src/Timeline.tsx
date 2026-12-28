@@ -242,7 +242,7 @@ export function Timeline(props: LayoutProps) {
     const off = (day: string, by = 0) => [0, 6].includes(plusDays(parseDay(day), by).getDay())
     const weekend = [...extra.values()].filter(({ bar: b, days }) => !off(b.start) && !off(b.end) && (off(b.start, days) || off(b.end, days)))
     const names = [...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row))
-    return `，要等它的${names.length > 2 ? ` ${names.length} 件` : listed(names)}也往後排好了${weekend.length ? `（提醒：有 ${weekend.length} 件碰到週末）` : ''}`
+    return `，要等它的${names.length > 2 ? ` ${names.length} 件` : listed(names)}也往後排好了${weekend.length ? `，有 ${weekend.length} 件碰到週末` : ''}`
   }
   /**
    * 往後排之後落在週末的，接著可以一次改到平日：從下一個平日開始，要做的平日天數不變，後面等它的再往後讓。
@@ -268,7 +268,7 @@ export function Timeline(props: LayoutProps) {
     }
     if (!changed.length) return
     const dates = (b: Bar, at: { start: string; end: string }) => ({ [by.name]: onDay(by, at.start, b.row.values[by.name]), ...(b.row.values[end.name] != null && { [end.name]: onDay(end, at.end, b.row.values[end.name]) }) })
-    return { why: '', text: '改排到平日', done: `已把${changed.length > 2 ? ` ${changed.length} 件` : listed(changed.map((b) => rowTitle(table.labelField, b.row)))}改排到平日`, update: changed.map((b) => ({ id: b.row.id!, values: dates(b, placed.get(b.row.id!)!), expect: dates(b, was(b)) })) }
+    return { why: '', text: '改排到平日', done: `已把${changed.length > 2 ? ` ${changed.length} 件` : listed(changed.map((b) => rowTitle(table.labelField, b.row)))}改排到平日，工作天數不變`, update: changed.map((b) => ({ id: b.row.id!, values: dates(b, placed.get(b.row.id!)!), expect: dates(b, was(b)) })) }
   }
   const offWeekend = (extra: ReturnType<typeof pushed>) => (/碰到週末/.test(alsoSaid(extra)) ? toWeekdays(extra) : undefined)
   /** 還沒等到前面做完就開始的。 */

@@ -2587,7 +2587,7 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
       await page.locator('.bar-card').getByRole('button', { name: '儲存' }).click()
     }
     await change('簽約', '完成日', '2027/01/01')
-    await page.getByText(/已把「簽約」的「完成日」改成「2027\/01\/01」，要等它的「打包、搬運」也往後排好了（提醒：有 2 件碰到週末）/).waitFor()
+    await page.getByText(/已把「簽約」的「完成日」改成「2027\/01\/01」，要等它的「打包、搬運」也往後排好了，有 2 件碰到週末/).waitFor()
     // 兩天的長條只有幾個像素寬，點到邊緣也要打開，不能變成拉長短。
     await page.locator('.time-bar').last().scrollIntoViewIfNeeded()
     const bar = (await page.locator('.time-bar').last().boundingBox())!
