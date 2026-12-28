@@ -207,7 +207,8 @@ test('一小時超過 20 筆要本人確認，拆開送、同時送、多開幾�
   await ok('DELETE', at('my-keys', other2!.id), undefined, 'editor')
   const { token: fresh } = await ok('POST', at('my-keys', key!.id, 'token'), { days: 30 }, 'editor')
   expect((await v1(token, 'GET', '/tables')).status).toBe(401)
-  expect((await v1(fresh, 'POST', '/tables/訂單/rows', { rows: many(1) })).body.state).toBe('waiting')
+  // 同時送的四批可能剛好都來自刪掉的那把，所以這裡再送一批。
+  expect((await v1(fresh, 'POST', '/tables/訂單/rows', { rows: many(5, 40) })).body.state).toBe('waiting')
 
   const { waiting } = await ok<AiNews>('GET', at('ai-changes'), undefined, 'editor')
   // 刪掉的那把送來的，不再等確認，但筆數仍然算進去。
