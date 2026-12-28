@@ -42,7 +42,7 @@ export function matches(f: Field, row: Row, { op, value = '' }: Filter, { today,
     case 'oneOf': return text !== null && value.trim().split(/\s*、\s*/).includes(text)
   }
   if (v === null) return op === 'isNot'
-  const [a, b] = f.kind === 'number' ? [Number(v), Number(value)] : f.kind === 'datetime' ? [new Date(String(v)).getTime(), new Date(value).getTime()] : [String(v), value]
+  const [a, b] = f.kind === 'number' ? [Number(v), Number(value)] : f.kind === 'datetime' ? [new Date(String(v)).getTime(), new Date(value).getTime()] : [f.kind === 'link' ? text ?? '' : String(v), value]
   switch (op) {
     case 'is': return a === b
     case 'isNot': return a !== b

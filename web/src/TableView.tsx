@@ -65,7 +65,7 @@ const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.ever
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind } | { type: 'look'; field: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
+type Modal = { type: 'field'; field: Field | null; connect?: boolean } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind } | { type: 'look'; field: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
 export function TableView({ canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -456,6 +456,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
               onFilter={(f) => { change({ ...config, filters: [...config.filters.filter((x) => x.field !== f.name), newFilter(f)] }); setTool('filter') }}
               onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); setTool('group') }}
+              onConnect={table.can.alter && tables.some((t) => t !== table && t.primaryKey && t.labelField) ? (field) => setModal({ type: 'field', field, connect: true }) : null}
               onSplit={splittable ? (field) => setModal({ type: 'split', field }) : null}
               onRules={table.can.alter && table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} onEditField={(field) => setModal({ type: 'field', field: table.fields.find((f) => f.name === field.lookup?.link) ?? field })} />}
           </AddOption>
@@ -526,9 +527,9 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
         say(merge ? `已更新 ${merge.updated.toLocaleString()} 筆，新增 ${merge.added.toLocaleString()} 筆` : `已匯入 ${r.rows.toLocaleString()} 筆`, !!r.undo)
         refresh()
       }} />}
-      {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)}
+      {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} connect={modal.connect} onClose={() => setModal(null)}
         // 卡片不列出空白的欄位，要另外說已經加好了。
-        onDone={async () => { await reload(); if (!modal.field) say(cards ? '欄位已經加好，打開任何一筆就能填寫' : '欄位已經加好，放在最右邊', false) }}
+        onDone={async (connected) => { if (connected) forgetFor(db, table.name); await reload(); if (connected) say(connected, false); else if (!modal.field) say(cards ? '欄位已經加好，打開任何一筆就能填寫' : '欄位已經加好，放在最右邊', false) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} />}
       {modal?.type === 'rules' && (
         <RulesDialog table={table} field={modal.field} start={modal.kind} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }}

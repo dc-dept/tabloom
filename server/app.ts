@@ -5,7 +5,8 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { canArrange, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
-import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, Split, ViewKind } from '../shared/types.ts'
+import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
+import { connectField, previewConnect } from './connect.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
@@ -529,6 +530,28 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => {
       const table = cat.table(req.params.table)
       await schemaOps.dropField(tx, cat, table, cat.field(table, req.params.field))
+      return {}
+    }))
+
+  // ---- 把文字欄位連到已經有的表 ----
+
+  app.post<{ Params: FieldParams; Body: { to: string } }>('/api/databases/:db/tables/:table/fields/:field/connect/preview', { schema: { body: object({ to: name }, ['to']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    const table = own(req, cat)
+    return previewConnect(target, cat, table, cat.field(table, req.params.field), req.body.to)
+  })
+
+  app.post<{ Params: FieldParams; Body: { to: string; add?: boolean; acceptLoss?: number; same?: SameAs[] } }>('/api/databases/:db/tables/:table/fields/:field/connect',
+    { schema: { body: object({ to: name, same: list(object({ value: { type: 'string' }, id: { type: 'string' } }, ['value', 'id']), 100), add: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 } }, ['to']) } },
+    (req) => alter(req, (mine) => {
+      own(req, mine)
+      const to = mine.table(req.body.to)
+      // 由管理者的帳號執行時看得到全部，所以先確認他自己也看得到、加得進去。
+      if (to.limit) throw new UserError(`你只看得到「${to.name}」的部分資料，所以不能用它來對應。請管理者處理。`, 403)
+      if (req.body.add && !to.can.insert) throw new UserError(`你不能在「${to.name}」新增資料。`, 403)
+    }, async (tx, cat) => {
+      const table = cat.table(req.params.table)
+      await connectField(tx, cat, table, cat.field(table, req.params.field), req.body.to, !!req.body.add, req.body.acceptLoss ?? 0, req.body.same)
       return {}
     }))
 

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
-import { canBeUnique, canGroup, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, type Totals } from '../../shared/types.ts'
+import { canBeUnique, canGroup, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
@@ -51,6 +51,7 @@ interface Props {
   /** 不能設定規則時是 null。 */
   onRules: ((field: Field) => void) | null
   /** 用這一欄拆成另一張表；不能拆時是 null。 */
+  onConnect: ((field: Field) => void) | null
   onSplit: ((field: Field) => void) | null
 }
 
@@ -66,7 +67,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onLook, onMark, onSplit, fresh }: Props) {
+export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onLook, onMark, onSplit, onConnect, fresh }: Props) {
   const { rows } = page
   const paintRow = usePaint(table)
   const [sel, setSel] = useState<Pos | null>(null)
@@ -526,6 +527,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.formula || f.rollup || f.lookup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
+            {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}
             {onSplit && canSplitBy(f) && item('內容一直重複，拆成另一張表', onSplit)}
           </RowMenu>
         )

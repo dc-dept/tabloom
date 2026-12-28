@@ -1,4 +1,4 @@
-import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
@@ -180,6 +180,11 @@ export class Meta {
       marks: c.marks?.filter((m) => m.field !== field),
       chart: c.chart?.total?.field === field ? { ...c.chart, total: undefined } : c.chart,
     }))
+  }
+
+  /** 文字改成連結之後，名稱的比對仍然適用，只移除連結沒有的條件。 */
+  async keepLinkFilters(table: string, field: string) {
+    await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS.link.includes(f.op))))
   }
 
   async #eachView(table: string, change: (config: ViewConfig) => ViewConfig) {

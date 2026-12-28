@@ -632,6 +632,10 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .alone { display: flex; flex-wrap: wrap; gap: 8px; }
 .split-fields .toggle { align-items: flex-start; }
 .split-fields .hint { margin-left: 8px; }
+.same-as { display: grid; gap: 6px; margin: 6px 0; }
+.same-as li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.same-as li > span { min-width: 0; overflow-wrap: anywhere; }
+.same-as select { width: auto; max-width: 55%; }
 .split-notes { padding-left: 18px; list-style: disc; }
 .split-result { display: grid; gap: 8px; }
 .split-result .scroll { overflow: auto; border: 1px solid var(--line); border-radius: 7px; }

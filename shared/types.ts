@@ -481,6 +481,26 @@ export const MAX_CHANGES = 5000
 
 export interface ConvertPreview { total: number; failing: number; samples: string[] }
 
+/** 可以改成從另一張表挑選的欄位。 */
+export const canConnect = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && ['text', 'select'].includes(f.kind)
+
+/** 用名稱對應到另一張表的結果；rows 是這張表的筆數。 */
+export interface ConnectPreview {
+  /** 用對方的哪一欄對應。 */
+  label: string
+  found: number
+  /** 對方沒有的；values 是不同的名稱有幾個。 */
+  missing: { rows: number; values: number; samples: { value: string; rows: number }[] }
+  /** 對方有好幾筆同名，不知道是哪一筆。 */
+  ambiguous: { rows: number; samples: string[] }
+  /** 能不能把沒有的直接加到對方那張表。 */
+  canAdd: boolean
+  /** 對方現有而且不重複的名稱，用來指出寫法不同的其實是哪一筆；太多時是空的。 */
+  names: { id: string; name: string }[]
+}
+/** 寫法不同時，由使用者指出這個內容就是對方的哪一筆。 */
+export interface SameAs { value: string; id: string }
+
 export const emptyConfig = (): ViewConfig => ({ match: 'all', filters: [], sorts: [], hidden: [] })
 
 const text: FilterOp[] = ['contains', 'notContains', 'is', 'isNot', 'oneOf', 'empty', 'notEmpty']
@@ -505,5 +525,5 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
 
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)
 
-/** 可以互相轉換的欄位類型。連結要另外建立，不能由轉換得到。 */
+/** 可以互相轉換的欄位類型。改成連結要對應到另一張表，見 canConnect。 */
 export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person']

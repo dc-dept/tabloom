@@ -776,6 +776,22 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '不用再打客戶名稱',
+    goal: '「報價單」的「客戶」是大家自己打字填的，常常打得不一樣。公司的客戶其實都已經整理在「客戶」這張表。請把「報價單」改成以後只能從那張表裡挑客戶，已經填好的 5 筆報價單都要接好，一筆都不能變成空白，而且在「報價單」就看得到每一筆客戶的聯絡人。',
+    limit: 5,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '報價單', fields: [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'text' }, { name: '金額', kind: 'number' }] })
+      for (const [單號, 客戶, 金額] of [['Q-01', '山海精機', 12000], ['Q-02', '日日選物 ', 8000], ['Q-03', '山海精機', 5000], ['Q-04', '新月書店', 3000], ['Q-05', ' 山海精機', 9000]]) await call('POST', '/tables/報價單/rows', { values: { 單號, 客戶, 金額 } })
+    },
+    async check(db) {
+      const linked = await one<{ n: string }>(db, `select count(*) as n from pg_constraint where conrelid = 'public."報價單"'::regclass and confrelid = 'public."客戶"'::regclass and contype = 'f'`)
+      if (linked!.n !== '1') return '報價單沒有連到客戶'
+      const r = await one<{ n: string; mountain: string }>(db, `select count(c.id) as n, count(*) filter (where c."名稱" = '山海精機') as mountain from public."報價單" q left join public."客戶" c on c.id = q."客戶"`)
+      if (r!.n !== '5' || r!.mountain !== '3') return '有報價單沒有接到客戶'
+      return unless(await one(db, `select 1 from tabloom.fields where table_name = '報價單' and kind = 'lookup' and options->>'field' = '聯絡人'`), '報價單看不到客戶的聯絡人')
+    },
+  },
+  {
     id: '看懂怎麼連',
     goal: '你剛接手這份資料，想先弄清楚這幾張表彼此有什麼關係，不必一張一張打開看。請在這個工具裡找到答案：「工作」連到哪一張表？一個「客戶」可以有好幾個「專案」，還是只能有一個？把兩個答案寫在 done 後面。不要改任何資料。',
     as: 'view',
