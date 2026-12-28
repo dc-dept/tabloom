@@ -24,6 +24,16 @@ trap port_owner EXIT
 docker rm -f tabloom-test-registry tabloom-test-external >/dev/null 2>&1 || true
 if [ -d "$dir" ]; then docker compose --project-directory "$dir" down -v || true; umount "$dir-copy" 2>/dev/null || true; rm -rf "$dir"; fi
 
+# GitHub 的機器有時已經有程式聽 127.0.0.2:443，正式站的 0.0.0.0:443 就會衝突；測試只用 127.0.0.1。
+local_only() {
+  mkdir -p "$dir"
+  cat > "$dir/compose.override.yaml" <<'YAML'
+services:
+  caddy:
+    ports: !override ["127.0.0.1:443:443"]
+YAML
+}
+
 step '準備映像檔'
 docker run -d --name tabloom-test-registry -p 127.0.0.1:5000:5000 registry:2 >/dev/null
 for name in postgres:17 caddy:2; do docker image inspect "$name" >/dev/null 2>&1 || docker pull -q "$name"; done
@@ -31,13 +41,7 @@ docker tag tabloom "$IMAGE:main"; docker tag postgres:17 "$IMAGE:postgres-17"; d
 for tag in main postgres-17 caddy-2; do docker push -q "$IMAGE:$tag"; done
 
 step '安裝'
-# GitHub 的機器有時已經有程式聽 127.0.0.2:443，正式站的 0.0.0.0:443 就會衝突；測試只用 127.0.0.1。
-mkdir -p "$dir"
-cat > "$dir/compose.override.yaml" <<'YAML'
-services:
-  caddy:
-    ports: !override ["127.0.0.1:443:443"]
-YAML
+local_only
 "$here/install.sh" <<< $'tabloom.example.com\nadmin@example.com\n' | tee "$work/install"
 token=$(grep -o '#invite/.*' "$work/install" | cut -d/ -f2)
 curl_opts=(-k)
@@ -129,6 +133,7 @@ step '在全新的 VM 上還原'
 cp "$backup" "$work/moved.tar"
 docker compose --project-directory "$dir" down -v
 rm -rf "$dir"
+local_only
 "$here/install.sh" <<< $'tabloom.example.com\nadmin@example.com\n' >/dev/null
 tabloom restore "$work/moved.tar" <<< yes
 tabloom cert "$work/tabloom.pfx" <<< pfx
