@@ -1,0 +1,290 @@
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
+import type { AccessKey, Database, Table } from '../shared/types.ts'
+import { createApp } from '../server/app.ts'
+import { createPool } from '../server/db.ts'
+import { dropRole } from '../server/roles.ts'
+
+// 給 AI 助理與其他系統的查詢。會清空測試資料庫，說明見 api.test.ts。
+const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
+const pool = createPool({ connectionString: TEST_URL })
+const SCHEMA = 'tabloom_data'
+const { hostname, port, pathname, username, password } = new URL(TEST_URL)
+
+let app: Awaited<ReturnType<typeof createApp>>['app']
+let cookie: string
+let guest: string
+let db: string
+
+beforeAll(async () => {
+  // 帳號是整台伺服器共用的，只清掉這個資料庫上次沒清完的，別的資料庫可能正在用自己的。
+  const { rows } = await pool.query(`select rolname from pg_roles r where rolname like 'tabloom\\_key\\_%'
+    and exists (select from pg_shdepend d join pg_database b on b.oid = d.dbid where d.refobjid = r.oid and b.datname = current_database())`)
+  for (const r of rows) await dropRole(pool, r.rolname)
+  await pool.query(`drop schema if exists tabloom cascade; drop schema if exists ${SCHEMA} cascade; create schema ${SCHEMA}`)
+  const started = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
+  app = started.app
+  const signUp = async (email: string, admin: boolean) =>
+    `tabloom_session=${(await started.auth.acceptInvite(await started.auth.invite(email, admin), 'correct horse battery')).token}`
+  cookie = await signUp('owner@example.com', true)
+  guest = await signUp('guest@example.com', false)
+  db = (await ok<Database>('POST', '/api/databases', { name: '測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password })).id
+})
+let customers: string[]
+/** 同一台伺服器上，別的資料庫也可能有金鑰的帳號。 */
+let others: string[] = []
+const keyRoles = async () => (await pool.query<{ name: string }>(`select rolname as name from pg_roles where rolname like 'tabloom\\_key\\_%'`)).rows.map((r) => r.name)
+const leftover = async () => (await keyRoles()).filter((r) => !others.includes(r))
+beforeEach(async () => {
+  for (const k of await ok<AccessKey[]>('GET', at('keys'))) await ok('DELETE', at('keys', k.id))
+  others = await keyRoles()
+  await pool.query(`drop schema ${SCHEMA} cascade; create schema ${SCHEMA}; delete from tabloom.fields; delete from tabloom.views`)
+  await ok('POST', at('tables'), { name: '客戶', fields: [{ name: '名稱', kind: 'text' }, { name: '電話', kind: 'text' }] })
+  await ok('POST', at('tables'), { name: '薪資', fields: [{ name: '姓名', kind: 'text' }, { name: '金額', kind: 'number' }] })
+  await ok('POST', at('tables'), { name: '訂單', fields: [
+    { name: '品名', kind: 'text' }, { name: '數量', kind: 'number' }, { name: '日期', kind: 'date' }, { name: '狀態', kind: 'select', options: ['處理中', '完成'] },
+    { name: '認證', kind: 'multi', options: ['甲', '乙'] }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '協力', kind: 'links', linkTable: '客戶' }] })
+  customers = []
+  for (const [名稱, 電話] of [['山海', '02-1'], ['日日', '02-2']]) customers.push((await ok('POST', at('tables', '客戶', 'rows'), { values: { 名稱, 電話 } })).id)
+  await ok('POST', at('tables', '薪資', 'rows'), { values: { 姓名: '王小明', 金額: '50000' } })
+  const [a, b] = customers
+  await ok('POST', at('tables', '訂單', 'rows'), { values: { 品名: '螢幕', 數量: '3.84', 日期: '2026-12-01', 狀態: '完成', 認證: '甲\n乙', 客戶: a, 協力: `${a}\n${b}` } })
+  await ok('POST', at('tables', '訂單', 'rows'), { values: { 品名: '鍵盤', 數量: '12345678901234567890', 狀態: '處理中', 客戶: b } })
+  await ok('PUT', at('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話'] })
+})
+afterAll(async () => {
+  await ok('POST', at('keys'), { name: '移除連線時還在的', tables: ['客戶'] })
+  const { rows } = await pool.query<{ username: string }>('select username from tabloom.keys')
+  await ok('DELETE', `/api/databases/${db}`)
+  expect((await pool.query('select from pg_roles where rolname = any($1)', [rows.map((r) => r.username)])).rowCount).toBe(0)
+  await app.close()
+  await pool.query(`drop schema ${SCHEMA} cascade`)
+  await pool.end()
+})
+
+const at = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
+type Method = 'GET' | 'PATCH' | 'POST' | 'PUT' | 'DELETE'
+async function call(method: Method, url: string, payload: object | undefined, headers: Record<string, string>) {
+  const res = await app.inject({ method, url, payload, headers: { host: 'localhost:3000', ...headers } })
+  return { status: res.statusCode, headers: res.headers, body: res.body ? res.json() : null }
+}
+async function ok<T = any>(method: Method, url: string, payload?: object): Promise<T> {
+  const { status, body } = await call(method, url, payload, { cookie })
+  expect(body.error).toBeUndefined()
+  expect(status).toBe(200)
+  return body
+}
+const newKey = async (...tables: string[]) => (await ok<{ token: string }>('POST', at('keys'), { name: ' AI 助理 ', tables })).token
+const v1 = (token: string, method: Method, path: string, payload?: object) => call(method, `/api/v1${encodeURI(path)}`, payload, { authorization: `Bearer ${token}` })
+const query = async (token: string, table: string, q: object = {}) => (await v1(token, 'POST', `/tables/${table}/query`, q)).body
+
+test('金鑰只讀得到選好的表格，由資料庫的權限決定', async () => {
+  const token = await newKey('訂單')
+  expect(await ok('GET', at('keys'))).toMatchObject([{ name: 'AI 助理', tables: ['訂單'], usedAt: null }])
+  expect(JSON.stringify(await ok('GET', at('keys')))).not.toContain(token)
+  const { rows: [saved] } = await pool.query('select username, token_hash from tabloom.keys')
+  expect(saved.token_hash.toString()).not.toContain(token)
+
+  const { body } = await v1(token, 'GET', '/tables')
+  expect(body.tables.map((t: Table) => t.name)).toEqual(['訂單'])
+  // 連到沒有開放的表格的欄位，以及從那裡帶出來的內容，都不出現。
+  expect(body.tables[0].fields.map((f: { name: string }) => f.name)).toEqual(['id', '品名', '數量', '日期', '狀態', '認證'])
+  const denied = await v1(token, 'POST', '/tables/薪資/query', {})
+  expect([denied.status, denied.body.error]).toEqual([404, '沒有「薪資」這張表，或沒有開放給這把金鑰。可以查的有：訂單。'])
+  expect((await v1(token, 'GET', '/tables/客戶/rows/1')).status).toBe(404)
+
+  // 直接用那個角色也一樣，而且不能修改；之後新增的表格預設看不到。
+  await ok('POST', at('tables'), { name: '新表' })
+  const { rows } = await pool.query(`select relname as name, has_table_privilege($1::name, oid, 'select') as read, has_table_privilege($1::name, oid, 'insert, update, delete') as write
+    from pg_class where relnamespace = $2::regnamespace and relkind = 'r' order by 1`, [saved.username, SCHEMA])
+  expect(rows.filter((r) => r.read).map((r) => r.name)).toEqual(['訂單'])
+  expect(rows.some((r) => r.write)).toBe(false)
+  expect((await ok<AccessKey[]>('GET', at('keys')))[0]!.usedAt).not.toBeNull()
+
+  // 改成別的表格馬上生效；兩邊都開放時，連結、配對與帶出來的內容才看得到。
+  const [key] = await ok<AccessKey[]>('GET', at('keys'))
+  await ok('PUT', at('keys', key!.id), { tables: ['客戶', '訂單'] })
+  expect((await query(token, '訂單')).rows[0].values).toMatchObject({ 客戶: '山海', 協力: ['山海', '日日'], 電話: '02-1' })
+  // 之後新增的配對也跟著看得到。
+  await ok('POST', at('tables', '訂單', 'fields'), { name: '窗口', kind: 'links', linkTable: '客戶' })
+  expect((await query(token, '訂單')).rows[0].values).toMatchObject({ 窗口: [] })
+  await ok('PUT', at('keys', key!.id), { tables: ['客戶'] })
+  expect((await v1(token, 'GET', '/tables')).body.tables.map((t: Table) => t.name)).toEqual(['客戶'])
+})
+
+test('查詢的條件、合計與分頁', async () => {
+  const token = await newKey('訂單', '客戶')
+  const all = await query(token, '訂單')
+  expect(all).toMatchObject({ table: '訂單', total: 2, link: `http://localhost:3000/#${db}/${encodeURIComponent('訂單')}` })
+  expect(all.nextOffset).toBeUndefined()
+  expect(all.rows[0]).toEqual({ id: '1', link: `http://localhost:3000/#${db}/${encodeURIComponent('訂單')}?row=1`,
+    values: { id: 1, 品名: '螢幕', 數量: 3.84, 日期: '2026-12-01', 狀態: '完成', 認證: ['甲', '乙'], 客戶: '山海', 協力: ['山海', '日日'], 電話: '02-1' } })
+  // 太長的數字保留文字，不能失真。
+  expect(all.rows[1].values).toMatchObject({ 數量: '12345678901234567890', 日期: null, 認證: [] })
+
+  const names = async (q: object) => (await query(token, '訂單', q)).rows?.map((r: { values: Record<string, unknown> }) => r.values['品名'])
+  expect(await names({ filters: [{ field: '客戶', op: 'is', value: '日日' }] })).toEqual(['鍵盤'])
+  expect(await names({ filters: [{ field: '數量', op: 'gte', value: 1 }, { field: '認證', op: 'contains', value: '甲' }] })).toEqual(['螢幕'])
+  expect(await names({ match: 'any', filters: [{ field: '日期', op: 'empty' }, { field: '狀態', op: 'oneOf', value: '完成' }], sorts: [{ field: '數量', desc: true }] })).toEqual(['鍵盤', '螢幕'])
+  expect(await names({ search: '山海 螢幕' })).toEqual(['螢幕'])
+  expect(await query(token, '訂單', { limit: 1, fields: ['品名'], totals: { 數量: 'max' } })).toMatchObject({ total: 2, nextOffset: 1, totals: { 數量: '12345678901234567890' }, rows: [{ values: { 品名: '螢幕' } }] })
+  expect((await v1(token, 'GET', '/tables/訂單/rows/2')).body.values.品名).toBe('鍵盤')
+  expect((await v1(token, 'GET', '/tables/訂單/rows/99')).status).toBe(404)
+  expect((await v1(token, 'GET', '/tables/訂單/rows/x')).status).toBe(400)
+
+  // 條件寫錯時說明有哪些可以用，不能當成沒有條件。
+  const wrong = async (filter: object) => (await query(token, '訂單', { filters: [filter] })).error
+  expect(await wrong({ field: '狀態', op: 'is', value: '已完成' })).toBe('「狀態」沒有「已完成」這個選項。有的選項：處理中、完成。')
+  expect(await wrong({ field: '數量', op: 'gte' })).toBe('「數量」的條件 gte 要有 value。')
+  expect(await wrong({ field: '數量', op: 'contains', value: '1' })).toContain('不能用 contains，可以用：is')
+  expect(await wrong({ field: '顏色', op: 'is', value: '1' })).toContain('沒有「顏色」這個欄位。有的欄位：id、品名')
+  expect(await wrong({ field: '日期', op: 'gte', value: '明天以後' })).toBe('值的格式不符合欄位類型。')
+  expect(await wrong({ field: `品名" or 1=1 --`, op: 'empty' })).toContain('沒有「品名" or 1=1 --」這個欄位')
+  expect((await v1(token, 'POST', '/tables/訂單/query', { sql: 'select 1' })).status).toBe(400)
+})
+
+test('說明寫在資料庫的註解裡，改類型、搬動後仍然保留', async () => {
+  await ok('PUT', at('tables', '訂單', 'notes'), { table: ' 客戶下的單 ', fields: { 數量: '單位是 TB', 客戶: '付錢的那一家', 協力: '一起做的廠商' } })
+  await ok('PUT', at('tables', '客戶', 'notes'), { fields: { 電話: '總機' } })
+  const token = await newKey('訂單', '客戶')
+  const described = async () => {
+    const order = (await v1(token, 'GET', '/tables')).body.tables.find((t: Table) => t.name === '訂單')
+    return { table: order.description, ...Object.fromEntries(order.fields.map((f: { name: string; description?: string }) => [f.name, f.description])) }
+  }
+  expect(await described()).toMatchObject({ table: '客戶下的單', 數量: '單位是 TB', 客戶: '付錢的那一家', 協力: '一起做的廠商', 電話: '總機。從「客戶」帶出的「電話」' })
+  expect((await pool.query(`select obj_description('${SCHEMA}."訂單"'::regclass) as d`)).rows).toEqual([{ d: '客戶下的單' }])
+
+  await ok('PUT', at('tables', '訂單', 'formulas'), { name: '兩倍', formula: { first: '數量', steps: [{ op: '*', number: '2' }] } })
+  await ok('PUT', at('tables', '訂單', 'notes'), { fields: { 兩倍: '備援用' } })
+  await ok('PUT', at('tables', '訂單', 'formulas'), { name: '三倍', was: '兩倍', formula: { first: '數量', steps: [{ op: '*', number: '3' }] } })
+  await call('PATCH', at('tables', '訂單', 'fields', '客戶'), { kind: 'links' }, { cookie })
+  expect(await described()).toMatchObject({ 三倍: '備援用。自動計算：數量 × 3', 客戶: '付錢的那一家' })
+
+  // 改回自己打字、再接回去。金鑰看不到對方時不能改，否則會看到對方的名稱。
+  const [key] = await ok<AccessKey[]>('GET', at('keys'))
+  await ok('PUT', at('keys', key!.id), { tables: ['訂單'] })
+  expect((await call('POST', at('tables', '訂單', 'fields', '客戶', 'disconnect'), {}, { cookie })).body.error).toContain('看不到「客戶」')
+  await ok('PUT', at('keys', key!.id), { tables: ['訂單', '客戶'] })
+  await ok('POST', at('tables', '訂單', 'fields', '客戶', 'disconnect'), {})
+  expect(await described()).toMatchObject({ 客戶: '付錢的那一家' })
+  await ok('POST', at('tables', '訂單', 'fields', '客戶', 'connect'), { to: '客戶', many: true })
+  expect(await described()).toMatchObject({ 客戶: '付錢的那一家' })
+  expect((await v1(token, 'POST', '/tables/訂單/query', { filters: [{ field: '客戶', op: 'contains', value: '山海' }] })).body.total).toBe(1)
+
+  await ok('PUT', at('tables', '訂單', 'notes'), { table: '', fields: { 數量: '' } })
+  expect(await described()).toMatchObject({ table: undefined, 數量: undefined })
+  // 帶出來的內容，說明寫在原本的表。
+  expect((await call('PUT', at('tables', '訂單', 'notes'), { fields: { 沒有: 'x' } }, { cookie })).status).toBe(404)
+})
+
+test('改回自己打字時，帶出來的欄位連到金鑰看不到的表格也要擋下', async () => {
+  const table = (name: string, linkTable?: string) => ok('POST', at('tables'), { name, fields: [{ name: '名稱', kind: 'text' }, ...(linkTable ? [{ name: `挑${linkTable}`, kind: 'link', linkTable }] : [])] })
+  await table('遠'); await table('中', '遠'); await table('近', '中')
+  await ok('PUT', at('tables', '近', 'fields', '挑中', 'lookups'), { fields: ['挑遠'] })
+  await newKey('近', '中')
+  const disconnect = () => call('POST', at('tables', '近', 'fields', '挑中', 'disconnect'), {}, { cookie })
+  expect((await disconnect()).body.error).toContain('看不到「遠」')
+  await ok('PUT', at('tables', '近', 'fields', '挑中', 'lookups'), { fields: [] })
+  expect((await disconnect()).status).toBe(200)
+})
+
+test('只有管理者能管理金鑰；更換或刪除後舊的馬上失效', async () => {
+  const token = await newKey('客戶')
+  const [key] = await ok<AccessKey[]>('GET', at('keys'))
+  await ok('POST', at('members'), { email: 'guest@example.com', access: 'edit' })
+  for (const [method, path, body] of [['GET', at('keys')], ['POST', at('keys'), { name: 'x', tables: ['客戶'] }], ['PUT', at('keys', key!.id), { tables: ['薪資'] }],
+    ['POST', at('keys', key!.id, 'token'), {}], ['DELETE', at('keys', key!.id)], ['PUT', at('tables', '客戶', 'notes'), { table: 'x' }]] as [Method, string, object?][]) {
+    expect((await call(method, path, body, { cookie: guest })).status).toBe(403)
+  }
+  expect((await call('POST', at('keys'), { name: 'x', tables: [] }, { cookie })).status).toBe(400)
+  expect((await call('POST', at('keys'), { name: 'x', tables: ['沒有'] }, { cookie })).status).toBe(404)
+
+  // 登入狀態不能當成金鑰，金鑰也不能當成登入。
+  for (const headers of [{}, { cookie }, { authorization: 'Bearer nope' }] as Record<string, string>[]) {
+    const { status, headers: got } = await call('GET', '/api/v1/tables', undefined, headers)
+    expect([status, got['www-authenticate']]).toEqual([401, 'Bearer'])
+    expect((await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers)).status).toBe(401)
+  }
+  expect((await call('GET', at('tables'), undefined, { authorization: `Bearer ${token}` })).status).toBe(401)
+
+  const renewed = (await ok<{ token: string }>('POST', at('keys', key!.id, 'token'), {})).token
+  expect((await v1(token, 'GET', '/tables')).status).toBe(401)
+  expect((await v1(renewed, 'GET', '/tables')).status).toBe(200)
+  await ok('DELETE', at('keys', key!.id))
+  expect((await v1(renewed, 'GET', '/tables')).status).toBe(401)
+  expect(await leftover()).toEqual([])
+})
+
+test('資料庫開放給所有人讀的表格，不能假裝沒有開放', async () => {
+  await pool.query(`grant select on ${SCHEMA}."薪資" to public`)
+  const { status, body } = await call('POST', at('keys'), { name: 'x', tables: ['客戶'] }, { cookie })
+  expect([status, body.error]).toEqual([409, '資料庫另外開放了讀取「薪資」的權限，沒辦法只給選好的表格。請資料庫管理者調整。'])
+  expect(await leftover()).toEqual([])
+})
+
+test('查詢太頻繁時請對方稍後再試', async () => {
+  const token = await newKey('客戶')
+  let last = 200
+  for (let i = 0; i < 700 && last === 200; i++) last = (await v1(token, 'GET', '/tables')).status
+  expect(last).toBe(429)
+})
+
+test('OpenAPI 說明不需要金鑰，也不透露有哪些表格', async () => {
+  const { status, body } = await call('GET', '/api/v1/openapi.json', undefined, {})
+  expect(status).toBe(200)
+  expect(body.servers).toEqual([{ url: 'http://localhost:3000/api/v1' }])
+  expect(Object.keys(body.paths)).toEqual(['/tables', '/tables/{table}/query', '/tables/{table}/rows/{id}'])
+  expect(JSON.stringify(body)).not.toContain('訂單')
+})
+
+// ---- MCP ----
+
+/** 官方的用戶端，請求直接交給 app。 */
+async function connect(token: string, mode: 'auto' | 'legacy') {
+  const sent: string[] = []
+  const client = new Client({ name: 'test', version: '1' }, { versionNegotiation: { mode } })
+  await client.connect(new StreamableHTTPClientTransport(new URL('http://localhost:3000/mcp'), {
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
+    fetch: async (_url, init) => {
+      const res = await app.inject({ method: init!.method as Method, url: '/mcp', payload: init!.body as string, headers: { ...Object.fromEntries(new Headers(init!.headers)), host: 'localhost:3000' } })
+      if (init?.body) sent.push(JSON.parse(init.body as string).method)
+      return new Response(res.statusCode === 202 ? null : res.body, { status: res.statusCode, headers: { 'content-type': String(res.headers['content-type'] ?? '') } })
+    },
+  }))
+  return { client, sent }
+}
+
+test.each(['auto', 'legacy'] as const)('AI 助理用 MCP 連線（%s）', async (mode) => {
+  const { client, sent } = await connect(await newKey('訂單', '客戶'), mode)
+  expect(sent[0]).toBe(mode === 'auto' ? 'server/discover' : 'initialize')
+  expect(sent.includes('initialize')).toBe(mode === 'legacy')
+  expect((await client.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint])).toEqual([['list_tables', true], ['query_table', true], ['get_row', true]])
+
+  const found = await client.callTool({ name: 'query_table', arguments: { table: '訂單', filters: [{ field: '數量', op: 'lt', value: 10 }], fields: ['品名'] } })
+  expect(found.structuredContent).toMatchObject({ total: 1, rows: [{ id: '1', values: { 品名: '螢幕' } }] })
+  expect(JSON.parse((found.content as { text: string }[])[0]!.text)).toEqual(found.structuredContent)
+  // 寫錯時把原因還給 AI，它才能改正。
+  const wrong = await client.callTool({ name: 'query_table', arguments: { table: '薪資' } })
+  expect(wrong).toMatchObject({ isError: true, content: [{ text: '沒有「薪資」這張表，或沒有開放給這把金鑰。可以查的有：客戶、訂單。' }] })
+  expect(await client.callTool({ name: 'query_table', arguments: { table: '訂單', limit: 1000 } })).toMatchObject({ isError: true })
+  await expect(client.callTool({ name: 'drop_table', arguments: {} })).rejects.toThrow('Unknown tool')
+  await client.close()
+})
+
+test('MCP 的版本與標頭不對時，照標準回覆', async () => {
+  const authorization = `Bearer ${await newKey('客戶')}`
+  const rpc = async (method: string, version: string | undefined, headers: Record<string, string>, params: object = {}) => {
+    const { status, body } = await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method, params: { ...params, ...(version && { _meta: { 'io.modelcontextprotocol/protocolVersion': version } }) } }, { authorization, ...headers })
+    return [status, body.error?.code]
+  }
+  const now = '2026-07-28'
+  expect(await rpc('tools/list', now, { 'mcp-protocol-version': now, 'mcp-method': 'tools/list' })).toEqual([200, undefined])
+  expect(await rpc('tools/list', now, { 'mcp-method': 'tools/list' })).toEqual([400, -32020])
+  expect(await rpc('tools/list', now, { 'mcp-protocol-version': now, 'mcp-method': 'ping' })).toEqual([400, -32020])
+  expect(await rpc('tools/call', now, { 'mcp-protocol-version': now, 'mcp-method': 'tools/call', 'mcp-name': 'get_row' }, { name: 'list_tables' })).toEqual([400, -32020])
+  expect(await rpc('tools/list', '1900-01-01', { 'mcp-protocol-version': '1900-01-01', 'mcp-method': 'tools/list' })).toEqual([400, -32022])
+  expect(await rpc('resources/list', now, { 'mcp-protocol-version': now, 'mcp-method': 'resources/list' })).toEqual([404, -32601])
+  expect((await call('GET', '/mcp', undefined, { authorization })).status).toBe(405)
+  expect((await call('POST', '/mcp', [] as object, { authorization })).status).toBe(400)
+  expect((await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { authorization, origin: 'https://evil.example' })).status).toBe(403)
+})

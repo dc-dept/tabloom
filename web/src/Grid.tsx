@@ -2,9 +2,10 @@ import type { Gain } from './gains.ts'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
-import { canBeUnique, canGroup, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
+import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { track } from './track.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -54,6 +55,7 @@ interface Props {
   onMark: ((field: Field) => void) | null
   /** 不能設定規則時是 null。 */
   onRules: ((field: Field) => void) | null
+  onNote: ((field: Field) => void) | null
   /** 用這一欄拆成另一張表；不能拆時是 null。 */
   onConnect: ((field: Field) => void) | null
   /** 從另一張表挑的欄位改回自己打字；不能調整欄位時是 null。 */
@@ -73,7 +75,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
+export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
   const { rows } = page
   const paintRow = usePaint(table)
   const [sel, setSel] = useState<Pos | null>(null)
@@ -288,15 +290,6 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
   const moved = useRef(false)
 
-  /** 按住後跟著指標移動，放開時結束。按 Esc 或被系統中斷就取消。 */
-  const track = (onMove: (e: PointerEvent) => void, onEnd: (done: boolean) => void) => {
-    const stop = new AbortController()
-    const end = (done: boolean) => () => { stop.abort(); onEnd(done) }
-    addEventListener('pointermove', onMove, { signal: stop.signal })
-    addEventListener('pointerup', end(true), { signal: stop.signal })
-    addEventListener('pointercancel', end(false), { signal: stop.signal })
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') end(false)() }, { signal: stop.signal })
-  }
   const setWidth = (f: Field, width: number) => onArrange({ widths: { ...arrangement.widths, [f.name]: Math.max(60, Math.min(1200, Math.round(width))) } })
   const startResize = (e: React.PointerEvent, f: Field) => {
     e.preventDefault()
@@ -485,7 +478,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
             {fields.map((f, c) => (
               <th key={f.name} data-field={f.name} onPointerDown={(e) => startMove(e, c)} style={place(c)}
                 className={`${frozen(c)} ${moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}`}>
-                <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${fieldText(f)}。點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
+                <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${f.note ? `${f.note}\n` : ''}${fieldText(f)}。點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
                   onContextMenu={(e) => { e.preventDefault(); e.currentTarget.click() }}
                   onClick={(e) => {
                     const { left, bottom } = e.currentTarget.getBoundingClientRect()
@@ -498,6 +491,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
                   }}>
                   <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>
                   <span className="ellipsis">{f.name}</span>
+                  {f.note && <span className="noted" aria-hidden>ⓘ</span>}
                   <span className="caret" aria-hidden>▾</span>
                 </button>
                 {c === frozenTo && passed.length > 0 && (
@@ -525,6 +519,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
         const item = (text: string, run: (f: Field) => void) => <MenuItem text={text} onClick={() => { closeMenu(); run(f) }} />
         return (
           <RowMenu x={headMenu.x} y={headMenu.y} onClose={closeMenu}>
+            {f.note && <p className="hint note">{f.note}</p>}
             {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
@@ -533,6 +528,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
             {onMark && item('依條件上色', onMark)}
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.formula || f.rollup || f.lookup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
+            {onNote && !isBorrowed(f) && !f.primaryKey && item(f.note ? '修改說明' : '寫說明', onNote)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}
             {onRelease && (f.kind === 'link' || f.kind === 'links') && !f.readonly && !f.lookup && !f.primaryKey && item('改回自己打字', onRelease)}

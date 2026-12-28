@@ -1,4 +1,4 @@
-import { OPS, opNeedsValue, type Answer, type AskFilter, type AskPlan, type Clock, type Field, type FilterOp, type Table } from '../shared/types.ts'
+import { OPS, opNeedsValue, PERIODS, type Answer, type AskFilter, type AskPlan, type Clock, type Field, type FilterOp, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { checkName, emptyPlan, readQuestion, type Understanding } from './askRules.ts'
 import { runPlan } from './askRun.ts'
@@ -77,7 +77,7 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 {"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [{"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位}], "sort": {"field": 欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": {"op": "count"|"sum"|"avg"|"min"|"max", "field": 數字欄位, "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"year"}, "top": {"desc": true 或 false, "n": 幾組}} 或 null, "compare": {"sides": [{"label": 名稱, "filters": [...]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
 規則：
 - table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD。
-- 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、isMe（是提問的人自己）。within 的 value 是天數，oneOf 的 value 用頓號隔開。
+- 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，during 的 value 只能是${PERIODS.join('、')}，oneOf 的 value 用頓號隔開。
 - 條件是連結對象的欄位時（例如訂單的客戶在哪一區），link 寫連結欄位的名稱，field 寫對方表格的欄位；其他時候不要寫 link。
 - 問哪幾筆時 calc 是 null。問最大、最新的幾筆用 sort。問幾筆、總共、平均用 calc；每一種各多少加上 by；哪一種最多再加上 top。拿兩邊互相比較用 compare，兩邊各自的條件寫在 sides，要比的數字寫在 calc。
 - 問題裡的要求找不到對應的欄位時，原文放進 unsure，不要猜，也不要忽略。
@@ -153,6 +153,7 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
 function fits(field: Field, op: FilterOp, value: string) {
   if (!value) return false
   if (op === 'within') return /^\d{1,4}$/.test(value)
+  if (op === 'during') return PERIODS.includes(value)
   if (field.kind === 'number') return /^-?\d{1,15}(\.\d{1,10})?$/.test(value)
   if (field.kind === 'date' || field.kind === 'datetime') return /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00Z`).toJSON()?.startsWith(value) === true
   return field.kind === 'select' || field.kind === 'multi' ? (op === 'oneOf' ? value.split('、') : [value]).every((v) => field.options!.includes(v)) : true

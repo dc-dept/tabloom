@@ -880,11 +880,13 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     const totals = nearest(span.from)
     const tallied = sums || (!!grouped && !!totals && (totals === amount || totals.concept === TOTAL)) || times.length > 0 || adjective.often || (adjective.count && !nearest(span.from, numeric.filter((x) => x !== amount && x !== price)))
     const near = nearest(span.from)
+    // 「哪個專案的工時最多」：同一個專案有好幾筆，要加起來比。
+    const adds = !!which && which.f.name !== table.labelField && !!near && /工時|時數|預算|費用|成本|里程|用量|人次/.test(near.base)
     const extreme = by && !tallied && adjective.concept && !adjective.count ? adjective.concept.map(kindOf).find(Boolean) : undefined
     if (extreme) {
       // 「每一類裡面最貴的賣多少」
       plan.calc = { op: adjective.desc ? 'max' : 'min', field: extreme.f.name, by: by!.by }; score += 4
-    } else if (grouped && tallied && !(near && !sums && !times.length && !adjective.often && near !== amount && near !== price)) {
+    } else if (grouped && (tallied || adds) && !(near && !adds && !sums && !times.length && !adjective.often && near !== amount && near !== price)) {
       const calc = adjective.often || times.length || (!moneySum && !target && adjective.count) ? { op: 'count' as const } : fallback()
       plan.calc = { ...(adjective.count && !moneySum && !(near && MONEY.test(near.base)) && /最多[台個件支]/.test(t.all) && amount ? { op: 'sum' as const, field: amount.f.name } : calc), by: grouped.by, top: { desc: adjective.desc, n } }
       if (!by) t.eat(new RegExp(escape(grouped.word)))

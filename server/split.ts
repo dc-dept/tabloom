@@ -5,7 +5,7 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
 import { createRule } from './rules.ts'
-import { createTable, lookupsOf, rollupsOf } from './schema.ts'
+import { createTable, lookupsOf, rollupsOf, setNote } from './schema.ts'
 
 // 把一直重複的內容（例如每筆訂單都抄一次的客戶電話）搬到新的表，原本的表改成連過去，
 // 再把搬走的欄位帶回來顯示，所以畫面和之前一樣，但以後只要改一個地方。
@@ -162,6 +162,8 @@ export async function splitTable(tx: pg.PoolClient, cat: Catalog, table: Table, 
     ${required ? `, alter column ${quote(link.name)} set not null` : ''}`)
   await tx.query(`create index on ${ref} (${quote(link.name)})`)
   await sameAccess(tx, cat, table, name)
+  // 說明跟著內容搬過去。
+  for (const f of columns) if (f.note) await setNote(tx, cat, name, f, f.note)
 
   await cat.meta.saveField(table.name, link.name, 'link')
   for (const f of moving) if (f !== link) await cat.meta.saveComputed(table.name, f.name, { kind: 'lookup', options: { link: link.name, field: f.name } })

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
 import { linkOf, optionHue, personName } from './format.ts'
 import { used } from './usage.ts'
@@ -57,6 +57,12 @@ export function Popover({ onClose, className = '', stay = false, children }: { o
       document.removeEventListener('keydown', key)
     }
   }, [onClose, stay])
+  // 右邊放不下時往左移，才不會有一半在畫面外。
+  useLayoutEffect(() => {
+    const el = ref.current!, box = el.getBoundingClientRect()
+    const over = Math.min(box.right - innerWidth + 12, box.left - 12)
+    if (!stay && over > 0) el.style.marginLeft = `${-over}px`
+  }, [stay])
   return <div ref={ref} className={`popover ${className}`}>{children}{stay && <button type="button" className="link close" onClick={onClose}>收起</button>}</div>
 }
 
@@ -96,7 +102,7 @@ export const Logo = () => (
 
 const VIEW_ICONS: Record<ViewKind, string> = {
   grid: 'M2 3h12v10H2zM2 6.5h12M6.5 3v10', kanban: 'M2 3h3v10H2zM6.5 3h3v6h-3zM11 3h3v8h-3z', calendar: 'M2 4h12v9H2zM2 7h12M5 2v3M11 2v3',
-  chart: 'M3 13V8M8 13V3M13 13V6', form: 'M3 2h10v12H3zM5.5 5.5h5M5.5 8.5h5M5.5 11.5h3',
+  chart: 'M3 13V8M8 13V3M13 13V6', timeline: 'M2 4h7M5 8h7M8 12h6', gallery: 'M2 3h5v4H2zM9 3h5v4H9zM2 9h5v4H2zM9 9h5v4H9z', overview: 'M2 3h12v3H2zM2 8.5h5V13H2zM9 8.5h5V13H9z', form: 'M3 2h10v12H3zM5.5 5.5h5M5.5 8.5h5M5.5 11.5h3',
 }
 /** 從分頁就看得出點進去是圖表、日曆還是表格。 */
 export const ViewIcon = ({ kind }: { kind: ViewKind }) =>

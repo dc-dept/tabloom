@@ -6,7 +6,7 @@ import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
 import { checkUnlimited } from './limits.ts'
 import { textExpr, valueExpr } from './rows.ts'
-import { addLinks, lookupsOf, rollupsOf } from './schema.ts'
+import { addLinks, lookupsOf, rollupsOf, setNote } from './schema.ts'
 
 // 原本用打字的欄位（例如客戶名稱），改成從已經有的表裡挑。用名稱對應，不分大小寫，也不看前後的空白。
 
@@ -142,6 +142,7 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
     const via = await addLinks(tx, cat, table, field.name, target)
     await tx.query(`insert into ${cat.ref(via)} select distinct (m.t).${quote(table.primaryKey!)}, n.id::${cat.field(target, target.primaryKey!).pgType} from (${mine}) m join (${theirs}) n using (k) where n.n = 1`, [JSON.stringify(same)])
     await tx.query(`alter table ${ref} drop column ${quote(field.name)}`)
+    if (field.note) await setNote(tx, cat, via, null, field.note)
     await cat.meta.keepLinkFilters(table.name, field.name, 'links')
     if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
     return
@@ -162,6 +163,7 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
     ${required ? `, alter column ${quote(field.name)} set not null` : ''}`)
   await tx.query(`create index on ${ref} (${quote(field.name)})`)
   await cat.meta.saveField(table.name, field.name, 'link')
+  if (field.note) await setNote(tx, cat, table.name, field, field.note)
   // 用對方的名稱比對，所以「是」「包含」這些條件照樣能用；其他的移除。
   await cat.meta.keepLinkFilters(table.name, field.name, 'link')
   if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
@@ -185,9 +187,15 @@ export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Ta
     const used = [...lookupsOf(cat, table, f).map((l) => l.table.name), ...rollupsOf(cat, table, f).map((r) => r.table)]
     if (used.length) throw new UserError(`「${used[0]}」正在顯示或統計這張表的「${f.name}」，請先移除那個欄位。`, 409)
   }
-  // 名稱會直接寫進這張表，看不到對方的人就會看到。
-  const { rows: [r] } = await tx.query<{ limited: boolean }>('select relrowsecurity as limited from pg_class where oid = $1::regclass', [cat.ref(target)])
-  if (r!.limited || (await cat.meta.limits(target.name)).length) throw new UserError(`有些人看不到「${target.name}」的全部資料，改回文字後會看到原本看不到的內容，所以不能改。`, 409)
+  // 名稱會直接寫進這張表，看不到對方的人就會看到；帶出來的欄位也可能是更遠一張表的名稱。
+  const written = [target, ...brought.flatMap((f) => { const { linkTable } = cat.field(target, f.lookup!.field); return linkTable ? [cat.table(linkTable)] : [] })]
+  for (const t of written) {
+    const { rows: [r] } = await tx.query<{ limited: boolean }>('select relrowsecurity as limited from pg_class where oid = $1::regclass', [cat.ref(t)])
+    if (r!.limited || (await cat.meta.limits(t.name)).length) throw new UserError(`有些人看不到「${t.name}」的全部資料，改回文字後會看到原本看不到的內容，所以不能改。`, 409)
+    const { rows: blind } = await tx.query('select from unnest($1::name[]) k where has_table_privilege(k, $2::regclass, \'select\') and not has_table_privilege(k, $3::regclass, \'select\')',
+      [await cat.meta.keyRoles(), ref, cat.ref(t)])
+    if (blind.length) throw new UserError(`有 AI 助理或其他系統看得到「${table.name}」但看不到「${t.name}」，改回文字後就會看到，所以不能改。請管理者先調整它看得到哪些表格。`, 409)
+  }
 
   await tx.query(`lock table ${ref} in access exclusive mode`)
   let temporary = 'tabloom_text'
@@ -199,6 +207,7 @@ export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Ta
   await tx.query(field.via ? `drop table ${cat.ref(field.via.table)}` : `alter table ${ref} drop column ${quote(field.name)}`)
   await tx.query(`alter table ${ref} rename column ${quote(temporary)} to ${quote(field.name)}`)
   if (field.required) await tx.query(`alter table ${ref} alter column ${quote(field.name)} set not null`)
+  for (const f of [field, ...brought]) if (f.note) await setNote(tx, cat, table.name, { name: f.name }, f.note)
   await cat.meta.saveField(table.name, field.name, 'text')
   await cat.meta.keepLinkFilters(table.name, field.name, 'text')
   for (const f of brought) await cat.meta.saveField(table.name, f.name, f.kind, f.fixedOptions || f.kind === 'person' ? [] : f.options)

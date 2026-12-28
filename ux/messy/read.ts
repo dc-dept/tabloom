@@ -1,6 +1,6 @@
 // 照畫面的做法讀一份檔案，不做任何調整。
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
-import { fieldNames, guessKind, normalizeCell } from '../../shared/csv.ts'
+import { fieldNames, guessKinds, normalizeCell } from '../../shared/csv.ts'
 import { readPasted } from '../../shared/match.ts'
 import { explainColumn, tidy, tidyValues, type Note } from '../../shared/tidy.ts'
 import type { Input, Got } from './score.ts'
@@ -25,7 +25,7 @@ export async function read(input: Input): Promise<Got> {
     notes = [...otherSheets(sheets, index), ...found.notes, ...fixed.notes]
   }
   const header = fieldNames(table.header)
-  const kinds = header.map((h, i) => guessKind(table.rows.map((r) => r[i]!), h))
+  const kinds = guessKinds(header, table.rows)
   const columns = header.map((h, i) => {
     const cells = table.rows.map((r) => r[i]!)
     notes = [...notes, ...explainColumn(h, cells, kinds[i]!)]
