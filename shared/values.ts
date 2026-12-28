@@ -108,6 +108,9 @@ function move(digits: string, by: number) {
 export function readNumber(value: string, anyUnit = false): Amount | null {
   // cm² 轉成半形會變成 cm2，和數字混在一起。
   let s = plain(value.replace(/(?<=[a-z\u4e00-\u9fff])²/gi, '平方').replace(/(?<=[a-z\u4e00-\u9fff])³/gi, '立方')).replace(/[−–]/g, '-').replace(/\s+/g, ' ')
+  // 1億7,255萬
+  const large = /^(-?)(\d+)億\s*([\d,]+(?:\.\d+)?)萬(元)?$/.exec(s)
+  if (large) return { value: `${large[1]}${BigInt(large[2]!) * 100000000n + BigInt(move(large[3]!.replaceAll(',', ''), 4).split('.')[0]!)}`, unit: '億', money: '' }
   let minus = false
   const wrapped = /^\((.+)\)$/.exec(s)
   if (wrapped) { s = wrapped[1]!.trim(); minus = true }

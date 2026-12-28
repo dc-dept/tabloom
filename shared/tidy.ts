@@ -72,7 +72,7 @@ function labelLike(v: string) {
 }
 
 const filledOf = (row: string[]) => row.flatMap((c, i) => (c ? [i] : []))
-const TOTAL = /^.{0,20}?(小計|合計|總計|總和|共計|總額|總(?:經費|費用|支出|收入|人數|件數|工時)|加總|總數|平均|平均值|subtotal|grandtotal|total|sum|average)(\(.*\))?[:：]?$/i
+const TOTAL = /^.{0,20}?(小計|合計|總計|總和|共計|總額|總(?:經費|費用|支出|收入|人數|件數|工時)|累計|加總|總數|平均|平均值|subtotal|grandtotal|total|sum|average)(\(.*\))?[:：]?$/i
 /** 印出來的頁碼。 */
 const PAGE = /^[-–—\s]*(第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s*頁?|頁次.*|[-–—]\s*\d+\s*[-–—])[-–—\s]*$/i
 /** 合計列裡的「共 4 攤」「21 CTNS」。 */
@@ -286,7 +286,8 @@ class Reader {
       if (!filled.length) break
       // 有一格合併到下一列，那一列一定也是欄位名稱。
       if (this.merges.some((m) => m.top >= top && m.top <= bottom && m.bottom > bottom && m.left >= part.left && m.right <= part.right && this.rows[m.top]![m.left])) { bottom++; continue }
-      if (!filled.every((i) => labelLike(next[i]!))) break
+      // 「(40分)」是配分，不是負數。
+      if (!filled.every((i) => labelLike(next[i]!) || /^[（(]\s*\d+\s*[^\d\s,.)）]+[)）]$/.test(next[i]!))) break
       const above = this.names(part, top, bottom, false)
       if (!this.isUnits(next, filled, bottom + 1, part) && !this.isTranslation(above, next, filled, bottom + 1, part) && !this.isLower(part, bottom, next, filled)) break
       bottom++
@@ -437,8 +438,10 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
 
   // ---- 欄位名稱在最左邊、一欄是一筆時，轉過來 ----
   if (picked === undefined && does('turn') && !grid.aside?.some((a) => a.kind === 'note' || a.kind === 'link') && !reader.merges.some((m) => m.top >= top && m.bottom <= part.to)) {
-    const lines: string[][] = [], rest: string[] = above.flatMap((r) => reader.cells(r, part).filter(Boolean))
-    for (let r = top; r <= part.to; r++) {
+    let start = part.from
+    while (start < top && filledOf(reader.cells(start, part)).length < part.right - part.left + 1) start++
+    const lines: string[][] = [], rest: string[] = above.flatMap((r) => (r < start ? reader.cells(r, part).filter(Boolean) : []))
+    for (let r = start; r <= part.to; r++) {
       const cells = reader.cells(r, part)
       if (filledOf(cells).length > 1) lines.push(cells)
       else rest.push(...cells.filter(Boolean))
@@ -503,7 +506,7 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   // 最後面的說明與簽核：從後面往前看，碰到資料就停。
   const foot: number[] = []
   const gapBefore = (i: number) => reader.lines[body[i]!.at]! - reader.lines[body[i]!.at - 1]! > 1
-  const remark = (b: Body) => { const f = filledOf(b.cells); return f.length > 1 && f.length < width && f.every((i) => SIGNER.test(b.cells[i]!)) || COUNT.test(b.cells[f[0]!]!) && f.length * 2 <= width || REMARK.test(b.cells[f[0]!]!) && f.length * 2 <= Math.max(2, width) || f.length > 1 && /[：:]$/.test(b.cells[f[0]!]!) && f.filter((i) => /[：:]/.test(b.cells[i]!)).length * 2 >= f.length || f.length > 0 && f.every((i) => /[：:]/.test(b.cells[i]!)) && f.length * 2 <= width + 1 }
+  const remark = (b: Body) => { const f = filledOf(b.cells); return f.length > 1 && f.length < width && f.every((i) => SIGNER.test(b.cells[i]!)) || COUNT.test(b.cells[f[0]!]!) && f.length * 2 <= width || REMARK.test(b.cells[f[0]!]!) && f.length * 2 <= Math.max(2, width) || f.length > 1 && /[：:]$/.test(b.cells[f[0]!]!) && f.filter((i) => /[：:]/.test(b.cells[i]!)).length * 2 >= f.length || f.length > 0 && f.every((i) => /[：:](?!\d\d)/.test(b.cells[i]!)) && f.length * 2 <= width + 1 }
   const firsts = body.flatMap((b) => (b.type === 'data' && b.cells[0] ? [b.cells[0]] : []))
   const longest = Math.max(0, ...firsts.map((v) => v.length))
   /** 第一欄的內容和其他筆完全不是同一種東西。 */
@@ -639,18 +642,25 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
 
   // ---- 只寫在每一組第一筆的內容 ----
   if (does('fill') && !filledNames.size && out.length > 2) {
+    // 打勾的欄位本來就空很多，不拿來判斷這一列有沒有填滿。
+    const usual = Array.from({ length: span }, (_, i) => out.filter((b) => b.cells[i]).length * 2 >= out.length)
+    /** 前一欄補了哪幾列；一樣的幾列空著，就是同一組。 */
+    let before = ''
     for (let i = 0; i < span - 1; i++) {
       const values = out.map((b) => b.cells[i]!)
       const blanks = values.filter((v) => !v).length
       // 只補最左邊的幾欄；中間的欄位空著，多半是真的沒有。
       if (!blanks) break
-      const others = out.map((b) => b.cells.slice(i + 1).filter(Boolean).length)
+      const others = out.map((b) => b.cells.slice(0, span).filter((v, k) => k > i && usual[k] && v).length)
       const given = values.filter(Boolean)
       // 內容都不重複、第一筆有寫、其他欄位都填得差不多，才是省略而不是漏填。
-      const omitted = values[0] && blanks >= out.length * 0.25 && given.length >= 2 && new Set(given).size === given.length
-        && !/備註|說明|note|remark/i.test(header[i]!) && others.reduce((a, b) => a + b, 0) >= out.length * (span - i - 1) * 0.7
+      const blank = values.map((v) => (v ? 1 : 0)).join('')
+      const room = usual.filter((u, k) => u && k > i).length
+      const omitted = values[0] && blanks >= out.length * 0.25 && given.length >= 2 && (new Set(given).size === given.length || blank === before) && room > 0
+        && !/備註|說明|note|remark/i.test(header[i]!) && others.reduce((a, b) => a + b, 0) >= out.length * room * 0.7
         && (guessKind(given) === 'text' || CODE_NAME.test(header[i]!) || guessKind(given, header[i]) === 'date')
       if (!omitted) break
+      before = blank
       let last = ''
       for (const b of out) { if (b.cells[i]) last = b.cells[i]!; else b.cells = b.cells.with(i, last) }
       notes.push({ text: `「${header[i] || `欄位 ${i + 1}`}」只寫在每一組的第一筆，下面空白的 ${blanks.toLocaleString()} 格已經補上。`, guess: 'fill', undo: '留著空白' })
