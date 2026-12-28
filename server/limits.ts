@@ -178,6 +178,29 @@ export async function hiddenTables(db: Db, schema: string, role: string) {
   return new Set(rows.map((r) => r.name))
 }
 
+/**
+ * 刪除這幾筆會不會動到對方看不到的資料：連過來的會變成空白，或跟著刪除。
+ * 分別用管理者與對方的身分數，數字不同就是有看不到的。這幾筆自己連出去的配對是它的內容，不算。
+ */
+export async function touchesUnseen(manager: Db, mine: Db, all: Catalog, table: Table, ids: string[]) {
+  const own = table.fields.flatMap(({ via }) => (via ? [JSON.stringify([via.table, via.from])] : []))
+  const { rows: links } = await manager.query<{ ref: string; name: string; from: string[]; to: string[] }>(
+    `select format('%I.%I', n.nspname, c.relname) as ref, c.relname as name,
+            array(select a.attname::text from unnest(k.conkey) with ordinality u(n, i) join pg_attribute a on a.attrelid = k.conrelid and a.attnum = u.n order by i) as from,
+            array(select a.attname::text from unnest(k.confkey) with ordinality u(n, i) join pg_attribute a on a.attrelid = k.confrelid and a.attnum = u.n order by i) as to
+       from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace
+      where k.contype = 'f' and k.confrelid = $1::regclass and k.conparentid = 0`, [all.ref(table)])
+  for (const { ref, name, from, to } of links) {
+    if (own.includes(JSON.stringify([name, from[0]]))) continue
+    const count = async (db: Db) => (await db.query<{ n: string }>(
+      `select count(*) as n from ${ref} s join ${all.ref(table)} t on ${from.map((f, i) => `s.${quote(f)} = t.${quote(to[i]!)}`).join(' and ')}
+        where t.${quote(table.primaryKey!)}::text = any($1)`, [ids])).rows[0]!.n
+    const seen = await count(mine).catch((e) => { if (isPgError(e) && e.code === '42501') return '0'; throw e })
+    if (await count(manager) !== seen) return true
+  }
+  return false
+}
+
 /** 選項改名後，條件要的內容也跟著改，否則同事會突然什麼都看不到。 */
 export async function renameLimitValues(tx: pg.PoolClient, cat: Catalog, table: Table, field: string, renames: ReadonlyMap<string, string>) {
   for (const { limit, ...member } of await cat.meta.limits(table.name)) {

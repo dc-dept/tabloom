@@ -110,7 +110,11 @@ export class Databases {
 
   /** 能建立新表的同事不擁有表格，由 tabloom 用管理者的帳號代為執行；其他人是 null。呼叫的人要自己檢查他能不能做。 */
   async asManager(id: string, userId: string) {
-    if ((await this.#get(id, userId)).access !== 'create') return null
+    return (await this.#get(id, userId)).access === 'create' ? this.manager(id) : null
+  }
+
+  /** 管理者的連線。看得到全部，所以呼叫的人不能把內容交給別人。 */
+  async manager(id: string) {
     const { rows: [d] } = await this.#db.query<{ owner: string }>('select owner_id::text as owner from tabloom.databases where id = $1', [id])
     return { ...await this.connect(id, d!.owner), user: d!.owner }
   }
