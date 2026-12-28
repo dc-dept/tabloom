@@ -2,6 +2,8 @@
 //   node ux/try.ts serve <成績檔.jsonl>     在背景執行
 //   node ux/try.ts start <任務>             開始，印出目標
 //   node ux/try.ts click <x> <y>            另有 doubleclick、rightclick、drag、type、key、scroll、choose、file、look
+//   node ux/try.ts ai <要說的話>            跟任務裡的 AI 助理說話；話裡寫「（貼上）」就會換成剪貼簿的內容
+//   node ux/try.ts open <網址>             點 AI 助理給的連結
 //   node ux/try.ts done [感想] ／ giveup [原因]
 //   node ux/try.ts rate <好不好用 1-5> <走錯幾次> [看不懂的字句或卡住的地方]
 // 同時進行好幾位試用者時，用 UX_TRY_PORT 與 UX_DATABASE_URL 分開。成績用 ux/score.ts 統計。
@@ -99,6 +101,18 @@ async function act(name: string, a: string[]): Promise<string> {
       if (!now.chooser || content === undefined) return '現在沒有開著選擇檔案的視窗，或桌面上沒有這個檔案。'
       await now.chooser.setFiles({ name: a[0]!, mimeType: 'text/csv', buffer: Buffer.from(content) })
       now.chooser = null
+      break
+    }
+    case 'ai': {
+      if (!task.assistant) return '這個任務沒有 AI 助理。'
+      const message = a.join(' ').replaceAll('（貼上）', await page.evaluate(() => navigator.clipboard.readText()))
+      note = `AI 助理說：${await task.assistant(message, now.world.call)}`
+      break
+    }
+    case 'open': {
+      if (!URL.canParse(a[0] ?? '')) return '寫法：open <網址>'
+      const to = new URL(a[0]!)
+      await page.goto(`${now.world.origin}${to.pathname}${to.hash}`)
       break
     }
     case 'rate': {

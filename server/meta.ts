@@ -66,7 +66,8 @@ function keepUnseenTiles(tables: Seen, saved: Tile[], next: Tile[]) {
 function mergeOrder(saved: string[] | undefined, next: string[] | undefined, unseen: (name: string) => boolean) {
   if (!saved?.some(unseen)) return next
   const merged = next?.filter((f) => !unseen(f)) ?? saved.filter((f) => !unseen(f))
-  for (const [i, name] of saved.entries()) if (unseen(name)) merged.splice(i ? merged.indexOf(saved[i - 1]!) + 1 : 0, 0, name)
+  // 前一欄不在新的順序裡時，往前找還在的，看不到的欄位之間才不會換位置。
+  for (const [i, name] of saved.entries()) if (unseen(name)) merged.splice(merged.indexOf(saved.slice(0, i).findLast((f) => merged.includes(f)) ?? '') + 1, 0, name)
   return merged
 }
 
@@ -443,9 +444,10 @@ export class Meta {
     return rows[0]
   }
 
+  /** 每張表自己的設定（base）也存在一起，但不是檢視，不能當成檢視修改或刪除。 */
   async view(id: string) {
     const { rows } = await this.#db.query<{ table_name: string; config: ViewConfig; mine: boolean }>(
-      'select table_name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and (owner is null or owner = $3)', [id, this.#database, this.#user])
+      'select table_name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and kind <> \'base\' and (owner is null or owner = $3)', [id, this.#database, this.#user])
     return rows[0]
   }
 

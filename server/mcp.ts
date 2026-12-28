@@ -1,8 +1,8 @@
 import type { IncomingHttpHeaders } from 'node:http'
-import { GUIDE, TOOLS, type Reader } from './data.ts'
+import { guideFor, TOOLS, toolsFor, type Caller } from './data.ts'
 import type { UserError } from './errors.ts'
 
-// MCP（Model Context Protocol）：AI 助理連接工具的標準。只有查詢功能，每個請求各自獨立，不保留工作階段。
+// MCP（Model Context Protocol）：AI 助理連接工具的標準。每個請求各自獨立，不保留工作階段。
 // 2026-07-28 版把版本寫在每個請求裡；更早的版本先用 initialize 打招呼。各家 AI 平台更新的速度不同，所以兩種都支援。
 
 const MODERN = ['2026-07-28']
@@ -17,14 +17,17 @@ export interface RpcBody {
   params?: Record<string, unknown> & { _meta?: Record<string, unknown> }
 }
 
+/** 沒有列出來的功能，硬要呼叫時。 */
+export const NOT_ALLOWED = '這把金鑰不能做這件事。要開放的話，請本人在 tabloom 的「我的 AI 金鑰」勾選。'
+
 type Reply = { status: number; body?: object }
 /** 檢查參數，不符合時回傳原因。 */
 type Check = (schema: object, input: unknown) => string | null
 
 const serverInfo = { name: 'tabloom', title: 'tabloom', version: '1' }
 const capabilities = { tools: {} }
-/** 清單只有在 tabloom 更新時才會變。 */
-const cached = { ttlMs: 3_600_000, cacheScope: 'public' }
+/** 清單只有在 tabloom 更新時才會變；個人金鑰的還會跟著勾選的內容變，所以不能共用，也不能留太久。 */
+const cachedFor = ({ personal }: Caller) => (personal ? { ttlMs: 60_000, cacheScope: 'private' } : { ttlMs: 3_600_000, cacheScope: 'public' })
 
 /** 不能直接放進標頭的名稱會用 base64 包起來。 */
 function headerText(raw: string | string[] | undefined) {
@@ -33,7 +36,7 @@ function headerText(raw: string | string[] | undefined) {
   return encoded === undefined ? raw : Buffer.from(encoded, 'base64').toString()
 }
 
-export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, reader: Reader, check: Check, explain: (e: unknown) => UserError | null): Promise<Reply> {
+export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: Caller, check: Check, explain: (e: unknown) => UserError | null): Promise<Reply> {
   const { id, method, params = {} } = body && typeof body === 'object' && !Array.isArray(body) ? body : {} as RpcBody
   const fail = (status: number, code: number, message: string, data?: object): Reply =>
     ({ status, body: { jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data && { data }) } } })
@@ -59,26 +62,27 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, reader: R
     case 'initialize': {
       if (modern) break
       const wanted = params.protocolVersion
-      return done({ protocolVersion: LEGACY.find((v) => v === wanted) ?? LEGACY[0], capabilities, serverInfo, instructions: GUIDE })
+      return done({ protocolVersion: LEGACY.find((v) => v === wanted) ?? LEGACY[0], capabilities, serverInfo, instructions: guideFor(caller.can) })
     }
     case 'ping':
       if (modern) break
       return done({})
     case 'server/discover':
       if (!modern) break
-      return done({ supportedVersions: [...MODERN, ...LEGACY], capabilities, instructions: GUIDE }, cached)
+      return done({ supportedVersions: [...MODERN, ...LEGACY], capabilities, instructions: guideFor(caller.can) }, cachedFor(caller))
     case 'tools/list':
-      return done({ tools: TOOLS.map(({ run: _, accepts: __, ...t }) => ({ ...t, annotations: { readOnlyHint: true, openWorldHint: false } })) }, cached)
+      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, needs, ...t }) => ({ ...t, annotations: { readOnlyHint: !needs, ...(needs && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name)
       if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`)
       const args = params.arguments ?? {}
       // 寫錯時說明原因，AI 會自己改正再試一次。
       const refuse = (message: string) => done({ content: [{ type: 'text', text: message }], isError: true })
+      if (tool.needs && !caller.can[tool.needs]) return refuse(NOT_ALLOWED)
       const wrong = check(tool.accepts ?? tool.inputSchema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {
-        const result = await tool.run(reader, args as never)
+        const result = await tool.run(caller, args as never)
         return done({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result })
       } catch (e) {
         return refuse(explain(e)?.message ?? '伺服器發生錯誤，請稍後再試。')

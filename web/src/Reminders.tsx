@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { isStale } from './CheckDialog.tsx'
-import { canKeep, type AskedOf, type DatabaseContents, type Reminder } from '../../shared/types.ts'
+import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Reminder } from '../../shared/types.ts'
+import { waitingText } from './ai.ts'
 import { CHANGED, useApi } from './api.ts'
 import { useFresh } from './fresh.ts'
 
 /** 側欄的提醒；資料改了就重新計算。 */
-export function Reminders({ contents, current, onOpen }: { contents: DatabaseContents; current?: string; onOpen: (r: { table: string; view?: string }) => void }) {
+export function Reminders({ contents, current, waiting, onOpen, onReview }: { contents: DatabaseContents; /** 看 AI 送來的修改。 */ onReview: (c: KeyChange) => void; waiting: KeyChange[]; current?: string; onOpen: (r: { table: string; view?: string }) => void }) {
   const api = useApi()
   const [list, setList] = useState<Reminder[]>([])
   const [asked, setAsked] = useState<AskedOf[]>([])
@@ -14,7 +15,6 @@ export function Reminders({ contents, current, onOpen }: { contents: DatabaseCon
   useEffect(() => {
     if (!asking) setAsked([])
     if (!wanted) setList([])
-    if (!wanted && !asking) return
     let live = true, timer: ReturnType<typeof setTimeout>
     // 算不出來時保留上一次的結果，不打斷手上的工作。
     const load = () => {
@@ -39,11 +39,14 @@ export function Reminders({ contents, current, onOpen }: { contents: DatabaseCon
   useEffect(() => () => clearTimeout(counting.current), [])
 
   const toCheck = contents.tables.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
-  if (!list.length && !toCheck.length && !asked.length) return null
+  if (!list.length && !toCheck.length && !asked.length && !waiting.length) return null
   return (
     <section className="reminders" aria-label="提醒">
       <h2 className="hint">提醒</h2>
       <ul>
+        {waiting.map((c) => (
+          <li key={c.id}><button onClick={() => onReview(c)}><span className="two-lines">{waitingText(c)}</span><span className="badge" data-any>1</span></button></li>
+        ))}
         {asked.map((a) => (
           <li key={`${a.table} `}><button onClick={() => onOpen({ table: a.table })}><span className="two-lines">請確認你在「{a.table}」的資料</span><span className="badge" data-any>{a.rows.length}</span></button></li>
         ))}
