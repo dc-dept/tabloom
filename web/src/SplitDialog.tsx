@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { canSplit, canSplitBy, type Split, type SplitPreview, type Table } from '../../shared/types.ts'
+import { canSplit, canSplitBy, type Split, type SplitBack, type SplitPreview, type Table } from '../../shared/types.ts'
 import { SplitPicture } from './Advice.tsx'
 import { useApi } from './api.ts'
+import { Clashes, clashKey, keepList, type Kept } from './Clashes.tsx'
 import { useAction } from './dialogs.tsx'
+import { groupText } from './format.ts'
 import { Dialog } from './ui.tsx'
 
 const quoted = (names: string[]) => names.map((n) => `「${n}」`).join('、')
@@ -22,7 +24,7 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
   /** 從某個欄位打開時，先選好那個欄位。 */
   field?: string
   onClose: () => void
-  onDone: (created: string, moved: string[]) => Promise<void>
+  onDone: (created: string, moved: string[], back: SplitBack | null) => Promise<void>
 }) {
   const api = useApi()
   const choices = table.fields.filter(canSplitBy)
@@ -67,9 +69,25 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
   const title = name ?? nameFor(by, tables)
   const columns = [by, ...others.filter((f) => fields.includes(f.name)).map((f) => f.name)]
 
+  const [kept, setKept] = useState<Kept>(new Map())
+  const keep = keepList(ready?.conflicts ?? [], kept)
+  const picked = new Map(keep.map((k) => [clashKey(k), k.value]))
+  // 小圖畫的是每一筆都抄得一樣的，才和他的表對得上。
+  const plain = Math.max(0, ready?.keys.findIndex((k) => !ready.conflicts.some((c) => c.key === k)) ?? 0)
+  const outcome = ready && (
+    <div className="scroll"><table>
+      <thead><tr>{columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+      <tbody>{ready.samples.map((r, i) => <tr key={ready.keys[i]}>{r.map((v, j) => {
+        const value = j ? picked.get(clashKey({ key: ready.keys[i]!, field: columns[j]! })) : undefined
+        const differs = j > 0 && ready.conflicts.some((c) => c.key === ready.keys[i] && c.field === columns[j])
+        return <td key={j}>{differs ? <mark>{value === undefined ? v : value && groupText(table.fields.find((f) => f.name === columns[j])!, value, null)}</mark> : v}</td>
+      })}</tr>)}
+        {ready.groups > ready.samples.length && <tr><td className="hint" colSpan={columns.length}>還有 {(ready.groups - ready.samples.length).toLocaleString()} 筆</td></tr>}</tbody>
+    </table></div>
+  )
   const { error, busy, run } = useAction(async () => {
-    const created = await api.split(table.name, { by, fields, name: title, acceptLoss: ready!.lost })
-    await onDone(created.name, columns)
+    const created = await api.split(table.name, { by, fields, name: title, acceptLoss: ready!.lost, keep })
+    await onDone(created.name, columns, created.back ?? null)
   }, onClose)
 
   const settings = (
@@ -102,7 +120,7 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
   return (
     <Dialog wide title={start ? `「${by}」的內容只記一次` : '拆成另一張表'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (ready) run() }}>
-        <p>同樣的內容每一筆都抄一次時，可以搬到新的表只記一次。「{table.name}」看起來和現在一樣，但以後只要改一個地方。</p>
+        <p>同樣的內容每一筆都抄一次時，可以改成只記一次。「{table.name}」看起來和現在一樣，但以後只要改一個地方。</p>
         {!start && settings}
         {preview && by && (
           <>
@@ -110,31 +128,18 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
               <div className="split-result" role="status">
                 <strong>「{table.name}」的 {preview.rows.toLocaleString()} 筆，會整理出 {preview.groups.toLocaleString()} 筆「{title || '新的表'}」</strong>
                 {preview.groups === preview.rows && <p className="hint">「{by}」目前沒有重複，拆開的好處不大。</p>}
-                {ready && fields.length > 0 && ready.samples[0] && <SplitPicture table={table.name} to={title || '新的表'} sample={ready.samples[0]} />}
-                {ready && <div className="scroll"><table>
-                  <thead><tr>{columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
-                  <tbody>{ready.samples.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{v}</td>)}</tr>)}
-                    {ready.groups > ready.samples.length && <tr><td className="hint" colSpan={columns.length}>還有 {(ready.groups - ready.samples.length).toLocaleString()} 筆</td></tr>}</tbody>
-                </table></div>}
+                {ready && fields.length > 0 && ready.samples[0] && <SplitPicture table={table.name} to={title || '新的表'} sample={ready.samples[plain]!} />}
+                {ready && !ready.conflicts.length && outcome}
                 {ready && ready.filled > 0 && <p>原本空白的 {ready.filled.toLocaleString()} 格，會補上同一個「{by}」的內容。</p>}
                 {ready && ready.merged.length > 0 && <p>只差大小寫或空格的會當成同一筆：{ready.merged.join('；')}。</p>}
               </div>
             ) : <p className="notice">「{by}」都是空白的，沒有內容可以搬。</p>}
-            {ready && ready.lost > 0 && (
-              <div className="notice warn" role="status">
-                <strong>有 {ready.lost.toLocaleString()} 處內容會消失</strong>
-                {ready.conflicts.length > 0 && <>
-                  <p>同一個「{by}」只能留一種寫法，會留下最常出現的。留錯了，拆開後到「{title || '新的表'}」改一次就好。</p>
-                  <ul className="clashes">{ready.conflicts.map((c) => (
-                    <li key={`${c.by}/${c.field}`}><strong>{c.by}</strong>
-                      <span>{c.field}留下「{c.choices[0]!.value}」（{c.choices[0]!.count} 筆），捨棄{c.choices.slice(1, 5).map((x) => `「${x.value}」（${x.count} 筆）`).join('、')}{c.choices.length > 5 && '等'}</span></li>
-                  ))}</ul></>}
-                {ready.orphans > 0 && <p>有 {ready.orphans.toLocaleString()} 筆沒有填「{by}」，它們的{quoted(columns.slice(1))}搬不過去。</p>}
-              </div>
-            )}
+            {ready && ready.conflicts.length > 0 && <Clashes key={by} by={by} fields={table.fields} clashes={ready.conflicts} total={ready.lost - ready.orphans} kept={kept} onKeep={setKept} />}
+            {ready && ready.conflicts.length > 0 && <div className="split-result"><strong>照上面挑的，「{title || '新的表'}」會是這樣</strong>{outcome}</div>}
+            {ready && ready.orphans > 0 && <p className="notice warn" role="status">有 {ready.orphans.toLocaleString()} 筆沒有填「{by}」，它們的{quoted(columns.slice(1))}搬不過去，會變成空白。要留著的話，先回去補上「{by}」。</p>}
             {preview.groups > 0 && <ul className="hint split-notes">
               <li>「{table.name}」的每一筆都還在，內容也看得到。</li>
-              <li>後悔的話，按「{preview.link}」這一欄的名稱，選「改回自己打字」，就會變回一張表。</li>
+              <li>想反悔的話，按上方的「復原」，就會回到現在的樣子，不一樣的內容也都放回來。過了很久才想改回來，在「{table.name}」按「{preview.link}」這一欄的名稱，選「改回自己打字」，內容會寫回這張表。</li>
               <li>看得到「{table.name}」的同事，也看得到新的表。</li>
             </ul>}
             {preview.groups > 0 && <details className="split-adjust"><summary>以前的修改紀錄、連接的報表會怎樣</summary><ul className="hint split-notes">
@@ -147,7 +152,7 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
         {(error || shown?.error) && <p className="error" role="alert">{error || shown?.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className={ready?.lost ? 'danger' : 'primary'} disabled={busy || !ready?.groups || !title.trim()}>{ready?.lost ? `拆開，並捨棄 ${ready.lost.toLocaleString()} 處內容` : start ? '就這樣整理' : '拆開'}</button>
+          <button className={ready?.orphans ? 'danger' : 'primary'} disabled={busy || !ready?.groups || !title.trim() || keep.some((k) => !k.value.trim())}>{ready?.orphans ? `拆開，並清空 ${ready.orphans.toLocaleString()} 筆的內容` : start ? '就這樣整理' : '拆開'}</button>
         </div>
       </form>
     </Dialog>
