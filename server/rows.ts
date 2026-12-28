@@ -16,6 +16,14 @@ export class Params {
 
 const likePattern = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`
 
+/** 文字裡有沒有這段字，不分大小寫。資料多時 ilike 很慢；中文與數字沒有大小寫，英文字母用 C 的規則轉成小寫就好。 */
+function hasText(sql: string, value: string, params: Params) {
+  const cased = [...value].filter((c) => c.toLowerCase() !== c.toUpperCase())
+  if (!cased.length) return `(${sql}) collate "C" like ${params.add(likePattern(value))}`
+  if (cased.every((c) => /[a-z]/i.test(c))) return `lower((${sql}) collate "C") like ${params.add(likePattern(value.toLowerCase()))}`
+  return `(${sql}) ilike ${params.add(likePattern(value))}`
+}
+
 export function labelOf(target: Table, alias: string) {
   return `${alias}.${quote(target.labelField ?? target.primaryKey!)}::text`
 }
@@ -63,6 +71,27 @@ export function textExpr(cat: Catalog, table: Table, f: Field, row = 'r') {
   return `(select ${labelOf(target, 'l')} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${col})`
 }
 
+/** 數字與日期顯示出來只會有這些字，搜尋其他的字時不必看。 */
+const NUMERIC = /^[\d.,:/+\-eE]+$/
+
+/**
+ * 欄位顯示出來的文字符不符合 test。內容在別張表的，先找出對方符合的是哪幾筆，不必替每一筆資料各查一次。
+ * 結果可能是 null，要當成不符合。
+ */
+function textMatches(cat: Catalog, table: Table, f: Field, row: string, test: (sql: string) => string) {
+  const link = f.lookup ? cat.field(table, f.lookup.link) : f.kind === 'link' ? f : null
+  if (!link) return test(textExpr(cat, table, f, row))
+  const target = cat.table(link.linkTable!)
+  const text = f.lookup ? textExpr(cat, target, cat.field(target, f.lookup.field), 'm') : labelOf(target, 'm')
+  return `${row}.${quote(link.name)} in (select m.${quote(target.primaryKey!)} from ${cat.ref(target)} m where ${test(text)})`
+}
+
+/** 搜尋的一段字在不在這個欄位；null 表示不可能在。 */
+function searchSql(cat: Catalog, table: Table, f: Field, term: string, params: Params) {
+  if (['number', 'date', 'datetime'].includes(f.kind) && !NUMERIC.test(term)) return null
+  return textMatches(cat, table, f, 'r', (sql) => hasText(sql, term, params))
+}
+
 /** 誰在看、他的今天是哪一天。 */
 export interface Viewer { email: string; clock?: Clock }
 
@@ -76,7 +105,7 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
 
   const col = valueExpr(cat, table, f, row)
   const cast = { number: 'numeric', date: 'date', datetime: 'timestamptz' }[f.kind as string]
-  const typedCol = cast ? col : f.kind === 'link' ? textExpr(cat, table, f, row) : `${col}::text`
+  const typedCol = cast ? col : `${col}::text`
   if (filter.op === 'isMe') return `lower(${col}) = ${params.add(viewer.email)}`
   if (filter.op === 'within') {
     if (!/^\d{1,4}$/.test(value)) throw new UserError('天數請填 0 到 9999 的整數。')
@@ -102,11 +131,11 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   }
 
   switch (filter.op) {
-    case 'contains': return `${textExpr(cat, table, f, row)} ilike ${params.add(likePattern(value))}`
-    case 'notContains': return `coalesce(${textExpr(cat, table, f, row)}, '') not ilike ${params.add(likePattern(value))}`
-    case 'is': return `${typedCol} = ${param()}`
+    case 'contains': return textMatches(cat, table, f, row, (sql) => hasText(sql, value, params))
+    case 'notContains': return `not coalesce(${textMatches(cat, table, f, row, (sql) => hasText(sql, value, params))}, false)`
+    case 'is': return f.kind === 'link' ? textMatches(cat, table, f, row, (sql) => `${sql} = ${param()}`) : `${typedCol} = ${param()}`
     case 'oneOf': return `${col}::text = any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*'))`
-    case 'isNot': return `${typedCol} is distinct from ${param()}`
+    case 'isNot': return f.kind === 'link' ? `not coalesce(${textMatches(cat, table, f, row, (sql) => `${sql} = ${param()}`)}, false)` : `${typedCol} is distinct from ${param()}`
     case 'gt': return `${col} > ${param()}`
     case 'gte': return `${col} >= ${param()}`
     case 'lt': return `${col} < ${param()}`
@@ -206,8 +235,7 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
   const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
   for (const term of searchTerms(q.search)) {
-    const pattern = params.add(likePattern(term))
-    where.push(searchable.length ? `(${searchable.map((f) => `${textExpr(cat, table, f)} ilike ${pattern}`).join(' or ')})` : 'false')
+    where.push(`(${searchable.map((f) => searchSql(cat, table, f, term, params)).filter((c) => c !== null).join(' or ') || 'false'})`)
   }
   const from = `from ${cat.ref(table)} r where ${where.join(' and ') || 'true'}`
   const orderBy = () => {

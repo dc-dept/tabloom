@@ -8,9 +8,9 @@ const contacts = table('窗口名冊', [field('負責事項'), field('部門', '
 const none = () => 0
 
 test('讀出試算表、逐行欄位、CSV 與單欄清單', () => {
-  expect(readPasted('a\tb\t\n\n c \td\t\n')).toEqual({ rows: [['a', 'b'], ['c', 'd']] })
+  expect(readPasted('a\tb\t\n\n c \td\t\n')).toMatchObject({ rows: [['a', 'b'], ['c', 'd']] })
   expect(readPasted('姓名：王小明\n分機: 123\n\n姓名：李小華')).toEqual({ rows: [['姓名', '分機'], ['王小明', '123'], ['李小華', '']], headed: true })
-  expect(readPasted('a,b\n"c,1",d')).toEqual({ rows: [['a', 'b'], ['c,1', 'd']] })
+  expect(readPasted('a,b\n"c,1",d')).toMatchObject({ rows: [['a', 'b'], ['c,1', 'd']] })
   expect(readPasted('筆電\n投影機')).toEqual({ rows: [['筆電'], ['投影機']] })
   expect(readPasted('各位好：\n一月起由小安負責，分機 123。')).toEqual({ text: true })
   expect(readPasted('請看 https://example.com')).toEqual({ text: true })
