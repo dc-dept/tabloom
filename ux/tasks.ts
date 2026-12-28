@@ -865,6 +865,17 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '一次邀請一群人',
+    goal: '你維護「同仁名冊」，想請名冊上的三位同仁各自確認自己的資料，可是他們都還不能使用這個工具。讓他們三位都進得來，而且只看得到「同仁名冊」，不能看到客戶、專案和工作。最後拿到可以分別傳給他們的連結。',
+    before: addColleagues,
+    limit: 8,
+    check: async (db) => {
+      const { rows } = await db.query<{ email: string; access: string; hidden: number }>(`select u.email, m.access, (select count(*)::int from tabloom.limits l where l.user_id = u.id and l.config ->> 'hidden' = 'true') as hidden
+        from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id where d.owner_id <> u.id`)
+      return unless(rows.length === 3, `邀請了 ${rows.length} 位，不是 3 位`) ?? unless(rows.every((r) => r.hidden === 3), '有人看得到其他的表') ?? unless(rows.every((r) => r.access === 'view'), '有人可以修改名冊')
+    },
+  },
+  {
     id: '說出不好用的地方',
     goal: '你用這個工具一陣子了，希望它能把快到期的設備寄信通知你。你不知道是誰做的這個工具。請在工具裡把這個希望告訴負責的人，而且要讓對方能回覆你。',
     as: 'view',

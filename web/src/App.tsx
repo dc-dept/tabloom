@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Condition, Database, DatabaseContents, Me } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
 import { Ask } from './Ask.tsx'
-import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog } from './DatabaseDialogs.tsx'
+import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, pointAt, type HelpAction } from './Help.tsx'
 import { recordFor } from './history.ts'
@@ -53,6 +53,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const place = usePlace()
   const [databases, setDatabases] = useState<Database[] | null>(null)
   const [error, setError] = useState('')
+  const [inviting, setInviting] = useState<InviteStart>()
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
@@ -169,7 +170,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(table?.name ?? null)}>＋ 貼上資料</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
-          {ready && database?.owner && <button className="link" onClick={() => setModal('members')}>＋ 邀請同事、設定權限</button>}
+          {ready && database?.owner && <button className="link" onClick={() => { setInviting(undefined); setModal('members') }}>＋ 邀請同事、設定權限</button>}
           <div className="account">
             <span className="ellipsis hint" title={me.email}>{me.email}</span>
             <button className="link" onClick={() => setModal('feedback')}>給意見</button>
@@ -214,7 +215,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
-          {table && !greeting && !pasting && !relating && !asking && <TableView me={me.email} onInvite={database!.owner ? () => setModal('members') : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}`} start={asked?.table === table.name && !view ? asked.condition : undefined} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
+          {table && !greeting && !pasting && !relating && !asking && <TableView me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}`} start={asked?.table === table.name && !view ? asked.condition : undefined} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
           {current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
               <h1>沒有可以顯示的表格</h1>
@@ -227,7 +228,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         {modal === 'feedback' && <FeedbackDialog onClose={close} />}
         {modal === 'usage' && <UsageDialog onClose={close} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
-        {modal === 'members' && <MembersDialog tables={current?.tables ?? []} database={database!} me={me} company={company} onAccounts={() => setModal('accounts')} onClose={close} />}
+        {modal === 'members' && <MembersDialog start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onAccounts={() => setModal('accounts')} onClose={close} />}
         {modal === 'accounts' && <AccountsDialog database={database!} onClose={close} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>

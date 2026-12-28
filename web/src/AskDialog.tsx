@@ -8,7 +8,7 @@ import { copyToClipboard, Dialog } from './ui.tsx'
 const short = (email: string) => email.split('@')[0]!
 
 /** 請每個人確認自己那一筆；已經開始的就看誰回覆了。 */
-export function AskDialog({ table, link, onClose, onChanged, onOpenRow }: { table: Table; link: string; onClose: () => void; onChanged: (text?: string) => Promise<void>; onOpenRow: (id: string) => void }) {
+export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onInvite }: { /** 只有管理者能邀請。 */ onInvite: ((emails: string[]) => void) | null; table: Table; link: string; onClose: () => void; onChanged: (text?: string) => Promise<void>; onOpenRow: (id: string) => void }) {
   const api = useApi()
   const fields = table.fields.filter(canBeAsked)
   const [field, setField] = useState(fields[0]?.name ?? '')
@@ -38,7 +38,7 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow }: { tabl
             {progress && (
               <div className="teams-preview">
                 <strong>{progress.total === 0 ? `「${field}」都還沒填，不知道要請誰。` : `會請 ${progress.total} 位確認${progress.unknown ? `，有 ${progress.unknown} 筆沒有填是誰` : ''}。`}</strong>
-                {strangers.length > 0 && <p>{strangers.length === progress.total ? '他們' : `其中 ${strangers.slice(0, 5).map((p) => p.label).join('、')}${strangers.length > 5 ? `等 ${strangers.length} 位` : ''}`}都還不能使用這個資料庫，打不開連結。可以現在開始，再到左邊的「邀請同事、設定權限」邀請他們。</p>}
+                {strangers.length > 0 && <p>{strangers.length === progress.total ? '他們' : `其中 ${strangers.slice(0, 5).map((p) => p.label).join('、')}${strangers.length > 5 ? `等 ${strangers.length} 位` : ''}`}都還不能使用這個資料庫，打不開連結。{onInvite ? '按下開始後，可以一次邀請他們。' : '請管理者先邀請他們。'}</p>}
               </div>
             )}
             {error && <p className="error" role="alert">{error}</p>}
@@ -75,7 +75,8 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow }: { tabl
           {waiting.length > 0 && (
             <section><h3>還沒回覆的（{waiting.length}）</h3>
               <p>{waiting.slice(0, 50).map((p) => `${p.label}${p.member ? '' : '（還沒邀請）'}`).join('、')}{waiting.length > 50 && `，還有 ${waiting.length - 50} 位`}</p>
-              {strangers.length > 0 && <p className="hint">還沒邀請的 {strangers.length} 位打不開連結，請先到左邊的「邀請同事、設定權限」邀請他們。</p>}</section>
+              {strangers.length > 0 && <p className="hint">還沒邀請的 {strangers.length} 位打不開連結。{onInvite ? '' : '請管理者先邀請他們。'}</p>}
+              {strangers.length > 0 && onInvite && <button onClick={() => onInvite(strangers.map((p) => p.email))}>一次邀請這 {strangers.length} 位，只給看這張表</button>}</section>
           )}
           {unknown > 0 && <p className="hint">有 {unknown} 筆沒有填「{table.ask.field}」，不知道要問誰。</p>}
         </>

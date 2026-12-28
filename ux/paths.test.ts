@@ -698,6 +698,14 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('有要改的'); await p.type('分機改成 188'); await p.click('送出')
     await p.page.getByText('你回報了「分機改成 188」，等 me 修改').waitFor()
   },
+  async 一次邀請一群人(p) {
+    await p.click(p.page.locator('.sidebar').getByText('同仁名冊', { exact: true }))
+    await p.click('請每個人確認自己的資料'); await p.click('開始請大家確認'); await p.click('一次邀請這 3 位，只給看這張表')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many.png` })
+    await p.click('邀請 3 位'); await p.click('複製 3 個人的連結')
+    expect((await p.page.evaluate(() => navigator.clipboard.readText())).split('\n')).toHaveLength(3)
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many2.png` })
+  },
   async 說出不好用的地方(p) {
     await p.click('給意見'); await p.type('希望能寄信通知'); await p.click(p.page.getByLabel(/附上我的 email/)); await p.click('送出')
     await p.page.getByText('收到了，謝謝').waitFor()
