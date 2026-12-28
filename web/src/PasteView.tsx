@@ -442,7 +442,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         {shown.length < visible.length && <button className="link" onClick={() => setAll(true)}>再顯示其他 {(visible.length - shown.length).toLocaleString()} 筆</button>}
         {!ready && !failed && fields.length > 0 && <p className="hint">比對中…</p>}
       </div>
-      <Foot onClose={onClose} message={!ready ? '' : check && !tallies ? '' : addable.length ? <strong>{addable.map((i) => `「${titleOf(i)}」`).join('、')}在這張表還沒有地方放。</strong> : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
+      <Foot onClose={onClose} message={!ready ? '' : check && !tallies ? '' : addable.length ? <><strong>{addable.map((i) => `「${titleOf(i)}」`).join('、')}在這張表還沒有地方放。</strong>{asking > 0 && <> 還有 {asking.toLocaleString()} 筆要你決定。</>}</> : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
         {/* 沒看到上面的說明就按下去，這一欄會整個漏掉，所以在按鈕旁邊讓人選。 */}
         {addable.length > 0 && <button className="primary" disabled={adding.busy || busy} onClick={adding.run}>在表格新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位</button>}
         {ready && <button className={addable.length || (check && count('add') > 0) ? undefined : 'primary'} disabled={busy || adding.busy || asking > 0 || !go} onClick={run}>{busy ? '寫入中…' : go && addable.length ? `不要${addable.map((i) => `「${titleOf(i)}」`).join('、')}，${go}` : go || (asking ? '寫入' : '沒有要寫入的內容')}</button>}
