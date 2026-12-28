@@ -239,3 +239,11 @@ add('舊系統的數量補 0、效期八碼', 'stock', {}, [m.custom((s) => {
   s.want.rows.forEach((r, i) => { s.rows[i + 1]![4] = String(i * 37 + 12).padStart(5, '0'); r[4] = String(i * 37 + 12); s.rows[i + 1]![3] = `202704${10 + i}`; r[3] = `2027-04-${10 + i}` })
 })], 'csv')
 add('剩餘堂數寫「11堂」', 'stock', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { if (i % 2) { s.rows[i + 1]![4] = `${r[4]}堂` } }); s.extras.push('堂') })])
+
+// ---- 第六輪讀錯的亂法 ----
+add('合計寫在最上面', 'budget', {}, [m.custom((s) => {
+  const sums = [2, 3, 4, 5, 6, 7].map((c) => s.want.rows.reduce((a, r) => a + Number(r[c] ?? 0), 0))
+  s.rows.splice(1, 0, ['合計', null, ...sums]); s.extras.push('合計', ...sums.map(String))
+})])
+add('和上面一樣寫「〃」', 'contacts', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { if (i && r[0] && r[0] === s.want.rows[i - 1]![0]) s.rows[i + 1]![0] = '〃' }); s.extras.push('〃') })])
+add('金額有萬也有億', 'budget', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { s.rows[i + 1]![2] = i % 2 ? `${i + 1}.5億` : `${i + 1},200萬`; r[2] = i % 2 ? `${i + 1}50000000` : `${i + 1}2000000` }); s.extras.push('萬', '億') })])

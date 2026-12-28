@@ -1,6 +1,6 @@
 // CSV 的解析、輸出與欄位類型判斷；沒有相依套件，前後端都能用。
 import type { EditableKind } from './types.ts'
-import { isNothing, markPair, readDate, readMark, readNumber } from './values.ts'
+import { TIMES, isNothing, markPair, readDate, readMark, readNumber } from './values.ts'
 
 /** 哪個分隔符號讓最多行分成一樣多格；上面的標題或說明不影響。 */
 function detectDelimiter(text: string) {
@@ -104,7 +104,7 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|房間|座位|教室|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|房間|病房|床位|座位|教室|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 尺寸與規格的單位不能拿掉。 */
 const SPEC = /規格|尺寸|型號|容量|^(size|spec|model)/i
@@ -131,7 +131,7 @@ export function guessKind(values: string[], name = ''): EditableKind {
     const padded = QUANTITY.test(label) && filled.every((v) => /^\d+$/.test(v))
     const amounts = filled.map((v) => readNumber(padded ? v.replace(/^0+(?=\d)/, '') : v))
     // 幣別不同不能加在一起；單位不同也是。
-    if (amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
+    if (amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit && !(n!.unit in TIMES) ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
       // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。
       if (!code || filled.includes('1')) return 'number'
     }

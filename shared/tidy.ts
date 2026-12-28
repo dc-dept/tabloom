@@ -77,6 +77,7 @@ const TOTAL = /^.{0,20}?(小計|合計|總計|總和|共計|總額|加總|總數
 const PAGE = /^[-–—\s]*(第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s*頁?|頁次.*|[-–—]\s*\d+\s*[-–—])[-–—\s]*$/i
 /** 合計列裡的「共 4 攤」「21 CTNS」。 */
 const COUNTED = /^共?\s*[\d,]+\s*[^\d\s]{1,6}$/
+const DITTO = /^(〃|″|"|''|同上)$/
 const COUNT = /^(共|合計|總計|總共|計)\s*[\d,]+\s*\S{1,3}$/
 /** 「承辦人　組長　學務長」：只有職稱的簽核欄。 */
 const SIGNER = /^\S{0,6}(人|長|主管|主任|會計|出納|經理|幹事|秘書|簽章|簽名|核章|董事|監事)[:：]?$/
@@ -207,7 +208,9 @@ class Reader {
       const heads = trimmed.map((p) => (p.right > p.left ? this.opens(p) : null))
       const full = (p: Part & { last: number }, h: number) => { for (let r = h; r <= p.last; r++) if (this.cells(r, p).filter(Boolean).length * 2 < p.right - p.left + 1) return false; return true }
       const [main] = trimmed
-      if (heads.every((h) => h !== null) && trimmed.slice(1).every((p, i) => p.last !== main!.last && full(p, heads[i + 1]!))
+      /** 只佔了上面一小段：旁邊放的對照表。 */
+      const short = (p: Part) => main!.to - main!.from > 8 && (p.to - p.from) * 2 < main!.to - main!.from
+      if (heads.every((h) => h !== null) && trimmed.slice(1).every((p, i) => p.last !== main!.last && (short(p) || full(p, heads[i + 1]!)))
         && !trimmed.slice(1).every((p, i) => this.sameNames(heads[0]!, main!, heads[i + 1]!, p))) sides = trimmed
     }
     return [...sides.flatMap((p) => this.stacked(p)), ...beside]
@@ -395,6 +398,14 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     body.push({ cells, at: r, type: headed && same(cells) ? 'repeat' : isTotal(cells, r) ? 'total' : filled.length === 1 && width > 2 && (filled[0] === 0 || fullMerge(r) || PAGE.test(cells[filled[0]!]!)) ? 'single' : 'data' })
   }
 
+  // 合計寫在最上面。
+  const lead = body.find((b) => b.type === 'data')
+  if (lead && TOTAL.test(compact(lead.cells.find(Boolean)!))) {
+    const numbers = filledOf(lead.cells).slice(1)
+    const others = body.filter((b) => b !== lead && b.type === 'data')
+    if (others.length > 1 && numbers.length && numbers.every((i) => { const n = readNumber(lead.cells[i]!); return n && Math.abs(others.reduce((a, b) => a + Number(readNumber(b.cells[i]!)?.value ?? 0), 0) - Number(n.value)) < 0.05 })) lead.type = 'total'
+  }
+
   // 最後面的說明與簽核：從後面往前看，碰到資料就停。
   const foot: number[] = []
   const gapBefore = (i: number) => reader.lines[body[i]!.at]! - reader.lines[body[i]!.at - 1]! > 1
@@ -535,6 +546,16 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
       for (const b of out) { if (b.cells[i]) last = b.cells[i]!; else b.cells = b.cells.with(i, last) }
       notes.push({ text: `「${header[i] || `欄位 ${i + 1}`}」只寫在每一組的第一筆，下面空白的 ${blanks.toLocaleString()} 格已經補上。`, guess: 'fill', undo: '留著空白' })
     }
+  }
+
+  // 「〃」「同上」是和上面一筆一樣。
+  if (does('fill')) {
+    const same = new Set<string>()
+    let n = 0
+    for (let i = 0; i < span; i++) for (const [r, b] of out.entries()) {
+      if (r && DITTO.test(b.cells[i]!) && out[r - 1]!.cells[i]) { b.cells = b.cells.with(i, out[r - 1]!.cells[i]!); same.add(header[i] || `欄位 ${i + 1}`); n++ }
+    }
+    if (n) notes.push({ text: `${[...same].map((h) => `「${h}」`).join('、')}寫「〃」或「同上」的 ${n.toLocaleString()} 格，已經換成上面一筆的內容。`, guess: 'fill', undo: '照原樣' })
   }
 
   // ---- 說出沒有放進來的 ----
