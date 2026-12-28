@@ -2,7 +2,7 @@ import { formulaText, splitMulti, type CellValue, type EditableKind, type Field,
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
-  datetime: '日期時間', select: '單選（從選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（從同事裡挑選）', link: '連結（從另一張表挑一筆）', links: '多筆連結（從另一張表挑好幾筆）', other: '其他（唯讀）',
+  datetime: '日期時間', select: '單選（從選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（從有 tabloom 帳號的同事挑選）', link: '從另一張表挑一筆', links: '從另一張表挑好幾筆', other: '其他（唯讀）',
 }
 
 const KIND_ICON: Record<FieldKind, string> = {

@@ -75,6 +75,14 @@ export function Grid({ table, fields, page, terms, groupBy, onToggleGroup, arran
 
   // 編輯中的那一筆若已不在畫面上（換頁、篩選），結束編輯。
   useEffect(() => { setEdit(null); setSel(null) }, [table.name, offset])
+  // 剛新增的欄位可能在畫面外，捲過去才看得出已經加好了。
+  const known = useRef({ table: table.name, names: fields.map((f) => f.name) })
+  useEffect(() => {
+    const was = known.current
+    known.current = { table: table.name, names: fields.map((f) => f.name) }
+    const added = was.table === table.name && fields.length > was.names.length ? fields.filter((f) => !was.names.includes(f.name)).at(-1) : undefined
+    if (added) grid.current?.querySelector(`th[data-field="${CSS.escape(added.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [table.name, fields])
   // 空的表格直接把游標放好，可以馬上打字。
   useEffect(() => { if (!rows.length && canAppend && document.activeElement === document.body) grid.current?.focus() }, [])
   useEffect(() => {

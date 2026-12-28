@@ -307,10 +307,17 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('dialog .primary'))
     await p.page.getByRole('columnheader', { name: '參與同仁' }).waitFor()
     const cell = p.page.locator('tr', { hasText: '會員系統更新' }).locator('td[data-kind=links]')
+    // 新的欄位不必自己捲過去找。
+    await expect.poll(async () => { const box = (await cell.boundingBox())!; return box.x + box.width <= p.page.viewportSize()!.width }).toBe(true)
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-links4.png` })
     await p.click(cell); await p.click(cell.locator('.arrow'))
     for (const name of ['陳大文', '林小安']) await p.click(p.page.locator('.choices').getByText(name))
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-links2.png` })
     await p.click(p.page.locator('.choices').getByText('完成'))
+    await p.page.setViewportSize({ width: 900, height: 700 })
+    // 畫面再窄，也看得到「新增欄位」。
+    const add = (await p.page.getByText('＋ 新增欄位').boundingBox())!
+    expect(add.x + add.width).toBeLessThanOrEqual(900)
     await expect.poll(() => cell.locator('.linked').allTextContents()).toEqual(['林小安', '陳大文'])
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-links3.png` })
   },
@@ -380,7 +387,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('開始擋下')
     await p.page.getByText('已開始檢查：「名稱」不能重複').waitFor()
     // 再登記一次會說明原因；再製時先留白。
-    await p.page.getByRole('button', { name: '還原', exact: true }).click()
+    await p.page.getByRole('button', { name: '放棄這些調整', exact: true }).click()
     await p.page.locator('[data-cell="4-0"]').click(); await typeText(p.page, '山海精機'); await p.page.keyboard.press('Enter')
     await p.page.getByText('「名稱」不能重複，已經有一筆「山海精機」').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-unique3.png` })

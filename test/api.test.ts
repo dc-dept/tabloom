@@ -536,7 +536,10 @@ test('從連結對象帶出內容，能搜尋、篩選、分組與匯出，改�
   const shown = async () => (await meta('借用')).fields.filter((f) => f.lookup).map((f) => [f.name, f.kind, f.readonly])
   // 名稱已經有人用時，加上從哪裡來。
   expect(await shown()).toEqual([['設備的地點', 'select', true], ['保管人', 'text', true], ['價格', 'number', true], ['可借', 'checkbox', true], ['購買日', 'date', true], ['標籤', 'multi', true], ['更新', 'datetime', true]])
-  expect((await query('借用')).rows[0]!.values).toMatchObject({ 設備的地點: '一樓', 保管人: '林小姐', 價格: '100', 可借: true, 購買日: '2026-01-02', 標籤: 'a\nb', 更新: '2026-01-02T00:00:00+00:00' })
+  const first = (await query('借用')).rows[0]!.values
+  // 時間的寫法依資料庫的時區而不同，比較的是同一個時刻。
+  expect(new Date(String(first['更新'])).toISOString()).toBe('2026-01-02T00:00:00.000Z')
+  expect(first).toMatchObject({ 設備的地點: '一樓', 保管人: '林小姐', 價格: '100', 可借: true, 購買日: '2026-01-02', 標籤: 'a\nb' })
   const found = async (q: object) => names(await query('借用', q))
   expect(await found({ search: '林 一樓' })).toEqual(['a', 'c'])
   expect(await found({ filters: [{ field: '價格', op: 'lt', value: '60' }] })).toEqual(['b'])

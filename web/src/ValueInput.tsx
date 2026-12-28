@@ -158,6 +158,9 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
   const [active, setActive] = useState(0)
   const [error, setError] = useState('')
   const box = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  // 靠近畫面底部時，清單會被切掉。
+  useEffect(() => { if (open) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
   const setOpen = (o: boolean) => { setOpenState(o); onOpen?.(o) }
   const items = choices ?? []
   const at = Math.min(active, items.length - 1 + (create ? 1 : 0))
@@ -177,7 +180,7 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
         }} />
       <span className="arrow" aria-hidden>▾</span>
       {open && (
-        <ul className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
+        <ul ref={list} className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
           {error && <li className="hint error">{error}</li>}
           {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
           {items.map((c, i) => <li key={c.id} aria-selected={i === at} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}

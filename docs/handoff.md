@@ -23,18 +23,20 @@
 - 帶出連結對象的內容（`lookup`）：只存在設定資料庫，查詢時由 `rows.ts` 的 `valueExpr` 現查對方，所以看不看得到由對方表格的權限決定。寫 SQL 時不要直接用 `r.欄位`，要用 `valueExpr`。同名的檢查在 `checkFree`，因為 PostgreSQL 不知道有這個欄位。
 - 統計連過來的資料（`rollup`，`schema.ts` 的 `saveRollup`）：也只存在設定資料庫，用 `valueExpr` 現查，只算得到讀的人看得到的資料。內容在別張表的欄位（帶出、統計）用 `isBorrowed` 辨認，兩種不能互相疊用。
 
+- 連到多筆（kind 是 `links`，`schema.ts` 的 `addLinks`）：配對存在使用者資料庫裡標準的配對表格（兩個外鍵），名稱記在 `tabloom.fields`，`catalog.ts` 讀到後就不把它列成一般表格。編號與名稱在前後端之間用換行隔開，順序由 `sortIds` 固定，比對與復原才不會出錯。刪除時 `trash.ts` 會連配對一起保留。看不到的連結不會被別人的修改刪掉（`saveLinks`）。
+
 ## 進行中
 
-- 連到多筆：分支 `claude/project-thread-nvfa9m`。主要會改 `catalog.ts` 與 `rows.ts`，不適合和其他功能同時進行。
+目前沒有。
 
 ## 接下來
 
-依 [roadmap.md](roadmap.md) 的順序。
+[功能清單](roadmap.md)的「接下來」；沒有項目時，從「已知的小問題」挑，或依 [loop.md](loop.md) 決定的方向找下一個靠人維護的情境。
 
 ## 重要決定
 
 - **不要露出公司名稱與 email。** 合併前確認 GitHub 帳號已開啟隱藏 email，pull request 說明不加寫有帳號的署名行。
-- **表格是真的。** 每張表格是 PostgreSQL 的資料表，欄位用原生型別，連結是外鍵。不在使用者的資料庫裡加任何額外的東西；顯示設定、檢視與最近刪除的資料都放在 tabloom 自己的設定資料庫（`tabloom` schema）。
+- **表格是真的。** 每張表格是 PostgreSQL 的資料表，欄位用原生型別，連結是外鍵，連到好幾筆是標準的配對表格。不在使用者的資料庫裡加任何額外的東西；顯示設定、檢視與最近刪除的資料都放在 tabloom 自己的設定資料庫（`tabloom` schema）。
 - **結構每次現讀。** 每個請求都從系統目錄讀取，所以在 tabloom 之外的修改會直接反映。
 - **權限由 PostgreSQL 決定。** 成員用自己的角色連線，介面只負責隱藏不能用的操作。tabloom 建立的角色只有 `server/roles.ts` 授與的權限；收不回修改權限時會拒絕設成「可以看」。
 - **公司帳號只決定你是誰。** 帳號用登入服務的 `issuer` 與 `subject` 認人，不用 email；第一次連結才看 email，而且必須是驗證過的。登入不會得到任何資料庫。
