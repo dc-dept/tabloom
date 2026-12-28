@@ -4,7 +4,7 @@ import { toGrid } from './book.ts'
 import { readText } from './plain.ts'
 import { FIELD, labelLike, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
 import { readMark } from './values.ts'
-import { meaning, sameMeaning } from './meaning.ts'
+import { meaning, sameMeaning, shortFor } from './meaning.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
 /** 讀出一列一列的內容；headed 是確定第一列就是欄位名稱，text 是看不出格子的一段文字。 */
@@ -158,7 +158,7 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
         if (typed) {
           if (!name && (head || same < (f.kind === 'number' ? 1 : 0.5) || new Set(filled).size < 3 && f.kind === 'number')) continue
           score += 1 + 3 * same
-        } else if (!head || name || same >= 0.6) score += 3 * same
+        } else if (!head || name || same >= 0.6 && !meaning(head[i]!).has('人') && !meaning(f.name).has('人')) score += 3 * same
         if (f.options?.length && f.kind !== 'person') score += 3 * filled.filter((v) => normalizeCell(v, f.kind)?.split('\n').every((o) => f.options!.includes(o))).length / filled.length
         if (emails && (f.kind === 'person' || sameName('email', f.name, table) >= 1.5)) score += 2
         // 沒有名稱時，看起來像編號、電話的要真的像。
@@ -179,6 +179,17 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
     const label = fields.find((f) => f.name === table.labelField)
     const i = head.findIndex((h, i) => map[i] === null && ['貨', '名', '貨 名'].includes([...meaning(h)].join(' ')))
     if (label && i >= 0 && !map.includes(label.name) && !TYPED.includes(label.kind) && !['人', '編號'].some((a) => meaning(label.name).has(a)) && lookAt(columns[i]!).guess === 'text') map[i] = label.name
+    for (const [i, h] of head.entries()) {
+      if (map[i] !== null || !lookAt(columns[i]!).filled.length) continue
+      // 「實到」就是「實到人數」，前提是兩邊都只有一欄在說這件事。
+      const f = fields.find((f) => !map.includes(f.name) && fitting(i, f) && shortFor(h, f.name) && (TYPED.includes(f.kind) || (alike(lookAt(columns[i]!).filled, samples(f.name)) ?? 0) >= 0.6))
+      const core = f && shortFor(h, f.name)!
+      const about = (name: string) => core!.every((a) => meaning(name).has(a))
+      if (f && fields.filter((x) => about(x.name)).length === 1 && head.filter(about).length === 1) { map[i] = f.name; continue }
+      // 表格只有一個欄位是人，貼上的也只有「姓名」。
+      const people = fields.filter((f) => !TYPED.includes(f.kind) && meaning(f.name).has('人') && !meaning(f.name).has('電話') && !meaning(f.name).has('公司'))
+      if ([...meaning(h)].join() === '人' && people.length === 1 && !map.includes(people[0]!.name) && head.filter((x) => meaning(x).has('人')).length === 1) map[i] = people[0]!.name
+    }
     return map
   }
 
@@ -242,7 +253,7 @@ export function looksHeaded(rows: string[][], tables: Table[], seen: boolean) {
   const [first, ...rest] = rows
   if (!first || !rest.length) return false
   const filled = first.filter(Boolean)
-  const known = filled.filter((h) => tables.some((t) => t.fields.some((f) => sameName(h, f.name, t) >= 2))).length
+  const known = filled.filter((h) => tables.some((t) => t.fields.some((f) => sameName(h, f.name, t) >= 1.5))).length
   if (known >= filled.length / 2) return true
   if (seen || filled.length < first.length || guessKind(filled) !== 'text' || filled.some((c) => /\d{3}|@/.test(c))) return false
   if (filled.length > 1 && filled.every(labelLike) && filled.filter((h) => FIELD.test(h)).length * 2 > filled.length) return true
