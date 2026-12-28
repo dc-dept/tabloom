@@ -34,7 +34,7 @@ import { mcp, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
-import { MAX_BACK, previewSplit, splitTable, suggestSplits, undoSplit } from './split.ts'
+import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
 import type { Pin, SplitBack } from '../shared/types.ts'
@@ -791,14 +791,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // 看得到原本那張表的人才看得到新的表，所以不必另外選 hiddenFrom。
   app.post<{ Params: TableParams; Body: Split & { name: string; acceptLoss?: number } }>('/api/databases/:db/tables/:table/split',
-    { schema: { body: object({ ...split, keep, name, acceptLoss: { type: 'integer', minimum: 0 } }, ['by', 'fields', 'name']) } },
-    (req) => create(req, (mine) => {
-      const table = own(req, mine)
+    { schema: { body: object({ ...split, keep, name, acceptLoss: { type: 'integer', minimum: 0 } }, ['by', 'fields', 'name']) } }, (req) => {
+    let table!: Table
+    return create(req, (mine) => {
+      table = own(req, mine)
       for (const f of [req.body.by, ...req.body.fields]) mine.field(table, f)
     }, async (tx, cat) => {
       const result = await splitTable(tx, cat, cat.table(req.params.table), req.body, req.body.name, req.body.acceptLoss ?? 0)
-      return { result, name: result.name }
-    }))
+      return { result: { ...result, ...(result.back && { back: seenBack(result.back, table) }) }, name: result.name }
+    })
+  })
 
   const cellText = { anyOf: [{ type: 'string' }, { type: 'null' }] }
   app.post<{ Params: TableParams; Body: SplitBack }>('/api/databases/:db/tables/:table/split/undo', { bodyLimit: 40 * 1024 * 1024, schema: { body: object({
@@ -806,14 +808,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     fields: list(object({ name, type: name, kind: { type: 'string', enum: Object.keys(OPS) }, options: list(name, 1000), required: { type: 'boolean' } }, ['name', 'type', 'kind', 'options', 'required']), 200),
     cells: list(object({ id: name, field: name, now: cellText, was: cellText }, ['id', 'field', 'now', 'was']), MAX_BACK),
     forms: list(object({ view: id, form: object({ intro: { type: 'string' }, fields: list(name, 2000), required: list(name, 2000) }, ['intro', 'fields', 'required']) }, ['view', 'form']), 500),
-  }, ['created', 'link', 'fields', 'cells', 'forms']) } }, (req) => alter(req, (mine) => {
-    own(req, mine)
+  }, ['created', 'link', 'fields', 'cells', 'forms']) } }, (req) => { let seen!: Table; return alter(req, (mine) => {
+    seen = own(req, mine)
     if (!mine.table(req.body.created).can.alter) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
     if (mine.table(req.body.created).limit) throw new UserError(`你只看得到「${req.body.created}」的部分資料，請管理者處理。`, 403)
   }, async (tx, cat) => {
-    await undoSplit(tx, cat, cat.table(req.params.table), req.body)
+    await undoSplit(tx, cat, cat.table(req.params.table), req.body, seen)
     return {}
-  }))
+  }) })
 
   // ---- 把攤開的欄位改成一格存一筆 ----
 

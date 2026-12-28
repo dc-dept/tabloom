@@ -379,10 +379,15 @@ export class Meta {
   }
 
   /** 拆開復原後，表單問的欄位也回到原本的。 */
-  async restoreForms(table: string, forms: { view: string; form: FormConfig }[], fields: ReadonlySet<string>) {
-    for (const { id, config } of await this.views(table)) {
+  async restoreForms(table: Pick<Table, 'name' | 'fields' | 'views'>, forms: { view: string; form: FormConfig }[]) {
+    const unseen = unseenIn(table)
+    for (const { id, config } of await this.views(table.name)) {
       const form = forms.find((f) => f.view === id)?.form
-      if (form && config.form) await this.updateView(id, { config: { ...config, form: { ...form, fields: form.fields.filter((f) => fields.has(f)), required: form.required.filter((f) => fields.has(f)) } } })
+      const saved = config.form
+      if (!form || !saved || !table.views.some((v) => v.id === id && v.kind === 'form')) continue
+      // 他看不到的題目不會在 forms 裡，留在原本的位置。
+      const merge = (was: string[], next: string[]) => mergeOrder(was, next.filter((f) => !unseen(f)), unseen)!
+      await this.updateView(id, { config: { ...config, form: { ...form, fields: merge(saved.fields, form.fields), required: merge(saved.required, form.required) } } })
     }
   }
 

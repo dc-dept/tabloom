@@ -231,8 +231,16 @@ async function rememberSplit(tx: Db, table: Table, created: string, link: Field,
     forms: table.views.flatMap((v) => (v.config.form ? [{ view: v.id, form: v.config.form }] : [])) }
 }
 
+/** 拆表用的是管理者看到的內容，回給拆的人之前，拿掉他看不到的表單與題目。 */
+export function seenBack(back: SplitBack, seen: Table): SplitBack {
+  const names = new Set(seen.fields.map((f) => f.name))
+  const only = (list: string[]) => list.filter((f) => names.has(f))
+  return { ...back, forms: back.forms.filter((f) => seen.views.some((v) => v.id === f.view && v.kind === 'form'))
+    .map(({ view, form }) => ({ view, form: { ...form, fields: only(form.fields), required: only(form.required) } })) }
+}
+
 /** 整次復原：欄位搬回來，不一致的、空白的、沒搬過去的都回到原本的內容。拆開後才改過的格子留著改過的。 */
-export async function undoSplit(tx: pg.PoolClient, cat: Catalog, table: Table, back: SplitBack) {
+export async function undoSplit(tx: pg.PoolClient, cat: Catalog, table: Table, back: SplitBack, /** 復原的人看到的這張表。 */ seen: Table) {
   const other = '請改用欄位選單裡的「改回自己打字」。'
   const link = table.fields.find((f) => f.name === back.link && f.linkTable === back.created && !f.lookup && !f.via)
   const created = cat.tables.find((t) => t.name === back.created)
@@ -253,7 +261,8 @@ export async function undoSplit(tx: pg.PoolClient, cat: Catalog, table: Table, b
   for (const f of back.fields) {
     const col = quote(f.name)
     const mine = back.cells.filter((c) => c.field === f.name)
-    const { rows: [type] } = await tx.query<{ sql: string }>(`select format_type($1::text::regtype, null) || coalesce(substring($1::text from '[(][0-9, ]+[)]'), '') as sql`, [f.type])
+    const { rows: [type] } = await tx.query<{ sql: string | null }>(`select format_type(to_regtype($1::text), null) || coalesce(substring($1::text from '[(][0-9, ]+[)]'), '') as sql`, [f.type])
+    if (!type!.sql) throw new UserError(`「${f.name}」原本的類型已經不在了，不能整次復原。${other}`, 400)
     // 先用文字比對，再換回原本的類型。
     await tx.query(`alter table ${ref} alter column ${col} type text using ${col}::text`)
     await tx.query(`update ${ref} r set ${col} = c.was from unnest($1::text[], $2::text[], $3::text[]) c(id, now, was) where r.${pk}::text = c.id and r.${col} is not distinct from c.now`,
@@ -265,7 +274,7 @@ export async function undoSplit(tx: pg.PoolClient, cat: Catalog, table: Table, b
     }
     await cat.meta.saveField(table.name, f.name, f.kind, f.kind === 'person' ? [] : f.options)
   }
-  await cat.meta.restoreForms(table.name, back.forms, new Set(table.fields.map((f) => f.name)))
+  await cat.meta.restoreForms(seen, back.forms)
 }
 
 /** 每張表只看前幾筆，用來提示哪裡可能值得拆開；實際的數字由 previewSplit 算。 */
