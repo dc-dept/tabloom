@@ -2045,6 +2045,11 @@ test('甘特圖：從空白拖出一條就新增；點一下改內容；標出�
     await edit.getByLabel('負責人').click(); await page.keyboard.press('Control+a'); await page.keyboard.type('林小姐'); await page.keyboard.press('Enter')
     await edit.getByRole('button', { name: '儲存' }).click()
     await expect.poll(async () => (await rows())['簽約']).toBe('12-25 12-28 林小姐')
+    // 改到一半按關閉，先問要不要存。
+    await bar('簽約').getByRole('button').click()
+    await edit.getByLabel('項目').fill('簽約二'); await page.keyboard.press('Escape')
+    await edit.getByText('還沒儲存。').waitFor()
+    await edit.getByRole('button', { name: '不要了' }).click(); await edit.waitFor({ state: 'detached' })
     // 先後
     await page.getByRole('button', { name: '標出先後、里程碑、大項…' }).click()
     await page.getByRole('checkbox', { name: '先後' }).check(); await page.getByRole('button', { name: '好了' }).click()
@@ -2569,6 +2574,31 @@ test('月曆一個月超過 500 筆時，每一天的筆數仍然正確，打開
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-month.png` })
     const early = page.getByRole('listitem', { name: '2026/12/02', exact: true }), shown = await early.locator('.entry').count()
     await early.getByRole('button', { name: `還有 ${30 - shown} 筆` }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('設備清冊的報告看全部的金額，不拿購入日期算「這個月」；右邊的清單可以搜尋', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const rows = Array.from({ length: 12 }, (_, i) => [`設備 ${String(i + 1).padStart(2, '0')}`, `2024/${String(1 + (i % 12)).padStart(2, '0')}/05`, '1000'])
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '設備清冊', fields: ['名稱', '購入日期', '金額'], kinds: ['text', 'date', 'number'], rows })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('設備清冊', { exact: true }).click()
+    await page.getByText('＋ 圖表、報告、日曆、更多').click()
+    await page.locator('.layouts').getByText('報告', { exact: true }).click()
+    await page.getByRole('button', { name: '建立報告' }).click()
+    const sum = page.locator('.tile-number', { hasText: '12,000' })
+    await sum.waitFor()
+    expect(await page.locator('.tile-number', { hasText: '這個月' }).count()).toBe(0)
+    await page.getByRole('button', { name: '改資料' }).click()
+    await sum.locator('button').first().click()
+    await page.getByLabel('找其中一筆').fill('設備 07')
+    await expect.poll(() => page.locator('.edit-rows .card').count()).toBe(1)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-find.png` })
   } finally {
     await page.context().close()
     await world.close()

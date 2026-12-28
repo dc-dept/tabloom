@@ -226,7 +226,13 @@ export function Timeline(props: LayoutProps) {
     }
     return extra
   }
-  const alsoSaid = (extra: ReturnType<typeof pushed>) => (extra.size ? `，要等它的${listed([...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)))}也跟著往後` : '')
+  const alsoSaid = (extra: ReturnType<typeof pushed>) => {
+    if (!extra.size) return ''
+    // 自動往後排時不會跳過假日，原本不在週末的要說一聲。
+    const off = (day: string, by = 0) => [0, 6].includes(plusDays(parseDay(day), by).getDay())
+    const weekend = [...extra.values()].filter(({ bar: b, days }) => !off(b.start) && !off(b.end) && (off(b.start, days) || off(b.end, days)))
+    return `，要等它的${listed([...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)))}也跟著往後${weekend.length ? `（${listed(weekend.map((e) => rowTitle(table.labelField, e.bar.row)))}的開始或結束落在週末）` : ''}`
+  }
   /** 還沒等到前面做完就開始的。 */
   const early = bars.flatMap((b) => (b.wrong ? [] : waitsFor(b).filter((p) => p !== b && !p.wrong && b.start < p.end).map((p) => ({ b, p }))))
   const extraMoves = (extra: ReturnType<typeof pushed>) => [...extra.values()].flatMap((e) => shifted([e.bar], e.days))
