@@ -119,7 +119,7 @@ const answer = (...wanted: string[]): Task['check'] => async (_, s) => {
   const said = s.answer.replace(/[\s-]/g, '')
   return first(...wanted.map((w) => unless(says(said, w.replace(/[\s-]/g, '')), `答案裡沒有「${w}」`)))
 }
-const denies = /沒有|找不到|查無|不存在|無此/
+const denies = /沒有|找不到|查不到|查無|不存在|無此/
 
 export const BIG: Task[] = [
   { id: '大量：未接來電', big: true, as: 'view', limit: 5, goal: '手機上有一通未接來電，號碼是 0912-345-678。你記得公司的資料裡記過這個人，但不記得在哪裡。查出他是哪家公司的、找我們談什麼事，把答案寫在 done 後面。', check: answer('啟航物流', '冷藏') },
