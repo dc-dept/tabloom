@@ -353,7 +353,7 @@ function aligned(lines: string[]): Lines | null {
 function halves(lines: string[]): string[] {
   const parts = lines.map((l) => l.trim().split(/\s{3,}/))
   const at = parts.flatMap((p, i) => (p.length > 1 && p.every((c) => /^\d{1,3}[.、]?\s\S+$/.test(c)) ? [i] : []))
-  if (at.length < 3 || at.at(-1)! - at[0]! >= at.length + 1) return lines
+  if (at.length < 3 || at.at(-1)! - at[0]! >= at.length + 1 || lines.slice(at[0], at.at(-1)).some((l, i) => l.trim() && !at.includes(at[0]! + i))) return lines
   const size = Math.max(...at.map((i) => parts[i]!.length))
   // 最後一列可能只剩左邊。
   const tail = parts[at.at(-1)! + 1]
