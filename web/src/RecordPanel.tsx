@@ -3,6 +3,7 @@ import { usePhone } from './phone.ts'
 import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
 import { clock, useApi } from './api.ts'
 import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './format.ts'
+import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
 import { isInOut, stockOf } from './names.ts'
 import { linkTo } from './place.ts'
@@ -50,12 +51,15 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
 export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
   const api = useApi()
-  const [draft, setDraft] = useState<Record<string, CellValue>>({ ...(serial && { [serial.field]: serial.value }), ...preset })
-  const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   /** 正在替這一筆新增哪張表的資料。 */
   const [adding, setAdding] = useState<Backlink | null>(null)
   const { db, tables, onShow } = useContext(LinkedTables)
+  /** 上次填到一半的；指定了內容的新增（例如在日曆上點某一天）是另一筆，不接著填。 */
+  const [kept, setKept] = useState(() => (row || !preset ? draftOf(db, table.name, row?.id ?? null) : undefined))
+  const fresh = () => ({ ...(serial && { [serial.field]: serial.value }), ...preset })
+  const [draft, setDraft] = useState<Record<string, CellValue>>(() => ({ ...fresh(), ...(kept && Object.fromEntries(Object.entries(kept.values).filter(([n]) => table.fields.some((f) => f.name === n && !f.readonly)))) }))
+  const [labels, setLabels] = useState<Record<string, string | null>>({ ...presetLabels, ...kept?.labels })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -70,6 +74,21 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   }, [serial?.field, serial?.value])
   const numbered = (name: string) => !!serial && !row && name === serial.field && draft[name] === serial.value
   const dirty = Object.keys(draft).some((n) => !numbered(n))
+  /** 連續新增時自動帶過來的日期，不算是填到一半。 */
+  const [carried, setCarried] = useState<Record<string, CellValue>>({})
+  const typed = Object.entries(draft).filter(([n, v]) => !numbered(n) && (v ?? '') !== ((row ? row.values[n] : carried[n] ?? preset?.[n]) ?? ''))
+  /** 存好或說不要了，就不用再留。 */
+  const finished = useRef(false)
+  const keeping = JSON.stringify([typed, labels])
+  useEffect(() => {
+    if (finished.current || !canEdit) return
+    if (!typed.length) return dropDraft(db, table.name, row?.id ?? null)
+    const title = row ? rowTitle(table.labelField, row) : ''
+    keepDraft({ db, table: table.name, row: row?.id ?? null, title, values: { ...preset, ...carried, ...Object.fromEntries(typed) }, labels, was: kept?.was ?? Object.fromEntries(typed.map(([n]) => [n, row?.values[n] ?? null])) })
+  }, [keeping, row?.id])
+  /** 上次填到一半之後，別人又改過的欄位。 */
+  const moved = kept && row ? table.fields.filter((f) => f.name in kept.values && f.name in kept.was && (kept.was[f.name] ?? null) !== (row.values[f.name] ?? null)) : []
+  const startOver = () => { dropDraft(db, table.name, row?.id ?? null); setKept(undefined); setDraft(fresh()); setLabels(presetLabels ?? {}); setSided({}) }
   // 新增時游標先停在第一格；手機不要，免得鍵盤一開就蓋住畫面。
   const phone = usePhone()
   const first = row || phone ? undefined : (order ?? table.fields).find((f) => !f.readonly && f.name !== serial?.field)
@@ -90,10 +109,15 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
     setBusy(true)
     setError('')
     onSave(draft).then(() => {
+      finished.current = !again
+      dropDraft(db, table.name, row?.id ?? null)
+      setKept(undefined)
       if (!again) return onClose()
       // 一次登記好幾筆時，日期多半都是今天，其他的重新填。
       const { today } = clock()
-      setDraft({ ...(serial && { [serial.field]: serial.value }), ...preset, ...Object.fromEntries(table.fields.filter((f) => f.kind === 'date' && draft[f.name] === today).map((f) => [f.name, today])) })
+      const dates = Object.fromEntries(table.fields.filter((f) => f.kind === 'date' && draft[f.name] === today).map((f) => [f.name, today]))
+      setCarried(dates)
+      setDraft({ ...fresh(), ...dates })
       setLabels(presetLabels ?? {})
       setSided({})
       setBusy(false)
@@ -119,7 +143,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   }
 
   return (
-    <aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !dirty) onClose() }}>
+    <aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
       <header>
         <h2 className="ellipsis">{row ? rowTitle(table.labelField, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
@@ -133,6 +157,10 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {backlinks.map((b, i) => <button className="link" key={`${b.table}/${b.field}`} onClick={() => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })}>↓ {b.table}（{b.total}）</button>)}
         </p>
+      )}
+      {kept && typed.length > 0 && (
+        <p className="notice" role="status">這是上次填到一半、還沒儲存的內容。{moved.length > 0 && `這段時間有人改了${moved.map((f) => `「${f.name}」，現在是「${display(f, row!) || '空白'}」`).join('；')}。`}
+          <button className="link" onClick={startOver}>不要了，{row ? '看原本的' : '重新填'}</button></p>
       )}
       {round > 0 && <p className="notice" role="status">已新增 {round} 筆，接著填下一筆。</p>}
       <form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>

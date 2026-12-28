@@ -2538,3 +2538,54 @@ test('把選項改成已經有的名稱，就併成一種，資料一起改', { 
     await world.close()
   }
 })
+
+test('單筆資料填到一半：關掉、上一頁、重新整理、換一筆或換表格都留著，可以繼續填', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '設備', fields: ['名稱', '說明'], kinds: ['text', 'longtext'], rows: [['甲', '舊的'], ['乙', ''], ['丙', '']] })
+  const notes = async () => (await world.pool.query(`select "說明" as t from public."設備" order by id`)).rows.map((r) => r.t)
+  for (const phone of [false, true]) {
+    const page = await world.open(browser, { phone })
+    try {
+      page.setDefaultTimeout(5000)
+      const open = async (name: string) => { if (phone) await page.locator('.card-title', { hasText: name }).click(); else await page.getByRole('row', { name }).getByRole('button', { name: '打開' }).click() }
+      const panel = page.locator('.panel'), text = panel.getByLabel('說明')
+      const back = async () => {
+        await page.getByText('「甲」有還沒儲存的內容').waitFor()
+        await page.getByRole('button', { name: '繼續填' }).click()
+        await panel.getByText('還沒儲存的內容').waitFor()
+        expect(await text.inputValue()).toBe('寫了很長的說明')
+      }
+      await page.goto(page.url())
+      await page.locator('.sidebar').getByText('設備', { exact: true }).click()
+      await open('甲')
+      await text.fill('寫了很長的說明')
+      await panel.getByLabel('關閉').click()
+      await back()
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-draft${phone ? '-m' : ''}.png` })
+      await page.reload()
+      await back()
+      await page.goBack()
+      if (!(await page.getByText('「甲」有還沒儲存的內容').count())) await page.locator('.sidebar').getByText('設備', { exact: true }).click()
+      await back()
+      if (!phone) {
+        await open('乙')
+        await page.getByText('「甲」有還沒儲存的內容').waitFor()
+        expect(await text.inputValue()).toBe('')
+        await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+        await page.getByText('「設備」的「甲」有還沒儲存的內容').waitFor()
+        await page.getByRole('button', { name: '繼續填' }).click()
+        await expect.poll(() => text.inputValue()).toBe('寫了很長的說明')
+        await panel.getByRole('button', { name: '儲存' }).click()
+        await expect.poll(async () => (await notes())[0]).toBe('寫了很長的說明')
+        await world.pool.query(`update public."設備" set "說明" = '舊的' where "名稱" = '甲'`)
+      } else {
+        await panel.getByRole('button', { name: '不要了，看原本的' }).click()
+        expect(await text.inputValue()).toBe('舊的')
+        await panel.getByLabel('關閉').click()
+      }
+      await panel.waitFor({ state: 'detached' })
+      expect(await page.getByText('還沒儲存的內容').count()).toBe(0)
+    } finally { await page.context().close() }
+  }
+  await world.close()
+})

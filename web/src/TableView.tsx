@@ -24,6 +24,7 @@ import { usePrinting } from './printing.ts'
 import { withChart } from './Overview.tsx'
 import { NextDialog } from './NextDialog.tsx'
 import { doneText, repeating } from './next.ts'
+import { dropDraft, resume, resumed, useDrafts, useResuming } from './drafts.ts'
 import { untilSaved, useUnsaved } from './unsaved.ts'
 import { codeAt, isSerialName, serialOf, type Serial } from './serial.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
@@ -107,6 +108,19 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   }, [api, table.name, openId])
   // 手機上畫面標籤排成一列，正在看的那個要看得到。
   useEffect(() => { document.querySelector('.views > [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [view?.id])
+  const drafts = useDrafts(), resuming = useResuming()
+  /** 還沒儲存、現在也沒有打開著的內容。 */
+  const waiting = drafts.filter((d) => d.db === db && !(panel && d.table === table.name && d.row === (panel.row?.id ?? null))).at(-1)
+  useEffect(() => {
+    const draft = resumed(db, table.name)
+    if (!draft) return
+    if (draft.row === null) return setPanel({ row: null })
+    api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: draft.row }], sorts: [], search: '', offset: 0, limit: 1 }).then(({ rows: [row] }) => {
+      if (row) return setPanel({ row })
+      dropDraft(db, table.name, draft.row)
+      setError('那一筆已經不在了，或是你沒有權限看，填到一半的內容用不上了。')
+    }, (e: Error) => setError(e.message))
+  }, [api, db, table.name, resuming])
   const closePanel = () => { setPanel(null); if (openId !== undefined) go(db, table.name, view?.id) }
   const [version, setVersion] = useState(0)
   const [fresh, setFresh] = useState<string | null>(null)
@@ -702,6 +716,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
+      {waiting && (
+        <p className="banner" role="status">{waiting.table === table.name ? '' : `「${waiting.table}」的`}{waiting.row === null ? '新增到一半的那一筆' : `「${waiting.title}」`}有還沒儲存的內容。
+          <button className="primary" onClick={() => { resume(waiting); if (waiting.table !== table.name) go(db, waiting.table) }}>繼續填</button>
+          <button className="link" onClick={() => dropDraft(waiting.db, waiting.table, waiting.row)}>不要了</button></p>
+      )}
       {unsaved && <p className="banner error" role="alert">連不上伺服器，剛才改的還沒存好。先不要關掉這一頁，連上後會自動存。</p>}
       {clash && (
         <p className="banner error" role="alert">沒有存：「{rowTitle(table.labelField, clash.row)}」的「{clash.field.name}」剛被{clash.by ? ` ${clash.by.split('@')[0]} ` : '同事'}改成「{display(clash.field, clash.row) || '空白'}」。

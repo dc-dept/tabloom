@@ -5,6 +5,7 @@ import { Ask } from './Ask.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, pointAt, type HelpAction } from './Help.tsx'
+import { draftsFor } from './drafts.ts'
 import { arrive, forgetAll, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
@@ -28,7 +29,7 @@ export function App() {
   const [me, setUser] = useState<Me | null | undefined>(undefined)
   const last = useRef<string>(undefined)
   const setMe = useCallback((user: Me | null) => {
-    if (user && user.id !== last.current) { last.current = user.id; forgetAll() }
+    if (user && user.id !== last.current) { last.current = user.id; forgetAll(); draftsFor(user.id) }
     setUser(user)
   }, [])
   const [company, setCompany] = useState(false)
