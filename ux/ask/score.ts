@@ -28,7 +28,7 @@ async function matches(q: Question, a: Answer, sql: Sql) {
   }
   if (a.table !== q.table) return false
   const ids = expected.map((r) => String(r[0]))
-  if (a.sides) return ids.length === 1 && a.sides.winner !== null && (await sql(`select * from "${q.table}" where id = ${ids[0]}`))[0]!.some((v) => text(v) === a.sides!.winner)
+  if (a.sides) return ids.length === 1 && a.sides.winner !== null && (await sql(`select * from "${q.table}" where id = ${ids[0]}`))[0]!.some((v) => text(v)?.toLowerCase() === a.sides!.winner!.toLowerCase())
   // 只給合計而沒有列出是哪幾筆，不算回答。
   if (a.groups || a.value !== null) return false
   return a.total === ids.length && a.rows.every((r) => ids.includes(r.id!))

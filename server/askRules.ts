@@ -3,7 +3,7 @@ import type { AskCalc, AskFilter, AskPlan, AskSide, Clock, Every, Field, FilterO
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
 import { distinctText, textExpr } from './rows.ts'
-import { compare, CONCEPTS, dates, escape, FILLER, iso, NUM, parseNumber, pattern, polarity, shift, Text, ALIAS, ASIDE, isStory, STRONG, SYNONYM, CHAT, UNITS, USED, plainWords, type Concept, type Span, type When } from './askWords.ts'
+import { compare, CONCEPTS, dates, escape, FILLER, iso, NUM, parseNumber, pattern, polarity, shift, Text, ALIAS, ASIDE, isPreface, isStory, STRONG, SYNONYM, CHAT, UNITS, USED, plainWords, type Concept, type Span, type When } from './askWords.ts'
 
 // 內建的規則：比對表格裡有的欄位、選項與內容，加上常見的說法，不需要模型。
 // 看不懂的字一律留下來告訴提問的人（unsure），不自己猜。
@@ -205,6 +205,14 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   for (const h of [...hits]) if (h.source.link && !h.label && inStory(h.from)) {
     const again = [...t.all.matchAll(new RegExp(escape(t.all.slice(h.from, h.to)), 'g'))].find((m) => !inStory(m.index))
     if (again) { h.from = again.index; h.to = again.index + again[0].length } else hits.splice(hits.indexOf(h), 1)
+  }
+  // 「VM-775 客戶嫌小，有沒有 40 吋以上的」「PJ-330 沒貨了，其他…」：要找的是別的，不是這一個。
+  for (const h of [...hits]) {
+    if (h.source.link || !h.single) continue
+    const m = /^\s*(?:這[款台個支])?(?:的)?(?:客戶|客人|他們|對方)?(?:都)?(?:嫌|覺得|說)?(?:有點|太|嫌|已經)?(?:[大小重輕貴吵舊暗]|沒貨|缺貨|賣完|停產)了?\s*[,，]\s*(?=.*(?:有沒有|其他|別的|換|改|以上|以下|以內|哪(?!天|時|裡|一?年|個月)))/.exec(t.all.slice(h.to))
+    if (!m || !/嫌|太|有點|貨|賣完|停產/.test(m[0])) continue
+    t.use(h.from, h.to + m[0].length)
+    hits.splice(hits.indexOf(h), 1)
   }
   // 「43 吋太大了」
   t.eat(new RegExp(`${NUM}\\s*(?:[a-z]+|公斤|公克|吋|元|塊錢?|台|個人?|人)?(?:的)?(?:有點|太|真的)+(?:大|小|重|輕|貴|便宜|多|少|遠)(?:了)?`))
@@ -1302,7 +1310,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   if (price && price.concept !== TOTAL && !plan.calc) t.eat(/各?(?:自|別)?(?:賣|要)多少(?:錢)?|價格|價錢|規格/)
   t.eat(/(?<=\u0000)的?話|等(?=\u0000)/)
   // 「IPS 的產品佔百分之幾」：怎麼算在後面決定，這裡先標成用過。
-  if (!plan.calc?.by && (hits.length || filters.length)) t.eat(/(?<=\u0000)\s*的?(?:產品|商品|客戶|訂單|單子?)?(?:佔|占)(?:了|全部|整體|所有|總數|總額|的|產品|客戶|訂單)*(?:的)?(?:百分之(?:幾|多少)|幾\s*(?:%|趴|成)|多少\s*(?:%|趴|比例))/)
+  if (!plan.calc?.by && (hits.length || filters.length)) t.eat(/(?<=\u0000)\s*的?(?:產品|商品|客戶|訂單|單子?)?(?:佔|占)(?:了|全部|整體|所有|總數|總額|總金額|總筆數|金額|筆數|的|產品|客戶|訂單)*(?:的)?(?:百分之(?:幾|多少)|幾\s*(?:%|趴|成)|多少\s*(?:%|趴|比例))/)
   const used = { eaten: t.rest }
   const unsure = [...extra]
   const searchable = own.filter((f) => ['text', 'longtext', 'link', 'links', 'select', 'multi'].includes(f.kind))
@@ -1360,15 +1368,24 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const split = plan.calc?.by
   if (split && /這些|這幾|各種/.test(t.all)) { const at = filters.findIndex((f) => f.field === split.field && f.link === split.link && f.op === 'is'); if (at >= 0) filters.splice(at, 1) }
   // 「取消的佔百分之幾」「大戶佔了幾成」：緊接在前面的是占的那一部分，其他的是全部的範圍。
-  const share = /(?:佔|占)(?:了|全部|整體|所有|總數|總額|的|產品|客戶|訂單)*(?:的)?(?:百分之(?:幾|多少)|幾\s*(?:%|趴|成)|多少\s*(?:%|趴|比例)|(?:多大|多少)?(?:的)?比例|比重)/.exec(t.all)
-  const part = share && !plan.calc?.by && hits.filter((h) => !h.no && !h.either && h.to <= share.index && !/[,，。]|裡|當中|之中/.test(t.all.slice(h.to, share.index))).at(-1)
-  const only = share && !plan.calc?.by && !part && filters.length === 1 ? filters[0]! : null
+  const share = /(?:佔|占)(?:了|全部|整體|所有|總數|總額|總金額|總筆數|金額|筆數|的|產品|客戶|訂單)*(?:[^,，。\s]{2,4}?(?:金額|的?訂單|筆數)的?)?(?:百分之(?:幾|多少)|幾\s*(?:%|趴|成)|多少\s*(?:%|趴|比例)|(?:多大|多少)?(?:的)?比例|比重)/.exec(t.all)
+  const part = share && !plan.calc?.by && hits.filter((h) => !h.no && !h.either && h.to <= share.index && !/[,，。]|裡|當中|之中/.test(t.all.slice(h.to, share.index).replace(/[,，]\s*$/, ''))).at(-1)
+  // 「急件佔幾成」：勾選欄位緊接在前面。
+  const ticked = share && !part ? filters.filter((f) => (f.op === 'isTrue' || f.op === 'isFalse') && share.index > 0 && t.all.slice(Math.max(0, share.index - 8), share.index).includes(checkName(f.field ?? ''))) : []
+  const only = share && !plan.calc?.by && !part ? (filters.length === 1 ? filters[0]! : ticked.length === 1 ? ticked[0]! : null) : null
   if (share && (part || only)) {
     const same = part ? toFilter(part) : only!, at = filters.findIndex((f) => f.field === same.field && f.value === same.value && f.link === same.link && f.op === same.op)
     if (at >= 0) filters.splice(at, 1)
-    plan.calc = MONEY.test(t.all) && price ? { op: 'sum', field: price.f.name, share: [same] } : amount && !stock && /數量|台數/.test(t.all) ? { op: 'sum', field: amount.f.name, share: [same] } : { op: 'count', share: [same] }
+    // 「陳美玲已出貨的佔全部幾成」：說了全部，前面的條件都是占的那一部分。
+    // 「佔全部已出貨金額」：分母自己也說了的條件，留在全部的範圍。
+    const parts = [...(part && /全部|整體|所有|總/.test(share[0]) ? filters.splice(0) : []), same]
+    const base = parts.filter((f) => f.value && share[0].includes(f.value))
+    filters.push(...base)
+    const shares = parts.filter((f) => !base.includes(f))
+    if (shares.length) plan.calc = MONEY.test(t.all) && price ? { op: 'sum', field: price.f.name, share: shares } : amount && !stock && /數量|台數/.test(t.all) ? { op: 'sum', field: amount.f.name, share: shares } : { op: 'count', share: shares }
     for (const text of [share[0], share[0].replace(/^(?:佔|占)/, ''), '百分之', '佔', '占']) { const i = unsure.findIndex((u) => text.includes(u) || u === text); if (i >= 0) unsure.splice(i, 1) }
   }
+  if (share && !plan.calc?.share && !unsure.some((u) => share[0].includes(u))) unsure.push(share[0])
   // 「分別列一下」：要看每一筆，不是加起來。
   if (plan.calc && !plan.calc.by && !plan.versus && /(?:分別|一[台筆個張]一[台筆個張]|逐[筆項])(?:幫我)?列/.test(t.all) && !/總共|合計|加起來/.test(t.all)) plan.calc = null
   // 不像條件的前因後果另外說明，不和「沒有用到的條件」混在一起。
@@ -1379,7 +1396,9 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     // 「客人想要白色的 VM-330，有嗎」：和用到的條件在同一句，就不是背景。
     if (at < 0 || /(?:而且|並且|還|也)(?:是|有|要)?$/.test(t.all.slice(0, at)) || !inStory(at) || stories.length === clauses.length || (clause && /的$/.test(t.all.slice(at + u.length, at + u.length + 1)) && hits.some((h) => h.from >= at + u.length && h.from <= at + u.length + 2 && h.to <= clause.to))) continue
     // 「我要他們的地址」「補貨要多久」「今年要做到一千萬」是在問、在要求，不是背景。
-    if (clause && /多久|多少|幾|誰|哪|我要[^,，]*的[^,，]+$|[\d一二兩三四五六七八九十百千][\d百千]*萬/.test(clause.text)) continue
+    if (clause && /扣掉|扣除|不含|排除|多久|多少|幾|誰|哪|我要[^,，]*的[^,，]+$|[\d一二兩三四五六七八九十百千][\d百千]*萬/.test(clause.text)) continue
+    // 說到數字或這裡有的選項，就可能是條件，要讓提問的人知道沒用到。
+    if (/\d(?!\d*\s*[號月日點])/.test(u) || own.some((f) => f.options?.some((o) => o.length > 1 && u.includes(o)))) continue
     unsure.splice(unsure.indexOf(u), 1); aside.push(u)
   }
   // 最後再檢查一次：說了「平均」「每」「最」或數字，查詢裡卻沒有對應的部分，就要說出來。
@@ -1596,10 +1615,58 @@ export function translate(question: string, table: Table, all: Table[]) {
 }
 
 export async function readQuestion(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
+  const whole = await readWhole(db, cat, tables, question, clock)
+  // 「我才來兩週，想了解公司的規模，我們總共有幾家客戶」：先講了一大段原因，最後一句就問得很完整。
+  const cut = question.replace(/[\s,，。?？!！]+$/, '').search(/[,，。!！][^,，。!！]*$/)
+  if ((!whole.unsure.length && !whole.aside?.length) || cut < 0) return whole
+  const [before, last] = [question.slice(0, cut), question.slice(cut + 1)]
+  const prefaces = before.split(/[,，。!！;；、]+/).map((x) => x.trim()).filter(Boolean)
+  if (/他|她|它|這|其中|那[家些個台張筆位]/.test(last) || !/哪|誰|幾|多少|嗎|什麼|請|給我|找|列|以[上下內]的?$/.test(last) || !prefaces.every(isPreface)) return named(db, cat, tables, whole, last, clock)
+  const clean = (x: Understanding) => x.table && !x.which && !x.unsure.length && (x.filters.length > 0 || !absentPlan(x))
+  let tail = await readWhole(db, cat, tables, last, clock)
+  // 「我想搞懂客戶都分布在哪裡，每個地區各有幾家」：哪一張表是前面說的。
+  if (!clean(tail) && whole.table) tail = await readWhole(db, cat, tables.filter((x) => x.name === whole.table), last, clock)
+  if (!clean(tail)) return named(db, cat, tables, whole, last, clock)
+  // 前面說到的條件，最後一句沒有再說一次時，就不能只看最後一句。
+  const key = (f: AskFilter) => JSON.stringify([f.link, f.field, f.op, f.value])
+  const said = new Set(tail.filters.map(key))
+  // 「我下禮拜要去北部」的日期說的是自己；最後一句說了同一個欄位時，以最後一句為準。
+  // 一句一句讀，合在一起讀時「等等要跟遠山醫院談」會被當成背景。
+  for (const p of prefaces.filter((x) => !/^我們?[^,，]*(?:要去|請假|出差|剛到|才來)/.test(x))) {
+    const front = await readWhole(db, cat, tables, p, clock)
+    if (front.filters.some((f) => !said.has(key(f)) && !tail.filters.some((x) => x.field === f.field))) return named(db, cat, tables, whole, last, clock)
+  }
+  // 說到這裡有的選項（「客戶急著要投影機」），最後一句又沒有說那個欄位，也不能丟掉。
+  const table = tables.find((x) => x.name === tail.table)!
+  const text = translate(prefaces.join('，'), table, cat.tables)
+  if (table.fields.some((f) => !tail.filters.some((x) => x.field === f.name) && f.options?.some((o) => o.length > 1 && text.includes(o)))) return named(db, cat, tables, whole, last, clock)
+  return named(db, cat, tables, { ...tail, aside: [...prefaces, ...(tail.aside ?? [])] }, last, clock)
+}
+
+/** 背景裡說到某一筆的名稱（「等等要跟遠山醫院談」），查詢卻沒有用到時，不能只當成背景。 */
+async function named(db: Db, cat: Catalog, tables: Table[], found: Understanding, last: string, clock?: Clock): Promise<Understanding> {
+  if (!found.aside?.length) return found
+  const used = JSON.stringify([found.filters, found.versus])
+  const sources = tables.flatMap((x) => x.fields.filter((f) => f.name === x.labelField && f.kind === 'text').map((f) => ({ x, f })))
+  if (!sources.length) return found
+  const { rows } = await db.query<{ v: string }>(sources.map(({ x, f }) => `(select ${textExpr(cat, x, f)} as v from ${cat.ref(x)} r where length(${textExpr(cat, x, f)}) > 2 and strpos(lower($1), lower(${textExpr(cat, x, f)})) > 0 limit 5)`).join(' union all '), [found.aside.join('，')])
+  const lost = found.aside.filter((a) => rows.some(({ v }) => a.toLowerCase().includes(v.toLowerCase()) && !used.includes(v)))
+  if (!lost.length) return found
+  // 把名稱放回最後一句再讀一次：同一張表、也都看得懂，就是在問這一筆。
+  const names = [...new Set(rows.map((x) => x.v))].filter((v) => !used.includes(v))
+  const again = names.length === 1 && last && !/其他|別的/.test(last) ? await readWhole(db, cat, tables, `${names[0]} ${last.trim()}`, clock) : null
+  if (again && again.table === found.table && !again.unsure.length && !again.which && JSON.stringify(again.filters).includes(names[0]!)) return { ...again, aside: found.aside }
+  return { ...found, aside: found.aside.filter((a) => !lost.includes(a)), unsure: [...found.unsure, ...lost] }
+}
+
+async function readWhole(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
   const today = clock?.today ?? new Date().toISOString().slice(0, 10)
   question = plainWords(question, tables.flatMap((x) => [x.name, ...x.fields.flatMap((f) => [f.name, ...(f.options ?? [])])]))
   // 「超過半年（180 天）」：括號裡講的才是準的。
   question = question.replace(/(?:半|[一兩二三\d]+)\s*(?:年|個月)\s*[(（]\s*(\d+\s*天)\s*[)）]/g, '$1')
+  question = question.replace(/^(?:欸|喂|那個)?\s*(?:我)?(?:現在|人)*(?:在|到)(?:客戶|客人)(?:這邊|那邊|這裡|公司|家)(?:了)?/, '')
+  question = question.replace(/剛好(?:是|有)?\s*(?=\d+\s*[台個件支])/g, '是 ').replace(/(?:有)?上([百千萬])(?=[台個件支元塊])/g, (_, x: string) => `${{ 百: 100, 千: 1000, 萬: 10000 }[x]} 以上`)
+    .replace(/(?:的)?(?:比例|比重|占比|佔比)(?:是|有)?(?:多少|幾)(?:趴|\s*[%％])?|(?:的)?幾\s*[%％]/g, '百分之幾').replace(/佔全(?:公司|部門?)(?:的)?/g, '佔全部')
   question = question.replace(/有下單(?=[^,，]{0,3}沒)/g, '已下單')
   question = question.replace(/距離(?:今天|現在)(?=[^,，]{0,4}\d)/g, '距今')
   // 語音輸入：念出來的單號，以及「台中呃應該說整個中部」這種改口。

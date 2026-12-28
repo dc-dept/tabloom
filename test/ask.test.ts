@@ -205,6 +205,22 @@ test('模型和內建的規則讀得不一樣時，列出另一種讀法', async
   expect((await ask('IPS 的有哪些', {}, smart)).other).toBeUndefined()
 })
 
+test('嫌某個型號不好、要找別的時，不拿那個型號當條件', async () => {
+  const name = String(PRODUCT_ROWS[0]!['型號'])
+  const a = await ask(`${name} 客戶嫌太重，其他 IPS 的有哪些`)
+  expect(a.filters).toEqual([expect.objectContaining({ field: '面板', op: 'is', value: 'IPS' })])
+  expect((await ask(`${name} 太大了，到底幾吋`)).filters).toEqual([expect.objectContaining({ value: name })])
+})
+
+test('先講一段原因再問時，只看最後一句；原因裡說到某一筆的名稱就不會丟掉', async () => {
+  const name = String(PRODUCT_ROWS[0]!['型號'])
+  const plain = await ask('IPS 的有哪些')
+  const a = await ask('我才來兩週，想了解一下公司的規模，IPS 的有哪些')
+  expect([a.total, a.filters, a.unsure]).toEqual([plain.total, plain.filters, []])
+  const b = await ask(`等等要跟客戶談 ${name}，IPS 的有哪些`)
+  expect(JSON.stringify([b.filters, b.unsure])).toContain(name)
+})
+
 test('佔百分之幾、同一筆的兩個欄位一不一樣', async () => {
   const share = await ask('IPS 的產品佔百分之幾')
   const [ips, all] = [(await ask('IPS 的有哪些')).total, PRODUCT_ROWS.length]
