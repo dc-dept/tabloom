@@ -13,6 +13,7 @@ import { Databases, type Credentials, type Target } from './databases.ts'
 import { transaction } from './db.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { RowHistory, type Entry } from './history.ts'
+import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { Meta } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
@@ -441,11 +442,28 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
     { bodyLimit: 10 * 1024 * 1024, schema: { body: object({
-      fields: list(name, 200), ids, rows: list({ type: 'array', maxItems: 200, items: { type: 'string' } }, 1000), timeZone: name,
+      fields: list(name, 200), ids, rows: list({ type: 'array', maxItems: 200, items: { type: 'string' } }, 1000), expect: list(values, 1000), timeZone: name,
     }, ['fields', 'ids', 'rows', 'timeZone']) } },
     (req) => writeLogged(req, async (tx, cat, table, log) => {
       await useTimeZone(tx, req.body.timeZone)
       return paste(tx, cat, table, req.body, log)
+    }))
+
+  // ---- 貼上前的比對，不修改資料 ----
+
+  const pastedRows = list({ type: 'array', maxItems: 200, items: { type: 'string' } }, 1000)
+  app.post<Params & { Body: { rows: string[][]; headed?: boolean } }>('/api/databases/:db/match',
+    { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ rows: pastedRows, headed: { type: 'boolean' } }, ['rows']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return matchTables(target, cat, req.body.rows, req.body.headed)
+    })
+
+  app.post<{ Params: TableParams; Body: CompareRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/compare',
+    { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ fields: list(name, 200), rows: pastedRows, key: list(name, 10), timeZone: name }, ['fields', 'rows', 'timeZone']) } },
+    (req) => write(req, async (tx, cat) => {
+      await useTimeZone(tx, req.body.timeZone)
+      return compareRows(tx, cat, cat.table(req.params.table), req.body)
     }))
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {

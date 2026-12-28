@@ -219,6 +219,37 @@ export interface ChangeResult {
 
 export interface PasteResult extends ChangeResult { rejected: number; samples: { field: string; value: string }[] }
 
+/** 貼上的內容適合放進哪些表；依適合的程度排列。 */
+export interface TableMatch {
+  table: string
+  /** 貼上的每一欄對到哪個欄位。 */
+  map: (string | null)[]
+  /** 大約有幾筆可能已經在表裡。 */
+  known: number
+  score: number
+}
+export interface MatchResult { headed: boolean; tables: TableMatch[] }
+
+/** 貼上的一筆和表格裡的資料比對後的結果。 */
+export interface CompareRow {
+  /** 每一格轉成欄位類型後的值，空白是 null。 */
+  values: CellValue[]
+  /** 不符合欄位類型的格子。 */
+  bad: number[]
+  /** exact 時 matches 是同一筆，否則是很像的。 */
+  exact: boolean
+  matches: Row[]
+  /** 和貼上的前面第幾筆是同一筆。 */
+  repeats: number | null
+}
+export interface CompareResult {
+  /** 用來判斷是不是同一筆的欄位；空的表示不比對。 */
+  key: string[]
+  rows: CompareRow[]
+  /** 表格太大，只找了完全相同的。 */
+  exactOnly: boolean
+}
+
 /** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
 export const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
 

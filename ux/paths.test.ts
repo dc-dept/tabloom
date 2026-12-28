@@ -68,6 +68,25 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 貼上表格(p) {
     await p.click(p.cell(4, 0)); await p.press('Control+v')
   },
+  async 更新名單(p) {
+    await p.click('＋ 貼上資料'); await p.press('Control+v')
+    await p.page.getByText('建議放進「客戶」').waitFor()
+    await p.page.getByText('還有 1 筆要你決定。').waitFor()
+    // 沒有對應的欄位也留得下來。
+    await p.click('在表格新增「備註」欄位'); await p.page.getByRole('cell', { name: '一月起' }).waitFor()
+    await p.click('同一筆，更新它')
+    await p.click('新增 1 筆、修改 2 筆')
+    await p.page.getByText('新增了 1 筆，修改了 2 筆').waitFor()
+    // 整批復原，再重做回來。
+    await p.page.locator('.toast').getByText('復原').click(); await p.page.getByRole('gridcell', { name: '示範聯絡人 B' }).waitFor()
+    await p.page.locator('.grid').focus(); await p.page.keyboard.press('Control+y'); await p.page.getByRole('gridcell', { name: '鄭小姐' }).waitFor()
+  },
+  async 該放哪裡(p) {
+    await p.click('＋ 貼上資料'); await p.press('Control+v')
+    await p.page.getByText('建議放進「專案」').waitFor()
+    await p.click('新增 1 筆、修改 1 筆')
+    await p.page.getByRole('heading', { name: '專案' }).waitFor()
+  },
   async 交給主管(p) {
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('合作中'))
     await p.page.getByText('共 3 筆').waitFor()

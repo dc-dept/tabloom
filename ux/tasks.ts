@@ -167,6 +167,32 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '更新名單',
+    goal: '同事給你一份新的客戶名單，內容已經在剪貼簿裡。有些客戶這裡本來就有，有些是新的。讓這裡的客戶資料變成最新，同一個客戶不要出現兩次。（「安和診所有限公司」就是安和診所。）',
+    clipboard: '客戶名稱\t行業\t窗口\t備註\n山海精機\t製造\t示範聯絡人 A\t\n日日選物\t零售\t鄭小姐\t一月起\n安和診所有限公司\t醫療\t許先生\t\n北風物流\t物流\t周小姐\t新客戶',
+    limit: 6,
+    async check(db) {
+      const { rows } = await db.query<{ v: string }>(`select concat_ws('|', "名稱", "產業", "聯絡人") as v from public."客戶" order by id`)
+      const now = rows.map((r) => r.v)
+      return unless(now.length === 5, `應該有 5 個客戶，現在是 ${now.length} 個`)
+        ?? unless(now[1] === '日日選物|零售|鄭小姐' && /^安和診所(有限公司)?\|醫療\|許先生$/.test(now[2]!), '原有的客戶沒有更新')
+          ?? unless(now[0] === '山海精機|製造|示範聯絡人 A' && now[3]!.startsWith('青田學苑'), '不該變的客戶變了')
+            ?? unless(now[4] === '北風物流|物流|周小姐', '新客戶的內容不正確')
+    },
+  },
+  {
+    id: '該放哪裡',
+    goal: '有人傳給你兩行資料，內容已經在剪貼簿裡，你還不知道那是什麼。這個工具裡有好幾張表，把它放進最合適的那一張，不要另外建新的。',
+    clipboard: '產線看板\t已完成\t2027/3/31\n倉庫溫度監測\t規劃中\t2027/8/15',
+    limit: 4,
+    async check(db) {
+      const { rows } = await db.query<{ v: string }>(`select concat_ws('|', "名稱", "狀態", "截止日"::text) as v from public."專案" order by id`)
+      const { rows: tables } = await db.query(`select from pg_tables where schemaname = 'public'`)
+      return unless(rows[0]?.v === '產線看板|已完成|2027-03-31', '產線看板的狀態沒有更新') ?? unless(rows.length === 7 && rows[6]!.v === '倉庫溫度監測|規劃中|2027-08-15', '沒有加進新的專案，或加了不只一筆')
+        ?? unless(tables.length === 3, '多了一張表')
+    },
+  },
+  {
     id: '交給主管',
     goal: '主管只用 Excel。把目前「合作中」的客戶做成一個檔案，讓主管可以打開。',
     limit: 8,

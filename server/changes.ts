@@ -59,11 +59,14 @@ export interface PasteRequest {
   /** 要覆蓋的資料；rows 比較多時，多出來的新增在後面。 */
   ids: string[]
   rows: string[][]
+  /** 比對過才貼上時，每一筆當時的內容。有給的話，空白的格子不會清掉原本的內容，後來被別人改過的也會跳過。 */
+  expect?: Record<string, CellValue>[]
 }
 
 /** 貼上試算表的內容。不符合欄位類型的格子保留原樣，並回報給使用者。 */
-export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, ids, rows }: PasteRequest, log: Entry[]): Promise<PasteResult> {
+export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, ids, rows, expect }: PasteRequest, log: Entry[]): Promise<PasteResult> {
   if (new Set(names).size !== names.length || rows.some((r) => r.length !== names.length)) throw new UserError('貼上的內容和欄位對不起來。')
+  if (expect && expect.length !== ids.length) throw new UserError('貼上的內容和資料對不起來。')
   const samples: PasteResult['samples'] = []
   let rejected = 0
   const values: Record<string, CellValue>[] = rows.map(() => ({}))
@@ -71,6 +74,7 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
     const f = cat.field(table, name)
     const cells = rows.map((r) => unescapeFormula(r[c]!))
     for (const [i, v] of (await convert(tx, cat, f, cells)).entries()) {
+      if (expect && v === null) continue
       if (v !== undefined) values[i]![name] = f.kind === 'checkbox' ? v === 'true' : v
       else {
         rejected++
@@ -78,11 +82,11 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
       }
     }
   }
-  const updated = await updateRows(tx, cat, table, ids.slice(0, rows.length).map((id, i) => ({ id, values: values[i]! })), log)
+  const updated = await updateRows(tx, cat, table, ids.slice(0, rows.length).map((id, i) => ({ id, values: values[i]!, expect: expect?.[i] })), log)
   const added: Row[] = []
   for (const v of values.slice(ids.length)) {
     if (Object.values(v).some((x) => x !== null && x !== false)) added.push(await insertRow(tx, cat, table, v))
   }
   log.push(...added.map((r) => ({ id: r.id!, action: 'insert' as const })))
-  return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: 0, rejected, samples }
+  return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: updated.skipped, rejected, samples }
 }

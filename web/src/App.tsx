@@ -7,6 +7,7 @@ import { recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { go, lastView, rememberView, usePlace } from './place.ts'
+import { PasteView } from './PasteView.tsx'
 import { Reminders } from './Reminders.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
@@ -52,6 +53,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const [listOpen, setListOpen] = useState(!place.table)
   useEffect(() => { if (place.table) setListOpen(false) }, [place])
   const close = () => setModal(null)
+  /** 正在貼上資料；from 是從哪張表打開的。 */
+  const [pasting, setPasting] = useState<{ from: string | null } | null>(null)
+  useEffect(() => setPasting(null), [place])
+  const startPaste = (from: string | null) => { setListOpen(false); setPasting({ from }) }
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
   useEffect(() => { void reloadDatabases() }, [reloadDatabases])
@@ -111,10 +116,11 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table ? 'page' : undefined} onClick={() => { setListOpen(false); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table && !pasting ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
               </li>
             ))}
           </ul>
+          {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(null)}>＋ 貼上資料</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
           {ready && database?.owner && <button className="link" onClick={() => setModal('members')}>＋ 邀請同事</button>}
@@ -149,8 +155,12 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               <CredentialsForm key={id} database={database} onSaved={reloadDatabases} />
             </div>
           )}
-          {table && <TableView key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} table={table} view={view} tables={current!.tables} reload={reload} />}
-          {current?.tables.length === 0 && (
+          {current && pasting && (
+            <PasteView db={id!} contents={current} from={pasting.from} onClose={() => setPasting(null)}
+              onDone={async (name, created) => { if (created) await reload(); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
+          )}
+          {table && !pasting && <TableView key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} table={table} view={view} tables={current!.tables} reload={reload} onPasteData={() => startPaste(table.name)} />}
+          {current?.tables.length === 0 && !pasting && (
             <div className="empty">
               {current.canCreateTables ? (
                 <>

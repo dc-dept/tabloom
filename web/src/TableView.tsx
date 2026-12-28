@@ -6,7 +6,7 @@ import { FieldDialog } from './FieldDialog.tsx'
 import { rowTitle } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { Grid } from './Grid.tsx'
-import { useHistory } from './history.ts'
+import { arrivalAt, clearArrival, useHistory } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import type { Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
@@ -44,7 +44,7 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
 
 type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
-export function TableView({ db, table, view, tables, reload }: { db: string; table: Table; view?: View; tables: Table[]; reload: () => Promise<void> }) {
+export function TableView({ db, table, view, tables, reload, onPasteData }: { db: string; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: () => void }) {
   const api = useApi()
   const saved = clean(view?.config ?? emptyConfig(), table)
   // 尚未儲存的篩選與排序只影響自己的畫面；按「儲存檢視」才會套用給所有人。
@@ -56,7 +56,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean } | null>(null)
-  const [notice, setNotice] = useState<{ text: string; undo: boolean } | null>(null)
+  const [notice, setNotice] = useState<{ text: string; undo: boolean } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const history = useHistory(db, table.name)
@@ -95,6 +95,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
     api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE }).then((p) => setPage((now) => now && { ...now, totals: p.totals, groups: p.groups }), () => {})
   }
 
+  useEffect(() => clearArrival(db, table.name), [db, table.name])
   const first = useRef(true)
   const loadFailed = useRef(false)
   useEffect(() => {
@@ -273,6 +274,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
               <Popover onClose={closeMenu} className="menu">
                 {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'field', field: null }) }}>新增欄位</button>}
                 {table.can.insert && <button onClick={() => { setMenu(false); setModal({ type: 'import' }) }}>匯入 Excel 或 CSV</button>}
+                {table.can.insert && table.can.update && <button onClick={() => { setMenu(false); onPasteData() }}>貼上資料並比對</button>}
                 {table.can.delete && table.restorable && <button onClick={() => { setMenu(false); setModal({ type: 'trash' }) }}>最近刪除的資料</button>}
                 {table.can.alter && table.primaryKey && <button onClick={() => { setMenu(false); setModal({ type: 'rules' }) }}>避免重複或撞期</button>}
                 {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }}>重新命名表格</button>}
