@@ -132,12 +132,17 @@ export function guessKind(values: string[], name = ''): EditableKind {
   return written.some((v) => v.includes('\n') || v.length > 100) ? 'longtext' : 'text'
 }
 
-/** 每一欄的類型；「1 日」到「31 日」這種同一組的欄位，有一欄不是打勾，其他欄也不算。 */
+/** 每一欄的類型；「1 日」到「31 日」這種同一組的欄位要一起看，有一欄不是打勾，其他欄也不算。 */
 export function guessKinds(header: string[], rows: string[][]): EditableKind[] {
   const kinds = header.map((h, i) => guessKind(rows.map((r) => r[i]!), h))
   const family = (h: string) => (/\d/.test(h) ? h.replace(/\d+/g, '#').replace(/[一二三四五六日]$/, '') : null)
   return kinds.map((k, i) => {
     const mine = family(header[i]!)
+    // 9 月還沒有資料時，和 1 月到 8 月一樣。
+    if (mine && rows.every((r) => !r[i])) {
+      const others = new Set(kinds.filter((_, j) => family(header[j]!) === mine && rows.some((r) => r[j])))
+      return others.size === 1 ? [...others][0]! : k
+    }
     return k === 'checkbox' && mine && kinds.some((other, j) => other === 'text' && family(header[j]!) === mine && rows.some((r) => markPair([r[j]!]))) ? 'text' : k
   })
 }

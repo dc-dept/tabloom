@@ -36,13 +36,22 @@ export async function openBook(bytes: Uint8Array<ArrayBuffer>, name: string): Pr
 
 /** 第一張像表格的工作表；只有一欄的常是說明，藏起來的常是舊資料，沒有別張時才用。 */
 export async function firstSheet(sheets: Sheet[]): Promise<{ index: number; data: SheetData }> {
+  let cover: { index: number; data: SheetData; cells: number } | null = null
   let spare: { index: number; data: SheetData } | null = null
   for (const [index, sheet] of sheets.entries()) {
     const data = await sheet.read()
     if (data.rows.length < 2) continue
-    if (data.rows[0]!.length > 1 && !sheet.hidden && tidy(data).rows.length) return { index, data }
+    if (data.rows[0]!.length > 1 && !sheet.hidden && tidy(data).rows.length) {
+      const cells = data.rows.flat().filter(Boolean).length
+      // 兩欄的封面（期間、製表人）後面有大得多的工作表時，用後面那一張。
+      if (cover && cells < cover.cells * 4) continue
+      if (cover || data.rows[0]!.length > 2 || sheets.slice(index + 1).every((s) => s.hidden)) return { index, data }
+      cover = { index, data, cells }
+      continue
+    }
     if (!spare || sheets[spare.index]!.hidden && !sheet.hidden) spare = { index, data }
   }
+  if (cover) return { index: cover.index, data: cover.data }
   if (!spare) throw new Error('檔案裡沒有資料。要有一列欄位名稱，資料從下一列開始。')
   return spare
 }

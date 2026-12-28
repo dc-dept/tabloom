@@ -208,3 +208,16 @@ add('簽核欄只有職稱', 'contracts', {}, [m.foot([], ['承辦人', null, '�
 add('大寫金額與簽核', 'expenses', { 日期: 'roc' }, [m.total('總計', '金額'), m.foot(['合計新臺幣（大寫）', '貳萬柒仟元整'], ['經辦人', null, '主管', null, '會計'])])
 add('小計列寫著共幾項', 'stock', {}, [m.sections('倉別', { text: (g) => `倉別：${g}` }), m.custom((s) => { s.rows.push(['小計', null, '共 2 項', 285]); s.extras.push('小計', '共 2 項', '285') })])
 add('單價寫 元/月', 'contracts', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { s.rows[i + 1]![5] = `${r[5]}元/月` }); s.extras.push('元/月') })])
+
+// ---- 第四輪讀錯的亂法 ----
+add('頁碼後面有盤點人', 'stock', {}, [m.foot([null, null, null, null, '第 2 頁，共 2 頁'], ['盤點人：', '周小文', null, '複盤人：', '葉小志'])])
+add('頁碼寫成 - 1 -', 'contacts', {}, [m.repeatHead(4), after(4, '公司通訊錄'), after(4, null, null, '- 1 -'), m.title('公司通訊錄')])
+add('英文合計列寫著幾箱', 'stock', {}, [m.foot(['TOTAL', '21 CTNS', null, null, 17595])])
+add('每組合計都填滿', 'budget', {}, [m.custom((s) => {
+  s.rows = [['科目', '1月', '2月'], ['廠別：一廠'], ['電費', 100, 200], ['水費', 30, 40], ['一廠合計', 130, 240], ['廠別：二廠'], ['電費', 50, 60], ['水費', 7, 8], ['二廠合計', 57, 68]]
+  s.want = { header: ['廠別', '科目', '1月', '2月'], kinds: ['text', 'text', 'number', 'number'], rows: [['一廠', '電費', '100', '200'], ['一廠', '水費', '30', '40'], ['二廠', '電費', '50', '60'], ['二廠', '水費', '7', '8']] }
+  s.extras.push('一廠合計', '130', '240', '二廠合計', '57', '68')
+})])
+add('旁邊隔兩欄寫注意事項', 'contacts', {}, [m.custom((s) => { ['注意事項', '集合時間 08:20', '雨天照常'].forEach((v, i) => { s.rows[i]!.push(null, null, v); s.extras.push(v) }) })])
+add('後面幾個月還沒有資料', 'budget', {}, [m.custom((s) => { for (const c of [6, 7]) s.want.rows.forEach((r, i) => { r[c] = null; s.rows[i + 1]![c] = null }) })])
+book('第一張是兩欄的封面', [plain('封面', [['對帳資料'], ['期間', '114年5月'], ['製表', '吳小翰']]), { ...made('expenses'), name: '明細' }], 1, ['封面'])

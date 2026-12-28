@@ -74,7 +74,9 @@ function labelLike(v: string) {
 const filledOf = (row: string[]) => row.flatMap((c, i) => (c ? [i] : []))
 const TOTAL = /^.{0,20}?(小計|合計|總計|總和|共計|總額|加總|總數|平均|平均值|subtotal|grandtotal|total|sum|average)(\(.*\))?[:：]?$/i
 /** 印出來的頁碼。 */
-const PAGE = /^[-–—\s]*(第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s*頁?|頁次.*)[-–—\s]*$/i
+const PAGE = /^[-–—\s]*(第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s*頁?|頁次.*|[-–—]\s*\d+\s*[-–—])[-–—\s]*$/i
+/** 合計列裡的「共 4 攤」「21 CTNS」。 */
+const COUNTED = /^共?\s*[\d,]+\s*[^\d\s]{1,6}$/
 const COUNT = /^(共|合計|總共|計)\s*[\d,]+\s*\S{1,3}$/
 /** 「承辦人　組長　學務長」：只有職稱的簽核欄。 */
 const SIGNER = /^\S{0,6}(人|長|主管|主任|會計|出納|經理|幹事|秘書|簽章|簽名|核章|董事|監事)[:：]?$/
@@ -184,7 +186,16 @@ class Reader {
       across.push({ from: 0, to: last, left, right: c - 1 })
       left = c
     }
-    let sides: Part[] = [{ from: 0, to: last, left: 0, right: width - 1 }]
+    // 隔了好幾欄、只有幾列的一欄，是寫在旁邊的注意事項。
+    const beside: Part[] = []
+    while (across.length > 1) {
+      const p = across.at(-1)!, q = across.at(-2)!
+      const used = this.rows.flatMap((r, i) => (r[p.left] ? [i] : []))
+      if (p.left !== p.right || this.columns[p.left]! - this.columns[q.right]! < 3 || used.length * 2 >= this.rows.length || used.at(-1)! - used[0]! >= used.length) break
+      beside.unshift({ ...p, from: used[0]!, to: used.at(-1)! })
+      across.pop()
+    }
+    let sides: Part[] = [{ from: 0, to: last, left: 0, right: across.at(-1)!.right }]
     if (across.length > 1) {
       const trimmed = across.map((p) => {
         const used = this.rows.flatMap((r, i) => (r.slice(p.left, p.right + 1).some(Boolean) ? [i] : []))
@@ -199,7 +210,7 @@ class Reader {
       if (heads.every((h) => h !== null) && trimmed.slice(1).every((p, i) => p.last !== main!.last && full(p, heads[i + 1]!))
         && !trimmed.slice(1).every((p, i) => this.sameNames(heads[0]!, main!, heads[i + 1]!, p))) sides = trimmed
     }
-    return sides.flatMap((p) => this.stacked(p))
+    return [...sides.flatMap((p) => this.stacked(p)), ...beside]
   }
   sameNames(r: number, a: Part, q: number, b: Part) {
     const [x, y] = [this.cells(r, a), this.cells(q, b)]
@@ -355,9 +366,15 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   /** 大部分的數字等於上面每一筆的總和。 */
   const addsUp = (cells: string[], r: number) => {
     const sums = cells.map(() => 0)
-    for (let q = bottom + 1; q < r; q++) reader.cells(q, part).forEach((v, i) => { sums[i]! += Number(readNumber(v)?.value ?? 0) })
     const numbers = filledOf(cells).filter((i) => readNumber(cells[i]!))
-    return r - bottom > 2 && numbers.length > 0 && numbers.filter((i) => Math.abs(sums[i]! - Number(readNumber(cells[i]!)!.value)) < 0.05).length * 2 >= numbers.length
+    const matches = () => numbers.length > 0 && numbers.filter((i) => Math.abs(sums[i]! - Number(readNumber(cells[i]!)!.value)) < 0.05).length * 2 >= numbers.length
+    // 從後往前加：小計只加到這一組的開頭。
+    for (let q = r - 1; q > bottom; q--) {
+      const row = reader.cells(q, part)
+      if (r - q > 2 && filledOf(row).length === 1 && matches()) return true
+      row.forEach((v, i) => { sums[i]! += Number(readNumber(v)?.value ?? 0) })
+    }
+    return r - bottom > 2 && matches()
   }
   const isTotal = (cells: string[], r: number) => {
     const filled = filledOf(cells)
@@ -366,7 +383,7 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     if (label === undefined) return false
     // 每一格都有內容時，數字真的是上面的總和才算。
     if (filled.length === width && width > 2 && !(label === 0 && addsUp(cells, r))) return false
-    return filled.length > 1 && filled.every((i) => i === label || COUNT.test(cells[i]!) || readNumber(cells[i]!) || isNothing(cells[i]!) || TOTAL.test(compact(cells[i]!)))
+    return filled.length > 1 && filled.every((i) => i === label || COUNTED.test(cells[i]!) || readNumber(cells[i]!) || isNothing(cells[i]!) || TOTAL.test(compact(cells[i]!)))
   }
   const fullMerge = (r: number) => reader.merges.some((m) => m.top === r && m.left >= part.left && m.right <= part.right && (m.right - m.left + 1) * 2 >= width && m.right > m.left)
 
@@ -381,7 +398,7 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   // 最後面的說明與簽核：從後面往前看，碰到資料就停。
   const foot: number[] = []
   const gapBefore = (i: number) => reader.lines[body[i]!.at]! - reader.lines[body[i]!.at - 1]! > 1
-  const remark = (b: Body) => { const f = filledOf(b.cells); return f.length > 1 && f.length < width && f.every((i) => SIGNER.test(b.cells[i]!)) || REMARK.test(b.cells[f[0]!]!) && f.length * 2 <= Math.max(2, width) || f.length > 0 && f.every((i) => /[：:]/.test(b.cells[i]!)) && f.length * 2 <= width + 1 }
+  const remark = (b: Body) => { const f = filledOf(b.cells); return f.length > 1 && f.length < width && f.every((i) => SIGNER.test(b.cells[i]!)) || REMARK.test(b.cells[f[0]!]!) && f.length * 2 <= Math.max(2, width) || f.length > 1 && /[：:]$/.test(b.cells[f[0]!]!) && f.filter((i) => /[：:]/.test(b.cells[i]!)).length * 2 >= f.length || f.length > 0 && f.every((i) => /[：:]/.test(b.cells[i]!)) && f.length * 2 <= width + 1 }
   const firsts = body.flatMap((b) => (b.type === 'data' && b.cells[0] ? [b.cells[0]] : []))
   const longest = Math.max(0, ...firsts.map((v) => v.length))
   /** 第一欄的內容和其他筆完全不是同一種東西。 */
@@ -401,7 +418,7 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     if (b.type === 'total' || b.type === 'repeat') continue
     const text = b.cells[filledOf(b.cells)[0]!]!
     const apart = body.slice(0, i + 1).some((_, k) => k > 0 && k <= i && gapBefore(k) && body.slice(k, i + 1).every((x) => filledOf(x.cells).length <= Math.max(1, width / 3)))
-    if (width > 1 && (remark(b) || b.type === 'single' && (apart || filledOf(b.cells)[0] === 0 && odd(b.cells[0]!) && !firsts.includes(text) || text.length > 20 || /[。，；]/.test(text)))) { end = i; if (does('foot')) foot.push(i) } else break
+    if (width > 1 && (remark(b) || b.type === 'single' && (apart || PAGE.test(text) || filledOf(b.cells)[0] === 0 && odd(b.cells[0]!) && !firsts.includes(text) || text.length > 20 || /[。，；]/.test(text)))) { end = i; if (does('foot')) foot.push(i) } else break
   }
   // 沒有寫「合計」，但數字剛好是上面的總和。
   const lastData = body.findLastIndex((b, i) => i < end && b.type === 'data')
