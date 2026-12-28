@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { dateText, matches, numberText } from '../shared/look.ts'
-import { OPS, opNeedsValue, type ChartData, type Database, type DatabaseContents, type Field, type Filter, type RowPage } from '../shared/types.ts'
+import { OPS, opNeedsValue, PERIODS, periodRange, type ChartData, type Database, type DatabaseContents, type Field, type Filter, type RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 
@@ -58,11 +58,19 @@ test('上色的條件和伺服器的篩選結果相同', async () => {
     text: ['pen', 'Pen', '100'], select: ['新', '新、完'], multi: ['急'], number: ['9', '0.25', '-5'], date: ['2026-12-28', '7'], datetime: [new Date('2026-12-28T00:00:00').toISOString(), '7'],
     person: ['owner@example.com'], link: ['ac', 'Acme'], links: ['acme', 'Acme、acme'],
   }
+  // 照畫面上的寫法搜尋日期也找得到。
+  const day = fields.find((f) => f.kind === 'date')!
+  const search = async (text: string) => (await ok<RowPage>('POST', '/tables/訂單/query', { match: 'all', filters: [], sorts: [], search: text, limit: 100, offset: 0, clock })).total
+  const some = rows.map((r) => r.values[day.name] as string | null).find(Boolean)!, [y, m, d] = some.split('-') as [string, string, string]
+  expect(await search(`${y}/${m}/${d}`)).toBeGreaterThan(0)
+  expect(await search(`${y}/${Number(m)}/${Number(d)}`)).toBe(await search(some))
+  expect(await search(`${y}/${Number(m)}`)).toBe(await search(`${y}-${m}`))
   let checked = 0
   for (const f of fields.filter((x) => !x.primaryKey)) {
     for (const op of OPS[f.kind]) {
-      for (const value of opNeedsValue(op) ? tries[f.kind]! : [undefined]) {
+      for (const value of op === 'during' ? PERIODS : opNeedsValue(op) ? tries[f.kind]! : [undefined]) {
         if (op === 'within' ? !/^\d$/.test(value!) : ['date', 'datetime'].includes(f.kind) && value === '7') continue
+        if ((op === 'during') !== PERIODS.includes(value!)) continue
         const filter: Filter = { field: f.name, op, ...(value !== undefined && { value }) }
         const wanted = (await query([filter])).rows.map((r) => r.id)
         expect([filter, rows.filter((r) => matches(f, r, filter, { today: clock.today, email: 'owner@example.com' })).map((r) => r.id)]).toEqual([filter, wanted])
@@ -138,6 +146,23 @@ test('顯示方式、上色與圖表在改名、改選項與刪除欄位後保�
   expect(t.views[0]!.config.chart).toEqual({ shape: 'bar', split: '客戶' })
 })
 
+test('報告裡的內容跟著表格與欄位改名，看不到的表格維持原樣', async () => {
+  const base = { match: 'all', filters: [], sorts: [], hidden: [] }
+  await ok('POST', '/tables', { name: '開銷', fields: [{ name: '花費', kind: 'number' }, { name: '開始', kind: 'date' }, { name: '結束', kind: 'date' }] })
+  const report = await ok('POST', '/tables/客戶/views', { kind: 'overview', name: '月報', config: { ...base, note: '重點', tiles: [{ table: '開銷' }, { table: '開銷', total: { op: 'sum', field: '花費' }, during: { field: '開始', value: '這個月' }, wide: true }, { table: '客戶', list: true }, { table: '開銷', list: true, fields: ['花費', '開始'] }] } })
+  const line = await ok('POST', '/tables/開銷/views', { kind: 'timeline', name: '線', config: { ...base, by: '開始', timeline: { end: '結束' } } })
+  await ok('PATCH', '/tables/開銷/fields/花費', { name: '金額' })
+  await ok('PATCH', '/tables/開銷/fields/結束', { name: '完成' })
+  await ok('PATCH', '/tables/開銷', { name: '支出' })
+  const tiles = async () => (await table('客戶')).views.find((v) => v.id === report.id)!.config.tiles
+  expect(await tiles()).toEqual([{ table: '支出' }, { table: '支出', total: { op: 'sum', field: '金額' }, during: { field: '開始', value: '這個月' }, wide: true }, { table: '客戶', list: true }, { table: '支出', list: true, fields: ['金額', '開始'] }])
+  expect((await table('支出')).views.find((v) => v.id === line.id)!.config.timeline).toEqual({ end: '完成' })
+  await ok('DELETE', '/tables/支出/fields/金額')
+  expect(await tiles()).toEqual([{ table: '支出' }, { table: '客戶', list: true }, { table: '支出', list: true, fields: ['開始'] }])
+  await ok('DELETE', '/tables/支出')
+  expect(await tiles()).toEqual([{ table: '客戶', list: true }])
+})
+
 test('帶出來的欄位和對方顯示得一樣', async () => {
   await ok('POST', '/tables/客戶/fields', { name: '折扣', kind: 'number' })
   await ok('PUT', '/tables/客戶/fields/折扣/look', { style: 'percent' })
@@ -154,4 +179,17 @@ test('數字與日期的寫法', () => {
   expect([numberText('3', { style: 'stars' }), numberText('3.67', { style: 'stars' }), numberText('8', { style: 'stars' })]).toEqual(['★★★☆☆', '3.67', '8'])
   expect([dateText('2026-12-28'), dateText('2026-12-28', { style: 'weekday' }), dateText('2026-12-28', { style: 'roc' }), dateText('1900-01-01', { style: 'roc' })])
     .toEqual(['2026/12/28', '2026/12/28（一）', '115/12/28', '1900/01/01'])
+})
+
+test('這個月、上個星期這類時間範圍', () => {
+  const range = (period: string, today: string, shift = 0) => { const r = periodRange(period, today, shift); return r && `${r.from} ${r.to}` }
+  expect(range('這個月', '2026-12-28')).toBe('2026-12-01 2027-01-01')
+  expect(range('上個月', '2027-01-31')).toBe('2026-12-01 2027-01-01')
+  expect(range('這個月', '2026-03-31', -1)).toBe('2026-02-01 2026-03-01')
+  // 星期天算在星期一開始的那一週。
+  expect(range('這個星期', '2026-12-27')).toBe('2026-12-21 2026-12-28')
+  expect(range('下個星期', '2026-12-28')).toBe('2027-01-04 2027-01-11')
+  expect(range('上一季', '2026-02-10')).toBe('2025-10-01 2026-01-01')
+  expect(range('去年', '2026-12-28')).toBe('2025-01-01 2026-01-01')
+  expect(range('constructor', '2026-12-28')).toBeNull()
 })

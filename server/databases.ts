@@ -1,15 +1,20 @@
 import type pg from 'pg'
-import type { Access, AppAccount, AppConnection, Database, Member, MemberLimit, Members, SslMode } from '../shared/types.ts'
+import { createHash, randomBytes } from 'node:crypto'
+import type { Access, AccessKey, AppAccount, AppConnection, Database, Member, MemberLimit, Members, SslMode } from '../shared/types.ts'
+import { Budget } from './budget.ts'
 import { createPool, quote, transaction } from './db.ts'
 import { explainConnectError, UserError } from './errors.ts'
 import { applyLimit, hiddenTables, limitedTables, type Managed } from './limits.ts'
 import { Catalog } from './catalog.ts'
 import { Meta } from './meta.ts'
-import { changeAccess, changePassword, createRole, dropRole, grant, myRole, takeOver, useSchema } from './roles.ts'
+import { changeAccess, changePassword, createReader, createRole, dropRole, grant, myRole, readableBy, setReadable, takeOver, useSchema } from './roles.ts'
 import { Secrets } from './secrets.ts'
 
 export interface Target { host: string; port: number; database: string; schema: string; ssl: SslMode }
 export interface Credentials { username: string; password: string }
+
+/** 一台資料庫伺服器最多同時開幾條。PostgreSQL 預設總共 100 條，要留給 tabloom 的設定、其他程式與備份。 */
+const MAX_CONNECTIONS = 60
 
 interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_encrypted: Buffer | null }
 
@@ -17,6 +22,9 @@ const SELECT = `
   select d.id::text, d.name, d.host, d.port, d.database, d.schema_name as schema, d.ssl,
          d.owner_id = m.user_id as owner, (select email from tabloom.users where id = d.owner_id) as manager, m.username, m.access, m.password_encrypted
     from tabloom.databases d join tabloom.members m on m.database_id = d.id`
+
+const newToken = () => `tabloom_${randomBytes(32).toString('base64url')}`
+const hashToken = (token: string) => createHash('sha256').update(token).digest()
 
 const publicFields = ({ password_encrypted: _, ...d }: MemberRow): Database => d
 
@@ -27,6 +35,8 @@ export class Databases {
   readonly #allowedHosts: string[] | null
   // 每位成員各自一組連線，權限才會是自己的。
   readonly #pools = new Map<string, { pool: pg.Pool; usedAt: number }>()
+  /** 每台資料庫伺服器各算各的。 */
+  readonly #budgets = new Map<string, Budget>()
   /** 每個資料庫在啟動後第一次使用時檢查一次。 */
   readonly #checked = new Map<string, Promise<void>>()
   readonly #sweeper: NodeJS.Timeout
@@ -48,13 +58,13 @@ export class Databases {
     }
   }
 
-  #open(target: Target, credentials: Credentials) {
+  #open(target: Target, credentials: Credentials, budget?: Budget) {
     const { host, port, database, ssl } = target
     return createPool({
       host, port, database, user: credentials.username, password: credentials.password, max: 4,
       ssl: ssl === 'disable' ? false : { rejectUnauthorized: ssl === 'verify' },
       application_name: 'tabloom',
-    })
+    }, budget)
   }
 
   async #test(target: Target, credentials: Credentials) {
@@ -110,7 +120,11 @@ export class Databases {
 
   /** 能建立新表的同事不擁有表格，由 tabloom 用管理者的帳號代為執行；其他人是 null。呼叫的人要自己檢查他能不能做。 */
   async asManager(id: string, userId: string) {
-    if ((await this.#get(id, userId)).access !== 'create') return null
+    return (await this.#get(id, userId)).access === 'create' ? this.manager(id) : null
+  }
+
+  /** 管理者的連線。看得到全部，所以呼叫的人不能把內容交給別人。 */
+  async manager(id: string) {
     const { rows: [d] } = await this.#db.query<{ owner: string }>('select owner_id::text as owner from tabloom.databases where id = $1', [id])
     return { ...await this.connect(id, d!.owner), user: d!.owner }
   }
@@ -154,11 +168,16 @@ export class Databases {
 
   #pool(row: MemberRow, userId: string) {
     if (row.username === null || !row.password_encrypted) throw new UserError('請先設定你在這個資料庫的帳號與密碼。', 409)
-    const key = `${row.id}/${userId}`
+    return this.#connect(`${row.id}/${userId}`, row, () => ({ username: row.username!, password: this.#decrypt(row.password_encrypted!, row.id, userId) }))
+  }
+
+  /** 沿用或建立一組連線；同一台伺服器的連線合計有上限。 */
+  #connect(key: string, target: Target, credentials: () => Credentials) {
     let entry = this.#pools.get(key)
     if (!entry) {
-      const password = this.#decrypt(row.password_encrypted, row.id, userId)
-      entry = { pool: this.#open(row, { username: row.username, password }), usedAt: 0 }
+      const server = `${target.host}:${target.port}`
+      if (!this.#budgets.has(server)) this.#budgets.set(server, new Budget(MAX_CONNECTIONS))
+      entry = { pool: this.#open(target, credentials(), this.#budgets.get(server)), usedAt: 0 }
       this.#pools.set(key, entry)
     }
     entry.usedAt = Date.now()
@@ -245,7 +264,8 @@ export class Databases {
   async remove(id: string, userId: string): Promise<string[]> {
     const { owner } = await this.#get(id, userId)
     if (!owner) return this.#removeMember(id, userId)
-    const left = await this.#dropRoles(id, userId, await this.#managed(id))
+    const { rows: keys } = await this.#db.query<{ username: string; user: null }>('select username, null as user from tabloom.keys where database_id = $1', [id])
+    const left = await this.#dropRoles(id, userId, [...await this.#managed(id), ...keys])
     await this.#db.query('delete from tabloom.databases where id = $1', [id])
     for (const key of this.#pools.keys()) if (key.startsWith(`${id}/`)) this.#forget(key)
     return left
@@ -294,6 +314,91 @@ export class Databases {
     const { pool } = await this.connect(id, userId)
     await dropRole(pool, username, true)
     await this.#db.query('delete from tabloom.accounts where id = $1', [accountId])
+  }
+
+  // ---- 給 AI 助理與其他系統的金鑰 ----
+
+  async #catalog(id: string, userId: string) {
+    const { pool, schema } = await this.connect(id, userId)
+    return { pool, cat: await Catalog.load(pool, schema, new Meta(this.#db, id, userId)) }
+  }
+
+  async keys(id: string, userId: string): Promise<AccessKey[]> {
+    await this.#owned(id, userId)
+    const { rows } = await this.#db.query<{ id: string; name: string; username: string; usedAt: string | null }>(
+      `select id::text, name, username, to_json(used_at) #>> '{}' as "usedAt" from tabloom.keys where database_id = $1 order by tabloom.keys.id`, [id])
+    if (!rows.length) return []
+    const { pool, cat } = await this.#catalog(id, userId)
+    const keys: AccessKey[] = []
+    for (const { username, ...key } of rows) {
+      // 有人在 tabloom 之外刪掉角色時，讀不到任何表格。
+      const exists = (await pool.query('select from pg_roles where rolname = $1', [username])).rowCount
+      keys.push({ ...key, tables: exists ? await readableBy(pool, cat, username) : [] })
+    }
+    return keys
+  }
+
+  /** 金鑰只在建立或更換時出現一次。 */
+  async addKey(id: string, userId: string, rawName: string, tables: string[]): Promise<{ token: string }> {
+    const target = await this.#owned(id, userId)
+    const name = rawName.trim()
+    if (!name) throw new UserError('請輸入給誰用，例如「公司的 AI 助理」。')
+    if (!tables.length) throw new UserError('請至少選一張表格。')
+    const { pool, cat } = await this.#catalog(id, userId)
+    const { username, password } = await createReader(pool, cat, tables)
+    const token = newToken()
+    try {
+      await this.#test(target, { username, password })
+      await this.#db.query('insert into tabloom.keys (database_id, name, token_hash, username, password_encrypted) values ($1, $2, $3, $4, $5)',
+        [id, name, hashToken(token), username, this.#secrets.encrypt(password, `${id}/${username}`)])
+    } catch (e) {
+      await dropRole(pool, username).catch(() => {})
+      throw e
+    }
+    return { token }
+  }
+
+  async setKeyTables(id: string, userId: string, keyId: string, tables: string[]) {
+    await this.#owned(id, userId)
+    if (!tables.length) throw new UserError('請至少選一張表格；不再使用的話，請刪除這把金鑰。')
+    const { username } = await this.#key(id, keyId)
+    const { pool, cat } = await this.#catalog(id, userId)
+    await transaction(pool, (tx) => setReadable(tx, cat, username, tables))
+  }
+
+  async renewKey(id: string, userId: string, keyId: string): Promise<{ token: string }> {
+    await this.#owned(id, userId)
+    await this.#key(id, keyId)
+    const token = newToken()
+    await this.#db.query('update tabloom.keys set token_hash = $2 where id = $1', [keyId, hashToken(token)])
+    return { token }
+  }
+
+  /** 先刪金鑰再刪角色：資料庫連不上時，金鑰也會馬上失效。 */
+  async removeKey(id: string, userId: string, keyId: string) {
+    await this.#owned(id, userId)
+    const { username } = await this.#key(id, keyId)
+    await this.#db.query('delete from tabloom.keys where id = $1', [keyId])
+    this.#forget(`${id}/${username}`)
+    return { leftover: await this.#dropRoles(id, userId, [{ username, user: null }]) }
+  }
+
+  async #key(id: string, keyId: string) {
+    const { rows: [row] } = await this.#db.query<{ username: string }>('select username from tabloom.keys where id = $1 and database_id = $2', [keyId, id])
+    if (!row) throw new UserError('找不到這把金鑰，可能已經刪除。', 404)
+    return row
+  }
+
+  /** 用金鑰連線；認不得時是 null。 */
+  async useKey(token: string) {
+    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; password_encrypted: Buffer; stale: boolean }>(
+      `select k.id::text as key, d.id::text, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
+              coalesce(k.used_at < now() - interval '1 minute', true) as stale
+         from tabloom.keys k join tabloom.databases d on d.id = k.database_id where k.token_hash = $1`, [hashToken(token)])
+    if (!k) return null
+    if (k.stale) await this.#db.query('update tabloom.keys set used_at = now() where id = $1', [k.key])
+    const pool = this.#connect(`${k.id}/${k.username}`, k, () => ({ username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }))
+    return { key: k.key, database: k.id, pool, schema: k.schema }
   }
 
   async #account(id: string, accountId: string) {

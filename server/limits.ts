@@ -30,7 +30,7 @@ export function conditionOf(cat: Catalog, table: Table, { match, filters }: RowL
   const parts = filters.map((f) => {
     const field = cat.field(table, f.field)
     if (isBorrowed(field) || field.via) throw new UserError(`「${f.field}」的內容存在別張表，不能用來限制看得到的資料。`)
-    if (f.op === 'within' || f.op === 'past') throw new UserError('「幾天內到期」與「已經過了」每天都會變，不能用來限制看得到的資料。')
+    if (f.op === 'within' || f.op === 'past' || f.op === 'during') throw new UserError('「幾天內到期」、「已經過了」與「這個月」這類條件每天都會變，不能用來限制看得到的資料。')
     const sql = filterSql(cat, table, f, new Literals(), { email }, quote(table.name))
     if (sql === null) throw new UserError(`「${f.field}」的條件還沒填完。`)
     return `(${sql})`
@@ -176,6 +176,29 @@ export async function hiddenTables(db: Db, schema: string, role: string) {
     `select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = $1 and c.relkind in ('r', 'p') and not has_any_column_privilege($2::name, c.oid, 'select')`, [schema, role])
   return new Set(rows.map((r) => r.name))
+}
+
+/**
+ * 刪除這幾筆會不會動到對方看不到的資料：連過來的會變成空白，或跟著刪除。
+ * 分別用管理者與對方的身分數，數字不同就是有看不到的。這幾筆自己連出去的配對是它的內容，不算。
+ */
+export async function touchesUnseen(manager: Db, mine: Db, all: Catalog, table: Table, ids: string[]) {
+  const own = table.fields.flatMap(({ via }) => (via ? [JSON.stringify([via.table, via.from])] : []))
+  const { rows: links } = await manager.query<{ ref: string; name: string; from: string[]; to: string[] }>(
+    `select format('%I.%I', n.nspname, c.relname) as ref, c.relname as name,
+            array(select a.attname::text from unnest(k.conkey) with ordinality u(n, i) join pg_attribute a on a.attrelid = k.conrelid and a.attnum = u.n order by i) as from,
+            array(select a.attname::text from unnest(k.confkey) with ordinality u(n, i) join pg_attribute a on a.attrelid = k.confrelid and a.attnum = u.n order by i) as to
+       from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace
+      where k.contype = 'f' and k.confrelid = $1::regclass and k.conparentid = 0`, [all.ref(table)])
+  for (const { ref, name, from, to } of links) {
+    if (own.includes(JSON.stringify([name, from[0]]))) continue
+    const count = async (db: Db) => (await db.query<{ n: string }>(
+      `select count(*) as n from ${ref} s join ${all.ref(table)} t on ${from.map((f, i) => `s.${quote(f)} = t.${quote(to[i]!)}`).join(' and ')}
+        where t.${quote(table.primaryKey!)}::text = any($1)`, [ids])).rows[0]!.n
+    const seen = await count(mine).catch((e) => { if (isPgError(e) && e.code === '42501') return '0'; throw e })
+    if (await count(manager) !== seen) return true
+  }
+  return false
 }
 
 /** 選項改名後，條件要的內容也跟著改，否則同事會突然什麼都看不到。 */

@@ -11,6 +11,7 @@ import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
+import { getRecord, listTables, openApi, queryTable, queryInput, type DataQuery, type Reader } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { transaction } from './db.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
@@ -18,9 +19,10 @@ import { previewFormula, saveFormula } from './formulas.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
-import { applyLimit, previewLimit, type Managed } from './limits.ts'
+import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
+import { mcp, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
@@ -58,7 +60,8 @@ const look = object({
   style: { type: 'string', enum: ['plain', 'percent', 'ratio', 'bar', 'stars', 'weekday', 'roc'] }, decimals: { type: 'integer', minimum: 0, maximum: 6 },
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie'] }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: name }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie'] }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const rowValues = object({ values }, ['values'])
@@ -85,6 +88,11 @@ interface DatabaseParams { db: string }
 interface TableParams extends DatabaseParams { table: string }
 interface FieldParams extends TableParams { field: string }
 interface RowParams extends TableParams { id: string }
+
+/** 每把金鑰每分鐘最多查詢幾次。 */
+const KEY_LIMIT = 300
+
+const explainError = (e: unknown) => (e instanceof UserError ? e : explainConnectError(e) ?? explainPgError(e))
 
 const COOKIE = 'tabloom_session'
 const FLOW_COOKIE = 'tabloom_oidc'
@@ -162,7 +170,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
 
   app.setErrorHandler(async (error: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
-    const known = error instanceof UserError ? error : await violation(req, error) ?? explainConnectError(error) ?? explainPgError(error)
+    const known = error instanceof UserError ? error : await violation(req, error) ?? explainError(error)
     if (known) return reply.code(known.status).send({ error: known.message })
     if (error.statusCode === 413) return reply.code(413).send({ error: '內容太多，請分成幾次進行。' })
     if (error.statusCode && error.statusCode < 500) return reply.code(error.statusCode).send({ error: `請求格式不正確：${error.message}` })
@@ -345,6 +353,69 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.delete<AccountRequest>('/api/databases/:db/accounts/:id', accountParams,
     async (req) => { await databases.removeAccount(req.params.db, req.me!.id, req.params.id); return {} })
 
+  app.get<Params>('/api/databases/:db/keys', async (req) => databases.keys(req.params.db, req.me!.id))
+
+  const keyTables = list(name, 1000)
+  app.post<Params & { Body: { name: string; tables: string[] } }>('/api/databases/:db/keys',
+    { schema: { body: object({ name, tables: keyTables }, ['name', 'tables']) } },
+    async (req) => databases.addKey(req.params.db, req.me!.id, req.body.name, req.body.tables))
+
+  app.put<AccountRequest & { Body: { tables: string[] } }>('/api/databases/:db/keys/:id',
+    { schema: { ...accountParams.schema, body: object({ tables: keyTables }, ['tables']) } },
+    async (req) => { await databases.setKeyTables(req.params.db, req.me!.id, req.params.id, req.body.tables); return {} })
+
+  app.post<AccountRequest>('/api/databases/:db/keys/:id/token', accountParams,
+    async (req) => databases.renewKey(req.params.db, req.me!.id, req.params.id))
+
+  app.delete<AccountRequest>('/api/databases/:db/keys/:id', accountParams,
+    async (req) => databases.removeKey(req.params.db, req.me!.id, req.params.id))
+
+  // ---- 給 AI 助理與其他系統查詢，只能讀 ----
+
+  /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
+  const used = new Map<string, { minute: number; count: number }>()
+  const reader = async (req: FastifyRequest, reply: FastifyReply): Promise<Reader> => {
+    const [, token] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? []
+    const key = token ? await databases.useKey(token) : null
+    if (!key) {
+      reply.header('www-authenticate', 'Bearer')
+      throw new UserError('金鑰不正確或已經失效。請把金鑰放在 Authorization: Bearer 標頭。', 401)
+    }
+    const minute = Math.floor(Date.now() / 60_000)
+    const now = used.get(key.key)
+    const count = now?.minute === minute ? now.count + 1 : 1
+    used.set(key.key, { minute, count })
+    if (count > KEY_LIMIT) {
+      reply.header('retry-after', '60')
+      throw new UserError(`查詢太頻繁，每分鐘最多 ${KEY_LIMIT} 次，請稍後再試。`, 429)
+    }
+    // 金鑰不屬於任何人，所以沒有個人的設定。
+    return { db: key.pool, cat: await Catalog.load(key.pool, key.schema, new Meta(pool, key.database, '0')), link: (table, row) => {
+      const to = new URL(url)
+      to.pathname = '/'
+      to.hash = `${[key.database, table].map(encodeURIComponent).join('/')}${row === undefined ? '' : `?row=${encodeURIComponent(row)}`}`
+      return to.href
+    } }
+  }
+
+  app.get('/api/v1/openapi.json', { config: open }, async () => openApi(url))
+  app.get('/api/v1/tables', { config: open }, async (req, reply) => listTables(await reader(req, reply)))
+  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500) } },
+    async (req, reply) => queryTable(await reader(req, reply), req.params.table, req.body))
+  app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
+    async (req, reply) => getRecord(await reader(req, reply), req.params.table, req.params.id))
+
+  app.post<{ Body: RpcBody }>('/mcp', async (req, reply) => {
+    const data = await reader(req, reply)
+    const { status, body } = await mcp(req.body, req.headers, data, (schema, input) => {
+      const validate = req.compileValidationSchema(schema)
+      return validate(input) ? null : (validate.errors ?? []).map((e) => `${e.instancePath || '內容'} ${e.message}`).join('；')
+    }, (e) => explainError(e) ?? (console.error(e), null))
+    return reply.code(status).send(body)
+  })
+  // 沒有工作階段，也不會主動通知，所以只接受 POST。
+  app.route({ method: ['GET', 'DELETE'], url: '/mcp', handler: async (_req, reply) => reply.code(405).header('allow', 'POST').send({ error: '這個網址給 AI 助理用 MCP 連線，請用 POST。' }) })
+
   // ---- 表格 ----
 
   type DbRequest = { params: unknown; me: Me | null }
@@ -512,6 +583,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         return {}
       })
     })
+
+  app.put<{ Params: TableParams; Body: { table?: string; fields?: Record<string, string> } }>('/api/databases/:db/tables/:table/notes',
+    { schema: { body: object({ table: { type: 'string', maxLength: 1000 }, fields: { type: 'object', additionalProperties: { type: 'string', maxLength: 1000 } } }) } },
+    (req) => alter(req, (mine) => { const table = own(req, mine); for (const f of Object.keys(req.body.fields ?? {})) mine.field(table, f) }, async (tx, cat) => {
+      await schemaOps.saveNotes(tx, cat, cat.table(req.params.table), req.body)
+      return {}
+    }))
 
   // ---- 欄位 ----
 
@@ -711,8 +789,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
     { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES) }) } },
     async (req) => {
-      const { target, cat } = await load(req)
-      return applyChange(target, trash, history, cat, cat.table(req.params.table), req.body, owner(req))
+      const { target, cat, access } = await load(req)
+      const table = cat.table(req.params.table)
+      // 能完整復原的表格，連過來的資料他都看得到。
+      if (access && req.body.remove?.length && table.primaryKey && table.can.delete && !table.restorable) {
+        const { pool: manager, schema, user } = await databases.manager(req.params.db)
+        const all = await Catalog.load(manager, schema, new Meta(pool, req.params.db, user))
+        if (await touchesUnseen(manager, target, all, all.table(table.name), req.body.remove)) {
+          throw new UserError(`還有你看不到的資料連到${req.body.remove.length > 1 ? '其中幾筆' : '這一筆'}，刪除會動到它們，所以不能刪除。請管理者處理。`, 409)
+        }
+      }
+      return applyChange(target, trash, history, cat, table, req.body, owner(req))
     })
 
   app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
@@ -868,13 +955,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'chart', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
       checkArrange(table)
       const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config)
-      return { ...view, config: seenOnly(table, view.config) }
+      return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
   app.put<{ Params: TableParams; Body: Arrangement }>('/api/databases/:db/tables/:table/layout', { schema: { body: object(arrangement) } },
@@ -917,7 +1004,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個檢視已經被刪除。', 404)
     checkArrange(table)
-    return { meta: cat.meta, table, saved: view!.config }
+    return { meta: cat.meta, cat, table, saved: view!.config }
   }
 
   type ViewParams = DatabaseParams & { id: string }
@@ -927,9 +1014,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { params: viewParams, body: object({ name, config: viewConfig }) } },
     async (req) => {
       const { name, config } = req.body
-      const { meta, table, saved } = await viewMeta(req)
-      const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config) })
-      return view && { ...view, config: seenOnly(table, view.config) }
+      const { meta, cat, table, saved } = await viewMeta(req)
+      const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) })
+      return view && { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {

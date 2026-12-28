@@ -11,6 +11,8 @@ export type EditableKind = Exclude<FieldKind, 'other'>
 
 export interface Field {
   name: string
+  /** 建立表格的人寫的說明。 */
+  note?: string
   kind: FieldKind
   /** PostgreSQL 的實際型別，例如 numeric 或 character varying(20)。 */
   pgType: string
@@ -124,6 +126,8 @@ export type FilterOp =
   | 'isTrue' | 'isFalse' | 'empty' | 'notEmpty'
   /** 幾天內到期，包含已經過期的。 */
   | 'within'
+  /** 在這段時間裡，value 是 PERIODS 的其中一個。 */
+  | 'during'
   /** 今天以前，不包含今天。 */
   | 'past'
   /** 人員欄位是正在看的這個人。 */
@@ -167,6 +171,10 @@ export interface ViewConfig extends Arrangement {
   /** 在側欄提醒有幾筆。 */
   remind?: boolean
   chart?: ChartConfig
+  timeline?: TimelineConfig
+  /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */
+  tiles?: Tile[]
+  note?: string
   /** 只存在「全部資料」：各欄位的顯示方式與上色的條件，每個檢視都相同。 */
   looks?: Record<string, Look>
   marks?: Mark[]
@@ -183,6 +191,17 @@ export interface ChartConfig {
   split?: string
   every?: Every
 }
+/** 時間軸從 by 開始；沒有 end 就只有一天。 */
+export interface TimelineConfig {
+  end?: string
+  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
+  lane?: string
+  color?: string
+}
+/** 報告裡的一塊：已經存好的圖（view 是圖表）、一個數字，或一份清單；沒有 view 就是整張表。 */
+export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[]; /** 自己取的標題；沒有取時用檢視或表格的名稱。 */ title?: string; /** 寫在數字後面。 */ unit?: string; goal?: Goal }
+/** 至少要到（least），或不能超過（most）。 */
+export interface Goal { kind: 'least' | 'most'; value: number }
 export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey
 export const canChart = (kind: FieldKind) => canGroup(kind) || kind === 'datetime'
 
@@ -203,7 +222,7 @@ export interface ChartPick { field: string; every?: Every; key: string | null }
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
 export interface FormConfig { intro: string; fields: string[]; required: string[] }
 
-export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'chart' | 'form'
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
 
@@ -244,6 +263,8 @@ export interface RowLimit extends Condition {
 
 export interface Table {
   name: string
+  /** 這張表記了什麼。 */
+  note?: string
   /** 管理者替目前這個人設定的範圍；沒有就是全部看得到。 */
   limit?: RowLimit
   /** 單一欄位的主鍵；沒有的話整張表唯讀。 */
@@ -311,6 +332,9 @@ export interface Member {
 export interface AppAccount { id: string; name: string; username: string; access: Exclude<Access, 'create'> }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
+
+/** 給 AI 助理或其他系統查詢用的金鑰，只能讀選好的表格。usedAt 是最近一次使用。 */
+export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null }
 
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
@@ -540,8 +564,8 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   longtext: text,
   number: ordered,
   // 最常問的是「從哪天起」，包含當天。
-  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'within', 'past'],
-  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'within', 'past'],
+  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'within', 'past'],
+  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'within', 'past'],
   checkbox: ['isTrue', 'isFalse'],
   select: ['is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
@@ -556,3 +580,24 @@ export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'n
 
 /** 可以互相轉換的欄位類型。改成連結要對應到另一張表，見 canConnect。 */
 export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person']
+
+type PeriodUnit = 'day' | 'week' | 'month' | 'quarter' | 'year'
+const PERIOD_OF: Record<string, [PeriodUnit, number]> = {
+  今天: ['day', 0], 這個星期: ['week', 0], 上個星期: ['week', -1], 下個星期: ['week', 1], 這個月: ['month', 0], 上個月: ['month', -1], 下個月: ['month', 1],
+  這一季: ['quarter', 0], 上一季: ['quarter', -1], 今年: ['year', 0], 去年: ['year', -1],
+}
+/** 每天打開都會跟著今天改變的時間範圍。 */
+export const PERIODS = Object.keys(PERIOD_OF)
+
+/** 這段時間從哪天開始、到哪天之前（不含）；shift 是再往前或往後幾段，例如 -1 是前一個月。星期從星期一開始。 */
+export function periodRange(period: string, today: string, shift = 0): { from: string; to: string } | null {
+  const found = Object.hasOwn(PERIOD_OF, period) ? PERIOD_OF[period] : undefined
+  if (!found) return null
+  const [unit, offset] = found, [y, m, d] = today.split('-').map(Number) as [number, number, number]
+  const start = (n: number) => {
+    const date = unit === 'day' ? Date.UTC(y, m - 1, d + n) : unit === 'week' ? Date.UTC(y, m - 1, d - (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7 + n * 7)
+      : unit === 'month' ? Date.UTC(y, m - 1 + n, 1) : unit === 'quarter' ? Date.UTC(y, Math.floor((m - 1) / 3) * 3 + n * 3, 1) : Date.UTC(y + n, 0, 1)
+    return new Date(date).toISOString().slice(0, 10)
+  }
+  return { from: start(offset + shift), to: start(offset + shift + 1) }
+}
