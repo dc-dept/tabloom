@@ -935,6 +935,8 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .ask-row dt { color: var(--muted); font-size: 12px; }
 .ask-row dd { margin: 0; overflow-wrap: anywhere; }
 .ask-row dd .ellipsis { white-space: normal; }
+.ask-row .chips { flex-wrap: wrap; }
+.ask-row .chips .linked { flex: none; white-space: normal; }
 .ask-row [data-asked=true] dt { color: var(--accent); font-weight: 600; }
 .ask-figure { display: grid; justify-items: start; gap: 8px; }
 .ask-number { font-size: 28px; }
