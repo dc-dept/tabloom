@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { canLookUp, CONVERTIBLE, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../shared/types.ts'
+import { canLookUp, CONVERTIBLE, isBorrowed, rollupOps, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -42,15 +42,43 @@ export async function renameField(db: Db, cat: Catalog, table: Table, field: Fie
   for (const { table: source, field: shown } of lookupsOf(cat, table, field)) {
     await cat.meta.saveComputed(source.name, shown.name, { kind: 'lookup', options: { ...shown.lookup!, field: name } })
   }
+  for (const { table: owner, name: shown, options: { total, link } } of rollupsOf(cat, table, field)) {
+    await cat.meta.saveComputed(owner, shown, { kind: 'rollup', options: {
+      table: table.name, link: link === field.name ? name : link, ...(total && { total: { ...total, field: total.field === field.name ? name : total.field } }) } })
+  }
+}
+
+/** 統計這張表（或其中一個欄位）的地方。 */
+const rollupsOf = (cat: Catalog, table: Table, field?: Field) => cat.tables.flatMap((t) => t.fields.flatMap(({ name, rollup }) =>
+  (rollup?.table === table.name && (!field || rollup.link === field.name || rollup.total?.field === field.name) ? [{ table: t.name, name, options: rollup }] : [])))
+
+/** was 是要修改的欄位；沒有就新增。 */
+export async function saveRollup(cat: Catalog, table: Table, was: Field | null, rawName: string, rollup: Rollup) {
+  const name = checkName(rawName, '欄位')
+  const source = cat.table(rollup.table)
+  if (!table.primaryKey || cat.field(source, rollup.link).linkTable !== table.name) throw new UserError(`「${source.name}」沒有用「${rollup.link}」連到這張表。`)
+  if (rollup.total && !rollupOps(cat.field(source, rollup.total.field)).includes(rollup.total.op)) throw new UserError(`「${rollup.total.field}」不能這樣統計。`)
+  if (was && !was.rollup) throw new UserError(`「${was.name}」不是統計的欄位。`)
+  if (name !== was?.name) {
+    checkFree(table, name)
+    if (was) {
+      await cat.meta.saveField(table.name, was.name, 'text')
+      await cat.meta.rewriteViews(table.name, was.name, name)
+    }
+  }
+  const kindOf = (r: Rollup) => (r.total ? cat.field(cat.table(r.table), r.total.field).kind : 'number')
+  if (was && kindOf(was.rollup!) !== kindOf(rollup)) await cat.meta.dropFilters(table.name, name)
+  await cat.meta.saveComputed(table.name, name, { kind: 'rollup', options: rollup })
+  return name
 }
 
 /** 從別張表帶出這個欄位的地方。 */
 const lookupsOf = (cat: Catalog, table: Table, field: Field) => cat.incomingLinks(table.name).flatMap(({ table: source, field: link }) =>
   source.fields.filter((f) => f.lookup?.link === link.name && f.lookup.field === field.name).map((f) => ({ table: source, field: f })))
 
-async function forgetLookup(cat: Catalog, table: Table, field: Field) {
-  await cat.meta.saveField(table.name, field.name, 'text')
-  await cat.meta.rewriteViews(table.name, field.name, null)
+async function forgetBorrowed(cat: Catalog, table: string, name: string) {
+  await cat.meta.saveField(table, name, 'text')
+  await cat.meta.rewriteViews(table, name, null)
 }
 
 /** 選擇要從連結對象帶出哪些欄位；沒選的就移除。 */
@@ -58,7 +86,7 @@ export async function setLookups(cat: Catalog, table: Table, link: Field, fields
   if (link.kind !== 'link') throw new UserError(`「${link.name}」不是連結欄位。`)
   const target = cat.table(link.linkTable!)
   const shown = table.fields.filter((f) => f.lookup?.link === link.name)
-  for (const f of shown) if (!fields.includes(f.lookup!.field)) await forgetLookup(cat, table, f)
+  for (const f of shown) if (!fields.includes(f.lookup!.field)) await forgetBorrowed(cat, table.name, f.name)
   const taken = new Set(table.fields.filter((f) => !shown.includes(f) || fields.includes(f.lookup!.field)).map((f) => f.name))
   for (const field of new Set(fields)) {
     if (shown.some((f) => f.lookup!.field === field)) continue
@@ -88,6 +116,7 @@ export async function renameTable(db: Db, cat: Catalog, table: Table, rawName: s
   if (name === table.name) return name
   await db.query(`alter table ${cat.ref(table)} rename to ${quote(name)}`)
   await cat.meta.renameTable(table.name, name)
+  for (const r of rollupsOf(cat, table)) await cat.meta.saveComputed(r.table === table.name ? name : r.table, r.name, { kind: 'rollup', options: { ...r.options, table: name } })
   return name
 }
 
@@ -98,6 +127,7 @@ export async function dropTable(db: Db, cat: Catalog, table: Table) {
     throw new UserError(`還有欄位連到這張表：${list}。請先刪除這些欄位。`, 409)
   }
   await db.query(`drop table ${cat.ref(table)}`)
+  for (const r of rollupsOf(cat, table)) if (r.table !== table.name) await forgetBorrowed(cat, r.table, r.name)
   await cat.meta.forgetTable(table.name)
 }
 
@@ -123,14 +153,15 @@ export async function addField(db: Db, cat: Catalog, table: Table, spec: NewFiel
 
 export async function dropField(db: Db, cat: Catalog, table: Table, field: Field) {
   if (field.primaryKey) throw new UserError('主鍵用來辨識每一筆資料，不能刪除。')
-  if (field.lookup) return forgetLookup(cat, table, field)
+  if (isBorrowed(field)) return forgetBorrowed(cat, table.name, field.name)
   checkUnused(table, field.name)
   await checkUnlimited(cat, table, field.name)
   await db.query(`alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
   await cat.meta.saveField(table.name, field.name, 'text')
   await cat.meta.rewriteViews(table.name, field.name, null)
-  for (const f of table.fields.filter((f) => f.lookup?.link === field.name)) await forgetLookup(cat, table, f)
-  for (const l of lookupsOf(cat, table, field)) await forgetLookup(cat, l.table, l.field)
+  for (const f of table.fields.filter((f) => f.lookup?.link === field.name)) await forgetBorrowed(cat, table.name, f.name)
+  for (const l of lookupsOf(cat, table, field)) await forgetBorrowed(cat, l.table.name, l.field.name)
+  for (const r of rollupsOf(cat, table, field)) await forgetBorrowed(cat, r.table, r.name)
 }
 
 function checkConversion(table: Table, field: Field, to: FieldKind) {
@@ -171,7 +202,7 @@ export interface FieldChange {
 
 export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table, field: Field, change: FieldChange) {
   if (field.formula) throw new UserError('這個欄位是算出來的，請改它的算式。')
-  if (field.lookup) throw new UserError('這個欄位是從別張表帶出來的，請到那張表修改。')
+  if (isBorrowed(field)) throw new UserError('這個欄位的內容來自別張表，請到那張表修改。')
   const col = quote(field.name)
   const ref = cat.ref(table)
   const kind = change.kind ?? field.kind

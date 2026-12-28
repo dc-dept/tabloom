@@ -26,12 +26,20 @@ export interface Field {
   formula?: Formula
   /** 從連結對象帶出來的內容，只是顯示，資料仍然在對方的表格。 */
   lookup?: Lookup
+  /** 統計有哪些資料連過來。 */
+  rollup?: Rollup
 }
 
 /** link 是這張表的連結欄位，field 是對方的欄位。 */
 export interface Lookup { link: string; field: string }
+/** 從 table 用 link 連過來的資料；沒有 total 就是算筆數。 */
+export interface Rollup { table: string; link: string; total?: { op: RollupOp; field: string } }
+export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
+export const rollupOps = (f: Field): RollupOp[] => (isBorrowed(f) || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
+/** 內容在別張表，查詢時才取得，不是這張表的欄位。 */
+export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup)
 /** 可以從連結對象帶出來的欄位；再往外一層的不行。 */
-export const canLookUp = (f: Field) => !f.primaryKey && !f.lookup && f.kind !== 'other'
+export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other'
 
 /** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
@@ -46,7 +54,7 @@ export const formulaOps = (kind: FieldKind): FormulaOp[] =>
 export const formulaFields = ({ first, steps }: Formula) => [...new Set([first, ...steps.flatMap((s) => s.field ?? [])])]
 /** 算出來的類型；算式還沒完成或類型不合時是 null。 */
 export function formulaKind(fields: Field[], { first, steps }: Formula): FieldKind | null {
-  const kindOf = (name: string) => fields.find((f) => f.name === name && !f.formula && !f.lookup)?.kind ?? null
+  const kindOf = (name: string) => fields.find((f) => f.name === name && !f.formula && !isBorrowed(f))?.kind ?? null
   let kind = kindOf(first)
   for (const { op, field, number } of steps) {
     if (!kind || !formulaOps(kind).includes(op) || (field === undefined) === (number === undefined)) return null
@@ -136,9 +144,9 @@ export type NewRule =
 /** own 是 tabloom 建立的；其他的是資料庫裡原本就有的，不在這裡移除。 */
 export type Rule = NewRule & { name: string; own: boolean }
 
-export const canBeUnique = (f: Field) => !f.primaryKey && !f.lookup && ['text', 'select', 'number', 'date', 'datetime', 'link', 'person'].includes(f.kind)
+export const canBeUnique = (f: Field) => !f.primaryKey && !isBorrowed(f) && ['text', 'select', 'number', 'date', 'datetime', 'link', 'person'].includes(f.kind)
 export const canBeResource = (f: Field) => canBeUnique(f) && f.kind !== 'date' && f.kind !== 'datetime'
-export const canBePeriod = (f: Field) => !f.lookup && (f.kind === 'date' || f.kind === 'datetime')
+export const canBePeriod = (f: Field) => !isBorrowed(f) && (f.kind === 'date' || f.kind === 'datetime')
 
 export const ruleFields = (r: NewRule) => (r.kind === 'unique' ? r.fields : [r.resource, r.start, r.end].filter((f) => f !== null))
 

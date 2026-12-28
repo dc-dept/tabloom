@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { formulaText, type Backlink, type CellValue, type Row, type Table } from '../../shared/types.ts'
+import { isBorrowed, type Backlink, type CellValue, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { display, KIND_ICON, linkOf, rowTitle } from './format.ts'
+import { display, fieldIcon, fieldText, linkOf, rowTitle } from './format.ts'
 import { RowHistory } from './RowHistory.tsx'
 import { OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -57,9 +57,8 @@ export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave,
           return (
             <div className="record-field" key={f.name}>
               <label htmlFor={id}>
-                <span className="kind" data-kind={f.kind} aria-hidden>{f.formula ? '＝' : f.lookup ? '↗' : KIND_ICON[f.kind]}</span>{f.name}
-                {f.lookup && <span className="hint">從「{f.lookup.link}」帶出來</span>}
-                {f.formula && <span className="hint">＝ {formulaText(f.formula)}</span>}
+                <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>{f.name}
+                {(f.formula || isBorrowed(f)) && <span className="hint">{fieldText(f)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
               </label>

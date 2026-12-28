@@ -1,5 +1,5 @@
 import pg from 'pg'
-import type { Filter, RowLimit, Table } from '../shared/types.ts'
+import { isBorrowed, type Filter, type RowLimit, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { isPgError, UserError } from './errors.ts'
@@ -20,7 +20,7 @@ class Literals extends Params {
 
 function condition(cat: Catalog, table: Table, { match, filters }: RowLimit, email: string) {
   const parts = filters.map((f) => {
-    if (cat.field(table, f.field).lookup) throw new UserError(`「${f.field}」是從別張表帶出來的，不能用來限制看得到的資料。`)
+    if (isBorrowed(cat.field(table, f.field))) throw new UserError(`「${f.field}」是從別張表帶出來的，不能用來限制看得到的資料。`)
     if (f.op === 'within') throw new UserError('「幾天內到期」每天都會變，不能用來限制看得到的資料。')
     const sql = filterSql(cat, table, f, new Literals(), { email }, quote(table.name))
     if (sql === null) throw new UserError(`「${f.field}」的條件還沒填完。`)

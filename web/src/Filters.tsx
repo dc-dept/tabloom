@@ -1,5 +1,5 @@
 import { OPS, opNeedsValue, type Field, type Filter, type FilterOp, type RowLimit } from '../../shared/types.ts'
-import { KIND_ICON, opLabel } from './format.ts'
+import { fieldIcon, opLabel } from './format.ts'
 import { ValueInput } from './ValueInput.tsx'
 
 const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS[field.kind][0]! })
@@ -56,7 +56,7 @@ export function FieldChoices({ text, fields, onPick }: { text: string; fields: F
       <p className="hint">{text}</p>
       <div className="field-choices">
         {fields.map((f) => (
-          <button type="button" key={f.name} onClick={() => onPick(f)}><span className="kind" data-kind={f.kind} aria-hidden>{KIND_ICON[f.kind]}</span> {f.name}</button>
+          <button type="button" key={f.name} onClick={() => onPick(f)}><span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span> {f.name}</button>
         ))}
       </div>
     </>
