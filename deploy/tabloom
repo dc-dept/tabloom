@@ -249,7 +249,7 @@ move() {
   # 帳號連同密碼的驗證碼一起搬，同事與其他程式不必更換密碼。
   sql -d tabloom > "$work/roles.sql" <<SQL
 select format('create role %I login password %L;', rolname, rolpassword) from pg_authid
- where rolname in (select username from tabloom.members where access is not null and $here union select username from tabloom.accounts where $here);
+ where rolname in (select username from tabloom.members where access is not null and $here union select username from tabloom.accounts where $here union select username from tabloom.keys where $here);
 select format('alter role %I set search_path to %s;', r.rolname, substr(c, 13)) from pg_db_role_setting s join pg_roles r on r.oid = s.setrole, unnest(s.setconfig) c
  where c like 'search\_path=%' and r.rolname in (select username from tabloom.accounts where $here);
 SQL

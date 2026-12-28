@@ -10,6 +10,8 @@ interface ColumnRow {
   table_oid: string
   table_name: string
   field_name: string | null
+  table_note: string | null
+  field_note: string | null
   pg_type: string
   category: string
   base_type: string
@@ -33,6 +35,7 @@ interface ColumnRow {
 const COLUMNS = `
   select c.oid::text as table_oid, c.relname as table_name,
          a.attname as field_name,
+         obj_description(c.oid, 'pg_class') as table_note, col_description(c.oid, a.attnum) as field_note,
          format_type(a.atttypid, a.atttypmod) as pg_type,
          t.typcategory as category,
          t.typname as base_type,
@@ -166,7 +169,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
   for (const c of rows) {
     let table = tables.get(c.table_name)
     if (!table) {
-      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], rules: [], layout: {}, marks: [], can: {
+      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], rules: [], layout: {}, marks: [], ...(c.table_note && { note: c.table_note }), can: {
         insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter || managed.get(c.table_name) === c.table_oid,
       }, restorable: c.restorable }
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
@@ -181,6 +184,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     const kind = kindOf(c, linkable, extra?.kind)
     const field: Field = {
       name: c.field_name,
+      ...(c.field_note && { note: c.field_note }),
       kind,
       pgType: c.pg_type,
       primaryKey: c.pk,
@@ -202,7 +206,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     const table = tables.get(name)
     const [from, to] = rows.filter((c) => c.table_name === via)
     if (!table?.primaryKey || from?.link_table !== name || !to?.link_table || !primaryKeys.has(to.link_table) || table.fields.some((f) => f.name === field)) continue
-    table.fields.push({ name: field, kind: 'links', pgType: 'text', primaryKey: false, required: false, linkTable: to.link_table, via: { table: via, from: from.field_name!, to: to.field_name!, was },
+    table.fields.push({ name: field, ...(from.table_note && { note: from.table_note }), kind: 'links', pgType: 'text', primaryKey: false, required: false, linkTable: to.link_table, via: { table: via, from: from.field_name!, to: to.field_name!, was },
       readonly: !(from.can_insert && from.can_delete) || !(table.can.insert || table.can.update) })
   }
   for (const { table, name, via } of pairings) if (tables.get(table)?.fields.some((f) => f.name === name && f.via)) tables.delete(via)
@@ -224,8 +228,8 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     const link = table.fields.find((f) => f.name === extra.options.link)
     const from = tables.get(link?.linkTable ?? '')?.fields.find((f) => f.name === extra.options.field)
     if (link?.kind !== 'link' || !from || !canLookUp(from)) return []
-    const { kind, pgType, options, fixedOptions, look } = from
-    return [{ table, field: { name, pgType, primaryKey: false, readonly: true, required: false, lookup: extra.options, ...(look && { look }),
+    const { kind, pgType, options, fixedOptions, look, note } = from
+    return [{ table, field: { name, ...(note && { note }), pgType, primaryKey: false, readonly: true, required: false, lookup: extra.options, ...(look && { look }),
       ...(kind === 'link' || kind === 'links' ? { kind: 'text' as const } : { kind, ...(options && { options, fixedOptions }) }) } satisfies Field }]
   }))
   // 沒有另外設定時，和對方的欄位顯示得一樣。

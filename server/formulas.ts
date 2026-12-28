@@ -5,7 +5,7 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnlimited } from './limits.ts'
 import { getRow } from './rows.ts'
-import { checkFree, checkName, renameField } from './schema.ts'
+import { checkFree, checkName, renameField, setNote } from './schema.ts'
 
 // 自動計算是 PostgreSQL 的產生欄位（generated column），其他程式讀到的也是算好的結果。
 
@@ -70,6 +70,7 @@ export async function saveFormula(tx: pg.PoolClient, cat: Catalog, table: Table,
       await checkUnlimited(cat, table, field.name)
       if (table.rules.some((r) => ruleFields(r).includes(field.name))) throw new UserError('這個欄位有「不能重複」的規則，請先移除再改算式。', 409)
       await tx.query(`alter table ${ref} drop column ${quote(field.name)}, add column ${quote(field.name)} ${TYPE[kind]} ${generated}`)
+      if (field.note) await setNote(tx, cat, table.name, field, field.note)
       if (field.kind !== kind) await cat.meta.dropFilters(table.name, field.name)
     }
     if (name !== field.name) {
