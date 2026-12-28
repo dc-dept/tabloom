@@ -25,7 +25,7 @@ const WORDS: [string, string][] = Object.entries({
   進: '進貨 進料 cost', '進 金': '進價 進貨價 進貨價格 成本 成本價',
   送: '到貨 送達 抵達 配送 送貨 收貨 收件 交貨 送件 delivery', '預計 送 日': '交期 預計交期 預定交期 希望交期 交貨期',
   出: '出貨 寄出 寄送 發貨 shipping shipped ship',
-  入庫: '入庫', 預計: '預計 預定 計畫 計劃 預估 估計 估價 應 planned expected estimated', 實際: '實際 實 actual', '實際 收': '實收 已收', '預計 收': '應收',
+  入庫: '入庫', 預計: '預計 預定 計畫 計劃 預估 估計 估價 應 planned expected estimated', 實際: '實際 實 actual', '實際 收': '實收 已收 實繳 已繳', '預計 收': '應收 應繳',
   還: '歸還 還', 借: '借用 借出 借', '還 日 實際': '歸還日 歸還日期',
   人: '人員 人 者 姓名 名字 本人', 聯絡: '聯絡 連絡 contact', '聯絡 人': '聯絡人 聯絡窗口 窗口 連絡人 contactperson contact',
   緊急: '緊急',
@@ -55,9 +55,11 @@ const WORDS: [string, string][] = Object.entries({
 const ATOMS = new Set(WORDS.flatMap(([, to]) => to.split(' ')))
 
 /** 少寫了也是同一件事。 */
-const LOOSE = new Set(['名', '聯絡', '實際', '總', '目前', '手機', '人', '物流', '開立'])
+const LOOSE = new Set(['名', '聯絡', '實際', '總', '目前', '手機', '人', '物流', '開立', '可'])
 /** 多了這個字，就是另一件事。 */
 const APART = new Set(['單', '小計', '含稅', '未稅', '稅', '預計', '安全', '不良', '良', '緊急', '進', '售', '庫存', '到期', '開始', '結束', '時', '數', '編號', '日', '金', '運', '最大', '未付', '人數', '公司', '說明', '原因', '電話', '還', '課', '家長'])
+
+const EVENT = new Set(['訂', '買', '進', '送', '出', '入庫', '還', '借', '付', '收', '送驗', '抽驗', '到職', '離職', '完成', '報修', '受理', '簽約', '投遞', '領', '催'])
 
 const known = new Map<string, Set<string>>()
 /** 「採購單號」是「買」和「編號」。 */
@@ -72,7 +74,7 @@ export function meaning(name: string): Set<string> {
   let rest = ''
   const leave = () => { if (rest) found!.add(rest); rest = '' }
   while (s) {
-    const hit = WORDS.find(([w]) => s.startsWith(w) && (!/^[a-z]/.test(w) || !/[a-z]$/.test(rest) && (w.length > 3 || !/^[a-z]/.test(s.slice(w.length)) || WORDS.some(([x]) => x.length > 2 && s.slice(w.length).startsWith(x)))))
+    const hit = WORDS.find(([w]) => s.startsWith(w) && (!/^[a-z]/.test(w) || !/[a-z]$/.test(rest) && (w.length > 3 || !/^[a-z]/.test(s.slice(w.length)) || WORDS.some(([x]) => s.slice(w.length) === x || x.length > 2 && s.slice(w.length).startsWith(x)))))
     if (hit) { leave(); hit[1].split(' ').forEach((a) => found!.add(a)); s = s.slice(hit[0].length) } else { rest += s[0]; s = s.slice(1) }
   }
   leave()
@@ -91,10 +93,14 @@ export function sameMeaning(head: string, field: string, context: string, label 
   if ((h.has('手機') && f.has('公司') || f.has('手機') && h.has('公司')) && h.has('電話') && f.has('電話')) return 0
   const shared = [...h].filter((a) => f.has(a))
   if (!shared.length) return 0
+  const eventOf = (s: Set<string>) => [...s].filter((a) => EVENT.has(a))
+  // 兩邊各說一個不同的動作：進貨日期、檢驗日期。
+  const eh0 = eventOf(h), ef0 = eventOf(f)
+  if (eh0.length && ef0.length && !eh0.some((a) => f.has(a))) return 0
   const extraHead = [...h].filter((a) => !f.has(a)), extraField = [...f].filter((a) => !h.has(a))
   if (!extraHead.length && !extraField.length) return 2.5
   const about = meaning(context)
-  const strict = (a: string) => !LOOSE.has(a) && !about.has(a) && !context.includes(a)
+  const strict = (a: string) => !LOOSE.has(a) && !about.has(a) && !(a.length > 1 && context.includes(a))
   const eh = extraHead.filter(strict), ef = extraField.filter(strict)
   // 「姓名」就是病患名單的「病患姓名」；「緊急聯絡人」不是。
   if (shared.every((a) => LOOSE.has(a))) return h.has('人') && f.has('人') && (h.size === 1 || f.size === 1) && (h.size === 1 && label && !f.has('緊急') && !f.has('聯絡') || [...eh, ...ef].every((a) => about.has(a) || context.includes(a))) ? 1.6 : 0

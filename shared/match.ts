@@ -3,6 +3,7 @@ import { CODE_NAME, guessKind, normalizeCell, parseCsv } from './csv.ts'
 import { toGrid } from './book.ts'
 import { readText } from './plain.ts'
 import { FIELD, labelLike, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
+import { readMark } from './values.ts'
 import { meaning, sameMeaning } from './meaning.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
@@ -120,9 +121,12 @@ function lookAt(cells: string[]) {
 /** seen 是貼上的每一欄，有多少比例的內容已經出現在表格的這個欄位；samples 是這個欄位現在的內容。 */
 interface TableHints { table: Table; seen: (column: number, field: string) => number; samples?: (field: string) => string[] }
 
+/** 寫得完整的日期，或沒寫年份的「3/5」。 */
+const NEAR_DATE = /^\d{4}-\d\d-\d\d|^\d{1,2}[/月]\d{1,2}日?([ T]\d{1,2}:\d\d)?$/
 const TYPED = ['number', 'date', 'datetime', 'checkbox']
+const PERSON = /^[王李張劉陳楊黃趙吳周徐孫馬朱胡郭何高林羅鄭梁謝宋唐許韓馮鄧曹彭曾蕭田董袁潘于蔣蔡余杜葉程蘇魏呂丁任沈姚盧姜崔鍾譚陸汪范金石廖賈夏韋方白鄒孟熊秦邱江尹薛閻雷侯龍史陶黎賀顧毛郝龔邵萬錢覃武戴莫孔湯溫康施洪柯翁游涂簡巫連古柳倪駱紀童歐花凌阮鄔卓藍詹賴章饒葛祝甘](?!先生|小姐)[\u4e00-\u9fff]{1,2}$/
 /** 「A-0012」和「B-7」的樣子不同，「0900-000-123」和名字更不同。 */
-const shape = (v: string) => (EMAIL.test(v) ? '@' : /^\(?09[\d-]{8,10}$/.test(v) ? '手機' : /^\(?0\d[\d() -]{6,}(#\d+)?$/.test(v) ? '市話' : v.trim().replace(/\d+/g, '9').replace(/[A-Za-z]+/g, 'A').replace(/[^\x00-\x7f]+/g, (s) => (s.length < 4 ? '名' : '字')).replace(/\s+/g, ''))
+const shape = (v: string) => (EMAIL.test(v) ? '@' : /^\(?09[\d-]{8,10}$/.test(v) ? '手機' : /^(?=.*[-()#]|\d{9})\(?0\d[\d() -]{6,}(#\d+)?$/.test(v) ? '市話' : PERSON.test(v) ? '人' : v.trim().replace(/\d+/g, '9').replace(/[A-Za-z]+/g, 'A').replace(/[^\x00-\x7f]+/g, (s) => (s.length < 2 ? '' : s.length < 4 ? '名' : '字')).replace(/\s+/g, ''))
 /** 每一格的樣子，有多少比例在這個欄位出現過；不知道時是 null。 */
 function alike(filled: string[], samples: string[]) {
   const shapes = new Set(samples.filter(Boolean).map(shape))
@@ -136,7 +140,7 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
   const fitting = (i: number, f: Field) => {
     const { filled, guess } = lookAt(columns[i]!)
     // 「3/5」單獨看不一定是日期，放進日期欄位就是。
-    return !TYPED.includes(f.kind) || guess === f.kind || f.kind !== 'number' && guess !== 'number' && filled.filter((v) => normalizeCell(v, f.kind) !== null).length >= filled.length * 0.8
+    return !TYPED.includes(f.kind) || guess === f.kind || f.kind !== 'number' && guess !== 'number' && filled.filter((v) => (f.kind === 'checkbox' ? readMark(v) !== null : NEAR_DATE.test(normalizeCell(v, f.kind) ?? ''))).length >= filled.length * 0.8
   }
   const pairs: { score: number; i: number; name: string }[] = []
   for (const [i, cells] of columns.entries()) {
@@ -152,7 +156,7 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
         const same = seen(i, f.name)
         // 數量、日期碰巧相同很常見，不能只憑內容；有名稱卻不像時，要幾乎都出現過。
         if (typed) {
-          if (!name && (head || same < 0.5)) continue
+          if (!name && (head || same < (f.kind === 'number' ? 1 : 0.5) || new Set(filled).size < 3 && f.kind === 'number')) continue
           score += 1 + 3 * same
         } else if (!head || name || same >= 0.6) score += 3 * same
         if (f.options?.length && f.kind !== 'person') score += 3 * filled.filter((v) => normalizeCell(v, f.kind)?.split('\n').every((o) => f.options!.includes(o))).length / filled.length
@@ -178,39 +182,57 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
     return map
   }
 
-  // 沒有欄位名稱時，有一欄從內容認得出來，兩旁的多半也照表格的順序；樣子不同的不硬湊。
+  /** 放在一起說不說得通：0 不合，1 可能，2 樣子和現在的內容一樣。 */
   const natural = (i: number, f: Field) => {
     const { filled, guess } = lookAt(columns[i]!)
-    if (!filled.length || !fitting(i, f)) return false
-    if (TYPED.includes(f.kind)) return true
-    if (f.options?.length) return false
-    const near = alike(filled, samples(f.name))
-    if (guess === 'checkbox') return false
-    if (near !== null) return near >= 0.6
-    return guess === 'text' || guess === 'number' && CODE_NAME.test(f.name)
-  }
-  const sure = pairs.filter((p) => map[p.i] === p.name)
-  // 每一欄都照順序，才用順序來猜數字和日期。
-  const starts = new Set(sure.map((p) => fields.findIndex((f) => f.name === p.name) - p.i))
-  if (starts.size === 1) {
-    const [at] = starts
-    const line = columns.map((_, i) => fields[at! + i])
-    const whole = line.every((f, i) => f && (map[i] === f.name || natural(i, f)))
-    for (const [i, f] of line.entries()) if (map[i] === null && f && !map.includes(f.name) && (whole && sure.length * 2 >= line.length || !TYPED.includes(f.kind) && natural(i, f))) map[i] = f.name
-  }
-  // 只剩一個欄位說得通，而且那個欄位也只適合這一欄。
-  for (let again = true; again;) {
-    again = false
-    const open = [...map.keys()].filter((i) => map[i] === null && lookAt(columns[i]!).filled.length)
-    const left = fields.filter((f) => !map.includes(f.name))
-    for (const i of open) {
-      const fit = left.filter((f) => natural(i, f)), f = fit[0]
-      // 新的數字可能是任何一種數量。
-      if (fit.length !== 1 || !f || !map.some(Boolean) && lookAt(columns[i]!).filled.every((v) => ['名', '字'].includes(shape(v))) || f.kind === 'number' || open.some((j) => j !== i && natural(j, f)) || TYPED.includes(f.kind) && fields.filter((x) => x.kind === f.kind).length > 1) continue
-      map[i] = f.name
-      again = true
-      break
+    if (!filled.length || !fitting(i, f)) return 0
+    const now = samples(f.name).filter(Boolean)
+    if (f.kind === 'date' || f.kind === 'datetime') {
+      // 生日和到職日差了幾十年。
+      const years = (list: string[]) => list.flatMap((v) => { const d = normalizeCell(v, 'date'); return d && /^\d{4}-/.test(d) ? [Number(d.slice(0, 4))] : [] })
+      const known = years(now), given = years(filled)
+      if (!known.length || !given.length) return 1
+      const low = Math.min(...known), high = Math.max(...known), room = high < new Date().getFullYear() - 12 ? 30 : (high - low) / 2 + 1
+      return given.every((y) => y >= low - room && y <= high + room) ? 2 : 0
     }
+    if (TYPED.includes(f.kind)) return 2
+    if (f.options?.length || guess === 'checkbox') return 0
+    const near = alike(filled, now)
+    if (near !== null) return near >= 0.6 ? 2 : 0
+    return guess === 'text' || guess === 'number' && CODE_NAME.test(f.name) ? 1 : 0
+  }
+  const plainWord = (i: number) => lookAt(columns[i]!).filled.every((v) => ['人', '名', '字', ''].includes(shape(v)))
+  /** 表格裡只有這一個數字欄位，貼上的也只有這一欄數字。 */
+  const only = (f: Field) => fields.filter((x) => x.kind === f.kind).length < 2 && columns.filter((c) => lookAt(c).guess === f.kind).length < 2
+  // 只有一個欄位說得通，而且那個欄位也只適合這一欄。
+  const alone = () => {
+    for (let again = true; again;) {
+      again = false
+      const open = [...map.keys()].filter((i) => map[i] === null && lookAt(columns[i]!).filled.length)
+      const left = fields.filter((f) => !map.includes(f.name))
+      for (const i of open) {
+        // 看得到內容又像的，比空著的欄位可靠。
+        const could = left.filter((f) => natural(i, f)), best = Math.max(...could.map((f) => natural(i, f)))
+        const fit = could.filter((f) => TYPED.includes(f.kind) || natural(i, f) === best), f = fit[0]
+        // 新的數字可能是任何一種數量；只有名字、沒有別的線索時也不猜。
+        if (!f || fit.length > 1 || f.kind === 'number' && !only(f) || plainWord(i) && !map.some(Boolean) || open.some((j) => j !== i && natural(j, f) === best)) continue
+        map[i] = f.name
+        again = true
+        break
+      }
+    }
+  }
+  alone()
+  /** 學員和家長都是人名，順序可能相反。 */
+  const swaps = (i: number, f: Field) => natural(i, f) === 2 && [...map.keys()].some((j) => j !== i && map[j] === null && natural(j, f) === 2 && fields.some((g) => g !== f && !map.includes(g.name) && natural(i, g) === 2))
+  // 有幾欄從內容認得出來，兩旁的多半也照表格的順序；樣子不同的不硬湊。
+  const placed = map.flatMap((name, i) => (name ? [fields.findIndex((f) => f.name === name) - i] : []))
+  if (placed.length && new Set(placed).size === 1) {
+    const line = columns.map((_, i) => fields[placed[0]! + i])
+    // 每一欄都照順序，才用順序來猜數字和日期。
+    const whole = (placed.length === fields.length - 1 || placed.length * 2 >= line.length) && line.every((f, i) => f && (map[i] === f.name || natural(i, f)))
+    for (const [i, f] of line.entries()) if (map[i] === null && f && !map.includes(f.name) && natural(i, f) && (TYPED.includes(f.kind) ? whole && (only(f) || line.length === fields.length) : line.length === fields.length || !swaps(i, f))) map[i] = f.name
+    alone()
   }
   return map
 }
