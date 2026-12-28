@@ -2,11 +2,15 @@
 import type { Note } from './tidy.ts'
 import { readDate, readNumber } from './values.ts'
 
+const EMAIL = /^\S+@\S+\.\S+$/
+/** 0900-000-201、A-0012。 */
+const CODE = /^[A-Z]{0,4}-?\d+(-\d+)+$|^[A-Z]{1,4}-?\d{2,}$|^0\d{5,}$/i
+
 /** 少寫一格的那一行，空的是哪一欄：看每一格像哪一欄的內容。看不出來是 null。 */
 export function gapOf(row: string[], columns: string[][], optional: boolean): { gap: number; sure: boolean } | null {
   const amount = (v: string) => { const n = readNumber(v.replace(/^[x×*＊]\s*(?=\d+$)/i, '')); return n && Number(n.value) }
   const looks = columns.map((c) => {
-    const numbers = c.map(amount), kind = c.length && numbers.every((n) => n !== null) ? 'number' : c.length && c.every((v) => readDate(v)) ? 'date' : 'text'
+    const numbers = c.map(amount), kind = c.length && numbers.every((n) => n !== null) ? 'number' : c.length && c.every((v) => readDate(v)) ? 'date' : c.length && c.every((v) => EMAIL.test(v)) ? 'email' : c.length && c.every((v) => CODE.test(v)) ? 'code' : 'text'
     const sizes = numbers.map((n) => Math.abs(n ?? 0)).filter(Boolean)
     return { kind, low: Math.min(...sizes) / 5, high: Math.max(...sizes) * 5, comma: c.every((v) => /[,$＄]/.test(v)), plain: !c.some((v) => /[,$＄]/.test(v)), seen: new Set(c) }
   })
@@ -14,6 +18,10 @@ export function gapOf(row: string[], columns: string[][], optional: boolean): { 
     const { kind, low, high, comma, plain, seen } = looks[i]!, n = amount(v)
     if (kind === 'number') return n !== null && (!close || Math.abs(n) >= low && Math.abs(n) <= high && !(plain && /[,$＄]/.test(v)) && !(comma && Math.abs(n) > 999 && !/[,$＄]/.test(v)))
     if (kind === 'date') return !!readDate(v)
+    if (kind === 'email') return EMAIL.test(v)
+    if (kind === 'code') return CODE.test(v) || !close && /\d/.test(v)
+    if (EMAIL.test(v)) return !close && !looks.some((l) => l.kind === 'email')
+    if (CODE.test(v) && looks.some((l) => l.kind === 'code')) return !close
     // 別的欄位一再出現的「葷」，放在這一欄就不像。
     return !close || seen.has(v) || n === null && !readDate(v) && !looks.some((l) => l !== looks[i] && l.seen.has(v))
   }
