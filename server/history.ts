@@ -16,6 +16,8 @@ interface Change { attnum: number; before: CellValue; after: CellValue }
 /** 欄位的編號，改名後不變。連到好幾筆的欄位沒有自己的編號，用配對表格的，並加上負號。 */
 async function fieldKeys(db: Db, cat: Catalog, table: Table) {
   const names = await columnNames(db, cat.ref(table))
+  for (const f of table.fields) if (f.via?.was) names.set(f.via.was, f.name)
+  // 後面的優先：新的紀錄一律用配對表格的編號。
   for (const f of table.fields) if (f.via) names.set(-await tableOid(db, cat, f.via.table), f.name)
   return names
 }

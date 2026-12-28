@@ -5,6 +5,7 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
 import { checkUnlimited, limitPairing, renameLimitValues } from './limits.ts'
+import { columnNames } from './trash.ts'
 
 const PG_TYPE: Record<Exclude<EditableKind, 'link' | 'links'>, string> = {
   text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text',
@@ -144,7 +145,7 @@ function fit(name: string, bytes = 63) {
 }
 
 /** 連到好幾筆：用標準的配對表格存放，兩邊任一筆刪除時配對跟著消失。 */
-async function addLinks(db: Db, cat: Catalog, table: Table, name: string, target: Table) {
+async function addLinks(db: Db, cat: Catalog, table: Table, name: string, target: Table, was?: number) {
   checkCanAlter(table)
   if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，不能建立連結。`)
   const { rows: used } = await db.query<{ name: string }>('select relname as name from pg_class where relnamespace = $1::regnamespace', [quote(cat.schema)])
@@ -155,7 +156,7 @@ async function addLinks(db: Db, cat: Catalog, table: Table, name: string, target
   const [from, to] = [table.name, target.name === table.name ? fit(`連到的${target.name}`) : target.name]
   await db.query(`create table ${cat.ref(via)} (${column(from, table)}, ${column(to, target)}, primary key (${quote(from)}, ${quote(to)}))`)
   await db.query(`create index on ${cat.ref(via)} (${quote(to)})`)
-  await cat.meta.saveComputed(table.name, name, { kind: 'links', options: { via } })
+  await cat.meta.saveComputed(table.name, name, { kind: 'links', options: { via, was } })
   // 已經有同事只看得到部分資料時，配對也要跟著限制。
   const limited = [...await cat.meta.limits(table.name), ...await cat.meta.limits(target.name)]
   for (const member of limited) await limitPairing(db, cat, { table: via, from, to }, table, target, member)
@@ -171,7 +172,9 @@ async function linkToMany(db: Db, cat: Catalog, table: Table, field: Field) {
   await checkUnlimited(cat, table, field.name)
   const ref = cat.ref(table)
   await db.query(`lock table ${ref} in access exclusive mode`)
-  const via = await addLinks(db, cat, table, field.name, cat.table(field.linkTable!))
+  // 記下原本那一欄的編號，之前刪除的資料與修改紀錄才接得回來。
+  const was = [...await columnNames(db, ref)].find(([, name]) => name === field.name)![0]
+  const via = await addLinks(db, cat, table, field.name, cat.table(field.linkTable!), was)
   await db.query(`insert into ${cat.ref(via)} select ${quote(table.primaryKey!)}, ${quote(field.name)} from ${ref} where ${quote(field.name)} is not null`)
   await db.query(`alter table ${ref} drop column ${quote(field.name)}`)
   // 對方有好幾筆時，帶出來的內容不知道是哪一筆的。

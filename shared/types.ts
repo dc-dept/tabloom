@@ -25,7 +25,7 @@ export interface Field {
   fixedOptions?: boolean
   linkTable?: string
   /** 連到好幾筆時，配對存在這張表；from 是這邊的編號，to 是對方的。 */
-  via?: { table: string; from: string; to: string }
+  via?: { table: string; from: string; to: string; was?: number }
   /** 由其他欄位算出來的。 */
   formula?: Formula
   /** 從連結對象帶出來的內容，只是顯示，資料仍然在對方的表格。 */

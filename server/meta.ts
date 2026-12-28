@@ -11,7 +11,8 @@ export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'longtext' |
 
 export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup' | 'rollup' | 'links'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup } | { kind: 'rollup'; options: Rollup }
   /** via 是存放配對的表格。 */
-  | { kind: 'links'; options: { via: string } }
+  /** was 是原本只能挑一筆時那一欄的編號。 */
+  | { kind: 'links'; options: { via: string; was?: number } }
 
 /**
  * 某個資料庫在 tabloom 裡的額外設定：欄位的顯示方式與檢視。

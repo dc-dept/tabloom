@@ -1108,6 +1108,30 @@ test('從 CSV 建立新表格；只檢查時不留下任何東西', async () => 
   expect((await query('匯入')).rows.map((r) => r.values['品名'])).toEqual(['a', 'b', 'c'])
 })
 
+test('改成挑好幾筆之前刪除的資料，還原後連結與紀錄都還在', async () => {
+  await table('專案')
+  const [a, b, x] = [await add('專案', { 名稱: 'A' }), await add('專案', { 名稱: 'B' }), await add('專案', { 名稱: 'X' })]
+  await table('工作', { name: '專案', kind: 'link', linkTable: '專案' }, { name: '前一項', kind: 'link', linkTable: '工作' })
+  const t1 = await add('工作', { 名稱: 'T1', 專案: a.id })
+  const [, t3] = [await add('工作', { 名稱: 'T2', 專案: b.id, 前一項: t1.id }), await add('工作', { 名稱: 'T3', 專案: b.id })]
+  await change('工作', { update: [{ id: t1.id!, values: { 專案: b.id } }] })
+  await change('工作', { update: [{ id: t1.id!, values: { 專案: a.id } }] })
+  const task = await remove('工作', t1.id!)
+  const project = await remove('專案', b.id!)
+  await change('工作', { update: [{ id: t3.id!, values: { 專案: x.id } }] })
+  for (const [name, to] of [['專案', '所屬專案'], ['前一項', '前一項']]) await ok('PATCH', url('tables', '工作', 'fields', name!), { name: to, kind: 'links' })
+
+  await change('工作', { restore: [task] })
+  await change('專案', { restore: [project] })
+  const { rows } = await query('工作')
+  expect(rows.map((r) => [r.labels['所屬專案'], r.labels['前一項']])).toEqual([['A', null], ['B', 'T1'], ['X', null]])
+  const history = JSON.stringify(await ok('GET', url('tables', '工作', 'rows', t1.id!, 'history')))
+  expect(history).toContain('所屬專案')
+  // 之後再刪除、還原，用的是配對。
+  await change('專案', { restore: [await remove('專案', b.id!)] })
+  expect((await query('工作')).rows.map((r) => r.labels['所屬專案'])).toEqual(['A', 'B', 'X'])
+})
+
 test('刪除後可以復原，連結也一起恢復，改名與刪欄位都不影響', async () => {
   await table('客戶', { name: '額度', kind: 'number' }, { name: '備註', kind: 'text' })
   await table('訂單', { name: '客戶', kind: 'link', linkTable: '客戶' })

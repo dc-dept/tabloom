@@ -138,7 +138,7 @@ function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): 
 
 async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> {
   const saved = await meta.fields()
-  const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, via: f.options.via }] : [])))
+  const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
   const { rows } = await db.query<ColumnRow>(COLUMNS, [schema, pairings.map((p) => p.via)])
   const views = await meta.views()
   const people = [...saved.values()].some((t) => [...t.values()].some((f) => f.kind === 'person')) ? await meta.people() : []
@@ -183,11 +183,11 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     if (!table.labelField && (kind === 'text' || kind === 'longtext')) table.labelField = field.name
   }
   // 連到好幾筆的欄位：配對的表格只用來存放，不另外列出來。
-  for (const { table: name, name: field, via } of pairings) {
+  for (const { table: name, name: field, via, was } of pairings) {
     const table = tables.get(name)
     const [from, to] = rows.filter((c) => c.table_name === via)
     if (!table?.primaryKey || from?.link_table !== name || !to?.link_table || !primaryKeys.has(to.link_table) || table.fields.some((f) => f.name === field)) continue
-    table.fields.push({ name: field, kind: 'links', pgType: 'text', primaryKey: false, required: false, linkTable: to.link_table, via: { table: via, from: from.field_name!, to: to.field_name! },
+    table.fields.push({ name: field, kind: 'links', pgType: 'text', primaryKey: false, required: false, linkTable: to.link_table, via: { table: via, from: from.field_name!, to: to.field_name!, was },
       readonly: !(from.can_insert && from.can_delete) || !(table.can.insert || table.can.update) })
   }
   for (const { table, name, via } of pairings) if (tables.get(table)?.fields.some((f) => f.name === name && f.via)) tables.delete(via)
