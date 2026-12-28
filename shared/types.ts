@@ -40,9 +40,13 @@ export interface ViewConfig {
   hidden: string[]
   /** 版面依據的欄位，例如看板的狀態。表格檢視不使用。 */
   by?: string
+  form?: FormConfig
 }
 
-export type ViewKind = 'grid' | 'kanban'
+/** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
+export interface FormConfig { intro: string; fields: string[]; required: string[] }
+
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'form'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
 

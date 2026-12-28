@@ -552,3 +552,25 @@ test('看板：依欄位取資料，欄位改名或刪除後設定跟著更新',
   await ok('DELETE', url('tables', 't', 'fields', '進度'))
   expect((await meta('t')).views[0]!.config.by).toBeUndefined()
 })
+
+test('日曆：依日期範圍取資料，邊界不重複也不遺漏', async () => {
+  await table('t', { name: '日期', kind: 'date' }, { name: '時間', kind: 'datetime' })
+  const days = [['A', '2026-11-30', '2026-11-30T15:59:59Z'], ['B', '2026-12-01', '2026-11-30T16:00:00Z'], ['C', '2026-12-31', '2026-12-31T15:59:59Z'], ['D', '2027-01-01', '2026-12-31T16:00:00Z'], ['E', null, null]]
+  for (const [名稱, 日期, 時間] of days) await add('t', { 名稱, 日期, 時間 })
+  const between = (field: string, from: string, to: string) => ({ within: [{ field, op: 'gte', value: from }, { field, op: 'lt', value: to }] })
+  expect(names(await query('t', between('日期', '2026-12-01', '2027-01-01')))).toEqual(['B', 'C'])
+  // 台北時間的十二月。
+  expect(names(await query('t', between('時間', '2026-11-30T16:00:00.000Z', '2026-12-31T16:00:00.000Z')))).toEqual(['B', 'C'])
+  const config = { match: 'all', filters: [], sorts: [], hidden: [], by: '日期' }
+  expect(await ok('POST', url('tables', 't', 'views'), { kind: 'calendar', name: '日曆', config })).toMatchObject({ kind: 'calendar', config })
+})
+
+test('表單：欄位改名或刪除後，要問的問題跟著更新', async () => {
+  await table('t', { name: '分機', kind: 'text' }, { name: '部門', kind: 'text' })
+  const config = { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '請填寫', fields: ['名稱', '分機', '部門'], required: ['名稱', '分機'] } }
+  expect(await ok('POST', url('tables', 't', 'views'), { kind: 'form', name: '登記', config })).toMatchObject({ kind: 'form', config })
+  await ok('PATCH', url('tables', 't', 'fields', '分機'), { name: '電話' })
+  await ok('DELETE', url('tables', 't', 'fields', '部門'))
+  expect((await meta('t')).views[0]!.config.form).toEqual({ intro: '請填寫', fields: ['名稱', '電話'], required: ['名稱', '電話'] })
+  expect((await send('POST', url('tables', 't', 'views'), { kind: 'form', name: '壞的', config: { ...config, form: { intro: '' } } })).status).toBe(400)
+})

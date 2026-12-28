@@ -1,11 +1,12 @@
 import type pg from 'pg'
+import { line, xlsx } from './xlsx.ts'
 
 export interface Task {
   id: string
   /** 給試用者看的目標：新手會怎麼說，不提按鈕或功能名稱。 */
   goal: string
   /** 桌面上的檔案。 */
-  files?: Record<string, string>
+  files?: Record<string, string | Buffer>
   /** 開始前已經複製到剪貼簿的內容。 */
   clipboard?: string
   /** 最短路徑的步數上限。 */
@@ -54,6 +55,31 @@ export const TASKS: Task[] = [
     async check(db) {
       const t = await tableWith(db, ['陳一', '林二', '張三', '黃四', '吳五'])
       return t ? unless((await columnTypes(db, t)).includes('date'), '到職日不是日期欄位') : '找不到匯入的表格'
+    },
+  },
+  {
+    id: '匯入 Excel',
+    goal: '你的桌面上有一個 Excel 檔「設備管理.xlsx」，裡面有好幾張工作表。把其中「借用紀錄」的四筆資料放進這個工具，變成一張可以查的表。',
+    files: {
+      '設備管理.xlsx': xlsx([
+        { name: '使用說明', rows: line('這份檔案記錄設備的借用') + line('借用時請填寫「借用紀錄」') + line('有問題請洽管理員') },
+        { name: '設備清單', rows: line('設備', '數量') + line('筆電', 12) + line('投影機', 3) },
+        {
+          name: '借用紀錄', merges: ['A1:D1'],
+          rows: line('2026 年設備借用紀錄') + line() + line('設備', '借用人', '借出日期', '押金')
+            + line('筆電', '陳一', { v: 46357, s: 1 }, 1500) + line('投影機', '林二', { v: 46371, s: 1 }, 800)
+            + line('相機', '張三', { v: 46378, s: 1 }, 2000) + line('麥克風', '黃四', { v: 46384, s: 1 }, 300),
+        },
+      ], { formats: [14] }),
+    },
+    limit: 8,
+    async check(db) {
+      const t = await tableWith(db, ['筆電', '投影機', '相機', '麥克風', '2026-12-01', '2026-12-28'])
+      if (!t) return '找不到匯入的表格，或日期不正確'
+      const { rows } = await db.query<{ row: object }>(`select to_jsonb(t) as row from public.${pgName(t)} t`)
+      const types = await columnTypes(db, t)
+      return unless(rows.length === 4, '應該剛好有四筆') ?? unless(['設備', '借用人', '借出日期', '押金'].every((n) => n in rows[0]!.row), '欄位名稱不正確')
+        ?? unless(types.includes('date') && types.includes('numeric'), '日期或押金的類型不正確')
     },
   },
   {
@@ -149,6 +175,29 @@ export const TASKS: Task[] = [
           has_table_privilege(m.username, 'public."客戶"', 'insert, update, delete') as writes
         from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'mei@example.com'`)
       return unless(m, '小美還不能使用') ?? unless(m!.access === 'view' && m!.reads && !m!.writes, '小美的權限不是只能看')
+    },
+  },
+  {
+    id: '排時程',
+    goal: '你想像看桌曆一樣，一眼看到每個「專案」是哪一天截止，而且存起來之後都能看。做好之後，「門市庫存盤點」要提早，請在這個畫面上把它的截止日從 1 月 31 日改成 1 月 20 日。',
+    limit: 8,
+    async check(db) {
+      const v = await one<{ by: string }>(db, `select config ->> 'by' as by from tabloom.views where kind = 'calendar' and table_name = '專案'`)
+      const row = await one<{ v: string }>(db, `select "截止日"::text as v from public."專案" where "名稱" = '門市庫存盤點'`)
+      return unless(v?.by === '截止日', '沒有依截止日排列的日曆') ?? unless(row?.v === '2027-01-20', `門市庫存盤點的截止日是 ${row?.v}`)
+    },
+  },
+  {
+    id: '請同事填',
+    goal: '以後新客戶都請同事自己登記到「客戶」，但不想讓他們對著一大張表格。做一頁讓人照著填的畫面，只問名稱、產業、聯絡人，不要問是否合作中；名稱和聯絡人沒填就不能送出。做好之後自己先試填一筆送出：海岸書店，零售，聯絡人是鄭小姐。',
+    limit: 14,
+    async check(db) {
+      const v = await one<{ form: { fields: string[]; required: string[] } }>(db, `select config -> 'form' as form from tabloom.views where kind = 'form' and table_name = '客戶'`)
+      if (!v) return '沒有客戶的表單'
+      const { rows } = await db.query(`select "產業", "聯絡人" from public."客戶" where "名稱" = '海岸書店'`)
+      return unless([...v.form.fields].sort().join() === ['名稱', '產業', '聯絡人'].sort().join(), '問的問題不對')
+        ?? unless(['名稱', '聯絡人'].every((f) => v.form.required.includes(f)), '名稱或聯絡人不是必填')
+        ?? unless(rows.length === 1 && rows[0].產業 === '零售' && rows[0].聯絡人 === '鄭小姐', '試填的那一筆不正確')
     },
   },
 ]

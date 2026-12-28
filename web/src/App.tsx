@@ -65,7 +65,9 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
 
   // 切換資料庫後，舊的內容還沒換掉之前不顯示。
   const current = contents?.db === id && ready ? contents : null
-  const table = current?.tables.find((t) => t.name === place.table) ?? current?.tables[0]
+  // 表格改名後，之前分享的檢視連結仍然找得到。
+  const table = current?.tables.find((t) => t.name === place.table)
+    ?? current?.tables.find((t) => t.views.some((v) => v.id === place.view)) ?? current?.tables[0]
   const view = table?.views.find((v) => v.id === place.view)
   // 網址裡有寫表格時才算是看過，剛登入停在第一張表不算。
   useEffect(() => { if (id && table && place.table === table.name) rememberView(id, table.name, view?.id) }, [id, table?.name, place.table, view?.id])
@@ -101,7 +103,7 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
             ))}
           </ul>
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
-          {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 從 CSV 建立</button>}
+          {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
           {ready && database?.owner && <button className="link" onClick={() => setModal('members')}>＋ 邀請同事</button>}
           <div className="account">
             <span className="ellipsis hint" title={me.email}>{me.email}</span>
@@ -132,7 +134,7 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                   <h1>建立第一張表格</h1>
                   <p>每張表格都是 PostgreSQL 裡真正的資料表，其他工具也能直接使用。</p>
                   <button className="primary" onClick={() => setModal('newTable')}>新增表格</button>
-                  <button className="link" onClick={() => setModal('import')}>或從 CSV 檔案建立</button>
+                  <button className="link" onClick={() => setModal('import')}>或匯入 Excel、CSV 檔</button>
                 </>
               ) : (
                 <>

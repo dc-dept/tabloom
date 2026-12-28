@@ -35,7 +35,7 @@ export interface FieldPatch {
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
 interface ImportData { fields: string[]; rows: string[][]; check: boolean; acceptLoss: number; timeZone: string }
-export type Query = Omit<ViewConfig, 'hidden' | 'by'> & { search: string; within?: Filter[]; limit: number; offset: number }
+export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form'> & { search: string; within?: Filter[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
 export interface NewDatabase {

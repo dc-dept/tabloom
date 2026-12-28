@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { Dialog } from './ui.tsx'
 
-export function useAction(action: () => Promise<void>, onDone: () => void) {
+export function useAction<A extends unknown[]>(action: (...args: A) => Promise<void>, onDone: () => void) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const run = () => {
+  const run = (...args: A) => {
     setBusy(true)
     setError('')
-    action().then(() => { setBusy(false); onDone() }, (e: Error) => { setError(e.message); setBusy(false) })
+    action(...args).then(() => { setBusy(false); onDone() }, (e: Error) => { setError(e.message); setBusy(false) })
   }
   return { error, busy, run }
 }
