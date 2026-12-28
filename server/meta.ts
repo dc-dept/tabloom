@@ -56,10 +56,12 @@ export class Meta {
   async rewriteViews(table: string, from: string, to: string | null) {
     const swap = <T extends { field: string }>(items: T[]) =>
       items.flatMap((i) => (i.field !== from ? [i] : to === null ? [] : [{ ...i, field: to }]))
+    const names = (items: string[]) => items.flatMap((f) => (f !== from ? [f] : to === null ? [] : [to]))
     await this.#eachView(table, (c) => ({
       ...c, filters: swap(c.filters), sorts: swap(c.sorts),
-      hidden: c.hidden.flatMap((f) => (f !== from ? [f] : to === null ? [] : [to])),
+      hidden: names(c.hidden),
       by: c.by === from ? to ?? undefined : c.by,
+      form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
     }))
   }
 

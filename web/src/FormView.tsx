@@ -1,0 +1,173 @@
+import { useRef, useState } from 'react'
+import { emptyConfig, type CellValue, type Field, type FormConfig, type Row, type Table, type View } from '../../shared/types.ts'
+import { useApi } from './api.ts'
+import { useAction } from './dialogs.tsx'
+import { Dialog } from './ui.tsx'
+import { ValueInput } from './ValueInput.tsx'
+
+const answerable = (table: Table) => table.fields.filter((f) => !f.readonly)
+/** 勾選沒有「沒填」的狀態，所以不能設為必填。 */
+const canRequire = (f: Field) => f.kind !== 'checkbox'
+const isBlank = (value: CellValue | undefined) => value === undefined || value === null || (typeof value === 'string' && !value.trim())
+
+/** 填得不對時要顯示在那一題下面的說明；沒問題就是 null。 */
+function problemOf(f: Field, required: boolean, value: CellValue | undefined): string | null {
+  if (isBlank(value)) return required ? `請填寫「${f.name}」` : null
+  if (f.kind === 'number' && !Number.isFinite(Number(value))) return '請填數字，不要加逗號或單位'
+  if (f.kind === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return '請填日期，例如 2027/1/5'
+  return null
+}
+
+/** 把表格變成一頁表單。只負責新增，看不到其他人填的內容。 */
+export function FormView({ table, view, onSubmit, onWithdraw }: {
+  table: Table; view: View
+  onSubmit: (values: Record<string, CellValue>) => Promise<Row>
+  /** 收回剛送出的一筆；沒有權限或救不回來時是 null。 */
+  onWithdraw: ((row: Row) => Promise<unknown>) | null
+}) {
+  const { intro, fields: picked, required } = view.config.form ?? { intro: '', fields: [], required: [] }
+  // 資料庫規定要填的欄位一定要出現，否則送不出去。
+  const questions = answerable(table).filter((f) => f.required || picked.includes(f.name))
+  const isRequired = (f: Field) => canRequire(f) && (f.required || required.includes(f.name))
+  const [values, setValues] = useState<Record<string, CellValue>>({})
+  const [labels, setLabels] = useState<Record<string, string | null>>({})
+  // 按過送出才開始提醒，之後邊改邊消失。
+  const [checking, setChecking] = useState(false)
+  const [sent, setSent] = useState<Row | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+
+  const run = (action: () => Promise<void>) => {
+    setBusy(true)
+    setError('')
+    action().catch((e: Error) => setError(e.message)).finally(() => setBusy(false))
+  }
+  const submit = () => {
+    const wrong = questions.findIndex((f) => problemOf(f, isRequired(f), values[f.name]))
+    setChecking(wrong >= 0)
+    if (wrong >= 0) return form.current!.querySelector<HTMLElement>(`#question-${wrong}`)?.focus()
+    run(async () => {
+      // 只送出現在還看得到的問題；沒勾的就是「否」。
+      const answers = questions.flatMap((f) => (f.name in values ? [[f.name, values[f.name]!]] : f.kind === 'checkbox' ? [[f.name, false]] : []))
+      setSent(await onSubmit(Object.fromEntries(answers)))
+    })
+  }
+  const again = () => { setValues({}); setLabels({}); setError(''); setSent(null) }
+
+  if (!table.can.insert) return <div className="empty"><h2>你還不能填寫這份表單</h2><p>你可以看「{table.name}」，但沒有新增資料的權限，請資料庫的管理者開放。</p></div>
+  return (
+    <div className="form-page">
+      {sent ? (
+        <section className="form-sheet" role="status">
+          <h2>已送出</h2>
+          <p>你填的內容已經加進「{table.name}」。</p>
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="form-actions">
+            <button className="primary" autoFocus onClick={again}>再填一筆</button>
+            {onWithdraw && <button disabled={busy} onClick={() => run(async () => { await onWithdraw(sent); setSent(null) })}>填錯了，收回重填</button>}
+          </div>
+        </section>
+      ) : (
+        <form className="form-sheet" ref={form} noValidate onSubmit={(e) => { e.preventDefault(); submit() }}
+          // 在格子裡按 Enter 不送出，避免填到一半就送走。
+          onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault() }}>
+          <h2>{view.name}</h2>
+          {intro && <p className="form-intro">{intro}</p>}
+          {questions.map((f, i) => {
+            const id = `question-${i}`
+            const problem = checking ? problemOf(f, isRequired(f), values[f.name]) : null
+            return (
+              <div className="record-field" key={f.name} data-wrong={problem !== null}>
+                <label htmlFor={id}>{f.name}{isRequired(f) && <span className="required">必填</span>}</label>
+                <ValueInput id={id} field={f} value={values[f.name] ?? null} label={labels[f.name]}
+                  onChange={(v, label) => {
+                    setValues((all) => ({ ...all, [f.name]: v }))
+                    if (f.kind === 'link') setLabels((all) => ({ ...all, [f.name]: label ?? null }))
+                  }} />
+                {problem && <p className="error" role="alert">{problem}</p>}
+              </div>
+            )
+          })}
+          {!questions.length && <p className="hint">這份表單還沒有問題，請按上方的「修改表單」選擇要問什麼。</p>}
+          {error && <p className="error" role="alert">沒有送出：{error}</p>}
+          {questions.length > 0 && <div className="form-actions"><button className="primary" disabled={busy}>送出</button></div>}
+        </form>
+      )}
+    </div>
+  )
+}
+
+/** 建立或修改表單：名稱、說明，以及要問哪些問題。 */
+export function FormDialog({ table, view, onClose, onSaved }: {
+  table: Table; view?: View; onClose: () => void; onSaved: (id: string) => Promise<void>
+}) {
+  const api = useApi()
+  const fields = answerable(table)
+  const [name, setName] = useState(view?.name ?? `${table.name}表單`)
+  const [form, setForm] = useState<FormConfig>(view?.config.form
+    // 沒有名稱的資料之後很難認出是哪一筆，所以預設必填。
+    ?? { intro: '', fields: fields.map((f) => f.name), required: fields.filter((f) => f.name === table.labelField).map((f) => f.name) })
+  const { error, busy, run } = useAction(async () => {
+    const known = (list: string[]) => fields.filter((f) => list.includes(f.name)).map((f) => f.name)
+    const asked = known(form.fields)
+    const config = { ...(view?.config ?? emptyConfig()), form: { intro: form.intro.trim(), fields: asked, required: known(form.required).filter((f) => asked.includes(f)) } }
+    const saved = view ? (await api.updateView(view.id, { name, config })) : await api.createView(table.name, 'form', name, config)
+    await onSaved(saved.id)
+  }, onClose)
+  const toggle = (key: 'fields' | 'required', field: string, on: boolean) =>
+    setForm({ ...form, [key]: on ? [...form[key], field] : form[key].filter((f) => f !== field) })
+  const asks = (f: Field) => f.required || form.fields.includes(f.name)
+
+  return (
+    <Dialog title={view ? '修改表單' : '新增表單'} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); run() }}>
+        {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。</p>}
+        <label>表單名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label>給填寫的人看的說明（可以不填）
+          <textarea rows={2} value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} />
+        </label>
+        <fieldset className="questions">
+          <legend>要問哪些問題？</legend>
+          <ul>
+            {fields.map((f) => (
+              <li key={f.name}>
+                <label className="toggle"><input type="checkbox" checked={asks(f)} disabled={f.required} onChange={(e) => toggle('fields', f.name, e.target.checked)} />{f.name}</label>
+                {asks(f) && canRequire(f) && (
+                  <label className="toggle hint"><input type="checkbox" aria-label={`「${f.name}」必填`} checked={f.required || form.required.includes(f.name)} disabled={f.required}
+                    onChange={(e) => toggle('required', f.name, e.target.checked)} />必填</label>
+                )}
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions">
+          <button type="button" onClick={onClose}>取消</button>
+          <button className="primary" disabled={busy || !name.trim() || !fields.some(asks)}>{view ? '儲存' : '建立表單'}</button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+/** 顯示連結並說明誰能打開。不是 https 時瀏覽器不讓網頁複製，所以連結也要能自己選取。 */
+export function ShareFormDialog({ onClose }: { onClose: () => void }) {
+  const [copied, setCopied] = useState(false)
+  const link = useRef<HTMLInputElement>(null)
+  const copy = async () => {
+    link.current!.select()
+    await navigator.clipboard?.writeText(link.current!.value).then(() => setCopied(true), () => {})
+  }
+  return (
+    <Dialog title="請同事填寫" onClose={onClose}>
+      <p>把這個連結傳給同事，打開就是這份表單。</p>
+      <div className="inline">
+        <input ref={link} readOnly aria-label="表單的連結" value={location.href} onFocus={(e) => e.target.select()} />
+        {navigator.clipboard && <button className="primary" autoFocus onClick={copy}>{copied ? '已複製' : '複製連結'}</button>}
+      </div>
+      <p className="hint">同事要先有 tabloom 的帳號，並且能在這個資料庫新增資料，才能填寫。</p>
+      <div className="actions"><button onClick={onClose}>關閉</button></div>
+    </Dialog>
+  )
+}
