@@ -7,6 +7,8 @@ import { arrive } from './history.ts'
 import { copyToClipboard } from './ui.tsx'
 
 const SHOWN = 100
+/** 選單裡沒有要的寫法時，改成自己打。 */
+const OTHER = '\u0000'
 const RESULT = /回條|回函|盤點|清點|點名|核對|對帳|出席|報到|簽到|繳交|回收/
 const PEOPLE = /姓名|名字|員工|工號|學號|同仁|人員|email|信箱|郵件/i
 /** 可以拿來縮小範圍的欄位最多有幾種內容。 */
@@ -45,7 +47,9 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
   const words = (f: Field | undefined) => {
     if (!f || f.kind !== 'select' || !f.options?.length) return usual
     const no = f.options.find((o) => /^(未|沒|無|缺|不)/.test(o)), yes = f.options.find((o) => o !== no && /^(已|有|到|在|是)/.test(o))
-    return { yes: yes ?? (table.can.alter ? usual.yes : f.options[0]!), no: no ?? (table.can.alter ? usual.no : '') }
+    // 只有「未領」的，另一邊多半就是「已領」。
+    const pairOf = no && (/^未./.test(no) ? `已${no.slice(1)}` : /^沒有?./.test(no) ? no.replace(/^沒有?/, '有') : null)
+    return { yes: yes ?? (table.can.alter ? pairOf || usual.yes : f.options.find((o) => o !== no) ?? f.options[0]!), no: no ?? (table.can.alter ? usual.no : '') }
   }
   const [yes, setYes] = useState(() => words(target).yes)
   const [no, setNo] = useState(() => words(target).no)
@@ -80,7 +84,9 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
 
   const box = target?.kind === 'checkbox'
   const written = (r: Row) => { const v = target && r.values[target.name]; return v !== null && v !== undefined && v !== '' && v !== false }
-  const over = target ? [...there, ...(box || no.trim() ? missing : [])].filter(written).length : 0
+  // 原本就是這樣寫的、或還沒做到的，換掉也不會少掉什麼。
+  const lost = (now: string | boolean) => (r: Row) => written(r) && r.values[target!.name] !== now && r.values[target!.name] !== no.trim()
+  const over = !target ? 0 : there.filter(lost(box || yes.trim())).length + (box || no.trim() ? missing.filter(lost(box ? false : no.trim())).length : 0)
   const { error, busy, run } = useAction(async () => {
     const [hit, miss] = box ? [true, false] : [yes.trim(), no.trim() || null]
     let column = target?.name
@@ -108,18 +114,20 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
   }, () => {})
 
   const [copied, setCopied] = useState(false)
-  const word = (label: string, value: string, set: (v: string) => void, blank?: string) => (target?.kind === 'select' ? (
-    <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
+  const [typing, setTyping] = useState<string[]>([])
+  const word = (label: string, value: string, set: (v: string) => void, blank?: string) => (target?.kind === 'select' && !typing.includes(label) ? (
+    <select aria-label={label} value={value} onChange={(e) => { if (e.target.value !== OTHER) set(e.target.value); else { set(''); setTyping([...typing, label]) } }}>
       {blank && <option value="">{blank}</option>}
       {[...new Set([...target.options!, ...(table.can.alter ? [usual.yes, usual.no] : []), ...(value ? [value] : [])])].map((o) => <option key={o}>{o}</option>)}
+      {table.can.alter && <option value={OTHER}>自己打…</option>}
     </select>
-  ) : <input aria-label={label} value={value} placeholder={blank} onChange={(e) => set(e.target.value)} />)
+  ) : <input aria-label={label} value={value} autoFocus={typing.includes(label)} placeholder={blank} onChange={(e) => set(e.target.value)} />)
 
   const body = (
     <section className="tally" aria-label="對照名單">
       <div className="tally-into">
         <label>寫在
-          <select aria-label="寫在哪一欄" value={into} onChange={(e) => { const f = choices.find((x) => x.name === e.target.value); setInto(e.target.value); setYes(words(f).yes); setNo(words(f).no) }}>
+          <select aria-label="寫在哪一欄" value={into} onChange={(e) => { const f = choices.find((x) => x.name === e.target.value); setInto(e.target.value); setTyping([]); setYes(words(f).yes); setNo(words(f).no) }}>
             {table.can.alter && <option value="">新增一欄</option>}
             {choices.map((f) => <option key={f.name}>{f.name}</option>)}
           </select>

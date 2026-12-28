@@ -16,6 +16,9 @@ const start = (field: Field, rows: Row[]): Adjust => (field.kind === 'date' ? { 
 const usual = (field: Field, rows: Row[]) =>
   (['number', 'date'].includes(field.kind) && new Set(rows.map((r) => r.values[field.name]).filter((v) => v !== null && v !== undefined && v !== '')).size > rows.length / 2 ? start(field, rows) : null)
 
+type Part = { field: Field; value: CellValue; label: string | null; how: Adjust | null }
+const moved = (f: Field, { by, amount, down }: Adjust) => (f.kind === 'date' ? `往${down ? '前' : '後'}移 ${amount} ${MOVES.find(([k]) => k === by)![1]}` : `調${down ? '低' : '高'} ${amount}${by === 'percent' ? '%' : ''}`)
+
 /** 把選取的每一筆，同樣的欄位改成一樣的內容，或照各自原本的數字與日期加減。 */
 export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
   table: Table; fields: Field[]; rows: Row[]; /** 從欄位的選單打開時，已經知道要改哪一欄。 */ first?: Field; onClose: () => void; /** kept 是各自調整：選取的那幾筆多半還要改別的欄位。 */
@@ -25,18 +28,22 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
   const [value, setValue] = useState<CellValue>(first?.kind === 'checkbox' ? true : null)
   const [label, setLabel] = useState<string | null>(null)
   const [how, setHow] = useState<Adjust | null>(first ? usual(first, rows) : null)
-  const changes = field && how ? rows.flatMap((r) => { const to = adjusted(r.values[field.name], how); return to === null || to === r.values[field.name] ? [] : [{ row: r, to }] }) : []
-  /** 還要一起改的另外幾欄，都是改成一樣的內容。 */
-  const [others, setOthers] = useState<{ field: Field; value: CellValue; label: string | null }[]>([])
-  const said = others.map((o) => `「${o.field.name}」改成「${o.field.kind === 'checkbox' ? (o.value ? '是' : '否') : display(o.field, { ...rows[0]!, values: { [o.field.name]: o.value }, labels: { [o.field.name]: o.label } })}」`)
+  const changesOf = (f: Field, by: Adjust) => rows.flatMap((r) => { const to = adjusted(r.values[f.name], by); return to === null || to === r.values[f.name] ? [] : [{ row: r, to }] })
+  const changes = field && how ? changesOf(field, how) : []
+  /** 還要一起改的另外幾欄；how 是照各自原本的內容加減。 */
+  const [others, setOthers] = useState<Part[]>([])
+  const said = others.map((o) => o.how ? `「${o.field.name}」${moved(o.field, o.how)}` : `「${o.field.name}」改成「${o.field.kind === 'checkbox' ? (o.value ? '是' : '否') : display(o.field, { ...rows[0]!, values: { [o.field.name]: o.value }, labels: { [o.field.name]: o.label } })}」`)
   const { error, busy, run } = useAction(() => {
-    const also = Object.fromEntries(others.map((o) => [o.field.name, o.value]))
-    const to = new Map(changes.map((c) => [c.row.id, c]))
-    return onSave([...others.map((o) => o.field), ...(field ? [field] : [])], rows.flatMap((r) => {
-      const c = to.get(r.id)
-      if (!field || !how) return [{ id: r.id!, values: field ? { ...also, [field.name]: value } : also }]
-      return c || others.length ? [{ id: r.id!, values: { ...also, ...(c && { [field.name]: c.to }) }, ...(c && { expect: { [field.name]: r.values[field.name]! } }) }] : []
-    }), !!how)
+    const parts: Part[] = [...others, ...(field ? [{ field, value, label, how }] : [])]
+    return onSave(parts.map((p) => p.field), rows.flatMap((r) => {
+      const values: Record<string, CellValue> = {}, expect: Record<string, CellValue> = {}
+      for (const { field: { name }, value, how } of parts) {
+        if (!how) { values[name] = value; continue }
+        const to = adjusted(r.values[name], how)
+        if (to !== null && to !== r.values[name]) { values[name] = to; expect[name] = r.values[name]! }
+      }
+      return Object.keys(values).length ? [{ id: r.id!, values, ...(Object.keys(expect).length && { expect }) }] : []
+    }), parts.some((p) => p.how))
   }, onClose)
   const left = fields.filter((f) => !others.some((o) => o.field === f))
   const pick = (f: Field) => { setField(f); setValue(f.kind === 'checkbox' ? true : null); setLabel(null); setHow(usual(f, rows)) }
@@ -89,7 +96,7 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
               </>
             ) : <><label htmlFor="bulk-value">{rows.length} 筆的「{field.name}」都改成</label>
             <ValueInput key={field.name} id="bulk-value" field={field} value={value} label={label} autoFocus onChange={(v, l) => { setValue(v); setLabel(l ?? null) }} /></>}
-            {!how && left.length > 1 && <button type="button" className="link" disabled={field.kind !== 'checkbox' && empty} onClick={() => { setOthers([...others, { field, value, label }]); setField(null) }}>＋ 同時再改一欄</button>}
+            {left.length > 1 && <button type="button" className="link" disabled={how ? !changes.length : field.kind !== 'checkbox' && empty} onClick={() => { setOthers([...others, { field, value, label, how }]); setField(null) }}>＋ 同時再改一欄</button>}
             <p className="hint">原本的內容會被蓋掉，改完可以按「復原」。</p>
           </>
         )}

@@ -10,7 +10,8 @@ import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
 import { saveFile, saveSheet } from './files.ts'
-import { sortLabel, conditionText, display, groupText, rowTitle, totalLabel } from './format.ts'
+import { digitsOf } from './adjust.ts'
+import { sortLabel, conditionText, display, groupText, rowTitle, toLocalInput, totalLabel, totalText } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { CopyDialog } from './CopyDialog.tsx'
@@ -567,6 +568,13 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   const known = () => [...new Map([...far, ...(page?.rows ?? [])].flatMap((r) => (r.id ? [[r.id, r] as const] : []))).values()]
   /** 勾選的那幾筆；在別頁勾的也算。 */
   const chosen = () => known().filter((r) => checked.has(r.id!))
+  // 挑幾筆多半就是想知道加起來多少。
+  const pickedSum = (() => {
+    const f = checked.size > 1 ? moneyIn(table) : undefined, rows = f ? chosen() : []
+    if (!f || rows.length !== checked.size) return null
+    const sum = rows.reduce((n, r) => n + Number(r.values[f.name] ?? 0), 0).toFixed(digitsOf(rows.map((r) => r.values[f.name])))
+    return Number.isFinite(Number(sum)) ? { name: f.name, text: totalText(f, 'sum', sum) } : null
+  })()
   /** 篩選與搜尋出來的每一筆，不只這一頁。 */
   const everyRow = async () => {
     const all: Row[] = []
@@ -726,6 +734,16 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     return () => removeEventListener('keydown', key)
   })
 
+  /** 只下載勾選的那幾筆；已經不符合篩選、不在畫面上的也算。 */
+  const downloadChosen = () => {
+    const rows = chosen(), raw = (f: Field, r: Row) => {
+      const v = r.values[f.name]
+      if (f.kind === 'checkbox') return v ? 'TRUE' : 'FALSE'
+      return f.kind === 'number' || f.kind === 'date' ? String(v ?? '') : f.kind === 'datetime' ? v ? toLocalInput(String(v)).replace('T', ' ') : '' : display(f, r)
+    }
+    const file = saveSheet(`${table.name}（選取的 ${rows.length} 筆）`, fields.map((f) => f.kind), [fields.map((f) => f.name), ...rows.map((r) => fields.map((f) => raw(f, r)))])
+    say(`已下載「${file}」，共 ${rows.length.toLocaleString()} 筆`, false)
+  }
   /** 匯出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
   /** 只看每組的數字時，下載的也是每組的數字，不是每一筆。 */
   const exportGroups = async () => {
@@ -1136,11 +1154,12 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       </div>
       {!isForm && !layout?.page && <footer className="status">
         {checked.size > 0 ? (
-          <span className="selected-rows" role="status"><span>已選取 {checked.size.toLocaleString()} 筆</span>
+          <span className="selected-rows" role="status"><span>已選取 {checked.size.toLocaleString()} 筆{pickedSum && <>，「{pickedSum.name}」合計 <strong>{pickedSum.text}</strong></>}</span>
             {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
             {table.can.update && <button className="primary" onClick={() => setModal({ type: 'bulk', rows: chosen() })}>一起修改</button>}
             {table.can.update && table.can.delete && table.restorable && checked.size > 1 && checked.size <= 10 && <button onClick={() => setModal({ type: 'merge', rows: chosen() })}>合併成一筆</button>}
             {pair && <button onClick={() => { swapPair(pair).catch(fail) }}>對調「{pair.field.name}」</button>}
+            <button onClick={downloadChosen}>下載這 {checked.size.toLocaleString()} 筆</button>
             {copyable && checked.size <= 1000 && <button onClick={() => setModal({ type: 'copy', rows: chosen() })}>複製成新的</button>}
             {next && (view?.config.remind || repeating(table, dueBy)!.last || repeating(table, dueBy)!.period || renews(table, repeating(table, dueBy)!)) && <button data-use="next" title={`${next}：把「${repeating(table, dueBy)!.next.name}」往後排`} onClick={() => setModal({ type: 'next', rows: chosen() })}>「{repeating(table, dueBy)!.next.name}」排下一次</button>}
             <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆</button>
@@ -1222,9 +1241,12 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       {modal?.type === 'part' && <PartDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (rows, parts) => {
         const from = modal.field.name, added = parts.filter((p) => p.name !== from)
         for (const p of added) await api.addField(table.name, { name: p.name, kind: p.kind })
-        await history.apply({ update: rows.map((r, i) => ({ id: r.id!, values: Object.fromEntries(parts.map((p) => [p.name, p.values[i] ?? null])), expect: { [from]: r.values[from] ?? null } })) })
+        const { rows: cut } = await history.apply({ update: rows.map((r, i) => ({ id: r.id!, values: Object.fromEntries(parts.map((p) => [p.name, p.values[i] ?? null])), expect: { [from]: r.values[from] ?? null } })) })
         const names = ordered.map((f) => f.name)
         await reload()
+        // 先把拆好的內容放上去，不然要等重新查完，看起來像沒拆成功。
+        const by = new Map(cut.map((r) => [r.id, r]))
+        setPage((p) => p && { ...p, rows: p.rows.map((r) => ({ ...r, ...by.get(r.id!) })) })
         // 新的欄位放在原本那一欄旁邊，才看得出是從哪裡拆出來的。
         arrange({ order: names.toSpliced(names.indexOf(from) + 1, 0, ...added.map((p) => p.name)) })
         say(`「${from}」拆好了${added.length ? `，新的內容放在${added.map((p) => `「${p.name}」`).join('、')}` : ''}`)

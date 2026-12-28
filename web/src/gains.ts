@@ -25,7 +25,7 @@ export const KIND_GIVES: Partial<Record<FieldKind | 'formula' | 'lookup' | 'roll
   number: '自動加總與平均，也能拿來計算其他欄位。',
   date: '快到期時自動提醒，也能排成日曆。',
   datetime: '排成日曆，還能擋下同一時段重複預約。',
-  checkbox: '一眼看出哪些還沒做，提醒時也會略過做完的。',
+  checkbox: '打勾做記號，之後可以只看打勾的或沒打勾的。',
   select: '變成可以拖曳的看板，並看到每一類有幾筆。',
   multi: '一筆可以屬於好幾類，都能篩選出來。',
   person: '每個人只看到自己負責的，快到期時提醒本人。',
