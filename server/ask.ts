@@ -148,7 +148,7 @@ const suggest = (table: Table, { filters, unsure }: Understanding) => table.fiel
 const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSON 物件，不要有其他文字：
 {"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [條件], "sort": {"field": 欄位, "to": 日期欄位, "times": 數字欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": 計算 或 null, "compare": {"sides": [{"label": 名稱, "filters": [條件]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
 條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位, "times": 數字欄位, "rate": 倍數}, "from": 連結欄位, "where": [條件], "sum": 數字欄位, "to": 日期欄位}
-計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "share": [條件], "minus": 數字欄位, "having": {"op": 條件, "value": 數字}, "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
+計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "share": [條件], "minus": 數字欄位, "also": 數字欄位, "having": {"op": 條件, "value": 數字}, "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
 用不到的項目不要寫。
 條件的規則：
 - table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD，一段時間用 gte 與 lte 兩個條件。
@@ -169,7 +169,8 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 - 要每一筆分別列出來時，calc 是 null。
 - 問幾筆、總共、平均、最大差距用 calc，distinct 是有幾種不同的內容，spread 是最大減最小；每一種各多少加上 by；哪一種最多再加上 top。
 - 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies，有打折就一起乘進去（10 台打 95 折是 9.5）；平均一個多少錢用 per。
-- 每一筆相減再加總用 minus（例如總共折讓多少：售價乘數量減金額）。
+- 每一筆相減再加總用 minus（例如總共折讓多少：售價乘數量減金額；哪個部門超出預算最多：實際支出減預算，by 是部門，加上 top 與大於 0 的 having）。
+- 同時問兩個數字欄位各多少時（例如每個部門的預算和實際支出），field 寫一個，also 寫另一個。
 - 分組後只要合計或次數超過多少的那幾組用 having，要和 by 一起寫（例如訂單合計超過 100 萬的客戶、借過三次以上的設備）。
 - 佔百分之幾用 share：全部的範圍寫在 filters，占的那一部分的條件寫在 share，op 用 count 或 sum。
 - 依兩個日期相差的天數排列時，sort 的 field 寫較早的日期，to 寫較晚的；依兩個數字相乘的結果排列時寫 times。並列的會自動一起列出。
@@ -323,6 +324,7 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     const days = (['since', 'until'] as const).find((d) => d === calc.days)
     const [times, per] = [numberIn(calc.times), numberIn(calc.per ? { field: calc.per } : null)]
     const minus = numberIn(calc.minus ? { field: calc.minus } : null)
+    const also = numberIn(calc.also ? { field: calc.also } : null)
     const kept = calc.having as Raw | null | undefined, keep = kept && (['is', 'gt', 'gte', 'lt', 'lte'] as const).find((o) => o === kept.op)
     const having = keep && /^-?\d{1,15}(\.\d{1,6})?$/.test(String(kept.value)) ? { op: keep, value: String(kept.value) } : undefined
     const copies = typeof calc.copies === 'number' && calc.copies > 0 && calc.copies <= 1_000_000 && calc.copies !== 1 ? calc.copies : undefined
@@ -330,11 +332,11 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     const said = list(calc.share), share = readFilters(said)
     const group = by && ownerOf(by.link)?.fields.find((f) => f.name === by.field && !f.primaryKey && !['longtext', 'links', 'other'].includes(f.kind))
     const usable = op === 'count' || (field && (op === 'distinct' ? !['longtext', 'links', 'other'].includes(field.kind) : to || days || op === 'min' || op === 'max' ? field.kind === 'number' || dated(field) : field.kind === 'number'))
-    if (!op || !usable || (said.length && (share.length < said.length || (op !== 'count' && op !== 'sum'))) || (by && !group) || ((to || days) && !dated(field!)) || (calc.times && !times) || (calc.per && !per) || (calc.to && !to) || (calc.minus && (!minus || to || days || per || copies)) || (kept && (!having || !group))) unsure.push('要算的內容')
+    if (!op || !usable || (said.length && (share.length < said.length || (op !== 'count' && op !== 'sum'))) || (by && !group) || ((to || days) && !dated(field!)) || (calc.times && !times) || (calc.per && !per) || (calc.to && !to) || (calc.minus && (!minus || to || days || per || copies)) || (calc.also && (!also || !['sum', 'avg', 'min', 'max'].includes(op) || field!.kind !== 'number' || said.length > 0 || calc.minus || calc.times || to || days || per || copies)) || (kept && (!having || !group))) unsure.push('要算的內容')
     else {
       const top = calc.top as Raw | null | undefined
       const every = (['day', 'week', 'month', 'quarter', 'year'] as const).find((e) => e === by?.every)
-      plan.calc = { op, ...(share.length && { share }), ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }), ...(minus && { minus: minus.field }) }), ...(having && { having }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && top.n !== undefined && { top: { desc: top.desc !== false, n: count(top.n) } }) }
+      plan.calc = { op, ...(share.length && { share }), ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }), ...(minus && { minus: minus.field }), ...(also && { also: also.field }) }), ...(having && { having }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && top.n !== undefined && { top: { desc: top.desc !== false, n: count(top.n) } }) }
     }
   }
   const compared = raw.compare as Raw | null | undefined

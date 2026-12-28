@@ -1421,6 +1421,26 @@ test('問問看：比較兩邊、看是哪幾筆算出來的、一個數字、�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('問問看：預算和實際支出一起問，兩個數字和差多少都看得到，手機也放得下', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const rows = [['9 月總務部', '2026-09-01', '總務部', '32000', '30500'], ['9 月資訊部', '2026-09-01', '資訊部', '82000', '87200'], ['11 月資訊部', '2026-11-01', '資訊部', '86000', '']]
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '部門費用', fields: ['項目', '月份', '部門', '預算', '實際支出'], kinds: ['text', 'date', 'select', 'number', 'number'], rows })
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '問問看' }).click()
+    const ask = async (text: string) => { await page.getByLabel('想問什麼').fill(text); await page.keyboard.press('Enter') }
+    await ask('每個部門的預算和實際支出各多少')
+    await page.getByRole('row', { name: '資訊部 82,000 87,200 5,200' }).waitFor()
+    await page.getByText('有 1 筆沒有同時填「預算」和「實際支出」，沒有算進來。').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ask-pair.png` })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await ask('哪個部門超出預算最多')
+    await page.getByRole('row', { name: '資訊部 5,200 1' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ask-over.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('問問看：只看得到部分資料的人，沒有符合和合計都說只算看得到的', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   const page = await world.open(browser, { as: 'view' })
