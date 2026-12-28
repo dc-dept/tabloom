@@ -996,9 +996,10 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .ask-figure th, .ask-figure td { padding: 6px 14px; border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }
 .ask-figure thead th { color: var(--muted); font-weight: 400; }
 .ask-figure td, .ask-figure thead th + th { text-align: right; font-variant-numeric: tabular-nums; }
+.ask-figure td { white-space: nowrap; }
 .ask-from summary { cursor: pointer; padding: 4px 0; }
 .ask-old { margin-top: 8px; padding: 5px 10px; border-radius: 6px; background: var(--warn-soft); }
-@media (max-width: 699px) { .ask-row dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ask form input { font-size: 16px; } }
+@media (max-width: 699px) { .ask-figure th, .ask-figure td { padding-inline: 8px; } .ask-row dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ask form input { font-size: 16px; } }
 .ask-button { padding: 7px 10px; border-color: transparent; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .ask-button[aria-current] { border-color: var(--accent); }
 .ask-body .notice button { display: block; max-width: 100%; margin-top: 8px; white-space: normal; text-align: left; }

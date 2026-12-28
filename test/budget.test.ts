@@ -1,6 +1,7 @@
 import net from 'node:net'
 import { afterAll, expect, test } from 'vitest'
 import { Budget } from '../server/budget.ts'
+import { shareOf } from '../server/databases.ts'
 import { createPool, transaction } from '../server/db.ts'
 import { explainConnectError } from '../server/errors.ts'
 
@@ -27,6 +28,24 @@ test('很多人各用自己的連線時，總數不超過上限，每個人都�
   // 關掉的連線，伺服器晚一點才會收起來，所以多容許幾條。
   expect(most).toBeLessThanOrEqual(8)
   await Promise.all(people.map((p) => p.end()))
+})
+
+test('滿了的時候，先等自己的連線，不去關別人的', async () => {
+  const budget = new Budget(2), config = { connectionString: TEST_URL, max: 4 }
+  const [a, b] = [createPool(config, budget), createPool(config, budget)]
+  let opened = 0
+  for (const p of [a, b]) { p.on('connect', () => { opened++ }); await p.query('select 1') }
+  for (let n = 0; n < 5; n++) for (const p of [a, b]) await Promise.all([1, 2, 3].map(() => p.query('select pg_sleep(0.005)')))
+  expect(opened).toBe(2)
+  // 正在用一條、又要另一條的，等一下就會去關別人閒置的，不會卡住。
+  const held = await a.connect()
+  expect((await a.query('select 1 as ok')).rows).toEqual([{ ok: 1 }])
+  held.release()
+  await Promise.all([a.end(), b.end()])
+})
+
+test('依資料庫允許的連線總數決定用幾條', () => {
+  expect([20, 100, 200, 1000].map(shareOf)).toEqual([12, 60, 120, 200])
 })
 
 test('連不上時說明原因，不會占住位置', async () => {
