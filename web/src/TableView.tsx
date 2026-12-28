@@ -4,9 +4,11 @@ import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
 import { Grid } from './Grid.tsx'
+import { ImportDialog } from './ImportDialog.tsx'
 import { go } from './place.ts'
 import { RecordPanel } from './RecordPanel.tsx'
 import { Toolbar } from './Toolbar.tsx'
+import { TrashDialog } from './TrashDialog.tsx'
 import { Popover } from './ui.tsx'
 
 const PAGE = 100
@@ -28,7 +30,7 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
   }
 }
 
-type Modal = { type: 'field'; field: Field | null } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' }
+type Modal = { type: 'field'; field: Field | null } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' }
 
 export function TableView({ db, table, view, tables, reload }: { db: string; table: Table; view?: View; tables: Table[]; reload: () => Promise<void> }) {
   const api = useApi()
@@ -42,6 +44,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState<{ row: Row | null } | null>(null)
+  const [deleted, setDeleted] = useState<{ label: string; trash: string } | null>(null)
   const [version, setVersion] = useState(0)
   const closeMenu = useCallback(() => setMenu(false), [])
 
@@ -95,22 +98,40 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const fields = table.fields.filter((f) => !config.hidden.includes(f.name) && !(f.primaryKey && f.readonly))
   const total = page?.total ?? 0
 
+  /** 匯出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
+  const exportCsv = () => {
+    api.exportCsv(table.name, config, search, fields.map((f) => f.name)).then((blob) => {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `${table.name}${view ? ` - ${view.name}` : ''}.csv`
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+    }, (e: Error) => setError(e.message))
+  }
+
+  const undoDelete = () => {
+    api.restore(table.name, deleted!.trash).then(() => { setDeleted(null); refresh() }, (e: Error) => setError(e.message))
+  }
+
   return (
     <>
       <header className="table-head">
         <div className="title">
           <h1 className="ellipsis">{table.name}</h1>
-          {(table.can.alter || view) && <div className="anchor">
+          <div className="anchor">
             <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
             {menu && (
               <Popover onClose={closeMenu} className="menu">
+                <button onClick={() => { setMenu(false); exportCsv() }}>匯出 CSV</button>
+                {table.can.insert && <button onClick={() => { setMenu(false); setModal({ type: 'import' }) }}>匯入 CSV</button>}
+                {table.can.delete && table.restorable && <button onClick={() => { setMenu(false); setModal({ type: 'trash' }) }}>最近刪除的資料</button>}
                 {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }}>重新命名表格</button>}
                 {view && <button onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }}>重新命名檢視</button>}
                 {view && <button onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }}>刪除檢視</button>}
                 {table.can.alter && <button className="danger-text" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }}>刪除表格</button>}
               </Popover>
             )}
-          </div>}
+          </div>
         </div>
         <div className="views" role="navigation" aria-label="檢視">
           <button aria-current={!view ? 'page' : undefined} onClick={() => go(db, table.name)}>全部資料</button>
@@ -130,13 +151,18 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
+      {deleted && (
+        <p className="banner info" role="status">已刪除「{deleted.label}」。<button className="link" onClick={undoDelete}>復原</button>
+          <button className="icon" aria-label="關閉訊息" onClick={() => setDeleted(null)}>✕</button></p>
+      )}
       <div className="content">
         {page && (
           <Grid table={table} fields={fields} rows={page.rows} offset={offset} onSave={saveCell}
             onOpen={(row) => setPanel({ row })} onAddRow={addRow}
             onAddField={() => setModal({ type: 'field', field: null })} onEditField={(field) => setModal({ type: 'field', field })} />
         )}
-        {panel && <RecordPanel key={panel.row?.id ?? 'new'} table={table} row={panel.row} onClose={() => setPanel(null)} onChanged={refresh} />}
+        {panel && <RecordPanel key={panel.row?.id ?? 'new'} table={table} row={panel.row} onClose={() => setPanel(null)} onChanged={refresh}
+          onDeleted={(label, trash) => setDeleted(trash ? { label, trash } : null)} />}
       </div>
       <footer className="status">
         <span>共 {total.toLocaleString()} 筆</span>
@@ -149,6 +175,8 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
         )}
       </footer>
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)} onDone={reload} />}
+      {modal?.type === 'import' && <ImportDialog table={table} onClose={() => setModal(null)} onDone={async () => refresh()} />}
+      {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} onRestored={() => { setDeleted(null); refresh() }} />}
       {modal?.type === 'renameTable' && (
         <NameDialog title="重新命名表格" action="儲存" initial={table.name} onClose={() => setModal(null)}
           onSubmit={async (name) => { const t = await api.renameTable(table.name, name); await reload(); go(db, t.name, view?.id) }} />

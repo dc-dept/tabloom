@@ -3,6 +3,7 @@ import type { Database, DatabaseContents, Me } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
 import { AddDatabaseDialog, CredentialsForm, MembersDialog, UsersDialog } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
+import { ImportDialog } from './ImportDialog.tsx'
 import { go, usePlace } from './place.ts'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { TableView } from './TableView.tsx'
@@ -30,7 +31,7 @@ export function App() {
   return <Workspace key={me.id} me={me} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'add' | 'members' | 'credentials' | 'rename' | 'remove' | 'users' | 'newTable'
+type Modal = 'add' | 'members' | 'credentials' | 'rename' | 'remove' | 'users' | 'newTable' | 'import'
 
 function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const place = usePlace()
@@ -97,6 +98,7 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
             ))}
           </ul>
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
+          {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 從 CSV 建立</button>}
           <div className="account">
             <span className="ellipsis hint" title={me.email}>{me.email}</span>
             {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
@@ -126,6 +128,7 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                   <h1>建立第一張表格</h1>
                   <p>每張表格都是 PostgreSQL 裡真正的資料表，其他工具也能直接使用。</p>
                   <button className="primary" onClick={() => setModal('newTable')}>新增表格</button>
+                  <button className="link" onClick={() => setModal('import')}>或從 CSV 檔案建立</button>
                 </>
               ) : (
                 <>
@@ -153,6 +156,7 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
             text={database!.owner ? '所有成員都會失去這個連線，保存的檢視與欄位設定也會刪除。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
             onConfirm={async () => { await account.removeDatabase(id!); go(''); await reloadDatabases() }} />
         )}
+        {modal === 'import' && <ImportDialog table={null} onClose={close} onDone={async (name) => { await reload(); go(id, name) }} />}
         {modal === 'newTable' && (
           <NameDialog title="新增表格" action="新增" onClose={close}
             onSubmit={async (name) => { const t = await api!.createTable(name); await reload(); go(id, t.name) }} />

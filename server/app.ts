@@ -1,18 +1,21 @@
 import { existsSync } from 'node:fs'
+import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import type { CellValue, DatabaseContents, EditableKind, Me, User, ViewConfig } from '../shared/types.ts'
+import type { CellValue, DatabaseContents, EditableKind, ImportResult, Me, User, ViewConfig } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { Catalog } from './catalog.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { transaction } from './db.ts'
 import { explainConnectError, explainPgError, UserError } from './errors.ts'
+import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { Meta } from './meta.ts'
 import * as rows from './rows.ts'
 import * as schemaOps from './schema.ts'
 import { ensureSettings } from './settings.ts'
+import { Trash } from './trash.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
 const name = { type: 'string', maxLength: 200 } as const
@@ -61,6 +64,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, logge
   await ensureSettings(pool)
   const auth = new Auth(pool)
   const databases = new Databases(pool, secret, databaseHosts)
+  const trash = new Trash(pool, secret)
+  await trash.purge()
+  const purge = setInterval(() => { trash.purge().catch(() => {}) }, 3_600_000).unref()
   const { hostname: publicHost, protocol } = new URL(url)
   const secure = protocol === 'https:'
 
@@ -68,7 +74,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, logge
   const app = Fastify({ logger, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
-  app.addHook('onClose', () => databases.close())
+  app.addHook('onClose', async () => { clearInterval(purge); await databases.close() })
 
   const sessionToken = (req: FastifyRequest) =>
     req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1)
@@ -265,11 +271,104 @@ export async function createApp({ pool, secret, url, databaseHosts = null, logge
   app.patch<{ Params: RowParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/tables/:table/rows/:id', { schema: { body: rowValues } },
     (req) => write(req, (tx, cat) => rows.updateRow(tx, cat, cat.table(req.params.table), req.params.id, req.body.values)))
 
+  // ---- 刪除與復原 ----
+
+  const trashOwner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
+
   app.delete<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id', async (req) => {
     const { target, cat } = await load(req)
-    await rows.deleteRow(target, cat, cat.table(req.params.table), req.params.id)
-    return {}
+    return trash.deleteRow(target, cat, cat.table(req.params.table), req.params.id, trashOwner(req))
   })
+
+  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {
+    const { target, cat } = await load(req)
+    return trash.list(target, cat, cat.table(req.params.table), trashOwner(req))
+  })
+
+  app.post<{ Params: TableParams & { trash: string } }>('/api/databases/:db/tables/:table/trash/:trash/restore',
+    { schema: { params: object({ db: name, table: name, trash: id }, ['db', 'table', 'trash']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      await trash.restore(target, cat, cat.table(req.params.table), req.params.trash, trashOwner(req))
+      return {}
+    })
+
+  // ---- CSV ----
+
+  // 沒有標明時區的時間，用使用者瀏覽器的時區解讀與輸出。
+  const useTimeZone = async (tx: pg.PoolClient, timeZone: string) => {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone })
+    } catch {
+      throw new UserError('不認得這個時區。')
+    }
+    await tx.query(`select set_config('timezone', $1, true)`, [timeZone])
+  }
+
+  app.post<{ Params: TableParams; Body: Omit<rows.RowQuery, 'limit' | 'offset'> & { fields: string[]; timeZone: string } }>(
+    '/api/databases/:db/tables/:table/export',
+    { schema: { body: object({ match, filters, sorts, search: str, fields: list(name, 2000), timeZone: name },
+      ['match', 'filters', 'sorts', 'search', 'fields', 'timeZone']) } },
+    async (req, reply) => {
+      const { target, cat } = await load(req)
+      const table = cat.table(req.params.table)
+      async function* csv() {
+        const tx = await target.connect()
+        let finished = false
+        try {
+          await tx.query('begin read only')
+          await useTimeZone(tx, req.body.timeZone)
+          yield* rows.exportCsv(tx, cat, table, req.body)
+          await tx.query('commit')
+          finished = true
+        } finally {
+          // 中途失敗或使用者取消時，直接關閉這條連線。
+          tx.release(!finished)
+        }
+      }
+      // 先取得第一段，查詢有錯時才能回傳正常的錯誤訊息。
+      const stream = csv()
+      const first = await stream.next()
+      return reply.type('text/csv; charset=utf-8').send(Readable.from((async function* () {
+        try {
+          if (!first.done) yield first.value
+          yield* stream
+        } finally {
+          await stream.return(undefined)
+        }
+      })()))
+    })
+
+  /** 檢查時真的執行一次再還原，連資料庫的限制條件都會驗到。 */
+  class DryRun extends Error {}
+  type ImportBody = { check: boolean; acceptLoss?: number; timeZone: string }
+  const runImport = async (req: DbRequest & { body: ImportBody }, run: (tx: pg.PoolClient, cat: Catalog) => Promise<ImportResult>) => {
+    let result: ImportResult | undefined
+    try {
+      await change(req, async (tx, cat) => {
+        await useTimeZone(tx, req.body.timeZone)
+        result = await run(tx, cat)
+        if (req.body.check) throw new DryRun()
+        if (result.blanked > (req.body.acceptLoss ?? 0)) throw new UserError(`有 ${result.blanked} 格的內容不符合欄位類型，請重新檢查。`, 409)
+      })
+    } catch (e) {
+      if (!(e instanceof DryRun)) throw e
+    }
+    return result!
+  }
+  const importBody = {
+    fields: list(name, 200), rows: list({ type: 'array', maxItems: 200, items: { type: 'string' } }, 50_000),
+    check: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 }, timeZone: name,
+  }
+  const bodyLimit = 40 * 1024 * 1024
+
+  app.post<{ Params: TableParams; Body: ImportRequest & ImportBody }>('/api/databases/:db/tables/:table/import',
+    { bodyLimit, schema: { body: object(importBody, ['fields', 'rows', 'check', 'timeZone']) } },
+    (req) => runImport(req, (tx, cat) => importRows(tx, cat, cat.table(req.params.table), req.body)))
+
+  app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
+    { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200) }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
+    (req) => runImport(req, (tx, cat) => importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta))))
 
   app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/backlinks', async (req) => {
     const { target, cat } = await load(req)

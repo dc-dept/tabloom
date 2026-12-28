@@ -52,6 +52,8 @@ export interface Table {
   views: View[]
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
+  /** 刪除一筆資料後可以復原。 */
+  restorable: boolean
 }
 
 export interface DatabaseContents { tables: Table[]; canCreateTables: boolean }
@@ -86,6 +88,11 @@ export interface Row {
 export interface RowPage { rows: Row[]; total: number }
 
 export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
+
+export interface DeletedRow { id: string; label: string | null; deletedAt: string }
+
+/** 匯入前檢查與匯入完成後的結果；blanked 是格式不符、會變成空白的格數。 */
+export interface ImportResult { table: string; rows: number; blanked: number; samples: { row: number; field: string; value: string }[] }
 
 export interface ConvertPreview { total: number; failing: number; samples: string[] }
 

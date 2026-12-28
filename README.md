@@ -37,6 +37,12 @@ npm run seed -- 你的email
 - 設定 `DATABASE_HOSTS`，否則使用者可以讓伺服器連線到內部網路的任何主機。
 - 公司自己的憑證機構用 `NODE_EXTRA_CA_CERTS` 指定，不必關閉憑證驗證。
 
+## 匯入、匯出與復原
+
+- 匯出的 CSV 就是畫面上的篩選、排序與欄位。可能被試算表當成公式的文字前面會加上 `'`，匯入時會還原。
+- 匯入可以建立新表格，或加到既有的表格；一次最多 50,000 筆、10 MB，支援 UTF-8 與 Big5。寫入前會先列出不符合欄位類型的內容，任何一筆違反資料庫的限制就全部不寫入。
+- 刪除的資料會用 `TABLOOM_SECRET` 加密，在設定資料庫保留 7 天，只有刪除的人能復原。刪除整個表格或欄位則無法復原。
+
 ## 測試
 
 ```sh
@@ -51,12 +57,15 @@ npm test
 | 路徑 | 內容 |
 | --- | --- |
 | `shared/types.ts` | 前後端共用的型別、各欄位類型可用的篩選條件 |
+| `shared/csv.ts` | CSV 的解析、輸出與欄位類型判斷 |
 | `server/auth.ts` | 登入、邀請、停用帳號 |
 | `server/databases.ts` | 資料庫連線、成員、加密保存的密碼 |
 | `server/meta.ts` | 每個資料庫的欄位顯示設定與檢視 |
 | `server/catalog.ts` | 從 PostgreSQL 系統目錄讀出表格、欄位、連結 |
 | `server/schema.ts` | 建立與修改表格、欄位；轉換類型 |
-| `server/rows.ts` | 查詢與修改資料 |
+| `server/rows.ts` | 查詢、修改與匯出資料 |
+| `server/import.ts` | 檢查並匯入 CSV |
+| `server/trash.ts` | 刪除與復原資料 |
 | `web/src/` | React 介面 |
 
 表格結構以使用者的 PostgreSQL 為準。它表達不了的設定（單選的選項、多行文字、檢視）存在 tabloom 自己的設定資料庫，不寫進使用者的資料庫。

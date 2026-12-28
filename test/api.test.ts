@@ -279,3 +279,116 @@ test('拒絕其他主機名稱與其他網站送來的請求', async () => {
   expect((await request({ host: 'localhost:3000', origin: 'https://evil.example' }, 'POST')).statusCode).toBe(403)
   expect((await request({ host: 'localhost:3000', origin: 'http://localhost:3000' }, 'POST')).statusCode).toBe(401)
 })
+
+const TZ = 'Asia/Taipei'
+const exportCsv = async (name: string, fields: string[], q: object = {}) => {
+  const { limit: _, offset: __, ...rest } = { ...all, ...q }
+  return app.inject({ method: 'POST', url: url('tables', name, 'export'), payload: { ...rest, fields, timeZone: TZ }, headers: { host: 'localhost:3000', cookie: owner } })
+}
+
+test('匯出依照篩選、排序與欄位，日期時間用使用者的時區', async () => {
+  await table('客戶')
+  await table('t', { name: '金額', kind: 'number' }, { name: '時間', kind: 'datetime' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '完成', kind: 'checkbox' })
+  const c = await add('客戶', { 名稱: '甲,公司' })
+  await add('t', { 名稱: '=1+1', 金額: '1200.50', 時間: '2026-12-28T03:00:00Z', 客戶: c.id, 完成: true })
+  await add('t', { 名稱: 'B', 金額: 5 })
+  const res = await exportCsv('t', ['名稱', '金額', '時間', '客戶', '完成'], { sorts: [{ field: '金額', desc: true }] })
+  expect(res.statusCode).toBe(200)
+  expect(res.body).toBe(`\uFEFF名稱,金額,時間,客戶,完成\r\n'=1+1,1200.50,2026-12-28 11:00:00,"甲,公司",TRUE\r\nB,5,,,\r\n`)
+  expect((await exportCsv('t', ['名稱'], { search: 'B' })).body).toBe('\uFEFF名稱\r\nB\r\n')
+  expect((await exportCsv('t', ['名稱'], { filters: [{ field: '金額', op: 'gt', value: 'x' }] })).statusCode).toBe(400)
+})
+
+test('匯出超過一批的資料時不會遺漏或重複', async () => {
+  await table('t')
+  await pool.query(`insert into ${SCHEMA}.t ("名稱") select i::text from generate_series(1, 2000) i`)
+  const lines = (await exportCsv('t', ['名稱'])).body.trim().split('\r\n').slice(1)
+  expect(lines).toEqual(Array.from({ length: 2000 }, (_, i) => String(i + 1)))
+})
+
+test('匯入既有表格：先檢查，同意後才寫入', async () => {
+  await table('客戶')
+  await table('t', { name: '金額', kind: 'number' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '級別', kind: 'select', options: ['高'] }, { name: '時間', kind: 'datetime' })
+  const c = await add('客戶', { 名稱: '甲' })
+  await add('客戶', { 名稱: '重複' })
+  await add('客戶', { 名稱: '重複' })
+  const body = {
+    fields: ['名稱', '金額', '客戶', '級別', '時間'], timeZone: TZ, check: true,
+    rows: [['A', '1,200', '甲', '高', '2026-12-28 11:00'], ['B', '很多', '重複', '中', '']],
+  }
+  const checked = await ok('POST', url('tables', 't', 'import'), body)
+  expect(checked).toMatchObject({ rows: 2, blanked: 3 })
+  expect(checked.samples[0]).toEqual({ row: 2, field: '金額', value: '很多' })
+  expect((await query('t')).total).toBe(0)
+  expect((await send('POST', url('tables', 't', 'import'), { ...body, check: false })).status).toBe(409)
+  expect((await query('t')).total).toBe(0)
+  await ok('POST', url('tables', 't', 'import'), { ...body, check: false, acceptLoss: 3 })
+  const page = await query('t')
+  expect(page.rows[0]!.values).toMatchObject({ 名稱: 'A', 金額: '1200', 客戶: c.id, 級別: '高' })
+  expect(new Date(page.rows[0]!.values['時間'] as string).toISOString()).toBe('2026-12-28T03:00:00.000Z')
+  expect(page.rows[1]!.values).toMatchObject({ 名稱: 'B', 金額: null, 客戶: null, 級別: null })
+})
+
+test('匯入違反資料庫限制時，全部不寫入', async () => {
+  await pool.query(`create table ${SCHEMA}.codes (code varchar(3) primary key, n int not null)`)
+  const send2 = (rows: string[][]) => send('POST', url('tables', 'codes', 'import'), { fields: ['code', 'n'], rows, check: true, timeZone: TZ })
+  expect((await send2([['a', '1'], ['a', '2']])).status).toBe(409)
+  expect((await send2([['a', 'x']])).body.error).toContain('「n」是必填欄位')
+  expect((await send2([['abcd', '1']])).status).toBe(400)
+  expect((await query('codes')).total).toBe(0)
+})
+
+test('從 CSV 建立新表格；只檢查時不留下任何東西', async () => {
+  const body = {
+    name: '匯入', fields: ['品名', '數量', '類別'], kinds: ['text', 'number', 'select'], timeZone: TZ,
+    rows: [['a', '1', 'X'], ['b', '2', 'Y'], ['c', '', 'X']],
+  }
+  expect(await ok('POST', url('import'), { ...body, check: true })).toEqual({ table: '匯入', rows: 3, blanked: 0, samples: [] })
+  expect(await tables()).toEqual([])
+  await ok('POST', url('import'), { ...body, check: false })
+  expect((await meta('匯入')).fields.map((f) => [f.name, f.kind, f.options])).toEqual([
+    ['id', 'number', undefined], ['品名', 'text', undefined], ['數量', 'number', undefined], ['類別', 'select', ['X', 'Y']],
+  ])
+  expect((await query('匯入')).rows.map((r) => r.values['品名'])).toEqual(['a', 'b', 'c'])
+})
+
+test('刪除後可以復原，連結也一起恢復，改名與刪欄位都不影響', async () => {
+  await table('客戶', { name: '額度', kind: 'number' }, { name: '備註', kind: 'text' })
+  await table('訂單', { name: '客戶', kind: 'link', linkTable: '客戶' })
+  const c = await add('客戶', { 名稱: '甲', 額度: '12345678901234567890.5', 備註: 'x' })
+  const other = await add('客戶', { 名稱: '乙' })
+  const [o1, o2] = [await add('訂單', { 名稱: 'O1', 客戶: c.id }), await add('訂單', { 名稱: 'O2', 客戶: c.id })]
+  const { trash } = await ok('DELETE', url('tables', '客戶', 'rows', c.id!))
+  await ok('PATCH', url('tables', '訂單', 'rows', o2.id!), { values: { 客戶: other.id } })
+  await ok('PATCH', url('tables', '客戶', 'fields', '額度'), { name: '信用額度' })
+  await ok('DELETE', url('tables', '客戶', 'fields', '備註'))
+  await ok('PATCH', url('tables', '客戶'), { name: '顧客' })
+
+  expect(await ok('GET', url('tables', '顧客', 'trash'))).toMatchObject([{ id: trash, label: '甲' }])
+  const { rows } = await pool.query('select payload from tabloom.trash where id = $1', [trash])
+  expect(rows[0].payload.includes('12345678901234567890')).toBe(false)
+
+  // 別人看不到，也不能復原。
+  const stranger = await signUp('stranger@example.com')
+  await ok('POST', url('members'), { email: 'stranger@example.com' })
+  await ok('PUT', url('credentials'), { username, password }, stranger)
+  expect(await ok('GET', url('tables', '顧客', 'trash'), undefined, stranger)).toEqual([])
+  expect((await send('POST', url('tables', '顧客', 'trash', trash, 'restore'), undefined, stranger)).status).toBe(404)
+
+  await ok('POST', url('tables', '顧客', 'trash', trash, 'restore'))
+  const back = (await query('顧客')).rows.find((r) => r.id === c.id)!
+  expect(back.values).toEqual({ id: c.id, 名稱: '甲', 信用額度: '12345678901234567890.5' })
+  const orders = await query('訂單')
+  expect(orders.rows.map((r) => [r.id, r.values['客戶']])).toEqual([[o1.id, c.id], [o2.id, other.id]])
+  expect((await send('POST', url('tables', '顧客', 'trash', trash, 'restore'))).status).toBe(404)
+})
+
+test('會連帶刪除其他資料的表格標示為無法復原；刪除失敗不留下紀錄', async () => {
+  await pool.query(`create table ${SCHEMA}.a (id int primary key, v text); create table ${SCHEMA}.b (id int primary key, a int references ${SCHEMA}.a on delete cascade);
+    create table ${SCHEMA}.c (id int primary key, v text); create table ${SCHEMA}.d (id int primary key, c int references ${SCHEMA}.c);
+    insert into ${SCHEMA}.a values (1, 'x'); insert into ${SCHEMA}.c values (1, 'x'); insert into ${SCHEMA}.d values (1, 1)`)
+  expect((await tables()).map((t) => [t.name, t.restorable])).toEqual([['a', false], ['b', true], ['c', true], ['d', true]])
+  expect(await ok('DELETE', url('tables', 'a', 'rows', '1'))).toEqual({ trash: null })
+  expect((await send('DELETE', url('tables', 'c', 'rows', '1'))).status).toBe(409)
+  expect(await ok('GET', url('tables', 'c', 'trash'))).toEqual([])
+})

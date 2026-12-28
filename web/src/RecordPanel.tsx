@@ -10,10 +10,11 @@ interface Props {
   row: Row | null
   onClose: () => void
   onChanged: () => void
+  onDeleted: (label: string, trash: string | null) => void
 }
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ table, row, onClose, onChanged }: Props) {
+export function RecordPanel({ table, row, onClose, onChanged, onDeleted }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>({})
   const [labels, setLabels] = useState<Record<string, string | null>>({})
@@ -78,9 +79,9 @@ export function RecordPanel({ table, row, onClose, onChanged }: Props) {
           {error && <p className="error" role="alert">{error}</p>}
           {confirming ? (
             <div className="actions">
-              <span>刪除後無法復原。</span>
+              <span>{table.restorable ? '7 天內可以復原。' : '刪除後無法復原。'}</span>
               <button onClick={() => setConfirming(false)}>取消</button>
-              <button className="danger" disabled={busy} onClick={() => run(() => api.remove(table.name, row!.id!))}>確定刪除</button>
+              <button className="danger" disabled={busy} onClick={() => run(async () => onDeleted(rowTitle(table.labelField, row!), (await api.remove(table.name, row!.id!)).trash))}>確定刪除</button>
             </div>
           ) : (
             <div className="actions">

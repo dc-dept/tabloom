@@ -24,6 +24,7 @@ interface ColumnRow {
   can_update: boolean
   can_delete: boolean
   can_alter: boolean
+  restorable: boolean
 }
 
 const COLUMNS = `
@@ -45,7 +46,11 @@ const COLUMNS = `
          has_any_column_privilege(c.oid, 'insert') as can_insert,
          has_any_column_privilege(c.oid, 'update') as can_update,
          has_table_privilege(c.oid, 'delete') as can_delete,
-         pg_has_role(c.relowner, 'usage') as can_alter
+         pg_has_role(c.relowner, 'usage') as can_alter,
+         -- 要能讀到整筆才存得完整；連帶刪除的其他資料與多欄位的連結則無法一起保留。
+         has_table_privilege(c.oid, 'select') and has_table_privilege(c.oid, 'insert') and not exists (
+           select from pg_constraint r where r.confrelid = c.oid and r.contype = 'f' and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1)
+         ) as restorable
     from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
     left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
@@ -89,7 +94,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     if (!table) {
       table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], can: {
         insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter,
-      } }
+      }, restorable: c.restorable }
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
       if (!table.primaryKey) table.can.insert = table.can.update = table.can.delete = false
       tables.set(c.table_name, table)
