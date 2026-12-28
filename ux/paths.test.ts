@@ -1941,6 +1941,15 @@ test('不知道在哪張表：找遍所有表格，看一筆再回來；結果�
     await bar.getByRole('button', { name: /狀態：進行中/ }).click()
     await page.getByText('共 60 筆').waitFor()
 
+    // 找到的內容在右邊看不到的欄位時，說出是哪一欄。
+    await world.pool.query(`alter table 客戶 add 欄一 text, add 欄二 text, add 欄三 text, add 欄四 text, add 欄五 text, add 欄六 text, add 存放處 text; update 客戶 set 存放處 = '四樓' where 名稱 = '山海精機'`)
+    await page.goto(world.origin); await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.getByLabel('搜尋這張表').fill('四樓')
+    await page.getByText('「四樓」在右邊的「存放處」。').waitFor()
+    await page.getByRole('button', { name: '移過去看' }).click()
+    await expect.poll(() => page.locator('.grid tbody mark').first().evaluate((m) => m.getBoundingClientRect().right < innerWidth)).toBe(true)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+
     // 在一張表裡找不到，可以直接改到所有表格找。
     await page.getByLabel('搜尋這張表').fill('安和診所')
     await page.getByLabel('搜尋這張表').fill('聯絡人 D')

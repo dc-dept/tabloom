@@ -35,6 +35,7 @@ import type { InviteStart } from './DatabaseDialogs.tsx'
 import { AskDialog, MyRowsDialog } from './AskDialog.tsx'
 import { CheckDialog, CheckedOn, isStale } from './CheckDialog.tsx'
 import { clockText, TeamsDialog } from './TeamsDialog.tsx'
+import { FarMatch } from './FarMatch.tsx'
 import { NarrowBar } from './NarrowBar.tsx'
 import { Toolbar, type Tool } from './Toolbar.tsx'
 import { RecentDialog } from './RecentDialog.tsx'
@@ -605,6 +606,7 @@ export function TableView({ onFind, me, onInvite, canCreate, start, db, manager,
       )}
       {!layout && !isForm && !fixing && !tool && page && <NarrowBar table={table} config={config} search={search} total={total} named={!!view && !dirty} idle={!gains.length || gainsHidden || !!view} version={version}
         onChange={(filters) => change({ ...config, match: 'all', filters })} />}
+      {!layout && !isForm && page && search.trim() && <FarMatch page={page} terms={searchTerms(search)} />}
       <div className="content" data-paper={paper ? layout?.paper : undefined} data-printing={paper || undefined}>
         {paper && <><style>{`@page { size: A4 ${layout!.paper}; margin: 12mm; }`}</style><div className="report-head"><h1>{table.name}：{view!.name}</h1><p>{[new Date().toLocaleDateString('zh-TW'), narrowed].filter(Boolean).join('　')}</p></div></>}
         {layout && (layout.free !== undefined || by && layout.kinds.includes(by.kind) ? (
