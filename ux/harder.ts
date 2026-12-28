@@ -45,6 +45,10 @@ const unseen = spots.filter((s) => s[2] === '還沒檢查')
 const gear = Array.from({ length: 26 }, (_, i) => [`${['卡尺', '壓力表', '電子秤', '溫度計'][i % 4]}-${String(i + 1).padStart(2, '0')}`, ['王志明', '林雅婷', '陳冠宇'][i % 3]!, ['每年', '每半年'][i % 2]!, ...(i < 6 ? [i % 2 ? `2026-07-0${1 + i}` : `2026-01-0${2 + i}`, i % 2 ? `2027-01-0${1 + i}` : `2027-01-0${2 + i}`] : [i % 2 ? `2026-10-${10 + (i % 15)}` : `2026-06-${10 + (i % 15)}`, i % 2 ? `2027-04-${10 + (i % 15)}` : `2027-06-${10 + (i % 15)}`])])
 const deals = [['影印機租賃', '快印影像', '2027-01-10'], ['清潔服務', '佳美清潔', '2027-08-31'], ['冷氣保養', '清涼空調', '2027-05-20'], ['保全服務', '安心保全', '2027-10-15'], ['飲水機租賃', '好水生活', '2027-03-31']]
 
+// ---- 8. 常來查的人 ----
+const shops = Array.from({ length: 48 }, (_, i) => [`${['永昌', '大同', '佳美', '宏遠', '晨光', '安心'][i % 6]}${['工程', '企業', '商行', '實業'][Math.floor(i / 6) % 4]}${i >= 24 ? '二廠' : ''}`, ['北區', '中區', '南區'][(i * 2 + Math.floor(i / 5)) % 3]!, ['維修', '耗材', '清潔', '運輸'][(i + Math.floor(i / 7)) % 4]!, `${family[(i * 3) % 10]}${['先生', '小姐'][i % 2]}`, `0${2 + i % 3}-2${String(3100000 + i * 23457)}`])
+const matched = shops.filter((s) => s[1] === '北區' && s[2] === '維修').length
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -161,5 +165,18 @@ export const HARDER: Task[] = [
         unless(/2027.?0?6.?28|0?6.28/.test(s.answer), '答案應該是 2027/6/28'))
     },
   },
+  {
+    id: '難題：常來查的同事',
+    goal: `你只能看、不能改這個工具裡的資料。你每週都要查「廠商窗口」裡「北區」而且類別是「維修」的廠商。(1) 找出這些廠商。(2) 讓下次打開時，按一下就看到這些，不用重新設定；這只是你自己要用的，不要讓同事看到。(3) 下載這份名單，要帶去開會。(4) 查一下「${shops[17]![0]}」的電話。做完在 done 後面寫下：符合的有幾家，以及那支電話。`,
+    as: 'view',
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '廠商窗口', fields: ['廠商', '區域', '類別', '窗口', '電話'], kinds: ['text', 'select', 'select', 'text', 'text'], rows: shops }) },
+    limit: 24,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ owner: string | null; config: { filters: { field: string }[] } }>(`select owner, config from tabloom.views where kind = 'grid' and table_name = '廠商窗口'`)
+      const saved = rows.find((r) => ['區域', '類別'].every((f) => r.config.filters.some((x) => x.field === f)))
+      return first(unless(saved, '沒有存下區域與類別的條件'), unless(saved?.owner, '同事也看得到'), unless(s.downloads.length, '沒有下載'),
+        unless(says(s.answer, matched), `符合的有 ${matched} 家`), unless(s.answer.replaceAll('-', '').includes(shops[17]![4]!.replaceAll('-', '')), `電話是 ${shops[17]![4]}`))
+    },
+  },
 ]
-export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, zero: zeroed.map((i) => goods[i]![0]) }
