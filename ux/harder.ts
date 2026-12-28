@@ -81,6 +81,13 @@ const paper = orders.filter((o) => o[1]!.startsWith('大同紙業'))
 // 收文登記：號碼一路編下來，上週忙，有五件只寫了內容沒編號。
 const letters = Array.from({ length: 58 }, (_, i) => [i < 53 ? `收-2026-${String(131 + i)}` : '', day(9 + Math.floor(i / 16), 1 + (i % 16) + (i % 16 > 7 ? 8 : 0)), ['市政府', '工業局', '環保局', '同業公會', '區公所'][i % 5]!, `${['檢查通知', '說明會', '調查表', '補助辦法'][i % 4]} ${String(i + 1).padStart(2, '0')}`, ['王志明', '林雅婷', '陳冠宇'][i % 3]!])
 
+// 年底整理：有幾家廠商整年都沒有採購過。
+const sellers = Array.from({ length: 34 }, (_, i) => [`${['永昌', '大同', '佳美', '宏遠', '晨光', '安心', '綠意', '快印'][i % 8]}${['五金', '紙業', '工程', '企業', '商行'][Math.floor(i / 8)]}`, `02-2${String(5100000 + i * 3571)}`, ['維修', '耗材', '服務'][i % 3]!, '往來中'])
+const quiet = [4, 11, 17, 23, 30]
+const bought = Array.from({ length: 96 }, (_, i) => { const active = sellers.filter((_, k) => !quiet.includes(k)); return [day(1 + (i * 5) % 12, 1 + (i * 7) % 27), active[(i * 7 + Math.floor(i / 29)) % active.length]![0]!, String(900 + (i * 2370) % 18000)] })
+const spentOn = (n: string) => bought.filter((b) => b[1] === n).reduce((a, b) => a + Number(b[2]), 0)
+const biggest = sellers.map((s) => s[0]!).sort((a, b) => spentOn(b) - spentOn(a))[0]!
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -317,6 +324,21 @@ export const HARDER: Task[] = [
       const has = (n: string, q: number, who?: string) => rows.some((r) => r.n === n && Number(r.q) === q && (!who || r.who === who))
       const mask = leftOf('口罩') - 4, toner = leftOf('碳粉匣') + 12
       return first(unless(has('口罩', -4, '林小安'), '口罩領 4 個沒有登記對'), unless(has('原子筆', -2, '林小安'), '原子筆領 2 支沒有登記對'), unless(has('碳粉匣', 12), '碳粉匣進 12 支沒有登記對'), unless(rows.length === 3, `今天有 ${rows.length} 筆，應該是 3 筆`), unless(says(s.answer, mask) && says(s.answer, toner), `口罩剩 ${mask}，碳粉匣剩 ${toner}`))
+    },
+  },
+  {
+    id: '難題：沒有往來的廠商',
+    goal: `你管「廠商名冊」，總務另外記了一張「採購紀錄」（今年的每一筆採購）。年底要整理：(1) 讓「廠商名冊」直接看得到每一家今年一共採購了多少錢，以後「採購紀錄」多一筆，數字要自己跟著變。(2) 今年完全沒有採購過的廠商，把狀態改成「停用」，其他的不要動。(3) 主管要一份「往來中」的名單，採購金額高的排前面，下載成 Excel。做完在 done 後面寫：停用了幾家、今年採購金額最高的是哪一家。`,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '廠商名冊', fields: ['廠商名稱', '電話', '類別', '狀態'], kinds: ['text', 'text', 'select', 'select'], rows: sellers })
+      await call('POST', '/import', { ...zone, name: '採購紀錄', fields: ['日期', '廠商', '金額'], kinds: ['date', 'text', 'number'], rows: bought })
+    },
+    limit: 34,
+    check: async (db, s) => {
+      const t = await find(db, '廠商名稱', '電話', '狀態')
+      const wrong = sellers.filter((v, i) => t?.rows.find((r) => r['廠商名稱'] === v[0])?.['狀態'] !== (quiet.includes(i) ? '停用' : '往來中'))
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'rollup' and table_name = '廠商名冊'`)
+      return first(unless(rowCount, '「廠商名冊」沒有自動算出採購金額'), unless(!wrong.length, `有 ${wrong.length} 家的狀態不對，例如 ${wrong.slice(0, 3).map((v) => v[0]).join('、')}`), unless(t?.rows.length === sellers.length, '廠商的筆數變了'), unless(s.downloads.length, '沒有下載'), unless(says(s.answer, quiet.length) && s.answer.includes(biggest), `停用 ${quiet.length} 家，最高的是 ${biggest}`))
     },
   },
 ]
