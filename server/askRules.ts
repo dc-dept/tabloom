@@ -1698,14 +1698,14 @@ async function readPair(db: Db, cat: Catalog, tables: Table[], question: string,
 /** 「PR-115 是幾公克」「VM-660 換成公分是多少」：答案要換成別的單位。 */
 async function readUnit(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding | null> {
   const names = Object.keys(UNITS).filter((u) => UNITS[u]![0] !== 'b').sort((a, b) => b.length - a.length).join('|')
-  const said = new RegExp(`(?:換算?|轉)(?:成|為)\\s*(${names})(?:的?話)?\\s*(?:是|有|等於|大概|約)*\\s*(?:多少|幾(?:${names})?)?|(?:幾|多少)(?:個)?\\s*(${names})`, 'i').exec(question)
+  const said = new RegExp(`(?:換算?|轉|寫)(?:成|為)\\s*(${names})(?:的?話)?\\s*(?:是|有|等於|大概|約)*\\s*(?:多少|幾(?:${names})?)?|(?:幾|多少)(?:個)?\\s*(${names})`, 'i').exec(question)
   const unit = said?.[1] ?? said?.[2]
   if (!unit || new RegExp(`\\d\\s*(?:${names})(?:以[上下內]|到)`, 'i').test(question)) return null
   const found = tables.flatMap((table) => plainNumbers(table).map((f) => ({ table, f, rate: unitRate(f.name, unit) })).filter((x) => x.rate !== null))
   if (found.length !== 1 || found[0]!.rate === 1) return null
   const { table, f } = found[0]!, base = nameParts(f.name).base
   // 「是 43 吋，換算成公分」：前面說的是表格上的值。
-  const text = question.replace(said![0], ' ').replace(/(?:是|有)?\s*\d+(?:\.\d+)?\s*(?:吋|公斤)[,，\s]*$/, '').replace(new RegExp(`${escape(base)}|(?:總共)?(?:的)?(?:淨|總)?重(?!點)量?|(?:一[台支個])?(?:是|有)?\\s*(?:的)?(?:螢幕)?\\s*[?？]?\\s*$`, 'g'), ' ').replace(/(?:一[台支個]|的|是|有)*[\s,，?？]*$/, '')
+  const text = question.replace(said![0], ' ').replace(/(?:是|有)?\s*\d+(?:\.\d+)?\s*(?:吋|公斤)[,，\s]*$/, '').replace(new RegExp(`${escape(base)}|(?:總共)?(?:的)?(?:淨|總|多)?重(?!點)量?|大概|大約|要?自己搬(?:上車)?|(?:一[台支個])?(?:是|有)?\\s*(?:的)?(?:螢幕)?\\s*[?？]?\\s*$`, 'g'), ' ').replace(/(?:一[台支個]|的|是|有)*[\s,，?？]*$/, '')
   const average = /平均/.test(text), code = /[a-z]{2,}-?\d{2,}/gi
   if (average ? code.test(question) : (question.match(code) ?? []).length !== 1 || /最|總|加起來|\d\s*[台支]/.test(question)) return null
   const read = tidy(await readSentence(db, cat, [table], average ? `${text}${base}多少` : `${text.trim()}`, clock), [table], text)
@@ -1724,13 +1724,13 @@ const backFrom = (period: string) => period.replace(/(?<![上下])半年/, '6 �
 async function readLinked(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding | null> {
   const bare = '沒下過單'
   // 「下半年（7 月 1 號到今天）」：括號裡說的才是準確的期間。
-  const until = String.raw`(?:就是)?\d+\s*月\s*\d+\s*[號日]\s*(?:到|至)\s*(?:今天|現在|目前)`
-  question = question.replace(new RegExp(`${PERIOD}\\s*[(（]\\s*(${until})\\s*[)）]`), (_, p: string) => p.replace('就是', ''))
+  const until = String.raw`(?:就是)?\d+\s*月(?:\s*\d+\s*[號日])?\s*(?:(?:到|至)\s*(?:今天|現在|目前)|起)`
+  question = question.replace(new RegExp(`${PERIOD}(?:到今天|到現在)?\\s*[(（]\\s*(${until})\\s*[)）]`), (_, p: string) => p.replace('就是', ''))
     .replace(new RegExp(`${PERIOD}([^,，。]*沒[^,，。]*)[,，]\\s*(${until})(?=[,，。]|$)`), (_, rest: string, p: string) => `${p.replace('就是', '')}${rest}`)
     // 「從來沒有出過貨的客戶，也就是沒有任何已出貨訂單」：後面那句說得比較清楚。
     .replace(new RegExp(`(?:從來|最近|${PERIOD}|都|\\s)*(?:沒有?|沒人)(?:人)?(?:下|出|買|賣|訂)過?(?:單|貨)?([^,，。]*)[,，]\\s*(?:也)?就是((?:${PERIOD})?\\s*(?:都)?沒有(?:任何)?[^,，。]*?)(?:的)?(訂單|單子?)(?=[,，。]|$)`), (_, rest: string, clear: string, end: string) => `${clear}的${end}${/^的/.test(rest) ? rest : rest && `的${rest}`}`)
     .replace(/[,，]?\s*(?:從來?)?沒(?:有)?(?:下|買|賣|訂)過?(?:單)?的(?:也|都)(?:要)?算(?:進[來去]|在內)?/, '')
-    .replace(/沒有新的?(?:訂單|單子?)/, '沒下單').replace(/(買過[^,，。、\s沒但卻可而]{1,3}\s*[^,，。、\s沒但卻可而]{0,10}?)[,，、\s]*(?=(?:從來?)?沒(?:有)?買過)/, '$1但')
+    .replace(/的(?=是?哪[幾些]?家(?:[?？,，]|$))/, '的客戶').replace(/沒有新的?(?:訂單|單子?)/, '沒下單').replace(/(買過[^,，。、\s沒但卻可而]{1,3}\s*[^,，。、\s沒但卻可而]{0,10}?)[,，、\s]*(?=(?:從來?)?沒(?:有)?買過)/, '$1但')
     .replace(/(?<=[買訂拿]過?)\s+(?=[a-z]{2,}-?\d)/gi, '').replace(/狀態(?:是|為)?(?=[^,，。]*算)/, '').replace(/算數/, '算').replace(/只有(?=[^,，。]*算(?:[,，。?？\s]|$))/, '只算').replace(/(只算[^,，。]*?)(?:才|的)?算(?=[,，。?？\s]|$)/, '$1')
   // 「沒有已下單或已出貨的單」：說的是這兩種才算。
   const kinds = /沒有(?:任何)?((?:已[^,，。的沒或和跟、訂單]{1,2}單?|報價中)(?:(?:或是?|和|跟|、)(?:已[^,，。的沒或和跟、訂單]{1,2}單?|報價中))*)(?:的)?(?:訂單|單子?)/.exec(question)
@@ -1754,7 +1754,7 @@ async function readLinked(db: Db, cat: Catalog, tables: Table[], question: strin
 
   question = question.replace(/光是(?=已)/, '')
   // 「已下單的量加起來比庫存多的型號」「庫存不夠出已下單的有哪些型號」
-  question = question.replace(/不夠出(?:貨)?[?？,，\s]+(?:拿|用)庫存跟(?:狀態)?(?:是)?([^,，。]{2,6}?)(?:的)?(?:總)?(?:數量|量)(?:來)?比/, '不夠出$1')
+  question = question.replace(/不夠出(?:貨)?[?？,，\s]+(?:拿|用|跟)(?:庫存跟)?(?:狀態)?(?:是)?(已下單|[^,，。]{2,6}?)(?:的)?(?:總)?(?:數量|數|量)(?:加總|合計)?(?:來)?比(?:就好)?(?:[,，][^,，]*(?:報價|取消|出貨)[^,，]*(?:先?不管|不算|不扣))?/, '不夠出$1')
   if (/庫存/.test(question) && /已下單/.test(question)) question = question.replace(/[(（][^()（）]*(?:報價|取消|已出貨)[^()（）]*(?:不算|不要算|不用扣|先?不管)[)）]/, '')
   const more = /(?:的)?(?:訂單|訂購)?(?:的)?(?:總)?(?:數量|台數|量)(?:全部)?(?:加起來|加總|合計|總共|總和)?(?:已經|就|都|還)?(?:比|超過|大於|多於|高於)(?:現有|目前|現在)?(?:的)?(?:庫存|存貨|現貨)(?:量)?(?:還)?(?:要)?(?:多|高|大)?/.exec(question)
   const short = more ? null : /(?:庫存|存貨|現貨)(?:量)?(?:不夠|不足以|撐不住|(?:比|小於|少於|低於)(?=[^,，。]*(?:已|訂)))(?:出貨?|支應|應付|交貨?)?(?:給)?/.exec(question)
@@ -1777,11 +1777,11 @@ async function readLinked(db: Db, cat: Catalog, tables: Table[], question: strin
 
   // 「PR-330 的庫存扣掉已下單的還剩多少」「已下單的比庫存多幾台」「每個型號已下單的是庫存的幾倍」
   const spoken = question
-  question = translate(question, tables.find((x) => plainNumbers(x).some((f) => /庫存|存貨|現貨/.test(f.name))) ?? tables[0]!, cat.tables).replace(/[,，(（]\s*[^,，。(（]*(?:報價|取消|已出貨)[^,，。(（]*(?:不用扣|不要扣|先?不管|不要算|不算)[)）]?/, '')
+  question = translate(question, tables.find((x) => plainNumbers(x).some((f) => /庫存|存貨|現貨/.test(f.name))) ?? tables[0]!, cat.tables).replace(/[,，(（?？]\s*[^,，。(（?？]*(?:報價|取消|已出貨)[^,，。(（]*(?:不用扣|不要扣|先?不扣|先?不管|不要算|別算|不用算|不算)(?:進去)?[)）]?/, '')
   const cover = /庫存(?:量)?(?:是|為|有)[^,，。]{0,12}(?:量|數量|台數|訂單)?的?(?:幾|多少)倍/.test(question)
   const times = cover || /庫存(?:量)?的?(?:幾|多少)倍/.test(question)
-  const over = !times && /庫存[^,，。]{0,10}還差(?:幾|多少)|庫存(?:量)?不夠[^,，。]{0,12}[,，]?\s*還?(?:缺|差)(?:幾|多少)|(?:減|扣掉?)(?:掉|去)?庫存|比(?:現在|現有|目前)?(?:的)?庫存(?:還)?多(?:出|了)?(?:幾|多少)/.test(question)
-  const remain = !times && !over && /庫存[^,，。]{0,8}(?:扣掉?|減掉?|減去)|(?:出掉|出完|出貨)[^庫]{0,8}庫存[^,，。]{0,4}剩|(?:出掉|出完|交完)\s*已[^,，。]{0,8}剩(?:下)?(?:幾|多少)/.test(question)
+  const over = !times && /庫存[^,，。]{0,10}還差(?:幾|多少)|庫存(?:量)?不夠[^,，。]{0,12}[,，]?\s*還?(?:缺|差)(?:幾|多少)|(?:減|扣掉?)(?:掉|去)?庫存|比(?:現在|現有|目前)?(?:的)?庫存(?:還)?多(?:出|了)?(?:幾|多少)|庫存(?:量)?比[,，\s]*還?(?:缺|差|少|不夠)(?:了)?(?:幾|多少)|超過(?:現有|目前|現在)?(?:的)?庫存(?:量)?(?:了)?(?:幾|多少)|庫存(?:量)?(?:還)?(?:要|得|需要)補(?:幾|多少)|庫存(?:量)?夠不夠[^,，?？]{0,12}[?？,，\s]*(?:還)?(?:缺|差)(?:幾|多少)/.test(question)
+  const remain = !times && !over && /扣掉[^,，]{0,6}已[^,，。]{0,10}[,，\s]*庫存(?:還|會)?剩|已[^,，。]{0,8}(?:出掉|出完)[^,，。]{0,6}(?:庫存|架上)(?:還|會)?(?:有|剩)(?:下)?(?:幾|多少)|庫存[^,，。]{0,8}(?:扣掉?|減掉?|減去)|(?:出掉|出完|出貨)[^庫]{0,8}庫存[^,，。]{0,4}剩|(?:出掉|出完|交完)\s*已[^,，。]{0,8}剩(?:下)?(?:幾|多少)/.test(question)
   if (times || over || remain) for (const table of tables) for (const { table: source, field: link } of cat.incomingLinks(table.name)) {
     const stock = plainNumbers(table).filter((f) => /庫存|存貨|現貨/.test(f.name)), amount = plainNumbers(source).filter((f) => /數量|台數/.test(f.name))
     if (stock.length !== 1 || amount.length !== 1 || !tables.includes(source) || link.kind !== 'link' || !table.labelField) continue
@@ -1817,6 +1817,16 @@ async function readLinked(db: Db, cat: Catalog, tables: Table[], question: strin
     scope.wide = !!also
   }
 
+  // 「PR-445 跟 PR-550 都有買過的客戶」：兩樣都要有，不是其中一樣。
+  const both = /(?:^|[\s,，]|客戶|人|家|誰)\s*([^\s,，。、哪]{2,8}?)\s*(?:跟|和|與|、)\s*([^\s,，。、]{2,8}?)\s*(?:這?兩[種個樣款]|兩者)?都(?:有)?(?:買|訂)過(?:的)?/.exec(question)
+  if (both) {
+    const start = both.index + both[0].indexOf(both[1]!)
+    const head = question.slice(0, start), tail = question.slice(both.index + both[0].length)
+    const shape = await skeleton(/客戶/.test(tail) ? `${head}${bare}的${tail}` : `${head}${bare}${tail}`)
+    const [a, b] = shape ? [await only(shape.source, both[1]!), await only(shape.source, both[2]!)] : []
+    if (shape && a?.length === 1 && b?.length === 1) return { ...shape.found, filters: [...[a, b].map((where) => ({ field: shape.source.name, from: shape.from, op: 'isTrue' as const, where: [...where, ...scope.filters] })), ...shape.rest] }
+  }
+
   const verb = '(?:下過?單|開過?單|下過?訂單|訂過?|買過?|拿過?|採購過?|成交過?|交易過?|出過(?:貨)?|訂單|單)'
   const not = new RegExp(`(${PERIOD})?\\s*(?:都|完全|一直|到現在|到今天|也|就|卻|從來|從|根本)*(?:還)?(?<!有)(?:沒有?|未)(?:再|任何|有|人|跟我們|跟我|向我們)*(?:${verb}(?:過)?([^,，。的\\s?？嗎]{0,12}))?`, 'g')
   const asked = question
@@ -1849,11 +1859,19 @@ export async function readQuestion(db: Db, cat: Catalog, tables: Table[], questi
   // 算到幾位、寫得多精確只是格式。
   question = question.replace(/[兩三四五六]大類(?=產品|商品|的|平均)/, '每類').replace(/(?:整間|整個|全)公司(?=現在|目前|的?庫存)/, '').replace(/[,，、]?\s*(?:百分比)?(?:四捨五入|取|保留|算)*(?:到)?(?:小數(?:點)?(?:後)?\s*[一二兩三\d]\s*位|精確到元|要精確到元)/g, '').replace(/今年度/g, '今年')
   // 「2 萬 5」「3 台斤」先換成一般的寫法。
-  question = question.replace(/(\d+)\s*([萬千])\s*(\d)(?!\s*[\d萬千百.])/g, '$1.$3$2').replace(/(\d+(?:\.\d+)?)\s*台斤/g, (_, n: string) => `${Number((Number(n) * 0.6).toFixed(4))} 公斤`)
+  question = question.replace(/(\d+)\s*([萬千])\s*(\d)(?!\s*[\d萬千百.])/g, '$1.$3$2')
+  question = question
+    // 「14 吋以下，含 14 吋」「一樣多的都列」「用下單日看」「什麼狀態都算」：原本就是這樣算的。
+    .replace(/((\d+)\s*(\S{1,2}?)以[上下內][^,，(（]*)[,，(（]\s*(?:有?包?含|包括)\s*\2\s*\3(?:的|也算|也可以)?[)）]?/, '$1')
+    .replace(/[,，]\s*(?:一樣|同樣)[多少高低重輕大小貴便宜]+的(?:都|也|一起)(?:要)?列(?:出來)?/, '').replace(/[,，]\s*(?:都)?(?:用|以|照|看)下單日期?(?:來)?(?:看|算|為準)?(?=[,，。?？]|$)/, '')
+    .replace(/[,，]\s*(?:不管|不論|任何)[^,，]{0,6}狀態[^,，]*(?:都算|都可以|都要)[^,，]{0,4}/, '')
+    .replace(/(\d+)\s*月[\s、,，]*(\d+)\s*月[\s、,，和跟]*(\d+)\s*月(?=\s*(?:每個?月|各))/, (w, a: string, b: string, c: string) => (Number(b) === Number(a) + 1 && Number(c) === Number(b) + 1 ? `${a}月到${c}月` : w))
+    .replace(/^(?:會議|開會|簡報|活動)要用(?=\S)/, '')
   // 「1 公斤算 2.2 磅」只是在說怎麼換算。
   const asWritten = question
   const ratio = String.raw`(?:公斤|公克|kg|g|磅|台斤|公噸|公分|cm|公釐|mm|公尺|英?吋)`
-  question = question.replace(new RegExp(`[,，、\\s]*[(（]?(?:一|1)\\s*(${ratio})\\s*(?:算|用|以|是|等於|約|=|＝)*\\s*[\\d.]+\\s*(?!\\1)(${ratio})(?:來?算)?(?:就好)?[)）]?(?=[\\s,，。、)）?？]|$)`, 'gi'), '')
+  question = question.replace(new RegExp(`[,，、\\s]*[(（]?(?:一|1)\\s*(${ratio})\\s*(?:算|用|以|是|等於|約|=|＝)*\\s*[\\d.]+\\s*(?!\\1)(${ratio})(?:來?算)?(?:就好)?[)）]?(?=[\\s,，。、)）?？]|$)`, 'gi'), '').replace(/[,，(（\s]+(?:一|1)\s*吋\s*(?:用|以|算|是)\s*2\.54\s*(?:來)?算?[)）]?/, '')
+  question = question.replace(/(\d+(?:\.\d+)?)\s*台斤/g, (_, n: string) => `${Number((Number(n) * 0.6).toFixed(4))} 公斤`)
   const given = new RegExp(`(?:一|1)\\s*(${ratio})\\s*(?:算|用|以|是|等於|約|=|＝)*\\s*([\\d.]+)\\s*(?!\\1)(${ratio})`, 'i').exec(asWritten)
   const changed = await readUnit(db, cat, tables, question, clock)
   // 自己說了怎麼換算就照他的，不用標準的。

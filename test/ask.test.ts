@@ -144,6 +144,12 @@ test('連過來的資料要符合條件：沒買過、這一季沒下單、合�
   for (const q of ['第四季（10 月 1 號到今天）沒下單的客戶，報價中的不算下單', '哪些客戶 10 月 1 號到今天沒有已下單或已出貨的訂單', '10 月 1 號到今天沒下單的客戶有誰，已下單跟已出貨才算，沒買過的也算進來']) {
     const a = await ask(q); expect([a.rows.map((r) => r.id), a.unsure], q).toEqual([idle, []])
   }
+  // 兩樣都買過，不是買過其中一樣。
+  expect(await list('哪些客戶 R1 跟 PR-330 都有買過')).toEqual(['小河'])
+  expect(await list('哪些客戶 R1 跟 S1 都有買過')).toEqual([''])
+  // 模型把「最近 30 天」寫成 within 時，不能把更早的也算進來。
+  reply = { content: JSON.stringify({ table: '訂單', filters: [{ field: '下單日', op: 'within', value: '30' }] }) }
+  expect((await ask('最近 30 天的訂單', { clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } }, smart)).rows.map((r) => r.values['單號']).sort()).toEqual(['A2', 'A5'])
   // 看不懂的條件要說出來，不能當成從來沒下過單。
   expect((await list('沒買過會發光的客戶')).length).toBeGreaterThan(1)
   expect(await list('5 磅以下的商品')).toEqual(['R1'])
