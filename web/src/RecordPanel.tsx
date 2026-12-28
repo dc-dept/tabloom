@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { usePhone } from './phone.ts'
 import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
@@ -21,6 +21,8 @@ interface Props {
   /** 新增時先填好的內容。 */
   preset?: Record<string, CellValue>
   presetLabels?: Record<string, string | null>
+  /** 接著編的號碼，新增時先填好。 */
+  serial?: { field: string; value: string }
   /** 傳給同事的連結。 */
   link: (row: Row) => string
   onClose: () => void
@@ -44,9 +46,9 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ order, manager, table, row, preset, presetLabels, onClose, onSave, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
+export function RecordPanel({ order, manager, table, row, preset, serial, presetLabels, onClose, onSave, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
   const api = useApi()
-  const [draft, setDraft] = useState<Record<string, CellValue>>(preset ?? {})
+  const [draft, setDraft] = useState<Record<string, CellValue>>({ ...(serial && { [serial.field]: serial.value }), ...preset })
   const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   /** 正在替這一筆新增哪張表的資料。 */
@@ -57,10 +59,18 @@ export function RecordPanel({ order, manager, table, row, preset, presetLabels, 
   const [copied, setCopied] = useState(false)
   const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
-  const dirty = Object.keys(draft).length > 0
+  // 編到幾號更新了，還沒動過的號碼就跟著換。
+  const shown = useRef(serial?.value)
+  useEffect(() => {
+    const was = shown.current
+    shown.current = serial?.value
+    if (serial && !row) setDraft((now) => ((now[serial.field] ?? undefined) === was ? { ...now, [serial.field]: serial.value } : now))
+  }, [serial?.field, serial?.value])
+  const numbered = (name: string) => !!serial && !row && name === serial.field && draft[name] === serial.value
+  const dirty = Object.keys(draft).some((n) => !numbered(n))
   // 新增時游標先停在第一格；手機不要，免得鍵盤一開就蓋住畫面。
   const phone = usePhone()
-  const first = row || phone ? undefined : (order ?? table.fields).find((f) => !f.readonly)
+  const first = row || phone ? undefined : (order ?? table.fields).find((f) => !f.readonly && f.name !== serial?.field)
 
   const [version, setVersion] = useState(0)
   useEffect(() => {
@@ -133,6 +143,7 @@ export function RecordPanel({ order, manager, table, row, preset, presetLabels, 
                       setDraft((now) => ({ ...now, [f.name]: v }))
                       if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
+              {numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
               {canEdit && isInOut(table, f, tables) && (() => {
                 const now = String(f.name in draft ? draft[f.name] ?? '' : row?.values[f.name] ?? '').trim(), out = now.startsWith('-')
                 return (

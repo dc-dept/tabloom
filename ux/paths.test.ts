@@ -2338,3 +2338,48 @@ test('拿掉還有人在用的選項時，接著問要換成哪一個', { timeou
     await world.close()
   }
 })
+
+test('接著編號：漏掉的一次補上，新增時先填好下一號，再製的也有自己的號碼', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：收文登記')!
+  await task.before!(world.call, world.pool)
+  const codes = async () => (await world.pool.query(`select "收文號" as c from public."收文登記" order by id desc limit 3`)).rows.map((r) => r.c)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('收文登記', { exact: true }).click()
+    await page.getByText('有 5 筆還沒有「收文號」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-serial.png` })
+    await page.getByRole('button', { name: '接著編：收-2026-184 到 收-2026-188' }).click()
+    await page.getByText('已編好 5 筆的「收文號」').waitFor()
+    const panel = page.locator('.panel')
+    const pick = async (label: string, value: string) => { await panel.getByLabel(label).click(); await panel.locator('.choices li', { hasText: value }).first().click() }
+    const add = async (from: string, title: string, who: string) => {
+      await page.getByRole('button', { name: '新增一筆' }).first().click()
+      await panel.getByText('接著上一筆編的，可以改').waitFor()
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-serial2.png` })
+      await panel.getByLabel('收文日期').fill('2026-12-28')
+      await pick('來文單位', from)
+      await panel.getByLabel('主旨').fill(title)
+      await pick('承辦人', who)
+      await panel.getByRole('button', { name: '新增', exact: true }).click()
+    }
+    await add('環保局', '廢棄物申報說明', '林雅婷')
+    await expect.poll(codes).toEqual(['收-2026-189', '收-2026-188', '收-2026-187'])
+    await panel.waitFor({ state: 'detached' })
+    // 填到一半，同事也新增了一筆。
+    await page.getByRole('button', { name: '新增一筆' }).first().click()
+    await expect.poll(() => panel.getByLabel('收文號').inputValue()).toBe('收-2026-190')
+    await world.pool.query(`insert into public."收文登記" ("收文號", "主旨") values ('收-2026-190', '同事登記的')`)
+    await panel.getByLabel('主旨').fill('道路施工通知')
+    await panel.getByRole('button', { name: '新增', exact: true }).click()
+    await page.getByText('收-2026-190 剛被同事用掉了，這一筆是 收-2026-191').waitFor()
+    expect((await codes())[0]).toBe('收-2026-191')
+    await page.locator('.grid').getByText('道路施工通知').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '再製' }).or(page.getByRole('button', { name: '再製' })).first().click()
+    await expect.poll(async () => (await codes())[0]).toBe('收-2026-192')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

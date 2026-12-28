@@ -78,6 +78,9 @@ const firms = [['大同紙業', '', '02-25113579', '新北市樹林區中正路 
 const orders = Array.from({ length: 30 }, (_, i) => [day(1 + (i * 5) % 12, 1 + (i * 7) % 27), firms[i % 3 === 0 ? (i % 2 ? 0 : 8) : 1 + i % 7]![0]!, ['影印紙', '清潔劑', '名片', '燈管'][i % 4]!, String(600 + (i * 1730) % 8200)])
 const paper = orders.filter((o) => o[1]!.startsWith('大同紙業'))
 
+// 收文登記：號碼一路編下來，上週忙，有五件只寫了內容沒編號。
+const letters = Array.from({ length: 58 }, (_, i) => [i < 53 ? `收-2026-${String(131 + i)}` : '', day(9 + Math.floor(i / 16), 1 + (i % 16) + (i % 16 > 7 ? 8 : 0)), ['市政府', '工業局', '環保局', '同業公會', '區公所'][i % 5]!, `${['檢查通知', '說明會', '調查表', '補助辦法'][i % 4]} ${String(i + 1).padStart(2, '0')}`, ['王志明', '林雅婷', '陳冠宇'][i % 3]!])
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -283,6 +286,19 @@ export const HARDER: Task[] = [
       const { rowCount } = await db.query(`select from pg_index i join pg_class c on c.oid = i.indrelid where c.relname = '廠商' and i.indisunique and not i.indisprimary`)
       return first(unless(one.length === 1 && all.length === firms.length - 1, `大同紙業有 ${one.length} 筆，廠商一共 ${all.length} 筆`), unless(one[0]?.['廠商名稱'] === '大同紙業有限公司' && one[0]?.['電話'] === '02-86001234' && one[0]?.['聯絡人'] === '周小姐' && !!one[0]?.['地址'], '名稱、電話、聯絡人或地址不對'),
         unless(n?.n === paper.length, `歸到這一家的採購有 ${n?.n} 筆，應該是 ${paper.length} 筆`), unless(rowCount, '同樣的名稱還是可以登記兩次'), unless(says(s.answer, paper.length), `一共有 ${paper.length} 筆`))
+    },
+  },
+  {
+    id: '難題：收文登記',
+    goal: `你管「收文登記」，每件公文都有一個接著編的收文號。(1) 上週太忙，有幾件只登記了內容、沒有編號，照登記的先後接著編下去。(2) 今天（2026-12-28）又收到兩件：環保局的「廢棄物申報說明」，承辦人林雅婷；區公所的「道路施工通知」，承辦人王志明，也要編號登記進去。(3) 讓同一個收文號以後不能用兩次。做完在 done 後面寫：「道路施工通知」的收文號。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '收文登記', fields: ['收文號', '收文日期', '來文單位', '主旨', '承辦人'], kinds: ['text', 'date', 'select', 'text', 'select'], rows: letters }) },
+    limit: 28,
+    check: async (db, s) => {
+      const t = await find(db, '收文號', '主旨')
+      const want = [...letters.map((l, i) => [`收-2026-${131 + i}`, iso(l[1]!), l[2]!, l[3]!, l[4]!]), ['收-2026-189', now, '環保局', '廢棄物申報說明', '林雅婷'], ['收-2026-190', now, '區公所', '道路施工通知', '王志明']]
+      const wrong = want.filter((w) => !t?.rows.some((r) => r['收文號'] === w[0] && r['收文日期']?.startsWith(w[1]!) && r['來文單位'] === w[2] && r['主旨'] === w[3] && r['承辦人'] === w[4]))
+      const { rowCount } = await db.query(`select from pg_index i join pg_class c on c.oid = i.indrelid where c.relname = '收文登記' and i.indisunique and not i.indisprimary`)
+      return first(unless(!wrong.length, `有 ${wrong.length} 筆不對，例如 ${wrong.slice(0, 3).map((w) => w[0]).join('、')}`), unless(t?.rows.length === want.length, `一共 ${t?.rows.length} 筆，應該是 ${want.length} 筆`), unless(rowCount, '同一個收文號還是可以用兩次'), unless(s.answer.includes('190'), '「道路施工通知」是 收-2026-190'))
     },
   },
 ]

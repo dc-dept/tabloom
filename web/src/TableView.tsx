@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { MAX_CHANGES, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
+import { MAX_CHANGES, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined } from './Advice.tsx'
-import { CHANGED, useApi } from './api.ts'
+import { CHANGED, clock, useApi } from './api.ts'
 import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
@@ -24,6 +24,7 @@ import { usePrinting } from './printing.ts'
 import { withChart } from './Overview.tsx'
 import { NextDialog } from './NextDialog.tsx'
 import { doneText, repeating } from './next.ts'
+import { codeAt, isSerialName, serialOf, type Serial } from './serial.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { newFilter } from './Filters.tsx'
 import { go, linkTo, tableHref } from './place.ts'
@@ -186,6 +187,24 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const looking = JSON.stringify({ match, filters, search })
   useEffect(() => { setChecked(new Set()); setFar([]) }, [looking])
 
+  /** 接著編的號碼：新增時先填好，漏掉的可以一次補上。只看得到部分資料的人不知道編到幾號，就不猜。 */
+  const [serial, setSerial] = useState<{ field: string; code: Serial; blanks: Row[] } | null>(null)
+  const coded = !layout && !isForm && table.can.insert && table.primaryKey && !table.limit ? table.fields.find((f) => f.kind === 'text' && !f.readonly && !f.primaryKey && isSerialName(f.name))?.name : undefined
+  const readSerial = useCallback(async () => {
+    if (!coded) return null
+    const ask = (filters: Filter[], desc: boolean, limit: number) => api.query(table.name, { match: 'all', filters, sorts: [{ field: table.primaryKey!, desc }], search: '', offset: 0, limit })
+    const [used, empty] = await Promise.all([ask([{ field: coded, op: 'notEmpty' }], true, 200), ask([{ field: coded, op: 'empty' }], false, 500)])
+    const code = serialOf(used.rows.map((r) => String(r.values[coded])), clock().today)
+    // 比較早的資料用過這個號碼，就是看錯規律了。
+    if (!code || (await ask([{ field: coded, op: 'is', value: codeAt(code) }], true, 1)).total > 0) return null
+    return { field: coded, code, blanks: empty.rows.filter((r) => Object.entries(r.values).some(([n, v]) => n !== table.primaryKey && v !== null && v !== false && v !== '')) }
+  }, [api, table.name, table.primaryKey, coded])
+  useEffect(() => {
+    let live = true
+    readSerial().catch(() => null).then((found) => { if (live) setSerial(found) })
+    return () => { live = false }
+  }, [readSerial, version])
+
   const queue = useRef({ last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
 
   // 改了一格只重算合計，不重新排列，資料才不會在編輯時跳走。
@@ -285,8 +304,12 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
 
   const saveCell = (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => {
     setError('')
-    const values = { [field.name]: value }
     if (!row) {
+      const values: Record<string, CellValue> = { [field.name]: value }
+      if (serial && serial.field !== field.name) {
+        values[serial.field] = codeAt(serial.code)
+        setSerial({ ...serial, code: { ...serial.code, next: serial.code.next + 1 } })
+      }
       const key = `new-${Math.random()}`
       setPage((p) => p && { ...p, rows: [...p.rows, { id: null, key, values, labels: { [field.name]: label ?? null } }], total: p.total + 1, items: p.items + 1 })
       return enqueue(key, false, async () => {
@@ -297,6 +320,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         return created
       })
     }
+    const values = { [field.name]: value }
     const key = row.key ?? row.id!
     setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r
       : { ...r, values: { ...r.values, ...values }, labels: { ...r.labels, [field.name]: label ?? null } })) })
@@ -401,10 +425,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   // 救得回來就直接刪，救不回來才要先確認。
   const askRemove = (rows: Row[]) => { if (table.restorable) remove(rows).catch(fail); else setConfirming(rows) }
 
-  const duplicate = (row: Row) => {
+  const duplicate = async (row: Row) => {
+    // 再製的這一筆要有自己的號碼，不能和原來的一樣。
+    const latest = await readSerial().catch(() => null)
     // 不能重複的內容先留白，不然一定存不進去。
     const blank = new Set(table.rules.flatMap((r) => (r.kind === 'unique' ? r.fields.slice(-1) : [r.start, r.end])))
     const copy = Object.fromEntries(table.fields.filter((f) => !f.readonly && !f.primaryKey && !blank.has(f.name)).map((f) => [f.name, row.values[f.name] ?? null]))
+    if (latest) { copy[latest.field] = codeAt(latest.code); blank.delete(latest.field) }
     api.insert(table.name, copy).then((created) => { history.record({ remove: [created.id!] }); say(`已再製「${rowTitle(table.labelField, row)}」，放在最後面${blank.size ? `；${[...blank].map((n) => `「${n}」`).join('、')}不能重複，先留白` : ''}`); refresh() }, fail)
   }
 
@@ -645,6 +672,14 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           <button className="primary" onClick={() => { setFixing(null); setDraft(null); setModal({ type: 'rules', ...fixing }) }}>改好了，繼續設定</button>
           <button className="link" onClick={() => { setFixing(null); setDraft(null) }}>先不設定，看全部資料</button></p>
       )}
+      {serial && serial.blanks.length > 0 && table.can.update && !dirty && !tool && (
+        <p className="tip">有 {serial.blanks.length} 筆還沒有「{serial.field}」。<button className="link" onClick={() => {
+          const { field, code, blanks } = serial
+          history.apply({ update: blanks.map((r, i) => ({ id: r.id!, values: { [field]: codeAt(code, i) }, expect: { [field]: r.values[field] ?? null } })) }).then(() => {
+            say(`已編好 ${blanks.length} 筆的「${field}」`); refresh()
+          }, fail)
+        }}>接著編：{codeAt(serial.code)}{serial.blanks.length > 1 && ` 到 ${codeAt(serial.code, serial.blanks.length - 1)}`}</button></p>
+      )}
       {mine.length > 0 && (
         <p className="banner" role="status">請確認你在這裡的資料還對不對，有 {mine.length} 筆。<button className="primary" onClick={() => setModal({ type: 'myRows' })}>看我的資料</button></p>
       )}
@@ -734,7 +769,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         )}
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
-          <RecordPanel order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} serial={!panel.row && serial ? { field: serial.field, value: codeAt(serial.code) } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
             onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }], revive: true }).then(({ rows: [row] }) => { setPanel((p) => p && row ? { ...p, row } : p); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               let twin: Awaited<ReturnType<typeof findTwin>> = null
@@ -749,6 +784,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
                 else twin = await findTwin(rows[0]!, Object.keys(values)).catch(() => null)
               }
               else {
+                // 填寫的這段時間同事可能也新增了一筆，存之前再看一次編到幾號。
+                const given = serial && values[serial.field] === codeAt(serial.code) ? codeAt(serial.code) : null
+                const latest = given && await readSerial().catch(() => null)
+                if (latest) values = { ...values, [latest.field]: codeAt(latest.code) }
+                const moved = latest && codeAt(latest.code) !== given ? `。${given} 剛被同事用掉了，這一筆是 ${codeAt(latest.code)}` : ''
                 const created = await api.insert(table.name, values)
                 history.record({ remove: [created.id!] })
                 setFresh(created.id)
@@ -756,7 +796,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
                 if (!layout && !cards && !sorts.length && !group && !search.trim() && !filters.length) setOffset(Math.floor(items / PAGE) * PAGE)
                 refresh()
                 const hidden = !layout && (filters.length > 0 || search.trim()) && !(await api.query(table.name, { match, filters, within: [{ field: table.primaryKey!, op: 'is', value: created.id! }], sorts: [], search, offset: 0, limit: 1 }).then((p) => p.total > 0, () => true))
-                return say(`已新增「${rowTitle(table.labelField, created)}」${hidden ? '。它不符合目前的篩選或搜尋，所以沒有列出來' : ''}`)
+                return say(`已新增「${rowTitle(table.labelField, created)}」${moved}${hidden ? '。它不符合目前的篩選或搜尋，所以沒有列出來' : ''}`)
               }
               refresh()
               // 從大家的回覆打開的：改好就結案，回到名單繼續下一位。
