@@ -265,7 +265,9 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
       history.record(result.undo)
       const added = result.undo?.remove?.length ?? 0
       say([added && `新增了 ${added} 筆`, ids.length && `修改了 ${ids.length} 筆`].filter(Boolean).join('，') || '沒有可以貼上的內容')
-      if (result.rejected) setError(`有 ${result.rejected} 格和欄位類型不符，沒有貼上，例如${result.samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
+      const listed = result.samples.find((x) => table.fields.some((f) => f.name === x.field && f.linkTable))
+      if (listed) setError(`有 ${result.rejected} 格沒有貼上，例如「${table.fields.find((f) => f.name === listed.field)!.linkTable}」裡對不到「${listed.value}」。改用左邊的「＋ 貼上資料」，可以把新的名稱一起加進去。`)
+      else if (result.rejected) setError(`有 ${result.rejected} 格和欄位類型不符，沒有貼上，例如${result.samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
       refresh()
     }, fail)
   }
