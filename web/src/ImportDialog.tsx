@@ -170,7 +170,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
               </select>
             </label>
             <Preview header={file.header} rows={file.rows} />
-            <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...dated?.notes ?? [], ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind)))]}
+            <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...dated?.notes ?? [], ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind, !!table)))]}
               keep={options.keep} disabled={busy} onKeep={(keep) => reread(sheet!.data, { ...options, keep })} />
             {!table && <fieldset className="plain" disabled={busy || !!checked}>{doubts.note}</fieldset>}
             <div className="mapping">
