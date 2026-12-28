@@ -156,4 +156,14 @@ export const TASKS: Task[] = [
       return !file ? '沒有下載檔案' : unless(['山海精機', '日日選物', '青田學苑'].every((n) => file.text.includes(n)) && !file.text.includes('安和診所'), '檔案內容不是合作中的客戶')
     },
   },
+  {
+    id: '看進度',
+    goal: '主管想看每個「專案」目前做到哪裡，希望像便利貼一樣，依狀態分成一欄一欄。做出這樣的畫面，並且存起來之後都能看。接著「會員系統更新」已經開始做了，在這個畫面上把它從規劃中改成進行中。',
+    limit: 7,
+    async check(db) {
+      const v = await one<{ by: string }>(db, `select config ->> 'by' as by from tabloom.views where kind = 'kanban' and table_name = '專案'`)
+      const row = await one<{ v: string }>(db, `select "狀態" as v from public."專案" where "名稱" = '會員系統更新'`)
+      return unless(v?.by === '狀態', '沒有依狀態分欄的看板') ?? unless(row?.v === '進行中', '會員系統更新不是進行中')
+    },
+  },
 ]

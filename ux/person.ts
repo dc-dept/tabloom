@@ -31,6 +31,7 @@ export class Person {
 
   async click(target: string | Locator) { this.steps++; await this.#find(target).click() }
   async doubleClick(target: string | Locator) { this.steps++; await this.#find(target).dblclick() }
+  async drag(from: Locator, to: Locator) { this.steps++; await from.dragTo(to) }
   async type(text: string) { this.steps++; await typeText(this.page, text) }
   async press(key: string) { this.steps++; await this.page.keyboard.press(key) }
   /** 在標有名稱的欄位輸入；要先點進去，所以算兩步。 */

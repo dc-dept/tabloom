@@ -57,6 +57,7 @@ export async function ensureSettings(db: Db) {
       name text not null,
       config jsonb not null
     );
+    alter table tabloom.views add column if not exists kind text not null default 'grid';
     create index if not exists views_table on tabloom.views (database_id, table_name);
     create table if not exists tabloom.trash (
       id bigint generated always as identity primary key,

@@ -5,7 +5,7 @@ import { AddDatabaseDialog, CredentialsForm, MembersDialog, UsersDialog } from '
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
-import { go, usePlace } from './place.ts'
+import { go, lastView, rememberView, usePlace } from './place.ts'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { TableView } from './TableView.tsx'
 import { Dialog, Logo, Popover } from './ui.tsx'
@@ -67,6 +67,8 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const current = contents?.db === id && ready ? contents : null
   const table = current?.tables.find((t) => t.name === place.table) ?? current?.tables[0]
   const view = table?.views.find((v) => v.id === place.view)
+  // 網址裡有寫表格時才算是看過，剛登入停在第一張表不算。
+  useEffect(() => { if (id && table && place.table === table.name) rememberView(id, table.name, view?.id) }, [id, table?.name, place.table, view?.id])
   const choose = (m: Modal) => { setMenu(false); setModal(m) }
 
   return (
@@ -94,7 +96,7 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table ? 'page' : undefined} onClick={() => go(id, t.name)}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table ? 'page' : undefined} onClick={() => go(id, t.name, lastView(id!, t.name))}>{t.name}</button>
               </li>
             ))}
           </ul>

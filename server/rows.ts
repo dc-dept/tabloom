@@ -91,6 +91,8 @@ export interface RowQuery {
   filters: Filter[]
   sorts: Sort[]
   search: string
+  /** 版面自己的條件，例如看板的某一欄；一定要符合，不受 match 影響。 */
+  within?: Filter[]
   limit: number
   offset: number
 }
@@ -100,7 +102,7 @@ type Selection = Omit<RowQuery, 'limit' | 'offset'>
 function selection(cat: Catalog, table: Table, q: Selection) {
   const params = new Params()
   const conditions = q.filters.map((f) => filterSql(cat, table, f, params)).filter((c) => c !== null)
-  const where: string[] = []
+  const where = (q.within ?? []).map((f) => filterSql(cat, table, f, params)).filter((c) => c !== null)
   if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
   if (q.search) {
     const pattern = params.add(likePattern(q.search))

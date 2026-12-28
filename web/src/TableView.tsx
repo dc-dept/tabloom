@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emptyConfig, type CellValue, type ChangeResult, type Field, type Row, type RowPage, type Table, type View, type ViewConfig } from '../../shared/types.ts'
+import { emptyConfig, type CellValue, type ChangeResult, type Field, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
@@ -7,6 +7,9 @@ import { rowTitle } from './format.ts'
 import { Grid } from './Grid.tsx'
 import { useHistory } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
+import type { Layout } from './layout.ts'
+import { LAYOUTS } from './layouts.ts'
+import { NewViewDialog } from './NewViewDialog.tsx'
 import { go } from './place.ts'
 import { RecordPanel } from './RecordPanel.tsx'
 import { Toolbar } from './Toolbar.tsx'
@@ -17,7 +20,7 @@ import { AddOption } from './ValueInput.tsx'
 const PAGE = 100
 
 const same = (a: ViewConfig, b: ViewConfig) =>
-  a.match === b.match && ['filters', 'sorts', 'hidden'].every((k) => {
+  a.match === b.match && a.by === b.by && ['filters', 'sorts', 'hidden'].every((k) => {
     const key = k as 'filters' | 'sorts' | 'hidden'
     return JSON.stringify(a[key]) === JSON.stringify(b[key])
   })
@@ -30,10 +33,11 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
     filters: config.filters.filter((f) => known(f.field)).map(({ field, op, value }) => ({ field, op, value })),
     sorts: config.sorts.filter((s) => known(s.field)).map(({ field, desc }) => ({ field, desc })),
     hidden: config.hidden.filter(known),
+    ...(config.by && known(config.by) && { by: config.by }),
   }
 }
 
-type Modal = { type: 'field'; field: Field | null } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' }
+type Modal = { type: 'field'; field: Field | null } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' }
 
 export function TableView({ db, table, view, tables, reload }: { db: string; table: Table; view?: View; tables: Table[]; reload: () => Promise<void> }) {
   const api = useApi()
@@ -46,21 +50,26 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const [error, setError] = useState('')
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
-  const [panel, setPanel] = useState<{ row: Row | null } | null>(null)
+  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue> } | null>(null)
   const [notice, setNotice] = useState<{ text: string; undo: boolean } | null>(null)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const history = useHistory(db, table.name)
   const [version, setVersion] = useState(0)
+  const [adding, setAdding] = useState(false)
+  const closeAdding = useCallback(() => setAdding(false), [])
+  const layout = LAYOUTS[view?.kind ?? 'grid']
   const closeMenu = useCallback(() => setMenu(false), [])
 
   const config = draft ? clean(draft, table) : saved
   const dirty = draft !== null && !same(config, saved)
   const refresh = () => setVersion((v) => v + 1)
-  const queryKey = JSON.stringify({ ...config, hidden: [], search, offset })
+  const { match, filters, sorts } = config
+  const queryKey = JSON.stringify({ match, filters, sorts, search, offset })
 
   const first = useRef(true)
   useEffect(() => {
+    if (layout) return
     const abort = new AbortController()
     const timer = setTimeout(() => {
       api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE }, abort.signal).then(
@@ -75,7 +84,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
     first.current = false
     return () => { clearTimeout(timer); abort.abort() }
     // table 物件在每次重新載入結構後都會更新，藉此重新取得資料。
-  }, [api, table, queryKey, version])
+  }, [api, table, layout, queryKey, version])
 
   const fail = (e: Error) => { setError(e.message); refresh() }
   const say = (text: string, undo = true) => setNotice({ text, undo })
@@ -202,13 +211,14 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
       a.href = URL.createObjectURL(blob)
       a.download = `${table.name}${view ? ` - ${view.name}` : ''}.csv`
       a.click()
-      say(`已下載「${a.download}」，共 ${total.toLocaleString()} 筆，可以用 Excel 打開`, false)
+      say(`已下載「${a.download}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}，可以用 Excel 打開`, false)
       setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
     }, (e: Error) => setError(e.message))
   }
 
   // 有必填欄位時要一次填好，不能從空白的一列開始。
   const needsForm = table.fields.some((f) => f.required)
+  const by = table.fields.find((f) => f.name === config.by)
   const lastPage = offset + PAGE >= total
 
   return (
@@ -235,6 +245,18 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           {table.views.map((v) => (
             <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}>{v.name}</button>
           ))}
+          <div className="anchor">
+            <button className="link" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板與其他檢視</button>
+            {adding && (
+              <Popover onClose={closeAdding} className="layouts">
+                <p className="hint">同一份資料，換個方式看。</p>
+                {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).map(([kind, l]) => (
+                  <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong>{l.label}</strong><span className="hint">{l.hint}</span></button>
+                ))}
+                <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong>表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
+              </Popover>
+            )}
+          </div>
           {dirty && (
             <span className="draft">
               這樣的畫面要常用嗎？
@@ -244,12 +266,19 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             </span>
           )}
         </div>
-        <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />
+        <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
       <div className="content">
-        {page && (
+        {layout && (by && layout.kinds.includes(by.kind) ? (
+          <AddOption value={table.can.alter ? addOption : null}>
+            <layout.component table={table} by={by} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
+              onOpen={(row) => setPanel({ row })} onAdd={(preset) => setPanel({ row: null, preset })}
+              onChange={(row, values, done) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); refresh() }, fail)} />
+          </AddOption>
+        ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位已經不能用了</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
+        {!layout && page && (
           <AddOption value={table.can.alter ? addOption : null}>
             <Grid table={table} fields={fields} rows={page.rows} offset={offset} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
@@ -258,7 +287,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           </AddOption>
         )}
         {panel && (
-          <RecordPanel key={panel.row?.id ?? 'new'} table={table} row={panel.row} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel key={panel.row?.id ?? 'new'} table={table} row={panel.row} preset={panel.preset} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
             onSave={async (values) => {
               if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
               else history.record({ remove: [(await api.insert(table.name, values)).id!] })
@@ -271,8 +300,8 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           <span className="selected-rows" role="status">已選取 {checked.size} 筆
             <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
-        ) : <span>共 {total.toLocaleString()} 筆</span>}
-        {table.can.insert && (needsForm || !lastPage) && (
+        ) : page && <span>共 {total.toLocaleString()} 筆</span>}
+        {!layout && table.can.insert && (needsForm || !lastPage) && (
           <button className="link" onClick={() => (needsForm ? setPanel({ row: null }) : setOffset(Math.floor(total / PAGE) * PAGE))}>＋ 新增一筆</button>
         )}
         {total > PAGE && (
@@ -298,16 +327,20 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
         <NameDialog title="重新命名表格" action="儲存" initial={table.name} onClose={() => setModal(null)}
           onSubmit={async (name) => { const t = await api.renameTable(table.name, name); await reload(); go(db, t.name, view?.id) }} />
       )}
+      {modal?.type === 'layout' && (
+        <NewViewDialog table={table} kind={modal.kind} config={config} onClose={() => setModal(null)}
+          onCreated={async (id) => { await reload(); go(db, table.name, id) }} />
+      )}
       {modal?.type === 'newView' && (
         <NameDialog title="存成一個檢視" action="儲存" hint="存好後會出現在表格名稱下面，之後點一下就能看到。其他成員也看得到。" onClose={() => setModal(null)}
-          onSubmit={async (name) => { const v = await api.createView(table.name, name, config); await reload(); go(db, table.name, v.id) }} />
+          onSubmit={async (name) => { const v = await api.createView(table.name, 'grid', name, config); await reload(); go(db, table.name, v.id) }} />
       )}
       {modal?.type === 'renameView' && (
         <NameDialog title="重新命名檢視" action="儲存" initial={view!.name} onClose={() => setModal(null)}
           onSubmit={async (name) => { await api.updateView(view!.id, { name }); await reload() }} />
       )}
       {modal?.type === 'deleteView' && (
-        <ConfirmDialog title={`刪除檢視「${view!.name}」？`} text="只會刪除這組篩選與排序，資料不受影響。" action="刪除檢視" onClose={() => setModal(null)}
+        <ConfirmDialog title={`刪除檢視「${view!.name}」？`} text="只會刪除這個畫面設定，資料不受影響。" action="刪除檢視" onClose={() => setModal(null)}
           onConfirm={async () => { await api.deleteView(view!.id); go(db, table.name); await reload() }} />
       )}
       {modal?.type === 'deleteTable' && (
