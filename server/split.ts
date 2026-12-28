@@ -176,7 +176,7 @@ export async function splitTable(tx: pg.PoolClient, cat: Catalog, table: Table, 
 }
 
 /** 每張表只看前幾筆，用來提示哪裡可能值得拆開；實際的數字由 previewSplit 算。 */
-const SCAN = 3000
+const SCAN = 10_000
 
 export async function suggestSplits(db: Db, cat: Catalog): Promise<SplitSuggestion[]> {
   const found: SplitSuggestion[] = []

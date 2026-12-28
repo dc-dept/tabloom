@@ -87,7 +87,7 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
               return (
                 <label className="toggle" key={f.name}>
                   <input type="checkbox" checked={fields.includes(f.name)} onChange={(e) => { touched.current = true; setChosen(e.target.checked ? [...fields, f.name] : fields.filter((x) => x !== f.name)) }} />
-                  <span>{f.name}{n !== undefined && <span className="hint">{n ? `有 ${n.toLocaleString()} 個「${by}」前後寫得不一樣` : '目前都一樣'}</span>}</span>
+                  <span>{f.name}{n !== undefined && <span className="hint">{!n ? '目前都一樣' : fields.includes(f.name) ? `有 ${n.toLocaleString()} 個「${by}」的內容不一致` : '不一定一樣'}</span>}</span>
                 </label>
               )
             })}
@@ -113,7 +113,7 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
               <div className="notice warn" role="status">
                 <strong>有 {ready.lost.toLocaleString()} 處內容會消失</strong>
                 {ready.conflicts.length > 0 && <>
-                  <p>同一個「{by}」只能留一種寫法，會留下最常出現的。想留別的，請先取消，回到表格改好再拆。</p>
+                  <p>同一個「{by}」只能留一種寫法，會留下最常出現的。留錯了，拆開後到「{title || '新的表'}」改一次就好。</p>
                   <ul className="clashes">{ready.conflicts.map((c) => (
                     <li key={`${c.by}/${c.field}`}><strong>{c.by}</strong>
                       <span>{c.field}留下「{c.choices[0]!.value}」（{c.choices[0]!.count} 筆），捨棄{c.choices.slice(1, 5).map((x) => `「${x.value}」（${x.count} 筆）`).join('、')}{c.choices.length > 5 && '等'}</span></li>
@@ -121,7 +121,11 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
                 {ready.orphans > 0 && <p>有 {ready.orphans.toLocaleString()} 筆沒有填「{by}」，它們的{quoted(columns.slice(1))}搬不過去。</p>}
               </div>
             )}
-            {preview.groups > 0 && <p className="hint">看得到「{table.name}」的同事，也看得到新的表。拆開後不能按「復原」退回；這幾欄以前的修改紀錄不再顯示，之前刪除的資料救回來時也不會有這幾欄的內容。直接連線讀這張表的其他程式要跟著調整。</p>}
+            {preview.groups > 0 && <ul className="hint split-notes">
+              <li>看得到「{table.name}」的同事，也看得到新的表。</li>
+              <li>拆開後不能按「復原」退回。這幾欄以前的修改紀錄不再顯示，之前刪除的資料救回來時也不會有這幾欄。</li>
+              <li>如果有報表之類的程式直接讀「{table.name}」，它的設定也要跟著改。</li>
+            </ul>}
           </>
         )}
         {(error || shown?.error) && <p className="error" role="alert">{error || shown?.error}</p>}

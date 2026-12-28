@@ -549,6 +549,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .alone { display: flex; flex-wrap: wrap; gap: 8px; }
 .split-fields .toggle { align-items: flex-start; }
 .split-fields .hint { margin-left: 8px; }
+.split-notes { padding-left: 18px; list-style: disc; }
 .split-result { display: grid; gap: 8px; }
 .split-result .scroll { overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
 .split-result table { width: 100%; border-collapse: collapse; }
