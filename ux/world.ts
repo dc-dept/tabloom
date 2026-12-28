@@ -99,6 +99,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
     })
     if (!first) await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
     const page = await context.newPage()
+    // 畫面自己壞掉時整頁空白，把原因留在測試紀錄裡。
+    page.on('pageerror', (e) => console.error(e.stack))
     await page.goto(origin)
     await page.locator('.grid, .cards, .welcome').waitFor()
     return page

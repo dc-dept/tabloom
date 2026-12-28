@@ -2096,6 +2096,15 @@ test('不知道在哪張表：找遍所有表格，看一筆再回來；結果�
     await expect.poll(() => page.locator('.grid tbody mark').first().evaluate((m) => m.getBoundingClientRect().right < innerWidth)).toBe(true)
     await page.locator('.sidebar').getByText('專案', { exact: true }).click()
 
+    // 建議才讀到一半又打了別的字，畫面不能壞掉。
+    await page.evaluate(() => {
+      const real = Response.prototype.json
+      Response.prototype.json = async function () { if (this.url.endsWith('/narrow')) { await new Promise((r) => setTimeout(r, 400)); throw new DOMException('', 'AbortError') } return real.call(this) }
+    })
+    await page.getByLabel('搜尋這張表').fill('巡'); await page.waitForTimeout(350)
+    await page.getByLabel('搜尋這張表').fill('巡檢 1'); await page.waitForTimeout(700)
+    await page.getByLabel('搜尋這張表').fill('')
+
     // 在一張表裡找不到，可以直接改到所有表格找。
     await page.getByLabel('搜尋這張表').fill('安和診所')
     await page.getByLabel('搜尋這張表').fill('聯絡人 D')

@@ -27,9 +27,11 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     throw new Error('連不上伺服器，請確認 tabloom 還在執行。')
   }
   if (res.ok && res.headers.get('content-type')?.startsWith('text/csv')) return await res.blob() as T
-  const data = await res.json().catch(() => null)
+  const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
-  if (!res.ok) throw new Error(data?.error ?? '連不上伺服器，請確認 tabloom 還在執行。')
+  // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
+  signal?.throwIfAborted()
+  if (!res.ok || data === undefined) throw new Error(data?.error ?? '連不上伺服器，請確認 tabloom 還在執行。')
   return data as T
 }
 
