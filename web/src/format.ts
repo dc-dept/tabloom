@@ -15,7 +15,7 @@ const KIND_ICON: Record<FieldKind, string> = {
 export const fieldIcon = (f: Field) => (f.formula ? '＝' : f.lookup ? '↗' : f.rollup ? 'Σ' : KIND_ICON[f.kind])
 export const fieldText = (f: Field) => (f.formula ? `自動計算：${formulaText(f.formula)}`
   : f.lookup ? `從「${f.lookup.link}」帶出來的「${f.lookup.field}」` : f.rollup ? rollupText(f.rollup, f.kind) : KIND_LABEL[f.kind])
-const rollupText = ({ table, total }: Rollup, kind: FieldKind) => (total ? `「${table}」裡「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡有幾筆`)
+const rollupText = ({ table, total, during }: Rollup, kind: FieldKind) => (total ? `「${table}」裡${during?.value ?? ''}「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡${during?.value ?? ''}有幾筆`)
 
 export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link', 'links']
 
@@ -25,7 +25,7 @@ const TEXT_OPS: Record<FilterOp, string> = {
   contains: '包含', notContains: '不包含', is: '是', isNot: '不是', oneOf: '是其中一個（用、隔開）',
   gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於',
   isTrue: '已勾選', isFalse: '未勾選', empty: '是空白', notEmpty: '不是空白',
-  during: '在這段時間裡', within: '幾天內到期（含已過期）', past: '已經過了（今天以前）', isMe: '是我自己',
+  during: '在這段時間裡', notDuring: '不在這段時間裡（還沒填的也算）', within: '幾天內到期（含已過期）', past: '已經過了（今天以前）', isMe: '是我自己',
 }
 const DATE_OPS: Partial<Record<FilterOp, string>> = { gt: '晚於', gte: '從這天起', lt: '早於', lte: '到這天為止' }
 
@@ -126,7 +126,8 @@ export function personName(field: Field, email: string) {
 }
 
 export const rowTitle = (labelField: string | null, row: Row) =>
-  (labelField && row.values[labelField] ? String(row.values[labelField]) : '') || '未命名'
+  // 沒填名稱的紀錄（領用人空白），用它連到的對象稱呼，才認得出是哪一筆。
+  (labelField && row.values[labelField] ? String(row.values[labelField]) : '') || Object.values(row.labels).find(Boolean) || '未命名'
 
 /** 一組的名稱；label 是連結對象的名稱。 */
 export const groupText = (field: Field, key: string | null, label: string | null) =>
@@ -136,6 +137,7 @@ export const groupText = (field: Field, key: string | null, label: string | null
 /** 篩選或限制的條件，用一句話說明。 */
 export const conditionText = ({ match, filters }: Condition, fields: Field[]) => filters.map((f) => {
   const field = fields.find((x) => x.name === f.field)
-  if (f.op === 'during') return `${f.field}是「${f.value}」`
+  if (f.than !== undefined) return `${f.field}${field ? opLabel(f.op, field.kind) : ''}「${f.than.field}」那一欄`
+  if (f.op === 'during' || f.op === 'notDuring') return `${f.field}${f.op === 'during' ? '是' : '不是'}「${f.value}」`
   return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
 }).join(match === 'any' ? '，或 ' : '，而且 ')

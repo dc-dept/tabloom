@@ -1,10 +1,13 @@
-import { emptyConfig, type Arrangement, type Ask, type Cell, type FieldKind, type FilterOp, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
 const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
   ({ ...c, filters, ...(filters.length < c.filters.length && { remind: undefined }) })
+
+/** 條件有沒有用到這個欄位，包含拿來比的那一欄。 */
+const uses = (f: Pick<Filter, 'field' | 'than'>, test: (name: string) => boolean) => test(f.field) || (f.than !== undefined && test(f.than.field))
 
 /**
  * 條件裡的名稱換成新的。merged 是舊的併進原本就有的另一種：兩個名稱都留著，復原以後條件仍然找得到原本那些，
@@ -54,11 +57,11 @@ export function seenOnly(table: Pick<Table, 'fields'>, config: ViewConfig, table
   const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
-    ...withFilters(rest, rest.filters.filter((f) => seen(f.field))),
+    ...withFilters(rest, rest.filters.filter((f) => !uses(f, unseen))),
     sorts: rest.sorts.filter((s) => seen(s.field)), hidden: rest.hidden.filter(seen),
     ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
     ...(order && { order: order.filter(seen) }), ...(widths && { widths: pickKeys(widths, seen) }), ...(totals && { totals: pickKeys(totals, seen) }),
-    ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => seen(m.field)) }),
+    ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !uses(m, unseen)) }),
     ...(form && { form: { ...form, fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined } }),
     ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
@@ -108,9 +111,9 @@ export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next
   const form = next.form && { ...next.form,
     fields: [...next.form.fields, ...(saved.form?.fields ?? []).filter((f) => unseen(f) && !next.form!.fields.includes(f))],
     required: [...next.form.required, ...(saved.form?.required ?? []).filter((f) => unseen(f) && !next.form!.required.includes(f))] }
-  const seen = { filters: next.filters.filter((f) => !unseen(f.field)), sorts: next.sorts.filter((s) => !unseen(s.field)), hidden: next.hidden.filter((f) => !unseen(f)) }
+  const seen = { filters: next.filters.filter((f) => !uses(f, unseen)), sorts: next.sorts.filter((s) => !unseen(s.field)), hidden: next.hidden.filter((f) => !unseen(f)) }
   const { order: _, widths: __, totals: ___, ...rest } = next
-  const filters = saved.filters.filter((f) => unseen(f.field))
+  const filters = saved.filters.filter((f) => uses(f, unseen))
   return {
     ...rest, ...keepUnseenLayout(table, saved, next),
     filters: [...seen.filters, ...filters],
@@ -327,8 +330,8 @@ export class Meta {
   async rewriteViews(table: string, from: string, to: string | null) {
     await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
       : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
-    const swap = <T extends { field: string }>(items: T[]) =>
-      items.flatMap((i) => (i.field !== from ? [i] : to === null ? [] : [{ ...i, field: to }]))
+    const swap = <T extends { field: string; than?: { field: string } }>(items: T[]) =>
+      items.flatMap((i) => (!uses(i, (f) => f === from) ? [i] : to === null ? [] : [{ ...i, ...(i.field === from && { field: to }), ...(i.than?.field === from && { than: { field: to } }) }]))
     const names = (items: string[]) => items.flatMap((f) => (f !== from ? [f] : to === null ? [] : [to]))
     const keys = <T>(items?: Record<string, T>) => items && Object.fromEntries(
       Object.entries(items).flatMap(([f, v]) => (f !== from ? [[f, v]] : to === null ? [] : [[to, v]])))
@@ -377,9 +380,9 @@ export class Meta {
   /** 換了類型之後，舊的篩選條件、顯示方式與上色多半不再適用，直接移除。 */
   async dropFilters(table: string, field: string) {
     await this.#eachView(table, (c) => ({
-      ...withFilters(c, c.filters.filter((f) => f.field !== field)),
+      ...withFilters(c, c.filters.filter((f) => !uses(f, (x) => x === field))),
       looks: c.looks && Object.fromEntries(Object.entries(c.looks).filter(([f]) => f !== field)),
-      marks: c.marks?.filter((m) => m.field !== field),
+      marks: c.marks?.filter((m) => !uses(m, (x) => x === field)),
       chart: c.chart?.total?.field === field ? { ...c.chart, total: undefined } : c.chart,
     }))
   }

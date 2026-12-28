@@ -100,6 +100,14 @@ test('連結的對象改名：提醒跟著改，復原也跟著回來；同名�
   expect((await rename(twin.id, '資訊三部')).followed).toBeUndefined()
 })
 
+test('一次改好幾張表時，別張表的名稱改了，條件也跟著改', async () => {
+  const id = await view('設備', '一起改的', [is('部門', '業務部')])
+  const done = await change('設備', { update: [], others: [{ table: '部門', update: [{ id: depts[0]!, values: { 名稱: '業務九部' } }] }] })
+  expect(done.followed).toBe(true)
+  expect(await filtersOf('設備', id)).toEqual(['部門 is 業務九部'])
+  await change('設備', done.undo)
+  expect(await filtersOf('設備', id)).toEqual(['部門 is 業務部'])
+})
 test('同一種內容換寫法才跟著改；只是內容變了就不動', async () => {
   const id = await view('設備', 'Acme 的', [is('廠牌', 'Acme')])
   const { rows } = await call('POST', '/tables/設備/query', { match: 'all', filters: [is('廠牌', 'Acme')], sorts: [], search: '', limit: 10, offset: 0 })
@@ -148,6 +156,8 @@ test('用名稱限制同事看得到的資料時，別人改名後看到的還�
     expect(await refused('changes', c)).toContain('editor@example.com')
   }
   expect(await refused('changes', to([0, '資訊部'], [1, '業務部']), other)).toContain('請管理者處理')
+  // 和別張表一起改，也一樣要檢查。
+  expect(await refused('changes', { others: [{ table: '部門', update: to([1, '業務部']).update }] }, other)).toContain('請管理者處理')
   // 貼上與匯入也一樣，匯入在檢查時就說。
   const zone = { timeZone: 'Asia/Taipei' }
   await refused('paste', { fields: ['名稱'], ids: [depts[1]], rows: [['業務部']], ...zone }, other)

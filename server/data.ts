@@ -29,7 +29,7 @@ export interface Caller {
 }
 
 /** 每種欄位可以用的條件。金鑰不是某個人，也不知道對方的今天，所以沒有「是我自己」與和今天比較的條件。 */
-const opsFor = (kind: FieldKind): FilterOp[] => OPS[kind].filter((op) => !['isMe', 'within', 'past', 'during'].includes(op))
+const opsFor = (kind: FieldKind): FilterOp[] => OPS[kind].filter((op) => !['isMe', 'within', 'past', 'during', 'notDuring'].includes(op))
 
 const TOTAL = { count: '有幾筆', sum: '合計', avg: '平均', min: '最小', max: '最大' }
 /** 內容怎麼來的，光看名稱看不出來。 */

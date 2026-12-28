@@ -1,9 +1,11 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { usePhone } from './phone.ts'
 import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
-import { useApi } from './api.ts'
+import { clock, useApi } from './api.ts'
 import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './format.ts'
+import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
+import { isInOut, stockOf } from './names.ts'
 import { linkTo } from './place.ts'
 import { PinButton } from './Shelf.tsx'
 import { RowHistory } from './RowHistory.tsx'
@@ -11,6 +13,8 @@ import { copyToClipboard, OpenLink } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
 interface Props {
+  /** 欄位的順序，和表格上看到的一樣。 */
+  order?: Field[]
   /** 不能修改的人要找誰；自己就是管理者時是 null。 */
   manager: string | null
   table: Table
@@ -19,10 +23,18 @@ interface Props {
   /** 新增時先填好的內容。 */
   preset?: Record<string, CellValue>
   presetLabels?: Record<string, string | null>
+  /** 接著編的號碼，新增時先填好。 */
+  serial?: { field: string; value: string }
+  /** 可以連續新增好幾筆。 */
+  more?: boolean
   /** 傳給同事的連結。 */
   link: (row: Row) => string
   onClose: () => void
   onSave: (values: Record<string, CellValue>) => Promise<unknown>
+  /** 照清單的順序看下一筆；已經是最後一筆就沒有。 */
+  onNext?: () => Promise<unknown>
+  /** 剛才在另一筆改了什麼，這一筆多半也要改成一樣。 */
+  like?: Record<string, CellValue>
   onDelete: () => void
   /** 這次做好了，把日期排到下一次；沒有會重複的日期就是 null。 */
   done?: { text: string; run: () => void } | null
@@ -42,33 +54,88 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
+export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
   const api = useApi()
-  const [draft, setDraft] = useState<Record<string, CellValue>>(preset ?? {})
-  const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   /** 正在替這一筆新增哪張表的資料。 */
   const [adding, setAdding] = useState<Backlink | null>(null)
   const { db, tables, onShow } = useContext(LinkedTables)
+  /** 上次填到一半的；指定了內容的新增（例如在日曆上點某一天）是另一筆，不接著填。 */
+  const [kept, setKept] = useState(() => (row || !preset ? draftOf(db, table.name, row?.id ?? null) : undefined))
+  const fresh = () => ({ ...(serial && { [serial.field]: serial.value }), ...preset })
+  const [draft, setDraft] = useState<Record<string, CellValue>>(() => ({ ...fresh(), ...(kept && Object.fromEntries(Object.entries(kept.values).filter(([n]) => table.fields.some((f) => f.name === n && !f.readonly)))) }))
+  const [labels, setLabels] = useState<Record<string, string | null>>({ ...presetLabels, ...kept?.labels })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
   const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
-  const dirty = Object.keys(draft).length > 0
+  // 編到幾號更新了，還沒動過的號碼就跟著換。
+  const shown = useRef(serial?.value)
+  useEffect(() => {
+    const was = shown.current
+    shown.current = serial?.value
+    if (serial && !row) setDraft((now) => ((now[serial.field] ?? undefined) === was ? { ...now, [serial.field]: serial.value } : now))
+  }, [serial?.field, serial?.value])
+  const numbered = (name: string) => !!serial && !row && name === serial.field && draft[name] === serial.value
+  const dirty = Object.keys(draft).some((n) => !numbered(n))
+  /** 連續新增時自動帶過來的日期，不算是填到一半。 */
+  const [carried, setCarried] = useState<Record<string, CellValue>>({})
+  const typed = Object.entries(draft).filter(([n, v]) => !numbered(n) && (v ?? '') !== ((row ? row.values[n] : carried[n] ?? preset?.[n]) ?? ''))
+  /** 存好或說不要了，就不用再留。 */
+  const finished = useRef(false)
+  const keeping = JSON.stringify([typed, labels])
+  useEffect(() => {
+    if (finished.current || !canEdit) return
+    if (!typed.length) return dropDraft(db, table.name, row?.id ?? null)
+    const title = row ? rowTitle(table.labelField, row) : ''
+    keepDraft({ db, table: table.name, row: row?.id ?? null, title, values: { ...preset, ...carried, ...Object.fromEntries(typed) }, labels, was: kept?.was ?? Object.fromEntries(typed.map(([n]) => [n, row?.values[n] ?? null])) })
+  }, [keeping, row?.id])
+  /** 上次填到一半之後，別人又改過的欄位。 */
+  const moved = kept && row ? table.fields.filter((f) => f.name in kept.values && f.name in kept.was && (kept.was[f.name] ?? null) !== (row.values[f.name] ?? null)) : []
+  const startOver = () => { dropDraft(db, table.name, row?.id ?? null); setKept(undefined); setDraft(fresh()); setLabels(presetLabels ?? {}); setSided({}) }
   // 新增時游標先停在第一格；手機不要，免得鍵盤一開就蓋住畫面。
   const phone = usePhone()
-  const first = row || phone ? undefined : table.fields.find((f) => !f.readonly)
+  const first = row || phone ? undefined : (order ?? table.fields).find((f) => !f.readonly && f.name !== serial?.field)
 
   const [version, setVersion] = useState(0)
   useEffect(() => {
     if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then(setBacklinks, (e: Error) => setError(e.message))
   }, [api, table.name, row?.id, version])
 
-  const save = () => {
+  const form = useRef<HTMLFormElement>(null)
+  /** 連續新增時，第幾筆。 */
+  const [round, setRound] = useState(0)
+  // 接著填下一筆時從最上面開始，第一欄的名稱才不會被捲掉。
+  useEffect(() => { if (round) form.current?.scrollTo(0, 0) }, [round])
+  /** 進貨還是領用要自己按過；先幫他選好的話，領用會記成進貨。 */
+  const [sided, setSided] = useState<Record<string, 'in' | 'out'>>({})
+  const undecided = table.fields.find((f) => f.name in draft && !sided[f.name] && /^\s*\d/.test(String(draft[f.name] ?? '')) && !/^\d/.test(String(row?.values[f.name] ?? '')) && isInOut(table, f, tables))
+  /** 和剛才那筆一樣改的話，這一筆有哪幾格會變。 */
+  const same = row && canEdit && like ? table.fields.filter((f) => f.name in like && !f.readonly && !(f.name in draft) && (row.values[f.name] ?? null) !== like[f.name]) : []
+  const [alike, setAlike] = useState(false)
+  const next = () => { setBusy(true); onNext!().catch((e: Error) => { setError(e.message); setBusy(false) }) }
+  const save = (then?: 'again' | 'next') => {
+    const again = then === 'again'
+    if (undecided) return setError(`「${undecided.name}」是進貨還是領用？請按一下。`)
     setBusy(true)
     setError('')
-    onSave(draft).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
+    onSave(draft).then(() => {
+      finished.current = !again
+      dropDraft(db, table.name, row?.id ?? null)
+      setKept(undefined)
+      if (then === 'next') return next()
+      if (!again) return onClose()
+      // 一次登記好幾筆時，日期多半都是今天，其他的重新填。
+      const { today } = clock()
+      const dates = Object.fromEntries(table.fields.filter((f) => f.kind === 'date' && draft[f.name] === today).map((f) => [f.name, today]))
+      setCarried(dates)
+      setDraft({ ...fresh(), ...dates })
+      setLabels(presetLabels ?? {})
+      setSided({})
+      setBusy(false)
+      setRound(round + 1)
+    }, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
   // 還沒儲存時另外開一頁，免得填到一半的內容不見。
@@ -92,7 +159,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
   }
 
   return (
-    <aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !dirty) onClose() }}>
+    <aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
       <header>
         <h2 className="ellipsis">{row ? rowTitle(table.labelField, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
@@ -104,14 +171,25 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
             <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
           )}
           <PinButton db={db} table={table.name} row={row.id} />
-          <button className="link" onClick={() => setHistory(true)}>誰改過、改回</button>
+          <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {related > 3 // 連到它的表很多時只留一個入口，免得把這一筆的內容擠到下面。
             ? <button className="link" onClick={() => scrollTo(backlinks.findIndex((b) => b.total > 0))}>↓ 相關的紀錄（{backlinks.reduce((n, b) => n + b.total, 0).toLocaleString()}）</button>
             : backlinks.map((b, i) => (b.total > 0 || backlinks.length <= 3) && <button className="link" key={`${b.table}/${b.field}`} onClick={() => scrollTo(i)}>↓ {b.table}（{b.total}）</button>)}
         </p>
       )}
-      <form id="record" onSubmit={(e) => { e.preventDefault(); save() }}>
-        {table.fields.map((f, i) => {
+      {kept && typed.length > 0 && (
+        <p className="notice" role="status">這是上次填到一半、還沒儲存的內容。{moved.length > 0 && `這段時間有人改了${moved.map((f) => `「${f.name}」，現在是「${display(f, row!) || '空白'}」`).join('；')}。`}
+          <button className="link" onClick={startOver}>不要了，{row ? '看原本的' : '重新填'}</button></p>
+      )}
+      {round > 0 && <p className="notice" role="status">已新增 {round} 筆，接著填下一筆。</p>}
+      {alike && <p className="notice same" role="status">已照剛才那筆填好，還沒存。</p>}
+      {same.length > 0 && !alike && (
+        <button className="same" onClick={() => { setAlike(true); setDraft((now) => ({ ...now, ...Object.fromEntries(same.map((f) => [f.name, like![f.name]!])) })) }}>
+          照剛才那筆填：{same.map((f) => `${f.name}「${f.kind === 'checkbox' ? '是' : display(f, { ...row!, values: { ...row!.values, ...like } })}」`).join('、')}
+        </button>
+      )}
+      <form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>
+        {(order ?? table.fields).map((f, i) => {
           // 自動編號對新手沒有意義，表格上也不顯示。
           if (f.readonly && (!row || f.primaryKey)) return null
           const id = `record-${i}`
@@ -130,9 +208,24 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
                       // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
-                      setDraft((now) => ({ ...now, [f.name]: v }))
+                      // 選過領用之後只改數量，還是領用。
+                      const out = isInOut(table, f, tables) && /^\d/.test(String(v ?? '')) && (sided[f.name] ?? (String(row?.values[f.name] ?? '').startsWith('-') ? 'out' : 'in')) === 'out'
+                      setDraft((now) => ({ ...now, [f.name]: out ? `-${v}` : v }))
                       if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
+              {numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
+              {canEdit && isInOut(table, f, tables) && (() => {
+                const now = String(f.name in draft ? draft[f.name] ?? '' : row?.values[f.name] ?? '').trim(), out = now.startsWith('-')
+                return (
+                  <span className="in-out" role="group" aria-label="進貨還是領用">
+                    {([['進貨（加上去）', false], ['領用（扣掉）', true]] as const).map(([text, minus]) => (
+                      <button type="button" key={text} aria-pressed={/\d/.test(now) && out === minus && undecided !== f} disabled={!/\d/.test(now)} onClick={() => { setSided((s) => ({ ...s, [f.name]: minus ? 'out' : 'in' })); if (out !== minus) setDraft((d) => ({ ...d, [f.name]: minus ? `-${now}` : now.slice(1) })) }}>{text}</button>
+                    ))}
+                    {(!/\d/.test(now) || undecided === f) && <span className="hint">{undecided === f ? '是進貨還是領用？' : '先填數量，再選是進貨還是領用'}</span>}
+                    <Stock table={table} field={f} tables={tables} id={(n) => (n in draft ? draft[n] : row?.values[n]) ?? null} change={undecided === f || !/\d/.test(now) ? null : Number(now) - (row ? Number(row.values[f.name] ?? 0) : 0)} round={round} />
+                  </span>
+                )
+              })()}
               {f.linkTable && !isBorrowed(f) && row && !(f.name in draft) && row.values[f.name] && tables.some((t) => t.name === f.linkTable && t.primaryKey) && (
                 <span className="jump">打開{linkedOf(f, row).map(([to, name]) => <a key={to} href={linkTo(db, f.linkTable!, to)} {...jump}>「{name}」</a>)}</span>
               )}
@@ -163,10 +256,30 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
           <div className="actions">
             {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆</button>}
             {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
+            {canEdit && !row && more && <button disabled={busy} onClick={() => { if (form.current!.reportValidity()) save('again') }}>新增後再填一筆</button>}
+            {onNext && <button disabled={busy} onClick={() => { if (!dirty) next(); else if (form.current!.reportValidity()) save('next') }}>{dirty ? '存好，看下一筆' : '下一筆'}</button>}
             {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{row ? '儲存' : '新增'}</button>}
           </div>
         </footer>
       )}
     </aside>
   )
+}
+
+/** 登記進出時，直接看得到這一項現在剩多少、登記之後會剩多少。 */
+function Stock({ table, field, tables, id, change, round }: { table: Table; field: Field; tables: Table[]; id: (link: string) => CellValue; change: number | null; round: number }) {
+  const api = useApi()
+  const stock = stockOf(table, field, tables), item = stock && id(stock.link)
+  const [found, setFound] = useState<{ item: CellValue; row: Row } | null>(null)
+  useEffect(() => {
+    if (!stock || !item) return
+    let live = true
+    api.query(stock.table.name, { match: 'all', filters: [{ field: stock.table.primaryKey!, op: 'is', value: String(item) }], sorts: [], search: '', offset: 0, limit: 1 })
+      .then(({ rows: [row] }) => { if (live && row) setFound({ item, row }) }, () => {})
+    return () => { live = false }
+  }, [api, stock?.table.name, item, round])
+  if (!stock || !item || found?.item !== item) return null
+  const now = Number(found.row.values[stock.left.name] ?? 0), unit = stock.unit ? ` ${display(stock.unit, found.row)}` : ''
+  const text = (n: number) => `${Number(n.toFixed(6)).toLocaleString()}${unit}`
+  return <span className="hint" role="status">{rowTitle(stock.table.labelField, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
 }
