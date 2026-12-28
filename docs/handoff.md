@@ -7,6 +7,7 @@
 使用者看得到的功能見[功能清單](roadmap.md)，這裡只寫接手時需要知道的做法。
 
 - 匯入：Excel 由 `shared/xlsx.ts` 自己解析，沒有相依套件。
+- 雜亂的檔案（`shared/tidy.ts`、`shared/values.ts`）：`tidy` 從工作表找出清單（欄位名稱、合併、小計、組名、另一份表格），匯入與貼上共用；`values.ts` 看懂一格的各種寫法（民國日期、金額、打勾），伺服器的 `normalizeCell` 也用它。放不進清單的內容一定要寫進 `notes`，畫面由 `ReadNotes.tsx` 列出來；猜的整理要能用 `keep` 改回來。`ux/messy/` 是虛構的雜亂檔案與標準答案，`node ux/messy/run.ts` 量讀對的比例。遇到讀錯的檔案，先在 `cases.ts` 加一份同樣亂法的虛構檔案再改。
 - 表單（`FormView.tsx`）只給已登入的成員；開放給沒有帳號的人之前，先問使用者。
 - 排版（欄寬、順序、合計）調整後直接存；「全部資料」的排版存在 `tabloom.views` 的 `base`。
 - 修改紀錄（`server/history.ts`）：每筆資料一年內的修改，加密保存，用讀取者的權限過濾。
@@ -54,7 +55,12 @@
 - 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
 - 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 
+- 權限的測試（`test/leaks.test.ts`）：用每一種成員的身分把每個 API 都試一遍，再用他的資料庫帳號直接連線。看不到的內容都含「密」、看不到的名稱都含「薪」，回應裡出現就是外洩。新增 API 時要在 `ATTEMPTS` 加上怎麼試，否則測試會失敗。
+- 共用的設定給出去之前先經過 `meta.ts` 的 `seenOnly`，拿掉讀的人看不到的欄位；存回來時用 `keepUnseen`、`keepUnseenLayout` 補回。調整結構一律由 `app.ts` 的 `alter` 先檢查 `own`，因為有些調整只改設定資料庫，PostgreSQL 不會擋；用管理者帳號執行時，錯誤說明裡若有他看不到的名稱會換掉。
 - 正式站（`deploy/`，說明在 [deploy.md](deploy.md)）：一台 VM，用 `tabloom` 指令管理。備份是整個資料庫伺服器的檔案（`pg_basebackup`），不是匯出 SQL：修改紀錄、救回資料與 `tabloom.managers` 都用 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。所以搬到外部的 `move` 要另外換編號，新增用到編號的設定時也要改那裡。`deploy/test.sh` 在自動檢查裡實際走過全部流程，還沒在公司的 VM 上安裝過。
+
+- 速度（`load/`）：`load/setup.ts` 經由 API 建立 10 萬筆的設備表與 50 位同事，`npm run load` 模擬大家同時使用並核對改過的內容，`load/one.ts` 看單一操作要多久。標準是 95% 的操作在 1 秒內、沒有錯誤。只能對用完即丟的環境執行。比對文字用 `rows.ts` 的 `hasText`，不要直接用 `ilike`（10 萬筆時慢 7 倍以上）；連結的名稱用 `textMatches` 先找出對方是哪幾筆，不要每一筆各查一次。
+- 每位同事看得到哪些資料的條件，是設定當時產生的 SQL。這個版本之前設定的仍然正確但比較慢，重新儲存一次就會換成快的寫法。
 
 ## 進行中
 

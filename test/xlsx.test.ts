@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { guessHeader, guessKind, splitHeader } from '../shared/csv.ts'
+import { guessKind } from '../shared/csv.ts'
+import { tidy } from '../shared/tidy.ts'
 import { writeXlsx } from '../shared/writeXlsx.ts'
 import { openXlsx } from '../shared/xlsx.ts'
 import { line, xlsx, zip } from '../ux/xlsx.ts'
@@ -28,17 +29,15 @@ test('日期與時間：內建、自訂、民國年與 1904 年制', async () =>
   expect(guessKind(['2026-12-28', '2026-12-28 09:30'])).toBe('datetime')
 })
 
-test('去掉空白的列與欄；上下合併的儲存格補到每一列', async () => {
+test('去掉空白的列與欄；記得合併的範圍', async () => {
   const cell = (ref: string, text: string) => `<c r="${ref}" t="str"><v>${text}</v></c>`
-  const { rows } = await first(xlsx([{
+  const data = await first(xlsx([{
     name: 'a', merges: ['B2:D2', 'B4:B1048576'],
     rows: `<row r="2">${cell('B2', '標題')}</row><row r="3">${cell('B3', '部門')}${cell('D3', '姓名')}</row><row r="4">${cell('B4', '業務')}${cell('D4', '甲')}</row><row r="5">${cell('D5', '乙')}</row><row r="6"><c r="B6" s="1"/></row>`,
   }]))
-  expect(rows).toEqual([['標題', ''], ['部門', '姓名'], ['業務', '甲'], ['業務', '乙']])
-  expect(guessHeader(rows)).toBe(1)
-  expect(splitHeader([['說明', '', ''], ['', '名稱', ''], ['', 'a', '1']], 1)).toEqual({ header: ['名稱', '欄位 2'], rows: [['a', '1']] })
-  expect(guessHeader([['名稱', '數量'], ['a', '1']])).toBe(0)
-  expect(guessHeader([['名稱'], ['a']])).toBe(0)
+  expect(data).toMatchObject({ rows: [['標題', ''], ['部門', '姓名'], ['業務', '甲'], ['', '乙']], lines: [2, 3, 4, 5], columns: [1, 3] })
+  expect(data.merges).toEqual([{ top: 0, bottom: 0, left: 0, right: 1, wide: 3 }, { top: 2, bottom: 3, left: 0, right: 0, wide: 1 }])
+  expect(tidy(data)).toMatchObject({ header: ['部門', '姓名'], rows: [['業務', '甲'], ['業務', '乙']], head: 1 })
 })
 
 test('公式用存下的結果；沒有結果的會回報，算不出來的不影響類型判斷', async () => {
@@ -48,11 +47,12 @@ test('公式用存下的結果；沒有結果的會回報，算不出來的不�
   expect(guessKind(['1', '#DIV/0!', '2'])).toBe('number')
 })
 
-test('列出看得到的工作表，也認得有前綴的標籤', async () => {
+test('列出工作表，標出隱藏的，也認得有前綴的標籤', async () => {
   const sheets = await open(xlsx([{ name: '說明 & "附註"', rows: '' }, { name: '藏起來', hidden: true, rows: '' }, { name: '資料', rows: '<x:row><x:c><x:v>1</x:v></x:c></x:row>' }]))
-  expect(sheets.map((s) => s.name)).toEqual(['說明 & "附註"', '資料'])
+  expect(sheets.map((s) => s.name)).toEqual(['說明 & "附註"', '藏起來', '資料'])
+  expect(sheets.map((s) => s.hidden)).toEqual([false, true, false])
   expect((await sheets[0]!.read()).rows).toEqual([])
-  expect((await sheets[1]!.read()).rows).toEqual([['1']])
+  expect((await sheets[2]!.read()).rows).toEqual([['1']])
 })
 
 test('不是活頁簿或檔案損壞時，說明怎麼處理', async () => {
