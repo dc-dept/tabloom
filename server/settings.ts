@@ -1,0 +1,64 @@
+import type { Db } from './db.ts'
+
+/** 建立 tabloom 自己的設定表，都放在設定資料庫的 tabloom schema。 */
+export async function ensureSettings(db: Db) {
+  await db.query(`
+    create schema if not exists tabloom;
+    create table if not exists tabloom.users (
+      id bigint generated always as identity primary key,
+      email text not null unique check (email = lower(email)),
+      password_hash text not null,
+      admin boolean not null default false,
+      active boolean not null default true,
+      created_at timestamptz not null default now()
+    );
+    -- token 只存雜湊，設定資料庫外洩時也無法直接拿來登入。
+    create table if not exists tabloom.sessions (
+      token_hash bytea primary key,
+      user_id bigint not null references tabloom.users on delete cascade,
+      expires_at timestamptz not null
+    );
+    create table if not exists tabloom.invites (
+      email text primary key,
+      token_hash bytea not null unique,
+      admin boolean not null,
+      expires_at timestamptz not null
+    );
+    create table if not exists tabloom.databases (
+      id bigint generated always as identity primary key,
+      name text not null,
+      host text not null,
+      port int not null,
+      database text not null,
+      schema_name text not null,
+      ssl text not null check (ssl in ('verify', 'require', 'disable')),
+      owner_id bigint not null references tabloom.users
+    );
+    -- 每位成員用自己的 PostgreSQL 帳號連線；username 是 null 表示還沒設定。
+    create table if not exists tabloom.members (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      username text,
+      password_encrypted bytea,
+      primary key (database_id, user_id)
+    );
+    create table if not exists tabloom.fields (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      field_name text not null,
+      kind text not null check (kind in ('longtext', 'select')),
+      options jsonb not null default '[]',
+      primary key (database_id, table_name, field_name)
+    );
+    create table if not exists tabloom.views (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      name text not null,
+      config jsonb not null
+    );
+    create index if not exists views_table on tabloom.views (database_id, table_name);
+    delete from tabloom.sessions where expires_at < now();
+    delete from tabloom.invites where expires_at < now();
+  `)
+}

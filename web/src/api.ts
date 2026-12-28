@@ -1,4 +1,10 @@
-import type { Backlink, CellValue, ConvertPreview, EditableKind, Row, RowPage, Table, View, ViewConfig } from '../../shared/types.ts'
+import { createContext, useContext } from 'react'
+import type {
+  Backlink, CellValue, ConvertPreview, Database, DatabaseContents, EditableKind, Me, Member, Row, RowPage, SslMode, User, View, ViewConfig,
+} from '../../shared/types.ts'
+
+/** 登入過期時發出，讓畫面回到登入頁。 */
+export const SIGNED_OUT = 'tabloom:signed-out'
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response
@@ -13,6 +19,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     throw new Error('連不上伺服器，請確認 tabloom 還在執行。')
   }
   const data = await res.json().catch(() => null)
+  if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   if (!res.ok) throw new Error(data?.error ?? '連不上伺服器，請確認 tabloom 還在執行。')
   return data as T
 }
@@ -28,30 +35,66 @@ export interface FieldPatch {
 export type Query = ViewConfig & { search: string; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
-export const api = {
-  tables: () => request<Table[]>('GET', '/tables'),
-  createTable: (name: string) => request<{ name: string }>('POST', '/tables', { name }),
-  renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', path('tables', table), { name }),
-  deleteTable: (table: string) => request('DELETE', path('tables', table)),
-
-  addField: (table: string, field: { name: string; kind: EditableKind; options?: string[]; linkTable?: string }) =>
-    request<{ name: string }>('POST', path('tables', table, 'fields'), field),
-  changeField: (table: string, field: string, patch: FieldPatch) =>
-    request<{ name: string }>('PATCH', path('tables', table, 'fields', field), patch),
-  deleteField: (table: string, field: string) => request('DELETE', path('tables', table, 'fields', field)),
-  previewConversion: (table: string, field: string, to: EditableKind) =>
-    request<ConvertPreview>('GET', `${path('tables', table, 'fields', field, 'conversion')}?to=${to}`),
-
-  query: (table: string, { hidden: _, ...q }: Query, signal?: AbortSignal) =>
-    request<RowPage>('POST', path('tables', table, 'query'), q, signal),
-  insert: (table: string, values: Values) => request<Row>('POST', path('tables', table, 'rows'), { values }),
-  update: (table: string, id: string, values: Values) => request<Row>('PATCH', path('tables', table, 'rows', id), { values }),
-  remove: (table: string, id: string) => request('DELETE', path('tables', table, 'rows', id)),
-  backlinks: (table: string, id: string) => request<Backlink[]>('GET', path('tables', table, 'rows', id, 'backlinks')),
-  choices: (table: string, search: string, signal?: AbortSignal) =>
-    request<{ id: string; label: string | null }[]>('GET', `${path('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
-
-  createView: (table: string, name: string, config: ViewConfig) => request<View>('POST', path('tables', table, 'views'), { name, config }),
-  updateView: (id: string, patch: { name?: string; config?: ViewConfig }) => request<View>('PATCH', path('views', id), patch),
-  deleteView: (id: string) => request('DELETE', path('views', id)),
+export interface NewDatabase {
+  name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string
 }
+
+/** 帳號與資料庫連線。 */
+export const account = {
+  me: () => request<{ me: Me | null }>('GET', '/me').then((r) => r.me),
+  login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
+  logout: () => request('POST', '/logout', {}),
+  inviteEmail: (token: string) => request<{ email: string }>('POST', '/invite/check', { token }).then((r) => r.email),
+  acceptInvite: (token: string, password: string) =>
+    request<{ me: Me | null }>('POST', '/invite/accept', { token, password }).then((r) => r.me),
+
+  users: () => request<User[]>('GET', '/users'),
+  invite: (email: string, admin: boolean) => request<{ token: string }>('POST', '/users/invite', { email, admin }).then((r) => r.token),
+  setActive: (id: string, active: boolean) => request('PATCH', path('users', id), { active }),
+
+  databases: () => request<Database[]>('GET', '/databases'),
+  addDatabase: (d: NewDatabase) => request<Database>('POST', '/databases', d),
+  renameDatabase: (id: string, name: string) => request('PATCH', path('databases', id), { name }),
+  removeDatabase: (id: string) => request('DELETE', path('databases', id)),
+  setCredentials: (id: string, username: string, password: string) =>
+    request('PUT', path('databases', id, 'credentials'), { username, password }),
+  members: (id: string) => request<Member[]>('GET', path('databases', id, 'members')),
+  addMember: (id: string, email: string) => request('POST', path('databases', id, 'members'), { email }),
+  removeMember: (id: string, user: string) => request('DELETE', path('databases', id, 'members', user)),
+}
+
+/** 操作某一個資料庫裡的表格。 */
+export const databaseApi = (db: string) => {
+  const at = (...parts: string[]) => path('databases', db, ...parts)
+  return {
+    tables: () => request<DatabaseContents>('GET', at('tables')),
+    createTable: (name: string) => request<{ name: string }>('POST', at('tables'), { name }),
+    renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
+    deleteTable: (table: string) => request('DELETE', at('tables', table)),
+
+    addField: (table: string, field: { name: string; kind: EditableKind; options?: string[]; linkTable?: string }) =>
+      request<{ name: string }>('POST', at('tables', table, 'fields'), field),
+    changeField: (table: string, field: string, patch: FieldPatch) =>
+      request<{ name: string }>('PATCH', at('tables', table, 'fields', field), patch),
+    deleteField: (table: string, field: string) => request('DELETE', at('tables', table, 'fields', field)),
+    previewConversion: (table: string, field: string, to: EditableKind) =>
+      request<ConvertPreview>('GET', `${at('tables', table, 'fields', field, 'conversion')}?to=${to}`),
+
+    query: (table: string, { hidden: _, ...q }: Query, signal?: AbortSignal) =>
+      request<RowPage>('POST', at('tables', table, 'query'), q, signal),
+    insert: (table: string, values: Values) => request<Row>('POST', at('tables', table, 'rows'), { values }),
+    update: (table: string, id: string, values: Values) => request<Row>('PATCH', at('tables', table, 'rows', id), { values }),
+    remove: (table: string, id: string) => request('DELETE', at('tables', table, 'rows', id)),
+    backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
+    choices: (table: string, search: string, signal?: AbortSignal) =>
+      request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
+
+    createView: (table: string, name: string, config: ViewConfig) => request<View>('POST', at('tables', table, 'views'), { name, config }),
+    updateView: (id: string, patch: { name?: string; config?: ViewConfig }) => request<View>('PATCH', at('views', id), patch),
+    deleteView: (id: string) => request('DELETE', at('views', id)),
+  }
+}
+
+export type DatabaseApi = ReturnType<typeof databaseApi>
+export const ApiContext = createContext<DatabaseApi | null>(null)
+export const useApi = () => useContext(ApiContext)!

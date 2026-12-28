@@ -1,30 +1,9 @@
-import type { Field, FieldKind, Table, View, ViewConfig } from '../shared/types.ts'
+import type { Field, FieldKind, Table } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
+import type { Meta } from './meta.ts'
 
-// PostgreSQL 的系統目錄是表格結構的唯一來源；這裡只另存它表達不了的東西：
-// 欄位的顯示方式（單行／多行、選項）與檢視。
-export async function ensureMeta(db: Db) {
-  await db.query(`
-    create schema if not exists tabloom_meta;
-    create table if not exists tabloom_meta.fields (
-      schema_name text not null,
-      table_name text not null,
-      field_name text not null,
-      kind text not null check (kind in ('longtext', 'select')),
-      options jsonb not null default '[]',
-      primary key (schema_name, table_name, field_name)
-    );
-    create table if not exists tabloom_meta.views (
-      id bigint generated always as identity primary key,
-      schema_name text not null,
-      table_name text not null,
-      name text not null,
-      config jsonb not null
-    );
-    create index if not exists views_table on tabloom_meta.views (schema_name, table_name);
-  `)
-}
+// PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
 
 interface ColumnRow {
   table_name: string
@@ -40,8 +19,11 @@ interface ColumnRow {
   enum_options: string[] | null
   link_table: string | null
   link_column: string | null
-  meta_kind: 'longtext' | 'select' | null
-  meta_options: string[] | null
+  writable: boolean
+  can_insert: boolean
+  can_update: boolean
+  can_delete: boolean
+  can_alter: boolean
 }
 
 const COLUMNS = `
@@ -59,10 +41,15 @@ const COLUMNS = `
            (select array_agg(e.enumlabel::text order by e.enumsortorder) from pg_enum e where e.enumtypid = t.oid)
          end as enum_options,
          fk.link_table, fk.link_column,
-         m.kind as meta_kind, m.options as meta_options
+         coalesce(has_column_privilege(c.oid, a.attnum, 'insert') or has_column_privilege(c.oid, a.attnum, 'update'), false) as writable,
+         has_any_column_privilege(c.oid, 'insert') as can_insert,
+         has_any_column_privilege(c.oid, 'update') as can_update,
+         has_table_privilege(c.oid, 'delete') as can_delete,
+         pg_has_role(c.relowner, 'usage') as can_alter
     from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
     left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+                              and has_column_privilege(c.oid, a.attnum, 'select')
     left join pg_type t on t.oid = a.atttypid
     left join pg_constraint pk on pk.conrelid = c.oid and pk.contype = 'p'
     left join lateral (
@@ -73,15 +60,14 @@ const COLUMNS = `
        where f.conrelid = c.oid and f.contype = 'f' and f.conkey = array[a.attnum]
        order by f.oid limit 1
     ) fk on true
-    left join tabloom_meta.fields m
-      on m.schema_name = n.nspname and m.table_name = c.relname and m.field_name = a.attname
    where n.nspname = $1 and c.relkind in ('r', 'p') and not c.relispartition
+     and (has_table_privilege(c.oid, 'select') or has_any_column_privilege(c.oid, 'select'))
    order by c.relname, a.attnum`
 
-function kindOf(c: ColumnRow, linkable: boolean): FieldKind {
+function kindOf(c: ColumnRow, linkable: boolean, saved: 'longtext' | 'select' | undefined): FieldKind {
   if (linkable) return 'link'
   if (c.enum_options) return 'select'
-  if (['text', 'varchar', 'bpchar'].includes(c.base_type)) return c.meta_kind ?? 'text'
+  if (['text', 'varchar', 'bpchar'].includes(c.base_type)) return saved ?? 'text'
   if (['int2', 'int4', 'int8', 'numeric', 'float4', 'float8'].includes(c.base_type)) return 'number'
   if (c.base_type === 'bool') return 'checkbox'
   if (c.base_type === 'date') return 'date'
@@ -89,10 +75,10 @@ function kindOf(c: ColumnRow, linkable: boolean): FieldKind {
   return 'other'
 }
 
-export async function loadTables(db: Db, schema: string): Promise<Table[]> {
+async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> {
   const { rows } = await db.query<ColumnRow>(COLUMNS, [schema])
-  const views = await db.query<View & { table_name: string }>(
-    'select id::text, table_name, name, config from tabloom_meta.views where schema_name = $1 order by id', [schema])
+  const saved = await meta.fields()
+  const views = await meta.views()
 
   const primaryKeys = new Map<string, string>()
   for (const c of rows) if (c.pk && c.pk_columns === 1) primaryKeys.set(c.table_name, c.field_name!)
@@ -101,42 +87,49 @@ export async function loadTables(db: Db, schema: string): Promise<Table[]> {
   for (const c of rows) {
     let table = tables.get(c.table_name)
     if (!table) {
-      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [] }
+      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], can: {
+        insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter,
+      } }
+      // 沒有主鍵就無法指定是哪一筆，所以不能修改。
+      if (!table.primaryKey) table.can.insert = table.can.update = table.can.delete = false
       tables.set(c.table_name, table)
     }
     if (c.field_name === null) continue
     const linkable = c.link_table !== null && primaryKeys.get(c.link_table) === c.link_column
-    const kind = kindOf(c, linkable)
+    const extra = saved.get(c.table_name)?.get(c.field_name)
+    const kind = kindOf(c, linkable, extra?.kind)
     const field: Field = {
       name: c.field_name,
       kind,
       pgType: c.pg_type,
       primaryKey: c.pk,
-      readonly: c.generated || kind === 'other' || (c.pk && c.has_default),
+      readonly: !c.writable || c.generated || kind === 'other' || (c.pk && c.has_default),
       required: c.required && !c.has_default && !c.generated,
     }
     if (kind === 'select') {
-      field.options = c.enum_options ?? c.meta_options ?? []
+      field.options = c.enum_options ?? extra?.options ?? []
       field.fixedOptions = c.enum_options !== null
     }
     if (kind === 'link') field.linkTable = c.link_table!
     table.fields.push(field)
     if (!table.labelField && (kind === 'text' || kind === 'longtext')) table.labelField = field.name
   }
-  for (const { table_name, id, name, config } of views.rows) tables.get(table_name)?.views.push({ id, name, config })
+  for (const { table_name, id, name, config } of views) tables.get(table_name)?.views.push({ id, name, config })
   return [...tables.values()]
 }
 
 export class Catalog {
   readonly schema: string
   readonly tables: Table[]
-  constructor(schema: string, tables: Table[]) {
+  readonly meta: Meta
+  constructor(schema: string, tables: Table[], meta: Meta) {
     this.schema = schema
     this.tables = tables
+    this.meta = meta
   }
 
-  static async load(db: Db, schema: string) {
-    return new Catalog(schema, await loadTables(db, schema))
+  static async load(db: Db, schema: string, meta: Meta) {
+    return new Catalog(schema, await loadTables(db, schema, meta), meta)
   }
 
   table(name: string): Table {
@@ -158,20 +151,5 @@ export class Catalog {
 
   incomingLinks(target: string) {
     return this.tables.flatMap((t) => t.fields.filter((f) => f.linkTable === target).map((f) => ({ table: t, field: f })))
-  }
-}
-
-/** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
-export async function rewriteViews(db: Db, schema: string, table: Table, from: string, to: string | null) {
-  const swap = <T extends { field: string }>(items: T[]) =>
-    items.flatMap((i) => (i.field !== from ? [i] : to === null ? [] : [{ ...i, field: to }]))
-  for (const view of table.views) {
-    const config: ViewConfig = {
-      ...view.config,
-      filters: swap(view.config.filters),
-      sorts: swap(view.config.sorts),
-      hidden: view.config.hidden.flatMap((f) => (f !== from ? [f] : to === null ? [] : [to])),
-    }
-    await db.query('update tabloom_meta.views set config = $1 where id = $2 and schema_name = $3', [config, view.id, schema])
   }
 }

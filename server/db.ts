@@ -3,16 +3,20 @@ import pg from 'pg'
 // 日期與時間保留 PostgreSQL 給的文字，避免被轉成執行環境的時區。
 const keepText = new Set<number>([pg.types.builtins.DATE, pg.types.builtins.TIMESTAMP, pg.types.builtins.TIMESTAMPTZ])
 
-export function createPool(connectionString: string) {
-  return new pg.Pool({
-    connectionString,
+export function createPool(config: pg.PoolConfig) {
+  const pool = new pg.Pool({
     max: 10,
     statement_timeout: 30_000,
+    connectionTimeoutMillis: 10_000,
+    ...config,
     types: {
       getTypeParser: (oid: number, format?: 'text' | 'binary') =>
         keepText.has(oid) ? (v: string) => v : pg.types.getTypeParser(oid, format as 'text'),
     } as pg.CustomTypesConfig,
   })
+  // 閒置連線斷掉時 pool 會自己補上；沒有監聽的話整個程式會結束。
+  pool.on('error', () => {})
+  return pool
 }
 
 export type Db = pg.Pool | pg.PoolClient

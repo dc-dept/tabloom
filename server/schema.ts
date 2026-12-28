@@ -1,5 +1,5 @@
 import { CONVERTIBLE, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../shared/types.ts'
-import { rewriteViews, type Catalog } from './catalog.ts'
+import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 
@@ -26,13 +26,6 @@ function checkOptions(raw: string[]) {
   return options
 }
 
-async function saveFieldMeta(db: Db, schema: string, table: string, field: string, kind: FieldKind, options: string[] = []) {
-  await db.query('delete from tabloom_meta.fields where schema_name = $1 and table_name = $2 and field_name = $3', [schema, table, field])
-  if (kind === 'longtext' || kind === 'select') {
-    await db.query('insert into tabloom_meta.fields values ($1, $2, $3, $4, $5)', [schema, table, field, kind, JSON.stringify(options)])
-  }
-}
-
 export async function createTable(db: Db, cat: Catalog, rawName: string) {
   const name = checkName(rawName, '表格')
   await db.query(`create table ${cat.ref(name)} (
@@ -40,7 +33,7 @@ export async function createTable(db: Db, cat: Catalog, rawName: string) {
     ${quote('名稱')} text
   )`)
   // 清掉同名舊表（可能在 tabloom 之外被刪除）留下的設定。
-  await forgetTable(db, cat.schema, name)
+  await cat.meta.forgetTable(name)
   return name
 }
 
@@ -48,10 +41,7 @@ export async function renameTable(db: Db, cat: Catalog, table: Table, rawName: s
   const name = checkName(rawName, '表格')
   if (name === table.name) return name
   await db.query(`alter table ${cat.ref(table)} rename to ${quote(name)}`)
-  await forgetTable(db, cat.schema, name)
-  for (const meta of ['fields', 'views']) {
-    await db.query(`update tabloom_meta.${meta} set table_name = $3 where schema_name = $1 and table_name = $2`, [cat.schema, table.name, name])
-  }
+  await cat.meta.renameTable(table.name, name)
   return name
 }
 
@@ -62,13 +52,7 @@ export async function dropTable(db: Db, cat: Catalog, table: Table) {
     throw new UserError(`還有欄位連到這張表：${list}。請先刪除這些欄位。`, 409)
   }
   await db.query(`drop table ${cat.ref(table)}`)
-  await forgetTable(db, cat.schema, table.name)
-}
-
-async function forgetTable(db: Db, schema: string, table: string) {
-  for (const meta of ['fields', 'views']) {
-    await db.query(`delete from tabloom_meta.${meta} where schema_name = $1 and table_name = $2`, [schema, table])
-  }
+  await cat.meta.forgetTable(table.name)
 }
 
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
@@ -86,15 +70,15 @@ export async function addField(db: Db, cat: Catalog, table: Table, spec: NewFiel
   } else {
     await db.query(`alter table ${cat.ref(table)} add column ${quote(name)} ${PG_TYPE[spec.kind]}`)
   }
-  await saveFieldMeta(db, cat.schema, table.name, name, spec.kind, checkOptions(spec.options ?? []))
+  await cat.meta.saveField(table.name, name, spec.kind, checkOptions(spec.options ?? []))
   return name
 }
 
 export async function dropField(db: Db, cat: Catalog, table: Table, field: Field) {
   if (field.primaryKey) throw new UserError('主鍵用來辨識每一筆資料，不能刪除。')
   await db.query(`alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
-  await saveFieldMeta(db, cat.schema, table.name, field.name, 'text')
-  await rewriteViews(db, cat.schema, table, field.name, null)
+  await cat.meta.saveField(table.name, field.name, 'text')
+  await cat.meta.rewriteViews(table.name, field.name, null)
 }
 
 function checkConversion(field: Field, to: FieldKind) {
@@ -176,22 +160,10 @@ export async function changeField(db: Db, cat: Catalog, table: Table, field: Fie
   if (change.name !== undefined && change.name.trim() !== field.name) {
     name = checkName(change.name, '欄位')
     await db.query(`alter table ${ref} rename column ${col} to ${quote(name)}`)
-    await saveFieldMeta(db, cat.schema, table.name, field.name, 'text')
-    await rewriteViews(db, cat.schema, table, field.name, name)
+    await cat.meta.saveField(table.name, field.name, 'text')
+    await cat.meta.rewriteViews(table.name, field.name, name)
   }
-  if (!field.fixedOptions) await saveFieldMeta(db, cat.schema, table.name, name, kind, options)
-  if (kind !== field.kind) await dropStaleFilters(db, cat, table, field.name, name)
+  if (!field.fixedOptions) await cat.meta.saveField(table.name, name, kind, options)
+  if (kind !== field.kind) await cat.meta.dropFilters(table.name, name)
   return name
-}
-
-/** 換了類型之後，舊的篩選條件多半不再適用，直接移除。 */
-async function dropStaleFilters(db: Db, cat: Catalog, table: Table, oldName: string, newName: string) {
-  for (const view of table.views) {
-    const names = new Set([oldName, newName])
-    if (!view.config.filters.some((f) => names.has(f.field))) continue
-    await db.query(
-      `update tabloom_meta.views set config = jsonb_set(config, '{filters}',
-         (select coalesce(jsonb_agg(f), '[]') from jsonb_array_elements(config -> 'filters') f where f ->> 'field' <> $2))
-        where id = $1`, [view.id, newName])
-  }
 }

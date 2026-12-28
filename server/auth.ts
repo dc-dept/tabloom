@@ -1,0 +1,123 @@
+import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto'
+import { promisify } from 'node:util'
+import type { Me } from '../shared/types.ts'
+import type { Db } from './db.ts'
+import { UserError } from './errors.ts'
+
+const derive = promisify<string, Buffer, number, ScryptOptions, Buffer>(scrypt)
+const COST = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }
+
+const SESSION_DAYS = 14
+const INVITE_DAYS = 3
+const MAX_FAILURES = 10
+const FAILURE_WINDOW = 15 * 60_000
+
+const hashToken = (token: string) => createHash('sha256').update(token).digest()
+const newToken = () => randomBytes(32).toString('base64url')
+
+async function hashPassword(password: string) {
+  const salt = randomBytes(16)
+  return `${salt.toString('base64')}:${(await derive(password, salt, 32, COST)).toString('base64')}`
+}
+
+async function checkPassword(password: string, stored: string) {
+  const [salt, hash] = stored.split(':').map((s) => Buffer.from(s, 'base64'))
+  return timingSafeEqual(await derive(password, salt!, 32, COST), hash!)
+}
+
+// 帳號不存在時也做一次相同的計算，避免從回應時間猜出哪些 email 有帳號。
+const DUMMY = `${randomBytes(16).toString('base64')}:${randomBytes(32).toString('base64')}`
+
+export function normalizeEmail(raw: string) {
+  const email = raw.trim().toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new UserError('請輸入正確的 email。')
+  return email
+}
+
+export class Auth {
+  readonly #db: Db
+  readonly #failures = new Map<string, { count: number; until: number }>()
+  constructor(db: Db) {
+    this.#db = db
+  }
+
+  async login(rawEmail: string, password: string, ip: string) {
+    const email = normalizeEmail(rawEmail)
+    const key = `${ip} ${email}`
+    const now = Date.now()
+    for (const [k, f] of this.#failures) if (f.until < now) this.#failures.delete(k)
+    const failure = this.#failures.get(key) ?? { count: 0, until: now + FAILURE_WINDOW }
+    if (failure.count >= MAX_FAILURES) throw new UserError('嘗試次數太多，請 15 分鐘後再試。', 429)
+    // 先計數再驗證，同時送出的多個請求才不會一起繞過上限。
+    failure.count++
+    this.#failures.set(key, failure)
+
+    const { rows: [user] } = await this.#db.query<Me & { password_hash: string; active: boolean }>(
+      'select id::text, email, admin, active, password_hash from tabloom.users where email = $1', [email])
+    const ok = await checkPassword(password, user?.password_hash ?? DUMMY)
+    if (!user || !ok || !user.active) throw new UserError('email 或密碼不正確。', 401)
+    this.#failures.delete(key)
+    return this.startSession(user.id)
+  }
+
+  async startSession(userId: string) {
+    const token = newToken()
+    await this.#db.query(`insert into tabloom.sessions values ($1, $2, now() + make_interval(days => $3))`, [hashToken(token), userId, SESSION_DAYS])
+    return { token, maxAge: SESSION_DAYS * 86400 }
+  }
+
+  async user(token: string): Promise<Me | null> {
+    const { rows } = await this.#db.query<Me>(
+      `select u.id::text, u.email, u.admin from tabloom.sessions s join tabloom.users u on u.id = s.user_id
+        where s.token_hash = $1 and s.expires_at > now() and u.active`, [hashToken(token)])
+    return rows[0] ?? null
+  }
+
+  async logout(token: string) {
+    await this.#db.query('delete from tabloom.sessions where token_hash = $1', [hashToken(token)])
+  }
+
+  /** 建立邀請；對已經有帳號的人，同一個連結用來重設密碼。 */
+  async invite(rawEmail: string, admin: boolean) {
+    const email = normalizeEmail(rawEmail)
+    const token = newToken()
+    await this.#db.query(
+      `insert into tabloom.invites values ($1, $2, $3, now() + make_interval(days => $4))
+       on conflict (email) do update set token_hash = excluded.token_hash, admin = excluded.admin, expires_at = excluded.expires_at`,
+      [email, hashToken(token), admin, INVITE_DAYS])
+    return token
+  }
+
+  async inviteEmail(token: string) {
+    const { rows: [invite] } = await this.#db.query<{ email: string }>(
+      'select email from tabloom.invites where token_hash = $1 and expires_at > now()', [hashToken(token)])
+    if (!invite) throw new UserError('這個連結已經失效，請管理員重新產生。', 404)
+    return invite.email
+  }
+
+  async acceptInvite(token: string, password: string) {
+    if (password.length < 10) throw new UserError('密碼至少要 10 個字元。')
+    await this.inviteEmail(token)
+    const hash = await hashPassword(password)
+    // 刪除邀請與建立帳號在同一句完成，連結只能用一次。重設密碼不改變原本的管理員身分。
+    const { rows: [user] } = await this.#db.query<{ id: string }>(
+      `with used as (delete from tabloom.invites where token_hash = $1 and expires_at > now() returning email, admin)
+       insert into tabloom.users (email, admin, password_hash) select email, admin, $2 from used
+       on conflict (email) do update set password_hash = excluded.password_hash
+       returning id::text`, [hashToken(token), hash])
+    if (!user) throw new UserError('這個連結已經失效，請管理員重新產生。', 404)
+    await this.#db.query('delete from tabloom.sessions where user_id = $1', [user.id])
+    return this.startSession(user.id)
+  }
+
+  async hasUsers() {
+    const { rows } = await this.#db.query<{ found: boolean }>('select exists (select from tabloom.users) as found')
+    return rows[0]!.found
+  }
+
+  async setActive(id: string, active: boolean) {
+    const { rowCount } = await this.#db.query('update tabloom.users set active = $2 where id = $1', [id, active])
+    if (!rowCount) throw new UserError('找不到這位使用者。', 404)
+    if (!active) await this.#db.query('delete from tabloom.sessions where user_id = $1', [id])
+  }
+}

@@ -1,0 +1,97 @@
+import type { FieldKind, View, ViewConfig } from '../shared/types.ts'
+import type { Db } from './db.ts'
+
+/**
+ * 某個資料庫在 tabloom 裡的額外設定：欄位的顯示方式與檢視。
+ * 存在 tabloom 自己的設定資料庫，不寫進使用者的資料庫。
+ */
+export class Meta {
+  readonly #db: Db
+  readonly #database: string
+  constructor(db: Db, database: string) {
+    this.#db = db
+    this.#database = database
+  }
+
+  async fields() {
+    const { rows } = await this.#db.query<{ table_name: string; field_name: string; kind: 'longtext' | 'select'; options: string[] }>(
+      'select table_name, field_name, kind, options from tabloom.fields where database_id = $1', [this.#database])
+    const tables = new Map<string, Map<string, { kind: 'longtext' | 'select'; options: string[] }>>()
+    for (const r of rows) {
+      if (!tables.has(r.table_name)) tables.set(r.table_name, new Map())
+      tables.get(r.table_name)!.set(r.field_name, r)
+    }
+    return tables
+  }
+
+  async views(table?: string) {
+    const { rows } = await this.#db.query<View & { table_name: string }>(
+      `select id::text, table_name, name, config from tabloom.views
+        where database_id = $1 and ($2::text is null or table_name = $2) order by id`, [this.#database, table ?? null])
+    return rows
+  }
+
+  async saveField(table: string, field: string, kind: FieldKind, options: string[] = []) {
+    await this.#db.query('delete from tabloom.fields where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, field])
+    if (kind === 'longtext' || kind === 'select') {
+      await this.#db.query('insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, $4, $5)',
+        [this.#database, table, field, kind, JSON.stringify(options)])
+    }
+  }
+
+  async forgetTable(table: string) {
+    for (const t of ['fields', 'views']) {
+      await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
+    }
+  }
+
+  async renameTable(from: string, to: string) {
+    await this.forgetTable(to)
+    for (const t of ['fields', 'views']) {
+      await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
+    }
+  }
+
+  /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
+  async rewriteViews(table: string, from: string, to: string | null) {
+    const swap = <T extends { field: string }>(items: T[]) =>
+      items.flatMap((i) => (i.field !== from ? [i] : to === null ? [] : [{ ...i, field: to }]))
+    await this.#eachView(table, (c) => ({
+      ...c, filters: swap(c.filters), sorts: swap(c.sorts),
+      hidden: c.hidden.flatMap((f) => (f !== from ? [f] : to === null ? [] : [to])),
+    }))
+  }
+
+  /** 換了類型之後，舊的篩選條件多半不再適用，直接移除。 */
+  async dropFilters(table: string, field: string) {
+    await this.#eachView(table, (c) => ({ ...c, filters: c.filters.filter((f) => f.field !== field) }))
+  }
+
+  async #eachView(table: string, change: (config: ViewConfig) => ViewConfig) {
+    for (const view of await this.views(table)) await this.updateView(view.id, { config: change(view.config) })
+  }
+
+  async createView(table: string, name: string, config: ViewConfig): Promise<View> {
+    const { rows } = await this.#db.query<View>(
+      'insert into tabloom.views (database_id, table_name, name, config) values ($1, $2, $3, $4) returning id::text, name, config',
+      [this.#database, table, name, config])
+    return rows[0]!
+  }
+
+  async updateView(id: string, { name, config }: { name?: string; config?: ViewConfig }): Promise<View | undefined> {
+    const { rows } = await this.#db.query<View>(
+      `update tabloom.views set name = coalesce($3, name), config = coalesce($4, config)
+        where id = $1 and database_id = $2 returning id::text, name, config`, [id, this.#database, name ?? null, config ?? null])
+    return rows[0]
+  }
+
+  async view(id: string) {
+    const { rows } = await this.#db.query<{ table_name: string }>(
+      'select table_name from tabloom.views where id = $1 and database_id = $2', [id, this.#database])
+    return rows[0]
+  }
+
+  async deleteView(id: string) {
+    await this.#db.query('delete from tabloom.views where id = $1 and database_id = $2', [id, this.#database])
+  }
+}

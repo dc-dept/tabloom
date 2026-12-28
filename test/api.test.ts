@@ -1,27 +1,42 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { FastifyInstance } from 'fastify'
-import type { Row, RowPage, Table } from '../shared/types.ts'
+import type { Database, DatabaseContents, Row, RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 
-// 測試會清空這個資料庫裡的 tabloom_test schema，不會碰到其他 schema 的表格。
-const pool = createPool(process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test')
+// 測試會清空這個資料庫裡的 tabloom 與 tabloom_test schema，不要指向有資料的資料庫。
+// 帳號需要 CREATEROLE，才能測試不同角色的權限。
+const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
+const pool = createPool({ connectionString: TEST_URL })
 const SCHEMA = 'tabloom_test'
-let app: FastifyInstance
+const PASSWORD = 'correct horse battery'
+const { hostname, port, pathname, username, password } = new URL(TEST_URL)
+const target = { name: '測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password }
+
+type Created = Awaited<ReturnType<typeof createApp>>
+let app: Created['app']
+let auth: Created['auth']
+let owner: string
+let db: string
+
+const start = (options = {}) => createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000', ...options })
+const cookieOf = (session: { token: string }) => `tabloom_session=${session.token}`
+const signUp = async (email: string, admin = false) => cookieOf(await auth.acceptInvite(await auth.invite(email, admin), PASSWORD))
 
 beforeAll(async () => {
+  await pool.query('drop schema if exists tabloom cascade')
   await pool.query(`create schema if not exists ${SCHEMA}`)
-  app = await createApp({ pool, schema: SCHEMA })
+  ;({ app, auth } = await start())
+  owner = await signUp('owner@example.com', true)
+  db = (await ok<Database>('POST', '/api/databases', target)).id
 })
 beforeEach(async () => {
-  await pool.query(`drop schema ${SCHEMA} cascade; create schema ${SCHEMA};
-    delete from tabloom_meta.fields where schema_name = '${SCHEMA}'; delete from tabloom_meta.views where schema_name = '${SCHEMA}'`)
+  await pool.query(`drop schema ${SCHEMA} cascade; create schema ${SCHEMA}; delete from tabloom.fields; delete from tabloom.views`)
 })
 afterAll(async () => { await app.close(); await pool.end() })
 
-const url = (...parts: string[]) => '/api/' + parts.map(encodeURIComponent).join('/')
-async function send(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, payload?: object) {
-  const res = await app.inject({ method, url: path, payload })
+const url = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
+async function send(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, payload?: object, cookie = owner) {
+  const res = await app.inject({ method, url: path, payload, headers: { host: 'localhost:3000', cookie } })
   return { status: res.statusCode, body: res.json() }
 }
 async function ok<T = any>(...args: Parameters<typeof send>): Promise<T> {
@@ -38,7 +53,8 @@ const add = (name: string, values: object) => ok<Row>('POST', url('tables', name
 const all = { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 }
 const query = (name: string, q: object = {}) => ok<RowPage>('POST', url('tables', name, 'query'), { ...all, ...q })
 const names = (p: RowPage) => p.rows.map((r) => r.values['名稱'])
-const meta = async (name: string) => (await ok<Table[]>('GET', url('tables'))).find((t) => t.name === name)!
+const tables = async (cookie?: string) => (await ok<DatabaseContents>('GET', url('tables'), undefined, cookie)).tables
+const meta = async (name: string) => (await tables()).find((t) => t.name === name)!
 
 test('建立的表格就是真正的 PostgreSQL 表格', async () => {
   await table('訂單', { name: '金額', kind: 'number' })
@@ -167,9 +183,99 @@ test('認得在 tabloom 之外建立的表格', async () => {
   expect((await send('POST', url('tables', 'no_key', 'rows'), { values: { v: 'x' } })).status).toBe(409)
 })
 
-test('只接受允許的主機名稱', async () => {
-  const guarded = await createApp({ pool, schema: SCHEMA, allowedHosts: ['localhost'] })
-  expect((await guarded.inject({ url: '/api/tables', headers: { host: 'evil.example' } })).statusCode).toBe(403)
-  expect((await guarded.inject({ url: '/api/tables', headers: { host: 'localhost:3000' } })).statusCode).toBe(200)
-  await guarded.close()
+test('登入、登出與錯誤密碼', async () => {
+  const login = (email: string, pw: string) => app.inject({ method: 'POST', url: '/api/login', payload: { email, password: pw }, headers: { host: 'localhost:3000' } })
+  await signUp('login@example.com')
+  expect((await login('login@example.com', 'wrong password')).statusCode).toBe(401)
+  const res = await login(' Login@Example.com', PASSWORD)
+  expect(res.json().me).toMatchObject({ email: 'login@example.com', admin: false })
+  const set = String(res.headers['set-cookie'])
+  expect(set).toContain('HttpOnly; SameSite=Lax')
+  const cookie = set.split(';')[0]!
+  expect(await ok('GET', '/api/databases', undefined, cookie)).toEqual([])
+  await ok('POST', '/api/logout', undefined, cookie)
+  expect((await send('GET', '/api/databases', undefined, cookie)).status).toBe(401)
+  for (let i = 0; i < 10; i++) await login('login@example.com', 'wrong password')
+  expect((await login('login@example.com', PASSWORD)).statusCode).toBe(429)
+})
+
+test('除了登入與邀請，所有 API 都要先登入', async () => {
+  for (const [method, path] of [
+    ['GET', '/api/databases'], ['GET', '/api/users'], ['GET', url('tables')], ['DELETE', url()], ['GET', '/%61pi/users'],
+  ] as const) expect((await send(method, path, undefined, '')).status, path).toBe(401)
+})
+
+test('邀請連結只能用一次，也能用來重設密碼；停用後立即失效', async () => {
+  const { token } = await ok('POST', '/api/users/invite', { email: 'New@example.com', admin: false })
+  expect(await ok('POST', '/api/invite/check', { token }, '')).toEqual({ email: 'new@example.com' })
+  expect((await send('POST', '/api/invite/accept', { token, password: 'short' }, '')).status).toBe(400)
+  await ok('POST', '/api/invite/accept', { token, password: PASSWORD }, '')
+  expect((await send('POST', '/api/invite/accept', { token, password: PASSWORD }, '')).status).toBe(404)
+
+  const old = await signUp('new@example.com')
+  const cookie = await signUp('new@example.com')
+  expect((await send('GET', '/api/databases', undefined, old)).status).toBe(401)
+  expect((await send('GET', '/api/users', undefined, cookie)).status).toBe(403)
+  const users = await ok<{ id: string; email: string }[]>('GET', '/api/users')
+  await ok('PATCH', `/api/users/${users.find((u) => u.email === 'new@example.com')!.id}`, { active: false })
+  expect((await send('GET', '/api/databases', undefined, cookie)).status).toBe(401)
+})
+
+test('每位成員用自己的資料庫角色，權限由 PostgreSQL 決定', async () => {
+  await table('公開', { name: '備註', kind: 'text' }, { name: '薪資', kind: 'number' })
+  await table('機密')
+  const row = await add('公開', { 名稱: 'A', 薪資: 5 })
+  await ok('POST', url('tables', '機密', 'views'), { name: 'v', config: { match: 'all', filters: [], sorts: [], hidden: [] } })
+  const secretView = (await meta('機密')).views[0]!.id
+  const role = 'tabloom_test_reader'
+  await pool.query(`do $$ begin create role ${role} login password 'reader-pw'; exception when duplicate_object then null; end $$`)
+  await pool.query(`grant usage on schema ${SCHEMA} to ${role};
+    grant select (id, "名稱", "備註"), update ("備註") on ${SCHEMA}."公開" to ${role}`)
+
+  const member = await signUp('member@example.com')
+  expect((await send('GET', url('tables'), undefined, member)).status).toBe(404)
+  await ok('POST', url('members'), { email: 'member@example.com' })
+  expect((await send('GET', url('tables'), undefined, member)).status).toBe(409)
+  expect((await send('PUT', url('credentials'), { username: role, password: 'wrong' }, member)).status).toBe(409)
+  await ok('PUT', url('credentials'), { username: role, password: 'reader-pw' }, member)
+
+  const visible = await tables(member)
+  expect(visible.map((t) => t.name)).toEqual(['公開'])
+  expect(visible[0]!.can).toEqual({ insert: false, update: true, delete: false, alter: false })
+  expect(visible[0]!.fields.map((f) => [f.name, f.readonly])).toEqual([['id', true], ['名稱', true], ['備註', false]])
+  const path = url('tables', '公開', 'rows', row.id!)
+  await ok('PATCH', path, { values: { 備註: '可以改' } }, member)
+  expect((await send('PATCH', path, { values: { 名稱: 'x' } }, member)).status).toBe(400)
+  expect((await send('DELETE', path, undefined, member)).status).toBe(403)
+  expect((await send('DELETE', url('views', secretView), undefined, member)).status).toBe(404)
+  expect((await send('GET', url('members'), undefined, member)).status).toBe(403)
+
+  const { rows } = await pool.query('select password_encrypted from tabloom.members where username = $1', [role])
+  expect(rows[0].password_encrypted.includes('reader-pw')).toBe(false)
+  const { userId } = (await ok('GET', url('members'))).find((m: { email: string }) => m.email === 'member@example.com')
+  await ok('DELETE', url('members', userId))
+  expect((await send('GET', url('tables'), undefined, member)).status).toBe(404)
+  await pool.query(`revoke all on all tables in schema ${SCHEMA} from ${role}; revoke all on schema ${SCHEMA} from ${role}; drop role ${role}`)
+})
+
+test('加入資料庫前先測試連線，錯誤訊息說明原因', async () => {
+  const attempt = async (change: object) => (await send('POST', '/api/databases', { ...target, ...change })).body.error
+  expect(await attempt({ password: 'wrong' })).toContain('拒絕登入')
+  expect(await attempt({ port: 1 })).toContain('連不上資料庫主機')
+  expect(await attempt({ schema: 'nope' })).toContain('schema')
+  expect(await attempt({ database: 'nope' })).toContain('沒有這個名稱的資料庫')
+  expect(await ok('GET', '/api/databases')).toHaveLength(1)
+
+  const limited = await start({ databaseHosts: ['.db.example.com'] })
+  const res = await limited.app.inject({ method: 'POST', url: '/api/databases', payload: target, headers: { host: 'localhost:3000', cookie: owner } })
+  expect(res.statusCode).toBe(403)
+  await limited.app.close()
+})
+
+test('拒絕其他主機名稱與其他網站送來的請求', async () => {
+  const request = (headers: Record<string, string>, method: 'GET' | 'POST' = 'GET') =>
+    app.inject({ method, url: method === 'GET' ? '/api/databases' : '/api/logout', headers: { cookie: cookieOf({ token: 'none' }), ...headers } })
+  expect((await request({ host: 'evil.example' })).statusCode).toBe(403)
+  expect((await request({ host: 'localhost:3000', origin: 'https://evil.example' }, 'POST')).statusCode).toBe(403)
+  expect((await request({ host: 'localhost:3000', origin: 'http://localhost:3000' }, 'POST')).statusCode).toBe(401)
 })

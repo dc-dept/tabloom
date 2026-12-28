@@ -1,29 +1,40 @@
-// 建立示範資料：客戶、專案、工作三張互相連結的表。
-import type { Catalog } from './catalog.ts'
-import { createApp } from './app.ts'
-import { createPool } from './db.ts'
+// 為某位使用者加入一個有示範資料的資料庫：客戶、專案、工作三張互相連結的表。
+import { startFromEnv } from './config.ts'
 
-const pool = createPool(process.env.DATABASE_URL ?? '')
-const app = await createApp({ pool, schema: process.env.TABLOOM_SCHEMA ?? 'public' })
+const { app, auth, pool, url } = await startFromEnv()
+const email = process.argv[2]
+const { rows: [user] } = await pool.query<{ id: string }>('select id::text from tabloom.users where email = lower($1)', [email ?? ''])
+if (!user) {
+  console.error('用法：npm run seed -- <已經建立帳號的 email>')
+  process.exit(1)
+}
+const session = await auth.startSession(user.id)
 
 async function call<T>(method: 'GET' | 'POST', path: string, payload?: object): Promise<T> {
-  const res = await app.inject({ method, url: `/api${path}`, payload })
+  const res = await app.inject({ method, url: `/api${path}`, payload, headers: { host: new URL(url).host, cookie: `tabloom_session=${session.token}` } })
   if (res.statusCode >= 400) throw new Error(`${path}: ${res.json().error}`)
   return res.json()
 }
 
-const existing = await call<Catalog['tables']>('GET', '/tables')
-if (existing.length) {
-  console.log('資料庫裡已經有表格，不加入示範資料。')
+const target = new URL(process.env.DEMO_DATABASE_URL ?? process.env.DATABASE_URL!)
+const { id } = await call<{ id: string }>('POST', '/databases', {
+  name: '示範資料庫', host: target.hostname, port: Number(target.port || 5432), database: decodeURIComponent(target.pathname.slice(1)), schema: 'public',
+  ssl: 'disable', username: decodeURIComponent(target.username), password: decodeURIComponent(target.password),
+})
+const db = `/databases/${id}`
+const { tables } = await call<{ tables: object[] }>('GET', `${db}/tables`)
+if (tables.length) {
+  console.log('資料庫裡已經有表格，只加入連線，不加入示範資料。')
+  await app.close()
   process.exit(0)
 }
 
 const table = async (name: string, fields: object[]) => {
-  await call('POST', '/tables', { name })
-  for (const f of fields) await call('POST', `/tables/${encodeURIComponent(name)}/fields`, f)
+  await call('POST', `${db}/tables`, { name })
+  for (const f of fields) await call('POST', `${db}/tables/${encodeURIComponent(name)}/fields`, f)
 }
 const insert = async (name: string, values: object) =>
-  (await call<{ id: string }>('POST', `/tables/${encodeURIComponent(name)}/rows`, { values })).id
+  (await call<{ id: string }>('POST', `${db}/tables/${encodeURIComponent(name)}/rows`, { values })).id
 
 await table('客戶', [
   { name: '產業', kind: 'select', options: ['製造', '零售', '醫療', '教育'] },
@@ -71,9 +82,10 @@ const tasks = [
 ] as const
 for (const [名稱, p, 完成, 工時] of tasks) await insert('工作', { 名稱, 專案: projectIds[p]!, 完成, 工時 })
 
-await call('POST', `/tables/${encodeURIComponent('專案')}/views`, {
+await call('POST', `${db}/tables/${encodeURIComponent('專案')}/views`, {
   name: '進行中，依截止日',
   config: { match: 'all', filters: [{ field: '狀態', op: 'is', value: '進行中' }], sorts: [{ field: '截止日', desc: false }], hidden: ['說明'] },
 })
 console.log('已建立示範資料。')
-await pool.end()
+await auth.logout(session.token)
+await app.close()

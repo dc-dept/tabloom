@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { CONVERTIBLE, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
-import { api } from './api.ts'
+import { useApi } from './api.ts'
 import { KIND_LABEL, KINDS } from './format.ts'
 import { Dialog } from './ui.tsx'
 
@@ -14,6 +14,7 @@ interface Props {
 }
 
 export function FieldDialog({ table, tables, field, onClose, onDone }: Props) {
+  const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   const [kind, setKind] = useState(field?.kind ?? 'text')
   const [options, setOptions] = useState<{ name: string; was?: string }[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])

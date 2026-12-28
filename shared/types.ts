@@ -50,7 +50,31 @@ export interface Table {
   labelField: string | null
   fields: Field[]
   views: View[]
+  /** 目前的資料庫角色在這張表能做的事。 */
+  can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
 }
+
+export interface DatabaseContents { tables: Table[]; canCreateTables: boolean }
+
+export type SslMode = 'verify' | 'require' | 'disable'
+
+export interface Me { id: string; email: string; admin: boolean }
+export interface User extends Me { active: boolean }
+
+export interface Database {
+  id: string
+  name: string
+  host: string
+  port: number
+  database: string
+  schema: string
+  ssl: SslMode
+  owner: boolean
+  /** 自己用來連線的 PostgreSQL 帳號；null 表示還沒設定。 */
+  username: string | null
+}
+
+export interface Member { userId: string; email: string; owner: boolean; connected: boolean }
 
 export interface Row {
   id: string | null
