@@ -3,6 +3,8 @@ import type {
   Access, Answer, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
+import type { UsageReport } from '../../shared/usage.ts'
+
 /** 登入過期時發出，讓畫面回到登入頁。 */
 export const SIGNED_OUT = 'tabloom:signed-out'
 
@@ -67,6 +69,10 @@ export const account = {
   users: () => request<User[]>('GET', '/users'),
   invite: (email: string, admin: boolean) => request<{ token: string }>('POST', '/users/invite', { email, admin }).then((r) => r.token),
   setActive: (id: string, active: boolean) => request('PATCH', path('users', id), { active }),
+
+  usage: () => request<UsageReport>('GET', '/usage'),
+  sendFeedback: (text: string, screen: string, named: boolean) => request('POST', '/feedback', { text, screen, named }),
+  settleFeedback: (id: string) => request('POST', path('feedback', id, 'done')),
 
   databases: () => request<Database[]>('GET', '/databases'),
   addDatabase: (d: NewDatabase) => request<Database>('POST', '/databases', d),

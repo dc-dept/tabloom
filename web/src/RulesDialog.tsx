@@ -57,7 +57,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
   const { error, busy, run } = useAction(async (action: () => Promise<unknown>, message: string) => { await action(); await onDone(message) }, onClose)
 
   return (
-    <Dialog title="避免重複或撞期" onClose={onClose}>
+    <Dialog use="rule" title="避免重複或撞期" onClose={onClose}>
       {table.rules.length > 0 && (
         <ul className="rules">
           {table.rules.map((r) => (

@@ -15,7 +15,7 @@ function openOnly(fields: Field[]): { text: string; filter: Filter } | null {
 }
 
 /** 提醒就是一個存起來的篩選，另外在側欄顯示有幾筆。 */
-export function ReminderDialog({ table, onClose, onCreated }: { table: Table; onClose: () => void; onCreated: (id: string) => Promise<void> }) {
+export function ReminderDialog({ table, date: wanted, onClose, onCreated }: { table: Table; /** 先選好的日期。 */ date?: string; onClose: () => void; onCreated: (id: string) => Promise<void> }) {
   const api = useApi()
   const dates = table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime')
   const fillable = table.fields.filter((f) => !f.readonly && OPS[f.kind].includes('empty'))
@@ -24,7 +24,7 @@ export function ReminderDialog({ table, onClose, onCreated }: { table: Table; on
 
   const [type, setType] = useState<'due' | 'missing'>(dates.length ? 'due' : 'missing')
   // 「截止日」「到期日」比「建立日期」更可能是要提醒的。
-  const [date, setDate] = useState((dates.find((f) => /截止|到期|期限|預計|歸還/.test(f.name)) ?? dates[0])?.name ?? '')
+  const [date, setDate] = useState(wanted ?? (dates.find((f) => /截止|到期|期限|預計|歸還/.test(f.name)) ?? dates[0])?.name ?? '')
   const [days, setDays] = useState('7')
   const [missing, setMissing] = useState((people[0] ?? fillable[0])?.name ?? '')
   const [skipDone, setSkipDone] = useState(true)
@@ -46,7 +46,7 @@ export function ReminderDialog({ table, onClose, onCreated }: { table: Table; on
   }, onClose)
 
   return (
-    <Dialog title={`提醒「${table.name}」裡要處理的資料`} onClose={onClose}>
+    <Dialog use="remind" title={`提醒「${table.name}」裡要處理的資料`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">設定好後，每次打開 tabloom，左邊都會顯示有幾筆。其他成員也看得到。</p>
         <fieldset className="choices-list">

@@ -120,7 +120,7 @@ export function FormDialog({ table, view, onClose, onSaved }: {
   const asks = (f: Field) => f.required || form.fields.includes(f.name)
 
   return (
-    <Dialog title={view ? '修改表單' : '新增表單'} onClose={onClose}>
+    <Dialog use={view ? undefined : 'view'} title={view ? '修改表單' : '新增表單'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。</p>}
         <label>表單名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>

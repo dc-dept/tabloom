@@ -11,14 +11,14 @@ const NEW = '\0new'
 /** 加起來有意思的數字；評分、年份加起來沒有意思。 */
 const isMoney = (f: Field) => !!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪/.test(f.name)
 
-export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
-  table: Table; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string) => Promise<void>
+export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCreated }: {
+  table: Table; /** 先選好的欄位。 */ by?: string; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string) => Promise<void>
 }) {
   const api = useApi()
   const layout = LAYOUTS[kind]!
   const usable = table.fields.filter((f) => layout.kinds.includes(f.kind) && !(f.primaryKey && f.readonly)).toSorted((a, b) => layout.kinds.indexOf(a.kind) - layout.kinds.indexOf(b.kind))
   const [typed, setName] = useState<string | null>(null)
-  const [by, setBy] = useState(usable[0]?.name ?? (table.can.alter && layout.starter ? NEW : ''))
+  const [by, setBy] = useState(wanted ?? usable[0]?.name ?? (table.can.alter && layout.starter ? NEW : ''))
   // 名稱已經被別種欄位用掉時換一個，例如匯入後「日期」還是文字。
   let starterName = layout.starter?.name ?? ''
   for (let n = 2; table.fields.some((f) => f.name === starterName); n++) starterName = `${layout.starter!.name} ${n}`
@@ -44,7 +44,7 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
   }, onClose)
 
   return (
-    <Dialog title={`新增${layout.label}`} onClose={onClose}>
+    <Dialog use="view" title={`新增${layout.label}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">{layout.hint}。資料和原本的表格是同一份，{layout.summary ? '資料改了，圖也跟著變' : '兩邊都能修改'}。</p>
         {ideas.length > 1 && (
