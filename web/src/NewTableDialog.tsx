@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import type { EditableKind, Table } from '../../shared/types.ts'
+import type { EditableKind, Member, Table } from '../../shared/types.ts'
 import type { NewField } from './api.ts'
+import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
@@ -13,20 +14,21 @@ interface Draft { name: string; kind: EditableKind | null; options: Option[]; li
 const EXAMPLES = ['例如：品名', '例如：借用人', '例如：借出日期']
 
 /** 一次把表格名稱和所有欄位填好。 */
-export function NewTableDialog({ tables, onClose, onCreate }: {
-  tables: Table[]; onClose: () => void; onCreate: (name: string, fields: NewField[]) => Promise<void>
+export function NewTableDialog({ db, manager, tables, onClose, onCreate }: {
+  db: string; manager: string | null; tables: Table[]; onClose: () => void; onCreate: (name: string, fields: NewField[], hiddenFrom: string[]) => Promise<void>
 }) {
   const linkable = tables.filter((t) => t.primaryKey)
   const blank = (): Draft => ({ name: '', kind: null, options: [{ name: '' }], linkTable: linkable[0]?.name ?? '' })
   const [name, setName] = useState('')
   const [fields, setFields] = useState<Draft[]>(() => EXAMPLES.map(blank))
+  const [hidden, setHidden] = useState<Member[]>([])
   const list = useRef<HTMLDivElement>(null)
   const named = fields.filter((f) => f.name.trim())
   const kindOf = (f: Draft) => f.kind ?? kindFromName(f.name.trim())
   const { error, busy, run } = useAction(() => onCreate(name, named.map((f) => {
     const kind = kindOf(f)
     return { name: f.name, kind, ...((kind === 'select' || kind === 'multi') && { options: f.options.map((o) => o.name) }), ...((kind === 'link' || kind === 'links') && { linkTable: f.linkTable }) }
-  })), onClose)
+  }), hidden.map((m) => m.userId)), onClose)
   const set = (i: number, patch: Partial<Draft>) => setFields(fields.with(i, { ...fields[i]!, ...patch }))
   const focus = (i: number) => {
     // 同步更新，按 Enter 後馬上打的字才不會落在上一格。
@@ -63,6 +65,7 @@ export function NewTableDialog({ tables, onClose, onCreate }: {
           ))}
           <button type="button" className="link" onClick={() => focus(fields.length)}>＋ 再加一個欄位</button>
         </div>
+        <Audience db={db} manager={manager} hidden={hidden} onChange={setHidden} />
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

@@ -61,7 +61,7 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
             </>}
           </>
         )}
-        <p className="hint">{others.length ? `${others.join('、')}也有限制；其他表格` : name ? '其他表格' : '沒有設定的表格'}與之後新增的表格，對方都看得到全部。</p>
+        <p className="hint">{others.length ? `${others.join('、')}也有限制；其他表格` : name ? '其他表格' : '沒有設定的表格'}與之後新增的表格，對方都看得到全部。還沒建立的表，在建立的時候就能選誰看不到。</p>
         {save.error && <p className="error" role="alert">{save.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

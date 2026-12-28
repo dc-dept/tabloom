@@ -192,7 +192,7 @@ test('認得在 tabloom 之外建立的表格', async () => {
   const row = await add('people', { code: 'a/1', name: '甲', mood: 'ok', at: '2026-12-28T11:00:00+08:00' })
   expect(new Date(row.values['at'] as string).toISOString()).toBe('2026-12-28T03:00:00.000Z')
   await ok('POST', url('tables', 'people', 'changes'), { update: [{ id: 'a/1', values: { code: 'b' } }] })
-  expect((await add('pets', { owner: 'b' })).labels['owner']).toBe('b')
+  expect((await add('pets', { owner: 'b' })).labels['owner']).toBe('甲')
   expect((await send('POST', url('tables', 'people', 'rows'), { values: { code: 'c' } })).body.error).toContain('name')
   expect((await send('POST', url('tables', 'people', 'changes'), { update: [{ id: 'b', values: { code: 'toolong' } }] })).status).toBe(400)
   expect((await query('no_key')).rows[0]!.id).toBeNull()
@@ -787,6 +787,34 @@ test('可以建立新表的同事：他管自己的表，管理者全部都能�
   await ok('DELETE', url('members', ids.kay!))
   const { rows } = await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(kay|lee|may)_'`)
   expect(rows).toEqual([])
+})
+
+test('建立新表時就能不給某些同事看，建好之後一筆都沒有露出過', async () => {
+  const [pam, quin] = [await signUp('pam@example.com'), await signUp('quin@example.com')]
+  await ok('POST', url('members'), { email: 'pam@example.com', access: 'edit' })
+  await ok('POST', url('members'), { email: 'quin@example.com', access: 'create' })
+  await table('客戶')
+  const idOf = async (email: string) => (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === email).userId
+  const [p, q] = [await idOf('pam@example.com'), await idOf('quin@example.com')]
+  const names = async (who: string) => (await tables(who)).map((t) => t.name).sort()
+  const roster = { name: '名冊', fields: ['工號', '姓名'], kinds: ['text', 'text'], rows: [['6012', '林小安']], check: false, timeZone: 'Asia/Taipei' }
+
+  await ok('POST', url('import'), { ...roster, hiddenFrom: [p, p] })
+  await ok('POST', url('tables'), { name: '名單', fields: [{ name: '相關', kind: 'links', linkTable: '客戶' }], hiddenFrom: [p, q] })
+  expect(await names(pam)).toEqual(['客戶'])
+  expect(await names(quin)).toEqual(['名冊', '客戶'].sort())
+  // 直接連線也讀不到，連配對的表格也是；之後可以再開放。
+  const { rows: [{ username }] } = await pool.query('select username from tabloom.members where user_id = $1 and database_id = $2', [p, db])
+  for (const t of ['名冊', '名單', '名單的相關']) await expect(as(username, `select * from ${SCHEMA}."${t}"`)).rejects.toThrow(/permission denied/)
+  expect((await ok('GET', url('members'))).members.find((m: { userId: string }) => m.userId === p).limits).toMatchObject([{ table: '名冊', hidden: true, active: true }, { table: '名單', hidden: true, active: true }])
+  await ok('PUT', url('members', p, 'limits', '名冊'), { match: 'all', filters: [] })
+  expect(await names(pam)).toEqual(['名冊', '客戶'].sort())
+
+  // 只有管理者能指定；名單不對時整張都不建立。
+  expect((await send('POST', url('import'), { ...roster, name: '別的', hiddenFrom: [p] }, quin)).status).toBe(403)
+  expect((await send('POST', url('import'), { ...roster, name: '別的', hiddenFrom: ['0'] })).status).toBe(409)
+  await ok('POST', url('import'), { ...roster, name: '別的', check: true, hiddenFrom: [p] })
+  expect((await tables()).map((t) => t.name)).not.toContain('別的')
 })
 
 test('較早版本由同事擁有的表格，收回並拿掉會自動執行的內容', async () => {

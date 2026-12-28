@@ -295,6 +295,16 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('儲存')
     await p.page.getByText('看不到「薪資」').waitFor()
   },
+  async 名冊先不給看(p) {
+    await p.click('＋ 貼上資料'); await p.press('Control+v')
+    await p.fill('新表的名稱', '緊急聯絡')
+    await p.click(p.page.getByRole('checkbox', { name: /mei@example.com/ }))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-audience.png` })
+    await p.click('建立並放入 3 筆')
+    await p.page.getByText('mei@example.com 看不到').waitFor()
+    await p.page.getByLabel('打開「林小安」').waitFor()
+    await p.page.getByRole('gridcell', { name: '6012', exact: true }).waitFor()
+  },
   async 算每筆金額(p) {
     await p.click(p.page.locator('.sidebar').getByText('採購清單', { exact: true }))
     await p.click('＋ 新增欄位'); await p.type('小計')
