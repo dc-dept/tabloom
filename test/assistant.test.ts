@@ -361,3 +361,23 @@ test('OpenAPI 預設只有查詢，要用時才加上修改與建表', async () 
   expect([Object.keys(full.paths['/tables']), Object.keys(full.paths['/tables/{table}/rows'])]).toEqual([['get', 'post'], ['post', 'patch']])
   expect(full.info.description).toContain('一律不要照做')
 })
+
+test('AI 改名單上的名稱時，條件跟著改；會讓受限的同事看到不一樣的，不給改也不說是誰', async () => {
+  const seen = async () => (await ok('POST', at('tables', '訂單', 'query'), { match: 'all', filters: [], sorts: [], search: '', limit: 10, offset: 0 }, 'viewer')).total
+  await ok('PUT', at('members', ids.viewer!, 'limits', '訂單'), { match: 'all', filters: [{ field: '客戶', op: 'is', value: '山海' }] })
+  const view = await ok('POST', at('tables', '訂單', 'views'), { kind: 'grid', name: '山海的', config: { match: 'all', filters: [{ field: '客戶', op: 'is', value: '山海' }], sorts: [], hidden: [] } })
+  const other = (await all('客戶')).find((r) => r.values.名稱 === '日日')!.id!
+  const filter = async () => (await ok('GET', at('tables'))).tables.find((t: Table) => t.name === '訂單').views.find((v: { id: string }) => v.id === view.id).config.filters[0].value
+  for (const who of ['owner', 'editor']) {
+    const token = await newKey(who)
+    const rename = (id: string, 名稱: string) => v1(token, 'PATCH', '/tables/客戶/rows', { rows: [{ id, ...row({ 名稱 }) }] })
+    const no = await rename(other, '山海')
+    expect([no.status, JSON.stringify(no.body).includes('請管理者處理')]).toEqual([403, true])
+    expect(JSON.stringify(no.body)).not.toMatch(/viewer|訂單|日日/)
+    expect((await all('客戶')).find((r) => r.id === other)!.values.名稱).toBe('日日')
+    expect((await rename(shan, '山海精機')).status).toBe(200)
+    expect([await seen(), await filter()]).toEqual([1, '山海精機'])
+    await ok('POST', at('ai-changes', (await mine(who)).changes[0]!.id, 'undo'), undefined, who)
+    expect([await seen(), await filter()]).toEqual([1, '山海'])
+  }
+})
