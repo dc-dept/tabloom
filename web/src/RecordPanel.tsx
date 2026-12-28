@@ -102,7 +102,7 @@ export function RecordPanel({ order, manager, table, row, preset, presetLabels, 
           {OPS[table.fields.find((f) => f.name === table.primaryKey)!.kind].includes('is') && (
             <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
           )}
-          <button className="link" onClick={() => setHistory(true)}>誰改過、改回</button>
+          <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {backlinks.map((b, i) => <button className="link" key={`${b.table}/${b.field}`} onClick={() => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })}>↓ {b.table}（{b.total}）</button>)}
         </p>
       )}

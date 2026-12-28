@@ -23,7 +23,7 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
   const set = (i: number, patch: Partial<Mark>) => setMarks(marks.with(i, { ...marks[i]!, ...patch }))
 
   return (
-    <Dialog wide title="依條件上色" onClose={onClose}>
+    <Dialog wide title="上色" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         {!marks.length ? <FieldChoices text="符合條件的會自動標上顏色，內容改了，顏色也跟著變。要看哪個欄位？" fields={fields} onPick={(f) => setMarks([newMark(f)])} /> : (
           <>

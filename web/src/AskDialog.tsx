@@ -35,7 +35,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
       <Dialog use="ask-people" title="請每個人確認自己的資料" onClose={onClose}>
         {fields.length ? (
           <form onSubmit={(e) => { e.preventDefault(); start.run() }}>
-            <p className="hint">每個人只會看到自己的那幾筆，按「都對」或說哪裡要改。你不用一個一個問，也看得到誰還沒回覆。</p>
+            <p className="hint">每個人打開連結，會先看到自己的那幾筆，按「都對」或說哪裡要改。你不用一個一個問，也看得到誰還沒回覆。</p>
             <label>用哪個欄位找到本人<select value={field} onChange={(e) => setField(e.target.value)}>{fields.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
             <label>想對大家說什麼<textarea rows={2} maxLength={500} value={message} onChange={(e) => setMessage(e.target.value)} /></label>
             {progress && (

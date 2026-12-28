@@ -923,3 +923,12 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .copy-fields { align-items: stretch; } .copy-fields > div { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 4px 12px; align-items: center; } .copy-fields > div > :nth-child(3) { grid-column: 1 / -1; } .copy-fields label { margin: 0; }
 .swap { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; } .swap select { width: auto; } .copy-fields > div > .swap ~ :last-child { grid-column: 1 / -1; }
 .copy-fields > .kept { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 6px; } .copy-fields > .kept > :nth-child(n) { grid-column: 1; }
+
+/* 確認的按鈕留在看得到的地方，螢幕矮也不用捲到最下面。 */
+.dialog-body > .actions:last-child, .dialog-body > form > .actions:last-child { position: sticky; bottom: 0; z-index: 1; margin: 0 -20px -20px; padding: 12px 20px 20px; background: var(--bg); }
+.table-head .popover.menu { max-height: calc(100dvh - 64px); }
+.people { grid-template-columns: minmax(0, 1fr); } .people .sees { white-space: normal; }
+@media (max-width: 760px) {
+  .new-field .inline { flex-wrap: wrap; } .new-field .inline .field-name { flex: 1 1 calc(100% - 50px); } .new-field .inline select { order: 1; max-width: none; flex: 1 1 100%; }
+  .views:not(:has(.popover, .draft)) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .views > * { flex: none; }
+}
