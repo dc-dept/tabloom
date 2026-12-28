@@ -1,15 +1,22 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { parseCsv, toTsv } from '../../shared/csv.ts'
-import type { CellValue, Field, Row, Table } from '../../shared/types.ts'
-import { copyText, display, KIND_ICON, KIND_LABEL, rowTitle } from './format.ts'
+import { totalsFor, type Arrangement, type CellValue, type Field, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
+import { copyText, display, KIND_ICON, KIND_LABEL, rowTitle, totalLabel, totalText } from './format.ts'
 import { Chip, isComposing } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 interface Props {
   table: Table
   fields: Field[]
-  rows: Row[]
+  page: RowPage
+  /** 依這個欄位分組。 */
+  group: Field | undefined
+  arrangement: Arrangement
+  onArrange: (patch: Arrangement) => void
+  /** before 是 undefined 時移到最後面。 */
+  onMoveField: (field: Field, before: Field | undefined) => void
+  onAdd: (values: Record<string, CellValue>, labels: Record<string, string | null>) => void
   offset: number
   /** 最後面顯示一列空白的，直接打字就會新增。 */
   canAppend: boolean
@@ -27,13 +34,17 @@ interface Props {
 }
 
 type Pos = { r: number; c: number }
-type Edit = Pos & { value: CellValue; label?: string | null }
+/** row 記住編輯的是哪一筆：編輯時資料可能重新排列，不能只靠位置。 */
+type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | null }
 
 const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210 }
 /** 有清單或日曆可以挑選的類型，選到格子時顯示 ▾。 */
 const PICKED: Field['kind'][] = ['select', 'link', 'date', 'datetime']
 
-export function Grid({ table, fields, rows, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField }: Props) {
+const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
+
+export function Grid({ table, fields, page, group, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField }: Props) {
+  const { rows } = page
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
   const [anchor, setAnchor] = useState<Pos | null>(null)
@@ -69,24 +80,24 @@ export function Grid({ table, fields, rows, offset, canAppend, checked, onCheck,
   }, [])
   const closeMenu = useCallback(() => setMenu(null), [])
 
-  const save = (at: Pos, value: CellValue, label?: string | null) => {
-    const row = rows[at.r], field = fields[at.c]
+  const save = (at: Pos, row: Row | undefined, value: CellValue, label?: string | null) => {
+    const field = fields[at.c]
     if (field && (row?.values[field.name] ?? null) !== (value === '' && !row ? null : value)) onSave(row, field, value, label)
   }
 
   const startEdit = (at: Pos, replace = false) => {
     const row = rows[at.r], field = fields[at.c]!
     if (field.readonly || !(row ? canEdit : canAppend)) return
-    if (field.kind === 'checkbox') return save(at, row?.values[field.name] !== true)
+    if (field.kind === 'checkbox') return save(at, row, row?.values[field.name] !== true)
     // 選單保留原本的值，只打字搜尋而沒有挑選時才不會被清掉。
     const keep = !replace || field.kind === 'select' || field.kind === 'link'
-    setEdit({ ...at, value: keep ? row?.values[field.name] ?? null : '', label: row?.labels[field.name] })
+    setEdit({ ...at, row, value: keep ? row?.values[field.name] ?? null : '', label: row?.labels[field.name] })
   }
 
   const finish = (commit: boolean, dr = 0, dc = 0, picked?: Edit) => {
     const e = picked ?? edit
     if (!e) return
-    if (commit) save(e, e.value, e.label)
+    if (commit) save(e, e.row, e.value, e.label)
     setEdit(null)
     // 剛新增的那一筆還沒出現在 rows 裡，先不要限制範圍。
     select({ r: e.r + dr, c: Math.max(0, Math.min(e.c + dc, fields.length - 1)) })
@@ -171,6 +182,83 @@ export function Grid({ table, fields, rows, offset, canAppend, checked, onCheck,
     }
   })
 
+  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? WIDTH[f.kind] ?? 168)
+  const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
+  const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
+  // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
+  const moved = useRef(false)
+
+  /** 按住後跟著指標移動，放開時結束。按 Esc 或被系統中斷就取消。 */
+  const track = (onMove: (e: PointerEvent) => void, onEnd: (done: boolean) => void) => {
+    const stop = new AbortController()
+    const end = (done: boolean) => () => { stop.abort(); onEnd(done) }
+    addEventListener('pointermove', onMove, { signal: stop.signal })
+    addEventListener('pointerup', end(true), { signal: stop.signal })
+    addEventListener('pointercancel', end(false), { signal: stop.signal })
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') end(false)() }, { signal: stop.signal })
+  }
+  const setWidth = (f: Field, width: number) => onArrange({ widths: { ...arrangement.widths, [f.name]: Math.max(60, Math.min(1200, Math.round(width))) } })
+  const startResize = (e: React.PointerEvent, f: Field) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const x = e.clientX, start = widthOf(f)
+    let width = start
+    track((m) => { width = Math.max(60, Math.min(1200, start + m.clientX - x)); setResizing({ name: f.name, width }) },
+      (done) => { setResizing(null); if (done && width !== start) setWidth(f, width) })
+  }
+  /** 欄寬剛好放得下這一頁的內容。 */
+  const fit = (f: Field, c: number) => {
+    const texts = grid.current!.querySelectorAll(`tbody tr:not(.new-row) [data-cell$="-${c}"] > :first-child, thead th:nth-child(${c + 2}) .ellipsis`)
+    const measure = document.createRange()
+    setWidth(f, 28 + Math.max(...[...texts].map((el) => { measure.selectNodeContents(el); return measure.getBoundingClientRect().width + (el.closest('th') ? 26 : 12) })))
+  }
+  const startMove = (e: React.PointerEvent<HTMLElement>, from: number) => {
+    if (e.button !== 0 || e.pointerType === 'touch') return
+    moved.current = false
+    const x = e.clientX
+    let to = from
+    track((m) => {
+      if (!moved.current && Math.abs(m.clientX - x) < 6) return
+      moved.current = true
+      const heads = [...grid.current!.querySelectorAll('thead th[data-field]')].map((h) => h.getBoundingClientRect())
+      const i = heads.findIndex((h) => m.clientX < h.left + h.width / 2)
+      to = i < 0 ? heads.length : i
+      setMoving({ from, to })
+    }, (done) => {
+      setMoving(null)
+      if (done && moved.current && to !== from && to !== from + 1) onMoveField(fields[from]!, fields[to])
+    })
+  }
+
+  const labelOf = (key: string | null) => rows.find((r) => String(r.values[group!.name]) === key)?.labels[group!.name] ?? null
+  const groupLabel = (key: string | null) => {
+    if (!group) return null
+    if (group.kind === 'checkbox') return key === 'true' ? '已勾選' : '未勾選'
+    if (key === null) return <span className="hint">（空白）</span>
+    if (group.kind === 'select') return <Chip field={group} value={key} />
+    return display(group, { id: null, values: { [group.name]: key }, labels: { [group.name]: labelOf(key) } })
+  }
+  const totalCells = (totals: Totals | undefined, from = 0) => fields.slice(from).map((f) => {
+    const total = arrangement.totals?.[f.name]
+    return <td key={f.name} data-kind={f.kind}>{total && totals && <><span className="hint">{totalLabel(total, f.kind)}</span> {totalText(f, total, totals[f.name])}</>}</td>
+  })
+  const groupHead = (row: Row, r: number) => {
+    // 剛新增的資料還沒有分組，留在原地。
+    if (!group || row.group === undefined || (r > 0 && rows[r - 1]!.group === row.group)) return null
+    const key = row.group
+    const found = page.groups.find((g) => g.key === key)
+    return (
+      <tr key={`group ${key}`} className="group">
+        <td className="rownum">{table.can.insert && !group.readonly && (
+          <button aria-label="在這一組新增" title="在這一組新增一筆" onClick={() => onAdd({ [group.name]: group.kind === 'checkbox' ? key === 'true' : key }, { [group.name]: labelOf(key) })}>＋</button>
+        )}</td>
+        <td><div className="group-label">{groupLabel(key)}<span className="hint">{found?.count.toLocaleString()} 筆</span></div></td>
+        {totalCells(found?.totals, 1)}
+        <td className="add" />
+      </tr>
+    )
+  }
+
   const ids = rows.flatMap((r) => r.id ?? [])
   const toggle = (id: string) => { const next = new Set(checked); if (!next.delete(id)) next.add(id); onCheck(next) }
   const menuRows = menu && checked.has(menu.row.id!) ? rows.filter((r) => checked.has(r.id!)) : menu ? [menu.row] : []
@@ -188,7 +276,7 @@ export function Grid({ table, fields, rows, offset, canAppend, checked, onCheck,
         )}
       </td>
       {fields.map((f, c) => {
-        const editing = edit?.r === r && edit.c === c
+        const editing = edit?.c === c && keyOf(edit.row) === keyOf(row)
         const selected = pos?.r === r && pos.c === c
         const editable = !f.readonly && (row ? canEdit : canAppend)
         return (
@@ -208,7 +296,7 @@ export function Grid({ table, fields, rows, offset, canAppend, checked, onCheck,
             onDoubleClick={() => { if (!editing && f.kind !== 'checkbox') startEdit({ r, c }) }}>
             {editing ? (
               <div className="editor"
-                onBlur={(e) => { if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.value, edit.label); setEdit(null) } }}
+                onBlur={(e) => { if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.row, edit.value, edit.label); setEdit(null) } }}
                 onKeyDown={(e) => {
                   if (isComposing(e)) return
                   if (e.key === 'Escape') { e.preventDefault(); finish(false) }
@@ -242,7 +330,7 @@ export function Grid({ table, fields, rows, offset, canAppend, checked, onCheck,
       <table>
         <colgroup>
           <col style={{ width: 96 }} />
-          {fields.map((f) => <col key={f.name} style={{ width: WIDTH[f.kind] ?? 168 }} />)}
+          {fields.map((f) => <col key={f.name} style={{ width: widthOf(f) }} />)}
           <col style={{ width: 112 }} />
         </colgroup>
         <thead>
@@ -252,21 +340,49 @@ export function Grid({ table, fields, rows, offset, canAppend, checked, onCheck,
                 <div><input type="checkbox" aria-label="全選這一頁" checked={ids.every((id) => checked.has(id))} onChange={(e) => onCheck(new Set(e.target.checked ? ids : []))} /></div>
               )}
             </th>
-            {fields.map((f) => (
-              <th key={f.name}>
-                <button disabled={!table.can.alter} onClick={() => onEditField(f)} title={`${KIND_LABEL[f.kind]}。點一下可以改名稱或類型`}>
+            {fields.map((f, c) => (
+              <th key={f.name} data-field={f.name} onPointerDown={(e) => startMove(e, c)}
+                className={moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}>
+                <button aria-disabled={!table.can.alter} title={`${KIND_LABEL[f.kind]}。${table.can.alter ? '點一下可以改名稱或類型，' : ''}拖曳可以移動`}
+                  onClick={() => { if (table.can.alter && !moved.current) onEditField(f); moved.current = false }}
+                  onKeyDown={(e) => {
+                    const to = !e.altKey ? null : e.key === 'ArrowLeft' ? c - 1 : e.key === 'ArrowRight' ? c + 2 : null
+                    if (to !== null && to >= 0 && to <= fields.length) { e.preventDefault(); onMoveField(f, fields[to]) }
+                  }}>
                   <span className="kind" data-kind={f.kind} aria-hidden>{KIND_ICON[f.kind]}</span>
                   <span className="ellipsis">{f.name}</span>
                 </button>
+                <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
             ))}
             <th className="add">{table.can.alter && <button onClick={onAddField}>＋ 新增欄位</button>}</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map(line)}
+          {rows.map((row, r) => <Fragment key={keyOf(row) ?? r}>{groupHead(row, r)}{line(row, r)}</Fragment>)}
           {canAppend && line(undefined, rows.length)}
         </tbody>
+        <tfoot>
+          <tr>
+            <td className="rownum" />
+            {fields.map((f) => {
+              const total = arrangement.totals?.[f.name]
+              return (
+                <td key={f.name} data-kind={f.kind}>
+                  {total ? <><span className="hint">{totalLabel(total, f.kind)}</span> {totalText(f, total, page.totals[f.name])}</> : <span className="hint calc">＋ 合計</span>}
+                  <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
+                    const { [f.name]: _, ...rest } = arrangement.totals ?? {}
+                    onArrange({ totals: e.target.value ? { ...rest, [f.name]: e.target.value as Total } : rest })
+                  }}>
+                    <option value="">不顯示</option>
+                    {totalsFor(f.kind).map((t) => <option key={t} value={t}>{totalLabel(t, f.kind)}</option>)}
+                  </select>
+                </td>
+              )
+            })}
+            <td className="add" />
+          </tr>
+        </tfoot>
       </table>
       {menu && (
         <RowMenu x={menu.x} y={menu.y} onClose={closeMenu}>

@@ -1,4 +1,4 @@
-import type { Field, FieldKind, Table } from '../shared/types.ts'
+import type { Field, FieldKind, Table, View } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import type { Meta } from './meta.ts'
@@ -92,7 +92,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
   for (const c of rows) {
     let table = tables.get(c.table_name)
     if (!table) {
-      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], can: {
+      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], layout: {}, can: {
         insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter,
       }, restorable: c.restorable }
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
@@ -119,7 +119,11 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     table.fields.push(field)
     if (!table.labelField && (kind === 'text' || kind === 'longtext')) table.labelField = field.name
   }
-  for (const { table_name, ...view } of views) tables.get(table_name)?.views.push(view)
+  for (const { table_name, ...view } of views) {
+    const table = tables.get(table_name)
+    if (view.kind !== 'base') table?.views.push(view as View)
+    else if (table) table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
+  }
   return [...tables.values()]
 }
 

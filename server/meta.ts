@@ -1,4 +1,4 @@
-import type { FieldKind, View, ViewConfig, ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type FieldKind, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 
 /**
@@ -25,7 +25,7 @@ export class Meta {
   }
 
   async views(table?: string) {
-    const { rows } = await this.#db.query<View & { table_name: string }>(
+    const { rows } = await this.#db.query<Omit<View, 'kind'> & { kind: ViewKind | 'base'; table_name: string }>(
       `select id::text, table_name, kind, name, config from tabloom.views
         where database_id = $1 and ($2::text is null or table_name = $2) order by id`, [this.#database, table ?? null])
     return rows
@@ -57,10 +57,16 @@ export class Meta {
     const swap = <T extends { field: string }>(items: T[]) =>
       items.flatMap((i) => (i.field !== from ? [i] : to === null ? [] : [{ ...i, field: to }]))
     const names = (items: string[]) => items.flatMap((f) => (f !== from ? [f] : to === null ? [] : [to]))
+    const keys = <T>(items?: Record<string, T>) => items && Object.fromEntries(
+      Object.entries(items).flatMap(([f, v]) => (f !== from ? [[f, v]] : to === null ? [] : [[to, v]])))
     await this.#eachView(table, (c) => ({
       ...c, filters: swap(c.filters), sorts: swap(c.sorts),
       hidden: names(c.hidden),
       by: c.by === from ? to ?? undefined : c.by,
+      group: c.group === from ? to ?? undefined : c.group,
+      order: c.order && names(c.order),
+      widths: keys(c.widths),
+      totals: keys(c.totals),
       form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
     }))
   }
@@ -79,6 +85,13 @@ export class Meta {
       'insert into tabloom.views (database_id, table_name, kind, name, config) values ($1, $2, $3, $4, $5) returning id::text, kind, name, config',
       [this.#database, table, kind, name, config])
     return rows[0]!
+  }
+
+  async saveLayout(table: string, layout: Arrangement) {
+    await this.#db.query(
+      `insert into tabloom.views (database_id, table_name, kind, name, config) values ($1, $2, 'base', '', $3)
+       on conflict (database_id, table_name) where kind = 'base' do update set config = excluded.config`,
+      [this.#database, table, { ...emptyConfig(), ...layout }])
   }
 
   async updateView(id: string, { name, config }: { name?: string; config?: ViewConfig }): Promise<View | undefined> {

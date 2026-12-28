@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import type { Access, CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, Shared, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import type { Access, Arrangement, CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, Shared, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
@@ -32,7 +32,11 @@ const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 
 const access = { type: 'string', enum: ['view', 'edit'] }
 const match = { type: 'string', enum: ['all', 'any'] }
 const formConfig = object({ intro: str, fields: list(name, 2000), required: list(name, 2000) }, ['intro', 'fields', 'required'])
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, form: formConfig }, ['match', 'filters', 'sorts', 'hidden'])
+const totals = { type: 'object', additionalProperties: { type: 'string', enum: ['sum', 'avg', 'min', 'max', 'checked', 'filled', 'empty'] } }
+const arrangement = {
+  widths: { type: 'object', additionalProperties: { type: 'integer', minimum: 40, maximum: 2000 } }, order: list(name, 2000), totals,
+}
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, ...arrangement, form: formConfig }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const rowValues = object({ values }, ['values'])
 const newField = object({ name, kind, options: list(name, 200), linkTable: name }, ['name', 'kind'])
@@ -280,7 +284,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Params: TableParams; Body: rows.RowQuery }>('/api/databases/:db/tables/:table/query',
     { schema: { body: object({
-      match, filters, sorts, search: str, within: filters,
+      match, filters, sorts, search: str, within: filters, group: name, totals,
       limit: { type: 'integer', minimum: 1, maximum: 500 }, offset: { type: 'integer', minimum: 0 },
     }, ['match', 'filters', 'sorts', 'search', 'limit', 'offset']) } },
     async (req) => {
@@ -334,7 +338,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Params: TableParams; Body: Omit<rows.RowQuery, 'limit' | 'offset'> & { fields: string[]; timeZone: string } }>(
     '/api/databases/:db/tables/:table/export',
-    { schema: { body: object({ match, filters, sorts, search: str, fields: list(name, 2000), timeZone: name },
+    { schema: { body: object({ match, filters, sorts, group: name, search: str, fields: list(name, 2000), timeZone: name },
       ['match', 'filters', 'sorts', 'search', 'fields', 'timeZone']) } },
     async (req, reply) => {
       const { target, cat } = await load(req)
@@ -421,6 +425,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req) => {
       const { cat } = await load(req)
       return cat.meta.createView(cat.table(req.params.table).name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config)
+    })
+
+  /** 「全部資料」的排版大家共用，所以要能修改資料的人才能調整。 */
+  app.put<{ Params: TableParams; Body: Arrangement }>('/api/databases/:db/tables/:table/layout', { schema: { body: object(arrangement) } },
+    async (req) => {
+      const { cat } = await load(req)
+      const table = cat.table(req.params.table)
+      if (!table.can.update) throw new UserError('只有可以修改資料的人能調整大家看到的排版。', 403)
+      await cat.meta.saveLayout(table.name, req.body)
+      return {}
     })
 
   /** 看不到那張表的人也不能動它的檢視。 */

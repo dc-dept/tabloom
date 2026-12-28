@@ -285,3 +285,19 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .inline button { flex: none; }
 .people select { width: auto; flex: none; }
 .people small { display: flex; gap: 8px; }
+.grid th button[aria-disabled=true] { cursor: default; }
+.resizer { position: absolute; z-index: 1; top: 0; right: -4px; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; }
+.resizer:hover, .resizer:active { background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat; }
+.grid th.moving { opacity: .45; }
+.grid th.drop-before { box-shadow: inset 3px 0 0 var(--accent); }
+.grid th.drop-after { box-shadow: inset -3px 0 0 var(--accent); }
+.grid tr.group td { background: var(--panel) !important; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid tr.group td + td { border-right-color: transparent; }
+.group-label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.group-label .hint { font-weight: 400; }
+.grid tfoot td { position: sticky; bottom: 0; z-index: 3; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.grid tfoot td.rownum { z-index: 4; background: var(--panel); }
+.grid tfoot select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.grid tfoot td:has(select:focus-visible) { box-shadow: inset 0 0 0 2px var(--accent); }
+.grid tfoot .calc { visibility: hidden; }
+.grid tfoot td[data-kind=number] .calc, .grid tfoot td:hover .calc { visibility: visible; }

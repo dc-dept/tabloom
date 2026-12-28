@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emptyConfig, type CellValue, type ChangeResult, type Field, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind } from '../../shared/types.ts'
+import { canGroup, emptyConfig, type Arrangement, type CellValue, type ChangeResult, type Field, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
@@ -21,7 +21,7 @@ import { AddOption } from './ValueInput.tsx'
 const PAGE = 100
 
 const same = (a: ViewConfig, b: ViewConfig) =>
-  a.match === b.match && a.by === b.by && ['filters', 'sorts', 'hidden'].every((k) => {
+  a.match === b.match && a.by === b.by && a.group === b.group && ['filters', 'sorts', 'hidden'].every((k) => {
     const key = k as 'filters' | 'sorts' | 'hidden'
     return JSON.stringify(a[key]) === JSON.stringify(b[key])
   })
@@ -35,6 +35,7 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
     sorts: config.sorts.filter((s) => known(s.field)).map(({ field, desc }) => ({ field, desc })),
     hidden: config.hidden.filter(known),
     ...(config.by && known(config.by) && { by: config.by }),
+    ...(table.fields.some((f) => f.name === config.group && canGroup(f.kind)) && { group: config.group }),
   }
 }
 
@@ -51,7 +52,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const [error, setError] = useState('')
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
-  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue> } | null>(null)
+  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null> } | null>(null)
   const [notice, setNotice] = useState<{ text: string; undo: boolean } | null>(null)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
@@ -65,9 +66,29 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
 
   const config = draft ? clean(draft, table) : saved
   const dirty = draft !== null && !same(config, saved)
+  // 欄寬、順序與合計調整後直接存起來；不能修改資料的人只改變自己的畫面。
+  const [arranged, setArranged] = useState<Arrangement | null>(null)
+  const { widths, order, totals } = arranged ?? view?.config ?? table.layout
+  const arrangement: Arrangement = { ...(widths && { widths }), ...(order && { order }), ...(totals && { totals }) }
+  const arrange = (patch: Arrangement) => {
+    const next = { ...arrangement, ...patch }
+    setArranged(next)
+    if (!table.can.update) return
+    const save = view ? api.updateView(view.id, { config: { ...saved, ...next } }) : api.saveLayout(table.name, next)
+    // 存好後改用重新讀到的設定；這段時間又調整過的話，保留比較新的。
+    save.then(reload).then(() => setArranged((now) => (now === next ? null : now)), (e: Error) => setError(`沒有儲存排版：${e.message}`))
+  }
   const refresh = () => setVersion((v) => v + 1)
-  const { match, filters, sorts } = config
-  const queryKey = JSON.stringify({ match, filters, sorts, search, offset })
+  const { match, filters, sorts, group } = config
+  const queryKey = JSON.stringify({ match, filters, sorts, group, totals, search, offset })
+
+  const queue = useRef({ last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
+
+  // 改了一格只重算合計，不重新排列，資料才不會在編輯時跳走。
+  const recount = () => {
+    if (group === undefined && !Object.keys(totals ?? {}).length) return
+    api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE }).then((p) => setPage((now) => now && { ...now, totals: p.totals, groups: p.groups }), () => {})
+  }
 
   const first = useRef(true)
   useEffect(() => {
@@ -79,7 +100,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           setError('')
           // 最後一頁的資料刪光了就往前一頁。
           if (!p.rows.length && offset > 0) setOffset(Math.max(0, Math.floor((p.total - 1) / PAGE) * PAGE))
-          else setPage(p)
+          else setPage({ ...p, rows: p.rows.map((r) => (queue.keys.has(r.id!) ? { ...r, key: queue.keys.get(r.id!) } : r)) })
         },
         (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     }, first.current ? 0 : 200)
@@ -92,15 +113,15 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const say = (text: string, undo = true) => setNotice({ text, undo })
 
   // 畫面先更新，再依序存檔。剛新增的資料要等拿到編號，才能存後面填的欄位。
-  const queue = useRef({ last: Promise.resolve(), waiting: 0, ids: new Map<string, string>() }).current
-  const enqueue = (key: string, save: (id: string) => Promise<Row>) => {
+  const enqueue = (key: string, regroup: boolean, save: (id: string) => Promise<Row>) => {
     queue.waiting++
     queue.last = queue.last.then(async () => {
       try {
         const row = await save(queue.ids.get(key) ?? key)
         queue.waiting--
         // 後面還有沒存完的修改時，畫面上的比伺服器回傳的新。
-        setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r : queue.waiting ? { ...r, id: row.id } : { ...row, key: r.key })) })
+        setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r : queue.waiting ? { ...r, id: row.id } : { ...row, key: r.key, group: r.group })) })
+        if (!queue.waiting) (regroup ? refresh : recount)()
       } catch (e) {
         queue.waiting--
         setError(`沒有儲存：${(e as Error).message}`)
@@ -114,10 +135,11 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
     const values = { [field.name]: value }
     if (!row) {
       const key = `new-${Math.random()}`
-      setPage((p) => p && { rows: [...p.rows, { id: null, key, values, labels: { [field.name]: label ?? null } }], total: p.total + 1 })
-      return enqueue(key, async () => {
+      setPage((p) => p && { ...p, rows: [...p.rows, { id: null, key, values, labels: { [field.name]: label ?? null } }], total: p.total + 1 })
+      return enqueue(key, false, async () => {
         const created = await api.insert(table.name, values)
         queue.ids.set(key, created.id!)
+        queue.keys.set(created.id!, key)
         history.record({ remove: [created.id!] })
         return created
       })
@@ -125,7 +147,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
     const key = row.key ?? row.id!
     setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r
       : { ...r, values: { ...r.values, ...values }, labels: { ...r.labels, [field.name]: label ?? null } })) })
-    enqueue(key, async (id) => {
+    enqueue(key, field.name === group, async (id) => {
       const { rows } = await history.apply({ update: [{ id, values }] })
       // 主鍵本身被修改時，舊的 id 已經不能用了。
       if (rows[0]!.id !== id) queue.ids.set(key, rows[0]!.id!)
@@ -204,12 +226,18 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   }
 
   const change = (next: ViewConfig) => { setDraft(next); setOffset(0) }
-  const fields = table.fields.filter((f) => !config.hidden.includes(f.name) && !(f.primaryKey && f.readonly))
+  const rank = (f: Field) => { const i = order?.indexOf(f.name) ?? -1; return i < 0 ? Infinity : i }
+  const ordered = table.fields.toSorted((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)))
+  const fields = ordered.filter((f) => !config.hidden.includes(f.name) && !(f.primaryKey && f.readonly))
+  const moveField = (from: Field, before: Field | undefined) => {
+    const names = ordered.filter((f) => f !== from).map((f) => f.name)
+    arrange({ order: names.toSpliced(before ? names.indexOf(before.name) : names.length, 0, from.name) })
+  }
   const total = page?.total ?? 0
 
   /** 匯出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
   const exportCsv = () => {
-    api.exportCsv(table.name, config, search, fields.map((f) => f.name)).then((blob) => {
+    api.exportCsv(table.name, layout ? { ...config, group: undefined } : config, search, fields.map((f) => f.name)).then((blob) => {
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
       a.download = `${table.name}${view ? ` - ${view.name}` : ''}.csv`
@@ -264,7 +292,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           {dirty && (
             <span className="draft">
               這樣的畫面要常用嗎？
-              {view && <button className="link" onClick={() => api.updateView(view.id, { config }).then(reload).then(() => setDraft(null), (e: Error) => setError(e.message))}>儲存檢視</button>}
+              {view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => setDraft(null), (e: Error) => setError(e.message))}>儲存檢視</button>}
               <button className="link" onClick={() => setModal({ type: 'newView' })}>存成一個檢視</button>
               <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>還原</button>
             </span>
@@ -294,14 +322,15 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
         )}
         {!layout && !isForm && page && (
           <AddOption value={table.can.alter ? addOption : null}>
-            <Grid table={table} fields={fields} rows={page.rows} offset={offset} canAppend={table.can.insert && !needsForm && lastPage}
+            <Grid table={table} fields={fields} page={page} offset={offset} group={table.fields.find((f) => f.name === group)}
+              arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
               onOpen={(row) => setPanel({ row })} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })} onEditField={(field) => setModal({ type: 'field', field })} />
           </AddOption>
         )}
         {panel && (
-          <RecordPanel key={panel.row?.id ?? `new ${JSON.stringify(panel.preset)}`} table={table} row={panel.row} preset={panel.preset} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel key={panel.row?.id ?? `new ${JSON.stringify(panel.preset)}`} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
             onSave={async (values) => {
               if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
               else history.record({ remove: [(await api.insert(table.name, values)).id!] })
@@ -350,7 +379,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
       {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} />}
       {modal?.type === 'newView' && (
         <NameDialog title="存成一個檢視" action="儲存" hint="存好後會出現在表格名稱下面，之後點一下就能看到。其他成員也看得到。" onClose={() => setModal(null)}
-          onSubmit={async (name) => { const v = await api.createView(table.name, 'grid', name, config); await reload(); go(db, table.name, v.id) }} />
+          onSubmit={async (name) => { const v = await api.createView(table.name, 'grid', name, { ...config, ...arrangement }); await reload(); go(db, table.name, v.id) }} />
       )}
       {modal?.type === 'renameView' && (
         <NameDialog title="重新命名檢視" action="儲存" initial={view!.name} onClose={() => setModal(null)}

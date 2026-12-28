@@ -10,16 +10,17 @@ interface Props {
   row: Row | null
   /** 新增時先填好的內容。 */
   preset?: Record<string, CellValue>
+  presetLabels?: Record<string, string | null>
   onClose: () => void
   onSave: (values: Record<string, CellValue>) => Promise<unknown>
   onDelete: () => void
 }
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ table, row, preset, onClose, onSave, onDelete }: Props) {
+export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave, onDelete }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>(preset ?? {})
-  const [labels, setLabels] = useState<Record<string, string | null>>({})
+  const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)

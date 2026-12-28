@@ -200,4 +200,24 @@ export const TASKS: Task[] = [
         ?? unless(rows.length === 1 && rows[0].產業 === '零售' && rows[0].聯絡人 === '鄭小姐', '試填的那一筆不正確')
     },
   },
+  {
+    id: '各狀態預算',
+    goal: '主管問：「進行中」的專案預算加起來是多少？「規劃中」呢？在「專案」做出一個能一眼看到每種狀態各多少錢的畫面，並存起來讓大家都能看。',
+    limit: 12,
+    async check(db) {
+      const v = await one<{ group: string; total: string }>(db, `select config ->> 'group' as "group", config -> 'totals' ->> '預算' as total from tabloom.views
+        where kind = 'grid' and table_name = '專案' and config ->> 'group' is not null`)
+      return unless(v, '沒有存下分組的畫面') ?? unless(v!.group === '狀態', '不是依狀態分組') ?? unless(v!.total === 'sum', '沒有加總預算')
+    },
+  },
+  {
+    id: '調整版面',
+    goal: '「專案」這張表，你最常看的是「截止日」，希望它排在「名稱」的右邊。另外「說明」的字被切掉了，把那一欄拉寬一點。',
+    limit: 4,
+    async check(db) {
+      const v = await one<{ order: string[]; width: number | null }>(db, `select config -> 'order' as "order", (config -> 'widths' ->> '說明')::int as width from tabloom.views where kind = 'base' and table_name = '專案'`)
+      const order = (v?.order ?? []).filter((f) => f !== 'id')
+      return unless(order.indexOf('截止日') === order.indexOf('名稱') + 1 && order.length, '截止日不在名稱右邊') ?? unless((v?.width ?? 0) > 240, '說明沒有變寬')
+    },
+  },
 ]

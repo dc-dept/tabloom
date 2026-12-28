@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { OPS, opNeedsValue, type Backlink, type CellValue, type Field, type Filter, type Row, type RowPage, type Sort, type Table } from '../shared/types.ts'
+import { OPS, opNeedsValue, totalsFor, type Backlink, type CellValue, type Field, type Filter, type Group, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -56,13 +56,37 @@ function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params): 
   }
 }
 
-function sortSql(cat: Catalog, table: Table, sort: Sort, params: Params) {
-  const f = cat.field(table, sort.field)
-  const expr =
-    f.kind === 'link' || f.kind === 'other' ? textExpr(cat, f)
+function sortExpr(cat: Catalog, f: Field, params: Params) {
+  return f.kind === 'link' || f.kind === 'other' ? textExpr(cat, f)
     : f.kind === 'select' && !f.fixedOptions ? `array_position(${params.add(f.options)}::text[], r.${quote(f.name)}::text)`
     : `r.${quote(f.name)}`
-  return `${expr} ${sort.desc ? 'desc' : 'asc'} nulls last`
+}
+
+const direction = (desc = false) => `${desc ? 'desc' : 'asc'} nulls last`
+
+/** 分組的依據。沒勾選和沒填、空字串和沒填，看起來一樣就算同一組。 */
+function groupKey(f: Field) {
+  const col = `r.${quote(f.name)}`
+  return f.kind === 'checkbox' ? `coalesce(${col}, false)::text` : `nullif(${col}::text, '')`
+}
+
+function groupOrder(cat: Catalog, f: Field, desc: boolean | undefined, params: Params) {
+  const key = groupKey(f)
+  const own = ['text', 'longtext', 'checkbox'].includes(f.kind) ? [] : [`${sortExpr(cat, f, params)} ${direction(desc)}`]
+  // 名稱相同的連結、已經不在選項裡的值，也要各自排在一起。
+  return [...own, `${key} ${direction(desc)}`]
+}
+
+function totalSql(f: Field, total: Total) {
+  const col = `r.${quote(f.name)}`
+  switch (total) {
+    case 'sum': return `sum(${col})::text`
+    case 'avg': return `trim_scale(round(avg(${col})::numeric, 2))::text`
+    case 'min': case 'max': return f.kind === 'datetime' ? `to_json(${total}(${col})) #>> '{}'` : `${total}(${col})::text`
+    case 'checked': return `(count(*) filter (where ${col}))::text`
+    case 'filled': return `(count(*) filter (where ${col}::text <> ''))::text`
+    case 'empty': return `(count(*) filter (where coalesce(${col}::text, '') = ''))::text`
+  }
 }
 
 function selectList(cat: Catalog, table: Table) {
@@ -93,11 +117,13 @@ export interface RowQuery {
   search: string
   /** 版面自己的條件，例如看板的某一欄；一定要符合，不受 match 影響。 */
   within?: Filter[]
+  group?: string
+  totals?: Record<string, Total>
   limit: number
   offset: number
 }
 
-type Selection = Omit<RowQuery, 'limit' | 'offset'>
+type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals'>
 
 function selection(cat: Catalog, table: Table, q: Selection) {
   const params = new Params()
@@ -111,7 +137,8 @@ function selection(cat: Catalog, table: Table, q: Selection) {
   }
   const from = `from ${cat.ref(table)} r ${where.length ? `where ${where.join(' and ')}` : ''}`
   const orderBy = () => {
-    const order = q.sorts.map((s) => sortSql(cat, table, s, params))
+    const group = q.group === undefined ? [] : groupOrder(cat, cat.field(table, q.group), q.sorts.find((s) => s.field === q.group)?.desc, params)
+    const order = [...group, ...q.sorts.map((s) => `${sortExpr(cat, cat.field(table, s.field), params)} ${direction(s.desc)}`)]
     if (table.primaryKey) order.push(`r.${quote(table.primaryKey)}`)
     return order.length ? `order by ${order.join(', ')}` : ''
   }
@@ -120,14 +147,36 @@ function selection(cat: Catalog, table: Table, q: Selection) {
 
 export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery): Promise<RowPage> {
   const { params, from, orderBy } = selection(cat, table, q)
-  const count = await db.query<{ n: string }>(`select count(*) as n ${from}`, params.values)
+  // 換過類型的欄位可能留著不適用的合計，略過就好。
+  const wanted = Object.entries(q.totals ?? {}).flatMap(([name, total]) => {
+    const f = table.fields.find((x) => x.name === name)
+    return f && totalsFor(f.kind).includes(total) ? [{ name, sql: totalSql(f, total) }] : []
+  })
+  const aggregates = ['count(*)', ...wanted.map((w) => w.sql)].join(', ')
+  const read = (cells: (string | null)[]) => ({
+    count: Number(cells[0]), totals: Object.fromEntries(wanted.map((w, i) => [w.name, cells[i + 1]!])) as Totals,
+  })
+  const { rows: [sums] } = await db.query<(string | null)[]>({ text: `select ${aggregates} ${from}`, values: [...params.values], rowMode: 'array' })
+  const { count: total, totals } = read(sums!)
+  const key = q.group === undefined ? null : groupKey(cat.field(table, q.group))
   const list = selectList(cat, table)
   const { rows } = await db.query({
-    text: `select ${list.sql} ${from} ${orderBy()} limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
+    text: `select ${list.sql}${key ? `, ${key}` : ''} ${from} ${orderBy()} limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
     values: params.values,
     rowMode: 'array',
   })
-  return { rows: rows.map(list.toRow), total: Number(count.rows[0]!.n) }
+  if (!key) return { rows: rows.map(list.toRow), total, totals, groups: [] }
+
+  // 只算這一頁看得到的組，組數很多時也不會傳回一大堆。
+  const keys = [...new Set(rows.map((r) => r.at(-1) as string | null))]
+  const inner = selection(cat, table, q)
+  const { rows: found } = await db.query<(string | null)[]>({
+    text: `select ${key}, ${aggregates} ${inner.from} group by 1 having ${key} = any(${inner.params.add(keys)}::text[]) or ${key} is null`,
+    values: inner.params.values,
+    rowMode: 'array',
+  })
+  const groups: Group[] = found.map(([k, ...cells]) => ({ key: k!, ...read(cells) }))
+  return { rows: rows.map((r) => ({ ...list.toRow(r), group: r.at(-1) })), total, totals, groups }
 }
 
 /** 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行。 */
