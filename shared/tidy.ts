@@ -755,7 +755,9 @@ function level(grid: Grid): Grid {
 function byPosition(lines: string[]): string[][] | null {
   const cells = lines.map((l) => [...l].flatMap((ch) => (/[\u1100-\u115f\u2e80-\u9fff\uf900-\ufaff\uff00-\uff60\uffe0-\uffe6]/.test(ch) ? [ch, ''] : [ch])))
   const table = cells.filter((c) => (c.join('').trim().match(/\s{2,}/g)?.length ?? 0) > 1 && !RULE.test(c.join('')))
-  if (table.length < 4 || table.length < lines.filter(Boolean).length * 0.5) return null
+  // 「滅火器壓力      V」「合計      5,300」：只有兩格，但正好對在同樣的位置。
+  const weak = cells.filter((c) => (c.join('').trim().match(/\s{2,}/g)?.length ?? 0) === 1 || /^\s*([（(][^（()）]+[)）]\s*)+$/.test(c.join('')))
+  if (table.length < 4 && !(table.length > 1 && table.length + weak.length > 3) || (table.length < 4 ? table.length + weak.length : table.length) < lines.filter(Boolean).length * 0.5) return null
   const long = Math.max(...table.map((c) => c.length))
   const empty = (i: number, share: number) => table.filter((c) => c[i] === undefined || c[i] === ' ' || c[i] === '\u3000').length >= table.length * share
   // 標題列偶爾會跨過去一點。
@@ -765,7 +767,8 @@ function byPosition(lines: string[]): string[][] | null {
   if (cuts.length < 3) return null
   return cells.map((c) => {
     const text = c.join('')
-    if (!table.includes(c)) return [text.trim(), ...Array<string>(cuts.length - 1).fill('')]
+    const fits = weak.includes(c) && cuts.every((at) => !at || !c[at - 1]?.trim() && c[at - 1] !== '')
+    if (!table.includes(c) && !fits) return [text.trim(), ...Array<string>(cuts.length - 1).fill('')]
     return cuts.map((from, i) => c.slice(from, cuts[i + 1] ?? c.length).join('').trim())
   })
 }

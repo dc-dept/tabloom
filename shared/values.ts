@@ -139,7 +139,7 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
 
 // ---- 勾選 ----
 
-const PAIRS = [['true', 'false'], ['yes', 'no'], ['y', 'n'], ['是', '否'], ['✓✔√☑vˇ★', '✗✘✕×╳xㄨ☐'], ['○◯〇●o', '×╳✗✕xㄨ'], ['■☑☒', '□☐']] as const
+const PAIRS = [['true', 'false'], ['yes', 'no'], ['y', 'n'], ['是', '否'], ['✓✔√☑✅vˇ★', '✗✘✕×╳xㄨ☐❌✖'], ['○◯〇●o', '×╳✗✕xㄨ'], ['■☑☒', '□☐']] as const
 const has = (set: string, v: string) => (set.length > 1 && /[^a-z]/.test(set) && set.length !== 1 ? [...set].includes(v) : set === v)
 const mark = (v: string) => plain(v).toLowerCase()
 
