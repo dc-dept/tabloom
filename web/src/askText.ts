@@ -6,10 +6,12 @@ import { display, opLabel, personName } from './format.ts'
 const find = (table: Table, name: string | undefined) => table.fields.find((f) => f.name === name)
 const ownerOf = (table: Table, tables: Table[], link: string | undefined) => (link === undefined ? table : tables.find((t) => t.name === find(table, link)?.linkTable) ?? table)
 const COMPARE: Record<string, string> = { gt: '超過', gte: '至少', lt: '不到', lte: '最多', is: '剛好', isNot: '不是' }
+const THAN: Record<string, string> = { gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於', is: '等於', isNot: '不等於' }
 
 export function filterText(table: Table, tables: Table[], f: AskFilter): string {
   if (f.from !== undefined) return `${f.op === 'isFalse' ? '沒有' : '有'}「${f.field}」的資料`
   if (f.to !== undefined) return `從${f.field}到${f.to} ${COMPARE[f.op] ?? ''} ${f.value} 天`
+  if (f.than !== undefined) return `${f.field} ${THAN[f.op] ?? ''} ${f.than.link === undefined ? '' : `${f.than.link}的`}${f.than.field}`
   const name = f.link === undefined ? f.field : `${f.link}的${f.field}`
   const field = find(ownerOf(table, tables, f.link), f.field)
   if (f.op === 'oneOf') return `${name} 是 ${f.value!.split('、').join(' 或 ')}`
@@ -56,4 +58,4 @@ export function takeText(table: Table, { sorts, take }: AskPlan): string {
 export const groupText = (by: NonNullable<AskCalc['by']>) => (by.link === undefined ? by.field : `${by.link}的${by.field}`)
 
 /** 一般的篩選做得到時，才能帶著條件打開表格。 */
-export const canShow = ({ filters, take }: Answer) => take === null && filters.every((f) => f.link === undefined && f.from === undefined && f.to === undefined)
+export const canShow = ({ filters, take }: Answer) => take === null && filters.every((f) => f.link === undefined && f.from === undefined && f.to === undefined && f.than === undefined)

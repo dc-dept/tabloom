@@ -27,6 +27,11 @@ function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, vie
     if (!COMPARE[f.op] || !/^\d{1,5}$/.test(f.value ?? '')) throw new UserError('天數的條件不完整。')
     return `${days(cat, table, f.field, f.to)} ${COMPARE[f.op]} ${params.add(f.value)}::int`
   }
+  if (f.than !== undefined) {
+    const a = cat.field(table, f.field)
+    if (!COMPARE[f.op] || a.kind !== 'number') throw new UserError(`「${f.field}」不能這樣比。`)
+    return `${valueExpr(cat, table, a)} ${COMPARE[f.op]} ${factor(cat, table, f.than)}`
+  }
   if (f.link === undefined) return filterSql(cat, table, f, params, viewer)
   const link = cat.field(table, f.link)
   if (link.kind !== 'link' || link.lookup) throw new UserError(`「${f.link}」不是連結欄位。`)

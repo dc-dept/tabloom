@@ -84,6 +84,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const mentioned = new Set(own.filter(says).map((f) => f.name))
 
   t.eat(CHAT)
+  t.eat(/(?<=預算|單價|售價)\s*一[台個件支]/)
   t.eat(/(?<=\s{3})人(?!數|員)/)
   // 「全部狀態都算」：說清楚不必篩選。
   t.eat(/[(（]?含?(?:各種|全部|所有)狀態[)）]|(?:不分|不限|不看)狀態|(?:什麼|哪種|哪個)狀態(?:都|也)(?:要?算|可以|要|行)|狀態(?:不管|不論|不計|不用分|不拘|不限|都可以|不用管)|(?:不管|不論)[^,，]{0,8}(?:了沒|沒有?)(?:都[^,，]{0,6})?|[(（]?(?:不管|不論|無論)[^,，。;；]{0,6}?(?:狀態|都算)(?:都)?(?:要?算(?:進來|進去)?)?[)）]?|[(（]?(?:各種|每種|任何)狀態(?:都|也)(?:要?算(?:進來|進去)?|可以|要)|(?:全部|所有|各種)(?:的)?狀態(?:一起)(?:看|算|列)?|[(（]?(?:全部|所有)(?:的)?(?:狀態|訂單|資料)?(?:都|也)(?:要?算(?:進來|進去)?|一起算)[)）]?|沒有?(?:填)?[^,，。\s]{0,5}日期?的(?:就|先|都)?(?:先)?(?:不用|不要|不算|不必)(?:算|列)?/)
@@ -169,7 +170,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   }
   // 換個說法：「室外」「單槍」「人資」。
   for (const source of withOptions) for (const o of source.f.options!) {
-    if (hits.some((h) => h.source.f === source.f && h.value === o)) continue
+    if (hits.some((h) => h.source.f === source.f && h.value === o)) { if (ALIAS[o] && !source.link && !o.startsWith('已')) t.eat(new RegExp(`(?:${ALIAS[o]})(?!外|內|周)`, 'i')); continue }
     const unit = /^(.{2,})部$/.exec(o)?.[1]
     const region = /^([東西南北中])部$/.exec(o)?.[1]
     const said = [ALIAS[o], unit && !source.owner.fields.some((f) => f.name.includes(unit)) && escape(unit), region && `${region}(?:區|台灣|臺灣)`].filter(Boolean).join('|')
@@ -186,8 +187,21 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   for (const source of withOptions.filter((s) => s.f.kind === 'multi' && !s.link)) {
     const chosen = hits.filter((h) => h.source === source && !h.no)
     if (!chosen.length) continue
-    const only = [...t.eat(/(?:只|僅)(?:適合|能|可以|建議)(?:用|放|擺|拿)?(?:在|到)?(?=\u0000)/), ...t.eat(/其[他它](?:地方|場合|環境)?(?:就)?(?:都|也)?(?:不|沒)(?:建議|適合|能|行|可以|推薦)(?:用)?(?:的)?/)]
+    const only = [...t.eat(/(?:只|僅)(?:適合|能|可以|建議)(?:用|放|擺|拿)?(?:在|到)?(?=\u0000)|(?:只|僅)有?(?:寫|填|勾|選|標)(?:了)?(?=\u0000)|(?:只|僅)有?(?=\u0000+(?:這)?[一1][種個項])/), ...t.eat(/其[他它](?:地方|場合|環境)?(?:就)?(?:都|也)?(?:不|沒)(?:建議|適合|能|行|可以|推薦)(?:用)?(?:的)?/)]
+    if (only.length) t.eat(/(?<=\u0000)(?:這)?[一1][種個項]/)
     if (only.length) for (const o of source.f.options!) if (!chosen.some((h) => h.value === o)) filters.push({ field: source.f.name, op: 'notContains', value: o })
+  }
+
+  // 「誰說年底前要到貨」：整段話就寫在備註裡，裡面的日期不是條件。
+  const notes = own.filter((f) => f.kind === 'longtext' || (f.kind === 'text' && /備註|說明|附註/.test(f.name)))
+  if (notes.length) for (const part of t.rest.replace(/[要收會能]+(?=[到出交]貨)/g, '').split(/[\u0000,，。?？!！;；\s]/).filter((s) => s.length >= 5)) {
+    const found = await phrase(db, cat, table, notes, part)
+    if (!found || found.text.length < 5) continue
+    const said = new RegExp([...found.text].map(escape).join('[要收會能]*')).exec(t.all)?.[0]
+    if (!said) continue
+    const from = t.all.indexOf(said)
+    filters.push({ field: found.field.name, op: polarity(t, { from, to: from + said.length }) === 'no' ? 'notContains' : 'contains', value: found.text })
+    t.use(from, from + said.length); score += 5
   }
 
   // ---- 日期 ----
@@ -203,7 +217,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   }
   const whens: When[] = dated.length ? dates(t, today) : []
   // 「一月要出多少錢，預計出貨在明年一月」：後面那個說得比較清楚。
-  for (const w of [...whens]) if (inStory(w.from) && !/訂|單|借|還|貨|賣|業績|金額|上市|拜訪|確認|預計|出|交|到期/.test(clauses.find((c) => w.from >= c.from && w.from < c.to)!.text.replace(/[訂借]?[設產][備品]/g, ''))) whens.splice(whens.indexOf(w), 1)
+  for (const w of [...whens]) if (inStory(w.from) && !/訂|單|下[的了過]|借|還|貨|賣|業績|金額|上市|拜訪|確認|預計|出|交|到期/.test(clauses.find((c) => w.from >= c.from && w.from < c.to)!.text.replace(/[訂借]?[設產][備品]/g, ''))) whens.splice(whens.indexOf(w), 1)
   // 「1/10 前要出貨的，今天開始算」：今天是同一段時間的起點。
   for (const w of [...whens]) {
     const end = whens.find((x) => x !== w && !x.lo && x.hi)
@@ -218,7 +232,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     const stem = stemOf(f)
     const last = [...new Set([stem, stem.slice(0, 1), stem.slice(-1)])].filter(Boolean).map(escape).join('|')
     // 「預計這週要出的」「下週應該要還」；中間可以隔著日期。
-    const re = new RegExp(`(?:預計|預定|預期|應該要?|應該|約好|說好|講好|答應|才會|會|該|要|得)[^,，。;；]{0,10}?(?:${last})(?:日期?|時間|的?日子|的時間)?`, 'g')
+    const re = new RegExp(`(?:預計|預定|預期|應該要?|應該|約好|說好|講好|答應|才會|會|該|要|得)[^,，。;；]{0,10}?(?:${last})(?:日期?|時間|的?日子|的時間|的日期)?`, 'g')
     for (const m of t.all.matchAll(re)) {
       if (/還沒|沒還/.test(m[0]) || !/預|該|好|答應|要|得|會/.test(m[0])) continue
       const strong = /預|該|好|答應/.test(m[0]) || (whens.length > 0 && !/^要(?:找|查|問|看)/.test(m[0]))
@@ -226,7 +240,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
       stemHits.push({ f, at: m.index + m[0].length, end: m.index + m[0].length })
       const word = /^(?:預計|預定|預期|應該要?|應該|約好|說好|講好|答應|才會|會|該|要|得)/.exec(m[0])![0]
       t.use(m.index, m.index + word.length)
-      const tail = new RegExp(`(?:${last})(?:日期?|時間|的?日子|的時間)?$`).exec(m[0])![0]
+      const tail = new RegExp(`(?:${last})(?:日期?|時間|的?日子|的時間|的日期)?$`).exec(m[0])![0]
       t.use(m.index + m[0].length - tail.length, m.index + m[0].length)
     }
     for (const h of t.take(nameOf(f))) stemHits.push({ f, at: h.from, end: h.to })
@@ -318,7 +332,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
         const [out] = t.eat(/(?:還)?在(?:誰(?:的)?手上|誰那[裡邊]?|外面|外)/)
         if (out && no === null && !span) { span = out; no = true }
         // 「目前誰拿走」「某某手上有哪些」
-        const now = !span && !linked.some(({ target }) => t.all.includes(target.name)) && !cat.tables.some((x) => x !== table && /客戶|產品/.test(x.name) && t.all.includes(x.name)) && !/過/.test(t.all) && /手上|身上|(?:目前|現在)[^,，]{0,8}(?:誰|哪)|(?:誰|哪)[^,，]{0,4}(?:目前|現在)/.exec(t.all)
+        const now = !span && !linked.some(({ target }) => t.all.includes(target.name)) && !cat.tables.some((x) => x !== table && /客戶|產品/.test(x.name) && t.all.includes(x.name)) && !/過/.test(t.all) && /手上|身上|(?:目前|現在)(?:有人|被人?)?[^,，]{0,2}借(?:出|走|用中|的是|著|去)|(?:目前|現在)有人借|(?:目前|現在)[^,，]{0,8}(?:誰|哪)|(?:誰|哪)[^,，]{0,4}(?:目前|現在)/.exec(t.all)
         if (now) { span = { from: now.index, to: now.index }; no = true }
       }
     }
@@ -342,7 +356,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     }
   }
   // 「七八月跑過之後就沒再去」：最近一次就在那段時間。
-  if (whens.length) for (const f of dated.filter((d) => LATEST.test(nameOf(d)))) t.eat(new RegExp(`(?:之後|以後|後來)?(?:就)?(?:都)?(?:沒有?|不曾)再?(?:去|來|${[stemOf(f), ...(SAME[stemOf(f)] ?? [])].map(escape).join('|')})(?:過|了)?`))
+  if (whens.length) for (const f of dated.filter((d) => LATEST.test(nameOf(d)))) t.eat(new RegExp(`(?<![天日週周年月期拜])(?:之後|以後|後來)?(?:就)?(?:都)?(?:沒有?|不曾)再?(?:去|來|${[stemOf(f), ...(SAME[stemOf(f)] ?? [])].map(escape).join('|')})(?:過|了)?`))
   // 「該還了卻還沒還」
   for (const f of planned) {
     const last = stemOf(f).slice(-1)
@@ -359,14 +373,14 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     whens.splice(whens.indexOf(w), 1); t.eat(/(?<=\u0000)(?:就|都|一直)*(?:沒有?|不曾|未)再?(?=\u0000|確|拜)/)
   }
   // 「超過 90 天沒確認」「90 天以上沒有拜訪」
-  for (const h of t.eat(new RegExp(`(?:已經|已)?(超過|至少|大於)?\\s*(${NUM})\\s*(天|日|個?(?:週|周|星期|禮拜)|個月|年)(以上)?(?:都|就)?(?:還)?(?:沒有?|未|不曾)(?:去|再|有|被)?`))) {
+  for (const h of t.eat(new RegExp(`(?:已經|已)?(超過|至少|大於)?\\s*(${NUM}|半)\\s*(天|日|個?(?:週|周|星期|禮拜)|個月|年)(以上)?(?:都|就)?(?:還)?(?:沒有?|未|不曾)(?:去|再|有|被)?`))) {
     const after = t.all.slice(h.to)
     const f = dated.filter((d) => !planned.includes(d)).map((d) => ({ d, i: after.search(new RegExp([stemOf(d), ...(SAME[stemOf(d)] ?? [])].map(escape).join('|'))) })).filter((x) => x.i >= 0 && x.i < 6).sort((a, b) => a.i - b.i)[0]?.d
-    const n = parseNumber(h.m[2]!)
+    const n = h.m[2] === '半' ? 0.5 : parseNumber(h.m[2]!)
     if (!f || n === null) { extra.push(t.all.slice(h.from, h.to)); continue }
     const u = h.m[3]!
     const [y, m, d] = today.split('-').map(Number) as [number, number, number]
-    const day = /[天日]/.test(u) ? shift(today, -n) : u === '年' ? iso(Date.UTC(y - n, m - 1, d)) : u.endsWith('月') ? iso(Date.UTC(y, m - 1 - n, d)) : shift(today, -7 * n)
+    const day = /[天日]/.test(u) ? shift(today, -n) : u === '年' ? iso(Date.UTC(y, m - 1 - n * 12, d)) : u.endsWith('月') ? iso(Date.UTC(y, m - 1 - n, d)) : shift(today, -7 * n)
     const back = shift(day, h.m[1] === '至少' || (h.m[4] && !h.m[1]) ? 1 : 0)
     filters.push({ field: f.name, op: 'lt', value: f.kind === 'date' ? back : zone(back) })
     t.eat(new RegExp([stemOf(f), ...(SAME[stemOf(f)] ?? [])].map(escape).join('|')))
@@ -426,15 +440,19 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     if (f) { plan.calc = { op: 'max', field: f.name, days: since ? 'since' : 'until' }; score += 1; if (/^(?:到|至)/.test(howLong[0])) whens.length = 0; t.eat(/離/); t.eat(/(?:已經)?(?:幾|多少)天沒有?|(?:還有?|還剩|剩下?|距離)(?=.{0,8}天)|(?:幾|多少)天/) }
   }
 
+  // 「有寫備註的客戶」
+  for (const f of own.filter((x) => ['text', 'longtext', 'number', 'select', 'date'].includes(x.kind) && !/庫存|數量/.test(x.name))) {
+    if (t.eat(new RegExp(`(?<![沒還])有(?:寫|填|留|註明)(?:了|任何)?${escape(nameOf(f))}(?:的)?|${escape(nameOf(f))}(?:欄)?有(?:寫|填|留)(?:東西|內容|字|資料)?(?:的|(?=[,，\\s]|$))`)).length) { filters.push({ field: f.name, op: 'notEmpty' }); score += 3 }
+  }
   // 「沒有寫任何備註」
   for (const f of own.filter((x) => ['text', 'longtext', 'number', 'select'].includes(x.kind) && !/庫存|數量/.test(x.name))) {
-    if (!t.eat(new RegExp(`(?:還沒有?|沒有?|未)(?:寫|填|留|有)?(?:任何|半點)?(?:的)?${escape(nameOf(f))}(?=的|[,，\\s]|$)`)).length) continue
+    if (!t.eat(new RegExp(`(?:還沒有?|沒有?|未)(?:寫|填|留|有)?(?:任何|半點)?(?:的)?${escape(nameOf(f))}(?=的|[,，\\s\\u0000]|$|而且|又|也|但|跟|和|或)`)).length) continue
     filters.push({ field: f.name, op: 'empty' }); score += 3
   }
   // 「備註什麼都沒寫」「尺寸那格是空的」「預計出貨日沒填」
   for (const m of [...t.all.matchAll(/(?:那?[一格欄]*(?:什麼)?(?:都|是|還)?)?(?:空白|空的|空著|漏填|漏寫|忘(?:了|記)填|沒有?填|未填|沒有?寫|沒有?押|沒有?值|沒有?資料)(?:的)?/g)]) {
     if (t.rest.slice(m.index, m.index + m[0].length).includes(USED) || (t.rest[m.index + m[0].length] === USED && !m[0].endsWith('的'))) continue
-    const before = own.flatMap((f) => [nameOf(f), ...(f.kind === 'date' ? ['日期'] : [])].map((n) => ({ f, at: t.all.lastIndexOf(n, m.index), n }))).filter((x) => x.at >= 0 && m.index - x.at - x.n.length <= 6).sort((a, b) => b.at + b.n.length - a.at - a.n.length || Number(/^日期$/.test(a.n)) - Number(/^日期$/.test(b.n)))[0]
+    const before = own.flatMap((f) => [nameOf(f), ...(f.kind === 'date' ? [`${stemOf(f)}日期`, `${stemOf(f)}日`, '日期'] : [])].map((n) => ({ f, at: t.all.lastIndexOf(n, m.index), n }))).filter((x) => x.at >= 0 && m.index - x.at - x.n.length <= 6).sort((a, b) => b.at + b.n.length - a.at - a.n.length || Number(/^日期$/.test(a.n)) - Number(/^日期$/.test(b.n)))[0]
     if (!before) continue
     t.use(before.at, m.index + m[0].length)
     if (before.n === '日期' && filters.some((x) => x.op === 'empty')) continue
@@ -462,6 +480,13 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const far = linked.flatMap(({ link, target }) => target.fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.lookup && !f.rollup).map((f) => ({ f, link, ...nameParts(f.name), concept: (Object.values(CONCEPTS) as Concept[]).find((c) => c.field.test(f.name)) })))
   const kindOf = (key: keyof typeof CONCEPTS) => numeric.find((n) => n.concept === CONCEPTS[key] || (key === 'price' && n.concept === TOTAL))
   const [price, stock, amount, people] = [kindOf('price'), kindOf('stock'), kindOf('amount'), kindOf('people')]
+  // 「訂的數量比現在庫存還多」「庫存不夠出的訂單」：同一筆的兩個數字互比。
+  const theirStock = far.find((x) => x.concept === CONCEPTS.stock)
+  if (amount && !stock && theirStock) {
+    const A = '(?:訂(?:購|的|貨)*)?(?:的)?(?:數量|台數|數目)', B = '(?:現在|目前|剩下?|的|產品|倉庫)*(?:庫存|存貨|現貨)(?:的)?(?:數量|量|數)?'
+    const [h] = t.eat(new RegExp(`${A}[^,，。]{0,3}?(?:比|超過|大於|多於|高於)(?:了)?${B}(?:還要?|更)?(?:多|大|高)?(?:的)?|${B}(?:比)?(?:不夠|不足|少於|低於|小於|不到|比)(?:訂單|訂購|出|訂)*(?:的)?(?:數量|貨|量)?(?:還要?)?(?:少|低)?(?:的)?`))
+    if (h) { filters.push({ field: amount.f.name, op: 'gt', than: { field: theirStock.f.name, link: theirStock.link.name } }); score += 7 }
+  }
   /** 名稱或問法提到的數字欄位，離 at 最近的優先。 */
   const nearest = (at: number, list = numeric): Numeric | undefined => list.flatMap((n) => [
     ...[n.name, n.base, ...(n.base.length > 2 ? [n.base.slice(0, 2), n.base.slice(-2)] : [])].flatMap((w) => [...t.all.matchAll(pattern(w)!)].map((m) => ({ n, far: Math.abs(m.index - at) }))),
@@ -470,7 +495,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
 
   // ---- 比較 ----
   // 同一個欄位提到兩個值，而且在問差多少或哪個比較…。
-  const versusWords = t.eat(/差(?:多少|幾)(?=公|吋|歲|天)|(?<![售定單])價差(?:是)?(?:多少|多大)?|[多少](?:了|出|花|賣|接)*(?:多少|幾)(?:個人|[台張個筆家次元塊人])?|(?:相差|差了?|差距)(?:是)?(?:多少|幾|多大)?(?=[台個張筆家次元塊]|錢|$|[?？(（,，\s\u0000])|(?:哪|誰)[一]?[個台家位款支張項邊]?(?:的)?(?:人|員工)?(?:比較|較)?(?=[貴重輕大小多高低便划常])|比較(?=[貴重輕大小多少高低新舊便划常])/)
+  const versusWords = t.eat(/差(?:多少|幾)(?=公|吋|歲|天)|(?<![售定單])價差(?:是)?(?:多少|多大)?|[多少](?:了|出|花|賣|接)*(?:多少|幾)(?:個人|[台張個筆家次元塊人])?|(?:相差|差了?|差距)(?:是)?(?:多少|幾|多大)?(?=[台個張筆家次元塊啊呢呀嗎]|錢|$|[?？(（,，。\s\u0000])|哪(?:一)?個?[月季年週](?=[^,，最]{0,8}[高多低少好])|(?:哪|誰)[一]?[個台家位款支張項邊]?(?:的)?(?:人|員工)?(?:比較|較)?(?=[貴重輕大小多高低便划常])|比較(?=[貴重輕大小多少高低新舊便划常])/)
   const thanWord = /比(?!較|價)/.exec(t.rest)
   const bigger = (s: string): Adjective | null => ADJECTIVES.find((a) => a.re.test(s.replace(/多少|多大|多重/g, ''))) ?? null
   // 「急件跟非急件」
@@ -501,12 +526,13 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
       }
     }
     else if (opposite) { pair = { sides: opposite, span: versusWords[0] ?? { from: 0, to: 0 } }; score += 3 }
-    if (pair) { t.eat(/比(?!較)/); t.eat(/(?<=\u0000)\s*[和跟與及vsVS、]+\s*(?=\u0000)/) }
+    if (pair) { t.eat(/相比|比(?!較)/); t.eat(/(?<=\u0000)\s*[和跟與及vsVS、]+\s*(?=\u0000)/) }
   }
 
   // ---- 每一種各多少 ----
   interface Way { word: string; by: NonNullable<AskCalc['by']>; f: Field; own: boolean }
   const ways: Way[] = []
+  let asPurpose: Way | null = null
   const way = (word: string, by: Way['by'], f: Field, own: boolean) => { if (word) ways.push({ word, by, f, own }) }
   const groupable = (f: Field) => ['text', 'select', 'multi', 'person', 'checkbox', 'link'].includes(f.kind) && !f.lookup
   for (const f of own.filter(groupable)) {
@@ -518,6 +544,11 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     if (/人$|員$|業務|窗口/.test(name)) { way('人', { field: f.name }, f, true); if (/業務/.test(name)) way('業務員', { field: f.name }, f, true) }
     if (f.kind === 'link') { const target = cat.tables.find((x) => x.name === f.linkTable); if (target?.labelField) way(nameParts(target.labelField).base, { field: f.name }, f, true) }
   }
+  // 「哪個東西最常被借」「拿去做什麼，各幾次」
+  const thing = own.find((f) => groupable(f) && f.kind !== 'checkbox' && (/借|租/.test(table.name) ? /設備|器材|物品|品名/ : /產品|商品|型號|品名/).test(f.name))
+  if (thing) for (const w of ['東西', '器材', '物品']) way(w, { field: thing.name }, thing, true)
+  const purpose = own.find((f) => groupable(f) && /用途|目的|事由/.test(f.name))
+  if (purpose && /各|分別|每/.test(t.all)) for (const h of t.eat(/(?:都)?(?:是)?(?:拿去?|用來|借去|借來|用在)?(?:做|幹)(?:什麼|啥|嘛)/)) { t.use(h.from, h.to); way('', { field: purpose.name }, purpose, true); ways.push({ word: nameOf(purpose), by: { field: purpose.name }, f: purpose, own: true }); asPurpose = ways.at(-1)! }
   for (const { link, target } of linked) for (const f of target.fields.filter((x) => !x.primaryKey && ['text', 'select'].includes(x.kind) && x.name !== target.labelField)) {
     const name = nameOf(f)
     const by = { field: f.name, link: link.name }
@@ -527,7 +558,13 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   ways.sort((a, b) => b.word.length - a.word.length || Number(b.own) - Number(a.own))
   /** 在這段話的開頭是哪一種分法。 */
   const wayAt = (s: string) => ways.find((w) => new RegExp(`^${escape(w.word)}`).test(s))
-  let by: Way | null = null
+  let by: Way | null = asPurpose
+  if (by) score += 3
+  // 「螢幕每種尺寸各有幾款」
+  for (const f of own.filter((x) => x.kind === 'number' && !x.lookup)) {
+    const [h] = by ? [] : t.eat(new RegExp(`(?:每一?|各)(?:個|種)?(?:不同)?(?:的)?${escape(nameOf(f))}`))
+    if (h) { by = { word: nameOf(f), by: { field: f.name }, f, own: true }; score += 3 }
+  }
   const EVERY: [RegExp, Every][] = [[/^(?:個)?月份?/, 'month'], [/^年/, 'year'], [/^(?:個)?(?:週|周|星期|禮拜)/, 'week'], [/^(?:一)?天|^日/, 'day']]
   for (const m of [...t.all.matchAll(/(?:每|各|按照?|依照?)(?:一)?(?:個(?!月)|位|家|種|類(?![別型的])|樣|項|款|間|台|張|名|支|區(?!域))?(?:不同)?(?:的)?/g)]) {
     if (t.rest[m.index] === USED) continue
@@ -661,7 +698,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const counted = new RegExp(`(?<![哪那這])(?:多少|幾)(${COUNTERS})(?!月|天|吋|公)([^,，。?？\\s\\u0000]{0,3})`).exec(t.all)
   const duration = /幾天|多少天|多久|幾日/.test(t.all) && dated.length === 2 && planned.length === 1 && usual.length === 1
 
-  const asked = nearest(counted?.index ?? summing[0]?.from ?? 0)
+  const asked = nearest(counted?.index ?? summing[0]?.from ?? 0, numeric.filter((n) => !filters.some((f) => f.field === n.f.name && f.op === 'empty')))
   const stockAsked = stock && CONCEPTS.stock.ask!.test(t.all)
   let target: Numeric | undefined
   if (moneySum && price) target = price
@@ -702,7 +739,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     const f = adjective && adjective.concept ? (adjective.only || !target ? numeric.find((n) => adjective.concept!.includes(keyOf(n.concept))) : undefined) ?? target : target
     loosely = !!f && f !== target && !adjective?.only
     const calc: AskCalc | null = times.length || (countRows && !moneySum && !labels) ? { op: 'count' } : f ? { op: average ? 'avg' : 'sum', field: f.f.name } : adjective?.count && (!labels || adjective.often) ? { op: 'count' } : null
-    const word = adjective && t.eat(new RegExp(`(?:還|更|多)?(?:${adjective.re.source})(?:了|出)?`))
+    const word = adjective && t.eat(new RegExp(`(?:還|更|多)?(?:${adjective.re.source})(?:了|出)?量?`))
     void word
     if (calc) { plan.versus = { sides: pair.sides, desc: adjective?.desc ?? true }; plan.calc = calc; score += 3 } else extra.push('比較')
   } else if (thanWord && record.length === 1 && !versusWords.length) {
@@ -837,6 +874,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const ordersOne = !!amount && !stock
   for (const n of numbers) {
     // 「剩不到 10 台、但不是 0 的」
+    if (stock) for (const h of t.eat(/(?:但|而且)?不(?:是|包含?|含)(?:完全|已經)?(?:沒有?|零|空)(?:貨|庫存|了)*(?:的)?/)) { filters.push({ field: stock.f.name, op: 'gt', value: '0' }); score += 2; void h }
     const isnt = /(?:不是|不等於|不為|≠)\s*$/.exec(t.all.slice(0, n.from))
     if (isnt && !t.rest.slice(n.from, n.to).includes(USED)) {
       const f = amounts.at(-1)?.f ?? (n.value === 0 ? stock : undefined)
@@ -889,6 +927,11 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
         continue
       }
     }
+    // 「信用額度超過一百萬」：數字前面說的是別的東西，不能當成金額。
+    if (chosen && !unit && op !== 'is') {
+      const lead = /[^\u0000,，。、\s的裡中而且又]+$/.exec(t.rest.slice(0, Math.max(0, n.from - back)))
+      if (lead && !own.some((f) => pattern(nameOf(f))?.test(lead[0])) && !far.some((f) => pattern(f.base)?.test(lead[0])) && lead[0].replace(jargon ?? /(?!)/, '').replace(FILLER, '').length >= 3 && !(chosen.concept?.ask?.test(lead[0]))) { extra.push(t.all.slice(lead.index, n.end)); t.use(lead.index, n.end + taken + ahead); continue }
+    }
     // 中文數字常常不是條件（「一台」「三家」），沒有比較的字就不算。
     if (!chosen || (chinese && op === 'is' && !ordered && !/[萬千百]/.test(t.all.slice(n.from, n.to)))) continue
     const round = (v: number) => Number((v * scale).toPrecision(12))
@@ -904,6 +947,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   // 「輕一點的，1.5 公斤以下」「嫌太重」：條件已經說清楚，形容詞只是再說一次。
   for (const a of amounts) if (a.f.concept) t.eat(new RegExp(`嫌?(?:賣?得|太|很|要|比較)?(?:${a.f.concept.high}|${a.f.concept.low})(?![量新])(?:一點點?|一些|點)?(?:的)?(?![於過])`))
   if (amounts.length) t.eat(/嫌/)
+  for (const a of amounts) if (a.f.concept?.ask) t.eat(a.f.concept.ask)
+  if (amounts.some((a) => a.f === stock && /^l/.test(a.op))) t.eat(/快要?(?:沒有?貨|賣完|缺貨|沒了|沒)(?:了)?(?:的)?/)
   if (amounts.some((a) => a.f.concept === CONCEPTS.weight)) t.eat(/(?:方便|好)?攜帶(?:方便)?/)
 
   if (stock && t.eat(/(?:還沒有?|沒有?)(?:全部)?賣[完光](?:的)?/).length) filters.push({ field: stock.f.name, op: 'gt', value: '0' })
@@ -976,7 +1021,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   if (/借/.test(table.name)) t.eat(/出去?(?=\u0000|$)|身上/)
   t.eat(/(?<=\u0000)上(?=\u0000)|同(?=\u0000)|加(?=\s*\u0000)|老(?=產品|客戶|機|的?\u0000)/)
   if (amounts.some((a) => a.f.concept === CONCEPTS.weight)) t.eat(/(?:超|很)?輕(?:量|巧)/)
-  t.eat(/沒有?寫(?=\u0000)|[以含照](?=\u0000)/)
+  t.eat(/沒有?寫(?=\u0000)|[以含照依](?=\u0000)/)
   if (whens.length) t.eat(/(?<!重)新(?:進來|進|下|增|接|開|簽)?(?=的|\u0000|單)/)
   t.eat(/連(?=\u0000)|(?<=\u0000)人(?=負責|管|顧)|壓了?(?=\u0000)/)
   if (/借/.test(table.name)) t.eat(/欠/)
@@ -1005,6 +1050,10 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   for (const part of leftovers(used.eaten, jargon)) {
     // 「需要中文說明書的」：備註裡有這段話。
     const within = searchable.length ? await phrase(db, cat, table, searchable.filter((f) => f.kind === 'text' || f.kind === 'longtext'), part) : null
+    // 「付款會拖嗎」：備註寫的是「付款較慢」。
+    const reworded = SYNONYM.reduce((s, [re, to]) => s.replace(re, to), part)
+    const same = reworded !== part && notes.length ? await phrase(db, cat, table, notes, reworded) : null
+    if (same && same.text.length >= 4 && same.text.length > (within?.text.length ?? 0)) { filters.push({ field: same.field.name, op: 'contains', value: same.text }); score += 3; continue }
     if (within) {
       const from = t.all.indexOf(within.text)
       filters.push({ field: within.field.name, op: from >= 0 && polarity(t, { from, to: from + within.text.length }) === 'no' ? 'notContains' : 'contains', value: within.text }); score += 2
@@ -1049,22 +1098,25 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   }
   if (negated) unsure.splice(0, unsure.length, ...unsure.filter((u) => !/^[不沒是非]+$/.test(u)))
   // 「合約明年到期」：日期旁邊有看不懂的字時，說的多半不是這張表的日期。
-  if (unsure.length) for (const { w, parts } of unsaid) { for (const p of parts) filters.splice(filters.indexOf(p), 1); unsure.push(w.label) }
+  const outside = (w: When) => unsure.some((u) => { const at = t.all.indexOf(u); return at >= 0 && ((at < w.from && w.from - at - u.length <= 2) || (at >= w.to && at - w.to <= 2 && !/^[\u4e00-\u9fff]{0,2}過/.test(u) && !/訂|單|借|賣/.test(t.all.slice(w.from)))) })
+  if (unsure.length) for (const { w, parts } of unsaid) if (outside(w)) { for (const p of parts) filters.splice(filters.indexOf(p), 1); unsure.push(w.label) }
   // 用部分的名稱找到了某一筆，例如「2634 那張單」，就是在問它的內容。
   if (plan.calc && !plan.calc.by && !plan.versus && !sums && !average && filters.some((f) => f.field === table.labelField && !f.link && f.op === 'contains') && /那|這|的單|張單/.test(t.all) && plan.calc.op === 'sum') plan.calc = null
 
   // 問的那件事表格裡沒有記錄，例如「可以領多少獎金」「分機號碼是幾號」：其他條件看得懂也沒有用。
   const said = t.all.replace(/\s+/g, '')
   const absent = unsure.some((u) => {
+    if (/名字$/.test(u) && /什麼名字/.test(said)) return true
+    if (!hits.some((h) => h.label) && /^[^誰哪幾多什]{3,}(?:誰|哪|多少|什麼時候)/.test(u.replace(/現在|目前|的|[是在有]/g, ''))) return true
     if (/哪一?個?(?:月|天|年|季)/.test(u)) return true
     const w = escape(u.replace(/\s+/g, ''))
-    return u.length > 1 && !whens.some((x) => x.label === u) && new RegExp(`(?:多少|幾)(?:錢的?)?(?:個|次|張|位|天)?(?:的)?${w}|${w}(?:(?:的)?(?:各|總共|大概)*(?:是|要|在)*|(?:各|總共|大概|有|剩)*)(?:多少|幾|什麼時候|何時|哪天|哪裡|誰|怎麼算)`).test(said)
+    return u.length > 1 && !whens.some((x) => x.label === u) && new RegExp(`(?:多少|幾)(?:錢的?)?(?:個|次|張|位|天)?(?:的)?${w}|${w}(?:(?:的(?!總共|一共|合計|各))?(?:各|總共|大概)*(?:是|要|在)*|(?:各|總共|大概|有|剩)*)(?:多少|幾|什麼時候|何時|哪天|哪裡|誰|怎麼算)`).test(said)
   })
   if (absent || (loosely && unsure.length)) { Object.assign(plan, emptyPlan()); filters.length = 0 }
 
   // 欄位不支援的條件不能送去查，說出來就好。
   for (const f of [...filters]) {
-    if (f.from !== undefined || f.to !== undefined) continue
+    if (f.from !== undefined || f.to !== undefined || f.than !== undefined) continue
     const owner = f.link === undefined ? table : cat.table(cat.field(table, f.link).linkTable!)
     const field = cat.field(owner, f.field)
     if (OPS[field.kind].includes(f.op)) continue
@@ -1183,6 +1235,9 @@ function settle(table: Table, cat: Catalog, u: Understanding): Understanding {
 
 export async function readQuestion(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
   const today = clock?.today ?? new Date().toISOString().slice(0, 10)
+  // 「超過半年沒確認，就抓 180 天」：後面講的才是準的。
+  const exact = /(?:就)?(?:抓|算|用|以)\s*(\d+)\s*天(?:來)?(?:就好|算|為準)?/.exec(question)
+  if (exact && /(?:半|[一兩\d]+)\s*(?:年|個月)/.test(question.replace(exact[0], ''))) question = question.replace(exact[0], '').replace(/(?:半|[一兩\d]+)\s*(?:年|個月)/, `${exact[1]}天`)
   let best: (Reading & { worth: number }) | null = null
   for (const table of tables) {
     const found = await readTable(db, cat, table, question, today, clock)
