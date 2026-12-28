@@ -386,6 +386,8 @@ export interface Row {
 
 /** labels 是連結對象的名稱，用編號查。 */
 export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
+/** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
+export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; latest: boolean }
 export interface HistoryEntry { id: string; at: string; by: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
 /** 使用者的今天與時區，用來判斷幾天內到期。 */

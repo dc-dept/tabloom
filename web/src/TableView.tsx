@@ -33,6 +33,7 @@ import { AskDialog, MyRowsDialog } from './AskDialog.tsx'
 import { CheckDialog, CheckedOn, isStale } from './CheckDialog.tsx'
 import { clockText, TeamsDialog } from './TeamsDialog.tsx'
 import { Toolbar, type Tool } from './Toolbar.tsx'
+import { RecentDialog } from './RecentDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { showCards, useCards, usePhone } from './phone.ts'
 import { NotesDialog } from './NotesDialog.tsx'
@@ -58,7 +59,7 @@ const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.ever
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople' } | { type: 'myRows' }
+type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople' } | { type: 'myRows' } | { type: 'recent' }
 
 export function TableView({ me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -73,7 +74,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const [error, setError] = useState('')
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
-  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean } | null>(null)
+  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string } | null>(null)
   const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: { text: string; href: string }; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
@@ -452,6 +453,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
                 {table.can.insert && <MenuItem text="匯入 Excel 或 CSV" hint="加進整個檔案，或用新版的檔案更新" onClick={() => { setMenu(false); setModal({ type: 'import' }) }} />}
                 {table.can.insert && table.can.update && <MenuItem text="貼上資料並比對" hint="先看哪些是新的、哪些會修改，再寫入" onClick={() => { setMenu(false); onPasteData() }} />}
                 {replaceable && <MenuItem text="尋找與取代" hint="例如把離職同事的名字全部換成接手的人（Ctrl+H）" onClick={() => { setMenu(false); setModal({ type: 'replace' }) }} />}
+                {table.primaryKey && <MenuItem text="最近改了什麼" hint="誰把什麼改成什麼；改錯的可以一次改回去" onClick={() => { setMenu(false); setModal({ type: 'recent' }) }} />}
                 {table.can.delete && table.restorable && <MenuItem text="最近刪除的資料" hint="你刪除的資料，7 天內都能救回來" onClick={() => { setMenu(false); setModal({ type: 'trash' }) }} />}
                 {table.can.alter && table.primaryKey && <MenuItem text="避免重複或撞期" hint="同一個編號、同一個時段不能登記兩次" onClick={() => { setMenu(false); setModal({ type: 'rules' }) }} />}
                 {keeper && table.primaryKey && <MenuItem text="請每個人確認自己的資料" hint={table.ask ? '看誰回覆了、哪些要改' : '每個人只看到自己那一筆，按一下就回覆'} onClick={() => { setMenu(false); setModal({ type: 'askPeople' }) }} />}
@@ -546,6 +548,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
               onOpen={(row) => setPanel({ row })} onAdd={(preset) => setPanel({ row: null, preset })}
               onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, also: next }); refresh() }, fail)}
+              onNewList={async (into, name, filter) => {
+                const list = await api.createView(into, 'grid', name, { ...emptyConfig(), filters: [filter] })
+                await saveTiles((now) => ({ tiles: [...now.tiles ?? [], { table: into, view: list.id, list: true }] }))
+                say('放進來了，也存成了一個檢視，上面點得到', false)
+              }}
               onShift={(update, done) => history.apply({ update }).then(() => { say(done); refresh() }, fail)} />
           </AddOption>
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位已經不能用了</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
@@ -590,7 +597,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           </div>
         )}
         {panel && (
-          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
+          <AddOption value={table.can.alter ? addOption : null}>
+          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
             onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(() => { setPanel(null); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
@@ -606,11 +614,20 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
                 setFresh(created.id)
                 // 沒有排序時新的在最後面，帶過去看。
                 if (!layout && !cards && !sorts.length && !group && !search.trim() && !filters.length) setOffset(Math.floor(items / PAGE) * PAGE)
-                return void (say(`已新增「${rowTitle(table.labelField, created)}」`), refresh())
+                refresh()
+                const hidden = !layout && (filters.length > 0 || search.trim()) && !(await api.query(table.name, { match, filters, within: [{ field: table.primaryKey!, op: 'is', value: created.id! }], sorts: [], search, offset: 0, limit: 1 }).then((p) => p.total > 0, () => true))
+                return say(`已新增「${rowTitle(table.labelField, created)}」${hidden ? '。它不符合目前的篩選或搜尋，所以沒有列出來' : ''}`)
+              }
+              refresh()
+              // 從大家的回覆打開的：改好就結案，回到名單繼續下一位。
+              if (panel.settle) {
+                await api.settleAsk(table.name, panel.row.id!)
+                say('已儲存，這則回覆也處理好了')
+                return setModal({ type: 'askPeople' })
               }
               say('已儲存')
-              refresh()
             }} />
+          </AddOption>
         )}
       </div>
       {!isForm && !layout?.page && <footer className="status">
@@ -684,6 +701,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         const rest = moved.slice(1).map((n) => `「${n}」`)
         say(`整理好了，多了「${created}」這張表。要改${rest.length ? `${rest.slice(0, 2).join('、')}這些內容` : '名稱'}，到「${created}」改一次就好`, false, { text: `打開「${created}」`, href: `#${[db, created].map(encodeURIComponent).join('/')}` })
       }} />}
+      {modal?.type === 'recent' && <RecentDialog table={table} onClose={() => setModal(null)} onRevert={async (update, count) => { await history.apply({ update }); say(`已把 ${count} 筆改回原本的內容`); refresh() }} />}
       {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (id) => { await history.apply({ restore: [id] }); refresh() }} />}
       {confirming && (
         <ConfirmDialog title={confirming.length === 1 ? `刪除「${rowTitle(table.labelField, confirming[0]!)}」？` : `刪除 ${confirming.length} 筆資料？`}
@@ -703,7 +721,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             arrive(db, table.name, null, `「${name}」已經存好，大家都看得到`); await reload(); go(db, table.name, id) }} />
       )}
       {modal?.type === 'askPeople' && <AskDialog onInvite={onInvite && ((emails) => { setModal(null); onInvite({ emails, only: table.name }) })} table={table} link={`${location.origin}${location.pathname}#${[db, table.name].map(encodeURIComponent).join('/')}`} onClose={() => setModal(null)}
-        onChanged={async (text) => { await reload(); if (text) say(text, false) }} onOpenRow={(id) => { setModal(null); location.hash = linkTo(db, table.name, id).split('#')[1]! }} />}
+        onChanged={async (text) => { await reload(); if (text) say(text, false) }} onOpenRow={(id, note) => { api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 }).then(({ rows: [row] }) => { setModal(null); if (row) setPanel({ row, settle: note }) }, fail) }} />}
       {modal?.type === 'myRows' && mine.length > 0 && <MyRowsDialog table={table} rows={mine} onClose={() => setModal(null)} onAnswered={(text) => say(text, false)}
         onEdit={table.can.update ? (row) => { setModal(null); setPanel({ row }) } : null} />}
       {modal?.type === 'check' && <CheckDialog table={table} me={me} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}

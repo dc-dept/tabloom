@@ -838,6 +838,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return compareRows(tx, cat, cat.table(req.params.table), req.body)
     }))
 
+  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/history', async (req) => {
+    const { target, cat } = await load(req)
+    return history.recent(target, cat, cat.table(req.params.table), req.params.db)
+  })
+
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {
     const { target, cat } = await load(req)
     return trash.list(target, cat, cat.table(req.params.table), owner(req), req.me!.email)

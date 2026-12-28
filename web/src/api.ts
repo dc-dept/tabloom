@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, AccessKey, Advice, Answer, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
+  Access, AccessKey, Advice, Answer, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 import type { UsageReport } from '../../shared/usage.ts'
@@ -153,6 +153,7 @@ export const databaseApi = (db: string) => {
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom: string[] }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
+    recentEdits: (table: string) => request<TableEdit[]>('GET', at('tables', table, 'history')),
     rowHistory: (table: string, id: string) => request<HistoryEntry[]>('GET', at('tables', table, 'rows', id, 'history')),
     ask: (question: string, table?: string, condition?: Condition) => request<Answer>('POST', at('ask'), { question, table, condition, clock: clock() }),
     reminders: () => request<Reminder[]>('POST', at('reminders'), clock()),

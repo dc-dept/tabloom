@@ -78,6 +78,8 @@ function parseDateTime(text: string, day0 = ''): string {
   return `${day}T${String(late && hour < 12 ? hour + 12 : !late && half && hour === 12 ? 0 : hour).padStart(2, '0')}:${(m[4] ?? '0').padStart(2, '0')}`
 }
 
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+
 function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
   const shown = (v: string) => v.replaceAll('-', '/').replace('T', ' ')
   const [day0] = useState(value.slice(0, 10))
@@ -89,6 +91,7 @@ function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: bo
       <input id={id} autoFocus={autoFocus} placeholder={time ? '年/月/日 時:分' : '年/月/日'} value={text}
         // 整格先選起來，直接打字就是換掉，不會接在舊的後面；從表格直接打字進來的除外。
         onFocus={(e) => { if (/^\d{4}\/\d\d\/\d\d/.test(e.target.value)) e.target.select() }} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() && parse(e.target.value)) }} />
+      {!time && !text && <button type="button" className="link today" tabIndex={-1} onClick={() => { const day = today(); setText(shown(day)); onChange(day) }}>今天</button>}
       <button type="button" className="icon" aria-label="從日曆挑選" tabIndex={-1} onClick={() => picker.current!.showPicker()}>▾</button>
       <input ref={picker} type={time ? 'datetime-local' : 'date'} tabIndex={-1} aria-hidden max={time ? '9999-12-31T23:59' : '9999-12-31'} value={/^\d{4}-\d{2}-\d{2}/.test(parse(text)) ? parse(text) : ''}
         onChange={(e) => { setText(shown(e.target.value)); onChange(e.target.value) }} />

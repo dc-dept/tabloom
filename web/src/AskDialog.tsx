@@ -8,7 +8,7 @@ import { copyToClipboard, Dialog } from './ui.tsx'
 const short = (email: string) => email.split('@')[0]!
 
 /** 請每個人確認自己那一筆；已經開始的就看誰回覆了。 */
-export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onInvite }: { /** 只有管理者能邀請。 */ onInvite: ((emails: string[]) => void) | null; table: Table; link: string; onClose: () => void; onChanged: (text?: string) => Promise<void>; onOpenRow: (id: string) => void }) {
+export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onInvite }: { /** 只有管理者能邀請。 */ onInvite: ((emails: string[]) => void) | null; table: Table; link: string; onClose: () => void; onChanged: (text?: string) => Promise<void>; onOpenRow: (id: string, note: string) => void }) {
   const api = useApi()
   const fields = table.fields.filter(canBeAsked)
   const [field, setField] = useState(fields[0]?.name ?? '')
@@ -68,7 +68,7 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onInvite
             <section><h3>要你修改的（{fixes.length}）</h3>
               <ul className="ask-list">{fixes.map((f) => (
                 <li key={f.row}><span><strong>{f.label}</strong>：{f.note}</span>
-                  <span className="ask-actions"><button className="link" onClick={() => onOpenRow(f.row)}>打開來改</button>
+                  <span className="ask-actions"><button className="link" onClick={() => onOpenRow(f.row, `${f.label}：${f.note}`)}>打開來改</button>
                     <button className="link" onClick={() => { api.settleAsk(table.name, f.row).then(load, (e: Error) => setError(e.message)) }}>改好了</button></span></li>
               ))}</ul></section>
           )}

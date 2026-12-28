@@ -227,6 +227,7 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
   const [found, setFound] = useState<CompareResult | null>(null)
   const [choices, setChoices] = useState<Record<number, Choice | undefined>>({})
   const [addOptions, setAddOptions] = useState(true)
+  const [moving, setMoving] = useState(false)
   const [all, setAll] = useState(false)
   const [failed, setFailed] = useState('')
 
@@ -300,7 +301,9 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
   const keys = [...rules, ...fields.filter((f) => canMatch(f) && f.kind !== 'longtext').map((f) => [f.name])]
   const asking = count('ask')
   const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`].filter(Boolean).join('、')
-  const shown = plans.flatMap((p, i) => (all || i < SHOWN || p.state === 'ask' ? [i] : []))
+  const same = plans.filter((p) => p.state === 'same').length
+  const listed = plans.flatMap((p, i) => (moving && p.state === 'same' ? [] : [i]))
+  const shown = listed.filter((i, n) => all || n < SHOWN || plans[i]!.state === 'ask')
 
   return (
     <>
@@ -347,6 +350,7 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
         )}
         {wrong > 0 && <p className="notice warn" role="status"><strong>有 {wrong.toLocaleString()} 格和欄位類型不符</strong>，不會寫入。可以直接在下面改。</p>}
         {(failed || error) && <p className="error" role="alert">{failed || error}</p>}
+        {ready && plans.length > 10 && same > 0 && same < plans.length && <label className="toggle"><input type="checkbox" checked={moving} onChange={(e) => setMoving(e.target.checked)} />只看有變動的（{(plans.length - same).toLocaleString()} 筆）</label>}
         {ready && (
           <div className="paste-table">
             <table>
@@ -360,7 +364,7 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
             </table>
           </div>
         )}
-        {shown.length < plans.length && <button className="link" onClick={() => setAll(true)}>再顯示其他 {(plans.length - shown.length).toLocaleString()} 筆</button>}
+        {shown.length < listed.length && <button className="link" onClick={() => setAll(true)}>再顯示其他 {(listed.length - shown.length).toLocaleString()} 筆</button>}
         {!ready && !failed && fields.length > 0 && <p className="hint">比對中…</p>}
       </div>
       <Foot onClose={onClose} message={!ready ? '' : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
