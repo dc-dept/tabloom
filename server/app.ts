@@ -57,9 +57,9 @@ const chartParts = { total: object({ op: { type: 'string', enum: ['sum', 'avg', 
 const askFilters = list(object({ field: name, op: name, value: str, link: name, to: name, from: name }, ['field', 'op']))
 const maybe = <T extends { type: string }>(schema: T) => ({ ...schema, nullable: true })
 const askPlan = object({
-  match, filters: askFilters, sorts, take: maybe({ type: 'integer', minimum: 1, maximum: 500 }),
+  match, filters: askFilters, sorts: list(object({ field: name, desc: { type: 'boolean' }, to: name }, ['field', 'desc'])), take: maybe({ type: 'integer', minimum: 1, maximum: 500 }),
   calc: maybe(object({
-    op: { type: 'string', enum: ['count', 'spread', 'sum', 'avg', 'min', 'max'] }, field: name, to: name, days: { type: 'string', enum: ['since', 'until'] }, times: object({ field: name, link: name }, ['field']),
+    op: { type: 'string', enum: ['count', 'distinct', 'spread', 'sum', 'avg', 'min', 'max'] }, field: name, to: name, per: name, days: { type: 'string', enum: ['since', 'until'] }, times: object({ field: name, link: name }, ['field']),
     by: object({ field: name, link: name, every }, ['field']), top: object({ desc: { type: 'boolean' }, n: { type: 'integer', minimum: 1, maximum: 500 } }, ['desc', 'n']),
   }, ['op'])),
   versus: maybe(object({ sides: list(object({ label: str, filters: askFilters }, ['label', 'filters']), 20), desc: { type: 'boolean' } }, ['sides', 'desc'])),

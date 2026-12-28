@@ -361,10 +361,14 @@ export interface AskFilter extends Filter {
 }
 /** 沒有 field 就是算筆數；to 是算兩個日期相差幾天。 */
 export interface AskCalc {
-  /** spread 是最大與最小相差多少。 */
-  op: 'count' | 'spread' | RollupOp
+  /** distinct 是有幾種不同的內容，spread 是最大與最小相差多少。 */
+  op: 'count' | 'distinct' | 'spread' | RollupOp
   field?: string
   to?: string
+  /** 到今天過了幾天（since）或離今天還有幾天（until）；只有一筆符合時才有意義。 */
+  days?: 'since' | 'until'
+  /** 合計再除以這個欄位的合計，例如「平均一台多少錢」。 */
+  per?: string
   /** 先乘上這個欄位再算，例如「庫存 × 售價」；有 link 時是連結對象的欄位。 */
   times?: { field: string; link?: string }
   /** 每一種各多少。 */
@@ -377,7 +381,8 @@ export interface AskSide { label: string; filters: AskFilter[] }
 export interface AskPlan {
   match: 'all' | 'any'
   filters: AskFilter[]
-  sorts: Sort[]
+  /** 有 to 時，依兩個日期相差幾天排列。 */
+  sorts: (Sort & { to?: string })[]
   /** 依 sorts 只取前幾筆；同樣大小的一起列出。 */
   take: number | null
   calc: AskCalc | null

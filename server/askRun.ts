@@ -42,7 +42,7 @@ const whereOf = (cat: Catalog, table: Table, { match, filters, sorts, take }: Om
     return parts.length ? `(${parts.join(match === 'any' ? ' or ' : ' and ')})` : 'true'
   }
   if (take === null || !sorts[0] || !table.primaryKey) return [all()]
-  const by = valueExpr(cat, table, cat.field(table, sorts[0].field))
+  const by = sorts[0].to !== undefined ? days(cat, table, sorts[0].field, sorts[0].to) : valueExpr(cat, table, cat.field(table, sorts[0].field))
   const pk = quote(table.primaryKey)
   return [`r.${pk} in (select t.id from (select r.${pk} as id, rank() over (order by ${by} ${sorts[0].desc ? 'desc' : 'asc'}) as place from ${cat.ref(table)} r where ${all()} and ${by} is not null) t where t.place <= ${params.add(take)}::int)`]
 }
@@ -57,15 +57,21 @@ function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc
   return via ? `(select l.${quote(f.name)} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(via.name)})` : valueExpr(cat, table, f)
 }
 
-function amount(cat: Catalog, table: Table, { op, field, to, times, days: from }: AskCalc, today: string) {
+function amount(cat: Catalog, table: Table, { op, field, to, times, per, days: from }: AskCalc, today: string) {
   if (op === 'count') return 'count(*)::text'
   const f = cat.field(table, field!)
+  if (op === 'distinct') return `count(distinct ${f.kind === 'link' ? textExpr(cat, table, f) : `nullif(${valueExpr(cat, table, f)}::text, '')`})::text`
   const dated = f.kind === 'date' || f.kind === 'datetime'
   if (from) {
     if (!dated) throw new UserError(`「${f.name}」不是日期。`)
     return `${op}((${today} - ${valueExpr(cat, table, f)}::date)${from === 'since' ? '' : ' * -1'})::text`
   }
   if (to === undefined && f.kind !== 'number' && !(dated && (op === 'min' || op === 'max'))) throw new UserError(`「${f.name}」不能這樣計算。`)
+  if (per !== undefined) {
+    const by = cat.field(table, per)
+    if (f.kind !== 'number' || by.kind !== 'number') throw new UserError('平均的算法不完整。')
+    return `trim_scale(round(sum(${valueExpr(cat, table, f)})::numeric / nullif(sum(${valueExpr(cat, table, by)}), 0), 2))::text`
+  }
   if (times && f.kind !== 'number') throw new UserError(`「${f.name}」不能用來相乘。`)
   const value = to !== undefined ? days(cat, table, f.name, to) : times ? `(${valueExpr(cat, table, f)} * ${factor(cat, table, times)})` : valueExpr(cat, table, f)
   if (op === 'spread') return `trim_scale((max(${value}) - min(${value}))::numeric)::text`
