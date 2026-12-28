@@ -100,6 +100,8 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   const [search, setSearch] = useState(start?.search ?? '')
   const [offset, setOffset] = useState(0)
   const [page, setPage] = useState<RowPage | null>(null)
+  /** 按了一個建議以後，其他的還列著，不必先回到全部資料。 */
+  const [lasting, setLasting] = useState(false)
   const [error, setError] = useState('')
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
@@ -768,7 +770,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     addEventListener(CHANGED, load)
     return () => { live = false; removeEventListener(CHANGED, load) }
   }, [api, table.name, asked])
-  const gains = gainsOf(table, onInvite !== null, tables)
+  const gains = gainsOf(table, onInvite !== null, tables).filter(({ action: a }) => a.type !== 'only' || !config.filters.some((f) => f.field === a.field))
   const gainsKey = `${db}/${table.name}`
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
   /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */
@@ -783,7 +785,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
     else if (action.type === 'group') { setSearch(''); change({ ...config, group: action.field, subgroup: undefined, folded: true }); setTool('group') }
-    else if (action.type === 'only') { setSearch(''); change({ ...config, filters: [{ field: action.field, op: 'empty' }], sorts: [{ field: action.by, desc: false }] }); setTool('filter') }
+    else if (action.type === 'only') { setSearch(''); change({ ...config, filters: [{ field: action.field, op: 'empty' }], sorts: [{ field: action.by, desc: false }] }); setLasting(true) }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
     else if (action.type === 'askPeople') setModal({ type: 'askPeople' })
     else if (action.type === 'check') setModal({ type: 'check' })
@@ -892,7 +894,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
           <CheckedOn table={table} />
         </div>
         <ViewTabs tabs={[
-          { key: '', name: '全部資料', current: !view, open: () => go(db, table.name) },
+          { key: '', name: '全部資料', current: !view, open: () => { if (!view) { setDraft(null); setOffset(0); setTool(null); setSearch('') } go(db, table.name) } },
           ...table.views.map((v) => ({ key: v.id, name: v.name, kind: v.kind, current: v.id === view?.id, mine: v.mine, open: () => go(db, table.name, v.id) })),
           // 每個月的圖存在明細表，從填寫的這張表也找得到。
           ...details.flatMap((d) => d.views.filter((v) => v.kind === 'chart' || v.kind === 'overview').map((v) => ({ key: v.id, name: v.name, kind: v.kind, title: `在「${d.name}」`, open: () => go(db, d.name, v.id) }))),
@@ -916,7 +918,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               <span title="資料改了就已經存好，這裡存的只是畫面的樣子，例如篩選與顏色">{layout ? '資料都已存好。' : ''}這樣的畫面要常用嗎？</span>
               {own && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」${view.mine ? '' : '，大家看到的都是這個樣子'}`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」{!view.mine && '，大家都會看到'}</button>}
               <button onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '把這個畫面存起來'}</button>
-              <button className="link" onClick={() => { setDraft(null); setOffset(0); setTool(null) }}>放棄這些調整</button>
+              <button className="link" title="只是把篩選、排序這些設定改回來，填好的資料都還在" onClick={() => { setDraft(null); setOffset(0); setTool(null) }}>回到原本的畫面</button>
             </span>
           )}
         </ViewTabs>
@@ -990,7 +992,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
         <p className="tip">{typeof view.teams === 'number' ? `每個工作天${clockText(view.teams)}也會送到 Teams。` : '不想自己打開來看？'}
           {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{typeof view.teams === 'number' ? '修改或停止' : '自動送到 Teams'}</button>}</p>
       )}
-      {!question && !view && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && !dirty && !tool && total > 0 && gains.length > 0 && (
+      {!question && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
         <section className="gains" aria-label="這張表還能幫你">
           <strong>這張表還能幫你</strong>
           {gains.slice(0, 3).map((g) => <button key={g.text} data-use="gain" title={g.why} onClick={() => gain(g.action)}>{g.text}</button>)}
@@ -1228,7 +1230,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       }} />}
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} connect={modal.connect} remove={modal.remove} onClose={() => setModal(null)}
         // 卡片不列出空白的欄位，要另外說已經加好了。
-        onDone={async (connected, released, to) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field), to && moneyIn(table) && countIn(to.table, to.field)?.text.endsWith('各有幾筆') ? countIn(to.table, to.field, true) : undefined) }}
+        onDone={async (connected, released, to) => { if (connected) setPage(null); if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field), to && moneyIn(table) && countIn(to.table, to.field)?.text.endsWith('各有幾筆') ? countIn(to.table, to.field, true) : undefined) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null}
         onMerged={(field, merged) => { (async () => {
           const update: NonNullable<Change['update']> = []

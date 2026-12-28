@@ -142,8 +142,9 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const lost = found ? found.ambiguous.rows + (add ? 0 : found.missing.rows) : 0
   const differ = matched?.twins.filter((t) => t.differ && twins.some((f) => f.name === t.field)) ?? []
   const changed = differ.reduce((n, t) => n + t.differ, 0), shownDiffer = differ.reduce((n, t) => n + t.samples.length, 0)
-  // 兩邊都一樣時，換掉不會少東西。
-  const replace = chose ?? (!!matched && matched.twins.length > 0 && !differ.length)
+  // 不一樣的另外留著，都一樣的才直接換掉，所以不會少東西。
+  const replace = chose ?? !!matched?.twins.length
+  const keptAs = (n: string) => { let as = `${[...n].slice(0, 12).join('')}（原本填的）`; while (table.fields.some((f) => f.name === as)) as += '2'; return as }
   // 文字轉單選時選項由現有資料產生，不需要先輸入。
   const releasing = converting && fromList && kind === 'text'
   const showOptions = (kind === 'select' || kind === 'multi') && !field?.fixedOptions && !converting
@@ -207,7 +208,10 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
       // 最可能被擋下的先做，失敗時什麼都還沒改。
       await api.connect(table.name, field.name, { to: linkTable, add, many, acceptLoss: lost, same: joined.map((s) => ({ value: s.value, id: same[s.value]! })) })
       const saved = await api.changeField(table.name, field.name, { name })
-      if (replace) for (const f of twins) await api.deleteField(table.name, f.name)
+      if (replace) for (const f of twins) {
+        if (differ.some((t) => t.field === f.name)) await api.changeField(table.name, f.name, { name: keptAs(f.name) })
+        else await api.deleteField(table.name, f.name)
+      }
       if (shown.length && !many) await api.setLookups(table.name, saved.name, shown)
       return
     }
@@ -302,9 +306,9 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
         {showable.length > 0 && <ShowFields from={linkTable} fields={showable} value={shown} onChange={setShown} />}
         {twins.length > 0 && (
           <fieldset className="fill-choice"><legend>這張表原本自己填的{twins.map((f) => `「${f.name}」`).join('、')}怎麼辦？</legend>
-            <label className="toggle"><input type="radio" checked={replace} onChange={() => setReplace(true)} /><span>換成「{linkTable}」的，以後自動跟著變<span className="hint">{differ.length ? `會改掉 ${changed.toLocaleString()} 筆，原本填的不能復原` : '兩邊寫的都一樣，不會少掉內容'}</span></span></label>
-            <label className="toggle"><input type="radio" checked={!replace} onChange={() => setReplace(false)} /><span>先留著<span className="hint">會有兩欄，之後再自己刪掉</span></span></label>
-            {differ.length > 0 && <ul className="differ">{differ.flatMap((t) => t.samples.slice(0, 5).map((s, i) => <li key={`${t.field}${i}`}>{s.name}：<del>{s.mine}</del> → <strong>{s.theirs ?? '（空白）'}</strong></li>))}{changed > shownDiffer && <li className="hint">還有 {(changed - shownDiffer).toLocaleString()} 筆</li>}</ul>}
+            <label className="toggle"><input type="radio" checked={replace} onChange={() => setReplace(true)} /><span>換成「{linkTable}」的，以後自動跟著變<span className="hint">{differ.length ? `${changed.toLocaleString()} 筆會不一樣。原本填的另外留在「${keptAs(differ[0]!.field)}」${differ.length > 1 ? '等欄位' : ''}，確認後再刪掉就好` : '兩邊寫的都一樣，不會少掉內容'}</span></span></label>
+            <label className="toggle"><input type="radio" checked={!replace} onChange={() => setReplace(false)} /><span>不換，照原本填的<span className="hint">兩欄並排，「{linkTable}」改了只有新的那一欄會變</span></span></label>
+            {differ.length > 0 && <ul className="differ">{differ.flatMap((t) => t.samples.map((s, i) => <li key={`${t.field}${i}`}>{s.name}：<del>{s.mine}</del> → <strong>{s.theirs ?? '（空白）'}</strong></li>))}{changed > shownDiffer && <li className="hint">還有 {(changed - shownDiffer).toLocaleString()} 筆</li>}</ul>}
           </fieldset>
         )}
         {connecting && linkTable && <After to={linkTable} />}

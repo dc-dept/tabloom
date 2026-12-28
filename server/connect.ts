@@ -62,7 +62,7 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
       `with theirs as (${named(cat, target, label)}),
             pairs as (select btrim(t.${quote(field.name)}::text) as name, nullif(btrim(${textExpr(cat, table, cat.field(table, f.name), 't')}), '') as mine, nullif(btrim(${textExpr(cat, target, f, 'o')}), '') as theirs
               from ${cat.ref(table)} t left join theirs n on n.k = ${keyOf(field.name).replace('btrim(', 'btrim(t.')} and n.n = 1 left join ${cat.ref(target)} o on o.${quote(target.primaryKey!)}::text = n.id)
-       select name, mine, theirs, count(*) over () as total from pairs where mine is not null and mine is distinct from theirs order by name, mine limit 5`, [JSON.stringify(same)])
+       select name, mine, theirs, count(*) over () as total from pairs where mine is not null and mine is distinct from theirs order by name, mine limit 30`, [JSON.stringify(same)])
     twins.push({ field: f.name, differ: Number(rows[0]?.total ?? 0), samples: rows.map(({ name, mine, theirs }) => ({ name, mine, theirs })) })
   }
   return {
