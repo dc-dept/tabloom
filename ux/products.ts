@@ -38,5 +38,15 @@ export const QUESTIONS: { ask: string; find: string[]; unsure?: string[] }[] = [
   { ask: '示範 PM 乙負責哪些', find: ['DEMO-2702', 'DEMO-2703', 'DEMO-3201'] },
   { ask: '有 IPS 而且支援觸控筆的嗎？', find: ['DEMO-2401', 'DEMO-2701', 'DEMO-2703', 'DEMO-3202'], unsure: ['支援觸控筆'] },
   { ask: 'OLED 的醫療螢幕', find: [] },
+  // 否定的字夾在兩個條件中間，只否定後面那個；後面沒有別的字，才是否定前面的。
+  { ask: 'OLED 不需要防眩光的', find: ['DEMO-2702'] },
+  { ask: 'VA 沒有壁掛的有哪些', find: ['DEMO-2402'] },
+  { ask: '電競 不要 OLED', find: ['DEMO-3201'] },
+  { ask: '27 吋 不用 IPS', find: ['DEMO-2702'] },
+  { ask: '醫療用 不要太重的', find: ['DEMO-2701', 'DEMO-2703', 'DEMO-3202'], unsure: ['不要太重'] },
+  { ask: '防眩光，VA 不要', find: ['DEMO-2401', 'DEMO-2701', 'DEMO-2703', 'DEMO-3202'] },
+  { ask: '防眩光，除了 VA 以外的有哪些', find: ['DEMO-2401', 'DEMO-2701', 'DEMO-2703', 'DEMO-3202'] },
+  { ask: 'VA 以外、可壁掛的電競螢幕', find: ['DEMO-2702'] },
+  { ask: '有沒有適合當戶外看板、需要防眩光的 VA', find: ['DEMO-5501'] },
   { ask: '明天會下雨嗎', find: [], unsure: ['明天會下雨'] },
 ]
