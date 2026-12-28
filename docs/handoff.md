@@ -69,7 +69,7 @@
 - 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
 - 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 
-- 權限的測試（`test/leaks.test.ts`）：用每一種成員的身分把每個 API 都試一遍，再用他的資料庫帳號直接連線。看不到的內容都含「密」、看不到的名稱都含「薪」，回應裡出現就是外洩。新增 API 時要在 `ATTEMPTS` 加上怎麼試，否則測試會失敗。
+- 權限的測試（`test/leaks.test.ts`）：用每一種成員的身分把每個 API 都試一遍，再用他的資料庫帳號直接連線；AI 與其他系統的查詢金鑰也一樣。看不到的內容都含「密」、看不到的名稱都含「薪」，回應裡出現就是外洩。新增 API 時要在 `ATTEMPTS` 加上怎麼試，否則測試會失敗。
 - 共用的設定給出去之前先經過 `meta.ts` 的 `seenOnly`，拿掉讀的人看不到的欄位；存回來時用 `keepUnseen`、`keepUnseenLayout` 補回。調整結構一律由 `app.ts` 的 `alter` 先檢查 `own`，因為有些調整只改設定資料庫，PostgreSQL 不會擋；用管理者帳號執行時，錯誤說明裡若有他看不到的名稱會換掉。
 - 刪除資料前，`limits.ts` 的 `touchesUnseen` 分別用管理者與對方的身分數「連過來的資料」，數字不同就擋下，因為那些看不到的資料會被清空連結或跟著刪除。只在 API 擋；直接連線的帳號仍受 PostgreSQL 外鍵的規則影響。
 - 正式站（`deploy/`，說明在 [deploy.md](deploy.md)）：一台 VM，用 `tabloom` 指令管理。備份是整個資料庫伺服器的檔案（`pg_basebackup`），不是匯出 SQL：修改紀錄、救回資料與 `tabloom.managers` 都用 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。所以搬到外部的 `move` 要另外換編號，新增用到編號的設定時也要改那裡。`deploy/test.sh` 在自動檢查裡實際走過全部流程，還沒在公司的 VM 上安裝過。
