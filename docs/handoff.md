@@ -24,9 +24,12 @@
 
 | 功能 | 主要會改的地方 | 先決條件 | 可以平行 |
 | --- | --- | --- | --- |
+| 修改紀錄 | `changes.ts`、`RecordPanel.tsx`、設定資料庫 | 無 | 不平行 |
+| 負責人與提醒 | `types.ts`、`catalog.ts`、`ValueInput.tsx`、新的首頁。寄信需要外部服務，先不做 | 複選 | 不平行 |
+| 給其他系統與 AI 助理讀取 | `roles.ts`、`databases.ts`、成員畫面、設定資料庫 | 無 | 不和其他會改設定資料庫的分支同時 |
+| 每個人看到不同的資料 | PostgreSQL 的資料列權限（RLS） | 會改變權限模型：先提出設計，使用者同意才做 | 不平行 |
+| 避免重複 | `schema.ts`、`errors.ts`，用唯一與排除限制 | 無 | 可以 |
 | 自動計算、進階連結 | `catalog.ts`、`schema.ts`、`rows.ts` | 複選 | 不平行 |
-| 修改紀錄 | `changes.ts`、`RecordPanel.tsx`、設定資料庫 | 無 | 可以 |
-| 給其他程式使用的帳號 | `roles.ts`、`databases.ts`、成員畫面 | 無 | 可以，但不能和其他會改設定資料庫的分支同時進行 |
 
 ## 重要決定
 

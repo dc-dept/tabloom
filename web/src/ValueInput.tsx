@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import type { CellValue, Field } from '../../shared/types.ts'
+import { splitMulti, type CellValue, type Field } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { isComposing } from './ui.tsx'
 
-/** 直接在格子裡新增單選的選項；沒有權限時是 null。 */
+/** 直接在格子裡新增選項；沒有權限時是 null。 */
 export const AddOption = createContext<((field: Field, option: string) => Promise<void>) | null>(null)
 
 interface Props {
@@ -33,6 +33,8 @@ export function ValueInput({ id, field, value, label, autoFocus, onChange }: Pro
         onChange={(e) => onChange(fromLocalInput(e.target.value) || null)} />
     case 'select':
       return <SelectInput id={id} field={field} value={text} autoFocus={autoFocus} onChange={(v) => onChange(v || null)} />
+    case 'multi':
+      return <SelectInput id={id} field={field} value={text} autoFocus={autoFocus} multi onChange={(v) => onChange(v || null)} />
     case 'link':
       return <LinkInput id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} onChange={onChange} />
     default:
@@ -71,19 +73,27 @@ function DateInput({ id, value, autoFocus, onChange }: { id?: string; value: str
 
 interface Choice { id: string; label: string | null }
 
-function SelectInput({ id, field, value, autoFocus, onChange }: {
-  id?: string; field: Field; value: string; autoFocus?: boolean; onChange: (value: string) => void
+function SelectInput({ id, field, value, autoFocus, multi, onChange }: {
+  id?: string; field: Field; value: string; autoFocus?: boolean; multi?: boolean; onChange: (value: string) => void
 }) {
   const addOption = useContext(AddOption)
   const [search, setSearch] = useState('')
   const q = search.trim().toLowerCase()
   const choices: Choice[] = field.options!.filter((o) => o.toLowerCase().includes(q)).map((o) => ({ id: o, label: o }))
+  const picked = multi ? splitMulti(value) : []
+  // 依選項的順序排列，同樣的組合看起來才會一樣。
+  const toggle = (o: string) => {
+    const next = picked.includes(o) ? picked.filter((p) => p !== o) : [...picked, o]
+    const rank = (p: string) => { const i = field.options!.indexOf(p); return i < 0 ? Infinity : i }
+    onChange(next.toSorted((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b))).join('\n'))
+  }
+  const choose = (o: string) => (multi ? toggle(o) : onChange(o))
   const isNew = q !== '' && addOption !== null && !field.fixedOptions && !field.options!.some((o) => o.toLowerCase() === q)
   return (
-    <Picker id={id} autoFocus={autoFocus} placeholder="挑選" text={value} search={search} onSearch={setSearch}
+    <Picker id={id} autoFocus={autoFocus} placeholder={multi ? '可以挑好幾個' : '挑選'} text={multi ? picked.join('、') : value} picked={multi ? picked : undefined} search={search} onSearch={setSearch}
       choices={choices} empty={isNew ? null : field.options!.length || !addOption ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
-      create={isNew ? { label: `＋ 新增選項「${search.trim()}」`, run: async () => { await addOption(field, search.trim()); onChange(search.trim()) } } : null}
-      onPick={(c) => onChange(c?.id ?? '')} />
+      create={isNew ? { label: `＋ 新增選項「${search.trim()}」`, run: async () => { await addOption(field, search.trim()); choose(search.trim()) } } : null}
+      onPick={(c) => (c ? choose(c.id) : onChange(''))} />
   )
 }
 
@@ -116,8 +126,10 @@ function LinkInput({ id, table, value, label, autoFocus, onChange }: {
 }
 
 /** 可以打字搜尋的下拉選單。 */
-function Picker({ id, autoFocus, placeholder, text, search, choices, empty, clear, create, onSearch, onOpen, onPick }: {
+function Picker({ id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, onSearch, onOpen, onPick }: {
   id?: string; autoFocus?: boolean; placeholder: string; text: string; search: string
+  /** 複選時已經挑了哪些；挑選後選單保持打開。 */
+  picked?: string[]
   choices: Choice[] | null; empty: string | null; clear: string | null; create: { label: string; run: () => Promise<void> } | null
   onSearch: (search: string) => void; onOpen?: (open: boolean) => void; onPick: (choice: Choice | null) => void
 }) {
@@ -128,8 +140,8 @@ function Picker({ id, autoFocus, placeholder, text, search, choices, empty, clea
   const setOpen = (o: boolean) => { setOpenState(o); onOpen?.(o) }
   const items = choices ?? []
   const at = Math.min(active, items.length - 1 + (create ? 1 : 0))
-  const pick = (choice: Choice | null) => { setOpen(false); onSearch(''); onPick(choice) }
-  const add = () => { create!.run().then(() => { setOpen(false); onSearch('') }, (e: Error) => setError(e.message)) }
+  const pick = (choice: Choice | null) => { setOpen(picked !== undefined); onSearch(''); onPick(choice) }
+  const add = () => { create!.run().then(() => { setOpen(picked !== undefined); onSearch('') }, (e: Error) => setError(e.message)) }
 
   return (
     <div className="link-input" ref={box} onBlur={(e) => { if (!box.current!.contains(e.relatedTarget)) { setOpen(false); onSearch('') } }}>
@@ -144,11 +156,12 @@ function Picker({ id, autoFocus, placeholder, text, search, choices, empty, clea
         }} />
       <span className="arrow" aria-hidden>▾</span>
       {open && (
-        <ul className="choices" onPointerDown={(e) => e.preventDefault()}>
+        <ul className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
           {error && <li className="hint error">{error}</li>}
           {clear && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
-          {items.map((c, i) => <li key={c.id} aria-selected={i === at} onClick={() => pick(c)}>{c.label || `#${c.id}`}</li>)}
+          {items.map((c, i) => <li key={c.id} aria-selected={i === at} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}
           {create && <li aria-selected={at === items.length} className="create" onClick={add}>{create.label}</li>}
+          {picked && <li className="finish"><button type="button" tabIndex={-1} className="primary" onClick={() => (document.activeElement as HTMLElement).blur()}>完成</button></li>}
           {choices && !items.length && empty && <li className="hint">{empty}</li>}
         </ul>
       )}

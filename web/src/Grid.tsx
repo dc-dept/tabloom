@@ -1,9 +1,9 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { parseCsv, toTsv } from '../../shared/csv.ts'
-import { totalsFor, type Arrangement, type CellValue, type Field, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
+import { splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
 import { copyText, display, KIND_ICON, KIND_LABEL, rowTitle, totalLabel, totalText } from './format.ts'
-import { Chip, isComposing } from './ui.tsx'
+import { Chip, isComposing, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 interface Props {
@@ -39,7 +39,7 @@ type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | nul
 
 const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210 }
 /** 有清單或日曆可以挑選的類型，選到格子時顯示 ▾。 */
-const PICKED: Field['kind'][] = ['select', 'link', 'date', 'datetime']
+const PICKED: Field['kind'][] = ['select', 'multi', 'link', 'date', 'datetime']
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
@@ -90,7 +90,7 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
     if (field.readonly || !(row ? canEdit : canAppend)) return
     if (field.kind === 'checkbox') return save(at, row, row?.values[field.name] !== true)
     // 選單保留原本的值，只打字搜尋而沒有挑選時才不會被清掉。
-    const keep = !replace || field.kind === 'select' || field.kind === 'link'
+    const keep = !replace || ['select', 'multi', 'link'].includes(field.kind)
     setEdit({ ...at, row, value: keep ? row?.values[field.name] ?? null : '', label: row?.labels[field.name] })
   }
 
@@ -311,7 +311,7 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
                 onBlur={(e) => { if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.row, edit.value, edit.label); setEdit(null) } }}
                 onKeyDown={(e) => {
                   if (isComposing(e)) return
-                  if (e.key === 'Escape') { e.preventDefault(); finish(false) }
+                  if (e.key === 'Escape') { e.preventDefault(); finish(f.kind === 'multi') }
                   else if (e.key === 'Tab') { e.preventDefault(); finish(true, 0, e.shiftKey ? -1 : 1) }
                   else if (e.key === 'Enter' && !(f.kind === 'longtext' && e.shiftKey)) { e.preventDefault(); finish(true, 1) }
                 }}>
@@ -418,6 +418,7 @@ function Cell({ field, row }: { field: Field; row: Row }) {
   const text = display(field, row)
   if (!text) return null
   if (field.kind === 'select') return <Chip field={field} value={text} />
+  if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} />)}</span>
   if (field.kind === 'link') return <span className="linked">{text}</span>
-  return <span className="ellipsis">{text}</span>
+  return <span className="ellipsis"><OpenLink field={field} value={v} />{text}</span>
 }

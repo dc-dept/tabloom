@@ -372,6 +372,44 @@ test('分組與合計包含所有頁，排版大家共用', async () => {
   expect((await meta('支出')).views[0]!.config.group).toBeUndefined()
 })
 
+test('複選可以篩選、改選項名稱、復原、匯入與轉換', async () => {
+  await table('人員', { name: '專長', kind: 'multi', options: ['設計', '業務', '會計'] }, { name: '證照', kind: 'text' })
+  const a = await add('人員', { 名稱: 'a', 專長: '設計\n會計', 證照: '甲級、乙級' })
+  const b = await add('人員', { 名稱: 'b', 專長: '業務' })
+  await add('人員', { 名稱: 'c' })
+  expect((await pool.query(`select "專長" from ${SCHEMA}."人員" order by id`)).rows.map((r) => r.專長)).toEqual([['設計', '會計'], ['業務'], null])
+  expect((await send('POST', url('tables', '人員', 'rows'), { values: { 專長: '設計\n沒有' } })).body.error).toContain('「沒有」')
+
+  const find = async (op: string, value?: string) => names(await query('人員', { filters: [{ field: '專長', op, value }] }))
+  expect(await find('contains', '會計')).toEqual(['a'])
+  expect(await find('notContains', '會計')).toEqual(['b', 'c'])
+  expect(await find('empty')).toEqual(['c'])
+  expect(await find('notEmpty')).toEqual(['a', 'b'])
+  expect(names(await query('人員', { search: '設計、會計' }))).toEqual(['a'])
+  expect((await query('人員', { totals: { 專長: 'empty' } })).totals).toEqual({ 專長: '1' })
+
+  // 選項改名後，資料、刪除後的復原與篩選都跟著。
+  await ok('PATCH', url('tables', '人員', 'fields', '專長'), { options: [{ name: '美術', was: '設計' }, { name: '業務', was: '業務' }, { name: '會計', was: '會計' }] })
+  const { undo } = await change('人員', { update: [{ id: b.id!, values: { 專長: null } }] })
+  await change('人員', undo!)
+  const trash = await remove('人員', a.id!)
+  await change('人員', { restore: [trash] })
+  expect((await query('人員')).rows.map((r) => r.values['專長'])).toEqual(['美術\n會計', '業務', null])
+
+  const pasted = await ok('POST', url('tables', '人員', 'paste'), { fields: ['專長'], ids: [], rows: [['會計, 業務'], ['美術、沒有']], timeZone: 'Asia/Taipei' })
+  expect([pasted.rejected, pasted.rows[0].values['專長']]).toEqual([1, '會計\n業務'])
+  await ok('POST', '/api/databases/' + db + '/import', { name: '匯入', fields: ['標籤'], kinds: ['multi'], rows: [['x、y'], ['y;z'], ['']], check: false, acceptLoss: 0, timeZone: 'Asia/Taipei' })
+  expect((await query('匯入')).rows.map((r) => r.values['標籤'])).toEqual(['x\ny', 'y\nz', null])
+  expect((await meta('匯入')).fields.find((f) => f.name === '標籤')!.options).toEqual(['x', 'y', 'z'])
+
+  const convert = (field: string, kind: string) => ok('PATCH', url('tables', '人員', 'fields', field), { kind })
+  await convert('證照', 'multi')
+  expect((await meta('人員')).fields.find((f) => f.name === '證照')).toMatchObject({ kind: 'multi', options: ['乙級', '甲級'] })
+  await convert('專長', 'text')
+  expect((await query('人員', { filters: [{ field: '名稱', op: 'is', value: 'a' }] })).rows[0]!.values).toMatchObject({ 專長: '美術、會計', 證照: '甲級\n乙級' })
+  expect((await ok('GET', url('tables', '人員', 'fields', '證照', 'conversion') + '?to=number')).failing).toBe(1)
+})
+
 test('加入資料庫前先測試連線，錯誤訊息說明原因', async () => {
   const attempt = async (change: object) => (await send('POST', '/api/databases', { ...target, ...change })).body.error
   expect(await attempt({ password: 'wrong' })).toContain('拒絕登入')

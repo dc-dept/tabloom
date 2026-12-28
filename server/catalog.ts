@@ -1,7 +1,7 @@
 import type { Field, FieldKind, Table, View } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import type { Meta } from './meta.ts'
+import type { Meta, SavedKind } from './meta.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
 
@@ -69,10 +69,11 @@ const COLUMNS = `
      and (has_table_privilege(c.oid, 'select') or has_any_column_privilege(c.oid, 'select'))
    order by c.relname, a.attnum`
 
-function kindOf(c: ColumnRow, linkable: boolean, saved: 'longtext' | 'select' | undefined): FieldKind {
+function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): FieldKind {
   if (linkable) return 'link'
   if (c.enum_options) return 'select'
-  if (['text', 'varchar', 'bpchar'].includes(c.base_type)) return saved ?? 'text'
+  if (['text', 'varchar', 'bpchar'].includes(c.base_type)) return saved === 'longtext' || saved === 'select' ? saved : 'text'
+  if (c.base_type === '_text' && saved === 'multi') return 'multi'
   if (['int2', 'int4', 'int8', 'numeric', 'float4', 'float8'].includes(c.base_type)) return 'number'
   if (c.base_type === 'bool') return 'checkbox'
   if (c.base_type === 'date') return 'date'
@@ -111,7 +112,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
       readonly: !c.writable || c.generated || kind === 'other' || (c.pk && c.has_default),
       required: c.required && !c.has_default && !c.generated,
     }
-    if (kind === 'select') {
+    if (kind === 'select' || kind === 'multi') {
       field.options = c.enum_options ?? extra?.options ?? []
       field.fixedOptions = c.enum_options !== null
     }

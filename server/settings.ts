@@ -46,7 +46,7 @@ export async function ensureSettings(db: Db) {
       database_id bigint not null references tabloom.databases on delete cascade,
       table_name text not null,
       field_name text not null,
-      kind text not null check (kind in ('longtext', 'select')),
+      kind text not null check (kind in ('longtext', 'select', 'multi')),
       options jsonb not null default '[]',
       primary key (database_id, table_name, field_name)
     );
@@ -57,6 +57,7 @@ export async function ensureSettings(db: Db) {
       name text not null,
       config jsonb not null
     );
+    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi'));
     alter table tabloom.members add column if not exists access text check (access in ('view', 'edit'));
     alter table tabloom.views add column if not exists kind text not null default 'grid';
     -- 「全部資料」的排版也存在這裡，kind 是 base，每張表一筆。

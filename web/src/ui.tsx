@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import type { Field } from '../../shared/types.ts'
-import { optionHue } from './format.ts'
+import type { CellValue, Field } from '../../shared/types.ts'
+import { linkOf, optionHue } from './format.ts'
 
 export function Dialog({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -39,6 +39,15 @@ export function Popover({ onClose, className = '', children }: { onClose: () => 
 
 export const Chip = ({ field, value }: { field: Field; value: string }) =>
   <span className="chip" data-hue={optionHue(field, value)}>{value}</span>
+
+/** 網址與 Email 旁邊的按鈕；沒有可以打開的內容時不顯示。 */
+export function OpenLink({ field, value }: { field: Field; value: CellValue | undefined }) {
+  const href = linkOf(field, value)
+  return href && (
+    <a className="open-link" href={href} target="_blank" rel="noopener noreferrer" tabIndex={-1} title={href.startsWith('mailto:') ? '寫信' : '打開網頁'}
+      onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>{href.startsWith('mailto:') ? '✉' : '↗'}</a>
+  )
+}
 
 /** 中文輸入法選字時按的 Enter 不算送出。 */
 export const isComposing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229

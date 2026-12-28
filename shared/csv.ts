@@ -71,6 +71,8 @@ export function normalizeCell(value: string, kind: string): string | null {
   if (v === '') return null
   if (kind === 'checkbox') return TRUE.has(v.toLowerCase()) ? 'true' : FALSE.has(v.toLowerCase()) ? 'false' : v
   if (kind === 'number') return /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(v) ? v.replaceAll(',', '') : v
+  // 選項之間用頓號、逗號或分號隔開都可以。
+  if (kind === 'multi') return [...new Set(unescapeFormula(v).split(/[、,，;；\n]/).map((o) => o.trim()).filter(Boolean))].join('\n') || null
   return unescapeFormula(v)
 }
 

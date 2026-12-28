@@ -1,6 +1,9 @@
 import { emptyConfig, type Arrangement, type FieldKind, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 
+/** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
+export type SavedKind = 'longtext' | 'select' | 'multi'
+
 /**
  * 某個資料庫在 tabloom 裡的額外設定：欄位的顯示方式與檢視。
  * 存在 tabloom 自己的設定資料庫，不寫進使用者的資料庫。
@@ -14,9 +17,9 @@ export class Meta {
   }
 
   async fields() {
-    const { rows } = await this.#db.query<{ table_name: string; field_name: string; kind: 'longtext' | 'select'; options: string[] }>(
+    const { rows } = await this.#db.query<{ table_name: string; field_name: string; kind: SavedKind; options: string[] }>(
       'select table_name, field_name, kind, options from tabloom.fields where database_id = $1', [this.#database])
-    const tables = new Map<string, Map<string, { kind: 'longtext' | 'select'; options: string[] }>>()
+    const tables = new Map<string, Map<string, { kind: SavedKind; options: string[] }>>()
     for (const r of rows) {
       if (!tables.has(r.table_name)) tables.set(r.table_name, new Map())
       tables.get(r.table_name)!.set(r.field_name, r)
@@ -33,7 +36,7 @@ export class Meta {
 
   async saveField(table: string, field: string, kind: FieldKind, options: string[] = []) {
     await this.#db.query('delete from tabloom.fields where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, field])
-    if (kind === 'longtext' || kind === 'select') {
+    if (kind === 'longtext' || kind === 'select' || kind === 'multi') {
       await this.#db.query('insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, $4, $5)',
         [this.#database, table, field, kind, JSON.stringify(options)])
     }
