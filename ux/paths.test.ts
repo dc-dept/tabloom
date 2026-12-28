@@ -2361,3 +2361,25 @@ test('好幾種寫法一次併成一種，沒人用的選項跟著拿掉，復�
     await world.close()
   }
 })
+
+test('月曆一個月超過 500 筆時，每一天的筆數仍然正確，打開才讀那一天的', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const rows = Array.from({ length: 900 }, (_, i) => [`通報 ${i + 1}`, `2026/12/${String(1 + (i % 30)).padStart(2, '0')}`])
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '通報', fields: ['項目', '日期'], kinds: ['text', 'date'], rows })
+  await world.call('POST', '/tables/通報/views', { kind: 'calendar', name: '月曆', config: { ...emptyConfig(), by: '日期' } })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('通報', { exact: true }).click()
+    await page.getByRole('button', { name: '月曆' }).click()
+    const day = page.getByRole('listitem', { name: '2026/12/28', exact: true })
+    await day.getByRole('button', { name: '有 30 筆' }).click()
+    await expect.poll(() => day.locator('.entry').count()).toBe(30)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-month.png` })
+    const early = page.getByRole('listitem', { name: '2026/12/02', exact: true }), shown = await early.locator('.entry').count()
+    await early.getByRole('button', { name: `還有 ${30 - shown} 筆` }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

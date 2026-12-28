@@ -156,6 +156,26 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
   const earlier = useRows(table, sortedBy(query, { field: by.name, desc: false }),
     end ? [{ field: by.name, op: 'lt', value: from }, { field: end.name, op: 'gte', value: boundary(end, start) }] : null, MAX).page
   const [open, setOpen] = useState<string | null>(null)
+  // 一次讀不完時，每天有幾筆另外算，後面的日子才不會看起來沒有事。
+  const api = useApi()
+  const capped = !!page && page.total > page.rows.length
+  const { match, filters } = query.config
+  const counting = capped ? JSON.stringify({ match, filters, within: [...query.within ?? [], { field: by.name, op: 'gte', value: from }, { field: by.name, op: 'lt', value: to }] }) : ''
+  const [counts, setCounts] = useState<{ of: string; days: Map<string, number> } | null>(null)
+  useEffect(() => {
+    if (!counting) return
+    const abort = new AbortController()
+    api.chart(table.name, JSON.parse(counting), query.search, by.name, { every: 'day' }, abort.signal).then(
+      ({ keys, cells }) => setCounts({ of: counting, days: new Map(cells.map((c) => [keys[c.key]!.key ?? '', c.count])) }), () => { /* 只是少了筆數，讀到的照樣列出來。 */ })
+    return () => abort.abort()
+  }, [api, table.name, counting, query.search, by.name, query.version])
+  const loaded = new Map<string | null, number>()
+  for (const row of page?.rows ?? []) { const day = rowDay(by, row); loaded.set(day, (loaded.get(day) ?? 0) + 1) }
+  const missing = (day: string) => (capped && counts?.of === counting ? Math.max(0, (counts.days.get(day) ?? 0) - (loaded.get(day) ?? 0)) : 0)
+  // 打開還沒讀完的那一天時，才把那一天的讀進來。
+  const whole = useRows(table, query, open && missing(open) ? [{ field: by.name, op: 'gte', value: boundary(by, parseDay(open)) }, { field: by.name, op: 'lt', value: boundary(by, plusDays(parseDay(open), 1)) }] : null, MAX).page
+  const have = new Set(page?.rows.map((r) => r.id))
+  const extra = open && missing(open) ? (whole?.rows ?? []).filter((r) => rowDay(by, r) === open && !have.has(r.id)) : []
   const [over, setOver] = useState<string | null>(null)
   const [fits, setFits] = useState(() => perDay(weeks, !!end))
   useEffect(() => {
@@ -192,7 +212,7 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
       {title && <h2>{month.getFullYear()} 年 {month.getMonth() + 1} 月</h2>}
       {alone && page?.total === 0 && (!end || earlier?.total === 0) && <Nearest {...props} opening={opening} from={from} to={to} onGo={onGo} />}
       {page && last && page.total > page.rows.length && (
-        <p className="notice warn">這個月有 {page.total.toLocaleString()} 筆，只顯示到 {slashed(rowDay(by, last)!)} 為止的前 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>
+        <p className="notice warn">這個月有 {page.total.toLocaleString()} 筆，{counts?.of === counting ? <>一次列不完。按每一天的「還有幾筆」，就會列出那一天的。{end && '跨好幾天的，後面的日子可能沒有畫出來，請用搜尋或篩選縮小範圍。'}</> : <>先列出到 {slashed(rowDay(by, last)!)} 為止的前 {MAX} 筆。</>}</p>
       )}
       <div className="weekdays" aria-hidden>{WEEKDAYS.map((d) => <span key={d}>{d}</span>)}</div>
       <ol className="days" data-dense={[...byDay.values()].some((r) => r.length > 2) || undefined}>
@@ -201,11 +221,11 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
           const outside = date.getMonth() !== month.getMonth()
           // 好幾個月排在一起時，前後幾天會重複，留空就好。
           if (outside && !alone) return <li key={day} data-outside aria-hidden />
-          const rows = byDay.get(day) ?? []
+          const rows = [...byDay.get(day) ?? [], ...(open === day ? extra : [])], unread = missing(day) - (open === day ? extra.length : 0)
           const lines = bars[Math.floor(i / 7)]!.map((l) => l.find((b) => b.left <= i && i <= b.right))
           const used = lines.findLastIndex((b) => b) + 1, all = open === day
           const long = lines.slice(0, all ? used : Math.min(used, most)), shown = all ? rows : rows.slice(0, Math.max(0, most - used))
-          const total = rows.length + lines.filter((b) => b).length, hidden = total - shown.length - long.filter((b) => b).length
+          const total = rows.length + lines.filter((b) => b).length + unread, hidden = total - shown.length - long.filter((b) => b).length
           return (
             <li key={day} aria-label={slashed(day)} aria-current={day === today ? 'date' : undefined}
               data-outside={outside} data-over={over === day && dragged !== null}
@@ -221,7 +241,7 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
               {long.map((b, n) => (b ? <Span key={b.row.id} {...props} color={color} bar={b} day={day} at={i} onDrag={onDrag} /> : <div key={`:${n}`} className="span-gap" />))}
               {shown.map((row) => <Entry key={row.id} {...props} color={color} row={row} onDrag={onDrag} />)}
               {(hidden > 0 || all && total > most) && (
-                <button className="link" onClick={() => setOpen(open === day ? null : day)}>{open === day ? '收合' : `還有 ${hidden} 筆`}</button>
+                <>{open === day && unread > 0 && <span className="hint">{whole && extra.length ? `這一天只列得出前 ${MAX} 筆` : '讀取中…'}</span>}<button className="link" onClick={() => setOpen(open === day ? null : day)}>{open === day ? '收合' : `${total > hidden ? '還有' : '有'} ${hidden.toLocaleString()} 筆`}</button></>
               )}
             </li>
           )
