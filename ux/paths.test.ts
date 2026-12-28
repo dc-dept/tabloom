@@ -208,6 +208,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.panel').getByRole('combobox')); await p.click(p.page.locator('.panel .choices').getByText('投影機 A'))
     await p.click(p.page.locator('.panel').getByRole('button', { name: '今天' }))
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-today.png` })
+    // 存得慢時就換到別張表，筆數也要算進剛加的那一筆。
+    await p.page.route(/\/rows$/, async (r) => { await new Promise((done) => setTimeout(done, 1000)); await r.continue() })
     await p.click(p.page.locator('.panel').getByRole('button', { name: '新增', exact: true }))
     await p.click(p.page.locator('.sidebar').getByText('設備', { exact: true }))
     await p.page.getByRole('row', { name: /投影機 A/ }).getByText('4', { exact: true }).waitFor()
