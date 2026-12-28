@@ -2241,6 +2241,33 @@ test('甘特圖連動時同事剛改過日期就先不改，說明後可以再�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('甘特圖連動後落在週末的，按一下改排到平日，工作天數不變，也能復原', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '工作表' })
+  for (const f of [{ name: '開始', kind: 'date' }, { name: '結束', kind: 'date' }]) await world.call('POST', '/tables/工作表/fields', f)
+  await world.call('POST', '/tables/工作表/fields', { name: '等', kind: 'links', linkTable: '工作表' })
+  const ids: string[] = []
+  for (const [n, s, e, x] of [['甲', '2026-12-28', '2026-12-30', null], ['乙', '2026-12-31', '2027-01-04', 0], ['丙', '2027-01-05', '2027-01-06', 1], ['丁', '2027-01-09', '2027-01-09', null]] as const) ids.push((await world.call('POST', '/tables/工作表/rows', { values: { 名稱: n, 開始: s, 結束: e, 等: x === null ? null : ids[x]! } }) as { id: string }).id)
+  await world.call('POST', '/tables/工作表/views', { kind: 'timeline', name: '時程', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '開始', timeline: { end: '結束', wait: '等' } } })
+  const days = async () => (await world.pool.query(`select "名稱" || ' ' || to_char("開始", 'MM-DD') || ' ' || to_char("結束", 'MM-DD') as d from "工作表" order by id`)).rows.map((r) => r.d)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('工作表', { exact: true }).click()
+    await page.getByRole('button', { name: '時程', exact: true }).click()
+    const card = page.locator('.bar-card')
+    await page.locator('.time-bar button[aria-label^="甲，"]').click(); await card.waitFor()
+    await card.getByLabel('結束').fill('2027/01/03'); await card.locator('header').click(); await card.getByRole('button', { name: '儲存' }).click()
+    await expect.poll(days).toEqual(['甲 12-28 01-03', '乙 01-04 01-08', '丙 01-09 01-10', '丁 01-09 01-09'])
+    await page.getByRole('button', { name: '改排到平日' }).click()
+    // 乙原本是四、五、一共三個平日；自己排在週六的丁不動。
+    await expect.poll(days).toEqual(['甲 12-28 01-03', '乙 01-04 01-06', '丙 01-07 01-08', '丁 01-09 01-09'])
+    await page.getByText('已把「乙、丙」改排到平日').waitFor()
+    await page.getByRole('button', { name: /復原/ }).first().click()
+    await expect.poll(days).toEqual(['甲 12-28 01-03', '乙 01-04 01-08', '丙 01-09 01-10', '丁 01-09 01-09'])
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳；往上捲就放回來', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機日曆：改期與排日期')!.before!(world.call, world.pool)

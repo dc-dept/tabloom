@@ -244,6 +244,33 @@ export function Timeline(props: LayoutProps) {
     const names = [...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row))
     return `，要等它的${names.length > 2 ? ` ${names.length} 件` : listed(names)}也往後排好了${weekend.length ? `（提醒：有 ${weekend.length} 件碰到週末）` : ''}`
   }
+  /**
+   * 往後排之後落在週末的，接著可以一次改到平日：從下一個平日開始，要做的平日天數不變，後面等它的再往後讓。
+   * 開始日與完成日都能改才行。
+   */
+  const toWeekdays = (extra: ReturnType<typeof pushed>): FollowUp | undefined => {
+    if (!end || end.readonly || by.readonly) return
+    const next = (day: string, by: number) => dayKey(plusDays(parseDay(day), by)), off = (day: string) => [0, 6].includes(parseDay(day).getDay())
+    const was = (b: Bar) => { const days = extra.get(b.row.id!)?.days ?? 0; return { start: next(b.start, days), end: next(b.end, days) } }
+    const placed = new Map<string, { start: string; end: string }>(), changed: Bar[] = []
+    for (const b of bars.filter((x) => !x.wrong && !x.kids.length).toSorted((a, z) => was(a).start.localeCompare(was(z).start))) {
+      const all = [b, ...uppers(b)].flatMap(waitsFor).flatMap(leaves).filter((p) => p !== b), before = all.filter((p) => placed.has(p.row.id!)), old = was(b)
+      if (!extra.has(b.row.id!) && !before.length) continue
+      let start = before.reduce((day, p) => { const free = next(placed.get(p.row.id!)!.end, b.start === p.end ? 0 : 1); return free > day ? free : day }, /* 等的都重新排過時，不必停在剛才被推到的地方。 */ before.length && before.length === all.length ? b.start : old.start)
+      // 沒有被往後推、也沒有撞到的，照原本的。
+      if (!extra.has(b.row.id!) && start === old.start) continue
+      while (off(start)) start = next(start, 1)
+      let work = Array.from({ length: Math.min(between(b.start, b.end) + 1, MAX_DAYS) }, (_, i) => next(b.start, i)).filter((d) => !off(d)).length, last = start
+      if (!work) last = next(start, between(b.start, b.end))
+      while (--work > 0) do last = next(last, 1); while (off(last))
+      placed.set(b.row.id!, { start, end: last })
+      if (start !== old.start || last !== old.end) changed.push(b)
+    }
+    if (!changed.length) return
+    const dates = (b: Bar, at: { start: string; end: string }) => ({ [by.name]: onDay(by, at.start, b.row.values[by.name]), ...(b.row.values[end.name] != null && { [end.name]: onDay(end, at.end, b.row.values[end.name]) }) })
+    return { why: '', text: '改排到平日', done: `已把${changed.length > 2 ? ` ${changed.length} 件` : listed(changed.map((b) => rowTitle(table.labelField, b.row)))}改排到平日`, update: changed.map((b) => ({ id: b.row.id!, values: dates(b, placed.get(b.row.id!)!), expect: dates(b, was(b)) })) }
+  }
+  const offWeekend = (extra: ReturnType<typeof pushed>) => (/碰到週末/.test(alsoSaid(extra)) ? toWeekdays(extra) : undefined)
   /** 還沒等到前面做完就開始的。 */
   const early = bars.flatMap((b) => (b.wrong ? [] : waitsFor(b).filter((p) => p !== b && !p.wrong && b.start < p.end).map((p) => ({ b, p }))))
   const extraMoves = (extra: ReturnType<typeof pushed>) => [...extra.values()].flatMap((e) => shifted([e.bar], e.days))
@@ -329,7 +356,7 @@ export function Timeline(props: LayoutProps) {
     // 圖上不一定看得到改了什麼（例如負責人），所以說出來。
     const edited = Object.keys(values).flatMap((n) => table.fields.find((f) => f.name === n && f.name !== table.labelField) ?? []), one = edited.length === 1 && !/^links?$/.test(edited[0]!.kind) && display(edited[0]!, next)
     const what = one ? `的「${edited[0]!.name}」改成「${one}」` : edited.length && edited.length < 4 ? `的${edited.map((f) => `「${f.name}」`).join('、')}改好` : '改好'
-    return onEdit!(table, { update: [{ id: row.id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, (self?.row ?? row).values[n] ?? null])) }, ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, next)}」${what}${alsoSaid(extra)}`)
+    return onEdit!(table, { update: [{ id: row.id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, (self?.row ?? row).values[n] ?? null])) }, ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, next)}」${what}${alsoSaid(extra)}`, offWeekend(extra))
   }
   /** 在空白處拖出一條，就是一件新的事。 */
   const startDraw = (e: React.PointerEvent, l?: Lane) => {
@@ -402,7 +429,7 @@ export function Timeline(props: LayoutProps) {
   const moveBar = (b: Bar, part: 'move' | 'start' | 'end', s: number, n: number) => {
     if (b.kids.length) {
       const extra = pushed(newDays([b], s))
-      return void onEdit!(table, { update: [...shifted([b], s), ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, b.row)}」和底下 ${leaves(b).length} 件一起${s > 0 ? '延後' : '提前'} ${Math.abs(s)} 天${alsoSaid(extra)}`)
+      return void onEdit!(table, { update: [...shifted([b], s), ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, b.row)}」和底下 ${leaves(b).length} 件一起${s > 0 ? '延後' : '提前'} ${Math.abs(s)} 天${alsoSaid(extra)}`, offWeekend(extra))
     }
     const day = (d: string, by: number) => dayKey(plusDays(parseDay(d), by))
     const values: Record<string, CellValue> = {}
@@ -411,7 +438,7 @@ export function Timeline(props: LayoutProps) {
     if (n && end && (part === 'end' || (b.row.values[end.name] !== null && !b.wrong && !end.readonly))) values[end.name] = onDay(end, day(b.end, n), b.row.values[end.name])
     const now = newSpan(b, s, n)
     const extra = n ? pushed(newDays([b], s, n)) : new Map()
-    if (extra.size && onEdit) return void onEdit(table, { update: [{ id: b.row.id!, values }, ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, b.row)}」改成 ${now}${alsoSaid(extra)}`)
+    if (extra.size && onEdit) return void onEdit(table, { update: [{ id: b.row.id!, values }, ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, b.row)}」改成 ${now}${alsoSaid(extra)}`, offWeekend(extra))
     const next = n > 0 && !wait ? followers(b, day(b.end, n), n) : undefined, said = `已把「${rowTitle(table.labelField, b.row)}」改成 ${now}`
     // 依人分列時，上面已經列出誰的時間重疊。
     void (next || lane ? Promise.resolve('') : alsoBusy(api, table, by, end, b.row, day(b.start, s), day(b.end, n), values)).then((busy) => onChange(b.row, values, said + busy, next))
@@ -654,7 +681,7 @@ export function Timeline(props: LayoutProps) {
           if (text) return text
           const extra = pushed(new Map(list.flatMap(({ b, days }) => [...newDays([b], days)])))
           const said = `已改好 ${list.length} 件的日期${alsoSaid(extra)}`
-          void props.onShift([...list.flatMap(({ b, days }) => shifted([b], days)), ...extraMoves(extra)], said)
+          void props.onShift([...list.flatMap(({ b, days }) => shifted([b], days)), ...extraMoves(extra)], said, offWeekend(extra))
           return ''
         }} />}
       {shifting && (!phone || alone) && <ShiftDialog first={picked?.row.id ?? ''} bars={bars.filter((b) => !b.wrong)} title={(b) => rowTitle(table.labelField, b.row)} behind={behind} onClose={() => { setShifting(false); setAlone(false) }}
@@ -663,7 +690,7 @@ export function Timeline(props: LayoutProps) {
           if (text) return text
           const extra = pushed(newDays(list, days))
           const said = `已把${listed(list.map((b) => rowTitle(table.labelField, b.row)))}${days > 0 ? '延後' : '提前'} ${Math.abs(days)} 天${alsoSaid(extra)}`
-          void props.onShift([...shifted(list, days), ...extraMoves(extra)], said)
+          void props.onShift([...shifted(list, days), ...extraMoves(extra)], said, offWeekend(extra))
           return ''
         }} />}
       {marking && <PlanMarks list={markings} onClose={() => setMarking(false)} />}
