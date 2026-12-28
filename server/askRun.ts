@@ -24,12 +24,12 @@ function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, vie
     return `${f.op === 'isFalse' ? 'not ' : ''}exists (select from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.from), 'k', `r.${quote(table.primaryKey)}`)})`
   }
   if (f.to !== undefined) {
-    if (!COMPARE[f.op] || !/^\d{1,5}$/.test(f.value ?? '')) throw new UserError('天數的條件不完整。')
+    if (!Object.hasOwn(COMPARE, f.op) || !/^\d{1,5}$/.test(f.value ?? '')) throw new UserError('天數的條件不完整。')
     return `${days(cat, table, f.field, f.to)} ${COMPARE[f.op]} ${params.add(f.value)}::int`
   }
   if (f.than !== undefined) {
     const a = cat.field(table, f.field)
-    if (!COMPARE[f.op] || a.kind !== 'number') throw new UserError(`「${f.field}」不能這樣比。`)
+    if (!Object.hasOwn(COMPARE, f.op) || a.kind !== 'number') throw new UserError(`「${f.field}」不能這樣比。`)
     return `${valueExpr(cat, table, a)} ${COMPARE[f.op]} ${factor(cat, table, f.than)}`
   }
   if (f.link === undefined) return filterSql(cat, table, f, params, viewer)

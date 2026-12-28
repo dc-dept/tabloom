@@ -354,6 +354,9 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     }
   }
   joinNegated()
+  // 「已下單跟已出貨都算」：說的是這兩種，不是不分狀態；「取消的也算」才是不必篩掉。
+  const together = hits.filter((h) => h.either && !h.source.link && h.source.f.kind === 'select')
+  if (together.length > 1 && !together.some((h) => /報價|取消|作廢/.test(h.value)) && !/也(?:要)?算|包[含括]/.test(t.all) && together.every((h) => h.source.f === together[0]!.source.f) && together.length < together[0]!.source.f.options!.length) for (const h of together) h.either = false
   // 「已下單還沒出的」：前面已經說了狀態，「還沒出」只是再說一次。
   for (const source of withOptions.filter((s) => !s.link && s.f.kind === 'select')) {
     for (const o of source.f.options!) {
@@ -500,7 +503,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     if (before) { filters.push({ field: f.name, op: 'gt', value: f.kind === 'date' ? today : zone(shift(today, 1)) }); score += 3; continue }
     const blank = planned.includes(f) || LATEST.test(nameOf(f))
     const [none] = [
-      ...(blank ? [...t.all.matchAll(new RegExp(`連?${name}(?:都|也)(?:還)?沒有?(?:填|寫)?`, 'g'))].map((m) => { t.use(m.index, m.index + m[0].length); return m }) : []),
+      ...(blank ? [...t.all.matchAll(new RegExp(`連?${name}(?:都|也)(?:還)?沒有?(?:填|寫)?|(?:還沒有?|沒有?|尚未有)${name}(?:的)?(?![在早晚])`, 'g'))].map((m) => { t.use(m.index, m.index + m[0].length); return m }) : []),
       ...(blank ? t.eat(new RegExp(`連?(?:一次|半次)?${stem}(?:過|紀錄|記錄|日期?)*(?:都|也)(?:還)?沒有?(?:紀錄|記錄|過|填|寫)?`)) : []),
       ...(blank ? t.eat(new RegExp(`(?:完全|都|從來)?(?:還沒有?|尚未|沒有?|未|從未|從沒)(?:去|有|被|做)?(?:任何|半點)?(?:的)?${stem}(?:過|紀錄|記錄|日期?)(?:的)?`)) : []),
       ...[...t.all.matchAll(new RegExp(`(?:還沒有?|尚未|沒有?|未|漏掉?|忘(?:了|記))(?:有)?(?:填寫?|記錄過?|紀錄過?|登記過?|押|寫|設定?|給|排|定|確定|註明|標)(?:上|好|過)?(?:${name}|${stem}日期?|日期)`, 'g'))].map((m) => { t.use(m.index, m.index + m[0].length); return m }),
@@ -583,6 +586,9 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const theirStock = far.find((x) => x.concept === CONCEPTS.stock)
   if (amount && !stock && theirStock) {
     const A = '(?:訂(?:購|的|貨)*)?(?:的)?(?:數量|台數|數目)', B = '(?:現在|目前|現有|[那這][個支台款]|該|剩下?|的|產品|倉庫)*(?:庫存|存貨|現貨)(?:的)?(?:數量|量|數)?'
+    // 「庫存是夠的」
+    const [plenty] = /\d+\s*(?:台|支|個|組|臺)/.test(t.all) ? [] : t.eat(/(?:庫存|存貨|現貨)(?:都|是|還)*(?:夠|足夠|充足)(?:出)?(?:的)?/)
+    if (plenty) { filters.push({ field: amount.f.name, op: 'lte', than: { field: theirStock.f.name, link: theirStock.link.name } }); score += 7 }
     const [h] = t.eat(new RegExp(`${A}[^,，。]{0,3}?(?:比|超過|大於|多於|高於)(?:了)?${B}(?:還要?|更)?(?:多|大|高)?(?:的)?|${B}(?:比)?(?:不夠|不足|少於|低於|小於|不到|比)(?:訂單|訂購|出貨|出|訂)(?:的)?(?:數量|貨|量)?(?:還要?)?(?:少|低)?(?:的)?`))
     // 要把好幾張單加起來才能比，或問的是多幾台：這裡算不出來，說出來就好。
     if (h && /[多少差](?:了|出)?(?:幾|多少)|總數量?|總共/.test(t.all)) extra.push(t.all.slice(h.from, h.to))
@@ -855,6 +861,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   if (counted && /[種款]/.test(counted[1]!) && !by && linked.length && /單|借/.test(table.name) && !/單|訂|買|借/.test(t.all)) score -= 4
   // 「有下過單的客戶，每家訂單金額各多少」：金額在另一張表。
   if (by && !price && MONEY.test(t.all) && filters.some((f) => f.from !== undefined)) score -= 8
+  // 「各有幾款」「幾種」數的是產品。
+  if (counted && /[款種]/.test(counted[1]!) && /產品|商品/.test(table.name)) score += 1
   // 「每家各幾筆」數的是另一張表。
   if (counted && /[筆張]/.test(counted[1]!) && by && filters.some((f) => f.from !== undefined)) score -= 4
   // 「林怡君名下有哪幾家」：問的也是客戶。
@@ -1101,7 +1109,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
       else if ((money || big) && price && !unit) { chosen = price; taken = money?.[0].length ?? 0 }
       else if (staff && (people ?? far.some((x) => x.concept === CONCEPTS.people))) { chosen = people ?? far.find((x) => x.concept === CONCEPTS.people); taken = staff[0].length }
       else if (goodsUnit && amount && !stock && !unit && (/^\s*[台個件支]的?(?:訂?單|那[張筆])/.test(after) || (/那一?[張筆]$/.test(before) && /^\s*[台個件支]的/.test(after)))) { chosen = amount; taken = goodsUnit[0].length; ordered = true }
-      else if (goodsUnit && amount && !stock && /(?:訂|買|下|叫|要)了?(?:\u0000)?\s*$/.test(before.slice(0, before.length - back)) && !unit) { chosen = amount; taken = goodsUnit[0].length; ordered = true }
+      else if (goodsUnit && amount && !stock && /(?:訂|買|下|叫|要|出|賣)了?(?:\u0000)?\s*$/.test(before.slice(0, before.length - back)) && !unit) { chosen = amount; taken = goodsUnit[0].length; ordered = true }
       else if (goodsUnit && (op !== 'is' || n.low !== undefined || /夠/.test(t.all)) && !unit) { chosen = stock ?? amount; taken = goodsUnit[0].length }
       else if (op !== 'is' && !unit && !/^\s*[^\s,，。的\u0000以]/.test(after.slice(ahead))) chosen = price && n.value >= 1000 ? price : undefined
       // 「超過 20 天」：從一個日期到另一個日期相差幾天。
@@ -1210,6 +1218,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   if (/借/.test(table.name)) t.eat(/[拿借帶領]走了?/)
   if (whens.length || filters.some((f) => usual.some((d) => d.name === f.field))) t.eat(/新(?:品|產品|機|款)/)
   if (hits.some((h) => h.value.startsWith('報價'))) t.eat(/報價單?(?:的)?/)
+  // 「明天要去青田國小，他們有什麼要注意的」
+  if (record.length && !whens.some((w) => dateFor(w) && filters.some((f) => f.field === dateFor(w)!.name))) for (const m of t.all.matchAll(/(?:明天|後天|下午|待會兒?|等等|下週.?|下禮拜.?)(?:要|會)?去(?=[^,，]{2,10}[,，])/g)) { t.use(m.index, m.index + m[0].length); extra.splice(0, extra.length, ...extra.filter((x) => !m[0].includes(x))) }
   if (record.length) t.eat(/(?<=\s)[重貴輕大高新](?=[,，?？\s]|$)/)
   if (record.length) t.eat(/[^\u0000]{0,2}多大|了沒|沒(?=\s*[?？]?$)|上次|去(?:的)?|顧|管|交代|備註|狀況|資訊|情況/)
   // 「催過兩次」的「兩次」是條件，不能當成沒說。

@@ -52,7 +52,8 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
       by = 'fallback'
     }
   }
-  found ??= await readQuestion(db, cat, tables, question, q.clock)
+  const rules = q.plan ? null : await readQuestion(db, cat, tables, question, q.clock)
+  found ??= rules!
   const { table: name, unsure, aside = [], which, ...plan } = found
   if (which) return { ...emptyPlan(), table: null, unsure, aside, which, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe: [] }
   const table = cat.tables.find((t) => t.name === name)
@@ -61,13 +62,54 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   if (!table || (!plan.filters.length && !plan.versus && unsure.length)) {
     return { ...emptyPlan(), table: table?.name ?? null, unsure, aside, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe }
   }
+  if (by === 'ai') await settle(db, cat, table, found, viewer)
   const run = (p: AskPlan) => runPlan(db, cat, table, p, Math.min(q.limit ?? SHOWN, 500), viewer)
   let result = await run(plan)
   // 「幾天沒確認」只有一筆時才算得出一個數字，不然就列出是哪幾筆。
   if (plan.calc?.days && result.total !== 1) { plan.calc = null; result = await run(plan) }
   // 只有一筆又沒有要求合計時，直接列出那一筆就好。
   if (!q.plan && result.total === 1 && result.value !== null && plan.calc?.op === 'sum' && !plan.calc.times && !plan.calc.copies && !/合計|總|加|共/.test(question)) { plan.calc = null; result = await run(plan) }
-  return { ...plan, table: table.name, unsure, aside, by, maybe, ...result }
+  const answer: Answer = { ...plan, table: table.name, unsure, aside, by, maybe, ...result }
+  // 模型和規則讀出來不一樣時，很可能有一邊讀錯了，要讓人看到另一種讀法。
+  if (by === 'ai' && rules?.table && !rules.which && (rules.filters.length || rules.versus || !rules.unsure.length)) {
+    const { table: name, unsure, aside: _, which: __, ...plan } = rules
+    const second = await runPlan(db, cat, cat.table(name), plan, Math.min(q.limit ?? SHOWN, 500), viewer)
+    if (shape({ table: name, ...second }) !== shape(answer)) answer.other = { ...plan, table: name, unsure }
+  }
+  return answer
+}
+
+/** 兩個答案給人看到的內容一不一樣。 */
+const shape = (a: Pick<Answer, 'table' | 'total' | 'rows' | 'value' | 'groups' | 'sides'>) =>
+  JSON.stringify([a.table, a.total, a.rows.map((r) => r.id).sort(), a.value, a.groups?.map((g) => [g.label, g.value]).sort(), a.sides?.items.map((s) => s.value)])
+
+/** 模型看不到資料，名稱的寫法可能和表格裡的不同（vm110 與 VM-110、製造業與製造）。換成表格裡有的寫法；怎麼換都找不到時要說出來。 */
+async function settle(db: Db, cat: Catalog, table: Table, found: Understanding, viewer: Viewer) {
+  const rowsFor = (f: AskFilter) => runPlan(db, cat, table, { ...emptyPlan(), filters: [f] }, 20, viewer)
+  const spellings = (v: string) => [...new Set([v, v.toUpperCase(), v.toUpperCase().replace(/([A-Z])[\s-]*(\d)/g, '$1-$2'), v.replace(/(?:公司|客戶|業|類|區|部|級|的)$/, '')])].filter(Boolean)
+  const fix = async (f: AskFilter): Promise<AskFilter> => {
+    const owner = f.link === undefined ? table : cat.table(cat.field(table, f.link).linkTable!)
+    if (f.from !== undefined || f.to !== undefined || f.than || !['contains', 'is', 'oneOf'].includes(f.op) || !['text', 'longtext', 'link', 'links'].includes(cat.field(owner, f.field).kind)) return f
+    const names: string[] = []
+    for (const part of f.op === 'oneOf' ? f.value!.split('、').map((p) => p.trim()).filter(Boolean) : [f.value!]) {
+      let name: string | undefined
+      for (const value of spellings(part)) {
+        if ((await rowsFor({ ...f, op: f.op === 'contains' ? 'contains' : 'is', value })).total) { name = value; break }
+      }
+      // 只寫了名稱的一部分時，符合的只有一個名稱才換。
+      if (name === undefined && f.op !== 'contains' && f.link === undefined) {
+        const { total, rows } = await rowsFor({ ...f, op: 'contains', value: part })
+        const all = new Set(rows.map((r) => r.labels[f.field] ?? r.values[f.field]))
+        const [only] = all
+        if (total <= rows.length && all.size === 1 && typeof only === 'string') name = only
+      }
+      if (name === undefined && !found.unsure.includes(part)) found.unsure.push(part)
+      names.push(name ?? part)
+    }
+    return { ...f, value: names.join('、') }
+  }
+  // 直接改 found 裡的條件，呼叫的人手上是同一份。
+  for (const filters of [found.filters, ...(found.versus?.sides.map((s) => s.filters) ?? [])]) for (const [i, f] of filters.entries()) filters[i] = await fix(f)
 }
 
 /** 沒看懂的話和某個勾選欄位有相同的字時，可能是換了說法，例如「掛在牆上」與「可壁掛」。只拿來問，不自己當成條件。 */
@@ -81,7 +123,7 @@ const suggest = (table: Table, { filters, unsure }: Understanding) => table.fiel
 
 const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSON 物件，不要有其他文字：
 {"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [條件], "sort": {"field": 欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": 計算 或 null, "compare": {"sides": [{"label": 名稱, "filters": [條件]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
-條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位}, "from": 連結欄位}
+條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位}, "from": 連結欄位, "to": 日期欄位}
 計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
 用不到的項目不要寫。
 條件的規則：
@@ -90,14 +132,17 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 - 名稱、人名這類文字用 contains，value 只寫問題裡的名稱本身。說了兩個以上的名稱、任何一個都可以時用 oneOf。
 - 條件是連結對象的欄位時（例如訂單的客戶在哪一區），link 寫連結欄位的名稱，field 寫對方表格的欄位；其他時候不要寫 link。對方的名稱直接用連結欄位本身，不必寫 link。
 - 同一筆的兩個數字互相比較時（例如數量比庫存多），op 用 gt、gte、lt、lte 其中一個，寫 than，不寫 value。
+- 同一筆的兩個日期相差幾天時（例如下單到出貨超過 30 天），field 寫較早的日期欄位，to 寫較晚的，op 用 gt、gte、lt、lte 其中一個，value 是天數。
+- 要求可能寫在備註這類文字欄位時，用 contains，value 只寫最短、最關鍵的詞。
+- 問某一筆的狀況時（例如某個型號還有沒有貨），條件只寫它的名稱，讓人看到那一筆的內容，不要把要問的事也當成條件。
 - 有沒有別張表的資料連過來時（例如沒有下過單的客戶），field 寫那張表的名稱，op 用 isTrue 或 isFalse，from 寫那張表的連結欄位。
 - 一週從星期一開始。「最近 N 天」是今天往前 N 天到今天。「超過 N 天沒有…」是日期早於今天減 N 天。逾期是預計的日期早於今天，而且還沒完成。
 計算的規則：
 - 問哪幾筆，或問某一筆的內容時，calc 是 null。問最大、最新的幾筆用 sort；sort 沒有先後以外的意思時不要寫。
 - 問幾筆、總共、平均、最大差距用 calc，distinct 是有幾種不同的內容，spread 是最大減最小；每一種各多少加上 by；哪一種最多再加上 top。
 - 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies；平均一個多少錢用 per。
-- 兩個日期相差幾天時 field 與 to 都寫日期欄位；到今天過了幾天用 days: "since"，離今天還有幾天用 "until"，op 用 max。
-- 拿兩邊互相比較用 compare，兩邊各自的條件寫在 sides，共同的條件寫在 filters，要比的數字寫在 calc。
+- 兩個日期相差幾天時 field 寫較早的日期欄位，to 寫較晚的；到今天過了幾天用 days: "since"，離今天還有幾天用 "until"，op 用 max。
+- 拿兩邊互相比較用 compare，兩邊各自的條件寫在 sides，共同的條件寫在 filters，要比的數字寫在 calc（通常是 sum 或 count）；差多少會自動算，不要用 spread。
 其他：
 - 問題裡有要求找不到對應的欄位時，把那段原文放進 unsure，不要猜，也不要忽略。招呼、前因後果不是要求，不必放。
 - 問的事和這些表格完全無關時，table 是 null，並把問的事放進 unsure。
@@ -185,6 +230,12 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
       if (mine && other && op) return [{ field: mine.name, op, than: other }]
       unsure.push(String(f.field)); return []
     }
+    if (f?.to) {
+      const [a, b] = [f.field, f.to].map((n) => table.fields.find((x) => x.name === n && x.kind === 'date'))
+      const op = (['gt', 'gte', 'lt', 'lte'] as const).find((o) => o === f.op)
+      if (a && b && op && /^\d{1,4}$/.test(String(f.value))) return [{ field: a.name, to: b.name, op, value: String(f.value) }]
+      unsure.push(String(f.field)); return []
+    }
     const field = ownerOf(f?.link)?.fields.find((x) => x.name === f?.field)
     const op = field && opsFor(field).find((o) => o === f.op)
     const value = typeof f?.value === 'string' || typeof f?.value === 'number' ? String(f.value) : ''
@@ -222,7 +273,11 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
   const compared = raw.compare as Raw | null | undefined
   if (compared) {
     const sides = list(compared.sides).map((s) => ({ label: String(s?.label ?? ''), filters: readFilters(s?.filters) }))
-    if (sides.length >= 2 && sides.length <= 6 && plan.calc && sides.every((s) => s.label && s.filters.length)) plan.versus = { sides, desc: compared.desc !== false }
+    if (sides.length >= 2 && sides.length <= 6 && plan.calc && sides.every((s) => s.label && s.filters.length)) {
+      plan.versus = { sides, desc: compared.desc !== false }
+      // 兩邊差多少由 askRun 算，每一邊只要各自的合計。
+      if (plan.calc.op === 'spread') plan.calc.op = 'sum'
+    }
     else unsure.push('比較')
   }
   return { ...plan, table: table.name, unsure }

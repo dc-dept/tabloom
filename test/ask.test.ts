@@ -187,3 +187,20 @@ test('說明裡寫「也叫」的別的說法，問的時候一樣聽得懂，�
   await call(rules, 'PUT', `/databases/${db}/tables/${PRODUCTS}/notes`, { fields: { 面板: '' } })
   expect(await ask('廣角屏的有哪些')).toMatchObject({ rows: [] })
 })
+
+test('模型讀不到資料，名稱寫法不同時換成表格裡有的；找不到就說出來', async () => {
+  reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '型號', op: 'oneOf', value: 'demo2401、DEMO-2701' }] }) }
+  const a = await ask('demo2401 跟 DEMO-2701', {}, smart)
+  expect(found(a)).toEqual(['DEMO-2401', 'DEMO-2701'])
+  expect(a.other).toBeUndefined()
+  reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '型號', op: 'is', value: 'ZZ-1' }] }) }
+  expect(await ask('ZZ-1 多大', {}, smart)).toMatchObject({ total: 0, unsure: ['ZZ-1'] })
+})
+
+test('模型和內建的規則讀得不一樣時，列出另一種讀法', async () => {
+  reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'OLED' }] }) }
+  const a = await ask('IPS 的有哪些', {}, smart)
+  expect(a).toMatchObject({ by: 'ai', filters: [{ value: 'OLED' }], other: { table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'IPS' }] } })
+  reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'IPS' }] }) }
+  expect((await ask('IPS 的有哪些', {}, smart)).other).toBeUndefined()
+})

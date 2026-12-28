@@ -37,6 +37,8 @@ async function matches(q: Question, a: Answer, sql: Sql) {
 export async function judge(q: Question, a: Answer, sql: Sql): Promise<Verdict> {
   const silent = !a.table || (!a.rows.length && !a.groups && a.value === null && !a.sides && a.unsure.length > 0)
   if (a.which) return 'asked'
+  // 模型與規則讀得不一樣時會同時列出另一種讀法，所以答錯的不算自信。
+  if (a.other && await judge(q, { ...a, other: undefined }, sql) === 'wrong') return 'asked'
   if (q.type === 'none') return silent ? 'right' : a.unsure.length ? 'honest' : 'wrong'
   if (silent) return 'honest'
   const ok = await matches(q, a, sql)

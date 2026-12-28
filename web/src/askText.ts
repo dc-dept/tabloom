@@ -54,6 +54,14 @@ export function takeText(table: Table, { sorts, take }: AskPlan): string {
   return `${what}${dated ? (s.desc ? '最晚' : '最早') : s.desc ? '最大' : '最小'}的${take > 1 ? `前 ${take} 名` : '一筆'}`
 }
 
+/** 整個查詢用一句話說完，讓人比較兩種讀法。 */
+export function readingText(table: Table, tables: Table[], plan: AskPlan): string {
+  const { filters, match, calc, versus } = plan
+  const all = (fs: AskFilter[], or = false) => fs.map((f) => filterText(table, tables, f)).join(or ? '，或 ' : '、')
+  return [`查「${table.name}」`, filters.length ? all(filters, match === 'any') : versus ? '' : '全部', versus && `比較${versus.sides.map((s) => s.label).join('和')}`, takeText(table, plan),
+    calc && `算${calc.by ? `每個${groupText(calc.by)}的` : ''}${calcText(table, calc)}`].filter(Boolean).join('，')
+}
+
 /** 分組的名稱。 */
 export const groupText = (by: NonNullable<AskCalc['by']>) => (by.link === undefined ? by.field : `${by.link}的${by.field}`)
 

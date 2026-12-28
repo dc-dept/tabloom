@@ -428,6 +428,8 @@ export interface Answer extends AskPlan {
   aside?: string[]
   /** 好幾張表都說得通，先問要查哪一張；這時沒有列出資料。 */
   which?: string[]
+  /** 模型與內建的規則讀出不同的結果時，另一種讀法。 */
+  other?: AskPlan & { table: string; unsure: string[] }
   /** fallback 是模型暫時不能用，改用內建的規則。 */
   by: 'ai' | 'rules' | 'fallback'
   rows: Row[]

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import type { Answer, AskFilter, AskPlan, Condition, Field, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { calcText, canShow, filterText, groupText, takeText, valueText } from './askText.ts'
+import { calcText, canShow, filterText, groupText, readingText, takeText, valueText } from './askText.ts'
 import { daysLeft, display, personName, rowTitle } from './format.ts'
 import { Cell } from './Grid.tsx'
 
@@ -44,6 +44,16 @@ export function Ask({ hidden, tables, onClose, onOpen, onShow }: {
       setError((e as Error).message)
     } finally { setBusy(false) }
   }
+  /** 換成另一種讀法，再按一次可以換回來。 */
+  const swap = async () => {
+    const other = answer?.other
+    if (!other || answer.table === null) return
+    setBusy(true); setError('')
+    try {
+      const { table: name, unsure, ...plan } = other
+      setAnswer({ ...await api.ask(asked, name, plan), unsure, by: answer.by, other: { ...planOf(answer), table: answer.table, unsure: answer.unsure } })
+    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
   const ask = (question: string, table?: string) => { setText(question); void run(question, table) }
   const submit = (e: FormEvent) => { e.preventDefault(); if (text.trim() && !busy) ask(text.trim()) }
   const table = tables.find((t) => t.name === answer?.table)
@@ -63,15 +73,15 @@ export function Ask({ hidden, tables, onClose, onOpen, onShow }: {
         {!answer && !error && examples(tables).length > 0 && (
           <div className="ask-examples"><p className="hint">可以這樣問：</p>{examples(tables).map((q) => <button key={q} onClick={() => ask(q)}>{q}</button>)}</div>
         )}
-        {answer && <Result answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)}
+        {answer && <Result answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)} onOther={() => void swap()}
           onCondition={(filters, used) => void run(asked, table!.name, { ...planOf(answer), filters }, used)} onMore={() => void run(asked, table!.name, planOf(answer), undefined, 500)} onOpen={onOpen} onShow={onShow} />}
       </div>
     </section>
   )
 }
 
-function Result({ answer, table, tables, onTable, onCondition, onMore, onOpen, onShow }: {
-  answer: Answer; table?: Table; tables: Table[]; onTable: (name: string) => void; /** used 是這次改成條件的那段話。 */ onCondition: (filters: AskFilter[], used?: string) => void; onMore: () => void
+function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, onOpen, onShow }: {
+  answer: Answer; table?: Table; tables: Table[]; onTable: (name: string) => void; onOther: () => void; /** used 是這次改成條件的那段話。 */ onCondition: (filters: AskFilter[], used?: string) => void; onMore: () => void
   onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
 }) {
   const { filters, unsure, aside = [], rows, total, near, match, by, maybe, calc, versus } = answer
@@ -100,11 +110,17 @@ function Result({ answer, table, tables, onTable, onCondition, onMore, onOpen, o
         <div>{answer.which.map((name) => <button key={name} onClick={() => onTable(name)}>{name}</button>)}</div></div>
     )
   }
+  const second = answer.other && tables.find((t) => t.name === answer.other!.table)
+  const other = second && answer.other && (
+    <div className="notice ask-other" role="status"><strong>這個問題有兩種讀法，結果不一樣。</strong>下面是其中一種，請看條件對不對。
+      <div><button onClick={onOther}>改成：{readingText(second, tables, answer.other)}</button></div></div>
+  )
   const cannot = !table || (!filters.length && !versus && unsure.length > 0)
   if (cannot) {
     return (
       <>
         {offline}
+        {other}
         <div className="notice warn" role="status"><strong>看不懂這個問題，所以沒有列出資料。</strong>
           {table ? `「${table.name}」可以問的有：${table.fields.filter((f) => !f.primaryKey).map((f) => f.name).join('、')}。` : '請說出想找的東西有什麼特徵，或先選要查哪張表。'}{didYouMean}</div>
         {pick}
@@ -119,6 +135,7 @@ function Result({ answer, table, tables, onTable, onCondition, onMore, onOpen, o
   return (
     <>
       {offline}
+      {other}
       <div className="ask-how">
         {pick}
         {filters.length > 0 && <span className="hint">{match === 'any' && filters.length > 1 ? '符合任何一項：' : '條件：'}</span>}
