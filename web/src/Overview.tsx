@@ -135,7 +135,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
         <div className="chart-tools">
           {editable && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
           <button onClick={print}>列印或存成 PDF</button>
-          {cutBy.length > 0 && <label>整份看哪段時間
+          {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">整份看哪段時間（只換你看到的）
             <select value={when} onChange={(e) => setWhen(e.target.value)}>
               <option value="">照原本的設定</option>
               <optgroup label="常用">{Object.keys(LASTING).map((p) => <option key={p} value={p}>{spelled(p)}</option>)}</optgroup>
@@ -145,7 +145,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
           {editable && tiles.length > 1 && <span className="hint mouse-only">拖曳可以換位置。</span>}
         </div>
       )}
-      {span && <p className="hint screen-only">現在只看 {span.text}（依「{cutBy.join('、')}」），印出來也是。只有你看到的會變，<button className="link" onClick={() => setWhen('')}>回到原本的設定</button></p>}
+      {span && <p className="hint screen-only">現在只看 {span.text}（依「{cutBy.join('、')}」），印出來也是。同事看到的不變，<button className="link" onClick={() => setWhen('')}>回到原本的設定</button></p>}
       {editable ? <Note value={query.config.note ?? ''} onSave={(note) => onConfig({ note: note || undefined })} /> : query.config.note && <p className="report-note">{query.config.note}</p>}
       {!tiles.length && <p className="hint">這一頁還是空的。{editable && '按「放進數字、圖或清單」，挑選要放在一起看的內容。'}</p>}
       {numbers.length > 0 && <div className="tiles-numbers">{numbers.map(block)}</div>}

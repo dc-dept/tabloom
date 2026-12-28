@@ -481,7 +481,7 @@ function CopyTable({ box }: { box: React.RefObject<HTMLDivElement | null> }) {
 }
 
 /** 圖上某一塊的資料。 */
-function Picked({ table, fields, query, name, picks, onOpen, onClose }: LayoutProps & { name: string; picks: ChartPick[]; onClose: () => void }) {
+function Picked({ table, by, fields, query, name, picks, onOpen, onClose }: LayoutProps & { name: string; picks: ChartPick[]; onClose: () => void }) {
   const [limit, setLimit] = useState(STEP)
   const { page, error } = useRows(table, query, [], limit, picks)
   const paintRow = usePaint(table)
@@ -493,7 +493,7 @@ function Picked({ table, fields, query, name, picks, onOpen, onClose }: LayoutPr
       <ul>{page?.rows.map((row) => (
         <li key={row.id}><button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
           <strong>{rowTitle(table.labelField, row)}</strong>
-          {fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && display(f, row)).slice(0, 3).map((f) => <span key={f.name} className="ellipsis"><span className="hint">{f.name}</span> {display(f, row)}</span>)}
+          {[...(isDated(by) ? [by] : []), ...fields].filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && display(f, row)).slice(0, isDated(by) ? 4 : 3).map((f) => <span key={f.name} className="ellipsis"><span className="hint">{f.name}</span> {display(f, row)}</span>)}
         </button></li>
       ))}</ul>
       {page && page.total > page.rows.length && <button className="link" onClick={() => setLimit(Math.min(500, limit + STEP))}>{limit < 500 ? `再顯示 ${Math.min(STEP, page.total - page.rows.length)} 筆` : '只列出前 500 筆'}</button>}
