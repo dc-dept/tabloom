@@ -1,0 +1,150 @@
+import { useEffect, useState } from 'react'
+import { splitMulti, type CellValue, type Change, type Field, type Row, type Table } from '../../shared/types.ts'
+import { useApi } from './api.ts'
+import { useAction } from './dialogs.tsx'
+import { display, linkedNames, personName, rowTitle } from './format.ts'
+import { Dialog } from './ui.tsx'
+
+interface Place { table: Table; field: Field }
+interface Part extends Place { rows: Row[] }
+
+const KINDS: Field['kind'][] = ['text', 'select', 'multi', 'person', 'link', 'links']
+const MOST = 2000
+/** 已經做完的是歷史紀錄，多半要保留原本的人。 */
+const DONE = /^已?(結案|完成|歸還|關閉|作廢|停用|取消|報廢|終止|解約|處理完|退還)/
+const PEOPLE = /人$|人員|負責|承辦|保管|窗口|主管|專員|經辦|業務$|同事|姓名/
+
+/** 欄位裡代表這個名稱的內容；沒有就是 undefined。 */
+const optionOf = (f: Field, name: string) => (f.kind === 'person' ? f.options!.find((o) => o === name || personName(f, o) === name) : f.options!.includes(name) ? name : undefined)
+
+/** 可能正好填著這個名稱的欄位。每張表代表一筆的那一欄不算，換掉會變成另一個對象。 */
+export const placesOf = (tables: Table[], name: string): Place[] => tables.flatMap((table) => (!table.primaryKey || !table.can.update ? [] : table.fields
+  .filter((f) => KINDS.includes(f.kind) && !f.readonly && !f.primaryKey && !f.cell && f.name !== table.labelField && (!f.options || !['select', 'multi', 'person'].includes(f.kind) || optionOf(f, name) !== undefined))
+  .map((field) => ({ table, field }))))
+
+export const aboutPeople = (places: Place[]) => places.some(({ field }) => field.kind === 'person' || PEOPLE.test(field.name))
+
+/** 這個名稱正好是這一格的內容（或其中一個），而不是備註裡提到。 */
+const holds = (f: Field, row: Row, name: string) => (f.kind === 'multi' ? splitMulti(row.values[f.name]).includes(name)
+  : f.kind === 'links' ? linkedNames(f, row).includes(name) : f.kind === 'person' ? personName(f, display(f, row)) === name || display(f, row) === name : display(f, row) === name)
+
+const finished = (row: Row, table: Table) => table.fields.some((f) => f.kind === 'select' && DONE.test(String(row.values[f.name] ?? '')))
+const keyOf = ({ table, field }: Place) => JSON.stringify([table.name, field.name])
+
+/** 一個人（或一個名稱）出現在好幾張表的欄位裡，一次全部換成另一個。 */
+export function HandOver({ name, tables, places, onClose, onDone }: { name: string; tables: Table[]; places: Place[]; onClose: () => void; onDone: (text: string, undo: (() => Promise<void>) | null) => void }) {
+  const api = useApi()
+  const [parts, setParts] = useState<Part[] | null>(null)
+  const [failed, setFailed] = useState('')
+  const [to, setTo] = useState('')
+  const [skip, setSkip] = useState<ReadonlySet<string>>(new Set())
+  const people = aboutPeople(parts ?? places)
+  const id = (p: Place, r: Row) => `${keyOf(p)} ${r.id}`
+
+  useEffect(() => {
+    let live = true
+    const read = async (p: Place): Promise<Part> => {
+      const value = ['select', 'multi', 'person'].includes(p.field.kind) ? optionOf(p.field, name)! : name
+      const rows: Row[] = []
+      for (let total = 1; rows.length < total;) {
+        const page = await api.query(p.table.name, { match: 'all', filters: [{ field: p.field.name, op: ['multi', 'links'].includes(p.field.kind) ? 'contains' : 'is', value }], sorts: [], search: '', offset: rows.length, limit: 500 })
+        rows.push(...page.rows)
+        total = page.total
+        if (!page.rows.length) break
+        if (total > MOST) throw new Error(`「${p.table.name}」有 ${total.toLocaleString()} 筆，太多了，請到那張表用「尋找與取代」。`)
+      }
+      return { ...p, rows: rows.filter((r) => holds(p.field, r, name)) }
+    }
+    Promise.all(places.map(read)).then((all) => {
+      if (!live) return
+      const found = all.filter((p) => p.rows.length)
+      setParts(found)
+      setSkip(new Set(found.flatMap((p) => p.rows.filter((r) => finished(r, p.table)).map((r) => id(p, r)))))
+    }, (e: Error) => { if (live) setFailed(e.message) })
+    return () => { live = false }
+  }, [api, name])
+
+  const heir = to.trim()
+  const picked = (p: Part) => p.rows.filter((r) => !skip.has(id(p, r)))
+  const total = parts?.reduce((n, p) => n + picked(p).length, 0) ?? 0
+  const known = [...new Set((parts ?? []).flatMap(({ field: f }) => (f.kind === 'person' ? f.options!.map((o) => personName(f, o)) : ['select', 'multi'].includes(f.kind) ? f.options! : [])))].filter((o) => o !== name)
+
+  const { error, busy, run } = useAction(async () => {
+    const using = parts!.map((p) => ({ ...p, rows: picked(p) })).filter((p) => p.rows.length)
+    // 每一欄先弄清楚新的內容怎麼寫，都沒問題才開始改。
+    const next = new Map<string, string>(), adding: Place[] = []
+    for (const p of using) {
+      const { field: f } = p
+      if (f.linkTable) {
+        const target = tables.find((t) => t.name === f.linkTable)
+        const found = target?.labelField ? (await api.query(target.name, { match: 'all', filters: [{ field: target.labelField, op: 'is', value: heir }], sorts: [], search: '', offset: 0, limit: 2 })).rows : []
+        if (found.length !== 1) throw new Error(found.length ? `「${f.linkTable}」裡有好幾筆都叫「${heir}」，請到「${p.table.name}」自己挑。` : `「${f.linkTable}」裡還沒有「${heir}」，請先加進去再換。`)
+        next.set(keyOf(p), found[0]!.id!)
+      } else if (f.kind === 'text') next.set(keyOf(p), heir)
+      else {
+        const option = optionOf(f, heir)
+        if (option === undefined) {
+          if (f.kind === 'person') throw new Error(`「${heir}」還沒有加入這個資料庫，「${p.table.name}」的「${f.name}」不能換成這位。`)
+          if (f.fixedOptions || !p.table.can.alter) throw new Error(`「${p.table.name}」的「${f.name}」沒有「${heir}」這個選項，而且你不能新增選項。`)
+          adding.push(p)
+        }
+        next.set(keyOf(p), option ?? heir)
+      }
+    }
+    for (const { table, field } of adding) await api.changeField(table.name, field.name, { options: [...field.options!.map((o) => ({ name: o, was: o })), { name: heir }] })
+    // 同一張表有兩欄都要換時，合成一次改。
+    const byTable = new Map<string, Map<string, { id: string; values: Record<string, CellValue>; expect: Record<string, CellValue> }>>()
+    for (const p of using) {
+      const at = byTable.get(p.table.name) ?? new Map()
+      byTable.set(p.table.name, at)
+      for (const r of p.rows) {
+        const was = r.values[p.field.name] ?? null, value = next.get(keyOf(p))!
+        const list = splitMulti(was), names = p.field.kind === 'links' ? linkedNames(p.field, r) : list
+        const now = ['multi', 'links'].includes(p.field.kind) ? [...new Set(list.map((v, i) => (names[i] === name ? value : v)))].join('\n') : value
+        const item = at.get(r.id!) ?? { id: r.id!, values: {}, expect: {} }
+        item.values[p.field.name] = now
+        item.expect[p.field.name] = was
+        at.set(r.id!, item)
+      }
+    }
+    const [[first, own], ...others] = [...byTable].map(([table, items]) => [table, [...items.values()]] as const) as [readonly [string, NonNullable<Change['update']>], ...(readonly [string, NonNullable<Change['update']>])[]]
+    const { undo, skipped } = await api.change(first, { update: own, others: others.map(([table, update]) => ({ table, update })) })
+    const done = [[first, own.length - skipped] as const, ...others.map(([t, u]) => [t, u.length] as const)]
+    onDone(`已經把 ${done.reduce((n, [, c]) => n + c, 0).toLocaleString()} 筆的「${name}」換成「${heir}」：${done.map(([t, c]) => `${t} ${c.toLocaleString()} 筆`).join('、')}${skipped ? `。有 ${skipped} 筆剛被別人改過，沒有動` : ''}`,
+      undo && (async () => { await api.change(first, { ...undo, revive: true }) }))
+  }, onClose)
+
+  const toggle = (keys: string[], on: boolean) => setSkip((now) => { const all = new Set(now); for (const k of keys) if (on) all.delete(k); else all.add(k); return all })
+  const about = (p: Part, r: Row) => p.table.fields.filter((f) => f !== p.field && f.name !== p.table.labelField && !(f.primaryKey && f.readonly) && ['text', 'select', 'date', 'person', 'link'].includes(f.kind) && display(f, r)).slice(0, 3).map((f) => display(f, r)).join('・')
+  return (
+    <Dialog wide title={people ? `把「${name}」負責的交給別人` : `把「${name}」全部換成別的`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); run() }}>
+        <label>{people ? '交給誰' : '換成什麼'}<input autoFocus list="heirs" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <datalist id="heirs">{known.map((o) => <option key={o} value={o} />)}</datalist>
+        {failed && <p className="error" role="alert">{failed}</p>}
+        {!parts && !failed && <p className="hint" role="status">正在找每一張表…</p>}
+        {parts?.length === 0 && <p>沒有哪一欄正好填「{name}」，只是在別的內容裡提到。</p>}
+        {parts && parts.length > 0 && <p className="hint">只換欄位正好是「{name}」的。備註之類只是提到的不動。</p>}
+        {parts?.map((p) => {
+          const keys = p.rows.map((r) => id(p, r)), on = picked(p).length, over = p.rows.filter((r) => finished(r, p.table)).length
+          return (
+            <section className="hand" key={keyOf(p)} aria-label={`${p.table.name}的${p.field.name}`}>
+              <label className="toggle"><input type="checkbox" checked={on > 0} ref={(el) => { if (el) el.indeterminate = on > 0 && on < p.rows.length }} onChange={() => toggle(keys, on < p.rows.length)} />
+                <strong>{p.table.name}</strong>的「{p.field.name}」：換 {on.toLocaleString()} 筆{on < p.rows.length && `，另外 ${(p.rows.length - on).toLocaleString()} 筆不換`}</label>
+              {over > 0 && <p className="hint">有 {over} 筆看起來已經結束，先不換，保留原本的紀錄。要換就勾起來。</p>}
+              <ul>{p.rows.map((r) => (
+                <li key={r.id}><label className="toggle"><input type="checkbox" checked={!skip.has(id(p, r))} onChange={(e) => toggle([id(p, r)], e.target.checked)} />
+                  <span>{rowTitle(p.table.labelField, r)} <span className="hint">{about(p, r)}</span></span></label></li>
+              ))}</ul>
+            </section>
+          )
+        })}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions">
+          <button type="button" onClick={onClose}>取消</button>
+          <button className="primary" disabled={busy || !heir || heir === name || !total}>{total ? `換 ${total.toLocaleString()} 筆` : '換'}</button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}

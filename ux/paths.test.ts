@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import { openXlsx } from '../shared/xlsx.ts'
 import { emptyConfig } from '../shared/types.ts'
 import { Person, typeText } from './person.ts'
-import { HARDER } from './harder.ts'
+import { HARDER, HARDER_FACTS } from './harder.ts'
 import { MESSY } from './messy.ts'
 import { TASKS } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
@@ -3056,6 +3056,41 @@ test('手機卡片勾選好幾筆，一次改兩欄，再看還有哪些沒做',
     await page.getByRole('button', { name: '這個月還沒有的' }).click()
     await page.getByText('共 30 筆').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-filter.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('交接給別人：找一次名字，好幾張表一起換，結案的先不勾，可以復原', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：交接給別人')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  const answer = { answer: String(HARDER_FACTS.handed), downloads: [] } as unknown as Parameters<typeof task.check>[1]
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '找所有表格' }).first().click()
+    await page.getByLabel('在所有表格裡找').fill('林雅婷')
+    await page.getByRole('button', { name: '全部交給別人' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('有 3 筆看起來已經結束').waitFor()
+    await dialog.getByLabel('交給誰').fill('陳冠宇')
+    expect((await dialog.boundingBox())!.x).toBeGreaterThan(100)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-hand.png` })
+    await dialog.getByRole('button', { name: `換 ${HARDER_FACTS.handed} 筆` }).click()
+    await page.getByText(`已經把 ${HARDER_FACTS.handed} 筆的「林雅婷」換成「陳冠宇」`).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-handed.png` })
+    expect(await task.check(world.pool, answer)).toBeNull()
+    await page.getByRole('button', { name: '復原' }).click()
+    await page.getByText('已復原').waitFor()
+    expect((await world.pool.query(`select count(*)::int as n from public."設備保管" where "保管人" = '林雅婷'`)).rows[0].n).toBe(9)
+    // 名單裡沒有的人，先加進選項再換。
+    await page.getByRole('button', { name: '全部交給別人' }).click()
+    await dialog.getByLabel('交給誰').fill('新同事')
+    await dialog.getByRole('button', { name: `換 ${HARDER_FACTS.handed} 筆` }).click()
+    await page.getByText('換成「新同事」').waitFor()
+    expect((await world.pool.query(`select count(*)::int as n from public."合約追蹤" where "承辦人" = '新同事'`)).rows[0].n).toBe(5)
   } finally {
     await page.context().close()
     await world.close()

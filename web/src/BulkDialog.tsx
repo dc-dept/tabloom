@@ -42,12 +42,16 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
   const pick = (f: Field) => { setField(f); setValue(f.kind === 'checkbox' ? true : null); setLabel(null); setHow(usual(f, rows)) }
   const canAdjust = field?.kind === 'number' || field?.kind === 'date'
   const blank = field && how && amountOf(how.amount) ? rows.filter((r) => { const v = r.values[field.name]; return v === null || v === undefined || v === '' }).length : 0
+  // 名稱一樣的（例如好幾台筆電）加上編號，才核對得出是哪幾筆。
+  const titles = rows.map((r) => rowTitle(table.labelField, r)), code = new Set(titles).size < rows.length
+    ? table.fields.find((f) => f.name !== table.labelField && f.kind === 'text' && new Set(rows.map((r) => r.values[f.name]).filter(Boolean)).size === rows.length) : undefined
+  const named = (r: Row) => rowTitle(table.labelField, r) + (code ? `（${display(code, r)}）` : '')
   const [up, down] = field?.kind === 'date' ? ['往後移', '往前移'] : ['調高', '調低']
   const empty = value === null || value === ''
   return (
     <Dialog title={`一起修改${first ? '' : '選取的'} ${rows.length} 筆`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">{rows.slice(0, 5).map((r) => rowTitle(table.labelField, r)).join('、')}{rows.length > 5 && `，還有 ${rows.length - 5} 筆`}</p>
+        <p className="hint">{rows.slice(0, 5).map(named).join('、')}{rows.length > 5 && `，還有 ${rows.length - 5} 筆`}</p>
         {others.length > 0 && <ul className="next-list" aria-label="要改的欄位">{others.map((o, i) => <li key={o.field.name}><span>{said[i]}</span><button type="button" className="link" aria-label={`不改「${o.field.name}」`} onClick={() => setOthers(others.filter((x) => x !== o))}>不改了</button></li>)}</ul>}
         {!field ? <FieldChoices text={others.length ? '還要改哪一欄？' : '要改哪一欄？'} fields={left} onPick={pick} /> : (
           <>

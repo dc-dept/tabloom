@@ -1012,7 +1012,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .find .table-head { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .find .table-head input { width: 100%; max-width: 640px; margin: 10px 0 6px; padding: 10px 14px; font-size: 16px; }
 .find-body { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 16px; padding: 14px 18px 28px; }
-.find-body > * { max-width: 980px; min-width: 0; margin: 0; }
+.find-body > :not(dialog) { max-width: 980px; min-width: 0; margin: 0; }
 .find-body[aria-busy=true] > :not(.find-busy) { opacity: .3; }
 .find-busy { font-weight: 600; }
 .find-body h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 6px; font-size: 15px; }
@@ -1155,3 +1155,10 @@ label.notice { display: flex; align-items: center; gap: 8px; }
   main:has(.toolbar .popover) .gains { display: none; }
   .toolbar .popover .ideas { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; } .toolbar .popover .ideas > * { flex: none; }
 }
+
+/* 一次把好幾張表的名稱換掉。 */
+.find-hand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.find-body h2 .link { font-size: inherit; font-weight: 600; }
+.hand { display: grid; gap: 6px; } .hand .hint { margin: 0; }
+.hand ul { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.hand li { padding: 6px 12px; } .hand li + li { border-top: 1px solid var(--line); }
