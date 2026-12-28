@@ -3,6 +3,7 @@ import { canGroup, type ChangeResult, type Field, type ViewConfig } from '../../
 import { FieldChoices, Filters } from './Filters.tsx'
 import type { History } from './history.ts'
 import type { Layout } from './layout.ts'
+import { usePhone } from './phone.ts'
 import { Popover } from './ui.tsx'
 
 interface Props {
@@ -24,6 +25,7 @@ interface Props {
 
 export function Toolbar({ fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, onRemind, editable }: Props) {
   const [open, setOpen] = useState<'filter' | 'sort' | 'group' | 'hide' | null>(null)
+  const phone = usePhone()
   const close = () => setOpen(null)
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
   const listed = fields.filter((f) => !(f.primaryKey && f.readonly) || config.filters.some((x) => x.field === f.name) || config.sorts.some((x) => x.field === f.name))
@@ -122,7 +124,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
         <button className="tool" disabled={!history.redo} title="Ctrl+Shift+Z" onClick={() => onStep(history.redo!)}>↷ 重做</button></>}
         <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ 下載 Excel 檔</button>
       </div>
-      <input type="search" className="search" placeholder="搜尋這張表" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
+      <input type="search" className="search" placeholder={phone ? '搜尋這張表，用空格隔開幾個詞' : '搜尋這張表'} title="用空格隔開幾個詞，可以找得更準" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
     </div>
   )
 }

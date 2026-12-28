@@ -1,0 +1,91 @@
+import { Fragment } from 'react'
+import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
+import { display, groupText, linkOf, totalLabel, totalText } from './format.ts'
+import { Cell } from './Grid.tsx'
+import { Found } from './ui.tsx'
+
+/** 一張卡片最多先列出幾項；搜尋找到的一定列出來。 */
+const SHOWN = 5
+
+interface Props {
+  table: Table
+  fields: Field[]
+  page: RowPage
+  terms: string[]
+  groupBy: Field[]
+  due: ReadonlySet<string>
+  arrangement: Arrangement
+  onToggleGroup: (path: GroupPath) => void
+  onOpen: (row: Row) => void
+  onAddField: () => void
+}
+
+/** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
+export function Cards({ table, fields, page, terms, groupBy, due, arrangement, onToggleGroup, onOpen, onAddField }: Props) {
+  const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
+  const found = (text: string) => terms.some((t) => text.toLowerCase().includes(t.toLowerCase()))
+
+  const card = (row: Row, i: number) => {
+    const filled = fields.filter((f) => f !== title && row.values[f.name] !== false && display(f, row))
+    const shown = filled.filter((f, n) => n < SHOWN || found(display(f, row)))
+    const name = title ? display(title, row) : ''
+    return (
+      <li key={row.key ?? row.id ?? i} className="card" onClick={() => onOpen(row)}>
+        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : '未命名'}</span></button>
+        {shown.length > 0 && (
+          <dl>{shown.map((f) => {
+            const href = linkOf(f, row.values[f.name])
+            return (
+              <Fragment key={f.name}>
+                <dt>{f.name}</dt>
+                <dd data-kind={f.kind}>{href
+                  ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
+                  : f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} />}</dd>
+              </Fragment>
+            )
+          })}</dl>
+        )}
+        {filled.length > shown.length && <p className="hint">還有 {filled.length - shown.length} 項，點一下看全部</p>}
+      </li>
+    )
+  }
+
+  const sums = (totals: Totals) => {
+    const list = fields.flatMap((f) => {
+      const total = arrangement.totals?.[f.name]
+      return total ? [`${f.name}${totalLabel(total, f.kind)} ${totalText(f, total, totals[f.name])}`] : []
+    })
+    return list.length > 0 && <p className="card-totals">{list.join('，')}</p>
+  }
+
+  const head = ({ path, label, open, count, totals }: Group) => {
+    const field = groupBy[path.length - 1]
+    // 剛換分組方式、新的資料還沒回來。
+    if (!field) return null
+    return (
+      <div className={`card-group ${path.length > 1 ? 'inner' : ''}`}>
+        <button className="group-label" aria-expanded={open} onClick={() => onToggleGroup(path)}>
+          <span className="fold" aria-hidden>{open ? '▾' : '▸'}</span>
+          <span className="ellipsis">{groupText(field, path.at(-1)!, label)}</span>
+          <span className="hint">{count.toLocaleString()} 筆</span>
+        </button>
+        {sums(totals)}
+      </div>
+    )
+  }
+
+  let r = 0
+  const groups = page.groups.map((g) => {
+    const from = r
+    if (g.path.length === groupBy.length) while (page.rows[r]?.group?.every((k, i) => k === g.path[i])) r++
+    return <Fragment key={JSON.stringify(g.path)}>{head(g)}{r > from && <ul>{page.rows.slice(from, r).map(card)}</ul>}</Fragment>
+  })
+  return (
+    <div className="cards" aria-label={table.name}>
+      {groups}
+      {r < page.rows.length && <ul>{page.rows.slice(r).map(card)}</ul>}
+      {sums(page.totals)}
+      {table.can.alter && <button className="link" data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}
+    </div>
+  )
+}

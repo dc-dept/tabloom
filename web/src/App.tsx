@@ -90,8 +90,9 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const choose = (m: Modal) => { setMenu(false); setModal(m) }
 
   const [help, setHelp] = useState(false)
-  // 手機上說明會蓋住整個畫面，要先收起來才看得到指的地方。
-  const leaveHelp = () => { setListOpen(false); if (matchMedia('(max-width: 760px)').matches) setHelp(false) }
+  // 手機上說明會蓋住整個畫面，要看指的地方時縮到下面，只留正在看的步驟。
+  const [small, setSmall] = useState(false)
+  const leaveHelp = () => { setListOpen(false); setSmall(true) }
   const point = (selector: string) => {
     leaveHelp()
     setPasting(null)
@@ -104,7 +105,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     if (action === 'paste' || action === 'example') setPasting({ from: null, example: action === 'example' })
     else setModal(action)
   }
-  const helpButton = database && ready && <button className="link help-button" aria-expanded={help} onClick={() => setHelp(!help)}>怎麼用</button>
+  const helpButton = database && ready && <button className="link help-button" aria-expanded={help} onClick={() => { setHelp(!help); setSmall(false) }}>怎麼用</button>
 
   return (
     <ApiContext value={api}>
@@ -196,7 +197,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             </div>
           )}
         </main>
-        {help && current && <Help database={database!} table={table} canCreate={current.canCreateTables} admin={me.admin} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
+        {help && current && <Help database={database!} table={table} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
         {modal === 'members' && <MembersDialog tables={current?.tables ?? []} database={database!} me={me} company={company} onClose={close} />}

@@ -308,6 +308,9 @@ test('邀請同事時自動建立資料庫帳號，並限制成可以看或可�
 
   await ok('PATCH', url('members', userId), { access: 'view' })
   expect(await can()).toEqual([['客戶', readOnly], ['新表', readOnly]])
+  // 沒有權限要說成沒有權限，不能說是欄位不能改。
+  expect(await send('POST', url('tables', '新表', 'rows'), { values: { 名稱: 'C' } }, amy)).toMatchObject({ status: 403, body: { error: '你不能在「新表」新增資料。' } })
+  expect(await send('POST', url('tables', '客戶', 'changes'), { update: [{ id: row.id!, values: { 電話: '03' } }] }, amy)).toMatchObject({ status: 403, body: { error: '目前的資料庫帳號沒有權限執行這個動作。' } })
   // 不是由 tabloom 給的修改權限收不回來，要說清楚，不能假裝只能看。
   await pool.query(`grant update on ${SCHEMA}."客戶" to public`)
   expect((await send('PATCH', url('members', userId), { access: 'view' })).body.error).toContain('「客戶」')

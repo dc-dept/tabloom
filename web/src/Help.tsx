@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useCards } from './phone.ts'
 import { canArrange, type Database, type Table } from '../../shared/types.ts'
 
 export type HelpAction = 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'users'
@@ -15,13 +16,13 @@ interface Guide {
 const guide = (at: string) => `[data-guide=${at}]`
 
 /** 只列出這個人在這張表真的做得到的事；做不到的說明要找誰。 */
-function guides({ database, table, canCreate, admin }: { database: Database; table?: Table; canCreate: boolean; admin: boolean }) {
+function guides({ database, table, canCreate, admin, cards }: { database: Database; table?: Table; canCreate: boolean; admin: boolean; /** 手機上一筆一張卡片。 */ cards: boolean }) {
   const shared = !!table && canArrange(table)
   const editable = !!table && (table.can.insert || table.can.update)
   const find: (Guide | false)[] = !table ? [] : [
     {
       title: '找一筆資料', point: '.search',
-      steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」。', editable ? '按那一列最左邊的 ⤢，看完整的內容。' : '點一下那一列，看完整的內容。'],
+      steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」。', cards ? '點一下那張卡片，看完整的內容。' : editable ? '按那一列最左邊的 ⤢，看完整的內容。' : '點一下那一列，看完整的內容。'],
     },
     {
       title: '只看其中一部分', point: guide('filter'),
@@ -36,14 +37,14 @@ function guides({ database, table, canCreate, admin }: { database: Database; tab
   ]
   const edit: (Guide | false)[] = !table || !editable ? [] : [
     {
-      title: '新增或修改一筆', point: table.can.insert ? `.new-row [data-cell], ${guide('add')}` : '.grid',
-      steps: [table.can.update && '點一下格子直接打字，按 Enter 就存好了，不必另外存檔。', table.can.insert && '要多一筆，就在最下面空白的那一列打字；沒有空白列時，按下面的「＋ 新增一筆」。'].filter(Boolean),
+      title: '新增或修改一筆', point: table.can.insert ? `.new-row [data-cell], ${guide('add')}` : '.grid, .cards',
+      steps: cards ? [table.can.update && '點一下那張卡片，改好後按「儲存」。', table.can.insert && '要多一筆，按下面的「＋ 新增一筆」。'].filter(Boolean) : [table.can.update && '點一下格子直接打字，按 Enter 就存好了，不必另外存檔。', table.can.insert && '要多一筆，就在最下面空白的那一列打字；沒有空白列時，按下面的「＋ 新增一筆」。'].filter(Boolean),
     },
     {
       title: '改錯了、刪錯了', point: guide('undo'),
       steps: ['按「復原」，或按 Ctrl+Z，可以一步一步退回。',
         table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按表格名稱旁的「⋯」，選「最近刪除的資料」。別人刪除的，要由對方自己救回。',
-        '想知道是誰改的，按那一列最左邊的 ⤢，打開最下面的「誰改過這筆資料」。'].filter(Boolean),
+        `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的 ⤢'}，打開最下面的「誰改過這筆資料」。`].filter(Boolean),
     },
     shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 看板、日曆、表單」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },
     shared && { title: '快到期時提醒我', point: guide('remind'), steps: ['按「提醒」，挑選日期欄位和幾天前要提醒。', '之後打開 tabloom，左上角就會寫著有幾筆快到期。'] },
@@ -60,7 +61,7 @@ function guides({ database, table, canCreate, admin }: { database: Database; tab
     },
     !!table?.can.alter && {
       title: '多記一項內容', point: guide('add-field'),
-      steps: ['按表格右邊的「＋ 新增欄位」，取個名稱、選好類型。', '類型選「單選」，之後就用挑的，不會打錯；也可以自動計算，或從另一張表挑選。', '之後要改，按欄位的名稱。'],
+      steps: [`按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，取個名稱、選好類型。`, '類型選「單選」，之後就用挑的，不會打錯；也可以自動計算，或從另一張表挑選。', `之後要改，${cards ? '先按下面的「改看表格」，再' : ''}按欄位的名稱。`],
     },
     database.owner && {
       title: '讓同事一起用', open: { action: 'members', label: '邀請同事' },
@@ -84,13 +85,16 @@ function guides({ database, table, canCreate, admin }: { database: Database; tab
 }
 
 /** 放在畫面旁邊，才能一邊看說明一邊做。 */
-export function Help({ onPoint, onOpen, onClose, ...who }: Parameters<typeof guides>[0] & {
+export function Help({ small, onExpand, onPoint, onOpen, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards'> & {
+  /** 手機上縮在畫面下面，只留正在看的步驟。 */
+  small: boolean; onExpand: () => void
   onPoint: (selector: string) => void; onOpen: (action: HelpAction) => void; onClose: () => void
 }) {
+  const cards = useCards()
   return (
-    <aside className="help" aria-label="怎麼用">
-      <header><h2>想做什麼？</h2><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
-      {guides(who).map((group, g) => (
+    <aside className="help" data-small={small} aria-label="怎麼用">
+      <header><h2>想做什麼？</h2><button className="link help-more" onClick={onExpand}>看其他說明</button><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
+      {guides({ ...who, cards }).map((group, g) => (
         <section key={group.title}>
           <h3>{group.title}</h3>
           {group.list.map(({ title, steps, point, open }, i) => (
