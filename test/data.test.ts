@@ -17,9 +17,11 @@ let guest: string
 let db: string
 
 beforeAll(async () => {
-  await pool.query(`drop schema if exists tabloom cascade; drop schema if exists ${SCHEMA} cascade; create schema ${SCHEMA}`)
-  const { rows } = await pool.query(`select rolname from pg_roles where rolname like 'tabloom\\_key\\_%'`)
+  // 帳號是整台伺服器共用的，只清掉這個資料庫上次沒清完的，別的資料庫可能正在用自己的。
+  const { rows } = await pool.query(`select rolname from pg_roles r where rolname like 'tabloom\\_key\\_%'
+    and exists (select from pg_shdepend d join pg_database b on b.oid = d.dbid where d.refobjid = r.oid and b.datname = current_database())`)
   for (const r of rows) await dropRole(pool, r.rolname)
+  await pool.query(`drop schema if exists tabloom cascade; drop schema if exists ${SCHEMA} cascade; create schema ${SCHEMA}`)
   const started = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
   app = started.app
   const signUp = async (email: string, admin: boolean) =>
@@ -46,8 +48,10 @@ beforeEach(async () => {
   await ok('PUT', at('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話'] })
 })
 afterAll(async () => {
+  await ok('POST', at('keys'), { name: '移除連線時還在的', tables: ['客戶'] })
+  const { rows } = await pool.query<{ username: string }>('select username from tabloom.keys')
   await ok('DELETE', `/api/databases/${db}`)
-  expect((await pool.query(`select from pg_roles where rolname like 'tabloom\\_key\\_%'`)).rowCount).toBe(0)
+  expect((await pool.query('select from pg_roles where rolname = any($1)', [rows.map((r) => r.username)])).rowCount).toBe(0)
   await app.close()
   await pool.query(`drop schema ${SCHEMA} cascade`)
   await pool.end()
