@@ -214,11 +214,29 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
 /** 對成員來說是離開；可以改的人本來就能刪除共用的檢視。 */
 const SEPARATE = ['DELETE /api/databases/:db', 'DELETE /api/databases/:db/views/:id']
 
-test('每一個資料庫的 API 都有試到', () => {
+const routes = () => {
   const dir = new URL('../server/', import.meta.url)
-  const routes = readdirSync(dir).flatMap((f) => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bapp\.(get|post|put|patch|delete)\b(?:(?!\bapp\.)[\s\S])*?\(\s*'(\/[^']+)'/g)].map((m) => `${m[1]!.toUpperCase()} ${m[2]}`))
-  expect(routes.length).toBeGreaterThan(50)
-  expect(routes.filter((r) => r.includes('/api/databases')).toSorted()).toEqual([...Object.keys(ATTEMPTS), ...SEPARATE].toSorted())
+  return readdirSync(dir).flatMap((f) => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bapp\.(get|post|put|patch|delete)\b(?:(?!\bapp\.)[\s\S])*?\(\s*'(\/[^']+)'/g)].map((m) => `${m[1]!.toUpperCase()} ${m[2]}`))
+}
+test('每一個資料庫的 API 都有試到', () => {
+  expect(routes().length).toBeGreaterThan(50)
+  expect(routes().filter((r) => r.includes('/api/databases')).toSorted()).toEqual([...Object.keys(ATTEMPTS), ...SEPARATE].toSorted())
+})
+
+/** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用。 */
+const OTHERS: Record<string, ['admin' | 'me' | 'open', object?]> = {
+  'GET /api/me': ['open'], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
+  'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],
+  'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'PATCH /api/users/:id': ['admin', { active: false }],
+  'POST /api/usage': ['me', { items: [] }], 'GET /api/usage': ['admin'], 'POST /api/feedback': ['me', { text: 'x', screen: 'x', named: false }], 'POST /api/feedback/:id/done': ['admin'],
+}
+test('管理用的 API 只有系統管理員能用，其他的都要先登入', async () => {
+  expect(routes().filter((r) => !r.includes('/api/databases')).toSorted()).toEqual(Object.keys(OTHERS).toSorted())
+  for (const [route, [who, body]] of Object.entries(OTHERS)) {
+    const [method, path] = route.replace(':id', '1').split(' ') as [Method, string]
+    if (who !== 'open') expect([route, (await send(method, path, body, '')).status]).toEqual([route, 401])
+    if (who === 'admin') expect([route, (await send(method, path, body, cookie.stranger)).status]).toEqual([route, 403])
+  }
 })
 
 const wordsOf = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [k, ...wordsOf(v)]) : [])
