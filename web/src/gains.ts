@@ -1,11 +1,12 @@
 import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
-import { ENDS, isMoney, lowOf, PICTURES, STARTS, WHO } from './names.ts'
+import { amountOf, leftOver, type Amount } from './amount.ts'
+import { ENDS, isMoney, lowOf, moneyIn, PICTURES, STARTS, WHO } from './names.ts'
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
   | { type: 'remind'; date?: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string }
-  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' }
+  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'amount'; amount: Amount } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
 
 /** 維護這份資料之後能得到的一件事。 */
 export interface Gain {
@@ -38,7 +39,7 @@ const DUE = /截止|到期|期限|下次|預計|歸還/
 const pick = (fields: Field[], name: RegExp) => fields.find((f) => name.test(f.name)) ?? fields[0]
 
 /** 這張表已經有的內容還能換到什麼；用過的不再列出來，最有感的排前面。 */
-export function gainsOf(table: Table, owner: boolean): Gain[] {
+export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gain[] {
   if (!canArrange(table)) return []
   const { fields, views, can } = table
   const has = (kind: ViewKind) => views.some((v) => v.kind === kind)
@@ -55,14 +56,23 @@ export function gainsOf(table: Table, owner: boolean): Gain[] {
   const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && (CODE_NAME.test(f.name) || /^e-?mail$|信箱/i.test(f.name)) && !/電話|手機|分機/.test(f.name)
     && !table.rules.some((r) => r.kind === 'unique' && r.fields.includes(f.name)))
   const low = lowOf(fields)
+  const amount = amountOf(table, tables), rest = leftOver(table)
+  // 別張表的明細已經連過來，卻還沒有把金額加起來。
+  const paid = !can.alter ? undefined : tables.flatMap((t) => { const money = moneyIn(t); return !money || t === table ? [] : t.fields.flatMap((f) => (f.kind === 'link' && !f.lookup && f.linkTable === table.name && !fields.some((x) => x.rollup?.table === t.name && x.rollup.link === f.name) ? [{ from: t.name, link: f.name, money: money.name }] : [])) })[0]
+  const each = moneyIn(table)
+  const owes = !each ? undefined : fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to?.can.alter && !to.fields.some((x) => x.rollup?.table === table.name && x.rollup.link === f.name) ? [{ to: to.name, link: f.name, money: each.name }] : [] })[0]
   return ([
+    paid && { text: `看每一筆的合計${paid.money}`, why: `把「${paid.from}」裡屬於它的「${paid.money}」加起來，之後新增也會自動更新。`, action: { type: 'sum', to: table.name, from: paid.from, link: paid.link } },
+    owes && { text: `在「${owes.to}」看每一筆的合計${owes.money}`, why: `按「${owes.link}」把「${owes.money}」加起來，之後新增也會自動更新。`, field: owes.link, action: { type: 'sum', to: owes.to, from: table.name, link: owes.link } },
+    rest && { text: `算出還剩多少（${rest.by} − ${rest.price}）`, why: '每一筆自動算好，新增一筆支出就跟著變少；之後可以只看快用完的。', field: rest.by, action: { type: 'amount', amount: rest } },
+    amount && { text: `算出金額（${amount.by} × ${amount.price}）`, why: amount.from ? `把「${amount.from.table}」的「${amount.from.field}」帶過來一起算；以後那裡改了價格，這裡的金額會跟著變。` : '每一筆自動算好，數量或單價改了就跟著變。', field: amount.by, action: { type: 'amount', amount } },
     canKeep(table) && !table.check && LOOKED_UP.test(table.name) && { text: '讓大家看得出內容是最新的', why: '約定多久確認一次，來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」', action: { type: 'check' } },
     low && !views.some((v) => v.config.remind) && { text: `低於「${low.floor[0]!.name}」時提醒我`, why: '設定一次，之後打開 tabloom 就看到哪些該補了，不用自己一個一個比。', field: low.floor[0]!.name, action: { type: 'remind' } },
     due && !views.some((v) => v.config.remind) && { text: `「${due.name}」快到時提醒我`, why: '設定一次，之後打開 tabloom 就看到有幾筆快到了，不用自己記。', field: due.name, action: { type: 'remind', date: due.name } },
     money && dates.length > 0 && !has('overview') && { text: '每個月的報告不用重做', why: `「${money.name}」的加總、每個月的圖和清單放在同一頁，設定一次，之後打開就是最新的，可以直接列印。`, field: money.name, action: { type: 'layout', kind: 'overview' } },
     spans && !has('timeline') && { text: who ? `看「${who.name}」的時間有沒有撞在一起` : '看每件事從哪天到哪天', why: '從開始到結束畫成橫條，重疊的會標出來，拖曳就能改日期。', field: start.name, action: { type: 'layout', kind: 'timeline', by: start.name } },
     picture && !has('gallery') && { text: '看照片找東西', why: '每一筆變成一張有照片的卡片，叫不出名字也找得到。', field: picture.name, action: { type: 'layout', kind: 'gallery', by: picture.name } },
-    spans && can.alter && table.primaryKey && !table.rules.some((r) => r.kind === 'overlap') && { text: '同一段時間不能重複登記', why: '時段重疊時當場擋下，不用事後協調。', action: { type: 'rules', kind: 'overlap' } },
+    spans && can.alter && table.primaryKey && !table.rules.some((r) => r.kind === 'overlap') && { text: /歸還/.test(last!.name) ? '還沒還的不能再借出去' : '同一段時間不能重複登記', why: '登記的時候當場擋下，不用事後協調。', action: { type: 'rules', kind: 'overlap' } },
     status && !has('kanban') && { text: `把「${status.name}」變成看板`, why: '每一筆是一張卡片，拖過去就改好狀態，開會時直接看。', field: status.name, action: { type: 'layout', kind: 'kanban', by: status.name } },
     day && !has('calendar') && { text: last ? `用日曆看「${start.name}」到「${last.name}」` : `用日曆看「${day.name}」`, why: '哪一天有哪些事一眼看完，拖曳就能改日期。', field: (last ? start : day).name, action: { type: 'layout', kind: 'calendar', by: (last ? start : day).name } },
     sort && canGroup(sort.kind) && { text: `看每個「${sort.name}」有幾筆`, why: '不必寫公式，也不必另外做統計表。', field: sort.name, action: { type: 'group', field: sort.name } },
