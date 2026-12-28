@@ -21,7 +21,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
   const shared = !!table && canArrange(table)
   const editable = !!table && (table.can.insert || table.can.update)
   const find: (Guide | false)[] = !table ? [] : [
-    { title: '不知道在哪張表', open: { action: 'find', label: '找所有表格' }, steps: ['按左邊的「找所有表格」，打人名、編號或電話的一部分，會一次找遍你看得到的每張表。', '字聽錯或打錯也沒關係，沒有一模一樣的時候會列出很像的。', '按結果就打開那一筆；按瀏覽器的「上一頁」回到剛才的結果。'] },
+    { title: '不知道在哪張表', open: { action: 'find', label: '找所有表格' }, steps: ['按左邊的「找所有表格」，打人名、編號或電話的一部分，會一次找遍你看得到的每張表。', '字聽錯或打錯也沒關係，沒有一模一樣的時候會列出很像的。', '按結果就打開那一筆；按瀏覽器的「上一頁」回到剛才的結果。', '常常要看的，打開後按「☆ 釘選」；還沒打字時，這一頁會列出釘選的和最近看過的。'] },
     {
       title: '找一筆資料', point: '.search',
       steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」；或按上面列出來的條件，一下就少很多。', cards ? '點一下那張卡片，看完整的內容。' : editable ? '按那一列最左邊的「打開」，看完整的內容。' : '點一下那一列，看完整的內容。'],

@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, AccessKey, Advice, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, Look, Mark, MatchResult, Me, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
+  Pin, ShelfItem, Access, AccessKey, Advice, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, Look, Mark, MatchResult, Me, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 import type { UsageReport } from '../../shared/usage.ts'
@@ -168,6 +168,9 @@ export const databaseApi = (db: string) => {
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
     removeCheck: (table: string) => request<object>('DELETE', at('tables', table, 'check')),
     suspects: (table: string) => request<Suspect[]>('POST', at('tables', table, 'suspects')),
+    pins: () => request<Pin[]>('GET', at('pins')),
+    pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
+    shelf: (recent: Pin[]) => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', at('shelf'), { recent }),
     settle: (table: string, keys: string[], undo = false) => request<object>('POST', at('tables', table, 'settle'), { keys, undo }),
     news: () => request<News>('GET', at('news')),
     sawNews: (until: string) => request<object>('POST', at('news', 'seen'), { at: until }),

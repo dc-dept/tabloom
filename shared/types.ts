@@ -599,6 +599,10 @@ export interface SplitPreview {
   samples: (string | null)[][]
 }
 
+/** 哪一張表的哪一筆。 */
+export interface Pin { table: string; row: string }
+export interface ShelfItem { table: string; row: Row }
+
 /** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
 export const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
 

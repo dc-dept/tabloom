@@ -1939,6 +1939,18 @@ test('不知道在哪張表：找遍所有表格，看一筆再回來；結果�
     await page.getByText('表裡都沒有「三海精雞」。').waitFor()
     expect(await box.inputValue()).toBe('三海精雞')
 
+    // 看過的下次不用再找；常用的釘選起來，換電腦也在。
+    await box.fill('')
+    const recent = page.getByRole('region', { name: '最近看過的' })
+    await recent.getByRole('link', { name: /山海精機/ }).click()
+    await page.locator('.panel').getByRole('button', { name: '☆ 釘選' }).click()
+    await page.locator('.panel').getByRole('button', { name: '★ 已釘選' }).waitFor()
+    await page.keyboard.press('Control+k'); await box.fill('')
+    await page.getByRole('region', { name: '釘選的' }).getByRole('link', { name: /山海精機/ }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-shelf.png` })
+    await page.getByRole('button', { name: '取消釘選「山海精機」' }).click()
+    await recent.getByRole('link', { name: /山海精機/ }).waitFor()
+
     await box.fill('巡檢')
     await page.getByRole('button', { name: /看全部 60 筆/ }).click()
     const bar = page.getByRole('region', { name: '縮小範圍' })

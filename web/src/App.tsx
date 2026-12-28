@@ -1,3 +1,4 @@
+import { forgetRows } from './Shelf.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Condition, Database, DatabaseContents, Me } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
@@ -220,7 +221,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             <button className="link" onClick={() => setModal('feedback')}>給意見</button>
             {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
             {me.admin && <button className="link" onClick={() => setModal('usage')}>使用狀況</button>}
-            <button className="link" onClick={() => account.logout().then((next) => (next ? location.assign(next) : onSignOut()), (e: Error) => setError(e.message))}>登出</button>
+            <button className="link" onClick={() => account.logout().then((next) => { forgetRows(); return next ? location.assign(next) : onSignOut() }, (e: Error) => setError(e.message))}>登出</button>
           </div>
         </nav>
         <main>

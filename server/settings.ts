@@ -207,6 +207,15 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null,
       primary key (database_id, user_id)
     );
+    -- 每個人自己釘選的資料；只存是哪一筆，不存內容。
+    create table if not exists tabloom.pins (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      table_oid bigint not null,
+      row_id text not null,
+      at timestamptz not null default now(),
+      primary key (database_id, user_id, table_oid, row_id)
+    );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
     delete from tabloom.sessions where expires_at < now();

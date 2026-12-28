@@ -31,6 +31,8 @@ import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
 import { previewSplit, splitTable, suggestSplits } from './split.ts'
 import { ensureSettings } from './settings.ts'
+import type { Pin } from '../shared/types.ts'
+import { Pins, read as readPins } from './pins.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Teams, type Post } from './teams.ts'
@@ -150,6 +152,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
   const suspects = new Suspects(pool, secret)
+  const pins = new Pins(pool)
   const usage = new Usage(pool)
   const teams = new Teams(pool, secret, url, async (db, user) => {
     const { pool: target, schema } = await databases.connect(db, user)
@@ -993,6 +996,30 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { target, cat } = await load(req)
     return rows.countReminders(target, cat, viewer(req, req.body))
   })
+
+  // ---- 釘選與最近看過的，只有本人看得到 ----
+
+  const pin = object({ table: name, row: { type: 'string', maxLength: 300 } }, ['table', 'row'])
+
+  app.get<Params>('/api/databases/:db/pins', async (req) => {
+    const { target, cat } = await load(req)
+    return pins.list(target, cat, owner(req))
+  })
+
+  app.put<Params & { Body: Pin & { on: boolean } }>('/api/databases/:db/pins', { schema: { body: object({ ...pin.properties, on: { type: 'boolean' } }, ['table', 'row', 'on']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      await pins.set(target, cat, owner(req), req.body, req.body.on)
+      return {}
+    })
+
+  /** 最近看過的由瀏覽器記著，這裡用本人的權限讀出內容。 */
+  app.post<Params & { Body: { recent: Pin[] } }>('/api/databases/:db/shelf', { schema: { body: object({ recent: list(pin, 20) }, ['recent']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      const [pinned, recent] = await Promise.all([pins.list(target, cat, owner(req)).then((p) => readPins(target, cat, p)), readPins(target, cat, req.body.recent)])
+      return { pins: pinned, recent }
+    })
 
   // ---- 維護的人要處理的 ----
 

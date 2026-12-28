@@ -4,6 +4,7 @@ import { useApi } from './api.ts'
 import { display, linkedNames, personName, rowTitle } from './format.ts'
 import { linkTo } from './place.ts'
 import { usePhone } from './phone.ts'
+import { Shelf } from './Shelf.tsx'
 import { Found } from './ui.tsx'
 
 /** 一個搜尋框找遍看得到的每一張表。不必先知道資料放在哪裡。 */
@@ -43,6 +44,7 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
         {error && <p className="error" role="alert">{error}</p>}
         {busy && <p className="find-busy" role="status">正在找「{typed}」…</p>}
         {typed && found && <Results key={found.text} db={db} tables={tables} manager={manager} {...found} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
+        {(!typed || typed === start.trim() && found) && <Shelf db={db} tables={tables} />}
       </div>
     </section>
   )

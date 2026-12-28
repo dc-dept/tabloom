@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { News, Suspect } from '../shared/types.ts'
+import type { News, Pin, ShelfItem, Suspect } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -105,4 +105,20 @@ test('只有像打錯的才算不同寫法', () => {
   expect([typo('一樓倉庫', '二樓倉庫'), typo('設備a', '設備b'), typo('王小明', '王小華'), typo('甲班', '乙班')]).toEqual([false, false, false, false])
   expect(spellings([{ v: '台北倉', n: 9 }, { v: '臺北 倉', n: 2 }, { v: '台中倉', n: 1 }]).map((p) => [p.from.v, p.to.v])).toEqual([['臺北 倉', '台北倉']])
   expect([fit('eq0001l', 'AA-99999'), fit('0988 123456', '9999-999-999'), fit('EQ-123', 'AA-99999')]).toEqual(['EQ-00011', '0988-123-456', null])
+})
+
+test('釘選只有本人看得到，內容用本人的權限現讀', async () => {
+  const at = `/databases/${db}/pins`, pin = { table: '設備', row: '3' }
+  const shelf = (recent: Pin[], cookie: string) => call<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', `/databases/${db}/shelf`, { recent }, cookie)
+  await call('PUT', at, { ...pin, on: true }, reader)
+  await call('PUT', at, { ...pin, on: true }, reader)
+  expect(await call('GET', at, undefined, reader)).toEqual([pin])
+  expect(await call('GET', at, undefined, editor)).toEqual([])
+  expect((await send('PUT', at, { table: '設備', row: '999999', on: true }, reader)).status).toBe(404)
+  // 最近看過的照順序；刪掉的、編號不對的與沒有的表都略過。
+  const got = await shelf([{ table: '設備', row: '5' }, { table: '沒有', row: '1' }, { table: '設備', row: 'x' }, { table: '設備', row: '999999' }, { table: '設備', row: '4' }], reader)
+  expect(got.pins.map((p) => p.row.id)).toEqual(['3'])
+  expect(got.recent.map((p) => p.row.id)).toEqual(['5', '4'])
+  await call('PUT', at, { ...pin, on: false }, reader)
+  expect((await shelf([], reader)).pins).toEqual([])
 })
