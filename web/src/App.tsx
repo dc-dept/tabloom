@@ -15,27 +15,31 @@ export function App() {
   const place = usePlace()
   // undefined 表示還在確認登入狀態。
   const [me, setMe] = useState<Me | null | undefined>(undefined)
+  const [company, setCompany] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    account.me().then(setMe, (e: Error) => setError(e.message))
+    account.me().then((r) => { setCompany(r.companySignIn); setMe(r.me) }, (e: Error) => setError(e.message))
     const signedOut = () => setMe(null)
     addEventListener(SIGNED_OUT, signedOut)
     return () => removeEventListener(SIGNED_OUT, signedOut)
   }, [])
 
+  // 登入用的網址只用一次，登入後不留在網址列。
+  const signedIn = (user: Me | null) => { history.replaceState(null, '', '#'); dispatchEvent(new HashChangeEvent('hashchange')); setMe(user) }
+
   if (error) return <p className="banner error" role="alert">{error} <button className="link" onClick={() => location.reload()}>重試</button></p>
   if (place.db === 'invite') {
-    return <AcceptInvite token={place.table} onSignedIn={(user) => { history.replaceState(null, '', '#'); dispatchEvent(new HashChangeEvent('hashchange')); setMe(user) }} />
+    return <AcceptInvite token={place.table} onSignedIn={signedIn} />
   }
   if (me === undefined) return null
-  if (me === null) return <Login onSignedIn={setMe} />
-  return <Workspace key={me.id} me={me} onSignOut={() => setMe(null)} />
+  if (me === null) return <Login company={company} problem={place.db === 'sign-in' ? place.table : undefined} onSignedIn={place.db === 'sign-in' ? signedIn : setMe} />
+  return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
 }
 
 type Modal = 'add' | 'members' | 'credentials' | 'rename' | 'remove' | 'users' | 'newTable' | 'import'
 
-function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
+function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
   const place = usePlace()
   const [databases, setDatabases] = useState<Database[] | null>(null)
   const [error, setError] = useState('')
@@ -117,8 +121,18 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           {error && <p className="banner error" role="alert">{error} <button className="link" onClick={() => void (databases ? reload() : reloadDatabases())}>重試</button></p>}
           {databases?.length === 0 && (
             <div className="empty">
-              <h1>加入第一個資料庫</h1>
-              <p>準備好 PostgreSQL 的主機、帳號與密碼，就能開始使用。</p>
+              {me.admin ? (
+                <>
+                  <h1>加入第一個資料庫</h1>
+                  <p>準備好 PostgreSQL 的主機、帳號與密碼，就能開始使用。</p>
+                </>
+              ) : (
+                <>
+                  <h1>還沒有人和你分享資料</h1>
+                  <p>請管理資料的同事按「邀請同事」，輸入你的 email：<b>{me.email}</b>。邀請後重新整理就會看到。</p>
+                  <p className="hint">有 PostgreSQL 的主機、帳號與密碼時，也可以自己加入。</p>
+                </>
+              )}
               <button className="primary" onClick={() => setModal('add')}>加入資料庫</button>
             </div>
           )}
@@ -148,8 +162,8 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           )}
         </main>
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
-        {modal === 'users' && <UsersDialog me={me} onClose={close} />}
-        {modal === 'members' && <MembersDialog database={database!} me={me} onClose={close} />}
+        {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
+        {modal === 'members' && <MembersDialog database={database!} me={me} company={company} onClose={close} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>
             <CredentialsForm database={database!} onSaved={async () => { close(); await reloadDatabases(); await reload() }} />

@@ -34,11 +34,35 @@ npm run seed -- 你的email
 - 每位成員用**自己的 PostgreSQL 帳號**連線。看得到哪些表格與欄位、能不能修改，都由資料庫的權限決定。
 - 資料庫密碼用 `TABLOOM_SECRET` 加密後存在設定資料庫。
 
+### 用公司帳號登入
+
+支援標準的 OpenID Connect，例如 Keycloak。在 `.env` 設定三項後重新啟動，登入頁就會出現「用公司帳號登入」：
+
+```sh
+OIDC_ISSUER=https://sso.example.com/realms/example   # Keycloak 是「/realms/名稱」，不是管理介面的網址
+OIDC_CLIENT_ID=tabloom
+OIDC_CLIENT_SECRET=…
+```
+
+在 Keycloak 建立一個 client 給 tabloom：
+
+- 類型選 OpenID Connect，開啟 Client authentication 與 Standard flow，其他登入方式都關閉。
+- Valid redirect URIs 只填 `TABLOOM_URL` 加上 `/api/auth/oidc/callback`，例如 `https://tabloom.example.com/api/auth/oidc/callback`。
+- 密鑰在 Credentials 頁。tabloom 不需要 Keycloak 的管理員帳號。
+
+登入後的規則：
+
+- 第一次登入會自動建立帳號，或連結到同一個 email 的既有帳號。登入本身看不到任何資料，要由資料庫的管理者邀請。
+- 只相信登入服務標示為已驗證的 email，否則別人可以填入你的 email 來取得你的帳號。帳號從 AD 或 LDAP 同步時常常沒有標示，畫面會說「沒有可以確認的 email」：請在 Keycloak 的 LDAP 設定開啟 Trust Email，或者在確定使用者**不能自己修改 email** 時設定 `OIDC_TRUST_EMAIL=true`。
+- 之後認的是登入服務給的固定識別碼，所以 email 重新發給別人時，新的人不會接手舊帳號。確定是同一個人而要重新連結時，在設定資料庫執行 `update tabloom.users set oidc_issuer = null, oidc_subject = null where email = '…'`。
+- 公司帳號每天要重新登入一次，所以在公司停用的人最多一天後就不能再使用。要立刻停用，請在「使用者」按停用。
+- 原本的密碼登入仍然保留。第一位管理員先用設定連結設好密碼，登入服務故障時才進得去。
+
 給其他人使用前：
 
 - 用反向代理提供 https，保留原本的 `Host` 標頭，並設定 `TABLOOM_URL=https://…`。
 - 設定 `DATABASE_HOSTS`，否則使用者可以讓伺服器連線到內部網路的任何主機。
-- 公司自己的憑證機構用 `NODE_EXTRA_CA_CERTS` 指定，不必關閉憑證驗證。
+- 公司自己的憑證機構（資料庫或登入服務）用 `NODE_EXTRA_CA_CERTS` 指定，要在啟動前的環境變數設定，寫在 `.env` 裡無效。不必關閉憑證驗證。
 
 ## 試用站
 
@@ -57,7 +81,7 @@ git clone https://github.com/dc-dept/tabloom
 sudo ./tabloom/deploy/install.sh
 ```
 
-安裝時會詢問網域、管理員 email、proxy 與憑證，最後印出設定管理員密碼的連結。設定與密鑰都只存在 VM 的 `/opt/tabloom/.env`。
+安裝時會詢問網域、管理員 email、proxy 與憑證，最後印出設定管理員密碼的連結。設定與密鑰都只存在 VM 的 `/opt/tabloom/.env`。這種安裝方式的 tabloom 不能主動連到外部，所以還不能用公司帳號登入。
 
 - `TRIAL=true` 時，第一位管理員設定密碼後會自動得到示範資料庫，而且只能連線到試用站自己的資料庫。不要放真實資料。
 - 公司 proxy 會替換憑證時，先把公司的根憑證（`.crt`）放到 `/usr/local/share/ca-certificates/`，執行 `sudo update-ca-certificates`，再安裝。

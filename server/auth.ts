@@ -3,11 +3,14 @@ import { promisify } from 'node:util'
 import type { Me } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
+import { SignInError, type Identity } from './oidc.ts'
 
 const derive = promisify<string, Buffer, number, ScryptOptions, Buffer>(scrypt)
 const COST = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }
 
 const SESSION_DAYS = 14
+// 在公司停用帳號後，最多一天就不能再使用；重新登入通常只要按一下。
+const COMPANY_SESSION_DAYS = 1
 const INVITE_DAYS = 3
 const MAX_FAILURES = 10
 const FAILURE_WINDOW = 15 * 60_000
@@ -37,8 +40,10 @@ function normalizeEmail(raw: string) {
 export class Auth {
   readonly #db: Db
   readonly #failures = new Map<string, { count: number; until: number }>()
-  constructor(db: Db) {
+  readonly #companySignIn: boolean
+  constructor(db: Db, companySignIn = false) {
     this.#db = db
+    this.#companySignIn = companySignIn
   }
 
   async login(rawEmail: string, password: string, ip: string) {
@@ -60,10 +65,36 @@ export class Auth {
     return this.startSession(user.id)
   }
 
-  async startSession(userId: string) {
+  async startSession(userId: string, days = SESSION_DAYS) {
     const token = newToken()
-    await this.#db.query(`insert into tabloom.sessions values ($1, $2, now() + make_interval(days => $3))`, [hashToken(token), userId, SESSION_DAYS])
-    return { token, maxAge: SESSION_DAYS * 86400 }
+    await this.#db.query(`insert into tabloom.sessions values ($1, $2, now() + make_interval(days => $3))`, [hashToken(token), userId, days])
+    return { token, maxAge: days * 86400 }
+  }
+
+  /** 用公司帳號登入；第一次會建立帳號，或連結到同一個 email 的帳號。登入本身不會得到任何資料庫。 */
+  async loginWith({ issuer, subject, email: rawEmail }: Identity) {
+    const find = async () => (await this.#db.query<{ id: string; active: boolean }>(
+      'select id::text, active from tabloom.users where oidc_issuer = $1 and oidc_subject = $2', [issuer, subject])).rows[0]
+    let user = await find()
+    if (!user) {
+      const email = rawEmail?.trim().toLowerCase()
+      if (!email || !/^[^\s@]+@[^\s@]+$/.test(email)) throw new SignInError('email')
+      // 已經連結到同一個登入服務的另一個人時不更改：email 可能是離職後重新發給別人的。
+      // 換了登入服務則重新連結。密碼是沒有人知道的亂數，需要時再用邀請連結設定。
+      await this.#db.query(
+        `insert into tabloom.users as u (email, admin, password_hash, oidc_issuer, oidc_subject)
+         values ($1, coalesce((select admin from tabloom.invites where email = $1 and expires_at > now()), false), $2, $3, $4)
+         on conflict (email) do update set oidc_issuer = excluded.oidc_issuer, oidc_subject = excluded.oidc_subject
+          where u.active and u.oidc_issuer is distinct from excluded.oidc_issuer`,
+        [email, await hashPassword(newToken()), issuer, subject])
+      user = await find()
+      if (!user) {
+        const { rows: [other] } = await this.#db.query<{ active: boolean }>('select active from tabloom.users where email = $1', [email])
+        throw new SignInError(other?.active ? 'conflict' : 'inactive')
+      }
+    }
+    if (!user.active) throw new SignInError('inactive')
+    return this.startSession(user.id, COMPANY_SESSION_DAYS)
   }
 
   async user(token: string): Promise<Me | null> {
@@ -92,11 +123,13 @@ export class Auth {
   async colleague(rawEmail: string, admin: boolean): Promise<{ id: string; email: string; token: string | null }> {
     const email = normalizeEmail(rawEmail)
     const find = async () => (await this.#db.query<{ id: string; active: boolean; pending: boolean }>(
-      `select id::text, active, exists (select from tabloom.invites i where i.email = u.email) as pending
+      `select id::text, active, u.oidc_subject is null and exists (select from tabloom.invites i where i.email = u.email) as pending
          from tabloom.users u where email = $1`, [email])).rows[0]
     let user = await find()
     if (user && !user.active) throw new UserError('這個帳號已經停用，請先請管理員啟用。', 409)
-    if (!user && !admin) throw new UserError('這個 email 還沒有 tabloom 帳號，請先請管理員邀請。', 404)
+    if (!user && !admin) {
+      throw new UserError(`這個 email 還沒有 tabloom 帳號，請先${this.#companySignIn ? '請對方用公司帳號登入一次，或' : ''}請管理員邀請。`, 404)
+    }
     if (!user) {
       // 先放一組沒有人知道的密碼，對方用連結設定後才能登入。
       await this.#db.query(

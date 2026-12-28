@@ -229,6 +229,9 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .inline { display: flex; gap: 8px; }
 .dialog label.toggle { display: flex; }
 .notice input { margin-top: 6px; }
+.sign-in a.button { padding: 9px 12px; border-radius: 6px; background: var(--accent); color: var(--on-accent); text-align: center; text-decoration: none; }
+.sign-in a.button:hover { filter: brightness(1.08); }
+.sign-in details form { margin: 12px 0; }
 details[open] { display: grid; gap: 12px; }
 summary { cursor: pointer; color: var(--accent); }
 .mapping { max-height: 44dvh; overflow: auto; }
