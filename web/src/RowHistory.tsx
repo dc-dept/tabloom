@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { splitMulti, type CellValue, type Field, type FieldEdit, type HistoryEntry, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { MyEmail } from './marks.ts'
 import { display } from './format.ts'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
@@ -20,6 +21,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
   onRecent?: () => void
 }) {
   const api = useApi()
+  const me = useContext(MyEmail)
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null)
   const [error, setError] = useState('')
   const box = useRef<HTMLDetailsElement>(null)
@@ -37,7 +39,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
         {entries?.map((e) => {
           const back = e.changes.filter((c) => table.can.update && !table.fields.find((f) => f.name === c.field)!.readonly)
           return (<li key={e.id}>
-            <span className="hint">{when.format(new Date(e.at))}　{e.by}</span>
+            <span className="hint">{when.format(new Date(e.at))}　{e.by === me ? '你' : `同事 ${e.by}`}</span>
             {ACTION[e.action] && <span>{ACTION[e.action]}</span>}
             {e.changes.map((c) => {
               const field = table.fields.find((f) => f.name === c.field)!

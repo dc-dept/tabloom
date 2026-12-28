@@ -24,6 +24,8 @@ interface Props {
   onDownload: () => void
   /** 正在搜尋或篩選時剩下幾筆；看全部時是 null。 */
   narrowed: number | null
+  /** 畫面上只有每組的數字，下載的也是。 */
+  byGroup: boolean
   /** 看板與日曆不能列印。 */
   onPrint: (() => void) | null
   /** 只能看的人不能設定大家共用的提醒。 */
@@ -39,7 +41,7 @@ interface Props {
   onStep: (step: () => Promise<Stepped | null>) => void
 }
 
-export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, onPrint, onRemind, onMark, editable }: Props) {
+export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onMark, editable }: Props) {
   const phone = usePhone()
   // 手機畫面小，只留搜尋與篩選，其他的按一下才列出來。
   const [more, setMore] = useState(false)
@@ -156,7 +158,7 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
       <div className="steps">
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title={history.undoes ? `${history.undoes}（Ctrl+Z）` : 'Ctrl+Z'} onClick={() => onStep(history.undo!)}>↶ 復原</button>
         <button className="tool" disabled={!history.redo} title="重做（Ctrl+Shift+Z）" aria-label="重做" onClick={() => onStep(history.redo!)}>↷</button></>}
-        <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ {narrowed === null ? '下載 Excel 檔' : `下載這 ${narrowed.toLocaleString()} 筆`}</button>
+        <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ {byGroup ? '下載每組的數字' : narrowed === null ? '下載 Excel 檔' : `下載這 ${narrowed.toLocaleString()} 筆`}</button>
         {onPrint && <button className="tool" data-guide="print" title="只印內容，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
       </div>
       <input type="search" className="search" placeholder={phone ? '搜尋這張表，用空格隔開幾個詞' : '搜尋這張表'} title="用空格隔開幾個詞，可以找得更準" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />

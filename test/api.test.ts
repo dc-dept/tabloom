@@ -1697,6 +1697,12 @@ test('用新的檔案更新：找出同一筆，只改不一樣的格子，可�
   const preview = await send2({ rows: newer, match: '編號', check: true })
   expect(preview).toMatchObject({ rows: 3, blanked: 1, merge: { added: 1, updated: 1, same: 0 + 1, kept: 1, untouched: 1, untouchedNames: ['張'] }, undo: null })
   expect((await query('名冊')).rows).toEqual(before)
+  // 逐筆說出哪裡不一樣；不要的那幾列可以跳過。
+  expect(preview.merge.touched).toEqual([{ field: '電話', count: 1 }])
+  expect(preview.merge.changes).toMatchObject([{ at: 1, fields: ['電話'], row: { values: { 電話: '222' } } }])
+  expect(preview.merge.fresh).toEqual([2])
+  expect(await send2({ rows: newer, match: '編號', skip: [1, 2] })).toMatchObject({ rows: 1, merge: { added: 0, updated: 0, same: 1 } })
+  expect((await query('名冊')).rows).toEqual(before)
   const done = await send2({ rows: newer, match: '編號', acceptLoss: 1 })
   const after = (await query('名冊')).rows
   expect(after.slice(0, 1)).toEqual(before.slice(0, 1))

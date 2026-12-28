@@ -57,7 +57,7 @@ export async function ensureSettings(db: Db) {
       name text not null,
       config jsonb not null
     );
-    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links'));
+    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links', 'cell'));
     -- 帶出來與統計的欄位依建立的先後排列。
     alter table tabloom.fields add column if not exists id bigint generated always as identity;
     -- 公司帳號的身分。登入服務保證 subject 不會改變，email 則可能換人使用。
@@ -190,6 +190,31 @@ export async function ensureSettings(db: Db) {
       note text not null,
       at timestamptz not null default now(),
       primary key (ask_id, row_id)
+    );
+    -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
+    create table if not exists tabloom.settled (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_oid bigint not null,
+      key text not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      primary key (database_id, table_oid, key)
+    );
+    -- 每個人上次看過別人改了什麼，是到什麼時候。
+    create table if not exists tabloom.seen (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      at timestamptz not null,
+      primary key (database_id, user_id)
+    );
+    -- 每個人自己釘選的資料；只存是哪一筆，不存內容。
+    create table if not exists tabloom.pins (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      table_oid bigint not null,
+      row_id text not null,
+      at timestamptz not null default now(),
+      primary key (database_id, user_id, table_oid, row_id)
     );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';

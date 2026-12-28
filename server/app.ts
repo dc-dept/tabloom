@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, PERIODS, ruleFields } from '../shared/types.ts'
-import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
+import { canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, PERIODS, ruleFields, type Proposal } from '../shared/types.ts'
+import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, Spread, SameAs, ViewKind, News } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -15,8 +15,10 @@ import { Catalog } from './catalog.ts'
 import { getRecord, listTables, openApi, queryTable, queryInput, type DataQuery, type Reader } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { restructure, transaction } from './db.ts'
+import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
+import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
@@ -29,7 +31,10 @@ import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
 import { previewSplit, splitTable, suggestSplits } from './split.ts'
+import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
+import type { Pin } from '../shared/types.ts'
+import { Pins, read as readPins } from './pins.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Teams, type Post } from './teams.ts'
@@ -74,8 +79,8 @@ const look = object({
   style: { type: 'string', enum: ['plain', 'percent', 'ratio', 'bar', 'stars', 'weekday', 'roc'] }, decimals: { type: 'integer', minimum: 0, maximum: 6 },
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
-const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: { type: 'string', enum: PERIODS } }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: { type: 'string', enum: PERIODS } }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, numbers: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const rowValues = object({ values }, ['values'])
@@ -149,6 +154,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
   const fresh = new Fresh()
+  const suspects = new Suspects(pool, secret)
+  const pins = new Pins(pool)
   const usage = new Usage(pool)
   const teams = new Teams(pool, secret, url, async (db, user) => {
     const { pool: target, schema } = await databases.connect(db, user)
@@ -630,7 +637,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: newField } },
     (req) => alter(req, (mine) => { own(req, mine); if (req.body.linkTable !== undefined) mine.table(req.body.linkTable) }, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
 
-  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name }, ['op']), 10), minItems: 1 } }, ['first', 'steps'])
+  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name }, ['op']), 50), minItems: 1 } }, ['first', 'steps'])
   app.post<{ Params: TableParams; Body: Formula }>('/api/databases/:db/tables/:table/formulas/preview', { schema: { body: formula } }, async (req) => {
     const { target, cat } = await load(req)
     return previewFormula(target, cat, cat.table(req.params.table), req.body)
@@ -737,6 +744,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const table = cat.table(req.params.table)
     if (!table.can.alter || !table.primaryKey || table.limit) return []
     const connect = await suggestConnect(target, cat, table)
+    const spread = !connect && access !== 'view' && access !== 'edit' ? await suggestSpread(target, cat, table) : null
+    if (spread) return [{ spread }]
     const [split] = access === 'view' || access === 'edit' ? [] : await suggestSplits(target, cat, [table])
     return [...(connect ? [{ connect }] : []), ...(split ? [{ split }] : [])]
   })
@@ -769,6 +778,35 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const created = await splitTable(tx, cat, cat.table(req.params.table), req.body, req.body.name, req.body.acceptLoss ?? 0)
       return { result: { name: created }, name: created }
     }))
+
+  // ---- 把攤開的欄位改成一格存一筆 ----
+
+  app.post<{ Params: TableParams; Body: { fields: string[] } }>('/api/databases/:db/tables/:table/spread/suggest', { schema: { body: object({ fields: { ...list(name, 200), minItems: 2 } }, ['fields']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return proposeSpread(target, cat, own(req, cat), req.body.fields)
+  })
+
+  const spread = {
+    columns: { ...list(object({ field: name, at: name, measure: { type: 'string', maxLength: 200 } }, ['field', 'at', 'measure']), 200), minItems: 2 }, dated: { type: 'boolean' }, by: name,
+    values: { ...list(object({ measure: { type: 'string', maxLength: 200 }, value: name }, ['measure', 'value']), 20), minItems: 1 },
+  }
+  app.post<{ Params: TableParams; Body: Spread }>('/api/databases/:db/tables/:table/spread/preview', { schema: { body: object(spread, ['columns', 'dated', 'by', 'values']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return previewSpread(target, cat, own(req, cat), req.body)
+  })
+
+  // 和拆成另一張表一樣，看得到原本那張表的人才看得到明細。
+  app.post<{ Params: TableParams; Body: Spread & { name: string } }>('/api/databases/:db/tables/:table/spread', { schema: { body: object({ ...spread, name }, ['columns', 'dated', 'by', 'values', 'name']) } },
+    (req) => create(req, (mine) => { const table = own(req, mine); for (const c of req.body.columns) mine.field(table, c.field) }, async (tx, cat) => {
+      const created = await spreadTable(tx, cat, cat.table(req.params.table), req.body, req.body.name)
+      return { result: { name: created }, name: created }
+    }))
+
+  app.post<{ Params: TableParams; Body: { detail: string; name: string; at: string; value: string } }>('/api/databases/:db/tables/:table/cells', { schema: { body: object({ detail: name, name, at: name, value: name }, ['detail', 'name', 'at', 'value']) } },
+    (req) => alter(req, (mine) => { own(req, mine); mine.table(req.body.detail) }, async (_, cat) => ({ name: await addCell(cat, cat.table(req.params.table), req.body) })))
+
+  app.post<{ Params: TableParams; Body: { detail: string } }>('/api/databases/:db/tables/:table/unspread', { schema: { body: object({ detail: name }, ['detail']) } },
+    (req) => alter(req, (mine) => { own(req, mine); mine.table(req.body.detail) }, async (tx, cat) => { await unspread(tx, cat, cat.table(req.params.table), req.body.detail); return {} }))
 
   // ---- 避免重複與撞期 ----
 
@@ -947,7 +985,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const bodyLimit = 40 * 1024 * 1024
 
   app.post<{ Params: TableParams; Body: ImportRequest & ImportBody }>('/api/databases/:db/tables/:table/import',
-    { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' } }, ['fields', 'rows', 'check', 'timeZone']) } },
+    { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' }, skip: { type: 'array', maxItems: 1000, items: { type: 'integer', minimum: 0 } } }, ['fields', 'rows', 'check', 'timeZone']) } },
     (req) => dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log) => {
       await useTimeZone(tx, req.body.timeZone)
       return done(await importRows(tx, cat, table, req.body, log))
@@ -980,6 +1018,20 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 用一句話問資料，只會讀取 ----
 
+  app.post<Params & { Body: { text: string; near?: boolean } }>('/api/databases/:db/find', { schema: { body: object({ text: { type: 'string', maxLength: 200 }, near: { type: 'boolean' } }, ['text']) } },
+    async (req, reply) => {
+      const { target, cat } = await load(req)
+      // 還在打字時，前一次的搜尋已經沒有人要看了。
+      return findEverywhere(target, cat, req.body.text, !!req.body.near, () => reply.raw.destroyed)
+    })
+
+  app.post<{ Params: TableParams; Body: Pick<rows.RowQuery, 'match' | 'filters' | 'search'> & { clock?: Clock } }>('/api/databases/:db/tables/:table/narrow',
+    { schema: { body: object({ match, filters, search: str, clock }, ['match', 'filters', 'search']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return narrow(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
+    })
+
   app.post<Params & { Body: AskRequest }>('/api/databases/:db/ask',
     { schema: { body: object({ question: { type: 'string', maxLength: 500 }, table: name, plan: askPlan, limit: { type: 'integer', minimum: 1, maximum: 500 }, clock }, ['question']) } },
     async (req) => {
@@ -992,6 +1044,56 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return rows.countReminders(target, cat, viewer(req, req.body))
   })
 
+  // ---- 釘選與最近看過的，只有本人看得到 ----
+
+  const pin = object({ table: name, row: { type: 'string', maxLength: 300 } }, ['table', 'row'])
+
+  app.get<Params>('/api/databases/:db/pins', async (req) => {
+    const { target, cat } = await load(req)
+    return pins.list(target, cat, owner(req))
+  })
+
+  app.put<Params & { Body: Pin & { on: boolean } }>('/api/databases/:db/pins', { schema: { body: object({ ...pin.properties, on: { type: 'boolean' } }, ['table', 'row', 'on']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      await pins.set(target, cat, owner(req), req.body, req.body.on)
+      return {}
+    })
+
+  /** 最近看過的由瀏覽器記著，這裡用本人的權限讀出內容。 */
+  app.post<Params & { Body: { recent: Pin[] } }>('/api/databases/:db/shelf', { schema: { body: object({ recent: list(pin, 20) }, ['recent']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      const [pinned, recent] = await Promise.all([pins.list(target, cat, owner(req)).then((p) => readPins(target, cat, p)), readPins(target, cat, req.body.recent)])
+      return { pins: pinned, recent }
+    })
+
+  // ---- 維護的人要處理的 ----
+
+  app.post<{ Params: TableParams }>('/api/databases/:db/tables/:table/suspects', async (req) => {
+    const { target, cat } = await load(req)
+    return suspects.find(target, cat, cat.table(req.params.table), req.params.db)
+  })
+
+  app.post<{ Params: TableParams; Body: { keys: string[]; undo?: boolean } }>('/api/databases/:db/tables/:table/settle',
+    { schema: { body: object({ keys: list({ type: 'string', pattern: '^[\\w-]{43}$' }, 500), undo: { type: 'boolean' } }, ['keys']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      const table = cat.table(req.params.table)
+      if (!table.can.update) throw new UserError('只有可以修改資料的人能決定哪些是對的。', 403)
+      await suspects.settle(target, cat, table, owner(req), req.body.keys, !!req.body.undo)
+      return {}
+    })
+
+  /** 上次看過之後，別人改了什麼。 */
+  app.get<Params>('/api/databases/:db/news', async (req): Promise<News> => {
+    const { target, cat } = await load(req)
+    return history.news(target, cat, owner(req))
+  })
+
+  app.post<Params & { Body: { at: string } }>('/api/databases/:db/news/seen', { schema: { body: object({ at: { type: 'string', maxLength: 40 } }, ['at']) } },
+    async (req) => { await load(req); await history.seen(owner(req), req.body.at); return {} })
+
   // ---- 檢視 ----
 
   const checkArrange = (table: Table) => {
@@ -999,7 +1101,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   const viewName = (raw: string) => {
-    if (!raw.trim()) throw new UserError('請輸入檢視名稱。')
+    if (!raw.trim()) throw new UserError('請輸入名稱。')
     return raw.trim()
   }
 
@@ -1121,7 +1223,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { cat } = await load(req)
     const view = await cat.meta.view((req.params as { id: string }).id)
     const table = cat.tables.find((t) => t.name === view?.table_name)
-    if (!table) throw new UserError('這個檢視已經被刪除。', 404)
+    if (!table) throw new UserError('這個畫面已經被刪除。', 404)
     if (!view!.mine) checkArrange(table)
     return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine }
   }

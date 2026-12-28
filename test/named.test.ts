@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { tableLike, tableNamed, type Table } from '../shared/types.ts'
+import { findSplit } from '../server/split.ts'
 
 test('欄位名稱正好是哪張表裡的東西', () => {
   const tables = ['客戶名單', '設備', '專案'].map((name) => ({ name, primaryKey: 'id', labelField: '名稱' }) as Table)
@@ -15,4 +16,11 @@ test('只有後半段相同時，只有一張像的才問', () => {
   expect(['客戶', '客戶名稱', '主要廠商', '借用會議室'].map(like)).toEqual(['往來客戶', '往來客戶', '廠商名單', '會議室'])
   // 說的是另一件事，或不知道是哪一張。
   expect(['客戶電話', '廠商編號', '設備', '商', '名稱', ''].map(like)).toEqual(Array(6).fill(undefined))
+})
+
+test('只有分類跟著重複時不問要不要拆開', () => {
+  const field = (name: string) => ({ name, kind: name === '類別' ? 'select' as const : 'text' as const, pgType: 'text', primaryKey: false, readonly: false, required: false })
+  const rows = (...pairs: [string, string][]) => pairs.flatMap((p) => [p, p, p])
+  expect(findSplit(['設備', '類別'].map(field), rows(['冷氣 A', '冷氣'], ['冷氣 B', '冷氣'], ['印表機', '影印'], ['影印機', '影印']))).toBeNull()
+  expect(findSplit(['廠商', '廠商電話'].map(field), rows(['快修', '02-1'], ['涼風', '02-2']))).toEqual({ by: '廠商', fields: ['廠商電話'] })
 })

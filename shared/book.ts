@@ -46,9 +46,9 @@ export async function firstSheet(sheets: Sheet[]): Promise<{ index: number; data
     if (data.rows.length < 2) continue
     if (data.rows[0]!.length > 1 && !sheet.hidden && tidy(data).rows.length) {
       const cells = data.rows.flat().filter(Boolean).length
-      // 兩欄的封面（期間、製表人）後面有大得多的工作表時，用後面那一張。
+      // 兩欄的封面（期間、製表人）或只寫了幾個字的平面圖，後面有大得多的工作表時，用後面那一張。
       if (cover && cells < cover.cells * 4) continue
-      if (cover || data.rows[0]!.length > 2 || sheets.slice(index + 1).every((s) => s.hidden)) return { index, data }
+      if (cover || data.rows[0]!.length > 2 && cells > 9 || sheets.slice(index + 1).every((s) => s.hidden)) return { index, data }
       cover = { index, data, cells }
       continue
     }

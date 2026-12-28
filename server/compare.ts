@@ -89,7 +89,7 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
   if (new Set(req.fields).size !== req.fields.length) throw new UserError('同一個欄位只能對應一次。')
   if (!req.fields.length || req.rows.some((r) => r.length !== req.fields.length)) throw new UserError('貼上的內容和欄位對不起來。')
   const fields = req.fields.map((n) => cat.field(table, n))
-  const key = req.key?.filter((n) => fields.some((f) => f.name === n && !f.via)) ?? await guessKey(tx, cat, table, fields)
+  const key = req.key?.filter((n) => fields.some((f) => f.name === n && !f.via && !f.cell)) ?? await guessKey(tx, cat, table, fields)
   const at = key.map((n) => req.fields.indexOf(n))
 
   const raw: (string | null | undefined)[][] = []

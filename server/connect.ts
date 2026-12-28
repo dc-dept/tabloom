@@ -4,9 +4,9 @@ import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
-import { checkUnlimited } from './limits.ts'
+import { checkUnlimited, limitsOn } from './limits.ts'
 import { textExpr, valueExpr } from './rows.ts'
-import { addLinks, lookupsOf, rollupsOf, setNote } from './schema.ts'
+import { addLinks, checkNoCells, lookupsOf, rollupsOf, setNote } from './schema.ts'
 
 // 原本用打字的欄位（例如客戶名稱），改成從已經有的表裡挑。用名稱對應，不分大小寫，也不看前後的空白。
 
@@ -107,9 +107,10 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   const rule = table.rules.find((r) => ruleFields(r).includes(field.name))
   if (rule) throw new UserError(`這個欄位有一條規則：${ruleText(rule)}。請先到「避免重複或撞期」移除，再改成連結。`, 409)
   checkUnused(table, field.name)
+  checkNoCells(cat, table, field)
   await checkUnlimited(cat, table, field.name)
   const board = table.views.find((v) => v.config.by === field.name)
-  if (board) throw new UserError(`「${board.name}」用「${field.name}」來排列，改成連結後就不能用了。請先刪除那個檢視，或改用別的欄位。`, 409)
+  if (board) throw new UserError(`「${board.name}」用「${field.name}」來排列，改成連結後就不能用了。請先刪除那個畫面，或改用別的欄位。`, 409)
   const shown = [...lookupsOf(cat, table, field).map((l) => l.table.name), ...rollupsOf(cat, table, field).map((r) => r.table)]
   if (shown.length) throw new UserError(`「${shown[0]}」正在顯示或統計這張表的「${field.name}」，請先移除那個欄位。`, 409)
   if (many && field.required) throw new UserError(`「${field.name}」一定要填，改成可以挑好幾個後就不能再這樣要求。`, 409)
@@ -177,9 +178,10 @@ export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Ta
   const ref = cat.ref(table)
   const rule = table.rules.find((r) => ruleFields(r).includes(field.name))
   if (rule) throw new UserError(`這個欄位有一條規則：${ruleText(rule)}。請先到「避免重複或撞期」移除，再改回自己打字。`, 409)
+  checkNoCells(cat, table, field)
   await checkUnlimited(cat, table, field.name)
   const board = table.views.find((v) => v.config.by === field.name)
-  if (board) throw new UserError(`「${board.name}」用「${field.name}」來排列。請先刪除那個檢視，或改用別的欄位。`, 409)
+  if (board) throw new UserError(`「${board.name}」用「${field.name}」來排列。請先刪除那個畫面，或改用別的欄位。`, 409)
   const shown = [...lookupsOf(cat, table, field).map((l) => l.table.name), ...rollupsOf(cat, table, field).map((r) => r.table)]
   if (shown.length) throw new UserError(`「${shown[0]}」正在顯示或統計這張表的「${field.name}」，請先移除那個欄位。`, 409)
   const brought = table.fields.filter((f) => f.lookup?.link === field.name)
@@ -191,7 +193,7 @@ export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Ta
   const written = [target, ...brought.flatMap((f) => { const { linkTable } = cat.field(target, f.lookup!.field); return linkTable ? [cat.table(linkTable)] : [] })]
   for (const t of written) {
     const { rows: [r] } = await tx.query<{ limited: boolean }>('select relrowsecurity as limited from pg_class where oid = $1::regclass', [cat.ref(t)])
-    if (r!.limited || (await cat.meta.limits(t.name)).length) throw new UserError(`有些人看不到「${t.name}」的全部資料，改回文字後會看到原本看不到的內容，所以不能改。`, 409)
+    if (r!.limited || (await limitsOn(cat, t)).length) throw new UserError(`有些人看不到「${t.name}」的全部資料，改回文字後會看到原本看不到的內容，所以不能改。`, 409)
     const { rows: blind } = await tx.query('select from unnest($1::name[]) k where has_table_privilege(k, $2::regclass, \'select\') and not has_table_privilege(k, $3::regclass, \'select\')',
       [await cat.meta.keyRoles(), ref, cat.ref(t)])
     if (blind.length) throw new UserError(`有 AI 助理或其他系統看得到「${table.name}」但看不到「${t.name}」，改回文字後就會看到，所以不能改。請管理者先調整它看得到哪些表格。`, 409)
