@@ -100,16 +100,15 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 只改一個地方(p) {
     await p.click(p.page.locator('.sidebar').getByText('借用紀錄', { exact: true }))
     await p.click(p.page.getByLabel('表格選項')); await p.click(p.page.getByRole('button', { name: /^拆成另一張表/ }))
-    await p.page.getByText('有 1 處內容會消失').waitFor()
-    await p.page.getByText('捨棄「四樓倉庫」（1 筆）').waitFor()
-    await p.click('拆開，並捨棄 1 處內容')
+    await p.page.getByText('有 1 處內容不一樣，挑一個留下來').waitFor()
+    expect(await p.page.getByRole('radio', { name: /^三樓倉庫/ }).isChecked()).toBe(true)
+    await p.click(p.page.getByRole('button', { name: '拆開', exact: true }))
     await p.page.getByText('整理好了，多了「設備」').waitFor()
     await p.click(p.page.locator('.sidebar').getByText('設備', { exact: true }))
     await p.click(p.page.getByRole('grid', { name: '設備' }).getByRole('gridcell', { name: '三樓倉庫' })); await p.type('五樓機房'); await p.press('Enter')
-    // 每一筆借用紀錄都跟著變，拆開前的修改不能再復原。
+    // 每一筆借用紀錄都跟著變。
     await p.page.locator('.sidebar').getByText('借用紀錄', { exact: true }).click()
     await expect.poll(() => p.page.getByRole('gridcell', { name: '五樓機房' }).count()).toBe(3)
-    expect(await p.page.getByRole('button', { name: '↶ 復原' }).isDisabled()).toBe(true)
     // 接著在關係圖上再連起兩張表。
     await p.page.getByRole('button', { name: '資料庫選項' }).click(); await p.page.getByRole('button', { name: /^表格之間的關係/ }).click()
     await p.page.getByText('每一筆「借用紀錄」挑一筆「設備」').waitFor()
@@ -117,6 +116,66 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByLabel(/哪一張表的每一筆/).selectOption('設備'); await p.page.getByLabel(/從哪一張表/).selectOption('客戶')
     await p.page.getByRole('button', { name: '連起來' }).click()
     await p.page.getByText('每一筆「設備」挑一筆「客戶」').first().waitFor()
+  },
+  async 挑對的留下來(p) {
+    await p.click(p.page.locator('.sidebar').getByText('叫修紀錄', { exact: true }))
+    await p.click('看看會變怎樣')
+    await p.page.getByText('處內容不一樣，挑一個留下來').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-split.png` })
+    await p.click(p.page.getByRole('radio', { name: /^02-2111-9999/ }))
+    await p.click(p.page.locator('fieldset', { hasText: '0912-000-444' }).getByRole('radio', { name: /^都留著/ }))
+    await p.click(p.page.getByRole('radio', { name: /^黃小姐/ }))
+    await p.click(p.page.locator('fieldset', { hasText: '02-2777-8880' }).getByRole('radio', { name: '都不對，自己打' }))
+    expect(await p.page.getByRole('button', { name: '就這樣整理' }).isDisabled()).toBe(true)
+    await p.type('02-2777-8881')
+    // 下面的樣子跟著挑的變。
+    for (const text of ['02-2111-9999', '02-2333-4444、0912-000-444', '黃小姐', '02-2777-8881']) await p.page.locator('.split-result mark', { hasText: text }).waitFor()
+    if (process.env.SHOT) { await p.page.locator('.split-result mark').last().scrollIntoViewIfNeeded(); await p.page.screenshot({ path: `${process.env.SHOT}-after.png` }); await p.page.setViewportSize({ width: 390, height: 760 }); await p.page.screenshot({ path: `${process.env.SHOT}-phone.png` }); await p.page.setViewportSize({ width: 1200, height: 760 }) }
+    await p.click('就這樣整理')
+    await p.page.getByText('整理好了，多了「廠商」').waitFor()
+  },
+  async 拆開後反悔(p) {
+    await p.click(p.page.locator('.sidebar').getByText('叫修紀錄', { exact: true }))
+    await p.click('看看會變怎樣'); await p.click('就這樣整理')
+    await p.page.getByText('整理好了，多了「廠商」').waitFor()
+    // 先看過新的表，回來還是可以整次復原。
+    await p.click(p.page.locator('.sidebar').getByText('廠商', { exact: true })); await p.page.getByRole('columnheader', { name: '叫修日期' }).waitFor({ state: 'detached' })
+    await p.click(p.page.locator('.sidebar').getByText('叫修紀錄', { exact: true }))
+    await p.click(p.page.getByRole('button', { name: '↶ 復原' }))
+    await p.page.getByText('已復原：變回一張表').waitFor()
+    await p.page.getByRole('gridcell', { name: '02-2111-9999' }).waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-unsplit.png` })
+  },
+  async 含稅再算一次(p) {
+    await p.click(p.page.locator('.sidebar').getByText('採購', { exact: true }))
+    await p.click('＋ 新增欄位'); await p.type('含稅')
+    await p.page.getByLabel('類型').selectOption('自動計算（用同一筆的其他欄位算）')
+    await p.page.getByLabel('從哪個欄位開始算').selectOption('小計')
+    await p.page.getByLabel('第 1 步怎麼算').selectOption('*')
+    await p.page.getByLabel('第 1 步用什麼算').selectOption('')
+    await p.page.getByLabel('固定的數字').fill('1.05')
+    await p.page.getByText('＝ 小計 × 1.05').waitFor()
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByRole('gridcell', { name: '5,040' }).waitFor()
+    // 改裡面的算式，外面的跟著重算，欄位都留在原位。
+    await p.click(p.page.getByRole('columnheader', { name: '小計' }).getByRole('button', { name: '小計' }))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-formula.png` })
+    await p.click('修改怎麼算、名稱')
+    await p.click('＋ 再算一步')
+    await p.page.getByLabel('第 2 步用什麼算').selectOption('運費')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-formula2.png` })
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByRole('gridcell', { name: '5,145' }).waitFor()
+    const heads = await p.page.getByRole('columnheader').allInnerTexts()
+    expect(['運費', '小計', '備註', '含稅'].map((n) => heads.findIndex((h) => h.includes(n))).every((x, i, all) => !i || x > all[i - 1]!)).toBe(true)
+  },
+  async 手機找畫面(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.click(p.page.getByRole('button', { name: /^還有 \d+ 個/ }))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-tabs.png` })
+    await p.click(p.page.locator('.more-tabs .popover').getByText('快到期的'))
+    await p.page.getByText('共 3 筆').waitFor(); p.answer = '3 筆'
+
   },
   async 廠商換電話(p) {
     await p.click('＋ 匯入 Excel 或 CSV'); await p.upload('叫修紀錄.csv', TASKS.find((t) => t.id === '廠商換電話')!.files!['叫修紀錄.csv']!)
@@ -3145,7 +3204,9 @@ test('手機上新增表格、邀請同事與畫面標籤都放得下；電腦�
     expect(at.x + at.width).toBeLessThan(390)
     await page.keyboard.press('Escape')
     await page.locator('.sidebar').getByText('專案', { exact: true }).click()
-    await page.locator('.views').getByText('還沒開始的').click()
+    // 右邊還有幾個要說出來，按了就列出來挑。
+    await page.getByRole('button', { name: /^還有 \d+ 個/ }).click()
+    await page.locator('.more-tabs .popover').getByText('還沒開始的').click()
     await page.locator('.views').waitFor()
     await shot('m-views')
     await expect.poll(async () => (await page.locator('.views').boundingBox())?.height ?? 999).toBeLessThan(60)
