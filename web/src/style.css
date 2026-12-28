@@ -167,7 +167,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 }
 .grid th[data-field] { scroll-margin-right: 86px; }
 /* 用方向鍵移到最右邊時，不要被固定的「新增欄位」蓋住。 */
-@media (min-width: 700px) { .grid:has(th.add button) td[data-cell] { scroll-margin-right: 112px; } }
+@media (min-width: 700px) { .grid:has(th.add button) :is(td[data-cell], th[data-field]) { scroll-margin-right: 112px; } }
 .doubts { display: grid; gap: 6px; } .doubts p { margin: 0; } fieldset.plain { margin: 0; padding: 0; border: 0; min-width: 0; }
 .grid th .passed { position: absolute; z-index: 2; right: 3px; top: 5px; width: auto; height: 25px; padding: 0 7px; border: 1px solid var(--accent); border-radius: 13px; background: var(--bg); color: var(--accent); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .grid th.add button { justify-content: center; padding: 0; color: var(--muted); font-size: 12.5px; }

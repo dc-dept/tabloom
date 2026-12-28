@@ -55,14 +55,19 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
     .filter((f) => canConnect(f) && (f.name === table.name || (f.name === table.labelField && !(f.name === t.labelField && /^(名稱|姓名|標題|name)$/i.test(f.name)))))
     .map((f) => ({ table: t.name, link: f.name }))))
   const sources = [...incoming, ...joinable]
-  const usual = (s: { table: string; link: string }) => usualRollup(table, tables.find((t) => t.name === s.table)!, s.link, /金額|費|總額|合計|多少錢/.test(name))
+  // 名稱寫了「今年時數」，就是要加總時數、只算今年的。
+  const usual = (s: { table: string; link: string }) => {
+    const from = tables.find((t) => t.name === s.table)!, found = usualRollup(table, from, s.link, /金額|費|總額|合計|多少錢|時數|工時|小時/.test(name))
+    const value = ROLLUP_PERIODS.find((p) => name.includes(p)), day = value && happened(from.fields.filter((f) => !isBorrowed(f)))
+    return day ? { ...found, rollup: { ...found.rollup, during: { field: day.name, value, timeZone: clock().timeZone } } } : found
+  }
   const [pickedRollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
   const rollup = pickedRollup ?? (sources[0] ? usual(sources[0]).rollup : null)
   const joining = !!rollup && joinable.some((j) => j.table === rollup.table && j.link === rollup.link) ? rollup : null
   const operands = usable(table)
   // 名稱正好是某張表裡的東西時，先當成從那裡挑，並問他要不要。
   const listed = field ? undefined : tableNamed(name, tables)
-  const counts = !field && sources.length > 0 && /^(剩|現有|目前)|庫存|[幾多]少?(次|筆|個|件|張|份|台|位)|次數$|筆數$/.test(name)
+  const counts = !field && sources.length > 0 && /^(剩|現有|目前)|庫存|[幾多]少?(次|筆|個|件|張|份|台|位)|次數$|筆數$|時數$|工時$/.test(name)
   // 名稱只是像的時候也問，但不先選好。
   const asked = listed ?? (field || kindFromName(name.trim()) !== 'text' ? undefined : tableLike(name, tables))
   // 「4月」接在 1月、2月、3月後面；看不出來的（例如多一間門市）讓他自己勾。

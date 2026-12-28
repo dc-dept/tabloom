@@ -600,7 +600,12 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       return true
     } catch (e) { fail(new Error(`沒有儲存：${(e as Error).message}`)); return false }
   }
-  const change = (next: ViewConfig) => { setDraft(next); setOffset(0) }
+  const change = (next: ViewConfig) => {
+    setDraft(next)
+    setOffset(0)
+    // 分組多半是想知道每組多少錢，不必再自己勾加總。
+    if (next.group && !config.group) sumUp()
+  }
   const [gone, setGone] = useState<Gone[]>([])
   const conditions = JSON.stringify(config.filters)
   useEffect(() => {
@@ -739,7 +744,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     setNotice(null)
     if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
-    else if (action.type === 'group') { setSearch(''); change({ ...config, group: action.field, subgroup: undefined, folded: true }); sumUp(); setTool('group') }
+    else if (action.type === 'group') { setSearch(''); change({ ...config, group: action.field, subgroup: undefined, folded: true }); setTool('group') }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
     else if (action.type === 'askPeople') setModal({ type: 'askPeople' })
     else if (action.type === 'check') setModal({ type: 'check' })
@@ -995,7 +1000,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               onChangeAll={table.can.update && table.primaryKey && total > 0 && total <= MAX_CHANGES ? (field) => { everyRow().then((rows) => setModal({ type: 'bulk', rows, field })).catch(fail) } : null}
               onReplace={!only && table.can.update && table.primaryKey ? (field) => setModal({ type: 'replace', field }) : null}
               onFilter={(f) => { change({ ...config, filters: [...config.filters.filter((x) => x.field !== f.name), newFilter(f)] }); setTool('filter') }}
-              onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); sumUp(); setTool('group') }}
+              onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); setTool('group') }}
               onConnect={table.can.alter && tables.some((t) => t !== table && t.primaryKey && t.labelField) ? (field) => setModal({ type: 'field', field, connect: { to: '' } }) : null}
               onRelease={table.can.alter ? (field) => setModal({ type: 'field', field, connect: { to: '', typed: true } }) : null}
               onSplit={splittable ? (field) => setModal({ type: 'split', field }) : null}

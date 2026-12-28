@@ -541,7 +541,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
                   <span className="caret" aria-hidden>▾</span>
                 </button>
                 {c === frozenTo && passed.length > 0 && (
-                  <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })}>◂ 左邊還有 {passed.length} 欄</button>
+                  <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })} aria-label={`左邊還有 ${passed.length} 欄，回到最左邊`}>◂ {passed.length} 欄</button>
                 )}
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
