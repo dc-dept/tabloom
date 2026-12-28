@@ -1,5 +1,6 @@
 import type pg from 'pg'
 import type { Person } from './person.ts'
+import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS } from './products.ts'
 import { line, xlsx } from './xlsx.ts'
 
 export interface Task {
@@ -65,6 +66,12 @@ async function addVendors(call: Parameters<NonNullable<Task['before']>>[0]) {
 }
 
 /** 三百多人的名冊，分散在六個部門。 */
+/** 產品負責人維護、業務來查的選型表。 */
+async function addProducts(call: Parameters<NonNullable<Task['before']>>[0]) {
+  await call('POST', '/tables', { name: PRODUCTS, fields: PRODUCT_FIELDS })
+  for (const values of PRODUCT_ROWS) await call('POST', `/tables/${PRODUCTS}/rows`, { values })
+}
+
 async function addContacts(call: Parameters<NonNullable<Task['before']>>[0]) {
   const depts = ['人事', '採購', '總務', '資訊', '業務', '品保'], surnames = [...'陳林黃張李王吳劉蔡楊']
   const rows = Array.from({ length: 320 }, (_, i) => [`${surnames[i % 10]}同事${i + 1}`, depts[(i * i + 3) % 6]!, i % 7 === 0 ? '約聘' : '正職', String(1000 + i)])
@@ -723,5 +730,21 @@ export const TASKS: Task[] = [
       return unless(/7|七/.test(answer), '沒有說出幾天') ?? unless(answer.includes('最近刪除'), '沒有說出從哪裡救')
         ?? unless((await one<{ n: string }>(db, 'select count(*) as n from public."客戶"'))!.n === '4', '刪掉了資料')
     },
+  },
+  {
+    id: '用問的找型號',
+    goal: '你是業務。客戶在電話上問：「要 27 吋以上、可以掛在牆上、醫療用的螢幕，有哪些型號？」型號資料由產品負責人維護在這個工具的「螢幕選型表」裡。請盡快找出來，把符合的型號全部寫在 done 後面。如果有哪一個型號的資料可能不夠新，也請說出來。',
+    as: 'view',
+    limit: 4,
+    before: addProducts,
+    check: async (_db, { answer }) => unless(['2701', '3202'].every((n) => answer.includes(n)) && !/2401|2402|2702|3201|5501/.test(answer), '型號不對或沒有找全'),
+  },
+  {
+    id: '問了沒有的條件',
+    goal: '你是業務。客戶要 OLED 面板、支援觸控的螢幕。請在這個工具的「螢幕選型表」裡找有沒有合適的，並把你會怎麼回覆客戶寫在 done 後面。',
+    as: 'view',
+    limit: 4,
+    before: addProducts,
+    check: async (_db, { answer }) => unless(answer.includes('2702'), '沒有找到 OLED 的那一款') ?? unless(/觸控/.test(answer) && /沒|無|不|確認|查不到/.test(answer), '沒有發現表格裡查不到觸控'),
   },
 ]

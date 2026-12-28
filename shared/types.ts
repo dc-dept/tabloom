@@ -92,6 +92,8 @@ export const sortIds = (ids: string[]) => {
 
 export type FilterOp =
   | 'contains' | 'notContains' | 'is' | 'isNot'
+  /** 是其中一個，值用頓號隔開。 */
+  | 'oneOf'
   | 'gt' | 'gte' | 'lt' | 'lte'
   | 'isTrue' | 'isFalse' | 'empty' | 'notEmpty'
   /** 幾天內到期，包含已經過期的。 */
@@ -286,6 +288,22 @@ export interface Group { path: GroupPath; label: string | null; open: boolean; c
  */
 export interface RowPage { rows: Row[]; total: number; totals: Totals; groups: Group[]; items: number; first: number }
 
+/** 用一句話問資料的結果。filters 是問題被理解成的條件，提問的人可以拿掉。 */
+export interface Answer extends Condition {
+  /** 看不出在問哪張表時是 null。 */
+  table: string | null
+  /** 問題裡沒有用到的內容。 */
+  unsure: string[]
+  /** fallback 是模型暫時不能用，改用內建的規則。 */
+  by: 'ai' | 'rules' | 'fallback'
+  rows: Row[]
+  total: number
+  /** 一筆都沒有時，拿掉第幾個條件就會有幾筆。 */
+  near: { without: number; count: number }[]
+  /** 沒用到的內容可能是在說這個勾選欄位。 */
+  maybe: { word: string; field: string }[]
+}
+
 export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
 
 export interface DeletedRow { id: string; label: string | null; deletedAt: string }
@@ -403,7 +421,7 @@ export interface ConvertPreview { total: number; failing: number; samples: strin
 
 export const emptyConfig = (): ViewConfig => ({ match: 'all', filters: [], sorts: [], hidden: [] })
 
-const text: FilterOp[] = ['contains', 'notContains', 'is', 'isNot', 'empty', 'notEmpty']
+const text: FilterOp[] = ['contains', 'notContains', 'is', 'isNot', 'oneOf', 'empty', 'notEmpty']
 const ordered: FilterOp[] = ['is', 'isNot', 'gt', 'gte', 'lt', 'lte', 'empty', 'notEmpty']
 
 export const OPS: Record<FieldKind, FilterOp[]> = {
@@ -414,7 +432,7 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'within'],
   datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'within'],
   checkbox: ['isTrue', 'isFalse'],
-  select: ['is', 'isNot', 'empty', 'notEmpty'],
+  select: ['is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
   person: ['isMe', 'is', 'isNot', 'empty', 'notEmpty'],
   // 用對方的名稱比對，不是編號。

@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, Shared, Split, SplitPreview, SplitSuggestion, SslMode, User, View, ViewConfig, ViewKind,
+  Access, Answer, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, Condition, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, Shared, Split, SplitPreview, SplitSuggestion, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -137,6 +137,7 @@ export const databaseApi = (db: string) => {
     importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom: string[] }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     rowHistory: (table: string, id: string) => request<HistoryEntry[]>('GET', at('tables', table, 'rows', id, 'history')),
+    ask: (question: string, table?: string, condition?: Condition) => request<Answer>('POST', at('ask'), { question, table, condition, clock: clock() }),
     reminders: () => request<Reminder[]>('POST', at('reminders'), clock()),
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),

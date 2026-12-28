@@ -6,6 +6,7 @@ import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { canArrange, MAX_CHANGES, ruleFields } from '../shared/types.ts'
 import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Split, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
@@ -98,10 +99,12 @@ export interface AppOptions {
   trustProxy?: boolean
   /** 用公司帳號登入；null 表示只用 tabloom 的密碼。 */
   oidc?: OidcOptions | null
+  /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
+  ai?: AiOptions | null
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, ai = null, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   await ensureSettings(pool)
@@ -727,6 +730,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req) => {
       const { target, cat } = await load(req)
       return rows.linkChoices(target, cat, cat.table(req.params.table), req.query.search ?? '')
+    })
+
+  // ---- 用一句話問資料，只會讀取 ----
+
+  app.post<Params & { Body: AskRequest }>('/api/databases/:db/ask',
+    { schema: { body: object({ question: { type: 'string', maxLength: 500 }, table: name, condition: object({ match, filters }, ['match', 'filters']), clock }, ['question']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return ask(target, cat, req.body, viewer(req, req.body.clock), ai)
     })
 
   app.post<Params & { Body: Clock }>('/api/databases/:db/reminders', { schema: { body: clock } }, async (req) => {

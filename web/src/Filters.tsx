@@ -6,7 +6,7 @@ export const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS
 
 /** 天數和日期不能互用，換條件時重新開始。 */
 const changeOp = (f: Filter, op: FilterOp): Filter =>
-  op === 'within' ? { ...f, op, value: '7' } : f.op === 'within' ? { field: f.field, op } : { ...f, op }
+  op === 'within' ? { ...f, op, value: '7' } : f.op === 'within' || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
 
 /** 一組條件。who 有值時是替別人設定範圍：「是我自己」指的是他，也不能用每天會變的條件。 */
 export function Filters({ text, fields, value: { match, filters }, who, onChange }: {
@@ -41,7 +41,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
             {opNeedsValue(f.op) ? (
               // 連結是用名稱篩選，所以輸入文字就好。
               <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
-                autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
+                autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
                 value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />
             ) : <span />}
             <button type="button" className="icon" aria-label="移除條件" onClick={() => set(filters.toSpliced(i, 1))}>✕</button>

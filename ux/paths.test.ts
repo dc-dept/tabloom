@@ -604,6 +604,17 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('改錯了、刪錯了')
     p.answer = (await p.page.locator('.help details[open]').textContent())!
   },
+  async 用問的找型號(p) {
+    await p.click('問問看'); await p.type('27 吋以上、可以掛在牆上、醫療用的有哪些'); await p.press('Enter')
+    await p.click(p.page.getByRole('button', { name: '「掛在牆上」是指「是否可壁掛：是」嗎？' }))
+    await p.page.getByRole('heading', { name: '找到 2 筆' }).waitFor()
+    p.answer = await p.page.locator('.ask-body ul').innerText()
+  },
+  async 問了沒有的條件(p) {
+    await p.click('問問看'); await p.type('OLED 面板、支援觸控的螢幕'); await p.press('Enter')
+    await p.page.getByRole('heading', { name: '符合其他條件的有 1 筆' }).waitFor()
+    p.answer = await p.page.locator('.ask-body').innerText()
+  },
 }
 
 let browser: Browser
@@ -732,6 +743,36 @@ test('在表格上直接貼上沒有標題的清單：帶到比對畫面，並�
   }
 })
 
+test('問問看：看得出資料多久沒確認，拿掉條件、看一筆再回來、帶著條件打開表格', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await TASKS.find((t) => t.id === '用問的找型號')!.before!(world.call)
+  const page = await world.open(browser, { as: 'view' })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '問問看', exact: true }).click()
+    await page.getByLabel('想問什麼').fill('OLED 的醫療螢幕')
+    await page.keyboard.press('Enter')
+    await page.getByText('沒有完全符合的資料').waitFor()
+    await page.getByRole('button', { name: /^不管「面板 是 OLED」：3 筆/ }).click()
+    await page.getByRole('heading', { name: '找到 3 筆' }).waitFor()
+    // 只有半年前確認過的那一筆要提醒，並說出要問誰。
+    expect(await page.locator('.ask-old').allTextContents()).toEqual(['已經 210 天沒有確認，回覆前先問「示範 PM 乙」。'])
+    await page.getByRole('button', { name: 'DEMO-2703' }).click()
+    await page.locator('.panel').getByText('示範 PM 乙').waitFor()
+    await page.getByRole('button', { name: '問問看', exact: true }).click()
+    await page.getByRole('heading', { name: '找到 3 筆' }).waitFor()
+    await page.getByRole('button', { name: '在表格裡看' }).click()
+    await page.getByRole('heading', { name: '螢幕選型表' }).waitFor()
+    await page.getByText('共 3 筆').waitFor()
+  } catch (e) {
+    await page.screenshot({ path: '/tmp/tabloom-ux-ask.png' })
+    throw e
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 // 說明寫了什麼，畫面上就要找得到；改了按鈕而忘了改說明時會在這裡失敗。
 for (const as of ['view', 'edit', undefined] as const) {
   for (const phone of [false, true]) {
@@ -766,10 +807,10 @@ for (const as of ['view', 'edit', undefined] as const) {
             expect(await guide.locator('li').first().isVisible()).toBe(true)
             if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-point-${as ?? 'owner'}${phone ? '-phone' : ''}-${i}.png` })
           } else {
-            const opened = page.locator('dialog[open], .paste, .relations')
+            const opened = page.locator('dialog[open], .paste, .relations, .ask:not([hidden])')
             await opened.first().waitFor()
             if (await page.locator('dialog[open]').count()) await page.keyboard.press('Escape')
-            else await page.getByRole('button', { name: /^(取消|關閉)$/ }).click()
+            else await page.getByRole('button', { name: /^(取消|關閉|關閉問問看)$/ }).click()
             await opened.first().waitFor({ state: 'detached' })
           }
         }

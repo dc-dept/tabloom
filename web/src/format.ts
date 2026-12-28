@@ -21,7 +21,7 @@ export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'm
 export const sortLabel = (kind: FieldKind, desc: boolean) => (kind === 'date' || kind === 'datetime' ? desc ? '從晚到早' : '從早到晚' : desc ? '由大到小' : '由小到大')
 
 const TEXT_OPS: Record<FilterOp, string> = {
-  contains: '包含', notContains: '不包含', is: '是', isNot: '不是',
+  contains: '包含', notContains: '不包含', is: '是', isNot: '不是', oneOf: '是其中一個（用、隔開）',
   gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於',
   isTrue: '已勾選', isFalse: '未勾選', empty: '是空白', notEmpty: '不是空白',
   within: '幾天內到期（含已過期）', isMe: '是我自己',

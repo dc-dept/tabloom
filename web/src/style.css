@@ -559,3 +559,34 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 760px) {
   .tidy li { display: grid; justify-items: start; }
 }
+
+/* 問問看 */
+.ask[hidden] { display: none; }
+.ask:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.ask .table-head { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.ask-close { margin-left: auto; }
+.ask form { display: flex; gap: 8px; max-width: 760px; margin-top: 10px; }
+.ask form input { min-width: 0; padding: 9px 12px; }
+.ask-body { flex: 1; display: grid; align-content: start; gap: 12px; min-height: 0; overflow: auto; padding: 14px 18px 24px; }
+.ask-body > * { max-width: 980px; min-width: 0; }
+.ask-examples, .ask-none { display: grid; justify-items: start; gap: 8px; }
+.ask-examples button, .ask-none button { max-width: 100%; white-space: normal; text-align: left; }
+.ask-how { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ask-table { display: flex; align-items: center; gap: 8px; color: var(--muted); white-space: nowrap; }
+.ask-table select { width: auto; max-width: 15em; color: var(--text); }
+.ask-filter { max-width: 100%; border-color: transparent; border-radius: 99px; background: var(--accent-soft); color: var(--accent); white-space: normal; }
+.ask-found { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.ask-body ul { display: grid; gap: 10px; }
+.ask-row { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.ask-row h3 { font-size: 16px; color: var(--text); overflow-wrap: anywhere; }
+.ask-row h3 button { font-weight: 600; white-space: normal; text-align: left; }
+.ask-row dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; margin: 6px 0 0; }
+.ask-row dt { color: var(--muted); font-size: 12px; }
+.ask-row dd { margin: 0; overflow-wrap: anywhere; }
+.ask-row dd .ellipsis { white-space: normal; }
+.ask-row [data-asked=true] dt { color: var(--accent); font-weight: 600; }
+.ask-old { margin-top: 8px; padding: 5px 10px; border-radius: 6px; background: var(--warn-soft); }
+@media (max-width: 699px) { .ask-row dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ask form input { font-size: 16px; } }
+.ask-button { padding: 7px 10px; border-color: transparent; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.ask-button[aria-current] { border-color: var(--accent); }
+.ask-body .notice button { display: block; max-width: 100%; margin-top: 8px; white-space: normal; text-align: left; }
