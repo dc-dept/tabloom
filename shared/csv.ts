@@ -122,6 +122,8 @@ export function guessKind(values: string[], name = ''): EditableKind {
   const filled = written.filter((v) => !isNothing(v))
   if (filled.length > 0) {
     const label = name.trim()
+    // 打卡機的 0830、1730。
+    if (/上班|下班|簽到|簽退|打卡|時間$/.test(label) && filled.every((v) => /^([01]\d|2[0-3])[0-5]\d$/.test(v))) return 'text'
     const code = CODE_NAME.test(label)
     // 名稱說是日期，內容也全部看得懂，才把 1130501 當成日期。
     // 大多是 115/1/30，偶爾寫成 1150130，也是日期。
