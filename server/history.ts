@@ -91,9 +91,11 @@ export class RowHistory {
         `select l.${pk}::text as id, ${labelOf(linked!, 'l')} as label from ${cat.ref(linked!)} l where l.${pk}::text = any($1)`,
         [changes.flatMap((c) => [c.before, c.after]).filter((v) => v !== null).flatMap((v) => (f.via ? splitMulti(v) : String(v)))])
       const labels = Object.fromEntries(found.map((r) => [r.id, r.label]))
-      for (const c of changes) c.labels = labels
+      // 連到好幾筆時，看不到或已經刪除的不列出來；編號也不透露。
+      const known = (v: CellValue) => (f.via ? splitMulti(v).filter((x) => x in labels).join('\n') || null : v)
+      for (const c of changes) Object.assign(c, { labels, before: known(c.before), after: known(c.after) })
     }
-    return entries
+    return entries.map((e) => ({ ...e, changes: e.changes.filter((c) => c.before !== c.after) })).filter((e) => e.action !== 'update' || e.changes.length)
   }
 
   #open(payload: Buffer, database: string): Change[] {

@@ -704,12 +704,37 @@ test('看不到的連結不會被別人的修改刪掉', async () => {
 
   const seen = async () => (await ok<RowPage>('POST', url('tables', '專案', 'query'), all, fay)).rows[0]!.labels['參與的人']
   expect(await seen()).toBe('Amy')
+  // 用對方的資料庫帳號直接查，也看不到另一邊被限制的配對，連編號都沒有。
+  const { rows: [{ username: role }] } = await pool.query('select username from tabloom.members where user_id = $1 and database_id = $2', [userId, db])
+  const direct = async (sql: string) => {
+    const tx = await pool.connect()
+    try {
+      await tx.query(`begin; grant "${role}" to current_user with inherit false, set true; set local role "${role}"`)
+      return (await tx.query(sql)).rows
+    } finally { await tx.query('rollback'); tx.release() }
+  }
+  const pairs = `select "成員"::text as id from ${SCHEMA}."專案的參與的人" order by 1`
+  expect(await direct(pairs)).toEqual([{ id: amy.id }])
+  await expect(direct(`insert into ${SCHEMA}."專案的參與的人" values (${a.id}, ${ben.id})`)).rejects.toThrow()
+  // 之後才新增的欄位也一樣。
+  await ok('POST', url('tables', '專案', 'fields'), { name: '顧問', kind: 'links', linkTable: '成員' })
+  await change('專案', { update: [{ id: a.id!, values: { 顧問: `${amy.id}\n${ben.id}` } }] })
+  expect(await direct(pairs.replace('參與的人', '顧問'))).toEqual([{ id: amy.id }])
+  // 配對保留不完整，所以不能說刪除後救得回來。
+  expect((await tables(fay)).find((t) => t.name === '專案')!.restorable).toBe(false)
+  await change('專案', { update: [{ id: a.id!, values: { 顧問: ben.id! } }] })
+  const past = await ok('GET', url('tables', '專案', 'rows', a.id!, 'history'), undefined, fay)
+  expect(past.flatMap((e: any) => e.changes).map((c: any) => [c.before, c.after])).toEqual([[amy.id, null], [null, amy.id]])
   await ok('POST', url('tables', '專案', 'changes'), { update: [{ id: a.id!, values: { 參與的人: carl.id! } }] }, fay)
   expect(await seen()).toBe('Carl')
   expect((await query('專案')).rows[0]!.labels['參與的人']).toBe('Ben\nCarl')
   expect((await send('POST', url('tables', '專案', 'changes'), { update: [{ id: a.id!, values: { 參與的人: ben.id! } }] }, fay)).status).toBe(409)
   expect((await send('PATCH', url('tables', '專案', 'fields', '參與的人'), { name: 'x' }, fay)).status).toBe(403)
 
+  // 取消限制後恢復原狀。
+  await ok('PUT', url('members', userId, 'limits', '成員'), { match: 'all', filters: [] })
+  expect((await direct(pairs)).length).toBe(2)
+  expect((await pool.query(`select from pg_policies where schemaname = '${SCHEMA}'`)).rowCount).toBe(0)
   await ok('PATCH', url('members', userId), { access: 'view' })
   expect((await send('POST', url('tables', '專案', 'changes'), { update: [{ id: a.id!, values: { 參與的人: null } }] }, fay)).status).toBe(403)
   await ok('DELETE', url('members', userId))

@@ -53,7 +53,10 @@ const COLUMNS = `
          has_table_privilege(c.oid, 'select') and has_table_privilege(c.oid, 'insert') and not exists (
            select from pg_constraint r where r.confrelid = c.oid and r.contype = 'f'
               -- tabloom 自己的配對會一起保留。
-              and not exists (select from pg_class j where j.oid = r.conrelid and j.relnamespace = c.relnamespace and j.relname = any($2) and has_table_privilege(j.oid, 'select'))
+              and not exists (select from pg_class j where j.oid = r.conrelid and j.relnamespace = c.relnamespace and j.relname = any($2) and has_table_privilege(j.oid, 'select')
+                -- 對方那張表有些看不到，配對就保留不完整。
+                and not exists (select from pg_constraint o join pg_policy p on p.polrelid = o.confrelid and not p.polpermissive
+                                 where o.conrelid = j.oid and o.contype = 'f' and o.oid <> r.oid and (select oid from pg_roles where rolname = current_user) = any(p.polroles)))
               and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
               -- 連過來的資料有些看不到，就沒辦法把連結接回去。
               or exists (select from pg_policy p where p.polrelid = r.conrelid and not p.polpermissive
