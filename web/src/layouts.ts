@@ -10,8 +10,8 @@ import { Timeline } from './Timeline.tsx'
 /** 新增一種檢視時，在這裡登記就會出現在選單裡。 */
 export const LAYOUTS: Partial<Record<ViewKind, Layout>> = {
   chart: {
-    label: '圖表', hint: '畫成長條、折線或圓餅，看每一類有幾筆、合計多少', summary: true, paper: 'portrait', by: '依哪個欄位分類',
-    kinds: ['select', 'person', 'link', 'date', 'datetime', 'checkbox', 'text', 'number'], component: Chart,
+    label: '圖表', hint: '長條、折線、圓餅，或像 Excel 樞紐分析的交叉表，看每一類有幾筆、合計多少', summary: true, by: '依哪個欄位分類',
+    kinds: ['select', 'person', 'link', 'date', 'datetime', 'checkbox', 'text', 'number'], paper: 'portrait', component: Chart,
   },
   overview: { label: '報告', hint: '把數字、圖和清單放在同一頁，打開就是最新的，也能印出來或存成 PDF', kinds: [], by: '', free: '', page: true, component: Overview },
   kanban: {

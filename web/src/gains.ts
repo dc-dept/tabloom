@@ -48,7 +48,7 @@ export function gainsOf(table: Table, owner: boolean): Gain[] {
   const status = fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name))
   const dates = fields.filter((f) => f.kind === 'date' || f.kind === 'datetime'), money = fields.find((f) => isMoney(f) && !f.primaryKey)
   const start = dates.find((f) => STARTS.test(f.name)), who = fields.find((f) => ['person', 'select', 'link'].includes(f.kind) && WHO.test(f.name))
-  const spans = start && dates.some((f) => f !== start && ENDS.test(f.name))
+  const last = start && dates.find((f) => f !== start && ENDS.test(f.name)), spans = !!last
   const picture = fields.find((f) => (f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name))
   const sort = pick(fields.filter((f) => f.kind === 'select' || (f.kind === 'text' && /類別|部門|分類|單位|地點/.test(f.name))), /類別|部門|分類/)
   const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && (CODE_NAME.test(f.name) || /^e-?mail$|信箱/i.test(f.name)) && !/電話|手機|分機/.test(f.name)
@@ -61,7 +61,7 @@ export function gainsOf(table: Table, owner: boolean): Gain[] {
     picture && !has('gallery') && { text: '看照片找東西', why: '每一筆變成一張有照片的卡片，叫不出名字也找得到。', field: picture.name, action: { type: 'layout', kind: 'gallery', by: picture.name } },
     spans && can.alter && table.primaryKey && !table.rules.some((r) => r.kind === 'overlap') && { text: '同一段時間不能重複登記', why: '時段重疊時當場擋下，不用事後協調。', action: { type: 'rules', kind: 'overlap' } },
     status && !has('kanban') && { text: `把「${status.name}」變成看板`, why: '每一筆是一張卡片，拖過去就改好狀態，開會時直接看。', field: status.name, action: { type: 'layout', kind: 'kanban', by: status.name } },
-    day && !has('calendar') && { text: `用日曆看「${day.name}」`, why: '哪一天有哪些事一眼看完，拖曳就能改日期。', field: day.name, action: { type: 'layout', kind: 'calendar', by: day.name } },
+    day && !has('calendar') && { text: last ? `用日曆看「${start.name}」到「${last.name}」` : `用日曆看「${day.name}」`, why: '哪一天有哪些事一眼看完，拖曳就能改日期。', field: (last ? start : day).name, action: { type: 'layout', kind: 'calendar', by: (last ? start : day).name } },
     sort && canGroup(sort.kind) && { text: `看每個「${sort.name}」有幾筆`, why: '不必寫公式，也不必另外做統計表。', field: sort.name, action: { type: 'group', field: sort.name } },
     code && { text: `同一個「${code.name}」不會登記兩次`, why: '重複時當場擋下，不用事後對帳。', field: code.name, action: { type: 'rules', field: code } },
     canKeep(table) && !table.ask && fields.some(canBeAsked) && /名冊|名單|通訊錄|分機|同仁|員工|人員/.test(table.name) && { text: '請每個人確認自己的資料', why: '每個人只看到自己那一筆，按「都對」或說哪裡要改，你不用一個一個問。', action: { type: 'askPeople' } },

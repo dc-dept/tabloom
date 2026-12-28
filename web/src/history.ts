@@ -68,7 +68,7 @@ export function useHistory(db: string, table: string) {
     if (!change) return null
     // 失敗的那一步直接丟掉，例如欄位已經刪除，否則會一直卡在同一步。
     render((n) => n + 1)
-    const result = await api.change(table, change)
+    const result = await api.change(table, { ...change, revive: true })
     push(to, result.undo)
     render((n) => n + 1)
     return { ...result, undone: from === s.undo ? changeText(change) : '' }

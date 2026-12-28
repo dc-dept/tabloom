@@ -63,7 +63,7 @@ const look = object({
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
 const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: name }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie'] }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const rowValues = object({ values }, ['values'])
@@ -781,7 +781,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   app.post<{ Params: TableParams; Body: rows.ChartQuery & { clock?: Clock } }>('/api/databases/:db/tables/:table/chart',
-    { schema: { body: object({ match, filters, search: str, by: name, chart: object(chartParts), clock }, ['match', 'filters', 'search', 'by', 'chart']) } },
+    { schema: { body: object({ match, filters, within: filters, search: str, by: name, chart: object(chartParts), clock }, ['match', 'filters', 'search', 'by', 'chart']) } },
     async (req) => {
       const { target, cat } = await load(req)
       return rows.chart(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
@@ -798,7 +798,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const ids = list(name, MAX_CHANGES)
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES) }) } },
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' } }) } },
     async (req) => {
       const { target, cat, access } = await load(req)
       const table = cat.table(req.params.table)
@@ -810,6 +810,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
           throw new UserError(`還有你看不到的資料連到${req.body.remove.length > 1 ? '其中幾筆' : '這一筆'}，刪除會動到它們，所以不能刪除。請管理者處理。`, 409)
         }
       }
+      if (req.body.revive) await schemaOps.reviveOptions(cat, table, req.body.update?.map((u) => u.values) ?? [])
       return applyChange(target, trash, history, cat, table, req.body, owner(req))
     })
 

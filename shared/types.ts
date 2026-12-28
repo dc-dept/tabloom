@@ -180,7 +180,7 @@ export interface ViewConfig extends Arrangement {
   marks?: Mark[]
 }
 
-export type ChartShape = 'bar' | 'column' | 'line' | 'pie'
+export type ChartShape = 'bar' | 'column' | 'line' | 'pie' | 'table'
 /** 日期依多長的時間合在一起。 */
 export type Every = 'day' | 'week' | 'month' | 'year'
 /** 依 by 分組；沒有 total 就是算筆數。 */
@@ -190,8 +190,12 @@ export interface ChartConfig {
   /** 每一條再依這個欄位分成幾段。 */
   split?: string
   every?: Every
+  /** 交叉表的直欄與橫列對調。 */
+  flip?: boolean
+  /** 每月一格時，和前一年的同一個月並排。 */
+  years?: boolean
 }
-/** 時間軸從 by 開始；沒有 end 就只有一天。 */
+/** 時間軸與日曆從 by 開始；沒有 end 就只有一天。日曆只用到 end。 */
 export interface TimelineConfig {
   end?: string
   /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
@@ -436,6 +440,8 @@ export interface Change {
   remove?: string[]
   /** 最近刪除的資料的編號。 */
   restore?: string[]
+  /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
+  revive?: boolean
 }
 
 export interface ChangeResult {

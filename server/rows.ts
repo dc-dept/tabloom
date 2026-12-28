@@ -407,7 +407,7 @@ const EVERY = new Set<Every>(['day', 'week', 'month', 'year'])
 /** 一張圖最多幾組；再多也看不清楚。 */
 const MAX_KEYS = 200
 
-export type ChartQuery = Omit<Selection, 'group' | 'subgroup' | 'within' | 'picks'> & { by: string; chart: Omit<ChartConfig, 'shape'> }
+export type ChartQuery = Omit<Selection, 'group' | 'subgroup' | 'picks'> & { by: string; chart: Omit<ChartConfig, 'shape'> }
 
 /** 每一組有幾筆，或某個欄位的加總、平均。 */
 export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, viewer: Viewer): Promise<ChartData> {
@@ -417,7 +417,7 @@ export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, v
   if (split && !canGroup(split.kind)) throw new UserError(`「${split.name}」不能用來分組。`)
   const measured = total && cat.field(table, total.field)
   if (measured && !canChartTotal(measured)) throw new UserError(`「${measured.name}」不是數字，不能${total.op === 'sum' ? '加總' : '計算'}。`)
-  const { params, from } = selection(cat, table, { match: q.match, filters: q.filters, sorts: [], search: q.search }, viewer)
+  const { params, from } = selection(cat, table, { match: q.match, filters: q.filters, within: q.within, sorts: [], search: q.search }, viewer)
   const dated = by.kind === 'date' || by.kind === 'datetime'
   const key = chartKey(cat, table, by, every, params, viewer)
   const part = (name: string, f: Field, sql: string) =>

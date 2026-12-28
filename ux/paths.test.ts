@@ -335,6 +335,39 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.locator('.tile-list th').allTextContents()).toEqual(['項目', '地點', '報修日'])
     await p.page.getByText('大家看到的都是這樣').waitFor()
   },
+  async 和去年比(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('每月費用'); await p.click(p.page.getByLabel('和去年同月比'))
+    p.answer = await p.page.locator('.compared').innerText()
+    expect(p.answer).toMatch(/1 到 12 月合計 501,700，比前一年同期多 [\d,]+（\+\d+%）/)
+    // 三月的兩條各自看得到是哪些資料。
+    await p.page.getByRole('button', { name: /^3 月：2025 年 .*，2026 年 37,020$/ }).locator('[data-series="1"]').click()
+    await p.page.getByRole('complementary', { name: '「2026 年 3 月」的資料' }).getByText('7 筆').waitFor()
+    await p.click('更新「每月費用」，大家都會看到')
+    await p.page.getByText('已儲存「每月費用」').waitFor()
+  },
+  async 每月各地點花費(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('圖表', { exact: true }))
+    await p.click('每月各地點費用（交叉表）'); await p.click('建立圖表')
+    const head = p.page.locator('.cross thead th'), row = p.page.locator('.cross tbody tr').filter({ hasText: '2026/08' })
+    await row.waitFor()
+    p.answer = await row.locator('td').nth((await head.allTextContents()).indexOf('倉庫') - 1).innerText()
+  },
+  async 補交上上個月月報(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('維修月報')
+    await p.choose('整份看哪段時間', '2026 年 10 月')
+    const money = p.page.locator('.tile-number').first()
+    await expect.poll(() => money.innerText()).toMatch(/2026 年 10 月[^]*32,010[^]*比 9 月多/)
+    // 圖也只算那個月，三個地方加起來和上面的數字一樣。
+    await expect.poll(async () => (await p.page.locator('.tiles .chart').innerText()).match(/[\d,]{5,}/g)?.reduce((s, n) => s + Number(n.replaceAll(',', '')), 0)).toBe(32010)
+    p.answer = (await money.innerText()).match(/32,010/)![0]
+    await p.click('列印或存成 PDF')
+    await p.page.locator('html[data-print]').waitFor()
+    await p.print()
+    expect(p.printed[0]).toContain('維修月報：2026 年 10 月')
+  },
   async 報告設預算(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('維修月報')
@@ -434,6 +467,22 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('建立日曆')
     await p.drag(p.page.getByRole('button', { name: '門市庫存盤點' }), p.page.getByRole('listitem', { name: '2027/01/20' }))
     await p.page.getByText('已把「門市庫存盤點」改到 2027/01/20').waitFor()
+  },
+  async 畫行事曆(p) {
+    await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('日曆', { exact: true })); await p.click('建立日曆')
+    await p.click(p.page.getByRole('button', { name: '下個月' }))
+    // 搬到同一個人還有別的事的那幾天，要說出是哪一件。
+    await p.page.getByRole('button', { name: /^搬遷，/ }).dragTo(p.page.getByRole('listitem', { name: '2027/01/06' }))
+    await p.page.getByText('黃小姐這幾天還有「家具採購」').waitFor()
+    await p.page.getByRole('button', { name: '搬遷，2027/01/06 到 2027/01/08' }).waitFor()
+    await p.drag(p.page.getByRole('button', { name: /^搬遷，/ }), p.page.getByRole('listitem', { name: '2027/01/13' }))
+    await p.page.getByText('已把「搬遷」改到 2027/01/13 到 2027/01/15').waitFor()
+    await p.page.getByRole('button', { name: '搬遷，2027/01/13 到 2027/01/15' }).waitFor()
+    // 三個月排在一起時，跨月的在兩個月都看得到。
+    await p.page.getByRole('button', { name: '上個月' }).click(); await p.page.getByLabel('一次看幾個月').selectOption('3')
+    await p.page.getByRole('heading', { name: '2027 年 2 月' }).waitFor()
+    await p.page.getByRole('button', { name: /^家具採購，2026\/12\/15 到 2027\/01\/08/ }).nth(3).waitFor()
   },
   async 請同事填(p) {
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('表單', { exact: true }))
@@ -1784,6 +1833,43 @@ test('打開一筆時，正在看的欄位還在畫面上；日曆一個畫面�
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-cal.png` })
     const end = await page.getByRole('listitem', { name: '2026/12/31' }).boundingBox()
     expect(end!.y + end!.height).toBeLessThanOrEqual(840)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('好幾種寫法一次併成一種，沒人用的選項跟著拿掉，復原時一起回來', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：接手前人的清單')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  const kinds = async () => (await world.pool.query<{ v: string }>(`select distinct "類型" as v from "電腦清單" order by 1`)).rows.map((r) => r.v).toSorted()
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('電腦清單', { exact: true }).click()
+    // 筆電放在兩個樓層，位置不是跟著類型走，不該提議拆開。
+    await page.locator('[data-cell="1-1"]').waitFor()
+    await page.waitForTimeout(500)
+    expect(await page.locator('.advice').count()).toBe(0)
+    const before = await kinds()
+    await page.locator('th[data-field="類型"] button').last().click()
+    await page.getByText('把某個內容換成另一個').click()
+    await page.getByRole('checkbox', { name: /^NB/ }).check()
+    await page.getByRole('checkbox', { name: /^筆記型電腦/ }).check()
+    await page.locator('#replace-value').click()
+    await page.getByRole('heading', { name: '把某個內容全部換成另一個' }).waitFor()
+    await page.locator('.dialog .choices').getByText('筆電', { exact: true }).click()
+    await page.getByText(/以後挑選時不再出現/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-merge.png` })
+    await page.getByRole('button', { name: /^換掉 \d+ 筆/ }).click()
+    await page.getByText(/^已把 \d+ 筆的.*換成「筆電」/).waitFor()
+    expect(await kinds()).toEqual(before.filter((k) => k !== 'NB' && k !== '筆記型電腦'))
+    const options = async () => (await world.pool.query<{ o: string }>(`select options::text as o from tabloom.fields where table_name = '電腦清單' and field_name = '類型'`)).rows[0]!.o
+    expect(await options()).not.toContain('NB')
+    await page.getByRole('button', { name: /^↶ 復原/ }).click()
+    await page.getByText(/^已復原/).waitFor()
+    expect(await kinds()).toEqual(before)
+    expect(await options()).toContain('NB')
   } finally {
     await page.context().close()
     await world.close()

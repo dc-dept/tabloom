@@ -208,7 +208,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
     ...each(['客戶', '薪等', '部門', '電話', '參與', '職稱'], (f): Attempt[] => [[[t], { ...everything, group: f }], [[t], { ...everything, group: '部門', subgroup: f, folded: true, totals: { 金額: 'sum' } }], [[t], { ...everything, sorts: [{ field: f, desc: true }] }],
       [[t], { ...everything, picks: [{ field: f, key: '研發' }] }]])]),
   'POST /api/databases/:db/tables/:table/chart': () => each(TABLES, (t) => each(['客戶', '薪等', '部門', '電話', '日期', '參與'], (by) => [[[t], { match: 'all', filters: [], search: '', by, chart: {} }],
-    [[t], { match: 'all', filters: [], search: '', by, chart: { total: { op: 'max', field: '金額' }, split: '薪等' } }], [[t], { match: 'all', filters: [], search: '', by, chart: { total: { op: 'sum', field: '金額' }, split: '客戶', every: 'month' } }]])),
+    [[t], { match: 'all', filters: [], search: '', by, chart: { total: { op: 'max', field: '金額' }, split: '薪等' } }], [[t], { match: 'all', filters: [], search: '', by, chart: { total: { op: 'sum', field: '金額' }, split: '客戶', every: 'month' } }],
+    [[t], { match: 'all', filters: [], within: [{ field: by, op: 'notEmpty' }], search: '', by: '名稱', chart: {} }]])),
   'POST /api/databases/:db/tables/:table/rows': () => each(TABLES, (t) => [[[t], { values: { 名稱: '新', 部門: '研發' } }], [[t], { values: { 名稱: '新', 客戶: at.密客! } }], [[t], { values: { 名稱: '新', 參與: at.密客! } }], [[t], { values: { 名稱: '新', 薪等: at.薪資! } }], [[t], { values: { 名稱: '新' } }]]),
   // 各表的編號會重複。訂單 A 是他看得到、也可以刪的，它自己的配對會跟著消失，所以不刪它。
   'POST /api/databases/:db/tables/:table/changes': () => each(TABLES, (t) => [...each(rowsOf(), (id): Attempt[] => [[[t], { update: [{ id, values: { 名稱: 'x' } }] }], [[t], { update: [{ id, values: { 部門: '研發' } }] }], [[t], { update: [{ id, values: { 薪等: null } }] }], [[t], { update: [{ id, values: { 參與: at.密客! } }] }],
