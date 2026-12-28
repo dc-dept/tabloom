@@ -3021,6 +3021,9 @@ test('手機卡片勾選好幾筆，一次改兩欄，再看還有哪些沒做',
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('滅火器', { exact: true }).click()
+    // 還有幾筆沒做直接看得到。
+    await page.getByText('這個月還有 30 筆沒點檢。').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-left.png` })
     // 同一天點檢的日期都一樣，不是重複登記。
     await page.locator('.card').first().waitFor()
     expect(await page.getByText('要不要只記一次').count()).toBe(0)
@@ -3052,6 +3055,7 @@ test('手機卡片勾選好幾筆，一次改兩欄，再看還有哪些沒做',
     await page.locator('.popover, .ideas').getByRole('button', { name: '上次點檢' }).first().click()
     await page.getByRole('button', { name: '這個月還沒有的' }).click()
     await page.getByText('共 30 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-filter.png` })
   } finally {
     await page.context().close()
     await world.close()

@@ -1149,3 +1149,9 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 /* 內容很長時，確定的按鈕一直看得到。 */
 .dialog .actions.stay { position: sticky; bottom: 0; margin: 0 -20px -20px; padding: 12px 20px 16px; background: var(--bg); border-top: 1px solid var(--line); }
 .setup[open] { gap: 14px; }
+
+/* 手機上打開篩選時，先讓出位置給篩出來的資料；常用的時間排成一列，左右滑動。 */
+@media (max-width: 699px) {
+  main:has(.toolbar .popover) .gains { display: none; }
+  .toolbar .popover .ideas { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; } .toolbar .popover .ideas > * { flex: none; }
+}

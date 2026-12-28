@@ -57,3 +57,6 @@ export const stockOf = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) =
 /** 別張表用這一欄加出「還剩多少」時，領用的要填負的；填成正的，剩下的反而變多。 */
 export const isInOut = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => f.kind === 'number' && !f.readonly
   && stockOf(table, f, tables) !== null
+
+/** 「上次點檢」這類欄位記的是哪件事；看不出來就是空的。 */
+export const routineOf = (name: string) => /^(?:上次|上一次|前次)(?!的?日期|的?時間)(.+?)(?:的?日期|的?時間|日)?$/.exec(name)?.[1] ?? ''

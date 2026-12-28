@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { MAX_CHANGES, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
+import { MAX_CHANGES, periodRange, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined, UNIT_WORD } from './Advice.tsx'
 import { CHANGED, clock, useApi, saving, account } from './api.ts'
 import { useAiChanged, waitingText } from './ai.ts'
@@ -19,7 +19,7 @@ import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { isInOut, isTotal, moneyIn, usualRollup } from './names.ts'
+import { isInOut, isTotal, moneyIn, routineOf, usualRollup } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import type { Edit, FollowUp, Layout } from './layout.ts'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -241,6 +241,19 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   // 換了搜尋或篩選就重新選，才不會改到已經看不見的資料。
   const looking = JSON.stringify({ match, filters, search, within })
   useEffect(() => { setChecked(new Set()); setFar([]) }, [looking])
+
+  /** 每個月輪一次的工作（例如點檢），這個月還有幾筆沒做。有兩個月以前的，就不是每個月做的，不說。 */
+  const [routine, setRoutine] = useState<{ field: string; left: number } | null>(null)
+  const checking = !layout && !isForm && !view ? table.fields.find((f) => f.kind === 'date' && !f.readonly && routineOf(f.name))?.name : undefined
+  useEffect(() => {
+    if (!checking) return setRoutine(null)
+    let live = true
+    const count = async (...filters: Filter[]) => (await api.query(table.name, { match: 'all', filters: filters.map((f) => ({ ...f, field: checking })), sorts: [], search: '', offset: 0, limit: 1 })).total
+    const old = periodRange('上個月', clock().today)!.from
+    Promise.all([count({ field: checking, op: 'notDuring', value: '這個月' }), count({ field: checking, op: 'lt', value: old }), count({ field: checking, op: 'notEmpty' })])
+      .then(([left, stale, filled]) => { if (live) setRoutine(!stale && filled > 1 ? { field: checking, left } : null) }, () => {})
+    return () => { live = false }
+  }, [api, table.name, checking, version])
 
   /** 接著編的號碼：新增時先填好，漏掉的可以一次補上。只看得到部分資料的人不知道編到幾號，就不猜。 */
   const [serial, setSerial] = useState<{ field: string; code: Serial; blanks: Row[] } | null>(null)
@@ -819,6 +832,10 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
           <button className="link" onClick={() => { setFixing(null); setDraft(null) }}>先不設定，看全部資料</button></p>
       )}
       {only && <p className="banner" role="status">只列出剛新增的 {only.count} 筆，在這裡修改不會動到原本的。<button className="primary" onClick={() => { setOffset(0); setOnly(null) }}>看全部資料</button></p>}
+      {routine && !config.filters.length && !search.trim() && !tool && !checked.size && (
+        <p className="tip">{routine.left ? `這個月還有 ${routine.left.toLocaleString()} 筆沒${routineOf(routine.field)}。` : `這個月都${routineOf(routine.field)}完了。`}
+          {routine.left > 0 && <button className="link" onClick={() => change({ ...config, match: 'all', filters: [{ field: routine.field, op: 'notDuring', value: '這個月' }] })}>只看這些</button>}</p>
+      )}
       {serial && serial.blanks.length > 0 && table.can.update && !dirty && !tool && (
         <p className="tip">有 {serial.blanks.length} 筆還沒有「{serial.field}」。照登記的先後<button className="link" onClick={() => {
           const { field, code, blanks } = serial
