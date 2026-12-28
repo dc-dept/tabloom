@@ -899,8 +899,8 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .paste-table del { display: block; color: var(--muted); }
 .paste-table .long { display: block; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .paste-table .kept, .paste-table [data-idle=true] td { color: var(--muted); }
-.paste-table .ask td { background: var(--warn-soft); white-space: normal; }
-.paste-table .ask div { position: sticky; left: 11px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: min(720px, calc(100vw - 60px)); }
+.paste-table .asking td { background: var(--warn-soft); white-space: normal; }
+.paste-table .asking div { position: sticky; left: 11px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: min(720px, calc(100vw - 60px)); }
 .state { display: inline-block; padding: 1px 9px; border-radius: 99px; background: var(--panel); font-weight: 600; }
 .state:is([data-state=add], [data-state=update]) { background: var(--accent-soft); color: var(--accent); }
 .state[data-state=ask] { background: var(--warn-soft); color: var(--text); }

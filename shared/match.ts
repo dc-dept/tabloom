@@ -4,7 +4,8 @@ import { toGrid } from './book.ts'
 import { readText } from './plain.ts'
 import { FIELD, labelLike, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
 import { readMark } from './values.ts'
-import { addYears, yearNote } from './years.ts'
+import { addYears, yearNote, isPast } from './years.ts'
+import { addZeros, unlike } from './identity.ts'
 import { meaning, sameMeaning, shortFor } from './meaning.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
@@ -268,12 +269,15 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
   return map
 }
 
-/** 要放進日期欄位的整欄都沒寫年份時補上，並說出補了哪一年。 */
-export function fillYears(rows: string[][], columns: { name: string; kind?: string }[]): { rows: string[][]; notes: Note[] } {
+/** 放進既有的表以前，補上沒寫的年份與編號前面不見的 0，並說出補了什麼。old 是那一欄現在的內容。 */
+export function fillIn(rows: string[][], columns: { name: string; kind?: string; old?: string[] }[]): { rows: string[][]; notes: Note[] } {
   const notes: Note[] = []
   const others = columns.flatMap(({ kind }, i) => (kind === 'date' || kind === 'datetime' ? rows.map((r) => r[i] ?? '') : []))
-  const filled = columns.map(({ name, kind }, i) => {
-    const dated = kind === 'date' || kind === 'datetime' ? addYears(rows.map((r) => r[i] ?? ''), { others }) : null
+  const filled = columns.map(({ name, kind, old }, i) => {
+    const zeros = kind === 'text' && old ? addZeros(rows.map((r) => r[i] ?? ''), old) : null
+    if (zeros) notes.push({ text: `「${name}」有 ${zeros.count.toLocaleString()} 格少了前面的 0，已經照表裡的長度補上，例如「${zeros.example[0]}」補成「${zeros.example[1]}」。` })
+    if (zeros) return zeros.cells
+    const dated = kind === 'date' || kind === 'datetime' ? addYears(rows.map((r) => r[i] ?? ''), { others, past: isPast(name) }) : null
     if (dated) notes.push({ text: yearNote(name, dated) })
     return dated?.cells
   })
@@ -308,7 +312,8 @@ export const GOOD_FIT = 0.45
 
 // ---- 找出很像的 ----
 
-const core = (s: string) => plain(s).replace(/(股份)?有限公司$|公司$|(co)?,?ltd$|inc$/, '')
+/** 編號前面的 0 常常不見：00123 和 123、A-001 和 A-1。 */
+const core = (s: string) => plain(s).replace(/(股份)?有限公司$|公司$|(co)?,?ltd$|inc$/, '').replace(/^([a-z]*)0+(?=\d+$)/, '$1')
 
 /** 去掉任一個字以後相同，表示只差一個字。 */
 const shorter = (s: string) => Array.from(s, (_, i) => s.slice(0, i) + '\0' + s.slice(i + 1))
@@ -346,18 +351,24 @@ export interface Plan {
   target: CompareRow['matches'][number] | null
   /** 會改變的格子，是欄位的位置。 */
   changes: number[]
+  /** 判斷的欄位一樣，這幾欄卻不像同一筆，所以先問。 */
+  unlike?: string[]
 }
 
 /** accepts 表示這格雖然不符，但會先加進選項，所以照樣寫入。 */
-export function planRow(row: CompareRow, fields: Field[], key: string[], choice: Choice | undefined, accepts: (column: number) => boolean): Plan {
+export function planRow(row: CompareRow, fields: Field[], key: string[], choice: Choice | undefined, accepts: (column: number) => boolean, label?: string | null): Plan {
   const given = fields.flatMap((_, i) => ((row.bad.includes(i) ? accepts(i) : row.values[i] !== null) ? [i] : []))
   const picked = typeof choice === 'object' ? row.matches.find((m) => m.id === choice.update) : undefined
   const target = picked ?? (choice === undefined && row.exact && row.matches.length === 1 && row.repeats === null ? row.matches[0]! : null)
   // 很像的那一筆保留原本的名稱，只更新其他欄位。
   const changes = target
-    ? given.filter((i) => (row.bad.includes(i) || row.values[i] !== target.values[fields[i]!.name]) && !(key.includes(fields[i]!.name)))
+    ? given.filter((i) => (row.bad.includes(i) || row.values[i] !== target.values[fields[i]!.name]) && (row.named || !key.includes(fields[i]!.name)))
     : given
   if (choice === 'skip') return { state: 'skip', target: null, changes: [] }
+  if (target && !picked) {
+    const apart = unlike(fields, key, label, (f) => target.values[f], (i) => row.values[i])
+    if (apart.length) return { state: 'ask', target: null, changes: [], unlike: apart }
+  }
   if (target) return { state: changes.length ? 'update' : 'same', target, changes }
   if (choice === 'add') return { state: 'add', target, changes }
   if (row.repeats !== null) return { state: 'repeat', target, changes: [] }
