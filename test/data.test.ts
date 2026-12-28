@@ -233,6 +233,15 @@ test('分組統計，以及直接用連結對象的欄位', async () => {
   expect((await query(token, '訂單', { sorts: [{ field: '客戶.電話', desc: true }], fields: ['數量', '客戶.電話'] })).rows.map((r: { values: object }) => Object.values(r.values))).toEqual([['12345678901234567890', '02-2'], [3.84, '02-1'], [8, '02-1']])
   expect((await query(token, '訂單', { filters: [{ field: '客戶.顏色', op: 'empty' }] })).error).toContain('「客戶」沒有「顏色」這個欄位')
 
+  // 第一句說明查的是什麼、共幾筆、這次給了幾筆，助理才不會拿錯題目的結果，或把一頁當成全部。
+  const said = async (q: object) => { const r = await query(token, '訂單', q); expect(Object.keys(r)[0]).toBe('summary'); return r.summary }
+  expect(await said({})).toBe('「訂單」全部的資料共 3 筆。全部都列在這裡。')
+  expect(await said({ limit: 2, offset: 1, filters: [{ field: '日期', op: 'gte', value: '2026-01-01' }, { field: '數量', op: 'notEmpty' }], match: 'any' })).toBe('「訂單」裡日期從這天起：「2026-01-01」，或數量不是空白的共 3 筆。這裡只列出第 2 到 3 筆，不是全部。')
+  expect(await said({ filters: [{ field: '客戶.電話', op: 'is', value: '02-1' }], search: '螢幕' })).toBe('「訂單」裡客戶.電話是「02-1」，而且找得到「螢幕」的共 2 筆。全部都列在這裡。')
+  expect(await said({ groupBy: { field: '客戶' }, limit: 1 })).toBe('「訂單」全部的資料共 3 筆，依「客戶」分成 2 組。這裡只列出第 1 到 1 組，不是全部。')
+  expect(await said({ search: '沒有的' })).toBe('「訂單」裡找得到「沒有的」的共 0 筆。')
+  expect(await said({ offset: 9 })).toBe('「訂單」全部的資料共 3 筆。這裡沒有列出任何一筆。')
+
   // 一筆都沒有時說出是哪個名稱對不到。
   expect(await query(token, '訂單', { filters: [{ field: '客戶', op: 'is', value: '山 海' }, { field: '狀態', op: 'is', value: '完成' }] })).toMatchObject({ total: 0, hint: '「客戶」沒有「山 海」的資料，相近的有：山海。' })
   expect((await query(token, '訂單', { filters: [{ field: '品名', op: 'is', value: '鍵盤' }, { field: '狀態', op: 'is', value: '完成' }] })).hint).toBeUndefined()
