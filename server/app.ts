@@ -23,6 +23,7 @@ import { explainConnectError, explainPgError, isPgError, UserError } from './err
 import { previewFormula, saveFormula } from './formulas.ts'
 import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
+import { hostProblems } from './host.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { assignNumbers, type Numbering } from './serial.ts'
@@ -151,12 +152,14 @@ export interface AppOptions {
   oidc?: OidcOptions | null
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
+  /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
+  hostFile?: string | null
   /** 送出 Teams 訊息的方法；測試時換掉。 */
   post?: Post
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, ai = null, post, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, ai = null, hostFile = null, post, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   await ensureSettings(pool)
@@ -335,6 +338,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req) => { usage.report(req.me!.id, req.body.items); return {} })
 
   app.get('/api/usage', { preHandler: adminOnly }, async () => usage.read())
+  app.get('/api/host', { preHandler: adminOnly }, () => hostProblems(hostFile))
 
   app.post<{ Body: { text: string; screen: string; named: boolean } }>('/api/feedback',
     { schema: { body: object({ text: { type: 'string', maxLength: 2000 }, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' } }, ['text', 'screen', 'named']) } },

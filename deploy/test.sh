@@ -111,10 +111,16 @@ step '備份'
 mkdir -p "$dir-copy"
 sed -i "s#^BACKUP_COPY=.*#BACKUP_COPY='$dir-copy'#" "$dir/.env"
 refuse tabloom backup
+same "$(api admin GET /host | jq 'has("backup")')" true '備份失敗時提醒管理員'
 mount -t tmpfs tmpfs "$dir-copy"
 tabloom backup
 backup=$(find "$dir/backups" -name '*.tar' | sort | tail -1)
 cmp "$backup" "$dir-copy/$(basename "$backup")"
+same "$(api admin GET /host | jq 'has("backup")')" false '備份成功後不再提醒'
+mkdir "$work/bin"; printf '#!/bin/sh\necho Avail; echo 100\n' > "$work/bin/df"; chmod +x "$work/bin/df"
+PATH="$work/bin:$PATH" refuse tabloom backup
+same "$(find "$dir/backups" -name '*.tar' | sort | tail -1)" "$backup" '空間不夠時沒有備份'
+tabloom backup
 
 step '還原'
 api admin POST "$roster/changes" "{\"update\":[{\"id\":\"$person\",\"values\":{\"phone\":\"999\"}}]}" >/dev/null

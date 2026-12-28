@@ -93,7 +93,7 @@ sudo tabloom backup
 - **重新開機：** VM 重新開機後會自己啟動，不需要做任何事。
 - **`deploy/` 的修改**不會自動套用：在 VM 的 `tabloom` 資料夾執行 `git pull`，再執行一次 `sudo ./deploy/install.sh`，設定與資料都會保留。
 
-每週看一次 `sudo tabloom status`：備份失敗時不會主動通知。
+備份失敗、磁碟快滿（剩不到 5 GB）或憑證兩週內到期時，管理員登入 tabloom 會看到提醒；VM 整台停掉時不會，所以仍然建議每週看一次 `sudo tabloom status`。
 
 ## 還原
 
