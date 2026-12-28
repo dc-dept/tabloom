@@ -367,6 +367,8 @@ export interface AskCalc {
   to?: string
   /** 到今天過了幾天（since）或離今天還有幾天（until）；只有一筆符合時才有意義。 */
   days?: 'since' | 'until'
+  /** 乘上這個數，例如「買 3 台要多少錢」。 */
+  copies?: number
   /** 合計再除以這個欄位的合計，例如「平均一台多少錢」。 */
   per?: string
   /** 先乘上這個欄位再算，例如「庫存 × 售價」；有 link 時是連結對象的欄位。 */

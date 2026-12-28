@@ -60,7 +60,7 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   // 「幾天沒確認」只有一筆時才算得出一個數字，不然就列出是哪幾筆。
   if (plan.calc?.days && result.total !== 1) { plan.calc = null; result = await run(plan) }
   // 只有一筆又沒有要求合計時，直接列出那一筆就好。
-  if (!q.plan && result.total === 1 && result.value !== null && plan.calc?.op === 'sum' && !plan.calc.times && !/合計|總|加|共/.test(question)) { plan.calc = null; result = await run(plan) }
+  if (!q.plan && result.total === 1 && result.value !== null && plan.calc?.op === 'sum' && !plan.calc.times && !plan.calc.copies && !/合計|總|加|共/.test(question)) { plan.calc = null; result = await run(plan) }
   return { ...plan, table: table.name, unsure, aside, by, maybe, ...result }
 }
 
