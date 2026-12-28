@@ -14,7 +14,7 @@ import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { isTotal } from './names.ts'
+import { isTotal, usualRollup } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import type { FollowUp, Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
@@ -213,10 +213,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const countIn = (to: string, link: string): Next | undefined => {
     const target = tables.find((t) => t.name === to)
     if (!target?.can.alter || target.fields.some((f) => f.rollup?.table === table.name && f.rollup.link === link)) return
-    let name = `${table.name}筆數`
+    const usual = usualRollup(target, table, link)
+    let { name } = usual
     while (target.fields.some((f) => f.name === name)) name += ' 2'
-    return { text: `在「${to}」顯示各有幾筆`, run: async () => {
-      await api.saveRollup(to, name, { table: table.name, link })
+    return { text: usual.rollup.total ? `在「${to}」顯示各剩多少` : `在「${to}」顯示各有幾筆`, run: async () => {
+      await api.saveRollup(to, name, usual.rollup)
       await reload()
       say(`「${to}」多了「${name}」，之後會自動更新`, false, { text: `打開「${to}」`, href: tableHref(db, to) })
     } }
@@ -563,7 +564,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
         ) : layout?.page ? null : <Toolbar open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
-      {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: [{ field: m.field, op: m.op, value: m.value }] }) }} />}
+      {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: [{ field: m.field, op: m.op, value: m.value, ...(m.than !== undefined && { than: m.than }) }] }) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
@@ -629,7 +630,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               <Cards table={table} fields={fields} page={page} terms={searchTerms(search)} arrangement={arrangement}
                 groupBy={groupBy} onToggleGroup={toggleGroup} due={due}
                 onOpen={(row) => setPanel({ row })} onAddField={() => setModal({ type: 'field', field: null })} />
-            ) : <Grid table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset}
+            ) : <Grid narrow={panel !== null} table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
@@ -660,7 +661,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         )}
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
-          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
             onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }], revive: true }).then(({ rows: [row] }) => { setPanel((p) => p && row ? { ...p, row } : p); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               let twin: Awaited<ReturnType<typeof findTwin>> = null

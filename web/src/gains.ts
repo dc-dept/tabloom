@@ -1,10 +1,10 @@
 import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, type Field, type FieldKind, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
-import { ENDS, isMoney, PICTURES, STARTS, WHO } from './names.ts'
+import { ENDS, isMoney, lowOf, PICTURES, STARTS, WHO } from './names.ts'
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
-  | { type: 'remind'; date: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string }
+  | { type: 'remind'; date?: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string }
   | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' }
 
 /** 維護這份資料之後能得到的一件事。 */
@@ -53,8 +53,10 @@ export function gainsOf(table: Table, owner: boolean): Gain[] {
   const sort = pick(fields.filter((f) => f.kind === 'select' || (f.kind === 'text' && /類別|部門|分類|單位|地點/.test(f.name))), /類別|部門|分類/)
   const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && (CODE_NAME.test(f.name) || /^e-?mail$|信箱/i.test(f.name)) && !/電話|手機|分機/.test(f.name)
     && !table.rules.some((r) => r.kind === 'unique' && r.fields.includes(f.name)))
+  const low = lowOf(fields)
   return ([
     canKeep(table) && !table.check && LOOKED_UP.test(table.name) && { text: '讓大家看得出內容是最新的', why: '約定多久確認一次，來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」', action: { type: 'check' } },
+    low && !views.some((v) => v.config.remind) && { text: `低於「${low.floor[0]!.name}」時提醒我`, why: '設定一次，之後打開 tabloom 就看到哪些該補了，不用自己一個一個比。', field: low.floor[0]!.name, action: { type: 'remind' } },
     due && !views.some((v) => v.config.remind) && { text: `「${due.name}」快到時提醒我`, why: '設定一次，之後打開 tabloom 就看到有幾筆快到了，不用自己記。', field: due.name, action: { type: 'remind', date: due.name } },
     money && dates.length > 0 && !has('overview') && { text: '每個月的報告不用重做', why: `「${money.name}」的加總、每個月的圖和清單放在同一頁，設定一次，之後打開就是最新的，可以直接列印。`, field: money.name, action: { type: 'layout', kind: 'overview' } },
     spans && !has('timeline') && { text: who ? `看「${who.name}」的時間有沒有撞在一起` : '看每件事從哪天到哪天', why: '從開始到結束畫成橫條，重疊的會標出來，拖曳就能改日期。', field: start.name, action: { type: 'layout', kind: 'timeline', by: start.name } },

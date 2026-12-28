@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -119,6 +119,12 @@ export interface Viewer { email: string; clock?: Clock }
 export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params, viewer: Viewer, row = 'r'): string | null {
   const f = cat.field(table, filter.field)
   if (!OPS[f.kind].includes(filter.op)) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
+  if (filter.than !== undefined) {
+    const other = cat.field(table, filter.than.field)
+    if (!comparable(table.fields, filter).includes(other)) throw new UserError(`「${f.name}」不能和「${other.name}」比。`)
+    const sign = { is: '=', isNot: 'is distinct from', gt: '>', gte: '>=', lt: '<', lte: '<=' }[filter.op as 'is']
+    return `${valueExpr(cat, table, f, row)} ${sign} ${valueExpr(cat, table, other, row)}`
+  }
   const value = filter.value ?? ''
   // 還沒填完的條件不影響結果。
   if (opNeedsValue(filter.op) && value === '') return null

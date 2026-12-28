@@ -483,6 +483,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .condition { display: grid; grid-template-columns: 1fr 1fr 1.3fr auto; gap: 6px; align-items: center; }
 /* 不用填內容的條件，把空位讓給它，字才不會被切掉。 */
 .condition [data-alone] { grid-column: span 2; }
+.against { display: grid; gap: 2px; min-width: 0; } .against .link { justify-self: start; font-size: 13px; }
 .condition.sort { grid-template-columns: 1fr 1fr auto; min-width: 320px; }
 .field-choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .toggle { display: flex; align-items: center; gap: 8px; }
@@ -538,7 +539,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .backlinks li:not(.hint) { padding: 1px 8px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
 
 .link-input { position: relative; width: 100%; }
-.choices { position: absolute; z-index: 10; top: 100%; left: 0; min-width: 100%; max-height: 240px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 0 0 8px 8px; background: var(--bg); box-shadow: var(--shadow); text-align: left; }
+.choices { position: absolute; z-index: 10; top: 100%; left: 0; min-width: 100%; max-height: 300px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 0 0 8px 8px; background: var(--bg); box-shadow: var(--shadow); text-align: left; }
 .choices li { padding: 6px 9px; border-radius: 5px; cursor: pointer; }
 .choices li.hint { cursor: default; }
 .choices li:not(.hint):hover, .choices li[aria-selected=true] { background: var(--accent-soft); }
@@ -915,3 +916,6 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .next-list { list-style: none; margin: 0; padding: 10px 12px; display: grid; gap: 6px; background: var(--bg); border-radius: 8px; }
 .next-list li { display: flex; gap: 12px; justify-content: space-between; min-width: 0; }
 .next-list li > span:last-child { white-space: nowrap; }
+
+/* 進出紀錄的數量：正負號用按的，不必自己記。 */
+.in-out { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .in-out button { padding: 3px 10px; font-size: 13px; } .in-out button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }

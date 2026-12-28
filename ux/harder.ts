@@ -57,6 +57,13 @@ const again = [7, 18, 33]
 const assets = [...single, ...again.map((i) => [single[i]![0]!, single[i]![1]!, '', '', single[i]![4]!])]
 const laptops = single.filter((_, i) => kindOf(i) === '筆電').length
 
+// ---- 10. 耗材庫存 ----
+const items = ['A4 影印紙', '原子筆', '碳粉匣', '電池', '便利貼', '資料夾', '衛生紙', '口罩'].map((n, i) => [n, ['箱', '盒', '支', '包'][i % 4]!, String([10, 12, 4, 20, 15, 30, 24, 8][i])])
+const start0 = [31, 25, 17, 22, 21, 80, 60, 16]
+const moves = [...items.map((x, i) => [day(1, 2), x[0]!, String(start0[i]), '']), ...Array.from({ length: 40 }, (_, i) => [day(1 + Math.floor(i / 4), 3 + (i * 7) % 24), items[(i * 3) % 8]![0]!, String(i % 9 === 8 ? 10 : -(1 + (i * 5) % 4)), people[i % 6]!])]
+const leftOf = (n: string) => moves.filter((m) => m[1] === n).reduce((a, m) => a + Number(m[2]), 0) - (n === '電池' ? 6 : 0)
+const short = items.filter((x) => leftOf(x[0]!) < Number(x[2])).map((x) => x[0]!)
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -201,5 +208,22 @@ export const HARDER: Task[] = [
         unless(rowCount, '同一個編號還是可以登記兩次'), unless(says(s.answer, laptops), `筆電有 ${laptops} 台`))
     },
   },
+  {
+    id: '難題：耗材庫存',
+    goal: `你管辦公室的耗材。工具裡有兩張表：「耗材」寫每一種的單位和安全存量，「進出紀錄」每次進貨或領用寫一筆（進貨是正的、領用是負的）。(1) 讓「耗材」這張表直接看得到每一種現在剩多少，以後有人登記進出，數字要自己跟著變。(2) 今天林小安領了 6 個電池，登記下去。(3) 讓剩下的數量低於安全存量的，以後打開工具就會提醒你。做完在 done 後面寫：現在低於安全存量的是哪幾種。`,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '耗材', fields: ['品項', '單位', '安全存量'], kinds: ['text', 'select', 'number'], rows: items })
+      await call('POST', '/import', { ...zone, name: '進出紀錄', fields: ['日期', '品項', '數量', '領用人'], kinds: ['date', 'text', 'number', 'text'], rows: moves })
+    },
+    limit: 34,
+    check: async (db, s) => {
+      const t = await find(db, '日期', '數量', '領用人')
+      const today = t?.rows.filter((r) => r['日期']?.startsWith(now)) ?? []
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'rollup' and table_name = '耗材'`)
+      return first(unless(rowCount, '「耗材」沒有自動算出剩下多少'), unless(today.length === 1 && Number(today[0]!['數量']) === -6, '今天領的 6 個電池沒有登記對'),
+        unless((await views(db)).some((v) => v.config.remind && v.config.filters.some((f) => 'than' in f && (f.than as { field: string }).field === '安全存量')), '沒有設定低於安全存量的提醒'),
+        unless(short.every((n) => s.answer.includes(n)) && !items.some((x) => !short.includes(x[0]!) && s.answer.includes(x[0]!)), `低於安全存量的是：${short.join('、')}`))
+    },
+  },
 ]
-export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
+import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, ruleFields } from '../shared/types.ts'
 import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -46,7 +46,10 @@ const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxIte
 const cells = (max: number) => list({ type: 'array', maxItems: 200, items: { type: 'string' } }, max)
 
 const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'link', 'links'] }
-const filters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
+/** 每個人看得到哪些資料的條件，要能寫成資料庫的規則，所以只比固定的內容。 */
+const fixedFilters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
+const than = object({ field: name }, ['field'])
+const filters = list(object({ field: name, op: name, value: str, than }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
 const access = { type: 'string', enum: ['view', 'edit', 'create'] }
 const match = { type: 'string', enum: ['all', 'any'] }
@@ -558,7 +561,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 每位同事看得到哪些資料 ----
 
-  const rowLimit = object({ match, filters, hidden: { type: 'boolean' } }, ['match', 'filters'])
+  const rowLimit = object({ match, filters: fixedFilters, hidden: { type: 'boolean' } }, ['match', 'filters'])
   type LimitRequest = { Params: TableParams & { user: string }; Body: RowLimit }
   app.post<LimitRequest>('/api/databases/:db/members/:user/limits/:table/preview', { schema: { body: rowLimit } }, async (req) => {
     const { email } = await databases.managedMember(req.params.db, req.me!.id, req.params.user)
@@ -1019,7 +1022,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   app.put<{ Params: TableParams; Body: { marks: Mark[] } }>('/api/databases/:db/tables/:table/marks',
-    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
+    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -1027,7 +1030,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       for (const m of req.body.marks) {
         const f = cat.field(table, m.field)
         if (!OPS[f.kind].includes(m.op)) throw new UserError(`「${f.name}」不支援這種條件。`)
-        if (opNeedsValue(m.op) && !m.value) throw new UserError(`請填好「${f.name}」的條件。`)
+        if (m.than !== undefined && !comparable(table.fields, m).some((x) => x.name === m.than!.field)) throw new UserError(`「${f.name}」不能和「${m.than.field}」比。`)
+        if (!isComplete(m)) throw new UserError(`請填好「${f.name}」的條件。`)
       }
       await cat.meta.saveMarks(table.name, req.body.marks, (f) => table.fields.some((x) => x.name === f))
       return {}

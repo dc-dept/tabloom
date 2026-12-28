@@ -1,4 +1,4 @@
-import type { Field } from '../../shared/types.ts'
+import type { Field, Rollup, Table } from '../../shared/types.ts'
 
 // 從欄位名稱猜用途，只用來先選好預設值與給建議，猜錯了使用者可以改。
 export const STARTS = /開始|起|借出|到職|進場|start|from/i
@@ -14,3 +14,24 @@ export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已�
 export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪/.test(f.name))
 /** 事情發生的那一天；預定、到期與生日說不出資料是哪一段期間。 */
 export const happened = (fields: Field[]) => fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !ENDS.test(f.name) && !/下次|下一次|下回|有效|續約|上次|生日|到職|建立|確認/.test(f.name))
+
+/** 不夠就要補的那條線，和現在有多少。 */
+export const FLOOR = /安全|最低|最少|下限|補貨|警戒/
+const LEVEL = /剩|庫存|存量|現有|數量|目前/
+/** 有寫安全存量的表，低於它就該補了。 */
+export function lowOf(fields: Field[]): { level: Field[]; floor: Field[] } | null {
+  const numbers = fields.filter((f) => f.kind === 'number' && !f.primaryKey)
+  const floor = numbers.filter((f) => FLOOR.test(f.name)), rest = numbers.filter((f) => !floor.includes(f))
+  const rank = (f: Field) => (f.rollup ? 0 : 2) + (LEVEL.test(f.name) ? 0 : 1)
+  return floor.length && rest.length ? { floor, level: rest.toSorted((a, b) => rank(a) - rank(b)) } : null
+}
+
+/** 從 from 連過來的資料，最可能想知道的是什麼：有寫安全存量的，是還剩多少；其他的是有幾筆。 */
+export function usualRollup(target: Pick<Table, 'fields'>, from: Table, link: string): { name: string; rollup: Rollup } {
+  const amount = target.fields.some((f) => FLOOR.test(f.name)) ? from.fields.find((f) => f.kind === 'number' && !f.rollup && /數量|個數|進出|異動/.test(f.name)) : undefined
+  return { name: amount ? '剩下的數量' : `${from.name}筆數`, rollup: { table: from.name, link, ...(amount && { total: { op: 'sum' as const, field: amount.name } }) } }
+}
+
+/** 別張表用這一欄加出「還剩多少」時，領用的要填負的；填成正的，剩下的反而變多。 */
+export const isInOut = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => f.kind === 'number' && !f.readonly
+  && tables.some((t) => t.fields.some((x) => x.rollup?.table === table.name && x.rollup.total?.op === 'sum' && x.rollup.total.field === f.name) && t.fields.some((x) => FLOOR.test(x.name)))

@@ -41,7 +41,8 @@ export function ReplaceDialog({ table, field: first, onClose, onSave }: { table:
   const picked = found?.keys.filter((k) => from.includes(k.key!) && k.key !== String(value)) ?? []
   const total = picked.reduce((n, k) => n + k.count, 0)
   // 換掉以後就沒有人用的選項。
-  const unused = field.kind === 'select' && !field.fixedOptions && table.can.alter && !found?.more ? picked.map((k) => k.key!).filter((o) => field.options!.includes(o)) : []
+  const tidies = field.kind === 'select' && !field.fixedOptions && table.can.alter && !found?.more
+  const unused = tidies ? picked.map((k) => k.key!).filter((o) => field.options!.includes(o)) : []
   const { error, busy, run } = useAction(async (more: boolean) => {
     const mine: Row[] = []
     for (const k of picked) {
@@ -81,7 +82,7 @@ export function ReplaceDialog({ table, field: first, onClose, onSave }: { table:
         {found?.more && <p className="hint">內容太多種，這裡只列出一部分。找不到時，先用搜尋找出來，再勾選一起改。</p>}
         <label htmlFor="replace-value">全部換成</label>
         <ValueInput key={`${field.name}/${rounds}`} id="replace-value" field={field} value={value} label={label} onChange={(v, l) => { setValue(v); setLabel(l ?? null) }} />
-        {unused.length > 0 && <label className="toggle"><input type="checkbox" checked={tidy} onChange={(e) => setTidy(e.target.checked)} />以後挑選時不再出現{unused.slice(0, 3).map((o) => `「${o}」`).join('')}{unused.length > 3 && `等 ${unused.length} 種`}</label>}
+        {tidies && <label className="toggle"><input type="checkbox" checked={tidy} onChange={(e) => setTidy(e.target.checked)} />換掉的寫法以後不再出現在選項裡</label>}
         <p className="hint">整張表都會改，改完可以按「復原」。</p>
         {total > MOST && <p className="error" role="alert">一次最多換 {MOST.toLocaleString()} 筆，請用「匯入 Excel 或 CSV」更新。</p>}
         {(failed || error) && <p className="error" role="alert">{failed || error}</p>}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { opNeedsValue, OPS, type Field, type Filter, type Mark, type Table } from '../../shared/types.ts'
+import { isComplete, OPS, type Field, type Filter, type Mark, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { ConditionInputs, FieldChoices, newFilter } from './Filters.tsx'
@@ -11,7 +11,7 @@ import { Dialog } from './ui.tsx'
 const RED = 7
 /** 最常標的是過期的日期，而且要整列才醒目。 */
 const newMark = (f: Field): Mark => ({ ...(OPS[f.kind].includes('past') ? { field: f.name, op: 'past' } : newFilter(f)), color: RED, row: OPS[f.kind].includes('past') })
-const ready = (m: Filter) => !opNeedsValue(m.op) || !!m.value
+const ready = (m: Filter) => isComplete(m)
 export const markText = (m: Mark, fields: Field[]) => conditionText({ match: 'all', filters: [m] }, fields)
 
 /** 符合條件的資料自動標上顏色；存在表格上，每個檢視都一樣。 */
@@ -30,7 +30,7 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
             {marks.map((m, i) => (
               <div className="mark" data-hue={m.color} key={i}>
                 <div className="condition">
-                  <ConditionInputs fields={fields} value={m} onChange={({ field, op, value }) => setMarks(marks.with(i, { field, op, ...(value !== undefined && { value }), color: m.color, row: m.row }))} />
+                  <ConditionInputs fields={fields} value={m} onChange={({ field, op, value, than }) => setMarks(marks.with(i, { field, op, ...(value !== undefined && { value }), ...(than !== undefined && { than }), color: m.color, row: m.row }))} />
                   <button type="button" className="icon" aria-label="移除這個顏色" onClick={() => setMarks(marks.toSpliced(i, 1))}>✕</button>
                 </div>
                 <div className="mark-how">
@@ -61,14 +61,14 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
 function Matching({ table, mark }: { table: Table; mark: Mark }) {
   const api = useApi()
   const [count, setCount] = useState<number | null>(null)
-  const { field, op, value } = mark
+  const { field, op, value, than } = mark
   useEffect(() => {
     setCount(null)
-    if (!ready({ field, op, value })) return
+    if (!ready({ field, op, value, than })) return
     const abort = new AbortController()
-    const timer = setTimeout(() => api.query(table.name, { match: 'all', filters: [{ field, op, value }], sorts: [], search: '', limit: 1, offset: 0 }, abort.signal).then((p) => setCount(p.total), () => {}), 250)
+    const timer = setTimeout(() => api.query(table.name, { match: 'all', filters: [{ field, op, value, than }], sorts: [], search: '', limit: 1, offset: 0 }, abort.signal).then((p) => setCount(p.total), () => {}), 250)
     return () => { clearTimeout(timer); abort.abort() }
-  }, [api, table.name, field, op, value])
+  }, [api, table.name, field, op, value, than])
   return <span className="hint" role="status">{count === null ? '' : count ? `現在有 ${count.toLocaleString()} 筆會上色` : '現在沒有符合的資料'}</span>
 }
 

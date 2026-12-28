@@ -136,6 +136,7 @@ export const groupText = (field: Field, key: string | null, label: string | null
 /** 篩選或限制的條件，用一句話說明。 */
 export const conditionText = ({ match, filters }: Condition, fields: Field[]) => filters.map((f) => {
   const field = fields.find((x) => x.name === f.field)
+  if (f.than !== undefined) return `${f.field}${field ? opLabel(f.op, field.kind) : ''}「${f.than.field}」那一欄`
   if (f.op === 'during') return `${f.field}是「${f.value}」`
   return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
 }).join(match === 'any' ? '，或 ' : '，而且 ')

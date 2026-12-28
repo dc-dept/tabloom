@@ -133,7 +133,7 @@ export type FilterOp =
   /** 人員欄位是正在看的這個人。 */
   | 'isMe'
 
-export interface Filter { field: string; op: FilterOp; value?: string }
+export interface Filter { field: string; op: FilterOp; value?: string; /** 不和固定的內容比，而是和同一筆的另一個欄位比，例如剩下的數量小於安全存量。 */ than?: { field: string } }
 export interface Sort { field: string; desc: boolean }
 
 /** 欄位下方可以顯示的合計。 */
@@ -674,6 +674,13 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
 }
 
+/** 可以拿來和這個條件比的其他欄位：同樣是數字或同樣是日期。 */
+export const comparable = <T extends Pick<Field, 'name' | 'kind'>>(fields: T[], { field, op }: Filter): T[] => {
+  const kind = fields.find((f) => f.name === field)?.kind
+  return ['is', 'isNot', 'gt', 'gte', 'lt', 'lte'].includes(op) && ['number', 'date', 'datetime'].includes(kind!) ? fields.filter((f) => f.kind === kind && f.name !== field) : []
+}
+/** 條件填完了沒有。 */
+export const isComplete = (f: Filter) => !opNeedsValue(f.op) || !!f.value || f.than !== undefined
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)
 
 /** 可以互相轉換的欄位類型。改成連結要對應到另一張表，見 canConnect。 */

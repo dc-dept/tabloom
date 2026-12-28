@@ -1885,7 +1885,7 @@ test('好幾種寫法一次併成一種，沒人用的選項跟著拿掉，復�
     await page.locator('#replace-value').click()
     await page.getByRole('heading', { name: '把某個內容全部換成另一個' }).waitFor()
     await page.locator('.dialog .choices').getByText('筆電', { exact: true }).click()
-    await page.getByText(/以後挑選時不再出現/).waitFor()
+    await page.getByText('換掉的寫法以後不再出現在選項裡').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-merge.png` })
     await page.getByRole('button', { name: '換掉，再換別的' }).click()
     await page.getByText(/^已把 \d+ 筆的.*換成「筆電」。/).waitFor()
@@ -1904,6 +1904,78 @@ test('好幾種寫法一次併成一種，沒人用的選項跟著拿掉，復�
     await page.getByRole('button', { name: /^↶ 復原/ }).click()
     await expect.poll(kinds).toEqual(before)
     expect(await options()).toContain('NB')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('耗材庫存：剩下多少自動算，低於安全存量的會提醒', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：耗材庫存')!
+  await task.before!(world.call, world.pool)
+  await world.call('POST', '/tables/進出紀錄/rows', { values: { 日期: '2026-12-28', 品項: '電池', 數量: '-6', 領用人: '林小安' } })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('進出紀錄', { exact: true }).click()
+    await page.getByText(/「品項」要不要改成用挑的/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stock0.png` })
+    await page.getByRole('button', { name: '看看會變怎樣' }).click()
+    await page.locator('dialog .primary').click()
+    await page.getByRole('button', { name: '在「耗材」顯示各剩多少' }).click()
+    await page.getByRole('link', { name: '打開「耗材」' }).click()
+    await page.getByRole('columnheader', { name: '剩下的數量' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stock1.png` })
+    await page.getByRole('button', { name: '低於「安全存量」時提醒我' }).click()
+    await page.getByText('現在有 3 筆要處理').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stock2.png` })
+    await page.getByRole('button', { name: '開始提醒' }).click()
+    await page.locator('.sidebar').getByText('該補的耗材').waitFor()
+    for (const n of ['碳粉匣', '電池', '口罩']) await page.getByRole('gridcell', { name: n, exact: true }).waitFor()
+    if (process.env.SHOT) { await page.waitForTimeout(800); await page.screenshot({ path: `${process.env.SHOT}-stock3.png` }) }
+    await expect.poll(() => page.locator('.grid tbody tr[data-id]').count()).toBe(3)
+    // 篩選也能和另一欄比，看得懂在比什麼。
+    await page.getByRole('button', { name: /^篩選/ }).click()
+    await page.getByLabel('和哪一欄比').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stock3.png` })
+    // 拿來比的欄位改名，條件跟著改。
+    await world.call('PATCH' as 'POST', '/tables/耗材/fields/安全存量', { name: '最低存量' })
+    expect((await world.pool.query<{ o: string }>(`select config->'filters'->0->'than'->>'field' as o from tabloom.views where name = '該補的耗材'`)).rows[0]!.o).toBe('最低存量')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('耗材庫存：從「耗材」新增欄位也能直接加總還沒連起來的進出紀錄', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：耗材庫存')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('耗材', { exact: true }).click()
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    await page.getByLabel('類型').selectOption('自動計算（用同一筆的其他欄位算）')
+    await page.getByRole('button', { name: '要加總「進出紀錄」的內容，按這裡' }).click()
+    await page.getByText('48 筆都對得到').waitFor()
+    expect(await page.getByLabel('名稱', { exact: true }).inputValue()).toBe('剩下的數量')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sum.png` })
+    await page.locator('dialog .primary').click()
+    await page.getByRole('gridcell', { name: '37', exact: true }).waitFor()
+    // 之後登記用挑的，數字跟著變。
+    await page.locator('.sidebar').getByText('進出紀錄', { exact: true }).click()
+    await page.locator('.linked, .grid td[data-kind="link"]').first().waitFor()
+    await page.getByRole('button', { name: '＋ 新增一筆' }).click()
+    await page.locator('.panel').getByLabel(/數量/).first().fill('6')
+    await page.getByRole('button', { name: '領用（扣掉）' }).click()
+    expect(await page.locator('.panel').getByLabel(/數量/).first().inputValue()).toBe('-6')
+    await page.locator('.panel').getByLabel(/品項/).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-out.png` })
+    await page.locator('.panel .choices').getByText('電池', { exact: true }).click()
+    await page.locator('.panel').getByRole('button', { name: /^(儲存|新增)/ }).click()
+    await page.locator('.sidebar').getByText('耗材', { exact: true }).click()
+    await page.getByRole('gridcell', { name: '18', exact: true }).waitFor()
   } finally {
     await page.context().close()
     await world.close()
