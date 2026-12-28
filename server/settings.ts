@@ -73,6 +73,18 @@ export async function ensureSettings(db: Db) {
       expires_at timestamptz not null
     );
     create index if not exists trash_table on tabloom.trash (database_id, user_id, table_oid);
+    create table if not exists tabloom.history (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      table_oid bigint not null,
+      row_id text not null,
+      action text not null,
+      payload bytea not null,
+      at timestamptz not null default now()
+    );
+    create index if not exists history_row on tabloom.history (database_id, table_oid, row_id, id);
+    create index if not exists history_at on tabloom.history (at);
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

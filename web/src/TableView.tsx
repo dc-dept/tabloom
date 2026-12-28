@@ -331,6 +331,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
         )}
         {panel && (
           <RecordPanel key={panel.row?.id ?? `new ${JSON.stringify(panel.preset)}`} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
+            onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(() => { setPanel(null); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
               else history.record({ remove: [(await api.insert(table.name, values)).id!] })

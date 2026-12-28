@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Backlink, CellValue, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { display, KIND_ICON, rowTitle } from './format.ts'
+import { RowHistory } from './RowHistory.tsx'
 import { OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -15,10 +16,11 @@ interface Props {
   onClose: () => void
   onSave: (values: Record<string, CellValue>) => Promise<unknown>
   onDelete: () => void
+  onRevert: (values: Record<string, CellValue>, done: string) => void
 }
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave, onDelete }: Props) {
+export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave, onDelete, onRevert }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>(preset ?? {})
   const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
@@ -77,6 +79,7 @@ export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave,
             )}
           </div>
         ))}
+        {row?.id && table.primaryKey && <RowHistory table={table} id={row.id} onRevert={onRevert} />}
       </form>
       {(canEdit || (row && table.can.delete)) && (
         <footer>

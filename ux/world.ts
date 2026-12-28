@@ -26,6 +26,13 @@ export async function newWorld() {
   await app.listen({ port: 0, host: '127.0.0.1' })
   const origin = `http://localhost:${(app.server.address() as AddressInfo).port}`
 
+  const call = async (method: 'GET' | 'POST', path: string, payload?: object) => {
+    const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
+    const res = await app.inject({ method, url: encodeURI(`/api/databases/${d!.id}${path}`), payload, headers: { host: 'localhost:3000', cookie: `tabloom_session=${token}` } })
+    if (res.statusCode >= 400) throw new Error(res.body)
+    return res.json()
+  }
+
   // 角色屬於整個伺服器，清空資料庫時不會消失。
   const dropMembers = async () => {
     const { rows } = await pool.query<{ username: string }>('select username from tabloom.members where access is not null')
@@ -44,5 +51,5 @@ export async function newWorld() {
     await page.getByRole('grid').waitFor()
     return page
   }
-  return { pool, origin, open, close: async () => { await dropMembers(); await app.close(); await pool.end() } }
+  return { pool, origin, call, open, close: async () => { await dropMembers(); await app.close(); await pool.end() } }
 }

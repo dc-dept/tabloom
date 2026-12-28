@@ -43,6 +43,7 @@ async function start(id: string) {
   await old?.page.context().close()
   await old?.world.close()
   const world = await newWorld()
+  await task.before?.(world.call)
   const page = await world.open(browser)
   now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now() }
   page.on('filechooser', (c) => { now!.chooser = c })

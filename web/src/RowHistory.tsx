@@ -1,0 +1,49 @@
+import { useState } from 'react'
+import type { CellValue, Field, FieldEdit, HistoryEntry, Table } from '../../shared/types.ts'
+import { useApi } from './api.ts'
+import { display } from './format.ts'
+
+const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
+const ACTION: Record<HistoryEntry['action'], string> = { insert: '新增了這筆', update: '', delete: '刪除了這筆', restore: '救回了這筆' }
+
+function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
+  if (field.kind === 'checkbox') return v === true ? '已勾選' : '未勾選'
+  const label = v === null ? null : labels[String(v)] ?? null
+  return display(field, { id: null, values: { [field.name]: v }, labels: { [field.name]: label } }) || '空白'
+}
+
+/** 這筆資料的修改紀錄；打開才讀取。 */
+export function RowHistory({ table, id, onRevert }: {
+  table: Table; id: string
+  onRevert: (values: Record<string, CellValue>, done: string) => void
+}) {
+  const api = useApi()
+  const [entries, setEntries] = useState<HistoryEntry[] | null>(null)
+  const [error, setError] = useState('')
+  return (
+    <details className="history" onToggle={(e) => { if (e.currentTarget.open) api.rowHistory(table.name, id).then(setEntries, (x: Error) => setError(x.message)) }}>
+      <summary>誰改過這筆資料</summary>
+      {error && <p className="error" role="alert">{error}</p>}
+      <ol>
+        {entries?.map((e) => (
+          <li key={e.id}>
+            <span className="hint">{when.format(new Date(e.at))}　{e.by}</span>
+            {ACTION[e.action] && <span>{ACTION[e.action]}</span>}
+            {e.changes.map((c) => {
+              const field = table.fields.find((f) => f.name === c.field)!
+              return (
+                <span key={c.field}>「{c.field}」<del>{textOf(field, c.before, c)}</del> → {textOf(field, c.after, c)}
+                  {table.can.update && !field.readonly && (
+                    <button type="button" className="link" aria-label={`把「${c.field}」改回 ${textOf(field, c.before, c)}`}
+                      onClick={() => onRevert({ [c.field]: c.before }, `已把「${c.field}」改回 ${textOf(field, c.before, c)}`)}>改回</button>
+                  )}
+                </span>
+              )
+            })}
+          </li>
+        ))}
+      </ol>
+      {entries && <p className="hint">只包含最近一年在 tabloom 裡的修改，不含匯入與其他程式的修改。</p>}
+    </details>
+  )
+}

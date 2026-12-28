@@ -155,12 +155,12 @@ export class Trash {
   }
 }
 
-async function tableOid(db: Db, cat: Catalog, table: Table) {
+export async function tableOid(db: Db, cat: Catalog, table: Table) {
   const { rows } = await db.query<{ oid: string }>('select $1::regclass::oid::text as oid', [cat.ref(table)])
   return Number(rows[0]!.oid)
 }
 
-async function columnNames(db: Db, ref: string) {
+export async function columnNames(db: Db, ref: string) {
   const { rows } = await db.query<{ attnum: number; attname: string }>(
     `select attnum, attname from pg_attribute where attrelid = $1::regclass and attnum > 0 and not attisdropped and attgenerated = ''`, [ref])
   return new Map(rows.map((r) => [r.attnum, r.attname]))

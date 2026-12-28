@@ -9,6 +9,8 @@ export interface Task {
   files?: Record<string, string | Buffer>
   /** 開始前已經複製到剪貼簿的內容。 */
   clipboard?: string
+  /** 開始前先發生的事。 */
+  before?: (call: (method: 'GET' | 'POST', path: string, payload?: object) => Promise<any>) => Promise<void>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
@@ -230,6 +232,21 @@ export const TASKS: Task[] = [
       const { rows } = await db.query<{ n: string; v: string[] | null }>(`select "名稱" as n, ${pgName(field.field_name)} as v from public."客戶" order by id`)
       const got = rows.map((r) => `${r.n}:${(r.v ?? []).toSorted().join()}`).slice(0, 2)
       return unless(got[0] === `山海精機:${['品質', '交期'].toSorted().join()}` && got[1] === '日日選物:價格', `內容不對：${got.join(' ')}`)
+    },
+  },
+  {
+    id: '誰改了預算',
+    goal: '「產線看板」這個專案的預算被人改錯了，你不記得原本是多少。找出原本的數字，把它改回來，其他內容不要動。',
+    limit: 5,
+    async before(call) {
+      const { rows } = await call('POST', '/tables/專案/query', { match: 'all', filters: [], sorts: [], search: '產線看板', limit: 1, offset: 0 })
+      const change = (values: object) => call('POST', '/tables/專案/changes', { update: [{ id: rows[0].id, values }] })
+      await change({ 預算: 84000 })
+      await change({ 說明: '把每條產線的即時產量放到同一個畫面，下週驗收。' })
+    },
+    async check(db) {
+      const row = await one<{ n: string; note: string }>(db, `select "預算" as n, "說明" as note from public."專案" where "名稱" = '產線看板'`)
+      return unless(row?.n === '480000', `預算是 ${row?.n}`) ?? unless(row?.note.includes('下週驗收'), '說明也被改掉了')
     },
   },
 ]

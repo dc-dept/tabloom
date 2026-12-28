@@ -6,11 +6,12 @@ import { transaction } from './db.ts'
 import { UserError } from './errors.ts'
 import { convert } from './import.ts'
 import { getRow, insertRow, updateRow } from './rows.ts'
+import type { Entry, RowHistory } from './history.ts'
 import type { Owner, Trash } from './trash.ts'
 
 const pick = (row: Row, names: string[]) => Object.fromEntries(names.map((n) => [n, row.values[n] ?? null]))
 
-async function update(tx: pg.PoolClient, cat: Catalog, table: Table, items: NonNullable<Change['update']>) {
+async function update(tx: pg.PoolClient, cat: Catalog, table: Table, items: NonNullable<Change['update']>, log: Entry[]) {
   const rows: Row[] = []
   const undo: NonNullable<Change['update']> = []
   let skipped = 0
@@ -20,27 +21,33 @@ async function update(tx: pg.PoolClient, cat: Catalog, table: Table, items: NonN
     if (expect && Object.keys(expect).some((n) => before.values[n] !== expect[n])) { skipped++; continue }
     const after = await updateRow(tx, cat, table, id, values)
     rows.push(after)
+    log.push({ id: after.id!, was: id, action: 'update', before, after })
     undo.push({ id: after.id!, values: pick(before, names), expect: pick(after, names) })
   }
   return { rows, undo, skipped }
 }
 
 /** 整批在一個交易裡完成，任何一筆失敗就全部不改。 */
-export async function applyChange(target: pg.Pool, trash: Trash, cat: Catalog, table: Table, change: Change, owner: Owner): Promise<ChangeResult> {
+export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change, owner: Owner): Promise<ChangeResult> {
   if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，只能檢視。`, 409)
   let kept: string[] | null = []
+  let logged: string[] = []
   let result: ChangeResult
   try {
     result = await transaction(target, async (tx) => {
-      const { rows, undo, skipped } = await update(tx, cat, table, change.update ?? [])
+      const log: Entry[] = []
+      const { rows, undo, skipped } = await update(tx, cat, table, change.update ?? [], log)
       const restored = change.restore?.length ? await trash.restore(tx, cat, table, change.restore, owner) : []
       for (const id of restored) rows.push(await getRow(tx, cat, table, id))
       const remove = [...new Set(change.remove)]
       if (remove.length) kept = await trash.remove(tx, cat, table, remove, owner)
+      log.push(...restored.map((id) => ({ id, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const })))
+      logged = await history.save(tx, cat, table, log, owner)
       return { rows, skipped, undo: kept && { update: undo, remove: restored, restore: kept } }
     })
   } catch (e) {
     if (kept?.length) await trash.forget(kept, owner)
+    await history.forget(logged)
     throw e
   }
   if (change.restore?.length) await trash.forget(change.restore, owner)
@@ -55,7 +62,7 @@ export interface PasteRequest {
 }
 
 /** 貼上試算表的內容。不符合欄位類型的格子保留原樣，並回報給使用者。 */
-export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, ids, rows }: PasteRequest): Promise<PasteResult> {
+export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, ids, rows }: PasteRequest, log: Entry[]): Promise<PasteResult> {
   if (new Set(names).size !== names.length || rows.some((r) => r.length !== names.length)) throw new UserError('貼上的內容和欄位對不起來。')
   const samples: PasteResult['samples'] = []
   let rejected = 0
@@ -71,10 +78,11 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
       }
     }
   }
-  const updated = await update(tx, cat, table, ids.slice(0, rows.length).map((id, i) => ({ id, values: values[i]! })))
+  const updated = await update(tx, cat, table, ids.slice(0, rows.length).map((id, i) => ({ id, values: values[i]! })), log)
   const added: Row[] = []
   for (const v of values.slice(ids.length)) {
     if (Object.values(v).some((x) => x !== null && x !== false)) added.push(await insertRow(tx, cat, table, v))
   }
+  log.push(...added.map((r) => ({ id: r.id!, action: 'insert' as const })))
   return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: 0, rejected, samples }
 }
