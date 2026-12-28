@@ -1783,3 +1783,55 @@ test('報告平常只是看；按「改資料」才能改清單與圖底下的�
     await world.close()
   }
 })
+
+test('甘特圖：從空白拖出一條就新增；點一下改內容；標出先後後，前面延了後面跟著延', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '搬遷', fields: ['項目', '負責人', '進度', '開始日', '完成日'], kinds: ['text', 'select', 'select', 'date', 'date'],
+    rows: [['找廠商', '林小姐', '進行中', '2026/12/21', '2026/12/24'], ['簽約', '陳先生', '待處理', '2026/12/25', '2026/12/28'], ['搬家具', '林小姐', '待處理', '2026/12/29', '2027/01/02']] })
+  await world.call('POST', '/tables/搬遷/views', { kind: 'timeline', name: '時程', config: { ...emptyConfig(), by: '開始日', timeline: { end: '完成日', color: '進度' } } })
+  const rows = async () => Object.fromEntries((await world.pool.query(`select "項目" as n, "負責人" as who, "開始日"::text as a, "完成日"::text as b from public."搬遷"`)).rows.map((r) => [r.n, [r.a.slice(5), r.b?.slice(5), r.who].join(' ')]))
+  const page = await world.open(browser)
+  const pull = async (from: { x: number; y: number }, dx: number, dy = 0) => { await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x + dx / 2, from.y + dy / 2); await page.mouse.move(from.x + dx, from.y + dy); if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-pull.png` }); await page.mouse.up() }
+  const mid = async (l: import('playwright-core').Locator) => { const b = (await l.boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2, right: b.x + b.width } }
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('搬遷', { exact: true }).click()
+    await page.getByRole('button', { name: '時程' }).click()
+    const bar = (name: string) => page.locator('.time-bar', { has: page.getByRole('button', { name: new RegExp(`^${name}，`) }) })
+    await bar('簽約').waitFor()
+    // 新增
+    const blank = await mid(page.locator('.time-new .time-track'))
+    await pull(blank, 90)
+    const card = page.getByRole('form', { name: '新增一件事' })
+    await card.getByLabel('項目').fill('通知住戶')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-new.png` })
+    await card.getByRole('button', { name: '新增' }).click()
+    await bar('通知住戶').waitFor()
+    // 點一下改負責人
+    await bar('簽約').getByRole('button').click()
+    const edit = page.getByRole('form', { name: '改「簽約」' })
+    await edit.getByLabel('負責人').click(); await page.keyboard.press('Control+a'); await page.keyboard.type('林小姐'); await page.keyboard.press('Enter')
+    await edit.getByRole('button', { name: '儲存' }).click()
+    await expect.poll(async () => (await rows())['簽約']).toBe('12-25 12-28 林小姐')
+    // 先後
+    await page.getByLabel('先後順序').selectOption({ label: '＋ 開始標哪件要等哪件' })
+    const join = async (a: string, b: string) => { await bar(a).hover(); const from = await mid(bar(a).locator('.time-join')), to = await mid(bar(b)); await pull(from, to.x - from.x, to.y - from.y); await page.getByText(`「${b}」要等「${a}」做完`).waitFor() }
+    await join('找廠商', '簽約'); await join('簽約', '搬家具')
+    if (process.env.SHOT) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOT}-waits.png` }) }
+    // 反過來等會繞成一圈，擋下。
+    await bar('搬家具').hover()
+    const last = await mid(bar('搬家具').locator('.time-join')), first = await mid(bar('找廠商'))
+    await pull(last, first.x - last.x, first.y - last.y)
+    await page.getByText(/不能反過來再等一次/).waitFor()
+    // 前面延三天，後面兩件都跟著延，一次復原。
+    const grip = await mid(bar('找廠商').locator('.time-grip[data-side=end]')), one = (await bar('找廠商').boundingBox())!.width / 4
+    await pull(grip, one * 3)
+    await page.getByText(/要等它的「簽約、搬家具」也跟著往後/).waitFor()
+    await expect.poll(rows).toMatchObject({ 找廠商: '12-21 12-27 林小姐', 簽約: '12-28 12-31 林小姐', 搬家具: '01-01 01-05 林小姐' })
+    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await expect.poll(rows).toMatchObject({ 找廠商: '12-21 12-24 林小姐', 簽約: '12-25 12-28 林小姐', 搬家具: '12-29 01-02 林小姐' })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

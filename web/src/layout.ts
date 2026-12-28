@@ -23,6 +23,8 @@ export interface LayoutProps {
   onChange: (row: Row, values: Record<string, CellValue>, done: string, next?: FollowUp) => Promise<void>
   /** 報告裡可以有別張表的資料，所以要說是哪一張。 */
   onEdit?: Edit
+  /** 這個畫面需要一個新的欄位；不能調整欄位時是 null。 */
+  onNewField?: ((field: NewField) => Promise<string | null>) | null
   /** 先畫圖再有資料：建立一張計畫表；不能建立表格時是 null。 */
   onNewPlan?: (() => void) | null
   /** 一次改好幾筆，復原時一起復原。 */

@@ -1,0 +1,81 @@
+import type pg from 'pg'
+import type { Task } from './tasks.ts'
+import { first, says, unless } from './scenarios.ts'
+
+// 在報告、圖表與甘特圖上直接改資料。除了要做到，也檢查有沒有不小心改到別的。資料都是編的。
+
+const base = { match: 'all', filters: [], sorts: [], hidden: [] }
+const zone = { check: false, timeZone: 'Asia/Taipei' }
+type Rows = Record<string, string | null>[]
+const read = async (db: pg.Pool, table: string): Promise<Rows> => (await db.query<{ row: Rows[number] }>(`select to_jsonb(t) as row from public."${table}" t order by 1`)).rows.map((r) => r.row)
+/** 和一開始比，除了 except 說的那幾格以外有沒有變。回傳第一個被改到的。 */
+const touched = (before: Rows, after: Rows, key: string, except: Record<string, string[]>) => {
+  for (const b of before) {
+    const a = after.find((r) => r[key] === b[key])
+    if (!a) return `「${b[key]}」不見了`
+    const field = Object.keys(b).find((f) => String(a[f] ?? '') !== String(b[f] ?? '') && !except[b[key]!]?.includes(f))
+    if (field) return `不小心改到「${b[key]}」的「${field}」：${b[field]} 變成 ${a[field]}`
+  }
+  return null
+}
+
+const fixes = Array.from({ length: 36 }, (_, i) => [`${['冷氣', '影印機', '門禁', '飲水機'][i % 4]}維修 ${String(i + 1).padStart(2, '0')}`, ['三樓', '一樓', '倉庫'][i % 3]!, i % 9 === 4 ? '處理中' : '完成', String(900 + (i * 1370) % 6800), `2026-${String(12 - Math.floor(i / 6)).padStart(2, '0')}-${String(3 + (i * 5) % 22).padStart(2, '0')}`])
+const wrong = fixes[2]!, finished = fixes[4]!
+const december = fixes.slice(0, 6).reduce((s, f) => s + Number(f[3]), 0) - Number(wrong[3]) + 5200
+
+const moves = [['找搬家公司', '林小姐', '完成', '2026-12-14', '2026-12-18'], ['簽約', '陳先生', '進行中', '2026-12-28', '2026-12-30'], ['打包', '黃小姐', '待處理', '2026-12-31', '2027-01-06'], ['搬運', '林小姐', '待處理', '2027-01-07', '2027-01-08'], ['網路安裝', '陳先生', '待處理', '2027-01-09', '2027-01-12'], ['驗收', '黃小姐', '待處理', '2027-01-13', '2027-01-14']]
+const kept: Record<string, Rows> = {}
+
+export const EDITING: Task[] = [
+  {
+    id: '直接改：開會時更正月報',
+    goal: `你正在會議上看「維修月報」（在「維修紀錄」裡）。同事當場說：(1)「${wrong[0]}」的費用打錯了，應該是 5,200。(2)「${finished[0]}」昨天已經修好了，狀態要改成「完成」。請當場改好，其他的都不要動到。改完看一下月報，在 done 後面寫下：現在這個月（12 月）的費用加總是多少。`,
+    before: async (call, pool) => {
+      await call('POST', '/import', { ...zone, name: '維修紀錄', fields: ['項目', '地點', '狀態', '費用', '報修日'], kinds: ['text', 'select', 'select', 'number', 'date'], rows: fixes })
+      const view = async (kind: string, name: string, config: object) => (await call('POST', '/tables/維修紀錄/views', { kind, name, config: { ...base, ...config } })).id as string
+      const month = await view('chart', '每月費用', { by: '報修日', chart: { shape: 'column', every: 'month', total: { op: 'sum', field: '費用' } } }), place = await view('chart', '各地點費用', { by: '地點', chart: { shape: 'bar', total: { op: 'sum', field: '費用' } } })
+      const open = await view('grid', '還沒完成的', { filters: [{ field: '狀態', op: 'isNot', value: '完成' }] })
+      await view('overview', '維修月報', { tiles: [{ table: '維修紀錄', total: { op: 'sum', field: '費用' }, during: { field: '報修日', value: '這個月' } }, { table: '維修紀錄', view: month }, { table: '維修紀錄', view: place }, { table: '維修紀錄', view: open, list: true }] })
+      kept.fixes = await read(pool, '維修紀錄')
+    },
+    limit: 24,
+    check: async (db, s) => {
+      const now = await read(db, '維修紀錄'), at = (n: string) => now.find((r) => r['項目'] === n)
+      return first(unless(Number(at(wrong[0]!)?.['費用']) === 5200, `「${wrong[0]}」不是 5200`), unless(at(finished[0]!)?.['狀態'] === '完成', `「${finished[0]}」還不是完成`),
+        touched(kept.fixes!, now, '項目', { [wrong[0]!]: ['費用'], [finished[0]!]: ['狀態'] }), unless(now.length === fixes.length, '筆數不對'), unless(says(s.answer, december), `這個月是 ${december}`))
+    },
+  },
+  {
+    id: '直接改：畫明年的預算',
+    goal: '你要排明年（2027 年）每個月的「耗材預算」，手上還沒有任何表格，只有想法：平常每個月 50 千元，3 月盤點要 80，8 月換季要 120，12 月收尾只要 30。主管想先看到圖。請在 tabloom 做出一張看得到 12 個月高低的圖，數字要照上面的，資料也要存在裡面，之後還能改。做完在 done 後面寫下全年合計多少。',
+    limit: 40,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ t: string; d: string; n: string }>(`select d.table_name as t, d.column_name as d, n.column_name as n from information_schema.columns d join information_schema.columns n using (table_schema, table_name)
+        where table_schema = 'public' and d.data_type = 'date' and n.data_type = 'numeric' and table_name not in ('客戶', '專案', '工作')`)
+      const want = (m: number) => ({ 3: 80, 8: 120, 12: 30 })[m] ?? 50
+      let found = false
+      for (const r of rows) {
+        const all = (await db.query<{ m: number; y: number; v: string }>(`select extract(month from "${r.d}")::int as m, extract(year from "${r.d}")::int as y, sum("${r.n}") as v from public."${r.t}" group by 1, 2`)).rows
+        found ||= all.length === 12 && all.every((x) => x.y === 2027 && Number(x.v) === want(x.m))
+      }
+      return first(unless(found, '沒有一張表存著 12 個月的正確數字'), unless((await db.query(`select 1 from tabloom.views where kind = 'chart'`)).rows.length, '沒有圖'), unless(says(s.answer, 680), '全年是 680'))
+    },
+  },
+  {
+    id: '直接改：搬遷時程',
+    goal: '你負責辦公室搬遷，時程在「搬遷」的「時程」（甘特圖）。請都在圖上完成：(1) 漏了一件事：「通知住戶」，黃小姐負責，2027/01/04 到 2027/01/05。(2)「網路安裝」改由林小姐負責。(3) 標出先後：「打包」要等「簽約」做完，「搬運」要等「打包」做完，「網路安裝」要等「搬運」做完，「驗收」要等「網路安裝」做完。(4) 簽約出了點問題，要多花 2 天，2027/01/01 才完成；後面要等它的也要跟著往後排。其他的都不要動到。做完在 done 後面寫下「驗收」變成哪天到哪天。',
+    before: async (call, pool) => {
+      await call('POST', '/import', { ...zone, name: '搬遷', fields: ['項目', '負責人', '進度', '開始日', '完成日'], kinds: ['text', 'select', 'select', 'date', 'date'], rows: moves })
+      await call('POST', '/tables/搬遷/views', { kind: 'timeline', name: '時程', config: { ...base, by: '開始日', timeline: { end: '完成日', color: '進度' } } })
+      kept.moves = await read(pool, '搬遷')
+    },
+    limit: 60,
+    check: async (db, s) => {
+      const now = await read(db, '搬遷'), at = (n: string) => now.find((r) => r['項目'] === n), days = (n: string) => `${at(n)?.['開始日']?.slice(5)}~${at(n)?.['完成日']?.slice(5)}`
+      const links = await db.query(`select 1 from information_schema.table_constraints c join information_schema.constraint_column_usage u using (constraint_schema, constraint_name) where c.constraint_type = 'FOREIGN KEY' and u.table_name = '搬遷'`)
+      return first(unless(at('通知住戶')?.['負責人'] === '黃小姐' && days('通知住戶') === '01-04~01-05', `「通知住戶」不對：${at('通知住戶')?.['負責人']} ${days('通知住戶')}`), unless(at('網路安裝')?.['負責人'] === '林小姐', '「網路安裝」不是林小姐'),
+        unless(links.rows.length, '沒有標出先後'), ...[['簽約', '12-28~01-01'], ['打包', '01-02~01-08'], ['搬運', '01-09~01-10'], ['網路安裝', '01-11~01-14'], ['驗收', '01-15~01-16']].map(([n, d]) => unless(days(n!) === d, `「${n}」是 ${days(n!)}，應該是 ${d}`)),
+        touched(kept.moves!, now, '項目', { 網路安裝: ['負責人', '開始日', '完成日', '要等哪幾件'], ...Object.fromEntries(['簽約', '打包', '搬運', '驗收'].map((n) => [n, ['開始日', '完成日', '要等哪幾件']])) }), unless(/1\s*[/月]\s*15|01\/15/.test(s.answer) && /16/.test(s.answer), '驗收是 1/15 到 1/16'))
+    },
+  },
+]

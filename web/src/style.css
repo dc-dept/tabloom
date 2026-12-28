@@ -313,6 +313,15 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-grip { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; } .time-grip[data-side=start] { left: -4px; } .time-grip[data-side=end] { right: -4px; }
 .time-bar:hover .time-grip[data-side=end] { border-right: 3px solid var(--c, var(--accent)); border-radius: 0 6px 6px 0; }
 .content:has(> .timeline) { min-height: 0; }
+.time-track[data-draw] { cursor: crosshair; } .time-drawn { position: absolute; top: 6px; height: 26px; border: 2px dashed var(--accent); border-radius: 6px; background: var(--accent-soft); pointer-events: none; }
+.time-grid[data-waits] .time-bar > .time-name { left: calc(100% + 20px); } .time-new .time-label .hint { margin: 0; }
+.time-new { border-bottom: 0; } .time-invite { position: sticky; left: calc(var(--label) + 12px); display: inline-block; padding: 0 12px; line-height: 38px; color: var(--muted); font-size: 13px; pointer-events: none; }
+.time-waits { position: absolute; top: 0; left: 0; z-index: 2; pointer-events: none; } .time-waits path { fill: none; stroke: var(--muted); stroke-width: 1.5; } .time-waits path[data-bad] { stroke: light-dark(#d03b3b, #eb6263); stroke-width: 2; }
+.time-waits marker path { fill: var(--muted); stroke: none; } .time-waits marker[data-bad] path { fill: light-dark(#d03b3b, #eb6263); } .time-waits .joining { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; }
+.time-join { position: absolute; top: 50%; right: -17px; z-index: 5; width: 11px; height: 11px; margin-top: -6px; border: 2px solid var(--accent); border-radius: 50%; background: var(--bg); opacity: 0; cursor: crosshair; } .time-bar:hover .time-join, .time-join:hover { opacity: 1; }
+.bar-card { position: fixed; z-index: 25; display: grid; gap: 8px; width: 310px; max-height: calc(100dvh - 20px); padding: 12px 14px; overflow: visible; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); }
+.bar-card header { display: flex; align-items: center; justify-content: space-between; } .bar-line { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 8px; } .bar-line label { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.bar-card .actions { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
 
 .overview { flex: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 14px 18px 24px; overflow: auto; }
 .overview > * { flex: none; }

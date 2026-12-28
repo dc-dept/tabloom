@@ -1,12 +1,13 @@
 // 統計盲測成績：node ux/score.ts <成績檔.jsonl>…
 // 同一個任務有好幾次時，每一次都算。標準寫在 docs/loop.md 的「好用的指標」。
 import { readFileSync } from 'node:fs'
+import { EDITING } from './editing.ts'
 import { HARDER } from './harder.ts'
 import { MESSY } from './messy.ts'
 import { SCENARIOS } from './scenarios.ts'
 import { TASKS as SHORT } from './tasks.ts'
 
-const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY]
+const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING]
 
 interface Entry { task: string; 完成?: boolean; 自認完成?: boolean; 原因?: string | null; 步數?: number; 好用?: number; 走錯?: number; 卡住?: string }
 

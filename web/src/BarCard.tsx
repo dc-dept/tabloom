@@ -1,0 +1,40 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { CellValue, Field, Row, Table } from '../../shared/types.ts'
+import { rowTitle } from './format.ts'
+import { ValueInput } from './ValueInput.tsx'
+
+/** 時間軸上按一條，或剛拖出一條：就在旁邊改最常改的幾項。row 是 null 時是新增。 */
+export function BarCard({ table, fields, row, preset, labels, at, onSave, onOpen, onClose }: {
+  table: Table; fields: Field[]; row: Row | null; preset: Record<string, CellValue>; labels?: Record<string, string | null>; at: { x: number; y: number }
+  onSave: (values: Record<string, CellValue>) => Promise<boolean>; /** 打開完整的一筆；新增時帶著已經填好的內容。 */ onOpen: (values: Record<string, CellValue>) => void; onClose: () => void
+}) {
+  const [values, setValues] = useState<Record<string, CellValue>>(preset), [names, setNames] = useState<Record<string, string | null>>(labels ?? {})
+  const [busy, setBusy] = useState(false)
+  const box = useRef<HTMLFormElement>(null), [place, setPlace] = useState({ left: at.x, top: at.y })
+  useLayoutEffect(() => {
+    const { width, height } = box.current!.getBoundingClientRect()
+    setPlace({ left: Math.max(8, Math.min(at.x + 10, innerWidth - width - 12)), top: Math.max(8, at.y + 24 + height > innerHeight ? Math.min(at.y - height - 24, innerHeight - height - 12) : at.y + 24) })
+  }, [])
+  useEffect(() => {
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node) && !changed.current) onClose() }
+    addEventListener('pointerdown', away)
+    return () => removeEventListener('pointerdown', away)
+  }, [])
+  const edits = Object.fromEntries(Object.entries(values).filter(([k, v]) => !row || String(v ?? '') !== String(row.values[k] ?? '')))
+  /** 改到一半時點到旁邊不能默默丟掉。 */
+  const changed = useRef(false)
+  changed.current = row ? Object.keys(edits).length > 0 : true
+  const label = table.fields.find((f) => f.name === table.labelField)
+  const missing = !row && label && !label.primaryKey && !String(values[label.name] ?? '').trim()
+  return (
+    <form className="bar-card" ref={box} style={place} aria-label={row ? `改「${rowTitle(table.labelField, row)}」` : '新增一件事'} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }}
+      onSubmit={(e) => { e.preventDefault(); if (busy || missing) return; if (row && !changed.current) return onClose(); setBusy(true); void onSave(edits).then((ok) => { setBusy(false); if (ok) onClose() }) }}>
+      <header><strong>{row ? '改這件事' : '新增一件事'}</strong><button type="button" className="icon" aria-label="關閉" onClick={onClose}>✕</button></header>
+      {fields.map((f, i) => (
+        <div className="bar-line" key={f.name}><label htmlFor={`bar-${f.name}`}>{f.name}</label>
+          <ValueInput id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && !row} onChange={(v, l) => { setValues((now) => ({ ...now, [f.name]: v })); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
+      ))}
+      <div className="actions"><button type="button" className="link" onClick={() => onOpen(values)}>{row ? '看完整內容' : '填更多內容'}</button><button className="primary" disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>
+    </form>
+  )
+}
