@@ -1070,6 +1070,12 @@ export function tidy(given: Grid, options: TidyOptions = {}): Tidy {
   }
   if (options.head === undefined && !options.keep?.includes('sections')) grid = split(grid)
   const result = arrangeRows(grid, options)
+  if (result.parts.length > 1) {
+    // 「旁邊那一份」下面隔了幾列才寫的一句話，不屬於任何一份。
+    const parts = new Reader(grid).parts(), told = new Set(result.notes.flatMap((n) => n.cells ?? []))
+    const cells = grid.rows.flatMap((row, r) => row.filter((v, c) => v && !told.has(v) && !parts.some((p) => r >= p.from && r <= p.to && c >= p.left && c <= p.right)))
+    if (cells.length) result.notes.push({ text: '寫在表格旁邊的文字沒有放進資料', cells })
+  }
   return notes.length ? { ...result, notes: [...notes, ...result.notes] } : result
 }
 
@@ -1602,6 +1608,13 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
       continue
     }
     out.push({ ...b, cells: own ? b.cells.with(0, group) : b.cells, group, under: keys.map((k) => current.get(k)) })
+  }
+
+  // 底下沒有任何一筆的組名，不會出現在新的那一欄。
+  if (sections) {
+    const used = new Set(out.flatMap((b) => [b.group ?? '', ...b.under ?? []].filter((v) => v !== undefined))), all = [...used].join('\n')
+    const empty = singles.flatMap((i) => (foot.includes(i) ? [] : [body[i]!.cells.find(Boolean)!])).filter((v) => !used.has(v) && !all.includes(v.replace(/^[^：:]*[：:]\s*/, '')))
+    if (empty.length) notes.push({ text: '底下沒有資料的組名沒有放進來', cells: [...new Set(empty)] })
   }
 
   const span = width
