@@ -110,12 +110,15 @@ async function act(name: string, a: string[]): Promise<string> {
   }
   if (name !== 'scroll') person.steps++
   now.log.push([name, ...a].join(' '))
+  // 報告要先把清單讀完才會印。
+  if (await page.locator('[data-printing]').count()) await page.locator('html[data-print]').waitFor({ timeout: 9000 }).catch(() => {})
   let screen = await look()
   if (a[0]?.toLowerCase() === 'control+p' || await page.evaluate(() => { const p = document.documentElement.dataset.print; delete document.documentElement.dataset.print; return p })) {
     await person.print()
     const paper = join(shots, `${String(++shot).padStart(4, '0')}-print.png`)
     await page.screenshot({ path: paper, fullPage: true, scale: 'css' })
     await page.emulateMedia({ media: null })
+    await page.evaluate(() => dispatchEvent(new Event('afterprint')))
     screen = `電腦跳出列印視窗，你按下「列印」，印出來的紙是：${paper}\n${screen}`
   }
   if (now.chooser) note = `電腦跳出選擇檔案的視窗。桌面上有：${Object.keys(task.files ?? {}).join('、') || '沒有檔案'}。用 file <檔名> 選取。`

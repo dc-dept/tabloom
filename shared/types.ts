@@ -167,6 +167,10 @@ export interface ViewConfig extends Arrangement {
   /** 在側欄提醒有幾筆。 */
   remind?: boolean
   chart?: ChartConfig
+  timeline?: TimelineConfig
+  /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */
+  tiles?: Tile[]
+  note?: string
   /** 只存在「全部資料」：各欄位的顯示方式與上色的條件，每個檢視都相同。 */
   looks?: Record<string, Look>
   marks?: Mark[]
@@ -183,6 +187,15 @@ export interface ChartConfig {
   split?: string
   every?: Every
 }
+/** 時間軸從 by 開始；沒有 end 就只有一天。 */
+export interface TimelineConfig {
+  end?: string
+  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
+  lane?: string
+  color?: string
+}
+/** 報告裡的一塊：已經存好的圖（view 是圖表）、一個數字，或一份清單；沒有 view 就是整張表。 */
+export interface Tile { table: string; view?: string; total?: ChartConfig['total']; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean }
 export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey
 export const canChart = (kind: FieldKind) => canGroup(kind) || kind === 'datetime'
 
@@ -203,7 +216,7 @@ export interface ChartPick { field: string; every?: Every; key: string | null }
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
 export interface FormConfig { intro: string; fields: string[]; required: string[] }
 
-export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'chart' | 'form'
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
 

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import type { CellValue, ChartPick, Field, FieldKind, Filter, Row, RowPage, Table, ViewConfig } from '../../shared/types.ts'
+import type { Arrangement, CellValue, ChartPick, Field, FieldKind, Filter, Row, RowPage, Table, ViewConfig } from '../../shared/types.ts'
 import { useApi, type NewField } from './api.ts'
 
 /** 表格以外的檢視（看板、日曆…）共用的介面。資料由元件自己用 useRows 讀取。 */
 export interface LayoutProps {
   table: Table
-  /** 版面依據的欄位，例如看板的狀態。 */
+  /** 版面依據的欄位，例如看板的狀態。free 的版面可能沒有。 */
   by: Field
   /** 要顯示在卡片上的欄位，不含 by。 */
   fields: Field[]
@@ -17,6 +17,13 @@ export interface LayoutProps {
   onChange: (row: Row, values: Record<string, CellValue>, done: string) => Promise<void>
   /** 調整這個檢視的設定；先只影響自己，存成檢視才會共用。 */
   onConfig: (patch: Partial<ViewConfig>) => void
+  /** 這個檢視的名稱。 */
+  name: string
+  /** 這個資料庫看得到的所有表格。 */
+  tables: Table[]
+  onVisit: (table: string, view?: string) => void
+  /** 新增一張圖並放進這個總覽；不能調整時是 null。 */
+  onNewChart: (() => void) | null
 }
 
 interface LayoutQuery { config: ViewConfig; search: string; version: number }
@@ -26,6 +33,10 @@ export interface Layout {
   hint: string
   /** 只看數字、不列出每一筆，所以不需要排序與隱藏欄位。 */
   summary?: boolean
+  /** 可以不選欄位；文字是不選時的說明。 */
+  free?: string
+  /** 不是看這張表的資料，所以沒有篩選、搜尋與筆數。 */
+  page?: boolean
   /** by 可以用的欄位類型，最適合的排在前面，以及怎麼向使用者說明。 */
   kinds: FieldKind[]
   by: string
@@ -35,12 +46,12 @@ export interface Layout {
 }
 
 /** 讀取符合目前篩選的資料；within 是版面自己的條件，例如看板的某一欄。 */
-export function useRows(table: Table, { config, search, version }: LayoutQuery, within: Filter[], limit: number, picks?: ChartPick[]) {
+export function useRows(table: Table, { config, search, version }: LayoutQuery, within: Filter[], limit: number, picks?: ChartPick[], totals?: Arrangement['totals']) {
   const api = useApi()
   const [page, setPage] = useState<RowPage | null>(null)
   const [error, setError] = useState('')
   const { match, filters, sorts } = config
-  const key = JSON.stringify({ match, filters, sorts, search, within, picks, limit, offset: 0 })
+  const key = JSON.stringify({ match, filters, sorts, search, within, picks, totals, limit, offset: 0 })
   useEffect(() => {
     const abort = new AbortController()
     api.query(table.name, JSON.parse(key), abort.signal).then(

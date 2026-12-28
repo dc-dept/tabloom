@@ -12,16 +12,16 @@ const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
 const pad = (n: number, width = 2) => String(n).padStart(width, '0')
 /** 本地時間的日期，格式和 PostgreSQL 的 date 相同。 */
-const dayKey = (d: Date) => `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-const parseDay = (key: string) => {
+export const dayKey = (d: Date) => `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+export const parseDay = (key: string) => {
   const [y, m, d] = key.split('-').map(Number) as [number, number, number]
   return new Date(y, m - 1, d)
 }
-const slashed = (key: string) => key.replaceAll('-', '/')
-const plusDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)
+export const slashed = (key: string) => key.replaceAll('-', '/')
+export const plusDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)
 const plusMonths = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth() + n, 1)
 
-function rowDay(by: Field, row: Row): string | null {
+export function rowDay(by: Field, row: Row): string | null {
   const v = row.values[by.name]
   if (v === null || v === undefined) return null
   if (by.kind === 'date') return String(v)
@@ -30,7 +30,7 @@ function rowDay(by: Field, row: Row): string | null {
 }
 
 /** 改到某一天要寫入的值。日期時間只換日期，保留原本的時刻；沒有時刻就用早上九點。 */
-function onDay(by: Field, day: string, was: CellValue = null): CellValue {
+export function onDay(by: Field, day: string, was: CellValue = null): CellValue {
   if (by.kind === 'date') return day
   const d = parseDay(day)
   const old = new Date(String(was ?? ''))
@@ -151,7 +151,7 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
   )
 }
 
-const sortedBy = (query: LayoutProps['query'], sort: Sort) =>
+export const sortedBy = (query: LayoutProps['query'], sort: Sort) =>
   ({ ...query, config: { ...query.config, sorts: [sort, ...query.config.sorts.filter((s) => s.field !== sort.field)] } })
 
 /** 這個月是空的時候，帶使用者到最近有資料的日子，才不會以為資料不見了。 */
@@ -192,7 +192,7 @@ function Entry({ table, by, fields, row, onOpen, onDrag }: LayoutProps & { row: 
 }
 
 /** 還沒填日期的資料，拖到月曆上就排好了。 */
-function Undated({ dragged, onDrag, onDrop, ...props }: LayoutProps & DragProps) {
+export function Undated({ dragged, onDrag, onDrop, ...props }: LayoutProps & DragProps) {
   const { table, by, query } = props
   const [limit, setLimit] = useState(STEP)
   const [over, setOver] = useState(false)

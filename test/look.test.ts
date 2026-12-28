@@ -138,6 +138,23 @@ test('顯示方式、上色與圖表在改名、改選項與刪除欄位後保�
   expect(t.views[0]!.config.chart).toEqual({ shape: 'bar', split: '客戶' })
 })
 
+test('報告裡的內容跟著表格與欄位改名，看不到的表格維持原樣', async () => {
+  const base = { match: 'all', filters: [], sorts: [], hidden: [] }
+  await ok('POST', '/tables', { name: '開銷', fields: [{ name: '花費', kind: 'number' }, { name: '開始', kind: 'date' }, { name: '結束', kind: 'date' }] })
+  const report = await ok('POST', '/tables/客戶/views', { kind: 'overview', name: '月報', config: { ...base, note: '重點', tiles: [{ table: '開銷' }, { table: '開銷', total: { op: 'sum', field: '花費' }, wide: true }, { table: '客戶', list: true }] } })
+  const line = await ok('POST', '/tables/開銷/views', { kind: 'timeline', name: '線', config: { ...base, by: '開始', timeline: { end: '結束' } } })
+  await ok('PATCH', '/tables/開銷/fields/花費', { name: '金額' })
+  await ok('PATCH', '/tables/開銷/fields/結束', { name: '完成' })
+  await ok('PATCH', '/tables/開銷', { name: '支出' })
+  const tiles = async () => (await table('客戶')).views.find((v) => v.id === report.id)!.config.tiles
+  expect(await tiles()).toEqual([{ table: '支出' }, { table: '支出', total: { op: 'sum', field: '金額' }, wide: true }, { table: '客戶', list: true }])
+  expect((await table('支出')).views.find((v) => v.id === line.id)!.config.timeline).toEqual({ end: '完成' })
+  await ok('DELETE', '/tables/支出/fields/金額')
+  expect(await tiles()).toEqual([{ table: '支出' }, { table: '客戶', list: true }])
+  await ok('DELETE', '/tables/支出')
+  expect(await tiles()).toEqual([{ table: '客戶', list: true }])
+})
+
 test('帶出來的欄位和對方顯示得一樣', async () => {
   await ok('POST', '/tables/客戶/fields', { name: '折扣', kind: 'number' })
   await ok('PUT', '/tables/客戶/fields/折扣/look', { style: 'percent' })

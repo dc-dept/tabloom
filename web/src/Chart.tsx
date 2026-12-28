@@ -88,7 +88,8 @@ function arrange(data: ChartData, by: Field, split: Field | undefined, { total, 
 const hueOf = (f: Field, key: string | null, n: number) => (key === null ? undefined : f.options && f.kind !== 'person' && optionHue(f, key) !== 'none' ? Number(optionHue(f, key)) : n)
 
 /** 依一個欄位分類，畫出每一類有幾筆或合計多少。按一下圖上的某一塊，就列出那些資料。 */
-export function Chart(props: LayoutProps) {
+/** onSmall 有值時是「總覽」裡的一格：只畫圖，按下去就打開原本的那張圖。 */
+export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const { table, by, query, onConfig, onOpen } = props
   const api = useApi()
   const saved = query.config.chart ?? defaultChart(by)
@@ -124,14 +125,27 @@ export function Chart(props: LayoutProps) {
   // 資料還沒回來之前，不要用新的設定畫舊的資料。
   const current = data?.key === key ? data.data : null
   const { series, slots } = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
-  const shown = all || chart.shape !== 'bar' ? slots : slots.slice(0, FIRST)
+  const shown = all || chart.shape !== 'bar' ? slots : slots.slice(0, props.onSmall ? 8 : FIRST)
   const pick = (slot: Slot, s?: Series) => {
+    if (props.onSmall) return props.onSmall()
     if (s && s.key === undefined) return
     setPicked({ name: [slot.name, s?.name].filter(Boolean).join('、'), picks: [{ field: by.name, ...(dated && { every }), key: slot.key }, ...(s ? [{ field: chart.split!, key: s.key! }] : [])] })
   }
   const plot = { series, slots: shown, text, onPick: pick, picked: picked?.picks[0]?.key, hasPick: !!picked }
   const box = useRef<HTMLDivElement>(null)
 
+  const drawing = current && (chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />)
+  const legend = series.length > 1 && <div className="legend" aria-label="顏色的意思">{series.map((s) => <span key={s.name}><span className="dot" data-hue={s.hue} /> {s.name}</span>)}</div>
+  if (props.onSmall) {
+    return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <p className="hint">沒有符合的資料。</p> : (
+      <div className="chart">
+        <p className="hint">{title}</p>
+        {legend}
+        {drawing}
+        {slots.length > shown.length && <p className="hint">只畫前 {shown.length} 組，打開看全部。</p>}
+      </div>
+    ))
+  }
   return (
     <>
       <div className="chart-page">
@@ -157,8 +171,8 @@ export function Chart(props: LayoutProps) {
           <>
             <div className="chart" ref={box}>
               <h2>{title}</h2>
-              {series.length > 1 && <div className="legend" aria-label="顏色的意思">{series.map((s) => <span key={s.name}><span className="dot" data-hue={s.hue} /> {s.name}</span>)}</div>}
-              {chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />}
+              {legend}
+              {drawing}
             </div>
             {shown.length < slots.length && <p><button className="link" onClick={() => setAll(true)}>再顯示 {slots.length - shown.length} 組</button></p>}
             {current.groups > current.keys.length && <p className="notice warn">共有 {current.groups.toLocaleString()} 組，只畫出{dated ? '最近的' : '前面'} {current.keys.length} 組。用篩選縮小範圍，或換一個欄位分類。</p>}

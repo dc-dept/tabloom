@@ -59,8 +59,8 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
     <div className="toolbar">
       {onAdd && <button className="tool primary" data-guide="add" onClick={onAdd}>＋ 新增一筆</button>}
       {layout && (
-        <select className="layout-by" aria-label={layout.by} title={layout.by} value={config.by ?? ''} onChange={(e) => set({ by: e.target.value })}>
-          {!config.by && <option value="">{layout.by}</option>}
+        <select className="layout-by" aria-label={layout.by} title={layout.by} value={config.by ?? ''} onChange={(e) => set({ by: e.target.value || undefined })}>
+          {(!config.by || layout.free !== undefined) && <option value="">{layout.free ?? layout.by}</option>}
           {fields.filter((f) => layout.kinds.includes(f.kind)).map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}
         </select>
       )}

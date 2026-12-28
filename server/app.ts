@@ -56,7 +56,8 @@ const look = object({
   style: { type: 'string', enum: ['plain', 'percent', 'ratio', 'bar', 'stars', 'weekday', 'roc'] }, decimals: { type: 'integer', minimum: 0, maximum: 6 },
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie'] }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const tiles = list(object({ table: name, view: id, total: chartParts.total, wide: { type: 'boolean' }, list: { type: 'boolean' } }, ['table']), 60)
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie'] }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const rowValues = object({ values }, ['values'])
@@ -795,7 +796,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'chart', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -843,11 +844,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個檢視已經被刪除。', 404)
     checkArrange(table)
-    return { meta: cat.meta, table, saved: view!.config }
+    return { meta: cat.meta, cat, table, saved: view!.config }
   }
 
   /** 儲存的人看不到的欄位，原本的設定照舊，不能因此影響別人的畫面。 */
-  const keepUnseen = (table: Table, saved: ViewConfig, next: ViewConfig): ViewConfig => {
+  const keepUnseen = (cat: Catalog, table: Table, saved: ViewConfig, next: ViewConfig): ViewConfig => {
     const unseen = (name: string | undefined) => name !== undefined && !table.fields.some((f) => f.name === name)
     const form = next.form && { ...next.form,
       fields: [...next.form.fields, ...(saved.form?.fields ?? []).filter((f) => unseen(f) && !next.form!.fields.includes(f))],
@@ -861,6 +862,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       ...(!next.by && unseen(saved.by) && { by: saved.by }),
       ...(!next.group && unseen(saved.group) && { group: saved.group, subgroup: saved.subgroup, folded: saved.folded }),
       ...(form && { form }),
+      ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
+      ...(next.tiles && { tiles: [...next.tiles, ...(saved.tiles ?? []).filter((t) => !cat.tables.some((x) => x.name === t.table))] }),
       ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart } }),
     }
   }
@@ -872,8 +875,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { params: viewParams, body: object({ name, config: viewConfig }) } },
     async (req) => {
       const { name, config } = req.body
-      const { meta, table, saved } = await viewMeta(req)
-      return meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config) })
+      const { meta, cat, table, saved } = await viewMeta(req)
+      return meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(cat, table, saved, config) })
     })
 
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {
