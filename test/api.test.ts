@@ -1550,6 +1550,34 @@ test('刪除後可以復原，連結也一起恢復，改名與刪欄位都不�
   expect((await send('POST', url('tables', '顧客', 'changes'), { restore: [trash] })).status).toBe(404)
 })
 
+test('同事刪掉的資料，管理者也看得到、能救回，並記下是誰；其他同事不行', async () => {
+  await table('設備')
+  const [a, b] = [await add('設備', { 名稱: '筆電' }), await add('設備', { 名稱: '螢幕' })]
+  const people: Record<string, string> = {}
+  for (const [who, access] of [['gone', 'edit'], ['other', 'edit'], ['maker', 'create']] as const) {
+    people[who] = await signUp(`${who}@example.com`)
+    await ok('POST', url('members'), { email: `${who}@example.com`, access })
+  }
+  const trash = url('tables', '設備', 'trash')
+  await ok('POST', url('tables', '設備', 'changes'), { remove: [a.id] }, people.gone)
+  const [kept] = await ok('GET', trash) as { id: string; label: string; by?: string }[]
+  expect(kept).toMatchObject({ label: '筆電', by: 'gone@example.com' })
+  expect((await ok('GET', trash, undefined, people.gone))[0].by).toBeUndefined()
+  // 能建立新表的同事也不是管理者。
+  for (const who of ['other', 'maker']) {
+    expect(await ok('GET', trash, undefined, people[who])).toEqual([])
+    expect((await send('POST', url('tables', '設備', 'changes'), { restore: [kept!.id] }, people[who])).status).toBe(404)
+  }
+  await ok('POST', url('tables', '設備', 'changes'), { restore: [kept!.id] })
+  expect((await query('設備')).rows.map((r) => r.values['名稱']).sort()).toEqual(['筆電', '螢幕'].sort())
+  expect(await ok('GET', trash, undefined, people.gone)).toEqual([])
+  const history = await ok('GET', url('tables', '設備', 'rows', a.id!, 'history'))
+  expect((Object.values(history).flat() as { action?: string; by?: string }[]).filter((h) => h.action === 'restore').map((h) => h.by)).toEqual(['owner@example.com'])
+  // 管理者自己刪除的，同事看不到。
+  await ok('POST', url('tables', '設備', 'changes'), { remove: [b.id] })
+  expect(await ok('GET', trash, undefined, people.gone)).toEqual([])
+})
+
 test('合併重複的：單筆、多筆與同一張表的連結都歸過去，不能重複的內容能接手，復原與重做都完整', async () => {
   await table('廠商', { name: '統編', kind: 'text' })
   await ok('POST', url('tables', '廠商', 'fields'), { name: '母公司', kind: 'link', linkTable: '廠商' })

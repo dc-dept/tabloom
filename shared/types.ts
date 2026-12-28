@@ -595,7 +595,7 @@ export interface Backlink { table: string; field: string; total: number; sums?: 
 /** 好幾筆各有幾筆連過來，和每張表一共幾筆（不重複算）。 */
 export interface LinkCounts { each: number[]; tables: { table: string; total: number }[] }
 
-export interface DeletedRow { id: string; label: string | null; deletedAt: string }
+export interface DeletedRow { id: string; label: string | null; deletedAt: string; /** 別人刪除的才有；只有管理者看得到。 */ by?: string }
 
 /** 一次可以復原的修改。套用後會得到另一個 Change，用來還原。 */
 export interface Change {

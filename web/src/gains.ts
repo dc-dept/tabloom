@@ -6,7 +6,7 @@ import { ENDS, isMoney, lowOf, moneyIn, PICTURES, STARTS, WHO } from './names.ts
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
   | { type: 'remind'; date?: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string }
-  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'only'; /** 只看這一欄空白的，照開始的日期排。 */ field: string; by: string } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
+  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'only'; /** 只看這一欄空白的，照開始的日期排。 */ field: string; by: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
 
 /** 維護這份資料之後能得到的一件事。 */
 export interface Gain {
@@ -38,6 +38,16 @@ const LOOKED_UP = /規格|對照|名冊|通訊錄|分機|窗口|價目|價格|�
 const DUE = /截止|到期|期限|下次|預計|歸還/
 const pick = (fields: Field[], name: RegExp) => fields.find((f) => name.test(f.name)) ?? fields[0]
 
+/** 一人有好幾張證照這種表：每個人的某一種到哪一天，最常被問，也最難在 Excel 做。 */
+function latestOf(from: Table, to: Table): Extract<GainAction, { type: 'latest' }>[] {
+  const link = from.fields.find((f) => f.kind === 'link' && !f.lookup && f.linkTable === to.name)
+  const date = from.fields.find((f) => f.kind === 'date' && !isBorrowed(f) && /截止|到期|期限|有效/.test(f.name))
+  const which = from.fields.find((f) => f.kind === 'select' && !isBorrowed(f) && /證照|證書|種類|類別|課程|項目|名稱/.test(f.name) && f.options!.length > 0)
+  if (!link || !date || !which || !to.can.alter || to === from) return []
+  return which.options!.filter((o) => !to.fields.some((f) => f.rollup?.table === from.name && f.rollup.only?.field === which.name && f.rollup.only.value === o)).slice(0, 2)
+    .map((value) => ({ type: 'latest', to: to.name, from: from.name, link: link.name, date: date.name, only: { field: which.name, value } }))
+}
+
 /** 這張表已經有的內容還能換到什麼；用過的不再列出來，最有感的排前面。 */
 export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gain[] {
   if (!canArrange(table)) return []
@@ -61,7 +71,9 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const paid = !can.alter ? undefined : tables.flatMap((t) => { const money = moneyIn(t); return !money || t === table ? [] : t.fields.flatMap((f) => (f.kind === 'link' && !f.lookup && f.linkTable === table.name && !fields.some((x) => x.rollup?.table === t.name && x.rollup.link === f.name) ? [{ from: t.name, link: f.name, money: money.name }] : [])) })[0]
   const each = moneyIn(table)
   const owes = !each ? undefined : fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to?.can.alter && !to.fields.some((x) => x.rollup?.table === table.name && x.rollup.link === f.name) ? [{ to: to.name, link: f.name, money: each.name }] : [] })[0]
+  const latest = [...tables.flatMap((t) => latestOf(t, table)), ...fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to ? latestOf(table, to) : [] })].slice(0, 2)
   return ([
+    ...latest.map((action) => ({ text: `${action.to === table.name ? '' : `在「${action.to}」`}看每一筆的「${action.only.value}」到哪一天`, why: `從「${action.from}」帶出最晚的「${action.date}」，沒有的是空白；之後新增也會自動更新。`, action })),
     paid && { text: `看每一筆的合計${paid.money}`, why: `把「${paid.from}」裡屬於它的「${paid.money}」加起來，之後新增也會自動更新。`, action: { type: 'sum', to: table.name, from: paid.from, link: paid.link } },
     owes && { text: `在「${owes.to}」看每一筆的合計${owes.money}`, why: `按「${owes.link}」把「${owes.money}」加起來，之後新增也會自動更新。`, field: owes.link, action: { type: 'sum', to: owes.to, from: table.name, link: owes.link } },
     rest && { text: `算出還剩多少（${rest.by} − ${rest.price}）`, why: '每一筆自動算好，新增一筆支出就跟著變少；之後可以只看快用完的。', field: rest.by, action: { type: 'amount', amount: rest } },

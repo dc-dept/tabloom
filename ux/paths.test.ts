@@ -4431,3 +4431,29 @@ test('會議紀錄整段貼進待辦：分成負責人、事項、期限，狀�
     await world.close()
   }
 })
+
+test('一人好幾張證照：一按就看到每個人的某一種到哪一天，篩得出還沒有的', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：誰還沒有證照')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('證照紀錄', { exact: true }).click()
+    await page.getByText('要不要改成用挑的').waitFor()
+    await page.locator('.banner, .advice, section').filter({ hasText: '要不要改成用挑的' }).getByRole('button').first().click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: /改成|儲存|確定/ }).last().click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.locator('.sidebar').getByText('同仁名單', { exact: true }).click()
+    await page.getByRole('button', { name: '看每一筆的「急救人員」到哪一天' }).click()
+    await page.getByText('「同仁名單」多了「急救人員最晚的有效期限」').waitFor()
+    if (process.env.SHOT) await page.waitForTimeout(500).then(() => page.screenshot({ path: `${process.env.SHOT}-latest.png` }))
+    await page.getByRole('button', { name: /^篩選/ }).click()
+    await page.locator('.field-choices').getByText('急救人員最晚的有效期限').click()
+    await page.getByRole('button', { name: '還沒填的', exact: true }).click()
+    await page.getByText('共 9 筆').waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
