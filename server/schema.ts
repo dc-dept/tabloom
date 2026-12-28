@@ -3,6 +3,7 @@ import { CONVERTIBLE, ruleFields, ruleText, type ConvertPreview, type EditableKi
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
+import { checkUnused } from './formulas.ts'
 import { checkUnlimited, renameLimitValues } from './limits.ts'
 
 const PG_TYPE: Record<Exclude<EditableKind, 'link'>, string> = {
@@ -13,7 +14,7 @@ const PG_TYPE: Record<Exclude<EditableKind, 'link'>, string> = {
 const MAX_OPTIONS = 200
 
 /** 名稱直接當成 PostgreSQL 的名稱使用，所以要符合它的長度限制（超過會被默默截斷）。 */
-function checkName(raw: string, what: string) {
+export function checkName(raw: string, what: string) {
   const name = raw.trim()
   if (!name) throw new UserError(`請輸入${what}名稱。`)
   if (/[\u0000-\u001f\u007f]/.test(name)) throw new UserError(`${what}名稱不能包含控制字元。`)
@@ -79,6 +80,7 @@ export async function addField(db: Db, cat: Catalog, table: Table, spec: NewFiel
 
 export async function dropField(db: Db, cat: Catalog, table: Table, field: Field) {
   if (field.primaryKey) throw new UserError('主鍵用來辨識每一筆資料，不能刪除。')
+  checkUnused(table, field.name)
   await checkUnlimited(cat, table, field.name)
   await db.query(`alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
   await cat.meta.saveField(table.name, field.name, 'text')
@@ -122,12 +124,14 @@ export interface FieldChange {
 }
 
 export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table, field: Field, change: FieldChange) {
+  if (field.formula) throw new UserError('這個欄位是算出來的，請改它的算式。')
   const col = quote(field.name)
   const ref = cat.ref(table)
   const kind = change.kind ?? field.kind
 
   if (kind !== field.kind) {
     checkConversion(table, field, kind)
+    checkUnused(table, field.name)
     await checkUnlimited(cat, table, field.name)
     const to = kind as Exclude<EditableKind, 'link'>
     // 先鎖表再預檢，確保檢查過的資料就是要轉換的資料。

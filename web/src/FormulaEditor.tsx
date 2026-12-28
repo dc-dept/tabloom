@@ -1,0 +1,94 @@
+import { useEffect, useState } from 'react'
+import { formulaKind, formulaOps, formulaText, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Table } from '../../shared/types.ts'
+import { useApi } from './api.ts'
+import { display, rowTitle } from './format.ts'
+
+const OP_LABEL: Record<FormulaOp, string> = { '+': '＋ 加上', '-': '－ 減去', '*': '× 乘以', '/': '÷ 除以', to: '到哪一天，相差幾天' }
+const opText = (op: FormulaOp, kind: FieldKind) => (kind === 'datetime' ? '到什麼時候，相差幾小時' : kind === 'date' && op !== 'to' ? `${OP_LABEL[op]}天數` : OP_LABEL[op])
+
+/** 可以拿來計算的欄位；算出來的欄位不能再拿來算。 */
+export const usable = (table: Table) => table.fields.filter((f) => formulaOps(f.kind).length > 0 && !f.formula && !(f.primaryKey && f.readonly))
+
+/** 最可能想算的：兩個數字相乘，或兩個日期相差幾天。 */
+export function guessFormula(fields: Field[]): Formula {
+  const [a, b] = fields.filter((f) => f.kind === 'number')
+  if (a && b) return { first: a.name, steps: [{ op: '*', field: b.name }] }
+  const [from, to] = fields.filter((f) => f.kind === 'date')
+  if (from && to) return { first: from.name, steps: [{ op: 'to', field: to.name }] }
+  const first = a ?? from ?? fields[0]!
+  return { first: first.name, steps: [nextStep(fields, first.kind)] }
+}
+
+function nextStep(fields: Field[], kind: FieldKind, op: FormulaOp = formulaOps(kind)[0]!): FormulaStep {
+  if (op !== 'to') return { op, number: '' }
+  return { op, field: fields.filter((f) => f.kind === kind).at(-1)!.name }
+}
+
+/** 用挑選的方式組出算式，不必背函數。 */
+export function FormulaEditor({ table, value, onChange }: { table: Table; value: Formula; onChange: (value: Formula) => void }) {
+  const api = useApi()
+  const fields = usable(table)
+  const [samples, setSamples] = useState<FormulaSample[] | string>([])
+  const { first, steps } = value
+  const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? 'number'
+  const complete = formulaKind(table.fields, value) !== null
+  const key = JSON.stringify(value)
+  useEffect(() => {
+    setSamples([])
+    if (!complete) return
+    let current = true
+    const timer = setTimeout(() => api.previewFormula(table.name, JSON.parse(key)).then((s) => { if (current) setSamples(s) }, (e: Error) => { if (current) setSamples(e.message) }), 200)
+    return () => { current = false; clearTimeout(timer) }
+  }, [api, table.name, key, complete])
+
+  const setStep = (i: number, step: FormulaStep) => onChange({ first, steps: steps.with(i, step) })
+  const setFirst = (name: string) => onChange({ first: name, steps: kindOf(name) === kindOf(first) ? steps : [nextStep(fields, kindOf(name))] })
+  // 算到每一步之前是哪一種類型。
+  const kinds = steps.map((_, i) => (steps.slice(0, i).some((s) => s.op === 'to') ? 'number' : kindOf(first)))
+  const last = steps.some((s) => s.op === 'to') ? 'number' : kindOf(first)
+  const show = ({ row, kind, result }: FormulaSample) => {
+    const field = (name: string) => table.fields.find((f) => f.name === name)!
+    return `${rowTitle(table.labelField, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
+  }
+
+  return (
+    <div className="formula" role="group" aria-label="算式">
+      <select aria-label="從哪個欄位開始算" value={first} onChange={(e) => setFirst(e.target.value)}>
+        {fields.map((f) => <option key={f.name}>{f.name}</option>)}
+      </select>
+      {steps.map((s, i) => {
+        const kind = kinds[i]!
+        const choices = fields.filter((f) => f.kind === (s.op === 'to' ? kind : 'number'))
+        return (
+          <div className="formula-step" key={i}>
+            <select aria-label={`第 ${i + 1} 步怎麼算`} value={s.op} onChange={(e) => {
+              const op = e.target.value as FormulaOp
+              // 換成日期相差或天數時，後面的步驟不一定還適用。
+              if ((op === 'to') === (s.op === 'to')) setStep(i, { ...s, op })
+              else onChange({ first, steps: [...steps.slice(0, i), nextStep(fields, kind, op)] })
+            }}>
+              {formulaOps(kind).filter((op) => op !== 'to' || fields.filter((f) => f.kind === kind).length > 1).map((op) => <option key={op} value={op}>{opText(op, kind)}</option>)}
+            </select>
+            <select aria-label={`第 ${i + 1} 步用什麼算`} value={s.field === undefined ? '' : `f${s.field}`} onChange={(e) => setStep(i, e.target.value ? { op: s.op, field: e.target.value.slice(1) } : { op: s.op, number: '' })}>
+              {choices.map((f) => <option key={f.name} value={`f${f.name}`}>{f.name}</option>)}
+              {s.op !== 'to' && <option value="">固定的數字</option>}
+            </select>
+            {s.number !== undefined && <input aria-label="固定的數字" inputMode="decimal" placeholder={kind === 'date' ? '幾天' : '例如 0.95'} value={s.number} onChange={(e) => setStep(i, { op: s.op, number: e.target.value.trim() })} />}
+            {steps.length > 1 && <button type="button" className="icon" aria-label={`移除第 ${i + 1} 步`} onClick={() => {
+              const rest = steps.toSpliced(i, 1)
+              onChange({ first, steps: s.op === 'to' ? [nextStep(fields, kindOf(first))] : rest })
+            }}>✕</button>}
+          </div>
+        )
+      })}
+      {formulaOps(last).length > 0 && steps.length < 10 && <button type="button" className="link" onClick={() => onChange({ first, steps: [...steps, { op: '+', number: '' }] })}>＋ 再算一步</button>}
+      {typeof samples === 'string' ? <p className="error" role="alert">{samples}</p> : (
+        <div className="notice" role="status">
+          <strong>＝ {formulaText(value)}</strong>
+          {samples.map((s) => <div key={s.row.id} className="hint">{show(s)}</div>)}
+        </div>
+      )}
+      <p className="hint">欄位的內容改變時會自動重算。加減時空白當成 0，乘除時有空白就不計算。</p>
+    </div>
+  )
+}

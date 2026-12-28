@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { parseCsv, toTsv } from '../../shared/csv.ts'
-import { splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
+import { formulaText, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
 import { copyText, display, KIND_ICON, KIND_LABEL, rowTitle, totalLabel, totalText } from './format.ts'
 import { Chip, Found, isComposing, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -384,13 +384,13 @@ export function Grid({ table, fields, page, terms, groupBy, onToggleGroup, arran
             {fields.map((f, c) => (
               <th key={f.name} data-field={f.name} onPointerDown={(e) => startMove(e, c)}
                 className={moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}>
-                <button aria-disabled={!table.can.alter} title={`${KIND_LABEL[f.kind]}。${table.can.alter ? '點一下可以改名稱或類型，' : ''}拖曳可以移動`}
+                <button aria-disabled={!table.can.alter} title={`${f.formula ? `自動計算：${formulaText(f.formula)}` : KIND_LABEL[f.kind]}。${table.can.alter ? '點一下可以改名稱或類型，' : ''}拖曳可以移動`}
                   onClick={() => { if (table.can.alter && !moved.current) onEditField(f); moved.current = false }}
                   onKeyDown={(e) => {
                     const to = !e.altKey ? null : e.key === 'ArrowLeft' ? c - 1 : e.key === 'ArrowRight' ? c + 2 : null
                     if (to !== null && to >= 0 && to <= fields.length) { e.preventDefault(); onMoveField(f, fields[to]) }
                   }}>
-                  <span className="kind" data-kind={f.kind} aria-hidden>{KIND_ICON[f.kind]}</span>
+                  <span className="kind" data-kind={f.kind} aria-hidden>{f.formula ? '＝' : KIND_ICON[f.kind]}</span>
                   <span className="ellipsis">{f.name}</span>
                 </button>
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />

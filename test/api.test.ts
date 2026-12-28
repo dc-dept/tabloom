@@ -459,6 +459,68 @@ test('替同事設定看得到哪些資料，由 PostgreSQL 執行', async () =>
   expect(await secured()).toEqual({ on: false, n: 0 })
 })
 
+test('自動計算由 PostgreSQL 產生，欄位改名後仍然有效', async () => {
+  await table('採購', { name: '數量', kind: 'number' }, { name: '單價', kind: 'number' }, { name: '運費', kind: 'number' },
+    { name: '借出', kind: 'date' }, { name: '歸還', kind: 'date' }, { name: '開始', kind: 'datetime' }, { name: '結束', kind: 'datetime' })
+  const a = await add('採購', { 名稱: 'a', 數量: '3', 單價: '0.1', 運費: '60', 借出: '2026-02-27', 歸還: '2026-03-02', 開始: '2026-01-01T09:00+08:00', 結束: '2026-01-01T10:40+08:00' })
+  await add('採購', { 名稱: 'b', 數量: '2', 單價: '10' })
+  await add('採購', { 名稱: 'c' })
+  type Step = { op: string; field?: string; number?: string }
+  const formula = (first: string, ...steps: Step[]) => ({ first, steps })
+  const save = (name: string, f: object, was?: string) => ok('PUT', url('tables', '採購', 'formulas'), { name, was, formula: f })
+  const values = async (name: string) => (await query('採購')).rows.map((r) => r.values[name])
+
+  // 由前往後算；加減時空白當成 0，乘除時空白沒有結果，除以 0 也是空白。
+  const cases: [object, string, unknown[]][] = [
+    [formula('數量', { op: '*', field: '單價' }), 'number', ['0.3', '20', null]],
+    [formula('數量', { op: '*', field: '單價' }, { op: '+', field: '運費' }), 'number', ['60.3', '20', null]],
+    [formula('單價', { op: '+', field: '運費' }, { op: '*', field: '數量' }), 'number', ['180.3', '20', null]],
+    [formula('單價', { op: '/', number: '3' }), 'number', ['0.033333', '3.333333', null]],
+    [formula('單價', { op: '/', number: '0' }), 'number', [null, null, null]],
+    [formula('數量', { op: '-', number: '-5' }), 'number', ['8', '7', null]],
+    [formula('借出', { op: 'to', field: '歸還' }), 'number', ['3', null, null]],
+    [formula('借出', { op: 'to', field: '歸還' }, { op: '*', field: '單價' }), 'number', ['0.3', null, null]],
+    [formula('借出', { op: '+', number: '2' }), 'date', ['2026-03-01', null, null]],
+    [formula('借出', { op: '-', field: '數量' }), 'date', ['2026-02-24', null, null]],
+    [formula('開始', { op: 'to', field: '結束' }), 'number', ['1.67', null, null]],
+  ]
+  for (const [i, [f, kind, expected]] of cases.entries()) {
+    await save(`算${i}`, f)
+    expect((await meta('採購')).fields.find((x) => x.name === `算${i}`)).toMatchObject({ kind, readonly: true, formula: f })
+    expect(await values(`算${i}`)).toEqual(expected)
+    await ok('DELETE', url('tables', '採購', 'fields', `算${i}`))
+  }
+  const refused = async (f: object) => (await send('PUT', url('tables', '採購', 'formulas'), { name: 'x', formula: f })).status
+  expect(await refused(formula('名稱', { op: '+', number: '1' }))).toBe(400)
+  expect(await refused(formula('數量', { op: '+', number: '1); drop table x; --' }))).toBe(400)
+  expect(await refused(formula('數量', { op: '+', field: '借出' }))).toBe(400)
+  expect(await refused(formula('借出', { op: '*', number: '2' }))).toBe(400)
+
+  const total = formula('數量', { op: '*', field: '單價' })
+  const preview = await ok('POST', url('tables', '採購', 'formulas', 'preview'), total)
+  expect(preview.map((s: { row: Row; result: string }) => [s.row.values['名稱'], s.result])).toEqual([['a', '0.3'], ['b', '20']])
+  await save('小計', total)
+  expect((await change('採購', { update: [{ id: a.id!, values: { 數量: '4' } }] })).rows[0]!.values['小計']).toBe('0.4')
+  expect((await send('POST', url('tables', '採購', 'changes'), { update: [{ id: a.id!, values: { 小計: '1' } }] })).status).toBe(400)
+  expect(await refused(formula('小計', { op: '*', number: '2' }))).toBe(400)
+
+  // 用到的欄位不能刪除或換類型，但可以改名；算式與檢視都跟著改。
+  expect((await send('DELETE', url('tables', '採購', 'fields', '單價'))).body.error).toContain('「小計」')
+  expect((await send('PATCH', url('tables', '採購', 'fields', '單價'), { kind: 'text' })).status).toBe(409)
+  await ok('PATCH', url('tables', '採購', 'fields', '單價'), { name: '價格' })
+  await ok('POST', url('tables', '採購', 'views'), { name: 'v', config: { match: 'all', filters: [], sorts: [{ field: '小計', desc: true }], hidden: [] } })
+  await save('總價', formula('數量', { op: '*', field: '價格' }, { op: '+', field: '運費' }), '小計')
+  expect(await values('總價')).toEqual(['60.4', '20', null])
+  expect((await meta('採購')).fields.some((f) => f.name === '小計')).toBe(false)
+  expect((await meta('採購')).views[0]!.config.sorts).toEqual([{ field: '總價', desc: true }])
+  // 刪除後復原，重新算出結果。
+  const id = await remove('採購', a.id!)
+  await change('採購', { restore: [id] })
+  expect((await values('總價')).toSorted()).toEqual(['20', '60.4', null])
+  await ok('DELETE', url('tables', '採購', 'fields', '總價'))
+  await ok('DELETE', url('tables', '採購', 'fields', '價格'))
+})
+
 test('資料庫帳號不能建立角色時，說明原因並改用對方自己的帳號', async () => {
   await table('客戶')
   const role = 'tabloom_test_plain'

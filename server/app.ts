@@ -5,13 +5,14 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { canArrange, MAX_CHANGES } from '../shared/types.ts'
-import type { Access, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, ImportResult, Me, NewRule, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import type { Access, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { transaction } from './db.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
+import { previewFormula, saveFormula } from './formulas.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
@@ -402,6 +403,21 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<{ Params: TableParams; Body: schemaOps.NewField }>('/api/databases/:db/tables/:table/fields',
     { schema: { body: newField } },
     (req) => change(req, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
+
+  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name }, ['op']), 10), minItems: 1 } }, ['first', 'steps'])
+  app.post<{ Params: TableParams; Body: Formula }>('/api/databases/:db/tables/:table/formulas/preview', { schema: { body: formula } }, async (req) => {
+    const { target, cat } = await load(req)
+    return previewFormula(target, cat, cat.table(req.params.table), req.body)
+  })
+
+  // was 是要修改的欄位；沒有就新增。
+  app.put<{ Params: TableParams; Body: { name: string; was?: string; formula: Formula } }>('/api/databases/:db/tables/:table/formulas',
+    { schema: { body: object({ name, was: name, formula }, ['name', 'formula']) } },
+    (req) => change(req, async (tx, cat) => {
+      const table = cat.table(req.params.table)
+      const { was } = req.body
+      return { name: await saveFormula(tx, cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.formula) }
+    }))
 
   app.get<{ Params: FieldParams; Querystring: { to: EditableKind } }>('/api/databases/:db/tables/:table/fields/:field/conversion',
     { schema: { querystring: object({ to: kind }, ['to']) } },

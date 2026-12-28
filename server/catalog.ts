@@ -14,6 +14,7 @@ interface ColumnRow {
   required: boolean
   has_default: boolean
   generated: boolean
+  computed: boolean
   pk: boolean
   pk_columns: number
   enum_options: string[] | null
@@ -36,6 +37,7 @@ const COLUMNS = `
          a.attnotnull as required,
          a.atthasdef as has_default,
          a.attidentity <> '' or a.attgenerated <> '' as generated,
+         a.attgenerated <> '' as computed,
          coalesce(a.attnum = any(pk.conkey), false) as pk,
          coalesce(cardinality(pk.conkey), 0) as pk_columns,
          case when t.typtype = 'e' then
@@ -160,10 +162,11 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
       required: c.required && !c.has_default && !c.generated,
     }
     if (kind === 'select' || kind === 'multi') {
-      field.options = c.enum_options ?? extra?.options ?? []
+      field.options = c.enum_options ?? (extra?.kind === 'formula' ? [] : extra?.options) ?? []
       field.fixedOptions = c.enum_options !== null
     }
     if (kind === 'person') field.options = people
+    if (c.computed && extra?.kind === 'formula') field.formula = extra.options
     if (kind === 'link') field.linkTable = c.link_table!
     table.fields.push(field)
     if (!table.labelField && (kind === 'text' || kind === 'longtext')) table.labelField = field.name
