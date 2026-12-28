@@ -124,7 +124,8 @@ export function guessKind(values: string[], name = ''): EditableKind {
   const written = values.map((v) => v.trim()).filter((v) => v && !FORMULA_ERROR.test(v))
   const filled = written.filter((v) => !isNothing(v))
   if (filled.length > 0) {
-    const label = name.trim()
+    // 「手機 購入價」說的是購入價，不是手機號碼。
+    const label = name.trim().replace(/^手機\s+(?=\S*(價|保固|金額|費|數|日)$)/, '')
     // 計費月份 11301 是 113 年 1 月。
     if (/月份?$/.test(label) && filled.length > 1 && filled.every((v) => /^1\d\d(0[1-9]|1[0-2])$/.test(v))) return 'text'
     // 打卡機的 0830、1730。
