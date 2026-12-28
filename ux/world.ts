@@ -80,5 +80,9 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     await page.locator('.grid, .cards, .welcome').waitFor()
     return page
   }
-  return { pool, origin, call, open, close: async () => { for (const c of contexts) await c.close(); await dropMembers(); await app.close(); await pool.end() } }
+  return { pool, origin, call, open, close: async () => {
+    // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
+    for (const c of contexts) await c.close().catch(() => {})
+    await dropMembers(); await app.close(); await pool.end()
+  } }
 }

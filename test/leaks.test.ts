@@ -287,7 +287,9 @@ async function sweep(who: string, secret: RegExp | null, only = (_route: string)
       const query = params.at(-1)?.startsWith('?') ? params.at(-1)! : ''
       let i = 0
       const path = pattern.replace(':db', db).replace(/:\w+/g, () => encodeURIComponent(params[i++]!)) + query
-      const { status, text } = await send(method, path, body, cookie[who])
+      const { status, text: raw } = await send(method, path, body, cookie[who])
+      // 時間的小數每次不同，可能剛好含有要找的數字，例如 15:21:51.777745。
+      const text = raw.replace(/(\d\dT\d\d:\d\d:\d\d)\.\d+/g, '$1')
       const what = `${who} ${method} ${decodeURIComponent(path).replace(`/api/databases/${db}`, '')} ${JSON.stringify(body) ?? ''}`
       if (status === 200) allowed.push(route)
       if (status >= 500) found.add(`${what} → ${status} ${text}`)

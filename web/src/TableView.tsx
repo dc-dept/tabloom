@@ -129,12 +129,14 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     save.then(reload).then(() => setArranged((now) => (now === next ? null : now)), (e: Error) => setError(`沒有儲存排版：${e.message}`))
   }
   /** 報告的內容調整後直接存，和欄寬一樣。連續調整時依順序存，後面的包含前面的，才不會互相蓋掉。 */
-  const storing = useRef({ patch: {} as Partial<ViewConfig>, count: 0, last: Promise.resolve(true) })
-  const saveTiles = (patch: Partial<ViewConfig>) => {
+  const storing = useRef({ from: view?.config, now: saved, count: 0, last: Promise.resolve(true) })
+  // now 是最新的內容，不能從畫面上的 saved 拿：等待存檔或建立圖表時，那一份可能已經過時。
+  if (!storing.current.count && storing.current.from !== view?.config) Object.assign(storing.current, { from: view?.config, now: saved })
+  const saveTiles = (change: Partial<ViewConfig> | ((now: ViewConfig) => Partial<ViewConfig>)) => {
     const s = storing.current
-    s.patch = { ...(s.count ? s.patch : {}), ...patch }
+    const next = { ...s.now, ...(typeof change === 'function' ? change(s.now) : change) }
+    s.now = next
     s.count++
-    const next = { ...saved, ...s.patch }
     setDraft(next)
     s.last = s.last.then(() => api.updateView(view!.id, { config: next })).then(() => (s.count === 1 ? reload() : undefined))
       .then(() => { if (s.count === 1) setDraft(null); return true }, (e: Error) => { setError(`沒有存好：${e.message}`); return false }).finally(() => { s.count-- })
@@ -695,7 +697,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         <NewViewDialog table={table} kind={modal.kind} by={modal.by} config={{ ...config, remind: undefined, chart: undefined, timeline: undefined, tiles: undefined, note: undefined }} onClose={() => setModal(null)}
           onCreated={async (id, name) => {
             if (modal.into) {
-              await saveTiles({ tiles: withChart(config.tiles ?? [], { table: table.name, view: id }) })
+              await saveTiles((now) => ({ tiles: withChart(now.tiles ?? [], { table: table.name, view: id }) }))
               return say(`「${name}」已經存好，也放進這一頁了`, false)
             }
             arrive(db, table.name, null, `「${name}」已經存好，大家都看得到`); await reload(); go(db, table.name, id) }} />

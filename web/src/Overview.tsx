@@ -192,7 +192,7 @@ function LabelDialog({ tile, number, usual, onClose, onSave }: { tile: Tile; num
           <label>目標或預算<select value={kind} onChange={(e) => setKind(e.target.value as Goal['kind'] | '')}>
             <option value="">沒有</option><option value="least">目標：至少要到</option><option value="most">預算或上限：不能超過</option>
           </select></label>
-          {kind && <label>{kind === 'least' ? '至少要到多少' : '不能超過多少'}<input inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} /></label>}
+          {kind && <label>{kind === 'least' ? '至少要到多少' : '不能超過多少'}<input autoFocus={!tile.goal} inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} /></label>}
           {bad && value.trim() && <p className="error" role="alert">請只填數字，例如 40000。</p>}
         </>}
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={bad}>儲存</button></div>

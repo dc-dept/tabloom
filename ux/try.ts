@@ -5,7 +5,7 @@
 //   node ux/try.ts done [感想] ／ giveup [原因]
 //   node ux/try.ts rate <好不好用 1-5> <走錯幾次> [看不懂的字句或卡住的地方]
 // 同時進行好幾位試用者時，用 UX_TRY_PORT 與 UX_DATABASE_URL 分開。成績用 ux/score.ts 統計。
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,7 +28,8 @@ if (command !== 'serve') {
 }
 
 const shots = join(tmpdir(), 'tabloom-ux', String(PORT))
-mkdirSync(shots, { recursive: true })
+// 清掉前一位的截圖，才不會先看到答案。
+rmSync(shots, { recursive: true, force: true }); mkdirSync(shots, { recursive: true })
 const browser: Browser = await launch()
 process.on('SIGTERM', () => process.exit())
 let now: { task: Task; world: Awaited<ReturnType<typeof newWorld>>; person: Person; page: Page; log: string[]; chooser: FileChooser | null; started: number } | null = null
