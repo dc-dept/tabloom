@@ -385,6 +385,16 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '一起維護',
+    goal: '「客戶」的資料以後由你和同事阿哲（che@example.com）兩個人一起更新，他還沒用過這個工具。讓他可以使用，並拿到要傳給他的東西。',
+    limit: 6,
+    async check(db) {
+      const m = await one<{ access: string | null; writes: boolean }>(db, `select m.access, has_table_privilege(m.username::name, 'public."客戶"', 'insert, update, delete') as writes
+        from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'che@example.com'`)
+      return unless(m, '阿哲還不能使用') ?? unless(m!.access === 'edit' && m!.writes, '阿哲不能修改資料')
+    },
+  },
+  {
     id: '只看業務部',
     goal: '小美（mei@example.com）已經可以使用這個工具，現在看得到「通訊錄」裡所有人。主管說她只需要看到業務部的同事，其他部門的人不可以讓她看到。請設定好。',
     limit: 9,

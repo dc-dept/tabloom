@@ -244,6 +244,23 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-app.png` })
     p.answer = await p.page.evaluate(() => navigator.clipboard.readText())
   },
+  async 一起維護(p) {
+    await p.click('＋ 邀請同事、設定權限')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-invite.png` })
+    // 要用到資料庫帳號的選項收在進階設定裡，選單只有兩個。
+    expect(await p.page.getByLabel(/^對方可以做什麼/).locator('option').count()).toBe(2)
+    await p.type('che@example.com')
+    await p.choose('對方可以做什麼', 'edit')
+    await p.click('邀請')
+    await p.click('複製')
+    // 收起來的選項仍然能用。
+    await p.page.getByLabel('同事的 email').fill('own@example.com')
+    await p.page.getByText('進階設定').click()
+    await p.page.getByLabel(/^對方已經有自己的/).check()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-own.png` })
+    await p.page.getByRole('button', { name: '邀請', exact: true }).click()
+    await p.page.getByText('尚未輸入帳號').waitFor()
+  },
   async 只看業務部(p) {
     await p.click('＋ 邀請同事、設定權限')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-members.png` })
