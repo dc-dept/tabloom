@@ -676,12 +676,12 @@ export function Timeline(props: LayoutProps) {
 
 /** 手機上一次改好幾件：每一件按「提前」「延後」，按一下是一天，最後一起存。 */
 function ShiftMany({ bars, title, onClose, onOne, onSave }: { bars: Bar[]; title: (b: Bar) => string; onClose: () => void; /** 改成一件一件打天數。 */ onOne: () => void; /** 沒有改成時回傳原因。 */ onSave: (list: { b: Bar; days: number }[]) => Promise<string> }) {
-  const [moves, setMoves] = useState<Record<string, number>>({}), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [moves, setMoves] = useState<Record<string, number>>({}), [typing, setTyping] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const list = bars.flatMap((b) => { const days = moves[b.row.id!]; return days ? [{ b, days }] : [] })
   return (
     <Dialog title="延後或提前幾天" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onSave(list).then((text) => { setBusy(false); setError(text); if (!text) onClose() }) }}>
-        <p className="hint">按一下是一天，可以改好幾件再一起存。<button type="button" className="link" onClick={onOne}>要打天數，或後面的一起動</button></p>
+        <p className="hint">按一下是一天，中間的字按了可以直接打天數。改好幾件再一起存。<button type="button" className="link" onClick={onOne}>只改一件，後面的一起動</button></p>
         <ul className="shift-many">{bars.map((b) => {
           const id = b.row.id!, days = moves[id] ?? 0, by = (n: number) => setMoves({ ...moves, [id]: days + n })
           return (
@@ -689,7 +689,11 @@ function ShiftMany({ bars, title, onClose, onOne, onSave }: { bars: Bar[]; title
               <strong className="ellipsis">{title(b)}</strong>
               <span className="when">{days !== 0 && '改成 '}{spanText(b, days).replace(/\d{4}\//g, '')}</span>
               <button type="button" aria-label={`「${title(b)}」提前一天`} onClick={() => by(-1)}>提前</button>
-              <output>{days ? `${days > 0 ? '延後' : '提前'} ${Math.abs(days)} 天` : '不變'}</output>
+              {typing === id
+                ? <input autoFocus inputMode="numeric" aria-label={`「${title(b)}」${days < 0 ? '提前' : '延後'}幾天`} value={days ? Math.abs(days) : ''} onBlur={() => setTyping('')}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setTyping('') } }}
+                  onChange={(e) => { const n = Number(e.target.value.replace(/\D/g, '').slice(0, 4)); setMoves({ ...moves, [id]: days < 0 ? -n : n }) }} />
+                : <button type="button" className="count" title="按一下直接打天數" aria-label={`「${title(b)}」${days ? `${days > 0 ? '延後' : '提前'} ${Math.abs(days)} 天` : '不變'}，按一下直接打天數`} onClick={() => setTyping(id)}>{days ? `${days > 0 ? '延後' : '提前'} ${Math.abs(days)} 天` : '不變'}</button>}
               <button type="button" aria-label={`「${title(b)}」延後一天`} onClick={() => by(1)}>延後</button>
             </li>
           )

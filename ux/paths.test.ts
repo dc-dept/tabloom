@@ -2154,6 +2154,9 @@ test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變�
     await page.getByRole('button', { name: '延後或提前幾天' }).click()
     const later = page.getByRole('button', { name: '「打包」延後一天' }), sooner = page.getByRole('button', { name: '「驗收」提前一天' })
     await later.click(); await later.click(); await sooner.click()
+    // 提前的那件直接打天數，方向不變。
+    await page.getByRole('button', { name: /「簽約」不變/ }).click(); await page.keyboard.type('12'); await page.getByText('延後 12 天').or(page.getByLabel('「簽約」延後幾天')).first().waitFor()
+    await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace'); await page.keyboard.press('Enter')
     await page.getByText('改成 01/06 到 01/10').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-many.png` })
     await page.getByRole('button', { name: '儲存這 2 件' }).click()
