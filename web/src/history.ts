@@ -51,8 +51,9 @@ export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, t
 export interface Stepped extends ChangeResult { undone: string }
 
 /** 按下去會動到什麼；看得出是哪一步，才敢按。 */
-export function changeText({ update = [], remove = [], restore = [], split }: Step): string {
+export function changeText({ update = [], remove = [], restore = [], others, split }: Step): string {
   if (split) return `變回一張表，拿掉左邊的「${split.created}」表格，原本不一樣的內容也都放回來`
+  if (others && (restore.length || remove.length)) return restore.length ? `合併的 ${restore.length + 1} 筆分開來` : '再合併一次'
   const fields = [...new Set(update.flatMap((u) => Object.keys(u.values)))]
   const named = fields.slice(0, 3).map((f) => `「${f}」`).join('') + (fields.length > 3 ? `等 ${fields.length} 欄` : '')
   return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${remove.length.toLocaleString()} 筆`, restore.length && `救回刪除的 ${restore.length.toLocaleString()} 筆`].filter(Boolean).join('，')

@@ -68,9 +68,9 @@ test('上色的條件和伺服器的篩選結果相同', async () => {
   let checked = 0
   for (const f of fields.filter((x) => !x.primaryKey)) {
     for (const op of OPS[f.kind]) {
-      for (const value of op === 'during' ? PERIODS : opNeedsValue(op) ? tries[f.kind]! : [undefined]) {
+      for (const value of op === 'during' || op === 'notDuring' ? PERIODS : opNeedsValue(op) ? tries[f.kind]! : [undefined]) {
         if (op === 'within' ? !/^\d$/.test(value!) : ['date', 'datetime'].includes(f.kind) && value === '7') continue
-        if ((op === 'during') !== PERIODS.includes(value!)) continue
+        if ((op === 'during' || op === 'notDuring') !== PERIODS.includes(value!)) continue
         const filter: Filter = { field: f.name, op, ...(value !== undefined && { value }) }
         const wanted = (await query([filter])).rows.map((r) => r.id)
         expect([filter, rows.filter((r) => matches(f, r, filter, { today: clock.today, email: 'owner@example.com' })).map((r) => r.id)]).toEqual([filter, wanted])
@@ -189,7 +189,40 @@ test('這個月、上個星期這類時間範圍', () => {
   // 星期天算在星期一開始的那一週。
   expect(range('這個星期', '2026-12-27')).toBe('2026-12-21 2026-12-28')
   expect(range('下個星期', '2026-12-28')).toBe('2027-01-04 2027-01-11')
+  expect(range('2027 年第 4 季', '2026-02-10')).toBe('2027-10-01 2028-01-01')
+  expect(range('2027 年第 1 季', '2026-02-10', -1)).toBe('2026-10-01 2027-01-01')
+  expect(range('2027 年第 5 季', '2026-02-10')).toBeNull()
   expect(range('上一季', '2026-02-10')).toBe('2025-10-01 2026-01-01')
   expect(range('去年', '2026-12-28')).toBe('2025-01-01 2026-01-01')
   expect(range('constructor', '2026-12-28')).toBeNull()
+})
+
+test('條件和同一筆的另一欄比：篩選與上色相同，欄位改名與刪除都跟著改', async () => {
+  await ok('POST', '/tables', { name: '耗材', fields: [{ name: '品項', kind: 'text' }, { name: '剩', kind: 'number' }, { name: '安全', kind: 'number' }, { name: '進貨', kind: 'date' }, { name: '到期', kind: 'date' }] })
+  for (const values of [{ 剩: 2, 安全: 10, 進貨: '2026-01-02', 到期: '2026-01-01' }, { 剩: 10, 安全: 10, 進貨: '2026-01-01', 到期: '2026-01-02' }, { 剩: 30, 安全: 4 }, { 剩: 1 }, { 安全: 1 }, {}])
+    await ok('POST', '/tables/耗材/rows', { values })
+  const { fields } = await table('耗材')
+  const query = (filters: Filter[]) => ok<RowPage>('POST', '/tables/耗材/query', { match: 'all', filters, sorts: [], search: '', limit: 100, offset: 0, clock })
+  const { rows } = await query([])
+  for (const [field, other] of [['剩', '安全'], ['進貨', '到期']] as const) for (const op of ['is', 'isNot', 'gt', 'gte', 'lt', 'lte'] as const) {
+    const filter: Filter = { field, op, than: { field: other } }
+    expect({ filter, ids: rows.filter((r) => matches(fields.find((f) => f.name === field)!, r, filter, { today: clock.today, email: '' })).map((r) => r.id) })
+      .toEqual({ filter, ids: (await query([filter])).rows.map((r) => r.id) })
+  }
+  expect((await query([{ field: '剩', op: 'lt', than: { field: '安全' } }])).total).toBe(1)
+  const refused = async (method: 'POST' | 'PUT', path: string, payload: object) => (await app.inject({ method, url: encodeURI(`${base}${path}`), headers: { host: 'localhost:3000', cookie }, payload })).statusCode
+  for (const f of [{ field: '剩', op: 'lt', than: { field: '到期' } }, { field: '剩', op: 'lt', than: { field: '剩' } }, { field: '剩', op: 'empty', than: { field: '安全' } }, { field: '品項', op: 'contains', than: { field: '剩' } }, { field: '剩', op: 'lt', than: { field: '沒有' } }]) {
+    expect([f, await refused('POST', '/tables/耗材/query', { match: 'all', filters: [f], sorts: [], search: '', limit: 1, offset: 0, clock })]).toEqual([f, f.than.field === '沒有' ? 404 : 400])
+    expect(await refused('PUT', '/tables/耗材/marks', { marks: [{ ...f, color: 1, row: true }] })).toBe(400)
+  }
+  const filter = { field: '剩', op: 'lt', than: { field: '安全' } }
+  await ok('PUT', '/tables/耗材/marks', { marks: [{ ...filter, color: 1, row: true }] })
+  const { id } = await ok<{ id: string }>('POST', '/tables/耗材/views', { kind: 'grid', name: '該補的', config: { match: 'all', filters: [filter], sorts: [], hidden: [], remind: true } })
+  const saved = async () => { const t = await table('耗材'); return [t.marks.map((m) => m.than?.field), t.views.find((v) => v.id === id)!.config.filters.map((f) => f.than?.field)] }
+  expect(await saved()).toEqual([['安全'], ['安全']])
+  await ok('PATCH' as 'POST', '/tables/耗材/fields/安全', { name: '最低' })
+  expect(await saved()).toEqual([['最低'], ['最低']])
+  await app.inject({ method: 'DELETE', url: encodeURI(`${base}/tables/耗材/fields/最低`), headers: { host: 'localhost:3000', cookie } })
+  expect(await saved()).toEqual([[], []])
+  expect((await table('耗材')).views.find((v) => v.id === id)!.config.remind).toBeUndefined()
 })

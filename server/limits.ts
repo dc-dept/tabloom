@@ -31,7 +31,7 @@ export function conditionOf(cat: Catalog, table: Table, { match, filters }: RowL
   const parts = filters.map((f) => {
     const field = cat.field(table, f.field)
     if (isBorrowed(field) || field.via) throw new UserError(`「${f.field}」的內容存在別張表，不能用來限制看得到的資料。`)
-    if (f.op === 'within' || f.op === 'past' || f.op === 'during') throw new UserError('「幾天內到期」、「已經過了」與「這個月」這類條件每天都會變，不能用來限制看得到的資料。')
+    if (f.op === 'within' || f.op === 'past' || f.op === 'during' || f.op === 'notDuring') throw new UserError('「幾天內到期」、「已經過了」與「這個月」這類條件每天都會變，不能用來限制看得到的資料。')
     const sql = filterSql(cat, table, f, new Literals(), { email }, quote(table.name))
     if (sql === null) throw new UserError(`「${f.field}」的條件還沒填完。`)
     return `(${sql})`

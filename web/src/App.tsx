@@ -8,6 +8,7 @@ import { Ask } from './Ask.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, pointAt, type HelpAction } from './Help.tsx'
+import { draftsFor } from './drafts.ts'
 import { arrive, forgetAll, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -35,7 +36,7 @@ export function App() {
   const [me, setUser] = useState<Me | null | undefined>(undefined)
   const last = useRef<string>(undefined)
   const setMe = useCallback((user: Me | null) => {
-    if (user && user.id !== last.current) { last.current = user.id; forgetAll() }
+    if (user && user.id !== last.current) { last.current = user.id; forgetAll(); draftsFor(user.id) }
     setUser(user)
   }, [])
   const [company, setCompany] = useState(false)
@@ -77,7 +78,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   useEffect(() => { if (place.table || away) setListOpen(false) }, [place])
   const close = () => setModal(null)
   /** 正在貼上資料；from 是從哪張表打開的。 */
-  const [pasting, setPasting] = useState<{ from: string | null; example?: boolean; text?: string } | null>(null)
+  const [pasting, setPasting] = useState<{ from: string | null; example?: boolean; text?: string; /** 不是要新增，是要核對誰在名單上。 */ check?: boolean } | null>(null)
   /** 正在看表格之間的關係。 */
   const [relating, setRelating] = useState(false)
   const [asking, setAsking] = useState(false)
@@ -100,7 +101,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     const href = findHref(id!, text)
     if (location.hash !== href) location.hash = href
   }
-  const startPaste = (from: string | null, text?: string) => { setListOpen(false); setRelating(false); setAsking(false); setPasting({ from, text }) }
+  const startPaste = (from: string | null, text?: string, check?: boolean) => { setListOpen(false); setRelating(false); setAsking(false); setPasting({ from, text, check }) }
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
   useEffect(() => { void reloadDatabases() }, [reloadDatabases])
@@ -269,8 +270,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             </div>
           )}
           {current && pasting && (
-            <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} initial={pasting.text} key={String(pasting.example)} onClose={() => setPasting(null)}
-              onDone={async (name, created) => { if (created) await reload(); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
+            <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} check={pasting.check} initial={pasting.text} key={`${pasting.example} ${pasting.check}`} onClose={() => setPasting(null)}
+              onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
           {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
             onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, name)) }} />}
@@ -282,7 +283,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {doing && <Todo waiting={waiting} onReview={(c) => setReviewing(c.id)} key={id} db={id!} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
-          {table && !greeting && !pasting && !relating && !asking && !finding && !doing && <TableView waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
+          {table && !greeting && !pasting && !relating && !asking && !finding && !doing && <TableView waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} />}
           {current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
               <h1>沒有可以顯示的表格</h1>

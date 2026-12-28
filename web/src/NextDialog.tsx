@@ -12,11 +12,11 @@ const kept = (): Record<string, Gap> => { try { return JSON.parse(localStorage.g
 const slashed = (d: CellValue | undefined) => (typeof d === 'string' ? d.replaceAll('-', '/') : '')
 
 /** 做好了：記下哪天做的，並把日期往後排到下一次。 */
-export function NextDialog({ table, rows, place, onClose, onSave }: {
-  table: Table; rows: Row[]; /** 記住這張表上次選的間隔。 */ place: string; onClose: () => void
+export function NextDialog({ table, rows, by, place, onClose, onSave }: {
+  table: Table; rows: Row[]; /** 從哪個日期的提醒打開的。 */ by?: string; /** 記住這張表上次選的間隔。 */ place: string; onClose: () => void
   onSave: (update: { id: string; values: Record<string, CellValue>; expect: Record<string, CellValue> }[], text: string) => Promise<void>
 }) {
-  const plan = repeating(table)!
+  const plan = repeating(table, by)!
   const { next, last, period } = plan
   const own = rows.map((r) => gapOf(r, plan))
   const known = own.every((g) => g !== null)
