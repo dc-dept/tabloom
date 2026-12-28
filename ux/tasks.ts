@@ -395,6 +395,21 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '算每筆金額',
+    goal: '「採購清單」裡每一筆要花多少錢，以前都是用計算機自己按。請讓清單自己顯示每一筆總共多少錢，之後改了數量或單價也要跟著變。做好後，把「無線滑鼠」的數量改成 12。',
+    limit: 9,
+    async before(call) {
+      await call('POST', '/import', { name: '採購清單', fields: ['品名', '數量', '單價'], kinds: ['text', 'number', 'number'], check: false, timeZone: 'Asia/Taipei',
+        rows: [['筆記型電腦', '3', '32000'], ['無線滑鼠', '10', '450'], ['延長線', '6', '299'], ['會議室椅', '8', '2150']] })
+    },
+    async check(db) {
+      const c = await one<{ name: string }>(db, `select attname as name from pg_attribute where attrelid = 'public."採購清單"'::regclass and attgenerated <> ''`)
+      if (!c) return '沒有會自動計算的欄位'
+      const { rows } = await db.query<{ v: string }>(`select ${pgName(c.name)}::text as v from public."採購清單" order by id`)
+      return unless(rows.map((r) => r.v).join() === '96000,5400,1794,17200', `金額不對：${rows.map((r) => r.v).join('、')}`)
+    },
+  },
+  {
     id: '擋重複',
     goal: '「客戶」裡有人把同一家公司登記了兩次。以後同樣名稱的客戶不能再登記第二次，請讓這個工具自己擋下來。原本重複的那兩筆，留下有寫聯絡人的，另一筆不要了。',
     limit: 9,

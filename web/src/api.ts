@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, GroupPath, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowLimit, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
+  Access, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowLimit, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -101,6 +101,8 @@ export const databaseApi = (db: string) => {
 
     addField: (table: string, field: NewField) =>
       request<{ name: string }>('POST', at('tables', table, 'fields'), field),
+    previewFormula: (table: string, formula: Formula) => request<FormulaSample[]>('POST', at('tables', table, 'formulas', 'preview'), formula),
+    saveFormula: (table: string, name: string, formula: Formula, was?: string) => request<{ name: string }>('PUT', at('tables', table, 'formulas'), { name, was, formula }),
     changeField: (table: string, field: string, patch: FieldPatch) =>
       request<{ name: string }>('PATCH', at('tables', table, 'fields', field), patch),
     deleteField: (table: string, field: string) => request('DELETE', at('tables', table, 'fields', field)),

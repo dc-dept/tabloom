@@ -22,6 +22,44 @@ export interface Field {
   /** 選項來自 PostgreSQL enum，不能在這裡修改。 */
   fixedOptions?: boolean
   linkTable?: string
+  /** 由其他欄位算出來的。 */
+  formula?: Formula
+}
+
+/** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
+export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
+/** 每一步用一個欄位或一個固定的數字，由前往後依序計算。 */
+export interface FormulaStep { op: FormulaOp; field?: string; number?: string }
+export interface Formula { first: string; steps: FormulaStep[] }
+export interface FormulaSample { row: Row; kind: 'number' | 'date'; result: string }
+
+/** 算到這裡是哪一種類型時，下一步可以做什麼。 */
+export const formulaOps = (kind: FieldKind): FormulaOp[] =>
+  kind === 'number' ? ['+', '-', '*', '/'] : kind === 'date' ? ['to', '+', '-'] : kind === 'datetime' ? ['to'] : []
+export const formulaFields = ({ first, steps }: Formula) => [...new Set([first, ...steps.flatMap((s) => s.field ?? [])])]
+/** 算出來的類型；算式還沒完成或類型不合時是 null。 */
+export function formulaKind(fields: Field[], { first, steps }: Formula): FieldKind | null {
+  const kindOf = (name: string) => fields.find((f) => f.name === name && !f.formula)?.kind ?? null
+  let kind = kindOf(first)
+  for (const { op, field, number } of steps) {
+    if (!kind || !formulaOps(kind).includes(op) || (field === undefined) === (number === undefined)) return null
+    if (field !== undefined ? kindOf(field) !== (op === 'to' ? kind : 'number') : op === 'to' || !/^-?\d{1,15}(\.\d{1,10})?$/.test(number!)) return null
+    if (op === 'to') kind = 'number'
+  }
+  return steps.length ? kind : null
+}
+export function formulaText({ first, steps }: Formula, quote = (name: string) => name) {
+  let text = quote(first)
+  let sum = false
+  for (const { op, field, number } of steps) {
+    const value = field === undefined ? number || '？' : quote(field)
+    if (op === 'to') { text = `從 ${text} 到 ${value} 相差多久`; sum = true; continue }
+    // 由前往後算，所以先加減、再乘除時要加括號。
+    if (sum && (op === '*' || op === '/')) text = `（${text}）`
+    text += ` ${{ '+': '＋', '-': '－', '*': '×', '/': '÷' }[op]} ${value}`
+    sum = op === '+' || op === '-'
+  }
+  return text
 }
 
 /** 複選是用換行隔開的選項；選項名稱不會有換行。 */

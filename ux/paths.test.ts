@@ -255,6 +255,16 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('儲存')
     await p.page.getByText('看得到部分資料').waitFor()
   },
+  async 算每筆金額(p) {
+    await p.click(p.page.locator('.sidebar').getByText('採購清單', { exact: true }))
+    await p.click('＋ 新增欄位'); await p.type('小計')
+    await p.page.getByText('筆記型電腦：3 × 32,000 ＝ 96,000').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-formula.png` })
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByRole('gridcell', { name: '4,500' }).waitFor()
+    await p.click(p.cell(1, 1)); await p.type('12'); await p.press('Enter')
+    await p.page.getByRole('gridcell', { name: '5,400' }).waitFor()
+  },
   async 查窗口(p) {
     await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
     await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()

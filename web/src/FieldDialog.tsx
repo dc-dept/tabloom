@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { canBeUnique, CONVERTIBLE, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
+import { canBeUnique, CONVERTIBLE, ruleFields, formulaKind, ruleText, type Formula, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
+import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
 import { Dialog } from './ui.tsx'
 
@@ -20,8 +21,11 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
-  const [chosen, setChosen] = useState(field?.kind ?? null)
-  const kind = chosen ?? kindFromName(name.trim())
+  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | null>(field?.formula ? 'formula' : field?.kind ?? null)
+  const operands = usable(table)
+  const guessed = /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : kindFromName(name.trim())
+  const kind = chosen ?? guessed
+  const [formula, setFormula] = useState<Formula | null>(() => field?.formula ?? (operands.length ? guessFormula(operands) : null))
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
   const linkable = tables.filter((t) => t.primaryKey)
   const [linkTable, setLinkTable] = useState(field?.linkTable ?? linkable[0]?.name ?? '')
@@ -32,7 +36,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
 
   const canConvert = !field || (!field.primaryKey && !field.readonly && !field.fixedOptions && CONVERTIBLE.includes(field.kind))
   const kinds = !field ? KINDS : canConvert ? KINDS.filter((k) => CONVERTIBLE.includes(k)) : [field.kind]
-  const converting = field !== null && kind !== field.kind
+  const converting = field !== null && kind !== 'formula' && kind !== field.kind
   // 文字轉單選時選項由現有資料產生，不需要先輸入。
   const showOptions = (kind === 'select' || kind === 'multi') && !field?.fixedOptions && !converting
 
@@ -42,14 +46,15 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
     action().then(onDone).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
-  const chooseKind = (next: EditableKind) => {
+  const chooseKind = (next: EditableKind | 'formula') => {
     setChosen(next)
     setPreview(null)
     setError('')
-    if (field && next !== field.kind) api.previewConversion(table.name, field.name, next).then(setPreview, (e: Error) => setError(e.message))
+    if (field && next !== 'formula' && next !== field.kind) api.previewConversion(table.name, field.name, next).then(setPreview, (e: Error) => setError(e.message))
   }
 
   const submit = () => run(() => {
+    if (kind === 'formula') return api.saveFormula(table.name, name, formula!, field?.name)
     if (!field) {
       return api.addField(table.name, {
         name, kind: kind as EditableKind,
@@ -67,7 +72,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   if (deleting) {
     return (
       <Dialog title={`刪除欄位「${field!.name}」？`} onClose={onClose}>
-        <p>這個欄位裡的所有資料會一起刪除，無法復原。{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
+        <p>{field!.formula ? '這個欄位是算出來的，刪除後可以再建立一個。' : '這個欄位裡的所有資料會一起刪除，無法復原。'}{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button onClick={() => setDeleting(false)}>取消</button>
@@ -82,10 +87,12 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
       <form onSubmit={(e) => { e.preventDefault(); submit() }}>
         <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label>類型
-          <select value={kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value as EditableKind)}>
+          <select value={kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value as EditableKind | 'formula')}>
             {kinds.map((k) => <option key={k} value={k} disabled={k === 'link' && !linkable.length}>{KIND_LABEL[k]}</option>)}
+            {(field?.formula || (!field && formula)) && <option value="formula">自動計算（從其他欄位算出來）</option>}
           </select>
         </label>
+        {kind === 'formula' && formula && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
         {kind === 'link' && (
           <label>從哪張表挑選
             <select value={linkTable} disabled={!!field} onChange={(e) => setLinkTable(e.target.value)}>
@@ -107,7 +114,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         <div className="actions">
           {field && !field.primaryKey && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className={converting && preview?.failing ? 'danger' : 'primary'} disabled={busy || !name.trim() || (converting && !preview)}>
+          <button className={converting && preview?.failing ? 'danger' : 'primary'} disabled={busy || !name.trim() || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (converting && !preview)}>
             {!field ? '新增' : converting && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : '儲存'}
           </button>
         </div>

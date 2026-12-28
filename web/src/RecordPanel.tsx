@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Backlink, CellValue, Row, Table } from '../../shared/types.ts'
+import { formulaText, type Backlink, type CellValue, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { display, KIND_ICON, linkOf, rowTitle } from './format.ts'
 import { RowHistory } from './RowHistory.tsx'
@@ -57,7 +57,8 @@ export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave,
           return (
             <div className="record-field" key={f.name}>
               <label htmlFor={id}>
-                <span className="kind" data-kind={f.kind} aria-hidden>{KIND_ICON[f.kind]}</span>{f.name}
+                <span className="kind" data-kind={f.kind} aria-hidden>{f.formula ? '＝' : KIND_ICON[f.kind]}</span>{f.name}
+                {f.formula && <span className="hint">＝ {formulaText(f.formula)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
               </label>
