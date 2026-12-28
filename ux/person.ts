@@ -63,3 +63,14 @@ export class Person {
   }
   cell(row: number, column: number) { return this.page.locator(`[data-cell="${row}-${column}"]`) }
 }
+
+/** 用手指按住再拖過去，和真的手機一樣是觸控，不是滑鼠。stay 是停在終點多久才放開。 */
+export async function fingerDrag(page: Page, [x, y]: [number, number], [tx, ty]: [number, number], { hold = 500, stay = 200, before = async () => {} } = {}) {
+  const cdp = await page.context().newCDPSession(page), send = (type: 'touchStart' | 'touchMove' | 'touchEnd', at?: [number, number]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] })
+  await send('touchStart', [x, y])
+  await page.waitForTimeout(hold)
+  for (let i = 1; i <= 8; i++) { await send('touchMove', [x + (tx - x) * i / 8, y + (ty - y) * i / 8]); await page.waitForTimeout(16) }
+  await page.waitForTimeout(stay); await before()
+  await send('touchEnd')
+  await cdp.detach()
+}
