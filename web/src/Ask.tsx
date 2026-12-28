@@ -143,7 +143,8 @@ function Result({ answer, table, tables, onTable, onCondition, onMore, onOpen, o
 /** 算出來的答案：一個數字、每一組各多少，或兩邊的比較。 */
 function Figure({ answer: { calc, value, groups, sides, unsure }, table }: { answer: Answer; table: Table }) {
   if (!calc) return null
-  const what = calcText(table, calc)
+  // 兩邊都只有一筆時（例如兩個型號比售價），不必說是合計。
+  const what = sides && calc.field !== undefined && sides.items.every((s) => s.count <= 1) ? calc.field : calcText(table, calc)
   const but = unsure.length > 0 && <p className="hint">只看得懂的條件算出來的，不一定是你要的。</p>
   if (sides) {
     return (
@@ -159,7 +160,7 @@ function Figure({ answer: { calc, value, groups, sides, unsure }, table }: { ans
     const counted = calc.op === 'count'
     return (
       <div className="ask-figure" role="status">
-        <h2>{groupText(calc.by)}{calc.top ? `：${what}${calc.top.desc ? '最多' : '最少'}的` : `各自的${what}`}</h2>
+        <h2>{calc.top ? `${what}${calc.top.desc ? '最多' : '最少'}的${groupText(calc.by)}` : `每個${groupText(calc.by)}的${what}`}</h2>
         <table><thead><tr><th scope="col">{groupText(calc.by)}</th><th scope="col">{what}</th>{!counted && <th scope="col">筆數</th>}</tr></thead>
           <tbody>{groups.map((g) => <tr key={g.label ?? ''}><th scope="row">{g.label ?? '（沒有填）'}</th><td>{valueText(table, calc, g.value)}</td>{!counted && <td>{g.count.toLocaleString()}</td>}</tr>)}</tbody></table>
         {but}

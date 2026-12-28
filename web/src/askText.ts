@@ -30,8 +30,8 @@ export function calcText(table: Table, calc: AskCalc): string {
   if (per !== undefined) return `平均每 1 ${per}的${field}`
   const what = to !== undefined ? `從${field}到${to}的天數` : times ? `${field} × ${times.link === undefined ? '' : `${times.link}的`}${times.field}` : copies !== undefined ? `${field} × ${copies.toLocaleString()}` : field
   const dated = isDate(find(table, field)) && to === undefined
-  const how = { sum: '合計', avg: '平均', min: dated ? '最早' : '最小', max: dated ? '最晚' : '最大', spread: '最大與最小的差距' }[op]
-  return copies !== undefined ? what : `${what}的${how}`
+  if (copies !== undefined) return what
+  return { sum: `${what}合計`, avg: `平均${what}`, min: `最${dated ? '早' : '小'}的${what}`, max: `最${dated ? '晚' : '大'}的${what}`, spread: `${what}最大與最小的差距` }[op]
 }
 
 /** 算出來的數字。直接用欄位本身的值時，照欄位的顯示方式（例如 NT$）。 */
