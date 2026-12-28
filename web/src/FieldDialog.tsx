@@ -53,8 +53,9 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const canConvert = !field || (!field.primaryKey && !field.readonly && !field.fixedOptions && CONVERTIBLE.includes(field.kind))
-  const kinds = !field ? KINDS : canConvert ? KINDS.filter((k) => CONVERTIBLE.includes(k)) : [field.kind]
+  const toMany = field?.kind === 'link' && !field.readonly && !field.primaryKey
+  const canConvert = !field || toMany || (!field.primaryKey && !field.readonly && !field.fixedOptions && CONVERTIBLE.includes(field.kind))
+  const kinds = !field ? KINDS : toMany ? KINDS.filter((k) => k === 'link' || k === 'links') : canConvert ? KINDS.filter((k) => CONVERTIBLE.includes(k)) : [field.kind]
   const converting = field !== null && kind !== 'formula' && kind !== 'rollup' && kind !== field.kind
   // 文字轉單選時選項由現有資料產生，不需要先輸入。
   const showOptions = (kind === 'select' || kind === 'multi') && !field?.fixedOptions && !converting
@@ -78,7 +79,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
     if (next === 'lookup') { setVia(value.slice(7)); setShown([]); return }
     setPreview(null)
     setError('')
-    if (field && next !== 'formula' && next !== field.kind) api.previewConversion(table.name, field.name, next).then(setPreview, (e: Error) => setError(e.message))
+    if (field && next !== 'formula' && next !== 'links' && next !== field.kind) api.previewConversion(table.name, field.name, next).then(setPreview, (e: Error) => setError(e.message))
   }
 
   const submit = () => run(async () => {
@@ -98,7 +99,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
     }
     const saved = await api.changeField(table.name, field.name, {
       name,
-      ...(converting && { kind: kind as EditableKind, acceptLoss: preview!.failing }),
+      ...(converting && { kind: kind as EditableKind, acceptLoss: preview?.failing }),
       ...(showOptions && { options }),
     })
     return kind === 'link' ? api.setLookups(table.name, saved.name, shown) : undefined
@@ -144,6 +145,12 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         {showOptions && <OptionsEditor options={options} onChange={setOptions} />}
         {field && !converting && table.rules.filter((r) => ruleFields(r).includes(field.name)).map((r) => <p className="hint" key={r.name}>規則：{ruleText(r)}</p>)}
         {field && onRules && canBeUnique(field) && !converting && <button type="button" className="link" onClick={() => onRules(field)}>避免重複或撞期…</button>}
+        {converting && kind === 'links' && (
+          <div className="notice" role="status">
+            原本挑好的都會保留，之後每一筆可以再多挑幾個。改了以後不能再改回只挑一筆，也不能用這個欄位分組。
+            {untouched.length > 0 && <strong>　從「{linkTable}」帶出來的{untouched.map((n) => `「${n}」`).join('、')}會移除，內容仍然在「{linkTable}」。</strong>}
+          </div>
+        )}
         {converting && preview && (preview.failing > 0 ? (
           <div className="notice warn" role="status">
             {preview.total} 筆資料中有 <strong>{preview.failing} 筆無法轉換</strong>，轉換後會變成空白，例如：
@@ -154,7 +161,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         <div className="actions">
           {field && !field.primaryKey && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className={converting && preview?.failing ? 'danger' : 'primary'} disabled={busy || (kind === 'lookup' ? !picked.length : !name.trim()) || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (converting && !preview)}>
+          <button className={converting && preview?.failing ? 'danger' : 'primary'} disabled={busy || (kind === 'lookup' ? !picked.length : !name.trim()) || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (converting && !preview && kind !== 'links')}>
             {!field ? '新增' : converting && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : '儲存'}
           </button>
         </div>

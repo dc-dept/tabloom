@@ -459,6 +459,23 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '再加一位',
+    goal: '「活動」裡記著每場活動由哪一位同仁負責，名字是從「同仁」挑的。現在「新人說明會」除了林小安，還要加上陳大文一起負責，以後別場活動也可能有好幾位。請讓它記得下好幾位，原本記好的都不能弄丟。',
+    limit: 9,
+    async before(call) {
+      await call('POST', '/tables', { name: '同仁', fields: [{ name: '姓名', kind: 'text' }] })
+      for (const 姓名 of ['林小安', '王雅婷', '陳大文']) await call('POST', '/tables/同仁/rows', { values: { 姓名 } })
+      await call('POST', '/tables', { name: '活動', fields: [{ name: '活動名稱', kind: 'text' }, { name: '負責人', kind: 'link', linkTable: '同仁' }, { name: '日期', kind: 'date' }] })
+      for (const [活動名稱, 負責人, 日期] of [['新人說明會', '1', '2027-01-15'], ['年度健檢', '2', '2027-02-20'], ['消防演練', '3', '2027-03-10']]) await call('POST', '/tables/活動/rows', { values: { 活動名稱, 負責人, 日期 } })
+    },
+    async check(db) {
+      const { rows: [f] } = await db.query<{ via: string }>(`select options ->> 'via' as via from tabloom.fields where table_name = '活動' and kind = 'links'`)
+      if (!f) return '活動上沒有可以挑好幾位的欄位'
+      const { rows } = await db.query<{ who: string }>(`select string_agg(a.id || ':' || t."姓名", ' ' order by a.id, t.id) as who from "${f.via}" v join "同仁" t on t.id = v."同仁" join "活動" a on a.id = v."活動"`)
+      return unless(rows[0]!.who === '1:林小安 1:陳大文 2:王雅婷 3:陳大文', `現在的負責人是：${rows[0]!.who ?? '沒有'}`)
+    },
+  },
+  {
     id: '擋重複',
     goal: '「客戶」裡有人把同一家公司登記了兩次。以後同樣名稱的客戶不能再登記第二次，請讓這個工具自己擋下來。原本重複的那兩筆，留下有寫聯絡人的，另一筆不要了。',
     limit: 9,

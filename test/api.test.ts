@@ -692,6 +692,34 @@ test('連到多筆：存成標準的配對表格，可以匯入、復原、統�
   expect((await pool.query(`select from pg_tables where schemaname = '${SCHEMA}' and tablename <> '案子'`)).rowCount).toBe(0)
 })
 
+test('挑一筆的連結改成挑好幾筆，原本的內容、位置與檢視都保留', async () => {
+  await table('成員', { name: '電話', kind: 'text' })
+  const [amy, ben] = [await add('成員', { 名稱: 'Amy' }), await add('成員', { 名稱: 'Ben' })]
+  await table('專案', { name: '負責人', kind: 'link', linkTable: '成員' }, { name: '備註', kind: 'text' })
+  const a = await add('專案', { 名稱: 'A', 負責人: amy.id })
+  await add('專案', { 名稱: 'B' })
+  await ok('PUT', url('tables', '專案', 'fields', '負責人', 'lookups'), { fields: ['電話'] })
+  await ok('PUT', url('tables', '成員', 'rollups'), { name: '專案數', rollup: { table: '專案', link: '負責人' } })
+  const config = { match: 'all', filters: [{ field: '負責人', op: 'contains', value: 'Amy' }], sorts: [], hidden: [] }
+  await ok('POST', url('tables', '專案', 'views'), { kind: 'grid', name: 'Amy 的', config })
+  const convert = (kind: string) => send('PATCH', url('tables', '專案', 'fields', '負責人'), { name: '負責的人', kind })
+
+  // 有規則時先說明，什麼都不改。
+  await ok('POST', url('tables', '專案', 'rules'), { kind: 'unique', fields: ['負責人'] })
+  expect((await convert('links')).body.error).toContain('規則')
+  await ok('DELETE', url('tables', '專案', 'rules', (await meta('專案')).rules[0]!.name))
+  expect((await convert('text')).status).toBe(400)
+  expect((await convert('links')).status).toBe(200)
+
+  const now = await meta('專案')
+  expect(now.fields.map((f) => [f.name, f.kind])).toEqual([['id', 'number'], ['名稱', 'text'], ['備註', 'text'], ['負責的人', 'links']])
+  expect(now.layout.order!.slice(0, 4)).toEqual(['id', '名稱', '負責的人', '備註'])
+  expect(now.views[0]!.config.filters[0]!.field).toBe('負責的人')
+  expect((await query('專案')).rows.map((r) => r.labels['負責的人'])).toEqual(['Amy', null])
+  await change('專案', { update: [{ id: a.id!, values: { 負責的人: `${amy.id}\n${ben.id}` } }] })
+  expect((await query('成員')).rows.map((r) => r.values['專案數'])).toEqual(['1', '1'])
+})
+
 test('看不到的連結不會被別人的修改刪掉', async () => {
   await table('成員')
   const [amy, ben, carl] = [await add('成員', { 名稱: 'Amy' }), await add('成員', { 名稱: 'Ben' }), await add('成員', { 名稱: 'Carl' })]

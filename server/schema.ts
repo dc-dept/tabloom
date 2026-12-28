@@ -159,6 +159,25 @@ async function addLinks(db: Db, cat: Catalog, table: Table, name: string, target
   // 已經有同事只看得到部分資料時，配對也要跟著限制。
   const limited = [...await cat.meta.limits(table.name), ...await cat.meta.limits(target.name)].map((l) => l.username)
   for (const username of new Set(limited)) await limitPairing(db, cat, { table: via, from, to }, table, target, username)
+  return via
+}
+
+/** 只能挑一筆的連結改成可以挑好幾筆，原本挑好的都保留。 */
+async function linkToMany(db: Db, cat: Catalog, table: Table, field: Field) {
+  checkCanAlter(table)
+  if (field.primaryKey || field.readonly) throw new UserError(`「${field.name}」不能改成挑好幾筆。`)
+  const rule = table.rules.find((r) => ruleFields(r).includes(field.name))
+  if (rule) throw new UserError(`這個欄位有一條規則：${ruleText(rule)}。請先到「避免重複或撞期」移除，再改成挑好幾筆。`, 409)
+  await checkUnlimited(cat, table, field.name)
+  const ref = cat.ref(table)
+  await db.query(`lock table ${ref} in access exclusive mode`)
+  const via = await addLinks(db, cat, table, field.name, cat.table(field.linkTable!))
+  await db.query(`insert into ${cat.ref(via)} select ${quote(table.primaryKey!)}, ${quote(field.name)} from ${ref} where ${quote(field.name)} is not null`)
+  await db.query(`alter table ${ref} drop column ${quote(field.name)}`)
+  // 對方有好幾筆時，帶出來的內容不知道是哪一筆的。
+  for (const f of table.fields) if (f.lookup?.link === field.name) await forgetBorrowed(cat, table.name, f.name)
+  // 新的欄位會排到最後，所以記下原本的順序。
+  if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
 }
 
 export async function addField(db: Db, cat: Catalog, table: Table, spec: NewField) {
@@ -243,6 +262,12 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
     if (change.kind && change.kind !== 'links') checkConversion(table, field, change.kind)
     const name = checkName(change.name ?? field.name, '欄位')
     if (name !== field.name) await renameField(db, cat, table, field, name)
+    return name
+  }
+  if (field.kind === 'link' && change.kind === 'links') {
+    const name = checkName(change.name ?? field.name, '欄位')
+    await linkToMany(db, cat, table, field)
+    if (name !== field.name) await renameField(db, cat, table, { ...field, kind: 'links', via: { table: '', from: '', to: '' } }, name)
     return name
   }
   const col = quote(field.name)
