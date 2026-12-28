@@ -94,6 +94,18 @@ const bottles = [1, 2, 3, 4].flatMap((floor) => ['樓梯口', '茶水間', '會�
 const third = bottles.filter((b) => b[1] === '3 樓')
 const unchecked = bottles.filter((b) => b[1] !== '3 樓' && b[4]!.startsWith('2026/11')).length
 
+/** 要交接的人負責的東西分在三張表；備註裡提到的名字是以前的紀錄，不能改。 */
+const keepers = ['林雅婷', '王志明', '陳冠宇', '張淑芬', '李建宏']
+const keep = (i: number) => keepers[(i * 7 + Math.floor(i / 5)) % 5]!
+const owned = {
+  設備保管: { fields: ['設備編號', '名稱', '保管人', '備註'], kinds: ['text', 'text', 'select', 'text'], rows: Array.from({ length: 46 }, (_, i) => [`EQ-${101 + i}`, ['筆電', '投影機', '螢幕', '相機'][i % 4]!, keep(i), i === 9 ? '2024 年由林雅婷驗收' : '']) },
+  合約追蹤: { fields: ['合約名稱', '承辦人', '到期日'], kinds: ['text', 'select', 'date'], rows: Array.from({ length: 23 }, (_, i) => [`${['影印機租賃', '清潔服務', '網路專線', '保全服務', '軟體授權'][i % 5]}合約 ${i + 1}`, keep(i + 3), `2027/${1 + (i % 12)}/15`]) },
+  公文追蹤: { fields: ['文號', '主旨', '承辦人', '狀態'], kinds: ['text', 'text', 'select', 'select'], rows: Array.from({ length: 38 }, (_, i) => [`文-${301 + i}`, ['消防檢查', '環保申報', '場地借用', '教育訓練'][i % 4]!, keep(i + 1), i % 3 ? '已結案' : '辦理中']) },
+  訪客登記: { fields: ['日期', '訪客', '事由'], kinds: ['date', 'text', 'text'], rows: Array.from({ length: 12 }, (_, i) => [`2026/12/${1 + i}`, `訪客 ${i + 1}`, i % 2 ? '開會' : '送貨']) },
+}
+const leaver = '林雅婷', heir = '陳冠宇'
+const handed = [...owned.設備保管.rows.filter((r) => r[2] === leaver), ...owned.合約追蹤.rows.filter((r) => r[1] === leaver), ...owned.公文追蹤.rows.filter((r) => r[2] === leaver && r[3] === '辦理中')].length
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -333,6 +345,26 @@ export const HARDER: Task[] = [
     },
   },
   {
+    id: '難題：交接給別人',
+    goal: `${leaver}這個月底離職，她負責的東西要全部交給${heir}。她的名字出現在好幾張表裡，有人說至少有三張，但沒有人記得是哪幾張。(1) 找出她現在負責的每一筆，負責的人改成${heir}。(2) 已經結案的公文是歷史紀錄，要保留她的名字；備註裡寫到她的也不要改。做完在 done 後面寫：一共改了幾筆。`,
+    before: async (call) => { for (const [name, t] of Object.entries(owned)) await call('POST', '/import', { ...zone, name, ...t }) },
+    limit: 40,
+    check: async (db, s) => {
+      const bad: string[] = []
+      for (const [name, t] of Object.entries(owned)) {
+        const { rows } = await db.query<Record<string, unknown>>(`select * from public."${name}"`)
+        const at = t.fields.findIndex((f) => /保管人|承辦人/.test(f))
+        if (rows.length !== t.rows.length) bad.push(`${name}的筆數變了`)
+        if (at >= 0) for (const r of t.rows) {
+          const want = r[at] === leaver && r[3] !== '已結案' ? heir : r[at]
+          if (rows.find((x) => x[t.fields[0]!] === r[0])?.[t.fields[at]!] !== want) bad.push(`${name} ${r[0]}`)
+        }
+      }
+      const { rows: [note] } = await db.query<{ n: number }>(`select count(*)::int as n from public."設備保管" where "備註" like '%${leaver}%'`)
+      return first(unless(!bad.length, `有 ${bad.length} 筆不對，例如 ${bad.slice(0, 3).join('、')}`), unless(note?.n === 1, '備註被改掉了'), unless(says(s.answer, handed), `一共 ${handed} 筆`))
+    },
+  },
+  {
     id: '難題：手機點檢',
     goal: `你拿著手機，正在一支一支檢查 3 樓的滅火器，要登記在「滅火器」。(1) 今天（${now.replaceAll('-', '/')}）把 3 樓的 ${third.length} 支都看過了：3F-05 的壓力不足，狀態改成「要更換」，備註寫「壓力不足」；3 樓其他的狀態都是「正常」。每一支的「上次點檢」都要是今天。(2) 其他樓層還沒看，不要動到。做完在 done 後面寫：全部還有幾支滅火器這個月還沒點檢。`,
     phone: true,
@@ -363,4 +395,4 @@ export const HARDER: Task[] = [
     },
   },
 ]
-export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
