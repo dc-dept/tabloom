@@ -1,5 +1,6 @@
 // 打開使用者選的檔案：Excel 或 CSV，回傳每一張工作表。前後端都能用。
 import { parseCsvLines } from './csv.ts'
+import { openOds } from './ods.ts'
 import { tidy, type Grid, type Note } from './tidy.ts'
 import { openExcelXml, openHtml } from './webpage.ts'
 import { openXls } from './xls.ts'
@@ -27,7 +28,7 @@ function decode(bytes: Uint8Array<ArrayBuffer>) {
 }
 
 export async function openBook(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<Sheet[]> {
-  if (isZip(bytes)) return openXlsx(bytes)
+  if (isZip(bytes)) return await openOds(bytes) ?? openXlsx(bytes)
   if (isOldExcel(bytes)) return openXls(bytes)
   const text = decode(bytes)
   // 有些系統下載的 .xls 其實是網頁，或是 Excel 2003 的 XML。
