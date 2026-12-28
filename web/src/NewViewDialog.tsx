@@ -5,7 +5,7 @@ import { OnlyMe, useAction } from './dialogs.tsx'
 import { defaultChart, MeasureSelect } from './Chart.tsx'
 import { totalLabel } from './format.ts'
 import { starterTiles, withChart } from './Overview.tsx'
-import { DONE, ENDS, happened, isMoney, isTotal, PICTURES, STARTS, WHO } from './names.ts'
+import { DONE, ENDS, happened, isMoney, isTotal, PLANNED, PICTURES, STARTS, WHO } from './names.ts'
 import { LAYOUTS } from './layouts.ts'
 import { Dialog } from './ui.tsx'
 
@@ -47,22 +47,30 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const { starter } = layout
   const [total, setTotal] = useState<ChartConfig['total']>(sum)
   const [split, setSplit] = useState('')
+  /** 並排比較的其他數字。 */
+  const [also, setAlso] = useState<string[]>([])
   /** 細分的方式：一段一段疊起來，或排成交叉表。 */
   const [cross, setCross] = useState(false)
   const byField = table.fields.find((f) => f.name === by)
-  const chart = kind === 'chart' && byField && { ...defaultChart(byField), ...(total && { total }), ...(split && split !== by && { split, ...(cross && { shape: 'table' as const }) }) }
+  const chart = kind === 'chart' && byField && { ...defaultChart(byField), ...(total && { total }), ...(total && also.length > 0 && !split && { also }), ...(split && split !== by && { split, ...(cross && { shape: 'table' as const }) }) }
   // 圖表常常不只一張，名稱直接寫出畫的是什麼。
   const chartName = (f: Field, t: ChartConfig['total']) => `${defaultChart(f).every ? '每月' : `各${f.name}`}${t ? `${t.field}${t.op === 'sum' ? '' : totalLabel(t.op, 'number')}` : '筆數'}`
   const crossName = (f: Field, s: string, t: ChartConfig['total']) => `${defaultChart(f).every ? '每月' : `各${f.name}`}各${s}${t ? t.field : '筆數'}`
   // 設備清冊的購入日期、名冊的到職日這類，看「這個月」多半是空的，改看全部的加總。
   const days = table.fields.filter((f) => ['date', 'datetime'].includes(f.kind) && !isBorrowed(f) && !/購入|購買|到職|生日|建立|上次/.test(f.name))
   const monthly = kind === 'overview' && sum && (happened(days) ?? days[0])
-  const name = typed ?? (chart ? chart.split && cross ? crossName(byField!, chart.split, total) : `${chartName(byField!, total)}${chart.split ? `（依${chart.split}）` : ''}` : kind === 'overview' ? monthly ? `${table.name.replace(/(紀錄|記錄)$/, '')}月報` : `${table.name}報告` : layout.label)
+  const name = typed ?? (chart ? chart.split && cross ? crossName(byField!, chart.split, total) : `${chartName(byField!, total)}${chart.also ? `和${chart.also.join('、')}` : ''}${chart.split ? `（依${chart.split}）` : ''}` : kind === 'overview' ? monthly ? `${table.name.replace(/(紀錄|記錄)$/, '')}月報` : `${table.name}報告` : layout.label)
   const splits = table.fields.filter((f) => f.name !== by && canGroup(f.kind) && !f.primaryKey && f.name !== table.labelField && !['number', 'date', 'datetime'].includes(f.kind))
   // 最常畫的幾種直接列出來，不必自己想出「每月」就是選日期。
-  const ideas = kind !== 'chart' ? [] : ([...(sum ? [dated, ...sorts].map((f) => [f, sum] as const) : []), ...[dated, ...sorts].map((f) => [f, undefined] as const)] satisfies (readonly [Field | undefined, ChartConfig['total']])[])
+  const ideas: { by: string; total: ChartConfig['total']; split: string; also?: string[]; text: string }[] = kind !== 'chart' ? [] : ([...(sum ? [dated, ...sorts].map((f) => [f, sum] as const) : []), ...[dated, ...sorts].map((f) => [f, undefined] as const)] satisfies (readonly [Field | undefined, ChartConfig['total']])[])
     .flatMap(([f, t]) => (f ? [{ by: f.name, total: t, split: '', text: chartName(f, t) }] : [])).slice(0, 6)
     .concat(dated && sorts[0] && canGroup(sorts[0].kind) ? [{ by: dated.name, total: sum, split: sorts[0].name, text: `${crossName(dated, sorts[0].name, sum)}（交叉表）` }] : [])
+  // 有預算又有實際的，最常要的就是兩個並排比。
+  const amounts = table.fields.filter((f) => canChartTotal(f) && isMoney(f) && !/單價/.test(f.name)), plan = amounts.find((f) => PLANNED.test(f.name)), actual = amounts.find((f) => !PLANNED.test(f.name)), versusBy = dated ?? sorts[0]
+  if (kind === 'chart' && plan && actual && versusBy) {
+    const both = { op: 'sum' as const, field: plan.name }
+    ideas.unshift({ by: versusBy.name, total: both, split: '', also: [actual.name], text: `${chartName(versusBy, both)}和${actual.name}` })
+  }
   // 還沒有圖的報告，順便畫一張最常要的。
   const first = monthly && !table.views.some((v) => v.kind === 'chart') ? { by: monthly, name: chartName(monthly, sum) } : null
   const [draw, setDraw] = useState(true)
@@ -95,7 +103,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
         {about}
         {ideas.length > 1 && (
           <div className="ideas" role="group" aria-label="常用的圖">
-            {ideas.map((i) => <button type="button" key={i.text} aria-pressed={by === i.by && split === i.split && cross === !!i.split && JSON.stringify(total) === JSON.stringify(i.total)} onClick={() => { setBy(i.by); setTotal(i.total); setSplit(i.split); setCross(!!i.split) }}>{i.text}</button>)}
+            {ideas.map((i) => <button type="button" key={i.text} aria-pressed={by === i.by && split === i.split && cross === !!i.split && also.join() === (i.also ?? []).join() && JSON.stringify(total) === JSON.stringify(i.total)} onClick={() => { setBy(i.by); setTotal(i.total); setSplit(i.split); setCross(!!i.split); setAlso(i.also ?? []) }}>{i.text}</button>)}
           </div>
         )}
         <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
@@ -131,7 +139,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
         {kind === 'gallery' && by && by !== NEW && !PICTURES.test(by) && <p className="hint">這一欄要放圖片的網址，例如 https://…/a.jpg。不是網址的會顯示名稱的第一個字。</p>}
         {chart && chart.split && cross && <p className="hint">排成一張表，直的是{chart.every ? '每個月' : `每個「${by}」`}，橫的是每個「{chart.split}」，和 Excel 的樞紐分析一樣。</p>}
         {chart && chart.every && !(chart.split && cross) && <p className="hint">每個月一格。建好後可以改成每天、每週或每年。</p>}
-        {chart && <label>算什麼<MeasureSelect table={table} value={total} onChange={setTotal} /></label>}
+        {chart && <label>算什麼<MeasureSelect table={table} value={total} onChange={(t) => { setTotal(t); setAlso([]) }} /></label>}
         {chart && splits.length > 0 && (total ? total.op === 'sum' : true) && (
           <label>再細分（可以不選）
             <select value={chart.split ?? ''} onChange={(e) => { setSplit(e.target.value); if (!e.target.value) setCross(false) }}>

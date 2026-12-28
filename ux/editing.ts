@@ -26,7 +26,36 @@ const december = fixes.slice(0, 6).reduce((s, f) => s + Number(f[3]), 0) - Numbe
 const moves = [['找搬家公司', '林小姐', '完成', '2026-12-14', '2026-12-18'], ['簽約', '陳先生', '進行中', '2026-12-28', '2026-12-30'], ['打包', '黃小姐', '待處理', '2026-12-31', '2027-01-06'], ['搬運', '林小姐', '待處理', '2027-01-07', '2027-01-08'], ['網路安裝', '陳先生', '待處理', '2027-01-09', '2027-01-12'], ['驗收', '黃小姐', '待處理', '2027-01-13', '2027-01-14']]
 const kept: Record<string, Rows> = {}
 
+/** 每個部門每個月的預算與實際支出；11、12 月還沒有實際。 */
+const spending = Array.from({ length: 36 }, (_, i) => {
+  const month = Math.floor(i / 3) + 1, team = i % 3, plan = [30000, 80000, 50000][team]! + (month % 4) * 2000
+  return { month, team: ['總務部', '資訊部', '業務部'][team]!, plan, real: month > 10 ? null : plan + [-1500, 2600, -900][team]! * ((month * 7) % 5) + (month === 8 ? 9000 : 0) + (team === 2 ? 3700 : 0) }
+})
+const planTable: Task['before'] = async (call) => {
+  await call('POST', '/import', { ...zone, name: '部門費用', fields: ['項目', '月份', '部門', '預算', '實際支出'], kinds: ['text', 'date', 'select', 'number', 'number'],
+    rows: spending.map((s) => [`${s.month} 月${s.team}`, `2026-${String(s.month).padStart(2, '0')}-01`, s.team, String(s.plan), s.real === null ? '' : String(s.real)]) })
+}
+const spent = spending.filter((s) => s.real !== null), over = (list: typeof spending) => list.reduce((n, s) => n + s.real! - s.plan, 0)
+const worst = (of: (s: (typeof spending)[number]) => string | number) => [...new Set(spent.map(of))].map((k) => ({ k: String(k), over: over(spent.filter((s) => of(s) === k)) })).toSorted((a, b) => b.over - a.over)
+const [topMonth, topTeam] = [worst((s) => s.month)[0]!, worst((s) => s.team)[0]!]
+
 export const EDITING: Task[] = [
+  {
+    id: '比較：預算和實際',
+    goal: '「部門費用」記著今年每個部門每個月的預算和實際支出（11、12 月還沒有實際的數字）。主管要一張圖，每個月的預算和實際放在一起比，存起來讓大家都能看。做好後，在 done 後面寫下：(1) 1 到 10 月合起來，實際比預算多還是少、差多少。(2) 哪一個月超出預算最多。',
+    before: planTable, limit: 24,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ chart: { total?: { field: string }; also?: string[] }; by: string }>(`select config -> 'chart' as chart, config ->> 'by' as by from tabloom.views where kind = 'chart' and table_name = '部門費用' and owner is null`)
+      return first(unless(rows.some((r) => r.by === '月份' && [r.chart.total?.field, ...r.chart.also ?? []].toSorted().join() === ['預算', '實際支出'].toSorted().join()), '沒有存下每個月預算和實際並排的圖'),
+        unless(says(s.answer, Math.abs(over(spent))) && s.answer.includes('多') === over(spent) > 0, `應該${over(spent) > 0 ? '多' : '少'} ${Math.abs(over(spent))}`), unless(new RegExp(`(^|\\D)0?${topMonth.k}\\s*月`).test(s.answer), `超出最多的是 ${topMonth.k} 月`))
+    },
+  },
+  {
+    id: '比較：哪個部門超出預算',
+    goal: '你在會議室只帶了手機。主管問：「部門費用」裡，今年 1 到 10 月（已經有實際支出的）哪個部門超出預算最多？超出多少？請盡快找出來，寫在 done 後面，不用存任何東西。',
+    phone: true, before: planTable, limit: 24,
+    check: async (_, s) => first(unless(s.answer.includes(topTeam.k), `應該是${topTeam.k}`), unless(says(s.answer, topTeam.over), `應該是 ${topTeam.over}`)),
+  },
   {
     id: '直接改：開會時更正月報',
     goal: `你正在會議上看「維修月報」（在「維修紀錄」裡）。同事當場說：(1)「${wrong[0]}」的費用打錯了，應該是 5,200。(2)「${finished[0]}」昨天已經修好了，狀態要改成「完成」。請當場改好，其他的都不要動到。改完看一下月報，在 done 後面寫下：現在這個月（12 月）的費用加總是多少。`,

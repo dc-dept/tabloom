@@ -191,6 +191,8 @@ export type Every = 'day' | 'week' | 'month' | 'year'
 export interface ChartConfig {
   shape: ChartShape
   total?: { op: RollupOp; field: string }
+  /** 和 total 並排比較的其他數字欄位，算法和 total 相同，例如「預算」旁邊放「實際」。 */
+  also?: string[]
   /** 每一條再依這個欄位分成幾段。 */
   split?: string
   every?: Every
