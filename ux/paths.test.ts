@@ -1660,3 +1660,31 @@ test('圖表寫得出資料是哪一段期間；有日期的報告叫做月報',
     await world.close()
   }
 })
+
+test('座位改成和別人一樣時說一聲；本來就會重複的欄位不說', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：處理大家的回報')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const { rows: [a, b] } = await world.pool.query(`select "姓名" n, "座位" s from public."通訊錄" order by id limit 2`)
+    await page.locator('.sidebar').getByText('通訊錄', { exact: true }).click()
+    const cell = page.getByRole('row', { name: new RegExp(a.n) }).locator('td', { hasText: a.s }).first()
+    await cell.dblclick()
+    await page.keyboard.press('Control+a'); await page.keyboard.type(b.s); await page.keyboard.press('Enter')
+    await page.getByText(`「${b.n}」的「座位」也是「${b.s}」`).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-twin.png` })
+    await page.getByRole('button', { name: '看那一筆' }).click()
+    await page.getByRole('heading', { name: b.n }).waitFor()
+    // 已經有一組重複了，再多一組多半是正常的，不再提醒。
+    await page.getByLabel('關閉', { exact: true }).click()
+    const { rows: [c, d] } = await world.pool.query(`select "姓名" n, "座位" s from public."通訊錄" order by id offset 3 limit 2`)
+    await page.getByRole('row', { name: new RegExp(c.n) }).locator('td', { hasText: c.s }).first().dblclick()
+    await page.keyboard.press('Control+a'); await page.keyboard.type(d.s); await page.keyboard.press('Enter')
+    await page.waitForTimeout(800)
+    expect(await page.getByText(`「${d.n}」的「座位」也是`).count()).toBe(0)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

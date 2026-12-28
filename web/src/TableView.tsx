@@ -5,7 +5,7 @@ import { CHANGED, useApi } from './api.ts'
 import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
-import { sortLabel, conditionText, rowTitle } from './format.ts'
+import { sortLabel, conditionText, display, rowTitle } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
@@ -42,7 +42,7 @@ import { NotesDialog } from './NotesDialog.tsx'
 import { MenuItem, Popover, ViewIcon } from './ui.tsx'
 import { AddOption, LinkedTables } from './ValueInput.tsx'
 
-import { parseCsv, unescapeFormula } from '../../shared/csv.ts'
+import { CODE_NAME, parseCsv, unescapeFormula } from '../../shared/csv.ts'
 import { writeXlsx } from '../../shared/writeXlsx.ts'
 
 /** 匯出時加了單引號避免被當成公式的欄位。 */
@@ -244,6 +244,19 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     }, () => {})
   }
 
+  /** 分機、座位這類每個人都不同的代號，改完剛好和別筆一樣時說一聲；本來就會重複的不說。 */
+  const warnTwin = async (row: Row, names: string[]) => {
+    for (const f of table.fields) {
+      const value = row.values[f.name]
+      if (!names.includes(f.name) || f.primaryKey || !['text', 'number'].includes(f.kind) || !CODE_NAME.test(f.name) || value === null || value === undefined || value === '') continue
+      const { total, groups } = await api.chart(table.name, { match: 'all', filters: [{ field: f.name, op: 'notEmpty' }] }, '', f.name, {})
+      if (total < 5 || total - groups !== 1) continue
+      const { rows } = await api.query(table.name, { match: 'all', filters: [{ field: f.name, op: 'is', value: String(value) }], sorts: [], search: '', offset: 0, limit: 2 })
+      const other = rows.find((r) => r.id !== row.id)
+      if (other && rows.length === 2) return setNotice({ text: `存好了，不過「${rowTitle(table.labelField, other)}」的「${f.name}」也是「${display(f, other)}」`, undo: true, next: { text: '看那一筆', run: async () => setPanel({ row: other }) } })
+    }
+  }
+
   const saveCell = (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => {
     setError('')
     const values = { [field.name]: value }
@@ -266,6 +279,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       // 主鍵本身被修改時，舊的 id 已經不能用了。
       if (rows[0]!.id !== id) queue.ids.set(key, rows[0]!.id!)
       if (row.values[field.name] && value) renamed(field.name, rows[0]!, '')
+      // 只是提醒，查不到也不影響存檔。
+      warnTwin(rows[0]!, [field.name]).catch(() => {})
       return rows[0]!
     })
   }
@@ -641,6 +656,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
                 // 本人自己改好，就等於確認過了。
                 if (mine.some((r) => r.id === panel.row!.id)) await api.answerAsk(table.name, { row: panel.row.id!, ok: true, note: '' })
                 if (table.labelField && table.labelField in values) renamed(table.labelField, rows[0]!, '已儲存，')
+                if (!panel.settle) warnTwin(rows[0]!, Object.keys(values)).catch(() => {})
               }
               else {
                 const created = await api.insert(table.name, values)
@@ -769,10 +785,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       )}
       {modal?.type === 'askPeople' && <AskDialog onInvite={onInvite && ((emails) => { setModal(null); onInvite({ emails, only: table.name }) })} table={table} link={`${location.origin}${location.pathname}#${[db, table.name].map(encodeURIComponent).join('/')}`} onClose={() => setModal(null)}
         onChanged={async (text) => { await reload(); if (text) say(text, false) }} onApply={async (fixes) => {
-          const { skipped } = await history.apply({ update: fixes.map((f) => ({ id: f.row, values: Object.fromEntries(f.changes.map((c) => [c.field, c.after])), expect: Object.fromEntries(f.changes.map((c) => [c.field, c.before])) })) })
+          const { rows, skipped } = await history.apply({ update: fixes.map((f) => ({ id: f.row, values: Object.fromEntries(f.changes.map((c) => [c.field, c.after])), expect: Object.fromEntries(f.changes.map((c) => [c.field, c.before])) })) })
           if (skipped) { refresh(); throw new Error('有幾筆剛被別人改過，沒有動。請重新看一次再改。') }
           for (const f of fixes) await api.settleAsk(table.name, f.row)
           say(`已照${fixes.length === 1 ? `「${fixes[0]!.label}」` : ` ${fixes.length} 位`}說的改好`); refresh()
+          if (fixes.length === 1 && rows[0]) warnTwin(rows[0], fixes[0]!.changes.map((c) => c.field)).catch(() => {})
         }} onOpenRow={(id, note) => { api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 }).then(({ rows: [row] }) => { setModal(null); if (row) setPanel({ row, settle: note }) }, fail) }} />}
       {modal?.type === 'myRows' && mine.length > 0 && <MyRowsDialog table={table} rows={mine} onClose={() => setModal(null)} onAnswered={(text) => say(text, false)}
         onEdit={table.can.update ? (row) => { setModal(null); setPanel({ row }) } : null} />}
