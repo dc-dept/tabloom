@@ -137,6 +137,13 @@ test('連過來的資料要符合條件：沒買過、這一季沒下單、合�
     const a = await ask(q); expect([Number(a.value), a.unsure], q).toEqual([n, []])
   }
   expect((await ask('每一支已下單的數量是庫存的幾倍')).groups?.map((g) => [g.label, Number(g.value)])).toEqual([['PR-330', 2.5], ['S1', 1.4], ['R1', 0.89]])
+  expect(Number((await ask('PR-330 的庫存是已下單數量的幾倍')).value)).toBe(0.4)
+  // 期間、狀態的各種說法都是同一件事。
+  const idle = (await ask('10 月 1 號到今天沒下單的客戶，只算已下單和已出貨')).rows.map((r) => r.id)
+  expect(idle.length).toBeGreaterThan(0)
+  for (const q of ['第四季（10 月 1 號到今天）沒下單的客戶，報價中的不算下單', '哪些客戶 10 月 1 號到今天沒有已下單或已出貨的訂單', '10 月 1 號到今天沒下單的客戶有誰，已下單跟已出貨才算，沒買過的也算進來']) {
+    const a = await ask(q); expect([a.rows.map((r) => r.id), a.unsure], q).toEqual([idle, []])
+  }
   // 看不懂的條件要說出來，不能當成從來沒下過單。
   expect((await list('沒買過會發光的客戶')).length).toBeGreaterThan(1)
   expect(await list('5 磅以下的商品')).toEqual(['R1'])

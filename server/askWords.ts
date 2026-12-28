@@ -292,6 +292,12 @@ export const UNITS: Record<string, [string, number]> = {
   公分: ['l', 10], cm: ['l', 10], 公釐: ['l', 1], mm: ['l', 1], 公尺: ['l', 1000], 米: ['l', 1000], 吋: ['l', 25.4], 寸: ['l', 25.4], 英吋: ['l', 25.4],
 }
 
+/** 「重量（公斤）」換成公克要乘多少；不是同一類的單位就是 null。 */
+export function unitRate(field: string, to: string) {
+  const own = UNITS[/[(（]([^()（）]+)[)）]\s*$/.exec(field)?.[1]?.trim().toLowerCase() ?? ''], wanted = UNITS[to.toLowerCase()]
+  return own && wanted && own[0] === wanted[0] && own[0] !== 'b' ? own[1] / wanted[1] : null
+}
+
 /** 問句裡常見、拿掉也不影響意思的字。會改變條件的字不能放進來。 */
 /** 整段拿掉也不影響意思的閒聊；先拿掉，裡面的字才不會被當成別的意思。 */
 /** 「主管說要…」「課長問…」：轉述別人的話，後面才是問題。 */

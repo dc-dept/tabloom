@@ -179,6 +179,7 @@ const PLANS = [
   { filters: [{ field: '訂單', from: '客戶', op: 'isTrue', where: [{ field: '職稱', link: '薪等', op: 'contains', value: '密' }] }] }, { filters: [{ field: '訂單', from: '客戶', op: 'gte', value: '1', where: [{ field: '薪等', op: 'contains', value: '密' }] }] },
   { filters: [{ field: '訂單', from: '客戶', op: 'gt', value: '0', sum: '薪等的金額' }] }, { filters: [{ field: '薪資', from: '活動', op: 'gt', value: '0', sum: '金額' }] },
   { calc: { op: 'sum', field: '金額', against: { field: '訂單', from: '客戶', sum: '薪等的金額', as: 'left' } } }, { calc: { op: 'sum', field: '編號', against: { field: '薪資', from: '活動', sum: '金額', as: 'over' } } },
+  { calc: { op: 'sum', field: '薪等的金額', unit: '公克' } },
   { calc: { op: 'sum', field: '金額', also: '薪等的金額' } }, { calc: { op: 'sum', field: '薪等的金額', also: '成本', by: { field: '薪等' } } },
   { calc: { op: 'sum', field: '金額', minus: '薪等的金額' } }, { calc: { op: 'count', by: { field: '薪等' }, having: { op: 'gte', value: '1' } } },
   { calc: { op: 'max', field: '客戶' } }, { calc: { op: 'distinct', field: '客戶' } },
