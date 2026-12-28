@@ -89,22 +89,24 @@ export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}
 export function MembersDialog({ database, tables, me, company, onClose }: { database: Database; tables: Table[]; me: Me; company: boolean; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
   const [email, setEmail] = useState('')
-  const [access, setAccess] = useState<Access | 'own'>('view')
+  const [access, setAccess] = useState<Access>('view')
+  const [ownAccount, setOwnAccount] = useState(false)
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
   const [message, setMessage] = useState('')
   const [limiting, setLimiting] = useState<Member | null>(null)
-  const own = access === 'own' || !data?.canCreateAccounts
+  const own = ownAccount || !data?.canCreateAccounts
 
   const load = useCallback(() => account.members(database.id).then(setData), [database.id])
   const list = useAction(load, () => {})
   const showLink = (to: string, token: string) => setLink({ email: to, url: `${location.origin}/#invite/${token}` })
   const unshared = (tables: string[]) => (tables.length ? `你的資料庫帳號不能完整分享${names(tables)}，請資料庫管理者開放。` : '')
   const add = useAction(async () => {
-    const r = await account.addMember(database.id, email, own ? null : access as Access)
+    const r = await account.addMember(database.id, email, own ? null : access)
     if (r.token) showLink(email, r.token)
     else setLink(null)
     setMessage([!r.token && `${email} 登入後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, unshared(r.unshared)].filter(Boolean).join(''))
     setEmail('')
+    setOwnAccount(false)
     await load()
   }, () => {})
   const change = async (user: string, to: Access) => {
@@ -125,14 +127,19 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
         {data && !data.canCreateAccounts
           ? <p className="hint">你的資料庫帳號不能替同事建立帳號，所以對方要輸入自己的 PostgreSQL 帳號。資料庫管理者開放 CREATEROLE 後，就能直接選擇權限。</p>
           : (
+            <>
             <label>對方可以做什麼
-              <select value={access} onChange={(e) => setAccess(e.target.value as Access | 'own')}>
-                <option value="view">可以看：只能看，不能修改</option>
-                <option value="edit">可以改：能新增、修改和刪除資料</option>
-                <option value="own">使用對方自己的 PostgreSQL 帳號</option>
+              <select value={access} disabled={own} onChange={(e) => setAccess(e.target.value as Access)}>
+                <option value="view">可以看：能查資料，不能修改</option>
+                <option value="edit">可以改：和你一起新增、修改和刪除資料</option>
               </select>
-              <span className="hint">{own ? '看得到哪些表格由對方的帳號決定。' : '包含這個資料庫裡的所有表格，以及之後新增的表格。邀請後可以在下面藏起某些表格，或限制他看得到哪些資料。'}</span>
+              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個，之後隨時能換。' : ''}包含這個資料庫裡的所有表格，以及之後新增的表格。邀請後可以在下面藏起某些表格，或限制對方看得到哪些資料。`}</span>
             </label>
+            <details>
+              <summary>進階設定</summary>
+              <label className="toggle"><input type="checkbox" checked={ownAccount} onChange={(e) => setOwnAccount(e.target.checked)} />對方已經有自己的 PostgreSQL 帳號，要用那個帳號連線</label>
+            </details>
+            </>
           )}
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
         <div className="actions"><button className="primary" disabled={add.busy || !data}>{add.busy ? '邀請中…' : '邀請'}</button></div>
@@ -194,6 +201,7 @@ function InviteLink({ email, url, company }: { email: string; url: string; compa
     <div className="notice" role="status">
       把這個連結傳給 {email}，對方設定密碼後就能使用。tabloom 不會自動寄信。連結 3 天內有效，只能用一次。
       {company && '對方也可以不用連結，直接用公司帳號登入。'}
+      {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && <p>這個連結現在只有這台電腦打得開，因為你是用 {location.hostname} 打開 tabloom 的。請改用同事也連得到的網址打開 tabloom，再重新產生連結。</p>}
       <span className="inline">
         <input readOnly aria-label="設定連結" value={url} onFocus={(e) => e.target.select()} />
         <button type="button" onClick={(e) => copy(e.currentTarget.previousElementSibling as HTMLInputElement)}>{copied ? '已複製' : '複製'}</button>
