@@ -1,6 +1,6 @@
 import type { createApp } from './app.ts'
 
-type App = Awaited<ReturnType<typeof createApp>>
+type App = Pick<Awaited<ReturnType<typeof createApp>>, 'app' | 'auth'>
 
 /**
  * 為某位使用者加入示範資料庫：客戶、專案、工作三張互相連結的表。

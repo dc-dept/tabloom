@@ -1,0 +1,118 @@
+import * as client from 'openid-client'
+import { Secrets } from './secrets.ts'
+
+export interface OidcOptions {
+  /** 登入服務的位址，例如 https://sso.example.com/realms/example。 */
+  issuer: string
+  clientId: string
+  clientSecret: string
+  /** 登入服務沒有標示 email 已驗證時也相信它。只有使用者不能自己改 email 時才能開啟。 */
+  trustEmail?: boolean
+}
+
+/** 登入服務確認過的身分；email 是 null 表示沒有提供，或不能相信。 */
+export interface Identity { issuer: string; subject: string; email: string | null }
+
+/** 畫面依代碼顯示說明；不把文字放進網址，才不會被人用來顯示假訊息。 */
+export type SignInProblem = 'unavailable' | 'cancelled' | 'expired' | 'failed' | 'email' | 'conflict' | 'inactive'
+export class SignInError extends Error {
+  readonly problem: SignInProblem
+  constructor(problem: SignInProblem, cause?: unknown) {
+    super(problem, { cause })
+    this.problem = problem
+  }
+}
+
+/** 給維護的人看的原因；只取訊息，不把憑證內容寫進紀錄。 */
+export function explain(e: unknown): string {
+  if (!(e instanceof Error)) return String(e)
+  const { error, error_description: detail } = e as { error?: unknown; error_description?: unknown }
+  return [e.message, error, detail, e.cause instanceof Error && explain(e.cause)].filter(Boolean).join(' / ')
+}
+
+/** 登入途中要記住的內容，加密後放在使用者的 cookie。 */
+interface Flow { state: string; nonce: string; verifier: string; to: string; until: number }
+
+export const FLOW_SECONDS = 600
+export const CALLBACK = '/api/auth/oidc/callback'
+
+const isLocal = (host: string) => ['localhost', '127.0.0.1', '[::1]'].includes(host)
+
+/** 用標準的 OpenID Connect 登入，不限定哪一套服務。 */
+export class Oidc {
+  readonly #options: OidcOptions
+  readonly #issuer: URL
+  readonly #redirect: URL
+  readonly #secrets: Secrets
+  #config: Promise<client.Configuration> | null = null
+
+  constructor(options: OidcOptions, secret: string, url: string) {
+    if (!URL.canParse(options.issuer)) throw new Error('OIDC_ISSUER 要是完整的網址，例如 https://sso.example.com/realms/example。')
+    this.#issuer = new URL(options.issuer)
+    // 密鑰與使用者資料會經過這條連線，只有本機測試可以不加密。
+    if (this.#issuer.protocol !== 'https:' && !isLocal(this.#issuer.hostname)) throw new Error('OIDC_ISSUER 要用 https。')
+    this.#options = options
+    this.#redirect = new URL(CALLBACK, url)
+    this.#secrets = new Secrets(secret, 'tabloom oidc sign-in')
+  }
+
+  /** 第一次用到時才讀取登入服務的設定；失敗時下次再試，所以登入服務晚點啟動也沒關係。 */
+  async connect() {
+    const { clientId, clientSecret } = this.#options
+    this.#config ??= client.discovery(this.#issuer, clientId, clientSecret, undefined, {
+      timeout: 10,
+      // 除了 https，再驗一次身分憑證的簽章。
+      execute: [client.enableNonRepudiationChecks, ...(this.#issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [])],
+    })
+    try {
+      return await this.#config
+    } catch (e) {
+      this.#config = null
+      throw new SignInError('unavailable', e)
+    }
+  }
+
+  /** 開始登入：回傳要前往的網址，與要放進 cookie 的內容。to 是登入後要回到的 # 位置。 */
+  async begin(to: string) {
+    const config = await this.connect()
+    const flow: Flow = {
+      state: client.randomState(), nonce: client.randomNonce(), verifier: client.randomPKCECodeVerifier(),
+      to, until: Date.now() + FLOW_SECONDS * 1000,
+    }
+    const url = client.buildAuthorizationUrl(config, {
+      redirect_uri: this.#redirect.href, scope: 'openid email', state: flow.state, nonce: flow.nonce,
+      code_challenge: await client.calculatePKCECodeChallenge(flow.verifier), code_challenge_method: 'S256',
+    })
+    return { url: url.href, cookie: this.#secrets.encrypt(JSON.stringify(flow), 'flow').toString('base64url') }
+  }
+
+  /** 從登入服務回來：確認是同一個瀏覽器開始的登入，再換取身分。 */
+  async finish(search: string, cookie: string | undefined): Promise<{ identity: Identity; to: string }> {
+    const flow = this.#read(cookie)
+    if (!flow || flow.until < Date.now()) throw new SignInError('expired')
+    const config = await this.connect()
+    const current = new URL(this.#redirect)
+    current.search = search
+    try {
+      const tokens = await client.authorizationCodeGrant(config, current, {
+        expectedState: flow.state, expectedNonce: flow.nonce, pkceCodeVerifier: flow.verifier, idTokenExpected: true,
+      })
+      const claims = tokens.claims()!
+      // 有些服務只在 userinfo 提供 email。
+      const { email, email_verified: verified } = claims.email === undefined && config.serverMetadata().userinfo_endpoint
+        ? await client.fetchUserInfo(config, tokens.access_token, claims.sub) : claims
+      const usable = typeof email === 'string' && (verified === true || this.#options.trustEmail)
+      return { identity: { issuer: claims.iss, subject: claims.sub, email: usable ? email as string : null }, to: flow.to }
+    } catch (e) {
+      throw new SignInError(e instanceof client.AuthorizationResponseError && e.error === 'access_denied' ? 'cancelled' : 'failed', e)
+    }
+  }
+
+  #read(cookie: string | undefined): Flow | null {
+    try {
+      return cookie ? JSON.parse(this.#secrets.decrypt(Buffer.from(cookie, 'base64url'), 'flow')) : null
+    } catch {
+      return null
+    }
+  }
+}

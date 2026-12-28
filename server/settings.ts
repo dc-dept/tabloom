@@ -58,6 +58,9 @@ export async function ensureSettings(db: Db) {
       config jsonb not null
     );
     alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person'));
+    -- 公司帳號的身分。登入服務保證 subject 不會改變，email 則可能換人使用。
+    alter table tabloom.users add column if not exists oidc_issuer text, add column if not exists oidc_subject text;
+    create unique index if not exists users_oidc on tabloom.users (oidc_issuer, oidc_subject);
     alter table tabloom.members add column if not exists access text check (access in ('view', 'edit'));
     alter table tabloom.views add column if not exists kind text not null default 'grid';
     -- 「全部資料」的排版也存在這裡，kind 是 base，每張表一筆。

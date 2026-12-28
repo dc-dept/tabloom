@@ -85,7 +85,7 @@ const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改' }
 const names = (list: string[]) => `「${list.join('」、「')}」`
 export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。對方已經無法從 tabloom 使用。`
 
-export function MembersDialog({ database, me, onClose }: { database: Database; me: Me; onClose: () => void }) {
+export function MembersDialog({ database, me, company, onClose }: { database: Database; me: Me; company: boolean; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
   const [email, setEmail] = useState('')
   const [access, setAccess] = useState<Access | 'own'>('view')
@@ -134,7 +134,7 @@ export function MembersDialog({ database, me, onClose }: { database: Database; m
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
         <div className="actions"><button className="primary" disabled={add.busy || !data}>{add.busy ? '邀請中…' : '邀請'}</button></div>
       </form>
-      {link && <InviteLink {...link} />}
+      {link && <InviteLink {...link} company={company} />}
       {message && <p className="notice" role="status">{message}</p>}
       <ul className="people">
         {data?.members.map((m) => (
@@ -167,7 +167,7 @@ export function MembersDialog({ database, me, onClose }: { database: Database; m
   )
 }
 
-function InviteLink({ email, url }: { email: string; url: string }) {
+function InviteLink({ email, url, company }: { email: string; url: string; company: boolean }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => setCopied(false), [url])
   // 沒有加密連線的網站不能寫入剪貼簿，這時選取文字讓使用者自己複製。
@@ -178,6 +178,7 @@ function InviteLink({ email, url }: { email: string; url: string }) {
   return (
     <div className="notice" role="status">
       把這個連結傳給 {email}，對方設定密碼後就能使用。tabloom 不會自動寄信。連結 3 天內有效，只能用一次。
+      {company && '對方也可以不用連結，直接用公司帳號登入。'}
       <span className="inline">
         <input readOnly aria-label="設定連結" value={url} onFocus={(e) => e.target.select()} />
         <button type="button" onClick={(e) => copy(e.currentTarget.previousElementSibling as HTMLInputElement)}>{copied ? '已複製' : '複製'}</button>
@@ -191,7 +192,7 @@ function RemoveButton({ label, text, action }: { label: string; text: string; ac
   return <button className="link" aria-label={label} title={error || undefined} disabled={busy} onClick={run}>{error ? '失敗，再試一次' : text}</button>
 }
 
-export function UsersDialog({ me, onClose }: { me: Me; onClose: () => void }) {
+export function UsersDialog({ me, company, onClose }: { me: Me; company: boolean; onClose: () => void }) {
   const [users, setUsers] = useState<User[]>([])
   const [email, setEmail] = useState('')
   const [admin, setAdmin] = useState(false)
@@ -226,7 +227,7 @@ export function UsersDialog({ me, onClose }: { me: Me; onClose: () => void }) {
         <label className="toggle"><input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} />新帳號設為系統管理員</label>
         {(invite.error || list.error) && <p className="error" role="alert">{invite.error || list.error}</p>}
       </form>
-      {link && <InviteLink {...link} />}
+      {link && <InviteLink {...link} company={company} />}
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )
