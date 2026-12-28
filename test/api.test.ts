@@ -410,6 +410,54 @@ test('複選可以篩選、改選項名稱、復原、匯入與轉換', async ()
   expect((await ok('GET', url('tables', '人員', 'fields', '證照', 'conversion') + '?to=number')).failing).toBe(1)
 })
 
+test('修改紀錄用讀取者的權限過濾，內容加密保存', async () => {
+  await table('組', { name: '備註', kind: 'text' })
+  const [x, y] = [await add('組', { 名稱: 'X' }), await add('組', { 名稱: 'Y' })]
+  await table('t', { name: '薪資', kind: 'number' }, { name: '組', kind: 'link', linkTable: '組' }, { name: '標籤', kind: 'multi', options: ['p', 'q'] })
+  const row = await add('t', { 名稱: 'a', 薪資: '100', 組: x.id })
+  const history = (cookie?: string) => ok('GET', url('tables', 't', 'rows', row.id!, 'history'), undefined, cookie)
+
+  await change('t', { update: [{ id: row.id!, values: { 薪資: '100.0', 組: y.id } }] })
+  await change('t', { update: [{ id: row.id!, values: { 名稱: 'b' } }] })
+  // 沒有真的改變內容，不留紀錄；失敗的也不留。
+  await change('t', { update: [{ id: row.id!, values: { 名稱: 'b' } }] })
+  expect((await send('POST', url('tables', 't', 'changes'), { update: [{ id: row.id, values: { 名稱: 'c' } }, { id: '999', values: { 名稱: 'c' } }] })).status).toBe(404)
+  await ok('POST', url('tables', 't', 'paste'), { fields: ['標籤'], ids: [row.id], rows: [['p、q']], timeZone: 'Asia/Taipei' })
+  const trash = await remove('t', row.id!)
+  await change('t', { restore: [trash] })
+  await ok('PATCH', url('tables', 't', 'fields', '名稱'), { name: '姓名' })
+
+  const all = await history()
+  expect(all.map((e: { action: string; by: string }) => [e.by, e.action])).toEqual(
+    ['restore', 'delete', 'update', 'update', 'update', 'insert'].map((a) => ['owner@example.com', a]))
+  expect(all[2].changes).toMatchObject([{ field: '標籤', before: null, after: 'p\nq' }])
+  expect(all[3].changes).toMatchObject([{ field: '姓名', before: 'a', after: 'b' }])
+  expect(all[4].changes).toEqual([
+    { field: '薪資', before: '100', after: '100.0', labels: {} },
+    { field: '組', before: x.id, after: y.id, labels: { [x.id!]: 'X', [y.id!]: 'Y' } },
+  ])
+  const { rows } = await pool.query('select payload from tabloom.history')
+  expect(rows.some((r) => r.payload.includes('100.0'))).toBe(false)
+
+  // 看不到薪資與「組」的人，紀錄裡也沒有。
+  const role = 'tabloom_test_reader'
+  await pool.query(`do $$ begin create role ${role} login password 'reader-pw'; exception when duplicate_object then null; end $$`)
+  await pool.query(`grant usage on schema ${SCHEMA} to ${role}; grant select (id, "姓名") on ${SCHEMA}.t to ${role}`)
+  const reader = await signUp('history@example.com')
+  await ok('POST', url('members'), { email: 'history@example.com' })
+  await ok('PUT', url('credentials'), { username: role, password: 'reader-pw' }, reader)
+  const seen = await history(reader)
+  expect(seen.map((e: { action: string }) => e.action)).toEqual(['restore', 'delete', 'update', 'insert'])
+  expect(JSON.stringify(seen)).not.toContain('100')
+  await pool.query(`revoke all on ${SCHEMA}.t from ${role}; revoke all (id, "姓名") on ${SCHEMA}.t from ${role}; revoke all on schema ${SCHEMA} from ${role}; drop role ${role}`)
+
+  // 主鍵改了，紀錄跟著走。
+  await pool.query(`create table ${SCHEMA}.codes (code text primary key, note text)`)
+  await add('codes', { code: 'a', note: '1' })
+  await change('codes', { update: [{ id: 'a', values: { code: 'b' } }] })
+  expect(await ok('GET', url('tables', 'codes', 'rows', 'b', 'history'))).toHaveLength(2)
+})
+
 test('加入資料庫前先測試連線，錯誤訊息說明原因', async () => {
   const attempt = async (change: object) => (await send('POST', '/api/databases', { ...target, ...change })).body.error
   expect(await attempt({ password: 'wrong' })).toContain('拒絕登入')

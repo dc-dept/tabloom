@@ -52,7 +52,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const [error, setError] = useState('')
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
-  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null> } | null>(null)
+  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean } | null>(null)
   const [notice, setNotice] = useState<{ text: string; undo: boolean } | null>(null)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
@@ -325,12 +325,13 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             <Grid table={table} fields={fields} page={page} offset={offset} group={table.fields.find((f) => f.name === group)}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
-              onOpen={(row) => setPanel({ row })} onDuplicate={duplicate} onDelete={askRemove}
+              onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })} onEditField={(field) => setModal({ type: 'field', field })} />
           </AddOption>
         )}
         {panel && (
-          <RecordPanel key={panel.row?.id ?? `new ${JSON.stringify(panel.preset)}`} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
+            onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(() => { setPanel(null); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
               else history.record({ remove: [(await api.insert(table.name, values)).id!] })

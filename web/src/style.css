@@ -317,3 +317,8 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .choices .finish { position: sticky; bottom: -4px; justify-content: flex-end; padding: 6px 4px; background: var(--bg) !important; cursor: default; }
 /* 編輯中的選單要蓋過固定的標題、第一欄與合計。 */
 .grid tbody tr > td.editing { z-index: 6; }
+.history { width: 100%; padding-top: 14px; border-top: 1px solid var(--line); }
+.history ol { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.history li { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.history del { color: var(--muted); }
+.history .link { margin-left: 8px; }

@@ -136,6 +136,10 @@ export interface Row {
   group?: string | null
 }
 
+/** labels 是連結對象的名稱，用編號查。 */
+export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
+export interface HistoryEntry { id: string; at: string; by: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
+
 export type Totals = Record<string, string | null>
 export interface Group { key: string | null; count: number; totals: Totals }
 /** totals 與 groups 包含所有頁，不只這一頁。 */

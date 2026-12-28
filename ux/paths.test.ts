@@ -158,6 +158,16 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     expect(await p.page.locator('[data-cell="2-2"] a').getAttribute('href')).toBe('https://www.example.com')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-multi2.png` })
   },
+  async 誰改了預算(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.click(p.page.getByLabel('打開「產線看板」')); await p.click('誰改過這筆資料')
+    await p.page.getByText('me@example.com').first().waitFor()
+    // 打開後要直接看得到，不必自己往下捲。
+    await expect.poll(async () => { const b = await p.page.getByLabel('把「預算」改回 480,000').boundingBox(); return b !== null && b.y < 640 }).toBe(true)
+    if (process.env.SHOT) { await p.page.screenshot({ path: `${process.env.SHOT}-history.png` }) }
+    await p.click(p.page.getByLabel('把「預算」改回 480,000'))
+    await p.page.getByText('已把「預算」改回 480,000').waitFor()
+  },
 }
 
 let browser: Browser
@@ -168,6 +178,7 @@ afterAll(() => browser?.close())
 for (const task of TASKS) {
   test(task.id, { timeout: 30_000 }, async () => {
     const world = await newWorld()
+    await task.before?.(world.call)
     const page = await world.open(browser)
     try {
       page.setDefaultTimeout(5000)

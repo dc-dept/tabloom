@@ -4,13 +4,14 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import type { Access, Arrangement, CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, Shared, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import type { Access, Arrangement, CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { transaction } from './db.ts'
 import { explainConnectError, explainPgError, UserError } from './errors.ts'
+import { RowHistory, type Entry } from './history.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { Meta } from './meta.ts'
 import * as rows from './rows.ts'
@@ -72,8 +73,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const auth = new Auth(pool)
   const databases = new Databases(pool, secret, databaseHosts)
   const trash = new Trash(pool, secret)
-  await trash.purge()
-  const purge = setInterval(() => { trash.purge().catch(() => {}) }, 3_600_000).unref()
+  const history = new RowHistory(pool, secret)
+  const purgeAll = async () => { await trash.purge(); await history.purge() }
+  await purgeAll()
+  const purge = setInterval(() => { purgeAll().catch(() => {}) }, 3_600_000).unref()
   const { hostname: publicHost, protocol } = new URL(url)
   const secure = protocol === 'https:'
 
@@ -228,6 +231,25 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return transaction(target, async (tx) => run(tx, await Catalog.load(tx, schema, new Meta(pool, db))))
   }
 
+  const owner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
+
+  /** 修改資料並留下紀錄。 */
+  const writeLogged = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[]) => Promise<T>) => {
+    let logged: string[] = []
+    try {
+      return await write(req, async (tx, cat) => {
+        const table = cat.table((req.params as TableParams).table)
+        const log: Entry[] = []
+        const result = await run(tx, cat, table, log)
+        logged = await history.save(tx, cat, table, log, owner(req))
+        return result
+      })
+    } catch (e) {
+      await history.forget(logged)
+      throw e
+    }
+  }
+
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
     const { target, cat } = await load(req)
     const { rows: [r] } = await target.query<{ ok: boolean }>(`select has_schema_privilege($1, 'create') as ok`, [cat.schema])
@@ -293,32 +315,34 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   app.post<{ Params: TableParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/tables/:table/rows', { schema: { body: rowValues } },
-    (req) => write(req, (tx, cat) => rows.insertRow(tx, cat, cat.table(req.params.table), req.body.values)))
+    (req) => writeLogged(req, async (tx, cat, table, log) => {
+      const row = await rows.insertRow(tx, cat, table, req.body.values)
+      log.push({ id: row.id!, action: 'insert' })
+      return row
+    }))
 
   // ---- 刪除與復原 ----
-
-  const trashOwner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
 
   const ids = list(name, 1000)
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
     { schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), 1000), remove: ids, restore: list(id, 1000) }) } },
     async (req) => {
       const { target, cat } = await load(req)
-      return applyChange(target, trash, cat, cat.table(req.params.table), req.body, trashOwner(req))
+      return applyChange(target, trash, history, cat, cat.table(req.params.table), req.body, owner(req))
     })
 
   app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
     { bodyLimit: 10 * 1024 * 1024, schema: { body: object({
       fields: list(name, 200), ids, rows: list({ type: 'array', maxItems: 200, items: { type: 'string' } }, 1000), timeZone: name,
     }, ['fields', 'ids', 'rows', 'timeZone']) } },
-    (req) => write(req, async (tx, cat) => {
+    (req) => writeLogged(req, async (tx, cat, table, log) => {
       await useTimeZone(tx, req.body.timeZone)
-      return paste(tx, cat, cat.table(req.params.table), req.body)
+      return paste(tx, cat, table, req.body, log)
     }))
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {
     const { target, cat } = await load(req)
-    return trash.list(target, cat, cat.table(req.params.table), trashOwner(req))
+    return trash.list(target, cat, cat.table(req.params.table), owner(req))
   })
 
   // ---- CSV ----
@@ -397,6 +421,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
     { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200) }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
     (req) => runImport(req, (tx, cat) => importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta))))
+
+  app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/history', async (req) => {
+    const { target, cat } = await load(req)
+    return history.list(target, cat, cat.table(req.params.table), req.params.id, req.params.db)
+  })
 
   app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/backlinks', async (req) => {
     const { target, cat } = await load(req)

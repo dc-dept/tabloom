@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, Arrangement, Backlink, CellValue, Change, ChangeResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, ImportResult, Me, Members, PasteResult, Row, RowPage, Shared, SslMode, User, View, ViewConfig, ViewKind,
+  Access, Arrangement, Backlink, CellValue, Change, ChangeResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, HistoryEntry, ImportResult, Me, Members, PasteResult, Row, RowPage, Shared, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -98,6 +98,7 @@ export const databaseApi = (db: string) => {
     importRows: (table: string, data: ImportData) => request<ImportResult>('POST', at('tables', table, 'import'), data),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[] }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
+    rowHistory: (table: string, id: string) => request<HistoryEntry[]>('GET', at('tables', table, 'rows', id, 'history')),
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
 
