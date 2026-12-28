@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { splitMulti, type CellValue, type Field, type FieldEdit, type HistoryEntry, type Table } from '../../shared/types.ts'
+import { splitMulti, type CellValue, type Field, type FieldEdit, type HistoryEntry, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { display } from './format.ts'
 
@@ -13,23 +13,30 @@ export function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
 }
 
 /** 這筆資料的修改紀錄；打開才讀取。 */
-export function RowHistory({ table, id, open, onRevert }: {
-  table: Table; id: string; open?: boolean
+export function RowHistory({ table, row, open, onRevert, onRecent }: {
+  table: Table; row: Row; open?: boolean
   onRevert: (values: Record<string, CellValue>, done: string) => void
+  /** 改看整張表的紀錄。 */
+  onRecent?: () => void
 }) {
   const api = useApi()
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null)
   const [error, setError] = useState('')
   const box = useRef<HTMLDetailsElement>(null)
+  const read = () => { api.rowHistory(table.name, row.id!).then(setEntries, (x: Error) => setError(x.message)) }
+  // 改回之後，紀錄也要跟著更新。
+  useEffect(() => { if (entries) read() }, [row])
   // 紀錄在面板下方，捲過去才看得到有東西打開了。
   useEffect(() => { if (entries) box.current!.scrollIntoView({ block: 'start' }) }, [entries])
   return (
-    <details ref={box} open={open} className="history" onToggle={(e) => { if (e.currentTarget.open) api.rowHistory(table.name, id).then(setEntries, (x: Error) => setError(x.message)) }}>
-      <summary>誰改過這筆資料</summary>
+    <details ref={box} open={open} className="history" onToggle={(e) => { if (e.currentTarget.open) read() }}>
+      <summary>誰改過這筆資料、改回原本的內容</summary>
       {error && <p className="error" role="alert">{error}</p>}
+      {onRecent && table.can.update && !!entries?.some((e) => e.changes.length) && <p className="hint">好幾筆都改錯了？<button type="button" className="link" onClick={onRecent}>看整張表最近改了什麼，一次改回</button></p>}
       <ol>
-        {entries?.map((e) => (
-          <li key={e.id}>
+        {entries?.map((e) => {
+          const back = e.changes.filter((c) => table.can.update && !table.fields.find((f) => f.name === c.field)!.readonly)
+          return (<li key={e.id}>
             <span className="hint">{when.format(new Date(e.at))}　{e.by}</span>
             {ACTION[e.action] && <span>{ACTION[e.action]}</span>}
             {e.changes.map((c) => {
@@ -43,8 +50,11 @@ export function RowHistory({ table, id, open, onRevert }: {
                 </span>
               )
             })}
-          </li>
-        ))}
+            {back.length > 1 && (
+              <button type="button" className="link" onClick={() => onRevert(Object.fromEntries(back.map((c) => [c.field, c.before])), `已把${back.map((c) => `「${c.field}」`).join('')}改回原本的內容`)}>這 {back.length} 項一起改回</button>
+            )}
+          </li>)
+        })}
       </ol>
       {entries && <p className="hint">只包含最近一年在 tabloom 裡的修改，不含匯入與其他程式的修改。</p>}
     </details>

@@ -12,6 +12,32 @@ export function useAction<A extends unknown[]>(action: (...args: A) => Promise<v
   return { error, busy, run }
 }
 
+/** 還在試的畫面先不給大家看到。 */
+export function OnlyMe({ checked, onChange }: { checked: boolean; onChange: (mine: boolean) => void }) {
+  return <label className="toggle"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />先只給我自己看，之後可以再給大家</label>
+}
+
+/** 把目前的篩選與排序存起來；不能更動大家畫面的人，只能存給自己。 */
+export function SaveViewDialog({ shared, onClose, onSubmit }: { shared: boolean; onClose: () => void; onSubmit: (name: string, mine: boolean) => Promise<void> }) {
+  const [name, setName] = useState('')
+  const [mine, setMine] = useState(!shared)
+  const { error, busy, run } = useAction(() => onSubmit(name, mine), onClose)
+  return (
+    <Dialog title="把這個畫面存起來" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); run() }}>
+        <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <p className="hint">存好後會出現在表格名稱下面，之後點一下就能看到，內容永遠是最新的。{mine ? '只有你看得到。' : '其他成員也看得到。'}</p>
+        {shared && <OnlyMe checked={mine} onChange={setMine} />}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions">
+          <button type="button" onClick={onClose}>取消</button>
+          <button className="primary" disabled={busy || !name.trim()}>儲存</button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
 export function NameDialog({ title, action, hint, initial = '', onClose, onSubmit }: {
   title: string; action: string; hint?: string; initial?: string; onClose: () => void; onSubmit: (name: string) => Promise<void>
 }) {

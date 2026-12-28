@@ -14,6 +14,8 @@ function openOnly(fields: Field[]): { text: string; filter: Filter } | null {
   return null
 }
 
+/** 要先約時間或跑流程的，一週前才提醒來不及。 */
+const SLOW = /校驗|校正|合約|契約|續約|證照|執照|憑證|授權|保險/
 const daysOf = (v: View | undefined, date: string) => v?.config.filters.find((f) => f.op === 'within' && f.field === date)?.value
 const alike = (a: Filter, b: Filter) => a.field === b.field && a.op === b.op && a.value === b.value
 
@@ -33,7 +35,7 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
   const [another, setAnother] = useState(false)
   const same = type === 'due' && !another ? [view, ...table.views].find((v) => v?.config.remind && daysOf(v, date) !== undefined) : undefined
   const [typed, setDays] = useState<string | null>(null)
-  const days = typed ?? daysOf(same, date) ?? '7'
+  const days = typed ?? daysOf(same, date) ?? (SLOW.test(table.name + date) ? '30' : '7')
   const [missing, setMissing] = useState((people[0] ?? fillable[0])?.name ?? '')
   const [skipPicked, setSkipDone] = useState<boolean | null>(null)
   const skipDone = skipPicked ?? (!same || same.config.filters.some((f) => !!open && alike(f, open.filter)))

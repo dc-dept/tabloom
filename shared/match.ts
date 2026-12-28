@@ -34,7 +34,17 @@ export function readPasted(text: string, options: TidyOptions = {}): Pasted {
   return { text: true }
 }
 
-const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s*＊_\-./／()（）「」:：]+/g, '').replaceAll('臺', '台')
+const plainName = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s*＊_\-./／()（）「」:：]+/g, '').replaceAll('臺', '台')
+/** 表格很多時，同樣的欄位名稱要比對幾萬次，所以記住算過的。 */
+const plains = new Map<string, string>()
+const plain = (s: string) => {
+  let known = plains.get(s)
+  if (known === undefined) {
+    if (plains.size >= 20_000) plains.clear()
+    plains.set(s, known = plainName(s))
+  }
+  return known
+}
 
 /** 意思相近的欄位名稱。同一個詞可以在好幾組裡。 */
 const ALIKE = [
@@ -75,14 +85,24 @@ export function sameName(head: string, field: string, table: Pick<Table, 'name' 
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
+/** 一欄的內容看起來是什麼。同一欄要和每張表各比一次，所以只看一遍。 */
+const looks = new WeakMap<string[], { filled: string[]; guess: ReturnType<typeof guessKind>; emails: boolean }>()
+function lookAt(cells: string[]) {
+  let look = looks.get(cells)
+  if (!look) {
+    const filled = cells.filter(Boolean)
+    looks.set(cells, look = { filled, guess: guessKind(filled), emails: filled.every((v) => EMAIL.test(v)) })
+  }
+  return look
+}
+
 /** seen 是貼上的每一欄，有多少比例的內容已經出現在表格的這個欄位。 */
 interface TableHints { table: Table; seen: (column: number, field: string) => number }
 
 export function matchFields(head: string[] | null, columns: string[][], { table, seen }: TableHints): (string | null)[] {
   const pairs: { score: number; i: number; name: string }[] = []
   for (const [i, cells] of columns.entries()) {
-    const filled = cells.filter(Boolean)
-    const guess = guessKind(filled)
+    const { filled, guess, emails } = lookAt(cells)
     for (const f of table.fields.filter((x) => !x.readonly)) {
       const name = head ? sameName(head[i]!, f.name, table) : 0
       let score = name
@@ -94,7 +114,7 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
         if (typed && fits) score += 1
         score += 3 * seen(i, f.name)
         if (f.options?.length && f.kind !== 'person') score += 3 * filled.filter((v) => normalizeCell(v, f.kind)?.split('\n').every((o) => f.options!.includes(o))).length / filled.length
-        if (filled.every((v) => EMAIL.test(v)) && (f.kind === 'person' || sameName('email', f.name, table) >= 1.5)) score += 2
+        if (emails && (f.kind === 'person' || sameName('email', f.name, table) >= 1.5)) score += 2
       }
       // 有欄位名稱卻都不像時，只憑類型相同不夠。
       if (score >= (head ? 1.5 : 1)) pairs.push({ score, i, name: f.name })
@@ -112,8 +132,8 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
       for (const i of map.keys()) {
         const f = order[at + i - p.i]
         if (map[i] !== null || !f || map.includes(f.name)) continue
-        const filled = columns[i]!.filter(Boolean)
-        if (['text', 'longtext'].includes(f.kind) ? guessKind(filled) === 'text' || CODE_NAME.test(f.name) : guessKind(filled) === f.kind) map[i] = f.name
+        const { guess } = lookAt(columns[i]!)
+        if (['text', 'longtext'].includes(f.kind) ? guess === 'text' || CODE_NAME.test(f.name) : guess === f.kind) map[i] = f.name
       }
     }
   }

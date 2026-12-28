@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
+import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
 import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -14,7 +14,7 @@ import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { getRecord, listTables, openApi, queryTable, queryInput, type DataQuery, type Reader } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
-import { transaction } from './db.ts'
+import { restructure, transaction } from './db.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { RowHistory, type Entry } from './history.ts'
@@ -57,6 +57,17 @@ const arrangement = {
 }
 const every = { type: 'string', enum: ['day', 'week', 'month', 'year'] }
 const chartParts = { total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']), split: name, every }
+// 「問問看」的查詢；欄位與條件在 askRun.ts 檢查。null 會被轉成預設值，所以要明白允許。
+const askFilters = list(object({ field: name, op: name, value: str, link: name, to: name, from: name, than: object({ field: name, link: name }, ['field']) }, ['field', 'op']))
+const maybe = <T extends { type: string }>(schema: T) => ({ ...schema, nullable: true })
+const askPlan = object({
+  match, filters: askFilters, sorts: list(object({ field: name, desc: { type: 'boolean' }, to: name, times: name }, ['field', 'desc'])), take: maybe({ type: 'integer', minimum: 1, maximum: 500 }),
+  calc: maybe(object({
+    op: { type: 'string', enum: ['count', 'distinct', 'spread', 'sum', 'avg', 'min', 'max'] }, field: name, to: name, per: name, copies: { type: 'number', minimum: 0.01, maximum: 1000000 }, days: { type: 'string', enum: ['since', 'until'] }, times: object({ field: name, link: name }, ['field']), share: askFilters,
+    by: object({ field: name, link: name, every: { type: 'string', enum: [...every.enum, 'quarter'] } }, ['field']), top: object({ desc: { type: 'boolean' }, n: { type: 'integer', minimum: 1, maximum: 500 } }, ['desc', 'n']),
+  }, ['op'])),
+  versus: maybe(object({ sides: list(object({ label: str, filters: askFilters }, ['label', 'filters']), 20), desc: { type: 'boolean' } }, ['sides', 'desc'])),
+}, ['match', 'filters', 'sorts', 'take', 'calc', 'versus'])
 const color = { type: 'integer', minimum: 0, maximum: COLORS.length - 1 }
 const look = object({
   style: { type: 'string', enum: ['plain', 'percent', 'ratio', 'bar', 'stars', 'weekday', 'roc'] }, decimals: { type: 'integer', minimum: 0, maximum: 6 },
@@ -93,6 +104,8 @@ interface RowParams extends TableParams { id: string }
 
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
+/** 下載時對方多久沒有繼續收就中斷。 */
+const STALLED = 60_000
 
 const explainError = (e: unknown) => (e instanceof UserError ? e : explainConnectError(e) ?? explainPgError(e))
 
@@ -150,7 +163,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const secure = protocol === 'https:'
 
   // 不自動轉型，否則空字串或數字會在驗證時被悄悄改成別的值。
-  const app = Fastify({ logger, trustProxy, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
+  // 重新啟動時，把已經收到的要求做完；之後的由 Caddy 等新的一份啟動（deploy/Caddyfile）。
+  const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
   app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); await usage.flush().catch(() => {}); await databases.close() })
@@ -444,7 +458,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const change = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
     const { db } = req.params as DatabaseParams
     const { pool: target, schema } = await databases.connect(db, req.me!.id)
-    return transaction(pool, (settings) => transaction(target, async (tx) =>
+    return transaction(pool, (settings) => restructure(target, async (tx) =>
       run(tx, await Catalog.load(tx, schema, new Meta(settings, db, req.me!.id)))))
   }
 
@@ -461,7 +475,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     check(mine)
     let all: Catalog | undefined
     try {
-      return await transaction(pool, (settings) => transaction(manager.pool, async (tx) => {
+      return await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
         all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
         return run(tx, all)
       }))
@@ -798,7 +812,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const ids = list(name, MAX_CHANGES)
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES) }) } },
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' } }) } },
     async (req) => {
       const { target, cat, access } = await load(req)
       const table = cat.table(req.params.table)
@@ -810,6 +824,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
           throw new UserError(`還有你看不到的資料連到${req.body.remove.length > 1 ? '其中幾筆' : '這一筆'}，刪除會動到它們，所以不能刪除。請管理者處理。`, 409)
         }
       }
+      if (req.body.revive) await schemaOps.reviveOptions(cat, table, req.body.update?.map((u) => u.values) ?? [])
       return applyChange(target, trash, history, cat, table, req.body, owner(req))
     })
 
@@ -869,8 +884,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         try {
           await tx.query('begin read only')
           await useTimeZone(tx, req.body.timeZone)
+          // 裡面會提早提交，網路慢的人下載時才不會擋住別人調整表格。
           yield* rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined))
-          await tx.query('commit')
           finished = true
         } finally {
           // 中途失敗或使用者取消時，直接關閉這條連線。
@@ -882,8 +897,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const first = await stream.next()
       return reply.type('text/csv; charset=utf-8').send(Readable.from((async function* () {
         try {
-          if (!first.done) yield first.value
-          yield* stream
+          for (let part = first; !part.done; part = await stream.next()) {
+            // 對方停住不收時中斷，不要一直占著連線。
+            const stalled = setTimeout(() => reply.raw.destroy(), STALLED)
+            try { yield part.value } finally { clearTimeout(stalled) }
+          }
         } finally {
           await stream.return(undefined)
         }
@@ -948,7 +966,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // ---- 用一句話問資料，只會讀取 ----
 
   app.post<Params & { Body: AskRequest }>('/api/databases/:db/ask',
-    { schema: { body: object({ question: { type: 'string', maxLength: 500 }, table: name, condition: object({ match, filters }, ['match', 'filters']), clock }, ['question']) } },
+    { schema: { body: object({ question: { type: 'string', maxLength: 500 }, table: name, plan: askPlan, limit: { type: 'integer', minimum: 1, maximum: 500 }, clock }, ['question']) } },
     async (req) => {
       const { target, cat } = await load(req)
       return ask(target, cat, req.body, viewer(req, req.body.clock), ai)
@@ -970,13 +988,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return raw.trim()
   }
 
-  app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
+  app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig; mine?: boolean } }>('/api/databases/:db/tables/:table/views',
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form'] }, name, config: viewConfig, mine: { type: 'boolean' } }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
-      checkArrange(table)
-      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config)
+      // 只給自己看的不影響別人，看得到這張表就能存；表單是要給別人填的。
+      const mine = !!req.body.mine && req.body.kind !== 'form'
+      if (!mine) checkArrange(table)
+      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config, mine)
       return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
@@ -1069,13 +1089,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return asks.progress(cat, table, table.ask, await cat.meta.people())
   })
   app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table/ask', async (req) => { const { asks, table } = await keeperOf(req); await asks.stop(table.name); return {} })
-  app.post<{ Params: TableParams; Body: { row: string; ok: boolean; note: string } }>('/api/databases/:db/tables/:table/ask/answers',
-    { schema: { body: object({ ...answered, ok: { type: 'boolean' }, note: { type: 'string', maxLength: 1000 } }, ['row', 'ok', 'note']) } },
+  app.post<{ Params: TableParams; Body: { row: string; ok: boolean; note: string; changes?: Proposal[] } }>('/api/databases/:db/tables/:table/ask/answers',
+    { schema: { body: object({ ...answered, ok: { type: 'boolean' }, note: { type: 'string', maxLength: 1000 }, changes: { type: 'array', maxItems: 50, items: object({ field: name, value: { type: ['string', 'boolean', 'null'], maxLength: 2000 } }, ['field', 'value']) } }, ['row', 'ok', 'note']) } },
     async (req) => {
       const { cat, asks, table } = await asksFor(req)
-      const { row, ok, note } = req.body
-      if (!ok && !note.trim()) throw new UserError('請寫下哪裡不對。')
-      await asks.answer(cat, table, req.me!.email, req.me!.id, row, ok, note.trim())
+      const { row, ok, note, changes = [] } = req.body
+      if (!ok && !note.trim() && !changes.length) throw new UserError('請寫下哪裡不對。')
+      await asks.answer(cat, table, req.me!.email, req.me!.id, row, ok, note.trim(), ok ? [] : changes)
       return {}
     })
   app.post<{ Params: TableParams; Body: { row: string } }>('/api/databases/:db/tables/:table/ask/settle', { schema: { body: object(answered, ['row']) } },
@@ -1087,23 +1107,24 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const view = await cat.meta.view((req.params as { id: string }).id)
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個檢視已經被刪除。', 404)
-    checkArrange(table)
-    return { meta: cat.meta, cat, table, saved: view!.config }
+    if (!view!.mine) checkArrange(table)
+    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine }
   }
 
   type ViewParams = DatabaseParams & { id: string }
   const viewParams = object({ db: name, id }, ['db', 'id'])
 
-  app.patch<{ Params: ViewParams; Body: { name?: string; config?: ViewConfig } }>('/api/databases/:db/views/:id',
-    { schema: { params: viewParams, body: object({ name, config: viewConfig }) } },
+  app.patch<{ Params: ViewParams; Body: { name?: string; config?: ViewConfig; mine?: false } }>('/api/databases/:db/views/:id',
+    { schema: { params: viewParams, body: object({ name, config: viewConfig, mine: { type: 'boolean', const: false } }) } },
     async (req) => {
       const { name, config } = req.body
-      const { meta, cat, table, saved } = await viewMeta(req)
+      const { meta, cat, table, saved, mine } = await viewMeta(req)
+      if (mine && req.body.mine === false) { checkArrange(table); await meta.shareView(req.params.id) }
       // 頻道裡會出現哪些資料由管理者決定，不能靠改條件把別的資料送出去。
       const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
       if (config && await teams.read(req.params.id) && shown(keepUnseen(table, saved, config, cat.tables)) !== shown(saved)) await databases.requireOwner(req.params.db, req.me!.id)
       const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) })
-      return view && { ...view, config: seenOnly(table, view.config, cat.tables) }
+      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), config: seenOnly(table, view.config, cat.tables) }
     })
 
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {

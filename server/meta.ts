@@ -130,6 +130,8 @@ export class Meta {
     this.#user = user
   }
 
+  isMe = (user: string) => user === String(this.#user)
+
   async fields() {
     const { rows } = await this.#db.query<{ table_name: string; field_name: string } & SavedField>(
       'select table_name, field_name, kind, options from tabloom.fields where database_id = $1 order by id', [this.#database])
@@ -243,8 +245,8 @@ export class Meta {
   }
 
   async views(table?: string) {
-    const { rows } = await this.#db.query<Omit<View, 'kind'> & { kind: ViewKind | 'base'; table_name: string }>(
-      `select id::text, table_name, kind, name, config, (select t.hour from tabloom.teams t where t.view_id = v.id) as teams from tabloom.views v
+    const { rows } = await this.#db.query<Omit<View, 'kind' | 'mine'> & { kind: ViewKind | 'base'; table_name: string; owner: string | null }>(
+      `select id::text, table_name, kind, name, config, owner::text, (select t.hour from tabloom.teams t where t.view_id = v.id) as teams from tabloom.views v
         where database_id = $1 and ($2::text is null or table_name = $2) order by v.id`, [this.#database, table ?? null])
     return rows
   }
@@ -363,11 +365,17 @@ export class Meta {
     for (const view of await this.views(table)) await this.updateView(view.id, { config: change(view.config) })
   }
 
-  async createView(table: string, kind: ViewKind, name: string, config: ViewConfig): Promise<View> {
+  async createView(table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false): Promise<View> {
     const { rows } = await this.#db.query<View>(
-      'insert into tabloom.views (database_id, table_name, kind, name, config) values ($1, $2, $3, $4, $5) returning id::text, kind, name, config',
-      [this.#database, table, kind, name, config])
-    return rows[0]!
+      'insert into tabloom.views (database_id, table_name, kind, name, config, owner) values ($1, $2, $3, $4, $5, $6) returning id::text, kind, name, config',
+      [this.#database, table, kind, name, config, mine ? this.#user : null])
+    return { ...rows[0]!, ...(mine && { mine }) }
+  }
+
+  /** 只有自己看得到的，改成大家都看得到；報告裡放的圖也一起，別人打開才不會缺一塊。 */
+  async shareView(id: string) {
+    await this.#db.query(`update tabloom.views v set owner = null where database_id = $2 and owner = $3
+      and (id = $1 or id::text in (select t ->> 'view' from tabloom.views r, jsonb_array_elements(r.config -> 'tiles') t where r.id = $1))`, [id, this.#database, this.#user])
   }
 
   /** 選項改名後，顏色與上色的條件跟著改。 */
@@ -425,8 +433,8 @@ export class Meta {
   }
 
   async view(id: string) {
-    const { rows } = await this.#db.query<{ table_name: string; config: ViewConfig }>(
-      'select table_name, config from tabloom.views where id = $1 and database_id = $2', [id, this.#database])
+    const { rows } = await this.#db.query<{ table_name: string; config: ViewConfig; mine: boolean }>(
+      'select table_name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and (owner is null or owner = $3)', [id, this.#database, this.#user])
     return rows[0]
   }
 

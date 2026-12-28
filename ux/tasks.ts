@@ -1142,6 +1142,41 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '貼上幾筆外借',
+    goal: '同事用 Excel 傳來三筆外借（借用人和設備），你已經複製好了。請接在「外借紀錄」這張表的最後面，每一筆都要看得出借了哪一台設備，不能是空白。',
+    clipboard: '周書豪\t掃描器\n吳佳穎\t筆電 07\n何雅文\t麥克風',
+    as: 'edit',
+    limit: 6,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '設備', fields: [{ name: '名稱', kind: 'text' }] })
+      for (const 名稱 of ['投影機 A', '筆電 07']) await call('POST', '/tables/設備/rows', { values: { 名稱 } })
+      await call('POST', '/tables', { name: '外借紀錄', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備' }] })
+      for (const [借用人, 設備] of [['林小安', '1'], ['陳大文', '2']]) await call('POST', '/tables/外借紀錄/rows', { values: { 借用人, 設備 } })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ who: string; what: string | null }>(`select l."借用人" as who, d."名稱" as what from public."外借紀錄" l left join public."設備" d on d.id = l."設備" order by l.id offset 2`)
+      return unless(JSON.stringify(rows.map((r) => [r.who, r.what])) === JSON.stringify([['周書豪', '掃描器'], ['吳佳穎', '筆電 07'], ['何雅文', '麥克風']]), '三筆外借不對，或有設備是空白')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from public."設備"`))!.n === '4', '設備多了或少了')
+    },
+  },
+  {
+    id: '記錄維修',
+    goal: '你想開始記錄公司設備的維修：每次修了什麼、維修日期、承辦廠商。公司常配合的廠商已經整理在「廠商名單」裡，名稱偶爾會改，改了以後，維修紀錄上的廠商也要跟著變。請建立「維修紀錄」這張表，並記下第一筆：空調漏水，2026/12/21，由「順發水電」承辦。',
+    limit: 20,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '廠商名單', fields: [{ name: '名稱', kind: 'text' }, { name: '電話', kind: 'text' }] })
+      for (const [名稱, 電話] of [['順發水電', '02-5550-0101'], ['冠宇空調', '02-5550-0102'], ['安心消防', '02-5550-0103']]) await call('POST', '/tables/廠商名單/rows', { values: { 名稱, 電話 } })
+    },
+    async check(db) {
+      const link = await one<{ column: string }>(db, `select a.attname as column from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_class t on t.oid = k.confrelid
+        join pg_attribute a on a.attrelid = c.oid and a.attnum = k.conkey[1] where k.contype = 'f' and k.connamespace = 'public'::regnamespace and c.relname = '維修紀錄' and t.relname = '廠商名單'`)
+      if (!link) return '維修紀錄的廠商沒有接到廠商名單'
+      const r = await one<{ row: string; name: string }>(db, `select row_to_json(m)::text as row, v."名稱" as name from public."維修紀錄" m join public."廠商名單" v on v.id = m."${link.column}"`)
+      if (r?.name !== '順發水電') return '第一筆的廠商不對'
+      return unless(r.row.includes('漏水') && r.row.includes('2026-12-21'), '第一筆的內容不對')
+    },
+  },
+  {
     id: '客戶來電',
     goal: '「山海精機」打電話來，說要多做一個叫「展場佈置」的專案。請先看看他們現在有哪些專案，再把新的這個加進去，要記得是山海精機的。最後在 done 後面寫下：加上新的以後，他們一共有幾個專案。',
     limit: 8,
@@ -1214,7 +1249,7 @@ export const TASKS: Task[] = [
     before: async (call, db) => { await addColleagues(call, db); await call('PUT', '/tables/同仁名冊/ask', { field: 'email', message: '請看一下你的資料還對不對，有錯請告訴我。' }) },
     limit: 6,
     check: async (db) => {
-      const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note from tabloom.answers')
+      const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note || changes::text as note from tabloom.answers')
       return unless(a, '沒有回覆') ?? unless(!a!.ok && a!.note.includes('188'), '沒有說出新的分機')
     },
   },
@@ -1263,6 +1298,13 @@ export const TASKS: Task[] = [
     limit: 4,
     before: addProducts,
     check: async (_db, { answer }) => unless(['2701', '3202'].every((n) => answer.includes(n)) && !/2401|2402|2702|3201|5501/.test(answer), '型號不對或沒有找全'),
+  },
+  {
+    id: '用問的要數字',
+    goal: '主管在會議上問：「我們每個客戶的專案，預算加起來各是多少？哪一個客戶最多？」資料都在這個工具裡。請盡快找出來，把每個客戶的數字寫在 done 後面。',
+    as: 'view',
+    limit: 4,
+    check: async (_db, { answer }) => unless(['690000', '650000', '500000', '150000'].every((n) => answer.replaceAll(',', '').includes(n)), '數字不對或沒有寫全'),
   },
   {
     id: '問了沒有的條件',

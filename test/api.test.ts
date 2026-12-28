@@ -1,3 +1,4 @@
+import http from 'node:http'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage, Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
@@ -115,6 +116,13 @@ test('篩選、排序、搜尋與分頁', async () => {
   const page = await query('t', { limit: 1, offset: 1 })
   expect([page.total, names(page)]).toEqual([3, ['500']])
   expect((await send('POST', url('tables', 't', 'query'), { ...all, filters: [{ field: '分數', op: 'gt', value: 'abc' }] })).status).toBe(400)
+})
+
+test('搜尋時，名稱完全相同的排最前面；自己挑過排序就照排序', async () => {
+  await ok('POST', '/api/databases/' + db + '/import', { name: '廠商', fields: ['廠商', '電話'], kinds: ['text', 'text'], rows: [['安心二廠', '1'], ['安心', '2'], ['大安心', '3']], check: false, timeZone: 'UTC' })
+  const found = async (q: object) => (await query('廠商', q)).rows.map((r) => r.values['廠商'])
+  expect(await found({ search: '安心' })).toEqual(['安心', '安心二廠', '大安心'])
+  expect(await found({ search: '安心', sorts: [{ field: '電話', desc: true }] })).toEqual(['大安心', '安心', '安心二廠'])
 })
 
 test('連結：顯示名稱、反向連結，刪除對方後變成空白', async () => {
@@ -325,6 +333,23 @@ test('邀請同事時自動建立資料庫帳號，並限制成可以看或可�
   expect((await send('POST', url('tables', '客戶', 'views'), { name: 'x', config }, amy)).status).toBe(403)
   expect((await send('PATCH', url('views', id), { name: 'x' }, amy)).status).toBe(403)
   expect((await send('DELETE', url('views', id), undefined, amy)).status).toBe(403)
+  // 只給自己看的不影響別人：只能看的人也能存、改、刪，但不能給大家看；別人看不到，也動不了。
+  const viewsOf = async (who?: string) => ((await send('GET', url('tables'), undefined, ...(who ? [who] : []))).body.tables as Table[]).find((t) => t.name === '客戶')!.views
+  const mine = (await send('POST', url('tables', '客戶', 'views'), { name: '我的', config, mine: true }, amy)).body
+  expect(mine).toMatchObject({ name: '我的', mine: true })
+  expect((await send('PATCH', url('views', mine.id), { name: '我常看的' }, amy)).body).toMatchObject({ name: '我常看的', mine: true })
+  expect((await send('PATCH', url('views', mine.id), { mine: false }, amy)).status).toBe(403)
+  expect((await viewsOf(amy)).map((v) => v.name)).toEqual(['共用', '我常看的'])
+  expect((await viewsOf()).map((v) => v.name)).toEqual(['共用'])
+  for (const [method, body] of [['PATCH', { name: 'x' }], ['PATCH', { mine: false }], ['DELETE', undefined]] as const) expect((await send(method, url('views', mine.id), body)).status).toBe(404)
+  expect((await send('DELETE', url('views', mine.id), undefined, amy)).status).toBe(200)
+  expect((await send('POST', url('tables', '客戶', 'views'), { kind: 'form', name: 'x', config, mine: true }, amy)).status).toBe(403)
+  // 給大家看時，報告裡的圖也一起。
+  const chart = await ok('POST', url('tables', '客戶', 'views'), { kind: 'chart', name: '圖', config, mine: true })
+  const page = await ok('POST', url('tables', '客戶', 'views'), { kind: 'overview', name: '頁', config: { ...config, tiles: [{ table: '客戶', view: chart.id }] }, mine: true })
+  expect((await viewsOf(amy)).map((v) => v.name)).toEqual(['共用'])
+  expect((await ok('PATCH', url('views', page.id), { mine: false })).mine).toBeUndefined()
+  expect((await viewsOf(amy)).map((v) => v.name)).toEqual(['共用', '圖', '頁'])
   expect(await ok('DELETE', url('members', userId))).toEqual({ leftover: [] })
   expect((await send('GET', url('tables'), undefined, amy)).status).toBe(404)
   expect(await roles()).toEqual([])
@@ -966,6 +991,26 @@ test('挑一筆的連結改成挑好幾筆，原本的內容、位置與檢視�
   expect((await query('專案')).rows.map((r) => r.labels['負責的人'])).toEqual(['Amy', null])
   await change('專案', { update: [{ id: a.id!, values: { 負責的人: `${amy.id}\n${ben.id}` } }] })
   expect((await query('成員')).rows.map((r) => r.values['專案數'])).toEqual(['1', '1'])
+
+  // 改回只挑一筆：挑了好幾筆的還在時不改，也說得出是哪幾筆。
+  const field = url('tables', '專案', 'fields', '負責的人')
+  await ok('PUT', url('tables', '專案', 'notes'), { fields: { 負責的人: '主要窗口' } })
+  expect(await ok('GET', `${field}/conversion?to=link`)).toEqual({ total: 1, failing: 1, samples: ['A'] })
+  const back = () => send('PATCH', field, { name: '窗口', kind: 'link' })
+  expect((await back()).body.error).toContain('1 筆挑了好幾個')
+  const gone = await add('專案', { 名稱: 'C', 負責的人: ben.id })
+  const trashed = await remove('專案', gone.id!)
+  await change('專案', { update: [{ id: a.id!, values: { 負責的人: ben.id } }] })
+  expect((await back()).status).toBe(200)
+  const one = await meta('專案')
+  expect(one.fields.find((f) => f.name === '窗口')).toMatchObject({ kind: 'link', linkTable: '成員', note: '主要窗口' })
+  expect(one.layout.order!.slice(0, 4)).toEqual(['id', '名稱', '窗口', '備註'])
+  expect(one.views[0]!.config.filters[0]!.field).toBe('窗口')
+  expect((await query('專案')).rows.map((r) => r.labels['窗口'])).toEqual(['Ben', null])
+  expect((await query('成員')).rows.map((r) => r.values['專案數'])).toEqual(['0', '1'])
+  await change('專案', { restore: [trashed] })
+  expect((await query('專案')).rows.map((r) => r.labels['窗口'])).toEqual(['Ben', null, null])
+  expect((await pool.query(`select from pg_class where relnamespace = $1::regnamespace and relname like '專案的%'`, [SCHEMA])).rows).toHaveLength(0)
 })
 
 test('看不到的連結不會被別人的修改刪掉', async () => {
@@ -1256,6 +1301,38 @@ test('匯出超過一批的資料時不會遺漏或重複', async () => {
   await pool.query(`insert into ${SCHEMA}.t ("名稱") select i::text from generate_series(1, 2000) i`)
   const lines = (await exportCsv('t', ['名稱'])).body.trim().split('\r\n').slice(1)
   expect(lines).toEqual(Array.from({ length: 2000 }, (_, i) => String(i + 1)))
+})
+
+test('有人慢慢下載時，別人照樣能調整表格', async () => {
+  await table('t')
+  await pool.query(`insert into ${SCHEMA}.t ("名稱") select repeat(md5(i::text), 200) from generate_series(1, 5000) i`)
+  const base = await app.listen({ port: 0, host: '127.0.0.1' })
+  const { limit: _, offset: __, ...rest } = all
+  const res = await new Promise<http.IncomingMessage>((done, fail) => {
+    http.request(`${base}${url('tables', 't', 'export')}`, { method: 'POST', headers: { host: 'localhost:3000', cookie: owner, 'content-type': 'application/json' } }, done)
+      .on('error', fail).end(JSON.stringify({ ...rest, fields: ['名稱'], timeZone: TZ }))
+  })
+  expect(res.statusCode).toBe(200)
+  await ok('POST', url('tables', 't', 'fields'), { name: '備註', kind: 'text' })
+  let size = 0
+  for await (const chunk of res) size += chunk.length
+  expect(size).toBeGreaterThan(5000 * 32 * 200)
+})
+
+test('表格一直有人在用時，調整結構很快就放棄，不會讓大家一起等', async () => {
+  await table('t')
+  const busy = await pool.connect()
+  try {
+    await busy.query(`begin; select from ${SCHEMA}.t`)
+    const started = Date.now()
+    const { status, body } = await send('POST', url('tables', 't', 'fields'), { name: '備註', kind: 'text' })
+    expect([status, body.error]).toEqual([409, '有人正在大量修改或讀取這張表格，現在不能調整。請過一會兒再試。'])
+    expect(Date.now() - started).toBeLessThan(5000)
+  } finally {
+    await busy.query('rollback')
+    busy.release()
+  }
+  await ok('POST', url('tables', 't', 'fields'), { name: '備註', kind: 'text' })
 })
 
 test('匯入既有表格：先檢查，同意後才寫入', async () => {
@@ -1956,7 +2033,7 @@ test('把打字的欄位改成從已經有的表挑選：先說明對不到哪�
   expect((await query('訂單')).rows.map((r) => r.labels['客戶'] ?? null)).toEqual(['山海', '山海', '日日', '新的A', '新的A', null, null, null])
   expect((await query('客戶')).rows.map((r) => r.values['名稱'])).toEqual(['山海', '日日', '同名', '同名', '新的A'])
   // 用名稱篩選的檢視照樣能用。
-  expect(t.views[0]!.config).toMatchObject({ filters: [{ field: '客戶', op: 'is', value: '山海' }], sorts: [{ field: '客戶' }] })
+  expect(t.views[0]!.config).toMatchObject({ filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶' }] })
   expect((await query('訂單', { filters: t.views[0]!.config.filters })).total).toBe(2)
   await ok('PUT', url('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話'] })
   expect((await query('訂單')).rows[0]!.values['電話']).toBe('02-1')
@@ -2138,10 +2215,20 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   expect((await answer(rows[0].id, false, '分機改成 109')).status).toBe(200)
   expect((await answer(rows[0].id, true)).status).toBe(409)
   expect(await mine()).toEqual([{ table: '名冊', rows: [], sent: ['分機改成 109'] }])
-  expect((await ok('GET', at)).fixes).toEqual([{ row: rows[0].id, label: '小安', note: '分機改成 109', email: 'asked@example.com' }])
+  expect((await ok('GET', at)).fixes).toEqual([{ row: rows[0].id, label: '小安', note: '分機改成 109', email: 'asked@example.com', changes: [] }])
   expect((await send('POST', `${at}/settle`, { row: rows[0].id }, an)).status).toBe(403)
   await ok('POST', `${at}/settle`, { row: rows[0].id })
   expect(await ok('GET', at)).toMatchObject({ fixes: [], waiting: [{ email: 'not-asked@example.com' }] })
+
+  // 重新請一次，這次直接填好新的內容；表裡的資料要等維護的人照改才會變。
+  await ok('PUT', at, { field: 'email', message: '' })
+  const propose = (changes: object[]) => send('POST', `${at}/answers`, { row: rows[0].id, ok: false, note: '', changes }, an)
+  expect((await propose([{ field: 'id', value: '9' }])).status).toBe(400)
+  expect((await propose([{ field: '沒有這欄', value: '9' }])).status).toBe(400)
+  expect((await propose([{ field: '分機', value: '109' }])).status).toBe(200)
+  expect((await mine() as any)[0].sent).toEqual(['分機改成 109'])
+  expect((await ok('GET', at)).fixes).toMatchObject([{ row: rows[0].id, note: '', changes: [{ field: '分機', before: '101', after: '109' }] }])
+  expect((await query('名冊')).rows.map((r) => r.values['分機'])).toContain('101')
 
   // 欄位改名照舊；刪掉後就結束。
   await ok('PATCH', url('tables', '名冊', 'fields', 'email'), { name: '公司信箱' })
@@ -2257,6 +2344,15 @@ test('匯入與貼上時，名單裡沒有的名稱可以一起加進去', async
   expect(compared.rows.map((r: { bad: number[]; fresh: number[] }) => [r.bad, r.fresh])).toEqual([[[1], [1]], [[1], [1]]])
   expect(await ok('POST', url('tables', '報價', 'paste'), { ...pasted, ids: [], addNames: true })).toMatchObject({ rejected: 0, linked: [{ table: '客戶' }] })
   expect((await query('客戶')).total).toBe(6)
+
+  // 直接貼在表格上：先說缺了哪些，也說得出每一列是哪一筆。
+  const first = (await query('報價')).rows[0]!.id!
+  const direct = { fields: ['客戶', '介紹人'], ids: [first], rows: [['新的C', '山海'], ['日日', ''], ['新的c', ''], ['同名', '']], timeZone: 'Asia/Taipei' }
+  const before = (await query('報價')).total
+  const partly = await ok('POST', url('tables', '報價', 'paste'), direct)
+  expect(partly).toMatchObject({ rejected: 3, missing: [{ row: 0, field: '客戶' }, { row: 2, field: '客戶' }], newNames: [{ field: '客戶', names: ['新的C'], count: 1, canAdd: true }], samples: [{ field: '客戶', value: '同名' }], linked: [] })
+  expect(partly.ids).toEqual([first, expect.any(String), null, null])
+  expect((await query('報價')).total).toBe(before + 1)
 
   // 還有其他一定要填的欄位時加不進去。
   await pool.query(`alter table ${SCHEMA}."同仁" add column "部門" text not null default 'x'; alter table ${SCHEMA}."同仁" alter column "部門" drop default`)

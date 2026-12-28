@@ -1,6 +1,6 @@
 import type { Gain } from './gains.ts'
 import { canReplace } from './ReplaceDialog.tsx'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
@@ -8,7 +8,8 @@ import { cellPaint, tint, usePaint } from './marks.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
 import { track } from './track.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
-import { ValueInput } from './ValueInput.tsx'
+import { linkTo } from './place.ts'
+import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
 interface Props {
   /** 這張表還能換到什麼；和欄位有關的列在那一欄的選單。 */
@@ -39,6 +40,8 @@ interface Props {
   onSave: (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => void
   onClear: (rows: Row[], fields: Field[]) => void
   onPaste: (row: number, column: number, cells: string[][]) => void
+  /** 貼上時對不到、還沒放進來的內容，依「編號\n欄位」。 */
+  unplaced?: ReadonlyMap<string, string>
   onOpen: (row: Row, showHistory?: boolean) => void
   onDuplicate: (row: Row) => void
   onDelete: (rows: Row[]) => void
@@ -77,8 +80,11 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
+export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
   const { rows } = page
+  const { db, tables } = useContext(LinkedTables)
+  /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
+  const jumpOf = (f: Field, row: Row) => (f.kind === 'link' && row.values[f.name] && !isBorrowed(f) && tables.some((t) => t.name === f.linkTable && t.primaryKey) ? linkTo(db, f.linkTable!, String(row.values[f.name])) : undefined)
   const paintRow = usePaint(table)
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
@@ -87,6 +93,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
   const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null)
   const [headMenu, setHeadMenu] = useState<{ x: number; y: number; field: Field } | null>(null)
   const grid = useRef<HTMLDivElement>(null)
+  const again = useRef(false)
   const dragging = useRef(false)
   // finish() 移走焦點時會觸發輸入框的 blur，這時不能再存一次（按 Esc 時更不能存）。
   const finishing = useRef(false)
@@ -106,6 +113,21 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
   useLayoutEffect(() => {
     if (pos) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [pos?.r, pos?.c])
+  // 右邊打開一筆時表格會變窄，正在看的那一欄不能被擠到畫面外。
+  const looking = useRef(pos)
+  looking.current = pos
+  useEffect(() => {
+    const el = grid.current
+    if (!el) return
+    let width = el.clientWidth
+    const watch = new ResizeObserver(() => {
+      const was = width, at = looking.current
+      width = el.clientWidth
+      if (at && width < was) el.querySelector(`[data-cell="${at.r}-${at.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
 
   // 編輯中的那一筆若已不在畫面上（換頁、篩選），結束編輯。
   useEffect(() => { setEdit(null); setSel(null) }, [table.name, offset])
@@ -418,6 +440,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
               if (editing || e.button !== 0) return
               dragging.current = true
               tabFrom.current = null
+              again.current = selected
               select({ r, c }, e.shiftKey)
             }}
             onPointerEnter={() => { if (dragging.current && !edit) setSel({ r, c }) }}
@@ -425,8 +448,8 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
               if (editing || e.shiftKey || (range && (range.r1 !== range.r2 || range.c1 !== range.c2))) return
               // 只來查資料的人，點一下就看完整內容。
               if (row && !canEdit) return onOpen(row)
-              // 勾選，或點 ▾，一下就完成。
-              if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow')) startEdit({ r, c })
+              // 勾選，或點 ▾，一下就完成；已經選到的，再點一下格子就打開清單。
+              if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow') || (again.current && editable && PICKED.includes(f.kind))) startEdit({ r, c })
             }}
             onDoubleClick={() => { if (!editing && (f.kind !== 'checkbox' || !editable)) startEdit({ r, c }) }}>
             {editing ? (
@@ -449,6 +472,8 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
             ) : (
               <>
                 {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
+                {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
+                {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
                 {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}
@@ -502,7 +527,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
             ))}
-            <th className="add">{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
+            <th className="add" data-loose={due.size > 0 || undefined}>{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
           </tr>
         </thead>
         <tbody>
@@ -542,7 +567,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
       {menu && (
         <RowMenu x={menu.x} y={menu.y} onClose={closeMenu}>
           <button onClick={() => { closeMenu(); onOpen(menu.row) }}>打開這筆</button>
-          <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>誰改過這筆</button>
+          <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>誰改過、改回</button>
           {table.can.insert && <button onClick={() => { closeMenu(); onDuplicate(menu.row) }}>再製一筆相同的</button>}
           {table.can.delete && <button className="danger-text" onClick={() => { closeMenu(); onDelete(menuRows) }}>{menuRows.length > 1 ? `刪除選取的 ${menuRows.length} 筆` : '刪除這筆'}</button>}
         </RowMenu>
@@ -571,6 +596,10 @@ function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: (
   }, [onClose])
   return <div ref={box} className="popover menu at-pointer" style={at}>{children}</div>
 }
+
+/** 滑鼠移到格子上才出現，按了就到那張表打開這一筆。放在邊上，才不會想選格子卻按到。 */
+const Jump = ({ to, name }: { to: string; name: string }) =>
+  <a className="goto" href={to} tabIndex={-1} title={`打開「${name}」`} aria-label={`打開「${name}」`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} />
 
 export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row; terms: string[]; due: boolean; /** 標籤的顏色 */ mark?: number }) {
   const v = row.values[field.name]

@@ -18,6 +18,8 @@ export function RecentDialog({ table, onClose, onRevert }: { table: Table; onClo
   useEffect(() => { api.recentEdits(table.name).then(setEdits, (e: Error) => setError(e.message)) }, [api, table.name])
   const fieldOf = (e: TableEdit) => table.fields.find((f) => f.name === e.field)!
   const shown = (edits ?? []).filter((e) => (!who || e.by === who) && (!field || e.field === field))
+  // 同一次改了好幾欄的放在一起，勾一下就整次改回。
+  const groups = shown.reduce<TableEdit[][]>((all, e) => { const last = all.at(-1); if (last?.[0]!.id === e.id) last.push(e); else all.push([e]); return all }, [])
   const can = (e: TableEdit) => e.latest && table.can.update && !fieldOf(e).readonly
   const open = shown.filter(can), chosen = open.filter((e) => picked.has(keyOf(e)))
   const revert = useAction(async () => {
@@ -44,20 +46,24 @@ export function RecentDialog({ table, onClose, onRevert }: { table: Table; onClo
             {open.length > 1 && <label className="toggle"><input type="checkbox" checked={chosen.length === open.length} onChange={(e) => setPicked(new Set(e.target.checked ? open.map(keyOf) : []))} />全部勾選</label>}
           </div>
           <ul className="recent">
-            {shown.map((e) => (
-              <li key={keyOf(e)}>
-                <label className="toggle">
-                  {can(e) ? <input type="checkbox" checked={picked.has(keyOf(e))} onChange={(x) => { const next = new Set(picked); if (x.target.checked) next.add(keyOf(e)); else next.delete(keyOf(e)); setPicked(next) }} /> : <span className="no-check" />}
-                  <span><strong>{e.name || '未命名'}</strong>的「{e.field}」<del>{textOf(fieldOf(e), e.before, e)}</del> → {textOf(fieldOf(e), e.after, e)}
-                    <span className="hint">{when.format(new Date(e.at))}　{e.by.split('@')[0]}{!e.latest && '　後來又改過'}</span></span>
-                </label>
-              </li>
-            ))}
+            {groups.map((g) => {
+              const e = g[0]!, mine = g.filter(can)
+              const toggle = (on: boolean) => { const next = new Set(picked); for (const x of mine) if (on) next.add(keyOf(x)); else next.delete(keyOf(x)); setPicked(next) }
+              return (
+                <li key={e.id}>
+                  <label className="toggle">
+                    {mine.length ? <input type="checkbox" checked={mine.every((x) => picked.has(keyOf(x)))} onChange={(x) => toggle(x.target.checked)} /> : <span className="no-check" />}
+                    <span><strong>{e.name || '未命名'}</strong>的{g.map((x) => <span key={x.field} className="edit">「{x.field}」<del>{textOf(fieldOf(x), x.before, x)}</del> → {textOf(fieldOf(x), x.after, x)}{!x.latest && mine.length > 0 && <span className="later">　後來又改過</span>}</span>)}
+                      <span className="hint">{when.format(new Date(e.at))}　{e.by.split('@')[0]}{!mine.length && !e.latest && '　後來又改過'}</span></span>
+                  </label>
+                </li>
+              )
+            })}
           </ul>
         </>
       )}
       {(error || revert.error) && <p className="error" role="alert">{error || revert.error}</p>}
-      <div className="actions"><button onClick={onClose}>關閉</button>{open.length > 0 && <button className="primary" disabled={revert.busy || !chosen.length} onClick={revert.run}>{chosen.length ? `把這 ${chosen.length} 項改回去` : '改回去'}</button>}</div>
+      <div className="actions"><button onClick={onClose}>關閉</button>{open.length > 0 && <button className="primary" disabled={revert.busy || !chosen.length} onClick={revert.run}>{chosen.length ? `把這 ${new Set(chosen.map((e) => e.row)).size} 筆改回去` : '改回去'}</button>}</div>
     </Dialog>
   )
 }
