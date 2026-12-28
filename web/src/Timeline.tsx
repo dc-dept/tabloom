@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { canGroup, splitMulti, type CellValue, type Field, type Row, type TimelineConfig } from '../../shared/types.ts'
+import { canGroup, sortIds, splitMulti, type CellValue, type Field, type Row, type TimelineConfig } from '../../shared/types.ts'
 import { BarCard } from './BarCard.tsx'
 import { PlanMarks, type Marking } from './PlanMarks.tsx'
 import { alsoBusy, between, dayKey, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated } from './Calendar.tsx'
 import { display, optionHue, rowTitle } from './format.ts'
 import { useApi } from './api.ts'
+import { WaitsDialog } from './WaitsDialog.tsx'
 import { useRows, type FollowUp, type LayoutProps } from './layout.ts'
 import { Dialog } from './ui.tsx'
 import { WHO } from './names.ts'
@@ -56,6 +57,7 @@ export function Timeline(props: LayoutProps) {
   const mark = pick(saved.mark, (f) => f.kind === 'checkbox')
   const planStart = pick(saved.planStart, (f) => isDay(f) && f !== by), planEnd = pick(saved.planEnd, (f) => isDay(f) && f !== end)
   const [marking, setMarking] = useState(false)
+  const [ordering, setOrdering] = useState(false)
   /** 收起來的大項，只影響自己的畫面。 */
   const [folded, setFolded] = useState<string[]>([])
   /** 直接在圖上改或新增時，旁邊那張小卡片。 */
@@ -231,7 +233,7 @@ export function Timeline(props: LayoutProps) {
     // 自動往後排時不會跳過假日，原本不在週末的要說一聲。
     const off = (day: string, by = 0) => [0, 6].includes(plusDays(parseDay(day), by).getDay())
     const weekend = [...extra.values()].filter(({ bar: b, days }) => !off(b.start) && !off(b.end) && (off(b.start, days) || off(b.end, days)))
-    return `，要等它的${listed([...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)))}也跟著往後${weekend.length ? `（其中${listed(weekend.map((e) => rowTitle(table.labelField, e.bar.row)))}碰到週末）` : ''}`
+    return `，要等它的${listed([...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)))}也跟著往後${weekend.length ? `（其中${listed(weekend.map((e) => rowTitle(table.labelField, e.bar.row)))}碰到週末，需要時再自己調）` : ''}`
   }
   /** 還沒等到前面做完就開始的。 */
   const early = bars.flatMap((b) => (b.wrong ? [] : waitsFor(b).filter((p) => p !== b && !p.wrong && b.start < p.end).map((p) => ({ b, p }))))
@@ -272,6 +274,12 @@ export function Timeline(props: LayoutProps) {
   const quickFor = (row: Row | null) => (row && known.get(row.id!)?.kids.length ? quick.filter((f) => f !== by && f !== end && f !== mark) : quick)
   const canAdd = table.can.insert && !!onEdit && !by.readonly
   const showCard = (row: Row, at: { x: number; y: number }) => { if (!table.can.update || !onEdit || !quick.length) return onOpen(row); setCard({ row, preset: Object.fromEntries(quickFor(row).map((f) => [f.name, row.values[f.name] ?? null])), labels: row.labels, at }) }
+  const canOrder = !!wait && !wait.readonly && table.can.update && !!onEdit && !props.paper && bars.length > 1
+  /** 沒畫出來的（例如被篩選掉的）前置工作要留著。 */
+  const saveWaits = (list: { id: string; waits: string[] }[]) => onEdit!(table, { update: list.map(({ id, waits }) => {
+    const hidden = splitMulti(String(known.get(id)!.row.values[wait!.name] ?? '')).filter((x) => !known.has(x))
+    return { id, values: { [wait!.name]: sortIds([...waits, ...hidden]).join('\n') || null } }
+  }) }, `已存好 ${list.length} 件的先後`)
   const saveCard = async (values: Record<string, CellValue>) => {
     const row = card!.row
     if (!row) return onEdit!(table, { insert: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null && v !== '')) }, `已新增「${String(values[table.labelField ?? ''] ?? '')}」`)
@@ -362,14 +370,14 @@ export function Timeline(props: LayoutProps) {
   const markings: Marking[] = (() => {
     const blocked = !props.onNewField ? '要由能改欄位的人打開' : undefined
     const one = (key: 'wait' | 'part' | 'mark', now: Field | undefined, fits: Field[], name: string, title: string, what: string, kind: 'links' | 'link' | 'checkbox', also: TimelineConfig = {}): Marking => ({
-      name: title, what, on: !!now, blocked: fits.length ? undefined : blocked, choices: { value: now?.name ?? '', names: fits.map((f) => f.name), pick: (v) => void share({ [key]: v }) },
+      name: title, what, on: !!now, next: key === 'wait' && canOrder ? { text: '一次設好哪件要等哪件', run: () => { setMarking(false); setOrdering(true) } } : undefined, blocked: fits.length ? undefined : blocked, choices: { value: now?.name ?? '', names: fits.map((f) => f.name), pick: (v) => void share({ [key]: v }) },
       turn: async (on) => { if (!on) return share({ [key]: undefined }); const field = fits[0]?.name ?? await make(name, kind); if (field) await share({ ...also, [key]: field }) },
     })
     const spare = table.fields.filter((f) => isDay(f) && f !== by && f !== end && /^(原定|原本|原訂|預定|預計|計畫)/.test(f.name))
     const [oldStart, oldEnd] = [spare.find((f) => /開始|起/.test(f.name)), spare.find((f) => /完成|結束|迄|到/.test(f.name))]
     const tooMany = page && page.total > page.rows.length ? `超過 ${MAX} 筆，先篩選再記` : undefined
     return [
-      one('wait', wait, ownLinks.filter((f) => f !== part && (f.kind === 'links' || f.name !== '屬於哪個大項')), '要等哪幾件', '先後', '哪件要等哪件做完。前面延後了，後面跟著延。' + (phone ? '勾選後，點圖上的一件，就能選它要等哪幾件。' : ''), 'links'),
+      one('wait', wait, ownLinks.filter((f) => f !== part && (f.kind === 'links' || f.name !== '屬於哪個大項')), '要等哪幾件', '先後', '哪件要等哪件做完。前面延後了，後面跟著延。', 'links'),
       one('mark', mark, table.fields.filter((f) => f.kind === 'checkbox' && /里程碑|重要|關鍵/.test(f.name)), '里程碑', '里程碑', '重要的日子，例如驗收、啟用，圖上畫成 ◆。', 'checkbox'),
       one('part', lane ? undefined : part, ownLinks.filter((f) => f.kind === 'link' && f !== wait), '屬於哪個大項', '大項小項', `${phone ? '' : '按名稱旁邊的「＋」在那一件底下加小項，或'}點一下橫條${phone ? '，' : ''}選它屬於哪個大項。大項的起訖自動照小項算。${lane ? '勾選後，每一列會改回一件事。' : ''}`, 'link', { lane: undefined }),
       { name: '和原定計畫比', what: planStart && bars.some((b) => b.was) ? '原定的日期已經記好了。改了日期，就看得出每件晚了或早了幾天。計畫重新談定時，才需要按下面的按鈕。' : '把現在的日期記下來當作原定計畫，之後改了日期，就看得出每件晚了或早了幾天。', on: !!planStart, blocked: oldStart ? undefined : blocked ?? tooMany,
@@ -455,6 +463,7 @@ export function Timeline(props: LayoutProps) {
             </select>
           </label>
           {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>標出先後、里程碑、大項</button>}
+          {canOrder && <button onClick={() => setOrdering(true)}>一次設好先後</button>}
           {canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>{picked ? `延後或提前「${rowTitle(table.labelField, picked.row)}」` : '延後或提前幾天'}</button>}
         </div>
         {used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}</div>}
@@ -464,7 +473,7 @@ export function Timeline(props: LayoutProps) {
         {page && !bars.length && <p className="hint">還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</p>}
         {said && <p className="notice warn" role="status">{said}</p>}
         {canMove && !phone && !props.paper && bars.length > 0 && <p className="hint time-how">{canMove && !phone && (canStretch ? '拖曳橫條改日期，拉兩端改長短；點一下改名稱、負責人與進度。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</p>}
-        {phone && table.can.update && !!onEdit && bars.length > 0 && <p className="hint">點一件就能改日期、負責人與進度{wait && !wait.readonly && '，也能選它要等哪幾件做完'}。{!wait && markings.some((m) => m.name === '先後' && !m.blocked) && '有先後順序的，先按上面的「標出先後」。'}</p>}
+        {phone && table.can.update && !!onEdit && bars.length > 0 && <p className="hint">點一件就能改日期、負責人與進度{wait && !wait.readonly && '，也能選它要等哪幾件做完；要設好幾件，按「一次設好先後」'}。{!wait && markings.some((m) => m.name === '先後' && !m.blocked) && '有先後順序的，先按上面的「標出先後」。'}</p>}
         {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />灰線是原定的日期。和原定計畫比：{compared}。</p>}
         {clashes.length > 0 && (
           <div className="notice warn clashes" role="status">
@@ -574,6 +583,7 @@ export function Timeline(props: LayoutProps) {
           void props.onShift([...shifted(list, days), ...extraMoves(extra)], said)
         }} />}
       {marking && <PlanMarks list={markings} onClose={() => setMarking(false)} />}
+      {ordering && <WaitsDialog list={[...bars].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end)).map((b) => ({ id: b.row.id!, name: rowTitle(table.labelField, b.row), when: spanText(b).replace(/\d{4}\//g, ''), waits: waitsFor(b).map((p) => p.row.id!) }))} onClose={() => setOrdering(false)} onSave={saveWaits} />}
       {card && <BarCard key={card.row?.id ?? 'new'} table={table} fields={quickFor(card.row)} {...card} part={part && { name: part.name, first: bars.filter((b) => b.kids.length && b.row.id !== card.row?.id).map((b) => ({ id: b.row.id!, label: rowTitle(table.labelField, b.row) })) }}
         onShift={card.row && known.get(card.row.id!)?.kids.length && canMove && !end?.readonly ? () => { setTouched(card.row!.id!); setCard(null); setShifting(true) } : undefined} onSave={saveCard} onClose={closeCard} onOpen={(values) => { closeCard(); if (card.row) onOpen(card.row); else onAdd(values) }} />}
       <Undated {...props} skip={bars.filter((b) => b.kids.length && rowDay(by, b.row) === null).map((b) => b.row.id!)} dragged={null} onDrag={null} onDrop={() => {}} />

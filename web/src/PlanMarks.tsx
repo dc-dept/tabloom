@@ -9,6 +9,8 @@ export interface Marking {
   turn: (on: boolean) => Promise<unknown>
   choices?: { value: string; names: string[]; pick: (name: string) => void }
   again?: { text: string; run: () => Promise<unknown> }
+  /** 勾好以後接著做的事。 */
+  next?: { text: string; run: () => void }
 }
 
 /** 時程除了日期，還要標什麼：先後、里程碑、大項小項、原定計畫。 */
@@ -25,6 +27,7 @@ export function PlanMarks({ list, onClose }: { list: Marking[]; onClose: () => v
             <label className="toggle"><input type="checkbox" aria-label={m.name} checked={want?.name === m.name ? want.on : m.on} disabled={busy || !!m.blocked && !m.on} onChange={(e) => { const on = e.target.checked; setWant({ name: m.name, on }); run(() => m.turn(on)) }} /><strong>{m.name}</strong></label>
             <p className="hint">{m.what}{m.blocked && !m.on && `（${m.blocked}）`}</p>
             {m.on && m.choices && m.choices.names.length > 1 && <label className="marking-field">記在哪個欄位<select value={m.choices.value} disabled={busy} onChange={(e) => m.choices!.pick(e.target.value)}>{m.choices.names.map((n) => <option key={n}>{n}</option>)}</select></label>}
+            {m.on && m.next && <button type="button" disabled={busy} onClick={m.next.run}>{m.next.text}</button>}
             {m.on && m.again && <button type="button" disabled={busy} onClick={() => run(m.again!.run)}>{m.again.text}</button>}
           </li>
         ))}

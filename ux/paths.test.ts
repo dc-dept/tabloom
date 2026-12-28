@@ -2035,7 +2035,22 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
       await page.locator('.choices .finish').getByRole('button', { name: '儲存' }).click()
       await page.locator('.bar-card').waitFor({ state: 'detached' })
     }
+    // 好幾件的先後一次設好；繞回自己的擋下來，已經設好的「打包」等「簽約」要留著。
+    await page.getByRole('button', { name: '一次設好先後' }).click()
+    const waits = (name: string) => page.getByLabel(`「${name}」要等`)
+    expect(await waits('打包').locator('option:checked').innerText()).toBe('簽約')
+    await waits('簽約').selectOption({ label: '打包' })
+    await page.getByText('等來等去會等到自己').waitFor()
+    await waits('簽約').selectOption({ label: '不用等' })
+    await waits('搬運').selectOption({ label: '打包' }); await waits('驗收').selectOption({ label: '搬運' })
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-order.png` })
+    await page.getByRole('button', { name: '儲存 2 件' }).click()
+    await page.getByText('已存好 2 件的先後').waitFor()
+    await page.getByRole('button', { name: '一次設好先後' }).click()
+    expect(await Promise.all(['簽約', '打包', '搬運', '驗收'].map((n) => waits(n).locator('option:checked').innerText()))).toEqual(['不用等', '簽約', '打包', '搬運'])
+    await page.getByRole('button', { name: '取消' }).click()
     // 兩天的長條只有幾個像素寬，點到邊緣也要打開，不能變成拉長短。
+    await page.locator('.time-bar').last().scrollIntoViewIfNeeded()
     const bar = (await page.locator('.time-bar').last().boundingBox())!
     await page.touchscreen.tap(bar.x + bar.width + 3, bar.y + bar.height / 2)
     await page.locator('.bar-card').waitFor()
