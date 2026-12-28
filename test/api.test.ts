@@ -1662,8 +1662,19 @@ test('時段不能重疊：前後可以緊接著，空白先不檢查，也列�
   expect((await rule('預約', overlap)).status).toBe(409)
   expect(await query('預約')).toEqual(before)
 
-  await change('預約', { remove: [found.groups[0].rows[0].id, wrong.id] })
-  expect((await rule('預約', overlap)).status).toBe(200)
+  // 別人還看得到剛刪掉的那筆「寫反了」時，資料庫不能建立規則，要說明原因。
+  const reader = await pool.connect()
+  try {
+    await reader.query('begin isolation level repeatable read')
+    await reader.query('select 1 from pg_class limit 1')
+    await change('預約', { remove: [found.groups[0].rows[0].id, wrong.id] })
+    expect(await rule('預約', overlap)).toMatchObject({ status: 409, body: { error: '剛才改掉的資料還有別人在讀取，請過幾分鐘再試一次。' } })
+  } finally {
+    await reader.query('rollback')
+    reader.release()
+  }
+  // 資料庫自己的整理工作也可能短暫看著舊內容，所以會再試。
+  await expect.poll(async () => (await rule('預約', overlap)).status, { timeout: 10_000 }).toBe(200)
   expect((await meta('預約')).rules).toMatchObject([{ ...overlap, own: true }])
   expect((await pool.query('select 1 from pg_extension where extname = $1', ['btree_gist'])).rowCount).toBe(0)
 

@@ -177,8 +177,8 @@ export const databaseApi = (db: string) => {
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),
     updateView: (id: string, patch: { name?: string; config?: ViewConfig }) => request<View>('PATCH', at('views', id), patch),
     saveLayout: (table: string, layout: Arrangement) => request('PUT', at('tables', table, 'layout'), layout),
-    chart: (table: string, { match, filters }: Condition, search: string, by: string, chart: Omit<ChartConfig, 'shape'>, signal: AbortSignal) =>
-      request<ChartData>('POST', at('tables', table, 'chart'), { match, filters, search, by, chart, clock: clock() }, signal),
+    chart: (table: string, { match, filters, within }: Condition & { within?: Filter[] }, search: string, by: string, chart: Omit<ChartConfig, 'shape'>, signal: AbortSignal) =>
+      request<ChartData>('POST', at('tables', table, 'chart'), { match, filters, within, search, by, chart, clock: clock() }, signal),
     saveLook: (table: string, field: string, look: Look) => request('PUT', at('tables', table, 'fields', field, 'look'), look),
     saveMarks: (table: string, marks: Mark[]) => request('PUT', at('tables', table, 'marks'), { marks }),
     deleteView: (id: string) => request('DELETE', at('views', id)),

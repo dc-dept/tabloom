@@ -335,6 +335,39 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.locator('.tile-list th').allTextContents()).toEqual(['項目', '地點', '報修日'])
     await p.page.getByText('大家看到的都是這樣').waitFor()
   },
+  async 和去年比(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('每月費用'); await p.click(p.page.getByLabel('和去年同月比'))
+    p.answer = await p.page.locator('.compared').innerText()
+    expect(p.answer).toMatch(/1 到 12 月合計 501,700，比前一年同期多 [\d,]+（\+\d+%）/)
+    // 三月的兩條各自看得到是哪些資料。
+    await p.page.getByRole('button', { name: /^3 月：2025 年 .*，2026 年 37,020$/ }).locator('[data-series="1"]').click()
+    await p.page.getByRole('complementary', { name: '「2026 年 3 月」的資料' }).getByText('7 筆').waitFor()
+    await p.click('更新「每月費用」，大家都會看到')
+    await p.page.getByText('已儲存「每月費用」').waitFor()
+  },
+  async 每月各地點花費(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('圖表', { exact: true }))
+    await p.click('每月各地點費用（交叉表）'); await p.click('建立圖表')
+    const head = p.page.locator('.cross thead th'), row = p.page.locator('.cross tbody tr').filter({ hasText: '2026/08' })
+    await row.waitFor()
+    p.answer = await row.locator('td').nth((await head.allTextContents()).indexOf('倉庫') - 1).innerText()
+  },
+  async 補交上上個月月報(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('維修月報')
+    await p.choose('整份看哪段時間', '2026 年 10 月')
+    const money = p.page.locator('.tile-number').first()
+    await expect.poll(() => money.innerText()).toMatch(/2026 年 10 月[^]*32,010[^]*比 9 月多/)
+    // 圖也只算那個月，三個地方加起來和上面的數字一樣。
+    await expect.poll(async () => (await p.page.locator('.tiles .chart').innerText()).match(/[\d,]{5,}/g)?.reduce((s, n) => s + Number(n.replaceAll(',', '')), 0)).toBe(32010)
+    p.answer = (await money.innerText()).match(/32,010/)![0]
+    await p.click('列印或存成 PDF')
+    await p.page.locator('html[data-print]').waitFor()
+    await p.print()
+    expect(p.printed[0]).toContain('維修月報：2026 年 10 月')
+  },
   async 報告設預算(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('維修月報')
@@ -434,6 +467,22 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('建立日曆')
     await p.drag(p.page.getByRole('button', { name: '門市庫存盤點' }), p.page.getByRole('listitem', { name: '2027/01/20' }))
     await p.page.getByText('已把「門市庫存盤點」改到 2027/01/20').waitFor()
+  },
+  async 畫行事曆(p) {
+    await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('日曆', { exact: true })); await p.click('建立日曆')
+    await p.click(p.page.getByRole('button', { name: '下個月' }))
+    // 搬到同一個人還有別的事的那幾天，要說出是哪一件。
+    await p.page.getByRole('button', { name: /^搬遷，/ }).dragTo(p.page.getByRole('listitem', { name: '2027/01/06' }))
+    await p.page.getByText('黃小姐這幾天還有「家具採購」').waitFor()
+    await p.page.getByRole('button', { name: '搬遷，2027/01/06 到 2027/01/08' }).waitFor()
+    await p.drag(p.page.getByRole('button', { name: /^搬遷，/ }), p.page.getByRole('listitem', { name: '2027/01/13' }))
+    await p.page.getByText('已把「搬遷」改到 2027/01/13 到 2027/01/15').waitFor()
+    await p.page.getByRole('button', { name: '搬遷，2027/01/13 到 2027/01/15' }).waitFor()
+    // 三個月排在一起時，跨月的在兩個月都看得到。
+    await p.page.getByRole('button', { name: '上個月' }).click(); await p.page.getByLabel('一次看幾個月').selectOption('3')
+    await p.page.getByRole('heading', { name: '2027 年 2 月' }).waitFor()
+    await p.page.getByRole('button', { name: /^家具採購，2026\/12\/15 到 2027\/01\/08/ }).nth(3).waitFor()
   },
   async 請同事填(p) {
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('表單', { exact: true }))
