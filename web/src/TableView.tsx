@@ -14,7 +14,7 @@ import { arrivalAt, arrive, clearArrival, forgetFor, useHistory } from './histor
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
-import type { Layout } from './layout.ts'
+import type { FollowUp, Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
 import { usePrinting } from './printing.ts'
 import { withChart } from './Overview.tsx'
@@ -67,7 +67,7 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean } | null>(null)
-  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 剛新增的欄位能換到什麼。 */ gain?: Gain } | null>(() => arrivalAt(db, table.name))
+  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 剛新增的欄位能換到什麼。 */ gain?: Gain; next?: FollowUp } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const history = useHistory(db, table.name)
@@ -465,7 +465,7 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
             <layout.component onConfig={(patch) => (layout.page ? saveTiles(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} onVisit={(name, v) => go(db, name, v)}
               onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
               onOpen={(row) => setPanel({ row })} onAdd={(preset) => setPanel({ row: null, preset })}
-              onChange={(row, values, done) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); refresh() }, fail)} />
+              onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, next }); refresh() }, fail)} />
           </AddOption>
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位已經不能用了</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
         {isForm && (
@@ -548,6 +548,7 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
         <p className="toast" role="status">{notice.text}{typeof notice.undo === 'function'
           ? <button className="link" onClick={() => { const back = notice.undo as () => Promise<unknown>; setNotice(null); back().then(reload).catch((e: Error) => setError(e.message)) }}>復原</button>
           : notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
+          {notice.next && <button className="link" onClick={() => { const { update, done } = notice.next!; setNotice(null); history.apply({ update }).then(() => { say(done); refresh() }, fail) }}>{notice.next.text}</button>}
           {notice.gain && <button className="link" data-use="gain" title={notice.gain.why} onClick={() => gain(notice.gain!.action)}>{notice.gain.text}</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}

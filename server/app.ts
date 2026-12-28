@@ -58,7 +58,7 @@ const look = object({
   style: { type: 'string', enum: ['plain', 'percent', 'ratio', 'bar', 'stars', 'weekday', 'roc'] }, decimals: { type: 'integer', minimum: 0, maximum: 6 },
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
-const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: name }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' } }, ['table']), 60)
+const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: name }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, fields: list(name, 50) }, ['table']), 60)
 const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie'] }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])

@@ -197,7 +197,7 @@ export interface TimelineConfig {
   color?: string
 }
 /** 報告裡的一塊：已經存好的圖（view 是圖表）、一個數字，或一份清單；沒有 view 就是整張表。 */
-export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean }
+export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[] }
 export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey
 export const canChart = (kind: FieldKind) => canGroup(kind) || kind === 'datetime'
 

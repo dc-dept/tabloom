@@ -9,7 +9,7 @@ import { cellPaint, tint, usePaint } from './marks.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 import { dayKey, parseDay } from './Calendar.tsx'
 import { usePrinting } from './printing.ts'
-import { MenuItem, Popover } from './ui.tsx'
+import { Dialog, MenuItem, Popover } from './ui.tsx'
 
 /** 清單在畫面上先列幾筆；印出來時多列一些。 */
 const ON_SCREEN = 8, ON_PAPER = 200
@@ -66,6 +66,8 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
     const timer = setTimeout(() => setFresh(null), 2500)
     return () => clearTimeout(timer)
   }, [fresh])
+  const [choosing, setChoosing] = useState<number | null>(null)
+  const chosen = tiles.find((x) => x.i === choosing)
   const [printing, print] = usePrinting(true, () => !!document.querySelector('.overview [data-loading]'))
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setAdding(false) }
@@ -80,11 +82,12 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
       onDrop={(e) => { e.preventDefault(); if (from !== null && from !== i) move(from, i); setFrom(null); setOver(null) }}>
       {editable && <TileMenu name={view?.name ?? tile.table} items={[
         view?.kind === 'chart' && { text: wide.has(i) ? '縮成一半' : '放大成整排', run: () => save(saved.with(i, { ...tile, wide: !wide.has(i) })) },
+        !!tile.list && { text: '挑要列哪些欄位', run: () => setChoosing(i) },
         n > 0 && { text: '往前移', run: () => move(i, group[n - 1]!.i) },
         n < group.length - 1 && { text: '往後移', run: () => move(i, group[n + 1]!.i) },
         { text: '從這一頁拿掉', hint: '原本的資料與圖都還在', run: () => save(saved.toSpliced(i, 1)) },
       ]} />}
-      {view?.kind === 'chart' ? <ChartTile table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile table={t} view={view} limit={printing ? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile table={t} view={view} total={tile.total} during={tile.during} whole={!view && saved.some((x) => x.table === tile.table && x.during)} onVisit={onVisit} />}
+      {view?.kind === 'chart' ? <ChartTile table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile table={t} view={view} picked={tile.fields} limit={printing ? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile table={t} view={view} total={tile.total} during={tile.during} whole={!view && saved.some((x) => x.table === tile.table && x.during)} onVisit={onVisit} />}
     </section>
   )
 
@@ -105,6 +108,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
       {blocks.length > 0 && <div className="tiles">{blocks.map(block)}</div>}
       {!blocks.length && editable && <button className="tile tile-empty" onClick={onNewChart}>＋ 畫第一張圖</button>}
     </div>
+    {chosen && <FieldsDialog table={chosen.t} view={chosen.view} picked={chosen.tile.fields} onClose={() => setChoosing(null)} onSave={(fields) => save(saved.with(chosen.i, { ...chosen.tile, fields }))} />}
     {editable && adding && (
       <aside className="tile-picker" aria-label="放進數字、圖或清單">
         <header><h2>要放什麼？</h2><button onClick={() => setAdding(false)}>放好了</button></header>
@@ -148,15 +152,36 @@ function ChartTile({ table, view, tables, onVisit, home }: { table: Table; view:
   )
 }
 
-function ListTile({ table, view, limit, onVisit }: { table: Table; view?: View; limit: number; onVisit: LayoutProps['onVisit'] }) {
+/** 清單列哪些欄位：自己挑過的，或照這個檢視的順序取前六個。 */
+function listFields(table: Table, view?: View, picked?: string[]) {
+  const order = view?.config.order ?? table.layout.order ?? [], hidden = view?.config.hidden ?? []
+  const rank = (name: string) => { const i = order.indexOf(name); return i < 0 ? Infinity : i }
+  const sorted = table.fields.filter((f) => (picked ? picked.includes(f.name) : !hidden.includes(f.name) && !f.primaryKey)).toSorted((a, b) => (rank(a.name) === rank(b.name) ? 0 : rank(a.name) - rank(b.name)))
+  return picked ? sorted : sorted.slice(0, 6)
+}
+
+function FieldsDialog({ table, view, picked, onClose, onSave }: { table: Table; view?: View; picked?: string[]; onClose: () => void; onSave: (fields: string[]) => void }) {
+  const [names, setNames] = useState(() => listFields(table, view, picked).map((f) => f.name))
+  return (
+    <Dialog title="這份清單要列哪些欄位？" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); onSave(names); onClose() }}>
+        {table.fields.filter((f) => !f.primaryKey).map((f) => (
+          <label key={f.name} className="toggle"><input type="checkbox" checked={names.includes(f.name)} onChange={(e) => setNames(e.target.checked ? [...names, f.name] : names.filter((n) => n !== f.name))} />{f.name}</label>
+        ))}
+        {names.length > 7 && <p className="hint">超過 7 個時，印在紙上每一欄會很窄。</p>}
+        <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!names.length}>儲存</button></div>
+      </form>
+    </Dialog>
+  )
+}
+
+function ListTile({ table, view, picked, limit, onVisit }: { table: Table; view?: View; picked?: string[]; limit: number; onVisit: LayoutProps['onVisit'] }) {
   const config = view ? clean(view.config, table) : emptyConfig()
   const { page, error } = useRows(table, { config, search: '', version: 0 }, [], limit)
   const paintRow = usePaint(table)
-  const order = view?.config.order ?? table.layout.order ?? []
-  const rank = (name: string) => { const i = order.indexOf(name); return i < 0 ? Infinity : i }
-  const fields = table.fields.filter((f) => !config.hidden.includes(f.name) && !f.primaryKey).toSorted((a, b) => (rank(a.name) === rank(b.name) ? 0 : rank(a.name) - rank(b.name))).slice(0, 6)
-  // 列出來的每一筆都沒填的欄位，放進報告只是空白。
-  const shown = page ? fields.filter((f) => f.name === table.labelField || page.rows.some((r) => ![null, undefined, ''].includes(r.values[f.name] as null))) : fields
+  const fields = listFields(table, view, picked)
+  // 沒有特別挑的時候，列出來的每一筆都沒填的欄位只是空白，不列。
+  const shown = page && !picked ? fields.filter((f) => f.name === table.labelField || page.rows.some((r) => ![null, undefined, ''].includes(r.values[f.name] as null))) : fields
   const open = () => onVisit(table.name, view?.id)
   const loading = !page || page.rows.length < Math.min(page.total, limit)
   return (

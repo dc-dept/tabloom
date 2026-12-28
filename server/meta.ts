@@ -159,7 +159,9 @@ export class Meta {
       form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
     }))
     await this.#eachTile((t) => {
-      if (t.table !== table || (t.total?.field !== from && t.during?.field !== from)) return t
+      if (t.table !== table) return t
+      if (t.fields?.includes(from)) { const fields = names(t.fields); return { ...t, fields: fields.length ? fields : undefined } }
+      if (t.total?.field !== from && t.during?.field !== from) return t
       return to === null ? null : { ...t, ...(t.total?.field === from && { total: { ...t.total, field: to } }), ...(t.during?.field === from && { during: { ...t.during, field: to } }) }
     })
     // 算式用到的欄位要先改掉算式才能刪除，所以這裡只會是改名。

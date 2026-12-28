@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react'
 import type { Arrangement, CellValue, ChartPick, Field, FieldKind, Filter, Row, RowPage, Table, ViewConfig } from '../../shared/types.ts'
 import { useApi, type NewField } from './api.ts'
 
+/** 改完後可以接著做的事，例如後面的工作也一起延後。 */
+export interface FollowUp { why: string; text: string; update: { id: string; values: Record<string, CellValue> }[]; done: string }
+
 /** 表格以外的檢視（看板、日曆…）共用的介面。資料由元件自己用 useRows 讀取。 */
 export interface LayoutProps {
   table: Table
@@ -14,7 +17,7 @@ export interface LayoutProps {
   /** 打開新增表單，先填好部分內容。 */
   onAdd: (values: Record<string, CellValue>) => void
   /** 修改一筆，會記進復原紀錄。done 是完成後的提示。 */
-  onChange: (row: Row, values: Record<string, CellValue>, done: string) => Promise<void>
+  onChange: (row: Row, values: Record<string, CellValue>, done: string, next?: FollowUp) => Promise<void>
   /** 調整這個檢視的設定；先只影響自己，存成檢視才會共用。 */
   onConfig: (patch: Partial<ViewConfig>) => void
   /** 這個檢視的名稱。 */

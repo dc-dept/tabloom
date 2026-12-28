@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { canGroup, splitMulti, type CellValue, type Field, type Row, type TimelineConfig } from '../../shared/types.ts'
 import { dayKey, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated } from './Calendar.tsx'
 import { display, optionHue, rowTitle } from './format.ts'
-import { useRows, type LayoutProps } from './layout.ts'
+import { useRows, type FollowUp, type LayoutProps } from './layout.ts'
 import { cardColor, usePaint } from './marks.ts'
 import { usePhone } from './phone.ts'
 import { track } from './track.ts'
@@ -118,6 +118,19 @@ export function Timeline(props: LayoutProps) {
 
   const canMove = table.can.update && !by.readonly
   const canStretch = table.can.update && !!end && !end.readonly
+  /** 延後之後撞到原本排在後面的事：問要不要一起延。依人分列時只看同一個人的。 */
+  const followers = (b: Bar, until: string, days: number): FollowUp | undefined => {
+    if (!page || page.total > page.rows.length) return
+    const near = lane ? lanes.find((l) => l.bars.includes(b))?.bars ?? [] : bars
+    const after = near.filter((o) => o.row.id !== b.row.id && !o.wrong && o.start > b.end).toSorted((x, y) => (x.start < y.start ? -1 : 1))
+    const hit = after.filter((o) => o.start <= until)
+    if (!hit.length) return
+    const later = (f: Field, d: string, row: Row) => ({ [f.name]: onDay(f, dayKey(plusDays(parseDay(d), days)), row.values[f.name]) })
+    return {
+      why: `現在和後面的「${rowTitle(table.labelField, hit[0]!.row)}」時間重疊`, text: `後面 ${after.length} 件也延 ${days} 天`, done: `後面 ${after.length} 件都延後 ${days} 天了`,
+      update: after.map((o) => ({ id: o.row.id!, values: { ...later(by, o.start, o.row), ...(end && !end.readonly && o.row.values[end.name] !== null && later(end, o.end, o.row)) } })),
+    }
+  }
   const startDrag = (e: React.PointerEvent, b: Bar, part: 'move' | 'start' | 'end') => {
     if (e.button !== 0 || e.pointerType === 'touch') return
     e.stopPropagation()
@@ -140,7 +153,7 @@ export function Timeline(props: LayoutProps) {
       // 只有開始日的也一起搬；沒有填結束日的，拉長時才填上。
       if (n && end && (part === 'end' || (b.row.values[end.name] !== null && !b.wrong && !end.readonly))) values[end.name] = onDay(end, day(b.end, n), b.row.values[end.name])
       const now = `${slashed(day(b.start, s))}${end && between(b.start, b.end) + n - s ? ` 到 ${slashed(day(b.end, n))}` : ''}`
-      void onChange(b.row, values, `已把「${rowTitle(table.labelField, b.row)}」改成 ${now}`)
+      void onChange(b.row, values, `已把「${rowTitle(table.labelField, b.row)}」改成 ${now}`, n > 0 ? followers(b, day(b.end, n), n) : undefined)
     })
   }
 

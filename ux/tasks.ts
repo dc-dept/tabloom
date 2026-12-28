@@ -718,6 +718,32 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '後面跟著延',
+    goal: '你和同事一起維護「裝修工程」，大家都看「工程進度」這張圖。油漆的師傅要晚三天才能來，天數不變；油漆之後的搬遷和驗收也要跟著往後三天。請把這幾件都改好。',
+    as: 'edit',
+    limit: 8,
+    before: (call) => addWorks(call, true),
+    async check(db) {
+      const { rows } = await db.query<{ n: string; a: string; b: string }>(`select "項目" as n, "開始日"::text as a, "完成日"::text as b from public."裝修工程" where "開始日" >= '2027-01-01' order by "開始日"`)
+      const now = rows.map((r) => `${r.n} ${r.a} ${r.b}`).join('，')
+      return unless(now === '油漆 2027-01-07 2027-01-11，搬遷 2027-01-14 2027-01-16，驗收 2027-01-17 2027-01-17', `現在是 ${now}`)
+    },
+  },
+  {
+    id: '報告清單改欄位',
+    goal: '「維修紀錄」有一頁「維修月報」。主管說裡面「還沒修好的」清單太亂，只要看項目、地點和報修日就好，其他欄不要。改好後大家看到的都要是這樣。',
+    limit: 9,
+    async before(call) {
+      await addRepairs(call)
+      const v = await call('POST', '/tables/維修紀錄/views', { kind: 'grid', name: '還沒修好的', config: { match: 'any', filters: [{ field: '狀態', op: 'is', value: '待處理' }, { field: '狀態', op: 'is', value: '維修中' }], sorts: [], hidden: [] } })
+      await call('POST', '/tables/維修紀錄/views', { kind: 'overview', name: '維修月報', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '維修紀錄', total: { op: 'sum', field: '費用' }, during: { field: '報修日', value: '這個月' } }, { table: '維修紀錄', view: v.id, list: true }] } })
+    },
+    async check(db) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and name = '維修月報'`)
+      return unless(v?.config.tiles?.some((t) => t.list && t.fields?.toSorted().join() === ['地點', '報修日', '項目'].toSorted().join()), '清單的欄位不對')
+    },
+  },
+  {
     id: '印工程進度',
     goal: '等一下要開會，大家想看「裝修工程」的「工程進度」這張圖。把它印出來帶去，紙上要看得到每一件事。',
     as: 'edit',

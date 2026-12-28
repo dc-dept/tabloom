@@ -200,6 +200,19 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.locator('.tile-number').first().innerText()).toMatch(/這個月（12 月）[^]*36,590[^]*比上個月多 3,150（上個月 33,440）/)
     p.answer = '這個月 36,590，上個月 33,440'
   },
+  async 後面跟著延(p) {
+    await PATHS.工期往後延!(p)
+    await p.click('後面 2 件也延 3 天')
+    await p.page.getByRole('button', { name: /^驗收，2027\/01\/17/ }).waitFor()
+  },
+  async 報告清單改欄位(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('維修月報')
+    await p.click(p.page.locator('.tile-list').getByRole('button', { name: '「還沒修好的」的選項' })); await p.click('挑要列哪些欄位')
+    await p.click(p.page.locator('dialog').getByText('狀態', { exact: true })); await p.click(p.page.locator('dialog').getByText('費用', { exact: true })); await p.click('儲存')
+    await expect.poll(() => p.page.locator('.tile-list th').allTextContents()).toEqual(['項目', '地點', '報修日'])
+    await p.page.waitForTimeout(400)
+  },
   async 印工程進度(p) {
     await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
     await p.click('工程進度'); await p.click('列印')
@@ -238,6 +251,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     p.steps++
     await p.page.mouse.move(box.x + 30, box.y + 10); await p.page.mouse.down(); await p.page.mouse.move(box.x + 30 + day * 3, box.y + 10, { steps: 6 }); await p.page.mouse.up()
     await p.page.getByText('已把「油漆」改成 2027/01/07 到 2027/01/11').waitFor()
+    // 延到 1/11 就和同一天開始的搬遷撞在一起，問要不要一起延。
+    await p.page.getByText('現在和後面的「搬遷」時間重疊').waitFor()
+    await p.page.getByRole('button', { name: '後面 2 件也延 3 天' }).waitFor()
   },
   async 看照片找設備(p) {
     await p.click(p.page.locator('.sidebar').getByText('可借設備', { exact: true }))
@@ -1017,7 +1033,30 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
     await p.page.reload()
     await expect.poll(() => tiles.count()).toBe(8)
     expect(await p.page.getByLabel('說明', { exact: true }).inputValue()).toBe('八月換了冷氣')
+    const list = p.page.locator('.tile-list').filter({ hasText: '還沒修好的' })
+    await list.getByRole('button', { name: '「還沒修好的」的選項' }).click(); await p.click('挑要列哪些欄位')
+    await p.click(p.page.locator('dialog').getByText('地點', { exact: true })); await p.click('儲存')
+    await expect.poll(() => list.locator('th').allTextContents()).toEqual(['項目', '狀態', '費用', '報修日', '滿意度'])
     await p.click(p.page.getByRole('button', { name: '「還沒修好的」的選項' }).first()); await p.click('從這一頁拿掉')
     await expect.poll(() => tiles.count()).toBe(7)
+  } finally { await world.close() }
+})
+
+test('後面的工作可以一起延後，也能一步一步退回', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await TASKS.find((t) => t.id === '工期往後延')!.before!(world.call)
+    const page = await world.open(browser)
+    page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('裝修工程', { exact: true }).click()
+    await page.locator('.views').getByText('工程進度').click()
+    const box = (await page.getByRole('button', { name: /^油漆，/ }).boundingBox())!, day = (box.width + 6) / 5
+    await page.mouse.move(box.x + 30, box.y + 10); await page.mouse.down(); await page.mouse.move(box.x + 30 + day * 3, box.y + 10, { steps: 6 }); await page.mouse.up()
+    await page.getByRole('button', { name: '後面 2 件也延 3 天' }).click()
+    await page.getByRole('button', { name: /^搬遷，2027\/01\/14 到 2027\/01\/16/ }).waitFor()
+    await page.getByRole('button', { name: /^驗收，2027\/01\/17/ }).waitFor()
+    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await page.getByRole('button', { name: /^搬遷，2027\/01\/11 到/ }).waitFor()
+    await page.getByRole('button', { name: /^油漆，2027\/01\/07 到/ }).waitFor()
   } finally { await world.close() }
 })
