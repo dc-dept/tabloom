@@ -17,4 +17,4 @@ export function useSamples(table: Table | null): Row[] | null {
   return found && found.name === name ? found.rows : null
 }
 
-export const columnOf = (rows: Row[] | null, field: string) => (rows ?? []).map((r) => String(r.values[field] ?? ''))
+export const columnOf = (rows: Row[] | null, field: string) => (rows ?? []).map((r) => String(r.labels[field] ?? r.values[field] ?? ''))
