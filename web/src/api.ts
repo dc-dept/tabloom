@@ -82,7 +82,7 @@ export const account = {
     request<{ total: number; visible: number }>('POST', path('databases', id, 'members', user, 'limits', table, 'preview'), limit),
   setLimit: (id: string, user: string, table: string, limit: RowLimit) => request('PUT', path('databases', id, 'members', user, 'limits', table), limit),
   accounts: (id: string) => request<{ accounts: AppAccount[]; canCreateAccounts: boolean }>('GET', path('databases', id, 'accounts')),
-  addAccount: (id: string, name: string, access: Access) =>
+  addAccount: (id: string, name: string, access: AppAccount['access']) =>
     request<{ connection: AppConnection; unshared: string[] }>('POST', path('databases', id, 'accounts'), { name, access }),
   resetAccount: (id: string, account: string) => request<AppConnection>('POST', path('databases', id, 'accounts', account, 'password'), {}),
   removeAccount: (id: string, account: string) => request('DELETE', path('databases', id, 'accounts', account)),

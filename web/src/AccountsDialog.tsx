@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Access, AppAccount, AppConnection, Database } from '../../shared/types.ts'
+import type { AppAccount, AppConnection, Database } from '../../shared/types.ts'
 import { account } from './api.ts'
 import { names, RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { Dialog } from './ui.tsx'
 
-const ACCESS: Record<Access, string> = { view: '只能讀', edit: '可以讀和修改' }
+const ACCESS: Record<AppAccount['access'], string> = { view: '只能讀', edit: '可以讀和修改' }
 
 /** 其他程式直接連線到同一份資料，不經過 tabloom。 */
 export function AccountsDialog({ database, onClose }: { database: Database; onClose: () => void }) {
   const [data, setData] = useState<{ accounts: AppAccount[]; canCreateAccounts: boolean } | null>(null)
   const [name, setName] = useState('')
-  const [access, setAccess] = useState<Access>('view')
+  const [access, setAccess] = useState<AppAccount['access']>('view')
   const [shown, setShown] = useState<AppConnection | null>(null)
   const [message, setMessage] = useState('')
   const load = useCallback(() => account.accounts(database.id).then(setData), [database.id])
@@ -35,7 +35,7 @@ export function AccountsDialog({ database, onClose }: { database: Database; onCl
             <p className="hint">建立一組專用的帳號，報表工具、其他系統或 AI 助理就能直接連線，用的是同一份資料。包含所有表格，以及之後新增的表格。</p>
             <label>給誰用<input autoFocus required placeholder="例如：每月報表" value={name} onChange={(e) => setName(e.target.value)} /></label>
             <label>可以做什麼
-              <select value={access} onChange={(e) => setAccess(e.target.value as Access)}>
+              <select value={access} onChange={(e) => setAccess(e.target.value as AppAccount['access'])}>
                 <option value="view">只能讀：可以查詢，不能修改</option>
                 <option value="edit">可以讀和修改：能新增、修改和刪除資料</option>
               </select>

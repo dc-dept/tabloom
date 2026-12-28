@@ -247,8 +247,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 一起維護(p) {
     await p.click('＋ 邀請同事、設定權限')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-invite.png` })
-    // 要用到資料庫帳號的選項收在進階設定裡，選單只有兩個。
-    expect(await p.page.getByLabel(/^對方可以做什麼/).locator('option').count()).toBe(2)
+    // 要用到資料庫帳號的選項收在進階設定裡，選單只有三個等級。
+    expect(await p.page.getByLabel(/^對方可以做什麼/).locator('option').count()).toBe(3)
     await p.type('che@example.com')
     await p.choose('對方可以做什麼', 'edit')
     await p.click('邀請')
@@ -260,6 +260,12 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-own.png` })
     await p.page.getByRole('button', { name: '邀請', exact: true }).click()
     await p.page.getByText('尚未輸入帳號').waitFor()
+  },
+  async 讓他自己建(p) {
+    await p.click('＋ 邀請同事、設定權限')
+    await p.choose(p.page.getByLabel('che@example.com 的權限'), 'create')
+    await p.page.getByText('已把 che@example.com 改成「可以改，也能建立新表」').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-create.png` })
   },
   async 貼上沒地方放(p) {
     await p.click('＋ 貼上資料'); await p.press('Control+v')

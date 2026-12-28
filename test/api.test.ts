@@ -692,6 +692,59 @@ test('連到多筆：存成標準的配對表格，可以匯入、復原、統�
   expect((await pool.query(`select from pg_tables where schemaname = '${SCHEMA}' and tablename <> '案子'`)).rowCount).toBe(0)
 })
 
+test('可以建立新表的同事：他管自己的表，管理者全部都能管，其他人照原本的權限', async () => {
+  await table('客戶')
+  const c = await add('客戶', { 名稱: '甲' })
+  const people = { kay: 'create', lee: 'edit', may: 'view' } as Record<string, string>
+  const cookie: Record<string, string> = {}
+  // 先後順序不影響：lee 在 kay 之前加入，may 在之後。
+  for (const p of ['lee', 'kay', 'may']) {
+    cookie[p] = await signUp(`${p}@example.com`)
+    await ok('POST', url('members'), { email: `${p}@example.com`, access: people[p] })
+  }
+  const ids = Object.fromEntries((await ok('GET', url('members'))).members.map((m: { email: string; userId: string }) => [m.email.split('@')[0], m.userId]))
+  const can = async (who: string | undefined, name: string) => (await tables(who)).find((t) => t.name === name)?.can
+  const make = (name: string, who: string | undefined) => send('POST', url('tables'), { name, fields: [{ name: '名稱', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '相關', kind: 'links', linkTable: '客戶' }] }, who)
+
+  expect((await make('社團', cookie.lee)).status).toBe(403)
+  expect((await make('社團', cookie.kay)).status).toBe(200)
+  const all4 = { insert: true, update: true, delete: true, alter: true }
+  expect(await can(cookie.kay, '社團')).toEqual(all4)
+  expect(await can(owner, '社團')).toEqual(all4)
+  expect(await can(cookie.lee, '社團')).toEqual({ ...all4, alter: false })
+  expect(await can(cookie.may, '社團')).toEqual({ insert: false, update: false, delete: false, alter: false })
+  expect(await can(cookie.kay, '客戶')).toEqual({ ...all4, alter: false })
+  // 每個人都能用，連到好幾筆的配對也一樣。
+  for (const who of [cookie.kay, cookie.lee, owner]) await ok('POST', url('tables', '社團', 'rows'), { values: { 名稱: 'x', 客戶: c.id, 相關: c.id } }, who)
+  expect((await ok('POST', url('tables', '社團', 'query'), all, cookie.may)).rows.map((r: Row) => r.labels['相關'])).toEqual(['甲', '甲', '甲'])
+  // 管理者可以改結構，也能對別人限制或藏起來，但不能對建立的人。
+  await ok('POST', url('tables', '社團', 'fields'), { name: '備註', kind: 'text' })
+  const hide = (who: string) => send('PUT', url('members', ids[who]!, 'limits', '社團'), { match: 'all', filters: [], hidden: true })
+  expect((await hide('may')).status).toBe(200)
+  expect(await can(cookie.may, '社團')).toBeUndefined()
+  expect((await hide('kay')).body.error).toContain('對方建立的')
+  await ok('PUT', url('members', ids.may!, 'limits', '社團'), { match: 'all', filters: [{ field: '名稱', op: 'is', value: 'y' }] })
+  expect((await ok('POST', url('tables', '社團', 'query'), all, cookie.may)).total).toBe(0)
+
+  // 改成可以看之後，他建立的表轉給管理者，也不能再建立；其他人不受影響。
+  await ok('PATCH', url('members', ids.kay!), { access: 'view' })
+  expect(await can(cookie.kay, '社團')).toEqual({ insert: false, update: false, delete: false, alter: false })
+  expect(await can(owner, '社團')).toEqual(all4)
+  expect(await can(cookie.lee, '社團')).toEqual({ ...all4, alter: false })
+  expect((await make('球隊', cookie.kay)).status).toBe(403)
+
+  // 再升級後建立一張，移除他之後表格還在；已經移除的人不影響別人。
+  await ok('PATCH', url('members', ids.lee!), { access: 'create' })
+  await ok('DELETE', url('members', ids.may!))
+  expect((await make('球隊', cookie.lee)).status).toBe(200)
+  expect(await can(cookie.kay, '球隊')).toMatchObject({ insert: false })
+  expect(await ok('DELETE', url('members', ids.lee!))).toMatchObject({})
+  expect(await can(owner, '球隊')).toEqual(all4)
+  await ok('DELETE', url('members', ids.kay!))
+  const { rows } = await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(kay|lee|may)_'`)
+  expect(rows).toEqual([])
+})
+
 test('把一張表對某位同事完全藏起來，連直接連線也看不到', async () => {
   await table('薪資', { name: '級別', kind: 'text' })
   const grade = await add('薪資', { 名稱: 'P5', 級別: '高' })

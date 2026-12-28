@@ -8,7 +8,9 @@ import { filterSql, Params } from './rows.ts'
 // 每位同事看得到哪些資料，由 PostgreSQL 的資料列權限（RLS）執行，連直接連線也繞不過。
 // 每張表一條「其他人照常使用」，再替受限制的角色各加一條只會縮小範圍的規則。
 
-export const PRIVILEGES: Record<Access, string[]> = { view: ['select'], edit: ['select', 'insert', 'update', 'delete'] }
+export const PRIVILEGES: Record<Access, string[]> = { view: ['select'], edit: ['select', 'insert', 'update', 'delete'],
+  // 新表可以從現有的表挑選。
+  create: ['select', 'insert', 'update', 'delete', 'references'] }
 
 /** 由 tabloom 建立帳號的同事。 */
 export interface Managed { user: string; username: string; email: string; access: Access }
@@ -47,11 +49,12 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const ref = cat.ref(table)
   const role = quote(member.username)
   const policy = quote(PREFIX + member.username)
-  const { rows: [now] } = await tx.query<{ mine: boolean; on: boolean; readable: boolean }>(
-    `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on, has_table_privilege($2::name, oid, 'select') as readable
+  const { rows: [now] } = await tx.query<{ mine: boolean; theirs: boolean; on: boolean; readable: boolean }>(
+    `select pg_has_role(relowner, 'usage') as mine, pg_has_role($2::name, relowner, 'usage') as theirs, relrowsecurity as on, has_table_privilege($2::name, oid, 'select') as readable
        from pg_class where oid = $1::regclass`, [ref, member.username])
   if (!now!.mine) throw new UserError(`「${table.name}」不是用你的資料庫帳號建立的，不能設定誰看得到哪些資料。請資料庫管理者處理。`, 403)
   await tx.query(`drop policy if exists ${policy} on ${ref}`)
+  if (now!.theirs && (limit.hidden || limit.filters.length)) throw new UserError(`「${table.name}」是對方建立的，他一定看得到全部。要限制的話，請先把他的權限改成「可以改」，表格就會轉給你。`, 409)
   if (limit.hidden) {
     await tidy(tx, [ref])
     await hide(tx, ref, table.name, member.username)

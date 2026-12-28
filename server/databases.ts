@@ -141,7 +141,7 @@ export class Databases {
       `select array(select l.table_name from tabloom.limits l join tabloom.members m using (database_id, user_id)
                      where database_id = $1 and m.username = $2 and l.config ->> 'hidden' = 'true') as hidden,
               array(select options ->> 'via' from tabloom.fields where database_id = $1 and kind = 'links') as pairings`, [id, username])
-    return changeAccess(pool, schema, username, access, keep!.hidden, keep!.pairings)
+    return changeAccess(pool, schema, username, access, (await this.#managed(id)).filter((m) => m.username !== username), keep!.hidden, keep!.pairings)
   }
 
   /** tabloom 建立的所有帳號：成員的與給其他程式的。 */
@@ -201,12 +201,12 @@ export class Databases {
     }
   }
 
-  async addAccount(id: string, userId: string, rawName: string, access: Access): Promise<{ connection: AppConnection; unshared: string[] }> {
+  async addAccount(id: string, userId: string, rawName: string, access: AppAccount['access']): Promise<{ connection: AppConnection; unshared: string[] }> {
     const target = await this.#owned(id, userId)
     const name = rawName.trim()
     if (!name) throw new UserError('請輸入用途，例如「報表」。')
     const { pool, schema } = await this.connect(id, userId)
-    const { unshared, ...credentials } = await createRole(pool, schema, 'app', access)
+    const { unshared, ...credentials } = await createRole(pool, schema, 'app', access, await this.#managed(id))
     try {
       await useSchema(pool, credentials.username, schema)
       await this.#test(target, credentials)
@@ -294,7 +294,7 @@ export class Databases {
       await this.#db.query('update tabloom.members set access = $3 where database_id = $1 and user_id = $2', [id, member.id, access])
       return unshared
     }
-    const { unshared, ...credentials } = await createRole(pool, schema, member.email, access)
+    const { unshared, ...credentials } = await createRole(pool, schema, member.email, access, await this.#managed(id))
     try {
       await this.#test(target, credentials).catch((e) => {
         throw e instanceof UserError ? new UserError(`已經可以建立帳號，但新帳號連不上資料庫：${e.message}`, 409) : e
