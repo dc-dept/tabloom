@@ -1695,7 +1695,7 @@ async function readPair(db: Db, cat: Catalog, tables: Table[], question: string,
   return null
 }
 
-const PERIOD = String.raw`(?:這一?季|本季|上一?季|這個?月|本月|上個?月|今年|去年|[上下]半年|這個?(?:星期|禮拜|週)|上個?(?:星期|禮拜|週)|(?:最近|近|過去|超過|已經)*(?:有)?\s*(?:半年|(?:\d+|[一二兩三四五六七八九十]+)\s*(?:天|週|個?(?:星期|禮拜)|個月|年))(?:內|以內|以上)?)`
+const PERIOD = String.raw`(?:(?:今年|去年|上半年|下半年)?(?:第[一二三四]季|[上下]半年|(?:\d+|[一二三四五六七八九十]+)\s*月(?:\s*(?:\d+|[一二三四五六七八九十]+)\s*[號日])?(?:\s*(?:到|至)\s*(?:現在|今天|目前|(?:\d+|[一二三四五六七八九十]+)\s*月(?:\s*(?:\d+|[一二三四五六七八九十]+)\s*[號日])?)|起|以後|之後)?(?:整個月)?)|這一?季|本季|上一?季|這個?月|本月|上個?月|今年|去年|[上下]半年|這個?(?:星期|禮拜|週)|上個?(?:星期|禮拜|週)|(?:最近|近|過去|超過|已經)*(?:有)?\s*(?:半年|(?:\d+|[一二兩三四五六七八九十]+)\s*(?:天|週|個?(?:星期|禮拜)|個月|年))(?:內|以內|以上)?)`
 /** 「半年」「超過 60 天」都從今天往回算。 */
 const backFrom = (period: string) => period.replace(/半年/, '6 個月').replace(/^(?:最近|近|過去|超過|已經|有)*\s*(?=(?:\d|[一二兩三四五六七八九十])+\s*(?:天|週|個|年))/, '最近').replace(/(?:內|以內|以上)$/, '')
 
@@ -1746,30 +1746,31 @@ async function readLinked(db: Db, cat: Catalog, tables: Table[], question: strin
     if (f.kind !== 'select' || scope.wide || scope.filters.length || !tables.includes(source)) continue
     const stems = (f.options ?? []).map((value) => ({ value, stem: value.replace(/^已|中$/g, '') })).filter((o) => o.stem.length > 1)
     if (!stems.length) continue
-    const one = `(?:已)?(?:${stems.map((o) => escape(o.stem)).join('|')})(?:中)?(?:的)?`, many = `${one}(?:\\s*(?:[跟和或、與]|以及)\\s*${one})*`
+    const one = `(?:已)?(?:${stems.map((o) => escape(o.stem)).join('|')})(?:中)?(?:的)?`, many = `${one}(?:\\s*(?:[跟和或、與加及]|以及)\\s*${one})*`
     const values = (text: string) => stems.filter((o) => text.includes(o.stem)).map((o) => o.value)
-    const cut = (re: string) => { const m = new RegExp(`[,，(（、。\\s]*(?:${re})[)）]?`).exec(question); if (m) question = question.replace(m[0], /^[,，(（。]/.test(m[0]) && m.index + m[0].length < question.length ? '，' : ' ').replace(/[,，\s]+$/, ''); return m }
-    const yes = cut(`(?:成交|買|下單)(?:是|就是)?指(${many})|只[算看](${many})|(${many})才(?:叫|算)(?:是|有)?(?:成交|買|下單|數)?`)
-    const no = cut(`(${many})(?:都|也|就)?(?:不要算|不算|別算|不看|不含|當作沒[買有]|當沒[買有])(?:是|在內|進去)?(?:有)?(?:成交|買|下單|單)?`) ?? cut(`(?:不含|不算|不包括|扣掉)(${many})`)
-    const also = cut(`(?:${many}|各種狀態|所有狀態|全部狀態)(?:都|也)(?:算|看)(?:有單|有)?|從來沒(?:成交|買|下)過?(?:的)?也(?:要)?[算列]`)
+    const cut = (re: string, fits = (_: string) => true) => { const found = new RegExp(`[,，(（、。\\s]*(?:${re})[)）]?`).exec(question), m = found && fits(found[0]) ? found : null; if (m) question = question.replace(m[0], /^[,，(（。]/.test(m[0]) && m.index + m[0].length < question.length ? '，' : ' ').replace(/[,，\s]+$/, ''); return m }
+    const yes = cut(`(?:我)?(?:說的)?(?:成交|買|下單)(?:是|就是)?指?(?:是)?(${many})|(?:只|就|照|按|以|採計標準[：:]?)(?:[算看]|計算)?(${many})(?:的)?(?:單子?|訂單)?(?:的)?(?:為準|來?看|就好|為主)?|(${many})(?:的)?(?:單子?|訂單)?(?:(?:都|才)(?:叫|算)|為準)(?:是|有)?(?:成交|買|下單|數)?過?(?:單)?(?:喔|哦|啦)?`, (m) => !/都[叫算]/.test(m) || !/報價|取消|作廢/.test(m))
+    const no = yes ? null : cut(`(${many})(?:都|也|就)?(?:不要算|不算|別算|不看|不含|當作沒[買有]|當沒[買有]|剔除|扣除|視同沒有?)(?:是|在內|進去|數)?(?:有)?(?:成交|買|下單|單)?`) ?? cut(`(?:不含|不算|不包括|扣掉)(${many})`)
+    const also = cut(`(?:連)?(?:${many}|各種狀態|所有狀態|全部狀態)(?:都|也)(?:算|看|要)(?:進去)?(?:有單|有|開過|買過|下過)?(?:的)?(?:單)?(?:喔|哦|啦)?|(?:我是說)?連${many}(?:的)?(?:單)?都沒有?(?:的)?(?:那種)?|從來沒(?:成交|買|下)過?(?:的)?也(?:要)?[算列]`)
     if (yes) scope.filters = [{ field: f.name, op: 'oneOf', value: values(yes[0]).join('、') }]
     else if (no) scope.filters = values(no[0]).map((value) => ({ field: f.name, op: 'isNot' as const, value }))
     scope.wide = !!also
   }
 
-  const verb = '(?:下過?單|下過?訂單|訂過?|買過?|採購過?|成交過?|交易過?|訂單)'
-  const not = new RegExp(`(${PERIOD})?\\s*(?:都|完全|一直|到現在|到今天|也|就|卻|從來|從|根本)*(?:還)?(?<!有)(?:沒有?|未)(?:再|任何|有|人)*(?:${verb}(?:過)?([^,，。的\\s?？嗎]{0,12}))?`, 'g')
-  question = question.replace(/(?<=[^,，。]{2})一[張筆次](?:訂單|單子?)?(?:紀錄)?(?:都|也)沒有?(?:下|買)?過?/, '沒下單')
-  let missing = [...question.matchAll(not)].filter((m) => m[1] || m[2] || (scope.filters.length && new RegExp(verb).test(m[0])))
+  const verb = '(?:下過?單|開過?單|下過?訂單|訂過?|買過?|拿過?|採購過?|成交過?|交易過?|出過(?:貨)?|訂單|單)'
+  const not = new RegExp(`(${PERIOD})?\\s*(?:都|完全|一直|到現在|到今天|也|就|卻|從來|從|根本)*(?:還)?(?<!有)(?:沒有?|未)(?:再|任何|有|人|跟我們|跟我|向我們)*(?:${verb}(?:過)?([^,，。的\\s?？嗎]{0,12}))?`, 'g')
+  const asked = question
+  question = question.replace(/^(?:我們)?有沒有(客戶|型號|產品|機型)是?/, '$1').replace(/(?<=[^,，。]{2})一[張筆次](?:訂單|單子?)?(?:紀錄)?(?:都|也)沒有?(?:下|買|開)?過?(?:的)?/, '沒下單的')
+  let missing = [...question.matchAll(not)].filter((m) => m[1] || m[2] || (scope.filters.length && new RegExp(verb).test(m[0])) || (question !== asked && m[0].includes('下單')))
   // 「手上沒有半張已下單的單」
   if (!missing.length) missing = [...question.matchAll(new RegExp(`(${PERIOD})?\\s*(?:都|完全|目前|現在|手上)*(?:還)?(?<!有)沒有?(?:任何|半張|一張|新的?|有|再)+([^,，。]{0,12}?)(?:的)?(?:訂單|單子?)`, 'g'))].filter((m) => m[1] || m[2] || scope.filters.length)
   if (missing.length !== 1 || /哪[些幾]?張/.test(question)) return null
   const [no] = missing
-  const has = new RegExp(`(${PERIOD})?\\s*(?:都|曾經?)?有?(?:${verb.replace('|訂單', '')}(?:過)?)([^,，。的\\s?？]{0,12}?)(?=的|[,，、\\s]|但|可是|卻|而)`, 'g')
+  const has = new RegExp(`(${PERIOD})?\\s*(?:都|曾經?)?有?(?:跟我們|跟我|向我們)?(?:${verb.replace('|訂單|單', '')}(?:過)?)([^,，。的\\s?？]{0,12}?)(?=的|[,，、\\s]|但|可是|卻|而)`, 'g')
   const before = question.slice(0, no!.index)
   const positive = [...before.matchAll(has)].filter((m) => (m[1] || m[2]) && !/[沒未]有?$/.test(before.slice(0, m.index)))
   // 只說「沒下過單」時原本的規則就會。
-  const plain = !no![1] && !no![2] && !positive.length && !scope.filters.length
+  const plain = !no![1] && !no![2] && !positive.length && !scope.filters.length && question === asked
   if (plain || positive.length > 1 || (!new RegExp(`${verb}|單`).test(no![0]) && !positive.length)) return null
   const front = positive[0] ? before.replace(positive[0][0], ' ').replace(/(?:但是?|可是|卻|而且?|不過)?\s*$/, '') : before
   const tail = question.slice(no!.index + no![0].length)
@@ -1785,6 +1786,8 @@ async function readLinked(db: Db, cat: Catalog, tables: Table[], question: strin
 }
 
 export async function readQuestion(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
+  // 算到幾位、寫得多精確只是格式。
+  question = question.replace(/[,，、]?\s*(?:百分比)?(?:四捨五入|取|保留|算)*(?:到)?(?:小數(?:點)?(?:後)?\s*[一二兩三\d]\s*位|精確到元|要精確到元)/g, '').replace(/今年度/g, '今年')
   // 「2 萬 5」「3 台斤」先換成一般的寫法。
   question = question.replace(/(\d+)\s*([萬千])\s*(\d)(?!\s*[\d萬千百.])/g, '$1.$3$2').replace(/(\d+(?:\.\d+)?)\s*台斤/g, (_, n: string) => `${Number((Number(n) * 0.6).toFixed(4))} 公斤`)
   const pair = await readPair(db, cat, tables, question, clock) ?? await readLinked(db, cat, tables, question, clock)
@@ -1860,7 +1863,7 @@ function tidy(found: Understanding, tables: Table[], question: string): Understa
   // 「業務是陳美玲的客戶，有哪些單」：說的是客戶的業務，不是單子上的。
   filters = filters.map((f) => {
     if (f.link !== undefined || f.op !== 'is' || !f.value) return f
-    const link = table.fields.find((x) => x.kind === 'link' && !x.lookup && tables.find((t) => t.name === x.linkTable)?.fields.some((y) => y.name === f.field) && new RegExp(`(?:是\\s*${escape(f.value!)}\\s*的|${escape(f.value!)}\\s*(?:負責|帶|顧|管)的?(?:那些|這些)?)(?:店家|夥伴|${escape(x.name)})`).test(question))
+    const link = table.fields.find((x) => x.kind === 'link' && !x.lookup && tables.find((t) => t.name === x.linkTable)?.fields.some((y) => y.name === f.field) && new RegExp(`(?:是\\s*${escape(f.value!)}\\s*的|${escape(f.value!)}\\s*(?:負責|帶|顧|管)的?(?:那些|這些|那幾家|這幾家)?)(?:店家|夥伴|${escape(x.name)})`).test(question))
     return link ? { ...f, link: link.name } : f
   })
   // 「平板跟相機的借用紀錄」：一格只寫一樣東西，不可能兩個都符合。
@@ -1912,10 +1915,26 @@ function tidy(found: Understanding, tables: Table[], question: string): Understa
     const used = JSON.stringify([calc, filters, sorts]).includes(JSON.stringify(f.name))
     if (!used && f.name.length > 1 && question.replaceAll(calc.field, '').includes(f.name) && !table.fields.some((x) => x !== f && x.name.includes(f.name) && question.includes(x.name))) unsure.push(f.name)
   }
+  // 「從來沒去過的也算」：沒有填日期的也要列，目前的條件做不到。
+  const blank = /(?:從來|都|還)?沒有?[^,，。]{0,6}(?:過|紀錄|填)的?(?:也|都)(?:要)?[算列]/.exec(question)
+  if (blank && !filters.some((f) => f.from !== undefined || f.op === 'empty') && filters.some((f) => f.op === 'lt' && kindOf(f) === 'date')) unsure.push(blank[0])
+  // 「買過這個、沒買過那個」「從元旦開始算」：沒有讀成條件時要說出來。
+  for (const re of [/沒有?(?:跟我們)?(?:買|出|拿|訂|下|成交)過[^,，。?？\s]{0,8}|一次都沒有?買?/, /從元旦[^,，。]{0,4}/]) {
+    const said = re.exec(question)
+    if (said && !filters.some((f) => f.from !== undefined || f.op === 'isFalse' || f.op === 'empty')) unsure.push(said[0])
+  }
+  // 「其中去年被客訴過的我想先處理」「因為價格談不攏的那種」：是條件，不是說明。
+  if (found.aside?.length) { const said = /其中[^,，。]*|[,，][^,，。]{2,}的那種/.exec(question); if (said) unsure.push(said[0].replace(/^[,，]/, '')) }
+  // 「哪一台的總數量比較多」的「一台」不是數量。
+  if (/哪一[台個張筆]/.test(question)) filters = filters.filter((f) => !(kindOf(f) === 'number' && f.op === 'is' && f.value === '1'))
+  // 「各個尺寸有幾支」：分的就是尺寸，數的是筆數。
+  if (calc?.op === 'sum' && calc.by && !calc.by.link && calc.by.field === calc.field) calc = { op: 'count', by: calc.by }
   // 「平均每張單多少」不是每一張分開算。
   if (calc?.op === 'avg' && calc.by?.link === undefined && calc.by?.field === table.labelField) calc = { ...calc, by: undefined }
+  // 「那幾家客戶今年各下了幾張單」
+  if (calc?.op === 'count' && !calc.by && !calc.share && !found.versus && /客戶[^,，。]{0,8}各[^,，。]{0,6}(?:幾|多少)[張筆]/.test(question) && named.some((x) => x.name === '客戶')) calc = { op: 'count', by: { field: '客戶' } }
   // 「有幾家客戶手上有已下單的單」：數的是客戶，不是單子。
-  if (calc?.op === 'count' && !calc.by && !calc.share && !found.versus && /(?:有|是)?(?:幾|多少)[家位]/.test(question)) {
+  if (calc?.op === 'count' && !calc.by && !calc.share && !found.versus && /(?:有|是)?(?:幾|多少)[家位]/.test(question) && !/各[^,，。]{0,8}[幾多]/.test(question)) {
     const who = named.find((x) => x.name === '客戶') ?? (named.length === 1 ? named[0] : undefined)
     if (who) calc = { op: 'distinct', field: who.name }
   }
