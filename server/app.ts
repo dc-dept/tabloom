@@ -1169,7 +1169,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/history', async (req) => {
     const { target, cat } = await load(req)
-    return history.recent(target, cat, cat.table(req.params.table), req.params.db)
+    const table = cat.table(req.params.table)
+    const [edits, added] = await Promise.all([history.recent(target, cat, table, req.params.db), history.added(target, cat, table, req.params.db)])
+    return { edits, added }
   })
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {

@@ -770,7 +770,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
                 {table.can.insert && table.can.update && <MenuItem text="貼上資料" hint="先看哪些是新的、哪些會修改，再寫入" onClick={() => { setMenu(false); onPasteData() }} />}
                 {!isForm && checkable && <MenuItem text="拿一份名單來核對" hint="盤點、點名、收回條：標出誰在名單上、誰不在" onClick={() => { setMenu(false); onPasteData(undefined, true) }} />}
                 {replaceable && <MenuItem text="尋找與取代" hint="例如把離職同事的名字全部換成接手的人（Ctrl+H）" onClick={() => { setMenu(false); setModal({ type: 'replace' }) }} />}
-                {table.primaryKey && <MenuItem text="最近改了什麼" hint="誰把什麼改成什麼；改錯的可以一次改回去" onClick={() => { setMenu(false); setModal({ type: 'recent' }) }} />}
+                {table.primaryKey && <MenuItem text="最近改了什麼" hint="誰新增、改了什麼；改錯的可以一次改回去" onClick={() => { setMenu(false); setModal({ type: 'recent' }) }} />}
                 {table.can.delete && table.restorable && <MenuItem text="最近刪除的資料" hint="你刪除的資料，7 天內都能救回來" onClick={() => { setMenu(false); setModal({ type: 'trash' }) }} />}
                 {table.can.alter && table.primaryKey && <MenuItem text="避免重複或撞期" hint="先列出現在重複的，之後也不能再登記兩次" onClick={() => { setMenu(false); setModal({ type: 'rules' }) }} />}
                 {keeper && table.primaryKey && <MenuItem text="請每個人確認自己的資料" hint={table.ask ? '看誰回覆了、哪些要改' : '每個人先看到自己那一筆，按一下就回覆'} onClick={() => { setMenu(false); setModal({ type: 'askPeople' }) }} />}
@@ -1168,7 +1168,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
         say(`改好了，照原本的方式填就好。每一格也會自動存進「${detail}」`, () => api.unspread(table.name, detail), { text: '畫一張圖', run: async () => setModal({ type: 'layout', kind: 'chart' }) })
       }} />}
       {modal?.type === 'unspread' && <UnspreadDialog table={table} detail={modal.field.cell!.table} onClose={() => setModal(null)} onDone={async () => { await reload(); say('改回原本的樣子了，內容都還在', false) }} />}
-      {modal?.type === 'recent' && <RecentDialog table={table} onClose={() => setModal(null)} onRevert={async (update, count) => { await history.apply({ update, revive: true }); say(`已把 ${count} 筆改回原本的內容`); refresh() }} />}
+      {modal?.type === 'recent' && <RecentDialog db={db} table={table} onClose={() => setModal(null)} onRevert={async (update, count) => { await history.apply({ update, revive: true }); say(`已把 ${count} 筆改回原本的內容`); refresh() }} />}
       {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (restore) => { await history.apply({ restore }); setNotice(null); refresh() }} />}
       {confirming && (
         <ConfirmDialog title={confirming.length === 1 ? `刪除「${rowTitle(table.labelField, confirming[0]!)}」？` : `刪除 ${confirming.length} 筆資料？`}

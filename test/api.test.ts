@@ -957,10 +957,10 @@ test('把一張表對某位同事完全藏起來，連直接連線也看不到',
 
   expect(JSON.stringify(await ok('GET', url('tables', '同仁', 'rows', amy.id!, 'history'), undefined, gil))).not.toMatch(/薪等|曾任|P5/)
   // 整張表最近的修改也一樣；自己看得到的才列出來，之後沒再改過的可以改回去。
-  const recent = await ok('GET', url('tables', '同仁', 'history'), undefined, gil)
+  const { edits: recent } = await ok('GET', url('tables', '同仁', 'history'), undefined, gil)
   expect(JSON.stringify(recent)).not.toMatch(/薪等|曾任|P5/)
   expect(recent).toMatchObject([{ row: amy.id, name: 'Amy L.', field: '名稱', before: 'Amy', after: 'Amy L.', by: 'gil@example.com', latest: true }])
-  expect((await ok('GET', url('tables', '同仁', 'history'))).map((e: { field: string }) => e.field)).toEqual(['名稱', '薪等', '曾任'])
+  expect((await ok('GET', url('tables', '同仁', 'history'))).edits.map((e: { field: string }) => e.field)).toEqual(['名稱', '薪等', '曾任'])
 
   // 對方儲存共用的檢視時，用到看不到的欄位的條件照舊。
   const view = await ok('POST', url('tables', '同仁', 'views'), { kind: 'grid', name: '高薪等', config: { match: 'all', filters: [{ field: '薪等', op: 'contains', value: 'P' }], sorts: [], hidden: [], group: '薪等' } })

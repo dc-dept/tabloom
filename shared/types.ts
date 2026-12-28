@@ -431,6 +431,8 @@ export interface Row {
 export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
 /** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
 export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; via: string | null; latest: boolean }
+/** 整張表最近新增、現在還在的一筆。 */
+export interface TableAdd { id: string; row: string; name: string | null; at: string; by: string; via: string | null }
 /** via 是透過哪一把金鑰改的，本人自己改的是 null。 */
 export interface HistoryEntry { id: string; at: string; by: string; via: string | null; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
