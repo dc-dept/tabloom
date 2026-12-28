@@ -6,6 +6,7 @@ import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { go, lastView, rememberView, usePlace } from './place.ts'
+import { Reminders } from './Reminders.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { TableView } from './TableView.tsx'
 import { Dialog, Logo, Popover } from './ui.tsx'
@@ -95,6 +96,7 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
               )}
             </div>
           )}
+          {current && <Reminders contents={current} current={view?.id} onOpen={(r) => go(id, r.table, r.view)} />}
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>

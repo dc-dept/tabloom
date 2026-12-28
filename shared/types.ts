@@ -1,7 +1,7 @@
 // 前後端共用的型別與欄位規則。
 
 export type FieldKind =
-  | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'link'
+  | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
   /** 認不得的 PostgreSQL 型別（json、陣列…）：以文字顯示，不能編輯。 */
   | 'other'
 
@@ -17,6 +17,7 @@ export interface Field {
   readonly: boolean
   /** 新增資料時一定要填。 */
   required: boolean
+  /** 單選與複選的選項；人員欄位則是可以挑選的成員。 */
   options?: string[]
   /** 選項來自 PostgreSQL enum，不能在這裡修改。 */
   fixedOptions?: boolean
@@ -31,6 +32,10 @@ export type FilterOp =
   | 'contains' | 'notContains' | 'is' | 'isNot'
   | 'gt' | 'gte' | 'lt' | 'lte'
   | 'isTrue' | 'isFalse' | 'empty' | 'notEmpty'
+  /** 幾天內到期，包含已經過期的。 */
+  | 'within'
+  /** 人員欄位是正在看的這個人。 */
+  | 'isMe'
 
 export interface Filter { field: string; op: FilterOp; value?: string }
 export interface Sort { field: string; desc: boolean }
@@ -63,6 +68,8 @@ export interface ViewConfig extends Arrangement {
   form?: FormConfig
   /** 表格依這個欄位分組。 */
   group?: string
+  /** 在側欄提醒有幾筆。 */
+  remind?: boolean
 }
 
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
@@ -140,6 +147,11 @@ export interface Row {
 export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
 export interface HistoryEntry { id: string; at: string; by: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
+/** 使用者的今天與時區，用來判斷幾天內到期。 */
+export interface Clock { today: string; timeZone: string }
+
+export interface Reminder { view: string; table: string; name: string; count: number }
+
 export type Totals = Record<string, string | null>
 export interface Group { key: string | null; count: number; totals: Totals }
 /** totals 與 groups 包含所有頁，不只這一頁。 */
@@ -182,16 +194,17 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   text,
   longtext: text,
   number: ordered,
-  date: ordered,
-  datetime: ['gt', 'gte', 'lt', 'lte', 'empty', 'notEmpty'],
+  date: [...ordered, 'within'],
+  datetime: ['gt', 'gte', 'lt', 'lte', 'empty', 'notEmpty', 'within'],
   checkbox: ['isTrue', 'isFalse'],
   select: ['is', 'isNot', 'empty', 'notEmpty'],
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
+  person: ['isMe', 'is', 'isNot', 'empty', 'notEmpty'],
   link: ['contains', 'notContains', 'empty', 'notEmpty'],
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
 }
 
-export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty'].includes(op)
+export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe'].includes(op)
 
 /** 可以互相轉換的欄位類型。連結要另外建立，不能由轉換得到。 */
-export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi']
+export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person']

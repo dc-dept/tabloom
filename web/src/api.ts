@@ -1,10 +1,14 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, Arrangement, Backlink, CellValue, Change, ChangeResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, HistoryEntry, ImportResult, Me, Members, PasteResult, Row, RowPage, Shared, SslMode, User, View, ViewConfig, ViewKind,
+  Access, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, HistoryEntry, ImportResult, Me, Members, PasteResult, Reminder, Row, RowPage, Shared, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
 export const SIGNED_OUT = 'tabloom:signed-out'
+
+/** 資料改變後發出，讓提醒重新計算。 */
+export const CHANGED = 'tabloom:changed'
+const changed = <T>(done: Promise<T>) => done.then((r) => { dispatchEvent(new Event(CHANGED)); return r })
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response
@@ -25,6 +29,12 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   return data as T
 }
 
+/** 「幾天內」要用使用者的今天來算，不是伺服器的。 */
+function clock(): Clock {
+  const d = new Date(), pad = (n: number) => String(n).padStart(2, '0')
+  return { today: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+}
+
 const path = (...parts: string[]) => '/' + parts.map(encodeURIComponent).join('/')
 
 export interface FieldPatch {
@@ -35,7 +45,7 @@ export interface FieldPatch {
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
 interface ImportData { fields: string[]; rows: string[][]; check: boolean; acceptLoss: number; timeZone: string }
-export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order'> & { search: string; within?: Filter[]; limit: number; offset: number }
+export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind'> & { search: string; within?: Filter[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
 export interface NewDatabase {
@@ -87,18 +97,19 @@ export const databaseApi = (db: string) => {
       request<ConvertPreview>('GET', `${at('tables', table, 'fields', field, 'conversion')}?to=${to}`),
 
     query: (table: string, q: Query, signal?: AbortSignal) =>
-      request<RowPage>('POST', at('tables', table, 'query'), q, signal),
-    insert: (table: string, values: Values) => request<Row>('POST', at('tables', table, 'rows'), { values }),
-    change: (table: string, change: Change) => request<ChangeResult>('POST', at('tables', table, 'changes'), change),
+      request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
+    insert: (table: string, values: Values) => changed(request<Row>('POST', at('tables', table, 'rows'), { values })),
+    change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),
     paste: (table: string, fields: string[], ids: string[], rows: string[][]) =>
-      request<PasteResult>('POST', at('tables', table, 'paste'), { fields, ids, rows, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      changed(request<PasteResult>('POST', at('tables', table, 'paste'), { fields, ids, rows, timeZone: clock().timeZone })),
     trash: (table: string) => request<DeletedRow[]>('GET', at('tables', table, 'trash')),
     exportCsv: (table: string, { match, filters, sorts, group }: ViewConfig, search: string, fields: string[]) =>
-      request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, search, fields, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-    importRows: (table: string, data: ImportData) => request<ImportResult>('POST', at('tables', table, 'import'), data),
+      request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, search, fields, ...clock() }),
+    importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[] }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     rowHistory: (table: string, id: string) => request<HistoryEntry[]>('GET', at('tables', table, 'rows', id, 'history')),
+    reminders: () => request<Reminder[]>('POST', at('reminders'), clock()),
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
 

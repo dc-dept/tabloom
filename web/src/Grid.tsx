@@ -39,7 +39,7 @@ type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | nul
 
 const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210 }
 /** 有清單或日曆可以挑選的類型，選到格子時顯示 ▾。 */
-const PICKED: Field['kind'][] = ['select', 'multi', 'link', 'date', 'datetime']
+const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'date', 'datetime']
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
@@ -90,7 +90,7 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
     if (field.readonly || !(row ? canEdit : canAppend)) return
     if (field.kind === 'checkbox') return save(at, row, row?.values[field.name] !== true)
     // 選單保留原本的值，只打字搜尋而沒有挑選時才不會被清掉。
-    const keep = !replace || ['select', 'multi', 'link'].includes(field.kind)
+    const keep = !replace || ['select', 'multi', 'person', 'link'].includes(field.kind)
     setEdit({ ...at, row, value: keep ? row?.values[field.name] ?? null : '', label: row?.labels[field.name] })
   }
 
@@ -235,7 +235,7 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
     if (!group) return null
     if (group.kind === 'checkbox') return key === 'true' ? '已勾選' : '未勾選'
     if (key === null) return <span className="hint">（空白）</span>
-    if (group.kind === 'select') return <Chip field={group} value={key} />
+    if (group.kind === 'select' || group.kind === 'person') return <Chip field={group} value={key} />
     return display(group, { id: null, values: { [group.name]: key }, labels: { [group.name]: labelOf(key) } })
   }
   /** 合計的格子；整格都能點開選單。 */
@@ -319,7 +319,7 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
                   onChange={(value, label) => {
                     const next = { ...edit, value, label }
                     // 選單類型選好就算完成。
-                    if (f.kind === 'link' || f.kind === 'select') finish(true, 0, 0, next)
+                    if (f.kind === 'link' || f.kind === 'select' || f.kind === 'person') finish(true, 0, 0, next)
                     else setEdit(next)
                   }} />
               </div>
@@ -418,7 +418,7 @@ function Cell({ field, row }: { field: Field; row: Row }) {
   if (field.kind === 'checkbox') return <span className="check" data-on={v === true}>{v === true ? '✓' : ''}</span>
   const text = display(field, row)
   if (!text) return null
-  if (field.kind === 'select') return <Chip field={field} value={text} />
+  if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} />
   if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} />)}</span>
   if (field.kind === 'link') return <span className="linked">{text}</span>
   return <span className="ellipsis"><OpenLink field={field} value={v} />{text}</span>
