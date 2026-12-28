@@ -21,7 +21,7 @@ export function labelOf(target: Table, alias: string) {
 }
 
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
-function textExpr(cat: Catalog, f: Field) {
+export function textExpr(cat: Catalog, f: Field) {
   const col = `r.${quote(f.name)}`
   if (f.kind === 'multi') return `array_to_string(${col}, '、')`
   if (f.kind !== 'link') return `${col}::text`
@@ -253,6 +253,17 @@ export async function getRow(db: Db, cat: Catalog, table: Table, id: string, loc
   })
   if (!rows[0]) throw new UserError('這筆資料已經不存在。', 404)
   return list.toRow(rows[0])
+}
+
+/** 依編號讀取多筆，順序和 ids 相同。 */
+export async function getRows(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<Row[]> {
+  const pk = writable(table)
+  const list = selectList(cat, table)
+  const { rows } = await db.query({
+    text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = any($1::text[]::${cat.field(table, pk).pgType}[])`, values: [ids], rowMode: 'array',
+  })
+  const found = new Map(rows.map(list.toRow).map((r) => [r.id, r]))
+  return ids.flatMap((id) => found.get(id) ?? [])
 }
 
 /** 檢查並整理要寫入的值；型別本身交給 PostgreSQL 檢查。 */
