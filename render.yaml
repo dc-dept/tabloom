@@ -1,0 +1,32 @@
+# 試用站：main 的檢查通過後自動更新。只放示範資料。
+# 改用付費方案前要先取得同意；free 資料庫建立 30 天後會到期。
+services:
+  - type: web
+    name: tabloom
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    autoDeployTrigger: checksPass
+    healthCheckPath: /
+    envVars:
+      - key: TRIAL
+        value: "true"
+      - key: PORT
+        value: "3000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tabloom-db
+          property: connectionString
+      - key: TABLOOM_SECRET
+        generateValue: true
+      # 第一位管理員的 email，建立時在 Render 填寫，不放在公開的 repo。
+      - key: ADMIN_EMAIL
+        sync: false
+databases:
+  - name: tabloom-db
+    plan: free
+    region: singapore
+    postgresMajorVersion: "17"
+    # 只有同一個帳號內的服務可以連線。
+    ipAllowList: []
