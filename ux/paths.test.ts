@@ -264,9 +264,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('報告', { exact: true })); await p.click('建立報告')
     // 建好就有費用加總、每月費用的圖和存好的清單，不必一個一個放。
-    await expect.poll(() => p.page.locator('.tile').count()).toBe(4)
-    // 圖放在清單前面，旁邊沒有別的圖就佔滿整排。
-    await p.page.locator('.tiles > [data-wide=true]:first-child .chart').waitFor()
+    await expect.poll(() => p.page.locator('.tile').count()).toBe(5)
+    // 兩張圖並排，放在清單前面。
+    await expect.poll(() => p.page.locator('.tiles > :nth-child(-n+2) .chart').count()).toBe(2)
     await p.click('列印或存成 PDF')
     await p.page.locator('html[data-print]').waitFor()
     await p.print()
@@ -1231,18 +1231,18 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
     await p.click('順便畫一張「每月費用」的圖'); await p.click('建立報告')
     await p.click('＋ 放進數字、圖或清單')
     const picker = p.page.locator('.tile-picker'), tiles = p.page.locator('.tile:not(.tile-empty)')
-    await expect.poll(() => tiles.count()).toBe(3)
+    await expect.poll(() => tiles.count()).toBe(4)
     // 連續按不會互相蓋掉。
     await picker.getByText('還沒修好的：總共幾筆').click()
     await picker.locator('.tile-lists').getByText('專案的全部資料').click()
     await p.choose(picker.locator('.tile-new select').first(), '專案'); await p.click('放進來')
     await p.page.getByLabel('說明', { exact: true }).fill('八月換了冷氣')
     await p.click(picker.getByText('＋ 用「維修紀錄」畫一張新的圖')); await p.click('建立圖表')
-    await expect.poll(() => tiles.count()).toBe(7)
-    await expect.poll(async () => (await tiles.count()) === 7 && p.page.locator('.tile .chart').count()).toBe(1)
+    await expect.poll(() => tiles.count()).toBe(8)
+    await expect.poll(async () => (await tiles.count()) === 8 && p.page.locator('.tile .chart').count()).toBe(1)
     await p.page.waitForTimeout(500)
     await p.page.reload()
-    await expect.poll(() => tiles.count()).toBe(7)
+    await expect.poll(() => tiles.count()).toBe(8)
     expect(await p.page.getByLabel('說明', { exact: true }).inputValue()).toBe('八月換了冷氣')
     const list = p.page.locator('.tile-list').filter({ hasText: '還沒修好的' })
     await list.getByRole('button', { name: '「還沒修好的」的選項' }).click(); await p.click('挑要列哪些欄位')
@@ -1251,7 +1251,7 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
     await p.click(p.page.locator('.toast').getByText('復原'))
     await expect.poll(() => list.locator('th').allTextContents()).toEqual(['項目', '地點', '狀態', '費用', '報修日'])
     await p.click(p.page.getByRole('button', { name: '「還沒修好的」的選項' }).first()); await p.click('從這一頁拿掉')
-    await expect.poll(() => tiles.count()).toBe(6)
+    await expect.poll(() => tiles.count()).toBe(7)
   } finally { await world.close() }
 })
 
@@ -1353,7 +1353,7 @@ test('手機上可以就地新增選項、一按填今天，新增的被篩選�
     await panel.getByRole('button', { name: '今天' }).click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-phone.png` })
     await panel.getByRole('button', { name: '儲存' }).click()
-    await expect.poll(() => world.pool.query('select from 滅火器 where 狀態 = $1 and 檢查日期 = current_date', ['要換']).then((r) => r.rowCount)).toBe(1)
+    await expect.poll(() => world.pool.query('select from 滅火器 where 狀態 = $1 and 檢查日期 = $2', ['要換', '2026-12-28']).then((r) => r.rowCount)).toBe(1)
   } finally {
     await page.context().close()
     await world.close()
@@ -1451,10 +1451,42 @@ test('手機上只先列出篩選，挑好就收起來；報告預設放一份�
     await wide.locator('.layouts').getByText('報告', { exact: true }).click()
     await wide.getByRole('button', { name: '建立報告' }).click()
     await wide.locator('.tile-list').getByText('還沒完成的').waitFor()
+    await expect.poll(() => wide.locator('.tile h2').allTextContents()).toEqual(['每月費用', '各地點費用', '還沒完成的5 筆'])
     await wide.locator('.tile-list').getByText('5 筆').waitFor()
     if (process.env.SHOT) await wide.screenshot({ path: `${process.env.SHOT}-report.png`, fullPage: true })
   } finally {
     await page.context().close(); await wide.context().close()
+    await world.close()
+  }
+})
+
+test('貼上的一欄都是另一張表的名稱時，先說建好後可以接起來；列印可以改依名稱排', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：廠商與採購')!
+  await task.before!(world.call, world.pool)
+  await HARDER.find((t) => t.id === '難題：把改錯的救回來')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.evaluate((t) => navigator.clipboard.writeText(t), task.clipboard!)
+    await page.locator('.sidebar').getByText('貼上資料').click()
+    await page.keyboard.press('Control+v')
+    await page.getByText('「廠商」裡的名稱都在「廠商名單」這張表').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-known.png` })
+    await page.getByRole('button', { name: '取消' }).first().click()
+    await page.locator('.sidebar').getByText('價目表', { exact: true }).click()
+    await page.getByRole('button', { name: '排序' }).click()
+    await page.locator('.field-choices').getByRole('button', { name: '單價' }).click()
+    await page.getByRole('button', { name: '列印' }).click()
+    await page.getByLabel('順序').selectOption({ label: '依「品名」排' })
+    await page.evaluate(() => { window.print = () => {} })
+    await page.getByRole('button', { name: '印出來' }).click()
+    await page.locator('.print-sheet tbody tr').first().waitFor({ state: 'attached' })
+    const names = await page.locator('.print-sheet tbody tr td:first-child').allTextContents()
+    expect(names.length).toBe(31)
+    expect(names.slice(0, 2)).toEqual((await world.pool.query('select 品名 from 價目表 order by 品名 limit 2')).rows.map((r) => r.品名))
+  } finally {
+    await page.context().close()
     await world.close()
   }
 })

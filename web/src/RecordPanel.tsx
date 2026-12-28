@@ -118,8 +118,9 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
                 : <ValueInput id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
-                      setDraft({ ...draft, [f.name]: v })
-                      if (f.linkTable) setLabels({ ...labels, [f.name]: label ?? null })
+                      // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
+                      setDraft((now) => ({ ...now, [f.name]: v }))
+                      if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
               {f.linkTable && !isBorrowed(f) && row && !(f.name in draft) && row.values[f.name] && tables.some((t) => t.name === f.linkTable && t.primaryKey) && (
                 <span className="jump">打開{linkedOf(f, row).map(([to, name]) => <a key={to} href={linkTo(db, f.linkTable!, to)} {...jump}>「{name}」</a>)}</span>

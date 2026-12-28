@@ -18,8 +18,8 @@ const ON_SCREEN = 8, ON_PAPER = 200
 /** 這張表新增報告時先放什麼：有幾筆、需要注意的，以及已經畫好的圖。 */
 export const starterTiles = (table: Table, sum?: Tile['total'], day?: Field): Tile[] => [
   ...(sum && day ? [{ table: table.name, total: sum, during: { field: day.name, value: '這個月' } }] : []),
-  { table: table.name },
-  ...(sum && !day ? [{ table: table.name, total: sum }] : []),
+  ...(sum && day ? [] : [{ table: table.name }]),
+  ...(sum ? [{ table: table.name, total: sum }] : []),
   ...table.views.filter((v) => v.config.remind).map((v) => ({ table: table.name, view: v.id })),
   ...table.views.filter((v) => v.kind === 'chart').map((v) => ({ table: table.name, view: v.id })),
   ...table.views.filter((v) => v.kind === 'grid').toSorted((a, b) => Number(!!b.config.remind) - Number(!!a.config.remind)).slice(0, 1).map((v) => ({ table: table.name, view: v.id, list: true })),

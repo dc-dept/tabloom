@@ -343,8 +343,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const narrowed = [search.trim() && `搜尋「${search.trim()}」`, config.filters.length > 0 && conditionText(config, table.fields)].filter(Boolean).join('，')
 
   /** 印出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
-  const printAll = async ({ by, each, sign }: PrintChoice) => {
-    const asked = { ...JSON.parse(queryKey), ...(by !== (group ?? '') && { group: by || undefined, subgroup: undefined, folded: undefined, toggled: undefined }) }
+  const printAll = async ({ by, each, sign, named }: PrintChoice) => {
+    const asked = { ...JSON.parse(queryKey), ...(by !== (group ?? '') && { group: by || undefined, subgroup: undefined, folded: undefined, toggled: undefined }), ...(named && { sorts: [{ field: table.labelField, desc: false }] }) }
     try {
       if (items > 2000) return setError(`一次最多列印 2,000 筆，這裡有 ${items.toLocaleString()} 筆。先用搜尋或篩選縮小範圍，或改成下載 Excel 檔。`)
       const first = await api.query(table.name, { ...asked, offset: 0, limit: 500 })
@@ -668,7 +668,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           refresh()
         }} />}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
-      {modal?.type === 'print' && <PrintDialog order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
+      {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
       {modal?.type === 'replace' && <ReplaceDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (field, rows, value, text) => {
         await history.apply({ update: rows.map((r) => ({ id: r.id!, values: { [field.name]: value }, expect: { [field.name]: r.values[field.name] ?? null } })) })
         say(text)

@@ -81,6 +81,7 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onInvite
           {unknown > 0 && <p className="hint">有 {unknown} 筆沒有填「{table.ask.field}」，不知道要問誰。</p>}
         </>
       )}
+      <p className="hint">結束後左邊不會再提醒大家，這次的回覆也會清掉；表格裡的資料都不變。</p>
       {stop.error && <p className="error" role="alert">{stop.error}</p>}
       <div className="actions"><button className="danger-text" disabled={stop.busy} onClick={stop.run}>結束這次確認</button><button className="primary" onClick={onClose}>關閉</button></div>
     </Dialog>

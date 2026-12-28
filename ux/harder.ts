@@ -4,6 +4,8 @@ import { count, day, find, first, handedIn, people, says, tsv, unless, views } f
 // 比較難的完整情境：接手已經有資料的表、每個月更新、處理同事的回報、把改錯的救回來。資料都是編的。
 
 const zone = { check: false, timeZone: 'Asia/Taipei' }
+// 試用時瀏覽器的今天，和 world.ts 相同。
+const now = '2026-12-28'
 const iso = (d: string) => d.replaceAll('/', '-')
 
 // ---- 1. 每月更新名冊 ----
@@ -124,14 +126,14 @@ export const HARDER: Task[] = [
   },
   {
     id: '難題：用手機巡檢',
-    goal: `你拿著手機在大樓裡檢查滅火器，清單是「滅火器」。(1) 找出還沒檢查的有哪些。(2) 你剛看完其中兩支：「${unseen[1]![0]}」正常，「${unseen[3]![0]}」壓力不足要換。把狀態改好，檢查日期填今天（2026 年 12 月 28 日）。沒有「要換」這個狀態就加一個。(3) 地下室多了一支沒登記的：「滅火器 31」，位置是「地下室」，正常，今天檢查。做完在 done 後面寫下還有幾支沒檢查。`,
+    goal: `你拿著手機在大樓裡檢查滅火器，清單是「滅火器」。(1) 找出還沒檢查的有哪些。(2) 你剛看完其中兩支：「${unseen[1]![0]}」正常，「${unseen[3]![0]}」壓力不足要換。把狀態改好，檢查日期填今天（${now.replaceAll('-', '/')}）。沒有「要換」這個狀態就加一個。(3) 地下室多了一支沒登記的：「滅火器 31」，位置是「地下室」，正常，今天檢查。做完在 done 後面寫下還有幾支沒檢查。`,
     phone: true,
     before: async (call) => { await call('POST', '/import', { ...zone, name: '滅火器', fields: ['名稱', '位置', '狀態', '檢查日期'], kinds: ['text', 'text', 'select', 'date'], rows: spots }) },
     limit: 34,
     check: async (db, s) => {
       const t = await find(db, '名稱', '位置', '檢查日期')
       const at = (n: string) => t?.rows.find((r) => r['名稱'] === n)
-      const today = (r: Record<string, string | null> | undefined) => r?.['檢查日期']?.startsWith('2026-12-28')
+      const today = (r: Record<string, string | null> | undefined) => r?.['檢查日期']?.startsWith(now)
       return first(unless(at(unseen[1]![0]!)?.['狀態'] === '正常' && today(at(unseen[1]![0]!)), `「${unseen[1]![0]}」不對`), unless(/換/.test(at(unseen[3]![0]!)?.['狀態'] ?? '') && today(at(unseen[3]![0]!)), `「${unseen[3]![0]}」不對`),
         unless(at('滅火器 31')?.['位置'] === '地下室' && at('滅火器 31')?.['狀態'] === '正常' && today(at('滅火器 31')), '「滅火器 31」不對'), unless(says(s.answer, unseen.length - 2), `還有 ${unseen.length - 2} 支`))
     },

@@ -129,6 +129,9 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   // 資料還沒回來之前，不要用新的設定畫舊的資料。
   const current = data?.key === key ? data.data : null
   const { series, slots } = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
+  // 交出去的圖要看得出是哪段時間。
+  const spans = dated ? slots.filter((s) => s.key !== null) : []
+  const range = spans.length > 1 ? `（${spans[0]!.name} 到 ${spans.at(-1)!.name}）` : ''
   const shown = all || chart.shape !== 'bar' ? slots : slots.slice(0, props.onSmall ? 8 : FIRST)
   const pick = (slot: Slot, s?: Series) => {
     if (props.onSmall) return props.onSmall()
@@ -143,7 +146,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   if (props.onSmall) {
     return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <p className="hint">沒有符合的資料。</p> : (
       <div className="chart">
-        <p className="hint">{title}</p>
+        <p className="hint">{title}{range}</p>
         {legend}
         {drawing}
         {slots.length > shown.length && <p className="hint">只畫前 {shown.length} 組，打開看全部。</p>}

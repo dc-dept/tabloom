@@ -6,17 +6,18 @@ import { Dialog } from './ui.tsx'
 import { display, groupText, totalLabel, totalText } from './format.ts'
 
 /** 怎麼印：依哪一欄分開、每一組是不是換一張紙、要不要留簽名的空格。 */
-export interface PrintChoice { by: string; each: boolean; sign: boolean }
+export interface PrintChoice { by: string; each: boolean; sign: boolean; /** 改依名稱排，不照畫面上的順序。 */ named: boolean }
 
-export function PrintDialog({ order, fields, items, by: now, onClose, onPrint }: { /** 目前怎麼排序；沒有排序時是空的。 */ order: string; fields: Field[]; items: number; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
+export function PrintDialog({ order, name, fields, items, by: now, onClose, onPrint }: { /** 目前怎麼排序；沒有排序時是空的。 */ order: string; /** 名稱那一欄。 */ name: string | null; fields: Field[]; items: number; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
   const [by, setBy] = useState(now)
   const [each, setEach] = useState(false)
   const [sign, setSign] = useState(false)
+  const [named, setNamed] = useState(false)
   const [busy, setBusy] = useState(false)
   const groups = fields.filter((f) => canGroup(f.kind) && !f.primaryKey)
   return (
     <Dialog title="列印" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onPrint({ by, each: each && by !== '', sign }).finally(() => setBusy(false)) }}>
+      <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onPrint({ by, each: each && by !== '', sign, named }).finally(() => setBusy(false)) }}>
         <p className="hint">印出現在看到的 {items.toLocaleString()} 筆，共 {fields.length} 欄。不想印的欄位，先用「隱藏欄位」拿掉。</p>
         <label>依哪一欄分開
           <select value={by} onChange={(e) => setBy(e.target.value)}>
@@ -25,7 +26,11 @@ export function PrintDialog({ order, fields, items, by: now, onClose, onPrint }:
           </select>
         </label>
         {by && <label className="toggle"><input type="checkbox" checked={each} onChange={(e) => setEach(e.target.checked)} />每個「{by}」印在新的一頁</label>}
-        {order && <p className="hint">順序和畫面上一樣，依{order}。</p>}
+        {order && (name ? (
+          <label>順序
+            <select value={String(named)} onChange={(e) => setNamed(e.target.value === 'true')}><option value="false">照畫面上的，依{order}</option><option value="true">依「{name}」排</option></select>
+          </label>
+        ) : <p className="hint">順序和畫面上一樣，依{order}。</p>)}
         <label className="toggle"><input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} />最後加一欄空白，讓人簽名</label>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
