@@ -49,6 +49,14 @@ const deals = [['影印機租賃', '快印影像', '2027-01-10'], ['清潔服務
 const shops = Array.from({ length: 48 }, (_, i) => [`${['永昌', '大同', '佳美', '宏遠', '晨光', '安心'][i % 6]}${['工程', '企業', '商行', '實業'][Math.floor(i / 6) % 4]}${i >= 24 ? '二廠' : ''}`, ['北區', '中區', '南區'][(i * 2 + Math.floor(i / 5)) % 3]!, ['維修', '耗材', '清潔', '運輸'][(i + Math.floor(i / 7)) % 4]!, `${family[(i * 3) % 10]}${['先生', '小姐'][i % 2]}`, `0${2 + i % 3}-2${String(3100000 + i * 23457)}`])
 const matched = shops.filter((s) => s[1] === '北區' && s[2] === '維修').length
 
+// ---- 9. 接手前人的清單 ----
+const kinds = { 筆電: ['筆電', '筆記型電腦', 'NB'], 桌機: ['桌機', '桌上型電腦'], 螢幕: ['螢幕', '顯示器'] }
+const kindOf = (i: number) => (['筆電', '螢幕', '筆電', '桌機'] as const)[i % 4]!
+const single = Array.from({ length: 44 }, (_, i) => [`PC-${String(101 + i)}`, kinds[kindOf(i)][Math.floor(i / 4) % kinds[kindOf(i)].length]!, ['王志明', '林雅婷', '陳冠宇', '黃怡君', '張家豪'][(i * 2 + Math.floor(i / 5)) % 5]!, `${2 + (i % 4)} 樓`, day(1 + (i * 5) % 12, 1 + (i * 7) % 27, 2022 + (i % 4))])
+const again = [7, 18, 33]
+const assets = [...single, ...again.map((i) => [single[i]![0]!, single[i]![1]!, '', '', single[i]![4]!])]
+const laptops = single.filter((_, i) => kindOf(i) === '筆電').length
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -178,5 +186,20 @@ export const HARDER: Task[] = [
         unless(says(s.answer, matched), `符合的有 ${matched} 家`), unless(s.answer.replaceAll('-', '').includes(shops[17]![4]!.replaceAll('-', '')), `電話是 ${shops[17]![4]}`))
     },
   },
+  {
+    id: '難題：接手前人的清單',
+    goal: `你剛接手前一位同事留下的「電腦清單」，裡面有點亂。(1)「類型」有好幾種寫法，整理成只剩「筆電」「桌機」「螢幕」三種（NB 就是筆電，顯示器就是螢幕）。(2) 有 3 台的財產編號登記了兩次，多出來的那筆沒有保管人，把多的刪掉。(3) 讓同一個財產編號以後不能再登記第二次。(4)「王志明」離職了，他保管的全部改由「陳冠宇」保管。做完在 done 後面寫：筆電現在一共幾台。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '電腦清單', fields: ['財產編號', '類型', '保管人', '位置', '購買日'], kinds: ['text', 'select', 'select', 'text', 'date'], rows: assets }) },
+    limit: 36,
+    check: async (db, s) => {
+      const t = await find(db, '財產編號', '類型')
+      const at = (n: string) => t?.rows.filter((r) => r['財產編號'] === n) ?? []
+      const wrong = single.filter((x, i) => at(x[0]!)[0]?.['類型'] !== kindOf(i))
+      const kept = single.filter((x) => at(x[0]!).length !== 1 || at(x[0]!)[0]?.['保管人'] !== (x[2] === '王志明' ? '陳冠宇' : x[2]))
+      const { rowCount } = await db.query(`select from pg_index i join pg_class c on c.oid = i.indrelid where c.relname = '電腦清單' and i.indisunique and not i.indisprimary`)
+      return first(unless(!wrong.length, `類型不對：${wrong.slice(0, 5).map((x) => x[0]).join('、')}`), unless(!kept.length, `筆數或保管人不對：${kept.slice(0, 5).map((x) => x[0]).join('、')}`),
+        unless(rowCount, '同一個編號還是可以登記兩次'), unless(says(s.answer, laptops), `筆電有 ${laptops} 台`))
+    },
+  },
 ]
-export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, zero: zeroed.map((i) => goods[i]![0]) }
