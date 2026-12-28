@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, AccessKey, Advice, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, Look, Mark, MatchResult, Me, Members, Narrowing, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
+  Access, AccessKey, Advice, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, Look, Mark, MatchResult, Me, Members, Narrowing, NewRule, PasteResult, Reminder, Rollup, Proposal, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 import type { UsageReport } from '../../shared/usage.ts'
@@ -162,7 +162,7 @@ export const databaseApi = (db: string) => {
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
 
-    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig) => request<View>('POST', at('tables', table, 'views'), { kind, name, config }),
+    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false) => request<View>('POST', at('tables', table, 'views'), { kind, name, config, ...(mine && { mine }) }),
     checkers: (table: string) => request<{ people: string[] }>('GET', at('tables', table, 'check', 'people')).then((r) => r.people),
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
@@ -172,14 +172,14 @@ export const databaseApi = (db: string) => {
     /** 給欄位時，看會請到哪些人。 */
     askProgress: (table: string, field?: string) => request<AskProgress>('GET', at('tables', table, 'ask') + (field === undefined ? '' : `?field=${encodeURIComponent(field)}`)),
     stopAsk: (table: string) => request<object>('DELETE', at('tables', table, 'ask')),
-    answerAsk: (table: string, answer: { row: string; ok: boolean; note: string }) => changed(request<object>('POST', at('tables', table, 'ask', 'answers'), answer)),
+    answerAsk: (table: string, answer: { row: string; ok: boolean; note: string; changes?: Proposal[] }) => changed(request<object>('POST', at('tables', table, 'ask', 'answers'), answer)),
     settleAsk: (table: string, row: string) => request<object>('POST', at('tables', table, 'ask', 'settle'), { row }),
     teams: (view: string) => request<{ notice: TeamsNotice | null; preview: TeamsPreview }>('GET', at('views', view, 'teams')),
     saveTeams: (view: string, notice: { url?: string; hour: number }) => request<object>('PUT', at('views', view, 'teams'), { ...notice, timeZone: clock().timeZone }),
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),
-    updateView: (id: string, patch: { name?: string; config?: ViewConfig }) => request<View>('PATCH', at('views', id), patch),
+    updateView: (id: string, patch: { name?: string; config?: ViewConfig; mine?: false }) => request<View>('PATCH', at('views', id), patch),
     saveLayout: (table: string, layout: Arrangement) => request('PUT', at('tables', table, 'layout'), layout),
-    chart: (table: string, { match, filters, within }: Condition & { within?: Filter[] }, search: string, by: string, chart: Omit<ChartConfig, 'shape'>, signal: AbortSignal) =>
+    chart: (table: string, { match, filters, within }: Condition & { within?: Filter[] }, search: string, by: string, chart: Omit<ChartConfig, 'shape'>, signal?: AbortSignal) =>
       request<ChartData>('POST', at('tables', table, 'chart'), { match, filters, within, search, by, chart, clock: clock() }, signal),
     saveLook: (table: string, field: string, look: Look) => request('PUT', at('tables', table, 'fields', field, 'look'), look),
     saveMarks: (table: string, marks: Mark[]) => request('PUT', at('tables', table, 'marks'), { marks }),

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { doneText } from './next.ts'
 import { useCards } from './phone.ts'
 import { canArrange, type Database, type Table } from '../../shared/types.ts'
 
@@ -28,7 +29,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     { title: '用一句話問', open: { action: 'ask', label: '打開「問問看」' }, steps: ['按左邊的「問問看」，像問同事一樣打出需求，例如「進行中的專案有哪些？」。', '上面會列出它用了哪些條件，不對的按一下就拿掉；沒有用到的內容也會說出來。', '每個人的說法不一樣時，可以在表格的說明裡寫「也叫：」，例如「已下單也叫：成交、接單」，之後用哪一種說法問都聽得懂。', '也可以問數字，例如「每個客戶的預算加起來各是多少？」「上個月總共幾筆？」「哪一個最多？」。'] },
     {
       title: '只看其中一部分', point: guide('filter'),
-      steps: ['按「篩選」（或按欄位的名稱），挑一個欄位和條件，例如狀態是「進行中」。', shared ? '這時只有你的畫面會變。常常要看的話，按「存成一個檢視」取個名字，之後大家都能一點就看到。' : '只有你的畫面會變，不會影響別人。'],
+      steps: ['按「篩選」（或按欄位的名稱），挑一個欄位和條件，例如狀態是「進行中」。', shared ? '這時只有你的畫面會變。常常要看的話，按「把這個畫面存起來」取個名字，之後大家都能一點就看到。' : '只有你的畫面會變，不會影響別人。'],
     },
     { title: '看每一類有幾筆', point: guide('group'), steps: ['按「分組」，挑一個欄位，例如部門。', '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
     shared && { title: '畫成圖給主管看', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「圖表」，挑依哪個欄位分類、要算什麼，例如每個月的費用加總。', '按一下圖上的某一塊，旁邊會列出是哪些資料。', '要放進簡報的話，按圖下面的「下載圖片」。'] },
@@ -55,11 +56,12 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       title: '改錯了、刪錯了', point: guide('undo'),
       steps: ['按「復原」，或按 Ctrl+Z，可以一步一步退回。',
         table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按表格名稱旁的「⋯」，選「最近刪除的資料」。別人刪除的，要由對方自己救回。',
-        `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的「打開」'}，打開最下面的「誰改過這筆資料」。`].filter(Boolean),
+        `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的「打開」'}，按上面的「誰改過、改回」。`].filter(Boolean),
     },
     shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },
     shared && !!table?.primaryKey && { title: '請每個人確認自己的資料', point: '[aria-label=表格選項]', steps: ['表格裡要有「人員」欄位，或名稱是 email 的欄位，才知道每一筆是誰的。', '按表格名稱旁的「⋯」，選「請每個人確認自己的資料」，再把連結貼到群組。', '每個人只看到自己那幾筆，按「都對」或寫下哪裡要改；你在同一個地方看得到誰還沒回覆。'] },
     shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', '到期時左邊的「提醒」會請他再看一遍，沒問題就按「內容都對」。', '來查的人在表格名稱旁看得到哪一天確認過。'] },
+    !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [cards ? '點一下那張卡片打開它。' : '在最左邊勾選做完的那幾筆。', `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`] },
     shared && { title: '快到期時提醒我', point: guide('remind'), steps: ['按「提醒」，挑選日期欄位和幾天前要提醒。', '之後打開 tabloom，左上角就會寫著有幾筆快到期。', database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
   ]
   const manage: (Guide | false)[] = [

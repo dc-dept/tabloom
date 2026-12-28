@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -276,9 +276,15 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
   }
   const filter = where.join(' and ') || 'true'
   const from = `from ${cat.ref(table)} r where ${filter}`
+  /** 搜尋時，名稱完全相同的排在最前面，才不會抄到名稱很像的那一筆；自己挑過排序或分組就照那個。 */
+  const exact = () => {
+    const label = !q.sorts.length && !q.group && q.search.trim() && table.fields.find((f) => f.name === table.labelField && f.kind === 'text' && !isBorrowed(f))
+    return label ? [`(r.${quote(label.name)} is not distinct from ${params.add(q.search.trim())}::text)`] : []
+  }
   const orderBy = () => {
     const group = levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [`${ownOrder(cat, table, field, params)} ${direction(desc)}`, `${key} ${direction(desc)}`])
     const order = [...group, ...q.sorts.map((s) => `${sortExpr(cat, table, cat.field(table, s.field), params)} ${direction(s.desc)}`)]
+    order.push(...exact().map((sql) => `${sql} desc`))
     if (table.primaryKey) order.push(`r.${quote(table.primaryKey)}`)
     return order.length ? `order by ${order.join(', ')}` : ''
   }
@@ -300,6 +306,7 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
     const order = [
       ...levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [{ sql: field.kind === 'link' ? byName(field) : ownOrder(cat, table, field, params), desc }, { sql: key, desc }]),
       ...q.sorts.map((s) => { const f = cat.field(table, s.field); return { sql: sortBy(f), desc: s.desc } }),
+      ...exact().map((sql) => ({ sql, desc: true })),
       ...(table.primaryKey ? [{ sql: `r.${quote(table.primaryKey)}`, desc: false }] : []),
     ].map((o, i) => ({ ...o, as: `"tabloom ${i}"`, way: direction(o.desc) }))
     const columns = table.fields.filter((f) => !f.lookup && !f.rollup && !f.via).map((f) => `r.${quote(f.name)}`)

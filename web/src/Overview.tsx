@@ -43,9 +43,9 @@ export const starterTiles = (table: Table, sum?: Tile['total'], day?: Field): Ti
   ...(sum && day ? [{ table: table.name, total: sum, during: { field: day.name, value: '這個月' } }] : []),
   ...(sum && day ? [] : [{ table: table.name }]),
   ...(sum ? [{ table: table.name, total: sum }] : []),
-  ...table.views.filter((v) => v.config.remind).map((v) => ({ table: table.name, view: v.id })),
-  ...table.views.filter((v) => v.kind === 'chart').map((v) => ({ table: table.name, view: v.id })),
-  ...table.views.filter((v) => v.kind === 'grid').toSorted((a, b) => Number(!!b.config.remind) - Number(!!a.config.remind)).slice(0, 1).map((v) => ({ table: table.name, view: v.id, list: true })),
+  ...table.views.filter((v) => v.config.remind && !v.mine).map((v) => ({ table: table.name, view: v.id })),
+  ...table.views.filter((v) => v.kind === 'chart' && !v.mine).map((v) => ({ table: table.name, view: v.id })),
+  ...table.views.filter((v) => v.kind === 'grid' && !v.mine).toSorted((a, b) => Number(!!b.config.remind) - Number(!!a.config.remind)).slice(0, 1).map((v) => ({ table: table.name, view: v.id, list: true })),
 ]
 
 /** 新的圖放在清單前面：先看到圖，再看細節。 */
@@ -357,7 +357,7 @@ function Picker({ table, tables, tiles, onToggle, onNewChart, onNewList }: { onN
     <label className="toggle" key={v?.id ?? `:${t.name}`}><input type="checkbox" checked={at(t, v, list) >= 0} onChange={(e) => { const tile = { table: t.name, ...(v && { view: v.id }), ...(list && { list }) }; onToggle(!e.target.checked ? tiles.toSpliced(at(t, v, list), 1) : v?.kind === 'chart' ? withChart(tiles, tile) : [...tiles, tile]) }} />
       {v ? `${v.name}${v.kind === 'grid' && !list ? '：總共幾筆' : ''}` : `${t.name}的全部資料`}{v && t !== table && <span className="hint">{t.name}</span>}</label>
   )
-  const views = (kind: string) => sorted.flatMap((t) => t.views.filter((v) => v.kind === kind).map((v) => [t, v] as const))
+  const views = (kind: string) => sorted.flatMap((t) => t.views.filter((v) => v.kind === kind && !v.mine).map((v) => [t, v] as const))
   const charts = views('chart').map(([t, v]) => box(t, v)), saved = views('grid')
   const days = dates(chosen)
   const parts = sorted.flatMap((t) => t.fields.filter((f) => f.kind === 'select' && f.options?.length).map((f) => ({ t, f })))
