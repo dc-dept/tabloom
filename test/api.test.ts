@@ -1748,3 +1748,120 @@ test('比對後寫入：空白不清掉內容，剛被別人改過的跳過，�
   await change('窗口', result.undo)
   expect(await now()).toEqual([['甲', '1'], ['乙', '2']])
 })
+
+const orders = async () => {
+  await table('訂單', { name: '客戶編號', kind: 'text' }, { name: '客戶名稱', kind: 'text' }, { name: '電話', kind: 'text' }, { name: '等級', kind: 'select', options: ['一般', '重要'] }, { name: '金額', kind: 'number' })
+  const rows = [
+    ['一', 'C01', '山海', '02-1', '重要', 10], ['二', 'C02', '日日', '02-2', '一般', 20], ['三', 'c01 ', '山海', null, '重要', 30],
+    ['四', 'C01', '山海', '02-9', '重要', 40], ['五', 'C02', '日日', '02-2', '一般', 50], ['六', 'C01', '山海', '02-1', '重要', 60],
+    ['七', null, null, '02-7', null, 70], ['八', null, null, null, null, 80],
+  ] as const
+  for (const [名稱, 客戶編號, 客戶名稱, 電話, 等級, 金額] of rows) await add('訂單', { 名稱, 客戶編號, 客戶名稱, 電話, 等級, 金額 })
+}
+const byCode = { by: '客戶編號', fields: ['客戶名稱', '電話', '等級'] }
+
+test('拆成另一張表：自動找出重複的內容，先說明會消失什麼，拆開後畫面和之前一樣', async () => {
+  await orders()
+  await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶名稱', op: 'is', value: '山海' }, { field: '等級', op: 'is', value: '重要' }], sorts: [], hidden: [] } })
+  await ok('POST', url('tables', '訂單', 'views'), { kind: 'form', name: '填單', config: { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '', fields: ['名稱', '客戶編號', '電話', '金額'], required: ['客戶編號'] } } })
+  // 兩個客戶裡有一個的電話不一致，不主動建議，但仍然可以選。
+  expect(await ok('GET', url('splits'))).toEqual([{ table: '訂單', by: '客戶編號', fields: ['客戶名稱', '等級'] }])
+
+  const preview = await ok('POST', url('tables', '訂單', 'split', 'preview'), byCode)
+  expect(preview).toEqual({
+    rows: 6, groups: 2, link: '客戶名稱', orphans: 1, lost: 2, filled: 1, merged: ['c01、C01'],
+    differing: { 名稱: 2, 客戶名稱: 0, 電話: 1, 等級: 0, 金額: 2 },
+    conflicts: [{ by: 'C01', field: '電話', choices: [{ value: '02-1', count: 2 }, { value: '02-9', count: 1 }] }],
+    samples: [['C01', '山海', '02-1', '重要'], ['C02', '日日', '02-2', '一般']],
+  })
+  const before = await query('訂單')
+  const split = (body: object) => send('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', ...body })
+  expect((await split({})).body.error).toContain('2 處')
+  expect((await tables()).map((t) => t.name)).toEqual(['訂單'])
+  expect(await ok('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', acceptLoss: 2 })).toEqual({ name: '客戶' })
+
+  const customers = await query('客戶')
+  expect(customers.rows.map((r) => [r.values['客戶編號'], r.values['客戶名稱'], r.values['電話'], r.values['等級']])).toEqual([['C01', '山海', '02-1', '重要'], ['C02', '日日', '02-2', '一般']])
+  const t = await meta('訂單')
+  expect(t.fields.map((f) => [f.name, f.kind, !!f.lookup])).toEqual([
+    ['id', 'number', false], ['名稱', 'text', false], ['金額', 'number', false], ['客戶名稱', 'link', false],
+    ['客戶編號', 'text', true], ['電話', 'text', true], ['等級', 'select', true]])
+  expect(t.layout.order).toEqual(['id', '名稱', '客戶編號', '客戶名稱', '電話', '等級', '金額'])
+  const after = await query('訂單')
+  const shown = (p: RowPage) => p.rows.map((r) => [r.values['客戶編號'], r.labels['客戶名稱'] ?? r.values['客戶名稱'], r.values['電話'], r.values['等級'], r.values['金額']])
+  expect(shown(before)[5]).toEqual(shown(after)[5])
+  expect(shown(after)[2]).toEqual(['C01', '山海', '02-1', '重要', '30'])
+  expect(shown(after)[6]).toEqual([null, null, null, null, '70'])
+
+  // 檢視照樣能用，表單改成挑客戶。
+  expect((await query('訂單', { filters: t.views[0]!.config.filters })).total).toBe(4)
+  expect((await query('訂單', { filters: [{ field: '客戶名稱', op: 'isNot', value: '山海' }] })).total).toBe(4)
+  expect(t.views[1]!.config.form).toEqual({ intro: '', fields: ['名稱', '客戶名稱', '金額'], required: ['客戶名稱'] })
+  // 改一次，每一筆都跟著變；同一個客戶不會登記兩次。
+  await change('客戶', { update: [{ id: customers.rows[0]!.id!, values: { 電話: '03-3' } }] })
+  expect((await query('訂單', { search: '03-3' })).total).toBe(4)
+  expect((await send('POST', url('tables', '客戶', 'rows'), { values: { 客戶編號: 'c02' } })).status).toBe(409)
+  expect(await ok('GET', url('splits'))).toEqual([])
+})
+
+test('拆開 enum、複選、日期與必填的欄位時，型別與必填都保留', async () => {
+  await pool.query(`set search_path to ${SCHEMA}; create type level as enum ('低', '高');
+    create table loans (id int primary key, room varchar(20) not null, level level, seats int, tags text[], opened date, note text);
+    insert into loans values (1, 'A', '高', 5, '{x,y}', '2026-01-02', 'n1'), (2, 'A', '高', 5, null, '2026-01-02', 'n2'), (3, 'B', '低', 8, '{z}', null, 'n3'); reset search_path`)
+  await ok('POST', url('tables', 'loans', 'split'), { by: 'room', fields: ['level', 'seats', 'opened'], name: 'rooms' })
+  const { rows } = await pool.query(`select column_name as c, data_type as t, is_nullable as n from information_schema.columns where table_schema = '${SCHEMA}' and table_name in ('rooms', 'loans') order by table_name, ordinal_position`)
+  expect(rows.map((r) => `${r.c} ${r.t} ${r.n}`)).toEqual(['id integer NO', 'tags ARRAY YES', 'note text YES', 'room bigint NO', 'id bigint NO', 'room text YES', 'level USER-DEFINED YES', 'seats integer YES', 'opened date YES'])
+  expect((await query('loans')).rows.map((r) => [r.labels['room'], r.values['level'], r.values['seats'], r.values['opened']])).toEqual([['A', '高', 5, '2026-01-02'], ['A', '高', 5, '2026-01-02'], ['B', '低', 8, null]])
+  expect((await send('POST', url('tables', 'rooms', 'changes'), { remove: ['1'] })).status).toBe(409)
+})
+
+test('拆開後會壞掉或露出內容時先擋下，全部不動', async () => {
+  await orders()
+  const split = async (body: object = {}, cookie = owner) => (await send('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', acceptLoss: 9, ...body }, cookie)).body.error
+  expect(await split({ by: '金額' })).toContain('不能用來拆')
+  expect(await split({ fields: ['id'] })).toContain('不能搬')
+  expect(await split({ name: '訂單' })).toContain('同名')
+
+  const board = await ok('POST', url('tables', '訂單', 'views'), { kind: 'kanban', name: '看板', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '等級' } })
+  expect(await split({ by: '等級', fields: [] })).toContain('「看板」')
+  await ok('DELETE', url('views', board.id))
+  await ok('PUT', url('tables', '訂單', 'formulas'), { name: '兩倍', formula: { first: '金額', steps: [{ op: '*', number: '2' }] } })
+  expect(await split({ fields: ['金額'] })).toContain('「兩倍」')
+
+  await table('出貨', { name: '訂單', kind: 'link', linkTable: '訂單' })
+  await ok('PUT', url('tables', '出貨', 'fields', '訂單', 'lookups'), { fields: ['電話'] })
+  expect(await split()).toContain('「出貨」')
+  await ok('PUT', url('tables', '出貨', 'fields', '訂單', 'lookups'), { fields: [] })
+  await pool.query(`alter table ${SCHEMA}."訂單" add constraint c check ("電話" <> 'x')`)
+  expect(await split()).toContain('限制條件')
+  await pool.query(`alter table ${SCHEMA}."訂單" drop constraint c`)
+
+  const people: Record<string, { cookie: string; id: string }> = {}
+  for (const [who, access] of [['sam', 'view'], ['sid', 'edit'], ['sue', 'create']] as const) {
+    const cookie = await signUp(`${who}@example.com`)
+    await ok('POST', url('members'), { email: `${who}@example.com`, access })
+    people[who] = { cookie, id: (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === `${who}@example.com`).userId }
+  }
+  const limit = (who: string, body: object) => ok('PUT', url('members', people[who]!.id, 'limits', '訂單'), { match: 'all', filters: [], ...body })
+  await limit('sam', { filters: [{ field: '等級', op: 'is', value: '重要' }] })
+  expect(await split()).toContain('sam@example.com')
+  expect((await tables()).map((t) => t.name)).toEqual(['出貨', '訂單'])
+
+  // 看不到訂單的人，也看不到從訂單拆出來的客戶。
+  await limit('sam', { hidden: true })
+  for (const who of ['sid', 'sue']) expect(await split({}, people[who]!.cookie)).toBeTruthy()
+  expect(await split()).toBeUndefined()
+  expect((await tables(people.sam!.cookie)).map((t) => t.name)).toEqual(['出貨'])
+  expect((await tables(people.sid!.cookie)).map((t) => [t.name, t.can.update])).toEqual([['出貨', true], ['客戶', true], ['訂單', true]])
+  const { members } = await ok('GET', url('members'))
+  expect(members.find((m: { userId: string }) => m.userId === people.sam!.id).limits).toMatchObject([{ table: '客戶', hidden: true, active: true }, { table: '訂單', hidden: true, active: true }])
+
+  // 能建立新表的同事可以拆自己的表，也負責管理拆出來的那一張。
+  const sue = people.sue!.cookie
+  await ok('POST', url('tables'), { name: '借用', fields: [{ name: '設備', kind: 'text' }, { name: '地點', kind: 'text' }] }, sue)
+  for (const 設備 of ['相機', '相機', '投影機']) await ok('POST', url('tables', '借用', 'rows'), { values: { 設備, 地點: '三樓' } }, sue)
+  await ok('POST', url('tables', '借用', 'split'), { by: '設備', fields: ['地點'], name: '設備' }, sue)
+  const mine = (await tables(sue)).filter((t) => t.can.alter).map((t) => t.name)
+  expect(mine).toEqual(['借用', '設備'])
+  for (const { id } of Object.values(people)) await ok('DELETE', url('members', id))
+})

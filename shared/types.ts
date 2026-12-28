@@ -340,6 +340,36 @@ export interface CompareResult {
   exactOnly: boolean
 }
 
+/** 可以跟著搬到新表的欄位；連結與算出來的不行。 */
+export const canSplit = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && f.kind !== 'other'
+/** 可以用來代表新表每一筆的欄位，例如客戶名稱。 */
+export const canSplitBy = (f: Field) => canSplit(f) && (f.kind === 'text' || f.kind === 'select')
+
+/** 把一直重複的內容搬到新的表：by 相同的算同一筆，fields 跟著搬過去。 */
+export interface Split { by: string; fields: string[] }
+export interface SplitSuggestion extends Split { table: string }
+export interface SplitPreview {
+  /** 有填 by 的筆數，以及會變成新表的幾筆。 */
+  rows: number
+  groups: number
+  /** 原本的表用哪一欄連過去；那一欄顯示新表的名稱欄位。 */
+  link: string
+  /** 每個可以搬的欄位，有幾組的內容前後不一致。 */
+  differing: Record<string, number>
+  /** 選到的欄位裡內容不一致的，choices 的第一個是會留下的。 */
+  conflicts: { by: string; field: string; choices: { value: string; count: number }[] }[]
+  /** 沒有填 by、卻填了其他選到的欄位的筆數；這些內容搬不過去。 */
+  orphans: number
+  /** 會消失的內容有幾處：不一致的加上搬不過去的。 */
+  lost: number
+  /** 原本空白、會補上內容的格數。 */
+  filled: number
+  /** 只差大小寫或前後空白、會合併成一筆的，例如「ABC、abc」。 */
+  merged: string[]
+  /** 新表的前幾筆，依 by 與 fields 的順序。 */
+  samples: (string | null)[][]
+}
+
 /** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
 export const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
 
@@ -387,7 +417,8 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   select: ['is', 'isNot', 'empty', 'notEmpty'],
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
   person: ['isMe', 'is', 'isNot', 'empty', 'notEmpty'],
-  link: ['contains', 'notContains', 'empty', 'notEmpty'],
+  // 用對方的名稱比對，不是編號。
+  link: ['contains', 'notContains', 'is', 'isNot', 'empty', 'notEmpty'],
   links: ['contains', 'notContains', 'empty', 'notEmpty'],
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
 }

@@ -160,6 +160,12 @@ export class Meta {
     for (const { user, limit } of to === null ? [] : await this.limits(table)) await this.saveLimit(table, user, { ...limit, filters: swap(limit.filters) })
   }
 
+  /** 拆成另一張表之後，表單改問連結的那一欄，搬走的欄位不再問。 */
+  async splitForms(table: string, by: string, link: string, moved: string[]) {
+    const names = (fields: string[]) => [...new Set(fields.map((f) => (f === by ? link : f)))].filter((f) => f === link || !moved.includes(f))
+    await this.#eachView(table, (c) => (c.form ? { ...c, form: { ...c.form, fields: names(c.form.fields), required: names(c.form.required) } } : c))
+  }
+
   /** 換了類型之後，舊的篩選條件多半不再適用，直接移除。 */
   async dropFilters(table: string, field: string) {
     await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field)))

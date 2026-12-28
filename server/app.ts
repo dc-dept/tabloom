@@ -5,7 +5,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { canArrange, MAX_CHANGES, ruleFields } from '../shared/types.ts'
-import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Split, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
@@ -22,6 +22,7 @@ import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } 
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
+import { previewSplit, splitTable, suggestSplits } from './split.ts'
 import { ensureSettings } from './settings.ts'
 import { Trash, tableOid } from './trash.ts'
 
@@ -519,6 +520,30 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const table = cat.table(req.params.table)
       await schemaOps.dropField(tx, cat, table, cat.field(table, req.params.field))
       return {}
+    }))
+
+  // ---- 把重複的內容拆成另一張表 ----
+
+  app.get<Params>('/api/databases/:db/splits', async (req) => {
+    const { target, cat, access } = await load(req)
+    return access === 'view' || access === 'edit' ? [] : suggestSplits(target, cat)
+  })
+
+  const split = { by: name, fields: list(name, 200) }
+  app.post<{ Params: TableParams; Body: Split }>('/api/databases/:db/tables/:table/split/preview', { schema: { body: object(split, ['by', 'fields']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return previewSplit(target, cat, own(req, cat), req.body)
+  })
+
+  // 看得到原本那張表的人才看得到新的表，所以不必另外選 hiddenFrom。
+  app.post<{ Params: TableParams; Body: Split & { name: string; acceptLoss?: number } }>('/api/databases/:db/tables/:table/split',
+    { schema: { body: object({ ...split, name, acceptLoss: { type: 'integer', minimum: 0 } }, ['by', 'fields', 'name']) } },
+    (req) => create(req, (mine) => {
+      const table = own(req, mine)
+      for (const f of [req.body.by, ...req.body.fields]) mine.field(table, f)
+    }, async (tx, cat) => {
+      const created = await splitTable(tx, cat, cat.table(req.params.table), req.body, req.body.name, req.body.acceptLoss ?? 0)
+      return { result: { name: created }, name: created }
     }))
 
   // ---- 避免重複與撞期 ----
