@@ -70,7 +70,10 @@ export function Timeline(props: LayoutProps) {
   // 先試著一次看到全部；擠到看不清楚時，才改成要左右捲的比例。
   const label = phone ? 104 : 190
   const fit = Math.min(34, (room - label - 4) / days)
-  const zoom = chosen ?? (fit >= 9 ? 0 : between(first, last) <= 45 ? 1 : between(first, last) <= 300 ? 2 : 3)
+  // 只在剛打開時決定一次：旁邊打開一筆資料時，圖不會自己換比例。
+  const opened = useRef<number | null>(null)
+  if (opened.current === null && page && room) opened.current = fit >= 9 ? 0 : between(first, last) <= 45 ? 1 : between(first, last) <= 300 ? 2 : 3
+  const zoom = chosen ?? opened.current ?? 0
   const width = zoom ? ZOOMS[zoom]![1] : Math.max(2, fit)
   const x = (day: string) => between(origin, day) * width
 

@@ -94,7 +94,7 @@ async function addRepairs(call: Parameters<NonNullable<Task['before']>>[0]) {
   const rows = Array.from({ length: 84 }, (_, i) => {
     const month = 1 + (i * 7) % 12, place = places[[0, 0, 2, 0, 1, 2, 3][i % 7]!]!
     return [`${things[(i * 5) % 6]}維修 ${String(i + 1).padStart(3, '0')}`, place, month === 12 ? ['待處理', '維修中'][Math.floor(i / 12) % 2]! : ['已完成', '已完成', '已完成', '已完成', '報廢'][i % 5]!,
-      String(month === 8 ? 18000 + i * 90 : 1200 + ((i * 1370) % 7300)), `2026-${String(month).padStart(2, '0')}-${String(1 + (i * 3) % 27).padStart(2, '0')}`, String(1 + (i * 3) % 5)]
+      String(month === 8 ? 18000 + i * 90 : 1200 + ((i * 1370) % 7300)), `2026-${String(month).padStart(2, '0')}-${String(1 + (i * 3) % 27).padStart(2, '0')}`, month === 12 ? '' : String(1 + (i * 3) % 5)]
   })
   await call('POST', '/import', { name: '維修紀錄', fields: ['項目', '地點', '狀態', '費用', '報修日', '滿意度'], kinds: ['text', 'select', 'select', 'number', 'date', 'number'], rows, check: false, timeZone: 'Asia/Taipei' })
   const tools = Array.from({ length: 26 }, (_, i) => [`${['電子秤', '溫度計', '壓力表', '示波器', '卡尺'][i % 5]} ${String(i + 1).padStart(2, '0')}`, ['林小姐', '陳先生', '黃小姐'][i % 3]!,

@@ -184,10 +184,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 做維修月報(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('報告', { exact: true })); await p.click('建立報告')
-    await p.click('＋ 放進數字、圖或清單')
-    await p.choose(p.page.locator('.tile-new select').last(), 'sum:費用'); await p.click('放進來')
-    await p.click(p.page.locator('.tile-lists').getByText('還沒修好的'))
-    await p.click('＋ 用「維修紀錄」畫一張新的圖'); await p.click('每月費用'); await p.click('建立圖表')
+    // 建好就有費用加總、每月費用的圖和存好的清單，不必一個一個放。
+    await expect.poll(() => p.page.locator('.tile').count()).toBe(4)
     // 圖放在清單前面，旁邊沒有別的圖就佔滿整排。
     await p.page.locator('.tiles > [data-wide=true]:first-child .chart').waitFor()
     await p.click('列印或存成 PDF')
@@ -953,4 +951,33 @@ test('上色只標一格時換標籤的顏色，按錯可以復原；建好圖�
     await page.context().close()
     await world.close()
   }
+})
+
+test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_000 }, async () => {
+  const task = TASKS.find((t) => t.id === '做維修月報')!
+  const world = await newWorld()
+  try {
+    await task.before!(world.call)
+    const p = new Person(await world.open(browser))
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('報告', { exact: true }))
+    await p.click('順便畫一張「每月費用」的圖'); await p.click('建立報告')
+    await p.click('＋ 放進數字、圖或清單')
+    const picker = p.page.locator('.tile-picker'), tiles = p.page.locator('.tile:not(.tile-empty)')
+    await expect.poll(() => tiles.count()).toBe(3)
+    // 連續按不會互相蓋掉。
+    await picker.getByText('還沒修好的：總共幾筆').click()
+    await picker.locator('.tile-lists').getByText('專案的全部資料').click()
+    await p.choose(picker.locator('.tile-new select').first(), '專案'); await p.click('放進來')
+    await p.page.getByLabel('說明', { exact: true }).fill('八月換了冷氣')
+    await p.click(picker.getByText('＋ 用「維修紀錄」畫一張新的圖')); await p.click('建立圖表')
+    await expect.poll(() => tiles.count()).toBe(7)
+    await expect.poll(async () => (await tiles.count()) === 7 && p.page.locator('.tile .chart').count()).toBe(1)
+    await p.page.waitForTimeout(500)
+    await p.page.reload()
+    await expect.poll(() => tiles.count()).toBe(7)
+    expect(await p.page.getByLabel('說明', { exact: true }).inputValue()).toBe('八月換了冷氣')
+    await p.click(p.page.getByRole('button', { name: '「還沒修好的」的選項' }).first()); await p.click('從這一頁拿掉')
+    await expect.poll(() => tiles.count()).toBe(6)
+  } finally { await world.close() }
 })

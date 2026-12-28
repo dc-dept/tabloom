@@ -13,11 +13,12 @@ import { MenuItem, Popover } from './ui.tsx'
 const ON_SCREEN = 8, ON_PAPER = 200
 
 /** 這張表新增報告時先放什麼：有幾筆、需要注意的，以及已經畫好的圖。 */
-export const starterTiles = (table: Table): Tile[] => [
+export const starterTiles = (table: Table, sum?: Tile['total']): Tile[] => [
   { table: table.name },
+  ...(sum ? [{ table: table.name, total: sum }] : []),
   ...table.views.filter((v) => v.config.remind).map((v) => ({ table: table.name, view: v.id })),
   ...table.views.filter((v) => v.kind === 'chart').map((v) => ({ table: table.name, view: v.id })),
-  ...table.views.filter((v) => v.config.remind).slice(0, 1).map((v) => ({ table: table.name, view: v.id, list: true })),
+  ...table.views.filter((v) => v.kind === 'grid').toSorted((a, b) => Number(!!b.config.remind) - Number(!!a.config.remind)).slice(0, 1).map((v) => ({ table: table.name, view: v.id, list: true })),
 ]
 
 /** 新的圖放在清單前面：先看到圖，再看細節。 */
@@ -170,6 +171,8 @@ function ListTile({ table, view, limit, onVisit }: { table: Table; view?: View; 
   const order = view?.config.order ?? table.layout.order ?? []
   const rank = (name: string) => { const i = order.indexOf(name); return i < 0 ? Infinity : i }
   const fields = table.fields.filter((f) => !config.hidden.includes(f.name) && !f.primaryKey).toSorted((a, b) => (rank(a.name) === rank(b.name) ? 0 : rank(a.name) - rank(b.name))).slice(0, 6)
+  // 列出來的每一筆都沒填的欄位，放進報告只是空白。
+  const shown = page ? fields.filter((f) => f.name === table.labelField || page.rows.some((r) => ![null, undefined, ''].includes(r.values[f.name] as null))) : fields
   const open = () => onVisit(table.name, view?.id)
   const loading = !page || page.rows.length < Math.min(page.total, limit)
   return (
@@ -178,10 +181,10 @@ function ListTile({ table, view, limit, onVisit }: { table: Table; view?: View; 
       {error && <p className="error" role="alert">{error}</p>}
       {page && page.total > 0 && (
         <table>
-          <thead><tr>{fields.map((f) => <th key={f.name} data-kind={f.kind}>{f.name}</th>)}</tr></thead>
+          <thead><tr>{shown.map((f) => <th key={f.name} data-kind={f.kind} data-main={f.name === table.labelField || undefined}>{f.name}</th>)}</tr></thead>
           <tbody>{page.rows.slice(0, limit).map((row, i) => {
             const painted = paintRow(row)
-            return <tr key={row.id ?? i} onClick={open}>{fields.map((f) => { const { base, chip } = cellPaint(f, row, painted); return <td key={f.name} data-kind={f.kind} {...tint(base)}><Cell field={f} row={row} terms={[]} due={false} mark={chip} /></td> })}</tr>
+            return <tr key={row.id ?? i} onClick={open}>{shown.map((f) => { const { base, chip } = cellPaint(f, row, painted); return <td key={f.name} data-kind={f.kind} {...tint(base)}><Cell field={f} row={row} terms={[]} due={false} mark={chip} /></td> })}</tr>
           })}</tbody>
         </table>
       )}
@@ -216,7 +219,7 @@ function Picker({ table, tables, tiles, onToggle, onNewChart }: { table: Table; 
   )
   const views = (kind: string) => sorted.flatMap((t) => t.views.filter((v) => v.kind === kind).map((v) => [t, v] as const))
   const charts = views('chart').map(([t, v]) => box(t, v)), saved = views('grid')
-  const there = tiles.some((x) => x.table === of && x.view === undefined && JSON.stringify(x.total) === JSON.stringify(total))
+  const there = tiles.some((x) => x.table === of && x.view === undefined && !x.list && JSON.stringify(x.total) === JSON.stringify(total))
   return (
     <>
       <strong>圖表</strong>

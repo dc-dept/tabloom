@@ -335,11 +335,16 @@ function Upright(props: PlotProps & { line: boolean }) {
   const y = (v: number) => top + (1 - (v - low) / (high - low)) * (height - top - bottom)
   const thick = Math.min(24, band * 0.7)
   const widest = Math.max(...slots.map((s) => widthOf(s.name)))
-  const every = Math.max(1, Math.ceil(Math.min(widest + 10, 110) / band))
+  // 窄的時候（例如印在紙上）月份只在第一格和一月寫年份，才放得下每個月。
+  const monthly = widest + 10 > band && slots.every((s) => /^\d{4}\/\d\d$/.test(s.name))
+  const brief = (s: Slot, n: number) => (!monthly ? s.name : n === 0 || s.name.endsWith('/01') ? s.name : `${Number(s.name.slice(5))}月`)
+  const every = monthly && band >= 46 ? 1 : Math.max(1, Math.ceil(Math.min(widest + 10, 110) / band))
   // 每一根上面的數字放得下才寫。
   // 放不下時至少寫出最高的那一根，那通常就是要找的答案。
   const top1 = slots.reduce((a, b) => ((b.total ?? 0) > (a.total ?? 0) ? b : a), slots[0]!)
-  const capped = !line && band > Math.max(...slots.map((s) => widthOf(text(s.total)))) + 6
+  const roomy = (all: string[]) => !line && band > Math.max(...all.map(widthOf)) * 0.92 + 3
+  const full = roomy(slots.map((s) => text(s.total))), capped = full || roomy(slots.map((s) => tick(s.total ?? 0)))
+  const cap = (s: Slot) => (full || !capped ? text(s.total) : tick(s.total ?? 0))
   return (
     <div ref={ref}>
       <div style={{ overflowX: inner > width ? 'auto' : undefined }}>
@@ -359,8 +364,8 @@ function Upright(props: PlotProps & { line: boolean }) {
                       return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                         d={blockPath(x(n) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), p.i === last.up && p.to > p.from ? 'top' : p.i === last.down && p.to < p.from ? 'bottom' : null)} />
                     })}
-                  {(capped || (!line && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(text(s.total)) / 2), inner - widthOf(text(s.total)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{text(s.total)}</text>}
-                  {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
+                  {(capped || (!line && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
+                  {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
                 </g>
               )
             })}
