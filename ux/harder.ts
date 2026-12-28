@@ -106,6 +106,12 @@ const owned = {
 const leaver = '林雅婷', heir = '陳冠宇'
 const handed = [...owned.設備保管.rows.filter((r) => r[2] === leaver), ...owned.合約追蹤.rows.filter((r) => r[1] === leaver), ...owned.公文追蹤.rows.filter((r) => r[2] === leaver && r[3] === '辦理中')].length
 
+/** 年底盤點：掃描器掃到的編號有的重複、有的是小寫，還有兩個清冊上沒有。 */
+const register = Array.from({ length: 64 }, (_, i) => [`FA-${1001 + i}`, ['筆記型電腦', '辦公椅', '投影機', '碎紙機'][i % 4]!, ['總務', '業務', '研發', '品保'][Math.floor(i / 3) % 4]!, `${1 + (i % 5)} 樓`])
+const lost = [6, 19, 20, 38, 57]
+const strays = ['FA-0977', 'FA-2003']
+const scanned = [...register.filter((_, i) => !lost.includes(i)).map((a, i) => (i % 11 === 3 ? a[0]!.toLowerCase() : a[0]!)), register[2]![0]!, register[30]![0]!, ...strays].map((_, i, all) => all[(i * 23) % all.length]!)
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -342,6 +348,18 @@ export const HARDER: Task[] = [
       const has = (n: string, q: number, who?: string) => rows.some((r) => r.n === n && Number(r.q) === q && (!who || r.who === who))
       const mask = leftOf('口罩') - 4, toner = leftOf('碳粉匣') + 12
       return first(unless(has('口罩', -4, '林小安'), '口罩領 4 個沒有登記對'), unless(has('原子筆', -2, '林小安'), '原子筆領 2 支沒有登記對'), unless(has('碳粉匣', 12), '碳粉匣進 12 支沒有登記對'), unless(rows.length === 3, `今天有 ${rows.length} 筆，應該是 3 筆`), unless(says(s.answer, mask) && says(s.answer, toner), `口罩剩 ${mask}，碳粉匣剩 ${toner}`))
+    },
+  },
+  {
+    id: '難題：年底盤點',
+    goal: `年底盤點。「資產清冊」是帳上的 ${register.length} 件，你拿掃描器走了一圈，掃到的編號已經複製好了（一行一個，直接貼上就行）。(1) 讓「資產清冊」每一件都看得出這次盤點的結果：掃到的寫「已盤到」，沒掃到的寫「未盤到」。(2) 主管要一份沒盤到的清單，下載成 Excel。做完在 done 後面寫：沒盤到幾件，以及掃到了、清冊上卻沒有的是哪幾個編號。`,
+    clipboard: scanned.join('\n'),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '資產清冊', fields: ['資產編號', '名稱', '保管單位', '放置地點'], kinds: ['text', 'text', 'select', 'text'], rows: register }) },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select * from public."資產清冊"`)
+      const wrong = register.filter((a, i) => { const r = rows.find((x) => x['資產編號'] === a[0]); return !r || !Object.entries(r).some(([n, v]) => n !== '名稱' && v === (lost.includes(i) ? '未盤到' : '已盤到')) })
+      return first(unless(!wrong.length, `有 ${wrong.length} 件的盤點結果不對，例如 ${wrong.slice(0, 3).map((a) => a[0]).join('、')}`), unless(rows.length === register.length, `清冊變成 ${rows.length} 件`), unless(s.downloads.length, '沒有下載'), unless(says(s.answer, lost.length) && strays.every((x) => s.answer.includes(x)), `沒盤到 ${lost.length} 件，清冊上沒有 ${strays.join('、')}`))
     },
   },
   {
