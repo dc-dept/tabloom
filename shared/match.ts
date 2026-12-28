@@ -126,7 +126,7 @@ interface TableHints { table: Table; seen: (column: number, field: string) => nu
 /** 寫得完整的日期，或沒寫年份的「3/5」。 */
 const NEAR_DATE = /^\d{4}-\d\d-\d\d|^\d{1,2}[/月]\d{1,2}日?([ T]\d{1,2}:\d\d)?$/
 const TYPED = ['number', 'date', 'datetime', 'checkbox']
-const PERSON = /^[王李張劉陳楊黃趙吳周徐孫馬朱胡郭何高林羅鄭梁謝宋唐許韓馮鄧曹彭曾蕭田董袁潘于蔣蔡余杜葉程蘇魏呂丁任沈姚盧姜崔鍾譚陸汪范金石廖賈夏韋方白鄒孟熊秦邱江尹薛閻雷侯龍史陶黎賀顧毛郝龔邵萬錢覃武戴莫孔湯溫康施洪柯翁游涂簡巫連古柳倪駱紀童歐花凌阮鄔卓藍詹賴章饒葛祝甘](?!先生|小姐)[\u4e00-\u9fff]{1,2}$/
+const PERSON = /^[王李張劉陳楊黃趙吳周徐孫馬朱胡郭何高林羅鄭梁謝宋唐許韓馮鄧曹彭曾蕭田董袁潘于蔣蔡余杜葉程蘇魏呂丁任沈姚盧姜崔鍾譚陸汪范金石廖賈夏韋方白鄒孟熊秦邱江尹薛閻雷侯龍史陶黎賀顧毛郝龔邵萬錢覃武戴莫孔湯溫康施洪柯翁游涂簡巫連古柳倪駱紀童歐花凌阮鄔卓藍詹賴章饒葛祝甘][\u4e00-\u9fff]{1,2}$/
 /** 「A-0012」和「B-7」的樣子不同，「0900-000-123」和名字更不同。 */
 const shape = (v: string) => (EMAIL.test(v) ? '@' : /^\(?09[\d-]{8,10}$/.test(v) ? '手機' : /^(?=.*[-()#]|\d{9})\(?0\d[\d() -]{6,}(#\d+)?$/.test(v) ? '市話' : PERSON.test(v) ? '人' : v.trim().replace(/\d+/g, '9').replace(/[A-Za-z]+/g, 'A').replace(/[^\x00-\x7f]+/g, (s) => (s.length < 2 ? '' : s.length < 4 ? '名' : '字')).replace(/\s+/g, ''))
 /** 每一格的樣子，有多少比例在這個欄位出現過；不知道時是 null。 */
@@ -242,9 +242,13 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
   const placed = map.flatMap((name, i) => (name ? [fields.findIndex((f) => f.name === name) - i] : []))
   if (placed.length && new Set(placed).size === 1) {
     const line = columns.map((_, i) => fields[placed[0]! + i])
+    /** 兩旁都對上了，這一欄和現在的內容又都是一般的文字：寫法不同也算。 */
+    const words = (list: string[]) => list.length > 0 && list.every((v) => /[\u4e00-\u9fff]/.test(v) && !/\d/.test(v))
+    const between = (i: number, f: Field) => !TYPED.includes(f.kind) && !f.options?.length && lookAt(columns[i]!).guess === 'text' && words(lookAt(columns[i]!).filled) && words(samples(f.name).filter(Boolean))
+      && line.every((g, j) => j === i || g && map[j] === g.name) && placed.length > 1
     // 每一欄都照順序，才用順序來猜數字和日期。
     const whole = (placed.length === fields.length - 1 || placed.length * 2 >= line.length) && line.every((f, i) => f && (map[i] === f.name || natural(i, f)))
-    for (const [i, f] of line.entries()) if (map[i] === null && f && !map.includes(f.name) && natural(i, f) && (TYPED.includes(f.kind) ? whole && (only(f) || line.length === fields.length) : line.length === fields.length || !swaps(i, f))) map[i] = f.name
+    for (const [i, f] of line.entries()) if (map[i] === null && f && !map.includes(f.name) && (natural(i, f) || between(i, f)) && (TYPED.includes(f.kind) ? whole && (only(f) || line.length === fields.length) : line.length === fields.length || !swaps(i, f))) map[i] = f.name
     alone()
   }
   return map
