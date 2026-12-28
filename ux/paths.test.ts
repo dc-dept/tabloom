@@ -3073,7 +3073,6 @@ test('收回條：打錯一個字、多寫幾個字、同名的，問過才算',
     // 先用篩選貼名單的人，也走得到核對；名字是一行一個。
     await page.getByRole('button', { name: '篩選' }).click()
     await page.locator('.field-choices button', { hasText: '姓名' }).click()
-    await page.getByLabel('條件', { exact: true }).selectOption('oneOf')
     await page.locator('.against input').focus()
     await page.evaluate((text) => { const data = new DataTransfer(); data.setData('text', text); document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })) }, task.clipboard!)
     await page.getByRole('button', { name: /個裡面誰沒找到/ }).click()

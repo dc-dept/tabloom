@@ -22,6 +22,9 @@ export function repeating({ fields, can, primaryKey }: Table, by?: string | null
 /** 續約從原本的到期日接下去；保養與校驗從做好的那天算起。 */
 export const fromOriginal = ({ next, last }: { next: Field; last?: Field }) => !last && /到期|有效期|續約|換證|expir/i.test(next.name)
 
+/** 合約、證照這類到期就要續的，沒設提醒、也沒寫週期，一樣會排下一次。 */
+export const renews = (table: Table, plan: { next: Field; last?: Field }) => fromOriginal(plan) && /合約|契約|租賃|租約|保險|證照|執照|憑證|授權|訂閱|網域|會員|續約|換證/.test([table.name, ...table.fields.map((f) => f.name)].join(' '))
+
 /** 按鈕上的字；合約、證照是更新，不是做完。 */
 export const doneText = (table: Table, by?: string | null) => {
   const plan = repeating(table, by)

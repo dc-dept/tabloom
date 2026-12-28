@@ -242,7 +242,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const [choices, setChoices] = useState<Record<number, Choice | undefined>>({})
   const [addOptions, setAddOptions] = useState(true)
   const [addNames, setAddNames] = useState(true)
-  const [moving, setMoving] = useState(false)
+  // 整份名單裡大多沒變時，先只列出有變動的。
+  const [only, setMoving] = useState<boolean | null>(null)
   const [all, setAll] = useState(false)
   const [failed, setFailed] = useState('')
 
@@ -353,6 +354,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`, drop && gone.length > 0 && `刪除 ${gone.length.toLocaleString()} 筆`].filter(Boolean).join('、')
   const edited = fields.flatMap((f, c) => { const n = plans.filter((p) => p.state === 'update' && p.changes.includes(c)).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
   const same = plans.filter((p) => p.state === 'same').length
+  const moving = only ?? (plans.length > 10 && same * 2 > plans.length && same < plans.length)
   const visible = plans.flatMap((p, i) => (moving && p.state === 'same' ? [] : [i]))
   const shown = visible.filter((i, n) => all || n < SHOWN || plans[i]!.state === 'ask')
 
