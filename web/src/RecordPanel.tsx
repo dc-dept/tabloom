@@ -68,7 +68,7 @@ export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave,
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
                       setDraft({ ...draft, [f.name]: v })
-                      if (f.kind === 'link') setLabels({ ...labels, [f.name]: label ?? null })
+                      if (f.linkTable) setLabels({ ...labels, [f.name]: label ?? null })
                     }} />}
             </div>
           )

@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { flushSync } from 'react-dom'
 import { parseCsv, toTsv } from '../../shared/csv.ts'
 import { splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
-import { copyText, display, fieldIcon, fieldText, rowTitle, totalLabel, totalText } from './format.ts'
+import { copyText, display, fieldIcon, fieldText, linkedNames, rowTitle, totalLabel, totalText } from './format.ts'
 import { Chip, Found, isComposing, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -43,7 +43,7 @@ type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | nul
 
 const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210 }
 /** 有清單或日曆可以挑選的類型，選到格子時顯示 ▾。 */
-const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'date', 'datetime']
+const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', 'date', 'datetime']
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
@@ -75,6 +75,14 @@ export function Grid({ table, fields, page, terms, groupBy, onToggleGroup, arran
 
   // 編輯中的那一筆若已不在畫面上（換頁、篩選），結束編輯。
   useEffect(() => { setEdit(null); setSel(null) }, [table.name, offset])
+  // 剛新增的欄位可能在畫面外，捲過去才看得出已經加好了。
+  const known = useRef({ table: table.name, names: fields.map((f) => f.name) })
+  useEffect(() => {
+    const was = known.current
+    known.current = { table: table.name, names: fields.map((f) => f.name) }
+    const added = was.table === table.name && fields.length > was.names.length ? fields.filter((f) => !was.names.includes(f.name)).at(-1) : undefined
+    if (added) grid.current?.querySelector(`th[data-field="${CSS.escape(added.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [table.name, fields])
   // 空的表格直接把游標放好，可以馬上打字。
   useEffect(() => { if (!rows.length && canAppend && document.activeElement === document.body) grid.current?.focus() }, [])
   useEffect(() => {
@@ -95,7 +103,7 @@ export function Grid({ table, fields, page, terms, groupBy, onToggleGroup, arran
     if (field.readonly || !(row ? canEdit : canAppend)) { if (row && !replace) onOpen(row); return }
     if (field.kind === 'checkbox') return save(at, row, row?.values[field.name] !== true)
     // 選單保留原本的值，只打字搜尋而沒有挑選時才不會被清掉。
-    const keep = !replace || ['select', 'multi', 'person', 'link'].includes(field.kind)
+    const keep = !replace || ['select', 'multi', 'person', 'link', 'links'].includes(field.kind)
     setEdit({ ...at, row, value: keep ? row?.values[field.name] ?? null : '', label: row?.labels[field.name] })
   }
 
@@ -339,7 +347,7 @@ export function Grid({ table, fields, page, terms, groupBy, onToggleGroup, arran
                 onBlur={(e) => { if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.row, edit.value, edit.label); setEdit(null) } }}
                 onKeyDown={(e) => {
                   if (isComposing(e)) return
-                  if (e.key === 'Escape') { e.preventDefault(); finish(f.kind === 'multi') }
+                  if (e.key === 'Escape') { e.preventDefault(); finish(f.kind === 'multi' || f.kind === 'links') }
                   else if (e.key === 'Tab') { e.preventDefault(); finish(true, 0, e.shiftKey ? -1 : 1) }
                   else if (e.key === 'Enter' && !(f.kind === 'longtext' && e.shiftKey)) { e.preventDefault(); finish(true, 1) }
                 }}>
@@ -448,6 +456,7 @@ function Cell({ field, row, terms }: { field: Field; row: Row; terms: string[] }
   if (!text) return null
   if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} terms={terms} />
   if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} terms={terms} />)}</span>
+  if (field.kind === 'links') return <span className="chips">{linkedNames(field, row).map((name, i) => <span className="linked" key={i}><Found text={name} terms={terms} /></span>)}</span>
   if (field.kind === 'link') return <span className="linked"><Found text={text} terms={terms} /></span>
   return <span className="ellipsis"><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }

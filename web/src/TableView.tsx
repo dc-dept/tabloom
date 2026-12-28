@@ -328,7 +328,7 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
               {shared && '這樣的畫面要常用嗎？'}
               {shared && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => setDraft(null), (e: Error) => setError(e.message))}>儲存檢視</button>}
               {shared && <button className="link" onClick={() => setModal({ type: 'newView' })}>存成一個檢視</button>}
-              <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>還原</button>
+              <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>放棄這些調整</button>
             </span>
           )}
         </div>

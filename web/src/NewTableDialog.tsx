@@ -25,7 +25,7 @@ export function NewTableDialog({ tables, onClose, onCreate }: {
   const kindOf = (f: Draft) => f.kind ?? kindFromName(f.name.trim())
   const { error, busy, run } = useAction(() => onCreate(name, named.map((f) => {
     const kind = kindOf(f)
-    return { name: f.name, kind, ...((kind === 'select' || kind === 'multi') && { options: f.options.map((o) => o.name) }), ...(kind === 'link' && { linkTable: f.linkTable }) }
+    return { name: f.name, kind, ...((kind === 'select' || kind === 'multi') && { options: f.options.map((o) => o.name) }), ...((kind === 'link' || kind === 'links') && { linkTable: f.linkTable }) }
   })), onClose)
   const set = (i: number, patch: Partial<Draft>) => setFields(fields.with(i, { ...fields[i]!, ...patch }))
   const focus = (i: number) => {
@@ -49,12 +49,12 @@ export function NewTableDialog({ tables, onClose, onCreate }: {
                 <input className="field-name" aria-label={`欄位 ${i + 1}`} placeholder={EXAMPLES[i] ?? '欄位名稱'} value={f.name} onChange={(e) => set(i, { name: e.target.value })}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); if (f.name.trim()) focus(i + 1) } }} />
                 <select aria-label={`欄位 ${i + 1} 的類型`} value={kindOf(f)} onChange={(e) => set(i, { kind: e.target.value as EditableKind })}>
-                  {KINDS.map((k) => <option key={k} value={k} disabled={k === 'link' && !linkable.length}>{KIND_LABEL[k]}</option>)}
+                  {KINDS.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KIND_LABEL[k]}</option>)}
                 </select>
                 <button type="button" className="icon" aria-label={`移除欄位 ${i + 1}`} onClick={() => setFields(fields.toSpliced(i, 1))}>✕</button>
               </div>
               {['select', 'multi'].includes(kindOf(f)) && <OptionsEditor options={f.options} onChange={(options) => set(i, { options })} />}
-              {kindOf(f) === 'link' && (
+              {['link', 'links'].includes(kindOf(f)) && (
                 <label>從哪張表挑選
                   <select value={f.linkTable} onChange={(e) => set(i, { linkTable: e.target.value })}>{linkable.map((t) => <option key={t.name}>{t.name}</option>)}</select>
                 </label>

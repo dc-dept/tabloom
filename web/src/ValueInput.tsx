@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { splitMulti, type CellValue, type Field } from '../../shared/types.ts'
+import { sortIds, splitMulti, type CellValue, type Field } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { isComposing } from './ui.tsx'
@@ -38,6 +38,8 @@ export function ValueInput({ id, field, value, label, autoFocus, onChange }: Pro
       return <SelectInput id={id} field={field} value={text} autoFocus={autoFocus} multi onChange={(v) => onChange(v || null)} />
     case 'link':
       return <LinkInput id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} onChange={onChange} />
+    case 'links':
+      return <LinkInput id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} multi onChange={onChange} />
     default:
       return <input id={id} autoFocus={autoFocus} value={text} onChange={(e) => onChange(e.target.value)} />
   }
@@ -98,8 +100,10 @@ function SelectInput({ id, field, value, autoFocus, multi, onChange }: {
   )
 }
 
-function LinkInput({ id, table, value, label, autoFocus, onChange }: {
+function LinkInput({ id, table, value, label, autoFocus, multi, onChange }: {
   id?: string; table: string; value: string; label: string | null; autoFocus?: boolean
+  /** 可以挑好幾筆；編號與名稱都用換行隔開，順序相同。 */
+  multi?: boolean
   onChange: (value: CellValue, label?: string | null) => void
 }) {
   const api = useApi()
@@ -107,6 +111,8 @@ function LinkInput({ id, table, value, label, autoFocus, onChange }: {
   const [choices, setChoices] = useState<Choice[] | null>(null)
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
+  // 打開時已經挑好的排在最前面；挑選途中不重新排列，免得按錯。
+  const [opened] = useState<Choice[]>(() => (multi ? splitMulti(value).map((v, i) => ({ id: v, label: splitMulti(label)[i] || null })) : []))
 
   useEffect(() => {
     if (!open) return
@@ -119,6 +125,20 @@ function LinkInput({ id, table, value, label, autoFocus, onChange }: {
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, open, search, table])
 
+  if (multi) {
+    const names = splitMulti(label)
+    const picked: Choice[] = splitMulti(value).map((v, i) => ({ id: v, label: names[i] || null }))
+    const save = (next: Choice[]) => {
+      const ids = sortIds(next.map((c) => c.id))
+      onChange(ids.join('\n') || null, ids.map((v) => next.find((c) => c.id === v)!.label ?? '').join('\n'))
+    }
+    const isPicked = (c: Choice) => picked.some((p) => p.id === c.id)
+    return (
+      <Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
+        onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={error || '沒有符合的資料'} clear={value ? '清除' : null} create={null}
+        onPick={(c) => save(!c ? [] : isPicked(c) ? picked.filter((p) => p.id !== c.id) : [...picked, c])} />
+    )
+  }
   return (
     <Picker id={id} autoFocus={autoFocus} placeholder={`搜尋「${table}」`} text={value ? label || `#${value}` : ''} search={search} onSearch={setSearch}
       onOpen={setOpen} choices={choices} empty={error || '沒有符合的資料'} clear={value ? '清除連結' : null} create={null}
@@ -138,6 +158,9 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
   const [active, setActive] = useState(0)
   const [error, setError] = useState('')
   const box = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  // 靠近畫面底部時，清單會被切掉。
+  useEffect(() => { if (open) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
   const setOpen = (o: boolean) => { setOpenState(o); onOpen?.(o) }
   const items = choices ?? []
   const at = Math.min(active, items.length - 1 + (create ? 1 : 0))
@@ -157,7 +180,7 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
         }} />
       <span className="arrow" aria-hidden>▾</span>
       {open && (
-        <ul className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
+        <ul ref={list} className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
           {error && <li className="hint error">{error}</li>}
           {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
           {items.map((c, i) => <li key={c.id} aria-selected={i === at} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}

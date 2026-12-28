@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import type { CellValue, HistoryEntry, Row, Table } from '../shared/types.ts'
+import { splitMulti, type CellValue, type HistoryEntry, type Row, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { getRow, labelOf } from './rows.ts'
@@ -12,6 +12,13 @@ const DAYS = 365
 export interface Entry { id: string; action: HistoryEntry['action']; was?: string; before?: Row; after?: Row }
 
 interface Change { attnum: number; before: CellValue; after: CellValue }
+
+/** 欄位的編號，改名後不變。連到好幾筆的欄位沒有自己的編號，用配對表格的，並加上負號。 */
+async function fieldKeys(db: Db, cat: Catalog, table: Table) {
+  const names = await columnNames(db, cat.ref(table))
+  for (const f of table.fields) if (f.via) names.set(-await tableOid(db, cat, f.via.table), f.name)
+  return names
+}
 
 /**
  * 誰在什麼時候改了什麼。只包含經過 tabloom 的修改，內容加密保存。
@@ -33,7 +40,7 @@ export class RowHistory {
   async save(tx: pg.PoolClient, cat: Catalog, table: Table, entries: Entry[], owner: Owner): Promise<string[]> {
     if (!entries.length) return []
     const oid = await tableOid(tx, cat, table)
-    const attnums = new Map([...await columnNames(tx, cat.ref(table))].map(([attnum, name]) => [name, attnum]))
+    const attnums = new Map([...await fieldKeys(tx, cat, table)].map(([attnum, name]) => [name, attnum]))
     const fields = table.fields.filter((f) => !f.readonly)
     const kept = entries.flatMap(({ id, action, was, before, after }) => {
       const changes: Change[] = action !== 'update' ? [] : fields
@@ -65,7 +72,7 @@ export class RowHistory {
          from tabloom.history h join tabloom.users u on u.id = h.user_id
         where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 order by h.id desc limit 100`,
       [database, await tableOid(target, cat, table), id])
-    const names = await columnNames(target, cat.ref(table))
+    const names = await fieldKeys(target, cat, table)
     const entries = rows.flatMap(({ payload, ...entry }): HistoryEntry[] => {
       const changes = this.#open(payload, database).flatMap(({ attnum, before, after }) => {
         const field = table.fields.find((f) => f.name === names.get(attnum))
@@ -76,13 +83,13 @@ export class RowHistory {
 
     // 連結對象的名稱用讀取者的權限現查，不保存。
     for (const f of table.fields) {
-      const linked = f.kind === 'link' ? cat.tables.find((t) => t.name === f.linkTable) : undefined
+      const linked = f.kind === 'link' || f.via ? cat.tables.find((t) => t.name === f.linkTable) : undefined
       const changes = linked ? entries.flatMap((e) => e.changes.filter((c) => c.field === f.name)) : []
       if (!changes.length) continue
       const pk = quote(linked!.primaryKey!)
       const { rows: found } = await target.query<{ id: string; label: string | null }>(
         `select l.${pk}::text as id, ${labelOf(linked!, 'l')} as label from ${cat.ref(linked!)} l where l.${pk}::text = any($1)`,
-        [changes.flatMap((c) => [c.before, c.after]).filter((v) => v !== null).map(String)])
+        [changes.flatMap((c) => [c.before, c.after]).filter((v) => v !== null).flatMap((v) => (f.via ? splitMulti(v) : String(v)))])
       const labels = Object.fromEntries(found.map((r) => [r.id, r.label]))
       for (const c of changes) c.labels = labels
     }

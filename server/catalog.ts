@@ -51,7 +51,10 @@ const COLUMNS = `
          pg_has_role(c.relowner, 'usage') as can_alter,
          -- 要能讀到整筆才存得完整；連帶刪除的其他資料與多欄位的連結則無法一起保留。
          has_table_privilege(c.oid, 'select') and has_table_privilege(c.oid, 'insert') and not exists (
-           select from pg_constraint r where r.confrelid = c.oid and r.contype = 'f' and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
+           select from pg_constraint r where r.confrelid = c.oid and r.contype = 'f'
+              -- tabloom 自己的配對會一起保留。
+              and not exists (select from pg_class j where j.oid = r.conrelid and j.relnamespace = c.relnamespace and j.relname = any($2) and has_table_privilege(j.oid, 'select'))
+              and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
               -- 連過來的資料有些看不到，就沒辦法把連結接回去。
               or exists (select from pg_policy p where p.polrelid = r.conrelid and not p.polpermissive
                           and (select oid from pg_roles where rolname = current_user) = any(p.polroles)))
@@ -130,8 +133,9 @@ function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): 
 }
 
 async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> {
-  const { rows } = await db.query<ColumnRow>(COLUMNS, [schema])
   const saved = await meta.fields()
+  const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, via: f.options.via }] : [])))
+  const { rows } = await db.query<ColumnRow>(COLUMNS, [schema, pairings.map((p) => p.via)])
   const views = await meta.views()
   const people = [...saved.values()].some((t) => [...t.values()].some((f) => f.kind === 'person')) ? await meta.people() : []
 
@@ -171,6 +175,15 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     table.fields.push(field)
     if (!table.labelField && (kind === 'text' || kind === 'longtext')) table.labelField = field.name
   }
+  // 連到好幾筆的欄位：配對的表格只用來存放，不另外列出來。
+  for (const { table: name, name: field, via } of pairings) {
+    const table = tables.get(name)
+    const [from, to] = rows.filter((c) => c.table_name === via)
+    if (!table?.primaryKey || from?.link_table !== name || !to?.link_table || !primaryKeys.has(to.link_table) || table.fields.some((f) => f.name === field)) continue
+    table.fields.push({ name: field, kind: 'links', pgType: 'text', primaryKey: false, required: false, linkTable: to.link_table, via: { table: via, from: from.field_name!, to: to.field_name! },
+      readonly: !(from.can_insert && from.can_delete) || !(table.can.insert || table.can.update) })
+  }
+  for (const { table, name, via } of pairings) if (tables.get(table)?.fields.some((f) => f.name === name && f.via)) tables.delete(via)
   // 帶出來與統計的欄位放在最後。對方的欄位不在了、沒有權限，或名稱被別的程式用掉時就不顯示。
   const borrowed = [...tables.values()].flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
     if (table.fields.some((f) => f.name === name)) return []
@@ -185,10 +198,10 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     if (extra.kind !== 'lookup') return []
     const link = table.fields.find((f) => f.name === extra.options.link)
     const from = tables.get(link?.linkTable ?? '')?.fields.find((f) => f.name === extra.options.field)
-    if (!from || !canLookUp(from)) return []
+    if (link?.kind !== 'link' || !from || !canLookUp(from)) return []
     const { kind, pgType, options, fixedOptions } = from
     return [{ table, field: { name, pgType, primaryKey: false, readonly: true, required: false, lookup: extra.options,
-      ...(kind === 'link' ? { kind: 'text' as const } : { kind, ...(options && { options, fixedOptions }) }) } satisfies Field }]
+      ...(kind === 'link' || kind === 'links' ? { kind: 'text' as const } : { kind, ...(options && { options, fixedOptions }) }) } satisfies Field }]
   }))
   for (const { table, field } of borrowed) table.fields.push(field)
   const { rows: rules } = await db.query<RuleRow>(RULES, [schema])

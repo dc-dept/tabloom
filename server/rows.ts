@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { OPS, opNeedsValue, searchTerms, splitMulti, totalsFor, type Backlink, type CellValue, type Clock, type Field, type Filter, type Group, type GroupPath, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { OPS, opNeedsValue, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type Clock, type Field, type Filter, type Group, type GroupPath, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -20,24 +20,42 @@ export function labelOf(target: Table, alias: string) {
   return `${alias}.${quote(target.labelField ?? target.primaryKey!)}::text`
 }
 
+/** 連到的每一筆，依編號排列；只包含看得到的。pick 是要取出的內容，對方是 l。 */
+function linksExpr(cat: Catalog, f: Field, row: string, pick: (id: string) => string, separator: string) {
+  const { table, from, to } = f.via!
+  const target = cat.table(f.linkTable!)
+  const id = `l.${quote(target.primaryKey!)}`
+  const order = ['text', 'longtext'].includes(cat.field(target, target.primaryKey!).kind) ? `${id} collate "C"` : id
+  return `(select string_agg(${pick(`${id}::text`)}, ${separator} order by ${order}) from ${cat.ref(table)} j join ${cat.ref(target)} l on ${id} = j.${quote(to)} where j.${quote(from)} = ${row})`
+}
+const linkNames = (cat: Catalog, table: Table, f: Field, row: string, separator: string) =>
+  linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => `coalesce(nullif(replace(${labelOf(cat.table(f.linkTable!), 'l')}, E'\\n', ' '), ''), '#' || ${id})`, separator)
+
+/** source 的資料（在 SQL 裡叫 alias）有沒有用這個欄位連到 id。 */
+const linksTo = (cat: Catalog, source: Table, link: Field, alias: string, id: string) => (link.via
+  ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${id})`
+  : `${alias}.${quote(link.name)} = ${id}`)
+
 /** 欄位的內容；帶出來的欄位現查對方的資料，所以看不看得到由對方表格的權限決定。 */
-function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
+export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
     const { total } = f.rollup
     const inner = total && `k.${quote(total.field)}`
     const value = !total ? 'count(*)::numeric' : total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
-    return `(select ${value} from ${cat.ref(source)} k where k.${quote(f.rollup.link)} = ${row}.${quote(table.primaryKey!)})`
+    return `(select ${value} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)})`
   }
+  if (f.via) return linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => id, `E'\\n'`)
   if (!f.lookup) return `${row}.${quote(f.name)}`
   const target = cat.table(cat.field(table, f.lookup.link).linkTable!)
   const field = cat.field(target, f.lookup.field)
-  const value = field.kind === 'link' ? textExpr(cat, target, field, 'k') : `k.${quote(field.name)}`
+  const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, 'k') : `k.${quote(field.name)}`
   return `(select ${value} from ${cat.ref(target)} k where k.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
 }
 
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
 export function textExpr(cat: Catalog, table: Table, f: Field, row = 'r') {
+  if (f.via) return linkNames(cat, table, f, row, `'、'`)
   const col = valueExpr(cat, table, f, row)
   if (f.kind === 'multi') return `array_to_string(${col}, '、')`
   if (f.kind !== 'link') return `${col}::text`
@@ -95,7 +113,7 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
 }
 
 function sortExpr(cat: Catalog, table: Table, f: Field, params: Params) {
-  return ['link', 'multi', 'other'].includes(f.kind) ? textExpr(cat, table, f)
+  return ['link', 'links', 'multi', 'other'].includes(f.kind) ? textExpr(cat, table, f)
     : f.kind === 'select' && !f.fixedOptions ? `array_position(${params.add(f.options)}::text[], ${valueExpr(cat, table, f)}::text)`
     : valueExpr(cat, table, f)
 }
@@ -131,7 +149,7 @@ function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
 }
 
 function selectList(cat: Catalog, table: Table) {
-  const links = table.fields.filter((f) => f.kind === 'link')
+  const links = table.fields.filter((f) => f.kind === 'link' || f.via)
   const columns = [
     table.primaryKey ? `r.${quote(table.primaryKey)}::text` : 'null',
     ...table.fields.map((f) => {
@@ -140,7 +158,7 @@ function selectList(cat: Catalog, table: Table) {
       if (f.kind === 'datetime') return `to_json(${col}) #>> '{}'`
       return f.kind === 'other' || f.kind === 'link' ? `${col}::text` : col
     }),
-    ...links.map((f) => textExpr(cat, table, f)),
+    ...links.map((f) => (f.via ? linkNames(cat, table, f, 'r', `E'\\n'`) : textExpr(cat, table, f))),
   ]
   const toRow = (cells: any[]): Row => {
     const values: Row['values'] = Object.create(null)
@@ -341,11 +359,30 @@ export async function getRows(db: Db, cat: Catalog, table: Table, ids: string[])
   return ids.flatMap((id) => found.get(id) ?? [])
 }
 
+/** 換成連到這幾筆。看不到的連結保持原樣，因為修改的人不知道它們存在。 */
+async function saveLinks(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>) {
+  for (const [name, value] of Object.entries(values)) {
+    const f = cat.field(table, name)
+    if (!f.via) continue
+    const target = cat.table(f.linkTable!)
+    const pk = quote(target.primaryKey!)
+    const [via, from, to] = [cat.ref(f.via.table), quote(f.via.from), quote(f.via.to)]
+    const params = [id, sortIds(splitMulti(value))]
+    const wanted = `any($2::text[]::${cat.field(target, target.primaryKey!).pgType}[])`
+    const { rows: [r] } = await db.query<{ n: number }>(`select count(*)::int as n from ${cat.ref(target)} l where l.${pk} = ${wanted.replace('$2', '$1')}`, [params[1]])
+    if (r!.n !== params[1]!.length) throw new UserError(`「${name}」要連結的資料有些已經不存在，請重新挑選。`, 409)
+    await db.query(`delete from ${via} j using ${cat.ref(target)} l where j.${from} = $1 and l.${pk} = j.${to} and not l.${pk} = ${wanted}`, params)
+    await db.query(`insert into ${via} (${from}, ${to}) select r.${quote(table.primaryKey!)}, l.${pk} from ${cat.ref(table)} r, ${cat.ref(target)} l
+      where r.${quote(table.primaryKey!)} = $1 and l.${pk} = ${wanted} on conflict do nothing`, params)
+  }
+}
+
 /** 檢查並整理要寫入的值；型別本身交給 PostgreSQL 檢查。 */
 function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) {
-  return Object.entries(values).map(([name, raw]) => {
+  return Object.entries(values).flatMap(([name, raw]) => {
     const f = cat.field(table, name)
     if (f.readonly) throw new UserError(`「${name}」由資料庫自動產生，不能修改。`)
+    if (f.via) return []
     const isText = f.kind === 'text' || f.kind === 'longtext'
     const value = raw === '' && !isText ? null : raw
     if ((f.kind === 'select' || f.kind === 'person') && value !== null && !f.options!.includes(String(value))) {
@@ -373,18 +410,24 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
     : 'default values'
   const { rows } = await db.query<{ id: string }>(
     `insert into ${cat.ref(table)} ${body} returning ${quote(pk)}::text as id`, cells.map((c) => c.value))
+  await saveLinks(db, cat, table, rows[0]!.id, values)
   return getRow(db, cat, table, rows[0]!.id)
 }
 
 export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<Row> {
   const pk = writable(table)
   const cells = prepare(cat, table, values)
-  if (!cells.length) return getRow(db, cat, table, id)
+  if (!cells.length) {
+    if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
+    await saveLinks(db, cat, table, id, values)
+    return getRow(db, cat, table, id)
+  }
   const { rows } = await db.query<{ id: string }>(
     `update ${cat.ref(table)} set ${cells.map((c, i) => `${c.column} = ${c.param(i + 2)}`).join(', ')}
       where ${quote(pk)} = $1 returning ${quote(pk)}::text as id`,
     [id, ...cells.map((c) => c.value)])
   if (!rows[0]) throw new UserError('這筆資料已經被刪除。', 404)
+  await saveLinks(db, cat, table, rows[0].id, values)
   return getRow(db, cat, table, rows[0].id)
 }
 
@@ -406,7 +449,7 @@ export async function backlinks(db: Db, cat: Catalog, table: Table, id: string):
     if (!source.primaryKey) continue
     const { rows } = await db.query<{ id: string; label: string | null; total: string }>(
       `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total
-         from ${cat.ref(source)} l where l.${quote(field.name)} = $1 order by l.${quote(source.primaryKey)} limit 20`, [id])
+         from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} limit 20`, [id])
     result.push({
       table: source.name, field: field.name, total: Number(rows[0]?.total ?? 0),
       rows: rows.map((r) => ({ id: r.id, label: r.label })),

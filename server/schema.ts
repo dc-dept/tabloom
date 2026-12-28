@@ -6,7 +6,7 @@ import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
 import { checkUnlimited, renameLimitValues } from './limits.ts'
 
-const PG_TYPE: Record<Exclude<EditableKind, 'link'>, string> = {
+const PG_TYPE: Record<Exclude<EditableKind, 'link' | 'links'>, string> = {
   text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text',
   number: 'numeric', checkbox: 'boolean', date: 'date', datetime: 'timestamptz',
 }
@@ -41,9 +41,8 @@ export function checkFree(table: Table, name: string) {
 
 export async function renameField(db: Db, cat: Catalog, table: Table, field: Field, name: string) {
   checkFree(table, name)
-  await db.query(`alter table ${cat.ref(table)} rename column ${quote(field.name)} to ${quote(name)}`)
-  await cat.meta.saveField(table.name, field.name, 'text')
-  await cat.meta.rewriteViews(table.name, field.name, name)
+  if (!field.via) await db.query(`alter table ${cat.ref(table)} rename column ${quote(field.name)} to ${quote(name)}`)
+  await cat.meta.renameField(table.name, field.name, name)
   for (const { table: source, field: shown } of lookupsOf(cat, table, field)) {
     await cat.meta.saveComputed(source.name, shown.name, { kind: 'lookup', options: { ...shown.lookup!, field: name } })
   }
@@ -67,10 +66,7 @@ export async function saveRollup(cat: Catalog, table: Table, was: Field | null, 
   if (was && !was.rollup) throw new UserError(`「${was.name}」不是統計的欄位。`)
   if (name !== was?.name) {
     checkFree(table, name)
-    if (was) {
-      await cat.meta.saveField(table.name, was.name, 'text')
-      await cat.meta.rewriteViews(table.name, was.name, name)
-    }
+    if (was) await cat.meta.renameField(table.name, was.name, name)
   }
   const kindOf = (r: Rollup) => (r.total ? cat.field(cat.table(r.table), r.total.field).kind : 'number')
   if (was && kindOf(was.rollup!) !== kindOf(rollup)) await cat.meta.dropFilters(table.name, name)
@@ -133,6 +129,7 @@ export async function dropTable(db: Db, cat: Catalog, table: Table) {
     const list = links.map((l) => `「${l.table.name}」的「${l.field.name}」`).join('、')
     throw new UserError(`還有欄位連到這張表：${list}。請先刪除這些欄位。`, 409)
   }
+  for (const f of table.fields) if (f.via) await db.query(`drop table ${cat.ref(f.via.table)}`)
   await db.query(`drop table ${cat.ref(table)}`)
   for (const r of rollupsOf(cat, table)) if (r.table !== table.name) await forgetBorrowed(cat, r.table, r.name)
   await cat.meta.forgetTable(table.name)
@@ -140,12 +137,37 @@ export async function dropTable(db: Db, cat: Catalog, table: Table) {
 
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
 
+/** 太長時 PostgreSQL 會自己截斷，可能剩下半個中文字或變成同名。 */
+function fit(name: string, bytes = 63) {
+  while (Buffer.byteLength(name) > bytes) name = name.slice(0, -1)
+  return name
+}
+
+/** 連到好幾筆：用標準的配對表格存放，兩邊任一筆刪除時配對跟著消失。 */
+async function addLinks(db: Db, cat: Catalog, table: Table, name: string, target: Table) {
+  checkCanAlter(table)
+  if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，不能建立連結。`)
+  const { rows: used } = await db.query<{ name: string }>('select relname as name from pg_class where relnamespace = $1::regnamespace', [quote(cat.schema)])
+  const base = fit(`${table.name}的${name}`, 58)
+  let via = base
+  for (let i = 2; used.some((r) => r.name === via); i++) via = `${base} ${i}`
+  const column = (name: string, to: Table) => `${quote(name)} ${cat.field(to, to.primaryKey!).pgType} not null references ${cat.ref(to)} (${quote(to.primaryKey!)}) on delete cascade on update cascade`
+  const [from, to] = [table.name, target.name === table.name ? fit(`連到的${target.name}`) : target.name]
+  await db.query(`create table ${cat.ref(via)} (${column(from, table)}, ${column(to, target)}, primary key (${quote(from)}, ${quote(to)}))`)
+  await db.query(`create index on ${cat.ref(via)} (${quote(to)})`)
+  await cat.meta.saveComputed(table.name, name, { kind: 'links', options: { via } })
+}
+
 export async function addField(db: Db, cat: Catalog, table: Table, spec: NewField) {
   const name = checkName(spec.name, '欄位')
   checkFree(table, name)
-  if (spec.kind === 'link') {
+  if (spec.kind === 'link' || spec.kind === 'links') {
     const target = cat.table(spec.linkTable ?? '')
     if (!target.primaryKey) throw new UserError(`「${target.name}」沒有單一欄位的主鍵，不能建立連結。`)
+    if (spec.kind === 'links') {
+      await addLinks(db, cat, table, name, target)
+      return name
+    }
     const { pgType } = cat.field(target, target.primaryKey)
     // 刪除對方資料時，這裡變成空白，不會連帶刪除整筆。
     await db.query(`alter table ${cat.ref(table)} add column ${quote(name)} ${pgType}
@@ -166,7 +188,7 @@ export async function dropField(db: Db, cat: Catalog, table: Table, field: Field
   }
   checkUnused(table, field.name)
   await checkUnlimited(cat, table, field.name)
-  await db.query(`alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
+  await db.query(field.via ? `drop table ${cat.ref(field.via.table)}` : `alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
   await cat.meta.saveField(table.name, field.name, 'text')
   await cat.meta.rewriteViews(table.name, field.name, null)
   for (const f of table.fields.filter((f) => f.lookup?.link === field.name)) await forgetBorrowed(cat, table.name, f.name)
@@ -196,7 +218,7 @@ export async function previewConversion(db: Db, cat: Catalog, table: Table, fiel
      )
      select count(*) as total, count(*) filter (where failed) as failing,
             (select array_agg(v) from (select distinct left(v, 40) as v from bad where failed limit 5) s) as samples
-       from bad`, [PG_TYPE[to as Exclude<EditableKind, 'link'>]])
+       from bad`, [PG_TYPE[to as Exclude<EditableKind, 'link' | 'links'>]])
   const r = rows[0]!
   return { total: Number(r.total), failing: Number(r.failing), samples: r.samples ?? [] }
 }
@@ -213,6 +235,13 @@ export interface FieldChange {
 export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table, field: Field, change: FieldChange) {
   if (field.formula) throw new UserError('這個欄位是算出來的，請改它的算式。')
   if (isBorrowed(field)) throw new UserError('這個欄位的內容來自別張表，請到那張表修改。')
+  if (field.via) {
+    checkCanAlter(table)
+    if (change.kind && change.kind !== 'links') checkConversion(table, field, change.kind)
+    const name = checkName(change.name ?? field.name, '欄位')
+    if (name !== field.name) await renameField(db, cat, table, field, name)
+    return name
+  }
   const col = quote(field.name)
   const ref = cat.ref(table)
   const kind = change.kind ?? field.kind
@@ -221,7 +250,7 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
     checkConversion(table, field, kind)
     checkUnused(table, field.name)
     await checkUnlimited(cat, table, field.name)
-    const to = kind as Exclude<EditableKind, 'link'>
+    const to = kind as Exclude<EditableKind, 'link' | 'links'>
     // 先鎖表再預檢，確保檢查過的資料就是要轉換的資料。
     await db.query(`lock table ${ref} in access exclusive mode`)
     const { failing } = await previewConversion(db, cat, table, field, to)

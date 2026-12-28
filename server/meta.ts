@@ -6,9 +6,11 @@ const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig 
   ({ ...c, filters, ...(filters.length < c.filters.length && { remind: undefined }) })
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
-export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'longtext' | 'select' | 'multi' | 'person'
+export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'longtext' | 'select' | 'multi' | 'person'
 
-export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup' | 'rollup'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup } | { kind: 'rollup'; options: Rollup }
+export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup' | 'rollup' | 'links'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup } | { kind: 'rollup'; options: Rollup }
+  /** via 是存放配對的表格。 */
+  | { kind: 'links'; options: { via: string } }
 
 /**
  * 某個資料庫在 tabloom 裡的額外設定：欄位的顯示方式與檢視。
@@ -77,6 +79,12 @@ export class Meta {
       await this.#db.query('insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, $4, $5)',
         [this.#database, table, field, kind, JSON.stringify(options)])
     }
+  }
+
+  async renameField(table: string, from: string, to: string) {
+    await this.saveField(table, to, 'text')
+    await this.#db.query('update tabloom.fields set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
+    await this.rewriteViews(table, from, to)
   }
 
   async saveComputed(table: string, field: string, saved: Exclude<SavedField, { options: string[] }>) {

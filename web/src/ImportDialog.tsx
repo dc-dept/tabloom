@@ -158,7 +158,7 @@ export function ImportDialog({ into, tables = [], onClose, onDone }: { into: Tab
                           <option value={SKIP}>不匯入</option>
                           {table
                             ? writable.map((f) => <option key={f.name}>{f.name}</option>)
-                            : KINDS.filter((k) => k !== 'link').map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                            : KINDS.filter((k) => k !== 'link' && k !== 'links').map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
                         </select>
                       </td>
                     </tr>

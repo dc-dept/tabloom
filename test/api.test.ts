@@ -536,7 +536,10 @@ test('從連結對象帶出內容，能搜尋、篩選、分組與匯出，改�
   const shown = async () => (await meta('借用')).fields.filter((f) => f.lookup).map((f) => [f.name, f.kind, f.readonly])
   // 名稱已經有人用時，加上從哪裡來。
   expect(await shown()).toEqual([['設備的地點', 'select', true], ['保管人', 'text', true], ['價格', 'number', true], ['可借', 'checkbox', true], ['購買日', 'date', true], ['標籤', 'multi', true], ['更新', 'datetime', true]])
-  expect((await query('借用')).rows[0]!.values).toMatchObject({ 設備的地點: '一樓', 保管人: '林小姐', 價格: '100', 可借: true, 購買日: '2026-01-02', 標籤: 'a\nb', 更新: '2026-01-02T00:00:00+00:00' })
+  const first = (await query('借用')).rows[0]!.values
+  // 時間的寫法依資料庫的時區而不同，比較的是同一個時刻。
+  expect(new Date(String(first['更新'])).toISOString()).toBe('2026-01-02T00:00:00.000Z')
+  expect(first).toMatchObject({ 設備的地點: '一樓', 保管人: '林小姐', 價格: '100', 可借: true, 購買日: '2026-01-02', 標籤: 'a\nb' })
   const found = async (q: object) => names(await query('借用', q))
   expect(await found({ search: '林 一樓' })).toEqual(['a', 'c'])
   expect(await found({ filters: [{ field: '價格', op: 'lt', value: '60' }] })).toEqual(['b'])
@@ -601,7 +604,7 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
   await ok('PUT', url('tables', '資產', 'rollups'), { name: '借出次數', was: '總天數', rollup: { table: '出借', link: '品項' } })
   expect((await query('資產')).rows[0]!.values).toMatchObject({ 借出次數: '1' })
   await ok('DELETE', url('tables', '出借', 'fields', '日數'))
-  expect((await meta('資產')).fields.map((f) => f.name)).toEqual(['id', '名稱', '次數', '最近', '借出次數'])
+  expect((await meta('資產')).fields.map((f) => f.name)).toEqual(['id', '名稱', '次數', '借出次數', '最近'])
   // 這種欄位不在 PostgreSQL 裡，要由 tabloom 擋下不能調整表格的人。
   const eve = await signUp('eve@example.com')
   await ok('POST', url('members'), { email: 'eve@example.com', access: 'edit' })
@@ -613,6 +616,103 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
 
   await ok('DELETE', url('tables', '出借'))
   expect((await meta('資產')).fields.map((f) => f.name)).toEqual(['id', '名稱'])
+})
+
+test('連到多筆：存成標準的配對表格，可以匯入、復原、統計，改名後仍然有效', async () => {
+  await table('成員')
+  const [amy, ben, carl] = [await add('成員', { 名稱: 'Amy' }), await add('成員', { 名稱: 'Ben, Jr.' }), await add('成員', { 名稱: 'Carl' })]
+  await table('專案', { name: '參與的人', kind: 'links', linkTable: '成員' })
+  const field = (await meta('專案')).fields.at(-1)!
+  expect(field).toMatchObject({ name: '參與的人', kind: 'links', linkTable: '成員', readonly: false })
+  // 存放配對的表格是標準的外鍵，但不列在畫面上。
+  expect((await tables()).map((t) => t.name).sort()).toEqual(['專案', '成員'].sort())
+  const pairs = async () => (await pool.query(`select "專案"::int as p, "成員"::int as m from ${SCHEMA}."專案的參與的人" order by 1, 2`)).rows.map((r) => [r.p, r.m])
+
+  const ids = (...rows: Row[]) => rows.map((r) => r.id).join('\n')
+  const a = await add('專案', { 名稱: 'A', 參與的人: ids(carl, amy, amy) })
+  expect(a).toMatchObject({ values: { 參與的人: ids(amy, carl) }, labels: { 參與的人: 'Amy\nCarl' } })
+  const b = await add('專案', { 名稱: 'B' })
+  expect(b.values['參與的人']).toBeNull()
+  expect((await send('POST', url('tables', '專案', 'rows'), { values: { 參與的人: '999' } })).status).toBe(409)
+
+  // 搜尋、篩選、排序與下載都用名稱。
+  expect(names(await query('專案', { search: 'carl' }))).toEqual(['A'])
+  expect(names(await query('專案', { filters: [{ field: '參與的人', op: 'empty' }] }))).toEqual(['B'])
+  expect(names(await query('專案', { filters: [{ field: '參與的人', op: 'contains', value: 'amy' }], sorts: [{ field: '參與的人', desc: false }] }))).toEqual(['A'])
+  const csv = await app.inject({ method: 'POST', url: url('tables', '專案', 'export'), headers: { host: 'localhost:3000', cookie: owner }, payload: { match: 'all', filters: [], sorts: [], search: '', fields: ['名稱', '參與的人'], timeZone: 'UTC' } })
+  expect(csv.body).toContain('A,Amy、Carl')
+
+  // 修改、復原與修改紀錄。
+  const { undo } = await change('專案', { update: [{ id: a.id!, values: { 參與的人: ids(ben) } }] })
+  expect(await pairs()).toEqual([[1, 2]])
+  const [entry] = await ok('GET', url('tables', '專案', 'rows', a.id!, 'history'))
+  expect(entry.changes).toMatchObject([{ field: '參與的人', before: ids(amy, carl), after: ids(ben), labels: { [amy.id!]: 'Amy', [ben.id!]: 'Ben, Jr.' } }])
+  await change('專案', undo!)
+  expect(await pairs()).toEqual([[1, 1], [1, 3]])
+
+  // 兩邊任一筆刪除後都能連同配對救回來。
+  for (const [name, row] of [['專案', a], ['成員', carl]] as const) {
+    const trash = await remove(name, row.id!)
+    expect(await pairs()).toEqual(name === '專案' ? [] : [[1, 1]])
+    await change(name, { restore: [trash] })
+    expect(await pairs()).toEqual([[1, 1], [1, 3]])
+  }
+
+  // 對方看得到有哪些連過來，也能統計。
+  expect(await ok('GET', url('tables', '成員', 'rows', amy.id!, 'backlinks'))).toMatchObject([{ table: '專案', field: '參與的人', total: 1, rows: [{ label: 'A' }] }])
+  await ok('PUT', url('tables', '成員', 'rollups'), { name: '專案數', rollup: { table: '專案', link: '參與的人' } })
+  expect((await query('成員')).rows.map((r) => r.values['專案數'])).toEqual(['1', '0', '1'])
+
+  // 匯入與貼上用名稱；名稱裡本來就有逗號也認得，找不到的人不會只放進一部分。
+  const file = { fields: ['名稱', '參與的人'], rows: [['C', 'Amy、Carl'], ['D', 'Ben, Jr.'], ['E', 'Amy、Zoe']], timeZone: 'UTC' }
+  expect(await ok('POST', url('tables', '專案', 'import'), { ...file, check: false, acceptLoss: 1 })).toMatchObject({ rows: 3, blanked: 1 })
+  expect((await query('專案')).rows.map((r) => r.labels['參與的人'])).toEqual(['Amy\nCarl', null, 'Amy\nCarl', 'Ben, Jr.', null])
+  const merged = await ok('POST', url('tables', '專案', 'import'), { ...file, rows: [['C', 'Carl、Amy'], ['D', 'Carl']], match: '名稱', check: false })
+  expect(merged.merge).toMatchObject({ added: 0, updated: 1, same: 1 })
+  await ok('POST', url('tables', '專案', 'paste'), { fields: ['參與的人'], ids: [b.id], rows: [['Amy']], timeZone: 'UTC' })
+  expect((await query('專案')).rows[1]!.labels['參與的人']).toBe('Amy')
+
+  await ok('PATCH', url('tables', '專案', 'fields', '參與的人'), { name: '組員' })
+  await ok('PATCH', url('tables', '專案'), { name: '案子' })
+  await ok('PATCH', url('tables', '成員'), { name: '同事' })
+  expect((await query('案子')).rows[0]!.labels['組員']).toBe('Amy\nCarl')
+  expect((await query('同事')).rows.map((r) => r.values['專案數'])).toEqual(['3', '0', '3'])
+  expect((await ok('GET', url('tables', '案子', 'rows', a.id!, 'history'))).flatMap((e: any) => e.changes)[0].field).toBe('組員')
+
+  expect((await send('DELETE', url('tables', '同事'))).body.error).toContain('「案子」的「組員」')
+  await ok('DELETE', url('tables', '案子', 'fields', '組員'))
+  expect((await meta('同事')).fields.map((f) => f.name)).toEqual(['id', '名稱'])
+  expect((await pool.query(`select from pg_tables where schemaname = '${SCHEMA}'`)).rowCount).toBe(2)
+  // 連到自己的表格，連同表格一起刪除。
+  await ok('POST', url('tables', '同事', 'fields'), { name: '搭檔', kind: 'links', linkTable: '同事' })
+  await change('同事', { update: [{ id: amy.id!, values: { 搭檔: ids(amy, ben) } }] })
+  await change('同事', { restore: [await remove('同事', amy.id!)] })
+  expect((await query('同事')).rows[0]!.labels['搭檔']).toBe('Amy\nBen, Jr.')
+  await ok('DELETE', url('tables', '同事'))
+  expect((await pool.query(`select from pg_tables where schemaname = '${SCHEMA}' and tablename <> '案子'`)).rowCount).toBe(0)
+})
+
+test('看不到的連結不會被別人的修改刪掉', async () => {
+  await table('成員')
+  const [amy, ben, carl] = [await add('成員', { 名稱: 'Amy' }), await add('成員', { 名稱: 'Ben' }), await add('成員', { 名稱: 'Carl' })]
+  await table('專案', { name: '參與的人', kind: 'links', linkTable: '成員' })
+  const a = await add('專案', { 名稱: 'A', 參與的人: `${amy.id}\n${ben.id}` })
+  const fay = await signUp('fay@example.com')
+  await ok('POST', url('members'), { email: 'fay@example.com', access: 'edit' })
+  const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'fay@example.com')
+  await ok('PUT', url('members', userId, 'limits', '成員'), { match: 'all', filters: [{ field: '名稱', op: 'isNot', value: 'Ben' }] })
+
+  const seen = async () => (await ok<RowPage>('POST', url('tables', '專案', 'query'), all, fay)).rows[0]!.labels['參與的人']
+  expect(await seen()).toBe('Amy')
+  await ok('POST', url('tables', '專案', 'changes'), { update: [{ id: a.id!, values: { 參與的人: carl.id! } }] }, fay)
+  expect(await seen()).toBe('Carl')
+  expect((await query('專案')).rows[0]!.labels['參與的人']).toBe('Ben\nCarl')
+  expect((await send('POST', url('tables', '專案', 'changes'), { update: [{ id: a.id!, values: { 參與的人: ben.id! } }] }, fay)).status).toBe(409)
+  expect((await send('PATCH', url('tables', '專案', 'fields', '參與的人'), { name: 'x' }, fay)).status).toBe(403)
+
+  await ok('PATCH', url('members', userId), { access: 'view' })
+  expect((await send('POST', url('tables', '專案', 'changes'), { update: [{ id: a.id!, values: { 參與的人: null } }] }, fay)).status).toBe(403)
+  await ok('DELETE', url('members', userId))
 })
 
 test('資料庫帳號不能建立角色時，說明原因並改用對方自己的帳號', async () => {

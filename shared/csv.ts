@@ -64,6 +64,8 @@ export const unescapeFormula = (v: string) => (v.startsWith("'") && FORMULA.test
 const TRUE = new Set(['true', 'yes', 'y', '1', '是', '✓', 'v'])
 const FALSE = new Set(['false', 'no', 'n', '0', '否', '✗', 'x'])
 
+export const splitCell = (v: string) => [...new Set(v.split(/[、,，;；\n]/).map((o) => o.trim()).filter(Boolean))]
+
 /** 認得常見寫法；不認得時原樣回傳，交給後面的檢查回報。 */
 export function normalizeCell(value: string, kind: string): string | null {
   const v = value.trim()
@@ -72,7 +74,7 @@ export function normalizeCell(value: string, kind: string): string | null {
   if (kind === 'checkbox') return TRUE.has(v.toLowerCase()) ? 'true' : FALSE.has(v.toLowerCase()) ? 'false' : v
   if (kind === 'number') return /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(v) ? v.replaceAll(',', '') : v
   // 選項之間用頓號、逗號或分號隔開都可以。
-  if (kind === 'multi') return [...new Set(unescapeFormula(v).split(/[、,，;；\n]/).map((o) => o.trim()).filter(Boolean))].join('\n') || null
+  if (kind === 'multi') return splitCell(unescapeFormula(v)).join('\n') || null
   return kind === 'person' ? v.toLowerCase() : unescapeFormula(v)
 }
 

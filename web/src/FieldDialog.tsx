@@ -92,7 +92,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
       await api.addField(table.name, {
         name, kind: kind as EditableKind,
         ...((kind === 'select' || kind === 'multi') && { options: options.map((o) => o.name) }),
-        ...(kind === 'link' && { linkTable }),
+        ...((kind === 'link' || kind === 'links') && { linkTable }),
       })
       return kind === 'link' && shown.length ? api.setLookups(table.name, name.trim(), shown) : undefined
     }
@@ -123,7 +123,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         {(kind !== 'lookup' || !via) && <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
         <label>類型
           <select value={kind === 'rollup' ? `rollup:${incoming.findIndex((i) => i.table === rollup!.table && i.link === rollup!.link)}` : kind === 'lookup' ? `lookup:${source!.link.name}` : kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value)}>
-            {!field?.rollup && kinds.map((k) => <option key={k} value={k} disabled={k === 'link' && !linkable.length}>{KIND_LABEL[k]}</option>)}
+            {!field?.rollup && kinds.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KIND_LABEL[k]}</option>)}
             {(!field || field.rollup) && incoming.map((from, i) => <option key={i} value={`rollup:${i}`}>統計「{from.table}」（{incoming.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」連過來的，` : ''}有幾筆、合計多少）</option>)}
             {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}
             {(field?.formula || (!field && formula)) && <option value="formula">自動計算（從其他欄位算出來）</option>}
@@ -131,7 +131,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         </label>
         {kind === 'rollup' && <RollupEditor from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={setRollup} />}
         {kind === 'formula' && formula && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
-        {kind === 'link' && (
+        {(kind === 'link' || kind === 'links') && (
           <label>從哪張表挑選
             <select value={linkTable} disabled={!!field} onChange={(e) => { setLinkTable(e.target.value); setShown([]) }}>
               {linkable.map((t) => <option key={t.name}>{t.name}</option>)}
