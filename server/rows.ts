@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -44,14 +44,18 @@ const linksTo = (cat: Catalog, source: Table, link: Field, alias: string, id: st
   ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${id})`
   : `${alias}.${quote(link.name)} = ${id}`)
 
+/** 統計的那個數字；連過來的資料在 SQL 裡叫 k。 */
+function rollupTotal({ total }: Rollup) {
+  if (!total) return 'count(*)::numeric'
+  const inner = `k.${quote(total.field)}`
+  return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
+}
+
 /** 欄位的內容；帶出來的欄位現查對方的資料，所以看不看得到由對方表格的權限決定。 */
 export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
-    const { total } = f.rollup
-    const inner = total && `k.${quote(total.field)}`
-    const value = !total ? 'count(*)::numeric' : total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
-    return `(select ${value} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)})`
+    return `(select ${rollupTotal(f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)})`
   }
   if (f.via) return linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => id, `E'\\n'`)
   if (!f.lookup) return `${row}.${quote(f.name)}`
@@ -69,14 +73,14 @@ export function textExpr(cat: Catalog, table: Table, f: Field, row = 'r'): strin
   return f.kind === 'link' ? linkedName(cat, f, col) : `${col}::text`
 }
 
-/** 這個欄位出現過的每一種文字，沒有重複。 */
-export function distinctText(cat: Catalog, table: Table, f: Field) {
+/** 這個欄位出現過、符合 test 的每一種文字，沒有重複。先篩再去掉重複，資料多時才快。 */
+export function distinctText(cat: Catalog, table: Table, f: Field, test: (sql: string) => string) {
   const link = f.lookup ? cat.field(table, f.lookup.link) : f.kind === 'link' ? f : null
-  if (!link) return `select distinct ${textExpr(cat, table, f)} as v from ${cat.ref(table)} r`
+  if (!link) return `select distinct ${textExpr(cat, table, f)} as v from ${cat.ref(table)} r where ${test(textExpr(cat, table, f))}`
   // 從對方那邊找，不必替每一筆資料各查一次。
   const target = cat.table(link.linkTable!)
   const text = f.lookup ? textExpr(cat, target, cat.field(target, f.lookup.field), 'm') : labelOf(target, 'm')
-  return `select distinct ${text} as v from ${cat.ref(target)} m where m.${quote(target.primaryKey!)} in (select r.${quote(link.name)} from ${cat.ref(table)} r)`
+  return `select distinct ${text} as v from ${cat.ref(target)} m where m.${quote(target.primaryKey!)} in (select r.${quote(link.name)} from ${cat.ref(table)} r) and ${test(text)}`
 }
 
 /** 連到的那一筆叫什麼；id 是它的編號。 */
@@ -271,9 +275,16 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
       joins.push(`left join ${cat.ref(target)} ${as} on ${as}.${quote(target.primaryKey!)} = r.${quote(f.name)}`)
       return labelOf(target, as)
     }
+    /** 統計的內容一次算好每一筆的，不必逐筆查。 */
+    const byRollup = (f: Field) => {
+      const source = cat.table(f.rollup!.table), link = cat.field(source, f.rollup!.link), as = `s${joins.length}`
+      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(f.rollup!)} as v from ${cat.ref(source)} k group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
+      return f.rollup!.total ? `${as}.v` : `coalesce(${as}.v, 0)`
+    }
+    const sortBy = (f: Field) => (f.kind === 'link' ? byName(f) : f.rollup && !cat.field(cat.table(f.rollup.table), f.rollup.link).via ? byRollup(f) : sortExpr(cat, table, f, params))
     const order = [
       ...levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [{ sql: field.kind === 'link' ? byName(field) : ownOrder(cat, table, field, params), desc }, { sql: key, desc }]),
-      ...q.sorts.map((s) => { const f = cat.field(table, s.field); return { sql: f.kind === 'link' ? byName(f) : sortExpr(cat, table, f, params), desc: s.desc } }),
+      ...q.sorts.map((s) => { const f = cat.field(table, s.field); return { sql: sortBy(f), desc: s.desc } }),
       ...(table.primaryKey ? [{ sql: `r.${quote(table.primaryKey)}`, desc: false }] : []),
     ].map((o, i) => ({ ...o, as: `"tabloom ${i}"`, way: direction(o.desc) }))
     const columns = table.fields.filter((f) => !f.lookup && !f.rollup && !f.via).map((f) => `r.${quote(f.name)}`)

@@ -603,6 +603,9 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
   for (const bad of [{ table: '借用', link: '天數' }, { ...via, total: { op: 'sum', field: '名稱' } }, { ...via, total: { op: 'sum', field: '借出' } }]) expect((await save('x', bad)).status).toBe(400)
   expect((await save('次數', via)).status).toBe(409)
   expect(names(await query('設備', { filters: [{ field: '次數', op: 'gt', value: '0' }], sorts: [{ field: '最近', desc: true }] }))).toEqual(['筆電'])
+  const sorted = async (field: string, desc: boolean, more = {}) => names(await query('設備', { sorts: [{ field, desc }], ...more }))
+  expect([await sorted('次數', false), await sorted('次數', true), await sorted('總天數', false), await sorted('次數', false, { limit: 1, offset: 1 })])
+    .toEqual([['投影機', '筆電'], ['筆電', '投影機'], ['筆電', '投影機'], ['筆電']])
   expect((await query('設備', { totals: { 次數: 'sum' } })).totals).toEqual({ 次數: '2' })
   await change('借用', { update: [{ id: a.id!, values: { 設備: tv.id! } }] })
   expect(await values('次數')).toEqual(['1', '1'])
@@ -675,6 +678,7 @@ test('連到多筆：存成標準的配對表格，可以匯入、復原、統�
   expect(await ok('GET', url('tables', '成員', 'rows', amy.id!, 'backlinks'))).toMatchObject([{ table: '專案', field: '參與的人', total: 1, rows: [{ label: 'A' }] }])
   await ok('PUT', url('tables', '成員', 'rollups'), { name: '專案數', rollup: { table: '專案', link: '參與的人' } })
   expect((await query('成員')).rows.map((r) => r.values['專案數'])).toEqual(['1', '0', '1'])
+  expect((await query('成員', { sorts: [{ field: '專案數', desc: false }] })).rows.map((r) => r.values['專案數'])).toEqual(['0', '1', '1'])
 
   // 匯入與貼上用名稱；名稱裡本來就有逗號也認得，找不到的人不會只放進一部分。
   const file = { fields: ['名稱', '參與的人'], rows: [['C', 'Amy、Carl'], ['D', 'Ben, Jr.'], ['E', 'Amy、Zoe']], timeZone: 'UTC' }

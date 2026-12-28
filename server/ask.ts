@@ -222,11 +222,12 @@ async function readTable(db: Db, cat: Catalog, table: Table, question: string): 
   const textual = fields.filter((f) => ['text', 'link', 'links'].includes(f.kind))
   if (textual.length) {
     const plain = plainFor(question)
+    const inside = (v: string) => `strpos(${plain('$1')}, nullif(${plain(v)}, '')) > 0`
     // 一格裡用頓號列出好幾項時（從 Excel 匯入的常是這樣），每一項分開比；listed 表示有些格子不只這一項。
     const { rows } = await db.query<{ i: number; v: string; listed: boolean }>(textual.map((f, i) =>
       `(select ${i} as i, v, bool_or(v <> cell) as listed
-          from (${distinctText(cat, table, f)}) x(cell), unnest(case when cell ~ '[、,，;；]' then array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*') else array[cell] end) v
-         where length(v) between 2 and 200 and strpos(${plain('$1')}, nullif(${plain('v')}, '')) > 0 group by v order by length(v) desc limit 20)`).join(' union all '), [question])
+          from (${distinctText(cat, table, f, (cell) => `(${inside(cell)} or ${cell} ~ '[、,，;；]')`)}) x(cell), unnest(case when cell ~ '[、,，;；]' then array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*') else array[cell] end) v
+         where length(v) between 2 and 200 and ${inside('v')} group by v order by length(v) desc limit 20)`).join(' union all '), [question])
     const named: { at: number; filter: Filter }[] = []
     for (const { i, v, listed } of rows.toSorted((a, b) => b.v.length - a.v.length || a.i - b.i)) {
       const [hit] = t.take(v.normalize('NFKC'))
@@ -278,7 +279,7 @@ async function containing(db: Db, cat: Catalog, table: Table, fields: Field[], w
   if (!re) return null
   const plain = plainFor(word)
   const { rows } = await db.query<{ i: number; v: string }>(fields.map((f, i) =>
-    `(select ${i} as i, v from (${distinctText(cat, table, f)}) x where strpos(${plain('v')}, ${plain('$1')}) > 0 limit 50)`).join(' union all '), [word])
+    `(select ${i} as i, v from (${distinctText(cat, table, f, (v) => `strpos(${plain(v)}, ${plain('$1')}) > 0`)}) x limit 50)`).join(' union all '), [word])
   for (const { i, v } of rows.sort((a, b) => a.i - b.i)) {
     const [text] = v.match(re) ?? []
     if (text) return { field: fields[i]!, text }
