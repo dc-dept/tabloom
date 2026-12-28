@@ -34,7 +34,7 @@ const titleIn = (before: string[]) => { const last = before.at(-1)?.trim(); retu
 /** 「姓名：王小明」一行一項、空一行換下一筆，或一行就是一筆。 */
 function labelled(lines: string[]): Lines | null {
   // 「📍地址」「- 書名」前面的符號不是名稱。
-  const pairOf = (l: string) => { const m = PAIR.exec(l.replace(NUMBERING, '')), name = m?.[1]!.replace(/^[\p{Extended_Pictographic}\ufe0f\s]+/u, ''); return m && name && !/^https?$/i.test(name) ? [name, m[2]!] as const : null }
+  const pairOf = (l: string) => { const m = PAIR.exec(l.replace(NUMBERING, '')), name = m?.[1]!.replace(/^[\p{Extended_Pictographic}\ufe0f\s]+/u, ''); return m && name && !/^https?$/i.test(name) && !(!m[2] && /如下$/.test(name)) ? [name, m[2]!] as const : null }
   // 「姓名：小鳳，電話：0900-444-021，地址：和平街12號」
   const inline = lines.map((l) => {
     for (const mark of [/[，,]/, SLASH, /[|｜]/, /[；;]/, /、/, /\s+/]) {
@@ -149,9 +149,9 @@ const SPACE = /(?<!\d[-/.]\d{1,2})\s+|\s+(?!\d{1,2}:\d\d)/
 const CUTS: { by: string; cut: (l: string) => string[]; mixed?: boolean; strict?: boolean }[] = [
   // 名稱寫得清清楚楚的 CSV，3,360 是兩格。
   { by: '「,」', cut: (l) => parseCsv(l, ',')[0] ?? [''], strict: true }, { by: '「<」', cut: (l) => { const m = /^(.+?)\s*[<＜]([^<>＜＞\s]+@[^<>＜＞\s]+)[>＞]\s*[;,；，]?$/.exec(l); return m ? [m[1]!, m[2]!] : [l] } },
-  { by: '「-」', cut: (l) => l.split(/\s+[-–—]+\s+/) }, { by: '「→」', cut: (l) => l.split(/\s*(?:→|⇒|->|=>)\s*/) }, { by: '「=」', cut: (l) => l.split(/\s*[=＝]\s*/) },
+  { by: '「-」', cut: (l) => l.split(/\s+[-–—]+\s+/) }, { by: '「→」', cut: (l) => l.split(/\s*(?:→|⇒|->|=>)\s*/) }, { by: '「…」', cut: (l) => l.split(/\s*(?:[.．]{3,}|…+|[·‧・]{3,}|_{3,})\s*/) }, { by: '「=」', cut: (l) => l.split(/\s*[=＝]\s*/) },
   { by: '空格與括號', mixed: true, cut: (l) => { const m = /^(.+?)\s*[（(]([^（()）]{2,})[)）]$/.exec(l); return m ? [...m[1]!.split(SPACE), m[2]!] : [l] } },
-  { by: '「-」', cut: (l) => { const c = l.split(/(?<=[^\s\d])-(?=[^\s-])/); return c.length > 2 && /[\u4e00-\u9fff]/.test(l) ? c : [l] } },
+  { by: '「-」', cut: (l) => { const c = l.split(/(?<=[^\s\d])-(?=[^\s-])/); return c.length > 1 && (c.length > 2 ? /[\u4e00-\u9fff]/.test(l) : c.every((v) => /^[\u4e00-\u9fff]+$/.test(v))) ? c : [l] } },
   { by: '「;」', cut: (l) => parseCsv(l, ';')[0] ?? [''] }, { by: '「；」', cut: (l) => l.split('；') },
   { by: '「,」', cut: (l) => (l.includes('"') ? parseCsv(l, ',')[0] ?? [''] : l.split(COMMA)) },
   { by: '「/」', cut: (l) => l.split(/\s+[/|]\s+/) }, { by: '「/」', cut: (l) => l.split(SLASH) }, { by: '「｜」', cut: (l) => l.split('｜') }, { by: '「、」', cut: (l) => l.split('、') },
@@ -187,7 +187,7 @@ function delimited(lines: string[]): Lines | null {
     // 最後面的備註有的寫、有的沒寫。
     const more = [usual - 1, usual + 1].filter((k) => k > 1 && (counts.get(k) ?? 0) > 1).sort((a, b) => counts.get(b)! - counts.get(a)!)[0]
     for (const sizes of more && !mixed ? [[usual], [Math.min(usual, more), Math.max(usual, more)]] : [[usual]]) {
-      const width = sizes.at(-1)!, fits = (i: number) => sizes.includes(split[i]!.length) && (items === 0 || bare === plain || marked[i] || i === headLine && split[i]!.length === width)
+      const width = sizes.at(-1)!, fits = (i: number) => !/^#+\s/.test(plain[i]!) && sizes.includes(split[i]!.length) && (items === 0 || bare === plain || marked[i] || i === headLine && split[i]!.length === width)
       const all = split.flatMap((_, i) => (fits(i) ? [i] : []))
       // 「大家好，今天 10:30 截止」剛好也分成一樣多格。
       const polite = (i: number) => by.includes('空格') && GREETING.test(plain[i]!.replace(/(?<=\d),(?=\d{3})/g, '')) && !all.slice(1, -1).some((k) => GREETING.test(plain[k]!))
@@ -204,6 +204,8 @@ function delimited(lines: string[]): Lines | null {
         if (!kept0.has(next) && next >= 0 && !(split[at[0]!]!.filter((v) => FIELD.test(v)).length * 2 >= split[at[0]!]!.length) && !(items > 0 && marked[at[0]!])) at.shift()
       }
       if (sizes.length > 1 && at.filter((i) => split[i]!.length === width).length < 2) continue
+      // 「週五唱歌，要去的+1」是大家跟著 +1 的那一句。
+      if (by === '數量' && at.length > 3 && /[，,、]|的$/.test(split[at[0]!]![0]!) && at.slice(1).every((i) => !/[，,、]|的$/.test(split[i]![0]!))) at.shift()
       const n = at.length, kept = new Set(at)
       if (n < (width > 2 && n === written && most > 1 ? 2 : 3) || n * 2 < written) continue
       const first = at[0]!, last = at.at(-1)!
@@ -227,10 +229,12 @@ function delimited(lines: string[]): Lines | null {
       // 有編號的兩格，或分了組、「葷」「素」一再出現的兩格。
       const few = width === 2 && n > 3 && columns[1]!.length === n - 1 && new Set(columns[1]).size * 2 <= n
       const all2 = bare !== plain && at.every((i) => marked[i] || i === headLine)
-      const listed = all2 && (!/空格/.test(by) || width === 2 && new Set(full.map((r) => r[1])).size < n) || width === 2 && (/[<→=：]/.test(by) || few && chinese)
+      const listed = all2 && (!/空格/.test(by) || width === 2 && new Set(full.map((r) => r[1])).size < n) || width === 2 && (/[<→=：…]/.test(by) || few && chinese || by === '「-」' && n > 3 && n + 1 >= written)
       if (!typed && !names && !listed && !(repeated && chinese && sizes.length === 1) || sizes.length > 1 && !typed && !(all2 && !/空格/.test(by))) continue
       // 「黃金葛：每週澆水一次，耐陰」後面是一句說明，不再分開。
       if (by.startsWith('「：」與') && !typed) continue
+      // 「12/29：林怡君、陳建宏」是同一格裡的兩個人。
+      if (by === '「：」與「、」' && columns.slice(1).every((c) => guessKind(c) === 'text' && c.every((v) => /^[\u4e00-\u9fff]{2,4}$/.test(v)))) continue
       // 標題與結尾那兩行沒有分到不算少；為了一致而去掉頭尾的，最後才考慮。
       const score = Math.min(1, (n + 2) / written) * 10 - (main === all ? 0 : 3) + Math.min(typed, 2) + width * 0.4 - (sizes.length > 1 ? 1.5 : 0) - (mixed ? 0.1 : 0) + (strict ? 0.5 : 0) + (by === '「：」' || by === '數量' ? 0.3 : by === '「、」' ? -0.1 : 0)
       if (best && best.score >= score) continue

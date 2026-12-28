@@ -442,7 +442,7 @@ const CHINESE = new RegExp(`[${CJK}]`)
 
 /** 每一列從第二格起都是同一種內容，而且每一列不一樣：欄位名稱在最左邊。 */
 /** 常常拿來當欄位名稱的字。 */
-export const FIELD = /(姓名|名稱|組長|隊長|組員|隊員|成員|題目|主題|科別|日期|時間|時段|地點|地址|教室|電話|手機|分機|單價|售價|金額|費用|租金|數量|人數|備註|負責人|聯絡人|老師|講師|店長)\s*\d*[:：]?$/
+export const FIELD = /(姓名|名稱|組長|隊長|組員|隊員|成員|題目|主題|科別|日期|時間|時段|地點|地址|教室|電話|手機|分機|科目|作業|單價|售價|金額|費用|租金|數量|人數|備註|負責人|聯絡人|老師|講師|店長)\s*\d*[:：]?$/
 
 function sideways(lines: string[][], folded = false) {
   if (lines.length < 4 || lines[0]!.length < 3 || lines.length > 60) return false
@@ -758,8 +758,10 @@ export function byPosition(lines: string[]): string[][] | null {
   // 「滅火器壓力      V」「合計      5,300」：只有兩格，但正好對在同樣的位置。
   const weak = cells.filter((c) => (c.join('').trim().match(/\s{2,}/g)?.length ?? 0) === 1 || /^\s*([（(][^（()）]+[)）]\s*)+$/.test(c.join('')))
   if (table.length < 4 && !(table.length > 1 && table.length + weak.length > 3) || (table.length < 4 ? table.length + weak.length : table.length) < lines.filter(Boolean).length * 0.5) return null
-  const long = Math.max(...table.map((c) => c.length))
-  const empty = (i: number, share: number) => table.filter((c) => c[i] === undefined || c[i] === ' ' || c[i] === '\u3000').length >= table.length * share
+  // 「合計    1,047,350」的數字會跨到前一欄，不用來找欄位的位置。
+  const plain = table.filter((c) => !/^\s*[合總小]\s*計/.test(c.join(''))), ruler = plain.length > 3 ? plain : table
+  const long = Math.max(...ruler.map((c) => c.length))
+  const empty = (i: number, share: number) => ruler.filter((c) => c[i] === undefined || c[i] === ' ' || c[i] === '\u3000').length >= ruler.length * share
   // 標題列偶爾會跨過去一點。
   const cuts: number[] = []
   let inside = false
@@ -778,7 +780,8 @@ export function byPosition(lines: string[]): string[][] | null {
       }
       if (near) return placed
     }
-    if (!table.includes(c) && !fits) return [text.trim(), ...Array<string>(cuts.length - 1).fill('')]
+    const crossing = !ruler.includes(c) && cuts.some((at) => at > 0 && (c[at - 1]?.trim() || c[at - 1] === '') && c[at] !== undefined)
+    if (!table.includes(c) && !fits || crossing) return [text.trim(), ...Array<string>(cuts.length - 1).fill('')]
     return cuts.map((from, i) => c.slice(from, cuts[i + 1] ?? c.length).join('').trim())
   })
 }

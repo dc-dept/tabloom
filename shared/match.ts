@@ -47,6 +47,9 @@ export function readPasted(text: string, options: TidyOptions = {}): Pasted {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
   // 一段一段的短句是文章，不是清單。
   const verses = /\S[^\n]*\n\S[^\n]*\n\s*\n\s*\S/.test(text.replaceAll('\r', ''))
+  // 「還沒交回條的同學：」底下才是名單。
+  const headed = lines.length > 3 && /[：:]$/.test(lines[0]!) && !lines.slice(1).some((l) => /[：:]/.test(l)) ? lines[0]! : undefined
+  if (headed && !options.keep?.includes('split') && !verses && lines.slice(1).every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.slice(1).map((l) => [l]), title: headed.replace(/[：:]$/, ''), notes: [{ text: '清單前後的文字沒有放進資料', cells: [headed], guess: 'split', undo: '照原樣' }] }
   if (lines.length > 1 && !verses && lines.every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.map((l) => [l]), ...options.keep?.includes('split') && { notes: [] } }
   return { text: true }
 }
