@@ -109,6 +109,15 @@ export async function ensureSettings(db: Db) {
       primary key (database_id, user_id, table_name),
       foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
     );
+    -- 能建立新表的同事可以調整哪些表格。表格由管理者的帳號擁有；記下編號，刪除後再建立同名的表格不會沿用。
+    create table if not exists tabloom.managers (
+      database_id bigint not null,
+      user_id bigint not null,
+      table_name text not null,
+      table_oid bigint not null,
+      primary key (database_id, table_name),
+      foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

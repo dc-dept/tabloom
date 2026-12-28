@@ -112,7 +112,7 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
   const change = async (m: Member, to: Access) => {
     try {
       const r = await account.setAccess(database.id, m.userId, to)
-      setMessage(`已把 ${m.email} 改成「${ACCESS[to]}」。${m.access === 'create' ? '對方建立的表轉給你了。' : ''}${unshared(r.unshared)}`)
+      setMessage(`已把 ${m.email} 改成「${ACCESS[to]}」。${m.access === 'create' ? '對方建立的表改由你負責。' : ''}${unshared(r.unshared)}`)
     } catch (e) {
       setMessage((e as Error).message)
     }
@@ -147,6 +147,7 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
         <div className="actions"><button className="primary" disabled={add.busy || !data}>{add.busy ? '邀請中…' : '邀請'}</button></div>
       </form>
       {link && <InviteLink {...link} company={company} />}
+      {data?.superuser && <p className="hint">這個連線用的是資料庫的超級使用者帳號，權限比 tabloom 需要的大得多。建議請資料庫管理者另外準備一個一般帳號，做法在 README。</p>}
       {message && <p className="notice" role="status">{message}</p>}
       <ul className="people">
         {data?.members.map((m) => (

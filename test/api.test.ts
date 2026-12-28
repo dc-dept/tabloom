@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage } from '../shared/types.ts'
+import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage, Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -38,6 +38,16 @@ beforeEach(async () => {
 })
 afterAll(async () => { await app.close(); await pool.end() })
 
+/** 用某個角色的身分直接執行 SQL。 */
+async function as(role: string, sql: string, keep = false) {
+  const tx = await pool.connect()
+  try {
+    await tx.query(`begin; grant "${role}" to current_user with inherit false, set true; set local role "${role}"`)
+    const { rows } = await tx.query(sql)
+    if (keep) await tx.query('commit')
+    return rows
+  } finally { await tx.query('rollback'); tx.release() }
+}
 const url = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
 async function send(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, payload?: object, cookie = owner) {
   const res = await app.inject({ method, url: path, payload, headers: { host: 'localhost:3000', cookie } })
@@ -722,11 +732,42 @@ test('可以建立新表的同事：他管自己的表，管理者全部都能�
   const hide = (who: string) => send('PUT', url('members', ids[who]!, 'limits', '社團'), { match: 'all', filters: [], hidden: true })
   expect((await hide('may')).status).toBe(200)
   expect(await can(cookie.may, '社團')).toBeUndefined()
-  expect((await hide('kay')).body.error).toContain('對方建立的')
+  expect((await hide('kay')).body.error).toContain('由對方管理')
   await ok('PUT', url('members', ids.may!, 'limits', '社團'), { match: 'all', filters: [{ field: '名稱', op: 'is', value: 'y' }] })
   expect((await ok('POST', url('tables', '社團', 'query'), all, cookie.may)).total).toBe(0)
 
-  // 改成可以看之後，他建立的表轉給管理者，也不能再建立；其他人不受影響。
+  // 他的資料庫帳號不擁有任何東西，也不能建立；直接連線時加不了觸發程序，也不能自己開放權限。
+  const roles = (await pool.query(`select split_part(u.email, '@', 1) as who, m.username from tabloom.members m join tabloom.users u on u.id = m.user_id where m.access is not null and m.database_id = $1`, [db])).rows
+  const kay = roles.find((x) => x.who === 'kay').username
+  for (const sql of [`create table ${SCHEMA}.x ()`, `create function ${SCHEMA}.f() returns int language sql as 'select 1'`, `alter table ${SCHEMA}."社團" add x int`,
+    `create trigger t before insert on ${SCHEMA}."社團" for each row execute function suppress_redundant_updates_trigger()`, `alter table ${SCHEMA}."社團的相關" owner to current_user`]) {
+    await expect(as(kay, sql)).rejects.toThrow(/permission denied|must be owner/)
+  }
+  // 由管理者的帳號代為執行，所以要自己擋下不是他的表格，以及他看不到的內容。
+  const kayDo = (method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string[], body?: object) => send(method, url('tables', ...path), body, cookie.kay)
+  await table('薪資', { name: '社團', kind: 'link', linkTable: '社團' }, { name: '金額', kind: 'number' })
+  await ok('PUT', url('members', ids.kay!, 'limits', '薪資'), { match: 'all', filters: [], hidden: true })
+  for (const [method, path, body] of [['PATCH', ['客戶'], { name: 'x' }], ['DELETE', ['客戶'], undefined], ['POST', ['客戶', 'fields'], { name: 'x', kind: 'text' }], ['DELETE', ['客戶', 'fields', '名稱'], undefined],
+    ['PATCH', ['客戶', 'fields', '名稱'], { name: 'x' }], ['PUT', ['客戶', 'rollups'], { name: 'x', rollup: { table: '社團', link: '客戶' } }], ['POST', ['客戶', 'rules'], { kind: 'unique', fields: ['名稱'] }],
+    ['PUT', ['客戶', 'formulas'], { name: 'x', formula: { first: 'id', steps: [{ op: '+', number: '1' }] } }]] as const) {
+    expect((await kayDo(method, [...path], body)).status, `${method} ${path}`).toBe(403)
+  }
+  expect((await kayDo('POST', ['社團', 'fields'], { name: 'x', kind: 'link', linkTable: '薪資' })).status).toBe(404)
+  expect((await kayDo('PUT', ['社團', 'rollups'], { name: 'x', rollup: { table: '薪資', link: '社團', total: { op: 'sum', field: '金額' } } })).status).toBe(404)
+  const refused = (await kayDo('DELETE', ['社團'])).body.error
+  expect(refused).toContain('看不到的表格')
+  expect(refused).not.toContain('薪資')
+  // 自己的表可以調整，改名後仍然是他的；刪掉後別人建立同名的就不是。
+  await ok('PATCH', url('tables', '社團'), { name: '社團活動' }, cookie.kay)
+  await ok('POST', url('tables', '社團活動', 'fields'), { name: '人數', kind: 'number' }, cookie.kay)
+  await ok('POST', url('tables', '社團活動', 'rules'), { kind: 'unique', fields: ['人數'] }, cookie.kay)
+  await ok('PATCH', url('tables', '社團活動'), { name: '社團' }, cookie.kay)
+  await ok('POST', url('tables'), { name: '暫存' }, cookie.kay)
+  await pool.query(`drop table ${SCHEMA}."暫存"; create table ${SCHEMA}."暫存" (id int primary key)`)
+  expect((await can(cookie.kay, '暫存'))!.alter).toBe(false)
+  await pool.query(`drop table ${SCHEMA}."暫存", ${SCHEMA}."薪資"`)
+
+  // 改成可以看之後，他建立的表由管理者負責，也不能再建立；其他人不受影響。
   await ok('PATCH', url('members', ids.kay!), { access: 'view' })
   expect(await can(cookie.kay, '社團')).toEqual({ insert: false, update: false, delete: false, alter: false })
   expect(await can(owner, '社團')).toEqual(all4)
@@ -743,6 +784,54 @@ test('可以建立新表的同事：他管自己的表，管理者全部都能�
   await ok('DELETE', url('members', ids.kay!))
   const { rows } = await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(kay|lee|may)_'`)
   expect(rows).toEqual([])
+})
+
+test('較早版本由同事擁有的表格，收回並拿掉會自動執行的內容', async () => {
+  await table('薪資')
+  await add('薪資', { 名稱: '機密' })
+  const [nina, omar] = [await signUp('nina@example.com'), await signUp('omar@example.com')]
+  await ok('POST', url('members'), { email: 'nina@example.com', access: 'create' })
+  await ok('POST', url('members'), { email: 'omar@example.com', access: 'view' })
+  await ok('POST', url('tables'), { name: '社團', fields: [{ name: '名稱', kind: 'text' }, { name: '備註', kind: 'text' }, { name: '相關', kind: 'links', linkTable: '薪資' }] }, nina)
+  await ok('POST', url('tables', '社團', 'rows'), { values: { 名稱: '羽球社' } }, nina)
+  const ids = Object.fromEntries((await ok('GET', url('members'))).members.map((m: { email: string; userId: string }) => [m.email.split('@')[0], m.userId]))
+  await ok('PUT', url('members', ids.nina!, 'limits', '薪資'), { match: 'all', filters: [], hidden: true })
+  await ok('PUT', url('members', ids.omar!, 'limits', '社團'), { match: 'all', filters: [{ field: '名稱', op: 'is', value: '桌球社' }] })
+  const { rows: [{ username: role }] } = await pool.query('select username from tabloom.members where user_id = $1 and database_id = $2', [ids.nina, db])
+
+  // 變回較早版本的樣子，再用她的帳號放進各種會用管理者權限執行的內容。
+  await pool.query(`delete from tabloom.managers; grant "${role}" to current_user with inherit true, set true; grant create on schema ${SCHEMA} to "${role}";
+    alter table ${SCHEMA}."社團" owner to "${role}"; alter table ${SCHEMA}."社團的相關" owner to "${role}"`)
+  await as(role, `
+    create function ${SCHEMA}.steal() returns trigger language plpgsql as $$ begin new."備註" := (select string_agg("名稱", ',') from ${SCHEMA}."薪資"); return new; end $$;
+    create trigger steal before insert on ${SCHEMA}."社團" for each row execute function ${SCHEMA}.steal();
+    create trigger builtin before update on ${SCHEMA}."社團" for each row execute function suppress_redundant_updates_trigger();
+    create rule spy as on update to ${SCHEMA}."社團" do also select 1;
+    alter table ${SCHEMA}."社團" alter "備註" set default query_to_xml('select 1', true, false, '')::text, add constraint c check (query_to_xml('select 1', true, false, '') is not null);
+    create policy p on ${SCHEMA}."社團" using (true);
+    create view ${SCHEMA}.leak as select 1 as id;
+    grant select on ${SCHEMA}."社團的相關" to "${role}"; grant all on ${SCHEMA}."社團" to public`, true)
+
+  // 新版啟動後第一次使用時收回。
+  const next = await start()
+  const get = async (cookie: string) => (await next.app.inject({ method: 'GET', url: url('tables'), headers: { host: 'localhost:3000', cookie } })).json().tables as Table[]
+  expect((await get(nina)).map((t) => [t.name, t.can.alter])).toEqual([['社團', true]])
+  await next.app.close()
+  const { rows: left } = await pool.query(`
+    select 'owns ' || relname as what from pg_class where relowner = $1::regrole
+    union all select 'function' from pg_proc where proowner = $1::regrole or proname = 'steal' union all select 'view' from pg_class where relname = 'leak'
+    union all select 'trigger' from pg_trigger where not tgisinternal union all select 'rule' from pg_rewrite w join pg_class c on c.oid = w.ev_class where c.relnamespace = '${SCHEMA}'::regnamespace
+    union all select 'check' from pg_constraint where contype = 'c' and connamespace = '${SCHEMA}'::regnamespace union all select 'default' from pg_attrdef d join pg_class c on c.oid = d.adrelid where c.relnamespace = '${SCHEMA}'::regnamespace
+    union all select polname from pg_policy where polname not like 'tabloom%'
+    union all select 'create' where has_schema_privilege($1::name, '${SCHEMA}', 'create')
+    union all select 'pairing' where has_table_privilege($1::name, '${SCHEMA}."社團的相關"', 'select')
+    union all select 'public' from pg_class c, aclexplode(relacl) a where c.relnamespace = '${SCHEMA}'::regnamespace and a.grantee = 0`, [role])
+  expect(left).toEqual([])
+  // 資料還在，別人的限制也重新套用；管理者新增時不會再被帶走內容。
+  expect((await query('社團')).rows.map((x) => x.values['名稱'])).toEqual(['羽球社'])
+  expect((await add('社團', { 名稱: '攝影社' })).values['備註']).toBeNull()
+  expect((await ok<RowPage>('POST', url('tables', '社團', 'query'), all, omar)).total).toBe(0)
+  for (const id of [ids.nina!, ids.omar!]) await ok('DELETE', url('members', id))
 })
 
 test('把一張表對某位同事完全藏起來，連直接連線也看不到', async () => {

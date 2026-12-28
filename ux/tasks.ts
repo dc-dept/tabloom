@@ -402,10 +402,10 @@ export const TASKS: Task[] = [
       for (const [email, access] of [['mei', 'view'], ['che', 'edit']]) await call('POST', '/members', { email: `${email}@example.com`, access })
     },
     async check(db) {
-      const { rows } = await db.query<{ v: string }>(`select split_part(u.email, '@', 1) || ' ' || m.access || ' ' || has_schema_privilege(m.username::name, 'public', 'create') as v
+      const { rows } = await db.query<{ v: string }>(`select split_part(u.email, '@', 1) || ' ' || m.access as v
         from tabloom.members m join tabloom.users u on u.id = m.user_id where m.access is not null order by 1`)
       const got = rows.map((r) => r.v).join()
-      return unless(got === 'che create true,mei view false', `現在的權限是：${got}`)
+      return unless(got === 'che create,mei view', `現在的權限是：${got}`)
     },
   },
   {

@@ -31,6 +31,15 @@ npm run seed -- 你的email
 - 系統管理員從「使用者」產生邀請連結；同一個功能也用來重設密碼。
 - 任何使用者都可以加入資料庫連線，並成為它的管理者，再加入其他成員。
 - 邀請同事時選「可以看」、「可以改」或「可以改，也能建立新表」，tabloom 會替對方建立專屬的 PostgreSQL 角色（`tabloom_…`），移除成員時一併刪除。加入連線的帳號要有 `CREATEROLE`；沒有的話，同事要輸入自己的 PostgreSQL 帳號。
+- 能建立新表的同事，在資料庫裡的權限和「可以改」一樣：建立與調整表格由 tabloom 確認後，用管理者的帳號代為執行，表格也由管理者的帳號擁有。
+- 加入連線的帳號**不要用超級使用者**（例如 `postgres`，或 Docker 映像檔的 `POSTGRES_USER`）。它能讀寫整台伺服器，出問題時影響也最大。另外建立一個只管這個資料庫的帳號：
+
+  ```sql
+  create role tabloom_admin login createrole password '…';
+  create database mydata owner tabloom_admin;
+  -- 資料庫已經存在時改用這一行；裡面既有的表格也要用 alter table … owner to 轉給它，才能在 tabloom 調整欄位。
+  -- alter database mydata owner to tabloom_admin;
+  ```
 - 每位成員用**自己的 PostgreSQL 帳號**連線。看得到哪些表格與欄位、能不能修改，都由資料庫的權限決定。
 - 資料庫密碼用 `TABLOOM_SECRET` 加密後存在設定資料庫。
 

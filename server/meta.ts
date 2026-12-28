@@ -62,6 +62,22 @@ export class Meta {
     return rows
   }
 
+  /** 目前這個人可以調整的表格與它的編號。 */
+  async managed() {
+    const { rows } = await this.#db.query<{ name: string; oid: string }>(
+      'select table_name as name, table_oid::text as oid from tabloom.managers where database_id = $1 and user_id = $2', [this.#database, this.#user])
+    return new Map(rows.map((r) => [r.name, r.oid]))
+  }
+
+  async manages(user: string, table: string) {
+    return !!(await this.#db.query('select from tabloom.managers where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])).rowCount
+  }
+
+  async addManager(table: string, oid: string | number, user: string) {
+    await this.#db.query(`insert into tabloom.managers values ($1, $2, $3, $4)
+      on conflict (database_id, table_name) do update set user_id = excluded.user_id, table_oid = excluded.table_oid`, [this.#database, user, table, oid])
+  }
+
   /** 目前這個人在各張表的限制。 */
   async myLimits() {
     const { rows } = await this.#db.query<{ table: string; limit: RowLimit }>(
@@ -102,14 +118,14 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits']) {
+    for (const t of ['fields', 'views', 'limits', 'managers']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
   }
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits']) {
+    for (const t of ['fields', 'views', 'limits', 'managers']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
   }
