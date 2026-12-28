@@ -600,3 +600,26 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   vi.restoreAllMocks()
   expect(await guarded('stranger')).toEqual(before)
 }, 120_000)
+
+test('撞到看不到的那一筆時，只說撞到了，不說是哪一筆', async () => {
+  await build()
+  await ok('POST', url('tables'), { name: '會議', fields: [{ name: '名稱', kind: 'text' }, { name: '代號', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '研發'] }, { name: '房間', kind: 'text' }, { name: '開始', kind: 'date' }, { name: '結束', kind: 'date' }] })
+  await ok('POST', url('tables', '會議', 'rules'), { kind: 'unique', fields: ['代號'] })
+  await ok('POST', url('tables', '會議', 'rules'), { kind: 'overlap', resource: '房間', start: '開始', end: '結束' })
+  await add('會議', { 名稱: '密會', 代號: 'K1', 部門: '研發', 房間: '大', 開始: '2027-01-04', 結束: '2027-01-08' })
+  const mine = await add('會議', { 名稱: '週會', 代號: 'K2', 部門: '業務', 房間: '小', 開始: '2027-01-05', 結束: '2027-01-05' })
+  await ok('PUT', url('members', ids.ledit!, 'limits', '會議'), { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
+  const at = (path: string, body: object) => send('POST', url('tables', '會議', path), body, cookie.ledit)
+  const fields = ['名稱', '代號', '部門', '房間', '開始', '結束']
+  for (const values of [{ 代號: 'K1' }, { 代號: 'K9', 房間: '大', 開始: '2027-01-06', 結束: '2027-01-07' }]) {
+    const row = { 名稱: '新', 部門: '業務', 房間: '小', 開始: '2027-03-01', 結束: '2027-03-01', ...values }
+    const cells = [fields.map((f) => row[f as keyof typeof row])]
+    const answers = [await at('rows', { values: row }), await at('changes', { update: [{ id: mine, values }] }), await at('paste', { fields, ids: [], rows: cells, ...zone }),
+      await at('import', { fields, rows: cells, check: false, ...zone }), await at('import', { fields, rows: cells, check: true, ...zone }), await at('compare', { fields, rows: cells, ...zone })]
+    // 真的寫入的四種都要擋下；日期只能是對方自己寫的。
+    expect(answers.slice(0, 4).map((a) => a.status)).toEqual([409, 409, 409, 409])
+    expect(answers.map((a) => a.text).join('\n')).not.toMatch(/密|研發|01[-/]0?4|01[-/]0?8|1月4|1月8/)
+  }
+  // 管理者照常知道是哪一筆。
+  expect((await send('POST', url('tables', '會議', 'rows'), { values: { 名稱: '新', 房間: '大', 開始: '2027-01-06', 結束: '2027-01-07' } })).text).toContain('密會')
+}, 60_000)
