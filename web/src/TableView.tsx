@@ -352,7 +352,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     if (what === 'shape' || layout) return occupied() ? setNews(true) : void (what === 'shape' ? reload() : refresh())
     // 沒讀到就等下一次有人改，不打擾正在做的事。
     catchUp().catch(() => {})
-  })
+  }, { version, table })
 
   // 沒讀到的內容，連上後再讀一次。
   useEffect(() => {

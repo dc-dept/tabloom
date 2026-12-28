@@ -13,8 +13,9 @@ import { Secrets } from './secrets.ts'
 export interface Target { host: string; port: number; database: string; schema: string; ssl: SslMode }
 export interface Credentials { username: string; password: string }
 
-/** 一台資料庫伺服器最多同時開幾條。PostgreSQL 預設總共 100 條，要留給 tabloom 的設定、其他程式與備份。 */
+/** 一台資料庫伺服器最多同時開幾條：連上後依它允許的總數取六成，其他留給 tabloom 的設定、其他程式與備份。PostgreSQL 預設總共 100 條。 */
 const MAX_CONNECTIONS = 60
+export const shareOf = (allowed: number) => Math.min(200, Math.max(5, Math.floor(allowed * 0.6)))
 
 interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_encrypted: Buffer | null }
 
@@ -62,6 +63,12 @@ export class Databases {
     const { host, port, database, ssl } = target
     return createPool({
       host, port, database, user: credentials.username, password: credentials.password, max: 4,
+      // 看一看再按下一步時不必重新連線；別人需要時會先關掉閒置的。
+      idleTimeoutMillis: 120_000,
+      ...(budget && { onConnect: async (c: pg.ClientBase) => {
+        const { rows: [r] } = await c.query<{ allowed: number }>(`select set_config('jit', 'off', false), current_setting('max_connections')::int as allowed`)
+        budget.max = shareOf(r!.allowed)
+      } }),
       ssl: ssl === 'disable' ? false : { rejectUnauthorized: ssl === 'verify' },
       application_name: 'tabloom',
     }, budget)

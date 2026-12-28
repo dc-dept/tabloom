@@ -86,6 +86,70 @@ test('表格的名稱就在說錢時，各多少和總共多少都是金額', as
   await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/費用`, undefined)
 })
 
+test('兩個數字一起問：都要回答，而且只算兩個都有填的', async () => {
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '部門費用', fields: [{ name: '項目', kind: 'text' }, { name: '月份', kind: 'date' }, { name: '部門', kind: 'select', options: ['總務部', '資訊部', '業務部'] }, { name: '預算', kind: 'number' }, { name: '實際支出', kind: 'number' }] })
+  for (const [月份, 部門, 預算, 實際支出] of [['2026-09-01', '總務部', '100', '90'], ['2026-10-01', '總務部', '100', '105'], ['2026-09-01', '資訊部', '300', '360'], ['2026-10-01', '資訊部', '300', '340'], ['2026-09-01', '業務部', '200', '210'], ['2026-10-01', '業務部', '200', '200'], ['2026-11-01', '資訊部', '300', null], ['2026-11-01', '業務部', '200', null]] as const)
+    await call(rules, 'POST', `/databases/${db}/tables/部門費用/rows`, { values: { 項目: `${月份}${部門}`, 月份, 部門, 預算, 實際支出 } })
+  for (const q of ['每個部門的預算和實際支出各多少', '各部門預算跟實際支出是多少', '每個部門的預算和實際各多少', '每個部門預算、實際支出差多少']) {
+    const a = await ask(q)
+    expect({ groups: a.groups?.map((g) => [g.label, Number(g.value), Number(g.also)]), skipped: a.skipped, unsure: a.unsure }, q).toEqual({ groups: [['總務部', 200, 195], ['資訊部', 600, 700], ['業務部', 400, 410]], skipped: 2, unsure: [] })
+  }
+  const all = await ask('預算和實際支出總共各多少')
+  expect([Number(all.value), Number(all.also), all.skipped]).toEqual([1200, 1305, 2])
+  const over = async (q: string) => { const a = await ask(q); return { groups: a.groups?.map((g) => [g.label, Number(g.value)]), unsure: a.unsure } }
+  for (const q of ['哪個部門超出預算最多', '哪個部門超出預算最多？超出多少', '超支最多的是哪個部門', '哪個部門超支最多']) expect(await over(q), q).toEqual({ groups: [['資訊部', 100]], unsure: [] })
+  // 每個部門有好幾筆，要加起來比，不是最大的那一筆。
+  for (const q of ['哪個部門實際支出最多', '實際支出最多的部門']) expect(await over(q), q).toEqual({ groups: [['資訊部', 700]], unsure: [] })
+  expect(await over('哪個月超出預算最多')).toEqual({ groups: [['2026-09', 60]], unsure: [] })
+  expect(await over('10 月哪個部門超出預算最多')).toEqual({ groups: [['資訊部', 40]], unsure: [] })
+  expect(await over('哪些部門超出預算')).toEqual({ groups: [['資訊部', 100], ['業務部', 10]], unsure: [] })
+  // 模型也能這樣查；和規則讀得一樣時不必列兩種。
+  reply = { content: JSON.stringify({ table: '部門費用', filters: [], calc: { op: 'sum', field: '預算', also: '實際支出', by: { field: '部門' } } }) }
+  const smartly = await ask('每個部門的預算和實際支出各多少', {}, smart)
+  expect(smartly).toMatchObject({ by: 'ai', skipped: 2 }); expect(smartly.other).toBeUndefined()
+  await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/部門費用`, undefined)
+})
+
+test('連過來的資料要符合條件：沒買過、這一季沒下單、合計比庫存多', async () => {
+  const table = (name: string, fields: object[]) => call(rules, 'POST', `/databases/${db}/tables`, { name, fields })
+  const add = async (name: string, values: object) => (await call(rules, 'POST', `/databases/${db}/tables/${name}/rows`, { values })).id as string
+  await table('商品', [{ name: '品名', kind: 'text' }, { name: '類別', kind: 'select', options: ['螢幕', '印表機'] }, { name: '庫存', kind: 'number' }, { name: '重量（公斤）', kind: 'number' }])
+  await table('客戶', [{ name: '名稱', kind: 'text' }, { name: '地區', kind: 'select', options: ['北部', '南部'] }])
+  await table('訂單', [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '商品', kind: 'link', linkTable: '商品' }, { name: '數量', kind: 'number' }, { name: '下單日', kind: 'date' }, { name: '狀態', kind: 'select', options: ['報價中', '已下單', '已出貨'] }])
+  const [screen, printer] = [await add('商品', { 品名: 'S1', 類別: '螢幕', 庫存: '5', '重量（公斤）': '6' }), await add('商品', { 品名: 'R1', 類別: '印表機', 庫存: '9', '重量（公斤）': '2' })]
+  const [east, west, none] = [await add('客戶', { 名稱: '大山', 地區: '北部' }), await add('客戶', { 名稱: '小河', 地區: '南部' }), await add('客戶', { 名稱: '新來', 地區: '北部' })]
+  expect(none).toBeTruthy()
+  for (const [單號, 客戶, 商品, 數量, 下單日, 狀態] of [['A1', east, screen, '3', '2026-11-02', '已下單'], ['A2', east, screen, '4', '2026-12-02', '已下單'], ['A3', west, printer, '8', '2026-08-02', '已下單'], ['A4', west, printer, '8', '2026-08-05', '已出貨']]) await add('訂單', { 單號, 客戶, 商品, 數量, 下單日, 狀態 })
+  const list = async (q: string) => { const a = await ask(q, { clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } }); return [a.rows.map((r) => r.values['名稱'] ?? r.values['品名']).sort().join(), ...a.unsure] }
+  expect(await list('這一季沒下單的客戶')).toEqual(['小河,新來'])
+  expect(await list('超過 90 天沒下單的北部客戶')).toEqual(['新來'])
+  expect(await list('上一季有下單、這一季沒有的客戶')).toEqual(['小河'])
+  expect(await list('沒買過螢幕的客戶')).toEqual(['小河,新來'])
+  expect(await list('買過印表機但沒買過螢幕的客戶')).toEqual(['小河'])
+  for (const q of ['已下單的量加起來比庫存多的商品', '哪些商品的庫存不夠出已下單的']) expect(await list(q), q).toEqual(['S1'])
+  expect(await list('訂單數量加起來超過庫存的商品')).toEqual(['R1,S1'])
+  expect(await list('沒買過印表機的客戶，報價跟已出貨的不算')).toEqual(['大山,新來'])
+  expect(await list('從來沒買過印表機的客戶，已出貨才算買')).toEqual(['大山,新來'])
+  expect(await list('手上沒有任何已出貨訂單的客戶')).toEqual(['大山,新來'])
+  // 自己的數字和連過來的合計相減、相除。
+  await call(rules, 'POST', `/databases/${db}/tables/商品/rows`, { values: { 品名: 'PR-330', 類別: '印表機', 庫存: '10' } }).then((p) => add('訂單', { 單號: 'A5', 客戶: west, 商品: p.id, 數量: '25', 下單日: '2026-12-05', 狀態: '已下單' }))
+  for (const [q, n] of [['PR-330 庫存扣掉已下單的還剩多少', -15], ['PR-330 已下單的加起來比庫存多幾台', 15], ['假設已下單的 PR-330 全部出掉，庫存還剩多少', -15], ['PR-330 已下單的數量是庫存的幾倍', 2.5]] as const) {
+    const a = await ask(q); expect([Number(a.value), a.unsure], q).toEqual([n, []])
+  }
+  expect((await ask('每一支已下單的數量是庫存的幾倍')).groups?.map((g) => [g.label, Number(g.value)])).toEqual([['PR-330', 2.5], ['S1', 1.4], ['R1', 0.89]])
+  expect(Number((await ask('PR-330 的庫存是已下單數量的幾倍')).value)).toBe(0.4)
+  // 期間、狀態的各種說法都是同一件事。
+  const idle = (await ask('10 月 1 號到今天沒下單的客戶，只算已下單和已出貨')).rows.map((r) => r.id)
+  expect(idle.length).toBeGreaterThan(0)
+  for (const q of ['第四季（10 月 1 號到今天）沒下單的客戶，報價中的不算下單', '哪些客戶 10 月 1 號到今天沒有已下單或已出貨的訂單', '10 月 1 號到今天沒下單的客戶有誰，已下單跟已出貨才算，沒買過的也算進來']) {
+    const a = await ask(q); expect([a.rows.map((r) => r.id), a.unsure], q).toEqual([idle, []])
+  }
+  // 看不懂的條件要說出來，不能當成從來沒下過單。
+  expect((await list('沒買過會發光的客戶')).length).toBeGreaterThan(1)
+  expect(await list('5 磅以下的商品')).toEqual(['R1'])
+  for (const name of ['訂單', '客戶', '商品']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`, undefined)
+})
+
 test('從問題看出要查哪張表，也可以指定', async () => {
   const a = await ask('王小明的分機')
   expect(a.table).toBe('通訊錄')
@@ -123,6 +187,9 @@ test('從 Excel 匯入、都是文字的表也問得到', async () => {
   expect(await parts('X.2 或 Y2 22110')).toEqual(['P-1,P-3', ''])
   expect(await parts('X.3 的零件')).toEqual(['', 'X.3'])
   await call(rules, 'POST', `/databases/${db}/tables/零件/query`, { match: 'all', filters: [{ field: '規格', op: 'oneOf', value: 'X.2 、Y.2 2280' }], sorts: [], search: '', limit: 9, offset: 0 }).then((p) => expect(p.total).toBe(2))
+  // 只說了一部分、裡面有字母 v 的也找得到。
+  await call(rules, 'POST', `/databases/${db}/tables/零件/rows`, { values: { 料號: 'P-9', 用途: 'Evoucher 機台' } })
+  expect(await parts('voucher 的有哪些')).toEqual(['P-9', ''])
 })
 
 test('只看得到自己權限內的資料', async () => {

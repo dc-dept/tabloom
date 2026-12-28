@@ -20,27 +20,35 @@ export function isOccupied() {
 /**
  * 開著的時候定期看這些表格有沒有被改過；切回分頁時馬上看，在背景時不看。
  * shape 表示欄位等結構變了。沒連上就等下一次，不打擾使用者。
+ * read 是畫面上一次重新讀的時候（版本與表格）：那時已經是最新的，自己剛改的不能當成別人改的。
  */
-export function useFresh(tables: string[], onChange: (what: keyof Freshness) => void) {
+export function useFresh(tables: string[], onChange: (what: keyof Freshness) => void, read: { version?: number; table?: unknown } = {}) {
   const api = useApi()
   const latest = useRef(onChange)
   latest.current = onChange
+  const catchUp = useRef((_: keyof Freshness) => {})
   const key = JSON.stringify([...new Set(tables)].slice(0, 60))
   useEffect(() => {
     if (key === '[]') return
-    let known: Freshness | null = null, asking = false, stopped = false
-    const ask = async () => {
-      if (asking || document.hidden) return
-      asking = true
+    let known: Freshness | null = null, asking = 0, turn = 0, stopped = false
+    let seen: keyof Freshness | null = null
+    const look = async () => {
+      const mine = asking = ++turn
       const now = await api.fresh(JSON.parse(key)).catch(() => null)
-      asking = false
-      if (stopped || !now) return
-      const was = known
+      // 等待的時候自己又改了，以後來問的為準。
+      if (stopped || mine !== turn) return
+      asking = 0
+      if (!now) return
+      const was = known, read = seen
       known = now
-      if (was && was.shape !== now.shape) latest.current('shape')
-      else if (was && was.data !== now.data) latest.current('data')
+      seen = null
+      if (!was || read === 'shape') return
+      if (was.shape !== now.shape) latest.current('shape')
+      else if (was.data !== now.data && !read) latest.current('data')
     }
-    void ask()
+    const ask = () => { if (!asking && !document.hidden) void look() }
+    catchUp.current = (what) => { if (seen !== 'shape') seen = what; void look() }
+    void look()
     const timer = setInterval(ask, EVERY)
     document.addEventListener('visibilitychange', ask)
     for (const event of ['focus', LOOK_AGAIN]) addEventListener(event, ask)
@@ -51,4 +59,11 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
       for (const event of ['focus', LOOK_AGAIN]) removeEventListener(event, ask)
     }
   }, [api, key])
+  const last = useRef(read)
+  useEffect(() => {
+    const was = last.current
+    last.current = read
+    if (was.table !== read.table) catchUp.current('shape')
+    else if (was.version !== read.version) catchUp.current('data')
+  }, [read.version, read.table])
 }
