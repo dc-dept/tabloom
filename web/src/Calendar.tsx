@@ -7,7 +7,8 @@ import { useRows, type LayoutProps } from './layout.ts'
 
 /** 伺服器一次最多給的筆數。 */
 const MAX = 500
-const PER_DAY = 4
+/** 一天最多列幾筆：照視窗高度算，整個月盡量一眼看完；其餘的按「還有 N 筆」。 */
+const perDay = (weeks: number) => Math.max(2, Math.min(4, Math.floor(((innerHeight - 250) / weeks - 56) / 31)))
 const STEP = 50
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
@@ -112,6 +113,12 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
   const { page: earlier } = useRows(table, query, end ? [{ field: by.name, op: 'lt', value: from }, { field: end.name, op: 'gte', value: from }] : [], MAX, undefined, undefined, !end)
   const [open, setOpen] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
+  const [fits, setFits] = useState(() => perDay(weeks))
+  useEffect(() => {
+    const measure = () => setFits(perDay(weeks))
+    addEventListener('resize', measure)
+    return () => removeEventListener('resize', measure)
+  }, [weeks])
   useEffect(() => { if (page?.total) opening.current = false }, [page])
   const byDay = new Map<string | null, Row[]>()
   for (const row of page?.rows ?? []) {
@@ -134,12 +141,12 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
         <p className="notice warn">這個月有 {page.total.toLocaleString()} 筆，只顯示到 {slashed(rowDay(by, last)!)} 為止的前 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>
       )}
       <div className="weekdays" aria-hidden>{WEEKDAYS.map((d) => <span key={d}>{d}</span>)}</div>
-      <ol className="days">
+      <ol className="days" data-dense={days.some((d) => (byDay.get(dayKey(d))?.length ?? 0) + (during.get(dayKey(d))?.length ?? 0) > 2) || undefined}>
         {days.map((date) => {
           const day = dayKey(date)
           const starting = byDay.get(day) ?? []
           const rows = [...during.get(day) ?? [], ...starting]
-          const shown = open === day ? rows : rows.slice(0, PER_DAY)
+          const shown = open === day ? rows : rows.slice(0, rows.length === fits + 1 ? fits + 1 : fits)
           return (
             <li key={day} aria-label={slashed(day)} aria-current={day === today ? 'date' : undefined}
               data-outside={date.getMonth() !== month.getMonth()} data-over={over === day && dragged !== null}
@@ -153,8 +160,8 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
                 )}
               </div>
               {shown.map((row) => <Entry key={row.id} {...props} row={row} onDrag={onDrag} end={end} going={!starting.includes(row)} last={!!end && rowDay(end, row) === day} />)}
-              {rows.length > PER_DAY && (
-                <button className="link" onClick={() => setOpen(open === day ? null : day)}>{open === day ? '收合' : `還有 ${rows.length - PER_DAY} 筆`}</button>
+              {rows.length > fits + 1 && (
+                <button className="link" onClick={() => setOpen(open === day ? null : day)}>{open === day ? '收合' : `還有 ${rows.length - fits} 筆`}</button>
               )}
             </li>
           )

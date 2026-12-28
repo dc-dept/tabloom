@@ -107,6 +107,21 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
   useLayoutEffect(() => {
     if (pos) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [pos?.r, pos?.c])
+  // 右邊打開一筆時表格會變窄，正在看的那一欄不能被擠到畫面外。
+  const looking = useRef(pos)
+  looking.current = pos
+  useEffect(() => {
+    const el = grid.current
+    if (!el) return
+    let width = el.clientWidth
+    const watch = new ResizeObserver(() => {
+      const was = width, at = looking.current
+      width = el.clientWidth
+      if (at && width < was) el.querySelector(`[data-cell="${at.r}-${at.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
 
   // 編輯中的那一筆若已不在畫面上（換頁、篩選），結束編輯。
   useEffect(() => { setEdit(null); setSel(null) }, [table.name, offset])

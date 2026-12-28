@@ -1751,3 +1751,41 @@ test('只能看的同事把常用的條件存給自己，別人看不到', { tim
     await world.close()
   }
 })
+
+test('打開一筆時，正在看的欄位還在畫面上；日曆一個畫面看得完一整個月', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：處理大家的回報')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('通訊錄', { exact: true }).click()
+    await page.setViewportSize({ width: 1000, height: 800 })
+    await page.waitForTimeout(500)
+    await page.locator('[data-cell="1-1"]').waitFor()
+    const far = await page.locator('[data-cell^="1-"]').count() - 1
+    await page.locator(`[data-cell="1-${far}"]`).click()
+    await page.keyboard.press('Space')
+    await page.locator('.panel').waitFor()
+    await page.waitForTimeout(300)
+    const [cell, panel] = [await page.locator(`[data-cell="1-${far}"]`).boundingBox(), await page.locator('.panel').boundingBox()]
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-panel.png` })
+    expect(cell!.x + cell!.width).toBeLessThanOrEqual(panel!.x + 1)
+    await page.keyboard.press('Escape')
+    // 這個月每一天都排滿。
+    await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '排班', fields: ['名稱', '日期'], kinds: ['text', 'date'],
+      rows: Array.from({ length: 31 * 7 }, (_, i) => [`早班 ${i + 1}`, `2026-12-${String(Math.floor(i / 7) + 1).padStart(2, '0')}`]) })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.reload()
+    await page.locator('.sidebar').getByText('排班', { exact: true }).click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
+    await page.getByRole('button', { name: /^日曆/ }).click()
+    await page.getByRole('button', { name: '建立日曆' }).click()
+    await page.getByText('還有 5 筆').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-cal.png` })
+    const end = await page.getByRole('listitem', { name: '2026/12/31' }).boundingBox()
+    expect(end!.y + end!.height).toBeLessThanOrEqual(840)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
