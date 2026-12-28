@@ -20,7 +20,7 @@ const SENTENCE = /[。！!？?；]$/
 /** 組名「部門：研發部」。 */
 const KEYED = /^([^：:]{1,12})[：:]\s*(.+)$/
 /** 「今天便當統計如下」「各位好」是招呼，不是標題。 */
-const GREETING = /[，,。！!？?～~：:]|如下|[您你]好|早安|午安|晚安|大家|各位|哈囉|^(hi|hello|dear)\b|謝謝|感謝|麻煩|請(?![款假購領])/i
+const GREETING = /[，,。！!？?～~：:]|如下|[您你]好|早安|午安|晚安|大家|各位|哈囉|^(hi|hello|dear)\b|謝謝|感謝|麻煩|老闆|明天|今天|幫我|請(?![款假購領])/i
 /** 12/1 是日期，不是兩格。 */
 const SLASH = /(?<![\d元])\/|(?<=\d)\/(?!\d)|／/
 const isBlank = (l: string) => !l.trim()
@@ -73,9 +73,9 @@ function stackedCells(lines: string[]): Lines | null {
   if (blocks.length === 1) {
     // 中間沒有空行，但每幾行就重來一次；第一行可能是標題。
     const [all] = blocks
-    if (all!.every((l) => /[市縣區元號]$/.test(l)) || !all!.every((l) => l.length < 30 && !SENTENCE.test(l) && !/[\s，,；;：、|]|:(?!\d\d)/.test(l.replace(/(?<=\d),(?=\d{3})/g, '')) && !SLASH.test(l))) return null
     for (const [skip, drop] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
       const list = all!.slice(skip, all!.length - drop)
+      if (list.every((l) => /[市縣區元號]$/.test(l)) || !list.every((l) => l.length < 30 && !SENTENCE.test(l) && !/[\s，,；;：、|]|:(?!\d\d)/.test(l.replace(/(?<=\d),(?=\d{3})/g, '')) && !SLASH.test(l))) continue
       const size = [2, 3, 4, 5, 6].find((k) => list.length % k === 0 && list.length >= k * 3 && (typical(chunks(list, k), true) || k > 2 && chunks(list, k)[0]!.every((v) => labelLike(v) && !/\d/.test(v)) && list.length >= k * 4 && typical(chunks(list, k).slice(1), true)))
       if (size) return { rows: chunks(list, size), notes: outside([...all!.slice(0, skip), ...all!.slice(all!.length - drop)]), title: titleIn(all!.slice(0, skip)) }
     }
@@ -95,6 +95,9 @@ function chat(lines: string[]): Lines | null {
   const written = lines.map((l) => l.trim()).filter(Boolean), said = written.map((l) => SAID.exec(l))
   const first = said.findIndex(Boolean)
   if (said.filter(Boolean).length < 3 || said.filter(Boolean).length * 2 < written.length || said.some((m) => m && LABEL_MARK.test(m[2]!))) return null
+  // 聊天的人會一再出現；「09:00 小美 洗牙」每一列都是不同的人，是預約表。
+  const people = said.flatMap((m) => (m ? [m[2]!] : []))
+  if (new Set(people).size === people.length) return null
   const isDay = (l: string) => !!readDate(l) || /^\d{4}[./-]\d{1,2}[./-]\d{1,2}/.test(l) && l.length < 20
   const days = written.flatMap((l, i) => (!said[i] && isDay(l) && said[i + 1] ? [i] : []))
   const rows: string[][] = [], rest: string[] = []
@@ -142,6 +145,8 @@ const SPACE = /(?<!\d[-/.]\d{1,2})\s+|\s+(?!\d{1,2}:\d\d)/
 const CUTS: { by: string; cut: (l: string) => string[]; mixed?: boolean; strict?: boolean }[] = [
   // 名稱寫得清清楚楚的 CSV，3,360 是兩格。
   { by: '「,」', cut: (l) => parseCsv(l, ',')[0] ?? [''], strict: true }, { by: '「<」', cut: (l) => { const m = /^(.+?)\s*[<＜]([^<>＜＞\s]+@[^<>＜＞\s]+)[>＞]\s*[;,；，]?$/.exec(l); return m ? [m[1]!, m[2]!] : [l] } },
+  { by: '「-」', cut: (l) => l.split(/\s+[-–—]+\s+/) }, { by: '「→」', cut: (l) => l.split(/\s*(?:→|⇒|->|=>)\s*/) },
+  { by: '空格與括號', mixed: true, cut: (l) => { const m = /^(.+?)\s*[（(]([^（()）]{2,})[)）]$/.exec(l); return m ? [...m[1]!.split(SPACE), m[2]!] : [l] } },
   { by: '「-」', cut: (l) => { const c = l.split(/(?<=[^\s\d])-(?=[^\s-])/); return c.length > 2 && /[\u4e00-\u9fff]/.test(l) ? c : [l] } },
   { by: '「;」', cut: (l) => parseCsv(l, ';')[0] ?? [''] }, { by: '「；」', cut: (l) => l.split('；') },
   { by: '「,」', cut: (l) => (l.includes('"') ? parseCsv(l, ',')[0] ?? [''] : l.split(COMMA)) },
@@ -149,14 +154,18 @@ const CUTS: { by: string; cut: (l: string) => string[]; mixed?: boolean; strict?
   { by: '「：」', cut: (l) => lead(/(?!)/)(l) }, { by: '「：」與「、」', cut: lead(/、/) }, { by: '「：」與「，」', cut: lead(COMMA) }, { by: '「：」與「/」', cut: lead(SLASH) }, { by: '「：」與空格', cut: lead(SPACE) },
   { by: '空格', cut: (l) => l.split(SPACE) }, { by: '空格', cut: (l) => l.split(/\s{2,}/) },
   { by: '數量', cut: (l) => { const m = /^(.+?)\s*(?:[x×*＊]\s*(\d+)|([+＋]\d+))$/i.exec(l); return m ? [m[1]!, m[2] ?? m[3]!] : [l] } },
-  { by: '空格與「/」', mixed: true, cut: (l) => l.split(SPACE).flatMap((c) => c.split(/(?<=[\u4e00-\u9fff])(?<!元)[/／](?=[\u4e00-\u9fff])/)) },
-  { by: '空格與「,」', mixed: true, cut: (l) => l.split(COMMA).flatMap((c) => c.trim().split(/(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/)) },
+  { by: '空格與「/」', mixed: true, cut: (l) => (!/[/／]/.test(l) ? [l] : l.split(SPACE).flatMap((c) => c.split(/(?<=[\u4e00-\u9fff])(?<!元)[/／](?=[\u4e00-\u9fff])/))) },
+  { by: '空格與「,」', mixed: true, cut: (l) => (!/[，,]/.test(l) ? [l] : l.split(COMMA).flatMap((c) => c.trim().split(/(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/))) },
 ]
 
 /** 每一行用同一種寫法分成同樣幾格。 */
 function delimited(lines: string[]): Lines | null {
-  const plain = lines.map((l) => (RULE.test(l) ? '' : l.trim())), written = plain.filter(Boolean).length
-  const marked = plain.map((l) => NUMBERING.test(l)), from = marked.indexOf(true), to = marked.lastIndexOf(true)
+  // 「🚌 第一車」「✨嬰兒推車」前面的圖案只是裝飾。
+  const raw = lines.map((l) => (RULE.test(l) ? '' : l.trim())), plain = raw.map((l) => l.replace(/^[\p{Extended_Pictographic}\ufe0f\u200d\s]+(?=\S)/u, '')), written = plain.filter(Boolean).length
+  // 「◆報到組」底下是「・簽到：小麗」：兩種記號，少的那一種是組名。
+  const signs = plain.map((l) => { const m = NUMBERING.exec(l)?.[0].trim(); return m && (/[\d①-⑳]/.test(m) ? '1' : m) })
+  const sign = [...new Set(signs.filter(Boolean))].sort((a, b) => signs.filter((x) => x === b).length - signs.filter((x) => x === a).length)[0]
+  const marked = signs.map((s) => !!s && s === sign), from = marked.indexOf(true), to = marked.lastIndexOf(true)
   // 編號或「-」要連著好幾行才算。
   const items = marked.filter(Boolean).length, among = plain.slice(from, to + 1).filter(Boolean).length
   const bare = items > 2 && items * 3 >= among * 2 ? plain.map((l) => l.replace(NUMBERING, '')) : plain
@@ -198,7 +207,7 @@ function delimited(lines: string[]): Lines | null {
       if (Array.from({ length: width }, (_, c) => full.every((r) => !r[c] || !/[\p{L}\p{N}]/u.test(r[c]!))).some(Boolean) && !full.some((r) => r.some((c) => /^[VvOoXx✓✗☑☐○×]$/.test(c)))) continue
       if (full.some((r) => r.some((c) => c.length > 40 || SENTENCE.test(c) || !c && by.includes('空格')))) continue
       // 一句話裡也有逗號和空格：要有一欄是數字或日期、第一列像欄位名稱，或同樣的內容一再出現。
-      if (strict && (width < 3 || sizes.length > 1 || !full[0]!.every((v) => labelLike(v) && !/\d/.test(v)) || full.length < 3)) continue
+      if (strict && (width < 3 || sizes.length > 1 || full.length < 3 || !full[0]!.every((v) => labelLike(v) && !/\d/.test(v)) && !(width > 3 && new Set(at.map((i) => bare[i]!.split(COMMA).length)).size > 1))) continue
       const columns = Array.from({ length: width }, (_, c) => full.slice(1).map((r) => r[c] ?? '').filter(Boolean))
       const typed = columns.filter((c) => c.length > 1 && c.length * 2 >= n - 1 && (guessKind(c) !== 'text' || c.every((v) => /\d/.test(v)))).length
       const names = full[0]!.every(labelLike) && full[0]!.filter((v) => FIELD.test(v)).length * 2 >= full[0]!.length
@@ -206,12 +215,12 @@ function delimited(lines: string[]): Lines | null {
       const chinese = full.every((r) => r.some((c) => /[\u4e00-\u9fff]/.test(c)))
       // 有編號的兩格，或分了組、「葷」「素」一再出現的兩格。
       const few = width === 2 && n > 3 && columns[1]!.length === n - 1 && new Set(columns[1]).size * 2 <= n
-      const listed = width === 2 && (bare !== plain && by !== '空格' || by === '「<」' || few && chinese)
+      const listed = width === 2 && (bare !== plain && by !== '空格' || by === '「<」' || by === '「→」' || few && chinese)
       if (!typed && !names && !listed && !(repeated && chinese && sizes.length === 1) || sizes.length > 1 && !typed) continue
       // 「黃金葛：每週澆水一次，耐陰」後面是一句說明，不再分開。
       if (by.startsWith('「：」與') && !typed) continue
       // 標題與結尾那兩行沒有分到不算少；為了一致而去掉頭尾的，最後才考慮。
-      const score = Math.min(1, (n + 2) / written) * 10 - (main === all ? 0 : 3) + Math.min(typed, 2) + width * 0.4 - (sizes.length > 1 ? 1.5 : 0) - (mixed ? 0.1 : 0) + (strict ? 0.5 : 0) + (by === '「：」' || by === '數量' ? 0.3 : 0)
+      const score = Math.min(1, (n + 2) / written) * 10 - (main === all ? 0 : 3) + Math.min(typed, 2) + width * 0.4 - (sizes.length > 1 ? 1.5 : 0) - (mixed ? 0.1 : 0) + (strict ? 0.5 : 0) + (by === '「：」' || by === '數量' ? 0.3 : by === '「、」' ? -0.1 : 0)
       if (best && best.score >= score) continue
 
       // 第一組的組名在最上面，和標題長得一樣：要和其他組名同一種寫法。
@@ -219,15 +228,17 @@ function delimited(lines: string[]): Lines | null {
       while (up >= 0 && !plain[up]) up--
       const alike = (a: string, b: string) => KEYED.exec(a)?.[1] === KEYED.exec(b)?.[1] && a.startsWith('#') === b.startsWith('#')
       const own = up >= 0 && between.length > 0 && isGroup(up) && alike(plain[up]!, plain[between[0]!]!) && (/^#|[：:]/.test(plain[up]!) || !plain[up - 1] && between.every((i) => !plain[i - 1])
-        // 「星期一」「星期三」：長度一樣，開頭也一樣。
-        || between.every((i) => plain[i]!.length === plain[up]!.length && plain[i]!.slice(0, 2) === plain[up]!.slice(0, 2)))
+        // 「星期一」「星期三」、「第一車」「第二車」：長度一樣，寫法也一樣。
+        || between.every((i) => plain[i]!.length === plain[up]!.length && plain[i]![0] === plain[up]![0] && (plain[i]![1] === plain[up]![1] || plain[i]!.at(-1) === plain[up]!.at(-1))) || /^[^\p{L}\p{N}\s]/u.test(plain[up]!) && between.every((i) => plain[i]![0] === plain[up]![0]))
       const above = own ? [up] : []
       const heads = [...above, ...between]
       let named = false
-      const outer = plain.filter((l, i) => l && (i < first && !above.includes(i) || i > last)), before = plain.slice(0, above[0] ?? first).filter(Boolean)
+      // 「x5」是 5 個。
+      for (let c = 0; c < width; c++) if (full.every((r) => !r[c] || /^[x×*＊]\s*\d+$/i.test(r[c]!))) for (const r of full) if (r[c]) r[c] = r[c]!.replace(/^\D+/, '')
+      const outer = raw.filter((l, i) => l && (i < first && !above.includes(i) || i > last)), before = plain.slice(0, above[0] ?? first).filter(Boolean)
       let records = full.map((r) => Array.from({ length: width }, (_, c) => r[c] ?? ''))
       if (heads.length) {
-        const texts = heads.map((i) => plain[i]!.replace(/^#+\s*/, '').replace(/^【(.+)】$/, '$1').replace(/[：:]$/, '')), key = KEYED.exec(texts[0]!)?.[1], same = !!key && texts.every((v) => KEYED.exec(v)?.[1] === key)
+        const texts = heads.map((i) => plain[i]!.replace(/^#+\s*/, '').replace(/^【(.+)】$/, '$1').replace(/^[◆■●▪★☆◎▲▼※]\s*/, '').replace(/[：:]$/, '')), key = KEYED.exec(texts[0]!)?.[1], same = !!key && texts.every((v) => KEYED.exec(v)?.[1] === key)
         const groupOf = (i: number) => { const k = heads.findLastIndex((h) => h < i); return k < 0 ? '' : same ? KEYED.exec(texts[k]!)![2]! : texts[k]! }
         const headed = at[0]! < heads[0]!
         const header = [same ? key : '分組', ...headed ? records[0]! : records[0]!.map((_, c) => `欄位 ${c + 2}`)]
@@ -268,6 +279,8 @@ function aligned(lines: string[]): Lines | null {
   // 打勾的表格，大部分的列只有兩格。
   const loose = gaps.flatMap((g, i) => (g > 0 && !signs[i] ? [i] : []))
   if (at.length < 2 || loose.length < 3) return null
+  // 「INVR210    庫存收發月報表    頁次:   1」是報表的抬頭。
+  while (at.length > 3 && /[：:]/.test(lines[at[0]!]!) && at[1]! - at[0]! > 1) at.shift()
   let [first, last] = [at[0]!, at.at(-1)!]
   // 「合計      5,300」只有兩格，上面畫的線也算報表的一部分。
   while (last + 1 < lines.length && (gaps[last + 1] === 1 || RULE.test(lines[last + 1]!)) && !signs[last + 1]) last++
@@ -275,16 +288,18 @@ function aligned(lines: string[]): Lines | null {
   // 兩層欄位名稱的上面一層，和寫在欄位名稱上面的「部門：製一課」。
   if (first > 0 && gaps[first - 1]! > 0 && /^\s/.test(lines[first - 1]!)) first--
   const label = KEYED.exec(lines[first - 1]?.trim() ?? '')?.[1]
-  if (label && lines.slice(first, last).some((l) => KEYED.exec(l.trim())?.[1] === label)) first--
-  const inside = lines.slice(first, last + 1)
+  if (label && lines.slice(first, last).some((l) => KEYED.exec(l.trim())?.[1] === label && l.trim() !== lines[first - 1]!.trim())) first--
+  // 每一頁都重印一次的抬頭，只有頁次不同。
+  const same = (l: string) => l.trim().replace(/\d+/g, '#').replace(/\s+/g, ' '), printed = new Set(lines.slice(0, first).filter((l) => l.trim() && !RULE.test(l)).map(same))
+  const inside = lines.slice(first, last + 1).filter((l) => !printed.has(same(l)))
   const body = inside.filter((l) => l.trim() && !RULE.test(l) && !/^[-=\s]+$/.test(l))
   if ((at.length < 3 ? 0 : at.length * 2) < body.length && loose.filter((i) => i >= first && i <= last).length < body.length * 0.9) return null
   const written = (list: string[]) => list.map((l) => l.trim()).filter(Boolean)
-  const before = written(lines.slice(0, first))
-  const notes = outside([...before, ...written(lines.slice(last + 1))]), title = titleIn(before)
+  const before = written([...lines.slice(0, first), ...lines.slice(first, last + 1).filter((l) => printed.has(same(l)))]), drawn = [...new Set(written(inside).filter((l) => RULE.test(l) || /^[-=\s]+$/.test(l)))]
+  const notes = outside([...before, ...written(lines.slice(last + 1)), ...drawn]), title = titleIn(before)
   // 每一列都一樣多格時，不用看位置。
   const cells = inside.map((l) => (RULE.test(l) || /^[-=\s]+$/.test(l) ? [] : l.trim().split(/\s{2,}/))).filter((c) => c.length && c[0])
-  if (cells.length > 2 && cells.every((c) => c.length === cells[0]!.length)) return { rows: cells, title, notes: [...notes, ...outside([...new Set(written(inside).filter((l) => /^[-=\s]+$/.test(l)))])] }
+  if (cells.length > 2 && cells.every((c) => c.length === cells[0]!.length)) return { rows: cells, title, notes: [...notes] }
   // 位置對不齊時，看大多數的列有幾格；「小計      157,000」的數字靠右。
   const count = (n: number) => cells.filter((c) => c.length === n).length
   const size = cells.map((c) => c.length).toSorted((a, b) => count(b) - count(a))[0] ?? 0
@@ -294,7 +309,7 @@ function aligned(lines: string[]): Lines | null {
     if (groups.length > 1 && cells.every((c) => c.length === size || c.length === 1) && groups.every((g) => KEYED.exec(g[0]!)?.[1] === KEYED.exec(groups[0]![0]!)?.[1]) && KEYED.test(groups[0]![0]!)) return null
     return { rows: cells.map((c) => (c.length === size ? c : c.length === 1 ? [c[0]!, ...Array<string>(size - 1).fill('')] : [c[0]!, ...Array<string>(size - c.length).fill(''), ...c.slice(1)])), notes, title }
   }
-  return { rows: inside.map((l) => [l]), notes, title }
+  return { rows: inside.map((l) => [l]), notes: outside([...before, ...written(lines.slice(last + 1))]), title }
 }
 
 /** 「1 丁宇翔    5 余欣妍」：左右兩半是同一份名單，先讀完左邊再讀右邊。 */
@@ -320,5 +335,6 @@ export function readText(text: string): Lines | null {
   // 每一行都是「名稱：內容」時，可能是一筆，也可能是一份兩欄的清單。
   const record = labelled(lines)
   if (record && !(rows && record.rows.length === 2 && (rows.rows[0]!.length > 2 || /^[-•●・▪◆*＊]\s/m.test(text) || guessKind(record.rows[1]!) !== 'text' || record.rows[1]!.every((v) => /^[\d\-+()#., $]+\S{0,3}$/.test(v))))) return record
-  return stackedCells(lines) ?? rows ?? listed(lines)
+  const blocks = lines.join('\n').trim().split(/\n\s*\n/).length
+  return (blocks > 1 ? stackedCells(lines) ?? rows : rows ?? stackedCells(lines)) ?? listed(lines)
 }
