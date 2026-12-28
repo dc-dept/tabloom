@@ -253,7 +253,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         )}
         {modal === 'remove' && (
           <ConfirmDialog title={database!.owner ? `移除「${database!.name}」的連線？` : `離開「${database!.name}」？`} action={database!.owner ? '移除連線' : '離開'} onClose={close}
-            text={database!.owner ? '所有成員都會失去這個連線，保存的檢視、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
+            text={database!.owner ? '所有成員都會失去這個連線，存好的畫面、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
             onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
         {modal === 'import' && <ImportDialog into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [] }) => {

@@ -1,5 +1,8 @@
+import { readFile } from 'node:fs/promises'
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
+import { openXlsx } from '../shared/xlsx.ts'
+import { emptyConfig } from '../shared/types.ts'
 import { Person, typeText } from './person.ts'
 import { HARDER } from './harder.ts'
 import { TASKS } from './tasks.ts'
@@ -50,7 +53,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.choose('條件', 'isFalse')
     await p.click('排序'); await p.click(p.page.locator('.field-choices').getByText('工時'))
     await p.choose('方向', 'true')
-    await p.click('存成一個檢視'); await p.fill('名稱', '未完成'); await p.click('儲存')
+    await p.click('存成常用畫面'); await p.fill('名稱', '未完成'); await p.click('儲存')
     await p.page.locator('.views').getByText('未完成').waitFor()
   },
   async 從名單挑選(p) {
@@ -372,7 +375,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('維修月報')
     const tile = p.page.locator('.tile-number').first()
-    await p.click(tile.getByRole('button', { name: '「維修紀錄」的選項' })); await p.click('改標題、單位、目標或預算')
+    await p.click(tile.getByRole('button', { name: '「維修紀錄」的選項' })); await p.click('改標題、時間、單位或預算')
     await p.type('本月維修費')
     await p.press('Tab'); await p.type('元'); await p.choose('目標或預算', '預算或上限：不能超過'); await p.click(p.page.getByLabel('不能超過多少')); await p.type('40,000')
     await p.click('儲存')
@@ -501,7 +504,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('tr.group.inner').first().waitFor()
     await expect.poll(() => p.page.locator('tbody tr:not(.group)').count()).toBe(0)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-fold.png` })
-    await p.click('存成一個檢視'); await p.type('各部門人數'); await p.press('Enter')
+    await p.click('存成常用畫面'); await p.type('各部門人數'); await p.press('Enter')
     await p.page.locator('.views').getByText('各部門人數').waitFor()
     // 點一組就看到裡面的人，再點一次收回去；不會改到大家共用的畫面。
     const inner = p.page.locator('tr.group.inner button[aria-expanded]').first()
@@ -523,7 +526,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.keyboard.press('ControlOrMeta+a'); await p.page.keyboard.type('480001'); await p.page.keyboard.press('Enter')
     await p.page.locator('tr.group', { hasText: '進行中' }).getByText('1,310,001').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-group.png` })
-    await p.click('存成一個檢視'); await p.type('各狀態預算'); await p.press('Enter')
+    await p.click('存成常用畫面'); await p.type('各狀態預算'); await p.press('Enter')
   },
   async 調整版面(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
@@ -1578,6 +1581,101 @@ test('貼上的一欄都是另一張表的名稱時，先說建好後可以接�
     const names = await page.locator('.print-sheet tbody tr td:first-child').allTextContents()
     expect(names.length).toBe(31)
     expect(names.slice(0, 2)).toEqual((await world.pool.query('select 品名 from 價目表 order by 品名 limit 2')).rows.map((r) => r.品名))
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('只看每組的數字時，下載的也是每組的數字；圖表的數字也能下載', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：交維修月報')!.before!(world.call, world.pool)
+  const config = { ...emptyConfig(), group: '地點', folded: true, totals: { 費用: 'sum' } }
+  await world.call('POST', '/tables/維修紀錄/views', { kind: 'grid', name: '各地點', config })
+  await world.call('POST', '/tables/維修紀錄/views', { kind: 'chart', name: '交叉', config: { ...emptyConfig(), by: '報修日', chart: { shape: 'table', every: 'month', split: '地點', total: { field: '費用', op: 'sum' } } } })
+  const { rows: want } = await world.pool.query<{ place: string; n: string; cost: string }>(`select "地點" as place, count(*)::text as n, sum("費用")::text as cost from public."維修紀錄" group by 1`)
+  const page = await world.open(browser)
+  const cells = async (press: () => Promise<unknown>) => {
+    const [file] = await Promise.all([page.waitForEvent('download'), press()])
+    const [sheet] = await openXlsx(new Uint8Array(await readFile(await file.path())))
+    return (await sheet!.read()).rows
+  }
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
+    await page.getByRole('button', { name: '各地點' }).click()
+    const groups = await cells(() => page.getByRole('button', { name: '下載每組的數字' }).click())
+    await page.getByText('已下載「維修紀錄 - 各地點.xlsx」').waitFor()
+    expect(groups[0]).toEqual(['地點', '筆數', '費用（加總）'])
+    expect(groups).toHaveLength(want.length + 2)
+    for (const w of want) expect(groups).toContainEqual([w.place, w.n, w.cost])
+    expect(groups.at(-1)).toEqual(['合計', '60', String(want.reduce((s, w) => s + Number(w.cost), 0))])
+    await page.getByRole('button', { name: '交叉' }).click()
+    const cross = await cells(() => page.getByRole('button', { name: '下載這些數字' }).click())
+    expect(cross[0]![0]).toBe('報修日')
+    expect([...cross[0]!.slice(1, -1)].sort()).toEqual(want.map((w) => w.place).sort())
+    expect(cross.at(-1)!.at(-1)).toBe(groups.at(-1)!.at(-1))
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('手機上在看板卡片下方選要移到哪一欄，也能復原', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：交維修月報')!.before!(world.call, world.pool)
+  await world.call('POST', '/tables/維修紀錄/views', { kind: 'kanban', name: '看板', config: { ...emptyConfig(), by: '狀態' } })
+  const open = async () => Number((await world.pool.query(`select count(*) as n from public."維修紀錄" where "狀態" = '處理中'`)).rows[0].n)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('維修紀錄', { exact: true }).first().click()
+    await page.getByRole('button', { name: '看板' }).click()
+    const was = await open()
+    await page.getByLabel(/^把「.+」移到$/).first().selectOption({ label: '處理中' })
+    await expect.poll(open).toBe(was + 1)
+    await page.getByRole('button', { name: '復原' }).click()
+    await expect.poll(open).toBe(was)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('報告的數字也和去年同月比，圖可以附數字、選時間；改過的圖另外存仍然是圖', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const rows = [['2025/12/03', '一樓', '500'], ['2026/11/05', '一樓', '300'], ['2026/12/02', '倉庫', '900']]
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '報修', fields: ['日期', '地點', '費用'], kinds: ['date', 'select', 'number'], rows })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('報修', { exact: true }).click()
+    await page.getByText('＋ 圖表、報告、日曆、更多').click()
+    await page.locator('.layouts').getByText('報告', { exact: true }).click()
+    await page.getByRole('button', { name: '建立報告' }).click()
+    const card = page.locator('.tile-number').first()
+    await card.getByText(/比上個月多 600/).waitFor()
+    await card.getByText(/比去年 12 月多 400/).waitFor()
+    // 「各地點」預設只算今年，去年的 500 不會混進來。
+    const place = page.getByRole('region', { name: '各地點費用' })
+    await place.getByText('只算今年（2026）。').waitFor()
+    await place.getByRole('button', { name: /的選項$/ }).click()
+    await page.getByText('在圖下面列出數字').click()
+    await place.locator('.numbers tfoot').getByText('1,200').waitFor()
+    await place.getByRole('button', { name: /的選項$/ }).click()
+    await page.getByText('改標題或時間').click()
+    await page.getByLabel('算哪段時間').selectOption({ label: '全部時間' })
+    await page.getByRole('button', { name: '儲存' }).click()
+    await place.locator('.numbers tfoot').getByText('1,700').waitFor()
+
+    await page.locator('.views').getByRole('button', { name: '各地點費用' }).click()
+    await page.getByRole('button', { name: '圓餅' }).click()
+    await page.getByRole('button', { name: '另外存成新的' }).click()
+    await page.getByLabel('名稱').fill('地點比例'); await page.keyboard.press('Enter')
+    await page.locator('.views').getByRole('button', { name: '地點比例' }).waitFor()
+    await page.locator('.chart').waitFor()
+    expect((await world.pool.query(`select kind, config->'chart'->>'shape' as shape from tabloom.views where name = '地點比例'`)).rows).toEqual([{ kind: 'chart', shape: 'pie' }])
   } finally {
     await page.context().close()
     await world.close()

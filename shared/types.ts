@@ -203,7 +203,7 @@ export interface TimelineConfig {
   color?: string
 }
 /** 報告裡的一塊：已經存好的圖（view 是圖表）、一個數字，或一份清單；沒有 view 就是整張表。 */
-export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[]; /** 自己取的標題；沒有取時用檢視或表格的名稱。 */ title?: string; /** 寫在數字後面。 */ unit?: string; goal?: Goal }
+export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 圖下面列出數字；沒有設定時，和去年比的圖會列。 */ numbers?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[]; /** 自己取的標題；沒有取時用檢視或表格的名稱。 */ title?: string; /** 寫在數字後面。 */ unit?: string; goal?: Goal }
 /** 至少要到（least），或不能超過（most）。 */
 export interface Goal { kind: 'least' | 'most'; value: number }
 export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey

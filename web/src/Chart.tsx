@@ -6,6 +6,7 @@ import { useApi } from './api.ts'
 import { display, groupText, noStars, optionHue, rowTitle, totalLabel } from './format.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
+import { saveSheet } from './files.ts'
 import { copyToClipboard } from './ui.tsx'
 
 const SHAPES: [ChartShape, string][] = [['bar', '橫條'], ['column', '直條'], ['line', '折線'], ['pie', '圓餅'], ['table', '交叉表']]
@@ -114,7 +115,7 @@ const hueOf = (f: Field, key: string | null, n: number) => (key === null ? undef
 
 /** 依一個欄位分類，畫出每一類有幾筆或合計多少。按一下圖上的某一塊，就列出那些資料。 */
 /** onSmall 有值時是「報告」裡的一格：只畫圖，按下去就打開原本的那張圖。 */
-export function Chart(props: LayoutProps & { onSmall?: () => void }) {
+export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡的圖要不要列出數字。 */ smallNumbers?: boolean }) {
   const { table, by, query, onConfig, onOpen } = props
   const api = useApi()
   const saved = query.config.chart ?? defaultChart(by)
@@ -125,7 +126,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const stackable = !saved.total || saved.total.op === 'sum'
   const chart: ChartConfig = { shape: saved.shape, total: saved.total, ...(split && (stackable && saved.shape !== 'pie' || saved.shape === 'table') && { split: split.name }), ...(dated && { every }) }
   // 分段和去年比一次只能看一種，否則一格會有太多條。
-  const canYears = dated && every === 'month' && !chart.split && (saved.shape === 'column' || saved.shape === 'line'), years = canYears && !!saved.years
+  const canYears = dated && every === 'month' && !chart.split && (saved.shape === 'column' || saved.shape === 'line')
   /** 交叉表橫的可以列什麼，類別少的排前面。 */
   const crossable = table.fields.filter((f) => f !== by && ['select', 'person', 'link', 'checkbox'].includes(f.kind))
   const set = (patch: Partial<ChartConfig>) => onConfig({ chart: { ...saved, ...patch } })
@@ -135,8 +136,6 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   // 分段的圖看不出每一段多少，直接把數字列在下面。
   const [wantNumbers, setNumbers] = useState<boolean | null>(null)
   const [picked, setPicked] = useState<{ name: string; picks: ChartPick[] } | null>(null)
-  // 交叉表本身就是數字。
-  const numbers = chart.shape !== 'table' && (props.paper || (wantNumbers ?? (!!chart.split || years)))
   const { match, filters } = query.config
   const { shape: _, flip: __, ...asked } = chart
   const key = JSON.stringify({ condition: { match, filters, within: query.within }, search: query.search, by: by.name, chart: asked })
@@ -151,20 +150,27 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   // 換了分類方式，原本選的那一塊就不在了。
   useEffect(() => { setPicked(null); setAll(false) }, [by.name, chart.split, every])
 
+  // 資料還沒回來之前，不要用新的設定畫舊的資料。
+  const current = data?.key === key ? data.data : null
+  const plain = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
+  // 報告裡的圖還沒有前一年的資料時，照平常的樣子畫；明年有了就會自己並排。
+  const wantYears = canYears && !!saved.years, years = wantYears && !(props.onSmall && current && !foldYears(plain.slots, by).same)
+  // 交叉表本身就是數字。
+  const numbers = chart.shape !== 'table' && (props.paper || (wantNumbers ?? (!!chart.split || years)))
+
   const measured = saved.total && table.fields.find((f) => f.name === saved.total!.field)
   const text = (n: number | null) => (n === null ? '－' : measured ? numberText(String(Number(n.toFixed(6))), noStars(measured.look)) : `${groupDigits(String(n))} 筆`)
   const gap = ([a, b]: (number | null)[]) => (a == null || b == null ? '－' : `${b > a ? '+' : ''}${text(Number((b - a).toFixed(6)))}`)
   const cross = chart.shape === 'table'
   const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的「${measured.name}」${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，${cross ? `${saved.flip ? '直' : '橫'}的是每個` : '依'}「${chart.split}」${cross ? '' : '分段'}` : years ? '，和去年同月比' : ''}`
-  // 資料還沒回來之前，不要用新的設定畫舊的資料。
-  const current = data?.key === key ? data.data : null
-  const plain = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
   const folded = years && current ? foldYears(plain.slots, by) : null
   const { series, slots } = folded ?? plain
   // 交出去的圖要看得出是哪段時間。
   const spans = dated && !years ? slots.filter((s) => s.key !== null) : []
   const range = spans.length > 1 ? `（${spans[0]!.name} 到 ${spans.at(-1)!.name}）` : ''
-  const shown = all || chart.shape !== 'bar' ? slots : slots.slice(0, props.onSmall ? 8 : FIRST)
+  // 依時間排的留最近的，其他的留前面的。
+  const most = props.onSmall ? 12 : FIRST
+  const shown = all || chart.shape !== 'bar' ? slots : dated ? slots.slice(-most) : slots.slice(0, most)
   const pick = (slot: Slot, s?: Series) => {
     if (props.onSmall) return props.onSmall()
     if (s && s.key === undefined) return
@@ -173,6 +179,16 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
       return setPicked({ name: `${year.name} ${slot.name}`, picks: [{ field: by.name, every, key: `${year.key}-${slot.key}-01` }] })
     }
     setPicked({ name: [slot.name, s?.name].filter(Boolean).join('、'), picks: [{ field: by.name, ...(dated && { every }), key: slot.key }, ...(s ? [{ field: chart.split!, key: s.key! }] : [])] })
+  }
+  /** 下載畫出來的數字；和「下載 Excel 檔」的每一筆資料不同。 */
+  const download = () => {
+    const raw = (v: number | null) => (v === null ? '' : String(Number(v.toFixed(6)))), whole = stackable && !years, parts = series.length > 1 || cross && !!chart.split
+    const head = [by.name, ...(parts ? series.map((s) => s.name) : []), years ? '多或少' : whole || !parts ? (parts ? '合計' : measured ? `${measured.name}（${totalLabel(saved.total!.op, 'number')}）` : '筆數') : null].filter((c) => c !== null)
+    const line = (name: string, values: (number | null)[], total: number | null) => [name, ...(parts ? values.map(raw) : []), ...(years ? [values[0] === null || values[1] === null ? '' : raw(values[1]! - values[0]!)] : whole || !parts ? [raw(total)] : [])]
+    const rows = [head, ...slots.map((s) => line(s.name, s.values, s.total)), ...(whole ? [line('合計', series.map((_, i) => add(slots.map((s) => s.values[i]!))), add(slots.map((s) => s.total)))] : [])]
+    const table_ = saved.flip && cross ? head.map((_, i) => rows.map((r) => r[i]!)) : rows
+    if (saved.flip && cross) table_[0]![0] = chart.split!
+    saveSheet(`${table.name} - ${props.name}`, table_[0]!.map((_, i) => (i ? 'number' as const : 'text' as const)), table_)
   }
   const plot = { series, slots: shown, text, onPick: pick, picked: years ? picked?.picks[0]?.key?.slice(5, 7) : picked?.picks[0]?.key, side: years, hasPick: !!picked }
   const box = useRef<HTMLDivElement>(null)
@@ -183,6 +199,14 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const compared = folded && (folded.same === null ? <p className="hint">還沒有前一年同月的資料可以比。</p> : diff !== null && (
     <p className="compared">{folded.same.months}合計 <strong>{text(folded.same.now)}</strong>，{diff === 0 ? '和前一年同期一樣' : <>比前一年同期{diff > 0 ? '多' : '少'} <strong>{text(Math.abs(diff))}</strong>{folded.same.old > 0 && `（${diff > 0 ? '+' : '-'}${Math.round(Math.abs(diff) / folded.same.old * 100)}%）`}</>}。{folded.same.early && <span className="hint">{folded.same.early}</span>}</p>
   ))
+  const figures = () => (
+    <table className="numbers">
+      <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{years ? '多或少' : measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
+      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{years ? gap(s.values) : text(s.total)}</td></tr>)}</tbody>
+      {stackable && folded?.same && <tfoot><tr><th>合計（{folded.same.months}）</th><td>{text(folded.same.old)}</td><td>{text(folded.same.now)}</td><td>{gap([folded.same.old, folded.same.now])}</td></tr></tfoot>}
+      {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
+    </table>
+  )
   if (props.onSmall) {
     return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <p className="hint">沒有符合的資料。</p> : (
       <div className="chart">
@@ -190,7 +214,8 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
         {compared}
         {legend}
         {drawing}
-        {slots.length > shown.length && <p className="hint">只畫前 {shown.length} 組，打開看全部。</p>}
+        {slots.length > shown.length && <p className="hint">只畫{dated ? '最近' : '前'} {shown.length} 組，共 {slots.length} 組<span className="screen-only">，打開看全部</span>。</p>}
+        {!cross && (props.smallNumbers ?? years) && figures()}
       </div>
     ))
   }
@@ -230,17 +255,11 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
             {current.groups > current.keys.length && <p className="notice warn">共有 {current.groups.toLocaleString()} 組，只畫出{dated ? '最近的' : '前面'} {current.keys.length} 組。用篩選縮小範圍，或換一個欄位分類。</p>}
             <div className="chart-tools">
               <span className="hint">共 {current.total.toLocaleString()} 筆。{cross ? '按一下數字' : '按一下圖上的某一塊'}，看是哪些資料。</span>
+              <button className="link" title="存成 Excel 檔，數字可以直接再計算" onClick={download}>下載這些數字</button>
               {cross ? <CopyTable box={box} /> : <><button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
               <button className="link" onClick={() => { void savePicture(box.current!, title, `${table.name} - ${title}`) }}>下載圖片</button></>}
             </div>
-            {numbers && !cross && (
-              <table className="numbers">
-                <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{years ? '多或少' : measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
-                <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{years ? gap(s.values) : text(s.total)}</td></tr>)}</tbody>
-                {stackable && folded?.same && <tfoot><tr><th>合計（{folded.same.months}）</th><td>{text(folded.same.old)}</td><td>{text(folded.same.now)}</td><td>{gap([folded.same.old, folded.same.now])}</td></tr></tfoot>}
-                {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
-              </table>
-            )}
+            {numbers && !cross && figures()}
           </>
         ))}
       </div>

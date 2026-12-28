@@ -119,7 +119,7 @@ export function Calendar(props: LayoutProps) {
             <option value="">顏色都一樣</option>
             {colors.map((f) => <option key={f.name} value={f.name}>依「{f.name}」分顏色</option>)}
           </select>}
-          {drag.onDrag && <span className="hint">拖曳就能改日期</span>}
+          {drag.onDrag && <span className="hint mouse-only">拖曳就能改日期</span>}
         </header>
         {color?.options && color.options.length > 0 && color.options.length <= 8 && <div className="legend" aria-label="顏色的意思">{color.options.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color, o)} /> {color.kind === 'person' ? personName(color, o) : o}</span>)}</div>}
         {Array.from({ length: count }, (_, i) => plusMonths(month, i)).map((m, i) => <Month key={`${by.name}/${dayKey(m)}`} {...props} {...drag} end={end} color={color} month={m} alone={count === 1} title={i > 0} opening={opening} onGo={(day) => { opening.current = false; setMonth(plusMonths(parseDay(day), 0)) }} />)}

@@ -72,7 +72,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
   const done = status?.options!.find((o) => DONE.test(o)), rest = done && `還沒${done.replace(/^已/, '')}的`
   const [list, setList] = useState(true)
   const { error, busy, run } = useAction(async () => {
-    const drawn = first && draw ? await api.createView(table.name, 'chart', first.name, { match: 'all', filters: [], sorts: [], hidden: [], by: first.by.name, chart: { ...defaultChart(first.by), total: sum } }) : null
+    const drawn = first && draw ? await api.createView(table.name, 'chart', first.name, { match: 'all', filters: [], sorts: [], hidden: [], by: first.by.name, chart: { ...defaultChart(first.by), total: sum, years: true } }) : null
     const second = where && drawBy ? await api.createView(table.name, 'chart', chartName(where, sum), { ...emptyConfig(), by: where.name, chart: { ...defaultChart(where), total: sum } }) : null
     const open = status && list ? await api.createView(table.name, 'grid', rest!, { ...emptyConfig(), filters: [{ field: status.name, op: 'isNot', value: done! }] }) : null
     const tiles = [...starterTiles(table, sum, monthly || undefined), ...(open ? [{ table: table.name, view: open.id, list: true }] : [])]
@@ -80,7 +80,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
     await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }),
-      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: [drawn, second].reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id }) : all), tiles) }) })).id, name.trim())
+      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: [drawn, second].reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, ...(v === second && { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) })).id, name.trim())
   }, onClose)
 
   return (

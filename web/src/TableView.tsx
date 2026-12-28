@@ -1,11 +1,12 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { type Advice, type Split, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
+import { type Advice, type Split, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type Totals, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined } from './Advice.tsx'
 import { CHANGED, useApi } from './api.ts'
 import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
-import { sortLabel, conditionText, rowTitle } from './format.ts'
+import { saveFile, saveSheet } from './files.ts'
+import { sortLabel, conditionText, groupText, rowTitle, totalLabel } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
@@ -412,17 +413,31 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   })
 
   /** 匯出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
+  /** 只看每組的數字時，下載的也是每組的數字，不是每一筆。 */
+  const exportGroups = async () => {
+    const asked = { ...JSON.parse(queryKey), toggled: undefined, limit: 500 }
+    const pages = [await api.query(table.name, { ...asked, offset: 0 })]
+    for (let at = 500; at < pages[0]!.items; at += 500) pages.push(await api.query(table.name, { ...asked, offset: at }))
+    // 換頁時外層的組會再出現一次。
+    const groups = [...new Map(pages.flatMap((p) => p.groups).map((g) => [JSON.stringify(g.path), g])).values()]
+    const sums = fields.flatMap((f) => (totals?.[f.name] ? [{ f, op: totals[f.name]! }] : []))
+    const numbers = (t: Totals) => sums.map(({ f }) => (t[f.name] ?? '') as string)
+    const named = (path: GroupPath) => path.map((key, i) => groupText(groupBy[i]!, key, groups.find((g) => samePath(g.path, path.slice(0, i + 1)))?.label ?? null))
+    const rows = groups.filter((g) => g.path.length === groupBy.length).map((g) => [...named(g.path), String(g.count), ...numbers(g.totals)])
+    const file = saveSheet(`${table.name}${view ? ` - ${view.name}` : ` - 每個${groupBy.map((f) => f.name).join('、')}`}`,
+      [...groupBy.map(() => 'text' as const), 'number', ...sums.map(({ f, op }) => (op === 'min' || op === 'max' ? f.kind : 'number'))],
+      [[...groupBy.map((f) => f.name), '筆數', ...sums.map(({ f, op }) => `${f.name}（${totalLabel(op, f.kind)}）`)], ...rows,
+        ['合計', ...groupBy.slice(1).map(() => ''), String(pages[0]!.total), ...numbers(pages[0]!.totals)]])
+    say(`已下載「${file}」，是每組的筆數與合計，共 ${rows.length.toLocaleString()} 組。要每一筆的話，先取消「只看每組的筆數與合計」`, false)
+  }
   const exportCsv = () => {
+    if (!layout && folded && groupBy.length) return void exportGroups().catch((e: Error) => setError(e.message))
     api.exportCsv(table.name, layout ? { ...config, group: undefined } : config, search, fields.map((f) => f.name)).then(async (csv) => {
       // 做成真正的 Excel 檔，工號開頭的 0 與日期打開時才不會變掉；很大的檔案留成 CSV，免得瀏覽器記憶體不夠。
       const cells = csv.size < 30_000_000 ? parseCsv(await csv.text()) : null
       const blob = cells && cells.length <= 1_000_000 ? writeXlsx(cells[0]!, fields.map((f) => f.kind), cells.slice(1).map((r) => r.map((c, i) => (isPlain(fields[i]!) ? unescapeFormula(c) : c)))) : csv
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
-      a.download = `${table.name}${view ? ` - ${view.name}` : ''}${dirty && config.filters.length || search.trim() ? '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`
-      a.click()
-      say(`已下載「${a.download}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}`, false)
-      setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+      const file = saveFile(blob, `${table.name}${view ? ` - ${view.name}` : ''}${dirty && config.filters.length || search.trim() ? '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`)
+      say(`已下載「${file}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}`, false)
     }, (e: Error) => setError(e.message))
   }
 
@@ -482,14 +497,14 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
                 {replaceable && <MenuItem text="尋找與取代" hint="例如把離職同事的名字全部換成接手的人（Ctrl+H）" onClick={() => { setMenu(false); setModal({ type: 'replace' }) }} />}
                 {table.primaryKey && <MenuItem text="最近改了什麼" hint="誰把什麼改成什麼；改錯的可以一次改回去" onClick={() => { setMenu(false); setModal({ type: 'recent' }) }} />}
                 {table.can.delete && table.restorable && <MenuItem text="最近刪除的資料" hint="你刪除的資料，7 天內都能救回來" onClick={() => { setMenu(false); setModal({ type: 'trash' }) }} />}
-                {table.can.alter && table.primaryKey && <MenuItem text="避免重複或撞期" hint="同一個編號、同一個時段不能登記兩次" onClick={() => { setMenu(false); setModal({ type: 'rules' }) }} />}
+                {table.can.alter && table.primaryKey && <MenuItem text="避免重複或撞期" hint="先列出現在重複的，之後也不能再登記兩次" onClick={() => { setMenu(false); setModal({ type: 'rules' }) }} />}
                 {keeper && table.primaryKey && <MenuItem text="請每個人確認自己的資料" hint={table.ask ? '看誰回覆了、哪些要改' : '每個人只看到自己那一筆，按一下就回覆'} onClick={() => { setMenu(false); setModal({ type: 'askPeople' }) }} />}
                 {keeper && <MenuItem text="定期確認內容" hint={table.check ? '修改多久確認一次、由誰負責' : '讓來查的人知道哪一天確認過'} onClick={() => { setMenu(false); setModal({ type: 'check' }) }} />}
                 {splittable && table.fields.some(canSplitBy) && <MenuItem text="拆成另一張表" hint="同樣的內容一直重複時，搬出去只記一次" onClick={() => { setMenu(false); setModal({ type: 'split' }) }} />}
                 {table.can.alter && <MenuItem text="寫說明" hint="每一欄是什麼意思，讓同事與 AI 助理看得懂" onClick={() => { setMenu(false); setModal({ type: 'notes' }) }} />}
                 {table.can.alter && <MenuItem text="重新命名表格" onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }} />}
-                {view && shared && <MenuItem text="重新命名檢視" onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }} />}
-                {view && shared && <MenuItem text="刪除檢視" hint="只刪除這個畫面，資料都還在" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
+                {view && shared && <MenuItem text="重新命名這個畫面" onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }} />}
+                {view && shared && <MenuItem text="刪除這個畫面" hint="篩選、圖表這些設定會刪掉，資料都還在" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
                 {table.can.alter && <MenuItem danger text="刪除表格" hint="連同裡面的資料一起刪除，無法復原" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }} />}
               </Popover>
             )}
@@ -518,7 +533,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             <span className="draft">
               {shared && '這樣的畫面要常用嗎？'}
               {shared && view && <button onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」，大家看到的都是這個樣子`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」，大家都會看到</button>}
-              {shared && <button className="link" onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '存成一個檢視'}</button>}
+              {shared && <button className="link" onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '存成常用畫面'}</button>}
               <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>放棄這些調整</button>
             </span>
           )}
@@ -528,7 +543,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
-        ) : layout?.page ? null : <Toolbar open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+        ) : layout?.page ? null : <Toolbar open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} byGroup={!layout && !!folded && groupBy.length > 0} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
       {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: [{ field: m.field, op: m.op, value: m.value }] }) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
@@ -578,7 +593,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               onNewList={async (into, name, filter) => {
                 const list = await api.createView(into, 'grid', name, { ...emptyConfig(), filters: [filter] })
                 await saveTiles((now) => ({ tiles: [...now.tiles ?? [], { table: into, view: list.id, list: true }] }))
-                say('放進來了，也存成了一個檢視，上面點得到', false)
+                say('放進來了，也存成了常用畫面，上面點得到', false)
               }}
               onShift={(update, done) => history.apply({ update }).then(() => { say(done); refresh() }, fail)} />
           </AddOption>
@@ -762,19 +777,19 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       {modal?.type === 'editForm' && <FormDialog table={table} view={view} onClose={() => setModal(null)} onSaved={reload} />}
       {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} />}
       {modal?.type === 'newView' && (
-        <NameDialog title="存成一個檢視" action="儲存" hint="存好後會出現在表格名稱下面，之後點一下就能看到，內容永遠是最新的。其他成員也看得到。" onClose={() => setModal(null)}
-          onSubmit={async (name) => { const v = await api.createView(table.name, 'grid', name, { ...config, ...arrangement, remind: undefined }); await reload(); go(db, table.name, v.id) }} />
+        <NameDialog title="存成常用畫面" action="儲存" hint="存好後會出現在表格名稱下面，之後點一下就能看到，內容永遠是最新的。其他成員也看得到。" onClose={() => setModal(null)}
+          onSubmit={async (name) => { const v = await api.createView(table.name, layout ? view!.kind : 'grid', name, { ...config, ...arrangement, remind: undefined }); await reload(); go(db, table.name, v.id) }} />
       )}
       {modal?.type === 'renameView' && (
-        <NameDialog title="重新命名檢視" action="儲存" initial={view!.name} onClose={() => setModal(null)}
+        <NameDialog title="重新命名這個畫面" action="儲存" initial={view!.name} onClose={() => setModal(null)}
           onSubmit={async (name) => { await api.updateView(view!.id, { name }); await reload() }} />
       )}
       {modal?.type === 'deleteView' && (
-        <ConfirmDialog title={`刪除檢視「${view!.name}」？`} text={view!.config.remind ? '左邊不會再提醒，資料不受影響。' : '只會刪除這個畫面設定，資料不受影響。'} action="刪除檢視" onClose={() => setModal(null)}
+        <ConfirmDialog title={`刪除畫面「${view!.name}」？`} text={view!.config.remind ? '左邊不會再提醒，資料不受影響。' : '只會刪除這個畫面設定，資料不受影響。'} action="刪除這個畫面" onClose={() => setModal(null)}
           onConfirm={async () => { await api.deleteView(view!.id); go(db, table.name); await reload() }} />
       )}
       {modal?.type === 'deleteTable' && (
-        <ConfirmDialog title={`刪除表格「${table.name}」？`} text="表格裡的所有資料與檢視會一起刪除，無法復原。" action="刪除表格" onClose={() => setModal(null)}
+        <ConfirmDialog title={`刪除表格「${table.name}」？`} text="表格裡的所有資料與畫面會一起刪除，無法復原。" action="刪除表格" onClose={() => setModal(null)}
           onConfirm={async () => { await api.deleteTable(table.name); go(db); await reload() }} />
       )}
     </LinkedTables>

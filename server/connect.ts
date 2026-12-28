@@ -109,7 +109,7 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   checkUnused(table, field.name)
   await checkUnlimited(cat, table, field.name)
   const board = table.views.find((v) => v.config.by === field.name)
-  if (board) throw new UserError(`「${board.name}」用「${field.name}」來排列，改成連結後就不能用了。請先刪除那個檢視，或改用別的欄位。`, 409)
+  if (board) throw new UserError(`「${board.name}」用「${field.name}」來排列，改成連結後就不能用了。請先刪除那個畫面，或改用別的欄位。`, 409)
   const shown = [...lookupsOf(cat, table, field).map((l) => l.table.name), ...rollupsOf(cat, table, field).map((r) => r.table)]
   if (shown.length) throw new UserError(`「${shown[0]}」正在顯示或統計這張表的「${field.name}」，請先移除那個欄位。`, 409)
   if (many && field.required) throw new UserError(`「${field.name}」一定要填，改成可以挑好幾個後就不能再這樣要求。`, 409)
@@ -179,7 +179,7 @@ export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Ta
   if (rule) throw new UserError(`這個欄位有一條規則：${ruleText(rule)}。請先到「避免重複或撞期」移除，再改回自己打字。`, 409)
   await checkUnlimited(cat, table, field.name)
   const board = table.views.find((v) => v.config.by === field.name)
-  if (board) throw new UserError(`「${board.name}」用「${field.name}」來排列。請先刪除那個檢視，或改用別的欄位。`, 409)
+  if (board) throw new UserError(`「${board.name}」用「${field.name}」來排列。請先刪除那個畫面，或改用別的欄位。`, 409)
   const shown = [...lookupsOf(cat, table, field).map((l) => l.table.name), ...rollupsOf(cat, table, field).map((r) => r.table)]
   if (shown.length) throw new UserError(`「${shown[0]}」正在顯示或統計這張表的「${field.name}」，請先移除那個欄位。`, 409)
   const brought = table.fields.filter((f) => f.lookup?.link === field.name)
