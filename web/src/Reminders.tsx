@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isStale } from './CheckDialog.tsx'
-import { canArrange, type AskedOf, type DatabaseContents, type Reminder } from '../../shared/types.ts'
+import { canKeep, type AskedOf, type DatabaseContents, type Reminder } from '../../shared/types.ts'
 import { CHANGED, useApi } from './api.ts'
 
 /** 側欄的提醒；資料改了就重新計算。 */
@@ -28,7 +28,7 @@ export function Reminders({ contents, current, onOpen }: { contents: DatabaseCon
     return () => { live = false; clearTimeout(timer); removeEventListener(CHANGED, soon); removeEventListener('focus', soon) }
   }, [api, contents, wanted, asking])
 
-  const toCheck = contents.tables.filter((t) => t.check?.mine && canArrange(t) && isStale(t))
+  const toCheck = contents.tables.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
   if (!list.length && !toCheck.length && !asked.length) return null
   return (
     <section className="reminders" aria-label="提醒">

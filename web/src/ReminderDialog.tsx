@@ -18,7 +18,7 @@ const daysOf = (v: View | undefined, date: string) => v?.config.filters.find((f)
 const alike = (a: Filter, b: Filter) => a.field === b.field && a.op === b.op && a.value === b.value
 
 /** 提醒就是一個存起來的篩選，另外在側欄顯示有幾筆。 */
-export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, onCreated }: { table: Table; /** 正在看的檢視；是提醒的話就改它。 */ view?: View; /** 先選好的日期。 */ date?: string; onClose: () => void; /** 改成約定多久確認一次整張表。 */ onCheck: () => void; onCreated: (id: string) => Promise<void> }) {
+export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, onCreated }: { table: Table; /** 正在看的檢視；是提醒的話就改它。 */ view?: View; /** 先選好的日期。 */ date?: string; onClose: () => void; /** 改成約定多久確認一次整張表。 */ onCheck: (() => void) | null; onCreated: (id: string) => Promise<void> }) {
   const api = useApi()
   const dates = table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime')
   const fillable = table.fields.filter((f) => !f.readonly && OPS[f.kind].includes('empty'))
@@ -55,11 +55,17 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
   const valid = type === 'due' ? /^\d{1,4}$/.test(days.trim()) : !!missing
   // 先看現在有幾筆，才知道天數夠不夠。
   const asked = valid ? JSON.stringify(config) : ''
-  const [now, setNow] = useState<{ asked: string; count: number } | null>(null)
+  const [now, setNow] = useState<{ asked: string; count: number; /** 七天內沒有時，一個月內有幾筆。 */ soon: number } | null>(null)
   useEffect(() => {
     if (!asked) return
     const abort = new AbortController(), c = JSON.parse(asked) as ViewConfig
-    const timer = setTimeout(() => api.query(table.name, { match: c.match, filters: c.filters, sorts: [], search: '', offset: 0, limit: 1 }, abort.signal).then((p) => setNow({ asked, count: p.total }), () => {}), 200)
+    const count = (filters: Filter[]) => api.query(table.name, { match: c.match, filters, sorts: [], search: '', offset: 0, limit: 1 }, abort.signal).then((p) => p.total)
+    const timer = setTimeout(async () => {
+      try {
+        const n = await count(c.filters)
+        setNow({ asked, count: n, soon: n || Number(days) >= 30 ? 0 : await count(c.filters.map((f) => (f.op === 'within' ? { ...f, value: '30' } : f))) })
+      } catch { /* 只是先看看，算不出來也能設定。 */ }
+    }, 200)
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, table.name, asked])
   const { error, busy, run } = useAction(async () => {
@@ -80,7 +86,7 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
           <label className="toggle"><input type="radio" name="type" checked={type === 'due'} disabled={!dates.length} onChange={() => setType('due')} />
             快到期或已經過期的{!dates.length && <span className="hint">（這張表沒有日期欄位）</span>}</label>
           <label className="toggle"><input type="radio" name="type" checked={type === 'missing'} disabled={!fillable.length} onChange={() => setType('missing')} />漏填的</label>
-          <p className="hint">想要每個月或每一季提醒你把整張表看過一遍？<button type="button" className="link" onClick={onCheck}>改用「定期確認內容」</button></p>
+          {onCheck && <p className="hint">想要每個月或每一季提醒你把整張表看過一遍？<button type="button" className="link" onClick={onCheck}>改用「定期確認內容」</button></p>}
         </fieldset>
         {type === 'due' ? (
           <>
@@ -91,7 +97,7 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
         ) : <label>哪個欄位沒填<select value={missing} onChange={(e) => setMissing(e.target.value)}>{fillable.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>}
         {open && <label className="toggle"><input type="checkbox" checked={skipDone} onChange={(e) => setSkipDone(e.target.checked)} />{open.text}</label>}
         {person && <label className="toggle"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />每個人只看到「{person.name}」是自己的</label>}
-        {asked && now?.asked === asked && <p className="hint" role="status">這樣設定，現在有 {now.count.toLocaleString()} 筆要處理{now.count ? '' : '，快到時才會出現'}。</p>}
+        {asked && now?.asked === asked && <p className="hint" role="status">這樣設定，現在有 {now.count.toLocaleString()} 筆要處理{now.count ? '' : now.soon ? `，30 天內有 ${now.soon.toLocaleString()} 筆` : '，快到時才會出現'}。</p>}
         {same && <p className="notice" role="status">「{same.name}」已經在提醒這個日期，會直接改它。<button type="button" className="link" onClick={() => setAnother(true)}>另外建立一個</button></p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">

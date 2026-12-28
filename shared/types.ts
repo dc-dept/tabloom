@@ -197,7 +197,9 @@ export interface TimelineConfig {
   color?: string
 }
 /** 報告裡的一塊：已經存好的圖（view 是圖表）、一個數字，或一份清單；沒有 view 就是整張表。 */
-export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[] }
+export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[]; /** 自己取的標題；沒有取時用檢視或表格的名稱。 */ title?: string; /** 寫在數字後面。 */ unit?: string; goal?: Goal }
+/** 至少要到（least），或不能超過（most）。 */
+export interface Goal { kind: 'least' | 'most'; value: number }
 export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey
 export const canChart = (kind: FieldKind) => canGroup(kind) || kind === 'datetime'
 
@@ -307,6 +309,9 @@ export interface Table {
 
 /** 檢視、提醒與「全部資料」的排版大家共用，只來查資料的人不能更動。沒有主鍵的表格不能改資料，但擁有的人仍然可以調整。 */
 export const canArrange = ({ can }: Table) => can.update || can.alter
+
+/** 能替整張表負責：說內容都對、請大家確認。只看得到一部分的人不知道其他的對不對。 */
+export const canKeep = (table: Table) => canArrange(table) && !table.limit
 
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
@@ -535,11 +540,28 @@ export interface ConnectPreview {
   missing: { rows: number; values: number; samples: { value: string; rows: number }[] }
   /** 對方有好幾筆同名，不知道是哪一筆。 */
   ambiguous: { rows: number; samples: string[] }
+  /** 目前填的內容，用來畫改完的樣子。 */
+  cells: string[]
+  /** 對不到的裡面，有幾筆像是一格寫了好幾個。 */
+  several: number
   /** 能不能把沒有的直接加到對方那張表。 */
   canAdd: boolean
   /** 對方現有而且不重複的名稱，用來指出寫法不同的其實是哪一筆；太多時是空的。 */
   names: { id: string; name: string }[]
 }
+/** 這一欄打的內容，大多已經在另一張表裡；values 是不同的內容有幾個。 */
+export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string; /** 一格裡寫了好幾個。 */ many?: boolean }
+/** 這張表最值得整理的一件事。count 是同樣的內容最多抄了幾次，example 是哪一個。 */
+export type Advice = { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
+
+/** 欄位取的名稱正好是哪張表裡的東西，例如「客戶」或「客戶名稱」對應到「客戶名單」。 */
+export function tableNamed(field: string, tables: Table[]) {
+  const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
+  const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
+  const name = thing(field)
+  return name ? tables.find((t) => t.primaryKey && t.labelField && [t.name.trim().toLowerCase(), list(t.name)].includes(name)) : undefined
+}
+
 /** 寫法不同時，由使用者指出這個內容就是對方的哪一筆。 */
 export interface SameAs { value: string; id: string }
 
