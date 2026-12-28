@@ -99,14 +99,16 @@ class Text {
 
 const NO = '不需要|不要求|不支援|不包含|不要|不用|不必|不是|不含|不能|不可以?|無需|除了|沒有|沒|非|免|無|不'
 const NOT_BEFORE = new RegExp(`(${NO})(?:有|做|支援)?\\s*(?:[a-z0-9.]+\\s*[和跟與及、/]\\s*)*$`, 'i')
-const NOT_AFTER = /^(?:[^,，。;；]{0,12}?都|\s*)(不需要|不要|不用|不必|沒有)/
+// 後面還接著別的字時，否定的是那個字：「X.2 不需要觸控」不是不要 X.2，「X.2 不要」才是。
+const NOT_AFTER = /^(?:[^,，。;；]{0,12}?都|\s*)(不需要|不要|不用|不必|沒有)(?=[的了喔啊嗎呢吧\s]*(?:有哪|哪|[,，。;；?？!！]|$)|的)|^\s*(以外|之外|除外)/
 /** 前後有沒有否定的字；有的話標成用過，但不影響後面的字判斷。 */
 function negated(t: Text, { from, to }: { from: number; to: number }) {
   const b = NOT_BEFORE.exec(t.all.slice(0, from))
-  if (b) { t.use(b.index, b.index + b[1]!.length); return true }
+  if (b) t.use(b.index, b.index + b[1]!.length)
   const a = NOT_AFTER.exec(t.all.slice(to))
-  if (a) t.use(to + a[0].length - a[1]!.length, to + a[0].length)
-  return !!a
+  // 「除了 X.2 以外」前後是同一個否定。
+  if (a && (!b || a[2])) t.use(to + a[0].length - (a[1] ?? a[2])!.length, to + a[0].length)
+  return !!(a || b)
 }
 
 /** 「容量（TB）」分成名稱與單位。 */
@@ -180,7 +182,7 @@ function numbers(t: Text, fields: Field[], mentioned: ReadonlySet<string>): Filt
 }
 
 /** 問句裡常見、拿掉也不影響意思的字。會改變條件的字不能放進來。 */
-const FILLER = /請問一下|請問|幫我|我想要|我想|想要|想找|想問|需要|客戶要|客戶|有沒有|有哪些|有哪幾|哪一[個款種筆張位]|哪[個款種筆些裡]|哪幾[個款種筆位]|多少|什麼|列出來?|查一下|找一下|看一下|推薦|符合|條件|可以|應該|現在|目前|謝謝|還有|而且|並且|同時|以及|就好|即可|分別|全部|所有|資料|型號|產品|[可我你他要找查看問有是的嗎呢吧了喔啊請給用做在和跟與及也都誰幾這那,，。?？!！、:：;；"'“”「」()\s]|\.(?![a-z0-9])/gi
+const FILLER = /請問一下|請問|幫我|我想要|我想|想要|想找|想問|需要|客戶要|客戶|有沒有|有哪些|有哪幾|哪一[個款種筆張位]|哪[個款種筆些裡]|哪幾[個款種筆位]|多少|什麼|列出來?|查一下|找一下|看一下|推薦|符合|適合(?:當作?|用在|用來)?|條件|可以|應該|現在|目前|謝謝|還有|而且|並且|同時|以及|就好|即可|分別|全部|所有|資料|型號|產品|[可我你他要找查看問有是的嗎呢吧了喔啊請給用做在和跟與及也都誰幾這那,，。?？!！、:：;；"'“”「」()\s]|\.(?![a-z0-9])/gi
 
 async function readTable(db: Db, cat: Catalog, table: Table, question: string): Promise<{ filters: Filter[]; unsure: string[]; score: number }> {
   const t = new Text(question)
