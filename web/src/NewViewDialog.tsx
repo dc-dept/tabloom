@@ -7,6 +7,7 @@ import { totalLabel } from './format.ts'
 import { starterTiles, withChart } from './Overview.tsx'
 import { DONE, ENDS, happened, isMoney, isTotal, PLANNED, PICTURES, STARTS, WHO } from './names.ts'
 import { LAYOUTS } from './layouts.ts'
+import { Chart } from './Chart.tsx'
 import { Dialog } from './ui.tsx'
 
 const NEW = '\0new'
@@ -97,7 +98,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   }, onClose)
 
   return (
-    <Dialog use="view" title={`新增${layout.label}`} onClose={onClose}>
+    <Dialog use="view" wide={kind === 'chart'} title={`新增${layout.label}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">{layout.hint}。{layout.page ? '會先放進這張表已經有的內容，之後也能放別張表的' : `資料和原本的表格是同一份，${layout.summary ? '資料改了，圖也跟著變' : '兩邊都能修改'}`}。</p>
         {about}
@@ -106,7 +107,15 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
             {ideas.map((i) => <button type="button" key={i.text} aria-pressed={by === i.by && split === i.split && cross === !!i.split && also.join() === (i.also ?? []).join() && JSON.stringify(total) === JSON.stringify(i.total)} onClick={() => { setBy(i.by); setTotal(i.total); setSplit(i.split); setCross(!!i.split); setAlso(i.also ?? []) }}>{i.text}</button>)}
           </div>
         )}
-        <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
+        {/* 先畫出來給人看，不必存了才知道對不對；只想看一眼的，看完就能關掉。 */}
+        {chart && (
+          <div className="preview" role="group" aria-label="畫出來的樣子">
+            <Chart name={name} table={table} by={byField!} fields={[]} query={{ config: { ...(kept ? config : emptyConfig()), by, chart }, search: '', version: 0 }} tables={[]} onVisit={() => {}} onNewChart={null}
+              onOpen={() => {}} onAdd={() => {}} onChange={async () => {}} onShift={async () => {}} onConfig={() => {}} onSmall={() => {}} smallNumbers={false} />
+            <p className="hint">只想看一眼的話，看完按「取消」，不會留下任何東西。</p>
+          </div>
+        )}
+        <label>名稱<input autoFocus={kind !== 'chart'} value={name} onChange={(e) => setName(e.target.value)} /></label>
         {layout.page ? null : by || layout.free !== undefined ? (
           <label>{layout.by}
             <select value={by} onChange={(e) => { setBy(e.target.value); setSplit('') }}>
@@ -158,7 +167,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
         )}
         {!into && <OnlyMe checked={mine} onChange={setMine} />}
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="actions">
+        <div className={kind === 'chart' ? 'actions stay' : 'actions'}>
           <button type="button" onClick={onClose}>取消</button>
           <button className="primary" disabled={busy || !name.trim() || (!by && layout.free === undefined)}>建立{layout.label}</button>
         </div>

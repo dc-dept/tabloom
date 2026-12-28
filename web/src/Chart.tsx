@@ -194,10 +194,10 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   useEffect(() => {
     if (!when) return
     const abort = new AbortController(), q = JSON.parse(key)
-    const edge = (desc: boolean) => api.query(table.name, { match, filters: [...q.condition.filters, { field: when.name, op: 'notEmpty' }], sorts: [{ field: when.name, desc }], search: q.search, offset: 0, limit: 1 }, abort.signal).then(({ rows: [r] }) => r?.values[when.name])
+    const edge = (desc: boolean) => api.query(table.name, { match, filters: [...q.condition.filters, { field: when.name, op: 'notEmpty' }, ...(left ? filledIn([measured!, ...others].map((f) => f.name)) : [])], sorts: [{ field: when.name, desc }], search: q.search, offset: 0, limit: 1 }, abort.signal).then(({ rows: [r] }) => r?.values[when.name])
     Promise.all([edge(false), edge(true)]).then(([a, b]) => setPeriod(typeof a === 'string' && typeof b === 'string' ? { key, text: `（${[a, b].map((d) => dateText(when.kind === 'date' ? d : toLocalInput(d).slice(0, 10))).join(' 到 ')}）` } : null), () => {})
     return () => abort.abort()
-  }, [api, table, key, query.version])
+  }, [api, table, key, query.version, left > 0])
   const spans = dated && !years ? slots.filter((s) => s.key !== null) : []
   const range = spans.length > 1 ? `（${spans[0]!.name} 到 ${spans.at(-1)!.name}）` : period?.key === key ? period.text : ''
   // 依時間排的留最近的，其他的留前面的。
