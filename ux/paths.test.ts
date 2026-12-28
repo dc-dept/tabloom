@@ -851,7 +851,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByLabel('統計什麼').selectOption('借出日期：最晚')
     await p.page.getByRole('button', { name: '儲存' }).click()
     await p.page.getByRole('gridcell', { name: '2026/12/15' }).waitFor()
-    await p.page.getByRole('columnheader', { name: '最近的借出日期' }).getByRole('button').click(); await p.page.getByText('修改怎麼算、名稱').click()
+    await p.page.getByRole('columnheader', { name: '最晚的借出日期' }).getByRole('button').click(); await p.page.getByText('修改怎麼算、名稱').click()
     await p.page.getByLabel('統計什麼').selectOption('有幾筆')
     await p.page.getByRole('button', { name: '儲存' }).click()
     await expect.poll(() => p.page.getByRole('gridcell', { name: '2026/12/15' }).count()).toBe(0)

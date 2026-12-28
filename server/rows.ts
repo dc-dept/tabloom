@@ -54,12 +54,14 @@ function rollupPeriod(source: Table, { during }: Rollup) {
   return `k.${quote(during.field)} >= ${at(range.from)} and k.${quote(during.field)} < ${at(range.to)}`
 }
 
+const blankTotal = (table: Table, from: string) => table.fields.some((f) => f.cell?.table === from)
+
 /** 統計的那個數字；連過來的資料在 SQL 裡叫 k。 */
-function rollupTotal({ total }: Rollup) {
+function rollupTotal(table: Table, { total, table: from }: Rollup) {
   if (!total) return 'count(*)::numeric'
   const inner = `k.${quote(total.field)}`
-  // 一筆都沒有時，合計是 0，不是不知道。
-  if (total.op === 'sum') return `coalesce(sum(${inner}), 0)`
+  // 一筆都沒有時，合計是 0，不是不知道；照寬表填的那幾格都空白時，合計也空白。
+  if (total.op === 'sum') return blankTotal(table, from) ? `sum(${inner})` : `coalesce(sum(${inner}), 0)`
   return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
 }
 
@@ -67,7 +69,7 @@ function rollupTotal({ total }: Rollup) {
 export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
-    return `(select ${rollupTotal(f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
+    return `(select ${rollupTotal(table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
   }
   if (f.cell) {
     const { table: detail, link, by, at, value } = f.cell
@@ -322,8 +324,8 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
     /** 統計的內容一次算好每一筆的，不必逐筆查。 */
     const byRollup = (f: Field) => {
       const source = cat.table(f.rollup!.table), link = cat.field(source, f.rollup!.link), as = `s${joins.length}`
-      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(f.rollup!)} as v from ${cat.ref(source)} k${f.rollup!.during ? ` where ${rollupPeriod(source, f.rollup!)}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
-      return f.rollup!.total && f.rollup!.total.op !== 'sum' ? `${as}.v` : `coalesce(${as}.v, 0)`
+      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(table, f.rollup!)} as v from ${cat.ref(source)} k${f.rollup!.during ? ` where ${rollupPeriod(source, f.rollup!)}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
+      return f.rollup!.total && (f.rollup!.total.op !== 'sum' || blankTotal(table, source.name)) ? `${as}.v` : `coalesce(${as}.v, 0)`
     }
     const sortBy = (f: Field) => (f.kind === 'link' ? byName(f) : f.rollup && !cat.field(cat.table(f.rollup.table), f.rollup.link).via ? byRollup(f) : sortExpr(cat, table, f, params))
     const order = [

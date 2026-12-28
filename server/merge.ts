@@ -16,6 +16,15 @@ export async function mergeChange(db: Db, cat: Catalog, table: Table, { keep, re
   if (!gone.size || gone.has(keep)) throw new UserError('請選擇要留下哪一筆，以及要併進來的其他筆。')
   if ((await getRows(db, cat, table, [keep, ...gone])).length !== gone.size + 1) throw new UserError('其中有資料已經不存在，請重新整理。', 409)
 
+  // 照寬表填的格子，同一格只能有一個內容；兩邊都填了就要先決定留哪一個。
+  const cells = table.fields.filter((f) => f.cell)
+  if (cells.length) {
+    const rows = await getRows(db, cat, table, [keep, ...gone])
+    const twice = cells.filter((f) => rows.filter((r) => r.values[f.name] !== null).length > 1).map((f) => f.name)
+    if (twice.length) throw new UserError(`這幾筆的「${twice.slice(0, 3).join('」、「')}」${twice.length > 3 ? `等 ${twice.length} 欄` : ''}都有填，請先把不要的清空，再合併。`, 409)
+    values = Object.fromEntries(Object.entries(values).filter(([n]) => !cells.some((f) => f.name === n)))
+  }
+
   const others: NonNullable<Change['others']> = []
   let count = 0
   for (const { table: source, field } of cat.incomingLinks(table.name)) {
