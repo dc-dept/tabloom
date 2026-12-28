@@ -7,6 +7,8 @@ import { OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 interface Props {
+  /** 不能修改的人要找誰；自己就是管理者時是 null。 */
+  manager: string | null
   table: Table
   /** null 表示填寫新的一筆。 */
   row: Row | null
@@ -22,7 +24,7 @@ interface Props {
 }
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave, onDelete, showHistory, onRevert }: Props) {
+export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, showHistory, onRevert }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>(preset ?? {})
   const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
@@ -63,7 +65,7 @@ export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave,
                 {f.required && <span className="required">必填</span>}
               </label>
               {f.readonly || !canEdit
-                ? <output id={id}>{row && (href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : display(f, row))}</output>
+                ? <output id={id}>{row && (href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
                 : <ValueInput id={id} field={f} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
@@ -86,6 +88,7 @@ export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave,
         ))}
         {row?.id && table.primaryKey && <RowHistory table={table} id={row.id} open={showHistory} onRevert={onRevert} />}
       </form>
+      {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}內容要更正時，請找管理者（{manager}）。</footer>}
       {(canEdit || (row && table.can.delete)) && (
         <footer>
           {error && <p className="error" role="alert">{error}</p>}

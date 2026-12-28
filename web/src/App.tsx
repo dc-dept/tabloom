@@ -3,6 +3,7 @@ import type { Database, DatabaseContents, Me } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
+import { Help, pointAt, type HelpAction } from './Help.tsx'
 import { recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
@@ -12,7 +13,7 @@ import { Reminders } from './Reminders.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { TableView } from './TableView.tsx'
-import { Dialog, Logo, Popover } from './ui.tsx'
+import { Dialog, Logo, MenuItem, Popover } from './ui.tsx'
 
 export function App() {
   const place = usePlace()
@@ -54,7 +55,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   useEffect(() => { if (place.table) setListOpen(false) }, [place])
   const close = () => setModal(null)
   /** 正在貼上資料；from 是從哪張表打開的。 */
-  const [pasting, setPasting] = useState<{ from: string | null } | null>(null)
+  const [pasting, setPasting] = useState<{ from: string | null; example?: boolean } | null>(null)
   useEffect(() => setPasting(null), [place])
   const startPaste = (from: string | null) => { setListOpen(false); setPasting({ from }) }
 
@@ -88,12 +89,29 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   useEffect(() => { if (id && table && place.table === table.name) rememberView(id, table.name, view?.id) }, [id, table?.name, place.table, view?.id])
   const choose = (m: Modal) => { setMenu(false); setModal(m) }
 
+  const [help, setHelp] = useState(false)
+  // 手機上說明會蓋住整個畫面，要先收起來才看得到指的地方。
+  const leaveHelp = () => { setListOpen(false); if (matchMedia('(max-width: 760px)').matches) setHelp(false) }
+  const point = (selector: string) => {
+    leaveHelp()
+    setPasting(null)
+    // 表單、看板沒有這些按鈕，回到表格再指。
+    if (table && view && view.kind !== 'grid') go(id, table.name)
+    pointAt(selector)
+  }
+  const openFromHelp = (action: HelpAction) => {
+    leaveHelp()
+    if (action === 'paste' || action === 'example') setPasting({ from: null, example: action === 'example' })
+    else setModal(action)
+  }
+  const helpButton = database && ready && <button className="link help-button" aria-expanded={help} onClick={() => setHelp(!help)}>怎麼用</button>
+
   return (
     <ApiContext value={api}>
-      <div className="app">
-        <div className="topbar"><button onClick={() => setListOpen(true)}>☰ 所有表格</button></div>
+      <div className="app" data-help={help}>
+        <div className="topbar"><button onClick={() => setListOpen(true)}>☰ 所有表格</button>{helpButton}</div>
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen}>
-          <div className="brand"><Logo /> tabloom{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
+          <div className="brand"><Logo /> tabloom{helpButton}{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
           {database && (
             <div className="database anchor">
               <select aria-label="資料庫" value={id} onChange={(e) => go(e.target.value)}>
@@ -102,12 +120,12 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               <button className="icon" aria-label="資料庫選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
               {menu && (
                 <Popover onClose={closeMenu} className="menu">
-                  <button onClick={() => choose('add')}>加入另一個資料庫</button>
-                  {ready && !database.access && <button onClick={() => choose('credentials')}>更換我的資料庫帳號</button>}
-                  {database.owner && <button onClick={() => choose('members')}>邀請同事、設定權限</button>}
-                  {database.owner && <button onClick={() => choose('accounts')}>給其他程式或 AI 使用</button>}
-                  {database.owner && <button onClick={() => choose('rename')}>重新命名</button>}
-                  <button className="danger-text" onClick={() => choose('remove')}>{database.owner ? '移除連線' : '離開這個資料庫'}</button>
+                  <MenuItem text="加入另一個資料庫" hint="連到別的 PostgreSQL，再從左上角切換" onClick={() => choose('add')} />
+                  {ready && !database.access && <MenuItem text="更換我的資料庫帳號" hint="密碼換了，或要改用別的帳號連線時" onClick={() => choose('credentials')} />}
+                  {database.owner && <MenuItem text="給其他程式或 AI 使用" hint="建立專用的帳號，讓報表或 AI 助理直接讀這裡的資料" onClick={() => choose('accounts')} />}
+                  {database.owner && <MenuItem text="重新命名" hint="只改這裡顯示的名稱，同事也會看到" onClick={() => choose('rename')} />}
+                  <MenuItem danger text={database.owner ? '移除連線' : '離開這個資料庫'} onClick={() => choose('remove')}
+                    hint={database.owner ? '大家都不能再從 tabloom 打開，資料本身不會刪除' : '之後要由管理者重新邀請才看得到'} />
                 </Popover>
               )}
             </div>
@@ -156,10 +174,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             </div>
           )}
           {current && pasting && (
-            <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} onClose={() => setPasting(null)}
+            <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} key={String(pasting.example)} onClose={() => setPasting(null)}
               onDone={async (name, created) => { if (created) await reload(); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
-          {table && !pasting && <TableView key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} table={table} view={view} tables={current!.tables} reload={reload} onPasteData={() => startPaste(table.name)} />}
+          {table && !pasting && <TableView key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} tables={current!.tables} reload={reload} onPasteData={() => startPaste(table.name)} />}
           {current?.tables.length === 0 && !pasting && (
             <div className="empty">
               {current.canCreateTables ? (
@@ -178,6 +196,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             </div>
           )}
         </main>
+        {help && current && <Help database={database!} table={table} canCreate={current.canCreateTables} admin={me.admin} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
         {modal === 'members' && <MembersDialog tables={current?.tables ?? []} database={database!} me={me} company={company} onClose={close} />}
