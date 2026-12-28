@@ -206,9 +206,18 @@ test('兩種內容、選項、勾選、別張表的名稱；規格表不建議',
   const [{ spread: week }] = await ok('GET', url('tables', '值班', 'advice'))
   await ok('POST', url('tables', '值班', 'spread'), { columns: week.columns, dated: false, by: week.by, values: week.values, name: week.name })
   expect((await meta('值班')).fields.find((f) => f.name === '週三')!.options).toEqual(['早', '晚'])
+  await ok('PUT', url('tables', '值班', 'marks'), { marks: [{ field: '週一', op: 'is', value: '早', color: 1, row: false }] })
   expect((await send('PATCH', url('tables', '值班', 'fields', '週三'), { kind: 'select', options: [{ name: '早班', was: '早' }, { name: '晚' }, { name: '大夜' }] })).status).toBe(200)
   expect((await query('值班')).rows[0]!.values).toMatchObject({ 週一: '早班', 週二: '晚', 週三: null })
   expect((await send('POST', url('tables', '值班', 'rows'), { values: { 姓名: '陳', 週一: '沒有' } })).body.error).toContain('不在')
+
+  expect((await meta('值班')).marks).toMatchObject([{ field: '週一', value: '早班' }])
+  // 改回以前的內容時，拿掉的選項加回明細那一欄，寬表的欄位都還在。
+  const shift = (await query('值班')).rows[0]!.id!
+  await ok('POST', url('tables', '值班', 'changes'), { update: [{ id: shift, values: { 週一: '早' } }, { id: shift, values: { 週二: '小夜' } }], revive: true })
+  expect((await meta('值班')).fields.map((f) => f.name)).toEqual(['id', '姓名', '週一', '週二', '週三'])
+  expect((await meta('值班')).fields.find((f) => f.name === '週三')!.options).toEqual(['早班', '晚', '大夜', '早', '小夜'])
+  expect((await query('值班')).rows[0]!.values).toMatchObject({ 週一: '早', 週二: '小夜' })
 
   await make('門市', ['名稱'], ['text'], [['台北店'], ['台中店'], ['高雄店']])
   await make('庫存', ['品名', '台北店', '台中店', '高雄店'], ['text', 'number', 'number', 'number'], [['筆', '1', '2', '3']])

@@ -40,8 +40,8 @@ export function ReplaceDialog({ table, field: first, onClose, onSave }: { table:
   const nameOf = (k: ChartKey) => groupText(field, k.key, k.label)
   const picked = found?.keys.filter((k) => from.includes(k.key!) && k.key !== String(value)) ?? []
   const total = picked.reduce((n, k) => n + k.count, 0)
-  // 換掉以後就沒有人用的選項。
-  const unused = field.kind === 'select' && !field.fixedOptions && table.can.alter && !found?.more ? picked.map((k) => k.key!).filter((o) => field.options!.includes(o)) : []
+  // 換掉以後就沒有人用的選項；同一排的其他欄位共用選項，說不定還在用，所以不拿掉。
+  const unused = field.kind === 'select' && !field.cell && !field.fixedOptions && table.can.alter && !found?.more ? picked.map((k) => k.key!).filter((o) => field.options!.includes(o)) : []
   const { error, busy, run } = useAction(async (more: boolean) => {
     const mine: Row[] = []
     for (const k of picked) {

@@ -32,8 +32,11 @@ export async function reviveOptions(cat: Catalog, table: Table, values: Record<s
     const wanted = values.flatMap((v) => (f.kind === 'multi' ? splitMulti(v[f.name] ?? null) : v[f.name] ? [String(v[f.name])] : []))
     const missing = [...new Set(wanted)].filter((o) => !f.options!.includes(o))
     if (!missing.length) continue
-    f.options = checkOptions([...f.options!, ...missing])
-    await cat.meta.saveField(table.name, f.name, f.kind, f.options)
+    const options = checkOptions([...f.options!, ...missing])
+    // 攤開的欄位共用明細表那一欄的選項；寫在這張表會蓋掉「內容存在哪裡」，整欄就不見了。
+    const { cell } = f
+    for (const x of cell ? [cat.field(cat.table(cell.table), cell.value), ...table.fields.filter((o) => o.cell?.table === cell.table && o.cell.value === cell.value)] : [f]) x.options = options
+    await cat.meta.saveField(cell?.table ?? table.name, cell?.value ?? f.name, f.kind, options)
   }
 }
 
@@ -411,6 +414,8 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
           : `update ${ref} set ${col} = case ${col} ${cases} else ${col} end where ${col} = any(${was})`,
           [...renames.flatMap((o) => [o.was, o.name.trim()]), renames.map((o) => o.was)])
         await cat.meta.renameOptions(table.name, field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
+        // 寬表上那幾欄的顏色也用這些選項。
+        for (const c of cat.cellsIn(table.name)) if (c.cell.value === field.name) await cat.meta.renameOptions(c.table.name, c.field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
         await cat.meta.renameCells((c) => {
           const o = c.table === table.name && c.by === field.name ? renames.find((o) => o.was === c.at) : undefined
           return o ? { ...c, at: o.name.trim() } : c
