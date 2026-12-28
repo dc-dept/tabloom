@@ -110,12 +110,14 @@ export function sameName(head: string, field: string, table: Pick<Table, 'name' 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /** 一欄的內容看起來是什麼。同一欄要和每張表各比一次，所以只看一遍。 */
-const looks = new WeakMap<string[], { filled: string[]; guess: ReturnType<typeof guessKind>; emails: boolean }>()
+interface Look { filled: string[]; guess: ReturnType<typeof guessKind>; emails: boolean; /** 開頭一兩百格就看得出樣子。 */ first: string[]; fits: Map<string, boolean>; shapes?: string[]; years?: number[] }
+const looks = new WeakMap<string[], Look>()
+const FIRST = 150
 function lookAt(cells: string[]) {
   let look = looks.get(cells)
   if (!look) {
     const filled = cells.filter(Boolean)
-    looks.set(cells, look = { filled, guess: guessKind(filled), emails: filled.every((v) => EMAIL.test(v)) })
+    looks.set(cells, look = { filled, guess: guessKind(filled), emails: filled.every((v) => EMAIL.test(v)), first: filled.slice(0, FIRST), fits: new Map() })
   }
   return look
 }
@@ -130,23 +132,35 @@ const PERSON = /^[王李張劉陳楊黃趙吳周徐孫馬朱胡郭何高林羅�
 /** 「A-0012」和「B-7」的樣子不同，「0900-000-123」和名字更不同。 */
 const shape = (v: string) => (EMAIL.test(v) ? '@' : /^\(?09[\d-]{8,10}$/.test(v) ? '手機' : /^(?=.*[-()#]|\d{9})\(?0\d[\d() -]{6,}(#\d+)?$/.test(v) ? '市話' : PERSON.test(v) ? '人' : v.trim().replace(/\d+/g, '9').replace(/[A-Za-z]+/g, 'A').replace(/[^\x00-\x7f]+/g, (s) => (s.length < 2 ? '' : s.length < 4 ? '名' : '字')).replace(/\s+/g, ''))
 /** 每一格的樣子，有多少比例在這個欄位出現過；不知道時是 null。 */
-function alike(filled: string[], samples: string[]) {
-  const shapes = new Set(samples.filter(Boolean).map(shape))
-  return shapes.size && filled.length ? filled.filter((v) => shapes.has(shape(v))).length / filled.length : null
+function alike(cells: string[], samples: string[]) {
+  const look = lookAt(cells), now = shapesOf(samples)
+  const mine = look.shapes ??= look.first.map(shape)
+  return now.size && mine.length ? mine.filter((s) => now.has(s)).length / mine.length : null
 }
+const shapesOf = (samples: string[]) => {
+  let known = seenShapes.get(samples)
+  if (!known) seenShapes.set(samples, known = new Set(samples.filter(Boolean).map(shape)))
+  return known
+}
+const seenShapes = new WeakMap<string[], Set<string>>()
 /** 兩個名稱有多少字一樣，分數相同時用來分高下。 */
 const overlap = (a: string, b: string) => { const x = new Set(plain(a)), y = new Set(plain(b)); return [...x].filter((c) => y.has(c)).length / Math.max(x.size, y.size, 1) }
 
 export function matchFields(head: string[] | null, columns: string[][], { table, seen, samples = () => [] }: TableHints): (string | null)[] {
   const fields = table.fields.filter((x) => !x.readonly)
   const fitting = (i: number, f: Field) => {
-    const { filled, guess } = lookAt(columns[i]!)
+    const { first, guess, fits } = lookAt(columns[i]!)
+    if (!TYPED.includes(f.kind) || guess === f.kind) return true
+    const known = fits.get(f.kind)
+    if (known !== undefined) return known
     // 「3/5」單獨看不一定是日期，放進日期欄位就是。
-    return !TYPED.includes(f.kind) || guess === f.kind || f.kind !== 'number' && guess !== 'number' && filled.filter((v) => (f.kind === 'checkbox' ? readMark(v) !== null : NEAR_DATE.test(normalizeCell(v, f.kind) ?? ''))).length >= filled.length * 0.8
+    const fit = f.kind !== 'number' && guess !== 'number' && first.filter((v) => (f.kind === 'checkbox' ? readMark(v) !== null : NEAR_DATE.test(normalizeCell(v, f.kind) ?? ''))).length >= first.length * 0.8
+    fits.set(f.kind, fit)
+    return fit
   }
   const pairs: { score: number; i: number; name: string }[] = []
   for (const [i, cells] of columns.entries()) {
-    const { filled, guess, emails } = lookAt(cells)
+    const { filled, first, guess, emails } = lookAt(cells)
     const found: typeof pairs = []
     for (const f of fields) {
       const name = head ? sameName(head[i]!, f.name, table) : 0
@@ -161,7 +175,7 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
           if (!name && (head || same < (f.kind === 'number' ? 1 : 0.5) || new Set(filled).size < 3 && f.kind === 'number')) continue
           score += 1 + 3 * same
         } else if (!head || name || same >= 0.6 && !meaning(head[i]!).has('人') && !meaning(f.name).has('人')) score += 3 * same
-        if (f.options?.length && f.kind !== 'person') score += 3 * filled.filter((v) => normalizeCell(v, f.kind)?.split('\n').every((o) => f.options!.includes(o))).length / filled.length
+        if (f.options?.length && f.kind !== 'person') score += 3 * first.filter((v) => normalizeCell(v, f.kind)?.split('\n').every((o) => f.options!.includes(o))).length / first.length
         if (emails && (f.kind === 'person' || sameName('email', f.name, table) >= 1.5)) score += 2
         // 沒有名稱時，看起來像編號、電話的要真的像。
         if (!head && !typed && score < 3 && guess !== 'text') score = 0
@@ -184,7 +198,7 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
     for (const [i, h] of head.entries()) {
       if (map[i] !== null || !lookAt(columns[i]!).filled.length) continue
       // 「實到」就是「實到人數」，前提是兩邊都只有一欄在說這件事。
-      const f = fields.find((f) => !map.includes(f.name) && fitting(i, f) && shortFor(h, f.name) && (TYPED.includes(f.kind) || (alike(lookAt(columns[i]!).filled, samples(f.name)) ?? 0) >= 0.6))
+      const f = fields.find((f) => !map.includes(f.name) && fitting(i, f) && shortFor(h, f.name) && (TYPED.includes(f.kind) || (alike(columns[i]!, samples(f.name)) ?? 0) >= 0.6))
       const core = f && shortFor(h, f.name)!
       const about = (name: string) => core!.every((a) => meaning(name).has(a))
       if (f && fields.filter((x) => about(x.name)).length === 1 && head.filter(about).length === 1) { map[i] = f.name; continue }
@@ -197,24 +211,24 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
 
   /** 放在一起說不說得通：0 不合，1 可能，2 樣子和現在的內容一樣。 */
   const natural = (i: number, f: Field) => {
-    const { filled, guess } = lookAt(columns[i]!)
+    const look = lookAt(columns[i]!), { filled, guess } = look
     if (!filled.length || !fitting(i, f)) return 0
     const now = samples(f.name).filter(Boolean)
     if (f.kind === 'date' || f.kind === 'datetime') {
       // 生日和到職日差了幾十年。
       const years = (list: string[]) => list.flatMap((v) => { const d = normalizeCell(v, 'date'); return d && /^\d{4}-/.test(d) ? [Number(d.slice(0, 4))] : [] })
-      const known = years(now), given = years(filled)
+      const known = years(now), given = look.years ??= years(look.first)
       if (!known.length || !given.length) return 1
       const low = Math.min(...known), high = Math.max(...known), room = high < new Date().getFullYear() - 12 ? 30 : (high - low) / 2 + 1
       return given.every((y) => y >= low - room && y <= high + room) ? 2 : 0
     }
     if (TYPED.includes(f.kind)) return 2
     if (f.options?.length || guess === 'checkbox') return 0
-    const near = alike(filled, now)
+    const near = alike(columns[i]!, samples(f.name))
     if (near !== null) return near >= 0.6 ? 2 : 0
     return guess === 'text' || guess === 'number' && CODE_NAME.test(f.name) ? 1 : 0
   }
-  const plainWord = (i: number) => lookAt(columns[i]!).filled.every((v) => ['人', '名', '字', ''].includes(shape(v)))
+  const plainWord = (i: number) => lookAt(columns[i]!).first.every((v) => ['人', '名', '字', ''].includes(shape(v)))
   /** 表格裡只有這一個數字欄位，貼上的也只有這一欄數字。 */
   const only = (f: Field) => fields.filter((x) => x.kind === f.kind).length < 2 && columns.filter((c) => lookAt(c).guess === f.kind).length < 2
   // 只有一個欄位說得通，而且那個欄位也只適合這一欄。
@@ -244,7 +258,7 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
     const line = columns.map((_, i) => fields[placed[0]! + i])
     /** 兩旁都對上了，這一欄和現在的內容又都是一般的文字：寫法不同也算。 */
     const words = (list: string[]) => list.length > 0 && list.every((v) => /[\u4e00-\u9fff]/.test(v) && !/\d/.test(v))
-    const between = (i: number, f: Field) => !TYPED.includes(f.kind) && !f.options?.length && lookAt(columns[i]!).guess === 'text' && words(lookAt(columns[i]!).filled) && words(samples(f.name).filter(Boolean))
+    const between = (i: number, f: Field) => !TYPED.includes(f.kind) && !f.options?.length && lookAt(columns[i]!).guess === 'text' && words(lookAt(columns[i]!).first) && words(samples(f.name).filter(Boolean))
       && line.every((g, j) => j === i || g && map[j] === g.name) && placed.length > 1
     // 每一欄都照順序，才用順序來猜數字和日期。
     const whole = (placed.length === fields.length - 1 || placed.length * 2 >= line.length) && line.every((f, i) => f && (map[i] === f.name || natural(i, f)))

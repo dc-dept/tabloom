@@ -12,6 +12,8 @@ function parts(cell: string) {
   if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(2024, month, 0)).getUTCDate()) return null
   return { month, day, weekday: m[3] ? DAYS.indexOf(m[3].replace('天', '日')) : null }
 }
+/** 是「3/5」「3月5日（四）」這種沒寫年份的日期。 */
+export const isShort = (cell: string) => parts(cell) !== null
 const at = (year: number, p: { month: number; day: number }) => new Date(Date.UTC(year, p.month - 1, p.day))
 const real = (year: number, p: { month: number; day: number }) => at(year, p).getUTCDate() === p.day
 
@@ -40,6 +42,9 @@ function nearest(all: { month: number; day: number }[], today: Date) {
 
 /** 整欄都是沒寫年份的日期時補上。星期幾對得上的那一年最可靠，其次是標題寫的，都沒有就用離今天最近的。 */
 export function addYears(cells: string[], { today = new Date(), year = null, others = [] }: { today?: Date; year?: number | null; /** 同一份資料裡其他的日期。 */ others?: string[] } = {}): { cells: string[]; years: number[]; sure: boolean; weekdays: boolean } | null {
+  // 大多數的欄位看第一格就知道不是。
+  const one = cells.find((c) => c.trim())
+  if (!one || !isShort(one)) return null
   const read = cells.map((c) => (c.trim() ? parts(c) : null))
   if (!read.some(Boolean) || cells.some((c, i) => c.trim() && !read[i])) return null
   const now = today.getUTCFullYear(), weekdays = read.some((p) => p?.weekday != null)
