@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined, UNIT_WORD } from './Advice.tsx'
-import { MoreTabs } from './MoreTabs.tsx'
+import { ViewTabs } from './ViewTabs.tsx'
 import { CHANGED, clock, useApi, saving, account } from './api.ts'
 import { findGone, goneText, type Gone } from './gone.ts'
 import { useAiChanged, waitingText } from './ai.ts'
@@ -788,15 +788,12 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
           </div>
           <CheckedOn table={table} />
         </div>
-        <MoreTabs watch={JSON.stringify([table.name, view?.id, table.views.map((v) => v.name)])}>
-          <button aria-current={!view ? 'page' : undefined} onClick={() => go(db, table.name)}>全部資料</button>
-          {table.views.map((v) => (
-            <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}><ViewIcon kind={v.kind} />{v.name}{v.mine && <span className="hint only-me" title="只有你看得到">只有我</span>}</button>
-          ))}
-          {/* 每個月的圖存在明細表，從填寫的這張表也找得到。 */}
-          {details.flatMap((d) => d.views.filter((v) => v.kind === 'chart' || v.kind === 'overview').map((v) => (
-            <button key={v.id} title={`在「${d.name}」`} onClick={() => go(db, d.name, v.id)}><ViewIcon kind={v.kind} />{v.name}</button>
-          )))}
+        <ViewTabs tabs={[
+          { key: '', name: '全部資料', current: !view, open: () => go(db, table.name) },
+          ...table.views.map((v) => ({ key: v.id, name: v.name, kind: v.kind, current: v.id === view?.id, mine: v.mine, open: () => go(db, table.name, v.id) })),
+          // 每個月的圖存在明細表，從填寫的這張表也找得到。
+          ...details.flatMap((d) => d.views.filter((v) => v.kind === 'chart' || v.kind === 'overview').map((v) => ({ key: v.id, name: v.name, kind: v.kind, title: `在「${d.name}」`, open: () => go(db, d.name, v.id) }))),
+        ]}>
           {shared && <div className="anchor">
             <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }}>＋ 圖表、報告、日曆、更多</button>
             {adding && (
@@ -819,7 +816,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               <button className="link" onClick={() => { setDraft(null); setOffset(0); setTool(null) }}>放棄這些調整</button>
             </span>
           )}
-        </MoreTabs>
+        </ViewTabs>
         {isForm ? (
           <div className="toolbar">
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>

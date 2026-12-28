@@ -1088,6 +1088,36 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '含稅再算一次',
+    goal: '「採購」裡的「小計」會自動算好（數量乘單價）。會計要你再加一欄「含稅」，等於小計乘以 1.05，以後也要自動算。加好後你發現小計漏了運費，請把小計改成數量乘單價再加運費，含稅也要跟著對。',
+    limit: 22,
+    async before(call) {
+      await call('POST', '/tables', { name: '採購', fields: [{ name: '品名', kind: 'text' }, ...['數量', '單價', '運費'].map((name) => ({ name, kind: 'number' }))] })
+      await call('PUT', '/tables/採購/formulas', { name: '小計', formula: { first: '數量', steps: [{ op: '*', field: '單價' }] } })
+      await call('POST', '/tables/採購/fields', { name: '備註', kind: 'text' })
+      for (const [品名, 數量, 單價, 運費] of [['碳粉', '4', '1200', '100'], ['影印紙', '20', '95', '150'], ['白板筆', '30', '18', '60']]) await call('POST', '/tables/採購/rows', { values: { 品名, 數量, 單價, 運費 } })
+    },
+    async check(db) {
+      if (!(await columnNames(db, '採購')).includes('含稅')) return '沒有含稅這一欄'
+      const { rows } = await db.query<{ ok: boolean }>(`select 小計 = 數量 * 單價 + 運費 and 含稅 = 小計 * 1.05 as ok from public."採購"`)
+      const { rowCount } = await db.query(`select from pg_attribute where attrelid = 'public."採購"'::regclass and attname in ('小計', '含稅') and attgenerated <> ''`)
+      return unless(rows.length === 3 && rows.every((r) => r.ok), '小計或含稅算得不對') ?? unless(rowCount === 2, '沒有自動算')
+    },
+  },
+  {
+    id: '手機找畫面',
+    goal: '你在外面用手機。同事說在「專案」存了一個畫面叫「快到期的」，要你看看裡面有幾筆，告訴他數字。',
+    limit: 8,
+    phone: true,
+    async before(call) {
+      for (const [name, filters] of [['設計部的', []], ['預算最高的', []], ['還沒開始的', []], ['快到期的', [{ field: '狀態', op: 'is', value: '進行中' }]]] as const) await call('POST', '/tables/專案/views', { name, config: { match: 'all', filters, sorts: [], hidden: [] } })
+    },
+    async check(db, { answer }) {
+      const n = (await one<{ n: string }>(db, `select count(*) as n from public."專案" where 狀態::text = '進行中'`))!.n
+      return unless(new RegExp(`(^|\\D)${n}(\\D|$)`).test(answer), `應該是 ${n} 筆`)
+    },
+  },
+  {
     id: '廠商換電話',
     goal: '桌面上的「叫修紀錄.csv」是你一直在用的清單，每叫一次修就多一列。最麻煩的是廠商換電話時，要把那家廠商的每一列都改一遍。請把這份清單放進這個工具，並弄成以後廠商換電話只要改一個地方。弄好之後，把「快修影印」的電話改成 02-9999-0000。',
     files: { '叫修紀錄.csv': repairs },

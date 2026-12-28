@@ -59,6 +59,8 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
     return `${rowTitle(table.labelField, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
   }
 
+  const users = self ? table.fields.filter((f) => f.formula && formulaDepends(table.fields, f.formula).has(self)).map((f) => `「${f.name}」`) : []
+
   return (
     <div className="formula" role="group" aria-label="算式">
       <select aria-label="從哪個欄位開始算" value={first} onChange={(e) => setFirst(e.target.value)}>
@@ -96,6 +98,7 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
           {samples.map((s) => <div key={s.row.id} className="hint">{show(s)}</div>)}
         </div>
       )}
+      {users.length > 0 && <p>{users.join('、')}用到這一欄，也會跟著重算。</p>}
       <p className="hint">欄位的內容改變時會自動重算。加減時空白當成 0，乘除時有空白就不計算。</p>
     </div>
   )
