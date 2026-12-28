@@ -7,7 +7,7 @@ const FIRST = 20
 
 /** 和原本差很多，多半是檔案打錯：數字差十倍以上，或號碼的長短差了兩碼以上。 */
 export function odd(old: string, now: string) {
-  const plain = (s: string) => s.replace(/[\s,$-]/g, '')
+  const plain = (s: string) => s.replace(/NT\$|[\s,$元-]/gi, '')
   const [a, b] = [plain(old), plain(now)]
   if (!/^[\d.]+$/.test(a) || !/\d/.test(b)) return false
   if (Math.abs(a.length - b.length) >= 2) return true
@@ -27,7 +27,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
   if (!changes.length && !fresh.length) return null
 
   const field = (name: string) => table.fields.find((x) => x.name === name)!
-  const strange = (c: (typeof changes)[number], f: string) => ['text', 'number'].includes(field(f).kind) && odd(display(field(f), c.row), cell(c.at, f))
+  const strange = (c: (typeof changes)[number], f: string) => ['text', 'number'].includes(field(f).kind) && odd(String(c.row.values[f] ?? ''), cell(c.at, f))
   const words = text.trim().toLowerCase()
   const has = (at: number, ...more: string[]) => !words || [...table.fields.map((f) => cell(at, f.name)), ...more].some((s) => s.toLowerCase().includes(words))
   // 看起來不對的排最前面，才不會埋在後面。

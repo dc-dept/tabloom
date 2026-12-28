@@ -140,6 +140,9 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                 </select>
               </label>
             )}
+            {/* 開始比對之後，重點是哪裡不一樣；欄位怎麼對應先收起來。 */}
+            <details className="setup" open={!checked?.merge}>
+              <summary hidden={!checked?.merge}>檔案的哪一欄放到哪裡</summary>
             <label>哪一列是欄位名稱
               <select value={file.head ?? ''} disabled={busy} onChange={(e) => reread(sheet!.data, { ...options, head: e.target.value === '' ? null : Number(e.target.value) })}>
                 {sheet!.data.rows.map((r, i) => (i < 10 || i === file.head) && (
@@ -172,6 +175,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                 </tbody>
               </table>
             </div>
+            </details>
             {!table && !twin && <Audience db={db} manager={manager} hidden={hiddenFrom} onChange={setHiddenFrom} />}
             {sheet!.data.uncalculated > 0 && (
               <div className="notice warn" role="status">
@@ -217,7 +221,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="actions">
+        <div className="actions stay">
           <button type="button" onClick={onClose}>取消</button>
           {!file ? null
             : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin}>{check.busy ? '檢查中…' : '檢查'}</button>
