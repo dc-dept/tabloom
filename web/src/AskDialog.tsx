@@ -10,7 +10,7 @@ import { ValueInput } from './ValueInput.tsx'
 const short = (email: string) => email.split('@')[0]!
 
 /** 請每個人確認自己那一筆；已經開始的就看誰回覆了。 */
-export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onApply, onInvite }: { /** 照本人填的內容改好並結案。 */ onApply: (fixes: AskProgress['fixes']) => Promise<void>; /** 只有管理者能邀請。 */ onInvite: ((emails: string[]) => void) | null; table: Table; link: string; onClose: () => void; onChanged: (text?: string) => Promise<void>; onOpenRow: (id: string, note: string) => void }) {
+export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, onApply, onInvite }: { note?: string; /** 照本人填的內容改好並結案。 */ onApply: (fixes: AskProgress['fixes']) => Promise<void>; /** 只有管理者能邀請。 */ onInvite: ((emails: string[]) => void) | null; table: Table; link: string; onClose: () => void; onChanged: (text?: string) => Promise<void>; onOpenRow: (id: string, note: string) => void }) {
   const api = useApi()
   const fields = table.fields.filter(canBeAsked)
   const [field, setField] = useState(fields[0]?.name ?? '')
@@ -61,6 +61,7 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onApply,
   const { fixes, total, unknown } = progress ?? { fixes: [], total: 0, unknown: 0 }
   return (
     <Dialog title="大家確認得怎麼樣了" onClose={onClose}>
+      {note && <p className="notice warn" role="status">{note}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {!progress && !error && <p className="hint">讀取中…</p>}
       {progress && (

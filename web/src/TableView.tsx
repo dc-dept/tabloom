@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { type Advice, type Split, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
+import { type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined } from './Advice.tsx'
 import { CHANGED, useApi } from './api.ts'
 import { clean } from './config.ts'
@@ -14,6 +14,7 @@ import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
+import { isTotal } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import type { FollowUp, Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
@@ -64,7 +65,7 @@ type Next = { text: string; href: string } | { text: string; run: () => Promise<
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople' } | { type: 'myRows' } | { type: 'recent' }
+type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: string } | { type: 'myRows' } | { type: 'recent' }
 
 export function TableView({ me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -134,6 +135,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     const save = view ? api.updateView(view.id, { config: { ...saved, ...next } }) : api.saveLayout(table.name, next)
     // 存好後改用重新讀到的設定；這段時間又調整過的話，保留比較新的。
     save.then(reload).then(() => setArranged((now) => (now === next ? null : now)), (e: Error) => setError(`沒有儲存排版：${e.message}`))
+  }
+  /** 分組時多半是要看每組多少錢，不只是幾筆；已經挑過合計的就照原本的。 */
+  const sumUp = () => {
+    const money = table.fields.find((f) => canChartTotal(f) && isTotal(f))
+    if (money && !Object.keys(arrangement.totals ?? {}).length) arrange({ totals: { [money.name]: 'sum' } })
   }
   /** 報告的內容調整後直接存，和欄寬一樣。連續調整時依順序存，後面的包含前面的，才不會互相蓋掉。 */
   const storing = useRef({ from: view?.config, now: saved, count: 0, last: Promise.resolve(true) })
@@ -245,7 +251,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   }
 
   /** 分機、座位這類每個人都不同的代號，改完剛好和別筆一樣時說一聲；本來就會重複的不說。 */
-  const warnTwin = async (row: Row, names: string[]) => {
+  const findTwin = async (row: Row, names: string[]) => {
     for (const f of table.fields) {
       const value = row.values[f.name]
       if (!names.includes(f.name) || f.primaryKey || !['text', 'number'].includes(f.kind) || !CODE_NAME.test(f.name) || value === null || value === undefined || value === '') continue
@@ -253,8 +259,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       if (total < 5 || total - groups !== 1) continue
       const { rows } = await api.query(table.name, { match: 'all', filters: [{ field: f.name, op: 'is', value: String(value) }], sorts: [], search: '', offset: 0, limit: 2 })
       const other = rows.find((r) => r.id !== row.id)
-      if (other && rows.length === 2) return setNotice({ text: `存好了，不過「${rowTitle(table.labelField, other)}」的「${f.name}」也是「${display(f, other)}」`, undo: true, next: { text: '看那一筆', run: async () => setPanel({ row: other }) } })
+      if (other && rows.length === 2) return { other, text: `「${rowTitle(table.labelField, other)}」的「${f.name}」也是「${display(f, other)}」` }
     }
+    return null
+  }
+  const warnTwin = async (row: Row, names: string[]) => {
+    const twin = await findTwin(row, names)
+    if (twin) setNotice({ text: `存好了，不過${twin.text}`, undo: true, next: { text: '看那一筆', run: async () => setPanel({ row: twin.other }) } })
   }
 
   const saveCell = (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => {
@@ -465,7 +476,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     setNotice(null)
     if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
-    else if (action.type === 'group') { setSearch(''); change({ ...config, group: action.field, subgroup: undefined, folded: true }); setTool('group') }
+    else if (action.type === 'group') { setSearch(''); change({ ...config, group: action.field, subgroup: undefined, folded: true }); sumUp(); setTool('group') }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
     else if (action.type === 'askPeople') setModal({ type: 'askPeople' })
     else if (action.type === 'check') setModal({ type: 'check' })
@@ -626,7 +637,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               gains={gains} onGain={(g) => gain(g.action)}
               onReplace={table.can.update && table.primaryKey ? (field) => setModal({ type: 'replace', field }) : null}
               onFilter={(f) => { change({ ...config, filters: [...config.filters.filter((x) => x.field !== f.name), newFilter(f)] }); setTool('filter') }}
-              onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); setTool('group') }}
+              onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); sumUp(); setTool('group') }}
               onConnect={table.can.alter && tables.some((t) => t !== table && t.primaryKey && t.labelField) ? (field) => setModal({ type: 'field', field, connect: { to: '' } }) : null}
               onRelease={table.can.alter ? (field) => setModal({ type: 'field', field, connect: { to: '', typed: true } }) : null}
               onSplit={splittable ? (field) => setModal({ type: 'split', field }) : null}
@@ -647,8 +658,9 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
           <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
-            onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(({ rows: [row] }) => { setPanel((p) => p && row ? { ...p, row } : p); say(done); refresh() }, fail) }}
+            onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(({ rows: [row] }) => { setPanel((p) => p && row ? { ...p, row } : p); say(done); refresh() }, fail) }}
             onSave={async (values) => {
+              let twin: string | undefined
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
               if (panel.row) {
@@ -657,6 +669,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
                 if (mine.some((r) => r.id === panel.row!.id)) await api.answerAsk(table.name, { row: panel.row.id!, ok: true, note: '' })
                 if (table.labelField && table.labelField in values) renamed(table.labelField, rows[0]!, '已儲存，')
                 if (!panel.settle) warnTwin(rows[0]!, Object.keys(values)).catch(() => {})
+                else twin = (await findTwin(rows[0]!, Object.keys(values)).catch(() => null))?.text
               }
               else {
                 const created = await api.insert(table.name, values)
@@ -673,7 +686,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               if (panel.settle) {
                 await api.settleAsk(table.name, panel.row.id!)
                 say('已儲存，這則回覆也處理好了')
-                return setModal({ type: 'askPeople' })
+                return setModal({ type: 'askPeople', note: twin && `改好了，不過${twin}，請再看一下對不對。` })
               }
               say('已儲存')
             }} />
@@ -783,13 +796,14 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             }
             arrive(db, table.name, null, `「${name}」已經存好，大家都看得到`); await reload(); go(db, table.name, id) }} />
       )}
-      {modal?.type === 'askPeople' && <AskDialog onInvite={onInvite && ((emails) => { setModal(null); onInvite({ emails, only: table.name }) })} table={table} link={`${location.origin}${location.pathname}#${[db, table.name].map(encodeURIComponent).join('/')}`} onClose={() => setModal(null)}
+      {modal?.type === 'askPeople' && <AskDialog note={modal.note} onInvite={onInvite && ((emails) => { setModal(null); onInvite({ emails, only: table.name }) })} table={table} link={`${location.origin}${location.pathname}#${[db, table.name].map(encodeURIComponent).join('/')}`} onClose={() => setModal(null)}
         onChanged={async (text) => { await reload(); if (text) say(text, false) }} onApply={async (fixes) => {
           const { rows, skipped } = await history.apply({ update: fixes.map((f) => ({ id: f.row, values: Object.fromEntries(f.changes.map((c) => [c.field, c.after])), expect: Object.fromEntries(f.changes.map((c) => [c.field, c.before])) })) })
           if (skipped) { refresh(); throw new Error('有幾筆剛被別人改過，沒有動。請重新看一次再改。') }
           for (const f of fixes) await api.settleAsk(table.name, f.row)
           say(`已照${fixes.length === 1 ? `「${fixes[0]!.label}」` : ` ${fixes.length} 位`}說的改好`); refresh()
-          if (fixes.length === 1 && rows[0]) warnTwin(rows[0], fixes[0]!.changes.map((c) => c.field)).catch(() => {})
+          const twins = await Promise.all(rows.slice(0, 20).map((row) => findTwin(row, fixes.find((f) => f.row === row.id)?.changes.map((c) => c.field) ?? []).then((t) => t && `${rowTitle(table.labelField, row)}改好了，不過${t.text}`, () => null)))
+          setModal({ type: 'askPeople', note: twins.filter(Boolean).join('；') || undefined })
         }} onOpenRow={(id, note) => { api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 }).then(({ rows: [row] }) => { setModal(null); if (row) setPanel({ row, settle: note }) }, fail) }} />}
       {modal?.type === 'myRows' && mine.length > 0 && <MyRowsDialog table={table} rows={mine} onClose={() => setModal(null)} onAnswered={(text) => say(text, false)}
         onEdit={table.can.update ? (row) => { setModal(null); setPanel({ row }) } : null} />}

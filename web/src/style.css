@@ -104,6 +104,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .recent li { padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .recent .toggle { align-items: baseline; }
 .recent .hint { display: block; }
+.recent .edit + .edit { display: block; }
+.recent .later { color: var(--muted); }
 .recent .no-check { flex: none; width: 13px; }
 .ask-list { margin: 0; padding: 0; list-style: none; }
 .ask-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

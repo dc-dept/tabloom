@@ -13,9 +13,11 @@ export function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
 }
 
 /** 這筆資料的修改紀錄；打開才讀取。 */
-export function RowHistory({ table, row, open, onRevert }: {
+export function RowHistory({ table, row, open, onRevert, onRecent }: {
   table: Table; row: Row; open?: boolean
   onRevert: (values: Record<string, CellValue>, done: string) => void
+  /** 改看整張表的紀錄。 */
+  onRecent?: () => void
 }) {
   const api = useApi()
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null)
@@ -30,6 +32,7 @@ export function RowHistory({ table, row, open, onRevert }: {
     <details ref={box} open={open} className="history" onToggle={(e) => { if (e.currentTarget.open) read() }}>
       <summary>誰改過這筆資料、改回原本的內容</summary>
       {error && <p className="error" role="alert">{error}</p>}
+      {onRecent && table.can.update && !!entries?.some((e) => e.changes.length) && <p className="hint">好幾筆都改錯了？<button type="button" className="link" onClick={onRecent}>看整張表最近改了什麼，一次改回</button></p>}
       <ol>
         {entries?.map((e) => {
           const back = e.changes.filter((c) => table.can.update && !table.fields.find((f) => f.name === c.field)!.readonly)

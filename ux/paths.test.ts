@@ -1370,7 +1370,7 @@ test('改錯好幾筆時，可以從「最近改了什麼」一次改回去', { 
     await page.getByLabel('全部勾選').check()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-recent.png` })
     expect(await zeros()).toBe(4)
-    await page.getByRole('button', { name: '把這 4 項改回去' }).click()
+    await page.getByRole('button', { name: '把這 4 筆改回去' }).click()
     await page.getByText('已把 4 筆改回原本的內容').waitFor()
     expect(await zeros()).toBe(0)
     // 改回去之後，原本那幾次修改就不能再勾了。
@@ -1439,6 +1439,9 @@ test('處理大家的回覆：改好就結案，並回到名單', { timeout: 30_
     await page.locator('.panel').getByLabel('座位').fill('5 樓 C9')
     await page.locator('.panel').getByRole('button', { name: '儲存' }).click()
     await page.getByText('要你修改的（1）').waitFor()
+    // 改成的座位剛好和別人一樣，回到名單時要說。
+    await page.getByText(/改好了，不過「許書豪」的「座位」也是「5 樓 C9」/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-settle.png` })
   } finally {
     await page.context().close()
     await world.close()
@@ -1599,6 +1602,10 @@ test('校驗完按「做好了」，照每一台自己的週期排下一次；�
     await page.getByText('已排好 6 筆').waitFor()
     await page.getByRole('button', { name: '只改回其中幾筆' }).click()
     await page.getByRole('heading', { name: /最近改了什麼/ }).waitFor()
+    // 同一次改的兩個日期放在一起，勾一下就好。
+    await expect.poll(() => page.locator('.recent input[type=checkbox]').count()).toBe(6)
+    await page.locator('.recent').getByLabel(/電子秤-03/).check()
+    await page.getByRole('button', { name: '把這 1 筆改回去' }).waitFor()
     await shot('review')
     await page.keyboard.press('Escape')
     // 提醒空了，按表格名稱要看到全部資料；其中一台沒做，兩個日期一起改回，面板留著。
@@ -1606,6 +1613,7 @@ test('校驗完按「做好了」，照每一台自己的週期排下一次；�
     await page.getByText('共 26 筆').waitFor()
     await page.getByLabel('打開「電子秤-03」').click()
     await page.getByRole('button', { name: '誰改過、改回', exact: true }).click()
+    await page.getByRole('button', { name: '看整張表最近改了什麼，一次改回' }).waitFor()
     await page.getByRole('button', { name: '這 2 項一起改回' }).click()
     await page.getByText('改回原本的內容').waitFor()
     await expect.poll(() => page.locator('.history li').count()).toBe(2)
