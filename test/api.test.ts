@@ -2247,6 +2247,15 @@ test('匯入與貼上時，名單裡沒有的名稱可以一起加進去', async
   expect(await ok('POST', url('tables', '報價', 'paste'), { ...pasted, ids: [], addNames: true })).toMatchObject({ rejected: 0, linked: [{ table: '客戶' }] })
   expect((await query('客戶')).total).toBe(6)
 
+  // 直接貼在表格上：先說缺了哪些，也說得出每一列是哪一筆。
+  const first = (await query('報價')).rows[0]!.id!
+  const direct = { fields: ['客戶', '介紹人'], ids: [first], rows: [['新的C', '山海'], ['日日', ''], ['新的c', ''], ['同名', '']], timeZone: 'Asia/Taipei' }
+  const before = (await query('報價')).total
+  const partly = await ok('POST', url('tables', '報價', 'paste'), direct)
+  expect(partly).toMatchObject({ rejected: 3, waiting: 2, newNames: [{ field: '客戶', names: ['新的C'], count: 1, canAdd: true }], samples: [{ field: '客戶', value: '同名' }], linked: [] })
+  expect(partly.ids).toEqual([first, expect.any(String), null, null])
+  expect((await query('報價')).total).toBe(before + 1)
+
   // 還有其他一定要填的欄位時加不進去。
   await pool.query(`alter table ${SCHEMA}."同仁" add column "部門" text not null default 'x'; alter table ${SCHEMA}."同仁" alter column "部門" drop default`)
   expect(await ok('POST', url('tables', '報價', 'import'), { fields: ['名稱', '參與'], rows: [['六', '新人']], check: true, addNames: true, timeZone: 'Asia/Taipei' }))

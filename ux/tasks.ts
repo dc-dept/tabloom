@@ -1086,6 +1086,24 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '貼上幾筆外借',
+    goal: '同事用 Excel 傳來三筆外借（借用人和設備），你已經複製好了。請接在「外借紀錄」這張表的最後面，每一筆都要看得出借了哪一台設備，不能是空白。',
+    clipboard: '周書豪\t掃描器\n吳佳穎\t筆電 07\n何雅文\t麥克風',
+    as: 'edit',
+    limit: 6,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '設備', fields: [{ name: '名稱', kind: 'text' }] })
+      for (const 名稱 of ['投影機 A', '筆電 07']) await call('POST', '/tables/設備/rows', { values: { 名稱 } })
+      await call('POST', '/tables', { name: '外借紀錄', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備' }] })
+      for (const [借用人, 設備] of [['林小安', '1'], ['陳大文', '2']]) await call('POST', '/tables/外借紀錄/rows', { values: { 借用人, 設備 } })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ who: string; what: string | null }>(`select l."借用人" as who, d."名稱" as what from public."外借紀錄" l left join public."設備" d on d.id = l."設備" order by l.id offset 2`)
+      return unless(JSON.stringify(rows.map((r) => [r.who, r.what])) === JSON.stringify([['周書豪', '掃描器'], ['吳佳穎', '筆電 07'], ['何雅文', '麥克風']]), '三筆外借不對，或有設備是空白')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from public."設備"`))!.n === '4', '設備多了或少了')
+    },
+  },
+  {
     id: '客戶來電',
     goal: '「山海精機」打電話來，說要多做一個叫「展場佈置」的專案。請先看看他們現在有哪些專案，再把新的這個加進去，要記得是山海精機的。最後在 done 後面寫下：加上新的以後，他們一共有幾個專案。',
     limit: 8,

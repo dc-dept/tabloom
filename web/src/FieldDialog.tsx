@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableNamed, type Table } from '../../shared/types.ts'
+import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
 import { useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
@@ -48,6 +48,8 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const operands = usable(table)
   // 名稱正好是某張表裡的東西時，先當成從那裡挑，並問他要不要。
   const listed = field ? undefined : tableNamed(name, tables)
+  // 名稱只是像的時候也問，但不先選好。
+  const asked = listed ?? (field || kindFromName(name.trim()) !== 'text' ? undefined : tableLike(name, tables))
   const counts = !field && incoming.length > 0 && /[幾多]少?(次|筆|個|件|張|份|台|位)|次數$|筆數$/.test(name)
   const guessed = named ? 'lookup' : counts ? 'rollup' : /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : listed ? 'link' : kindFromName(name.trim())
   const kind = chosen ?? guessed
@@ -187,13 +189,13 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
             {(field?.formula || (!field && formula)) && <option value="formula">自動計算（從其他欄位算出來）</option>}
           </select>
         </label>}
-        {listed && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === listed.name)) && (
-          <FillChoice table={table.name} field={name.trim()} to={listed.name} kind={kind} onPick={(next) => { setLinkTable(listed.name); setChosen(next); setShown([]) }} />
+        {asked && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (
+          <FillChoice table={table.name} field={name.trim()} to={asked.name} kind={kind} onPick={(next) => { setLinkTable(asked.name); setChosen(next); setShown([]) }} />
         )}
-        {!field && !listed && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
+        {!field && !asked && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
         {kind === 'rollup' && <RollupEditor from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={setRollup} />}
         {kind === 'formula' && formula && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
-        {(kind === 'link' || kind === 'links') && listed?.name !== linkTable && (
+        {(kind === 'link' || kind === 'links') && asked?.name !== linkTable && (
           <label>從哪張表挑選
             <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLinkTable(e.target.value); setShown([]); setAdding(null); setSame({}); setError('') }}>
               {!linkTable && <option value="" disabled>請選擇</option>}

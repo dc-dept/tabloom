@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { tableNamed, type EditableKind, type Member, type Table } from '../../shared/types.ts'
+import { tableLike, tableNamed, type EditableKind, type Member, type Table } from '../../shared/types.ts'
 import { FillChoice } from './Advice.tsx'
 import type { NewField } from './api.ts'
 import { Audience } from './Audience.tsx'
@@ -27,6 +27,8 @@ export function NewTableDialog({ db, manager, tables, onClose, onExample, onCrea
   const named = fields.filter((f) => f.name.trim())
   // 名稱正好是某張表裡的東西時，先當成從那裡挑，並問他要不要。
   const listOf = (f: Draft) => (f.kind === null || f.kind === 'text' || f.kind === 'link' || f.kind === 'links' ? tableNamed(f.name, tables) : undefined)
+  // 名稱只是像的時候也問，但不先選好。
+  const askOf = (f: Draft) => listOf(f) ?? (kindFromName(f.name.trim()) === 'text' ? tableLike(f.name, tables) : undefined)
   const kindOf = (f: Draft) => f.kind ?? (listOf(f) ? 'link' : kindFromName(f.name.trim()))
   const linkOf = (f: Draft) => (f.kind === null ? listOf(f)?.name : undefined) ?? f.linkTable
   const { error, busy, run } = useAction(() => onCreate(name, named.map((f) => {
@@ -60,10 +62,10 @@ export function NewTableDialog({ db, manager, tables, onClose, onExample, onCrea
                 <button type="button" className="icon" aria-label={`移除欄位 ${i + 1}`} onClick={() => setFields(fields.toSpliced(i, 1))}>✕</button>
               </div>
               {['select', 'multi'].includes(kindOf(f)) && <OptionsEditor options={f.options} onChange={(options) => set(i, { options })} />}
-              {listOf(f) && (f.kind === null || f.kind === 'text' || f.linkTable === listOf(f)!.name) && (
-                <FillChoice table={name.trim()} field={f.name.trim()} to={listOf(f)!.name} kind={kindOf(f) as 'text' | 'link' | 'links'} onPick={(kind) => set(i, { kind, linkTable: listOf(f)!.name })} />
+              {askOf(f) && ['text', 'link', 'links'].includes(kindOf(f)) && (f.kind === null || f.kind === 'text' || f.linkTable === askOf(f)!.name) && (
+                <FillChoice table={name.trim()} field={f.name.trim()} to={askOf(f)!.name} kind={kindOf(f) as 'text' | 'link' | 'links'} onPick={(kind) => set(i, { kind, linkTable: askOf(f)!.name })} />
               )}
-              {['link', 'links'].includes(kindOf(f)) && !(listOf(f)?.name === linkOf(f)) && (
+              {['link', 'links'].includes(kindOf(f)) && !(askOf(f)?.name === linkOf(f)) && (
                 <label>從哪張表挑選
                   <select value={f.linkTable} onChange={(e) => set(i, { linkTable: e.target.value })}>{linkable.map((t) => <option key={t.name}>{t.name}</option>)}</select>
                 </label>
