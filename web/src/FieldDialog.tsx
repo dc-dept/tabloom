@@ -23,7 +23,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   // null 表示還沒選過，依名稱自動判斷。
   const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | null>(field?.formula ? 'formula' : field?.kind ?? null)
   const operands = usable(table)
-  const guessed = /(小計|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : kindFromName(name.trim())
+  const guessed = /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : kindFromName(name.trim())
   const kind = chosen ?? guessed
   const [formula, setFormula] = useState<Formula | null>(() => field?.formula ?? (operands.length ? guessFormula(operands) : null))
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])

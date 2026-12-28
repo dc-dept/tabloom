@@ -22,11 +22,12 @@
 - 貼上資料（`PasteView.tsx`、`server/compare.ts`、`shared/match.ts`）：建議放進哪張表，逐筆分出新增、修改、一樣與很像的，寫入時走 `/paste`。空白不蓋掉原本的內容，比對後被別人改過的列會跳過（`expect`）。同一筆的判斷和匯入共用 `sameKey` 與 `KEY_NAME`，另外支援由好幾個欄位組成的唯一規則。目前不用 AI，一段文章拆不出欄位；要不要用 AI、用哪個模型由使用者決定。
 - 分組可以分兩層、收合、只看數字（`rows.ts` 的 `listGroups`）：分頁時展開的組占它的筆數，收合的組占一列（`items`）。「只看數字」存在檢視裡，個別展開或收合只影響自己的畫面。
 - 每個人看到不同的資料（`server/limits.ts`、`LimitDialog.tsx`、`Filters.tsx`）：用 PostgreSQL 的資料列權限（RLS）。受限制的表格有一條所有人適用的 `tabloom_everyone`，再替每個受限制的角色加一條只會縮小範圍的 `tabloom_rows_…`；最後一個限制移除時，表格恢復原狀。條件也存在 `tabloom.limits`，畫面才顯示得出來。只適用於 tabloom 建立帳號的同事。
+- 自動計算（`server/formulas.ts`、`FormulaEditor.tsx`）：PostgreSQL 的產生欄位，算式另外存在 `tabloom.fields`（kind 是 `formula`）才能顯示與修改。由前往後逐步計算。算出來的欄位不能再拿來算；PostgreSQL 16 不能直接改算式，所以修改時會重新建立欄位，沒有自訂過欄位順序時會移到最後。
 - 開發閉環：`ux/` 的新手任務、最短路徑測試與盲測工具。
 
 ## 進行中
 
-- 自動計算（PostgreSQL 的 generated column）：分支 `claude/project-thread-nvfa9m`。
+- 帶出連結對象的內容：分支 `claude/project-thread-nvfa9m`。
 
 ## 接下來
 
@@ -34,7 +35,7 @@
 
 | 功能 | 主要會改的地方 | 先決條件 | 可以平行 |
 | --- | --- | --- | --- |
-| 自動計算、進階連結 | `catalog.ts`、`schema.ts`、`rows.ts` | 無 | 不平行 |
+| 進階連結 | `catalog.ts`、`rows.ts` | 無 | 不平行 |
 
 ## 重要決定
 
