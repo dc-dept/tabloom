@@ -4,6 +4,7 @@ import { toGrid } from './book.ts'
 import { readText } from './plain.ts'
 import { FIELD, labelLike, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
 import { readMark } from './values.ts'
+import { addYears, yearNote } from './years.ts'
 import { meaning, sameMeaning, shortFor } from './meaning.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
@@ -19,7 +20,8 @@ export function readPasted(text: string, options: TidyOptions = {}): Pasted {
     const grid = toGrid(all)
     const found = tidy(grid, { ...options, head })
     if (found.header[0] === '分組') found.rows = found.rows.map((r) => r.with(0, r[0]!.replace(/^【(.+)】$/, '$1')))
-    const { rows: body, notes } = tidyValues(found)
+    const about = found.head ? grid.rows.slice(0, found.head).flat().filter(Boolean) : []
+    const { rows: body, notes } = tidyValues(found, { keep: options.keep, about })
     // 貼上時沒有選單可以改選。
     const told = [...found.notes, ...notes].map((n) => ({ ...n, text: n.text.replace('可以從上面的選單改選那一份。', '要用那一份的話，請只複製那一塊再貼一次。') }))
     const first = grid.rows[0]?.filter((c) => c.trim()) ?? []
@@ -30,7 +32,7 @@ export function readPasted(text: string, options: TidyOptions = {}): Pasted {
     if (found.head === null) return { rows: body, notes: told, title }
     const whole = [found.header, ...body]
     // 第一列也是資料時，手機掉了的 0 等，要當成沒有欄位名稱再看一次。
-    return { rows: looksHeaded(whole, [], false) ? whole : tidyValues({ header: found.header.map(() => ''), rows: [found.header, ...found.rows] }).rows, notes: told, title }
+    return { rows: looksHeaded(whole, [], false) ? whole : tidyValues({ header: found.header.map(() => ''), rows: [found.header, ...found.rows] }, { keep: options.keep }).rows, notes: told, title }
   }
   if (!text.trim()) return null
   if (text.includes('\t')) return rows(parseCsv(text, '\t'))
@@ -246,6 +248,18 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
     alone()
   }
   return map
+}
+
+/** 要放進日期欄位的整欄都沒寫年份時補上，並說出補了哪一年。 */
+export function fillYears(rows: string[][], columns: { name: string; kind?: string }[]): { rows: string[][]; notes: Note[] } {
+  const notes: Note[] = []
+  const others = columns.flatMap(({ kind }, i) => (kind === 'date' || kind === 'datetime' ? rows.map((r) => r[i] ?? '') : []))
+  const filled = columns.map(({ name, kind }, i) => {
+    const dated = kind === 'date' || kind === 'datetime' ? addYears(rows.map((r) => r[i] ?? ''), { others }) : null
+    if (dated) notes.push({ text: yearNote(name, dated) })
+    return dated?.cells
+  })
+  return notes.length ? { rows: rows.map((r, n) => r.map((c, i) => filled[i]?.[n] ?? c)), notes } : { rows, notes }
 }
 
 /** 第一列像不像欄位名稱。seen 表示第一列的內容已經是某張表裡的資料。 */

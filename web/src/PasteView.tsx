@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fieldNames, guessKind, kindsForNew, normalizeCell } from '../../shared/csv.ts'
-import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
+import { fillYears, GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
 import { canMatch, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { useApi } from './api.ts'
@@ -250,7 +250,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const fields = table.fields.filter((f) => map.includes(f.name))
   const columns = fields.map((f) => map.indexOf(f.name))
   const names = fields.map((f) => f.name).join('\n')
-  const picked = useMemo(() => cells.map((r) => columns.map((c) => r[c]!)), [cells, map])
+  const { rows: picked, notes: dated } = useMemo(() => fillYears(cells.map((r) => columns.map((c) => r[c]!)), fields), [cells, map])
   useEffect(() => {
     setFailed('')
     if (!names) return setFound(null)
@@ -340,6 +340,13 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const titleOf = (i: number) => data.head?.[i] ?? `第 ${i + 1} 欄`
   const unused = map.flatMap((m, i) => (m === null && cells.some((r) => r[i]) ? [i] : []))
   const addable = data.head && table.can.alter ? unused.filter((i) => titleOf(i) && !table.fields.some((f) => f.name === titleOf(i).trim())) : []
+  /** 還沒有對到的欄位。 */
+  const free = table.fields.filter((f) => !f.readonly && !map.includes(f.name))
+  const place = (i: number, next: string | null) => {
+    setMap(map.map((x, j) => (j === i ? next : x === next ? null : x)))
+    setKey(undefined)
+    setChoices({})
+  }
   const [made, setMade] = useState('')
   const adding = useAction(async () => {
     const next = [...map]
@@ -383,11 +390,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
           <div className="pairs">
             {map.map((m, i) => (
               <label key={i} data-off={m === null}>{titleOf(i)} →
-                <select value={m ?? ''} onChange={(e) => {
-                  const next = e.target.value || null
-                  setMap(map.map((x, j) => (j === i ? next : x === next ? null : x)))
-                  setKey(undefined); setChoices({})
-                }}>
+                <select value={m ?? ''} onChange={(e) => place(i, e.target.value || null)}>
                   <option value="">不放進來</option>
                   {table.fields.filter((f) => !f.readonly).map((f) => <option key={f.name}>{f.name}</option>)}
                 </select>
@@ -403,10 +406,13 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
             )}
           </div>
         </details>
-        <ReadNotes {...about} />
+        <ReadNotes {...about} notes={[...about.notes, ...dated]} />
         {unused.length > 0 && (
-          <div className="notice warn unplaced" role="status">
-            <span><strong>{unused.map((i) => `「${titleOf(i)}」`).join('、')}不會寫入</strong>，這張表沒有對應的欄位。</span>
+          <div className="notice warn unmatched" role="status">
+            <span><strong>{unused.map((i) => `「${titleOf(i)}」`).join('、')}不會寫入</strong>，{free.length ? '看不出是這張表的哪一欄。要放進來的話，選一欄' + (addable.length ? '，或新增欄位。' : '。') : '這張表沒有對應的欄位。'}</span>
+            {free.length > 0 && unused.map((i) => (
+              <label key={i}>{titleOf(i)} → <select value="" onChange={(e) => place(i, e.target.value || null)}><option value="">不放進來</option>{free.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
+            ))}
             {addable.length > 0 && <button disabled={adding.busy} onClick={adding.run}>在表格新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位</button>}
           </div>
         )}

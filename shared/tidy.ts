@@ -1,5 +1,6 @@
 // 從雜亂的工作表裡找出那一份清單：欄位名稱在哪裡、哪些列不是資料、合併的格子怎麼補。
 // 原則：放不進清單的內容，一定寫進 notes 讓人看到；猜的事情都可以改回來（keep）。
+import { addYears, DATED, yearIn, yearNote } from './years.ts'
 import { CODE_NAME, guessKind, normalizeCell } from './csv.ts'
 import type { EditableKind } from './types.ts'
 import { dayComesFirst, isNothing, readDate, readNumber, yearLast } from './values.ts'
@@ -24,7 +25,7 @@ export interface Grid {
 }
 
 /** 可以改回來的判斷。 */
-export type Guess = 'repeats' | 'totals' | 'foot' | 'sections' | 'fill' | 'stack' | 'turn' | 'split'
+export type Guess = 'repeats' | 'totals' | 'foot' | 'sections' | 'fill' | 'stack' | 'turn' | 'split' | 'year'
 export interface Note { text: string; /** 沒有放進資料的內容。 */ cells?: string[]; /** 可以改回來的判斷，與按鈕上的字。 */ guess?: Guess; undo?: string }
 export interface TidyOptions {
   /** 使用者指定欄位名稱在哪一列；null 是沒有欄位名稱。 */
@@ -1866,15 +1867,19 @@ function settleDates(name: string, cells: string[]): { cells: string[]; note?: N
 }
 
 /** 補回手機開頭的 0，並統一要整欄一起看的日期。 */
-export function tidyValues({ header, rows }: Pick<Tidy, 'header' | 'rows'>): { rows: string[][]; notes: Note[] } {
+export function tidyValues({ header, rows }: Pick<Tidy, 'header' | 'rows'>, { keep = [], about = [], today }: { keep?: Guess[]; /** 表格上面的文字，可能寫了年份。 */ about?: string[]; today?: Date } = {}): { rows: string[][]; notes: Note[] } {
   const notes: Note[] = []
+  const others = keep.includes('year') ? [] : header.flatMap((h, i) => (DATED.test(h) ? rows.map((r) => r[i]!) : []))
   const columns = header.map((h, i) => {
     const cells = rows.map((r) => r[i]!)
     const settled = settleDates(h, settleYears(h, cells))
     if (settled.note) notes.push(settled.note)
     const fixed = restoreZeros(h, settled.cells)
     if (fixed !== settled.cells) notes.push({ text: `「${h}」開頭的 0 在 Excel 裡不見了，已經補回來。` })
-    return fixed
+    const dated = keep.includes('year') ? null : addYears(fixed, { today, year: yearIn(about), others })
+    if (!dated || !(DATED.test(h) || /^(欄位 \d+)?$/.test(h) && (dated.weekdays || fixed.some((c) => c.includes('月'))))) return fixed
+    notes.push({ text: yearNote(h || `第 ${i + 1} 欄`, dated), guess: 'year', undo: '不要加年份' })
+    return dated.cells
   })
   return columns.some((c, i) => c.some((v, r) => v !== rows[r]![i])) ? { rows: rows.map((_, r) => columns.map((c) => c[r]!)), notes } : { rows, notes }
 }
