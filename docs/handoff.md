@@ -100,15 +100,15 @@
 - 釘選與最近看過（`Shelf.tsx`、`server/pins.ts`）：釘選存在 `tabloom.pins`，只存是哪一筆，內容每次用本人的權限現讀；最近看過的只記在瀏覽器，登出時清掉。搬移資料庫時 `deploy/tabloom` 會換編號。
 - 匯入新版檔案（`MergeList.tsx`）：檢查時回傳 `merge.touched`、`changes`、`fresh`，最多各列 300 筆；拿掉勾的列用 `skip` 送出，伺服器一開始就濾掉。
 
-- 圖表（`Chart.tsx`，伺服器是 `rows.ts` 的 `chart()`）：自己畫 SVG，沒有圖表套件。伺服器只回傳每一格的筆數與數字；點圖上的一塊時用 `picks` 查那些資料，條件由伺服器組成，所以時區與空白都和畫圖時一致。日期的每一格用使用者的時區切。
+- 圖表（`Chart.tsx`，伺服器是 `rows.ts` 的 `chart()`）：自己畫 SVG，沒有圖表套件。伺服器只回傳每一格的筆數與數字；點圖上的一塊時用 `picks` 查那些資料，條件由伺服器組成，所以時區與空白都和畫圖時一致。日期的每一格用使用者的時區切。並排比（`also`）在瀏覽器分開問每個數字再併起來；預設另外問一次「都有填的」來比，`whole` 才全部算。`NewViewDialog.tsx` 直接用 `Chart` 的 `onSmall` 畫預覽。
 - 報告（`Overview.tsx`，種類是 `overview`）：內容存在檢視設定的 `tiles`，每一塊只記表格、檢視的編號與要算什麼，打開時才讀資料，所以每個人看到的都受自己的權限限制。存檔時由 `app.ts` 的 `keepUnseen` 留住這個人看不到的那幾塊。表格或欄位改名、刪除時由 `meta.ts` 的 `#eachTile` 一起改。列印要等每一塊都讀完（`data-printing`、`data-print`）。
 - 報告的每一格（`Tile`）可以有自己的 `during`；整份換時間時以整份的為準。`numbers` 決定圖旁邊要不要列數字。數字卡看一個月或一季時，有去年的資料就自動多比一行。
 - 貼上與匯入建立新表前（`shared/doubts.ts`、`Doubts.tsx`）：只差寫法的合併成一種，編號與內容都相同的只留一筆；編號相同但內容不同的只說出來，不替人決定。
 - 時間範圍（條件 `during`，`shared/types.ts` 的 `PERIODS` 與 `periodRange`）：「這個月」「上個星期」這類條件，今天是哪一天由瀏覽器告訴伺服器。報告的數字用 `during` 只算一段時間，再用前一段的日期查一次來比較。問問看內建的規則還沒用到它。
 - 印出畫面（`printing.ts`）：先換成紙的寬度、等圖片與清單讀完再列印。`layouts.ts` 有寫 `paper` 的檢視才有列印按鈕。
 - 在圖與報告上改資料：各畫面用 `layout.ts` 的 `onEdit`（一次改好幾筆、一次復原）。報告與圖表要先按「改資料」才能改；一塊對到一筆時直接改，好幾筆加總的由 `EditRows.tsx` 列出來改。`PlanDialog.tsx` 從空白的圖建立計畫表。
-- 甘特圖的先後、大項、里程碑、原定日期都是這張表自己的欄位（`TimelineConfig` 的 `wait`、`part`、`mark`、`planStart`、`planEnd`），由 `PlanMarks.tsx` 打開時才加上。大項的起訖照小項算，不寫回資料庫；延後時由 `pushed()` 推算後面要跟著動哪些。
-- 時間軸（`Timeline.tsx`）與圖庫（`Gallery.tsx`）：和看板、日曆一樣登記在 `layouts.ts`。拖曳的共用程式在 `track.ts`。日曆與時間軸改日期後，由 `Calendar.tsx` 的 `alsoBusy()` 查同一個人那幾天的其他事。報告「整份改看別段時間」只存在自己的畫面，不寫進設定；圖表用 `within` 收這個條件，才不受「符合任一項」影響。圖庫的圖片由瀏覽器直接向網址讀取，伺服器不經手。
+- 甘特圖的先後、大項、里程碑、原定日期都是這張表自己的欄位（`TimelineConfig` 的 `wait`、`part`、`mark`、`planStart`、`planEnd`），由 `PlanMarks.tsx` 打開時才加上。大項的起訖照小項算，不寫回資料庫；延後時由 `pushed()` 推算後面要跟著動哪些。`WaitsDialog.tsx` 一次設好每件要等誰，會繞回自己的先擋下來。
+- 時間軸（`Timeline.tsx`）與圖庫（`Gallery.tsx`）：和看板、日曆一樣登記在 `layouts.ts`。拖曳的共用程式在 `track.ts`。日曆與時間軸改日期後，由 `Calendar.tsx` 的 `alsoBusy()` 查同一個人那幾天的其他事。報告「整份改看別段時間」只存在自己的畫面，不寫進設定；圖表用 `within` 收這個條件，才不受「符合任一項」影響。手機上報告的清單靠 `td` 的 `data-label` 排成一筆一段，改資料的面板固定在畫面下半。圖庫的圖片由瀏覽器直接向網址讀取，伺服器不經手。
 - 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
 - 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 

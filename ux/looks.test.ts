@@ -5,13 +5,7 @@ import { fill, walk } from './looks.ts'
 import { launch, newWorld } from './world.ts'
 
 /** 已經知道、還沒修好的問題。修好就把那一行刪掉，不要為了通過而加新的。 */
-const KNOWN: Record<string, string[]> = {
-  '電腦 更多選單': ['選單還有空間卻沒有全部列出來'],
-  '手機 更多選單': ['選單還有空間卻沒有全部列出來'],
-  '手機 月報': ['「NT$5,590,003」超出方塊', '「NT$1,200,002」超出方塊'],
-  '手機 新增表格': ['「欄位 1」的輸入格太窄', '「欄位 2」的輸入格太窄', '「欄位 3」的輸入格太窄'],
-  '手機 邀請同事、設定權限': ['「reader@example.com 看得到哪些」超出畫面', '「reader@example.com 的權限」超出畫面', '「移除 reader@example.com」超出畫面'],
-}
+const KNOWN: Record<string, string[]> = {}
 
 // 指定資料夾時，每個畫面也存成圖片，讓 compare-looks.ts 和 main 比對。
 const SHOTS = process.env.LOOKS_DIR
