@@ -82,7 +82,11 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
       }
     }
   }
+<<<<<<< HEAD
   const updated = await updateRows(tx, cat, table, ids.slice(0, rows.length).map((id, i) => ({ id, values: values[i]!, expect: expect?.[i] })), log)
+=======
+  const updated = await updateRows(tx, cat, table, ids.slice(0, rows.length).map((id, i) => ({ id, values: values[i]! })), log)
+>>>>>>> origin/main
   const added: Row[] = []
   for (const v of values.slice(ids.length)) {
     if (Object.values(v).some((x) => x !== null && x !== false)) added.push(await insertRow(tx, cat, table, v))

@@ -214,6 +214,7 @@ export interface ChangeResult {
 
 export interface PasteResult extends ChangeResult { rejected: number; samples: { field: string; value: string }[] }
 
+<<<<<<< HEAD
 /** 貼上的內容適合放進哪些表；依適合的程度排列。 */
 export interface TableMatch {
   table: string
@@ -245,6 +246,8 @@ export interface CompareResult {
   exactOnly: boolean
 }
 
+=======
+>>>>>>> origin/main
 /** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
 export const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
 
