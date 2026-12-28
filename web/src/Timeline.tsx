@@ -233,7 +233,7 @@ export function Timeline(props: LayoutProps) {
     // 自動往後排時不會跳過假日，原本不在週末的要說一聲。
     const off = (day: string, by = 0) => [0, 6].includes(plusDays(parseDay(day), by).getDay())
     const weekend = [...extra.values()].filter(({ bar: b, days }) => !off(b.start) && !off(b.end) && (off(b.start, days) || off(b.end, days)))
-    return `，要等它的${listed([...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)))}也跟著往後${weekend.length ? `（其中${listed(weekend.map((e) => rowTitle(table.labelField, e.bar.row)))}碰到週末，需要時再自己調）` : ''}`
+    return `，要等它的${listed([...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)))}也跟著往後${weekend.length ? `（其中${listed(weekend.map(({ bar: b, days }) => `${rowTitle(table.labelField, b.row)} ${slashed(dayKey(plusDays(parseDay(off(b.start, days) ? b.start : b.end), days))).slice(5)}`))}是週末，需要時再自己調）` : ''}`
   }
   /** 還沒等到前面做完就開始的。 */
   const early = bars.flatMap((b) => (b.wrong ? [] : waitsFor(b).filter((p) => p !== b && !p.wrong && b.start < p.end).map((p) => ({ b, p }))))
@@ -288,7 +288,10 @@ export function Timeline(props: LayoutProps) {
     const b = self?.kids.length ? undefined : self, next = { ...row, values: { ...row.values, ...values } }
     const start = rowDay(by, next), last = (end && rowDay(end, next)) || start
     const extra = b && start && last && last >= start ? pushed(new Map([[row.id!, { start, end: last }]])) : pushed(new Map())
-    return onEdit!(table, { update: [{ id: row.id!, values }, ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, next)}」改好${alsoSaid(extra)}`)
+    // 圖上不一定看得到改了什麼（例如負責人），所以說出來。
+    const edited = Object.keys(values).flatMap((n) => table.fields.find((f) => f.name === n && f.name !== table.labelField) ?? []), one = edited.length === 1 && !/^links?$/.test(edited[0]!.kind) && display(edited[0]!, next)
+    const what = one ? `的「${edited[0]!.name}」改成「${one}」` : edited.length && edited.length < 4 ? `的${edited.map((f) => `「${f.name}」`).join('、')}改好` : '改好'
+    return onEdit!(table, { update: [{ id: row.id!, values }, ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, next)}」${what}${alsoSaid(extra)}`)
   }
   /** 在空白處拖出一條，就是一件新的事。 */
   const startDraw = (e: React.PointerEvent, l?: Lane) => {

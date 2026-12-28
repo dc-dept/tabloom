@@ -2113,6 +2113,15 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
     await page.getByRole('button', { name: '一次設好先後' }).click()
     expect(await Promise.all(['簽約', '打包', '搬運', '驗收'].map((n) => waits(n).locator('option:checked').innerText()))).toEqual(['不用等', '簽約', '打包', '搬運'])
     await page.getByRole('button', { name: '取消' }).click()
+    // 訊息說得出改了什麼；被往後推到週末的，說是哪一天。
+    const change = async (name: string, field: string, value: string) => {
+      await page.locator('.time-label').getByText(name, { exact: true }).click()
+      await page.locator('.bar-card').getByLabel(field).fill(value)
+      await page.locator('.bar-card header').click()
+      await page.locator('.bar-card').getByRole('button', { name: '儲存' }).click()
+    }
+    await change('簽約', '完成日', '2027/01/01')
+    await page.getByText(/已把「簽約」的「完成日」改成「2027\/01\/01」，要等它的「打包、搬運」也跟著往後（其中「打包 01\/02、搬運 01\/09」是週末，需要時再自己調）/).waitFor()
     // 兩天的長條只有幾個像素寬，點到邊緣也要打開，不能變成拉長短。
     await page.locator('.time-bar').last().scrollIntoViewIfNeeded()
     const bar = (await page.locator('.time-bar').last().boundingBox())!
