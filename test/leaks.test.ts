@@ -374,7 +374,8 @@ async function guarded(who: string) {
   }
 }
 
-const isRead = (r: string) => r.startsWith('GET') || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|export|ask|reminders|find|narrow|suspects|shelf|news\/seen)$/.test(r))
+// 釘選與看過了只改到自己的紀錄，不動資料，只能看的人也可以。
+const isRead = (r: string) => r.startsWith('GET') || r === 'PUT /api/databases/:db/pins' || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|export|ask|reminders|find|narrow|suspects|shelf|news\/seen)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
