@@ -2004,6 +2004,17 @@ test('設定了不能重複的欄位時，用它判斷是同一筆', async () =>
   expect(rows.map((r: { matches: Row[] }) => r.matches.length)).toEqual([1, 0, 0])
 })
 
+test('一次改好幾筆，其中一筆剛被刪掉：說有幾筆不在了，全部不改', async () => {
+  await table('窗口二')
+  const [a, b] = [await add('窗口二', { 名稱: '甲' }), await add('窗口二', { 名稱: '乙' })]
+  const change = (body: object) => send('POST', url('tables', '窗口二', 'changes'), body)
+  await change({ remove: [b.id] })
+  const result = await change({ update: [a, b].map(({ id }) => ({ id, values: { 名稱: '丙' } })) })
+  expect(result.status).toBe(404)
+  expect(result.body.error).toContain('這 2 筆裡有 1 筆已經不存在')
+  expect((await query('窗口二')).rows.map((r) => r.values['名稱'])).toEqual(['甲'])
+})
+
 test('比對後寫入：空白不清掉內容，剛被別人改過的跳過，可以整批復原', async () => {
   await table('窗口', { name: '分機', kind: 'text' })
   const a = await add('窗口', { 名稱: '甲', 分機: '1' })
