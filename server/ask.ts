@@ -325,7 +325,7 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 {"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [{"field": 欄位名稱, "op": 條件, "value": 文字}], "unsure": [問題裡沒有轉成條件的要求]}
 規則：
 - table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD。
-- 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、isMe（是提問的人自己）。within 的 value 是天數，oneOf 的 value 用頓號隔開。
+- 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，oneOf 的 value 用頓號隔開。
 - 問題裡的要求找不到對應的欄位時，原文放進 unsure，不要猜，也不要忽略。
 - 不要回答問題本身。沒有適合的表格時 table 是 null。`
 

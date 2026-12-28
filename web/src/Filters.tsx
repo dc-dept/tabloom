@@ -28,28 +28,37 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
         </label>
       )}
       {filters.map((f, i) => {
-        const field = byName(f.field)
-        const setFilter = (next: Filter) => set(filters.with(i, next))
         return (
           <div className="condition" key={i}>
-            <select aria-label="欄位" value={f.field} onChange={(e) => setFilter(newFilter(byName(e.target.value)))}>
-              {fields.map((x) => <option key={x.name}>{x.name}</option>)}
-            </select>
-            <select aria-label="條件" value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
-              {OPS[field.kind].filter((op) => !who || op !== 'within').map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
-            </select>
-            {opNeedsValue(f.op) ? (
-              // 連結是用名稱篩選，所以輸入文字就好。
-              <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
-                autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
-                value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />
-            ) : <span />}
+            <ConditionInputs fields={fields} value={f} who={who} onChange={(next) => set(filters.with(i, next))} />
             <button type="button" className="icon" aria-label="移除條件" onClick={() => set(filters.toSpliced(i, 1))}>✕</button>
           </div>
         )
       })}
       {blank && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
       <button type="button" className="link" onClick={() => set([...filters, newFilter(fields[0]!)])}>＋ 再加一個條件</button>
+    </>
+  )
+}
+
+/** 一個條件：哪個欄位、怎麼比、比什麼。 */
+export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: { fields: Field[]; value: Filter; who?: string; onChange: (value: Filter) => void }) {
+  const byName = (name: string) => fields.find((x) => x.name === name)!
+  const field = byName(f.field)
+  return (
+    <>
+      <select aria-label="欄位" value={f.field} onChange={(e) => setFilter(newFilter(byName(e.target.value)))}>
+        {fields.map((x) => <option key={x.name}>{x.name}</option>)}
+      </select>
+      <select aria-label="條件" value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
+        {OPS[field.kind].filter((op) => !who || (op !== 'within' && op !== 'past')).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
+      </select>
+      {opNeedsValue(f.op) ? (
+        // 連結是用名稱篩選，所以輸入文字就好。
+        <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
+          autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
+          value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />
+      ) : <span />}
     </>
   )
 }

@@ -32,6 +32,32 @@ export interface Field {
   lookup?: Lookup
   /** 統計有哪些資料連過來。 */
   rollup?: Rollup
+  /** 管理的人選的顯示方式；資料本身不變。 */
+  look?: Look
+}
+
+/** 數字怎麼顯示：ratio 是 0.25 顯示成 25%，percent 是 25 顯示成 25%。bar 是 0 到 100 的進度條。 */
+export type NumberStyle = 'plain' | 'percent' | 'ratio' | 'bar' | 'stars'
+/** weekday 加上星期，roc 是民國年。 */
+export type DateStyle = 'plain' | 'weekday' | 'roc'
+export interface Look {
+  style?: NumberStyle | DateStyle
+  /** 固定顯示幾位小數；沒有就照原本的。 */
+  decimals?: number
+  /** 寫在數字前後，例如 NT$ 與「件」。 */
+  prefix?: string
+  unit?: string
+  /** 選項的顏色，是 COLORS 的位置；沒選的依選項順序。 */
+  colors?: Record<string, number>
+}
+/** 選項、上色與圖表共用的顏色。順序經過檢查，相鄰的兩色在色覺異常的人眼中也分得開，不要任意調換。 */
+export const COLORS = ['藍', '橘', '青', '黃', '粉紅', '綠', '紫', '紅'] as const
+
+/** 符合條件的資料標上顏色。 */
+export interface Mark extends Filter {
+  color: number
+  /** 整列上色；否則只有這一格。 */
+  row: boolean
 }
 
 /** link 是這張表的連結欄位，field 是對方的欄位。 */
@@ -98,6 +124,8 @@ export type FilterOp =
   | 'isTrue' | 'isFalse' | 'empty' | 'notEmpty'
   /** 幾天內到期，包含已經過期的。 */
   | 'within'
+  /** 今天以前，不包含今天。 */
+  | 'past'
   /** 人員欄位是正在看的這個人。 */
   | 'isMe'
 
@@ -138,12 +166,44 @@ export interface ViewConfig extends Arrangement {
   folded?: boolean
   /** 在側欄提醒有幾筆。 */
   remind?: boolean
+  chart?: ChartConfig
+  /** 只存在「全部資料」：各欄位的顯示方式與上色的條件，每個檢視都相同。 */
+  looks?: Record<string, Look>
+  marks?: Mark[]
 }
+
+export type ChartShape = 'bar' | 'column' | 'line' | 'pie'
+/** 日期依多長的時間合在一起。 */
+export type Every = 'day' | 'week' | 'month' | 'year'
+/** 依 by 分組；沒有 total 就是算筆數。 */
+export interface ChartConfig {
+  shape: ChartShape
+  total?: { op: RollupOp; field: string }
+  /** 每一條再依這個欄位分成幾段。 */
+  split?: string
+  every?: Every
+}
+export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey
+export const canChart = (kind: FieldKind) => canGroup(kind) || kind === 'datetime'
+
+/** key 是 null 表示空白；日期是那一段時間的第一天。label 是連結對象的名稱。 */
+export interface ChartKey { key: string | null; label: string | null }
+export interface ChartData {
+  keys: ChartKey[]
+  splits: ChartKey[]
+  /** 對應 keys 與 splits 的位置；沒有 split 時 split 都是 0。 */
+  cells: { key: number; split: number; count: number; value: string | null }[]
+  /** 全部加起來有幾組、幾筆；組數太多時 keys 只有前面一部分。 */
+  groups: number
+  total: number
+}
+/** 圖上的某一塊有哪些資料。 */
+export interface ChartPick { field: string; every?: Every; key: string | null }
 
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
 export interface FormConfig { intro: string; fields: string[]; required: string[] }
 
-export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'form'
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'chart' | 'form'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
 
@@ -195,6 +255,8 @@ export interface Table {
   rules: Rule[]
   /** 「全部資料」的排版。 */
   layout: Arrangement
+  /** 依序比對，先符合的先上色。 */
+  marks: Mark[]
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
@@ -399,8 +461,8 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   longtext: text,
   number: ordered,
   // 最常問的是「從哪天起」，包含當天。
-  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'within'],
-  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'within'],
+  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'within', 'past'],
+  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'within', 'past'],
   checkbox: ['isTrue', 'isFalse'],
   select: ['is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
@@ -410,7 +472,7 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
 }
 
-export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe'].includes(op)
+export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)
 
 /** 可以互相轉換的欄位類型。連結要另外建立，不能由轉換得到。 */
 export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person']

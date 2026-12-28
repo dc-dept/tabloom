@@ -30,6 +30,9 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       steps: ['按「篩選」（或按欄位的名稱），挑一個欄位和條件，例如狀態是「進行中」。', shared ? '這時只有你的畫面會變。常常要看的話，按「存成一個檢視」取個名字，之後大家都能一點就看到。' : '只有你的畫面會變，不會影響別人。'],
     },
     { title: '看每一類有幾筆', point: guide('group'), steps: ['按「分組」，挑一個欄位，例如部門。', '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
+    shared && { title: '畫成圖給主管看', point: guide('views'), steps: ['按「＋ 看板、日曆、圖表、表單」，選「圖表」，挑依哪個欄位分類、要算什麼，例如每個月的費用加總。', '按一下圖上的某一塊，旁邊會列出是哪些資料。', '要放進簡報的話，按圖下面的「下載圖片」。'] },
+    shared && !cards && { title: '讓過期或重要的一眼看到', point: guide('mark'), steps: ['按「上色」，挑一個欄位和條件，例如截止日「已經過了」。', '挑顏色，再選只標那一格或標一整列。內容改了，顏色會自己跟著變。'] },
+    shared && !cards && { title: '數字顯示成金額或百分比', steps: ['按欄位的名稱，選「顯示成金額、百分比…」。單選欄位在同一個地方可以換選項的顏色，日期可以加上星期或改成民國年。', '只有顯示的樣子改變，資料本身不變，仍然可以加總。'] },
     { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', '按「下載 Excel 檔」，下載的就是畫面上看到的內容。'] },
     { title: '印在紙上', point: guide('print'), steps: ['用篩選留下要印的人，再用「隱藏欄位」拿掉不該印出來的內容，例如手機。', '按「列印」，只會印出表格，不會印出按鈕。'] },
     { title: '傳一筆給同事', steps: [cards ? '點一下那張卡片打開它。' : editable ? '按那一列最左邊的「打開」。' : '點一下那一列打開它。', '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
@@ -50,7 +53,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
         table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按表格名稱旁的「⋯」，選「最近刪除的資料」。別人刪除的，要由對方自己救回。',
         `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的「打開」'}，打開最下面的「誰改過這筆資料」。`].filter(Boolean),
     },
-    shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 看板、日曆、表單」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },
+    shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 看板、日曆、圖表、表單」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },
     shared && { title: '快到期時提醒我', point: guide('remind'), steps: ['按「提醒」，挑選日期欄位和幾天前要提醒。', '之後打開 tabloom，左上角就會寫著有幾筆快到期。'] },
   ]
   const manage: (Guide | false)[] = [

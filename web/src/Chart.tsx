@@ -1,0 +1,461 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { canChartTotal, canGroup, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Every, type Field, type RollupOp, type Table } from '../../shared/types.ts'
+import { CODE_NAME } from '../../shared/csv.ts'
+import { dateText, groupDigits, numberText } from '../../shared/look.ts'
+import { useApi } from './api.ts'
+import { display, groupText, noStars, optionHue, rowTitle, totalLabel } from './format.ts'
+import { useRows, type LayoutProps } from './layout.ts'
+import { cardColor, tint, usePaint } from './marks.ts'
+
+const SHAPES: [ChartShape, string][] = [['bar', '橫條'], ['column', '直條'], ['line', '折線'], ['pie', '圓餅']]
+const EVERY: [Every, string][] = [['day', '每天'], ['week', '每週'], ['month', '每月'], ['year', '每年']]
+/** 一次先畫幾條；再多要捲很久才看得完。 */
+const FIRST = 20
+/** 顏色分得清楚的上限，其他的合成「其他」。 */
+const MAX_SERIES = 7
+const MAX_SLICES = 6
+const STEP = 50
+
+const isDated = (f: Field) => f.kind === 'date' || f.kind === 'datetime'
+export const defaultChart = (by: Field): ChartConfig => (isDated(by) ? { shape: 'column', every: 'month' } : { shape: 'bar' })
+
+interface Series { name: string; hue: number | undefined; /** 合成的「其他」沒有對應的條件。 */ key?: string | null }
+interface Slot { name: string; key: string | null; /** 每一段的數字，null 是沒有資料。 */ values: (number | null)[]; total: number | null; counts: number }
+
+const niceStep = (rough: number) => {
+  const power = 10 ** Math.floor(Math.log10(rough))
+  return ([1, 2, 2.5, 5, 10].find((n) => n * power >= rough) ?? 10) * power
+}
+const compact = new Intl.NumberFormat('zh-TW', { notation: 'compact', maximumFractionDigits: 1 })
+const tick = (n: number) => (Math.abs(n) < 10_000 ? groupDigits(String(Number(n.toFixed(6)))) : compact.format(n))
+/** 大約的寬度：中文字是英數字的兩倍。 */
+const widthOf = (s: string) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 13 : 7.4), 0)
+const cut = (s: string, width: number) => {
+  if (widthOf(s) <= width) return s
+  let text = ''
+  for (const c of s) { if (widthOf(text + c) > width - 13) break; text += c }
+  return `${text}…`
+}
+
+function everyText(key: string, every: Every, by: Field) {
+  if (every === 'year') return by.look?.style === 'roc' ? `民國 ${Number(key.slice(0, 4)) - 1911} 年` : `${key.slice(0, 4)} 年`
+  const day = dateText(key, by.look?.style === 'roc' ? by.look : undefined)
+  return every === 'month' ? day.replace(/\/\d\d$/, '') : every === 'week' ? `${day} 起` : day
+}
+
+/** 日期中間沒有資料的月份也要畫出來，否則會以為是連續的。 */
+function everyKey(from: string, to: string, every: Every): string[] {
+  const keys: string[] = []
+  const d = new Date(`${from}T00:00:00Z`)
+  for (let i = 0; i < 400; i++) {
+    const key = d.toISOString().slice(0, 10)
+    if (key > to) return keys
+    keys.push(key)
+    if (every === 'year') d.setUTCFullYear(d.getUTCFullYear() + 1)
+    else if (every === 'month') d.setUTCMonth(d.getUTCMonth() + 1)
+    else d.setUTCDate(d.getUTCDate() + (every === 'week' ? 7 : 1))
+  }
+  return []
+}
+
+/** 把伺服器給的結果整理成要畫的樣子。 */
+function arrange(data: ChartData, by: Field, split: Field | undefined, { total, every = 'day' }: ChartConfig): { series: Series[]; slots: Slot[] } {
+  const amount = (c: ChartData['cells'][number]) => (total ? (c.value === null ? null : Number(c.value)) : c.count)
+  const sums = data.splits.map((_, i) => data.cells.filter((c) => c.split === i).reduce((n, c) => n + Math.abs(amount(c) ?? 0), 0))
+  const kept = data.splits.map((_, i) => i).toSorted((a, b) => sums[b]! - sums[a]!).slice(0, data.splits.length > MAX_SERIES + 1 ? MAX_SERIES : undefined).toSorted((a, b) => a - b)
+  const nameOf = (f: Field, { key, label }: ChartKey) => (isDated(f) && key !== null ? everyText(key, every, by) : groupText(f, key, label))
+  const series: Series[] = !split ? [{ name: '', hue: undefined }] : kept.map((i, n) => ({ name: nameOf(split, data.splits[i]!), key: data.splits[i]!.key, hue: hueOf(split, data.splits[i]!.key, n) }))
+  // 顏色重複時就分不出來，改成依序上色。
+  if (new Set(series.map((s) => s.hue)).size < series.length) series.forEach((s, i) => { if (s.key !== null) s.hue = i })
+  const others = split && kept.length < data.splits.length
+  if (others) series.push({ name: '其他', hue: undefined })
+  const place = new Map(kept.map((i, n) => [i, n]))
+  const empty = !total || total.op === 'sum' ? 0 : null
+  const slot = (k: ChartKey): Slot => ({ name: nameOf(by, k), key: k.key, values: series.map(() => empty), total: empty, counts: 0 })
+  const slots = data.keys.map(slot)
+  for (const c of data.cells) {
+    const s = slots[c.key]!, at = place.get(c.split) ?? series.length - 1, v = amount(c)
+    s.counts += c.count
+    if (v === null) continue
+    s.values[at] = (s.values[at] ?? 0) + v
+    s.total = (s.total ?? 0) + v
+  }
+  const dates = slots.filter((s) => s.key !== null)
+  if (!isDated(by) || dates.length < 2 || data.groups > data.keys.length) return { series, slots }
+  const all = everyKey(dates[0]!.key!, dates.at(-1)!.key!, every)
+  return { series, slots: all.length ? [...all.map((key) => dates.find((s) => s.key === key) ?? slot({ key, label: null })), ...slots.filter((s) => s.key === null)] : slots }
+}
+const hueOf = (f: Field, key: string | null, n: number) => (key === null ? undefined : f.options && f.kind !== 'person' && optionHue(f, key) !== 'none' ? Number(optionHue(f, key)) : n)
+
+/** 依一個欄位分類，畫出每一類有幾筆或合計多少。按一下圖上的某一塊，就列出那些資料。 */
+export function Chart(props: LayoutProps) {
+  const { table, by, query, onConfig, onOpen } = props
+  const api = useApi()
+  const saved = query.config.chart ?? defaultChart(by)
+  const split = table.fields.find((f) => f.name === saved.split && f !== by && canGroup(f.kind))
+  const dated = isDated(by)
+  const every = saved.every ?? 'month'
+  // 平均、最小與最大不能一段一段疊起來。
+  const stackable = !saved.total || saved.total.op === 'sum'
+  const chart: ChartConfig = { shape: saved.shape, total: saved.total, ...(split && stackable && saved.shape !== 'pie' && { split: split.name }), ...(dated && { every }) }
+  const set = (patch: Partial<ChartConfig>) => onConfig({ chart: { ...saved, ...patch } })
+  const [data, setData] = useState<{ key: string; by: Field; data: ChartData } | null>(null)
+  const [error, setError] = useState('')
+  const [all, setAll] = useState(false)
+  const [numbers, setNumbers] = useState(false)
+  const [picked, setPicked] = useState<{ name: string; picks: ChartPick[] } | null>(null)
+  const { match, filters } = query.config
+  const { shape: _, ...asked } = chart
+  const key = JSON.stringify({ condition: { match, filters }, search: query.search, by: by.name, chart: asked })
+  useEffect(() => {
+    const abort = new AbortController()
+    const q = JSON.parse(key)
+    api.chart(table.name, q.condition, q.search, q.by, q.chart, abort.signal).then(
+      (d) => { setData({ key, by, data: d }); setError('') },
+      (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
+    return () => abort.abort()
+  }, [api, table, key, query.version])
+  // 換了分類方式，原本選的那一塊就不在了。
+  useEffect(() => { setPicked(null); setAll(false) }, [by.name, chart.split, every])
+
+  const measured = saved.total && table.fields.find((f) => f.name === saved.total!.field)
+  const text = (n: number | null) => (n === null ? '－' : measured ? numberText(String(Number(n.toFixed(6))), noStars(measured.look)) : `${groupDigits(String(n))} 筆`)
+  const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的「${measured.name}」${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，依「${chart.split}」分段` : ''}`
+  // 資料還沒回來之前，不要用新的設定畫舊的資料。
+  const current = data?.key === key ? data.data : null
+  const { series, slots } = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
+  const shown = all || chart.shape !== 'bar' ? slots : slots.slice(0, FIRST)
+  const pick = (slot: Slot, s?: Series) => {
+    if (s && s.key === undefined) return
+    setPicked({ name: [slot.name, s?.name].filter(Boolean).join('、'), picks: [{ field: by.name, ...(dated && { every }), key: slot.key }, ...(s ? [{ field: chart.split!, key: s.key! }] : [])] })
+  }
+  const plot = { series, slots: shown, text, onPick: pick, picked: picked?.picks[0]?.key, hasPick: !!picked }
+  const box = useRef<HTMLDivElement>(null)
+
+  return (
+    <>
+      <div className="chart-page">
+        <div className="chart-tools">
+          <span className="shapes" role="group" aria-label="圖的種類">
+            {SHAPES.map(([k, label]) => <button key={k} aria-pressed={chart.shape === k} onClick={() => set({ shape: k })}>{label}</button>)}
+          </span>
+          <label>算什麼
+            <MeasureSelect table={table} value={saved.total} onChange={(total) => set({ total })} />
+          </label>
+          {dated && <label>多久一格<select value={every} onChange={(e) => set({ every: e.target.value as Every })}>{EVERY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>}
+          {chart.shape !== 'pie' && stackable && (
+            <label>再細分
+              <select value={split?.name ?? ''} onChange={(e) => set({ split: e.target.value || undefined })}>
+                <option value="">不細分</option>
+                {table.fields.filter((f) => f !== by && canGroup(f.kind) && !f.primaryKey && !['number', 'date'].includes(f.kind)).map((f) => <option key={f.name}>{f.name}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        {current && (current.total === 0 ? <p className="hint">沒有符合的資料，畫不出圖。</p> : (
+          <>
+            <div className="chart" ref={box}>
+              <h2>{title}</h2>
+              {series.length > 1 && <div className="legend" aria-label="顏色的意思">{series.map((s) => <span key={s.name}><span className="dot" data-hue={s.hue} /> {s.name}</span>)}</div>}
+              {chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />}
+            </div>
+            {shown.length < slots.length && <p><button className="link" onClick={() => setAll(true)}>再顯示 {slots.length - shown.length} 組</button></p>}
+            {current.groups > current.keys.length && <p className="notice warn">共有 {current.groups.toLocaleString()} 組，只畫出{dated ? '最近的' : '前面'} {current.keys.length} 組。用篩選縮小範圍，或換一個欄位分類。</p>}
+            <div className="chart-tools">
+              <span className="hint">共 {current.total.toLocaleString()} 筆。按一下圖上的某一塊，看是哪些資料。</span>
+              <button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
+              <button className="link" onClick={() => { void savePicture(box.current!, title, `${table.name} - ${title}`) }}>下載圖片</button>
+            </div>
+            {numbers && (
+              <table className="numbers">
+                <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
+                <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{text(s.total)}</td></tr>)}</tbody>
+              </table>
+            )}
+          </>
+        ))}
+      </div>
+      {picked && <Picked {...props} {...picked} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
+    </>
+  )
+}
+
+/** 圖上的數字：筆數，或某個欄位的加總、平均。 */
+export function MeasureSelect({ table, value, onChange }: { table: Table; value: ChartConfig['total']; onChange: (total: ChartConfig['total']) => void }) {
+  // 分機、年份這類代號加起來沒有意義。
+  const numeric = table.fields.filter((f) => canChartTotal(f) && !CODE_NAME.test(f.name))
+  return (
+    <select value={value ? `${value.op}:${value.field}` : ''} onChange={(e) => {
+      const [op, ...field] = e.target.value.split(':')
+      onChange(op ? { op: op as RollupOp, field: field.join(':') } : undefined)
+    }}>
+      <option value="">有幾筆</option>
+      {numeric.flatMap((f) => (['sum', 'avg', 'min', 'max'] as const).map((op) => <option key={`${op}:${f.name}`} value={`${op}:${f.name}`}>{f.name}：{totalLabel(op, 'number')}</option>))}
+    </select>
+  )
+}
+
+interface PlotProps {
+  series: Series[]; slots: Slot[]; text: (n: number | null) => string
+  onPick: (slot: Slot, series?: Series) => void
+  picked: string | null | undefined; hasPick: boolean
+}
+
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const watch = new ResizeObserver(([e]) => setWidth(Math.floor(e!.contentRect.width)))
+    watch.observe(ref.current!)
+    return () => watch.disconnect()
+  }, [])
+  return [ref, width] as const
+}
+
+/** 每一塊的互動：滑過去看數字，點一下或按 Enter 看資料。 */
+function useTip({ series, text, onPick, picked, hasPick }: PlotProps) {
+  const [tip, setTip] = useState<{ slot: Slot; x: number; y: number } | null>(null)
+  const handle = (slot: Slot, x: number, y: number) => ({
+    role: 'button', tabIndex: 0, 'data-picked': hasPick && picked === slot.key,
+    'aria-label': `${slot.name}：${text(slot.total)}${series.length > 1 ? `（${series.map((s, i) => `${s.name} ${text(slot.values[i]!)}`).join('，')}）` : ''}`,
+    onPointerEnter: () => setTip({ slot, x, y }), onPointerLeave: () => setTip(null),
+    onFocus: () => setTip({ slot, x, y }), onBlur: () => setTip(null),
+    onClick: (e: React.MouseEvent) => {
+      const at = (e.target as Element).closest('[data-series]')?.getAttribute('data-series')
+      onPick(slot, at && series.length > 1 ? series[Number(at)] : undefined)
+    },
+    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(slot) } },
+  })
+  const bubble = (width: number) => tip && (
+    <div className="chart-tip" style={{ left: Math.max(0, Math.min(tip.x + 12, width - 220)), top: tip.y }}>
+      <strong>{tip.slot.name}</strong>
+      {series.length > 1 && series.map((s, i) => (tip.slot.values[i] ? <div key={s.name}><span className="dot" data-hue={s.hue} />{s.name}<b>{text(tip.slot.values[i]!)}</b></div> : null))}
+      <div>{series.length > 1 && '合計'}<b>{text(tip.slot.total)}</b></div>
+    </div>
+  )
+  return { handle, bubble }
+}
+
+/** 只有一種顏色時用主色。 */
+const hueProps = (s: Series, only: boolean) => (only ? { style: { '--c': 'var(--accent)' } as React.CSSProperties } : { 'data-hue': s.hue })
+
+/** 一段長條：末端是圓角，靠著基準線的那一端是直的。 */
+function blockPath(x: number, y: number, w: number, h: number, end: 'right' | 'left' | 'top' | 'bottom' | null) {
+  const r = Math.min(4, w / 2, h / 2)
+  const [tl, tr, br, bl] = [end === 'left' || end === 'top', end === 'right' || end === 'top', end === 'right' || end === 'bottom', end === 'left' || end === 'bottom'].map((on) => (on ? r : 0)) as [number, number, number, number]
+  return `M${x + tl},${y}h${w - tl - tr}a${tr},${tr} 0 0 1 ${tr},${tr}v${h - tr - br}a${br},${br} 0 0 1 ${-br},${br}h${-(w - br - bl)}a${bl},${bl} 0 0 1 ${-bl},${-bl}v${-(h - bl - tl)}a${tl},${tl} 0 0 1 ${tl},${-tl}z`
+}
+
+/** 由基準線往兩邊疊：正的往上（右），負的往下（左）。 */
+function stack(slot: Slot) {
+  let up = 0, down = 0
+  const parts = slot.values.flatMap((v, i) => {
+    if (!v) return []
+    const from = v > 0 ? up : down
+    if (v > 0) up += v; else down += v
+    return [{ i, from, to: from + v }]
+  })
+  return { parts, up, down }
+}
+
+function Bars(props: PlotProps) {
+  const { slots, series, text } = props
+  const [ref, width] = useWidth()
+  const { handle, bubble } = useTip(props)
+  const row = 34, thick = 20
+  const names = Math.min(Math.max(...slots.map((s) => widthOf(s.name))) + 14, width * 0.32)
+  const stacks = slots.map(stack)
+  const high = Math.max(0, ...stacks.map((s) => s.up)), low = Math.min(0, ...stacks.map((s) => s.down))
+  const tail = Math.max(...slots.map((s) => widthOf(text(s.total)))) + 12
+  const before = low < 0 ? tail : 0
+  const x = (v: number) => names + before + ((v - low) / (high - low || 1)) * Math.max(20, width - names - tail - before)
+  return (
+    <div ref={ref}>
+      {width > 0 && (
+        <svg width={width} height={slots.length * row + 4} role="group">
+          {slots.map((s, i) => {
+            const { parts, up, down } = stacks[i]!, y = i * row, at = y + (row - thick) / 2
+            const last = { up: parts.findLast((p) => p.to > p.from)?.i, down: parts.findLast((p) => p.to < p.from)?.i }
+            return (
+              <g key={s.key ?? '\0'} {...handle(s, x(up), y + row)}>
+                <rect className="hit" x={0} y={y} width={width} height={row} rx={5} />
+                <text x={names - 10} y={y + row / 2} textAnchor="end" dominantBaseline="central">{cut(s.name, names - 14)}<title>{s.name}</title></text>
+                {parts.map((p) => {
+                  const [a, b] = [x(Math.min(p.from, p.to)), x(Math.max(p.from, p.to))]
+                  // 相鄰的兩段中間留 2 px。
+                  const gap = p.from === 0 ? 0 : 2
+                  return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
+                    d={blockPath(p.to > p.from ? a + gap : a, at, Math.max(1, b - a - gap), thick, p.i === last.up && p.to > p.from ? 'right' : p.i === last.down && p.to < p.from ? 'left' : null)} />
+                })}
+                <text className="tick" x={(s.total ?? 0) < 0 ? x(down) - 7 : x(up) + 7} y={y + row / 2} textAnchor={(s.total ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{text(s.total)}</text>
+              </g>
+            )
+          })}
+          <line className="base" x1={x(0)} x2={x(0)} y1={0} y2={slots.length * row} />
+        </svg>
+      )}
+      {bubble(width)}
+    </div>
+  )
+}
+
+/** 直條與折線共用同一組座標。 */
+function Upright(props: PlotProps & { line: boolean }) {
+  const { slots, series, text, line } = props
+  const [ref, width] = useWidth()
+  const { handle, bubble } = useTip(props)
+  const height = 300, top = 22, bottom = 30
+  const stacks = slots.map(stack)
+  const values = line ? slots.flatMap((s) => s.values.filter((v) => v !== null)) : stacks.flatMap((s) => [s.up, s.down])
+  const [max, min] = [Math.max(0, ...values), Math.min(0, ...values)]
+  // 筆數沒有小數。
+  const step = Math.max(niceStep((max - min || 1) / 4), slots.every((s) => s.values.every((v) => v === null || Number.isInteger(v))) ? 1 : 0)
+  const [high, low] = [Math.ceil(max / step) * step || step, Math.floor(min / step) * step]
+  const ticks = Array.from({ length: Math.round((high - low) / step) + 1 }, (_, i) => low + i * step)
+  const left = Math.max(...ticks.map((t) => widthOf(tick(t)))) + 14
+  // 太多格時可以左右捲動，不要擠到看不清楚。
+  const inner = Math.max(width, left + slots.length * (line ? 6 : 14))
+  const band = (inner - left - 8) / slots.length
+  const x = (i: number) => left + band * (i + 0.5)
+  const y = (v: number) => top + (1 - (v - low) / (high - low)) * (height - top - bottom)
+  const thick = Math.min(24, band * 0.7)
+  const widest = Math.max(...slots.map((s) => widthOf(s.name)))
+  const every = Math.max(1, Math.ceil(Math.min(widest + 10, 110) / band))
+  // 每一根上面的數字放得下才寫。
+  const capped = !line && band > Math.max(...slots.map((s) => widthOf(text(s.total)))) + 6
+  return (
+    <div ref={ref}>
+      <div style={{ overflowX: inner > width ? 'auto' : undefined }}>
+        {width > 0 && (
+          <svg width={inner} height={height} role="group" style={{ maxWidth: 'none' }}>
+            {ticks.map((t) => <g key={t}><line className={t === 0 ? 'base' : 'rule'} x1={left} x2={inner} y1={y(t)} y2={y(t)} /><text className="tick" x={left - 8} y={y(t)} textAnchor="end" dominantBaseline="central">{tick(t)}</text></g>)}
+            {line && series.map((s, i) => <path key={s.name} className="stroke" {...hueProps(s, series.length === 1)} d={linePath(slots.map((slot, n) => (slot.key === null || slot.values[i] === null ? null : [x(n), y(slot.values[i]!)])))} />)}
+            {slots.map((s, n) => {
+              const { parts, up, down } = stacks[n]!
+              const last = { up: parts.findLast((p) => p.to > p.from)?.i, down: parts.findLast((p) => p.to < p.from)?.i }
+              return (
+                <g key={s.key ?? '\0'} {...handle(s, x(n), top)}>
+                  <rect className="hit" x={x(n) - band / 2} y={0} width={band} height={height} />
+                  {line ? s.values.map((v, i) => v !== null && (band > 14 || s.key === null) && <circle key={i} data-series={i} className="fill ring" {...hueProps(series[i]!, series.length === 1)} cx={x(n)} cy={y(v)} r={5} />)
+                    : parts.map((p) => {
+                      const [a, b] = [y(Math.max(p.from, p.to)), y(Math.min(p.from, p.to))], gap = p.from === 0 ? 0 : 2
+                      return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
+                        d={blockPath(x(n) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), p.i === last.up && p.to > p.from ? 'top' : p.i === last.down && p.to < p.from ? 'bottom' : null)} />
+                    })}
+                  {capped && s.counts > 0 && <text className="tick" x={x(n)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{text(s.total)}</text>}
+                  {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
+                </g>
+              )
+            })}
+          </svg>
+        )}
+      </div>
+      {bubble(width)}
+    </div>
+  )
+}
+
+/** 中間沒有資料的地方斷開。 */
+function linePath(points: ([number, number] | null)[]) {
+  let d = '', pen = false
+  for (const p of points) { if (p) d += `${pen ? 'L' : 'M'}${p[0]},${p[1]}`; pen = !!p }
+  return d
+}
+
+function Pie({ slots, text, onPick, picked, hasPick, whole }: PlotProps & { whole: boolean }) {
+  const some = slots.filter((s) => s.total)
+  if (!whole) return <p className="hint">圓餅看的是各占多少，只能用筆數或加總。請在「算什麼」換一個，或改用橫條。</p>
+  if (some.some((s) => s.total! < 0)) return <p className="hint">有些是負數，畫不成圓餅。請改用橫條。</p>
+  if (!some.length) return <p className="hint">加起來是 0，畫不成圓餅。</p>
+  const sorted = some.toSorted((a, b) => b.total! - a.total!)
+  const rest = sorted.length > MAX_SLICES + 1 ? sorted.slice(MAX_SLICES) : []
+  const parts = [...sorted.slice(0, sorted.length - rest.length).map((s, i) => ({ name: s.name, value: s.total!, slot: s as Slot | null, hue: (s.key === null ? undefined : i) as number | undefined })),
+    ...(rest.length ? [{ name: `其他 ${rest.length} 組`, value: rest.reduce((n, s) => n + s.total!, 0), slot: null, hue: undefined }] : [])]
+  const sum = parts.reduce((n, p) => n + p.value, 0)
+  const R = 110, r = 62
+  let at = -Math.PI / 2
+  const arcs = parts.map((p) => {
+    const from = at, sweep = Math.min((p.value / sum) * Math.PI * 2, Math.PI * 2 - 1e-4)
+    at += sweep
+    const point = (radius: number, a: number) => `${(R + 4 + radius * Math.cos(a)).toFixed(2)},${(R + 4 + radius * Math.sin(a)).toFixed(2)}`
+    const big = sweep > Math.PI ? 1 : 0
+    return `M${point(R, from)}A${R},${R} 0 ${big} 1 ${point(R, at)}L${point(r, at)}A${r},${r} 0 ${big} 0 ${point(r, from)}z`
+  })
+  return (
+    <div className="pie">
+      <svg width={2 * R + 8} height={2 * R + 8} aria-hidden>
+        {parts.map((p, i) => <path key={p.name} className="fill ring" data-hue={p.hue} d={arcs[i]} style={p.slot ? { cursor: 'pointer' } : undefined} onClick={() => p.slot && onPick(p.slot)}><title>{p.name}：{text(p.value)}</title></path>)}
+        <text x={R + 4} y={R + 4} textAnchor="middle" dominantBaseline="central" style={{ fontSize: 18, fontWeight: 650 }}>{text(Number(sum.toFixed(6)))}</text>
+      </svg>
+      <ul>{parts.map((p) => (
+        <li key={p.name}><button disabled={!p.slot} aria-pressed={hasPick && !!p.slot && p.slot.key === picked} onClick={() => p.slot && onPick(p.slot)}>
+          <span className="dot" data-hue={p.hue} /><span className="ellipsis">{p.name}</span><b>{text(p.value)}</b><span className="hint">{((p.value / sum) * 100).toFixed(sum && p.value / sum < 0.1 ? 1 : 0)}%</span>
+        </button></li>
+      ))}</ul>
+    </div>
+  )
+}
+
+/** 圖上某一塊的資料。 */
+function Picked({ table, fields, query, name, picks, onOpen, onClose }: LayoutProps & { name: string; picks: ChartPick[]; onClose: () => void }) {
+  const [limit, setLimit] = useState(STEP)
+  const { page, error } = useRows(table, query, [], limit, picks)
+  const paintRow = usePaint(table)
+  return (
+    <aside className="pick" aria-label={`「${name}」的資料`}>
+      <header><h2>{name}</h2><button className="icon" aria-label="關閉" onClick={onClose}>✕</button></header>
+      {error && <p className="error" role="alert">{error}</p>}
+      <p className="hint">{page ? `${page.total.toLocaleString()} 筆，點一下看完整內容` : '讀取中…'}</p>
+      <ul>{page?.rows.map((row) => (
+        <li key={row.id}><button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
+          <strong>{rowTitle(table.labelField, row)}</strong>
+          {fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && display(f, row)).slice(0, 3).map((f) => <span key={f.name} className="ellipsis"><span className="hint">{f.name}</span> {display(f, row)}</span>)}
+        </button></li>
+      ))}</ul>
+      {page && page.total > page.rows.length && <button className="link" onClick={() => setLimit(Math.min(500, limit + STEP))}>{limit < 500 ? `再顯示 ${Math.min(STEP, page.total - page.rows.length)} 筆` : '只列出前 500 筆'}</button>}
+    </aside>
+  )
+}
+
+/** 把圖存成 PNG，可以貼進簡報或信件。樣式要先寫進圖裡，存出來才會一樣。 */
+async function savePicture(box: HTMLElement, title: string, file: string) {
+  const svg = box.querySelector('svg')
+  if (!svg) return
+  const copy = svg.cloneNode(true) as SVGSVGElement
+  const from = [...svg.querySelectorAll<SVGElement>('*')]
+  copy.querySelectorAll<SVGElement>('*').forEach((el, i) => {
+    const css = getComputedStyle(from[i]!)
+    for (const name of ['fill', 'stroke', 'stroke-width', 'font-size', 'font-weight']) el.style.setProperty(name, css.getPropertyValue(name))
+  })
+  // 圓餅的說明在旁邊，不在圖裡，也要一起畫上去。
+  const items = [...box.querySelectorAll('.pie li')].map((li) => ({ color: getComputedStyle(li.querySelector('.dot')!).backgroundColor, text: [...li.querySelectorAll('.ellipsis, b, .hint')].map((e) => e.textContent).join('　') }))
+  const legend = [...box.querySelectorAll('.legend > span')].map((s) => ({ color: getComputedStyle(s.querySelector('.dot')!).backgroundColor, text: s.textContent!.trim() }))
+  const { width, height } = svg.getBoundingClientRect()
+  copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+  const page = getComputedStyle(document.documentElement)
+  const family = page.fontFamily
+  copy.style.fontFamily = family
+  const image = new Image()
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`
+  await image.decode()
+  const pad = 24, head = 40 + (legend.length ? 26 : 0), side = items.length ? 320 : 0
+  const canvas = document.createElement('canvas')
+  const w = Math.max(width + side, 360) + pad * 2, h = height + head + pad * 2
+  canvas.width = w * 2; canvas.height = h * 2
+  const g = canvas.getContext('2d')!
+  g.scale(2, 2)
+  g.fillStyle = page.backgroundColor; g.fillRect(0, 0, w, h)
+  const write = (s: string, x: number, y: number, font: string) => { g.fillStyle = page.color; g.font = `${font} ${family}`; g.textBaseline = 'middle'; g.fillText(s, x, y) }
+  const dot = (color: string, x: number, y: number) => { g.fillStyle = color; g.fillRect(x, y - 5, 11, 11) }
+  write(title, pad, pad + 10, '650 17px')
+  let x = pad
+  for (const { color, text } of legend) { dot(color, x, pad + 40); write(text, x + 17, pad + 40, '13px'); x += g.measureText(text).width + 36 }
+  g.drawImage(image, pad, pad + head, width, height)
+  items.forEach(({ color, text }, i) => { const y = pad + head + 30 + i * 28; dot(color, pad + width + 30, y); write(text, pad + width + 48, y, '14px') })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!), 'image/png')))
+  a.download = `${file.replace(/[\\/:*?"<>|]/g, '')}.png`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+}
