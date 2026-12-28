@@ -64,6 +64,9 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
 
 const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.every((k, i) => k === b[i])
 
+/** 訊息旁邊接著可以做的事。 */
+type Next = { text: string; href: string } | { text: string; run: () => Promise<void> }
+
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
@@ -83,7 +86,7 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean } | null>(null)
-  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: { text: string; href: string }; /** 剛新增的欄位能換到什麼。 */ gain?: Gain } | null>(() => arrivalAt(db, table.name))
+  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; /** 剛新增的欄位能換到什麼。 */ gain?: Gain } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const history = useHistory(db, table.name)
@@ -183,7 +186,19 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
   }, [api, table, layout, isForm, queryKey, version])
 
   const fail = (e: Error) => { setError(e.message); refresh() }
-  const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: { text: string; href: string }) => { setError(''); setNotice({ text, undo, next }) }
+  const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: Next) => { setError(''); setNotice({ text, undo, next }) }
+  /** 改成用挑的之後，對方那張表就能算出各被提到幾次。 */
+  const countIn = (to: string, link: string): Next | undefined => {
+    const target = tables.find((t) => t.name === to)
+    if (!target?.can.alter || target.fields.some((f) => f.rollup?.table === table.name && f.rollup.link === link)) return
+    let name = `${table.name}筆數`
+    while (target.fields.some((f) => f.name === name)) name += ' 2'
+    return { text: `在「${to}」顯示各有幾筆`, run: async () => {
+      await api.saveRollup(to, name, { table: table.name, link })
+      await reload()
+      say(`「${to}」多了「${name}」，之後會自動更新`, false, { text: `打開「${to}」`, href: tableHref(db, to) })
+    } }
+  }
   const around = useContext(LinkedTables)
   const linked = useMemo(() => ({ ...around, onAdded: (to: string, name: string, id: string) => setNotice({ text: `已把「${name}」加到「${to}」，其他內容可以之後再填`, undo: false, next: { text: '現在就填', href: linkTo(db, to, id) } }),
     ...(table.can.alter && { onWantMore: (name: string) => setModal({ type: 'field', field: table.fields.find((f) => f.name === name)!, connect: { to: '', many: true } }) }) }), [around, db, table])
@@ -565,7 +580,8 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
         <p className="toast" role="status">{notice.text}{typeof notice.undo === 'function'
           ? <button className="link" onClick={() => { const back = notice.undo as () => Promise<unknown>; setNotice(null); back().then(reload).catch((e: Error) => setError(e.message)) }}>復原</button>
           : notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
-          {notice.next && <a className="link" href={notice.next.href}>{notice.next.text}</a>}
+          {notice.next && ('href' in notice.next ? <a className="link" href={notice.next.href}>{notice.next.text}</a>
+            : <button className="link" onClick={() => { const { run } = notice.next as { run: () => Promise<void> }; setNotice(null); run().catch(fail) }}>{notice.next.text}</button>)}
           {notice.gain && <button className="link" data-use="gain" title={notice.gain.why} onClick={() => gain(notice.gain!.action)}>{notice.gain.text}</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
@@ -587,7 +603,7 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
       }} />}
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} connect={modal.connect} onClose={() => setModal(null)}
         // 卡片不列出空白的欄位，要另外說已經加好了。
-        onDone={async (connected, released) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false) }}
+        onDone={async (connected, released, to) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field)) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} />}
       {modal?.type === 'rules' && (
         <RulesDialog table={table} field={modal.field} start={modal.kind} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }}

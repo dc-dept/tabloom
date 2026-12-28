@@ -894,6 +894,23 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '從頭管設備',
+    goal: '你剛接手公司的設備外借，手上有兩個檔案：「設備.csv」是所有設備，「外借紀錄.csv」是以前誰借過什麼。請把它們放進這個工具，並做到：以後登記外借時，設備要從設備清單挑，不能打錯；打開設備清單，每一台設備旁邊就直接看得到被借過幾次。最後在今天登記一筆：何雅文借了「投影機 A」。做完在 done 後面寫下投影機 A 一共被借過幾次。',
+    files: {
+      '設備.csv': '設備,類別,存放地點\n投影機 A,影音,3 樓櫃子\n投影機 B,影音,1 樓會議室\n筆電 07,電腦,資訊室\n相機,影音,1 樓總務\n標籤機,文具,2 樓櫃子',
+      '外借紀錄.csv': '借用人,設備,借出日期\n林小安,投影機 A,2026/11/03\n陳大文,筆電 07,2026/11/05\n王雅婷,投影機 A,2026/11/12\n李美玲,相機,2026/11/20\n張志明,投影機 B,2026/11/25\n林小安,相機,2026/12/01\n陳大文,投影機 A,2026/12/09',
+    },
+    limit: 24,
+    async check(db, { answer }) {
+      const link = await one<{ table: string; column: string; target: string }>(db, `select c.relname as table, a.attname as column, t.relname as target from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_class t on t.oid = k.confrelid
+        join pg_attribute a on a.attrelid = c.oid and a.attnum = k.conkey[1] where k.contype = 'f' and k.connamespace = 'public'::regnamespace and c.relname like '%外借%'`)
+      if (!link) return '外借紀錄的設備不是從設備清單挑的'
+      const label = await one<{ n: string }>(db, `select count(*) as n from public.${pgName(link.table)} l join public.${pgName(link.target)} t on t.id = l.${pgName(link.column)} where t."設備" = '投影機 A'`)
+      if (label!.n !== '4') return `投影機 A 應該有 4 筆，現在是 ${label!.n}`
+      return unless(await one(db, `select 1 from tabloom.fields where table_name = $1 and kind = 'rollup'`, [link.target]), '設備清單看不到借過幾次') ?? unless(/4|四/.test(answer), '沒有說出一共幾次')
+    },
+  },
+  {
     id: '客戶來電',
     goal: '「山海精機」打電話來，說要多做一個叫「展場佈置」的專案。請先看看他們現在有哪些專案，再把新的這個加進去，要記得是山海精機的。最後在 done 後面寫下：加上新的以後，他們一共有幾個專案。',
     limit: 8,
