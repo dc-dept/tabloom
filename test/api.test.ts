@@ -3,6 +3,9 @@ import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage, Ta
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
+import { cases } from '../ux/messy/cases.ts'
+import { read } from '../ux/messy/read.ts'
+import { input } from '../ux/messy/score.ts'
 
 // 測試會清空這個資料庫裡的 tabloom 與 tabloom_test schema，不要指向有資料的資料庫。
 // 帳號需要 CREATEROLE，才能測試不同角色的權限。
@@ -1975,3 +1978,12 @@ test('改成連結時，寫法不同的可以指出是哪一筆，選項與長�
   expect((await connect('b', { same })).status).toBe(200)
   expect((await query('q')).rows.map((r) => [r.values['a'], r.values['b']])).toEqual([[ids[0], ids[0]], [ids[1], ids[1]], [null, ids[0]], [ids[0], null]])
 })
+
+test('雜亂的檔案：畫面判斷的類型與內容，PostgreSQL 都收得下', async () => {
+  for (const c of cases) {
+    const got = await read(input(c))
+    const rows = got.values.map((r) => r.map((v) => v ?? ''))
+    const checked = await ok('POST', url('import'), { name: '雜亂', fields: got.header, kinds: got.kinds, rows, check: true, timeZone: 'Asia/Taipei' })
+    expect({ name: c.name, blanked: checked.blanked, samples: checked.samples }).toEqual({ name: c.name, blanked: 0, samples: [] })
+  }
+}, 120_000)

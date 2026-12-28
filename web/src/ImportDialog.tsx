@@ -1,53 +1,32 @@
 import { useMemo, useState } from 'react'
-import { fieldNames, guessHeader, guessKind, parseCsv, splitHeader } from '../../shared/csv.ts'
+import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
+import { fieldNames, guessKind } from '../../shared/csv.ts'
+import { explainColumn, tidy, tidyValues, type TidyOptions } from '../../shared/tidy.ts'
 import { canMatch, type EditableKind, type ImportResult, type Member, type Table } from '../../shared/types.ts'
-import { isOldExcel, isZip, openXlsx, type Sheet, type SheetData } from '../../shared/xlsx.ts'
+import type { Sheet, SheetData } from '../../shared/xlsx.ts'
 import { useApi } from './api.ts'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
+import { ReadNotes } from './ReadNotes.tsx'
 import { Dialog } from './ui.tsx'
 
 const MAX_BYTES = 10 * 1024 * 1024
 const MAX_ROWS = 50_000
-
-/** 台灣的 Excel 存 CSV 時常用 Big5，所以不是 UTF-8 時改用 Big5 讀。 */
-function decode(bytes: ArrayBuffer) {
-  const [a, b] = new Uint8Array(bytes)
-  if (a === 0xff && b === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    return new TextDecoder('big5').decode(bytes)
-  }
-}
 
 interface Source { name: string; sheets: Sheet[] }
 
 async function openFile(file: File): Promise<Source> {
   if (file.size > MAX_BYTES) throw new Error('檔案超過 10 MB，請分成幾個檔案匯入。')
   const name = file.name.replace(/\.[^.]+$/, '')
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  if (isZip(bytes)) return { name, sheets: await openXlsx(bytes) }
-  const text = isOldExcel(bytes) ? '' : decode(bytes.buffer)
-  // 有些系統下載的 .xls 其實是網頁。
-  if (isOldExcel(bytes) || /^\uFEFF?\s*<(!doctype|html|\?xml|table)/i.test(text)) {
-    throw new Error('這是舊版的 Excel 檔，或設了開啟密碼。請在 Excel 打開，取消密碼並另存成「Excel 活頁簿 (.xlsx)」，再匯入一次。')
-  }
-  return { name, sheets: [{ name, read: async () => ({ rows: parseCsv(text), uncalculated: 0 }) }] }
+  return { name, sheets: await openBook(new Uint8Array(await file.arrayBuffer()), name) }
 }
 
-/** 第一張像表格的工作表；只有一欄的常是說明，沒有別張時才用。 */
-async function firstSheet(sheets: Sheet[]) {
-  let single: { index: number; data: SheetData } | null = null
-  for (const [index, sheet] of sheets.entries()) {
-    const data = await sheet.read()
-    if (data.rows.length < 2) continue
-    if (data.rows[0]!.length > 1) return { index, data }
-    single ??= { index, data }
-  }
-  if (!single) throw new Error('檔案裡沒有資料。要有一列欄位名稱，資料從下一列開始。')
-  return single
+/** 整理成一份清單，連同畫面上要說明的事。 */
+function readSheet(data: SheetData, options: TidyOptions) {
+  const found = tidy(data, options)
+  const { rows, notes } = tidyValues(found)
+  return { ...found, rows, notes: [...found.notes, ...notes] }
 }
 
 const SKIP = ''
@@ -58,8 +37,9 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const [table, setTable] = useState(into)
   const [source, setSource] = useState<Source | null>(null)
   const [sheet, setSheet] = useState<{ index: number; data: SheetData } | null>(null)
-  const [headerAt, setHeaderAt] = useState(0)
-  const file = useMemo(() => sheet && splitHeader(sheet.data.rows, headerAt), [sheet, headerAt])
+  // 使用者改過的判斷：哪一列是欄位名稱、哪些整理不要做。
+  const [options, setOptions] = useState<TidyOptions>({})
+  const file = useMemo(() => sheet && readSheet(sheet.data, options), [sheet, options])
   const [name, setName] = useState('')
   const [hiddenFrom, setHiddenFrom] = useState<Member[]>([])
   // 每一欄的去處：新表格是欄位類型，既有表格是欄位名稱；空字串表示不匯入。
@@ -72,14 +52,14 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const writable = writableIn(table)
   const twin = table ? undefined : tables.find((t) => t.name === name.trim() && t.can.insert)
 
-  const pickHeader = (rows: string[][], at: number, to = table) => {
-    const { header, rows: data } = splitHeader(rows, at)
-    setHeaderAt(at)
+  const reread = (data: SheetData, next: TidyOptions, to = table) => {
+    const { header, rows } = readSheet(data, next)
+    setOptions(next)
     setChecked(null)
     setMatch('')
     setTargets(to
       ? header.map((h, i) => (writableIn(to).some((w) => w.name === h) && header.indexOf(h) === i ? h : SKIP))
-      : header.map((h, i) => guessKind(data.map((r) => r[i]!), h)))
+      : header.map((h, i) => guessKind(rows.map((r) => r[i]!), h)))
   }
   const show = ({ name: fileName, sheets }: Source, index: number, data: SheetData) => {
     if (data.rows.length < 2) throw new Error(`「${sheets[index]!.name}」裡沒有資料。`)
@@ -88,7 +68,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
     setSheet({ index, data })
     // 工作表用預設的名稱時，檔名比較能說明內容。
     setName(sheets.length > 1 && !/^(sheet|工作表)\s*\d*$/i.test(sheets[index]!.name) ? sheets[index]!.name : fileName)
-    pickHeader(data.rows, guessHeader(data.rows))
+    reread(data, {})
   }
   const open = useAction(async (picked: File) => {
     const opened = await openFile(picked)
@@ -101,10 +81,10 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const send = (check: boolean, by = match) => {
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
     const rows = file!.rows.map((r) => kept.map((i) => r[i]!))
-    const options = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+    const shared = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
-      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), ...options })
-      : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...options })
+      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), ...shared })
+      : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...shared })
   }
   const check = useAction(async (by: string) => { setMatch(by); setChecked(null); setChecked(await send(true, by)) }, () => {})
   const commit = useAction(async () => onDone(await send(false)), onClose)
@@ -136,16 +116,26 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
             {twin && (
               <div className="notice warn" role="status">
                 <strong>已經有「{twin.name}」這張表格。</strong>要把檔案的內容放進去，或更新裡面的資料嗎？不要的話，請換一個名稱。
-                <div className="inline"><button type="button" className="primary" onClick={() => { setTable(twin); pickHeader(sheet!.data.rows, headerAt, twin) }}>放進「{twin.name}」</button></div>
+                <div className="inline"><button type="button" className="primary" onClick={() => { setTable(twin); reread(sheet!.data, options, twin) }}>放進「{twin.name}」</button></div>
               </div>
             )}
+            {file.parts.length > 1 && (
+              <label>這張工作表有 {file.parts.length} 份表格，選擇要匯入的一份
+                <select value={file.part} disabled={busy} onChange={(e) => reread(sheet!.data, { part: Number(e.target.value) })}>
+                  {file.parts.map((p, i) => <option key={i} value={i}>{p}</option>)}
+                </select>
+              </label>
+            )}
             <label>哪一列是欄位名稱
-              <select value={headerAt} disabled={busy} onChange={(e) => pickHeader(sheet!.data.rows, Number(e.target.value))}>
-                {sheet!.data.rows.slice(0, Math.min(10, sheet!.data.rows.length - 1)).map((r, i) => (
+              <select value={file.head ?? ''} disabled={busy} onChange={(e) => reread(sheet!.data, { ...options, head: e.target.value === '' ? null : Number(e.target.value) })}>
+                {sheet!.data.rows.map((r, i) => (i < 10 || i === file.head) && (
                   <option key={i} value={i}>{r.filter(Boolean).join('、').slice(0, 60)}</option>
                 ))}
+                <option value="">沒有欄位名稱，第一列就是資料</option>
               </select>
             </label>
+            <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind)))]}
+              keep={options.keep} disabled={busy} onKeep={(keep) => reread(sheet!.data, { ...options, keep })} />
             <div className="mapping">
               <table>
                 <thead><tr><th>檔案裡的欄位</th><th>內容</th><th>{table ? '匯入到' : '類型'}</th></tr></thead>
