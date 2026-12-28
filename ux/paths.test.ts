@@ -2074,7 +2074,7 @@ test('不知道在哪張表：找遍所有表格，看一筆再回來；結果�
     await page.locator('.panel').getByRole('button', { name: '☆ 釘選' }).click()
     await page.locator('.panel').getByRole('button', { name: '★ 已釘選' }).waitFor()
     await page.keyboard.press('Control+k'); await box.fill('')
-    await page.getByRole('region', { name: '釘選的' }).getByRole('link', { name: /山海精機/ }).waitFor()
+    await page.getByRole('region', { name: '釘選的', exact: true }).getByRole('link', { name: /山海精機/ }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-shelf.png` })
     // 左邊一直看得到，不必記得去哪裡找。
     const side = page.locator('.sidebar').getByRole('region', { name: '你釘選的' })
