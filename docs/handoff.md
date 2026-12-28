@@ -63,6 +63,7 @@
 
 - 權限的測試（`test/leaks.test.ts`）：用每一種成員的身分把每個 API 都試一遍，再用他的資料庫帳號直接連線。看不到的內容都含「密」、看不到的名稱都含「薪」，回應裡出現就是外洩。新增 API 時要在 `ATTEMPTS` 加上怎麼試，否則測試會失敗。
 - 共用的設定給出去之前先經過 `meta.ts` 的 `seenOnly`，拿掉讀的人看不到的欄位；存回來時用 `keepUnseen`、`keepUnseenLayout` 補回。調整結構一律由 `app.ts` 的 `alter` 先檢查 `own`，因為有些調整只改設定資料庫，PostgreSQL 不會擋；用管理者帳號執行時，錯誤說明裡若有他看不到的名稱會換掉。
+- 刪除資料前，`limits.ts` 的 `touchesUnseen` 分別用管理者與對方的身分數「連過來的資料」，數字不同就擋下，因為那些看不到的資料會被清空連結或跟著刪除。只在 API 擋；直接連線的帳號仍受 PostgreSQL 外鍵的規則影響。
 - 正式站（`deploy/`，說明在 [deploy.md](deploy.md)）：一台 VM，用 `tabloom` 指令管理。備份是整個資料庫伺服器的檔案（`pg_basebackup`），不是匯出 SQL：修改紀錄、救回資料與 `tabloom.managers` 都用 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。所以搬到外部的 `move` 要另外換編號，新增用到編號的設定時也要改那裡。`deploy/test.sh` 在自動檢查裡實際走過全部流程，還沒在公司的 VM 上安裝過。
 
 - 速度（`load/`）：`load/setup.ts` 經由 API 建立 10 萬筆的設備表與 50 位同事，`npm run load` 模擬大家同時使用並核對改過的內容，`load/one.ts` 看單一操作要多久。標準是 95% 的操作在 1 秒內、沒有錯誤。只能對用完即丟的環境執行。比對文字用 `rows.ts` 的 `hasText`，不要直接用 `ilike`（10 萬筆時慢 7 倍以上）；連結的名稱用 `textMatches` 先找出對方是哪幾筆，不要每一筆各查一次。
