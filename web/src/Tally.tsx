@@ -77,11 +77,11 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
       if (!target) setInto(column)
     }
     const shown = (v: string | boolean) => (typeof v === 'string' ? `「${v}」` : v ? '勾選' : '沒有勾選')
-    arrive(db, table.name, done.undo, [`已在「${column}」標記 ${there.length.toLocaleString()} 筆${shown(hit)}${miss === null ? '' : `、${missing.length.toLocaleString()} 筆${shown(miss)}`}`,
-      done.skipped && `${done.skipped.toLocaleString()} 筆剛被別人改過，沒有動`,
-      strays.length > 0 && `名單上的${strays.slice(0, 5).map((s) => `「${s}」`).join('')}${strays.length > 5 ? `等 ${strays.length.toLocaleString()} 個` : ''}不在這張表`,
-      miss !== null && missing.length > 0 && `下面先只列出${shown(miss)}的`].filter(Boolean).join('。'))
-    await onDone(miss !== null && missing.length ? { match: 'all', filters: [box ? { field: column, op: 'isFalse' } : { field: column, op: 'is', value: String(miss) }, ...(only && target ? [{ field: scopeField, op: 'is' as const, value: scopeValue }] : [])] } : undefined)
+    const first = miss !== null && missing.length > 0
+    arrive(db, table.name, done.undo, [`已標記 ${there.length.toLocaleString()} 筆${shown(hit)}${miss === null ? '' : `、${missing.length.toLocaleString()} 筆${shown(miss)}${first ? '，先列出這幾筆' : ''}`}。`,
+      done.skipped && `${done.skipped.toLocaleString()} 筆剛被別人改過，沒有動。`,
+      strays.length > 0 && `${strays.slice(0, 3).join('、')}${strays.length > 3 ? `等 ${strays.length.toLocaleString()} 個` : ''}不在這張表。`].filter(Boolean).join(''))
+    await onDone(first ? { match: 'all', filters: [box ? { field: column, op: 'isFalse' } : { field: column, op: 'is', value: String(miss) }, ...(only && target ? [{ field: scopeField, op: 'is' as const, value: scopeValue }] : [])] } : undefined)
   }, () => {})
 
   const [copied, setCopied] = useState(false)

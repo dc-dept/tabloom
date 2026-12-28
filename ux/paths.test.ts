@@ -3082,7 +3082,7 @@ test('年底盤點：貼上掃到的編號，沒掃到的也一次標好，可�
     await tally.getByRole('heading', { name: '不在名單上的 1 筆' }).waitFor()
     await tally.getByLabel('這次核對的範圍').selectOption('')
     await page.getByRole('button', { name: '標記 64 筆' }).click()
-    await page.getByText('已在「盤點結果」標記 59 筆「已盤到」、5 筆「未盤到」').waitFor()
+    await page.getByText('已標記 59 筆「已盤到」、5 筆「未盤到」').waitFor()
     await page.getByText('FA-1007').first().waitFor()
     expect(await page.getByText('FA-1001', { exact: true }).count()).toBe(0)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tallied.png` })
