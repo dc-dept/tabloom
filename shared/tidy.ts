@@ -19,6 +19,8 @@ export interface Grid {
   images?: number
   /** 並排的幾份接起來時，寫在每一份上面的名稱在哪幾列。 */
   titled?: number[]
+  /** 打開檔案時就發現的事。 */
+  told?: Note[]
 }
 
 /** 可以改回來的判斷。 */
@@ -852,7 +854,7 @@ function besideTable(grid: Grid): Grid {
 
 /** 讀之前先處理：畫線的列、合併整張表高度的直書標題、整張表貼在同一欄。 */
 function prepare(grid: Grid): { grid: Grid; notes: Note[] } {
-  const notes: Note[] = []
+  const notes: Note[] = [...grid.told ?? []]
   if (!grid.rows.length) return { grid, notes }
   // 一個字一行的直書。
   const upright = (v: string) => (/^\S(\s*\n\s*\S)+$/.test(v) && CHINESE.test(v) ? v.replace(/\s+/g, '') : v)

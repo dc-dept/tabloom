@@ -1,6 +1,7 @@
 // 沒有 Tab 的文字：LINE 訊息、信件、PDF、Markdown、舊系統的報表。找出清單在哪幾行、每一行怎麼分欄；不需要 AI。
 import { parseCsv, guessKind } from './csv.ts'
-import { readDate, readNumber } from './values.ts'
+import { gapOf } from './mend.ts'
+import { readDate } from './values.ts'
 import { byPosition, FIELD, labelLike, RULE, type Note } from './tidy.ts'
 
 interface Lines {
@@ -170,30 +171,6 @@ const CUTS: { by: string; cut: (l: string) => string[]; mixed?: boolean; strict?
 
 /** 像不像一列欄位名稱：每一格都很短、沒有數字。 */
 const columnsLike = (cells: string[]) => cells.every((c) => labelLike(c) && !/\d/.test(c) && c.length < 7) && !cells.some((c) => /[表單錄冊]$/.test(c))
-
-/** 少寫一格的那一行，空的是哪一欄：看每一格像哪一欄的內容。看不出來是 null。 */
-function gapOf(row: string[], columns: string[][], optional: boolean): { gap: number; sure: boolean } | null {
-  const amount = (v: string) => { const n = readNumber(v.replace(/^[x×*＊]\s*(?=\d+$)/i, '')); return n && Number(n.value) }
-  const looks = columns.map((c) => {
-    const numbers = c.map(amount), kind = c.length && numbers.every((n) => n !== null) ? 'number' : c.length && c.every((v) => readDate(v)) ? 'date' : 'text'
-    const sizes = numbers.map((n) => Math.abs(n ?? 0)).filter(Boolean)
-    return { kind, low: Math.min(...sizes) / 5, high: Math.max(...sizes) * 5, comma: c.every((v) => /[,$＄]/.test(v)), plain: !c.some((v) => /[,$＄]/.test(v)), seen: new Set(c) }
-  })
-  const fits = (v: string, i: number, close: boolean) => {
-    const { kind, low, high, comma, plain, seen } = looks[i]!, n = amount(v)
-    if (kind === 'number') return n !== null && (!close || Math.abs(n) >= low && Math.abs(n) <= high && !(plain && /[,$＄]/.test(v)) && !(comma && Math.abs(n) > 999 && !/[,$＄]/.test(v)))
-    if (kind === 'date') return !!readDate(v)
-    // 別的欄位一再出現的「葷」，放在這一欄就不像。
-    return !close || seen.has(v) || n === null && !readDate(v) && !looks.some((l) => l !== looks[i] && l.seen.has(v))
-  }
-  for (const close of [true, false]) {
-    const gaps = columns.flatMap((_, g) => (row.every((v, k) => fits(v, k < g ? k : k + 1, close)) ? [g] : []))
-    if (gaps.length === 1) return { gap: gaps[0]!, sure: close && gaps[0] === columns.length - 1 }
-    // 「小安 雞腿飯」：最後面的備註有的寫、有的沒寫。
-    if (gaps.length) return optional && gaps.includes(columns.length - 1) || looks.slice(gaps[0]).every((l) => l.kind === 'text') && gaps.includes(columns.length - 1) ? { gap: columns.length - 1, sure: false } : null
-  }
-  return null
-}
 
 const shortNotes = (short: string[], unclear: string[]): Note[] => [
   ...unclear.length ? [{ text: '這幾行少了格子，看不出少的是哪一欄，沒有放進來', cells: unclear }] : [],
