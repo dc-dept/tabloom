@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import { comparable, isComplete, OPS, opNeedsValue, PERIODS, quartersOf, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { clock } from './api.ts'
 import { fieldIcon, opLabel } from './format.ts'
@@ -60,12 +60,16 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
   )
 }
 
+/** 貼了一整份名單來篩選的人，多半想知道的是誰不在；打開核對的畫面。 */
+export const CheckAgainst = createContext<((text: string) => void) | null>(null)
+
 /** 一個條件：哪個欄位、怎麼比、比什麼。 */
 export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: { fields: Field[]; value: Filter; who?: string; onChange: (value: Filter) => void }) {
   const byName = (name: string) => fields.find((x) => x.name === name)!
   const field = byName(f.field)
   // 每個人看得到哪些資料的條件只能比固定的內容。
   const others = who ? [] : comparable(fields, f)
+  const check = useContext(CheckAgainst), many = f.op === 'oneOf' && !who ? (f.value ?? '').split('、').filter((v) => v.trim()) : []
   return (
     <>
       <select aria-label="欄位" value={f.field} onChange={(e) => setFilter(newFilter(byName(e.target.value)))}>
@@ -96,6 +100,7 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
           <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
             autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
             value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />
+          {check && many.length >= 5 && <button type="button" className="link" onClick={() => check(many.join('\n'))}>看這 {many.length} 個裡面誰沒找到</button>}
           {!f.value && others.length > 0 && <button type="button" className="link" onClick={() => setFilter({ field: f.field, op: f.op, than: { field: others[0]!.name } })}>和另一欄比</button>}
         </div>
       ) : null}

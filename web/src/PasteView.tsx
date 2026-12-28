@@ -38,8 +38,8 @@ const EXAMPLE = `設備\t類別\t存放地點\t保管人\t下次保養日
 標籤機\t文具\t2 樓櫃子\t吳先生\t${soon(120)}`
 
 /** 貼上任何內容：建議放進哪張表、比對已有的資料，確認後才寫入。 */
-export function PasteView({ db, manager, contents, from, example = false, initial = '', onClose, onDone, reload }: {
-  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; example?: boolean; /** 在表格上直接按 Ctrl+V 帶過來的內容。 */ initial?: string; onClose: () => void
+export function PasteView({ db, manager, contents, from, example = false, check = false, initial = '', onClose, onDone, reload }: {
+  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; example?: boolean; /** 從「拿一份名單來核對」進來。 */ check?: boolean; /** 在表格上直接按 Ctrl+V 帶過來的內容。 */ initial?: string; onClose: () => void
   onDone: (table: string, created: boolean, /** 打開後只列出這些。 */ condition?: Condition) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
@@ -75,7 +75,7 @@ export function PasteView({ db, manager, contents, from, example = false, initia
         const tables = found.tables.toSorted((a, b) => score(b) - score(a))
         const best = tables.find((t) => t.score >= GOOD_FIT && writable(contents.tables.find((x) => x.name === t.table)!))
         setData({ head: found.headed ? rows[0]! : null, rows: found.headed ? rows.slice(1) : rows, tables })
-        setTarget(trying ? null : best?.table ?? null)
+        setTarget(trying ? null : check ? from : best?.table ?? null)
       }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     }, 200)
     return () => { clearTimeout(timer); abort.abort() }
@@ -90,8 +90,8 @@ export function PasteView({ db, manager, contents, from, example = false, initia
   return (
     <section className="paste" aria-label="貼上資料">
       <header className="table-head">
-        <h1>貼上資料</h1>
-        <p className="hint">按下寫入之前，表格裡的資料都不會改。</p>
+        <h1>{check ? `拿名單來核對「${from}」` : '貼上資料'}</h1>
+        <p className="hint">{check ? '貼上編號或名字，一行一個。會先列出誰在名單上、誰不在，按下標記之前都不會改。' : '按下寫入之前，表格裡的資料都不會改。'}</p>
       </header>
       <div className="paste-body">
         <div className="paste-source">
@@ -104,9 +104,9 @@ export function PasteView({ db, manager, contents, from, example = false, initia
         </div>
         {data && data.rows.length > 0 ? (
           <div className="paste-result">
-            {trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
+            {check ? null : trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
               : <Destination data={data} contents={contents} target={target} onPick={setTarget} />}
-            {table ? <Compare key={`${table.name} ${text} ${keep} ${data.head !== null}`} db={db} table={table} data={data} about={about} onClose={onClose} onDone={onDone} reload={reload} />
+            {table ? <Compare check={check} key={`${table.name} ${text} ${keep} ${data.head !== null}`} db={db} table={table} data={data} about={about} onClose={onClose} onDone={onDone} reload={reload} />
               : contents.canCreateTables ? <Create tables={contents.tables} key={`${text} ${keep} ${data.head !== null}`} db={db} manager={manager} hidden={hidden} onHide={setHidden} initial={trying ? freeName('範例：設備清單', contents) : ''} data={data} about={about} onClose={onClose} onDone={(name, count) => { arrive(db, name, null, `已建立「${name}」，放入 ${count.toLocaleString()} 筆${hidden.length ? `，${hidden.length > 3 ? `${hidden.length} 位同事` : hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
                 : (
                   <>
@@ -230,8 +230,8 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
   )
 }
 
-function Compare({ db, table, data, about, onClose, onDone, reload }: {
-  about: About; db: string; table: Table; data: Data; onClose: () => void; onDone: (table: string, created: boolean, /** 打開後只列出這些。 */ condition?: Condition) => Promise<void>; reload: () => Promise<void>
+function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
+  check: boolean; about: About; db: string; table: Table; data: Data; onClose: () => void; onDone: (table: string, created: boolean, /** 打開後只列出這些。 */ condition?: Condition) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
   const [map, setMap] = useState(() => data.tables.find((t) => t.table === table.name)!.map)
@@ -310,8 +310,8 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
   const tallies = ready?.key.length === 1 && canTally(table, ready.key[0]!) && ready.rows.some((r) => r.exact && r.matches.length)
   const matched = ready ? ready.rows.filter((r) => r.exact && r.matches.length).length : 0
   const bare = tallies && fields.length === 1 && matched * 2 >= picked.length && picked.length >= 3
-  const whole = !!ready?.key.length && (bare || cells.length >= 5 && (removable || tallies))
-  const [mode, setMode] = useState<'tally' | 'write' | null>(null)
+  const whole = !!ready?.key.length && (bare || (check && tallies) || cells.length >= 5 && (removable || tallies))
+  const [mode, setMode] = useState<'tally' | 'write' | null>(check ? 'tally' : null)
   useEffect(() => {
     if (!whole || current) return
     const abort = new AbortController()
@@ -374,6 +374,8 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
     <>
       <div className="paste-scroll">
         {modes}
+        {check && ready && !tallies && <p className="notice warn" role="status"><strong>這份名單和「{table.name}」一筆都對不上。</strong>請看看是不是貼錯了，或按「調整」換一欄來對。</p>}
+        {check && big && <p className="notice warn" role="status">這張表超過 {MOST.toLocaleString()} 筆，沒辦法核對誰不在名單上。</p>}
         <details className="paste-map" open={!fields.length || undefined}>
           <summary><span>{fields.length} 欄已對好</span> <span className="link">調整</span></summary>
           <div className="pairs">

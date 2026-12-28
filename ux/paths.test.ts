@@ -3070,7 +3070,17 @@ test('收回條：打錯一個字、多寫幾個字、同名的，問過才算',
   try {
     page.setDefaultTimeout(5000)
     await page.getByRole('button', { name: '員工名冊' }).first().click()
-    await page.getByRole('button', { name: '貼上資料' }).first().click()
+    // 先用篩選貼名單的人，也走得到核對；名字是一行一個。
+    await page.getByRole('button', { name: '篩選' }).click()
+    await page.locator('.field-choices button', { hasText: '姓名' }).click()
+    await page.getByLabel('條件', { exact: true }).selectOption('oneOf')
+    await page.locator('.against input').focus()
+    await page.evaluate((text) => { const data = new DataTransfer(); data.setData('text', text); document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })) }, task.clipboard!)
+    await page.getByRole('button', { name: /個裡面誰沒找到/ }).click()
+    await page.getByRole('heading', { name: '拿名單來核對「員工名冊」' }).waitFor()
+    await page.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText('拿一份名單來核對').click()
     await page.getByLabel('你貼的內容').fill(task.clipboard!)
     await page.getByRole('button', { name: /^核對/ }).waitFor()
     const tally = page.getByRole('region', { name: '對照名單' }), unsure = tally.getByRole('group')

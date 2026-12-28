@@ -89,7 +89,7 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
               </>
             ) : <><label htmlFor="bulk-value">{rows.length} 筆的「{field.name}」都改成</label>
             <ValueInput key={field.name} id="bulk-value" field={field} value={value} label={label} autoFocus onChange={(v, l) => { setValue(v); setLabel(l ?? null) }} /></>}
-            {!how && left.length > 1 && (field.kind === 'checkbox' || !empty) && <button type="button" className="link" onClick={() => { setOthers([...others, { field, value, label }]); setField(null) }}>＋ 同時再改一欄</button>}
+            {!how && left.length > 1 && <button type="button" className="link" disabled={field.kind !== 'checkbox' && empty} onClick={() => { setOthers([...others, { field, value, label }]); setField(null) }}>＋ 同時再改一欄</button>}
             <p className="hint">原本的內容會被蓋掉，改完可以按「復原」。</p>
           </>
         )}

@@ -75,8 +75,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
         canCreate && database.owner && '建立新表時會列出誰看得到，不想給誰看就先取消勾選。'].filter(Boolean),
     },
     editable && table.can.update && {
-      title: '盤點、點名：核對一份名單', open: { action: 'paste', label: '打開「貼上資料」' },
-      steps: ['把掃到的編號或簽到的名字複製起來，一行一個。', `${side}「＋ 貼上資料」貼上，選「核對」。`, 'tabloom 會列出誰在名單上、誰不在，按「標記」就一次寫好，並先只列出不在名單上的。'],
+      title: '盤點、點名：核對一份名單', steps: ['把掃到的編號或簽到的名字複製起來，一行一個。', '打開那張表，按表格名稱旁的「⋯」，選「拿一份名單來核對」，貼上。', 'tabloom 會列出誰在名單上、誰不在，按「標記」就一次寫好，並先只列出不在名單上的。'],
     },
     canCreate && {
       title: '從頭建立一張表', open: { action: 'newTable', label: '新增表格' },

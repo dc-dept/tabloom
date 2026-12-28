@@ -135,10 +135,10 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
         )}
       </div>
       {alike.length > 0 && (
-        <fieldset className="notice warn"><legend>這幾個不確定是哪一筆，是的話請勾選</legend>
+        <fieldset className="notice warn"><legend>這幾個不確定是哪一筆，是的話請勾選{alike.some((l) => l.same) && '（同名的只勾名單上的那一位）'}</legend>
           {alike.flatMap((l) => l.matches.map((m) => (
             <label key={pair(l.text, m)} className="toggle"><input type="checkbox" checked={near.has(pair(l.text, m))} onChange={(e) => { const next = new Set(near); if (e.target.checked) next.add(pair(l.text, m)); else next.delete(pair(l.text, m)); setNear(next) }} />
-              名單上的「{l.text}」{l.same ? '是' : '就是'}「{display(keyField, m)}」{about(m) && `（${about(m)}）`}</label>
+              名單上的「{l.text}」{l.same ? '是' : '就是'}「{display(keyField, m)}」{about(m) && `（${about(m)}）`}{!l.same && <span className="hint">{l.text.length > display(keyField, m).length ? '多寫了幾個字' : '很像'}</span>}</label>
           )))}
         </fieldset>
       )}
@@ -172,5 +172,5 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
   const unsure = alike.filter((l) => !chosen(l.text)).length
   const total = there.length + (box || no.trim() ? missing.length : 0)
   const lacking = !target && !name.trim() ? '請填新欄位的名稱。' : !box && !yes.trim() ? '請填在名單上的要寫什麼。' : ''
-  return { body, message: lacking || (unsure && `還有 ${unsure} 個不確定是哪一筆，沒勾選就當作不在名單上。`) || '還沒有寫入。標記後可以整批復原。', button: <button className="primary" disabled={busy || !total || !!lacking} onClick={run}>{busy ? '寫入中…' : `標記 ${total.toLocaleString()} 筆`}</button> }
+  return { body, message: lacking || (unsure ? <strong>還有 {unsure} 個不確定是哪一筆，沒勾選就當作不在名單上。</strong> : '') || '還沒有寫入。標記後可以整批復原。', button: <button className="primary" disabled={busy || !total || !!lacking} onClick={run}>{busy ? '寫入中…' : `標記 ${total.toLocaleString()} 筆`}</button> }
 }
