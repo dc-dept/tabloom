@@ -1,8 +1,8 @@
-import { OPS, opNeedsValue, type Answer, type Clock, type Condition, type Field, type Filter, type FilterOp, type Table } from '../shared/types.ts'
+import { OPS, opNeedsValue, PERIODS, type Answer, type Clock, type Condition, type Field, type Filter, type FilterOp, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { listRows, textExpr, type Viewer } from './rows.ts'
+import { distinctText, listRows, type Viewer } from './rows.ts'
 
 // 用一句話問資料。問題只會被轉成篩選條件，再用提問的人自己的權限查詢，
 // 所以答案一定是表格裡真的有的資料，也看不到權限以外的內容。
@@ -221,11 +221,13 @@ async function readTable(db: Db, cat: Catalog, table: Table, question: string): 
   // 問題裡直接寫出來的內容，例如姓名或公司名稱。
   const textual = fields.filter((f) => ['text', 'link', 'links'].includes(f.kind))
   if (textual.length) {
+    const plain = plainFor(question)
+    const inside = (v: string) => `strpos(${plain('$1')}, nullif(${plain(v)}, '')) > 0`
     // 一格裡用頓號列出好幾項時（從 Excel 匯入的常是這樣），每一項分開比；listed 表示有些格子不只這一項。
     const { rows } = await db.query<{ i: number; v: string; listed: boolean }>(textual.map((f, i) =>
       `(select ${i} as i, v, bool_or(v <> cell) as listed
-          from (select distinct ${textExpr(cat, table, f)} as cell from ${cat.ref(table)} r) x, unnest(array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*')) v
-         where length(v) between 2 and 200 and ${plain('v')} <> '' and strpos(${plain('$1')}, ${plain('v')}) > 0 group by v order by length(v) desc limit 20)`).join(' union all '), [question])
+          from (${distinctText(cat, table, f, (cell) => `(${inside(cell)} or ${cell} ~ '[、,，;；]')`)}) x(cell), unnest(case when cell ~ '[、,，;；]' then array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*') else array[cell] end) v
+         where length(v) between 2 and 200 and ${inside('v')} group by v order by length(v) desc limit 20)`).join(' union all '), [question])
     const named: { at: number; filter: Filter }[] = []
     for (const { i, v, listed } of rows.toSorted((a, b) => b.v.length - a.v.length || a.i - b.i)) {
       const [hit] = t.take(v.normalize('NFKC'))
@@ -265,14 +267,19 @@ async function readTable(db: Db, cat: Catalog, table: Table, question: string): 
 }
 
 /** 不管大小寫與標點；找到的候選要再用 pattern 確認前後沒有連著別的字。 */
-const plain = (v: string) => `regexp_replace(lower(${v}), '[\\s.\\-_/]+', '', 'g')`
+const plainFor = (asked: string) => {
+  // 問題裡只有英文字母分大小寫時，用 C 的規則轉小寫，資料多時快很多。
+  const c = [...asked].every((x) => x.toLowerCase() === x.toUpperCase() || /[a-z]/i.test(x)) ? ' collate "C"' : ''
+  return (v: string) => `translate(lower((${v})${c}), E' .-_/\\t\\n\\r\\f\\v\\u00a0\\u3000', '')`
+}
 
 /** 哪個欄位的內容包含這段字；text 是表格裡的寫法。 */
 async function containing(db: Db, cat: Catalog, table: Table, fields: Field[], word: string) {
   const re = pattern(word)
   if (!re) return null
+  const plain = plainFor(word)
   const { rows } = await db.query<{ i: number; v: string }>(fields.map((f, i) =>
-    `(select ${i} as i, v from (select distinct ${textExpr(cat, table, f)} as v from ${cat.ref(table)} r) x where strpos(${plain('v')}, ${plain('$1')}) > 0 limit 50)`).join(' union all '), [word])
+    `(select ${i} as i, v from (${distinctText(cat, table, f, (v) => `strpos(${plain(v)}, ${plain('$1')}) > 0`)}) x limit 50)`).join(' union all '), [word])
   for (const { i, v } of rows.sort((a, b) => a.i - b.i)) {
     const [text] = v.match(re) ?? []
     if (text) return { field: fields[i]!, text }
@@ -327,7 +334,7 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 {"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [{"field": 欄位名稱, "op": 條件, "value": 文字}], "unsure": [問題裡沒有轉成條件的要求]}
 規則：
 - table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD。
-- 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，oneOf 的 value 用頓號隔開。
+- 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，during 的 value 只能是${PERIODS.join('、')}，oneOf 的 value 用頓號隔開。
 - 問題裡的要求找不到對應的欄位時，原文放進 unsure，不要猜，也不要忽略。
 - 不要回答問題本身。沒有適合的表格時 table 是 null。`
 
@@ -370,6 +377,7 @@ function checkModel(raw: { table?: unknown; match?: unknown; filters?: unknown; 
 function fits(field: Field, op: FilterOp, value: string) {
   if (!value) return false
   if (op === 'within') return /^\d{1,4}$/.test(value)
+  if (op === 'during') return PERIODS.includes(value)
   if (field.kind === 'number') return /^-?\d{1,15}(\.\d{1,10})?$/.test(value)
   if (field.kind === 'date' || field.kind === 'datetime') return /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00Z`).toJSON()?.startsWith(value) === true
   return field.kind === 'select' || field.kind === 'multi' ? (op === 'oneOf' ? value.split('、') : [value]).every((v) => field.options!.includes(v)) : true

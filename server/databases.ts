@@ -1,6 +1,7 @@
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import type { Access, AccessKey, AppAccount, AppConnection, Database, Member, MemberLimit, Members, SslMode } from '../shared/types.ts'
+import { Budget } from './budget.ts'
 import { createPool, quote, transaction } from './db.ts'
 import { explainConnectError, UserError } from './errors.ts'
 import { applyLimit, hiddenTables, limitedTables, type Managed } from './limits.ts'
@@ -11,6 +12,9 @@ import { Secrets } from './secrets.ts'
 
 export interface Target { host: string; port: number; database: string; schema: string; ssl: SslMode }
 export interface Credentials { username: string; password: string }
+
+/** 一台資料庫伺服器最多同時開幾條。PostgreSQL 預設總共 100 條，要留給 tabloom 的設定、其他程式與備份。 */
+const MAX_CONNECTIONS = 60
 
 interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_encrypted: Buffer | null }
 
@@ -31,6 +35,8 @@ export class Databases {
   readonly #allowedHosts: string[] | null
   // 每位成員各自一組連線，權限才會是自己的。
   readonly #pools = new Map<string, { pool: pg.Pool; usedAt: number }>()
+  /** 每台資料庫伺服器各算各的。 */
+  readonly #budgets = new Map<string, Budget>()
   /** 每個資料庫在啟動後第一次使用時檢查一次。 */
   readonly #checked = new Map<string, Promise<void>>()
   readonly #sweeper: NodeJS.Timeout
@@ -52,13 +58,13 @@ export class Databases {
     }
   }
 
-  #open(target: Target, credentials: Credentials) {
+  #open(target: Target, credentials: Credentials, budget?: Budget) {
     const { host, port, database, ssl } = target
     return createPool({
       host, port, database, user: credentials.username, password: credentials.password, max: 4,
       ssl: ssl === 'disable' ? false : { rejectUnauthorized: ssl === 'verify' },
       application_name: 'tabloom',
-    })
+    }, budget)
   }
 
   async #test(target: Target, credentials: Credentials) {
@@ -162,11 +168,16 @@ export class Databases {
 
   #pool(row: MemberRow, userId: string) {
     if (row.username === null || !row.password_encrypted) throw new UserError('請先設定你在這個資料庫的帳號與密碼。', 409)
-    const key = `${row.id}/${userId}`
+    return this.#connect(`${row.id}/${userId}`, row, () => ({ username: row.username!, password: this.#decrypt(row.password_encrypted!, row.id, userId) }))
+  }
+
+  /** 沿用或建立一組連線；同一台伺服器的連線合計有上限。 */
+  #connect(key: string, target: Target, credentials: () => Credentials) {
     let entry = this.#pools.get(key)
     if (!entry) {
-      const password = this.#decrypt(row.password_encrypted, row.id, userId)
-      entry = { pool: this.#open(row, { username: row.username, password }), usedAt: 0 }
+      const server = `${target.host}:${target.port}`
+      if (!this.#budgets.has(server)) this.#budgets.set(server, new Budget(MAX_CONNECTIONS))
+      entry = { pool: this.#open(target, credentials(), this.#budgets.get(server)), usedAt: 0 }
       this.#pools.set(key, entry)
     }
     entry.usedAt = Date.now()
@@ -386,14 +397,8 @@ export class Databases {
          from tabloom.keys k join tabloom.databases d on d.id = k.database_id where k.token_hash = $1`, [hashToken(token)])
     if (!k) return null
     if (k.stale) await this.#db.query('update tabloom.keys set used_at = now() where id = $1', [k.key])
-    const name = `${k.id}/${k.username}`
-    let entry = this.#pools.get(name)
-    if (!entry) {
-      entry = { pool: this.#open(k, { username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }), usedAt: 0 }
-      this.#pools.set(name, entry)
-    }
-    entry.usedAt = Date.now()
-    return { key: k.key, database: k.id, pool: entry.pool, schema: k.schema }
+    const pool = this.#connect(`${k.id}/${k.username}`, k, () => ({ username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }))
+    return { key: k.key, database: k.id, pool, schema: k.schema }
   }
 
   async #account(id: string, accountId: string) {

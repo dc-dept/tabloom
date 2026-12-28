@@ -5,14 +5,18 @@
 //   node ux/try.ts done [感想] ／ giveup [原因]
 //   node ux/try.ts rate <好不好用 1-5> <走錯幾次> [看不懂的字句或卡住的地方]
 // 同時進行好幾位試用者時，用 UX_TRY_PORT 與 UX_DATABASE_URL 分開。成績用 ux/score.ts 統計。
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Browser, FileChooser, Page } from 'playwright-core'
 import { Person, typeText } from './person.ts'
-import { TASKS, type Task } from './tasks.ts'
+import { HARDER } from './harder.ts'
+import { SCENARIOS } from './scenarios.ts'
+import { TASKS as SHORT, type Task } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
+
+const TASKS = [...SHORT, ...SCENARIOS, ...HARDER]
 
 const PORT = Number(process.env.UX_TRY_PORT ?? 4555)
 const [command = '', ...args] = process.argv.slice(2)
@@ -24,7 +28,8 @@ if (command !== 'serve') {
 }
 
 const shots = join(tmpdir(), 'tabloom-ux', String(PORT))
-mkdirSync(shots, { recursive: true })
+// 清掉前一位的截圖，才不會先看到答案。
+rmSync(shots, { recursive: true, force: true }); mkdirSync(shots, { recursive: true })
 const browser: Browser = await launch()
 process.on('SIGTERM', () => process.exit())
 let now: { task: Task; world: Awaited<ReturnType<typeof newWorld>>; person: Person; page: Page; log: string[]; chooser: FileChooser | null; started: number } | null = null
@@ -45,7 +50,7 @@ async function start(id: string) {
   await old?.page.context().close()
   await old?.world.close()
   const world = await newWorld()
-  await task.before?.(world.call)
+  await task.before?.(world.call, world.pool)
   const page = await world.open(browser, task)
   now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now() }
   page.on('filechooser', (c) => { now!.chooser = c })
@@ -110,13 +115,20 @@ async function act(name: string, a: string[]): Promise<string> {
   }
   if (name !== 'scroll') person.steps++
   now.log.push([name, ...a].join(' '))
+  // 報告要先把清單讀完才會印。
+  if (await page.locator('[data-printing]').count()) await page.locator('html[data-print]').waitFor({ timeout: 9000 }).catch(() => {})
   let screen = await look()
   if (a[0]?.toLowerCase() === 'control+p' || await page.evaluate(() => { const p = document.documentElement.dataset.print; delete document.documentElement.dataset.print; return p })) {
     await person.print()
     const paper = join(shots, `${String(++shot).padStart(4, '0')}-print.png`)
-    await page.screenshot({ path: paper, fullPage: true, scale: 'css' })
+    // 只拍紙的範圍，旁邊的空白不是紙的一部分。
+    const width = await page.evaluate(() => document.querySelector('[data-printing]')?.getBoundingClientRect().width)
+    const height = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))
+    await page.screenshot({ path: paper, fullPage: true, scale: 'css', ...(width && { clip: { x: 0, y: 0, width: Math.ceil(width), height } }) })
     await page.emulateMedia({ media: null })
-    screen = `電腦跳出列印視窗，你按下「列印」，印出來的紙是：${paper}\n${screen}`
+    await page.evaluate(() => dispatchEvent(new Event('afterprint')))
+    // 印完畫面會恢復原狀，要重新看一次。
+    screen = `電腦跳出列印視窗，你按下「列印」，印出來的紙是：${paper}\n${await look()}`
   }
   if (now.chooser) note = `電腦跳出選擇檔案的視窗。桌面上有：${Object.keys(task.files ?? {}).join('、') || '沒有檔案'}。用 file <檔名> 選取。`
   if (person.downloads.length > seen) note += `瀏覽器下載了「${person.downloads.at(-1)!.name}」。`

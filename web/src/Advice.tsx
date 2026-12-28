@@ -1,4 +1,4 @@
-import type { Advice } from '../../shared/types.ts'
+import type { NewNames, Advice } from '../../shared/types.ts'
 
 const quoted = (names: string[]) => names.slice(0, 2).map((n) => `「${n}」`).join('、') + (names.length > 2 ? '等' : '')
 
@@ -64,5 +64,23 @@ export function HowMany({ table, to, many, onPick }: { table: string; to: string
       <label className="toggle"><input type="radio" checked={!many} onChange={() => onPick(false)} /><span>只有一個<span className="hint">之後可以再改成好幾個</span></span></label>
       <label className="toggle"><input type="radio" checked={many} onChange={() => onPick(true)} />可能好幾個</label>
     </fieldset>
+  )
+}
+
+/** 貼上或匯入的內容提到名單裡還沒有的名稱時，問要不要一起加進去。 */
+export function NewNamesNote({ list, add, onAdd }: { list: NewNames[]; add: boolean; onAdd: (add: boolean) => void }) {
+  const text = ({ field, table, names, count }: NewNames) => <>「{table}」名單裡還沒有這 {count.toLocaleString()} 個{field !== table && `（「${field}」欄）`}：{names.map((n) => `「${n}」`).join('、')}{count > names.length && '…'}</>
+  const can = list.filter((n) => n.canAdd), cannot = list.filter((n) => !n.canAdd)
+  const tables = [...new Set(can.map((n) => `「${n.table}」`))].join('、')
+  return (
+    <>
+      {can.length > 0 && (
+        <div className="notice" role="status">
+          {can.map((n) => <p key={n.field}>{text(n)}</p>)}
+          <label className="toggle"><input type="checkbox" checked={add} onChange={(e) => onAdd(e.target.checked)} /><span><strong>一起加進{tables}</strong>（只有名稱，其他內容之後再填）。不勾選就留空白。</span></label>
+        </div>
+      )}
+      {cannot.map((n) => <p className="notice warn" role="status" key={n.field}>{text(n)}。你不能只用名稱加進「{n.table}」，請先到那張表新增，否則會留空白。</p>)}
+    </>
   )
 }

@@ -17,6 +17,9 @@ export const go = (...parts: (string | undefined)[]) => {
   location.hash = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
 }
 
+/** 畫面上的連結，打開那張表。 */
+export const tableHref = (db: string, table: string) => `#${[db, table].map(encodeURIComponent).join('/')}`
+
 /** 傳給同事的連結，打開就是那一筆。 */
 export const linkTo = (db: string, table: string, row: string) =>
   `${location.origin}${location.pathname}#${[db, table].map(encodeURIComponent).join('/')}?row=${encodeURIComponent(row)}`

@@ -1,8 +1,8 @@
 import type pg from 'pg'
-import { splitMulti, type CellValue, type HistoryEntry, type Row, type Table } from '../shared/types.ts'
+import { splitMulti, type CellValue, type FieldEdit, type HistoryEntry, type Row, type Table, type TableEdit } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
-import { getRow, labelOf } from './rows.ts'
+import { getRow, getRows, labelOf } from './rows.ts'
 import { Secrets } from './secrets.ts'
 import { columnNames, tableOid, type Owner } from './trash.ts'
 
@@ -74,19 +74,43 @@ export class RowHistory {
          from tabloom.history h join tabloom.users u on u.id = h.user_id
         where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 order by h.id desc limit 100`,
       [database, await tableOid(target, cat, table), id])
-    const names = await fieldKeys(target, cat, table)
-    const entries = rows.flatMap(({ payload, ...entry }): HistoryEntry[] => {
-      const changes = this.#open(payload, database).flatMap(({ attnum, before, after }) => {
-        const field = table.fields.find((f) => f.name === names.get(attnum))
-        return field ? [{ field: field.name, before, after, labels: {} as Record<string, string | null> }] : []
+    const read = await this.#read(target, cat, table, database, rows)
+    return rows.flatMap(({ payload: _, ...entry }, i): HistoryEntry[] => (entry.action === 'update' && !read[i]!.length ? [] : [{ ...entry, changes: read[i]! }]))
+  }
+
+  /** 整張表最近改了什麼，最新的在前面。只列讀取者看得到、現在還在的資料。 */
+  async recent(target: Db, cat: Catalog, table: Table, database: string): Promise<TableEdit[]> {
+    const { rows } = await this.#db.query<{ id: string; row: string; at: string; by: string; payload: Buffer }>(
+      `select h.id::text, h.row_id as row, to_json(h.at) #>> '{}' as at, u.email as by, h.payload
+         from tabloom.history h join tabloom.users u on u.id = h.user_id
+        where h.database_id = $1 and h.table_oid = $2 and h.action = 'update' order by h.id desc limit 300`,
+      [database, await tableOid(target, cat, table)])
+    const found = new Map((await getRows(target, cat, table, [...new Set(rows.map((r) => r.row))])).map((r) => [r.id, r]))
+    const seen = rows.filter((r) => found.has(r.row))
+    const read = await this.#read(target, cat, table, database, seen)
+    const later = new Set<string>()
+    return seen.flatMap(({ payload: _, ...entry }, i) => {
+      const row = found.get(entry.row)!
+      return read[i]!.map((c): TableEdit => {
+        const cell = JSON.stringify([entry.row, c.field]), latest = !later.has(cell) && (row.values[c.field] ?? null) === c.after
+        later.add(cell)
+        return { ...entry, ...c, latest, name: table.labelField ? row.labels[table.labelField] ?? (row.values[table.labelField] === null ? null : String(row.values[table.labelField])) : null }
       })
-      return entry.action === 'update' && !changes.length ? [] : [{ ...entry, changes }]
     })
+  }
+
+  /** 每一筆紀錄改了哪些欄位，順序和 rows 相同；用讀取者自己的權限過濾。 */
+  async #read(target: Db, cat: Catalog, table: Table, database: string, rows: { payload: Buffer }[]): Promise<FieldEdit[][]> {
+    const names = await fieldKeys(target, cat, table)
+    const edits = rows.map(({ payload }) => this.#open(payload, database).flatMap(({ attnum, before, after }): FieldEdit[] => {
+      const field = table.fields.find((f) => f.name === names.get(attnum))
+      return field ? [{ field: field.name, before, after, labels: {} }] : []
+    }))
 
     // 連結對象的名稱用讀取者的權限現查，不保存。
     for (const f of table.fields) {
       const linked = f.kind === 'link' || f.via ? cat.tables.find((t) => t.name === f.linkTable) : undefined
-      const changes = linked ? entries.flatMap((e) => e.changes.filter((c) => c.field === f.name)) : []
+      const changes = linked ? edits.flat().filter((c) => c.field === f.name) : []
       if (!changes.length) continue
       const pk = quote(linked!.primaryKey!)
       const { rows: found } = await target.query<{ id: string; label: string | null }>(
@@ -97,7 +121,7 @@ export class RowHistory {
       const known = (v: CellValue) => (f.via ? splitMulti(v).filter((x) => x in labels).join('\n') || null : v)
       for (const c of changes) Object.assign(c, { labels, before: known(c.before), after: known(c.after) })
     }
-    return entries.map((e) => ({ ...e, changes: e.changes.filter((c) => c.before !== c.after) })).filter((e) => e.action !== 'update' || e.changes.length)
+    return edits.map((e) => e.filter((c) => c.before !== c.after))
   }
 
   #open(payload: Buffer, database: string): Change[] {

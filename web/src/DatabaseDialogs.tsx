@@ -4,7 +4,7 @@ import { account, type NewDatabase } from './api.ts'
 import { LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
 import { conditionText } from './format.ts'
-import { Dialog } from './ui.tsx'
+import { copyToClipboard, Dialog, isComposing } from './ui.tsx'
 
 /** 從 postgres://… 連線字串取出各欄位；不是連線字串時回傳 null。 */
 function parseConnection(text: string): Partial<NewDatabase> | null {
@@ -87,9 +87,20 @@ const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改', c
 export const names = (list: string[]) => `「${list.join('」、「')}」`
 export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。同事已經無法從 tabloom 使用，但直接連線的程式在刪除前仍然連得進來。`
 
-export function MembersDialog({ database, tables, me, company, onAccounts, onClose }: { database: Database; tables: Table[]; me: Me; company: boolean; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
+/** 從貼上的內容找出 email，可以是一欄 Excel、逗號隔開，或「姓名 <email>」。 */
+const emailsIn = (text: string) => [...new Set((text.match(/[^\s@<>,;、，；"'()（）]+@[^\s@<>,;、，；"'()（）]+/g) ?? []).map((e) => e.toLowerCase()))]
+
+/** 先填好要邀請誰、只給看哪張表。 */
+export interface InviteStart { emails: string[]; only?: string }
+
+export function MembersDialog({ start, database, tables, me, company, onAccounts, onClose }: { start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
-  const [email, setEmail] = useState('')
+  const [typed, setTyped] = useState(start?.emails.join('\n') ?? '')
+  const emails = emailsIn(typed)
+  const hideable = (t: Table) => t.can.alter
+  const [hidden, setHidden] = useState<string[]>(() => (start?.only ? tables.filter((t) => t.name !== start.only && hideable(t)).map((t) => t.name) : []))
+  const [done, setDone] = useState(0)
+  const [links, setLinks] = useState<{ email: string; url: string }[]>([])
   const [access, setAccess] = useState<Access>('view')
   const [ownAccount, setOwnAccount] = useState(false)
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
@@ -100,16 +111,37 @@ export function MembersDialog({ database, tables, me, company, onAccounts, onClo
 
   const load = useCallback(() => account.members(database.id).then(setData), [database.id])
   const list = useAction(load, () => {})
-  const showLink = (to: string, token: string) => setLink({ email: to, url: `${location.origin}/#invite/${token}` })
+  const linkOf = (token: string) => `${location.origin}/#invite/${token}`
+  const showLink = (to: string, token: string) => { setLinks([]); setLink({ email: to, url: linkOf(token) }) }
   const unshared = (tables: string[]) => (tables.length ? `你的資料庫帳號不能完整分享${names(tables)}，請資料庫管理者開放。` : '')
   const add = useAction(async () => {
-    const r = await account.addMember(database.id, email, own ? null : access)
-    if (r.token) showLink(email, r.token)
-    else setLink(null)
-    setMessage([!r.token && `${email} 登入後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, unshared(r.unshared)].filter(Boolean).join(''))
-    setEmail('')
+    if (!emails.length) throw new Error('請輸入正確的 email。')
+    setDone(0); setLink(null); setLinks([]); setMessage('')
+    const made: { email: string; url: string }[] = [], ready: string[] = [], failed: string[] = [], notShared = new Set<string>()
+    for (const email of emails) {
+      try {
+        const r = await account.addMember(database.id, email, own ? null : access)
+        r.unshared.forEach((t) => notShared.add(t))
+        // 先藏好不給看的，才拿得到連結。
+        if (!own && hidden.length) {
+          const { userId } = (await account.members(database.id)).members.find((m) => m.email === email)!
+          for (const table of hidden) await account.setLimit(database.id, userId, table, { match: 'all', filters: [], hidden: true })
+        }
+        if (r.token) made.push({ email, url: linkOf(r.token) })
+        else ready.push(email)
+      } catch (e) {
+        if (emails.length === 1) throw e
+        failed.push(`${email}：${(e as Error).message}`)
+      }
+      setDone((n) => n + 1)
+    }
+    if (made.length === 1) setLink(made[0]!)
+    else setLinks(made)
+    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} 登入後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, unshared([...notShared])].filter(Boolean).join(''))
+    setTyped(failed.length ? failed.map((f) => f.split('：')[0]).join('\n') : '')
     setOwnAccount(false)
     await load()
+    if (failed.length) throw new Error(`有 ${failed.length} 位沒有邀請成功。${failed.slice(0, 5).join('；')}`)
   }, () => {})
   const change = async (m: Member, to: Access) => {
     try {
@@ -126,7 +158,9 @@ export function MembersDialog({ database, tables, me, company, onAccounts, onClo
   return (
     <Dialog use="invite" wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
-        <label>同事的 email<input type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        <label>同事的 email（可以一次貼上很多個）
+          <textarea autoFocus required inputMode="email" rows={Math.min(6, Math.max(1, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }} /></label>
         {data && !data.canCreateAccounts
           ? <p className="hint">你的資料庫帳號不能替同事建立帳號，所以對方要輸入自己的 PostgreSQL 帳號。資料庫管理者開放 CREATEROLE 後，就能直接選擇權限。</p>
           : (
@@ -137,8 +171,17 @@ export function MembersDialog({ database, tables, me, company, onAccounts, onClo
                 <option value="edit">可以改：和你一起新增、修改和刪除資料</option>
                 <option value="create">可以改，也能建立新表：建立的表由對方和你一起管理</option>
               </select>
-              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個，之後隨時能換。' : ''}包含這個資料庫裡的所有表格，以及之後新增的表格；建立新表時可以選誰看不到。邀請後可以在下面藏起某些表格，或限制對方看得到哪些資料。`}</span>
+              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個，之後隨時能換。' : ''}之後新增的表格也看得到，建立時可以選誰看不到。`}</span>
             </label>
+            {tables.length > 1 && !own && (
+              <details className="which" open={!!start?.only || undefined}>
+                <summary>看得到哪些表格：{hidden.length ? `${tables.filter((t) => !hidden.includes(t.name)).length} 張，共 ${tables.length} 張` : `全部 ${tables.length} 張`}（更改）</summary>
+                {tables.length > 2 && <p><button type="button" className="link" onClick={() => setHidden(hidden.length ? [] : tables.filter(hideable).map((t) => t.name))}>{hidden.length ? '全部都勾' : '全部不勾，只勾要給的'}</button></p>}
+                <div className="choices-list">{tables.map((t) => (
+                  <label key={t.name} className="toggle"><input type="checkbox" checked={!hidden.includes(t.name)} disabled={!hideable(t)} onChange={(e) => setHidden(e.target.checked ? hidden.filter((n) => n !== t.name) : [...hidden, t.name])} />{t.name}</label>
+                ))}</div>
+              </details>
+            )}
             <details>
               <summary>進階設定</summary>
               <label className="toggle"><input type="checkbox" checked={ownAccount} onChange={(e) => setOwnAccount(e.target.checked)} />對方已經有自己的 PostgreSQL 帳號，要用那個帳號連線</label>
@@ -146,13 +189,14 @@ export function MembersDialog({ database, tables, me, company, onAccounts, onClo
             </>
           )}
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
-        <div className="actions"><button className="primary" disabled={add.busy || !data}>{add.busy ? '邀請中…' : '邀請'}</button></div>
+        <div className="actions"><button className="primary" disabled={add.busy || !data}>{add.busy ? (emails.length > 1 ? `邀請中 ${done}／${emails.length}` : '邀請中…') : emails.length > 1 ? `邀請 ${emails.length} 位` : '邀請'}</button></div>
       </form>
       {link && (
         <InviteLink {...link} company={company}>
           {invited?.access && !invited.limits.length && tables.length > 1 && <p>對方看得到全部 {tables.length} 張表格。<button type="button" className="link" onClick={() => setLimiting(invited)}>先藏起某些表格</button></p>}
         </InviteLink>
       )}
+      {links.length > 0 && <InviteLinks links={links} company={company} />}
       {data?.superuser && <p className="hint">這個連線用的是資料庫的超級使用者帳號，權限比 tabloom 需要的大得多。建議請資料庫管理者另外準備一個一般帳號，做法在 README。</p>}
       {message && <p className="notice" role="status">{message}</p>}
       <ul className="people">
@@ -200,6 +244,19 @@ function seesText({ limits }: Member, tables: Table[]) {
   const say = (text: string, list: Member['limits']) => (!list.length ? '' : list.length > 2 ? `${text} ${list.length} 張表` : `${text}${names(list.map((l) => l.table))}`)
   const only = partial.length === 1 && conditionText(partial[0]!, tables.find((t) => t.name === partial[0]!.table)?.fields ?? [])
   return [say('看不到', hidden), only ? `「${partial[0]!.table}」只看${only}的` : say('只看得到部分', partial)].filter(Boolean).join('，') || '看得到全部'
+}
+
+/** 很多位的連結：每個人不同，整份複製到 Excel 或信件合併。 */
+function InviteLinks({ links, company }: { links: { email: string; url: string }[]; company: boolean }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="notice" role="status">
+      <strong>已經邀請 {links.length} 位。</strong>
+      {company ? <span>他們可以直接打開 {location.origin}，用公司帳號登入，不必個別傳連結。</span>
+        : <span>每個人的連結不同，3 天內有效，只能用一次。tabloom 不會自動寄信，請複製整份清單，貼到 Excel 再分別傳給他們。</span>}
+      <button type="button" onClick={() => { if (copyToClipboard(company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的連結`}</button>
+    </div>
+  )
 }
 
 function InviteLink({ email, url, company, children }: { email: string; url: string; company: boolean; children?: React.ReactNode }) {

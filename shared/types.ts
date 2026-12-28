@@ -126,6 +126,8 @@ export type FilterOp =
   | 'isTrue' | 'isFalse' | 'empty' | 'notEmpty'
   /** 幾天內到期，包含已經過期的。 */
   | 'within'
+  /** 在這段時間裡，value 是 PERIODS 的其中一個。 */
+  | 'during'
   /** 今天以前，不包含今天。 */
   | 'past'
   /** 人員欄位是正在看的這個人。 */
@@ -169,6 +171,10 @@ export interface ViewConfig extends Arrangement {
   /** 在側欄提醒有幾筆。 */
   remind?: boolean
   chart?: ChartConfig
+  timeline?: TimelineConfig
+  /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */
+  tiles?: Tile[]
+  note?: string
   /** 只存在「全部資料」：各欄位的顯示方式與上色的條件，每個檢視都相同。 */
   looks?: Record<string, Look>
   marks?: Mark[]
@@ -185,6 +191,17 @@ export interface ChartConfig {
   split?: string
   every?: Every
 }
+/** 時間軸從 by 開始；沒有 end 就只有一天。 */
+export interface TimelineConfig {
+  end?: string
+  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
+  lane?: string
+  color?: string
+}
+/** 報告裡的一塊：已經存好的圖（view 是圖表）、一個數字，或一份清單；沒有 view 就是整張表。 */
+export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[]; /** 自己取的標題；沒有取時用檢視或表格的名稱。 */ title?: string; /** 寫在數字後面。 */ unit?: string; goal?: Goal }
+/** 至少要到（least），或不能超過（most）。 */
+export interface Goal { kind: 'least' | 'most'; value: number }
 export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey
 export const canChart = (kind: FieldKind) => canGroup(kind) || kind === 'datetime'
 
@@ -205,9 +222,13 @@ export interface ChartPick { field: string; every?: Every; key: string | null }
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
 export interface FormConfig { intro: string; fields: string[]; required: string[] }
 
-export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'chart' | 'form'
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
+/** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
+/** 現在送出的話，頻道裡會看到的內容。 */
+export interface TeamsPreview { title: string; lines: string[] }
+export interface TeamsNotice { hour: number; at: string; count: number | null; error: string | null }
 
 /** 由資料庫擋下的規則：內容不能重複，或同一個對象的時段不能重疊。 */
 export type NewRule =
@@ -244,6 +265,25 @@ export interface RowLimit extends Condition {
   hidden?: boolean
 }
 
+/** 請每個人確認自己那一筆；field 是用來找到本人的欄位，by 是發起的人。 */
+export interface Ask { id: string; field: string; message: string; by: string | null }
+/** sent 是已經回報、對方還沒改好的。 */
+export interface AskedOf { table: string; rows: Row[]; sent: string[] }
+export interface AskProgress {
+  /** 有幾位要確認。 */
+  total: number
+  waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; left: number }[]
+  /** 本人說哪裡不對，還沒改好的。 */
+  fixes: { row: string; label: string; note: string; email: string }[]
+  /** 不知道是誰的有幾筆。 */
+  unknown: number
+}
+export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' || (f.kind === 'text' && /e-?mail|信箱|電子郵件/i.test(f.name)))
+
+/** 每隔幾天確認一次。 */
+export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月', 90: '每三個月', 180: '每半年', 365: '每年' }
+export interface TableCheck { every: number; /** 負責的人的 email。 */ who: string }
+
 export interface Table {
   name: string
   /** 這張表記了什麼。 */
@@ -261,6 +301,10 @@ export interface Table {
   layout: Arrangement
   /** 依序比對，先符合的先上色。 */
   marks: Mark[]
+  /** 約定多久確認一次內容；at 是上次確認的時間，mine 表示由目前這個人負責。 */
+  check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
+  /** 正在請每個人確認自己的資料。 */
+  ask?: Ask
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
@@ -269,6 +313,9 @@ export interface Table {
 
 /** 檢視、提醒與「全部資料」的排版大家共用，只來查資料的人不能更動。沒有主鍵的表格不能改資料，但擁有的人仍然可以調整。 */
 export const canArrange = ({ can }: Table) => can.update || can.alter
+
+/** 能替整張表負責：說內容都對、請大家確認。只看得到一部分的人不知道其他的對不對。 */
+export const canKeep = (table: Table) => canArrange(table) && !table.limit
 
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
@@ -339,6 +386,8 @@ export interface Row {
 
 /** labels 是連結對象的名稱，用編號查。 */
 export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
+/** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
+export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; latest: boolean }
 export interface HistoryEntry { id: string; at: string; by: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
 /** 使用者的今天與時區，用來判斷幾天內到期。 */
@@ -394,7 +443,7 @@ export interface ChangeResult {
   skipped: number
 }
 
-export interface PasteResult extends ChangeResult { rejected: number; samples: { field: string; value: string }[] }
+export interface PasteResult extends ChangeResult { linked: AddedNames[]; rejected: number; samples: { field: string; value: string }[] }
 
 /** 貼上的內容適合放進哪些表；依適合的程度排列。 */
 export interface TableMatch {
@@ -413,6 +462,8 @@ export interface CompareRow {
   values: CellValue[]
   /** 不符合欄位類型的格子。 */
   bad: number[]
+  /** bad 裡面，只要把沒有的名稱加進對方那張表就能用的。 */
+  fresh: number[]
   /** exact 時 matches 是同一筆，否則是很像的。 */
   exact: boolean
   matches: Row[]
@@ -423,6 +474,7 @@ export interface CompareResult {
   /** 用來判斷是不是同一筆的欄位；空的表示不比對。 */
   key: string[]
   rows: CompareRow[]
+  newNames: NewNames[]
   /** 表格太大，只找了完全相同的。 */
   exactOnly: boolean
 }
@@ -460,6 +512,13 @@ export interface SplitPreview {
 /** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
 export const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
 
+/** 連結的欄位裡，對方那張表還沒有的名稱。 */
+export interface NewNames { field: string; table: string; /** 其中幾個。 */ names: string[]; count: number; /** 能不能只用名稱加進去。 */ canAdd: boolean }
+/** 一起加進別張表的資料，用來復原。 */
+export interface AddedNames { table: string; ids: string[] }
+/** 只有名稱也能加一筆：其他欄位都不是一定要填，也看得到全部，才知道是不是真的沒有。 */
+export const canAddName = (t: Table) => t.can.insert && !t.limit && !!t.primaryKey && !!t.labelField && !t.fields.some((f) => (f.name === t.labelField ? f.readonly : f.required && !f.readonly))
+
 /** 匯入前檢查與匯入完成後的結果。 */
 export interface ImportResult {
   table: string
@@ -467,6 +526,8 @@ export interface ImportResult {
   /** 格式不符、會變成空白的格數。 */
   blanked: number
   samples: { row: number; field: string; value: string }[]
+  newNames?: NewNames[]
+  linked?: AddedNames[]
   /** 直接新增時，檔案裡有幾筆看起來已經在表格裡。 */
   existing?: { field: string; count: number }
   /** 依某個欄位更新原有資料時的結果。 */
@@ -535,8 +596,8 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   longtext: text,
   number: ordered,
   // 最常問的是「從哪天起」，包含當天。
-  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'within', 'past'],
-  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'within', 'past'],
+  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'within', 'past'],
+  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'within', 'past'],
   checkbox: ['isTrue', 'isFalse'],
   select: ['is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
@@ -551,3 +612,24 @@ export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'n
 
 /** 可以互相轉換的欄位類型。改成連結要對應到另一張表，見 canConnect。 */
 export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person']
+
+type PeriodUnit = 'day' | 'week' | 'month' | 'quarter' | 'year'
+const PERIOD_OF: Record<string, [PeriodUnit, number]> = {
+  今天: ['day', 0], 這個星期: ['week', 0], 上個星期: ['week', -1], 下個星期: ['week', 1], 這個月: ['month', 0], 上個月: ['month', -1], 下個月: ['month', 1],
+  這一季: ['quarter', 0], 上一季: ['quarter', -1], 今年: ['year', 0], 去年: ['year', -1],
+}
+/** 每天打開都會跟著今天改變的時間範圍。 */
+export const PERIODS = Object.keys(PERIOD_OF)
+
+/** 這段時間從哪天開始、到哪天之前（不含）；shift 是再往前或往後幾段，例如 -1 是前一個月。星期從星期一開始。 */
+export function periodRange(period: string, today: string, shift = 0): { from: string; to: string } | null {
+  const found = Object.hasOwn(PERIOD_OF, period) ? PERIOD_OF[period] : undefined
+  if (!found) return null
+  const [unit, offset] = found, [y, m, d] = today.split('-').map(Number) as [number, number, number]
+  const start = (n: number) => {
+    const date = unit === 'day' ? Date.UTC(y, m - 1, d + n) : unit === 'week' ? Date.UTC(y, m - 1, d - (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7 + n * 7)
+      : unit === 'month' ? Date.UTC(y, m - 1 + n, 1) : unit === 'quarter' ? Date.UTC(y, Math.floor((m - 1) / 3) * 3 + n * 3, 1) : Date.UTC(y + n, 0, 1)
+    return new Date(date).toISOString().slice(0, 10)
+  }
+  return { from: start(offset + shift), to: start(offset + shift + 1) }
+}

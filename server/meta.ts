@@ -1,7 +1,6 @@
-import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type Ask, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
-import type { Table } from '../shared/types.ts'
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
 const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
@@ -11,14 +10,28 @@ const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig 
 const unseenIn = (table: Pick<Table, 'fields'>) => (name: string | undefined) => name !== undefined && !table.fields.some((f) => f.name === name)
 const pickKeys = <T>(items: Record<string, T>, keep: (name: string) => boolean) => Object.fromEntries(Object.entries(items).filter(([name]) => keep(name)))
 
+type Seen = Pick<Table, 'name' | 'fields'>[]
+
+/** 報告的一格用到的表格與欄位都看得到，才給他看；少了條件的數字會誤導。 */
+const seesTile = (tables: Seen) => (t: Tile) => {
+  const table = tables.find((x) => x.name === t.table)
+  return !!table && ![t.total?.field, t.during?.field].some(unseenIn(table))
+}
+
+/** 清單裡挑過的欄位。 */
+const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
+  const unseen = unseenIn(tables.find((x) => x.name === t.table)!)
+  return (t.fields ?? []).filter((f) => unseen(f) === (keep === 'unseen'))
+}
+
 /**
  * 檢視是大家共用的，但條件的內容、欄位的名稱可能來自某個人看不到的表格，所以給他之前先拿掉。
  * 少了條件的提醒會多算，所以不提醒他。
  */
-export function seenOnly(table: Pick<Table, 'fields'>, config: ViewConfig): ViewConfig {
+export function seenOnly(table: Pick<Table, 'fields'>, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table)
   const seen = (name: string) => !unseen(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => seen(f.field))),
@@ -28,7 +41,25 @@ export function seenOnly(table: Pick<Table, 'fields'>, config: ViewConfig): View
     ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => seen(m.field)) }),
     ...(form && { form: { ...form, fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined } }),
+    ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
+    ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
+      const left = tileFields(tables, { ...t, fields }, 'seen')
+      return { ...t, ...(left.length > 0 && { fields: left }) }
+    }) }),
   }
+}
+
+/** 看不到的那幾格留在原本的位置；清單裡看不到的欄位也留著。 */
+function keepUnseenTiles(tables: Seen, saved: Tile[], next: Tile[]) {
+  const sees = seesTile(tables)
+  const key = (t: Tile) => JSON.stringify([t.table, t.view, t.list, t.total, t.during])
+  const merged = next.filter(sees).map((t) => {
+    const was = saved.find((s) => sees(s) && key(s) === key(t))
+    const kept = was ? tileFields(tables, was, 'unseen') : []
+    return kept.length ? { ...t, fields: [...tileFields(tables, t, 'seen'), ...kept] } : t
+  })
+  for (const [i, t] of saved.entries()) if (!sees(t)) merged.splice(i, 0, t)
+  return merged
 }
 
 /** 看不到的欄位放回原本前面那一欄的後面。 */
@@ -52,7 +83,7 @@ export function keepUnseenLayout(table: Pick<Table, 'fields'>, saved: Arrangemen
 }
 
 /** 儲存的人看不到的欄位，原本的設定照舊，不能因此影響別人的畫面。 */
-export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next: ViewConfig): ViewConfig {
+export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table)
   const form = next.form && { ...next.form,
     fields: [...next.form.fields, ...(saved.form?.fields ?? []).filter((f) => unseen(f) && !next.form!.fields.includes(f))],
@@ -72,6 +103,8 @@ export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next
       : next.group && next.group === saved.group && !next.subgroup && unseen(saved.subgroup) && { subgroup: saved.subgroup }),
     ...(form && { form }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart } }),
+    ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
+    ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
   }
 }
 
@@ -165,9 +198,53 @@ export class Meta {
     if (limit.hidden || limit.filters.length) await this.#db.query('insert into tabloom.limits values ($1, $2, $3, $4)', [this.#database, user, table, limit])
   }
 
+  /** 負責的人已經不是成員時，由管理者負責。 */
+  async checks() {
+    const { rows } = await this.#db.query<{ table: string } & NonNullable<Table['check']>>(
+      `select c.table_name as table, c.every, w.email as who, c.at, b.email as by, w.id = $2 as mine
+         from tabloom.checks c join tabloom.databases d on d.id = c.database_id
+         join tabloom.users w on w.id = coalesce((select m.user_id from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = d.id and m.user_id = c.user_id and u.active), d.owner_id)
+         left join tabloom.users b on b.id = c.by_id
+        where c.database_id = $1`, [this.#database, this.#user])
+    return rows
+  }
+
+  async asks() {
+    const { rows } = await this.#db.query<{ table: string } & Ask>(
+      `select a.id::text, a.table_name as table, a.field_name as field, a.message, u.email as by
+         from tabloom.asks a left join tabloom.users u on u.id = a.user_id where a.database_id = $1`, [this.#database])
+    return rows
+  }
+
+  /** 能修改這張表的成員。 */
+  async checkers(table: string) {
+    const { rows } = await this.#db.query<{ id: string; email: string }>(
+      `select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id
+        where m.database_id = $1 and u.active and m.access is distinct from 'view'
+          and not exists (select from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id and l.table_name = $2)
+        order by u.email`, [this.#database, table])
+    return rows
+  }
+
+  /** 自己負責的，設定的當下就算確認過；換人負責時保留上次的確認。 */
+  async saveCheck(table: string, every: number, who: string) {
+    await this.#db.query(
+      `insert into tabloom.checks (database_id, table_name, every, user_id, at, by_id)
+       values ($1, $2, $3, $4, case when $4::bigint = $5::bigint then now() end, case when $4::bigint = $5::bigint then $5::bigint end)
+       on conflict (database_id, table_name) do update set every = excluded.every, user_id = excluded.user_id`, [this.#database, table, every, who, this.#user])
+  }
+
+  async confirm(table: string) {
+    return !!(await this.#db.query('update tabloom.checks set at = now(), by_id = $3 where database_id = $1 and table_name = $2', [this.#database, table, this.#user])).rowCount
+  }
+
+  async removeCheck(table: string) {
+    await this.#db.query('delete from tabloom.checks where database_id = $1 and table_name = $2', [this.#database, table])
+  }
+
   async views(table?: string) {
     const { rows } = await this.#db.query<Omit<View, 'kind'> & { kind: ViewKind | 'base'; table_name: string }>(
-      `select id::text, table_name, kind, name, config from tabloom.views v
+      `select id::text, table_name, kind, name, config, (select t.hour from tabloom.teams t where t.view_id = v.id) as teams from tabloom.views v
         where database_id = $1 and ($2::text is null or table_name = $2) order by v.id`, [this.#database, table ?? null])
     return rows
   }
@@ -193,20 +270,24 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
+    await this.#eachTile((t) => (t.table === table ? null : t))
   }
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
+    await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
   }
 
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
   async rewriteViews(table: string, from: string, to: string | null) {
+    await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
+      : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string }>(items: T[]) =>
       items.flatMap((i) => (i.field !== from ? [i] : to === null ? [] : [{ ...i, field: to }]))
     const names = (items: string[]) => items.flatMap((f) => (f !== from ? [f] : to === null ? [] : [to]))
@@ -224,12 +305,19 @@ export class Meta {
       totals: keys(c.totals),
       looks: keys(c.looks),
       marks: c.marks && swap(c.marks),
+      timeline: c.timeline && Object.fromEntries(Object.entries(c.timeline).flatMap(([k, f]) => (f !== from ? [[k, f]] : to === null ? [] : [[k, to]]))),
       chart: c.chart && {
         ...c.chart, split: c.chart.split === from ? to ?? undefined : c.chart.split,
         total: c.chart.total?.field !== from ? c.chart.total : to === null ? undefined : { ...c.chart.total, field: to },
       },
       form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
     }))
+    await this.#eachTile((t) => {
+      if (t.table !== table) return t
+      if (t.fields?.includes(from)) { const fields = names(t.fields); return { ...t, fields: fields.length ? fields : undefined } }
+      if (t.total?.field !== from && t.during?.field !== from) return t
+      return to === null ? null : { ...t, ...(t.total?.field === from && { total: { ...t.total, field: to } }), ...(t.during?.field === from && { during: { ...t.during, field: to } }) }
+    })
     // 算式用到的欄位要先改掉算式才能刪除，所以這裡只會是改名。
     for (const [field, saved] of to === null ? [] : (await this.fields()).get(table) ?? []) {
       if (saved.kind === 'lookup' && saved.options.link === from) await this.saveComputed(table, field, { kind: 'lookup', options: { ...saved.options, link: to! } })
@@ -260,6 +348,15 @@ export class Meta {
   /** 文字改成連結之後，名稱的比對仍然適用，只移除連結沒有的條件。 */
   async keepLinkFilters(table: string, field: string, kind: 'link' | 'links' | 'text') {
     await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS[kind].includes(f.op))))
+  }
+
+  /** 「報告」放得下每張表的圖與數字，所以要找過全部的檢視；null 是拿掉。 */
+  async #eachTile(change: (tile: Tile) => Tile | null) {
+    for (const { id, config } of await this.views()) {
+      if (!config.tiles) continue
+      const tiles = config.tiles.flatMap((t) => change(t) ?? [])
+      if (JSON.stringify(tiles) !== JSON.stringify(config.tiles)) await this.updateView(id, { config: { ...config, tiles } })
+    }
   }
 
   async #eachView(table: string, change: (config: ViewConfig) => ViewConfig) {

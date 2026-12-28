@@ -1,21 +1,33 @@
 import type { ViewKind } from '../../shared/types.ts'
 import { Calendar } from './Calendar.tsx'
 import { Chart } from './Chart.tsx'
+import { Gallery } from './Gallery.tsx'
 import { Kanban } from './Kanban.tsx'
 import type { Layout } from './layout.ts'
+import { Overview } from './Overview.tsx'
+import { Timeline } from './Timeline.tsx'
 
 /** 新增一種檢視時，在這裡登記就會出現在選單裡。 */
 export const LAYOUTS: Partial<Record<ViewKind, Layout>> = {
+  chart: {
+    label: '圖表', hint: '畫成長條、折線或圓餅，看每一類有幾筆、合計多少', summary: true, paper: 'portrait', by: '依哪個欄位分類',
+    kinds: ['select', 'person', 'link', 'date', 'datetime', 'checkbox', 'text', 'number'], component: Chart,
+  },
+  overview: { label: '報告', hint: '把數字、圖和清單放在同一頁，打開就是最新的，也能印出來或存成 PDF', kinds: [], by: '', free: '', page: true, component: Overview },
   kanban: {
     label: '看板', hint: '依狀態分成幾欄，拖曳卡片就能改狀態', kinds: ['select'], by: '依哪個單選欄位分欄',
     starter: { name: '狀態', kind: 'select', options: ['待處理', '進行中', '已完成'] }, component: Kanban,
   },
   calendar: {
     label: '日曆', hint: '依日期放在月曆上，拖曳就能改日期', kinds: ['date', 'datetime'], by: '依哪個日期欄位排列',
-    starter: { name: '日期', kind: 'date' }, component: Calendar,
+    starter: { name: '日期', kind: 'date' }, paper: 'landscape', component: Calendar,
   },
-  chart: {
-    label: '圖表', hint: '畫成長條、折線或圓餅，看每一類有幾筆、合計多少', summary: true, by: '依哪個欄位分類',
-    kinds: ['select', 'person', 'link', 'date', 'datetime', 'checkbox', 'text', 'number'], component: Chart,
+  timeline: {
+    label: '時間軸', hint: '從開始到結束畫成橫條（甘特圖），看進度、看誰的時間撞在一起', kinds: ['date', 'datetime'], by: '從哪天開始',
+    starter: { name: '開始日', kind: 'date' }, paper: 'landscape', component: Timeline,
+  },
+  gallery: {
+    label: '圖庫', hint: '每筆一張卡片，可以顯示照片，適合設備、產品與樣品', kinds: ['text', 'longtext'], by: '圖片網址放在哪一欄',
+    free: '不放圖片', starter: { name: '圖片網址', kind: 'text' }, paper: 'portrait', component: Gallery,
   },
 }

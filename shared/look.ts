@@ -1,5 +1,5 @@
 import type { Field, Filter, Look, Mark, Row } from './types.ts'
-import { splitMulti } from './types.ts'
+import { periodRange, splitMulti } from './types.ts'
 
 /** 誰在看、他的今天是哪一天。 */
 export interface Eyes { today: string; email: string }
@@ -34,6 +34,13 @@ export function matches(f: Field, row: Row, { op, value = '' }: Filter, { today,
       if (v === null || !/^\d{1,4}$/.test(value)) return false
       const end = plusDays(today, Number(value) + 1)
       return f.kind === 'date' ? String(v) < end : new Date(String(v)).getTime() < startOf(end)
+    }
+    case 'during': {
+      const range = periodRange(value, today)
+      if (v === null || !range) return false
+      if (f.kind === 'date') return String(v) >= range.from && String(v) < range.to
+      const at = new Date(String(v)).getTime()
+      return at >= startOf(range.from) && at < startOf(range.to)
     }
     case 'contains': case 'notContains': {
       const has = f.kind === 'multi' ? splitMulti(v).includes(value) : (text ?? '').toLowerCase().includes(value.toLowerCase())

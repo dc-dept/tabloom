@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { normalizeCell, splitCell } from '../shared/csv.ts'
-import { canMatch, MAX_CHANGES, sortIds, splitMulti, type EditableKind, type Field, type ImportResult, type Table } from '../shared/types.ts'
+import { canAddName, canMatch, MAX_CHANGES, sortIds, splitMulti, type AddedNames, type EditableKind, type Field, type ImportResult, type NewNames, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
 import { quote } from './db.ts'
@@ -15,10 +15,73 @@ export interface ImportRequest {
   rows: string[][]
   /** 依這個欄位找出同一筆並更新；沒有的話全部新增。 */
   match?: string
+  /** 連結的欄位裡對方還沒有的名稱，一起加進去。 */
+  addNames?: boolean
   check?: boolean
 }
 
 export interface NewTableImport extends ImportRequest { name: string; kinds: EditableKind[] }
+
+const fold = (s: string) => s.trim().toLowerCase()
+
+/** 連結欄位的每一格提到了誰：找到的是編號，同名的有好幾筆是 null，沒有的是 undefined。 */
+async function lookUp(tx: pg.PoolClient, cat: Catalog, f: Field, values: (string | null)[]) {
+  const target = cat.table(f.linkTable!)
+  const label = labelOf(target, 'l'), key = `lower(btrim(${label}))`
+  const { rows } = await tx.query<{ k: string; label: string; id: string; n: number }>(
+    `select ${key} as k, ${label} as label, min(l.${quote(target.primaryKey!)}::text) as id, count(*)::int as n from ${cat.ref(target)} l
+      where ${key} = any($1::text[]) group by 1, 2`, [[...new Set(values.flatMap((v) => (v === null ? [] : f.via ? [v, ...splitCell(v)] : [v])).map(fold))]])
+  const found = new Map<string, typeof rows>()
+  for (const r of rows) found.set(r.k, [...found.get(r.k) ?? [], r])
+  const find = (name: string) => {
+    const all = found.get(fold(name))
+    // 只差大小寫的有好幾筆時，寫法完全相同的優先。
+    const same = all?.filter((r) => r.label === name)
+    const list = same?.length ? same : all
+    return list && (list.length === 1 && list[0]!.n === 1 ? list[0]!.id : null)
+  }
+  // 名稱裡本來就有頓號或逗號時，整格就是一筆。
+  return values.map((v) => (v === null ? [] : (!f.via || found.has(fold(v)) ? [v] : splitCell(v)).map((name) => ({ name, id: find(name) }))))
+}
+
+const isLink = (f: Field) => f.kind === 'link' || !!f.via
+
+/** 對方那張表還沒有的名稱。fresh 是每一欄裡，把名稱加進去就能用的格子。 */
+export async function findNewNames(tx: pg.PoolClient, cat: Catalog, fields: Field[], columns: string[][]) {
+  const list: (NewNames & { all: string[] })[] = []
+  const fresh: Set<number>[] = fields.map(() => new Set())
+  for (const [c, f] of fields.entries()) {
+    if (!isLink(f)) continue
+    const canAdd = canAddName(cat.table(f.linkTable!))
+    const cells = await lookUp(tx, cat, f, columns[c]!.map((v) => normalizeCell(v, f.kind)))
+    const names = new Map<string, string>()
+    cells.forEach((mentioned, i) => {
+      const missing = mentioned.filter((m) => m.id === undefined)
+      // 同一格裡有分不出是哪一筆的，加了也還是不能用。
+      if (!missing.length || mentioned.some((m) => m.id === null)) return
+      if (canAdd) fresh[c]!.add(i)
+      for (const m of missing) if (!names.has(fold(m.name))) names.set(fold(m.name), m.name.trim())
+    })
+    const all = [...names.values()]
+    if (all.length) list.push({ field: f.name, table: f.linkTable!, names: all.slice(0, 8), count: all.length, canAdd, all })
+  }
+  return { list, fresh }
+}
+
+/** 把沒有的名稱加進對方那張表，回傳加了哪些。 */
+export async function addNewNames(tx: pg.PoolClient, cat: Catalog, fields: Field[], columns: string[][]): Promise<AddedNames[]> {
+  const added: AddedNames[] = []
+  for (const [c, f] of fields.entries()) {
+    // 兩欄連到同一張表時，前一欄加過的這裡就找得到。
+    const { list: [found] } = await findNewNames(tx, cat, [f], [columns[c]!])
+    if (!found?.canAdd) continue
+    const target = cat.table(found.table)
+    const { rows } = await tx.query<{ id: string }>(
+      `insert into ${cat.ref(target)} (${quote(target.labelField!)}) select v from unnest($1::text[]) with ordinality u(v, n) order by n returning ${quote(target.primaryKey!)}::text as id`, [found.all])
+    added.push({ table: target.name, ids: rows.map((r) => r.id) })
+  }
+  return added
+}
 
 /** 回傳每一格的值；不符合欄位類型的是 undefined。 */
 export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: string[]): Promise<(string | null | undefined)[]> {
@@ -31,20 +94,9 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
       if (same.length === 1) values[i] = same[0]!
     })
   }
-  if (f.kind === 'link' || f.via) {
-    const target = cat.table(f.linkTable!)
-    const label = labelOf(target, 'l')
-    const { rows } = await tx.query<{ label: string; id: string }>(
-      `select ${label} as label, min(l.${quote(target.primaryKey!)}::text) as id from ${cat.ref(target)} l
-        where ${label} = any($1::text[]) group by 1 having count(*) = 1`, [[...new Set(values.flatMap((v) => (v === null ? [] : f.via ? [v, ...splitCell(v)] : [v])))]])
-    const ids = new Map(rows.map((r) => [r.label, r.id]))
-    return values.map((v) => {
-      if (v === null) return null
-      // 名稱裡本來就有頓號或逗號時，整格就是一筆。
-      if (!f.via || ids.has(v)) return ids.get(v)
-      const each = splitCell(v).map((name) => ids.get(name))
-      return each.every((id) => id !== undefined) ? sortIds(each).join('\n') : undefined
-    })
+  if (isLink(f)) {
+    return (await lookUp(tx, cat, f, values)).map((mentioned, i) =>
+      (values[i] === null ? null : mentioned.every((m) => m.id) ? sortIds([...new Set(mentioned.map((m) => m.id!))]).join('\n') : undefined))
   }
   if (f.kind === 'person' || f.kind === 'select' && !f.fixedOptions) return values.map((v) => (v === null || f.options!.includes(v) ? v : undefined))
   if (f.kind === 'multi') return values.map((v) => (splitMulti(v).every((o) => f.options!.includes(o)) ? v : undefined))
@@ -63,7 +115,7 @@ export const sameKey = (f: Field, column: string, cell: string) =>
 
 type Cells = (string | null | undefined)[][]
 
-export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows, match, check }: ImportRequest, log: Entry[] = []): Promise<ImportResult> {
+export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows, match, check, addNames }: ImportRequest, log: Entry[] = []): Promise<ImportResult> {
   if (!names.length || !rows.length) throw new UserError('沒有可以匯入的資料。')
   if (new Set(names).size !== names.length) throw new UserError('同一個欄位只能對應一次。')
   if (rows.some((r) => r.length !== names.length)) throw new UserError('每一列的欄數必須相同。')
@@ -73,6 +125,9 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
     return f
   })
 
+  const raw = fields.map((_, c) => rows.map((r) => r[c]!))
+  const newNames = (await findNewNames(tx, cat, fields, raw)).list.map(({ all: _, ...n }) => n)
+  const linked = addNames ? await addNewNames(tx, cat, fields, raw) : []
   const columns: Cells = []
   const samples: ImportResult['samples'] = []
   for (const [c, f] of fields.entries()) {
@@ -81,7 +136,7 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
     values.forEach((v, i) => { if (v === undefined && samples.length < 5) samples.push({ row: i + 1, field: f.name, value: cells[i]!.slice(0, 40) }) })
     columns.push(values)
   }
-  const result = { table: table.name, rows: rows.length, samples }
+  const result = { table: table.name, rows: rows.length, samples, ...(newNames.length && { newNames }), ...(linked.length && { linked }) }
   const bad = (at: number[]) => columns.reduce((n, col) => n + at.filter((i) => col[i] === undefined).length, 0)
 
   if (match === undefined) {

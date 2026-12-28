@@ -1,0 +1,101 @@
+import { canBeAsked, type AskProgress, type AskedOf, type Table } from '../shared/types.ts'
+import type { Catalog } from './catalog.ts'
+import { quote, type Db } from './db.ts'
+import { UserError } from './errors.ts'
+import { labelOf, listRows, valueExpr } from './rows.ts'
+
+// 請每個人確認自己那一筆。誰的資料由「人員」或 email 欄位決定；只能看的人回報哪裡不對，由維護的人改。
+
+const LIMIT = 50
+const MAX = 10_000
+
+interface Answer { row: string; ok: boolean; note: string; email: string | null; at: string }
+
+const fieldOf = (table: Table, name: string) => {
+  const field = table.fields.find((f) => f.name === name)
+  if (!table.primaryKey || !field || !canBeAsked(field)) throw new UserError('原本用來找本人的欄位已經不在，或換了類型。')
+  return field
+}
+
+export class Asks {
+  readonly #db: Db
+  readonly #database: string
+  readonly #target: Db
+  constructor(db: Db, database: string, target: Db) {
+    this.#db = db
+    this.#database = database
+    this.#target = target
+  }
+
+  async start(cat: Catalog, table: Table, field: string, message: string, user: string) {
+    fieldOf(table, field)
+    if (!(await this.#rows(cat, table, field)).some((r) => r.email)) throw new UserError(`「${field}」還沒有填，不知道要請誰確認。`)
+    await this.#db.query(`delete from tabloom.asks where database_id = $1 and table_name = $2`, [this.#database, table.name])
+    await this.#db.query(`insert into tabloom.asks (database_id, table_name, field_name, message, user_id) values ($1, $2, $3, $4, $5)`, [this.#database, table.name, field, message, user])
+  }
+
+  async stop(table: string) {
+    await this.#db.query('delete from tabloom.asks where database_id = $1 and table_name = $2', [this.#database, table])
+  }
+
+  /** 每一筆是誰的，只列出查詢的人看得到的。 */
+  async #rows(cat: Catalog, table: Table, field: string) {
+    const { rows } = await this.#target.query<{ id: string; label: string | null; email: string | null }>(
+      `select r.${quote(table.primaryKey!)}::text as id, ${labelOf(table, 'r')} as label, nullif(lower(trim(${valueExpr(cat, table, fieldOf(table, field))}::text)), '') as email
+         from ${cat.ref(table)} r order by r.${quote(table.primaryKey!)} limit ${MAX}`)
+    return rows
+  }
+
+  async #answers(ask: string) {
+    const { rows } = await this.#db.query<Answer>(
+      `select a.row_id as row, a.ok, a.note, u.email, a.at from tabloom.answers a left join tabloom.users u on u.id = a.user_id where a.ask_id = $1 order by a.at`, [ask])
+    return rows
+  }
+
+  /** 請我確認、還沒回答的。 */
+  async mine(cat: Catalog, email: string): Promise<AskedOf[]> {
+    const found: AskedOf[] = []
+    for (const table of cat.tables) {
+      const field = table.ask && table.fields.find((f) => f.name === table.ask!.field)
+      if (!table.ask || !field || !table.primaryKey || !canBeAsked(field)) continue
+      const { rows } = await listRows(this.#target, cat, table, { match: 'all', filters: [{ field: field.name, op: field.kind === 'person' ? 'isMe' : 'contains', value: email }], sorts: [], search: '', offset: 0, limit: LIMIT }, { email })
+      const answers = await this.#answers(table.ask.id)
+      const done = new Set(answers.map((a) => a.row))
+      const sent = answers.filter((a) => !a.ok && a.email === email).map((a) => a.note)
+      // 「包含」會找到更長的 email，這裡再比對一次。
+      const left = rows.filter((r) => String(r.values[field.name] ?? '').trim().toLowerCase() === email && !done.has(r.id!))
+      if (left.length || sent.length) found.push({ table: table.name, rows: left, sent })
+    }
+    return found
+  }
+
+  async answer(cat: Catalog, table: Table, email: string, user: string, row: string, ok: boolean, note: string) {
+    if (!table.ask) throw new UserError('對方已經不需要確認了。', 404)
+    const mine = (await this.mine(cat, email)).find((m) => m.table === table.name)
+    if (!mine?.rows.some((r) => r.id === row)) throw new UserError('這一筆已經回覆過，或不是你的資料。', 409)
+    await this.#db.query('insert into tabloom.answers (ask_id, row_id, user_id, ok, note) values ($1, $2, $3, $4, $5) on conflict do nothing', [table.ask.id, row, user, ok, note])
+  }
+
+  /** 照對方說的改好了。 */
+  async settle(table: Table, row: string) {
+    if (table.ask) await this.#db.query('update tabloom.answers set ok = true where ask_id = $1 and row_id = $2', [table.ask.id, row])
+  }
+
+  /** ask 還沒開始時沒有編號，用來先看會請到誰。 */
+  async progress(cat: Catalog, table: Table, ask: { id: string | null; field: string }, members: string[]): Promise<AskProgress> {
+    const rows = await this.#rows(cat, table, ask.field)
+    const answers = new Map((ask.id === null ? [] : await this.#answers(ask.id)).map((a) => [a.row, a]))
+    const known = new Set(members)
+    const people = new Map<string, { email: string; label: string; member: boolean; left: number }>()
+    for (const r of rows) {
+      if (!r.email) continue
+      const p = people.get(r.email) ?? { email: r.email, label: r.label || r.email, member: known.has(r.email), left: 0 }
+      if (!answers.has(r.id)) p.left++
+      people.set(r.email, p)
+    }
+    return {
+      total: people.size, waiting: [...people.values()].filter((p) => p.left > 0), unknown: rows.filter((r) => !r.email).length,
+      fixes: rows.flatMap((r) => { const a = answers.get(r.id); return a && !a.ok ? [{ row: r.id, label: r.label || '未命名', note: a.note, email: a.email ?? '' }] : [] }),
+    }
+  }
+}

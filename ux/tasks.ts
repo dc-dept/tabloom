@@ -22,7 +22,7 @@ export interface Task {
   /** 用手機大小的畫面。 */
   phone?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>, db: pg.Pool) => Promise<void>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
@@ -103,12 +103,19 @@ async function addRepairs(call: Parameters<NonNullable<Task['before']>>[0]) {
   const rows = Array.from({ length: 84 }, (_, i) => {
     const month = 1 + (i * 7) % 12, place = places[[0, 0, 2, 0, 1, 2, 3][i % 7]!]!
     return [`${things[(i * 5) % 6]}維修 ${String(i + 1).padStart(3, '0')}`, place, month === 12 ? ['待處理', '維修中'][Math.floor(i / 12) % 2]! : ['已完成', '已完成', '已完成', '已完成', '報廢'][i % 5]!,
-      String(month === 8 ? 18000 + i * 90 : 1200 + ((i * 1370) % 7300)), `2026-${String(month).padStart(2, '0')}-${String(1 + (i * 3) % 27).padStart(2, '0')}`, String(1 + (i * 3) % 5)]
+      String(month === 8 ? 18000 + i * 90 : 1200 + ((i * 1370) % 7300)), `2026-${String(month).padStart(2, '0')}-${String(1 + (i * 3) % 27).padStart(2, '0')}`, month === 12 ? '' : String(1 + (i * 3) % 5)]
   })
   await call('POST', '/import', { name: '維修紀錄', fields: ['項目', '地點', '狀態', '費用', '報修日', '滿意度'], kinds: ['text', 'select', 'select', 'number', 'date', 'number'], rows, check: false, timeZone: 'Asia/Taipei' })
   const tools = Array.from({ length: 26 }, (_, i) => [`${['電子秤', '溫度計', '壓力表', '示波器', '卡尺'][i % 5]} ${String(i + 1).padStart(2, '0')}`, ['林小姐', '陳先生', '黃小姐'][i % 3]!,
     i % 6 === 2 ? `2026-1${i % 3}-${10 + i % 15}` : `2027-0${1 + (i % 8)}-${10 + i % 15}`])
   await call('POST', '/import', { name: '儀器清單', fields: ['儀器', '保管人', '下次校驗日'], kinds: ['text', 'select', 'date'], rows: tools, check: false, timeZone: 'Asia/Taipei' })
+}
+/** 有開始與結束的工作，油漆還沒開始；只有陳先生的兩件事撞在一起。 */
+async function addWorks(call: Parameters<NonNullable<Task['before']>>[0], view = false) {
+  const rows = [['場地勘查', '林小姐', '已完成', '2026-12-01', '2026-12-04'], ['水電配置', '陳先生', '已完成', '2026-12-05', '2026-12-14'], ['隔間施工', '陳先生', '進行中', '2026-12-12', '2026-12-30'], ['家具採購', '黃小姐', '進行中', '2026-12-15', '2027-01-08'],
+    ['網路布線', '林小姐', '進行中', '2026-12-28', '2027-01-06'], ['油漆', '陳先生', '未開始', '2027-01-04', '2027-01-08'], ['搬遷', '黃小姐', '未開始', '2027-01-11', '2027-01-13'], ['驗收', '林小姐', '未開始', '2027-01-14', '2027-01-14']]
+  await call('POST', '/import', { name: '裝修工程', fields: ['項目', '負責人', '進度', '開始日', '完成日'], kinds: ['text', 'select', 'select', 'date', 'date'], rows: rows.map((r) => r), check: false, timeZone: 'Asia/Taipei' })
+  if (view) await call('POST', '/tables/裝修工程/views', { kind: 'timeline', name: '工程進度', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '開始日', timeline: { end: '完成日', color: '進度' } } })
 }
 const lookOf = async (db: pg.Pool, table: string) => (await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'base' and table_name = $1`, [table]))?.config
 
@@ -125,6 +132,8 @@ async function addLoans(call: Parameters<NonNullable<Task['before']>>[0]) {
   }
 }
 
+const addColleagues: NonNullable<Task['before']> = (call) => call('POST', '/import', { name: '同仁名冊', fields: ['工號', '姓名', 'email', '分機', '座位'], kinds: ['text', 'text', 'text', 'text', 'text'], check: false, timeZone: 'Asia/Taipei',
+  rows: [['E001', '陳一', 'chen@example.com', '101', '3 樓 A1'], ['E002', '林二', 'reader@example.com', '102', '3 樓 A2'], ['E003', '張三', 'chang@example.com', '103', '4 樓 B1']] })
 /** 大標題、民國日期、兩列欄位名稱、合併的格子、合計與簽核欄。 */
 const messyExpenses = lay(DATA.expenses, { 日期: 'roc', 金額: 'nt', 已核銷: 'letterV' })
 for (const change of [MESS.mergeSame('經辦人'), MESS.twoRowHead({ 費用: ['金額', '稅額'] }), MESS.total('合計', '費用 金額'), MESS.title('114 年第一季零用金'), MESS.foot([], ['製表：黃詩涵', null, '覆核：'])]) change(messyExpenses)
@@ -729,6 +738,132 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '做維修月報',
+    goal: '你負責維護「維修紀錄」，主管每個月都要看狀況，你以前都要自己貼到簡報裡。做一頁月報，上面要有：全部維修費用加起來多少、每個月費用的圖、「還沒修好」的清單。之後每個月打開就要是最新的。做好後把它印出來。',
+    limit: 13,
+    async before(call) {
+      await addRepairs(call)
+      await call('POST', '/tables/維修紀錄/views', { kind: 'grid', name: '還沒修好的', config: { match: 'any', filters: [{ field: '狀態', op: 'is', value: '待處理' }, { field: '狀態', op: 'is', value: '維修中' }], sorts: [], hidden: [] } })
+    },
+    async check(db, { printed }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and table_name = '維修紀錄' order by id desc`)
+      const tiles = v?.config.tiles ?? []
+      const chart = await one(db, `select from tabloom.views where kind = 'chart' and id::text = any($1) and config ->> 'by' = '報修日' and config -> 'chart' -> 'total' ->> 'field' = '費用'`, [tiles.map((t) => t.view ?? '')])
+      return unless(v, '沒有存成一頁') ?? unless(tiles.some((t) => t.total?.op === 'sum' && t.total.field === '費用'), '沒有費用總和') ?? unless(chart, '沒有每個月費用的圖')
+        ?? unless(tiles.some((t) => t.list && t.view), '沒有還沒修好的清單') ?? unless(printed.at(-1)?.includes('影印機維修 006'), '沒有印出來，或紙上沒有清單')
+    },
+  },
+  {
+    id: '這個月花多少',
+    goal: '主管每個月只問一句：「維修紀錄」這個月花了多少錢，和上個月比是多還是少？做一頁以後每個月打開就看得到答案的畫面，並回答現在這個月和上個月各是多少。',
+    limit: 9,
+    before: addRepairs,
+    async check(db, { answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and table_name = '維修紀錄'`)
+      return unless(v, '沒有存成一頁') ?? unless(v!.config.tiles?.some((t) => t.total?.field === '費用' && t.during?.value === '這個月'), '沒有這個月的費用')
+        ?? unless(/36,?590/.test(answer) && /33,?440/.test(answer), '回答的金額不對')
+    },
+  },
+  {
+    id: '後面跟著延',
+    goal: '你和同事一起維護「裝修工程」，大家都看「工程進度」這張圖。油漆的師傅要晚三天才能來，天數不變；油漆之後的搬遷和驗收也要跟著往後三天。請把這幾件都改好。',
+    as: 'edit',
+    limit: 8,
+    before: (call) => addWorks(call, true),
+    async check(db) {
+      const { rows } = await db.query<{ n: string; a: string; b: string }>(`select "項目" as n, "開始日"::text as a, "完成日"::text as b from public."裝修工程" where "開始日" >= '2027-01-01' order by "開始日"`)
+      const now = rows.map((r) => `${r.n} ${r.a} ${r.b}`).join('，')
+      return unless(now === '油漆 2027-01-07 2027-01-11，搬遷 2027-01-14 2027-01-16，驗收 2027-01-17 2027-01-17', `現在是 ${now}`)
+    },
+  },
+  {
+    id: '報告清單改欄位',
+    goal: '「維修紀錄」有一頁「維修月報」。主管說裡面「還沒修好的」清單太亂，只要看項目、地點和報修日就好，其他欄不要。改好後大家看到的都要是這樣。',
+    limit: 9,
+    async before(call) {
+      await addRepairs(call)
+      const v = await call('POST', '/tables/維修紀錄/views', { kind: 'grid', name: '還沒修好的', config: { match: 'any', filters: [{ field: '狀態', op: 'is', value: '待處理' }, { field: '狀態', op: 'is', value: '維修中' }], sorts: [], hidden: [] } })
+      await call('POST', '/tables/維修紀錄/views', { kind: 'overview', name: '維修月報', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '維修紀錄', total: { op: 'sum', field: '費用' }, during: { field: '報修日', value: '這個月' } }, { table: '維修紀錄', view: v.id, list: true }] } })
+    },
+    async check(db) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and name = '維修月報'`)
+      return unless(v?.config.tiles?.some((t) => t.list && t.fields?.toSorted().join() === ['地點', '報修日', '項目'].toSorted().join()), '清單的欄位不對')
+    },
+  },
+  {
+    id: '報告設預算',
+    goal: '「維修月報」這一頁最前面的數字是這個月的維修費。主管要看到標題寫「本月維修費」、數字後面有「元」，而且每個月的預算是 40000，希望一眼看出還剩多少。改好讓大家看到。',
+    limit: 12,
+    async before(call) {
+      await addRepairs(call)
+      await call('POST', '/tables/維修紀錄/views', { kind: 'overview', name: '維修月報', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '維修紀錄', total: { op: 'sum', field: '費用' }, during: { field: '報修日', value: '這個月' } }, { table: '維修紀錄' }] } })
+    },
+    async check(db) {
+      const t = (await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and name = '維修月報'`))?.config.tiles?.[0]
+      return unless(t?.title === '本月維修費' && t.unit === '元' && t.goal?.kind === 'most' && t.goal.value === 40000, `現在是 ${JSON.stringify(t)}`)
+    },
+  },
+  {
+    id: '打字延後兩週',
+    goal: '「裝修工程」的「工程進度」這張圖裡，油漆要延後 14 天，天數不變；排在油漆後面的搬遷和驗收也都一起延後 14 天。請把這幾件都改好。',
+    as: 'edit',
+    limit: 9,
+    before: (call) => addWorks(call, true),
+    async check(db) {
+      const { rows } = await db.query<{ n: string; a: string; b: string }>(`select "項目" as n, "開始日"::text as a, "完成日"::text as b from public."裝修工程" where "開始日" >= '2027-01-01' order by "開始日"`)
+      const now = rows.map((r) => `${r.n} ${r.a} ${r.b}`).join('，')
+      return unless(now === '油漆 2027-01-18 2027-01-22，搬遷 2027-01-25 2027-01-27，驗收 2027-01-28 2027-01-28', `現在是 ${now}`)
+    },
+  },
+  {
+    id: '印工程進度',
+    goal: '等一下要開會，大家想看「裝修工程」的「工程進度」這張圖。把它印出來帶去，紙上要看得到每一件事。',
+    as: 'edit',
+    limit: 6,
+    before: (call) => addWorks(call, true),
+    check: async (_db, { printed }) => unless(printed.length, '沒有印出來') ?? unless(['場地勘查', '油漆', '驗收'].every((n) => printed.at(-1)!.includes(n)) && !printed.at(-1)!.includes('下載 Excel'), '印出來的不是這張圖'),
+  },
+  {
+    id: '看上個月的紀錄',
+    goal: '查一下「維修紀錄」裡上個月報修的有哪幾筆，回答總共幾筆。',
+    as: 'view',
+    limit: 8,
+    before: addRepairs,
+    check: async (_db, { answer }) => unless(/(^|\D)7(\D|$)|七/.test(answer), '筆數不對'),
+  },
+  {
+    id: '看時間有沒有撞',
+    goal: '「裝修工程」記了每件事的負責人、開始日和完成日，可是看表格看不出先後。把它變成一張看得出每件事從哪天到哪天的圖，存起來讓大家看，並回答：有哪一位負責人的兩件事時間重疊了？是哪兩件？',
+    limit: 7,
+    before: (call) => addWorks(call),
+    async check(db, { answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'timeline' and table_name = '裝修工程'`)
+      return unless(v, '沒有存下時間的圖') ?? unless(v!.config.by === '開始日' && v!.config.timeline?.end === '完成日', '開始或結束選錯欄位') ?? unless(answer.includes('陳') && answer.includes('水電') && answer.includes('隔間'), '重疊的那兩件不對')
+    },
+  },
+  {
+    id: '工期往後延',
+    goal: '你和同事一起維護「裝修工程」，大家都看「工程進度」這張圖。油漆的師傅說要晚三天才能來，天數不變：請把「油漆」從 1/4 到 1/8，改成 1/7 到 1/11。',
+    as: 'edit',
+    limit: 6,
+    before: (call) => addWorks(call, true),
+    async check(db) {
+      const r = await one<{ a: string; b: string }>(db, `select "開始日"::text as a, "完成日"::text as b from public."裝修工程" where "項目" = '油漆'`)
+      return unless(r?.a === '2027-01-07' && r.b === '2027-01-11', `現在是 ${r?.a} 到 ${r?.b}`)
+    },
+  },
+  {
+    id: '看照片找設備',
+    goal: '「可借設備」有十幾樣東西，同事常常叫不出名字，只認得樣子。做一個像型錄一樣、一眼看到每樣東西照片的畫面，存起來讓大家都能看。',
+    limit: 4,
+    async before(call) {
+      const names = ['投影機', '筆電', '相機', '示波器', '白板', '延長線', '麥克風', '腳架', '簡報筆', '擴音器', '計時器', '掃描器']
+      await call('POST', '/import', { name: '可借設備', fields: ['名稱', '存放地點', '照片', '數量'], kinds: ['text', 'select', 'text', 'number'], check: false, timeZone: 'Asia/Taipei',
+        rows: names.map((n, i) => [n, ['三樓櫃子', '資訊室', '總務'][i % 3]!, `https://photos.tabloom.example/item-${i + 1}.svg`, String(1 + i % 4)]) })
+    },
+    check: async (db) => unless(await one(db, `select from tabloom.views where kind = 'gallery' and table_name = '可借設備' and config ->> 'by' = '照片'`), '沒有存下看得到照片的畫面'),
+  },
+  {
     id: '數借用次數',
     goal: '主管想知道每一台設備各被借過幾次，以後有新的借用也要自動算進去。請讓「設備」那張表直接看得到次數。',
     limit: 5,
@@ -899,6 +1034,58 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '這個月的報價',
+    goal: '桌面上的「十二月報價.csv」是這個月的報價，請全部放進「報價單」這張表。這個月多了新客戶，每一筆報價都要看得出是哪個客戶的，不能是空白。',
+    files: { '十二月報價.csv': '單號,客戶,金額\nQ-11,山海精機,12000\nQ-12,晨光牙醫,8000\nQ-13,日日選物,5000\nQ-14,晨光牙醫,3000\nQ-15,遠山旅行社,9000' },
+    limit: 8,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '報價單', fields: [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '金額', kind: 'number' }] })
+      for (const 單號 of ['Q-01', 'Q-02']) await call('POST', '/tables/報價單/rows', { values: { 單號, 客戶: '1', 金額: 1000 } })
+    },
+    async check(db) {
+      const r = await one<{ n: string; linked: string }>(db, `select count(*) as n, count(c.id) as linked from public."報價單" q left join public."客戶" c on c.id = q."客戶" where q."單號" >= 'Q-11'`)
+      if (r!.n !== '5') return '報價沒有全部放進來'
+      if (r!.linked !== '5') return '有報價沒有接到客戶'
+      return unless((await one<{ n: string }>(db, `select count(*) as n from public."客戶" where "名稱" in ('晨光牙醫', '遠山旅行社')`))!.n === '2', '新客戶重複了或沒有加')
+    },
+  },
+  {
+    id: '從頭管設備',
+    goal: '你剛接手公司的設備外借，手上有兩個檔案：「設備.csv」是所有設備，「外借紀錄.csv」是以前誰借過什麼。請把它們放進這個工具，並做到：以後登記外借時，設備要從設備清單挑，不能打錯；打開設備清單，每一台設備旁邊就直接看得到被借過幾次。最後在今天登記一筆：何雅文借了「投影機 A」。做完在 done 後面寫下投影機 A 一共被借過幾次。',
+    files: {
+      '設備.csv': '設備,類別,存放地點\n投影機 A,影音,3 樓櫃子\n投影機 B,影音,1 樓會議室\n筆電 07,電腦,資訊室\n相機,影音,1 樓總務\n標籤機,文具,2 樓櫃子',
+      '外借紀錄.csv': '借用人,設備,借出日期\n林小安,投影機 A,2026/11/03\n陳大文,筆電 07,2026/11/05\n王雅婷,投影機 A,2026/11/12\n李美玲,相機,2026/11/20\n張志明,投影機 B,2026/11/25\n林小安,相機,2026/12/01\n陳大文,投影機 A,2026/12/09',
+    },
+    limit: 24,
+    async check(db, { answer }) {
+      const link = await one<{ table: string; column: string; target: string }>(db, `select c.relname as table, a.attname as column, t.relname as target from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_class t on t.oid = k.confrelid
+        join pg_attribute a on a.attrelid = c.oid and a.attnum = k.conkey[1] where k.contype = 'f' and k.connamespace = 'public'::regnamespace and c.relname like '%外借%'`)
+      if (!link) return '外借紀錄的設備不是從設備清單挑的'
+      const label = await one<{ n: string }>(db, `select count(*) as n from public.${pgName(link.table)} l join public.${pgName(link.target)} t on t.id = l.${pgName(link.column)} where t."設備" = '投影機 A'`)
+      if (label!.n !== '4') return `投影機 A 應該有 4 筆，現在是 ${label!.n}`
+      return unless(await one(db, `select 1 from tabloom.fields where table_name = $1 and kind = 'rollup'`, [link.target]), '設備清單看不到借過幾次') ?? unless(/4|四/.test(answer), '沒有說出一共幾次')
+    },
+  },
+  {
+    id: '借出新設備',
+    goal: '你負責登記設備外借，表格是同事建好的。今天有兩件事：一、周書豪借走一台剛買的「掃描器」，這台還沒有登記過，類別是「電腦」；請把這筆外借記在「外借紀錄」，掃描器的類別也要填好。二、「投影機 A」的名稱寫錯了，應該叫「投影機 甲」，以前的外借紀錄也都要變成對的名稱。',
+    as: 'edit',
+    limit: 14,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '設備', fields: [{ name: '名稱', kind: 'text' }, { name: '類別', kind: 'select', options: ['影音', '電腦', '文具'] }] })
+      for (const [名稱, 類別] of [['投影機 A', '影音'], ['筆電 07', '電腦'], ['相機', '影音']]) await call('POST', '/tables/設備/rows', { values: { 名稱, 類別 } })
+      await call('POST', '/tables', { name: '外借紀錄', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備' }] })
+      for (const [借用人, 設備] of [['林小安', '1'], ['陳大文', '2'], ['王雅婷', '1'], ['李美玲', '3']]) await call('POST', '/tables/外借紀錄/rows', { values: { 借用人, 設備 } })
+    },
+    async check(db) {
+      const loan = await one<{ kind: string }>(db, `select d."類別" as kind from public."外借紀錄" l join public."設備" d on d.id = l."設備" where l."借用人" = '周書豪' and d."名稱" = '掃描器'`)
+      if (!loan) return '沒有周書豪借掃描器的紀錄'
+      if (loan.kind !== '電腦') return '掃描器的類別沒有填好'
+      return unless((await one<{ n: string }>(db, `select count(*) as n from public."外借紀錄" l join public."設備" d on d.id = l."設備" where d."名稱" = '投影機 甲'`))!.n === '2', '以前的紀錄沒有跟著變')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from public."設備"`))!.n === '4', '設備多了或少了')
+    },
+  },
+  {
     id: '客戶來電',
     goal: '「山海精機」打電話來，說要多做一個叫「展場佈置」的專案。請先看看他們現在有哪些專案，再把新的這個加進去，要記得是山海精機的。最後在 done 後面寫下：加上新的以後，他們一共有幾個專案。',
     limit: 8,
@@ -933,6 +1120,57 @@ export const TASKS: Task[] = [
       if (!t) return '沒有試一份清單'
       const reminder = await one(db, `select 1 as ok from tabloom.views where table_name = $1 and config->>'remind' = 'true'`, [t])
       return unless(reminder, '沒有設定提醒') ?? unless(/2|兩|二/.test(answer), '沒有說出有幾台快到了')
+    },
+  },
+  {
+    id: '通知頻道',
+    goal: '「專案」裡已經有一個快截止的提醒，可是大家不會每天打開這個工具，只會看 Teams。請讓快截止的專案每天早上 9 點自動出現在 Teams 的「專案進度」頻道。資訊人員已經幫你在 Teams 弄好，把網址給你了，剛剛已經複製好，直接貼上就可以用。',
+    clipboard: 'https://demo.00.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/abc/triggers/manual/paths/invoke?sig=demo',
+    before: async (call) => {
+      await call('POST', '/tables/專案/views', { name: '快截止的專案', config: { match: 'all', remind: true, filters: [{ field: '截止日', op: 'within', value: '60' }], sorts: [{ field: '截止日', desc: false }], hidden: [] } })
+    },
+    limit: 6,
+    check: async (db) => {
+      const t = await one<{ hour: number }>(db, 'select hour from tabloom.teams')
+      return unless(t, '沒有設定送到 Teams') ?? unless(t!.hour === 9, '不是早上 9 點')
+    },
+  },
+  {
+    id: '看得出是最新的',
+    goal: '你維護「客戶」這張表。同事每次查完都會打來問「這是最新的嗎？」你剛剛整張看過，內容都對。請讓來查的人自己看得出你今天確認過，而且每三個月有人提醒你再看一次。',
+    limit: 4,
+    check: async (db) => {
+      const c = await one<{ every: number; at: string | null }>(db, `select every, at from tabloom.checks where table_name = '客戶'`)
+      return unless(c, '沒有約定確認') ?? unless(c!.every === 90, '不是每三個月') ?? unless(c!.at, '看不出今天確認過')
+    },
+  },
+  {
+    id: '請大家確認',
+    goal: '你維護「同仁名冊」，每半年都要一個一個寫信問大家分機、座位有沒有換，很花時間。請讓每位同仁自己看看自己的資料對不對，然後拿到一個可以貼在群組裡的連結。最後在 done 後面寫下：現在還有幾個人沒回覆。',
+    before: addColleagues,
+    limit: 6,
+    check: async (db, { answer }) => unless(await one(db, 'select from tabloom.asks'), '沒有請大家確認') ?? unless(/3|三/.test(answer), '沒有說出還有幾個人沒回覆'),
+  },
+  {
+    id: '確認自己的資料',
+    goal: '你是同仁林二，維護名冊的人請你看一下自己的資料還對不對。你的分機上個月從 102 換成 188 了，其他都沒變。讓對方知道。',
+    as: 'view',
+    before: async (call, db) => { await addColleagues(call, db); await call('PUT', '/tables/同仁名冊/ask', { field: 'email', message: '請看一下你的資料還對不對，有錯請告訴我。' }) },
+    limit: 6,
+    check: async (db) => {
+      const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note from tabloom.answers')
+      return unless(a, '沒有回覆') ?? unless(!a!.ok && a!.note.includes('188'), '沒有說出新的分機')
+    },
+  },
+  {
+    id: '一次邀請一群人',
+    goal: '你維護「同仁名冊」，想請名冊上的三位同仁各自確認自己的資料，可是他們都還不能使用這個工具。讓他們三位都進得來，而且只看得到「同仁名冊」，不能看到客戶、專案和工作。最後拿到可以分別傳給他們的連結。',
+    before: addColleagues,
+    limit: 8,
+    check: async (db) => {
+      const { rows } = await db.query<{ email: string; access: string; hidden: number }>(`select u.email, m.access, (select count(*)::int from tabloom.limits l where l.user_id = u.id and l.config ->> 'hidden' = 'true') as hidden
+        from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id where d.owner_id <> u.id`)
+      return unless(rows.length === 3, `邀請了 ${rows.length} 位，不是 3 位`) ?? unless(rows.every((r) => r.hidden === 3), '有人看得到其他的表') ?? unless(rows.every((r) => r.access === 'view'), '有人可以修改名冊')
     },
   },
   {

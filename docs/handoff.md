@@ -33,6 +33,8 @@
 - 一格寫了好幾個名稱（`connect.ts` 的 `SEPARATOR`、`many`）：拆開後各自對應，建立配對表格（`addLinks`）；不在清單的篩選條件由 `keepLinkFilters` 移除。
 - 改回自己打字（`disconnectField`）：把對方的名稱與帶出來的內容寫成真的欄位，對方那張表不動。有人看不到對方全部資料時不能改，否則會露出內容。拆成另一張表的反悔也走這裡。
 - 建表時的引導（`Advice.tsx`）：欄位名稱對應到哪張表由 `tableNamed` 決定；匯入後的問題來自 `GET /tables/:table/advice`（`suggestConnect`、`suggestSplits`），`TableView.tsx` 一次只問第一個還沒回答的。從問題打開 `SplitDialog` 時（`start`）先給看結果，設定收起來。
+- 匯入與貼上時補名單（`import.ts` 的 `findNewNames`、`addNewNames`，畫面是 `Advice.tsx` 的 `NewNamesNote`）：連結的名稱由 `lookUp` 對應，不分大小寫，同名有好幾筆時不猜。能不能只用名稱新增由 `canAddName` 決定。加進別張表的編號放在結果的 `linked`，記到那張表的復原紀錄。
+- 訊息旁邊接著可以做的事（`TableView.tsx` 的 `Next`）：連結或按一下就完成的動作，例如改成用挑的之後在對方那張表加上統計（`countIn`）。
 - 當場新增（`ValueInput.tsx` 的 `LinkedTables`）：等這次打的字找完才出現，免得重複加；只看得到對方部分資料的人不能用。
 - 相關的資料（`RecordPanel.tsx`）：替這一筆新增別張表的資料時，在同一個位置打開另一個 `RecordPanel`，連結先填好；記在那張表的復原紀錄（`recordFor`）。有還沒存的修改時，連結開在新的分頁。
 - 關係圖（`Relations.tsx`、排列在 `diagram.ts`，從資料庫名稱旁的「⋯」打開）：只用已經讀到的結構，看不到的表格與連結不會出現。建議來自 `suggestSplits`，每張表只看前一萬筆。
@@ -40,7 +42,10 @@
 - 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。
 - 建立新表時選誰看得到（`Audience.tsx`，API 的 `hiddenFrom`）：在 `app.ts` 的 `create` 裡和建表同一個交易，所以不會有短暫露出。只有管理者能選，預設都看得到。新增其他建立表格的入口時也要放上 `Audience`。
 - 代號（`shared/csv.ts` 的 `CODE_NAME`）：分機、工號這類欄位匯入時是文字，已經是數字的也不加千分位。代表一筆資料的欄位由 `catalog.ts` 的 `labelFieldOf` 決定，姓名、名稱優先於排在前面的代號。
-- 列印（`PrintSheet.tsx`）：另外畫一張只有表格的紙，列印時用 `@media print` 藏起其他部分，最多 2,000 筆。
+- 尋找與取代（`ReplaceDialog.tsx`）：用圖表的 API 列出一欄有哪些內容，寫入走 `history.apply` 並帶 `expect`，所以能復原、不會蓋掉別人剛改的。
+- 建立新表時的類型由 `shared/csv.ts` 的 `kindsForNew` 決定：名稱像分類、內容只有幾種的當成單選；比對既有的表仍用 `guessKinds`。
+- 能替整張表負責的人（`canKeep`）：能改、而且看得到全部。只看得到部分資料的人不能請大家確認，也不能說內容都對。
+- 列印（`PrintSheet.tsx`）：先問要不要分開、換頁、簽名，再另外畫一張只有表格的紙，列印時用 `@media print` 藏起其他部分，最多 2,000 筆。
 - 下載（`shared/writeXlsx.ts`）：伺服器給 CSV，瀏覽器轉成 Excel 檔；超過 30 MB 時留成 CSV。
 - 某一筆的連結（`place.ts` 的 `linkTo`）：`#資料庫/表格?row=主鍵`，看不看得到由對方的權限決定。
 - 固定的欄位（`Grid.tsx` 的 `frozenTo`）：第二欄是代表名稱時，連同第一欄一起留住。
@@ -48,12 +53,19 @@
 - 貼上沒有標題的清單（`match.ts` 的 `matchFields`）：有一欄從內容認得出來時，兩旁的欄位照表格的順序對上。
 - 日期時間（`ValueInput.tsx` 的 `parseDateTime`）：直接打字，一律 24 小時制，也看得懂「12/1 下午3點」。
 - 還能幫你（`gains.ts` 的 `gainsOf`）：依欄位列出還沒用過的好處，顯示在表格上方、欄位的選單，以及剛新增欄位時的訊息；`KIND_GIVES` 是新增欄位時的說明。新增檢視或功能時在這裡加一項。關掉後記在那個瀏覽器。
+- 送到 Teams（`server/teams.ts`、`TeamsDialog.tsx`）：每分鐘看一次哪些提醒輪到了，用管理者的帳號查詢，送到 Teams「工作流程」給的網址。頻道裡的人不一定有權限，所以只有管理者能設定；設定後，別人也不能改那個檢視的條件。網址加密保存，只接受 Microsoft 的網域。伺服器要能連到外部網路。還沒用真的 Teams 試過。
+- 定期確認（`tabloom.checks`、`CheckDialog.tsx`）：每張表一筆約定。負責的人離開後自動換管理者負責。到期由畫面依上次確認的時間計算，不另外排程。
+- 請每個人確認自己的資料（`server/asks.ts`、`AskDialog.tsx`）：用「人員」或名稱是 email 的文字欄位找到本人（`canBeAsked`）。只能看的人寫下哪裡不對，存在 `tabloom.answers`，不會改到資料；能改的人直接改，存好就算確認過。每張表同時只有一次，重新開始會清掉上一次的回覆。不用登入就能回覆的連結屬於對外公開，要先問使用者。
 - 使用狀況（`shared/usage.ts` 列出統計的項目、`server/usage.ts`、`web/src/usage.ts`）：畫面只回報打開與停留，完成與失敗由伺服器依請求自己數（`DONE`）。使用者編號只在記憶體裡停留到寫入為止，存下來的只有每天、哪一類使用者、哪個功能、幾次。對話框加上 `use` 就會統計打開的次數。
 - 站內說明（`Help.tsx`）：依權限只列做得到的事，步驟旁的按鈕用 `data-guide` 找到畫面上的位置並標出來。新增或改名功能時一起改這裡，`ux/paths.test.ts` 會用三種身分、電腦與手機檢查每一項都指得到。選單用 `MenuItem`，名稱說不清楚的加一行說明。範例是編好的一份清單（`PasteView.tsx` 的 `EXAMPLE`），走一般的貼上流程建立新表，沒有另外的伺服器程式。
 
 - 問問看（`server/ask.ts`、`Ask.tsx`）：問題只會轉成一般的篩選條件（`Condition`），再走 `listRows`，所以權限、資料列限制都和平常的查詢相同，答案也不會是編的。轉換的方法有兩種，結果的形狀相同：內建的規則（`readQuestion`），以及設定 `AI_*` 時的模型（`askModel`，只送名稱、不送資料，回覆要經過 `checkModel`）。沒有用到的內容一定要放進 `unsure` 讓人看到，新增規則時不能悄悄略過。模擬的情境與業務會問的問題在 `ux/products.ts`，改規則時先在那裡加問題。條件 `oneOf`（是其中一個）的值用頓號隔開。
 
 - 圖表（`Chart.tsx`，伺服器是 `rows.ts` 的 `chart()`）：自己畫 SVG，沒有圖表套件。伺服器只回傳每一格的筆數與數字；點圖上的一塊時用 `picks` 查那些資料，條件由伺服器組成，所以時區與空白都和畫圖時一致。日期的每一格用使用者的時區切。
+- 報告（`Overview.tsx`，種類是 `overview`）：內容存在檢視設定的 `tiles`，每一塊只記表格、檢視的編號與要算什麼，打開時才讀資料，所以每個人看到的都受自己的權限限制。存檔時由 `app.ts` 的 `keepUnseen` 留住這個人看不到的那幾塊。表格或欄位改名、刪除時由 `meta.ts` 的 `#eachTile` 一起改。列印要等每一塊都讀完（`data-printing`、`data-print`）。
+- 時間範圍（條件 `during`，`shared/types.ts` 的 `PERIODS` 與 `periodRange`）：「這個月」「上個星期」這類條件，今天是哪一天由瀏覽器告訴伺服器。報告的數字用 `during` 只算一段時間，再用前一段的日期查一次來比較。問問看內建的規則還沒用到它。
+- 印出畫面（`printing.ts`）：先換成紙的寬度、等圖片與清單讀完再列印。`layouts.ts` 有寫 `paper` 的檢視才有列印按鈕。
+- 時間軸（`Timeline.tsx`）與圖庫（`Gallery.tsx`）：和看板、日曆一樣登記在 `layouts.ts`。拖曳的共用程式在 `track.ts`。圖庫的圖片由瀏覽器直接向網址讀取，伺服器不經手。
 - 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
 - 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 
@@ -63,11 +75,14 @@
 - 正式站（`deploy/`，說明在 [deploy.md](deploy.md)）：一台 VM，用 `tabloom` 指令管理。備份是整個資料庫伺服器的檔案（`pg_basebackup`），不是匯出 SQL：修改紀錄、救回資料與 `tabloom.managers` 都用 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。所以搬到外部的 `move` 要另外換編號，新增用到編號的設定時也要改那裡。`deploy/test.sh` 在自動檢查裡實際走過全部流程，還沒在公司的 VM 上安裝過。
 
 - 速度（`load/`）：`load/setup.ts` 經由 API 建立 10 萬筆的設備表與 50 位同事，`npm run load` 模擬大家同時使用並核對改過的內容，`load/one.ts` 看單一操作要多久。標準是 95% 的操作在 1 秒內、沒有錯誤。只能對用完即丟的環境執行。比對文字用 `rows.ts` 的 `hasText`，不要直接用 `ilike`（10 萬筆時慢 7 倍以上）；連結的名稱用 `textMatches` 先找出對方是哪幾筆，不要每一筆各查一次。
+- 列出資料（`rows.ts` 的 `page`）先在裡層排序、切出一頁，外層才組出每一欄；每筆要另外查的內容不要放進裡層。整組共用的名稱用 `groupOrder`，每一組只查一次。
+- 連線數（`server/budget.ts`）：每位同事各用自己的連線，所以每台資料庫伺服器共用一個 60 條的上限。拿連線一律經過 `pool.connect` 或 `pool.query`，不要另外開。
+- `load/backup.sh` 在用完即丟的正式站環境走一次備份與還原，並逐張表比對。
 - 每位同事看得到哪些資料的條件，是設定當時產生的 SQL。這個版本之前設定的仍然正確但比較慢，重新儲存一次就會換成快的寫法。
 
 ## 進行中
 
-正在做「定期確認」與「請當事人更新」（[功能清單](roadmap.md)的「接下來」）。圖表、上色、報告、圖庫與時間軸由另一個分支進行。
+接著用 10 個完整情境（搬進來、維護、查詢、交報告）請多位試用者重測，連續兩輪都要達標。圖表、上色、報告、圖庫與時間軸由另一個分支進行。
 
 ## 接下來
 

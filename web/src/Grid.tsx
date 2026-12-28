@@ -1,10 +1,12 @@
 import type { Gain } from './gains.ts'
+import { canReplace } from './ReplaceDialog.tsx'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { track } from './track.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -44,6 +46,7 @@ interface Props {
   onEditField: (field: Field) => void
   /** 欄位名稱的選單。 */
   onSort: (field: Field, desc: boolean) => void
+  onReplace: ((field: Field) => void) | null
   onFilter: (field: Field) => void
   onGroup: (field: Field) => void
   onHide: (field: Field) => void
@@ -74,7 +77,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
+export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
   const { rows } = page
   const paintRow = usePaint(table)
   const [sel, setSel] = useState<Pos | null>(null)
@@ -289,15 +292,6 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
   const moved = useRef(false)
 
-  /** 按住後跟著指標移動，放開時結束。按 Esc 或被系統中斷就取消。 */
-  const track = (onMove: (e: PointerEvent) => void, onEnd: (done: boolean) => void) => {
-    const stop = new AbortController()
-    const end = (done: boolean) => () => { stop.abort(); onEnd(done) }
-    addEventListener('pointermove', onMove, { signal: stop.signal })
-    addEventListener('pointerup', end(true), { signal: stop.signal })
-    addEventListener('pointercancel', end(false), { signal: stop.signal })
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') end(false)() }, { signal: stop.signal })
-  }
   const setWidth = (f: Field, width: number) => onArrange({ widths: { ...arrangement.widths, [f.name]: Math.max(60, Math.min(1200, Math.round(width))) } })
   const startResize = (e: React.PointerEvent, f: Field) => {
     e.preventDefault()
@@ -531,6 +525,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
             {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
+            {onReplace && canReplace(f) && item('把某個內容換成另一個', onReplace)}
             {gains.filter((g) => g.field === f.name && g.action.type !== 'group' && g.action.type !== 'rules').map((g) => <Fragment key={g.text}>{item(g.text, () => onGain(g))}</Fragment>)}
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
             {onMark && item('依條件上色', onMark)}

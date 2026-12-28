@@ -1,27 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CellValue, Field, Row, Sort } from '../../shared/types.ts'
+import type { CellValue, Field, Row, Sort, Table } from '../../shared/types.ts'
 import { display, rowTitle } from './format.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
+import { ENDS, STARTS } from './names.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 
 /** 伺服器一次最多給的筆數。 */
 const MAX = 500
-const PER_DAY = 3
+const PER_DAY = 4
 const STEP = 50
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
 const pad = (n: number, width = 2) => String(n).padStart(width, '0')
 /** 本地時間的日期，格式和 PostgreSQL 的 date 相同。 */
-const dayKey = (d: Date) => `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-const parseDay = (key: string) => {
+export const dayKey = (d: Date) => `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+export const parseDay = (key: string) => {
   const [y, m, d] = key.split('-').map(Number) as [number, number, number]
   return new Date(y, m - 1, d)
 }
-const slashed = (key: string) => key.replaceAll('-', '/')
-const plusDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)
+export const slashed = (key: string) => key.replaceAll('-', '/')
+export const plusDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)
 const plusMonths = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth() + n, 1)
 
-function rowDay(by: Field, row: Row): string | null {
+export function rowDay(by: Field, row: Row): string | null {
   const v = row.values[by.name]
   if (v === null || v === undefined) return null
   if (by.kind === 'date') return String(v)
@@ -30,7 +31,7 @@ function rowDay(by: Field, row: Row): string | null {
 }
 
 /** 改到某一天要寫入的值。日期時間只換日期，保留原本的時刻；沒有時刻就用早上九點。 */
-function onDay(by: Field, day: string, was: CellValue = null): CellValue {
+export function onDay(by: Field, day: string, was: CellValue = null): CellValue {
   if (by.kind === 'date') return day
   const d = parseDay(day)
   const old = new Date(String(was ?? ''))
@@ -41,6 +42,9 @@ function onDay(by: Field, day: string, was: CellValue = null): CellValue {
 
 /** 某一天開始的時刻，當作篩選的界線。 */
 const boundary = (by: Field, d: Date) => (by.kind === 'date' ? dayKey(d) : d.toISOString())
+
+/** 「開始日」有對應的「結束日」時，中間的每一天也要看得到。 */
+const endOf = (table: Table, by: Field) => (STARTS.test(by.name) && !ENDS.test(by.name) ? table.fields.find((f) => f.kind === by.kind && f !== by && ENDS.test(f.name)) : undefined)
 
 interface Dragging { row: Row; from: string | null }
 interface DragProps { dragged: Dragging | null; onDrag: ((d: Dragging | null) => void) | null; onDrop: (to: string | null) => void }
@@ -103,6 +107,9 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
   // 筆數超過上限時，先依日期排序，少掉的才會集中在最後幾天。
   const { page, error } = useRows(table, sortedBy(query, { field: by.name, desc: false }),
     [{ field: by.name, op: 'gte', value: from }, { field: by.name, op: 'lt', value: to }], MAX)
+  // 上個月開始、這個月還沒結束的。
+  const end = endOf(table, by)
+  const { page: earlier } = useRows(table, query, end ? [{ field: by.name, op: 'lt', value: from }, { field: end.name, op: 'gte', value: from }] : [], MAX, undefined, undefined, !end)
   const [open, setOpen] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
   useEffect(() => { if (page?.total) opening.current = false }, [page])
@@ -111,13 +118,18 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
     const day = rowDay(by, row)
     byDay.set(day, [...byDay.get(day) ?? [], row])
   }
+  const during = new Map<string, Row[]>()
+  if (end) for (const row of [...earlier?.rows ?? [], ...page?.rows ?? []]) {
+    const first = rowDay(by, row), till = rowDay(end, row)
+    if (first && till) for (const d of days.map(dayKey)) if (d > first && d <= till) during.set(d, [...during.get(d) ?? [], row])
+  }
   const today = dayKey(new Date())
   const last = page?.rows.at(-1)
 
   return (
     <>
       {error && <p className="error" role="alert">{error}</p>}
-      {page?.total === 0 && <Nearest {...props} opening={opening} from={from} to={to} onGo={onGo} />}
+      {page?.total === 0 && !earlier?.total && <Nearest {...props} opening={opening} from={from} to={to} onGo={onGo} />}
       {page && last && page.total > page.rows.length && (
         <p className="notice warn">這個月有 {page.total.toLocaleString()} 筆，只顯示到 {slashed(rowDay(by, last)!)} 為止的前 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>
       )}
@@ -125,7 +137,8 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
       <ol className="days">
         {days.map((date) => {
           const day = dayKey(date)
-          const rows = byDay.get(day) ?? []
+          const starting = byDay.get(day) ?? []
+          const rows = [...during.get(day) ?? [], ...starting]
           const shown = open === day ? rows : rows.slice(0, PER_DAY)
           return (
             <li key={day} aria-label={slashed(day)} aria-current={day === today ? 'date' : undefined}
@@ -139,7 +152,7 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
                   <button className="icon" aria-label={`新增到 ${slashed(day)}`} title="新增到這一天" onClick={() => onAdd({ [by.name]: onDay(by, day) })}>＋</button>
                 )}
               </div>
-              {shown.map((row) => <Entry key={row.id} {...props} row={row} onDrag={onDrag} />)}
+              {shown.map((row) => <Entry key={row.id} {...props} row={row} onDrag={onDrag} end={end} going={!starting.includes(row)} last={!!end && rowDay(end, row) === day} />)}
               {rows.length > PER_DAY && (
                 <button className="link" onClick={() => setOpen(open === day ? null : day)}>{open === day ? '收合' : `還有 ${rows.length - PER_DAY} 筆`}</button>
               )}
@@ -151,7 +164,7 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
   )
 }
 
-const sortedBy = (query: LayoutProps['query'], sort: Sort) =>
+export const sortedBy = (query: LayoutProps['query'], sort: Sort) =>
   ({ ...query, config: { ...query.config, sorts: [sort, ...query.config.sorts.filter((s) => s.field !== sort.field)] } })
 
 /** 這個月是空的時候，帶使用者到最近有資料的日子，才不會以為資料不見了。 */
@@ -175,12 +188,16 @@ function Nearest({ table, by, query, opening, from, to, onGo }: LayoutProps & { 
   )
 }
 
-function Entry({ table, by, fields, row, onOpen, onDrag }: LayoutProps & { row: Row; onDrag: DragProps['onDrag'] }) {
+function Entry({ table, by, fields, row, onOpen, onDrag, end, going, last }: LayoutProps & { row: Row; end?: Field; /** 前幾天就開始了。 */ going?: boolean; last?: boolean; onDrag: DragProps['onDrag'] }) {
   const title = rowTitle(table.labelField, row)
   const more = fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && display(f, row))
   const at = new Date(String(row.values[by.name] ?? ''))
   const time = by.kind === 'datetime' && !Number.isNaN(at.getTime()) ? [`${pad(at.getHours())}:${pad(at.getMinutes())}`] : []
-  const line = [...time, ...more.slice(0, 2).map((f) => display(f, row))].join('・')
+  const till = end && rowDay(end, row)
+  const line = [...time, ...(till ? [`到 ${Number(till.slice(5, 7))}/${Number(till.slice(8))}`] : []), ...more.filter((f) => f !== end).slice(0, 2).map((f) => display(f, row))].join('・')
+  if (going) {
+    return <button className="card entry going" {...tint(cardColor(usePaint(table)(row)))} title={`${title}\n${line}`} onClick={() => onOpen(row)}><span className="ellipsis">{last ? '⇥' : '→'} {[title, ...more.filter((f) => f !== end).slice(0, 1).map((f) => display(f, row))].join('・')}</span></button>
+  }
   return (
     <button className="card entry" {...tint(cardColor(usePaint(table)(row)))} draggable={onDrag !== null} title={[title, ...more.map((f) => `${f.name}：${display(f, row)}`)].join('\n')}
       onClick={() => onOpen(row)} onDragEnd={() => onDrag?.(null)}
@@ -192,7 +209,7 @@ function Entry({ table, by, fields, row, onOpen, onDrag }: LayoutProps & { row: 
 }
 
 /** 還沒填日期的資料，拖到月曆上就排好了。 */
-function Undated({ dragged, onDrag, onDrop, ...props }: LayoutProps & DragProps) {
+export function Undated({ dragged, onDrag, onDrop, ...props }: LayoutProps & DragProps) {
   const { table, by, query } = props
   const [limit, setLimit] = useState(STEP)
   const [over, setOver] = useState(false)

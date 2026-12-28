@@ -1,4 +1,5 @@
-import { OPS, opNeedsValue, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
+import { useState } from 'react'
+import { OPS, opNeedsValue, PERIODS, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { fieldIcon, opLabel } from './format.ts'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -6,13 +7,14 @@ export const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS
 
 /** 天數和日期不能互用，換條件時重新開始。 */
 const changeOp = (f: Filter, op: FilterOp): Filter =>
-  op === 'within' ? { ...f, op, value: '7' } : f.op === 'within' || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
+  op === 'within' ? { ...f, op, value: '7' } : op === 'during' ? { ...f, op, value: '這個月' } : f.op === 'within' || f.op === 'during' || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
 
 /** 一組條件。who 有值時是替別人設定範圍：「是我自己」指的是他，也不能用每天會變的條件。 */
 export function Filters({ text, fields, value: { match, filters }, who, onChange }: {
   text: string; fields: Field[]; value: Condition; who?: string; onChange: (value: Condition) => void
 }) {
   const byName = (name: string) => fields.find((f) => f.name === name)!
+  const [more, setMore] = useState(false)
   const set = (filters: Filter[]) => onChange({ match, filters })
   if (!filters.length) return <FieldChoices text={text} fields={fields} onPick={(f) => set([newFilter(f)])} />
   const last = filters.at(-1)!
@@ -35,8 +37,14 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
           </div>
         )
       })}
+      {blank && !who && OPS[byName(last.field).kind].includes('during') && (
+        <div className="ideas" role="group" aria-label="常用的時間">
+          {['這個星期', '上個星期', '這個月', '上個月', '今年', '去年'].map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p}</button>)}
+        </div>
+      )}
       {blank && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
-      <button type="button" className="link" onClick={() => set([...filters, newFilter(fields[0]!)])}>＋ 再加一個條件</button>
+      <button type="button" className="link" onClick={() => setMore(!more)}>＋ 再加一個條件</button>
+      {more && <FieldChoices text="再看哪個欄位？" fields={fields} onPick={(f) => { setMore(false); set([...filters, newFilter(f)]) }} />}
     </>
   )
 }
@@ -51,9 +59,11 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
         {fields.map((x) => <option key={x.name}>{x.name}</option>)}
       </select>
       <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
-        {OPS[field.kind].filter((op) => !who || (op !== 'within' && op !== 'past')).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
+        {OPS[field.kind].filter((op) => !who || !['within', 'past', 'during'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
-      {opNeedsValue(f.op) ? (
+      {f.op === 'during' ? (
+        <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>{PERIODS.map((p) => <option key={p}>{p}</option>)}</select>
+      ) : opNeedsValue(f.op) ? (
         // 連結是用名稱篩選，所以輸入文字就好。
         <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
           autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
