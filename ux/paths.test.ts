@@ -2604,3 +2604,50 @@ test('設備清冊的報告看全部的金額，不拿購入日期算「這個�
     await world.close()
   }
 })
+
+test('選項或名單改名後，提醒照樣找得到；真的拿掉的，說出少了什麼', { timeout: 30_000 }, async () => {
+  const world = await newWorld({ demo: false })
+  try {
+    await world.call('POST', '/tables', { name: '部門', fields: [{ name: '名稱', kind: 'text' }] })
+    const [sales] = [await world.call('POST', '/tables/部門/rows', { values: { 名稱: '業務部' } }), await world.call('POST', '/tables/部門/rows', { values: { 名稱: '資訊部' } })]
+    await world.call('POST', '/tables', { name: '設備', fields: [{ name: '名稱', kind: 'text' }, { name: '狀態', kind: 'select', options: ['待修', '正常'] }, { name: '部門', kind: 'link', linkTable: '部門' }] })
+    for (const 名稱 of ['投影機', '印表機']) await world.call('POST', '/tables/設備/rows', { values: { 名稱, 狀態: '待修', 部門: sales.id } })
+    const remind = (name: string, field: string, value: string) => world.call('POST', '/tables/設備/views', { kind: 'grid', name, config: { match: 'all', filters: [{ field, op: 'is', value }], sorts: [], hidden: [], remind: true } })
+    await remind('要修的', '狀態', '待修')
+    await remind('業務部的', '部門', '業務部')
+    const page = await world.open(browser)
+    page.setDefaultTimeout(5000)
+    const badge = (name: string) => page.getByRole('region', { name: '提醒' }).getByRole('button', { name }).locator('.badge')
+    await page.locator('.sidebar').getByText('設備', { exact: true }).click()
+    await page.getByRole('columnheader', { name: '狀態' }).getByRole('button').click(); await page.getByText('改名稱、類型或選項').click()
+    await page.locator('dialog input[value="待修"]').fill('等待維修')
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await page.getByRole('gridcell', { name: '等待維修' }).first().waitFor()
+    await expect.poll(() => badge('要修的').textContent()).toBe('2')
+    // 在名單上直接改名，另一張表的提醒不必重新整理就跟著改。
+    await page.locator('.sidebar').getByText('部門', { exact: true }).click()
+    await page.getByRole('columnheader', { name: '狀態' }).waitFor({ state: 'detached' })
+    await page.getByRole('gridcell', { name: '業務部' }).dblclick()
+    await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('業務一部'); await page.keyboard.press('Enter')
+    await page.getByRole('gridcell', { name: '業務一部' }).waitFor()
+    await page.getByRole('region', { name: '提醒' }).getByRole('button', { name: '業務部的' }).click()
+    await page.getByRole('gridcell', { name: '投影機' }).waitFor()
+    expect(await badge('業務部的').textContent()).toBe('2')
+
+    await world.call('PATCH', '/tables/設備/fields/狀態', { options: [{ name: '正常', was: '正常' }] })
+    await world.pool.query(`update 設備 set 狀態 = '正常'`)
+    await page.reload()
+    await page.locator('.views').getByRole('button', { name: '要修的' }).click()
+    await page.getByText('條件裡的「等待維修」已經不在「狀態」的選項裡').waitFor()
+    expect(await page.getByText('現在沒有要處理的').count()).toBe(0)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gone.png` })
+    await page.locator('.sidebar').getByText('要處理的').click()
+    await page.getByText('提醒「要修的」找不到資料').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gone-todo.png` })
+    await page.getByRole('button', { name: '去改條件' }).click()
+    await page.getByRole('button', { name: '改條件' }).click()
+    await page.getByLabel('條件', { exact: false }).first().waitFor()
+  } finally {
+    await world.close()
+  }
+})

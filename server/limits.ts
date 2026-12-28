@@ -4,6 +4,7 @@ import { isBorrowed, type Access, type Field, type Filter, type RowLimit, type T
 import { CELLS_PREFIX, type Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { isPgError, UserError } from './errors.ts'
+import { followFilters } from './meta.ts'
 import { filterSql, Params } from './rows.ts'
 
 // 每位同事看得到哪些資料，由 PostgreSQL 的資料列權限（RLS）執行，連直接連線也繞不過。
@@ -261,10 +262,14 @@ export async function touchesUnseen(manager: Db, mine: Db, all: Catalog, table: 
   return false
 }
 
+/** 連結的「包含」可能同時指好幾個名稱，不能只換成其中一個。 */
+export const followLimit = (cat: Catalog, table: Table, filters: Filter[], field: string, renames: ReadonlyMap<string, string>) =>
+  filters.flatMap((f) => (cat.field(table, field).kind === 'link' && (f.op === 'contains' || f.op === 'notContains') ? [f] : followFilters([f], field, renames)))
+
 /** 選項改名後，條件要的內容也跟著改，否則同事會突然什麼都看不到。 */
 export async function renameLimitValues(tx: pg.PoolClient, cat: Catalog, table: Table, field: string, renames: ReadonlyMap<string, string>) {
   for (const { limit, ...member } of await cat.meta.limits(table.name)) {
-    const filters = limit.filters.map((f): Filter => (f.field === field && renames.has(f.value ?? '') ? { ...f, value: renames.get(f.value!)! } : f))
+    const filters = followLimit(cat, table, limit.filters, field, renames)
     if (JSON.stringify(filters) === JSON.stringify(limit.filters)) continue
     await applyLimit(tx, cat, table, { ...limit, filters }, member)
     await cat.meta.saveLimit(table.name, member.user, { ...limit, filters })
