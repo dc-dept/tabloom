@@ -231,7 +231,7 @@ export function Timeline(props: LayoutProps) {
     // 自動往後排時不會跳過假日，原本不在週末的要說一聲。
     const off = (day: string, by = 0) => [0, 6].includes(plusDays(parseDay(day), by).getDay())
     const weekend = [...extra.values()].filter(({ bar: b, days }) => !off(b.start) && !off(b.end) && (off(b.start, days) || off(b.end, days)))
-    return `，要等它的${listed([...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)))}也跟著往後${weekend.length ? `（${listed(weekend.map((e) => rowTitle(table.labelField, e.bar.row)))}的開始或結束落在週末，不改也沒關係）` : ''}`
+    return `，要等它的${listed([...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)))}也跟著往後${weekend.length ? `（其中${listed(weekend.map((e) => rowTitle(table.labelField, e.bar.row)))}碰到週末）` : ''}`
   }
   /** 還沒等到前面做完就開始的。 */
   const early = bars.flatMap((b) => (b.wrong ? [] : waitsFor(b).filter((p) => p !== b && !p.wrong && b.start < p.end).map((p) => ({ b, p }))))
@@ -519,7 +519,7 @@ export function Timeline(props: LayoutProps) {
                   </div>
                   <div className="time-track" data-draw={canAdd || undefined} onPointerDown={(e) => startDraw(e, l)}
                     // 一天的橫條在手機上只有幾個像素寬，點那一列的任何地方都算。
-                    onClick={phone && l.bars.length === 1 ? (e) => { if (!(e.target as HTMLElement).closest('.time-bar')) showCard(l.bars[0]!.row, { x: e.clientX, y: e.clientY }) } : undefined}>
+                    onClick={phone && l.bars.length === 1 ? (e) => { if (!(e.target as HTMLElement).closest('.time-bar button')) showCard(l.bars[0]!.row, { x: e.clientX, y: e.clientY }) } : undefined}>
                     {drawn?.lane === l.key && <i className="time-drawn" style={{ left: drawn.from * width, width: (drawn.to - drawn.from + 1) * width - 2 }} />}
                     {planStart && l.bars.map((b) => b.was && <i key={`${b.row.id} 原定`} className="time-plan" style={{ left: x(b.was.start), width: (between(b.was.start, b.was.end) + 1) * width - 2, top: (b.level + 1) * (BAR + GAP) - 1 }} />)}
                     {l.clashes.map((c) => <i key={`${c.a.row.id} ${c.b.row.id}`} className="time-clash" style={{ left: x(c.start), width: (between(c.start, c.end) + 1) * width - 2 }} />)}
@@ -541,8 +541,8 @@ export function Timeline(props: LayoutProps) {
                           {(shift.start !== 0 || shift.end !== 0) && <span className="time-name time-moving">{slashed(dayKey(plusDays(parseDay(b.start), shift.start))).slice(5)}{end && ` 到 ${slashed(dayKey(plusDays(parseDay(b.end), shift.end))).slice(5)}`}</span>}
                           {!shift.start && !shift.end && (b.wrong || !wide && lane && l.bars.every((o) => o === b || o.level !== b.level || o.start < b.start || x(o.start) - right > 90))
                             && <span className="time-name" onClick={() => onOpen(b.row)}>{[!wide && lane && title, b.wrong && '⚠ 結束比開始早'].filter(Boolean).join('　')}</span>}
-                          {canMove && canStretch && !b.mark && !b.kids.length && right - left > 28 && <i className="time-grip" data-side="start" onPointerDown={(e) => startDrag(e, b, 'start')} />}
-                          {canStretch && !b.mark && !b.kids.length && <i className="time-grip" data-side="end" data-thin={right - left <= 28 || undefined} onPointerDown={(e) => startDrag(e, b, 'end')} />}
+                          {canMove && canStretch && !phone && !b.mark && !b.kids.length && right - left > 28 && <i className="time-grip" data-side="start" onPointerDown={(e) => startDrag(e, b, 'start')} />}
+                          {canStretch && !phone && !b.mark && !b.kids.length && <i className="time-grip" data-side="end" data-thin={right - left <= 28 || undefined} onPointerDown={(e) => startDrag(e, b, 'end')} />}
                           {canJoin && !b.wrong && <i className="time-join" title="拖到要等這件做完的那一條" onPointerDown={(e) => startJoin(e, b)} />}
                         </div>
                       )

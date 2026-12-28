@@ -77,7 +77,7 @@ export function EditRows({ table, query, picks, name, first, onEdit, onClose }: 
   const label = table.fields.find((f) => f.name === table.labelField && !f.primaryKey)
   return (
     <aside className="pick edit-rows" aria-label={`改「${name}」的資料`}>
-      <header><div><h2>{name}</h2>{page && amount && !isBorrowed(amount) && page.total > 1 && <strong>「{amount.name}」合計 {Number(page.totals[amount.name] ?? 0).toLocaleString()}</strong>}</div><button className="icon" aria-label="關閉" onClick={onClose}>✕</button></header>
+      <header><div><h2>{name}</h2>{page && amount && !isBorrowed(amount) && page.total > 1 && <strong>「{amount.name}」合計 {Number(page.totals[amount.name] ?? 0).toLocaleString()}</strong>}</div><button className="link" aria-label="收起，關閉這份清單" onClick={onClose}>收起</button></header>
       {error && <p className="error" role="alert">{error}</p>}
       <p className="hint">{page ? `「${table.name}」裡的 ${page.total.toLocaleString()} 筆。點一下內容就能改，改完圖會跟著變。` : '讀取中…'}</p>
       {(all.current > 5 || find) && <input type="search" aria-label="找其中一筆" placeholder="找其中一筆" value={find} onChange={(e) => setFind(e.target.value)} />}

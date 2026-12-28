@@ -22,11 +22,13 @@ interface Props {
   fresh?: Fresh
   /** 自己是哪一筆：連到同一張表時不列出來，例如不能要等自己做完。 */
   self?: string
+  /** 挑好幾個時，選單最下面的按鈕直接存起來，不必按「完成」又按「儲存」。 */
+  onFinish?: () => void
   onChange: (value: CellValue, label?: string | null) => void
 }
 
 /** 依欄位類型顯示對應的輸入方式；格子編輯與單筆資料面板共用。 */
-export function ValueInput({ id, field, value, label, autoFocus, fresh, self, onChange }: Props) {
+export function ValueInput({ id, field, value, label, autoFocus, fresh, self, onFinish, onChange }: Props) {
   const text = value === null || value === undefined ? '' : String(value)
   switch (field.kind) {
     case 'longtext':
@@ -49,7 +51,7 @@ export function ValueInput({ id, field, value, label, autoFocus, fresh, self, on
     case 'link':
       return <LinkInput fresh={fresh} self={self} id={id} table={field.linkTable!} field={field.name} value={text} label={label ?? null} autoFocus={autoFocus} onChange={onChange} />
     case 'links':
-      return <LinkInput self={self} id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} multi onChange={onChange} />
+      return <LinkInput self={self} onFinish={onFinish} id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} multi onChange={onChange} />
     default:
       return <input id={id} autoFocus={autoFocus} value={text} onChange={(e) => onChange(e.target.value)} />
   }
@@ -132,8 +134,8 @@ function SelectInput({ id, field, value, autoFocus, multi, onChange }: {
   )
 }
 
-function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, self, onChange }: {
-  fresh?: Fresh; self?: string
+function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, self, onFinish, onChange }: {
+  fresh?: Fresh; self?: string; onFinish?: () => void
   id?: string; table: string; /** 只能挑一筆時才有。 */ field?: string; value: string; label: string | null; autoFocus?: boolean
   /** 可以挑好幾筆；編號與名稱都用換行隔開，順序相同。 */
   multi?: boolean
@@ -184,7 +186,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
     }
     const isPicked = (c: Choice) => picked.some((p) => p.id === c.id)
     return (
-      <Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
+      <Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" onFinish={onFinish} text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
         onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={none} clear={value ? '清除' : null} create={createWith((c) => save([...picked, c]))}
         onPick={(c) => save(!c ? [] : isPicked(c) ? picked.filter((p) => p.id !== c.id) : [...picked, c])} />
     )
@@ -197,7 +199,8 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
 }
 
 /** 可以打字搜尋的下拉選單。 */
-function Picker({ id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, createFirst, onSearch, onOpen, onPick }: {
+function Picker({ id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, createFirst, onFinish, onSearch, onOpen, onPick }: {
+  onFinish?: () => void
   /** 先反白「新增」，免得順手按 Enter 挑到只是名字有點像的。 */
   createFirst?: boolean
   id?: string; autoFocus?: boolean; placeholder: string; text: string; search: string; hint?: string
@@ -252,7 +255,7 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
           {hint && !search && items.length > 0 && <li className="hint">{hint}</li>}
           {/* 放在最後面：打開選單就按，不會不小心清成空白。 */}
           {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
-          {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => (document.activeElement as HTMLElement).blur()}>完成</button></li>}
+          {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => { (document.activeElement as HTMLElement).blur(); onFinish?.() }}>{onFinish ? '儲存' : '完成'}</button></li>}
           {note && !search && <li className="note create" onClick={note.run}>{note.text}</li>}
           {choices && !items.length && empty && !create && <li className="hint">{empty}</li>}
         </ul>

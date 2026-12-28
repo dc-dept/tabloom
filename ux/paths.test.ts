@@ -2029,9 +2029,16 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
       expect(await page.locator('.choices li', { hasText: name }).count()).toBe(0)
       const finish = (await page.locator('.choices .finish button.primary').boundingBox())!
       expect(finish.y).toBeGreaterThan(0); expect(finish.y + finish.height).toBeLessThanOrEqual(page.viewportSize()!.height)
-      await page.locator('.choices .finish button.primary').click()
-      await page.locator('.bar-card').getByRole('button', { name: '關閉' }).click()
+      if (name !== '打包') { await page.keyboard.press('Escape'); await page.locator('.bar-card').waitFor({ state: 'detached' }); continue }
+      // 選好就按「儲存」，不必先按「完成」。
+      await page.locator('.choices li', { hasText: '簽約' }).click()
+      await page.locator('.choices .finish').getByRole('button', { name: '儲存' }).click()
+      await page.locator('.bar-card').waitFor({ state: 'detached' })
     }
+    // 兩天的長條只有幾個像素寬，點到邊緣也要打開，不能變成拉長短。
+    const bar = (await page.locator('.time-bar').last().boundingBox())!
+    await page.touchscreen.tap(bar.x + bar.width + 3, bar.y + bar.height / 2)
+    await page.locator('.bar-card').waitFor()
   } finally {
     await page.context().close()
     await world.close()
