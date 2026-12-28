@@ -165,3 +165,23 @@ add('貼上：重複的欄位名稱', 'contacts', {}, [m.repeatHead(3)], 'paste'
 // ---- 沒有欄位名稱 ----
 add('沒有欄位名稱', 'expenses', {}, [m.custom((s) => { s.rows.shift(); s.top = 0; s.want.header = s.want.header.map((_, i) => `欄位 ${i + 1}`) })])
 add('沒有欄位名稱，有標題', 'contacts', {}, [m.custom((s) => { s.rows.shift(); s.top = 0; s.want.header = s.want.header.map((_, i) => `欄位 ${i + 1}`); s.want.kinds[2] = 'number'; s.rows.unshift(['業務與總務名單']); s.extras.push('業務與總務名單') })])
+
+// ---- 沒看過程式的人寫的檔案裡，第一輪讀錯的亂法 ----
+const before = (...rows: Sheet['rows']): Mess => (s) => { s.rows.unshift(...rows); s.top += rows.length; s.extras.push(...rows.flat().filter((c) => c !== null).map(String)) }
+const after = (row: number, ...cells: (string | number | null)[]): Mess => (s) => { s.rows.splice(s.top + row, 0, cells); s.extras.push(...cells.filter((c) => c !== null).map(String)) }
+add('上面一列是「名稱：內容」', 'expenses', {}, [before(['保管人：', '黃詩涵', null, '撥補額度：', 20000])])
+add('上面兩列資訊，填得比欄位名稱少', 'stock', {}, [m.twoRowHead({ 存量: ['庫存量', '安全存量'] }), before(['品項：', '零件'], ['期初庫存', 100])])
+add('上面有資訊又空一列', 'issues', {}, [before(['會議日期：2026/8/20', '紀錄：', '黃詩涵'], [])])
+add('CSV 前面有參數列', 'training', {}, [before(['報表名稱', '課程清單'], ['機台', 'W-03'], [])], 'csv')
+add('日期與星期兩列欄位名稱', 'budget', {}, [m.custom((s) => {
+  s.rows[0] = ['科目', '負責單位', 1, 2, 3, 4, 5, 6]; s.rows.splice(1, 0, [null, null, '一', '二', '三', '四', '五', '六']); s.top++
+  s.merges.push('A1:A2', 'B1:B2'); s.want.header = ['科目', '負責單位', '1 一', '2 二', '3 三', '4 四', '5 五', '6 六']
+})])
+add('最後有平均與最高', 'budget', {}, [m.foot([null, '平均', 6750, 10800, 7800, 15550, 7175, 10500], [null, '最高', 15800, 20000, 17600, 35000, 18050, 14900])])
+add('小計寫成「總務部 計」', 'contacts', {}, [m.custom((s) => s.rows.push(['總務部 計', null, 5]))])
+add('每頁有頁碼與欄位名稱', 'contacts', {}, [m.repeatHead(3), after(3, null, null, '第 1 頁'), m.foot([null, null, '第 2 頁'])])
+add('中間插了一句說明', 'expenses', { 日期: 'roc' }, [after(3, '以下為二月以後補登')])
+add('最後一句說明，沒有空一列', 'equipment', {}, [m.foot(['★為重點設備'])])
+add('間隔欄加上簽章', 'vehicles', {}, [m.spacer('里程'), m.foot(['以上車輛點交無誤'], ['簽章：'])])
+add('日期帶著 00:00:00', 'expenses', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { s.rows[s.top + i]![0] = `${r[0]} 00:00:00` }) })], 'csv')
+add('日期有幾格是序號數字', 'equipment', { 購入日期: ['date', 'serial', 'roc'] }, [])

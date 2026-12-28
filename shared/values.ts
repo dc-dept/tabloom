@@ -49,6 +49,8 @@ function readDay(text: string, { dayFirst, sure }: DateOptions): string | null {
   if ((m = NAMED[0]!.exec(s))) return ymd(Number(m[3]), month(m[1]!), Number(m[2]))
   if ((m = NAMED[1]!.exec(s))) return ymd(Number(m[3]), month(m[2]!), Number(m[1]))
   if (!sure) return null
+  // 沒有套用日期格式時，Excel 只留下從 1900 年起算的天數。
+  if (/^[2-7]\d{4}$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Number(s) * 86400000).toISOString().slice(0, 10)
   if ((m = /^((?:19|20)\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]), Number(m[2]), Number(m[3]))
   if ((m = /^(0?[4-9]\d|1\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]) + 1911, Number(m[2]), Number(m[3]))
   return null
@@ -88,7 +90,7 @@ export const yearLast = (v: string) => YEAR_LAST.test(plain(v).split(' ')[0]!)
 // ---- 數字 ----
 
 /** 只收數量的單位；3 樓、5 號這類是名稱，不是數字。 */
-const UNIT = /^(台|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人|位|名|次|筆|天|日|小時|分鐘|分|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
+const UNIT = /^(台|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人|位|名|次|筆|天|日|小時|分鐘|分|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
 const TIMES: Record<string, number> = { 萬: 4, 萬元: 4, 千元: 3, 億: 8, 億元: 8 }
 export interface Amount { value: string; /** 寫在數字旁邊、不會留下的字。 */ unit: string; /** 外幣不能和台幣加在一起。 */ money: string }
 
@@ -109,7 +111,9 @@ export function readNumber(value: string): Amount | null {
   const m = /^([-△▲+]?)\s*(nt\$|ntd|twd|us\$|usd|rmb|cny|jpy|eur|hk\$|[$¥€£])?\s*([-△▲]?)\s*(\d+|\d{1,3}(?:,\d{3})+)(\.\d+)?\s*(\.?-)?\s*(%|[^\d\s%.,-][^\d%]*)?$/i.exec(s)
   if (!m) return null
   const [, before, money = '', after, whole, part = '', tail, unit = ''] = m
-  if (unit && unit !== '%' && !UNIT.test(unit)) return null
+  if (unit && unit !== '%' && unit !== '年' && !UNIT.test(unit)) return null
+  // 耐用 5 年是數量，113 年是年份。
+  if (unit === '年' && Number(whole) >= 100) return null
   if (/^0\d/.test(whole!)) return null
   if (before === '+' && !money && !unit) return null
   if (/[-△▲]/.test(before! + after!) || tail === '-') minus = !minus
