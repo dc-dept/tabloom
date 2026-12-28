@@ -52,7 +52,7 @@ function checkOptions(raw: string[]) {
 }
 
 /** 帶出來與統計的欄位只存在設定資料庫，PostgreSQL 不會檢查能不能改。 */
-function checkCanAlter(table: Table) {
+export function checkCanAlter(table: Table) {
   if (!table.can.alter) throw new UserError('只有建立這張表的人可以調整欄位。', 403)
 }
 
@@ -79,12 +79,16 @@ export function checkFree(table: Table, name: string) {
 
 export async function renameField(db: Db, cat: Catalog, table: Table, field: Field, name: string) {
   checkFree(table, name)
-  if (!field.via && !field.cell) await db.query(`alter table ${cat.ref(table)} rename column ${quote(field.name)} to ${quote(name)}`)
+  if (!field.via && !isBorrowed(field)) await db.query(`alter table ${cat.ref(table)} rename column ${quote(field.name)} to ${quote(name)}`)
   await cat.meta.renameField(table.name, field.name, name)
   const now = (n: string) => (n === field.name ? name : n)
   await cat.meta.renameCells((c) => (c.table === table.name && [c.link, c.by, c.value].includes(field.name) ? { ...c, link: now(c.link), by: now(c.by), value: now(c.value) } : c))
   for (const { table: source, field: shown } of lookupsOf(cat, table, field)) {
     await cat.meta.saveComputed(source.name, shown.name, { kind: 'lookup', options: { ...shown.lookup!, field: name } })
+    // 名稱照來源的，跟著改；已經有人用時，加上是從哪個連結來的。
+    const { link } = shown.lookup!
+    const next = [name, `${link}的${name}`].find((n) => Buffer.byteLength(n) <= 63 && !source.fields.some((f) => f.name === n))
+    if (next && [field.name, `${link}的${field.name}`].includes(shown.name)) await renameField(db, cat, source, { ...shown, lookup: { ...shown.lookup!, field: name } }, next)
   }
   for (const { table: owner, name: shown, options: { total, link, during } } of rollupsOf(cat, table, field)) {
     await cat.meta.saveComputed(owner, shown, { kind: 'rollup', options: {
@@ -134,6 +138,12 @@ export async function saveRollup(cat: Catalog, table: Table, was: Field | null, 
 export const lookupsOf = (cat: Catalog, table: Table, field: Field) => cat.incomingLinks(table.name).flatMap(({ table: source, field: link }) =>
   source.fields.filter((f) => f.lookup?.link === link.name && f.lookup.field === field.name).map((f) => ({ table: source, field: f })))
 
+/** 別的表帶出這個欄位（例如單價），又拿去計算時，刪掉或換類型就算不出來了。 */
+function checkUnusedElsewhere(cat: Catalog, table: Table, field: Field) {
+  for (const f of table.fields) if (f.lookup?.link === field.name) checkUnused(table, f.name)
+  for (const l of lookupsOf(cat, table, field)) checkUnused(l.table, l.field.name)
+}
+
 async function forgetBorrowed(cat: Catalog, table: string, name: string) {
   await cat.meta.saveField(table, name, 'text')
   await cat.meta.rewriteViews(table, name, null)
@@ -145,6 +155,7 @@ export async function setLookups(cat: Catalog, table: Table, link: Field, fields
   if (link.kind !== 'link') throw new UserError(`「${link.name}」不是連結欄位。`)
   const target = cat.table(link.linkTable!)
   const shown = table.fields.filter((f) => f.lookup?.link === link.name)
+  for (const f of shown) if (!fields.includes(f.lookup!.field)) checkUnused(table, f.name)
   for (const f of shown) if (!fields.includes(f.lookup!.field)) await forgetBorrowed(cat, table.name, f.name)
   const taken = new Set(table.fields.filter((f) => !shown.includes(f) || fields.includes(f.lookup!.field)).map((f) => f.name))
   for (const field of new Set(fields)) {
@@ -237,6 +248,8 @@ async function linkToMany(db: Db, cat: Catalog, table: Table, field: Field) {
   const rule = table.rules.find((r) => ruleFields(r).includes(field.name))
   if (rule) throw new UserError(`這個欄位有一條規則：${ruleText(rule)}。請先到「避免重複或撞期」移除，再改成挑好幾筆。`, 409)
   await checkUnlimited(cat, table, field.name)
+  // 對方有好幾筆時，帶出來的內容不知道是哪一筆的。
+  for (const f of table.fields) if (f.lookup?.link === field.name) checkUnused(table, f.name)
   const ref = cat.ref(table)
   await db.query(`lock table ${ref} in access exclusive mode`)
   // 記下原本那一欄的編號，之前刪除的資料與修改紀錄才接得回來。
@@ -245,7 +258,6 @@ async function linkToMany(db: Db, cat: Catalog, table: Table, field: Field) {
   if (field.note) await setNote(db, cat, via, null, field.note)
   await db.query(`insert into ${cat.ref(via)} select ${quote(table.primaryKey!)}, ${quote(field.name)} from ${ref} where ${quote(field.name)} is not null`)
   await db.query(`alter table ${ref} drop column ${quote(field.name)}`)
-  // 對方有好幾筆時，帶出來的內容不知道是哪一筆的。
   for (const f of table.fields) if (f.lookup?.link === field.name) await forgetBorrowed(cat, table.name, f.name)
   // 新的欄位會排到最後，所以記下原本的順序。
   if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
@@ -306,9 +318,11 @@ export async function dropField(db: Db, cat: Catalog, table: Table, field: Field
   if (field.primaryKey) throw new UserError('主鍵用來辨識每一筆資料，不能刪除。')
   if (isBorrowed(field)) {
     checkCanAlter(table)
+    checkUnused(table, field.name)
     return forgetBorrowed(cat, table.name, field.name)
   }
   checkUnused(table, field.name)
+  checkUnusedElsewhere(cat, table, field)
   checkNoCells(cat, table, field)
   await checkUnlimited(cat, table, field.name)
   await db.query(field.via ? `drop table ${cat.ref(field.via.table)}` : `alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
@@ -395,6 +409,7 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
     checkConversion(table, field, kind)
     if (cat.cellsIn(table.name).some(({ cell }) => [cell.link, cell.by].includes(field.name))) checkNoCells(cat, table, field)
     checkUnused(table, field.name)
+    checkUnusedElsewhere(cat, table, field)
     await checkUnlimited(cat, table, field.name)
     const to = kind as Exclude<EditableKind, 'link' | 'links'>
     // 先鎖表再預檢，確保檢查過的資料就是要轉換的資料。

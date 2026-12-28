@@ -1,6 +1,6 @@
 // 沒有 Tab 的文字：LINE 訊息、信件、PDF、Markdown、舊系統的報表。找出清單在哪幾行、每一行怎麼分欄；不需要 AI。
 import { parseCsv, guessKind } from './csv.ts'
-import { readDate } from './values.ts'
+import { readDate, readNumber } from './values.ts'
 import { byPosition, FIELD, labelLike, RULE, type Note } from './tidy.ts'
 
 interface Lines {
@@ -171,6 +171,35 @@ const CUTS: { by: string; cut: (l: string) => string[]; mixed?: boolean; strict?
 /** 像不像一列欄位名稱：每一格都很短、沒有數字。 */
 const columnsLike = (cells: string[]) => cells.every((c) => labelLike(c) && !/\d/.test(c) && c.length < 7) && !cells.some((c) => /[表單錄冊]$/.test(c))
 
+/** 少寫一格的那一行，空的是哪一欄：看每一格像哪一欄的內容。看不出來是 null。 */
+function gapOf(row: string[], columns: string[][], optional: boolean): { gap: number; sure: boolean } | null {
+  const amount = (v: string) => { const n = readNumber(v.replace(/^[x×*＊]\s*(?=\d+$)/i, '')); return n && Number(n.value) }
+  const looks = columns.map((c) => {
+    const numbers = c.map(amount), kind = c.length && numbers.every((n) => n !== null) ? 'number' : c.length && c.every((v) => readDate(v)) ? 'date' : 'text'
+    const sizes = numbers.map((n) => Math.abs(n ?? 0)).filter(Boolean)
+    return { kind, low: Math.min(...sizes) / 5, high: Math.max(...sizes) * 5, comma: c.every((v) => /[,$＄]/.test(v)), plain: !c.some((v) => /[,$＄]/.test(v)), seen: new Set(c) }
+  })
+  const fits = (v: string, i: number, close: boolean) => {
+    const { kind, low, high, comma, plain, seen } = looks[i]!, n = amount(v)
+    if (kind === 'number') return n !== null && (!close || Math.abs(n) >= low && Math.abs(n) <= high && !(plain && /[,$＄]/.test(v)) && !(comma && Math.abs(n) > 999 && !/[,$＄]/.test(v)))
+    if (kind === 'date') return !!readDate(v)
+    // 別的欄位一再出現的「葷」，放在這一欄就不像。
+    return !close || seen.has(v) || n === null && !readDate(v) && !looks.some((l) => l !== looks[i] && l.seen.has(v))
+  }
+  for (const close of [true, false]) {
+    const gaps = columns.flatMap((_, g) => (row.every((v, k) => fits(v, k < g ? k : k + 1, close)) ? [g] : []))
+    if (gaps.length === 1) return { gap: gaps[0]!, sure: close && gaps[0] === columns.length - 1 }
+    // 「小安 雞腿飯」：最後面的備註有的寫、有的沒寫。
+    if (gaps.length) return optional && gaps.includes(columns.length - 1) || looks.slice(gaps[0]).every((l) => l.kind === 'text') && gaps.includes(columns.length - 1) ? { gap: columns.length - 1, sure: false } : null
+  }
+  return null
+}
+
+const shortNotes = (short: string[], unclear: string[]): Note[] => [
+  ...unclear.length ? [{ text: '這幾行少了格子，看不出少的是哪一欄，沒有放進來', cells: unclear }] : [],
+  ...short.length ? [{ text: '這幾行少一格，已經依內容放到比較像的欄位，請對一下', cells: short }] : [],
+]
+
 /** 每一行用同一種寫法分成同樣幾格。 */
 function delimited(lines: string[]): Lines | null {
   // 「🚌 第一車」「✨嬰兒推車」前面的圖案只是裝飾。
@@ -261,16 +290,28 @@ function delimited(lines: string[]): Lines | null {
       const above = own ? [up] : []
       const heads = [...above, ...between]
       let named = false
-      // 「x5」是 5 個。
-      for (let c = 0; c < width; c++) if (full.every((r) => !r[c] || /^[x×*＊]\s*\d+$/i.test(r[c]!))) for (const r of full) if (r[c]) r[c] = r[c]!.replace(/^\D+/, '')
       const outer = raw.filter((l, i) => l && (i < first && !above.includes(i) || i > last)), before = plain.slice(0, above[0] ?? first).filter(Boolean)
-      let records = full.map((r) => Array.from({ length: width }, (_, c) => r[c] ?? ''))
+      // 少一格的那幾行，直接往左靠會把金額放進數量。
+      const whole = full.filter((r, k) => r.length === width && (k || full.length < 4)), short: string[] = [], unclear: number[] = []
+      const profile = Array.from({ length: width }, (_, c) => whole.map((r) => r[c]!).filter(Boolean))
+      const records0 = full.map((r, k) => {
+        if (r.length === width) return r
+        const found = r.length === width - 1 ? gapOf(r, profile, sizes.length > 1) : null
+        if (!found) { unclear.push(k); return r }
+        if (!found.sure) short.push(plain[at[k]!]!)
+        return r.toSpliced(found.gap, 0, '')
+      })
+      const told = shortNotes(short, unclear.map((k) => plain[at[k]!]!))
+      let records = records0.filter((_, k) => !unclear.includes(k))
+      const lines = at.filter((_, k) => !unclear.includes(k))
+      // 「x5」是 5 個。
+      for (let c = 0; c < width; c++) if (records.every((r) => !r[c] || /^[x×*＊]\s*\d+$/i.test(r[c]!))) for (const r of records) if (r[c]) r[c] = r[c]!.replace(/^\D+/, '')
       if (heads.length) {
         const texts = heads.map((i) => plain[i]!.replace(/^#+\s*/, '').replace(DECOR, '').replace(/^【(.+)】$/, '$1').replace(/^[◆■●▪★☆◎▲▼※]\s*/, '').replace(/[：:]$/, '')), key = KEYED.exec(texts[0]!)?.[1], same = !!key && texts.every((v) => KEYED.exec(v)?.[1] === key)
         const groupOf = (i: number) => { const k = heads.findLastIndex((h) => h < i); return k < 0 ? '' : same ? KEYED.exec(texts[k]!)![2]! : texts[k]! }
         const headed = at[0]! < heads[0]!
         const header = [same ? key : '分組', ...headed ? records[0]! : records[0]!.map((_, c) => `欄位 ${c + 2}`)]
-        records = [header, ...records.map((r, k) => [groupOf(at[k]!), ...r]).slice(headed ? 1 : 0)]
+        records = [header, ...records.map((r, k) => [groupOf(lines[k]!), ...r]).slice(headed ? 1 : 0)]
       }
       // 「業績51,481 來客249」：名稱寫在每一格裡。
       if (!heads.length && records.length > 2) {
@@ -281,7 +322,7 @@ function delimited(lines: string[]): Lines | null {
       const unnamed = !names && (all2 && marked[at[0]!] || columns.some((c, i) => c.length > 1 && /\d/.test(full[0]![i] ?? '') && c.every((v) => /\d/.test(v))))
       best = { score, result: { rows: records, title: titleIn(before), ...heads.length || named ? { headed: true } : unnamed && { headed: false }, notes: [
         { text: `每一行已經用${by}分成 ${width} 欄。`, guess: 'split', undo: '不要分欄' },
-        ...bare !== plain ? [{ text: '每一行最前面的編號或符號沒有放進資料。' }] : [], ...outside(outer),
+        ...told, ...bare !== plain ? [{ text: '每一行最前面的編號或符號沒有放進資料。' }] : [], ...outside(outer),
       ] } }
       }
     }
@@ -344,7 +385,19 @@ function aligned(lines: string[]): Lines | null {
     const groups = cells.filter((c) => c.length === 1 && !RULE.test(c[0]!))
     // 組名夾在中間、又沒有欄位名稱時，由 delimited 補上組名那一欄。
     if (groups.length > 1 && cells.every((c) => c.length === size || c.length === 1) && groups.every((g) => KEYED.exec(g[0]!)?.[1] === KEYED.exec(groups[0]![0]!)?.[1]) && KEYED.test(groups[0]![0]!)) return null
-    return { rows: cells.map((c) => (c.length === size ? c : c.length === 1 ? [c[0]!, ...Array<string>(size - 1).fill('')] : [c[0]!, ...Array<string>(size - c.length).fill(''), ...c.slice(1)])), notes, title }
+    // 「小計      157,000」的數字靠右；其他少一格的列，看內容像哪一欄。
+    const whole = cells.filter((c, i) => i && c.length === size), profile = Array.from({ length: size }, (_, i) => whole.map((c) => c[i]!))
+    const short: string[] = [], unclear: string[] = []
+    const rows = cells.flatMap((c) => {
+      if (c.length === size) return [c]
+      if (c.length === 1) return [[c[0]!, ...Array<string>(size - 1).fill('')]]
+      if (/[計总總]$|^(合|小|總)\s*計/.test(c[0]!)) return [[c[0]!, ...Array<string>(size - c.length).fill(''), ...c.slice(1)]]
+      const found = c.length === size - 1 ? gapOf(c, profile, false) : null
+      if (!found) { unclear.push(c.join(' ')); return [] }
+      if (!found.sure) short.push(c.join(' '))
+      return [c.toSpliced(found.gap, 0, '')]
+    })
+    return { rows, notes: [...notes, ...shortNotes(short, unclear)], title }
   }
   return { rows: inside.map((l) => [l]), notes: outside([...before, ...written(lines.slice(last + 1))]), title }
 }

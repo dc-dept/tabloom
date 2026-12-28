@@ -129,7 +129,7 @@ async function resolve(db: Db, cat: Catalog, table: Table, spread: Spread): Prom
 /** 內容剛好等於這幾欄加總的欄位（例如「合計」），之後改成自動加總。 */
 async function findTotals(db: Db, cat: Catalog, table: Table, { measures }: Plan) {
   const moved = new Set(measures.flatMap((m) => m.columns.map((c) => c.field)))
-  const candidates = table.fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.required && !f.lookup && !f.rollup && !f.cell && !moved.has(f.name) && (f.formula || !f.readonly))
+  const candidates = table.fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.required && !f.lookup && !f.rollup && !f.cell && !moved.has(f.name) && !f.live && (f.formula || !f.readonly))
   const tests = measures.filter((m) => m.kind === 'number').flatMap((m) => candidates.map((f) => ({ field: f.name, value: m.value, sum: `coalesce(${m.columns.filter((c) => c.f.kind === 'number').map((c) => `r.${quote(c.field)}`).join(', 0) + coalesce(')}, 0)` })))
   if (!tests.length) return []
   const { rows: [r] } = await db.query<boolean[]>({
@@ -165,7 +165,7 @@ export async function spreadTable(tx: pg.PoolClient, cat: Catalog, table: Table,
   const names = columns.map((c) => c.field)
   const totals = await findTotals(tx, cat, table, plan)
 
-  const counting = table.fields.find((f) => f.formula && !totals.some((t) => t.field === f.name) && formulaFields(f.formula).some((n) => names.includes(n)))
+  const counting = table.fields.find((f) => f.formula && !totals.some((t) => t.field === f.name) && formulaFields(f.formula).some((n) => names.includes(n) || totals.some((t) => t.field === n)))
   if (counting) throw new UserError(`「${counting.name}」是用這幾欄算出來的。請先刪除它，改好之後再加回來。`, 409)
   const gone = [...columns.map((c) => c.f), ...totals.map((t) => cat.field(table, t.field))]
   for (const f of gone) {

@@ -1,7 +1,8 @@
 import pg from 'pg'
 import { CODE_NAME, csvLine } from '../shared/csv.ts'
-import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
+import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { decidingColumns } from './deciding.ts'
@@ -61,11 +62,11 @@ function rollupPeriod(source: Table, { during }: Rollup) {
 const blankTotal = (table: Table, from: string) => table.fields.some((f) => f.cell?.table === from)
 
 /** 統計的那個數字；連過來的資料在 SQL 裡叫 k。 */
-function rollupTotal(table: Table, { total, table: from }: Rollup) {
+function rollupTotal(cat: Catalog, table: Table, { total, table: from }: Rollup) {
   if (!total) return 'count(*)::numeric'
-  const inner = `k.${quote(total.field)}`
+  const source = cat.table(from), inner = valueExpr(cat, source, cat.field(source, total.field), 'k')
   // 一筆都沒有時，合計是 0，不是不知道；照寬表填的那幾格都空白時，合計也空白。
-  if (total.op === 'sum') return blankTotal(table, from) ? `sum(${inner})` : `coalesce(sum(${inner}), 0)`
+  if (total.op === 'sum') return blankTotal(table, from) ? `sum(${inner})` : `trim_scale(coalesce(sum(${inner}), 0)::numeric)`
   return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
 }
 
@@ -81,18 +82,21 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
   if (f.days) return daysBetween(cat, table, f.days, row)
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
-    return `(select ${rollupTotal(table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
+    return `(select ${rollupTotal(cat, table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
   }
   if (f.cell) {
     const { table: detail, link, by, at, value } = f.cell
     return `(select c.${quote(value)} from ${cat.ref(detail)} c where c.${quote(link)} = ${row}.${quote(table.primaryKey!)} and c.${quote(by)} = ${pg.escapeLiteral(at)}::${cat.field(cat.table(detail), by).pgType})`
   }
   if (f.via) return linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => id, `E'\\n'`)
+  if (f.live) return `(${formulaSql(f.formula!, (name) => cat.field(table, name).kind, (name) => valueExpr(cat, table, cat.field(table, name), row))})`
   if (!f.lookup) return `${row}.${quote(f.name)}`
   const target = cat.table(cat.field(table, f.lookup.link).linkTable!)
   const field = cat.field(target, f.lookup.field)
-  const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, 'k') : `k.${quote(field.name)}`
-  return `(select ${value} from ${cat.ref(target)} k where k.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
+  // 統計時外層已經叫 k。
+  const as = row === 'k' ? 'm' : 'k'
+  const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, as) : `${as}.${quote(field.name)}`
+  return `(select ${value} from ${cat.ref(target)} ${as} where ${as}.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
 }
 
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
@@ -338,7 +342,7 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
     /** 統計的內容一次算好每一筆的，不必逐筆查。 */
     const byRollup = (f: Field) => {
       const source = cat.table(f.rollup!.table), link = cat.field(source, f.rollup!.link), as = `s${joins.length}`
-      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(table, f.rollup!)} as v from ${cat.ref(source)} k${f.rollup!.during ? ` where ${rollupPeriod(source, f.rollup!)}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
+      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(cat, table, f.rollup!)} as v from ${cat.ref(source)} k${f.rollup!.during ? ` where ${rollupPeriod(source, f.rollup!)}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
       return f.rollup!.total && (f.rollup!.total.op !== 'sum' || blankTotal(table, source.name)) ? `${as}.v` : `coalesce(${as}.v, 0)`
     }
     const sortBy = (f: Field) => (f.kind === 'link' ? byName(f) : f.rollup && !cat.field(cat.table(f.rollup.table), f.rollup.link).via ? byRollup(f) : sortExpr(cat, table, f, params))
@@ -917,18 +921,36 @@ export async function linkChoices(db: Db, cat: Catalog, table: Table, search: st
   return rows
 }
 
+/** 有幾筆連到這幾筆；同一筆用兩個欄位連過來，或同時連到其中兩筆，都只算一次。 */
+export async function linkCounts(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<LinkCounts> {
+  const each = ids.map(() => 0), tables: LinkCounts['tables'] = []
+  const links = cat.incomingLinks(table.name).filter(({ table: source, field }) => source.primaryKey && !cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name))
+  for (const source of new Set(links.map((l) => l.table))) {
+    const hits = ids.map((_, i) => links.filter((l) => l.table === source).map((l) => linksTo(cat, source, l.field, 'l', `$${i + 1}`)).join(' or '))
+    const { rows: [n] } = await db.query<Record<string, string>>(
+      `select ${hits.map((h, i) => `count(*) filter (where ${h}) as n${i}`).join(', ')}, count(*) filter (where ${hits.join(' or ')}) as total from ${cat.ref(source)} l`, ids)
+    ids.forEach((_, i) => { each[i]! += Number(n![`n${i}`]) })
+    if (Number(n!['total'])) tables.push({ table: source.name, total: Number(n!['total']) })
+  }
+  return { each, tables }
+}
+
 /** 哪些資料連到這一筆。 */
 export async function backlinks(db: Db, cat: Catalog, table: Table, id: string): Promise<Backlink[]> {
   const result: Backlink[] = []
   for (const { table: source, field } of cat.incomingLinks(table.name)) {
     // 攤開的欄位已經顯示在這一筆裡面。
     if (!source.primaryKey || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
-    const { rows } = await db.query<{ id: string; label: string | null; total: string }>(
-      `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total
+    const added = table.fields.find((f) => f.rollup?.table === source.name && f.rollup.link === field.name && f.rollup.total?.op === 'sum')?.rollup?.total?.field
+    const amount = source.fields.find((f) => f.name === added), day = source.fields.find((f) => f.kind === 'date')
+    const cells = amount ? [amount, ...(day ? [day] : [])] : []
+    const { rows } = await db.query<{ id: string; label: string | null; total: string } & Record<string, CellValue>>(
+      `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total${cells.map((f, i) => `, ${valueExpr(cat, source, f, 'l')}::text as v${i}`).join('')}
          from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} desc limit 20`, [id])
     result.push({
       table: source.name, field: field.name, total: Number(rows[0]?.total ?? 0),
-      rows: rows.map((r) => ({ id: r.id, label: r.label })),
+      ...(amount && { sums: { amount: amount.name, ...(day && { day: day.name }) } }),
+      rows: rows.map((r) => ({ id: r.id, label: r.label, ...(cells.length && { values: Object.fromEntries(cells.map((f, i) => [f.name, r[`v${i}`] ?? null])) }) })),
     })
   }
   return result

@@ -7,11 +7,13 @@ export const PICTURES = /圖片|圖檔|^圖$|照片|相片|封面|image|photo|pi
 /** 同一個人、同一間會議室的事，時間才會撞在一起。 */
 export const WHO = /負責|承辦|擔當|執行|人員|窗口|同事|師傅|廠商|借用人|會議室|場地|設備|車/
 /** 每一筆自己的總額；單價、數量加起來多半不是要問的。 */
-export const isTotal = (f: Field) => /金額|費|總|小計|合計|支出|收入|營收|花/.test(f.name) && !/單價|數量/.test(f.name)
+export const isTotal = (f: Field) => /金額|費|總|小計|合計|支出|收入|營收|花|時數|工時/.test(f.name) && !/單價|數量/.test(f.name)
 /** 加起來有意思的數字；評分、年份加起來沒有意思。 */
 /** 狀態裡代表「不用再管」的那一種。 */
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
 export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪/.test(f.name))
+/** 還沒發生、拿來和實際比的數字，例如「預算」。 */
+export const PLANNED = /預算|預估|預計|目標|計[畫劃]|原[定訂本]|去年|上期/
 const AHEAD = /截止|到期|期限|預計|歸還|下次|下一次|下回|有效|續約/, BEHIND = /購|買|建立|到職|生日|上次|開始|借出|進場|收文|登記|完成|結束|實際|已|製造|出廠|啟用/
 /** 要提醒的是還沒到的日期；購入、到職這類過去的排在後面，不然每一筆都會說要處理。 */
 export const usualDue = (dates: Field[]) => dates.find((f) => AHEAD.test(f.name) && !/實際|已/.test(f.name)) ?? dates.find((f) => !BEHIND.test(f.name)) ?? dates[0]
@@ -43,7 +45,7 @@ export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, 
   const date = from.fields.find((f) => f.name === total?.field)?.kind !== 'number'
   if (total?.op === 'sum' && !during && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
   const when = during?.value ?? ''
-  return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}`
+  return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}${total.op === 'sum' && !/(合計|總計|總額|小計)$/.test(total.field) ? '合計' : ''}`
 }
 
 /** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */

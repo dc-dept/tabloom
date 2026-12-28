@@ -25,6 +25,7 @@ import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
+import { assignNumbers, type Numbering } from './serial.ts'
 import { Fresh } from './fresh.ts'
 import { mergeChange, type MergeRequest } from './merge.ts'
 import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
@@ -34,10 +35,10 @@ import { mcp, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
-import { previewSplit, splitTable, suggestSplits } from './split.ts'
+import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
-import type { Pin } from '../shared/types.ts'
+import type { Pin, SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
@@ -88,15 +89,15 @@ const look = object({
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
 const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: { type: 'string', enum: PERIODS } }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, numbers: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
-const rowValues = object({ values }, ['values'])
+const numbering = object({ field: name, prefix: { type: 'string', maxLength: 100 }, width: { type: 'integer', minimum: 1, maximum: 15 } }, ['field', 'prefix', 'width'])
 const newField = object({ name, kind, options: list(name, 200), linkTable: name }, ['name', 'kind'])
 
 const newRule = { oneOf: [
   object({ kind: { const: 'unique' }, fields: { ...list(name, 10), minItems: 1 } }, ['kind', 'fields']),
-  object({ kind: { const: 'overlap' }, resource: { ...name, type: ['string', 'null'] }, start: name, end: name }, ['kind', 'resource', 'start', 'end']),
+  object({ kind: { const: 'overlap' }, resource: { ...name, type: ['string', 'null'] }, start: name, end: name, open: { type: 'boolean' } }, ['kind', 'resource', 'start', 'end']),
 ] }
 
 function checkZone(timeZone: string) {
@@ -783,6 +784,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
 
   const split = { by: name, fields: list(name, 200) }
+  const keep = list(object({ key: str, field: name, value: str }, ['key', 'field', 'value']), 100)
   app.post<{ Params: TableParams; Body: Split }>('/api/databases/:db/tables/:table/split/preview', { schema: { body: object(split, ['by', 'fields']) } }, async (req) => {
     const { target, cat } = await load(req)
     return previewSplit(target, cat, own(req, cat), req.body)
@@ -790,14 +792,31 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // 看得到原本那張表的人才看得到新的表，所以不必另外選 hiddenFrom。
   app.post<{ Params: TableParams; Body: Split & { name: string; acceptLoss?: number } }>('/api/databases/:db/tables/:table/split',
-    { schema: { body: object({ ...split, name, acceptLoss: { type: 'integer', minimum: 0 } }, ['by', 'fields', 'name']) } },
-    (req) => create(req, (mine) => {
-      const table = own(req, mine)
+    { schema: { body: object({ ...split, keep, name, acceptLoss: { type: 'integer', minimum: 0 } }, ['by', 'fields', 'name']) } }, (req) => {
+    let table!: Table
+    return create(req, (mine) => {
+      table = own(req, mine)
       for (const f of [req.body.by, ...req.body.fields]) mine.field(table, f)
     }, async (tx, cat) => {
-      const created = await splitTable(tx, cat, cat.table(req.params.table), req.body, req.body.name, req.body.acceptLoss ?? 0)
-      return { result: { name: created }, name: created }
-    }))
+      const result = await splitTable(tx, cat, cat.table(req.params.table), req.body, req.body.name, req.body.acceptLoss ?? 0)
+      return { result: { ...result, ...(result.back && { back: seenBack(result.back, table) }) }, name: result.name }
+    })
+  })
+
+  const cellText = { anyOf: [{ type: 'string' }, { type: 'null' }] }
+  app.post<{ Params: TableParams; Body: SplitBack }>('/api/databases/:db/tables/:table/split/undo', { bodyLimit: 40 * 1024 * 1024, schema: { body: object({
+    created: name, link: name,
+    fields: list(object({ name, type: name, kind: { type: 'string', enum: Object.keys(OPS) }, options: list(name, 1000), required: { type: 'boolean' } }, ['name', 'type', 'kind', 'options', 'required']), 200),
+    cells: list(object({ id: name, field: name, now: cellText, was: cellText }, ['id', 'field', 'now', 'was']), MAX_BACK),
+    forms: list(object({ view: id, form: object({ intro: { type: 'string' }, fields: list(name, 2000), required: list(name, 2000) }, ['intro', 'fields', 'required']) }, ['view', 'form']), 500),
+  }, ['created', 'link', 'fields', 'cells', 'forms']) } }, (req) => { let seen!: Table; return alter(req, (mine) => {
+    seen = own(req, mine)
+    if (!mine.table(req.body.created).can.alter) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
+    if (mine.table(req.body.created).limit) throw new UserError(`你只看得到「${req.body.created}」的部分資料，請管理者處理。`, 403)
+  }, async (tx, cat) => {
+    await undoSplit(tx, cat, cat.table(req.params.table), req.body, seen)
+    return {}
+  }) })
 
   // ---- 把攤開的欄位改成一格存一筆 ----
 
@@ -874,8 +893,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return rows.chart(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
     })
 
-  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/tables/:table/rows', { schema: { body: rowValues } },
+  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue>; number?: Numbering } }>('/api/databases/:db/tables/:table/rows', { schema: { body: object({ values, number: numbering }, ['values']) } },
     (req) => writeLogged(req, async (tx, cat, table, log) => {
+      if (req.body.number) await assignNumbers(tx, cat, table, req.body.number, [req.body.values])
       const row = await rows.insertRow(tx, cat, table, req.body.values)
       log.push({ id: row.id!, action: 'insert' })
       return row
@@ -1144,7 +1164,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   }
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name,
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name, number: numbering,
       others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200) }) } },
     async (req) => {
       const { target, cat, access } = await load(req)
@@ -1166,7 +1186,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }))
 
   app.post<{ Params: TableParams; Body: MergeRequest }>('/api/databases/:db/tables/:table/merge',
-    { schema: { body: object({ keep: name, remove: list(name, 20), values }, ['keep', 'remove', 'values']) } },
+    { schema: { body: object({ keep: name, remove: list(name, 20), values, seen: { type: 'object', additionalProperties: values, maxProperties: 21 } }, ['keep', 'remove', 'values']) } },
     async (req) => {
       const { target, cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -1174,6 +1194,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const done = await applyChange(target, trash, history, cat, table, await mergeChange(target, cat, table, req.body), owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries), others)
       return { ...done, ...await followAll(req, cat, [{ table, log }, ...others]) }
     })
+
+  /** 合併之前先看有幾筆連到其中任何一筆；同一筆用兩個欄位連過來只算一次。 */
+  app.post<{ Params: TableParams; Body: { ids: string[] } }>('/api/databases/:db/tables/:table/links', { schema: { body: object({ ids: list(name, 21) }, ['ids']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return rows.linkCounts(target, cat, cat.table(req.params.table), req.body.ids)
+  })
 
   // ---- 貼上前的比對，不修改資料 ----
 

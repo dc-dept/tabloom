@@ -38,7 +38,7 @@ export function BarCard({ table, fields, row, preset, labels, at, part, onShift,
       <header><strong>{row ? '改這件事' : '新增一件事'}</strong><button type="button" className="icon" aria-label="關閉" onClick={close}>✕</button></header>
       {fields.map((f, i) => (
         <div className="bar-line" key={f.name}><label htmlFor={`bar-${f.name}`}>{f.name}</label>
-          <ValueInput fresh={f.name === part?.name ? { name: '大項', first: part.first, not: row?.id ?? undefined } : undefined} id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && !row} onChange={(v, l) => { setValues((now) => ({ ...now, [f.name]: v })); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
+          <ValueInput fresh={f.name === part?.name ? { name: '大項', first: part.first, not: row?.id ?? undefined } : undefined} onFinish={row && !missing ? () => box.current!.requestSubmit() : undefined} self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && !row} onChange={(v, l) => { setValues((now) => ({ ...now, [f.name]: v })); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
       ))}
       {onShift && <p className="hint">日期跟著底下的小項。<button type="button" className="link" onClick={onShift}>整組延後或提前幾天</button></p>}
       {asking ? <div className="actions" role="alert"><span>還沒儲存。</span><button type="button" onClick={onClose}>不要了</button><button type="button" onClick={() => setAsking(false)}>繼續填</button><button className="primary" disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>
