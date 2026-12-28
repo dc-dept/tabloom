@@ -176,6 +176,10 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .arrow { position: absolute; right: 0; top: 0; bottom: 0; display: grid; place-items: center; width: 26px; color: var(--accent); cursor: pointer; }
 .grid td:not(.selected, :hover) > .arrow { visibility: hidden; }
 .link-input > .arrow { pointer-events: none; }
+.goto { position: absolute; right: 26px; top: 0; bottom: 0; display: none; place-items: center; width: 24px; background: var(--bg); color: var(--accent); font-weight: 600; text-decoration: none; }
+.goto::after { content: '↗' / ''; }
+.goto:hover { background: var(--accent-soft); }
+.grid td:is(.selected, :hover) > .goto { display: grid; }
 .link-input > input { padding-right: 26px !important; }
 .due { margin-left: 4px; color: var(--muted); font-size: 12px; }
 .due[data-late=true] { color: var(--danger); }

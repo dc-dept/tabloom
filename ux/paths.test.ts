@@ -1417,6 +1417,26 @@ test('可以挑好幾個的欄位能改回只挑一個，還有好幾個的會�
   }
 })
 
+test('從格子直接打開挑好的那一筆，不會變成編輯', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    const cell = page.locator('td[data-kind=link]', { hasText: '山海精機' }).first()
+    await cell.hover()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-goto.png` })
+    await cell.getByRole('link', { name: '打開「山海精機」' }).click()
+    await page.getByRole('heading', { name: '客戶', exact: true }).waitFor()
+    await page.locator('.panel').getByText('山海精機').first().waitFor()
+    await page.goBack()
+    await page.getByRole('heading', { name: '專案', exact: true }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('欄位名稱只是和某張表像時也會問，但不先選好', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   const page = await world.open(browser)
