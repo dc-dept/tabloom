@@ -140,6 +140,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 /* 電腦上放在最下面那一列，不蓋住剛新增的資料；手機那裡有新增按鈕，所以往上放。 */
 @media (max-width: 699px) { .toast { bottom: 52px; } }
 /* 勾選資料時，下面那一排按鈕不能被蓋住。 */
+.status .news { margin-right: auto; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft, color-mix(in srgb, currentColor 12%, transparent)); font-weight: 600; }
 .status:has(.selected-rows) ~ .toast { bottom: 52px; }
 /* 手機上按鈕有好幾列，提示放到最上面。 */
 @media (max-width: 699px) { .status:has(.selected-rows) ~ .toast { top: 8px; bottom: auto; } }
@@ -933,6 +934,8 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .ask-row dt { color: var(--muted); font-size: 12px; }
 .ask-row dd { margin: 0; overflow-wrap: anywhere; }
 .ask-row dd .ellipsis { white-space: normal; }
+.ask-row .chips { flex-wrap: wrap; }
+.ask-row .chips .linked { flex: none; white-space: normal; }
 .ask-row [data-asked=true] dt { color: var(--accent); font-weight: 600; }
 .ask-figure { display: grid; justify-items: start; gap: 8px; }
 .ask-number { font-size: 28px; }

@@ -22,6 +22,8 @@ export function checkName(raw: string, what: string) {
   const name = raw.trim()
   if (!name) throw new UserError(`請輸入${what}名稱。`)
   if (/[\u0000-\u001f\u007f]/.test(name)) throw new UserError(`${what}名稱不能包含控制字元。`)
+  // 瀏覽器會把網址裡的「.」與「..」當成目前與上一層的位置，之後就打不開。
+  if (name === '.' || name === '..') throw new UserError(`${what}名稱不能是「${name}」。`)
   if (Buffer.byteLength(name) > 63) throw new UserError(`${what}名稱太長，最多約 21 個中文字或 63 個英文字母。`)
   return name
 }
