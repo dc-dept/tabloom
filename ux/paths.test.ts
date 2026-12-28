@@ -2272,7 +2272,8 @@ test('在格子裡打民國日期、有逗號或幣別的金額，和貼上時�
       await page.locator('.grid tbody tr[data-id]').nth(row).getByRole('gridcell').nth(column).click()
       await page.keyboard.type(text); await page.keyboard.press('Enter')
     }
-    const start = await page.locator('.grid tbody tr[data-id]').first().getByRole('gridcell').evaluateAll((all) => all.findIndex((c) => c.textContent === '投影機'))
+    await page.getByRole('gridcell', { name: '投影機' }).waitFor()
+    const start = await page.locator('.grid tbody tr[data-id]').first().getByRole('gridcell').evaluateAll((all) => all.findIndex((c) => c.textContent!.includes('投影機')))
     await type(0, start + 1, '114/3/1'); await type(0, start + 2, 'NT$12,000')
     await type(1, start + 1, '民國114年3月1日'); await type(1, start + 2, '1,250.5')
     await expect.poll(saved).toEqual([{ d: '2025-03-01', n: '12000' }, { d: '2025-03-01', n: '1250.5' }])
