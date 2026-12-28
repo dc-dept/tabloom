@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { canArrange, canGroup, emptyConfig, opNeedsValue, type Arrangement, type CellValue, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
+import { canArrange, canGroup, emptyConfig, type Arrangement, type CellValue, type NewRule, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
-import { opLabel, rowTitle } from './format.ts'
+import { conditionText, rowTitle } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
@@ -13,12 +13,13 @@ import { ImportDialog } from './ImportDialog.tsx'
 import type { Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
+import { newFilter } from './Filters.tsx'
 import { go, linkTo } from './place.ts'
 import { PrintSheet } from './PrintSheet.tsx'
 import { RulesDialog } from './RulesDialog.tsx'
 import { RecordPanel } from './RecordPanel.tsx'
 import { ReminderDialog } from './ReminderDialog.tsx'
-import { Toolbar } from './Toolbar.tsx'
+import { Toolbar, type Tool } from './Toolbar.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { showCards, useCards, usePhone } from './phone.ts'
 import { MenuItem, Popover } from './ui.tsx'
@@ -56,14 +57,11 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
 const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.every((k, i) => k === b[i])
 
 /** 自己看得到的範圍，用一句話說明。 */
-const limitText = ({ limit, fields }: Table) => limit!.filters.map((f) => {
-  const field = fields.find((x) => x.name === f.field)
-  return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
-}).join(limit!.match === 'any' ? '，或 ' : '，而且 ')
+const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field } | { type: 'layout'; kind: ViewKind } | { type: 'bulk'; rows: Row[] } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
+type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind } | { type: 'bulk'; rows: Row[] } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
-export function TableView({ db, manager, table, view, openId, tables, reload, onPasteData }: { db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: () => void }) {
+export function TableView({ db, manager, table, view, openId, tables, reload, onPasteData }: { db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
   const phone = usePhone()
   const cards = useCards()
@@ -93,7 +91,11 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
   }, [api, table.name, openId])
   const closePanel = () => { setPanel(null); if (openId !== undefined) go(db, table.name, view?.id) }
   const [version, setVersion] = useState(0)
+  const [fresh, setFresh] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [tool, setTool] = useState<Tool | null>(null)
+  // 正在改和規則衝突的那幾筆，改好要接著回去設定。
+  const [fixing, setFixing] = useState<{ field?: Field; kind: NewRule['kind'] } | null>(null)
   const closeAdding = useCallback(() => setAdding(false), [])
   const layout = LAYOUTS[view?.kind ?? 'grid']
   const shared = canArrange(table)
@@ -291,6 +293,21 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
   const groupBy = [group, subgroup].flatMap((name) => table.fields.find((f) => f.name === name) ?? [])
   const due = new Set(config.filters.filter((f) => f.op === 'within').map((f) => f.field))
 
+  // 沒有點在格子裡就貼上整份清單：帶到比對的畫面，不會默默沒反應。
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData('text/plain') ?? ''
+      if (e.defaultPrevented || document.activeElement?.closest('input, textarea, select, .grid') || document.querySelector('dialog[open]') || !/[\t\n]/.test(text.trim()) || !(table.can.insert && table.can.update)) return
+      e.preventDefault()
+      onPasteData(text)
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  })
+
+  /** 目前留下了哪些，寫在紙上與檔名裡。 */
+  const narrowed = [search.trim() && `搜尋「${search.trim()}」`, config.filters.length > 0 && conditionText(config, table.fields)].filter(Boolean).join('，')
+
   /** 印出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
   const printAll = async () => {
     try {
@@ -301,7 +318,7 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
       // 一組跨頁時，每一頁都會列出它，只留一次。
       const groups = new Map(pages.flatMap((p) => p.groups).map((g) => [JSON.stringify(g.path), g]))
       setPrinting({ page: { ...first, rows: pages.flatMap((p) => p.rows), groups: [...groups.values()] }, title: view ? `${table.name}：${view.name}` : table.name,
-        note: [new Date().toLocaleDateString('zh-TW'), `共 ${first.total.toLocaleString()} 筆`, search.trim() && `搜尋「${search.trim()}」`].filter(Boolean).join('　') })
+        note: [new Date().toLocaleDateString('zh-TW'), `共 ${first.total.toLocaleString()} 筆`, narrowed].filter(Boolean).join('　') })
     } catch (e) {
       setError((e as Error).message)
     }
@@ -326,7 +343,7 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
       const blob = cells && cells.length <= 1_000_000 ? writeXlsx(cells[0]!, fields.map((f) => f.kind), cells.slice(1).map((r) => r.map((c, i) => (isPlain(fields[i]!) ? unescapeFormula(c) : c)))) : csv
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = `${table.name}${view ? ` - ${view.name}` : ''}.${blob === csv ? 'csv' : 'xlsx'}`
+      a.download = `${table.name}${view ? ` - ${view.name}` : ''}${dirty && config.filters.length || search.trim() ? '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`
       a.click()
       say(`已下載「${a.download}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}`, false)
       setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
@@ -392,10 +409,15 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
-        ) : <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onPrint={layout ? null : printAll} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+        ) : <Toolbar open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onPrint={layout ? null : printAll} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
+      {fixing && (
+        <p className="banner" role="status">這裡只列出有衝突的那幾筆。改好後，接著開始擋下。
+          <button className="primary" onClick={() => { setFixing(null); setDraft(null); setModal({ type: 'rules', ...fixing }) }}>改好了，繼續設定</button>
+          <button className="link" onClick={() => { setFixing(null); setDraft(null) }}>先不設定，看全部資料</button></p>
+      )}
       <div className="content">
         {layout && (by && layout.kinds.includes(by.kind) ? (
           <AddOption value={table.can.alter ? addOption : null}>
@@ -421,7 +443,11 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
-              onAddField={() => setModal({ type: 'field', field: null })} onEditField={(field) => setModal({ type: 'field', field: table.fields.find((f) => f.name === field.lookup?.link) ?? field })} />}
+              onAddField={() => setModal({ type: 'field', field: null })}
+              onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
+              onFilter={(f) => { change({ ...config, filters: [...config.filters.filter((x) => x.field !== f.name), newFilter(f)] }); setTool('filter') }}
+              onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); setTool('group') }}
+              onRules={table.can.alter && table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} onEditField={(field) => setModal({ type: 'field', field: table.fields.find((f) => f.name === field.lookup?.link) ?? field })} />}
           </AddOption>
         )}
         {!layout && !isForm && page?.total === 0 && (search.trim() || config.filters.length > 0) && (
@@ -438,8 +464,15 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
               if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
-              else history.record({ remove: [(await api.insert(table.name, values)).id!] })
-              say(panel.row ? '已儲存' : '已新增一筆')
+              else {
+                const created = await api.insert(table.name, values)
+                history.record({ remove: [created.id!] })
+                setFresh(created.id)
+                // 沒有排序時新的在最後面，帶過去看。
+                if (!layout && !cards && !sorts.length && !group && !search.trim() && !filters.length) setOffset(Math.floor(items / PAGE) * PAGE)
+                return void (say(`已新增「${rowTitle(table.labelField, created)}」`), refresh())
+              }
+              say('已儲存')
               refresh()
             }} />
         )}
@@ -451,8 +484,8 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
             <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>{table.restorable && <span className="hint">刪除後可以復原</span>}
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
-        {!layout && table.can.insert && (cards || needsForm || !lastPage) && (
-          <button className="link" data-guide="add" onClick={() => (cards || needsForm ? setPanel({ row: null }) : setOffset(Math.floor(items / PAGE) * PAGE))}>＋ 新增一筆</button>
+        {cards && !layout && table.can.insert && (
+          <button className="link" data-guide="add" onClick={() => setPanel({ row: null })}>＋ 新增一筆</button>
         )}
         {!layout && phone && <button className="link" onClick={() => showCards(!cards)}>{cards ? '改看表格' : '改看卡片'}</button>}
         {items > PAGE && (
@@ -483,12 +516,12 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
       }} />}
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)}
         // 卡片不列出空白的欄位，要另外說已經加好了。
-        onDone={async () => { await reload(); if (cards && !modal.field) say('欄位已經加好，打開任何一筆就能填寫', false) }}
+        onDone={async () => { await reload(); if (!modal.field) say(cards ? '欄位已經加好，打開任何一筆就能填寫' : '欄位已經加好，放在最右邊', false) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} />}
       {modal?.type === 'rules' && (
-        <RulesDialog table={table} field={modal.field} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }}
-          onShow={(rows, sortBy) => {
-            setModal(null); setSearch('')
+        <RulesDialog table={table} field={modal.field} start={modal.kind} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }}
+          onShow={(rows, sortBy, kind) => {
+            setModal(null); setTool(null); setFixing({ field: modal.field, kind }); setSearch('')
             change({ ...config, match: 'any', group: undefined, hidden: config.hidden.filter((n) => !sortBy.includes(n)),
               filters: rows.map((r) => ({ field: table.primaryKey!, op: 'is', value: r.id! })), sorts: sortBy.map((field) => ({ field, desc: false })) })
           }} />

@@ -9,10 +9,12 @@ interface Props {
   table: Table
   /** 從某個欄位打開時，先選好那個欄位。 */
   field?: Field
+  /** 改好衝突的資料後回來，接著同一種規則。 */
+  start?: NewRule['kind']
   onClose: () => void
   onDone: (message: string) => Promise<void>
   /** 在表格上只看這幾筆。 */
-  onShow: (rows: Row[], sortBy: string[]) => void
+  onShow: (rows: Row[], sortBy: string[], kind: NewRule['kind']) => void
 }
 
 const END = /結束|截止|歸還|退房|完成|迄|訖|到期|止$/
@@ -26,12 +28,12 @@ function guessPeriod(fields: Field[]) {
   return { start: same.find((f) => f !== end && !END.test(f.name)) ?? same.find((f) => f !== end)!, end }
 }
 
-export function RulesDialog({ table, field, onClose, onDone, onShow }: Props) {
+export function RulesDialog({ table, field, start: resume, onClose, onDone, onShow }: Props) {
   const api = useApi()
   const periods = table.fields.filter(canBePeriod)
   const guess = guessPeriod(table.fields)
   const resources = table.fields.filter(canBeResource)
-  const [kind, setKind] = useState<'unique' | 'overlap' | null>(field ? (canBePeriod(field) && guess ? 'overlap' : 'unique') : null)
+  const [kind, setKind] = useState<'unique' | 'overlap' | null>(resume ?? (field ? (canBePeriod(field) && guess ? 'overlap' : 'unique') : null))
   const [same, setSame] = useState<string[]>(field && canBeUnique(field) ? [field.name] : [])
   // null 是整張表只有一個；undefined 是還沒選。
   const [resource, setResource] = useState<string | null | undefined>(resources.find((f) => f.kind === 'link' || f.kind === 'select')?.name)
@@ -141,7 +143,7 @@ function Result({ table, rule, check, onShow }: { table: Table; rule: NewRule; c
         ))}
         {rule.kind === 'overlap' && reversed.rows.map((r) => <li key={r.id}><span>{rowTitle(table.labelField, r)}，{text(r, rule.start)} 到 {text(r, rule.end)}</span></li>)}
       </ul>
-      {canShow && <button type="button" onClick={() => onShow(rows, rule.kind === 'unique' ? rule.fields : [...(rule.resource === null ? [] : [rule.resource]), rule.start])}>
+      {canShow && <button type="button" onClick={() => onShow(rows, rule.kind === 'unique' ? rule.fields : [...(rule.resource === null ? [] : [rule.resource]), rule.start], rule.kind)}>
         到表格上看這 {rows.length} 筆</button>}
     </div>
   )

@@ -31,8 +31,7 @@ export function ValueInput({ id, field, value, label, autoFocus, onChange }: Pro
     case 'date':
       return <DateInput id={id} autoFocus={autoFocus} value={text} onChange={(v) => onChange(v || null)} />
     case 'datetime':
-      return <input id={id} autoFocus={autoFocus} type="datetime-local" max="9999-12-31T23:59" value={toLocalInput(value)}
-        onChange={(e) => onChange(fromLocalInput(e.target.value) || null)} />
+      return <DateInput time id={id} autoFocus={autoFocus} value={toLocalInput(value)} onChange={(v) => onChange(fromLocalInput(v) || v || null)} />
     case 'select':
     case 'person':
       return <SelectInput id={id} field={field} value={text} autoFocus={autoFocus} onChange={(v) => onChange(v || null)} />
@@ -63,15 +62,32 @@ function parseDate(text: string): string {
   return m ? `${m[1] ?? new Date().getFullYear()}-${pad(m[2]!)}-${pad(m[3]!)}` : t
 }
 
-function DateInput({ id, value, autoFocus, onChange }: { id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
-  const [text, setText] = useState(value.replaceAll('-', '/'))
+/** 日期後面接時間，例如 2026/12/1 15:00、12/1 下午3點；一律用 24 小時制顯示。沒寫時間是 0 點。 */
+function parseDateTime(text: string, day0 = ''): string {
+  // 只打時間就沿用原本的日期，改時段時不必整串重打。
+  if (day0 && /^((上午|下午|晚上|早上)\s*)?\d{1,2}([:：]\d{1,2}|點(\d{1,2}分?)?)$/.test(text.trim())) text = `${day0} ${text.trim()}`
+  const m = /^(.*?)(?:[\sT]+(上午|下午|晚上|早上|am|pm)?\s*(\d{1,2})(?:[:：點](\d{1,2})?分?)?\s*(am|pm)?)?$/i.exec(text.trim())!
+  const day = parseDate(m[1]!)
+  if (!/^\d{4}-\d\d-\d\d$/.test(day)) return text.trim()
+  const half = (m[2] ?? m[5] ?? '').toLowerCase()
+  const hour = Number(m[3] ?? 0), late = ['下午', '晚上', 'pm'].includes(half)
+  return `${day}T${String(late && hour < 12 ? hour + 12 : !late && half && hour === 12 ? 0 : hour).padStart(2, '0')}:${(m[4] ?? '0').padStart(2, '0')}`
+}
+
+function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
+  const shown = (v: string) => v.replaceAll('-', '/').replace('T', ' ')
+  const [day0] = useState(value.slice(0, 10))
+  const parse = (t: string) => (time ? parseDateTime(t, day0) : parseDate(t))
+  const [text, setText] = useState(shown(value))
   const picker = useRef<HTMLInputElement>(null)
   return (
     <div className="date-input">
-      <input id={id} autoFocus={autoFocus} placeholder="年/月/日" value={text} onChange={(e) => { setText(e.target.value); onChange(parseDate(e.target.value)) }} />
+      <input id={id} autoFocus={autoFocus} placeholder={time ? '年/月/日 時:分' : '年/月/日'} value={text}
+        // 整格先選起來，直接打字就是換掉，不會接在舊的後面；從表格直接打字進來的除外。
+        onFocus={(e) => { if (/^\d{4}\/\d\d\/\d\d/.test(e.target.value)) e.target.select() }} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() && parse(e.target.value)) }} />
       <button type="button" className="icon" aria-label="從日曆挑選" tabIndex={-1} onClick={() => picker.current!.showPicker()}>▾</button>
-      <input ref={picker} type="date" tabIndex={-1} aria-hidden max="9999-12-31" value={/^\d{4}-\d{2}-\d{2}$/.test(parseDate(text)) ? parseDate(text) : ''}
-        onChange={(e) => { setText(e.target.value.replaceAll('-', '/')); onChange(e.target.value) }} />
+      <input ref={picker} type={time ? 'datetime-local' : 'date'} tabIndex={-1} aria-hidden max={time ? '9999-12-31T23:59' : '9999-12-31'} value={/^\d{4}-\d{2}-\d{2}/.test(parse(text)) ? parse(text) : ''}
+        onChange={(e) => { setText(shown(e.target.value)); onChange(e.target.value) }} />
     </div>
   )
 }

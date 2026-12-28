@@ -612,7 +612,7 @@ export const TASKS: Task[] = [
   {
     id: '再加一位',
     goal: '「活動」裡記著每場活動由哪一位同仁負責，名字是從「同仁」挑的。現在「新人說明會」除了林小安，還要加上陳大文一起負責，以後別場活動也可能有好幾位。請讓它記得下好幾位，原本記好的都不能弄丟。',
-    limit: 9,
+    limit: 10,
     async before(call) {
       await call('POST', '/tables', { name: '同仁', fields: [{ name: '姓名', kind: 'text' }] })
       for (const 姓名 of ['林小安', '王雅婷', '陳大文']) await call('POST', '/tables/同仁/rows', { values: { 姓名 } })

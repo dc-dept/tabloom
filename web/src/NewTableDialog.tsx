@@ -14,8 +14,8 @@ interface Draft { name: string; kind: EditableKind | null; options: Option[]; li
 const EXAMPLES = ['例如：品名', '例如：借用人', '例如：借出日期']
 
 /** 一次把表格名稱和所有欄位填好。 */
-export function NewTableDialog({ db, manager, tables, onClose, onCreate }: {
-  db: string; manager: string | null; tables: Table[]; onClose: () => void; onCreate: (name: string, fields: NewField[], hiddenFrom: string[]) => Promise<void>
+export function NewTableDialog({ db, manager, tables, onClose, onExample, onCreate }: {
+  db: string; manager: string | null; tables: Table[]; onClose: () => void; onExample: () => void; onCreate: (name: string, fields: NewField[], hiddenFrom: string[]) => Promise<void>
 }) {
   const linkable = tables.filter((t) => t.primaryKey)
   const blank = (): Draft => ({ name: '', kind: null, options: [{ name: '' }], linkTable: linkable[0]?.name ?? '' })
@@ -67,6 +67,7 @@ export function NewTableDialog({ db, manager, tables, onClose, onCreate }: {
         </div>
         <Audience db={db} manager={manager} hidden={hidden} onChange={setHidden} />
         {error && <p className="error" role="alert">{error}</p>}
+        <p className="hint">只是想先試試看？<button type="button" className="link" onClick={onExample}>用範例試一次</button></p>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
           <button className="primary" disabled={busy || !name.trim()}>建立表格</button>
