@@ -652,10 +652,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return schemaOps.previewConversion(target, cat, table, cat.field(table, req.params.field), req.query.to)
     })
 
-  app.patch<{ Params: FieldParams; Body: schemaOps.FieldChange }>('/api/databases/:db/tables/:table/fields/:field',
-    { schema: { body: object({ name, kind, options: list(object({ name, was: name }, ['name']), 200), acceptLoss: { type: 'integer', minimum: 0 } }) } },
+  app.patch<{ Params: FieldParams; Body: schemaOps.FieldChange & { timeZone?: string } }>('/api/databases/:db/tables/:table/fields/:field',
+    { schema: { body: object({ name, kind, options: list(object({ name, was: name }, ['name']), 200), acceptLoss: { type: 'integer', minimum: 0 }, keepOriginal: { type: 'boolean' }, timeZone: name }) } },
     (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => {
       const table = cat.table(req.params.table)
+      // 「下午 3 點」說的是使用者那裡的時間。
+      if (req.body.timeZone) await useTimeZone(tx, req.body.timeZone)
       return { name: await schemaOps.changeField(tx, cat, table, cat.field(table, req.params.field), req.body) }
     }))
 

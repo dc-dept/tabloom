@@ -667,7 +667,13 @@ export interface ImportResult {
 /** 一次最多可以修改或復原的筆數。 */
 export const MAX_CHANGES = 5000
 
-export interface ConvertPreview { total: number; failing: number; samples: string[] }
+export interface ConvertPreview {
+  total: number; failing: number; samples: string[]
+  /** 換了寫法的例子：114/3/1 讀成 2025-03-01。 */
+  read?: { from: string; to: string }[]
+  /** 會拿掉的單位，以及因為單位或時間而少掉一點內容的筆數。 */
+  units?: string[]; trimmed?: number
+}
 
 /** 可以改成從另一張表挑選的欄位。 */
 export const canConnect = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && !f.cell && ['text', 'select'].includes(f.kind)

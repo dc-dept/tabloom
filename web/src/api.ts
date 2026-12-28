@@ -53,6 +53,9 @@ export interface FieldPatch {
   kind?: EditableKind
   options?: { name: string; was?: string }[]
   acceptLoss?: number
+  /** 看不懂的原文留在新的一欄。 */
+  keepOriginal?: boolean
+  timeZone?: string
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
 interface ImportData { fields: string[]; rows: string[][]; match?: string; addNames?: boolean; check: boolean; acceptLoss: number; timeZone: string }

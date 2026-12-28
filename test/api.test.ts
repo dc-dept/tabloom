@@ -151,11 +151,31 @@ test('轉換類型：先告知會遺失的資料，同意後才轉換', async ()
   await table('t', { name: '數量', kind: 'text' })
   for (const v of ['3', ' 4 ', '五', '', null]) await add('t', { 數量: v })
   const field = url('tables', 't', 'fields', '數量')
-  expect(await ok('GET', field + '/conversion?to=number')).toEqual({ total: 3, failing: 1, samples: ['五'] })
+  expect(await ok('GET', field + '/conversion?to=number')).toMatchObject({ total: 3, failing: 1, samples: ['五'], read: [] })
   expect((await send('PATCH', field, { kind: 'number' })).status).toBe(409)
   expect((await meta('t')).fields.find((f) => f.name === '數量')!.kind).toBe('text')
   await ok('PATCH', field, { kind: 'number', acceptLoss: 1 })
   expect((await query('t')).rows.map((r) => r.values['數量'])).toEqual(['3', '4', null, null, null])
+})
+
+test('轉換類型：和匯入用同一套規則讀，看不懂的原文留在新的一欄', async () => {
+  const convert = async (to: string, values: string[], more: object = {}) => {
+    await table(`轉${to}`, { name: '值', kind: 'text' })
+    for (const v of values) await add(`轉${to}`, { 值: v })
+    const field = url('tables', `轉${to}`, 'fields', '值')
+    const preview = await ok('GET', `${field}/conversion?to=${to}`)
+    await ok('PATCH', field, { kind: to, acceptLoss: 0, keepOriginal: true, timeZone: 'Asia/Taipei', ...more })
+    return { preview, rows: (await query(`轉${to}`)).rows.map((r) => [r.values['值'], r.values['值（原文）']]) }
+  }
+  const dates = await convert('date', ['114/3/1', '民國114年3月5日', '2025-02-30', '2025-04-06', '無', '月底'])
+  expect(dates.preview).toMatchObject({ total: 6, failing: 2, read: [{ from: '114/3/1', to: '2025-03-01' }, { from: '民國114年3月5日', to: '2025-03-05' }] })
+  expect(dates.rows).toEqual([['2025-03-01', null], ['2025-03-05', null], [null, '2025-02-30'], ['2025-04-06', null], [null, null], [null, '月底']])
+  const numbers = await convert('number', ['NT$1,200', '1.5萬', '(300)', '3箱', '5', '待報價', "O'Neil?"])
+  expect(numbers.preview).toMatchObject({ total: 7, failing: 2, trimmed: 1, units: ['箱'] })
+  expect(numbers.rows).toEqual([['1200', null], ['15000', null], ['-300', null], ['3', '3箱'], ['5', null], [null, '待報價'], [null, "O'Neil?"]])
+  expect((await convert('checkbox', ['是', 'V', '否'])).rows).toEqual([[true, undefined], [true, undefined], [false, undefined]])
+  // 時間是使用者那裡的時間。
+  expect(new Date((await convert('datetime', ['114/3/1 下午3:00'])).rows[0]![0] as string).toISOString()).toBe('2025-03-01T07:00:00.000Z')
 })
 
 test('文字轉單選會收集選項；選項改名與互換會更新資料', async () => {
