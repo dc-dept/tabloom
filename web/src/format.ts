@@ -1,8 +1,8 @@
 import type { CellValue, EditableKind, Field, FieldKind, FilterOp, Row } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
-  text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '核取方塊', date: '日期',
-  datetime: '日期時間', select: '單選', link: '連結到其他表格', other: '其他（唯讀）',
+  text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
+  datetime: '日期時間', select: '單選（從選項挑一個）', link: '連結（從另一張表挑選）', other: '其他（唯讀）',
 }
 
 export const KIND_ICON: Record<FieldKind, string> = {
@@ -43,6 +43,11 @@ export function display(field: Field, row: Row): string {
     default: return String(v)
   }
 }
+
+/** 複製到試算表的內容：數字不加千分位，才能直接計算。 */
+export const copyText = (field: Field, row: Row) =>
+  field.kind === 'checkbox' ? (row.values[field.name] === true ? 'TRUE' : 'FALSE')
+    : field.kind === 'number' ? String(row.values[field.name] ?? '') : display(field, row)
 
 /** timestamptz 轉成 <input type="datetime-local"> 要的本地時間。 */
 export function toLocalInput(v: CellValue): string {

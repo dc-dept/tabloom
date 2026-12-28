@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { CONVERTIBLE, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
 import { Dialog } from './ui.tsx'
 
@@ -16,8 +17,10 @@ interface Props {
 export function FieldDialog({ table, tables, field, onClose, onDone }: Props) {
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
-  const [kind, setKind] = useState(field?.kind ?? 'text')
-  const [options, setOptions] = useState<{ name: string; was?: string }[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
+  // null 表示還沒選過，依名稱自動判斷。
+  const [chosen, setChosen] = useState(field?.kind ?? null)
+  const kind = chosen ?? kindFromName(name.trim())
+  const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
   const linkable = tables.filter((t) => t.primaryKey)
   const [linkTable, setLinkTable] = useState(field?.linkTable ?? linkable[0]?.name ?? '')
   const [preview, setPreview] = useState<ConvertPreview | null>(null)
@@ -38,7 +41,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone }: Props) {
   }
 
   const chooseKind = (next: EditableKind) => {
-    setKind(next)
+    setChosen(next)
     setPreview(null)
     setError('')
     if (field && next !== field.kind) api.previewConversion(table.name, field.name, next).then(setPreview, (e: Error) => setError(e.message))
@@ -82,24 +85,13 @@ export function FieldDialog({ table, tables, field, onClose, onDone }: Props) {
           </select>
         </label>
         {kind === 'link' && (
-          <label>連結到
+          <label>從哪張表挑選
             <select value={linkTable} disabled={!!field} onChange={(e) => setLinkTable(e.target.value)}>
               {linkable.map((t) => <option key={t.name}>{t.name}</option>)}
             </select>
           </label>
         )}
-        {showOptions && (
-          <fieldset>
-            <legend>選項</legend>
-            {options.map((o, i) => (
-              <div className="option" key={i}>
-                <input aria-label={`選項 ${i + 1}`} value={o.name} onChange={(e) => setOptions(options.with(i, { ...o, name: e.target.value }))} />
-                <button type="button" className="icon" aria-label="移除選項" onClick={() => setOptions(options.toSpliced(i, 1))}>✕</button>
-              </div>
-            ))}
-            <button type="button" className="link" onClick={() => setOptions([...options, { name: '' }])}>＋ 新增選項</button>
-          </fieldset>
-        )}
+        {showOptions && <OptionsEditor options={options} onChange={setOptions} />}
         {converting && preview && (preview.failing > 0 ? (
           <div className="notice warn" role="status">
             {preview.total} 筆資料中有 <strong>{preview.failing} 筆無法轉換</strong>，轉換後會變成空白，例如：

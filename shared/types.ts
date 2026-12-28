@@ -80,6 +80,8 @@ export interface Member { userId: string; email: string; owner: boolean; connect
 
 export interface Row {
   id: string | null
+  /** 剛在畫面上新增、還在存檔的資料；存好後保留，畫面才不會跳動。 */
+  key?: string
   values: Record<string, CellValue>
   /** 連結欄位要顯示的文字。 */
   labels: Record<string, string | null>
@@ -90,6 +92,25 @@ export interface RowPage { rows: Row[]; total: number }
 export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
 
 export interface DeletedRow { id: string; label: string | null; deletedAt: string }
+
+/** 一次可以復原的修改。套用後會得到另一個 Change，用來還原。 */
+export interface Change {
+  /** expect 是預期的目前內容；別人改過就跳過這一筆，不蓋掉。 */
+  update?: { id: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }[]
+  remove?: string[]
+  /** 最近刪除的資料的編號。 */
+  restore?: string[]
+}
+
+export interface ChangeResult {
+  rows: Row[]
+  /** 已經無法還原時是 null。 */
+  undo: Change | null
+  /** 後來被別人改過，所以沒有套用的筆數。 */
+  skipped: number
+}
+
+export interface PasteResult extends ChangeResult { rejected: number; samples: { field: string; value: string }[] }
 
 /** 匯入前檢查與匯入完成後的結果；blanked 是格式不符、會變成空白的格數。 */
 export interface ImportResult { table: string; rows: number; blanked: number; samples: { row: number; field: string; value: string }[] }

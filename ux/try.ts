@@ -1,0 +1,123 @@
+// 盲測：試用者只看得到截圖，用這個指令操作瀏覽器。
+//   node ux/try.ts serve <成績檔.jsonl>     在背景執行
+//   node ux/try.ts start <任務>             開始，印出目標
+//   node ux/try.ts click <x> <y>            另有 doubleclick、drag、type、key、scroll、choose、file、look
+//   node ux/try.ts done [感想] ／ giveup [原因]
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Browser, FileChooser, Page } from 'playwright-core'
+import { Person, typeText } from './person.ts'
+import { TASKS, type Task } from './tasks.ts'
+import { launch, newWorld } from './world.ts'
+
+const PORT = 4555
+const [command = '', ...args] = process.argv.slice(2)
+
+if (command !== 'serve') {
+  const res = await fetch(`http://127.0.0.1:${PORT}`, { method: 'POST', body: JSON.stringify([command, ...args]) }).catch(() => null)
+  console.log(res ? await res.text() : '瀏覽器沒有在執行。')
+  process.exit(res?.ok ? 0 : 1)
+}
+
+const shots = join(tmpdir(), 'tabloom-ux')
+mkdirSync(shots, { recursive: true })
+const browser: Browser = await launch()
+let now: { task: Task; world: Awaited<ReturnType<typeof newWorld>>; person: Person; page: Page; log: string[]; chooser: FileChooser | null; started: number } | null = null
+let shot = 0
+
+const look = async () => {
+  await now!.page.waitForTimeout(350)
+  const path = join(shots, `${String(++shot).padStart(4, '0')}.png`)
+  await now!.page.screenshot({ path })
+  return `畫面：${path}`
+}
+
+async function start(id: string) {
+  const task = TASKS.find((t) => t.id === id)
+  if (!task) return `沒有這個任務。可以選：${TASKS.map((t) => t.id).join('、')}`
+  const old = now
+  now = null
+  await old?.page.context().close()
+  await old?.world.close()
+  const world = await newWorld()
+  const page = await world.open(browser)
+  now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now() }
+  page.on('filechooser', (c) => { now!.chooser = c })
+  if (task.clipboard) await page.evaluate((t) => navigator.clipboard.writeText(t), task.clipboard)
+  return `目標：${task.goal}\n${await look()}`
+}
+
+async function act(name: string, a: string[]): Promise<string> {
+  if (!now) return '請先開始一個任務。'
+  const { page, person, task } = now
+  const [x, y] = a.map(Number) as [number, number]
+  const seen = person.downloads.length
+  let note = ''
+  switch (name) {
+    case 'look': return look()
+    case 'click': {
+      // 系統的下拉選單不會出現在截圖裡，所以把選項念出來。
+      const options = await page.evaluate(([px, py]) => {
+        const el = document.elementFromPoint(px!, py!)?.closest('select, label')
+        const select = el instanceof HTMLSelectElement ? el : null
+        return select && !select.disabled ? [...select.options].map((o) => o.text) : null
+      }, [x, y])
+      await page.mouse.click(x, y)
+      if (options) { await page.keyboard.press('Escape').catch(() => {}); note = `下拉選單打開了，選項有：${options.map((o) => o || '（空白）').join('、')}。用 choose ${x} ${y} <選項> 選取。` }
+      break
+    }
+    case 'choose':
+      await page.evaluate(([px, py]) => { document.querySelector('[data-ux]')?.removeAttribute('data-ux'); document.elementFromPoint(px as number, py as number)?.closest('select')?.setAttribute('data-ux', '') }, [x, y])
+      await page.locator('select[data-ux]').selectOption({ label: a.slice(2).join(' ') }, { timeout: 2000 })
+      break
+    case 'doubleclick': await page.mouse.dblclick(x, y); break
+    case 'drag': {
+      const [, , tx, ty] = a.map(Number) as [number, number, number, number]
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move((x + tx) / 2, (y + ty) / 2, { steps: 5 }); await page.mouse.move(tx, ty, { steps: 5 }); await page.mouse.up()
+      break
+    }
+    case 'type': await typeText(page, a.join(' ')); break
+    case 'key': await page.keyboard.press(a[0]!); break
+    case 'scroll': await page.mouse.move(x, y); await page.mouse.wheel(0, Number(a[2])); break
+    case 'file': {
+      const content = task.files?.[a[0]!]
+      if (!now.chooser || content === undefined) return '現在沒有開著選擇檔案的視窗，或桌面上沒有這個檔案。'
+      await now.chooser.setFiles({ name: a[0]!, mimeType: 'text/csv', buffer: Buffer.from(content) })
+      now.chooser = null
+      break
+    }
+    case 'done': case 'giveup': {
+      const problem = await task.check(now.world.pool, person)
+      const result = { task: task.id, 完成: !problem, 自認完成: name === 'done', 原因: problem, 步數: person.steps, 秒: Math.round((Date.now() - now.started) / 1000), 感想: a.join(' '), 操作: now.log }
+      appendFileSync(args[0]!, JSON.stringify(result) + '\n')
+      return '已記錄。'
+    }
+    default: return `沒有「${name}」這個操作。`
+  }
+  if (name !== 'scroll') person.steps++
+  now.log.push([name, ...a].join(' '))
+  const screen = await look()
+  if (now.chooser) note = `電腦跳出選擇檔案的視窗。桌面上有：${Object.keys(task.files ?? {}).join('、') || '沒有檔案'}。用 file <檔名> 選取。`
+  if (person.downloads.length > seen) note += `瀏覽器下載了「${person.downloads.at(-1)!.name}」。`
+  return [note, screen].filter(Boolean).join('\n')
+}
+
+// 截圖要一次一個，所以指令排隊執行。
+let queue: Promise<unknown> = Promise.resolve()
+createServer((req, res) => {
+  let body = ''
+  req.on('data', (d) => { body += d })
+  req.on('end', () => {
+    queue = queue.then(async () => {
+      const [name, ...a] = JSON.parse(body) as string[]
+      try {
+        res.end(await (name === 'start' ? start(a[0]!) : act(name!, a)))
+      } catch (e) {
+        res.statusCode = 500
+        res.end(`操作失敗：${(e as Error).message.split('\n')[0]}`)
+      }
+    })
+  })
+}).listen(PORT, '127.0.0.1', () => console.log('可以開始了。'))

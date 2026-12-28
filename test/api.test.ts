@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Database, DatabaseContents, Row, RowPage } from '../shared/types.ts'
+import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 
@@ -52,6 +52,8 @@ const table = async (name: string, ...fields: object[]) => {
 const add = (name: string, values: object) => ok<Row>('POST', url('tables', name, 'rows'), { values })
 const all = { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 }
 const query = (name: string, q: object = {}) => ok<RowPage>('POST', url('tables', name, 'query'), { ...all, ...q })
+const change = (name: string, c: Change) => ok<ChangeResult>('POST', url('tables', name, 'changes'), c)
+const remove = async (name: string, id: string) => (await change(name, { remove: [id] })).undo!.restore![0]!
 const names = (p: RowPage) => p.rows.map((r) => r.values['名稱'])
 const tables = async (cookie?: string) => (await ok<DatabaseContents>('GET', url('tables'), undefined, cookie)).tables
 const meta = async (name: string) => (await tables()).find((t) => t.name === name)!
@@ -114,7 +116,7 @@ test('連結：顯示名稱、反向連結，刪除對方後變成空白', async
   expect(drop.status).toBe(409)
   expect(drop.body.error).toContain('「訂單」的「客戶」')
 
-  await ok('DELETE', url('tables', '客戶', 'rows', c.id!))
+  await remove('客戶', c.id!)
   const after = await query('訂單')
   expect(after.rows[0]!.values['客戶']).toBeNull()
   expect(after.total).toBe(1)
@@ -246,7 +248,7 @@ test('每位成員用自己的資料庫角色，權限由 PostgreSQL 決定', as
   const path = url('tables', '公開', 'rows', row.id!)
   await ok('PATCH', path, { values: { 備註: '可以改' } }, member)
   expect((await send('PATCH', path, { values: { 名稱: 'x' } }, member)).status).toBe(400)
-  expect((await send('DELETE', path, undefined, member)).status).toBe(403)
+  expect((await send('POST', url('tables', '公開', 'changes'), { remove: [row.id] }, member)).status).toBe(403)
   expect((await send('DELETE', url('views', secretView), undefined, member)).status).toBe(404)
   expect((await send('GET', url('members'), undefined, member)).status).toBe(403)
 
@@ -358,7 +360,7 @@ test('刪除後可以復原，連結也一起恢復，改名與刪欄位都不�
   const c = await add('客戶', { 名稱: '甲', 額度: '12345678901234567890.5', 備註: 'x' })
   const other = await add('客戶', { 名稱: '乙' })
   const [o1, o2] = [await add('訂單', { 名稱: 'O1', 客戶: c.id }), await add('訂單', { 名稱: 'O2', 客戶: c.id })]
-  const { trash } = await ok('DELETE', url('tables', '客戶', 'rows', c.id!))
+  const trash = await remove('客戶', c.id!)
   await ok('PATCH', url('tables', '訂單', 'rows', o2.id!), { values: { 客戶: other.id } })
   await ok('PATCH', url('tables', '客戶', 'fields', '額度'), { name: '信用額度' })
   await ok('DELETE', url('tables', '客戶', 'fields', '備註'))
@@ -373,14 +375,14 @@ test('刪除後可以復原，連結也一起恢復，改名與刪欄位都不�
   await ok('POST', url('members'), { email: 'stranger@example.com' })
   await ok('PUT', url('credentials'), { username, password }, stranger)
   expect(await ok('GET', url('tables', '顧客', 'trash'), undefined, stranger)).toEqual([])
-  expect((await send('POST', url('tables', '顧客', 'trash', trash, 'restore'), undefined, stranger)).status).toBe(404)
+  expect((await send('POST', url('tables', '顧客', 'changes'), { restore: [trash] }, stranger)).status).toBe(404)
 
-  await ok('POST', url('tables', '顧客', 'trash', trash, 'restore'))
+  await ok('POST', url('tables', '顧客', 'changes'), { restore: [trash] })
   const back = (await query('顧客')).rows.find((r) => r.id === c.id)!
   expect(back.values).toEqual({ id: c.id, 名稱: '甲', 信用額度: '12345678901234567890.5' })
   const orders = await query('訂單')
   expect(orders.rows.map((r) => [r.id, r.values['客戶']])).toEqual([[o1.id, c.id], [o2.id, other.id]])
-  expect((await send('POST', url('tables', '顧客', 'trash', trash, 'restore'))).status).toBe(404)
+  expect((await send('POST', url('tables', '顧客', 'changes'), { restore: [trash] })).status).toBe(404)
 })
 
 test('會連帶刪除其他資料的表格標示為無法復原；刪除失敗不留下紀錄', async () => {
@@ -388,7 +390,77 @@ test('會連帶刪除其他資料的表格標示為無法復原；刪除失敗�
     create table ${SCHEMA}.c (id int primary key, v text); create table ${SCHEMA}.d (id int primary key, c int references ${SCHEMA}.c);
     insert into ${SCHEMA}.a values (1, 'x'); insert into ${SCHEMA}.c values (1, 'x'); insert into ${SCHEMA}.d values (1, 1)`)
   expect((await tables()).map((t) => [t.name, t.restorable])).toEqual([['a', false], ['b', true], ['c', true], ['d', true]])
-  expect(await ok('DELETE', url('tables', 'a', 'rows', '1'))).toEqual({ trash: null })
-  expect((await send('DELETE', url('tables', 'c', 'rows', '1'))).status).toBe(409)
+  expect((await change('a', { remove: ['1'] })).undo).toBeNull()
+  expect((await send('POST', url('tables', 'c', 'changes'), { remove: ['1'] })).status).toBe(409)
   expect(await ok('GET', url('tables', 'c', 'trash'))).toEqual([])
+})
+
+test('修改可以復原與重做；後來被別人改過的不會蓋掉', async () => {
+  await table('t', { name: '金額', kind: 'number' }, { name: '時間', kind: 'datetime' })
+  const a = await add('t', { 名稱: 'A', 金額: '1.50', 時間: '2026-12-28T03:00:00Z' })
+  const b = await add('t', { 名稱: 'B', 金額: 2 })
+  const { undo } = await change('t', { update: [a, b].map((r) => ({ id: r.id!, values: { 金額: null, 時間: null } })) })
+  await ok('PATCH', url('tables', 't', 'rows', b.id!), { values: { 金額: 9 } })
+  const undone = await change('t', undo!)
+  expect(undone.skipped).toBe(1)
+  const page = await query('t')
+  expect(page.rows.map((r) => r.values['金額'])).toEqual(['1.50', '9'])
+  expect(page.rows[0]!.values).toEqual(a.values)
+  await change('t', undone.undo!)
+  expect((await query('t')).rows[0]!.values['金額']).toBeNull()
+  // 其中一筆失敗就全部不改。
+  expect((await send('POST', url('tables', 't', 'changes'), { update: [{ id: a.id, values: { 名稱: 'X' } }, { id: b.id, values: { 金額: 'x' } }] })).status).toBe(400)
+  expect(names(await query('t'))).toEqual(['A', 'B'])
+})
+
+test('一次刪除多筆，互相連結的也能一起復原；其中一筆不存在就都不刪', async () => {
+  await table('t')
+  await ok('POST', url('tables', 't', 'fields'), { name: '上層', kind: 'link', linkTable: 't' })
+  const a = await add('t', { 名稱: 'A' }), b = await add('t', { 名稱: 'B', 上層: a.id }), c = await add('t', { 名稱: 'C', 上層: a.id })
+  await ok('PATCH', url('tables', 't', 'rows', a.id!), { values: { 上層: b.id } })
+  const before = await query('t')
+  expect((await send('POST', url('tables', 't', 'changes'), { remove: [a.id, '999'] })).status).toBe(404)
+  expect(await ok('GET', url('tables', 't', 'trash'))).toEqual([])
+  const { undo } = await change('t', { remove: [a.id!, b.id!] })
+  expect((await query('t')).rows.map((r) => r.values)).toEqual([{ ...c.values, 上層: null }])
+  const redo = (await change('t', undo!)).undo!
+  expect(await query('t')).toEqual(before)
+  expect(await ok('GET', url('tables', 't', 'trash'))).toEqual([])
+  await change('t', redo)
+  expect((await query('t')).total).toBe(1)
+})
+
+test('連到的資料也刪除了，仍然可以復原，只是連結變成空白', async () => {
+  await table('客戶')
+  await table('訂單', { name: '客戶', kind: 'link', linkTable: '客戶' })
+  const c = await add('客戶', { 名稱: '甲' })
+  const o = await add('訂單', { 名稱: 'O', 客戶: c.id })
+  const trash = await remove('訂單', o.id!)
+  await remove('客戶', c.id!)
+  await change('訂單', { restore: [trash] })
+  expect((await query('訂單')).rows[0]!.values).toMatchObject({ 名稱: 'O', 客戶: null })
+})
+
+test('貼上：覆蓋既有資料、多的新增，不符合類型的格子保留原樣', async () => {
+  await table('客戶')
+  await table('t', { name: '金額', kind: 'number' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '完成', kind: 'checkbox' })
+  const c = await add('客戶', { 名稱: '甲' })
+  const a = await add('t', { 名稱: 'A', 金額: 5 })
+  const result = await ok('POST', url('tables', 't', 'paste'), {
+    fields: ['名稱', '金額', '客戶', '完成'], ids: [a.id], timeZone: TZ, rows: [['A2', '很多', '甲', 'TRUE'], ['B', '1,200', '', 'FALSE'], ['', '', '', '']],
+  })
+  expect(result).toMatchObject({ rejected: 1, samples: [{ field: '金額', value: '很多' }] })
+  expect((await query('t')).rows.map((r) => r.values)).toMatchObject([
+    { 名稱: 'A2', 金額: '5', 客戶: c.id, 完成: true }, { 名稱: 'B', 金額: '1200', 客戶: null, 完成: false }])
+  await change('t', result.undo)
+  expect((await query('t')).rows.map((r) => r.values)).toEqual([a.values])
+})
+
+test('建立表格時一起建立欄位；有一個欄位不對就整張不建立', async () => {
+  const fields = [{ name: '品名', kind: 'text' }, { name: '狀態', kind: 'select', options: ['在庫', '借出'] }]
+  await ok('POST', url('tables'), { name: '設備', fields })
+  expect((await meta('設備')).fields.map((f) => f.name)).toEqual(['id', '品名', '狀態'])
+  expect((await meta('設備')).labelField).toBe('品名')
+  expect((await send('POST', url('tables'), { name: '壞的', fields: [...fields, fields[0]] })).status).toBe(409)
+  expect((await tables()).map((t) => t.name)).toEqual(['設備'])
 })

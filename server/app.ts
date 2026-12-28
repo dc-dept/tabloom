@@ -4,8 +4,9 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import type { CellValue, DatabaseContents, EditableKind, ImportResult, Me, User, ViewConfig } from '../shared/types.ts'
+import type { CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, User, ViewConfig } from '../shared/types.ts'
 import { Auth } from './auth.ts'
+import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { transaction } from './db.ts'
@@ -30,11 +31,9 @@ const filters = list(object({ field: name, op: name, value: str }, ['field', 'op
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
 const match = { type: 'string', enum: ['all', 'any'] }
 const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000) }, ['match', 'filters', 'sorts', 'hidden'])
-const rowValues = {
-  type: 'object',
-  properties: { values: { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } },
-  required: ['values'],
-} as const
+const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
+const rowValues = object({ values }, ['values'])
+const newField = object({ name, kind, options: list(name, 200), linkTable: name }, ['name', 'kind'])
 
 interface DatabaseParams { db: string }
 interface TableParams extends DatabaseParams { table: string }
@@ -218,8 +217,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return { tables: cat.tables, canCreateTables: r!.ok }
   })
 
-  app.post<Params & { Body: { name: string } }>('/api/databases/:db/tables', { schema: { body: object({ name }, ['name']) } },
-    (req) => change(req, async (tx, cat) => ({ name: await schemaOps.createTable(tx, cat, req.body.name) })))
+  app.post<Params & { Body: { name: string; fields?: schemaOps.NewField[] } }>('/api/databases/:db/tables',
+    { schema: { body: object({ name, fields: list(newField) }, ['name']) } },
+    (req) => change(req, async (tx, cat) => {
+      const { fields } = req.body
+      const created = await schemaOps.createTable(tx, cat, req.body.name, !fields?.length)
+      for (const field of fields ?? []) {
+        const now = await Catalog.load(tx, cat.schema, cat.meta)
+        await schemaOps.addField(tx, now, now.table(created), field)
+      }
+      return { name: created }
+    }))
 
   app.patch<{ Params: TableParams; Body: { name: string } }>('/api/databases/:db/tables/:table', { schema: { body: object({ name }, ['name']) } },
     (req) => change(req, async (tx, cat) => ({ name: await schemaOps.renameTable(tx, cat, cat.table(req.params.table), req.body.name) })))
@@ -230,7 +238,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // ---- 欄位 ----
 
   app.post<{ Params: TableParams; Body: schemaOps.NewField }>('/api/databases/:db/tables/:table/fields',
-    { schema: { body: object({ name, kind, options: list(name, 200), linkTable: name }, ['name', 'kind']) } },
+    { schema: { body: newField } },
     (req) => change(req, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
 
   app.get<{ Params: FieldParams; Querystring: { to: EditableKind } }>('/api/databases/:db/tables/:table/fields/:field/conversion',
@@ -277,23 +285,27 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const trashOwner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
 
-  app.delete<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id', async (req) => {
-    const { target, cat } = await load(req)
-    return trash.deleteRow(target, cat, cat.table(req.params.table), req.params.id, trashOwner(req))
-  })
+  const ids = list(name, 1000)
+  app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
+    { schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), 1000), remove: ids, restore: list(id, 1000) }) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return applyChange(target, trash, cat, cat.table(req.params.table), req.body, trashOwner(req))
+    })
+
+  app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
+    { bodyLimit: 10 * 1024 * 1024, schema: { body: object({
+      fields: list(name, 200), ids, rows: list({ type: 'array', maxItems: 200, items: { type: 'string' } }, 1000), timeZone: name,
+    }, ['fields', 'ids', 'rows', 'timeZone']) } },
+    (req) => write(req, async (tx, cat) => {
+      await useTimeZone(tx, req.body.timeZone)
+      return paste(tx, cat, cat.table(req.params.table), req.body)
+    }))
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {
     const { target, cat } = await load(req)
     return trash.list(target, cat, cat.table(req.params.table), trashOwner(req))
   })
-
-  app.post<{ Params: TableParams & { trash: string } }>('/api/databases/:db/tables/:table/trash/:trash/restore',
-    { schema: { params: object({ db: name, table: name, trash: id }, ['db', 'table', 'trash']) } },
-    async (req) => {
-      const { target, cat } = await load(req)
-      await trash.restore(target, cat, cat.table(req.params.table), req.params.trash, trashOwner(req))
-      return {}
-    })
 
   // ---- CSV ----
 

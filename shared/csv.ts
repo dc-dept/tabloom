@@ -13,9 +13,10 @@ function detectDelimiter(text: string) {
   return [...counts].reduce((a, b) => (b[1] > a[1] ? b : a))[0]
 }
 
-export function parseCsv(input: string): string[][] {
+/** 指定分隔符號時（例如貼上），空白的行也保留，位置才不會跑掉。 */
+export function parseCsv(input: string, fixed?: string): string[][] {
   const text = input.replace(/^\uFEFF/, '')
-  const delimiter = detectDelimiter(text)
+  const delimiter = fixed ?? detectDelimiter(text)
   const rows: string[][] = []
   let row: string[] = []
   let cell = ''
@@ -24,7 +25,7 @@ export function parseCsv(input: string): string[][] {
     row.push(cell)
     cell = ''
     // 完全空白的行不算資料。
-    if (row.some((c) => c.trim() !== '')) rows.push(row)
+    if (fixed || row.some((c) => c.trim() !== '')) rows.push(row)
     row = []
   }
   for (let i = 0; i < text.length; i++) {
@@ -45,6 +46,10 @@ export function parseCsv(input: string): string[][] {
 
 // 試算表會把這些開頭的文字當成公式執行，所以輸出時加上單引號；電話這類只有數字的不受影響。
 const FORMULA = /^[=@\t\r]|^[+-](?![\d\s().-]*$)/
+
+/** 複製到試算表用的格式。 */
+export const toTsv = (rows: string[][]) =>
+  rows.map((r) => r.map((c) => (/["\t\r\n]/.test(c) ? `"${c.replaceAll('"', '""')}"` : c)).join('\t')).join('\n')
 
 export function csvLine(cells: (string | null)[], isText: boolean[]) {
   return cells.map((c, i) => {

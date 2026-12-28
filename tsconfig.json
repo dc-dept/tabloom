@@ -14,5 +14,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["server", "shared", "web", "test"]
+  "include": ["server", "shared", "web", "test", "ux"]
 }

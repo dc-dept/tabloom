@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Backlink, CellValue, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, ImportResult, Me, Member, Row, RowPage, SslMode, User, View, ViewConfig,
+  Backlink, CellValue, Change, ChangeResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, ImportResult, Me, Member, PasteResult, Row, RowPage, SslMode, User, View, ViewConfig,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -33,6 +33,7 @@ export interface FieldPatch {
   options?: { name: string; was?: string }[]
   acceptLoss?: number
 }
+export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
 interface ImportData { fields: string[]; rows: string[][]; check: boolean; acceptLoss: number; timeZone: string }
 export type Query = ViewConfig & { search: string; limit: number; offset: number }
 type Values = Record<string, CellValue>
@@ -70,11 +71,11 @@ export const databaseApi = (db: string) => {
   const at = (...parts: string[]) => path('databases', db, ...parts)
   return {
     tables: () => request<DatabaseContents>('GET', at('tables')),
-    createTable: (name: string) => request<{ name: string }>('POST', at('tables'), { name }),
+    createTable: (name: string, fields: NewField[]) => request<{ name: string }>('POST', at('tables'), { name, fields }),
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),
 
-    addField: (table: string, field: { name: string; kind: EditableKind; options?: string[]; linkTable?: string }) =>
+    addField: (table: string, field: NewField) =>
       request<{ name: string }>('POST', at('tables', table, 'fields'), field),
     changeField: (table: string, field: string, patch: FieldPatch) =>
       request<{ name: string }>('PATCH', at('tables', table, 'fields', field), patch),
@@ -85,10 +86,10 @@ export const databaseApi = (db: string) => {
     query: (table: string, { hidden: _, ...q }: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), q, signal),
     insert: (table: string, values: Values) => request<Row>('POST', at('tables', table, 'rows'), { values }),
-    update: (table: string, id: string, values: Values) => request<Row>('PATCH', at('tables', table, 'rows', id), { values }),
-    remove: (table: string, id: string) => request<{ trash: string | null }>('DELETE', at('tables', table, 'rows', id)),
+    change: (table: string, change: Change) => request<ChangeResult>('POST', at('tables', table, 'changes'), change),
+    paste: (table: string, fields: string[], ids: string[], rows: string[][]) =>
+      request<PasteResult>('POST', at('tables', table, 'paste'), { fields, ids, rows, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     trash: (table: string) => request<DeletedRow[]>('GET', at('tables', table, 'trash')),
-    restore: (table: string, id: string) => request('POST', at('tables', table, 'trash', id, 'restore'), {}),
     exportCsv: (table: string, { hidden: _, ...config }: ViewConfig, search: string, fields: string[]) =>
       request<Blob>('POST', at('tables', table, 'export'), { ...config, search, fields, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     importRows: (table: string, data: ImportData) => request<ImportResult>('POST', at('tables', table, 'import'), data),

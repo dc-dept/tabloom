@@ -1,0 +1,74 @@
+import { useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import type { EditableKind, Table } from '../../shared/types.ts'
+import type { NewField } from './api.ts'
+import { useAction } from './dialogs.tsx'
+import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
+import { KIND_LABEL, KINDS } from './format.ts'
+import { Dialog, isComposing } from './ui.tsx'
+
+/** kind 是 null 時依名稱自動判斷。 */
+interface Draft { name: string; kind: EditableKind | null; options: Option[]; linkTable: string }
+
+const EXAMPLES = ['例如：品名', '例如：借用人', '例如：借出日期']
+
+/** 一次把表格名稱和所有欄位填好。 */
+export function NewTableDialog({ tables, onClose, onCreate }: {
+  tables: Table[]; onClose: () => void; onCreate: (name: string, fields: NewField[]) => Promise<void>
+}) {
+  const linkable = tables.filter((t) => t.primaryKey)
+  const blank = (): Draft => ({ name: '', kind: null, options: [{ name: '' }], linkTable: linkable[0]?.name ?? '' })
+  const [name, setName] = useState('')
+  const [fields, setFields] = useState<Draft[]>(() => EXAMPLES.map(blank))
+  const list = useRef<HTMLDivElement>(null)
+  const named = fields.filter((f) => f.name.trim())
+  const kindOf = (f: Draft) => f.kind ?? kindFromName(f.name.trim())
+  const { error, busy, run } = useAction(() => onCreate(name, named.map((f) => {
+    const kind = kindOf(f)
+    return { name: f.name, kind, ...(kind === 'select' && { options: f.options.map((o) => o.name) }), ...(kind === 'link' && { linkTable: f.linkTable }) }
+  })), onClose)
+  const set = (i: number, patch: Partial<Draft>) => setFields(fields.with(i, { ...fields[i]!, ...patch }))
+  const focus = (i: number) => {
+    // 同步更新，按 Enter 後馬上打的字才不會落在上一格。
+    if (i === fields.length) flushSync(() => setFields([...fields, blank()]))
+    list.current?.querySelectorAll<HTMLInputElement>('.field-name')[i]?.focus()
+  }
+
+  return (
+    <Dialog title="新增表格" onClose={onClose} wide>
+      <form onSubmit={(e) => { e.preventDefault(); run() }}>
+        <label>表格名稱
+          <input autoFocus value={name} placeholder="例如：設備借用" onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); focus(0) } }} />
+        </label>
+        <div className="new-fields" ref={list}>
+          <p className="hint">每一筆要記錄哪些內容？之後隨時可以增減。</p>
+          {fields.map((f, i) => (
+            <div key={i} className="new-field">
+              <div className="inline">
+                <input className="field-name" aria-label={`欄位 ${i + 1}`} placeholder={EXAMPLES[i] ?? '欄位名稱'} value={f.name} onChange={(e) => set(i, { name: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); if (f.name.trim()) focus(i + 1) } }} />
+                <select aria-label={`欄位 ${i + 1} 的類型`} value={kindOf(f)} onChange={(e) => set(i, { kind: e.target.value as EditableKind })}>
+                  {KINDS.map((k) => <option key={k} value={k} disabled={k === 'link' && !linkable.length}>{KIND_LABEL[k]}</option>)}
+                </select>
+                <button type="button" className="icon" aria-label={`移除欄位 ${i + 1}`} onClick={() => setFields(fields.toSpliced(i, 1))}>✕</button>
+              </div>
+              {kindOf(f) === 'select' && <OptionsEditor options={f.options} onChange={(options) => set(i, { options })} />}
+              {kindOf(f) === 'link' && (
+                <label>從哪張表挑選
+                  <select value={f.linkTable} onChange={(e) => set(i, { linkTable: e.target.value })}>{linkable.map((t) => <option key={t.name}>{t.name}</option>)}</select>
+                </label>
+              )}
+            </div>
+          ))}
+          <button type="button" className="link" onClick={() => focus(fields.length)}>＋ 再加一個欄位</button>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions">
+          <button type="button" onClick={onClose}>取消</button>
+          <button className="primary" disabled={busy || !name.trim()}>建立表格</button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}

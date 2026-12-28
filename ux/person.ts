@@ -1,0 +1,45 @@
+import type { Locator, Page } from 'playwright-core'
+
+/** 中文要經過輸入法：瀏覽器先收到 Process 按鍵，再收到文字。 */
+export async function typeText(page: Page, text: string) {
+  if (/^[\x20-\x7e]*$/.test(text)) return page.keyboard.type(text)
+  const cdp = await page.context().newCDPSession(page)
+  const key = { key: 'Process', code: 'KeyA', windowsVirtualKeyCode: 229 }
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
+  await page.keyboard.insertText(text)
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+  await cdp.detach()
+}
+
+/** 像人一樣操作並計算步數：點一下、輸入一段文字、按一次鍵各算一步。 */
+export class Person {
+  steps = 0
+  readonly downloads: { name: string; text: string }[] = []
+  readonly page: Page
+  constructor(page: Page) {
+    this.page = page
+    page.on('download', async (d) => {
+      const chunks: Buffer[] = []
+      for await (const c of await d.createReadStream()) chunks.push(c as Buffer)
+      this.downloads.push({ name: d.suggestedFilename(), text: Buffer.concat(chunks).toString('utf8') })
+    })
+  }
+
+  #find = (target: string | Locator) => (typeof target === 'string'
+    ? this.page.locator('dialog[open], body').last().getByText(target, { exact: true }).or(this.page.getByRole('button', { name: target, exact: true })).first()
+    : target)
+
+  async click(target: string | Locator) { this.steps++; await this.#find(target).click() }
+  async doubleClick(target: string | Locator) { this.steps++; await this.#find(target).dblclick() }
+  async type(text: string) { this.steps++; await typeText(this.page, text) }
+  async press(key: string) { this.steps++; await this.page.keyboard.press(key) }
+  /** 在標有名稱的欄位輸入；要先點進去，所以算兩步。 */
+  async fill(label: string | Locator, text: string) { this.steps += 2; await (typeof label === 'string' ? this.page.getByLabel(new RegExp(`^${label}`)) : label).fill(text) }
+  /** 打開選單再點選，算兩步。 */
+  async choose(label: string | Locator, option: string) { this.steps += 2; await (typeof label === 'string' ? this.page.getByLabel(new RegExp(`^${label}`)) : label).selectOption(option) }
+  async upload(name: string, content: string) {
+    this.steps += 2
+    await this.page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(content) })
+  }
+  cell(row: number, column: number) { return this.page.locator(`[data-cell="${row}-${column}"]`) }
+}

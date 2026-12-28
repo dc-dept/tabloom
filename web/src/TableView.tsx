@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emptyConfig, type CellValue, type Field, type Row, type RowPage, type Table, type View, type ViewConfig } from '../../shared/types.ts'
+import { emptyConfig, type CellValue, type ChangeResult, type Field, type Row, type RowPage, type Table, type View, type ViewConfig } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
+import { rowTitle } from './format.ts'
 import { Grid } from './Grid.tsx'
+import { useHistory } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { go } from './place.ts'
 import { RecordPanel } from './RecordPanel.tsx'
 import { Toolbar } from './Toolbar.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { Popover } from './ui.tsx'
+import { AddOption } from './ValueInput.tsx'
 
 const PAGE = 100
 
@@ -44,7 +47,10 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState<{ row: Row | null } | null>(null)
-  const [deleted, setDeleted] = useState<{ label: string; trash: string } | null>(null)
+  const [notice, setNotice] = useState<{ text: string; undo: boolean } | null>(null)
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
+  const [confirming, setConfirming] = useState<Row[] | null>(null)
+  const history = useHistory(db, table.name)
   const [version, setVersion] = useState(0)
   const closeMenu = useCallback(() => setMenu(false), [])
 
@@ -71,27 +77,113 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
     // table 物件在每次重新載入結構後都會更新，藉此重新取得資料。
   }, [api, table, queryKey, version])
 
-  const replaceRow = (row: Row) => setPage((p) => p && { ...p, rows: p.rows.map((r) => (r.id === row.id ? row : r)) })
+  const fail = (e: Error) => { setError(e.message); refresh() }
+  const say = (text: string, undo = true) => setNotice({ text, undo })
 
-  const saveCell = (row: Row, field: Field, value: CellValue, label?: string | null) => {
-    replaceRow({ ...row, values: { ...row.values, [field.name]: value }, labels: { ...row.labels, [field.name]: label ?? null } })
-    api.update(table.name, row.id!, { [field.name]: value }).then(
-      (next) => {
-        setError('')
-        // 主鍵本身被修改時，舊的 id 已經不能用了。
-        if (next.id === row.id) replaceRow(next)
-        else refresh()
-      },
-      (e: Error) => { setError(`沒有儲存：${e.message}`); replaceRow(row) })
+  // 畫面先更新，再依序存檔。剛新增的資料要等拿到編號，才能存後面填的欄位。
+  const queue = useRef({ last: Promise.resolve(), waiting: 0, ids: new Map<string, string>() }).current
+  const enqueue = (key: string, save: (id: string) => Promise<Row>) => {
+    queue.waiting++
+    queue.last = queue.last.then(async () => {
+      try {
+        const row = await save(queue.ids.get(key) ?? key)
+        queue.waiting--
+        // 後面還有沒存完的修改時，畫面上的比伺服器回傳的新。
+        setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r : queue.waiting ? { ...r, id: row.id } : { ...row, key: r.key })) })
+      } catch (e) {
+        queue.waiting--
+        setError(`沒有儲存：${(e as Error).message}`)
+        if (!queue.waiting) refresh()
+      }
+    })
   }
 
-  const addRow = () => {
-    // 有必填欄位時先填表單，否則直接加一筆空白的。
-    if (table.fields.some((f) => f.required)) return setPanel({ row: null })
-    api.insert(table.name, {}).then((row) => {
-      setError('')
-      setPage((p) => p && { rows: [...p.rows, row], total: p.total + 1 })
-    }, (e: Error) => setError(e.message))
+  const saveCell = (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => {
+    setError('')
+    const values = { [field.name]: value }
+    if (!row) {
+      const key = `new-${Math.random()}`
+      setPage((p) => p && { rows: [...p.rows, { id: null, key, values, labels: { [field.name]: label ?? null } }], total: p.total + 1 })
+      return enqueue(key, async () => {
+        const created = await api.insert(table.name, values)
+        queue.ids.set(key, created.id!)
+        history.record({ remove: [created.id!] })
+        return created
+      })
+    }
+    const key = row.key ?? row.id!
+    setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r
+      : { ...r, values: { ...r.values, ...values }, labels: { ...r.labels, [field.name]: label ?? null } })) })
+    enqueue(key, async (id) => {
+      const { rows } = await history.apply({ update: [{ id, values }] })
+      // 主鍵本身被修改時，舊的 id 已經不能用了。
+      if (rows[0]!.id !== id) queue.ids.set(key, rows[0]!.id!)
+      return rows[0]!
+    })
+  }
+
+  const clear = (rows: Row[], fields: Field[]) => {
+    const filled = rows.flatMap((r) => {
+      const names = fields.filter((f) => ![null, undefined, '', false].includes(r.values[f.name] as null))
+      return names.length && r.id ? [{ id: r.id, values: Object.fromEntries(names.map((f) => [f.name, f.kind === 'checkbox' ? false : null])) }] : []
+    })
+    const cells = filled.reduce((n, u) => n + Object.keys(u.values).length, 0)
+    if (cells) history.apply({ update: filled }).then(() => { say(cells === 1 ? `已清除「${Object.keys(filled[0]!.values)[0]}」的內容` : `已清除 ${cells} 格`); refresh() }, fail)
+  }
+
+  const paste = (r: number, c: number, cells: string[][]) => {
+    const columns = fields.slice(c, c + Math.max(...cells.map((x) => x.length))).map((f, i) => ({ f, i })).filter(({ f }) => !f.readonly)
+    const rows = table.can.insert ? cells : cells.slice(0, page!.rows.length - r)
+    if (!columns.length || !rows.length) return setError('這裡不能貼上，請選擇可以修改的欄位。')
+    if (rows.length > 1000) return setError(`一次最多貼上 1,000 列，這裡有 ${rows.length.toLocaleString()} 列。請改用「匯入 CSV」。`)
+    const ids = page!.rows.slice(r, r + rows.length).map((x) => x.id!)
+    api.paste(table.name, columns.map(({ f }) => f.name), ids, rows.map((x) => columns.map(({ i }) => x[i] ?? ''))).then((result) => {
+      history.record(result.undo)
+      const added = result.undo?.remove?.length ?? 0
+      say([added && `新增了 ${added} 筆`, ids.length && `修改了 ${ids.length} 筆`].filter(Boolean).join('，') || '沒有可以貼上的內容')
+      if (result.rejected) setError(`有 ${result.rejected} 格和欄位類型不符，沒有貼上，例如${result.samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
+      refresh()
+    }, fail)
+  }
+
+  const remove = (rows: Row[]) => {
+    const label = rows.length === 1 ? `「${rowTitle(table.labelField, rows[0]!)}」` : ` ${rows.length} 筆`
+    return history.apply({ remove: rows.map((r) => r.id!) }).then(({ undo }) => {
+      setPanel(null); setChecked(new Set()); say(`已刪除${label}`, undo !== null); refresh()
+    })
+  }
+  // 救得回來就直接刪，救不回來才要先確認。
+  const askRemove = (rows: Row[]) => { if (table.restorable) remove(rows).catch(fail); else setConfirming(rows) }
+
+  const duplicate = (row: Row) => {
+    const copy = Object.fromEntries(table.fields.filter((f) => !f.readonly && !f.primaryKey).map((f) => [f.name, row.values[f.name] ?? null]))
+    api.insert(table.name, copy).then((created) => { history.record({ remove: [created.id!] }); say(`已再製「${rowTitle(table.labelField, row)}」，放在最後面`); refresh() }, fail)
+  }
+
+  const step = (run: () => Promise<ChangeResult | null>) => {
+    // 等前面的修改都存好，才知道要還原哪一個。
+    queue.last = queue.last.then(run).then((result) => {
+      setNotice(null)
+      setError(result?.skipped ? `有 ${result.skipped} 筆後來又被改過，保留現在的內容。` : '')
+      refresh()
+    }, fail)
+  }
+  const { undo, redo } = history
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const typing = (e.target as Element).closest?.('input:not([type=checkbox]), textarea, select, dialog')
+      if (typing || !(e.ctrlKey || e.metaKey)) return
+      const run = e.key.toLowerCase() === 'z' ? (e.shiftKey ? redo : undo) : e.key.toLowerCase() === 'y' ? redo : null
+      if (run) { e.preventDefault(); step(run) }
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
+
+  /** 單選直接打字就能新增選項。 */
+  const addOption = async (field: Field, option: string) => {
+    await api.changeField(table.name, field.name, { options: [...field.options!.map((o) => ({ name: o, was: o })), { name: option }] })
+    await reload()
   }
 
   const change = (next: ViewConfig) => { setDraft(next); setOffset(0) }
@@ -105,13 +197,14 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
       a.href = URL.createObjectURL(blob)
       a.download = `${table.name}${view ? ` - ${view.name}` : ''}.csv`
       a.click()
+      say(`已下載「${a.download}」，共 ${total.toLocaleString()} 筆，可以用 Excel 打開`, false)
       setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
     }, (e: Error) => setError(e.message))
   }
 
-  const undoDelete = () => {
-    api.restore(table.name, deleted!.trash).then(() => { setDeleted(null); refresh() }, (e: Error) => setError(e.message))
-  }
+  // 有必填欄位時要一次填好，不能從空白的一列開始。
+  const needsForm = table.fields.some((f) => f.required)
+  const lastPage = offset + PAGE >= total
 
   return (
     <>
@@ -122,7 +215,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
             {menu && (
               <Popover onClose={closeMenu} className="menu">
-                <button onClick={() => { setMenu(false); exportCsv() }}>匯出 CSV</button>
+                <button onClick={() => { setMenu(false); exportCsv() }}>下載成 Excel 可開的檔案（CSV）</button>
                 {table.can.insert && <button onClick={() => { setMenu(false); setModal({ type: 'import' }) }}>匯入 CSV</button>}
                 {table.can.delete && table.restorable && <button onClick={() => { setMenu(false); setModal({ type: 'trash' }) }}>最近刪除的資料</button>}
                 {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }}>重新命名表格</button>}
@@ -140,32 +233,49 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           ))}
           {dirty && (
             <span className="draft">
-              有尚未儲存的檢視設定
+              這樣的畫面要常用嗎？
               {view && <button className="link" onClick={() => api.updateView(view.id, { config }).then(reload).then(() => setDraft(null), (e: Error) => setError(e.message))}>儲存檢視</button>}
-              <button className="link" onClick={() => setModal({ type: 'newView' })}>另存新檢視</button>
+              <button className="link" onClick={() => setModal({ type: 'newView' })}>存成一個檢視</button>
               <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>還原</button>
             </span>
           )}
         </div>
-        <Toolbar fields={table.fields} config={config} search={search} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />
+        <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
-      {deleted && (
-        <p className="banner info" role="status">已刪除「{deleted.label}」。<button className="link" onClick={undoDelete}>復原</button>
-          <button className="icon" aria-label="關閉訊息" onClick={() => setDeleted(null)}>✕</button></p>
+      {checked.size > 0 && (
+        <p className="banner info" role="status">已選取 {checked.size} 筆
+          <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>
+          <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></p>
+      )}
+      {notice && (
+        <p className="banner info" role="status">{notice.text}。{notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
+          <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
       <div className="content">
         {page && (
-          <Grid table={table} fields={fields} rows={page.rows} offset={offset} onSave={saveCell}
-            onOpen={(row) => setPanel({ row })} onAddRow={addRow}
-            onAddField={() => setModal({ type: 'field', field: null })} onEditField={(field) => setModal({ type: 'field', field })} />
+          <AddOption value={table.can.alter ? addOption : null}>
+            <Grid table={table} fields={fields} rows={page.rows} offset={offset} canAppend={table.can.insert && !needsForm && lastPage}
+              checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
+              onOpen={(row) => setPanel({ row })} onDuplicate={duplicate} onDelete={askRemove}
+              onAddField={() => setModal({ type: 'field', field: null })} onEditField={(field) => setModal({ type: 'field', field })} />
+          </AddOption>
         )}
-        {panel && <RecordPanel key={panel.row?.id ?? 'new'} table={table} row={panel.row} onClose={() => setPanel(null)} onChanged={refresh}
-          onDeleted={(label, trash) => setDeleted(trash ? { label, trash } : null)} />}
+        {panel && (
+          <RecordPanel key={panel.row?.id ?? 'new'} table={table} row={panel.row} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
+            onSave={async (values) => {
+              if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
+              else history.record({ remove: [(await api.insert(table.name, values)).id!] })
+              refresh()
+            }} />
+        )}
       </div>
       <footer className="status">
         <span>共 {total.toLocaleString()} 筆</span>
+        {table.can.insert && (needsForm || !lastPage) && (
+          <button className="link" onClick={() => (needsForm ? setPanel({ row: null }) : setOffset(Math.floor(total / PAGE) * PAGE))}>＋ 新增一筆</button>
+        )}
         {total > PAGE && (
           <span className="pager">
             <button disabled={offset === 0} onClick={() => setOffset(offset - PAGE)}>上一頁</button>
@@ -176,13 +286,17 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
       </footer>
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)} onDone={reload} />}
       {modal?.type === 'import' && <ImportDialog table={table} onClose={() => setModal(null)} onDone={async () => refresh()} />}
-      {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} onRestored={() => { setDeleted(null); refresh() }} />}
+      {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (id) => { await history.apply({ restore: [id] }); refresh() }} />}
+      {confirming && (
+        <ConfirmDialog title={confirming.length === 1 ? `刪除「${rowTitle(table.labelField, confirming[0]!)}」？` : `刪除 ${confirming.length} 筆資料？`}
+          text="這張表的資料刪除後無法復原，連到它的其他資料可能也會一起刪除。" action="刪除" onClose={() => setConfirming(null)} onConfirm={() => remove(confirming)} />
+      )}
       {modal?.type === 'renameTable' && (
         <NameDialog title="重新命名表格" action="儲存" initial={table.name} onClose={() => setModal(null)}
           onSubmit={async (name) => { const t = await api.renameTable(table.name, name); await reload(); go(db, t.name, view?.id) }} />
       )}
       {modal?.type === 'newView' && (
-        <NameDialog title="另存新檢視" action="儲存" onClose={() => setModal(null)}
+        <NameDialog title="存成一個檢視" action="儲存" onClose={() => setModal(null)}
           onSubmit={async (name) => { const v = await api.createView(table.name, name, config); await reload(); go(db, table.name, v.id) }} />
       )}
       {modal?.type === 'renameView' && (
