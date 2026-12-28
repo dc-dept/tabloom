@@ -29,6 +29,8 @@ export interface LayoutProps {
   onVisit: (table: string, view?: string) => void
   /** 新增一張圖並放進這個報告；不能調整時是 null。 */
   onNewChart: (() => void) | null
+  /** 只列符合條件的清單：存成那張表的檢視，並放進這個報告。 */
+  onNewList?: (table: string, name: string, filter: Filter) => Promise<void>
   /** 正要印在紙上：一次看到全部，圖片都要讀完。 */
   paper?: boolean
 }

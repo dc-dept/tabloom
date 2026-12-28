@@ -22,6 +22,8 @@ const STEP = 50
 const isDated = (f: Field) => f.kind === 'date' || f.kind === 'datetime'
 export const defaultChart = (by: Field): ChartConfig => (isDated(by) ? { shape: 'column', every: 'month' } : { shape: 'bar' })
 
+const add = (values: (number | null)[]) => values.reduce<number>((n, v) => n + (v ?? 0), 0)
+
 interface Series { name: string; hue: number | undefined; /** 合成的「其他」沒有對應的條件。 */ key?: string | null }
 interface Slot { name: string; key: string | null; /** 每一段的數字，null 是沒有資料。 */ values: (number | null)[]; total: number | null; counts: number }
 
@@ -110,8 +112,11 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const [data, setData] = useState<{ key: string; by: Field; data: ChartData } | null>(null)
   const [error, setError] = useState('')
   const [all, setAll] = useState(false)
-  const [numbers, setNumbers] = useState(false)
+  // 分段的圖看不出每一段多少，直接把數字列在下面。
+  const [wantNumbers, setNumbers] = useState<boolean | null>(null)
   const [picked, setPicked] = useState<{ name: string; picks: ChartPick[] } | null>(null)
+  // 交叉表本身就是數字。
+  const numbers = chart.shape !== 'table' && (props.paper || (wantNumbers ?? !!chart.split))
   const { match, filters } = query.config
   const { shape: _, flip: __, ...asked } = chart
   const key = JSON.stringify({ condition: { match, filters, within: query.within }, search: query.search, by: by.name, chart: asked })
@@ -133,6 +138,9 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   // 資料還沒回來之前，不要用新的設定畫舊的資料。
   const current = data?.key === key ? data.data : null
   const { series, slots } = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
+  // 交出去的圖要看得出是哪段時間。
+  const spans = dated ? slots.filter((s) => s.key !== null) : []
+  const range = spans.length > 1 ? `（${spans[0]!.name} 到 ${spans.at(-1)!.name}）` : ''
   const shown = all || chart.shape !== 'bar' ? slots : slots.slice(0, props.onSmall ? 8 : FIRST)
   const pick = (slot: Slot, s?: Series) => {
     if (props.onSmall) return props.onSmall()
@@ -147,7 +155,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   if (props.onSmall) {
     return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <p className="hint">沒有符合的資料。</p> : (
       <div className="chart">
-        <p className="hint">{title}</p>
+        <p className="hint">{title}{range}</p>
         {legend}
         {drawing}
         {slots.length > shown.length && <p className="hint">只畫前 {shown.length} 組，打開看全部。</p>}
@@ -195,6 +203,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
               <table className="numbers">
                 <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
                 <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{text(s.total)}</td></tr>)}</tbody>
+                {stackable && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
               </table>
             )}
           </>

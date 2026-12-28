@@ -22,7 +22,7 @@ export interface Task {
   /** 用手機大小的畫面。 */
   phone?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>, db: pg.Pool) => Promise<void>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
@@ -132,6 +132,8 @@ async function addLoans(call: Parameters<NonNullable<Task['before']>>[0]) {
   }
 }
 
+const addColleagues: NonNullable<Task['before']> = (call) => call('POST', '/import', { name: '同仁名冊', fields: ['工號', '姓名', 'email', '分機', '座位'], kinds: ['text', 'text', 'text', 'text', 'text'], check: false, timeZone: 'Asia/Taipei',
+  rows: [['E001', '陳一', 'chen@example.com', '101', '3 樓 A1'], ['E002', '林二', 'reader@example.com', '102', '3 樓 A2'], ['E003', '張三', 'chang@example.com', '103', '4 樓 B1']] })
 /** 大標題、民國日期、兩列欄位名稱、合併的格子、合計與簽核欄。 */
 const messyExpenses = lay(DATA.expenses, { 日期: 'roc', 金額: 'nt', 已核銷: 'letterV' })
 for (const change of [MESS.mergeSame('經辦人'), MESS.twoRowHead({ 費用: ['金額', '稅額'] }), MESS.total('合計', '費用 金額'), MESS.title('114 年第一季零用金'), MESS.foot([], ['製表：黃詩涵', null, '覆核：'])]) change(messyExpenses)
@@ -314,7 +316,7 @@ export const TASKS: Task[] = [
     id: '畫行事曆',
     goal: '想把「裝修工程」畫成像牆上的行事曆：一格一天，每件事從開始日到完成日都畫出來，存起來讓大家看。做好後，在行事曆上把「搬遷」改成 2027 年 1 月 13 日開始，天數不變。',
     limit: 9,
-    before: addWorks,
+    before: (call) => addWorks(call),
     async check(db) {
       const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'calendar' and table_name = '裝修工程'`)
       const row = await one<{ a: string; b: string }>(db, `select "開始日"::text as a, "完成日"::text as b from public."裝修工程" where "項目" = '搬遷'`)
@@ -1106,6 +1108,57 @@ export const TASKS: Task[] = [
       if (!t) return '沒有試一份清單'
       const reminder = await one(db, `select 1 as ok from tabloom.views where table_name = $1 and config->>'remind' = 'true'`, [t])
       return unless(reminder, '沒有設定提醒') ?? unless(/2|兩|二/.test(answer), '沒有說出有幾台快到了')
+    },
+  },
+  {
+    id: '通知頻道',
+    goal: '「專案」裡已經有一個快截止的提醒，可是大家不會每天打開這個工具，只會看 Teams。請讓快截止的專案每天早上 9 點自動出現在 Teams 的「專案進度」頻道。資訊人員已經幫你在 Teams 弄好，把網址給你了，剛剛已經複製好，直接貼上就可以用。',
+    clipboard: 'https://demo.00.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/abc/triggers/manual/paths/invoke?sig=demo',
+    before: async (call) => {
+      await call('POST', '/tables/專案/views', { name: '快截止的專案', config: { match: 'all', remind: true, filters: [{ field: '截止日', op: 'within', value: '60' }], sorts: [{ field: '截止日', desc: false }], hidden: [] } })
+    },
+    limit: 6,
+    check: async (db) => {
+      const t = await one<{ hour: number }>(db, 'select hour from tabloom.teams')
+      return unless(t, '沒有設定送到 Teams') ?? unless(t!.hour === 9, '不是早上 9 點')
+    },
+  },
+  {
+    id: '看得出是最新的',
+    goal: '你維護「客戶」這張表。同事每次查完都會打來問「這是最新的嗎？」你剛剛整張看過，內容都對。請讓來查的人自己看得出你今天確認過，而且每三個月有人提醒你再看一次。',
+    limit: 4,
+    check: async (db) => {
+      const c = await one<{ every: number; at: string | null }>(db, `select every, at from tabloom.checks where table_name = '客戶'`)
+      return unless(c, '沒有約定確認') ?? unless(c!.every === 90, '不是每三個月') ?? unless(c!.at, '看不出今天確認過')
+    },
+  },
+  {
+    id: '請大家確認',
+    goal: '你維護「同仁名冊」，每半年都要一個一個寫信問大家分機、座位有沒有換，很花時間。請讓每位同仁自己看看自己的資料對不對，然後拿到一個可以貼在群組裡的連結。最後在 done 後面寫下：現在還有幾個人沒回覆。',
+    before: addColleagues,
+    limit: 6,
+    check: async (db, { answer }) => unless(await one(db, 'select from tabloom.asks'), '沒有請大家確認') ?? unless(/3|三/.test(answer), '沒有說出還有幾個人沒回覆'),
+  },
+  {
+    id: '確認自己的資料',
+    goal: '你是同仁林二，維護名冊的人請你看一下自己的資料還對不對。你的分機上個月從 102 換成 188 了，其他都沒變。讓對方知道。',
+    as: 'view',
+    before: async (call, db) => { await addColleagues(call, db); await call('PUT', '/tables/同仁名冊/ask', { field: 'email', message: '請看一下你的資料還對不對，有錯請告訴我。' }) },
+    limit: 6,
+    check: async (db) => {
+      const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note from tabloom.answers')
+      return unless(a, '沒有回覆') ?? unless(!a!.ok && a!.note.includes('188'), '沒有說出新的分機')
+    },
+  },
+  {
+    id: '一次邀請一群人',
+    goal: '你維護「同仁名冊」，想請名冊上的三位同仁各自確認自己的資料，可是他們都還不能使用這個工具。讓他們三位都進得來，而且只看得到「同仁名冊」，不能看到客戶、專案和工作。最後拿到可以分別傳給他們的連結。',
+    before: addColleagues,
+    limit: 8,
+    check: async (db) => {
+      const { rows } = await db.query<{ email: string; access: string; hidden: number }>(`select u.email, m.access, (select count(*)::int from tabloom.limits l where l.user_id = u.id and l.config ->> 'hidden' = 'true') as hidden
+        from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id where d.owner_id <> u.id`)
+      return unless(rows.length === 3, `邀請了 ${rows.length} 位，不是 3 位`) ?? unless(rows.every((r) => r.hidden === 3), '有人看得到其他的表') ?? unless(rows.every((r) => r.access === 'view'), '有人可以修改名冊')
     },
   },
   {

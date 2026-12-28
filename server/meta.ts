@@ -1,7 +1,6 @@
-import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type Ask, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
-import type { Table } from '../shared/types.ts'
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
 const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
@@ -199,9 +198,53 @@ export class Meta {
     if (limit.hidden || limit.filters.length) await this.#db.query('insert into tabloom.limits values ($1, $2, $3, $4)', [this.#database, user, table, limit])
   }
 
+  /** 負責的人已經不是成員時，由管理者負責。 */
+  async checks() {
+    const { rows } = await this.#db.query<{ table: string } & NonNullable<Table['check']>>(
+      `select c.table_name as table, c.every, w.email as who, c.at, b.email as by, w.id = $2 as mine
+         from tabloom.checks c join tabloom.databases d on d.id = c.database_id
+         join tabloom.users w on w.id = coalesce((select m.user_id from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = d.id and m.user_id = c.user_id and u.active), d.owner_id)
+         left join tabloom.users b on b.id = c.by_id
+        where c.database_id = $1`, [this.#database, this.#user])
+    return rows
+  }
+
+  async asks() {
+    const { rows } = await this.#db.query<{ table: string } & Ask>(
+      `select a.id::text, a.table_name as table, a.field_name as field, a.message, u.email as by
+         from tabloom.asks a left join tabloom.users u on u.id = a.user_id where a.database_id = $1`, [this.#database])
+    return rows
+  }
+
+  /** 能修改這張表的成員。 */
+  async checkers(table: string) {
+    const { rows } = await this.#db.query<{ id: string; email: string }>(
+      `select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id
+        where m.database_id = $1 and u.active and m.access is distinct from 'view'
+          and not exists (select from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id and l.table_name = $2)
+        order by u.email`, [this.#database, table])
+    return rows
+  }
+
+  /** 自己負責的，設定的當下就算確認過；換人負責時保留上次的確認。 */
+  async saveCheck(table: string, every: number, who: string) {
+    await this.#db.query(
+      `insert into tabloom.checks (database_id, table_name, every, user_id, at, by_id)
+       values ($1, $2, $3, $4, case when $4::bigint = $5::bigint then now() end, case when $4::bigint = $5::bigint then $5::bigint end)
+       on conflict (database_id, table_name) do update set every = excluded.every, user_id = excluded.user_id`, [this.#database, table, every, who, this.#user])
+  }
+
+  async confirm(table: string) {
+    return !!(await this.#db.query('update tabloom.checks set at = now(), by_id = $3 where database_id = $1 and table_name = $2', [this.#database, table, this.#user])).rowCount
+  }
+
+  async removeCheck(table: string) {
+    await this.#db.query('delete from tabloom.checks where database_id = $1 and table_name = $2', [this.#database, table])
+  }
+
   async views(table?: string) {
     const { rows } = await this.#db.query<Omit<View, 'kind'> & { kind: ViewKind | 'base'; table_name: string }>(
-      `select id::text, table_name, kind, name, config from tabloom.views v
+      `select id::text, table_name, kind, name, config, (select t.hour from tabloom.teams t where t.view_id = v.id) as teams from tabloom.views v
         where database_id = $1 and ($2::text is null or table_name = $2) order by v.id`, [this.#database, table ?? null])
     return rows
   }
@@ -227,7 +270,7 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     await this.#eachTile((t) => (t.table === table ? null : t))
@@ -235,7 +278,7 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
@@ -243,6 +286,8 @@ export class Meta {
 
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
   async rewriteViews(table: string, from: string, to: string | null) {
+    await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
+      : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string }>(items: T[]) =>
       items.flatMap((i) => (i.field !== from ? [i] : to === null ? [] : [{ ...i, field: to }]))
     const names = (items: string[]) => items.flatMap((f) => (f !== from ? [f] : to === null ? [] : [to]))

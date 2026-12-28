@@ -4,7 +4,7 @@ import { useApi, type DatabaseApi } from './api.ts'
 import { display, optionHue, personName, rowTitle } from './format.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { useRows, type LayoutProps } from './layout.ts'
-import { WHO } from './names.ts'
+import { ENDS, STARTS, WHO } from './names.ts'
 
 /** 伺服器一次最多給的筆數。 */
 const MAX = 500
@@ -76,7 +76,8 @@ export function Calendar(props: LayoutProps) {
   const { table, by, onChange, onConfig, query } = props
   const saved = query.config.timeline ?? {}
   const ends = table.fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && f !== by)
-  const end = ends.find((f) => f.name === saved.end)
+  // 沒有選過時，「開始日」會自動找對應的「結束日」；選「只標一天」時記成同一欄。
+  const end = ends.find((f) => f.name === saved.end) ?? (saved.end === by.name || !STARTS.test(by.name) || ENDS.test(by.name) ? undefined : ends.find((f) => f.kind === by.kind && ENDS.test(f.name)))
   const colors = table.fields.filter((f) => f.kind === 'select' || f.kind === 'person')
   const color = colors.find((f) => f.name === saved.color)
   const [count, setCount] = useState(1)
@@ -110,7 +111,7 @@ export function Calendar(props: LayoutProps) {
           <Turn label="下個月" text="›" dragging={dragged !== null} onTurn={() => turn(1)} />
           <button onClick={() => { opening.current = false; setMonth(plusMonths(new Date(), 0)) }}>今天</button>
           <select aria-label="一次看幾個月" value={count} onChange={(e) => setCount(Number(e.target.value))}>{SPANS.map((n) => <option key={n} value={n}>一次看 {n} 個月</option>)}</select>
-          {ends.length > 0 && <select aria-label="到哪天結束" value={end?.name ?? ''} onChange={(e) => onConfig({ timeline: { ...saved, end: e.target.value || undefined } })}>
+          {ends.length > 0 && <select aria-label="到哪天結束" value={end?.name ?? ''} onChange={(e) => onConfig({ timeline: { ...saved, end: e.target.value || by.name } })}>
             <option value="">只標一天</option>
             {ends.map((f) => <option key={f.name} value={f.name}>畫到「{f.name}」</option>)}
           </select>}

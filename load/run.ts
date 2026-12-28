@@ -1,11 +1,11 @@
 /**
  * 很多人同時使用：LOAD_URL=… LOAD_PEOPLE=50 LOAD_SECONDS=60 node load/run.ts
  * 每人做完一件事後停 LOAD_PAUSE 秒左右（預設 4）再做下一件。結束時核對改過的內容都在。
- * 沒達標時結束代碼是 1。LOAD_LOG 指定檔案時，每分鐘記一行。
+ * 沒達標時結束代碼是 1。LOAD_LOG 指定檔案時，每分鐘記一行，錯誤當下就記。
  */
 import { appendFileSync } from 'node:fs'
 import { ACTIONS, open, type Person } from './person.ts'
-import { Browser, email, PEOPLE } from './world.ts'
+import { Browser, email, Failed, PEOPLE } from './world.ts'
 
 const seconds = Number(process.env.LOAD_SECONDS ?? 60)
 const pause = Number(process.env.LOAD_PAUSE ?? 4) * 1000
@@ -35,10 +35,16 @@ class Times {
 
 const each = new Map<string, Times>()
 const errors = new Map<string, number>()
-let total = new Times(), minute = new Times(), failed = 0
+const total = new Times()
+let minute = new Times(), failed = 0, clashed = 0
+const log = (line: string) => { if (process.env.LOAD_LOG) appendFileSync(process.env.LOAD_LOG, `${new Date().toISOString()} ${line}\n`) }
+/** 要改或要看的那一筆剛好被別人刪掉，tabloom 照實說明；這不算錯誤，但會另外列出次數。 */
+const isClash = (e: Error) => e instanceof Failed && e.status === 404 && /已經(被刪除|不存在)/.test(e.message)
 const fail = (name: string, e: Error) => {
-  failed++
-  const key = `${name}：${e.message}${e.cause ? `（${(e.cause as Error).message}）` : ''}`.slice(0, 250)
+  if (isClash(e)) clashed++
+  else failed++
+  const key = `${isClash(e) ? '（撞到別人）' : ''}${name}：${e.message}${e.cause ? `（${(e.cause as Error).message}）` : ''}`.slice(0, 250)
+  log(`錯誤 ${key}`)
   if (errors.size < 100 || errors.has(key)) errors.set(key, (errors.get(key) ?? 0) + 1)
 }
 async function measure(name: string, slow: boolean | undefined, run: () => Promise<unknown>) {
@@ -60,8 +66,7 @@ for (let i = 0; i < PEOPLE; i++) people.push(await open(await new Browser().logi
 
 const end = Date.now() + seconds * 1000
 const report = setInterval(() => {
-  const line = `${new Date().toISOString()} 操作 ${minute.count} 次，1 秒內 ${(minute.within * 100).toFixed(1)}%，95% 在 ${Math.round(minute.at(0.95))} ms 內，最久 ${Math.round(minute.max)} ms，累計錯誤 ${failed}`
-  if (process.env.LOAD_LOG) appendFileSync(process.env.LOAD_LOG, line + '\n')
+  log(`操作 ${minute.count} 次，1 秒內 ${(minute.within * 100).toFixed(1)}%，95% 在 ${Math.round(minute.at(0.95))} ms 內，最久 ${Math.round(minute.max)} ms，累計錯誤 ${failed}、撞到別人 ${clashed}`)
   minute = new Times()
 }, 60_000)
 
@@ -82,7 +87,7 @@ console.log('操作　　　　　　　次數   中位數   95%   最久（ms�
 for (const [name, t] of [...each].sort((a, b) => b[1].at(0.95) - a[1].at(0.95))) {
   console.log(`${name.padEnd(8, '　')}${String(t.count).padStart(6)}${[t.at(0.5), t.at(0.95), t.max].map((n) => String(Math.round(n)).padStart(8)).join('')}`)
 }
-for (const [e, n] of errors) console.log(`錯誤 ${n} 次：${e}`)
+for (const [e, n] of errors) console.log(`${n} 次：${e}`)
 
 // 兩個人可能改到同一格，所以只核對沒有別人改過的。
 let lost = 0, checked = 0
@@ -97,5 +102,5 @@ for (const p of people) {
   }
 }
 const passed = total.within >= 0.95 && !failed && !lost
-console.log(`${PEOPLE} 人 ${seconds} 秒：${total.count} 次操作，1 秒內 ${(total.within * 100).toFixed(1)}%，中位數 ${Math.round(total.at(0.5))} ms，95% 在 ${Math.round(total.at(0.95))} ms 內，錯誤 ${failed}，核對修改 ${checked} 格、不見 ${lost}。${passed ? '達標' : '沒達標'}`)
+console.log(`${PEOPLE} 人 ${seconds} 秒：${total.count} 次操作，1 秒內 ${(total.within * 100).toFixed(1)}%，中位數 ${Math.round(total.at(0.5))} ms，95% 在 ${Math.round(total.at(0.95))} ms 內，錯誤 ${failed}，撞到別人 ${clashed}，核對修改 ${checked} 格、不見 ${lost}。${passed ? '達標' : '沒達標'}`)
 process.exit(passed ? 0 : 1)
