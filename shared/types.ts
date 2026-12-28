@@ -418,10 +418,12 @@ export interface AskFilter extends Filter {
   to?: string
   /** 和同一筆的另一個欄位比，例如「訂的數量比庫存多」「業務和客戶的業務不同」；有 link 時是連結對象的欄位。 */
   than?: { field: string; link?: string; /** 先乘上這張表的這個數字欄位，例如「售價 × 數量」。 */ times?: string; /** 再乘上這個數，例如九五折是 0.95。 */ rate?: number }
-  /** 有沒有（isTrue、isFalse）別張表的資料連過來；field 是那張表的名稱。 */
+  /** 有沒有（isTrue、isFalse）別張表的資料連過來；field 是那張表的名稱。op 是大小時，比的是那些資料的筆數，或 sum 那個欄位的合計。 */
   from?: string
   /** 有 from 時，那張表的資料還要符合這些條件，例如「沒有已出貨的單」。 */
-  where?: Filter[]
+  where?: (Filter & { link?: string })[]
+  /** 有 from 時，把那張表的這個數字欄位加起來再比；沒有就是比筆數。 */
+  sum?: string
 }
 /** 沒有 field 就是算筆數；to 是算兩個日期相差幾天。 */
 export interface AskCalc {

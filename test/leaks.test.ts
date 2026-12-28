@@ -160,6 +160,8 @@ const PLANS = [
   { calc: { op: 'count', share: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] } }, { calc: { op: 'sum', field: '薪等的金額', share: [{ field: '薪等', op: 'contains', value: '密' }] } },
   { filters: [{ field: '訂單', from: '客戶', op: 'isTrue', where: [{ field: '薪等', op: 'contains', value: '密' }] }] }, { filters: [{ field: '薪資', from: '活動', op: 'isTrue', where: [{ field: '職稱', op: 'contains', value: '密' }] }] },
   { filters: [{ field: '金額', op: 'gt', than: { field: '金額', link: '薪等', times: '金額', rate: 0.5 } }] }, { filters: [{ field: '金額', op: 'is', than: { field: '成本', times: '薪等的金額' } }] },
+  { filters: [{ field: '訂單', from: '客戶', op: 'isTrue', where: [{ field: '職稱', link: '薪等', op: 'contains', value: '密' }] }] }, { filters: [{ field: '訂單', from: '客戶', op: 'gte', value: '1', where: [{ field: '薪等', op: 'contains', value: '密' }] }] },
+  { filters: [{ field: '訂單', from: '客戶', op: 'gt', value: '0', sum: '薪等的金額' }] }, { filters: [{ field: '薪資', from: '活動', op: 'gt', value: '0', sum: '金額' }] },
   { calc: { op: 'sum', field: '金額', minus: '薪等的金額' } }, { calc: { op: 'count', by: { field: '薪等' }, having: { op: 'gte', value: '1' } } },
   { calc: { op: 'max', field: '客戶' } }, { calc: { op: 'distinct', field: '客戶' } },
   { calc: { op: 'count', by: { field: '薪等' } } }, { calc: { op: 'count', by: { field: '職稱', link: '薪等' } } }, { calc: { op: 'count', by: { field: '電話', link: '客戶' } } }, { calc: { op: 'count', by: { field: '客戶' }, top: { desc: true, n: 5 } } },

@@ -147,7 +147,7 @@ const suggest = (table: Table, { filters, unsure }: Understanding) => table.fiel
 
 const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSON 物件，不要有其他文字：
 {"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [條件], "sort": {"field": 欄位, "to": 日期欄位, "times": 數字欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": 計算 或 null, "compare": {"sides": [{"label": 名稱, "filters": [條件]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
-條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位, "times": 數字欄位, "rate": 倍數}, "from": 連結欄位, "where": [條件], "to": 日期欄位}
+條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位, "times": 數字欄位, "rate": 倍數}, "from": 連結欄位, "where": [條件], "sum": 數字欄位, "to": 日期欄位}
 計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "share": [條件], "minus": 數字欄位, "having": {"op": 條件, "value": 數字}, "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
 用不到的項目不要寫。
 條件的規則：
@@ -155,12 +155,13 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 - 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，during 的 value 只能是${PERIODS.join('、')}，oneOf 的 value 用頓號隔開。
 - 名稱、人名這類文字用 contains，value 只寫問題裡的名稱本身。說了兩個以上的名稱、任何一個都可以時用 oneOf。
 - 條件是連結對象的欄位時（例如訂單的客戶在哪一區），link 寫連結欄位的名稱，field 寫對方表格的欄位；其他時候不要寫 link。對方的名稱直接用連結欄位本身，不必寫 link。
-- 同一筆的兩個數字互相比較時（例如數量比庫存多），op 用 gt、gte、lt、lte 其中一個，寫 than，不寫 value。兩個欄位的內容是不是一樣也用 than，op 用 is 或 isNot（例如訂單的業務和客戶的業務不同人）。
+- 同一筆的兩個數字或兩個日期互相比較時（例如數量比庫存多、出貨日比下單日早），op 用 gt、gte、lt、lte 其中一個，寫 than，不寫 value。兩個欄位的內容是不是一樣也用 than，op 用 is 或 isNot（例如訂單的業務和客戶的業務不同人）。
 - 和某一筆的數字或日期比時（例如「比 VM-225 便宜」），op 用 gt、gte、lt、lte、is 其中一個，value 直接寫那一筆的名稱（{"field": 價格欄位, "op": "lt", "value": "VM-225"}），數字會自動查出來；也比別的欄位時一個欄位寫一個條件。
 - 同一筆的兩個日期相差幾天時（例如下單到出貨超過 30 天），field 寫較早的日期欄位，to 寫較晚的，op 用 gt、gte、lt、lte 其中一個，value 是天數。
 - 要求可能寫在備註這類文字欄位時，用 contains，value 只寫最短、最關鍵的詞。
 - 問某一筆的狀況時（例如某個型號還有沒有貨），條件只寫它的名稱，讓人看到那一筆的內容，不要把要問的事也當成條件。但「現在是誰借走的」說的是還沒歸還的那筆，要加上這個條件。
-- 有沒有別張表的資料連過來時（例如沒有下過單的客戶），field 寫那張表的名稱，op 用 isTrue 或 isFalse，from 寫那張表的連結欄位。那些資料還要符合條件時寫在 where，裡面只能用那張表自己的欄位（例如最近 60 天沒有下單、沒有任何已出貨的單）。
+- 有沒有別張表的資料連過來時（例如沒有下過單的客戶），field 寫那張表的名稱，op 用 isTrue 或 isFalse，from 寫那張表的連結欄位。那些資料還要符合條件時寫在 where，可以用 link 寫那張表連結對象的欄位（例如買過印表機但沒買過螢幕的客戶：table 是客戶，兩個條件的 field 都是訂單、from 都是客戶，一個 isTrue、一個 isFalse，where 各寫 link 是產品的類別）。問的是哪些客戶、哪些型號時，table 要用客戶或產品，不要用訂單。
+- 連過來的資料有幾筆、加起來多少時，op 用 gt、gte、lt、lte、is，value 寫數字；要加總就在 sum 寫那張表的數字欄位，要和自己的欄位比就寫 than 不寫 value（例如已下單的數量加起來比庫存多的型號：field 是訂單，from 是產品，where 是狀態已下單，sum 是數量，op 是 gt，than 是庫存）。
 - 和「另一個數字 × 數量」或打折後的數字比時，than 加上 times（這張表的欄位）與 rate（九五折是 0.95）。例如金額低於牌價九折：金額 lt，than 是連結對象的售價，times 是數量，rate 是 0.9；完全沒打折是 op 用 is。
 - 一週從星期一開始。「最近 N 天」是今天往前 N 天到今天。「超過 N 天沒有…」是日期早於今天減 N 天。逾期是預計的日期早於今天，而且還沒完成。
 計算的規則：
@@ -257,11 +258,17 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     if (typeof f?.from === 'string' && f.from) {
       const source = tables.find((t) => t.name === f.field && t.fields.some((x) => x.name === f.from && x.kind === 'link' && x.linkTable === table.name))
       const said = list(f.where), where = source ? said.flatMap((w) => {
-        const field = source.fields.find((x) => x.name === w?.field), op = field && opsFor(field).find((o) => o === w.op)
+        const via = w?.link ? source.fields.find((x) => x.name === w.link && x.kind === 'link' && !x.lookup) : undefined
+        const owner = w?.link ? tables.find((t) => via && t.name === via.linkTable) : source
+        const field = owner?.fields.find((x) => x.name === w?.field), op = field && opsFor(field).find((o) => o === w.op)
         const value = typeof w?.value === 'string' || typeof w?.value === 'number' ? String(w.value) : ''
-        return field && op && (!opNeedsValue(op) || fits(field, op, value)) ? [{ field: field.name, op, ...(opNeedsValue(op) && { value }) }] : []
+        return field && op && (!opNeedsValue(op) || fits(field, op, value)) ? [{ field: field.name, op, ...(opNeedsValue(op) && { value }), ...(via && { link: via.name }) }] : []
       }) : []
       if (source && table.primaryKey && where.length === said.length && (f.op === 'isTrue' || f.op === 'isFalse')) return [{ field: source.name, op: f.op, from: f.from, ...(where.length && { where }) }]
+      const op = (['is', 'gt', 'gte', 'lt', 'lte'] as const).find((o) => o === f.op), than = numberIn(f.than)
+      const added = f.sum ? source?.fields.find((x) => x.name === f.sum && x.kind === 'number' && !x.primaryKey && !x.lookup && !x.rollup) : undefined
+      if (source && table.primaryKey && op && where.length === said.length && (!f.sum || added) && (f.than ? than : /^-?\d{1,15}(\.\d{1,6})?$/.test(String(f.value))))
+        return [{ field: source.name, op, from: f.from, ...(where.length && { where }), ...(added && { sum: added.name }), ...(than ? { than } : { value: String(f.value) }) }]
       unsure.push(String(f.field)); return []
     }
     if (f?.than && (f.op === 'is' || f.op === 'isNot') && !(f.than as Raw).times && !(f.than as Raw).rate) {
@@ -271,6 +278,9 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
       if (comparable(a) && comparable(b)) return [{ field: a!.name, op: f.op, than: { field: b!.name, ...(ownerOf(link) !== table && { link: String(link) }) } }]
       unsure.push(String(f.field)); return []
     }
+    const [mine, theirs] = f?.than ? [table.fields.find((x) => x.name === f.field && x.kind === 'date'), ownerOf((f.than as Raw).link)?.fields.find((x) => x.name === (f.than as Raw).field && x.kind === 'date')] : []
+    const when = (['gt', 'gte', 'lt', 'lte'] as const).find((o) => o === f?.op)
+    if (f?.than && mine && theirs && when) return [{ field: mine.name, op: when, than: { field: theirs.name, ...(ownerOf((f.than as Raw).link) !== table && { link: String((f.than as Raw).link) }) } }]
     if (f?.than) {
       const [mine, other] = [table.fields.find((x) => x.name === f.field && x.kind === 'number'), numberIn(f.than)]
       const op = (['is', 'isNot', 'gt', 'gte', 'lt', 'lte'] as const).find((o) => o === f.op)

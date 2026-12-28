@@ -20,14 +20,21 @@ async function matches(q: Question, a: Answer, sql: Sql) {
   if (q.type === 'value') {
     const want = text(expected[0]?.[0])
     if (a.sides) return [a.sides.diff, a.sides.winner].some((v) => v !== null && text(v) === want)
+    // 「有幾家下過三張以上」：畫面上寫著共幾個。
+    if (a.groups && a.calc?.having && String(a.groups.length) === want) return true
     // 問的是哪一組最多：那一組的名稱。
     if (a.groups) return a.groups.length > 0 && a.groups.every((g) => g.label === want || text(g.value) === want)
     if (a.value !== null) return text(a.value) === want
     if (a.take || a.total === 1) return a.rows.length > 0 && a.rows.every((r) => [...Object.values(r.values), ...Object.values(r.labels)].some((v) => text(v) === want))
     return String(a.total) === want
   }
-  if (a.table !== q.table) return false
   const ids = expected.map((r) => String(r[0]))
+  // 問的是哪幾家：分組後列出的名稱剛好就是那幾家，也算列出來了。
+  if (a.groups?.length && a.groups.length === ids.length) {
+    const rows = await sql(`select * from "${q.table}" where id in (${ids.join(',')})`)
+    if (rows.length === ids.length && rows.every((r) => a.groups!.some((g) => r.some((v) => text(v) === g.label)))) return true
+  }
+  if (a.table !== q.table) return false
   if (a.sides) return ids.length === 1 && a.sides.winner !== null && (await sql(`select * from "${q.table}" where id = ${ids[0]}`))[0]!.some((v) => text(v)?.toLowerCase() === a.sides!.winner!.toLowerCase())
   // 只給合計而沒有列出是哪幾筆，不算回答。
   if (a.groups || a.value !== null) return false

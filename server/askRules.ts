@@ -67,6 +67,8 @@ const GOODS = '台|件|支|組|箱|包|個'
 /** 總額：不包含「單價」這些說法。 */
 const TOTAL: Concept = { ...CONCEPTS.price, ask: /多少錢|多少元|價錢|金額|總額|營業額|業績|(?:賣|值|花|買)了?多少(?=錢|元|$|[,，。?？\s])|(?:做|收)了多少(?=錢|元|$|[,，。?？\s])|幾塊錢?|多少塊/ }
 const MONEY = /金額|費用|總額|總價|營收|業績/
+/** 表格的名稱本身就在說錢。 */
+const MONEY_TABLE = /費用|支出|開銷|花費|營收|業績|收入|預算/
 
 /** 問題裡出現的內容；listed 表示有些格子不只這一項，n 是有幾筆。 */
 interface Said { v: string; listed: boolean; n: number }
@@ -1707,19 +1709,59 @@ function tidy(found: Understanding, tables: Table[], question: string): Understa
   // 「業務是陳美玲的客戶，有哪些單」：說的是客戶的業務，不是單子上的。
   filters = filters.map((f) => {
     if (f.link !== undefined || f.op !== 'is' || !f.value) return f
-    const link = table.fields.find((x) => x.kind === 'link' && !x.lookup && tables.find((t) => t.name === x.linkTable)?.fields.some((y) => y.name === f.field) && new RegExp(`是\\s*${escape(f.value!)}\\s*的(?:店家|夥伴|${escape(x.name)})`).test(question))
+    const link = table.fields.find((x) => x.kind === 'link' && !x.lookup && tables.find((t) => t.name === x.linkTable)?.fields.some((y) => y.name === f.field) && new RegExp(`(?:是\\s*${escape(f.value!)}\\s*的|${escape(f.value!)}\\s*(?:負責|帶|顧|管)的?(?:那些|這些)?)(?:店家|夥伴|${escape(x.name)})`).test(question))
     return link ? { ...f, link: link.name } : f
   })
   // 「平板跟相機的借用紀錄」：一格只寫一樣東西，不可能兩個都符合。
   for (const f of filters) if (f.op === 'contains' && kindOf(f) === 'text' && filters.some((x) => x !== f && x.op === 'contains' && x.field === f.field && x.link === undefined) && new RegExp(`${escape(f.value!)}\\s*(?:[跟和或、]|還有)`).test(question)) { unsure.push(f.value!); break }
   if (/還沒出(?!貨日)/.test(question) && filters.some((f) => f.op === 'isNot') && !filters.some((f) => f.op === 'is' && kindOf(f) === 'select')) unsure.push('還沒出')
-  let { calc } = found
+  // 條件少了要比的數字：「加起來比庫存還多」目前的規則不會算。
+  for (const f of filters) if (['gt', 'gte', 'lt', 'lte'].includes(f.op) && !f.value && !f.than) unsure.push(f.field)
+  filters = filters.filter((f) => !['gt', 'gte', 'lt', 'lte'].includes(f.op) || f.value || f.than)
+  // 「今天就能賣」說的是有現貨、已經上市，不是今天才上市。
+  if (/今天就(?:能|可以|要)/.test(question)) filters = filters.map((f) => (f.op === 'is' && kindOf(f) === 'date' ? { ...f, op: 'lte' as const } : f))
+  // 「年底以前要出的，已經過了出貨日的也算」
+  if (/過了[^,，。]{0,8}(?:也|都)算/.test(question)) filters = filters.filter((f) => !(f.op === 'lt' && filters.some((x) => x.op === 'lte' && x.field === f.field && x.link === f.link)))
+  for (const re of [/從來?沒有?(?:買|成交|下|訂)過/, /同時有[^,，。]{1,12}/, /拖(?:最久|了幾天)/]) {
+    const said = re.exec(question)
+    if (said && !filters.some((f) => f.from !== undefined) && (!said[0].includes('從') || !filters.some((f) => /^(?:isNot|notContains|isFalse)$/.test(f.op) && f.link !== undefined))) unsure.push(said[0])
+  }
+  let { calc, take, sorts } = found
+  const named = table.fields.filter((x) => x.kind === 'link' && !x.lookup && new RegExp(`${escape(x.name)}|${x.name === '客戶' ? '店家|哪[些幾]?家|夥伴' : x.name === '產品' ? '型號|機型|機種|料號' : '(?!)'}`).test(question))
+  // 「加起來超過 100 萬的客戶」：比的是每一家的合計，不是單獨一張。
+  if (/加起來|合計|累計|加總/.test(question) && filters.some((f) => f.than && kindOf(f) === 'number') && !calc) unsure.push('加起來')
+  const total = filters.find((f) => kindOf(f) === 'number' && ['gt', 'gte', 'lt', 'lte'].includes(f.op) && f.value && !f.than && f.to === undefined)
+  if (total && /(?:累計|加總|加起來|合計|總共|總額)[^。？?]{0,14}(?:超過|破|不到|以上|以下)/.test(question) && (!calc || calc.by || (calc.op === 'sum' && named.length === 1 && /的(?:客戶|店家|型號|機型)\s*$/.test(question))) && !found.versus) {
+    const by = calc?.by ?? (named.length === 1 ? { field: named[0]!.name } : undefined)
+    if (by) { filters = filters.filter((f) => f !== total); calc = { op: 'sum', field: total.field, by, having: { op: total.op as 'gt', value: total.value! } } } else unsure.push('加起來')
+  }
+  // 「水位是 0 的料號，把單找出來」「有出貨、還沒簽約的客戶，幫我抓一下」：要列的是另一張表的。
+  const wants = /把(?:訂?單子?)(?:找|列|抓|撈)出來/.exec(question)
+  if (wants && !calc && !/單/.test(table.name)) unsure.push(wants[0])
+  const who = named.find((x) => x.name === '客戶')
+  if (who && !calc && take === null && !found.versus && filters.some((f) => f.link === who.name) && /的客戶[,，]?\s*(?:幫我|請)?(?:抓|列|找|撈)/.test(question)) calc = { op: 'count', by: { field: who.name } }
+  // 「費用」表裡，「每個類別的費用各多少」問的是金額，和「費用總共多少」一樣；問幾筆才是筆數。
+  const money = MONEY_TABLE.exec(table.name)?.[0]
+  const amounts = table.fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.lookup && !f.rollup && MONEY.test(f.name))
+  if (money && calc?.op === 'count' && !calc.share && amounts.length === 1 && question.includes(money) && !/筆|幾[張次項個件]|多少[張次項個件]|次數|件數/.test(question)) calc = { ...calc, op: 'sum', field: amounts[0]!.name }
+  // 「平均每張單多少」不是每一張分開算。
+  if (calc?.op === 'avg' && calc.by?.link === undefined && calc.by?.field === table.labelField) calc = { ...calc, by: undefined }
+  // 「有幾家客戶手上有已下單的單」：數的是客戶，不是單子。
+  if (calc?.op === 'count' && !calc.by && !calc.share && !found.versus && /(?:有|是)?(?:幾|多少)[家位]/.test(question)) {
+    const who = named.find((x) => x.name === '客戶') ?? (named.length === 1 ? named[0] : undefined)
+    if (who) calc = { op: 'distinct', field: who.name }
+  }
+  // 「台數最多的機型是哪個」：先照機型加起來。
+  const most = /(?:台數|數量|金額)(?:加起來)?最[多高]的(?:機型|型號|產品|客戶|店家)/.exec(question)
+  if (most && take === 1 && !calc && sorts.length === 1 && named.length === 1 && kindOf({ field: sorts[0]!.field, op: 'gt' }) === 'number') {
+    calc = { op: 'sum', field: sorts[0]!.field, by: { field: named[0]!.name }, top: { desc: true, n: 1 } }; take = null; sorts = []
+  }
   // 「各有幾個型號庫存不到 10 台」問的是幾個，不是庫存加起來。
-  if (calc?.op === 'sum' && calc.by && /各?有?幾(?:個|款|支)(?:型號|產品|機型|機種)/.test(question) && filters.some((f) => f.field === calc!.field)) calc = { op: 'count', by: calc.by }
+  if (calc?.op === 'sum' && calc.by && /各?有?幾(?:個|款|支)(?:型號|產品|機型|機種)|各有?幾[個款支]/.test(question) && filters.some((f) => f.field === calc!.field)) calc = { op: 'count', by: calc.by }
   // 「哪三個產業最多」
   const several = /哪([兩二三四五])[個家位]/.exec(question)
   if (several && calc?.top?.n === 1) calc = { ...calc, top: { ...calc.top, n: '兩二三四五'.indexOf(several[1]!) < 2 ? 2 : '兩二三四五'.indexOf(several[1]!) + 1 } }
-  return { ...found, filters, calc, unsure: [...new Set(unsure)] }
+  return { ...found, filters, calc, take, sorts, unsure: [...new Set(unsure)] }
 }
 
 async function readSentence(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {

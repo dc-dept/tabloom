@@ -112,6 +112,9 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
         <div>{answer.which.map((name) => <button key={name} onClick={() => onTable(name)}>{name}</button>)}</div></div>
     )
   }
+  // 只看得到部分資料的人，「沒有符合」和合計都只算了看得到的；連結到的表也一樣。
+  const seen = table ? [table, ...tables.filter((t) => table.fields.some((f) => f.linkTable === t.name) || filters.some((f) => f.from !== undefined && f.field === t.name))] : tables
+  const limited = seen.some((t) => t.limit) && <p className="hint ask-limited">管理者設定你只看得到部分資料，這裡只用你看得到的回答。</p>
   const second = answer.other && tables.find((t) => t.name === answer.other!.table)
   const other = second && answer.other && (
     <div className="notice ask-other" role="status"><strong>這個問題有兩種讀法，結果不一樣。</strong>下面是其中一種，請看條件對不對。
@@ -125,6 +128,7 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
         {other}
         <div className="notice warn" role="status"><strong>看不懂這個問題，所以沒有列出資料。</strong>
           {table ? `「${table.name}」可以問的有：${table.fields.filter((f) => !f.primaryKey).map((f) => f.name).join('、')}。` : '請說出想找的東西有什麼特徵，或先選要查哪張表。'}{didYouMean}</div>
+        {limited}
         {pick}
       </>
     )
@@ -147,6 +151,7 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
       </div>
       {ignored}
       {background}
+      {limited}
       {total > 0 && calc && <Figure answer={answer} table={table} tables={tables} />}
       {versus ? null : total === 0 ? (
         <div className="ask-none" role="status">
@@ -185,8 +190,7 @@ function Figure({ answer: { calc, value, groups, sides, unsure }, table, tables 
     const counted = calc.op === 'count'
     return (
       <div className="ask-figure" role="status">
-        <h2>{calc.top ? `${what}${calc.top.desc ? '最多' : '最少'}的${groupText(calc.by)}` : `每個${groupText(calc.by)}的${what}`}{calc.having && `（${havingText(calc)}）`}</h2>
-        {!groups.length && <p>沒有符合的。</p>}
+        <h2>{calc.top ? `${what}${calc.top.desc ? '最多' : '最少'}的${groupText(calc.by)}` : `每個${groupText(calc.by)}的${what}`}{calc.having && `（${havingText(calc)}）：${groups.length ? `共 ${groups.length.toLocaleString()} 個` : '沒有'}`}</h2>
         <table><thead><tr><th scope="col">{groupText(calc.by)}</th><th scope="col">{what}</th>{!counted && <th scope="col">筆數</th>}</tr></thead>
           <tbody>{groups.map((g) => <tr key={g.label ?? ''}><th scope="row">{g.label ?? '（沒有填）'}</th><td>{valueText(table, calc, g.value)}</td>{!counted && <td>{g.count.toLocaleString()}</td>}</tr>)}</tbody></table>
         {but}

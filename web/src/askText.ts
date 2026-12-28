@@ -21,6 +21,8 @@ function when(field: Field, value: string): string {
 export function filterText(table: Table, tables: Table[], f: AskFilter): string {
   if (f.from !== undefined) {
     const source = tables.find((t) => t.name === f.field)
+    const which = f.where?.length && source ? `${f.where.map((w) => filterText(source, tables, w)).join('、')} 的` : ''
+    if (f.op !== 'isTrue' && f.op !== 'isFalse') return `${which}「${f.field}」${f.sum === undefined ? '筆數' : `的${f.sum}合計`} ${f.than ? `${THAN[f.op] ?? ''} ${f.than.link === undefined ? '' : `${f.than.link}的`}${f.than.field}` : `${COMPARE[f.op] ?? ''} ${Number(f.value).toLocaleString('zh-TW')}`}`
     return `${f.op === 'isFalse' ? '沒有' : '有'}${f.where?.length && source ? `${f.where.map((w) => filterText(source, tables, w)).join('、')} 的` : ''}「${f.field}」${f.where?.length ? '' : '的資料'}`
   }
   if (f.to !== undefined) return `從${f.field}到${f.to} ${COMPARE[f.op] ?? ''} ${f.value} 天`

@@ -74,6 +74,18 @@ test('換了說法時不自己猜，問是不是在說某個欄位', async () =>
   expect((await ask('OLED、支援觸控')).maybe).toEqual([])
 })
 
+test('表格的名稱就在說錢時，各多少和總共多少都是金額', async () => {
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '費用', fields: [{ name: '說明', kind: 'text' }, { name: '類別', kind: 'select', options: ['差旅', '文具'] }, { name: '金額', kind: 'number' }, { name: '日期', kind: 'date' }] })
+  for (const [說明, 類別, 金額, 日期] of [['高鐵', '差旅', '1500', '2026-11-02'], ['住宿', '差旅', '2500', '2026-11-03'], ['紙', '文具', '300', '2026-12-01']]) await call(rules, 'POST', `/databases/${db}/tables/費用/rows`, { values: { 說明, 類別, 金額, 日期 } })
+  const by = async (q: string) => Object.fromEntries((await ask(q)).groups!.map((g) => [g.label, Number(g.value)]))
+  expect(Number((await ask('費用總共多少')).value)).toBe(4300)
+  for (const q of ['每個類別的費用各多少', '每個類別的費用是多少', '各類別費用', '每個類別的費用總共多少']) expect(await by(q), q).toEqual({ 差旅: 4000, 文具: 300 })
+  expect(await by('哪個類別的費用最多')).toEqual({ 差旅: 4000 })
+  expect(await by('每個月的費用各多少')).toEqual({ '2026-11': 4000, '2026-12': 300 })
+  expect(await by('每個類別的費用各有幾筆')).toEqual({ 差旅: 2, 文具: 1 })
+  await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/費用`, undefined)
+})
+
 test('從問題看出要查哪張表，也可以指定', async () => {
   const a = await ask('王小明的分機')
   expect(a.table).toBe('通訊錄')
@@ -246,6 +258,11 @@ test('模型可以問：合計超過多少的那幾組、有沒有符合條件�
   expect(names(await say({ table: '成交', filters: [{ field: '實收', op: 'is', than }] }), '編號')).toEqual(['S1'])
   expect(names(await say({ table: '成交', filters: [{ field: '實收', op: 'lt', than: { ...than, rate: 0.8 } }] }), '編號')).toEqual(['S3'])
   expect((await say({ table: '成交', calc: { op: 'sum', field: '數量', times: { field: '牌價', link: '建案' }, minus: '實收' } })).value).toBe('70')
+  const linked = (more: object) => say({ table: '建案', filters: [{ field: '成交', from: '建案', ...more }] }).then((a) => names(a, '名稱'))
+  expect(await linked({ op: 'gte', value: 2 })).toEqual(['甲案'])
+  expect(await linked({ op: 'is', value: 0 })).toEqual(['丙案'])
+  expect(await linked({ op: 'gt', sum: '實收', than: { field: '牌價' } })).toEqual(['甲案'])
+  expect(await linked({ op: 'isTrue', where: [{ field: '牌價', link: '建案', op: 'gte', value: '200' }] })).toEqual(['乙案'])
   // 寫錯欄位時說出來，不默默少一個條件。
   expect((await say({ table: '建案', filters: [{ field: '成交', op: 'isFalse', from: '建案', where: [{ field: '沒有這欄', op: 'isTrue' }] }] })).unsure).toEqual(['成交'])
   for (const name of ['成交', '建案']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`)

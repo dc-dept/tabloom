@@ -1,4 +1,4 @@
-import type { AskCalc, AskFilter, AskPlan, Answer, Table } from '../shared/types.ts'
+import type { AskCalc, AskFilter, AskPlan, Answer, Filter, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -21,8 +21,14 @@ function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, vie
   if (f.from !== undefined) {
     const source = cat.table(f.field)
     if (!table.primaryKey) throw new UserError(`「${table.name}」沒有可以連結的編號。`)
-    const also = (f.where ?? []).map((w) => filterSql(cat, source, w, params, viewer, 'k')).filter((c) => c !== null)
-    return `${f.op === 'isFalse' ? 'not ' : ''}exists (select from ${cat.ref(source)} k where ${[linksTo(cat, source, cat.field(source, f.from), 'k', `r.${quote(table.primaryKey)}`), ...also].join(' and ')})`
+    const also = (f.where ?? []).map((w) => (w.link === undefined ? filterSql(cat, source, w, params, viewer, 'k') : linked(cat, source, { ...w, link: w.link }, params, viewer, 'k'))).filter((c) => c !== null)
+    const from = `from ${cat.ref(source)} k where ${[linksTo(cat, source, cat.field(source, f.from), 'k', `r.${quote(table.primaryKey)}`), ...also].join(' and ')}`
+    if (f.op === 'isTrue' || f.op === 'isFalse') return `${f.op === 'isFalse' ? 'not ' : ''}exists (select ${from})`
+    if (!Object.hasOwn(COMPARE, f.op)) throw new UserError(`「${f.field}」不能這樣比。`)
+    const added = f.sum === undefined ? null : cat.field(source, f.sum)
+    if (added && (added.kind !== 'number' || added.lookup || added.rollup)) throw new UserError(`「${f.sum}」不能加起來。`)
+    if (!f.than && !/^-?\d{1,15}(\.\d{1,6})?$/.test(f.value ?? '')) throw new UserError('要比的數字不完整。')
+    return `(select ${added ? `coalesce(sum(k.${quote(added.name)}), 0)` : 'count(*)'} ${from}) ${COMPARE[f.op]} ${f.than ? expected(cat, table, f.than) : `${params.add(f.value)}::numeric`}`
   }
   if (f.to !== undefined) {
     if (!Object.hasOwn(COMPARE, f.op) || !/^\d{1,5}$/.test(f.value ?? '')) throw new UserError('天數的條件不完整。')
@@ -40,15 +46,21 @@ function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, vie
       // 有一邊沒有填時，看不出一不一樣。
       return `coalesce(${textExpr(cat, table, a)} ${f.op === 'is' ? '=' : '<>'} ${other}, false)`
     }
+    if (a.kind === 'date' && Object.hasOwn(COMPARE, f.op) && f.than.times === undefined && f.than.rate === undefined) return `coalesce(${valueExpr(cat, table, a)} ${COMPARE[f.op]} ${factor(cat, table, f.than, 'date')}, false)`
     if (!Object.hasOwn(COMPARE, f.op) || a.kind !== 'number') throw new UserError(`「${f.field}」不能這樣比。`)
     return `${valueExpr(cat, table, a)} ${COMPARE[f.op]} ${expected(cat, table, f.than)}`
   }
   if (f.link === undefined) return filterSql(cat, table, f, params, viewer)
+  return linked(cat, table, { ...f, link: f.link }, params, viewer, 'r')
+}
+
+/** 連結對象符合條件。 */
+function linked(cat: Catalog, table: Table, f: Filter & { link: string }, params: Params, viewer: Viewer, row: 'r' | 'k') {
   const link = cat.field(table, f.link)
   if (link.kind !== 'link' || link.lookup) throw new UserError(`「${f.link}」不是連結欄位。`)
   const target = cat.table(link.linkTable!)
   const inner = filterSql(cat, target, f, params, viewer, 'l')
-  return inner && `coalesce((select ${inner} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = r.${quote(link.name)}), ${NEGATIVE.has(f.op)})`
+  return inner && `coalesce((select ${inner} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${row}.${quote(link.name)}), ${NEGATIVE.has(f.op)})`
 }
 
 /** 全部的條件，再加上只取前幾筆。 */
@@ -69,12 +81,12 @@ function expected(cat: Catalog, table: Table, { field, link, times, rate }: NonN
 }
 
 /** 相乘的另一個欄位。 */
-function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc['times']>) {
+function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc['times']>, kind: 'number' | 'date' = 'number') {
   const via = link === undefined ? null : cat.field(table, link)
   if (via && (via.kind !== 'link' || via.lookup)) throw new UserError(`「${link}」不是連結欄位。`)
   const owner = via ? cat.table(via.linkTable!) : table
   const f = cat.field(owner, field)
-  if (f.kind !== 'number' || (via && (f.lookup || f.rollup))) throw new UserError(`「${field}」不能用來相乘。`)
+  if (f.kind !== kind || (via && (f.lookup || f.rollup))) throw new UserError(`「${field}」不能這樣用。`)
   return via ? `(select l.${quote(f.name)} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(via.name)})` : valueExpr(cat, table, f)
 }
 
