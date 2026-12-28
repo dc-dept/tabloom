@@ -236,11 +236,13 @@ function Compare({ db, table, data, onClose, onDone, reload }: {
   const titleOf = (i: number) => data.head?.[i] ?? `第 ${i + 1} 欄`
   const unused = map.flatMap((m, i) => (m === null && cells.some((r) => r[i]) ? [i] : []))
   const addable = data.head && table.can.alter ? unused.filter((i) => titleOf(i) && !table.fields.some((f) => f.name === titleOf(i).trim())) : []
+  const [made, setMade] = useState('')
   const adding = useAction(async () => {
     const next = [...map]
     for (const i of addable) next[i] = (await api.addField(table.name, { name: titleOf(i), kind: guessKind(cells.map((r) => r[i]!)) })).name
     await reload()
     setMap(next)
+    setMade(addable.map((i) => `「${titleOf(i)}」`).join('、'))
   }, () => {})
   const rules = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length > 1 && r.fields.every((n) => map.includes(n)) ? [r.fields] : []))
   const keys = [...rules, ...fields.filter((f) => f.kind !== 'longtext' && f.kind !== 'multi' && f.kind !== 'checkbox').map((f) => [f.name])]
@@ -282,6 +284,7 @@ function Compare({ db, table, data, onClose, onDone, reload }: {
             {addable.length > 0 && <button disabled={adding.busy} onClick={adding.run}>在表格新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位</button>}
           </div>
         )}
+        {made && <p className="hint" role="status">已經在「{table.name}」新增{made}欄位，現在取消也會留著。</p>}
         {adding.error && <p className="error" role="alert">{adding.error}</p>}
         {ready && !key && !ready.key.length && <p className="notice warn" role="status">看不出用哪一欄判斷是不是同一筆，所以會全部新增。要比對的話，請按「調整」選一欄。</p>}
         {ready?.exactOnly && <p className="hint">這張表很大，只比對完全相同的，沒有找很像的。</p>}
