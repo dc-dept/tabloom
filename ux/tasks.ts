@@ -63,6 +63,7 @@ export const TASKS: Task[] = [
     files: {
       '設備管理.xlsx': xlsx([
         { name: '使用說明', rows: line('這份檔案記錄設備的借用') + line('借用時請填寫「借用紀錄」') + line('有問題請洽管理員') },
+        { name: '設備清單', rows: line('設備', '數量') + line('筆電', 12) + line('投影機', 3) },
         {
           name: '借用紀錄', merges: ['A1:D1'],
           rows: line('2026 年設備借用紀錄') + line() + line('設備', '借用人', '借出日期', '押金')

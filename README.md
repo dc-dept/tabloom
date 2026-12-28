@@ -68,7 +68,8 @@ sudo ./tabloom/deploy/install.sh
 ## 匯入、匯出與復原
 
 - 匯出的 CSV 就是畫面上的篩選、排序與欄位。可能被試算表當成公式的文字前面會加上 `'`，匯入時會還原。
-- 匯入可以建立新表格，或加到既有的表格；一次最多 50,000 筆、10 MB，支援 UTF-8 與 Big5。寫入前會先列出不符合欄位類型的內容，任何一筆違反資料庫的限制就全部不寫入。
+- 匯入可以建立新表格，或加到既有的表格；一次最多 50,000 筆、10 MB，支援 Excel（.xlsx、.xlsm）與 CSV（UTF-8、Big5）。寫入前會先列出不符合欄位類型的內容，任何一筆違反資料庫的限制就全部不寫入。
+- Excel 檔在瀏覽器裡讀取，一次匯入一張工作表。公式用上次存檔時的結果，百分比匯入成小數（50% 是 0.5），上下合併的儲存格會補到每一列；隱藏的工作表不會列出，舊版 .xls 與設了開啟密碼的檔案要先另存成 .xlsx。
 - 刪除的資料會用 `TABLOOM_SECRET` 加密，在設定資料庫保留 7 天，只有刪除的人能復原。刪除整個表格或欄位則無法復原。
 
 ## 測試
@@ -88,13 +89,14 @@ npm test
 | --- | --- |
 | `shared/types.ts` | 前後端共用的型別、各欄位類型可用的篩選條件 |
 | `shared/csv.ts` | CSV 的解析、輸出與欄位類型判斷 |
+| `shared/xlsx.ts` | 讀取 Excel 活頁簿 |
 | `server/auth.ts` | 登入、邀請、停用帳號 |
 | `server/databases.ts` | 資料庫連線、成員、加密保存的密碼 |
 | `server/meta.ts` | 每個資料庫的欄位顯示設定與檢視 |
 | `server/catalog.ts` | 從 PostgreSQL 系統目錄讀出表格、欄位、連結 |
 | `server/schema.ts` | 建立與修改表格、欄位；轉換類型 |
 | `server/rows.ts` | 查詢、修改與匯出資料 |
-| `server/import.ts` | 檢查並匯入 CSV |
+| `server/import.ts` | 檢查並匯入檔案的內容 |
 | `server/trash.ts` | 刪除與復原資料 |
 | `server/demo.ts` | 示範資料 |
 | `server/trial.ts` | 試用站的自動設定 |

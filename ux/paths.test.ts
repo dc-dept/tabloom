@@ -28,7 +28,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async '匯入 Excel'(p) {
     await p.click('＋ 匯入 Excel 或 CSV')
     await p.upload('設備管理.xlsx', TASKS.find((t) => t.id === '匯入 Excel')!.files!['設備管理.xlsx']!)
-    await p.choose('工作表', '借用紀錄')
+    await p.choose('這個檔案有 3 張工作表', '借用紀錄')
     await p.click('檢查')
     await p.click('匯入 4 筆')
     await p.page.getByRole('heading', { name: '借用紀錄' }).waitFor()

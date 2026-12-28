@@ -36,13 +36,17 @@ async function openFile(file: File): Promise<Source> {
   return { name, sheets: [{ name, read: async () => ({ rows: parseCsv(text), uncalculated: 0 }) }] }
 }
 
-/** 第一張有資料的工作表。 */
+/** 第一張像表格的工作表；只有一欄的常是說明，沒有別張時才用。 */
 async function firstSheet(sheets: Sheet[]) {
+  let single: { index: number; data: SheetData } | null = null
   for (const [index, sheet] of sheets.entries()) {
     const data = await sheet.read()
-    if (data.rows.length > 1) return { index, data }
+    if (data.rows.length < 2) continue
+    if (data.rows[0]!.length > 1) return { index, data }
+    single ??= { index, data }
   }
-  throw new Error('檔案裡沒有資料。要有一列欄位名稱，資料從下一列開始。')
+  if (!single) throw new Error('檔案裡沒有資料。要有一列欄位名稱，資料從下一列開始。')
+  return single
 }
 
 const SKIP = ''
@@ -112,14 +116,14 @@ export function ImportDialog({ table, onClose, onDone }: { table: Table | null; 
           </label>
         ) : (
           <>
-            {!table && <label>表格名稱<input value={name} required onChange={(e) => { setName(e.target.value); setChecked(null) }} /></label>}
             {source!.sheets.length > 1 && (
-              <label>工作表
+              <label>這個檔案有 {source!.sheets.length} 張工作表，選擇要匯入的一張
                 <select value={sheet!.index} disabled={busy} onChange={(e) => turn.run(Number(e.target.value))}>
                   {source!.sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}
                 </select>
               </label>
             )}
+            {!table && <label>表格名稱<input value={name} required onChange={(e) => { setName(e.target.value); setChecked(null) }} /></label>}
             <label>哪一列是欄位名稱
               <select value={headerAt} disabled={busy} onChange={(e) => pickHeader(sheet!.data.rows, Number(e.target.value))}>
                 {sheet!.data.rows.slice(0, Math.min(10, sheet!.data.rows.length - 1)).map((r, i) => (
