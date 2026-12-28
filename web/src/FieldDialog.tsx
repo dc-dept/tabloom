@@ -147,7 +147,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         {field && onRules && canBeUnique(field) && !converting && <button type="button" className="link" onClick={() => onRules(field)}>避免重複或撞期…</button>}
         {converting && kind === 'links' && (
           <div className="notice" role="status">
-            原本挑好的都會保留，之後每一筆可以再多挑幾個。改了以後不能再改回只挑一筆，也不能用這個欄位分組。
+            原本挑好的都會保留，之後每一筆可以再多挑幾個。改了以後不能再改回只挑一筆，不能用來分組，這個欄位以前的修改紀錄也不再顯示。
             {untouched.length > 0 && <strong>　從「{linkTable}」帶出來的{untouched.map((n) => `「${n}」`).join('、')}會移除，內容仍然在「{linkTable}」。</strong>}
           </div>
         )}

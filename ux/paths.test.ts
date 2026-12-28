@@ -323,6 +323,11 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 再加一位(p) {
     await p.click(p.page.locator('.sidebar').getByText('活動', { exact: true }))
+    // 先試著在原本的格子多挑一位的人，會看到要怎麼做。
+    await p.page.locator('tr', { hasText: '年度健檢' }).locator('td[data-kind=link]').dblclick()
+    await p.page.locator('.choices').getByText('想挑好幾筆？').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many0.png` })
+    await p.page.keyboard.press('Escape')
     await p.click(p.page.getByRole('columnheader', { name: '負責人' }).getByRole('button'))
     await p.choose('類型', 'links')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many.png` })
