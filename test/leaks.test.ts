@@ -325,7 +325,7 @@ async function guarded(who: string) {
   }
 }
 
-const isRead = (r: string) => r.startsWith('GET') || /\/(preview|query|chart|check|match|compare|export|ask|reminders)$/.test(r)
+const isRead = (r: string) => r.startsWith('GET') || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|export|ask|reminders)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   at.rule = (await pool.query(`select indexname from pg_indexes where schemaname = $1 and indexname like 'tabloom_rule_%'`, [SCHEMA])).rows[0].indexname
@@ -350,7 +350,7 @@ test('fview、fedit：看得到全部，但不能改資料、結構、權限', a
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料與大家共用的畫面。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)))].map((r) => r.split('/').at(-1)).toSorted()).toEqual(['changes', 'import', 'layout', 'look', 'marks', 'paste', 'rows', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'changes', 'check', 'import', 'layout', 'look', 'marks', 'paste', 'rows', 'settle', 'views', ':id'].toSorted())
   const { policies, acl, columns, rules, members, limits, fields } = before
   expect.soft(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, 120_000)
