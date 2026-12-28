@@ -28,7 +28,7 @@ export function Reminders({ contents, current, onOpen }: { contents: DatabaseCon
         {list.map((r) => (
           <li key={r.view}>
             <button aria-current={r.view === current ? 'page' : undefined} title={`「${r.table}」有 ${r.count} 筆`} onClick={() => onOpen(r)}>
-              <span className="ellipsis">{r.name}</span><span className="badge" data-any={r.count > 0}>{r.count.toLocaleString()}</span>
+              <span className="two-lines">{r.name}</span><span className="badge" data-any={r.count > 0}>{r.count.toLocaleString()}</span>
             </button>
           </li>
         ))}

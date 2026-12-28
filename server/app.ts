@@ -27,6 +27,8 @@ import * as schemaOps from './schema.ts'
 import { previewSplit, splitTable, suggestSplits } from './split.ts'
 import { ensureSettings } from './settings.ts'
 import { Trash, tableOid } from './trash.ts'
+import { Usage } from './usage.ts'
+import { SCREENS, type UsageItem } from '../shared/usage.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
 const name = { type: 'string', maxLength: 200 } as const
@@ -120,9 +122,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const databases = new Databases(pool, secret, databaseHosts)
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
-  const purgeAll = async () => { await trash.purge(); await history.purge() }
+  const usage = new Usage(pool)
+  const purgeAll = async () => { await trash.purge(); await history.purge(); await usage.purge() }
   await purgeAll()
   const purge = setInterval(() => { purgeAll().catch(() => {}) }, 3_600_000).unref()
+  const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
   const { hostname: publicHost, protocol } = new URL(url)
   const secure = protocol === 'https:'
 
@@ -130,7 +134,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const app = Fastify({ logger, trustProxy, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
-  app.addHook('onClose', async () => { clearInterval(purge); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); await usage.flush().catch(() => {}); await databases.close() })
+  app.addHook('onResponse', async (req, reply) => {
+    // 只算畫面送出的；加入示範資料時也會呼叫這些 API。
+    if (req.me && req.headers['x-time-zone']) usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode)
+  })
 
   const readCookie = (req: FastifyRequest, name: string) =>
     req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1)
@@ -258,6 +266,26 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       await auth.setActive(req.params.id, req.body.active)
       return {}
     })
+
+  // ---- 使用狀況與意見 ----
+
+  const count = (maximum: number) => ({ type: 'integer', minimum: 0, maximum })
+  app.post<{ Body: { items: UsageItem[] } }>('/api/usage',
+    { schema: { body: object({ items: list(object({ event: name, n: count(1000), seconds: count(3600) }, ['event', 'n', 'seconds'])) }, ['items']) } },
+    async (req) => { usage.report(req.me!.id, req.body.items); return {} })
+
+  app.get('/api/usage', { preHandler: adminOnly }, async () => usage.read())
+
+  app.post<{ Body: { text: string; screen: string; named: boolean } }>('/api/feedback',
+    { schema: { body: object({ text: { type: 'string', maxLength: 2000 }, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
+    async (req) => {
+      if (!req.body.text.trim()) throw new UserError('請先寫下你的意見。')
+      await usage.say(req.body.text.trim(), req.body.screen, req.body.named ? req.me!.id : null)
+      return {}
+    })
+
+  app.post<{ Params: { id: string } }>('/api/feedback/:id/done', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } },
+    async (req) => { await usage.settle(req.params.id); return {} })
 
   // ---- 資料庫連線 ----
 
