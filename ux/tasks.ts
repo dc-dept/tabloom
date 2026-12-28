@@ -13,6 +13,8 @@ export interface Task {
   clipboard?: string
   /** 用受邀同事的身分操作，可以看或可以改；沒寫就是管理者。 */
   as?: 'view' | 'edit'
+  /** 第一次進來，會看到開始的畫面。 */
+  first?: boolean
   /** 用手機大小的畫面。 */
   phone?: boolean
   /** 開始前先發生的事。 */
@@ -712,6 +714,28 @@ export const TASKS: Task[] = [
     async check(db) {
       const t = await tableWith(db, ['投影機 A', '標籤機'])
       return t ? unless((await columnTypes(db, t)).includes('date'), '保養日不是日期欄位') : '沒有多出一張有內容的表'
+    },
+  },
+  {
+    id: '第一次進來',
+    goal: '同事說這個工具可以幫你顧清單，你第一次打開它，手邊還沒有準備任何東西，只想花三分鐘看看值不值得用。隨便試一份清單，並且做到：以後有設備快到保養的日子，打開這個工具就會提醒你。最後在 done 後面寫下：現在有幾台快到了，以及你會不會想拿自己的清單來用、為什麼。',
+    first: true,
+    limit: 8,
+    async check(db, { answer }) {
+      const t = await tableWith(db, ['投影機 A', '標籤機'])
+      if (!t) return '沒有試一份清單'
+      const reminder = await one(db, `select 1 as ok from tabloom.views where table_name = $1 and config->>'remind' = 'true'`, [t])
+      return unless(reminder, '沒有設定提醒') ?? unless(/2|兩|二/.test(answer), '沒有說出有幾台快到了')
+    },
+  },
+  {
+    id: '說出不好用的地方',
+    goal: '你用這個工具一陣子了，希望它能把快到期的設備寄信通知你。你不知道是誰做的這個工具。請在工具裡把這個希望告訴負責的人，而且要讓對方能回覆你。',
+    as: 'view',
+    limit: 5,
+    check: async (db) => {
+      const f = await one<{ named: boolean }>(db, 'select user_id is not null as named from tabloom.feedback')
+      return f ? unless(f.named, '對方不知道要回覆誰') : '沒有送出意見'
     },
   },
   {

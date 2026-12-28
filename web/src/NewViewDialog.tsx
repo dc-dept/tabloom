@@ -7,14 +7,14 @@ import { Dialog } from './ui.tsx'
 
 const NEW = '\0new'
 
-export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
-  table: Table; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string) => Promise<void>
+export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCreated }: {
+  table: Table; /** 先選好的欄位。 */ by?: string; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string) => Promise<void>
 }) {
   const api = useApi()
   const layout = LAYOUTS[kind]!
   const usable = table.fields.filter((f) => layout.kinds.includes(f.kind))
   const [name, setName] = useState(layout.label)
-  const [by, setBy] = useState(usable[0]?.name ?? (table.can.alter ? NEW : ''))
+  const [by, setBy] = useState(wanted ?? usable[0]?.name ?? (table.can.alter ? NEW : ''))
   // 名稱已經被別種欄位用掉時換一個，例如匯入後「日期」還是文字。
   let starterName = layout.starter.name
   for (let n = 2; table.fields.some((f) => f.name === starterName); n++) starterName = `${layout.starter.name} ${n}`
@@ -28,7 +28,7 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
   const { starter } = layout
 
   return (
-    <Dialog title={`新增${layout.label}`} onClose={onClose}>
+    <Dialog use="view" title={`新增${layout.label}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">{layout.hint}。資料和原本的表格是同一份，兩邊都能修改。</p>
         <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>

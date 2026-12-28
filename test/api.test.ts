@@ -1864,3 +1864,36 @@ test('拆開後會壞掉或露出內容時先擋下，全部不動', async () =>
   expect(mine).toEqual(['借用', '設備'])
   for (const { id } of Object.values(people)) await ok('DELETE', url('members', id))
 })
+
+test('使用狀況只統計次數，不記是誰，也只有管理員看得到', async () => {
+  const zone = { host: 'localhost:3000', 'x-time-zone': 'Asia/Taipei' }
+  // 前面的測試留在記憶體裡的先寫完再清掉。
+  await ok('GET', '/api/usage')
+  await pool.query('delete from tabloom.usage; delete from tabloom.feedback')
+  const items = [{ event: 'screen.grid', n: 2, seconds: 60 }, { event: '客戶名單', n: 1, seconds: 0 }]
+  await ok('POST', '/api/usage', { items })
+  await ok('POST', '/api/usage', { items: items.slice(0, 1) })
+  // 完成與失敗由伺服器自己數。
+  for (const name of ['設備', '設備']) await app.inject({ method: 'POST', url: url('tables'), payload: { name }, headers: { ...zone, cookie: owner } })
+  const reader = await signUp('usage@example.com')
+  await pool.query(`update tabloom.users set created_at = now() - interval '3 days' where email = 'usage@example.com'`)
+  await pool.query(`insert into tabloom.members (database_id, user_id, access) select $1, id, 'view' from tabloom.users where email = 'usage@example.com'`, [db])
+  await ok('POST', '/api/usage', { items: [{ event: 'click.filter', n: 1, seconds: 0 }] }, reader)
+
+  await ok('POST', '/api/feedback', { text: '希望有圖表', screen: 'grid', named: false }, reader)
+  await ok('POST', '/api/feedback', { text: '請回覆我', screen: 'grid', named: true }, reader)
+  expect((await send('POST', '/api/feedback', { text: ' ', screen: 'grid', named: true }, reader)).status).toBe(400)
+
+  const report = await ok('GET', '/api/usage')
+  expect(report.rows.map((r: any) => [r.event, r.who, r.n, r.seconds, r.week])).toEqual([
+    ['click.filter', 'reader', 1, 0, 1], ['done.table', 'new', 1, 0, 1], ['fail.table', 'new', 1, 0, 1], ['screen.grid', 'new', 4, 120, 4],
+  ])
+  expect(report.feedback.map((f: any) => [f.text, f.email])).toEqual([['請回覆我', 'usage@example.com'], ['希望有圖表', null]])
+  const { rows: columns } = await pool.query(`select column_name from information_schema.columns where table_schema = 'tabloom' and table_name = 'usage'`)
+  expect(columns.map((c) => c.column_name).sort()).toEqual(['day', 'event', 'n', 'seconds', 'who'])
+
+  await ok('POST', `/api/feedback/${report.feedback[0].id}/done`)
+  expect((await ok('GET', '/api/usage')).feedback).toHaveLength(1)
+  expect((await send('GET', '/api/usage', undefined, reader)).status).toBe(403)
+  expect((await send('POST', `/api/feedback/${report.feedback[1].id}/done`, undefined, reader)).status).toBe(403)
+})

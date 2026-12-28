@@ -37,7 +37,7 @@ export function NewTableDialog({ db, manager, tables, onClose, onExample, onCrea
   }
 
   return (
-    <Dialog title="新增表格" onClose={onClose} wide>
+    <Dialog use="table" title="新增表格" onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <label>表格名稱
           <input autoFocus value={name} placeholder="例如：設備借用" onChange={(e) => setName(e.target.value)}

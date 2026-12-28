@@ -1,0 +1,63 @@
+import { canArrange, canBeUnique, canGroup, type Field, type FieldKind, type Table, type ViewKind } from '../../shared/types.ts'
+import { CODE_NAME } from '../../shared/csv.ts'
+
+/** 按下去會做的事，由表格的畫面執行。 */
+export type GainAction =
+  | { type: 'remind'; date: string } | { type: 'layout'; kind: ViewKind; by: string } | { type: 'group'; field: string }
+  | { type: 'rules'; field: Field } | { type: 'newForm' } | { type: 'invite' }
+
+/** 維護這份資料之後能得到的一件事。 */
+export interface Gain {
+  text: string
+  /** 為什麼值得，滑過去時看得到。 */
+  why: string
+  /** 因為有這個欄位才做得到；和欄位無關時沒有。 */
+  field?: string
+  action: GainAction
+}
+
+/** 填了這種內容能換到什麼，選欄位類型時顯示。 */
+export const KIND_GIVES: Partial<Record<FieldKind | 'formula' | 'lookup' | 'rollup', string>> = {
+  text: '打幾個字就能找到這一筆。',
+  longtext: '說明寫在這裡，搜尋時也找得到。',
+  number: '自動加總與平均，也能拿來計算其他欄位。',
+  date: '快到期時自動提醒，也能排成日曆。',
+  datetime: '排成日曆，還能擋下同一時段重複預約。',
+  checkbox: '一眼看出哪些還沒做，提醒時也會略過做完的。',
+  select: '變成可以拖曳的看板，並看到每一類有幾筆。',
+  multi: '一筆可以屬於好幾類，都能篩選出來。',
+  person: '每個人只看到自己負責的，快到期時提醒本人。',
+  link: '不必重複輸入對方的內容，還能統計每一筆被用了幾次。',
+  links: '兩邊都看得到彼此，還能統計有幾個。',
+}
+
+const DUE = /截止|到期|期限|下次|預計|歸還/
+const pick = (fields: Field[], name: RegExp) => fields.find((f) => name.test(f.name)) ?? fields[0]
+
+/** 這張表已經有的內容還能換到什麼；用過的不再列出來，最有感的排前面。 */
+export function gainsOf(table: Table, owner: boolean): Gain[] {
+  if (!canArrange(table)) return []
+  const { fields, views, can } = table
+  const has = (kind: ViewKind) => views.some((v) => v.kind === kind)
+  // 生日、到職日這類已經過去的日期，提醒快到期沒有意義。
+  const due = fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && DUE.test(f.name) && !/實際|已/.test(f.name))
+  const day = due ?? fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !/生日|到職|建立|購買/.test(f.name))
+  const status = fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name))
+  const sort = pick(fields.filter((f) => f.kind === 'select' || (f.kind === 'text' && /類別|部門|分類|單位|地點/.test(f.name))), /類別|部門|分類/)
+  const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && CODE_NAME.test(f.name) && !/電話|手機|分機/.test(f.name)
+    && !table.rules.some((r) => r.kind === 'unique' && r.fields.includes(f.name)))
+  return ([
+    due && !views.some((v) => v.config.remind) && { text: `「${due.name}」快到時提醒我`, why: '設定一次，之後打開 tabloom 就看到有幾筆快到了，不用自己記。', field: due.name, action: { type: 'remind', date: due.name } },
+    status && !has('kanban') && { text: `把「${status.name}」變成看板`, why: '每一筆是一張卡片，拖過去就改好狀態，開會時直接看。', field: status.name, action: { type: 'layout', kind: 'kanban', by: status.name } },
+    day && !has('calendar') && { text: `用日曆看「${day.name}」`, why: '哪一天有哪些事一眼看完，拖曳就能改日期。', field: day.name, action: { type: 'layout', kind: 'calendar', by: day.name } },
+    sort && canGroup(sort.kind) && { text: `看每個「${sort.name}」有幾筆`, why: '不必寫公式，也不必另外做統計表。', field: sort.name, action: { type: 'group', field: sort.name } },
+    code && { text: `同一個「${code.name}」不會登記兩次`, why: '重複時當場擋下，不用事後對帳。', field: code.name, action: { type: 'rules', field: code } },
+    can.insert && !has('form') && { text: '請同事自己填', why: '變成一頁表單，傳連結給同事，你不用再代打。', action: { type: 'newForm' } },
+    owner && { text: '讓同事自己查', why: '邀請同事後，大家看的都是最新的這一份，不必再寄檔案、回答同樣的問題。', action: { type: 'invite' } },
+  ] satisfies (Gain | false | undefined | null | '')[]).filter((g): g is Exclude<typeof g, false | undefined | null | ''> => !!g)
+}
+
+const CLOSED = 'tabloom:gains-closed'
+const closed = (): string[] => { try { return JSON.parse(localStorage.getItem(CLOSED) ?? '[]') as string[] } catch { return [] } }
+export const gainsClosed = (key: string) => closed().includes(key)
+export const closeGains = (key: string) => localStorage.setItem(CLOSED, JSON.stringify([...closed().filter((k) => k !== key), key].slice(-200)))

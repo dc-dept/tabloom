@@ -4,6 +4,7 @@ import { useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
+import { KIND_GIVES } from './gains.ts'
 import { Dialog } from './ui.tsx'
 
 /** 類型很多，依「怎麼填」分開比較好找。 */
@@ -124,7 +125,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   }
 
   return (
-    <Dialog title={field ? '編輯欄位' : '新增欄位'} onClose={onClose}>
+    <Dialog use={field ? undefined : 'field'} title={field ? '編輯欄位' : '新增欄位'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); submit() }}>
         {(kind !== 'lookup' || !via) && <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
         <label>類型
@@ -137,6 +138,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
             {(field?.formula || (!field && formula)) && <option value="formula">自動計算（從其他欄位算出來）</option>}
           </select>
         </label>
+        {!field && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
         {kind === 'rollup' && <RollupEditor from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={setRollup} />}
         {kind === 'formula' && formula && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
         {(kind === 'link' || kind === 'links') && (
