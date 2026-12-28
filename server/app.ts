@@ -5,7 +5,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { canArrange, MAX_CHANGES } from '../shared/types.ts'
-import type { Access, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import type { Access, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
@@ -440,6 +440,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (!table.can.alter) throw new UserError('只有建立這張表的人可以調整欄位。', 403)
       await schemaOps.setLookups(cat, table, cat.field(table, req.params.field), req.body.fields)
       return {}
+    }))
+
+  const rollup = object({ table: name, link: name, total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']) }, ['table', 'link'])
+  app.put<{ Params: TableParams; Body: { name: string; was?: string; rollup: Rollup } }>('/api/databases/:db/tables/:table/rollups',
+    { schema: { body: object({ name, was: name, rollup }, ['name', 'rollup']) } },
+    (req) => change(req, async (_tx, cat) => {
+      const table = cat.table(req.params.table)
+      if (!table.can.alter) throw new UserError('只有建立這張表的人可以調整欄位。', 403)
+      const { was } = req.body
+      return { name: await schemaOps.saveRollup(cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.rollup) }
     }))
 
   app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field',

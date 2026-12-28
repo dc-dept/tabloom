@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { canBeUnique, canLookUp, CONVERTIBLE, ruleFields, formulaKind, ruleText, type Formula, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
+import { canBeUnique, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
-import { KIND_LABEL, KINDS } from './format.ts'
+import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { Dialog } from './ui.tsx'
 
 interface Props {
@@ -21,7 +21,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
-  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | null>(field?.formula ? 'formula' : field?.kind ?? null)
+  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : field?.kind ?? null)
   // 新增欄位時，也可以從已經連結的表格帶出內容。
   const links = field ? [] : table.fields.flatMap((f) => {
     const from = tables.find((t) => t.name === f.linkTable)
@@ -31,6 +31,9 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   const named = links.find((l) => l.fields.some((f) => f.name === name.trim()))
   const [via, setVia] = useState<string | null>(null)
   const source = links.find((l) => l.link.name === via) ?? named
+  // 也可以統計別張表有哪些資料連過來。
+  const incoming = tables.flatMap((t) => t.fields.flatMap((f) => (f.linkTable === table.name && !f.lookup ? [{ table: t.name, link: f.name }] : [])))
+  const [rollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
   const operands = usable(table)
   const guessed = named ? 'lookup' : /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : kindFromName(name.trim())
   const kind = chosen ?? guessed
@@ -52,7 +55,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
 
   const canConvert = !field || (!field.primaryKey && !field.readonly && !field.fixedOptions && CONVERTIBLE.includes(field.kind))
   const kinds = !field ? KINDS : canConvert ? KINDS.filter((k) => CONVERTIBLE.includes(k)) : [field.kind]
-  const converting = field !== null && kind !== 'formula' && kind !== field.kind
+  const converting = field !== null && kind !== 'formula' && kind !== 'rollup' && kind !== field.kind
   // 文字轉單選時選項由現有資料產生，不需要先輸入。
   const showOptions = (kind === 'select' || kind === 'multi') && !field?.fixedOptions && !converting
 
@@ -64,6 +67,13 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
 
   const chooseKind = (value: string) => {
     const next = value.startsWith('lookup:') ? 'lookup' : value as EditableKind | 'formula'
+    if (value.startsWith('rollup:')) {
+      const from = incoming[Number(value.slice(7))]!
+      setChosen('rollup')
+      setRollup(from)
+      if (!name.trim()) setName(`${from.table}筆數`)
+      return
+    }
     setChosen(next)
     if (next === 'lookup') { setVia(value.slice(7)); setShown([]); return }
     setPreview(null)
@@ -76,6 +86,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
       const now = table.fields.flatMap((f) => (f.lookup?.link === source!.link.name ? [f.lookup.field] : []))
       return api.setLookups(table.name, source!.link.name, [...now, ...picked])
     }
+    if (kind === 'rollup') return api.saveRollup(table.name, name, rollup!, field?.name)
     if (kind === 'formula') return api.saveFormula(table.name, name, formula!, field?.name)
     if (!field) {
       await api.addField(table.name, {
@@ -96,7 +107,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   if (deleting) {
     return (
       <Dialog title={`刪除欄位「${field!.name}」？`} onClose={onClose}>
-        <p>{field!.formula ? '這個欄位是算出來的，刪除後可以再建立一個。' : '這個欄位裡的所有資料會一起刪除，無法復原。'}{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
+        <p>{field!.formula || field!.rollup ? '這個欄位是算出來的，刪除後可以再建立一個。' : '這個欄位裡的所有資料會一起刪除，無法復原。'}{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button onClick={() => setDeleting(false)}>取消</button>
@@ -111,12 +122,14 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
       <form onSubmit={(e) => { e.preventDefault(); submit() }}>
         {(kind !== 'lookup' || !via) && <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
         <label>類型
-          <select value={kind === 'lookup' ? `lookup:${source!.link.name}` : kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value)}>
-            {kinds.map((k) => <option key={k} value={k} disabled={k === 'link' && !linkable.length}>{KIND_LABEL[k]}</option>)}
+          <select value={kind === 'rollup' ? `rollup:${incoming.findIndex((i) => i.table === rollup!.table && i.link === rollup!.link)}` : kind === 'lookup' ? `lookup:${source!.link.name}` : kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value)}>
+            {!field?.rollup && kinds.map((k) => <option key={k} value={k} disabled={k === 'link' && !linkable.length}>{KIND_LABEL[k]}</option>)}
+            {(!field || field.rollup) && incoming.map((from, i) => <option key={i} value={`rollup:${i}`}>統計「{from.table}」（{incoming.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」連過來的，` : ''}有幾筆、合計多少）</option>)}
             {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}
             {(field?.formula || (!field && formula)) && <option value="formula">自動計算（從其他欄位算出來）</option>}
           </select>
         </label>
+        {kind === 'rollup' && <RollupEditor from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={setRollup} />}
         {kind === 'formula' && formula && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
         {kind === 'link' && (
           <label>從哪張表挑選
@@ -164,5 +177,24 @@ function ShowFields({ from, fields, value, onChange }: { from: string; fields: F
       ))}
       <p className="hint">選好是哪一筆「{from}」後，這些內容會自動帶出來。內容仍然在「{from}」，要修改請到那張表。</p>
     </fieldset>
+  )
+}
+
+/** 統計連過來的資料：有幾筆，或某個欄位的合計。 */
+function RollupEditor({ from, value, onChange }: { from: Table; value: Rollup; onChange: (value: Rollup) => void }) {
+  const { total: _, ...via } = value
+  return (
+    <>
+      <label>統計什麼
+        <select value={value.total ? `${value.total.op}:${value.total.field}` : ''} onChange={(e) => {
+          const [op, ...field] = e.target.value.split(':')
+          onChange(op ? { ...via, total: { op: op as RollupOp, field: field.join(':') } } : via)
+        }}>
+          <option value="">有幾筆</option>
+          {from.fields.flatMap((f) => rollupOps(f).map((op) => <option key={`${op}:${f.name}`} value={`${op}:${f.name}`}>{f.name}：{totalLabel(op, f.kind)}</option>))}
+        </select>
+      </label>
+      <p className="hint">「{from.name}」新增或修改時會自動更新。</p>
+    </>
   )
 }

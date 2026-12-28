@@ -1,4 +1,4 @@
-import { canLookUp, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
+import { canLookUp, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import type { Meta, SavedKind } from './meta.ts'
@@ -162,7 +162,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
       required: c.required && !c.has_default && !c.generated,
     }
     if (kind === 'select' || kind === 'multi') {
-      field.options = c.enum_options ?? (extra?.kind === 'formula' || extra?.kind === 'lookup' ? [] : extra?.options) ?? []
+      field.options = c.enum_options ?? (Array.isArray(extra?.options) ? extra.options : null) ?? []
       field.fixedOptions = c.enum_options !== null
     }
     if (kind === 'person') field.options = people
@@ -171,9 +171,18 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     table.fields.push(field)
     if (!table.labelField && (kind === 'text' || kind === 'longtext')) table.labelField = field.name
   }
-  // 帶出來的欄位放在最後。對方的欄位不在了、沒有權限，或名稱被別的程式用掉時就不顯示。
-  const lookups = [...tables.values()].flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]) => {
-    if (extra.kind !== 'lookup' || table.fields.some((f) => f.name === name)) return []
+  // 帶出來與統計的欄位放在最後。對方的欄位不在了、沒有權限，或名稱被別的程式用掉時就不顯示。
+  const borrowed = [...tables.values()].flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
+    if (table.fields.some((f) => f.name === name)) return []
+    if (extra.kind === 'rollup') {
+      const { total, ...via } = extra.options
+      const source = tables.get(via.table)
+      const from = source?.fields.find((f) => f.name === total?.field)
+      if (!table.primaryKey || source?.fields.find((f) => f.name === via.link)?.linkTable !== table.name || (total && !(from && rollupOps(from).includes(total.op)))) return []
+      const date = from && from.kind !== 'number'
+      return [{ table, field: { name, kind: date ? from.kind : 'number', pgType: date ? from.pgType : 'numeric', primaryKey: false, readonly: true, required: false, rollup: extra.options } satisfies Field }]
+    }
+    if (extra.kind !== 'lookup') return []
     const link = table.fields.find((f) => f.name === extra.options.link)
     const from = tables.get(link?.linkTable ?? '')?.fields.find((f) => f.name === extra.options.field)
     if (!from || !canLookUp(from)) return []
@@ -181,7 +190,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     return [{ table, field: { name, pgType, primaryKey: false, readonly: true, required: false, lookup: extra.options,
       ...(kind === 'link' ? { kind: 'text' as const } : { kind, ...(options && { options, fixedOptions }) }) } satisfies Field }]
   }))
-  for (const { table, field } of lookups) table.fields.push(field)
+  for (const { table, field } of borrowed) table.fields.push(field)
   const { rows: rules } = await db.query<RuleRow>(RULES, [schema])
   for (const r of rules) {
     const table = tables.get(r.table_name)

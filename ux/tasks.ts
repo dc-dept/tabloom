@@ -57,6 +57,19 @@ async function addContacts(call: Parameters<NonNullable<Task['before']>>[0]) {
   await call('POST', '/import', { name: '通訊錄', fields: ['姓名', '部門', '身分', '分機'], kinds: ['text', 'select', 'select', 'text'], rows, check: false, timeZone: 'Asia/Taipei' })
 }
 
+/** 設備與借用紀錄兩張表。 */
+async function addLoans(call: Parameters<NonNullable<Task['before']>>[0]) {
+  await call('POST', '/tables', { name: '設備', fields: [{ name: '設備名稱', kind: 'text' }, { name: '存放地點', kind: 'text' }, { name: '保管人', kind: 'text' }, { name: '購買日期', kind: 'date' }] })
+  const ids: string[] = []
+  for (const [設備名稱, 存放地點, 保管人] of [['投影機 A', '3 樓櫃子', '林小姐'], ['筆電 07', '資訊室', '陳先生'], ['相機', '1 樓總務', '黃小姐']] as const) {
+    ids.push((await call('POST', '/tables/設備/rows', { values: { 設備名稱, 存放地點, 保管人, 購買日期: '2025-03-01' } })).id)
+  }
+  await call('POST', '/tables', { name: '借用紀錄', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備' }, { name: '借出日期', kind: 'date' }] })
+  for (const [借用人, i, day] of [['張先生', 0, '01'], ['吳小姐', 1, '03'], ['劉先生', 2, '08'], ['蔡小姐', 0, '15']] as const) {
+    await call('POST', '/tables/借用紀錄/rows', { values: { 借用人, 設備: ids[i], 借出日期: `2026-12-${day}` } })
+  }
+}
+
 export const TASKS: Task[] = [
   {
     id: '建清單',
@@ -413,21 +426,21 @@ export const TASKS: Task[] = [
     id: '帶出設備資訊',
     goal: '「借用紀錄」只寫了借了哪一台設備。常有人問那台設備放在哪裡、由誰保管，每次都要再去翻「設備」那張表。請讓借用紀錄上直接看得到每台設備的存放地點和保管人，而且以後設備換地方時不用兩邊都改。',
     limit: 7,
-    async before(call) {
-      await call('POST', '/tables', { name: '設備', fields: [{ name: '設備名稱', kind: 'text' }, { name: '存放地點', kind: 'text' }, { name: '保管人', kind: 'text' }, { name: '購買日期', kind: 'date' }] })
-      const ids: string[] = []
-      for (const [設備名稱, 存放地點, 保管人] of [['投影機 A', '3 樓櫃子', '林小姐'], ['筆電 07', '資訊室', '陳先生'], ['相機', '1 樓總務', '黃小姐']] as const) {
-        ids.push((await call('POST', '/tables/設備/rows', { values: { 設備名稱, 存放地點, 保管人, 購買日期: '2025-03-01' } })).id)
-      }
-      await call('POST', '/tables', { name: '借用紀錄', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備' }, { name: '借出日期', kind: 'date' }] })
-      for (const [借用人, i, day] of [['張先生', 0, '01'], ['吳小姐', 1, '03'], ['劉先生', 2, '08'], ['蔡小姐', 0, '15']] as const) {
-        await call('POST', '/tables/借用紀錄/rows', { values: { 借用人, 設備: ids[i], 借出日期: `2026-12-${day}` } })
-      }
-    },
+    before: addLoans,
     async check(db) {
       const { rows } = await db.query<{ f: string }>(`select options ->> 'field' as f from tabloom.fields where table_name = '借用紀錄' and kind = 'lookup'`)
       const got = rows.map((r) => r.f)
       return unless(got.includes('存放地點') && got.includes('保管人'), `借用紀錄上帶出來的是：${got.join('、') || '沒有'}`)
+    },
+  },
+  {
+    id: '數借用次數',
+    goal: '主管想知道每一台設備各被借過幾次，以後有新的借用也要自動算進去。請讓「設備」那張表直接看得到次數。',
+    limit: 5,
+    before: addLoans,
+    async check(db) {
+      const { rows } = await db.query<{ o: { table: string; total?: object } }>(`select options as o from tabloom.fields where table_name = '設備' and kind = 'rollup'`)
+      return unless(rows.some((r) => r.o.table === '借用紀錄' && !r.o.total), '設備上沒有借用的次數')
     },
   },
   {

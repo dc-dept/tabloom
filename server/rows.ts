@@ -22,6 +22,13 @@ export function labelOf(target: Table, alias: string) {
 
 /** 欄位的內容；帶出來的欄位現查對方的資料，所以看不看得到由對方表格的權限決定。 */
 function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
+  if (f.rollup) {
+    const source = cat.table(f.rollup.table)
+    const { total } = f.rollup
+    const inner = total && `k.${quote(total.field)}`
+    const value = !total ? 'count(*)::numeric' : total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
+    return `(select ${value} from ${cat.ref(source)} k where k.${quote(f.rollup.link)} = ${row}.${quote(table.primaryKey!)})`
+  }
   if (!f.lookup) return `${row}.${quote(f.name)}`
   const target = cat.table(cat.field(table, f.lookup.link).linkTable!)
   const field = cat.field(target, f.lookup.field)

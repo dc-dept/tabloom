@@ -1,4 +1,4 @@
-import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Lookup, type RowLimit, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Lookup, type Rollup, type RowLimit, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
@@ -6,9 +6,9 @@ const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig 
   ({ ...c, filters, ...(filters.length < c.filters.length && { remind: undefined }) })
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
-export type SavedKind = 'formula' | 'lookup' | 'longtext' | 'select' | 'multi' | 'person'
+export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'longtext' | 'select' | 'multi' | 'person'
 
-export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup }
+export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup' | 'rollup'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup } | { kind: 'rollup'; options: Rollup }
 
 /**
  * 某個資料庫在 tabloom 裡的額外設定：欄位的顯示方式與檢視。
@@ -26,7 +26,7 @@ export class Meta {
 
   async fields() {
     const { rows } = await this.#db.query<{ table_name: string; field_name: string } & SavedField>(
-      'select table_name, field_name, kind, options from tabloom.fields where database_id = $1', [this.#database])
+      'select table_name, field_name, kind, options from tabloom.fields where database_id = $1 order by id', [this.#database])
     const tables = new Map<string, Map<string, SavedField>>()
     for (const r of rows) {
       if (!tables.has(r.table_name)) tables.set(r.table_name, new Map())
@@ -80,8 +80,8 @@ export class Meta {
   }
 
   async saveComputed(table: string, field: string, saved: Exclude<SavedField, { options: string[] }>) {
-    await this.saveField(table, field, 'text')
-    await this.#db.query(`insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, $4, $5)`,
+    await this.#db.query(`insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, $4, $5)
+                          on conflict (database_id, table_name, field_name) do update set kind = excluded.kind, options = excluded.options`,
       [this.#database, table, field, saved.kind, JSON.stringify(saved.options)])
   }
 

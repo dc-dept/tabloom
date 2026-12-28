@@ -570,6 +570,42 @@ test('從連結對象帶出內容，能搜尋、篩選、分組與匯出，改�
   expect(await shown()).toEqual([])
 })
 
+test('統計連過來的資料：筆數與合計，改名後仍然有效', async () => {
+  await table('設備')
+  const [pc, tv] = [await add('設備', { 名稱: '筆電' }), await add('設備', { 名稱: '投影機' })]
+  await table('借用', { name: '設備', kind: 'link', linkTable: '設備' }, { name: '天數', kind: 'number' }, { name: '借出', kind: 'date' })
+  const a = await add('借用', { 名稱: 'a', 設備: pc.id, 天數: '3', 借出: '2026-01-05' })
+  await add('借用', { 名稱: 'b', 設備: pc.id, 天數: '4', 借出: '2026-02-01' })
+  const via = { table: '借用', link: '設備' }
+  const save = (name: string, rollup: object, was?: string) => send('PUT', url('tables', '設備', 'rollups'), { name, was, rollup })
+  const values = async (name: string) => (await query('設備')).rows.map((r) => r.values[name])
+  for (const [name, total, expected] of [['次數', undefined, ['2', '0']], ['總天數', { op: 'sum', field: '天數' }, ['7', null]], ['平均', { op: 'avg', field: '天數' }, ['3.5', null]], ['最近', { op: 'max', field: '借出' }, ['2026-02-01', null]]] as const) {
+    expect((await save(name, { ...via, ...(total && { total }) })).status).toBe(200)
+    expect(await values(name)).toEqual(expected)
+  }
+  expect((await meta('設備')).fields.map((f) => f.kind)).toEqual(['number', 'text', 'number', 'number', 'number', 'date'])
+  for (const bad of [{ table: '借用', link: '天數' }, { ...via, total: { op: 'sum', field: '名稱' } }, { ...via, total: { op: 'sum', field: '借出' } }]) expect((await save('x', bad)).status).toBe(400)
+  expect((await save('次數', via)).status).toBe(409)
+  expect(names(await query('設備', { filters: [{ field: '次數', op: 'gt', value: '0' }], sorts: [{ field: '最近', desc: true }] }))).toEqual(['筆電'])
+  expect((await query('設備', { totals: { 次數: 'sum' } })).totals).toEqual({ 次數: '2' })
+  await change('借用', { update: [{ id: a.id!, values: { 設備: tv.id! } }] })
+  expect(await values('次數')).toEqual(['1', '1'])
+  // 帶出與統計不能疊在一起。
+  expect((await send('PUT', url('tables', '借用', 'fields', '設備', 'lookups'), { fields: ['次數'] })).status).toBe(400)
+
+  await ok('PATCH', url('tables', '借用'), { name: '出借' })
+  await ok('PATCH', url('tables', '出借', 'fields', '設備'), { name: '品項' })
+  await ok('PATCH', url('tables', '出借', 'fields', '天數'), { name: '日數' })
+  await ok('PATCH', url('tables', '設備'), { name: '資產' })
+  expect((await query('資產')).rows.map((r) => [r.values['次數'], r.values['總天數']])).toEqual([['1', '4'], ['1', '3']])
+  await ok('PUT', url('tables', '資產', 'rollups'), { name: '借出次數', was: '總天數', rollup: { table: '出借', link: '品項' } })
+  expect((await query('資產')).rows[0]!.values).toMatchObject({ 借出次數: '1' })
+  await ok('DELETE', url('tables', '出借', 'fields', '日數'))
+  expect((await meta('資產')).fields.map((f) => f.name)).toEqual(['id', '名稱', '次數', '最近', '借出次數'])
+  await ok('DELETE', url('tables', '出借'))
+  expect((await meta('資產')).fields.map((f) => f.name)).toEqual(['id', '名稱'])
+})
+
 test('資料庫帳號不能建立角色時，說明原因並改用對方自己的帳號', async () => {
   await table('客戶')
   const role = 'tabloom_test_plain'

@@ -283,6 +283,23 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('dialog .primary').click()
     await p.page.getByRole('columnheader', { name: '保管人' }).waitFor()
   },
+  async 數借用次數(p) {
+    await p.click(p.page.locator('.sidebar').getByText('設備', { exact: true }))
+    await p.click('＋ 新增欄位'); await p.choose('類型', '統計「借用紀錄」（有幾筆、合計多少）')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-rollup.png` })
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByRole('columnheader', { name: '借用紀錄筆數' }).waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-rollup2.png` })
+    // 之後可以改成統計別的內容。
+    await p.page.getByRole('columnheader', { name: '借用紀錄筆數' }).getByRole('button').click()
+    await p.page.getByLabel('統計什麼').selectOption('借出日期：最晚')
+    await p.page.getByRole('button', { name: '儲存' }).click()
+    await p.page.getByRole('gridcell', { name: '2026/12/15' }).waitFor()
+    await p.page.getByRole('columnheader', { name: '借用紀錄筆數' }).getByRole('button').click()
+    await p.page.getByLabel('統計什麼').selectOption('有幾筆')
+    await p.page.getByRole('button', { name: '儲存' }).click()
+    await expect.poll(() => p.page.getByRole('gridcell', { name: '2026/12/15' }).count()).toBe(0)
+  },
   async 查窗口(p) {
     await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
     await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()

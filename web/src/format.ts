@@ -1,4 +1,4 @@
-import type { CellValue, EditableKind, Field, FieldKind, FilterOp, Row, Total } from '../../shared/types.ts'
+import { formulaText, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Rollup, type Row, type Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
@@ -8,6 +8,12 @@ export const KIND_LABEL: Record<FieldKind, string> = {
 export const KIND_ICON: Record<FieldKind, string> = {
   text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', link: '⇄', other: '…',
 }
+
+/** 不是自己填的欄位，用不同的符號與說明。 */
+export const fieldIcon = (f: Field) => (f.formula ? '＝' : f.lookup ? '↗' : f.rollup ? 'Σ' : KIND_ICON[f.kind])
+export const fieldText = (f: Field) => (f.formula ? `自動計算：${formulaText(f.formula)}`
+  : f.lookup ? `從「${f.lookup.link}」帶出來的「${f.lookup.field}」` : f.rollup ? rollupText(f.rollup, f.kind) : KIND_LABEL[f.kind])
+export const rollupText = ({ table, total }: Rollup, kind: FieldKind) => (total ? `「${table}」裡「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡有幾筆`)
 
 export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link']
 
