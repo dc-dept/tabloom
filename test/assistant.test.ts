@@ -253,12 +253,36 @@ test('重複送出同一批時，AI 與本人都看得出表裡已經有了', as
   const one = (await v1(token, 'POST', '/tables/訂單/rows', again)).body
   expect(one.message).toContain('其中 1 筆和表裡原本就有的一樣')
   const { message, link } = (await v1(token, 'POST', '/tables/訂單/rows', { rows: [...again.rows, ...many(20)] })).body
-  expect(message).toMatch(/還沒有寫入.*其中 2 筆/)
+  expect(message).toMatch(/還沒有寫入.*其中 2 筆有疑問/)
   const shown = await ok<KeyPreview>('GET', at('ai-changes', new URL(link).hash.split('ai=')[1]!), undefined, 'editor')
-  expect(shown.rows.slice(0, 3).map((r) => r.repeat)).toEqual([true, true, undefined])
+  // 第一次送的有一筆已經有了，所以也在等確認，還沒寫進去。
+  expect(shown.rows.slice(0, 3).map((r) => [r.repeat, r.check])).toEqual([[true, undefined], [undefined, '表裡已經有「螢幕」'], [undefined, undefined]])
   // 看不到的那一筆不算，才不會透露它存在。
   await ok('PUT', at('members', ids.editor!, 'limits', '訂單'), { match: 'all', filters: [{ field: '數量', op: 'is', value: '4' }] })
   expect((await v1(token, 'POST', '/tables/訂單/rows', { rows: [row({ 品名: '螢幕', 數量: '3', 客戶: '山海' })] })).body.message ?? '').not.toContain('一樣')
+})
+
+test('有疑問的不管幾筆都要等本人：AI 說不確定、數字差十倍、已經有同名的；可以只同意其中幾筆', async () => {
+  const token = await newKey('editor')
+  const second = (await ok<Row>('POST', at('tables', '訂單', 'rows'), { values: { 品名: '鍵盤', 數量: '20' } })).id!
+  const send = async (method: Method, rows: object[]) => (await v1(token, method, '/tables/訂單/rows', { rows })).body
+  // 沒有疑問的照常直接寫入。
+  expect((await send('PATCH', [{ id: first, ...row({ 數量: '29' }) }])).state).toBe('done')
+  const sent = await send('PATCH', [{ id: first, ...row({ 數量: '290' }) }, { id: second, ...row({ 數量: '25' }), doubt: ' 信上寫「大概 25」 ' }])
+  expect(sent).toMatchObject({ state: 'waiting' })
+  expect(sent.message).toContain('其中 2 筆有疑問（「數量」和原本差了 10 倍）')
+  const id = new URL(sent.link).hash.split('ai=')[1]!
+  const shown = await ok<KeyPreview>('GET', at('ai-changes', id), undefined, 'editor')
+  expect(shown.rows).toMatchObject([{ name: '螢幕', check: '「數量」和原本差了 10 倍' }, { name: '鍵盤', doubt: '信上寫「大概 25」' }])
+  expect((await as('editor', 'POST', at('ai-changes', id, 'accept'), { skip: [0, 1] })).status).toBe(400)
+  expect(await ok('POST', at('ai-changes', id, 'accept'), { skip: [0] }, 'editor')).toMatchObject({ done: 1, skipped: 0 })
+  expect((await all()).map((r) => [r.values.品名, r.values.數量])).toEqual([['螢幕', '29'], ['鍵盤', '25']])
+  expect((await mine('editor')).changes[0]).toMatchObject({ rows: 1, state: 'done', undoable: true })
+  // 名稱本來沒有重複時，再新增同名的要先問；本來就會重複的欄位不問。
+  const same = await send('POST', [row({ 品名: '鍵盤', 數量: '7' })])
+  expect(same.message).toContain('表裡已經有「鍵盤」')
+  await ok('POST', at('tables', '訂單', 'rows'), { values: { 品名: '鍵盤' } })
+  expect((await send('POST', [row({ 品名: '鍵盤', 數量: '7' })])).state).toBe('done')
 })
 
 test('確認時列出改前改後；送來之後別人改過的會跳過，沒做成的可以再試', async () => {

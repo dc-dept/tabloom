@@ -114,6 +114,14 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .ai-rows del { color: var(--muted); }
 .ai-rows [data-stale] { color: var(--muted); }
 .ai-rows .hint { display: block; }
+.ai-rows th.choose, .ai-rows td.choose { min-width: 0; width: 36px; padding-right: 2px; }
+.ai-rows .choose input { width: 16px; }
+.ai-rows .code { margin-left: 6px; color: var(--muted); font-size: 13px; }
+.ai-rows [data-asked] > * { border-bottom: 0; }
+.ai-rows [data-asked] > *, .ai-rows .why td { background: var(--warn-soft); }
+.ai-rows .why td { padding-top: 0; font-size: 13px; }
+.ai-rows .why span { display: block; }
+.together { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 .recent .edit + .edit { display: block; }
 .recent .later { color: var(--muted); }
 .recent .no-check { flex: none; width: 13px; }
