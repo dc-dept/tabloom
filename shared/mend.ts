@@ -34,21 +34,79 @@ export function gapOf(row: string[], columns: string[][], optional: boolean): { 
   return null
 }
 
-/** 手寫或自己組的 CSV：金額「18,000」沒有加引號會多一格，空的格子漏寫逗號會少一格。 */
-export function mendCsv(rows: string[][]): { rows: string[][]; told: Note[] } {
+const MONEY = /額|價|費|薪|獎金|預算|成本|營收|收入|支出|合計|總計|小計|元|款|amount|price|cost|total/i
+
+/** 欄位名稱那一列：每一格都有字、沒有數字或日期，下面大多和它一樣長或多一兩格。 */
+function headerAt(rows: string[][]) {
+  return rows.slice(0, 10).findIndex((r, at) => {
+    const n = r.length, below = rows.slice(at + 1).filter((x) => x.some((c) => c.trim()))
+    return n > 1 && r.every((c) => c.trim() && c.trim().length < 20 && readNumber(c) === null && !readDate(c.trim())) && new Set(r.map((c) => c.trim())).size === n
+      && below.length > 0 && below.filter((x) => x.length >= n - 1 && x.length < n + 3).length > below.length * 0.6
+  })
+}
+
+/** 「64,000」沒有加引號，比欄位名稱多一格：把「64」「000」接回來。看不出是哪一格時不動，另外說出來。 */
+function joinThousands(rows: string[][]): { rows: string[][]; joined: string[]; unclear: string[] } {
+  const head = headerAt(rows), names = rows[head] ?? [], width = names.length
+  const long = head < 0 ? [] : rows.flatMap((r, at) => (at > head && r.length > width && r.length < width + 3 && r.slice(width - 1).some((c) => c.trim()) ? [at] : []))
+  if (!long.length) return { rows, joined: [], unclear: [] }
+  /** 所有接得回去的方式；columns 是接起來的是哪幾欄。 */
+  const waysOf = (r: string[]) => {
+    const found: { cells: string[]; columns: number[] }[] = []
+    const walk = (at: number, cells: string[], columns: number[]) => {
+      if (cells.length === width) { if (r.slice(at).every((c) => !c.trim())) found.push({ cells, columns }); return }
+      if (at >= r.length) return
+      // 數字不會寫成 000 或 050，那是前一格的後半段。
+      if (!/^0\d\d$/.test(r[at]!.trim()) || !/^\d{1,3}$/.test(r[at - 1]?.trim() ?? '')) walk(at + 1, [...cells, r[at]!], columns)
+      if (!/^\s*(NT\$|[$＄])?\s*-?[1-9]\d{0,2}$/i.test(r[at]!)) return
+      for (let n = 1; /^\d{3}$/.test(r[at + n]?.trim() ?? ''); n++) walk(at + n + 1, [...cells, r.slice(at, at + n + 1).map((c) => c.trim()).join(',')], [...columns, cells.length])
+    }
+    walk(0, [], [])
+    return found.filter((w) => w.columns.length)
+  }
+  const ways = new Map(long.map((at) => [at, waysOf(rows[at]!)]))
+  // 別列只能是這一欄，或欄位名稱就是錢。
+  const known = new Set([...ways.values()].flatMap((w) => (w.length === 1 ? w[0]!.columns : [])))
+  const money = new Set(names.flatMap((h, i) => (MONEY.test(h) ? [i] : [])))
+  const chosen = new Map([...ways].map(([at, all]) => {
+    const pick = [all, all.filter((w) => w.columns.every((c) => money.has(c))), all.filter((w) => w.columns.every((c) => known.has(c)))].find((list) => list.length === 1)
+    return [at, pick?.[0] ?? null]
+  }))
+  // 沒有名稱的最後一欄剛好是三位數，也會像這樣：要有一欄是錢、有「000」，或大多數的列格數是對的。
+  const sure = [...chosen.values()].some((w) => w?.columns.some((c) => money.has(c)) || w?.cells.some((c) => /,0\d\d/.test(c))) || long.length * 2 < rows.length - head - 1
+  if (!sure) return { rows, joined: [], unclear: long.map((at) => rows[at]!.join(',')) }
+  // 接不回來的，交給後面依內容判斷。
+  return { rows: rows.map((r, at) => chosen.get(at)?.cells ?? r), joined: long.flatMap((at) => chosen.get(at)?.cells.join('、') ?? []), unclear: long.flatMap((at) => (ways.get(at)!.length > 1 && !chosen.get(at) ? [rows[at]!.join(',')] : [])) }
+}
+
+/** 手寫或自己組的 CSV：金額沒有加引號、少寫一個逗號，都會讓後面的格子錯位。 */
+export function mendCsv(given: string[][]): { rows: string[][]; told: Note[] } {
+  const { rows, joined, unclear } = joinThousands(given)
+  const next = mendRows(rows, joined, unclear)
+  if (next) return next
+  return { rows, told: notesOf(unclear, joined, []) }
+}
+const notesOf = (unclear: string[], joined: string[], short: string[]): Note[] => [
+  ...unclear.length ? [{ text: '這幾列的格數和其他列不一樣，後面的內容可能放錯欄位，請在檔案裡改好再匯入', cells: [...new Set(unclear)] }] : [],
+  ...joined.length ? [{ text: '這幾列因為內容裡有逗號而多出一格，已經接回同一格', cells: joined }] : [],
+  ...short.length ? [{ text: '這幾列少一格，已經依內容放到比較像的欄位，請對一下', cells: short }] : [],
+]
+
+/** 金額「18,000」沒有加引號會多一格，空的格子漏寫逗號會少一格。 */
+function mendRows(rows: string[][], joined: string[], unclear: string[]): { rows: string[][]; told: Note[] } | null {
   const lengthOf = (r: string[]) => r.findLastIndex((c) => c.trim() !== '') + 1
   const counts = new Map<number, number>()
   for (const r of rows) { const n = lengthOf(r); if (n > 2) counts.set(n, (counts.get(n) ?? 0) + 1) }
   // 每一列寫了幾個逗號；程式匯出的檔案每一列都一樣，不必看。
-  if (new Set(rows.filter((r) => r.length > 1).map((r) => r.length)).size < 2) return { rows, told: [] }
+  if (new Set(rows.filter((r) => r.length > 1).map((r) => r.length)).size < 2) return null
   const [usual, most] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [0, 0]
   // 最後面的「作廢」大多空著：以欄位名稱那一列為準。
   const head = rows.findIndex((r) => lengthOf(r) >= usual), width = head < 0 ? 0 : lengthOf(rows[head]!)
-  if (width < 3 || most < 3 || most * 2 < rows.slice(head).filter((r) => lengthOf(r) > 1).length) return { rows, told: [] }
+  if (width < 3 || most < 3 || most * 2 < rows.slice(head).filter((r) => lengthOf(r) > 1).length) return null
   const whole = rows.slice(head + 1).filter((r) => lengthOf(r) === width && r.slice(0, width).every((c) => c.trim())).slice(0, 200)
-  if (whole.length < 2) return { rows, told: [] }
+  if (whole.length < 2) return null
   const columns = Array.from({ length: width }, (_, i) => whole.map((r) => r[i]!.trim()))
-  const joined: string[] = [], short: string[] = [], unclear: string[] = []
+  const short: string[] = []
   const fixed = rows.map((r, at) => {
     const n = lengthOf(r)
     if (at <= head || n < 2 || n === width || /[計總总]$|^(合|小|總)\s*計/.test(r[0]!.trim())) return r
@@ -69,11 +127,7 @@ export function mendCsv(rows: string[][]): { rows: string[][]; told: Note[] } {
     }
     return r
   })
-  return { rows: fixed, told: [
-    ...unclear.length ? [{ text: '這幾列的格數和其他列不一樣，後面的內容可能放錯欄位，請在檔案裡改好再匯入', cells: unclear }] : [],
-    ...joined.length ? [{ text: '這幾列因為內容裡有逗號而多出一格，已經接回同一格', cells: joined }] : [],
-    ...short.length ? [{ text: '這幾列少一格，已經依內容放到比較像的欄位，請對一下', cells: short }] : [],
-  ] }
+  return { rows: fixed, told: notesOf(unclear, joined, short) }
 }
 const amount = (v: string) => { const n = readNumber(v); return n && Number(n.value) }
 /** 和這一欄的其他內容是同一種。 */

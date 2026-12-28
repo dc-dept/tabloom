@@ -902,8 +902,8 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .paste-table del { display: block; color: var(--muted); }
 .paste-table .long { display: block; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .paste-table .kept, .paste-table [data-idle=true] td { color: var(--muted); }
-.paste-table .ask td { background: var(--warn-soft); white-space: normal; }
-.paste-table .ask div { position: sticky; left: 11px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: min(720px, calc(100vw - 60px)); }
+.paste-table .asking td { background: var(--warn-soft); white-space: normal; }
+.paste-table .asking div { position: sticky; left: 11px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: min(720px, calc(100vw - 60px)); }
 .state { display: inline-block; padding: 1px 9px; border-radius: 99px; background: var(--panel); font-weight: 600; }
 .state:is([data-state=add], [data-state=update]) { background: var(--accent-soft); color: var(--accent); }
 .state[data-state=ask] { background: var(--warn-soft); color: var(--text); }
@@ -1001,9 +1001,10 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .ask-figure th, .ask-figure td { padding: 6px 14px; border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }
 .ask-figure thead th { color: var(--muted); font-weight: 400; }
 .ask-figure td, .ask-figure thead th + th { text-align: right; font-variant-numeric: tabular-nums; }
+.ask-figure td { white-space: nowrap; }
 .ask-from summary { cursor: pointer; padding: 4px 0; }
 .ask-old { margin-top: 8px; padding: 5px 10px; border-radius: 6px; background: var(--warn-soft); }
-@media (max-width: 699px) { .ask-row dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ask form input { font-size: 16px; } }
+@media (max-width: 699px) { .ask-figure th, .ask-figure td { padding-inline: 8px; } .ask-row dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ask form input { font-size: 16px; } }
 .ask-button { padding: 7px 10px; border-color: transparent; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .ask-button[aria-current] { border-color: var(--accent); }
 .ask-body .notice button { display: block; max-width: 100%; margin-top: 8px; white-space: normal; text-align: left; }

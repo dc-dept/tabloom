@@ -1386,6 +1386,42 @@ test('在表格上直接貼上沒有標題的清單：帶到比對畫面，並�
   }
 })
 
+test('更新到別人的那一筆以前先問：編號被別人用過、同名的另一個人；Excel 去掉的 0 會補回來', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '名冊', fields: [{ name: '工號', kind: 'text' }, { name: '姓名', kind: 'text' }, { name: '手機', kind: 'text' }, { name: 'Email', kind: 'text' }] })
+  for (const [工號, 姓名, 手機, Email] of [['00101', '王小明', '0912-000-101', 'ming@example.com'], ['00102', '李大華', '0912-000-102', 'hua@example.com'], ['00203', '張美玲', '0912-000-203', 'ling@example.com']]) await world.call('POST', '/tables/名冊/rows', { values: { 工號, 姓名, 手機, Email } })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('名冊', { exact: true }).click()
+    await page.getByRole('gridcell', { name: '王小明' }).waitFor()
+    await page.getByRole('button', { name: '＋ 匯入 Excel 或 CSV' }).click()
+    await page.locator('dialog input[type=file]').setInputFiles({ name: 'new.csv', mimeType: 'text/csv', buffer: Buffer.from('工號,姓名,手機,Email\n101,王小明,0912-000-999,ming@example.com\n102,林志成,0933-111-222,lin@example.com\n') })
+    await page.getByRole('button', { name: '放進「名冊」' }).click()
+    await page.getByText('「101」補成「00101」').waitFor()
+    await page.getByRole('button', { name: '檢查', exact: true }).click()
+    await page.getByRole('button', { name: '更新原有的資料' }).click()
+    await page.getByText('有 1 筆的「工號」一樣，內容卻不像同一筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-unlike.png` })
+    // 沒有打勾的那一筆不更新。
+    await page.getByRole('button', { name: '更新表格，跳過 1 筆' }).click()
+    await page.getByRole('gridcell', { name: '0912-000-999' }).waitFor()
+    expect(await page.getByRole('gridcell', { name: '李大華' }).count()).toBe(1)
+
+    await page.getByRole('button', { name: '＋ 貼上資料' }).click()
+    await page.locator('#pasted').fill('姓名\t手機\tEmail\n王小明\t0922-555-777\txm@example.org\n李大華\t0922-555-888\tdh@example.org')
+    await page.getByText('還有 2 筆要你決定').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-named.png` })
+    await page.getByRole('button', { name: '都不同，另外新增' }).click()
+    await page.getByRole('button', { name: '新增 2 筆' }).click()
+    await page.getByRole('gridcell', { name: 'xm@example.org' }).waitFor()
+    expect(await page.getByRole('gridcell', { name: '王小明' }).count()).toBe(2)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('問問看：看得出資料多久沒確認，拿掉條件、看一筆再回來、帶著條件打開表格', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await TASKS.find((t) => t.id === '用問的找型號')!.before!(world.call, world.pool)
@@ -1488,6 +1524,26 @@ test('問問看：比較兩邊、看是哪幾筆算出來的、一個數字、�
     await page.getByRole('row', { name: '產線看板 62 3' }).waitFor()
     // 手機上不能左右捲動。
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('問問看：預算和實際支出一起問，兩個數字和差多少都看得到，手機也放得下', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const rows = [['9 月總務部', '2026-09-01', '總務部', '32000', '30500'], ['9 月資訊部', '2026-09-01', '資訊部', '82000', '87200'], ['11 月資訊部', '2026-11-01', '資訊部', '86000', '']]
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '部門費用', fields: ['項目', '月份', '部門', '預算', '實際支出'], kinds: ['text', 'date', 'select', 'number', 'number'], rows })
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '問問看' }).click()
+    const ask = async (text: string) => { await page.getByLabel('想問什麼').fill(text); await page.keyboard.press('Enter') }
+    await ask('每個部門的預算和實際支出各多少')
+    await page.getByRole('row', { name: '資訊部 82,000 87,200 5,200' }).waitFor()
+    await page.getByText('有 1 筆沒有同時填「預算」和「實際支出」，沒有算進來。').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ask-pair.png` })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await ask('哪個部門超出預算最多')
+    await page.getByRole('row', { name: '資訊部 5,200 1' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ask-over.png` })
   } finally { await page.context().close(); await world.close() }
 })
 

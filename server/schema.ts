@@ -351,7 +351,7 @@ const asText = (field: Field) => (field.kind === 'multi' ? `nullif(array_to_stri
 export async function previewConversion(db: Db, cat: Catalog, table: Table, field: Field, to: EditableKind): Promise<ConvertPreview> {
   if (field.via && !field.lookup && to === 'link') return severalLinked(db, cat, table, field)
   checkConversion(table, field, to)
-  const { written: _, original: __, ...preview } = await readTexts(db, cat.ref(table), asText(field), to, PG_TYPE[to as Exclude<EditableKind, 'link' | 'links'>])
+  const { written: _, original: __, ...preview } = await readTexts(db, cat.ref(table), asText(field), to, PG_TYPE[to as Exclude<EditableKind, 'link' | 'links'>], field.name)
   return preview
 }
 
@@ -417,7 +417,7 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
     // 先鎖表再預檢，確保檢查過的資料就是要轉換的資料。
     await db.query(`lock table ${ref} in access exclusive mode`)
     const text = asText(field)
-    const { failing, written, original } = await readTexts(db, ref, text, to, PG_TYPE[to])
+    const { failing, written, original } = await readTexts(db, ref, text, to, PG_TYPE[to], field.name)
     if (!change.keepOriginal && failing > (change.acceptLoss ?? 0)) {
       throw new UserError(`有 ${failing} 筆資料無法轉換，轉換後會變成空白。請確認後再試一次。`, 409)
     }

@@ -113,10 +113,12 @@ test('改過的表格，記號才會變；連到的那張表改了也算', { tim
   const { id } = await add('部門', { 名稱: '研發' })
   const before = await marks('員工'), other = await marks('別的')
   expect(await marks('員工')).toEqual(before)
-  await ok('POST', url('tables', '部門', 'changes'), { update: [{ id, values: { 名稱: '研發處' } }] })
+  for (const 名稱 of ['研發部', '研發處']) await ok('POST', url('tables', '部門', 'changes'), { update: [{ id, values: { 名稱 } }] })
   const after = await marks('員工')
   expect([after.data === before.data, after.shape === before.shape]).toEqual([false, true])
   expect(await marks('別的')).toEqual(other)
+  // 改一次只變一次，不然每個人的畫面都會多更新一次。PostgreSQL 自己最多晚十秒才數，所以要看這麼久。
+  for (let i = 0; i < 22; i++) { await new Promise((r) => setTimeout(r, 500)); expect(await marks('員工')).toEqual(after) }
   // 其他程式直接改的，由 PostgreSQL 自己數。
   await pool.query(`insert into ${SCHEMA}."別的" ("名稱") values ('外面來的')`)
   await expect.poll(async () => (await marks('別的')).data, { timeout: 20_000, interval: 500 }).not.toBe(other.data)
@@ -1863,6 +1865,36 @@ test('用新的檔案更新：找出同一筆，只改不一樣的格子，可�
   const byName = { fields: ['名稱', '電話'], rows: [['王', '777'], ['李', '222']] }
   expect(await send2({ ...byName, check: true })).toMatchObject({ existing: { field: '名稱', count: 2 } })
   expect(await send2({ ...byName, check: true, match: '名稱' })).toMatchObject({ merge: { updated: 1, same: 1 } })
+})
+
+test('更新時編號一樣、內容卻不像同一筆的，另外列出來；只有幾筆重複也提醒', async () => {
+  await table('同仁名冊', { name: '工號', kind: 'text' }, { name: '電話', kind: 'text' })
+  for (const [工號, 名稱, 電話] of [['001', '王小明', '111'], ['002', '李大華', '222'], ['003', '張美玲', '333'], ['0044', '陳家豪', '444']]) await add('同仁名冊', { 工號, 名稱, 電話 })
+  const file = { fields: ['工號', '名稱', '電話'], rows: [['001', '王小明', '119'], ['002', '林志成', '555'], ['44', '陳家豪', '444'], ['008', '周', '8'], ['009', '吳', '9'], ['010', '鄭', '10'], ['003', '', '339']], timeZone: TZ, check: true }
+  const say = (body: object) => ok('POST', url('tables', '同仁名冊', 'import'), { ...file, ...body })
+  expect((await say({})).existing).toEqual({ field: '工號', count: 3 })
+  const { merge } = await say({ match: '工號' })
+  expect(merge.doubts).toEqual([{ at: 1, fields: ['名稱'] }])
+  expect(merge.changes.map((c: { at: number }) => c.at)).toEqual([1, 0, 6])
+  expect(merge.alike).toEqual([{ at: 2, name: '0044' }])
+  expect(merge.fresh).toEqual([2, 3, 4, 5])
+  // 本來就會一再出現的內容不算重複。
+  await add('同仁名冊', { 工號: '001', 名稱: '王小明' })
+  await add('同仁名冊', { 工號: '001', 名稱: '王小明' })
+  expect((await say({})).existing).toBeUndefined()
+})
+
+test('用 Email 對不到、表裡卻有同名的，先問是不是同一筆', async () => {
+  await table('聯絡人', { name: 'Email', kind: 'text' }, { name: '電話', kind: 'text' })
+  await add('聯絡人', { 名稱: '王小明', Email: 'ming@example.com', 電話: '0912-000-101' })
+  await add('聯絡人', { 名稱: '李大華', Email: 'hua@example.com', 電話: '0912-000-102' })
+  const { key, rows } = await ok('POST', url('tables', '聯絡人', 'compare'), { fields: ['名稱', 'Email', '電話'], rows: [['王小明', 'wang@example.org', ''], ['李大華', '', '0912-000-109'], ['林志成', 'lin@example.com', ''], ['李大華', 'hua@example.com', '']], timeZone: TZ })
+  expect(key).toEqual(['Email'])
+  expect(rows[0]).toMatchObject({ exact: false, named: true, matches: [{ values: { Email: 'ming@example.com' } }] })
+  expect(rows[2]!.matches).toEqual([])
+  // 已經用 Email 對到的那一筆，不再拿來問。
+  expect(rows[1]!.matches).toEqual([])
+  expect(rows[3]).toMatchObject({ exact: true })
 })
 
 const rule = (name: string, r: object) => send('POST', url('tables', name, 'rules'), r)
