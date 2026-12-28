@@ -1256,7 +1256,7 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
 test('點過或在橫條上按右鍵，就直接延後那一件', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   try {
-    await TASKS.find((t) => t.id === '工期往後延')!.before!(world.call)
+    await TASKS.find((t) => t.id === '工期往後延')!.before!(world.call, world.pool)
     const page = await world.open(browser)
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('裝修工程', { exact: true }).click()
