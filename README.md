@@ -40,6 +40,17 @@ npm run seed -- 你的email
   -- 資料庫已經存在時改用這一行；裡面既有的表格也要用 alter table … owner to 轉給它，才能在 tabloom 調整欄位。
   -- alter database mydata owner to tabloom_admin;
   ```
+
+  已經邀請過同事才要換帳號時，先用**原本的帳號**在 `psql` 連到那個資料庫執行下面兩段（`public` 換成你的 schema），再到 tabloom 更換連線的帳號。同一台伺服器有好幾個資料庫都用 tabloom 時，只留下這個資料庫的角色：
+
+  ```sql
+  -- 讓新帳號能管理 tabloom 替同事與其他程式建立的角色
+  select format('grant %I to tabloom_admin with admin option', rolname)
+    from pg_roles where rolname ~ '^tabloom_.*_[0-9a-f]{8}$' \gexec
+  -- 移除原本的帳號替這些角色設的預設權限；更換後由新帳號重新設定
+  select format('alter default privileges in schema public revoke all on %s from %I', kind, rolname)
+    from pg_roles, unnest(array['tables', 'sequences']) as kind where rolname ~ '^tabloom_.*_[0-9a-f]{8}$' \gexec
+  ```
 - 每位成員用**自己的 PostgreSQL 帳號**連線。看得到哪些表格與欄位、能不能修改，都由資料庫的權限決定。
 - 資料庫密碼用 `TABLOOM_SECRET` 加密後存在設定資料庫。
 
