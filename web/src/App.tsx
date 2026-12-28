@@ -127,7 +127,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           <div className="account">
             <span className="ellipsis hint" title={me.email}>{me.email}</span>
             {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
-            <button className="link" onClick={() => account.logout().then(onSignOut, (e: Error) => setError(e.message))}>登出</button>
+            <button className="link" onClick={() => account.logout().then((next) => (next ? location.assign(next) : onSignOut()), (e: Error) => setError(e.message))}>登出</button>
           </div>
         </nav>
         <main>

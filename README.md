@@ -56,6 +56,7 @@ OIDC_CLIENT_SECRET=…
 - 只相信登入服務標示為已驗證的 email，否則別人可以填入你的 email 來取得你的帳號。帳號從 AD 或 LDAP 同步時常常沒有標示，畫面會說「沒有可以確認的 email」：請在 Keycloak 的 LDAP 設定開啟 Trust Email，或者在確定使用者**不能自己修改 email** 時設定 `OIDC_TRUST_EMAIL=true`。
 - 之後認的是登入服務給的固定識別碼，所以 email 重新發給別人時，新的人不會接手舊帳號。確定是同一個人而要重新連結時，在設定資料庫執行 `update tabloom.users set oidc_issuer = null, oidc_subject = null where email = '…'`。
 - 公司帳號每天要重新登入一次，所以在公司停用的人最多一天後就不能再使用。要立刻停用，請在「使用者」按停用。
+- 在 tabloom 按登出，也會登出 Keycloak，下次可以換另一個帳號。Keycloak 的 Valid post logout redirect URIs 留空或填 `+` 就可以；填了別的網址，登出時會出現「Invalid redirect uri」。
 - 原本的密碼登入仍然保留。第一位管理員先用設定連結設好密碼，登入服務故障時才進得去。
 
 給其他人使用前：

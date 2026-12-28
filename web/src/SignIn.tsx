@@ -24,6 +24,9 @@ const PROBLEMS: Record<string, string> = {
   inactive: '這個帳號已經停用，請聯絡管理員。',
 }
 
+// 換一個帳號就可能解決的問題。
+const SWITCHABLE = ['email', 'conflict', 'inactive']
+
 /** 可以用公司帳號時，密碼登入收在下面，留給管理員在登入服務故障時使用。 */
 export function Login({ company, problem, onSignedIn }: { company: boolean; problem?: string; onSignedIn: (me: Me | null) => void }) {
   if (!company) return <Card title="登入"><PasswordLogin onSignedIn={onSignedIn} /></Card>
@@ -33,6 +36,7 @@ export function Login({ company, problem, onSignedIn }: { company: boolean; prob
     <Card title="登入">
       {problem !== undefined && <p className="error" role="alert">{PROBLEMS[problem] ?? PROBLEMS.failed}</p>}
       <a className="button primary" href={`/api/auth/oidc/login${to && to.length <= 1500 ? `?to=${encodeURIComponent(to)}` : ''}`}>用公司帳號登入</a>
+      {problem !== undefined && SWITCHABLE.includes(problem) && <a href="/api/logout/company">換另一個公司帳號</a>}
       <details>
         <summary>用 tabloom 密碼登入</summary>
         <PasswordLogin onSignedIn={onSignedIn} />

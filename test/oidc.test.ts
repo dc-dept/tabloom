@@ -20,7 +20,7 @@ const provider = createServer(async (req, res) => {
   const json = (body: object, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body)) }
   if (req.url === '/.well-known/openid-configuration') {
     return json({
-      issuer, authorization_endpoint: `${issuer}auth`, token_endpoint: `${issuer}token`, jwks_uri: `${issuer}jwks`,
+      issuer, authorization_endpoint: `${issuer}auth`, token_endpoint: `${issuer}token`, jwks_uri: `${issuer}jwks`, end_session_endpoint: `${issuer}logout`,
       response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'],
     })
   }
@@ -157,6 +157,24 @@ test('取消登入與登入服務故障時說明原因，密碼登入不受影�
   await down.auth.acceptInvite(await down.auth.invite('admin@example.com', true), PASSWORD)
   await down.auth.login('admin@example.com', PASSWORD, 'ip')
   await down.app.close()
+})
+
+test('登出時一起登出登入服務，用密碼登入的人則不必', async () => {
+  person = amy
+  const { back, cookie } = await begin()
+  const res = await tabloom.app.inject({ url: back, headers: { host, cookie } })
+  const out = await tabloom.app.inject({ method: 'POST', url: '/api/logout', payload: {}, headers: { host, cookie: cookies(res) } })
+  expect(out.json()).toEqual({ next: '/api/logout/company' })
+  expect((await get('/api/me', cookies(res))).me).toBeNull()
+  const next = new URL((await tabloom.app.inject({ url: '/api/logout/company', headers: { host, cookie: cookies(res) } })).headers.location as string)
+  expect(next.pathname).toBe('/logout')
+  expect(next.searchParams.get('post_logout_redirect_uri')).toBe(`http://${host}/api/auth/oidc/callback`)
+  expect(next.searchParams.get('id_token_hint')).toMatch(/^ey/)
+  expect((await tabloom.app.inject({ url: '/api/auth/oidc/callback', headers: { host } })).headers.location).toBe(`http://${host}/`)
+
+  const { token } = await tabloom.auth.acceptInvite(await tabloom.auth.invite('amy@example.com', false), PASSWORD)
+  const local = await tabloom.app.inject({ method: 'POST', url: '/api/logout', payload: {}, headers: { host, cookie: `tabloom_session=${token}` } })
+  expect(local.json()).toEqual({ next: null })
 })
 
 test('登入服務要用 https；沒有設定時不提供公司帳號登入', async () => {
