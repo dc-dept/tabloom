@@ -104,7 +104,10 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /號|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /號|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|房間|座位|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+
+/** 尺寸與規格的單位不能拿掉。 */
+const SPEC = /規格|尺寸|型號|容量|^(size|spec|model)/i
 
 /** 所有值都符合才採用；0912 這類開頭是 0 的編號，以及分機、工號這類代號保留為文字。 */
 export function guessKind(values: string[], name = ''): EditableKind {
@@ -120,13 +123,23 @@ export function guessKind(values: string[], name = ''): EditableKind {
     if (filled.every((v) => DATE_TIME.test(v) || DATE.test(v))) return 'datetime'
     const amounts = filled.map(readNumber)
     // 幣別不同不能加在一起；單位不同也是。
-    if (amounts.every((n) => n !== null) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
+    if (amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
       // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。
       if (!code || filled.includes('1')) return 'number'
     }
     if (written.every((v) => BOOLEAN.test(v)) || markPair(written)) return 'checkbox'
   }
   return written.some((v) => v.includes('\n') || v.length > 100) ? 'longtext' : 'text'
+}
+
+/** 每一欄的類型；「1 日」到「31 日」這種同一組的欄位，有一欄不是打勾，其他欄也不算。 */
+export function guessKinds(header: string[], rows: string[][]): EditableKind[] {
+  const kinds = header.map((h, i) => guessKind(rows.map((r) => r[i]!), h))
+  const family = (h: string) => (/\d/.test(h) ? h.replace(/\d+/g, '#').replace(/[一二三四五六日]$/, '') : null)
+  return kinds.map((k, i) => {
+    const mine = family(header[i]!)
+    return k === 'checkbox' && mine && kinds.some((other, j) => other === 'text' && family(header[j]!) === mine && rows.some((r) => markPair([r[j]!]))) ? 'text' : k
+  })
 }
 
 /** 補上空白的欄位名稱，並避開重複與系統使用的 id。 */

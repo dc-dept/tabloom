@@ -49,7 +49,7 @@ export function cleanName(name: string) {
   let s = clean(name)
   // 「姓　名」是為了對齊，每個字中間都有空格。
   if (new RegExp(`^[${CJK}](\\s+[${CJK}])+$`).test(s)) s = s.replace(/\s+/g, '')
-  return s.replace(new RegExp(`(?<=[${CJK}])\\s*[\\r\\n]+\\s*(?=[${CJK}])`, 'g'), '').replace(/\s+/g, ' ')
+  return s.replace(new RegExp(`(?<=[${CJK}])\\s*[\\r\\n]+\\s*(?=[(\\[${CJK}])`, 'g'), '').replace(/\s+/g, ' ')
 }
 
 type Shape = 'number' | 'date' | 'email' | 'code' | 'mark' | 'text'
@@ -247,7 +247,9 @@ class Reader {
       const cells = upper.filter(Boolean)
       if (!cells.every((v) => labelLike(v) && !/[：:]$/.test(v))) break
       // 沒有合併時，大類的右邊要空著，才蓋得住下面好幾欄。
-      if (!partial(top - 1) && (cells.length < 2 || upper.some((v, i) => v && upper[i + 1] && lower[i]))) break
+      if (!partial(top - 1) && (cells.length < 2 || upper[0] && lower[0] || upper.some((v, i) => v && upper[i + 1] && lower[i]))) break
+      // 從第一欄開始的大標題，旁邊又寫了日期或圖例，看起來也像大類。
+      if (upper[0] && this.span(top - 1, part.left, part.left, part.right) > 1 && cells.some((v) => /(表|簿|冊|單|清點|盤點|紀錄|記錄|一覽|明細|統計)$|[＝=]/.test(v) || YEAR.test(v) || v.length > 10)) break
       top--
     }
     while (bottom < part.to - 1) {
@@ -408,11 +410,15 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   const single = (r: number) => filledOf(reader.cells(r, part)).length === 1 && reader.lines[top]! - reader.lines[r]! === 1
   // 每一組各有欄位名稱時，第一組的組名在最上面的欄位名稱之上。
   const first = titleLast !== undefined && single(titleLast) && singles.length > 0 && singles.every(isRepeat) ? titleLast : undefined
-  const sections = does('sections') && singles.length > 0 && singles.every(leads)
+  // 每一頁都印一次的標題，不是組名。
+  const titles = [...first !== undefined ? [first] : above].flatMap((r) => reader.cells(r, part).filter(Boolean))
+  const printed = singles.length > 0 && new Set(singles.map((i) => body[i]!.cells.find(Boolean))).size === 1 && (singles.length > 1 || titles.includes(body[singles[0]!]!.cells.find(Boolean)!))
+  if (printed && does('foot')) foot.push(...singles)
+  const sections = !printed && does('sections') && singles.length > 0 && singles.every(leads)
     && (first !== undefined || singles[0] === 0 && (singles.length > 1 || fullMerge(body[0]!.at)) || singles.every((i) => fullMerge(body[i]!.at)))
   if (first !== undefined && sections) above.pop()
   // 不是組名，和這一欄的其他內容也不是同一種。
-  if (!sections && does('foot')) for (const i of singles) if (body[i]!.cells[0] && odd(body[i]!.cells[0]!)) foot.push(i)
+  if (!sections && !printed && does('foot')) for (const i of singles) if (body[i]!.cells[0] && odd(body[i]!.cells[0]!)) foot.push(i)
   foot.sort((a, b) => b - a)
 
   // ---- 補上合併的格子 ----
@@ -473,7 +479,8 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     for (let i = 0; i < span - 1; i++) {
       const values = out.map((b) => b.cells[i]!)
       const blanks = values.filter((v) => !v).length
-      if (!blanks) continue
+      // 只補最左邊的幾欄；中間的欄位空著，多半是真的沒有。
+      if (!blanks) break
       const others = out.map((b) => b.cells.slice(i + 1).filter(Boolean).length)
       const given = values.filter(Boolean)
       // 內容都不重複、第一筆有寫、其他欄位都填得差不多，才是省略而不是漏填。
@@ -553,11 +560,18 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
 
 // ---- 每一欄的內容 ----
 
-const REAL_ZERO = /手機|行動電話|mobile|cell/i
+const REAL_ZERO = /手機|電話|聯絡|mobile|cell|phone|tel/i
 /** Excel 把 0912345678 當成數字，開頭的 0 就不見了。 */
 export function restoreZeros(name: string, cells: string[]) {
   const filled = cells.filter(Boolean)
   return REAL_ZERO.test(name) && filled.length > 0 && filled.some((v) => /^9\d{8}$/.test(v)) ? cells.map((v) => (/^9\d{8}$/.test(v) ? `0${v}` : v)) : cells
+}
+
+/** 27/2/11 單看像 2027 年；生日，或同一欄還有 99/5/1、101/3/2 時，是民國 27 年。 */
+function settleYears(name: string, cells: string[]) {
+  const early = /^\s*\d{1,2}([-/.])\d{1,2}\1\d{1,2}\s*$/
+  const roc = /生日|出生/.test(name) || cells.some((c) => /^\s*([4-9]\d|1\d\d)[-/.]\d{1,2}[-/.]\d{1,2}\s*$/.test(c))
+  return roc && cells.some((c) => early.test(c)) ? cells.map((c) => (early.test(c) && Number.parseInt(c, 10) < 40 ? readDate(`民國${c.trim()}`) ?? c : c)) : cells
 }
 
 /** 14/05/2024 要整欄一起看，才知道日和月哪個在前面；先改寫成 2024-05-14，之後一格一格讀才會一致。 */
@@ -579,13 +593,13 @@ export function tidyValues({ header, rows }: Pick<Tidy, 'header' | 'rows'>): { r
   const notes: Note[] = []
   const columns = header.map((h, i) => {
     const cells = rows.map((r) => r[i]!)
-    const settled = settleDates(h, cells)
+    const settled = settleDates(h, settleYears(h, cells))
     if (settled.note) notes.push(settled.note)
     const fixed = restoreZeros(h, settled.cells)
     if (fixed !== settled.cells) notes.push({ text: `「${h}」開頭的 0 在 Excel 裡不見了，已經補回來。` })
     return fixed
   })
-  return notes.length ? { rows: rows.map((_, r) => columns.map((c) => c[r]!)), notes } : { rows, notes }
+  return columns.some((c, i) => c.some((v, r) => v !== rows[r]![i])) ? { rows: rows.map((_, r) => columns.map((c) => c[r]!)), notes } : { rows, notes }
 }
 
 const YMD = /^\d{4}([-/])\d{1,2}\1\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?$/

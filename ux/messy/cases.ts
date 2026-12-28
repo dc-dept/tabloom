@@ -62,7 +62,7 @@ add('中英對照的兩列', 'vehicles', {}, [m.custom((s) => {
   s.want.header = s.want.header.map((h, i) => `${h} ${en[i]}`)
   s.top++
 })])
-add('欄位名稱裡有換行', 'equipment', {}, [m.head({ 存放地點: '存放\n地點', 購入日期: '購入\n日期', 單價: ['單價\n(含稅)', '單價 (含稅)'] })])
+add('欄位名稱裡有換行', 'equipment', {}, [m.head({ 存放地點: '存放\n地點', 購入日期: '購入\n日期', 單價: ['單價\n(含稅)', '單價(含稅)'] })])
 add('欄位名稱用空格對齊', 'contacts', {}, [m.head({ 部門: '部　門', 姓名: '姓　名', 分機: '分  機' })])
 
 // ---- 分組的列 ----
@@ -185,3 +185,16 @@ add('最後一句說明，沒有空一列', 'equipment', {}, [m.foot(['★為重
 add('間隔欄加上簽章', 'vehicles', {}, [m.spacer('里程'), m.foot(['以上車輛點交無誤'], ['簽章：'])])
 add('日期帶著 00:00:00', 'expenses', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { s.rows[s.top + i]![0] = `${r[0]} 00:00:00` }) })], 'csv')
 add('日期有幾格是序號數字', 'equipment', { 購入日期: ['date', 'serial', 'roc'] }, [])
+
+// ---- 第二輪讀錯的亂法 ----
+add('標題右邊寫了圖例，沒有合併', 'stock', {}, [before(['零件庫存盤點', null, null, '黃底＝需叫貨'])])
+add('標題右邊寫了年份，沒有合併', 'issues', {}, [before(['問題登記簿', null, null, null, '115年'])])
+add('後面幾筆還沒填', 'issues', {}, [m.put('回報人', 3, null, null), m.put('回報人', 4, null, null), m.put('回報人', 5, null, null)])
+add('每頁都印標題與頁次', 'contacts', {}, [m.repeatHead(4), after(4, '公司通訊錄'), after(4, '頁次：1/2'), m.title('公司通訊錄', false)], 'csv')
+add('民國三十年以前的生日', 'donors', { 生日: 'roc' }, [m.put('生日', 3, '27/2/11', '1938-02-11'), m.put('生日', 1, '19/12/2', '1930-12-02')])
+add('出勤表有打勾也有請假', 'budget', {}, [m.custom((s) => {
+  const marks = [['✓', '✓', '✓', '✓', '特', '✓'], ['✓', '✓', '△', '✓', '✓', '✓'], ['✓', '✓', '✓', '✓', '✓', '✓'], ['✓', '✓', '✓', '特', '✓', '✓']]
+  marks.forEach((r, i) => r.forEach((v, c) => { s.rows[i + 1]![c + 2] = v; s.want.rows[i]![c + 2] = v }))
+  for (let c = 1; c <= 6; c++) { s.rows[0]![c + 1] = `${c}日`; s.want.header[c + 1] = `${c}日`; s.want.kinds[c + 1] = 'text' }
+})])
+add('盤盈寫成 +20', 'stock', {}, [m.put('庫存量', 1, '+860', '860')])
