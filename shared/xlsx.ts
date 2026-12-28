@@ -9,7 +9,7 @@ export interface SheetData extends Grid {
 }
 export interface Sheet { name: string; /** 在 Excel 裡藏起來的工作表。 */ hidden?: boolean; read: () => Promise<SheetData> }
 
-const DAMAGED = '這個檔案打不開，可能已經損壞。請在 Excel 打開並另存一份，再試一次。'
+export const DAMAGED = '這個檔案打不開，可能已經損壞。請在 Excel 打開並另存一份，再試一次。'
 const NOT_XLSX = '這不是 Excel 活頁簿（.xlsx）。請在 Excel 打開並另存成「Excel 活頁簿 (.xlsx)」，再匯入一次。'
 /** 解壓縮後的上限，避免很小的檔案展開後用光記憶體。 */
 const MAX_CHARS = 300_000_000
@@ -59,7 +59,7 @@ function openZip(bytes: Uint8Array<ArrayBuffer>) {
 // ---- XML ----
 
 const ENTITY: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }
-const unescapeXml = (s: string) => (s.includes('&')
+export const unescapeXml = (s: string) => (s.includes('&')
   ? s.replace(/&(?:#x([\da-f]{1,6})|#(\d{1,7})|(\w+));/gi, (all, hex?: string, decimal?: string, name?: string) => {
     if (name) return ENTITY[name] ?? all
     const code = hex ? parseInt(hex, 16) : Number(decimal)
@@ -68,11 +68,11 @@ const unescapeXml = (s: string) => (s.includes('&')
   : s)
 
 type Attribute = (name: RegExp) => string | undefined
-const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904', 'hidden', 'min', 'max', 'fillId', 'fontId', 'patternType', 'rgb', 'theme', 'val', 'location', 'display']
+export const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904', 'hidden', 'min', 'max', 'fillId', 'fontId', 'patternType', 'rgb', 'theme', 'val', 'location', 'display']
   .map((n) => [n, new RegExp(`\\s(?:\\w+:)?${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)])) as Record<string, RegExp>
 
 /** 依序走過每個標籤；忽略命名空間的前綴。text 是最後一個標籤之後的文字。 */
-function walk(xml: string, open: (tag: string, attr: Attribute) => void, close: (tag: string, text: string) => void) {
+export function walk(xml: string, open: (tag: string, attr: Attribute) => void, close: (tag: string, text: string) => void) {
   const tags = /<(\/?)(?:[\w.-]+:)?([\w.-]+)((?:[^>"']|"[^"]*"|'[^']*')*)>/g
   let from = 0
   for (let m = tags.exec(xml); m; m = tags.exec(xml)) {
@@ -91,15 +91,15 @@ function walk(xml: string, open: (tag: string, attr: Attribute) => void, close: 
 
 // ---- 格式 ----
 
-type Format = { kind: 'date' | 'datetime' | 'time' | 'elapsed' } | { kind: 'padded'; length: number } | null
+export type Format = { kind: 'date' | 'datetime' | 'time' | 'elapsed' } | { kind: 'padded'; length: number } | null
 
 // 內建的格式只有編號；27 到 58 是繁體中文版的日期與時間。
-const BUILT_IN: Record<string, 'date' | 'datetime' | 'time' | 'elapsed'> = { 22: 'datetime', 46: 'elapsed' }
+export const BUILT_IN: Record<string, 'date' | 'datetime' | 'time' | 'elapsed'> = { 22: 'datetime', 46: 'elapsed' }
 for (const [kind, ids] of [['date', [14, 15, 16, 17, 27, 28, 29, 30, 31, 36, 50, 51, 54, 57, 58]], ['time', [18, 19, 20, 21, 32, 33, 34, 35, 45, 47, 52, 53, 55, 56]]] as const) {
   for (const id of ids) BUILT_IN[id] = kind
 }
 
-function readFormat(code: string): Format {
+export function readFormat(code: string): Format {
   const main = code.replace(/"[^"]*"|\\.|[_*]./g, '').split(';')[0]!
   if (/\[(h+|m+|s+)\]/i.test(main)) return { kind: 'elapsed' }
   const letters = main.replace(/\[[^\]]*\]|general|am\/pm|a\/p|e[+-]/gi, '')
@@ -122,7 +122,7 @@ function plainNumber(value: number): string {
   return sign + (point <= 0 ? `0.${'0'.repeat(-point)}${digits}` : digits.padEnd(point, '0'))
 }
 
-function formatNumber(raw: string, format: Format, date1904: boolean): string {
+export function formatNumber(raw: string, format: Format, date1904: boolean): string {
   const value = Number(raw)
   if (raw.trim() === '' || !Number.isFinite(value)) return raw
   if (!format || value < 0) return plainNumber(value)
@@ -162,11 +162,14 @@ function readSharedStrings(xml: string) {
 
 interface Style { format: Format; colored: boolean; struck: boolean }
 
+/** 紅字常用來標出逾期或特別的項目。 */
+export const isRed = (rgb: string) => /^[c-f][\da-f][0-5][\da-f][0-5][\da-f]$/i.test(rgb)
+
 /** 每一種儲存格樣式的格式，依樣式編號排列。 */
 function readStyles(xml: string) {
   const custom = new Map<string, Format>()
   const styles: Style[] = []
-  const fills: boolean[] = [], struck: boolean[] = []
+  const fills: boolean[] = [], struck: boolean[] = [], red: boolean[] = []
   let inside = ''
   walk(xml, (tag, attr) => {
     if (['numFmts', 'cellXfs', 'fills', 'fonts'].includes(tag)) inside = tag
@@ -176,13 +179,14 @@ function readStyles(xml: string) {
       // 白色看起來就是沒有顏色。
       else if (tag === 'fgColor' && (/^(FF|00)?FFFFFF$/i.test(attr(ATTR.rgb!) ?? '') || attr(ATTR.theme!) === '0')) fills[fills.length - 1] = false
     } else if (inside === 'fonts') {
-      if (tag === 'font') struck.push(false)
+      if (tag === 'font') { struck.push(false); red.push(false) }
+      else if (tag === 'color') red[red.length - 1] = isRed(attr(ATTR.rgb!)?.slice(-6) ?? '')
       else if (tag === 'strike') struck[struck.length - 1] = !/^(0|false)$/.test(attr(ATTR.val!) ?? '')
     }
     else if (tag === 'numFmt' && inside === 'numFmts') custom.set(attr(ATTR.numFmtId!)!, readFormat(attr(ATTR.formatCode!) ?? ''))
     else if (tag === 'xf' && inside === 'cellXfs') {
       const id = attr(ATTR.numFmtId!) ?? '0'
-      styles.push({ format: custom.get(id) ?? (BUILT_IN[id] ? { kind: BUILT_IN[id] } : null), colored: fills[Number(attr(ATTR.fillId!) ?? 0)] ?? false, struck: struck[Number(attr(ATTR.fontId!) ?? 0)] ?? false })
+      styles.push({ format: custom.get(id) ?? (BUILT_IN[id] ? { kind: BUILT_IN[id] } : null), colored: (fills[Number(attr(ATTR.fillId!) ?? 0)] || red[Number(attr(ATTR.fontId!) ?? 0)]) ?? false, struck: struck[Number(attr(ATTR.fontId!) ?? 0)] ?? false })
     }
   }, (tag) => { if (tag === inside) inside = '' })
   return styles
@@ -214,7 +218,7 @@ function readNotes(xml: string) {
 function readSheet(xml: string, strings: string[], styles: Style[], date1904: boolean, { notes, links, images }: Attached): SheetData {
   const rows = new Map<number, string[]>()
   const merges: string[] = []
-  const aside: { row: number; column: number; kind: 'link' | 'note' | 'color' | 'strike'; text: string }[] = []
+  const aside: RawSheet['aside'] = []
   const hiddenRows = new Set<number>()
   const hiddenColumns: [number, number][] = []
   let uncalculated = 0
@@ -248,7 +252,7 @@ function readSheet(xml: string, strings: string[], styles: Style[], date1904: bo
     else if (tag === 't' && !phonetic) value += text
     else if (tag === 'rPh') phonetic = false
     else if (tag === 'row') {
-      if (cells.some((c) => c.trim() !== '')) rows.set(row, cells)
+      rows.set(row, cells)
     } else if (tag === 'c') {
       if (formula && value === '' && type !== 'str') uncalculated++
       const look = styles[style]
@@ -267,7 +271,28 @@ function readSheet(xml: string, strings: string[], styles: Style[], date1904: bo
     const at = position(n.ref)
     if (at) aside.push({ ...at, kind: 'note', text: n.text })
   }
+  return arrange({
+    rows, aside, hiddenRows, hiddenColumns, uncalculated, images,
+    merges: merges.flatMap((m) => {
+      const [from, to] = m.split(':').map(position)
+      return from && to ? [{ top: from.row, left: from.column, bottom: to.row, right: to.column }] : []
+    }),
+  })
+}
 
+/** 從檔案讀出來的一張工作表，列與欄都是原本的編號。 */
+export interface RawSheet {
+  rows: Map<number, string[]>
+  merges: { top: number; left: number; bottom: number; right: number }[]
+  aside: { row: number; column: number; kind: 'link' | 'note' | 'color' | 'strike'; text: string }[]
+  hiddenRows: Set<number>
+  hiddenColumns: [number, number][]
+  uncalculated: number
+  images: number
+}
+
+export function arrange({ rows, merges, aside, hiddenRows, hiddenColumns, uncalculated, images }: RawSheet): SheetData {
+  for (const [r, cells] of rows) if (!cells.some((c) => c.trim() !== '')) rows.delete(r)
   // 只留有內容的列與欄，並記得原本的位置，才看得出哪裡隔開。
   const lines = [...rows.keys()].sort((a, b) => a - b)
   const used = new Set<number>()
@@ -280,11 +305,10 @@ function readSheet(xml: string, strings: string[], styles: Style[], date1904: bo
   return {
     rows: lines.map((l) => columns.map((c) => rows.get(l)![c] ?? '')), lines, columns, uncalculated, images,
     merges: merges.flatMap((m) => {
-      const [from, to] = m.split(':').map(position)
-      if (!from || !to || !rowAt.has(from.row) || !columnAt.has(from.column)) return []
-      const [top, bottom] = within(lines, from.row, to.row)
-      const [left, right] = within(columns, from.column, to.column)
-      return [{ top, left, bottom, right, wide: to.column - from.column + 1 }]
+      if (!rowAt.has(m.top) || !columnAt.has(m.left)) return []
+      const [top, bottom] = within(lines, m.top, m.bottom)
+      const [left, right] = within(columns, m.left, m.right)
+      return [{ top, left, bottom, right, wide: m.right - m.left + 1 }]
     }),
     aside: aside.flatMap((a) => (rowAt.has(a.row) && columnAt.has(a.column) ? [{ ...a, row: rowAt.get(a.row)!, column: columnAt.get(a.column)! }] : a.kind === 'note' ? [{ ...a, row: -1, column: -1 }] : [])),
     hiddenRows: lines.flatMap((l, i) => (hiddenRows.has(l) ? [i] : [])),
