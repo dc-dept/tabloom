@@ -140,7 +140,7 @@ function Editable({ field, edit, typed, onType }: { field: Field; edit: FieldEdi
   const value = typed ? typed.value : edit.after
   if (!open) return <button type="button" className="edit-value" title="點一下就能改" aria-label={`改「${field.name}」`} onClick={() => setOpen(true)}>{textOf(field, value, typed ? { ...edit, labels: { ...edit.labels, [String(value)]: typed.label } } : edit)}</button>
   return (
-    <div className="editing" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}
+    <div className="editing"
       onKeyDown={(e) => { if (!isComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) { e.preventDefault(); e.stopPropagation(); setOpen(false) } }}>
       <ValueInput field={field} value={value} label={typed?.label ?? edit.labels[String(value)] ?? null} autoFocus
         onChange={(v, label = null) => { onType({ value: v, label }); if (['link', 'select', 'person'].includes(field.kind)) setOpen(false) }} />
@@ -182,7 +182,7 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
   return (
     <Dialog title={`「${change.key}」想在「${table.name}」${verb} ${rows.length} 筆`} onClose={onClose} wide>
       <p className="hint">{when.format(new Date(change.at))} 送來的，還沒有寫入。只有勾起來的會{verb}，{adding ? '' : '劃掉的是現在的內容，'}點一下內容就能改。{asked.length < open.length && '沒有特別標出來的也請看過，它可能抄錯。'}{rows.length > 5 && `往下捲可以看到全部 ${rows.length} 筆。`}</p>
-      {asked.length > 0 && <p className="notice warn"><strong>有 {asked.length} 筆要你決定</strong>，排在最上面，先沒有勾。對的勾起來，不對的點一下內容就能改。</p>}
+      {asked.length > 0 && <p className="notice warn"><strong>有 {asked.length} 筆要你決定</strong>，排在最上面，先沒有勾。對的勾起來，內容不對的點一下就能改，整筆都不對就不要勾。</p>}
       {stale > 0 && <p className="notice">有 {stale} 筆在它送來之後又被改過，會跳過。</p>}
       <div className="ai-rows">
         <table>
@@ -197,13 +197,13 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
                 <Fragment key={i}>
                   <tr data-more={why.length > 0 || !!r.source || undefined} data-stale={r.stale || undefined} data-asked={why.length > 0 || undefined}>
                     <td className="choose"><input type="checkbox" aria-label={`${verb}${name}`} disabled={r.stale} checked={picked.has(i)} onChange={() => toggle(i)} /></td>
-                    {!adding && <th scope="row">{r.name}{r.code && <span className="code">{r.code}</span>}{r.stale && <span className="hint">會跳過</span>}</th>}
+                    {!adding && <th scope="row">{r.name} {r.code && <span className="code">{r.code}</span>}{r.stale && <span className="hint">會跳過</span>}</th>}
                     {cols.map((f) => {
                       const e = r.edits.find((x) => x.field === f.name)
                       return <td key={f.name}>{e && <>{!adding && <><del>{textOf(f, e.before, e)}</del> </>}{r.stale ? textOf(f, e.after, e) : <Editable field={f} edit={e} typed={typed[i]?.[f.name]} onType={(t) => { setTyped((now) => ({ ...now, [i]: { ...now[i], [f.name]: t } })); setPicked((now) => new Set(now).add(i)) }} />}</>}</td>
                     })}
                   </tr>
-                  {(why.length > 0 || r.source) && <tr className="why" data-asked={why.length > 0 || undefined}><td /><td colSpan={cols.length + (adding ? 0 : 1)}>{why.map((w) => <span key={w}>{w}</span>)}{r.source && <span className="quote">原文：{r.source}</span>}</td></tr>}
+                  {(why.length > 0 || r.source) && <tr className="why" data-asked={why.length > 0 || undefined}><td className="choose" /><td colSpan={cols.length + (adding ? 0 : 1)}>{why.map((w) => <span key={w}>{w}</span>)}{r.source && <span className="quote">原文：{r.source}</span>}</td></tr>}
                 </Fragment>
               )
             })}

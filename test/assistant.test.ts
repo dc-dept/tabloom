@@ -302,9 +302,22 @@ test('抄下原文時，數字與日期對不上就請 AI 改正或說明；本�
   const { body } = await send({ 交期: '2026-10-31' }, { source: '大概 10 月底', doubt: '沒有寫哪一天' })
   const shown = await ok<KeyPreview>('GET', at('ai-changes', new URL(body.link).hash.split('ai=')[1]!), undefined, 'editor')
   expect(shown.rows).toMatchObject([{ source: '大概 10 月底', doubt: '沒有寫哪一天' }])
+  // 填成改之前的，不直接寫入，請本人看。
+  const { body: old } = await send({ 交期: '2026-11-05' }, { source: '螢幕原訂 11/5 交，改為 11/15' })
+  expect((await ok<KeyPreview>('GET', at('ai-changes', new URL(old.link).hash.split('ai=')[1]!), undefined, 'editor')).rows).toMatchObject([{ check: '「交期」填的可能是改之前的內容，請對照原文' }])
+  expect((await send({ 交期: '2026-11-20' }, { source: '螢幕原訂 11/5 交，改為 11/20' })).body.state).toBe('done')
   const says = (kind: 'number' | 'date', value: string, source: string) => backed({ kind }, value, source)
   for (const [kind, value, source] of [['number', '1250', '單價 1,250 元'], ['number', '30000', '大約3萬'], ['number', '0.25', '折扣 25%'], ['number', '3000', '三千元'], ['date', '2026-12-01', '１２／１ 交'], ['date', '2027-01-08', '115 年 1 月 8 日'], ['date', '2026-12-15', '改到 15 號']] as const) expect([source, says(kind, value, source)]).toEqual([source, true])
   for (const [kind, value, source] of [['number', '12500', '單價 1,250 元'], ['number', '1180', '118 元'], ['date', '2026-12-10', '12/1 交'], ['date', '2026-01-11', '11/1 交，共 11 箱']] as const) expect([source, says(kind, value, source)]).toEqual([source, source.includes('箱')])
+})
+
+test('原文說的是別筆時請本人看', async () => {
+  await ok('POST', at('import'), { name: '料件', fields: ['料號', '品名', '單價'], kinds: ['text', 'text', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [['R-101', '墊片', '45'], ['R-102', '墊片', '45']] })
+  const token = await newKey('owner', { tables: ['料件'] })
+  const rows = await all('料件')
+  const send = async (code: string) => (await v1(token, 'PATCH', '/tables/料件/rows', { rows: [{ id: rows.find((r) => r.values.料號 === code)!.id, ...row({ 單價: '48' }), source: 'R-101 墊片，單價調為 48 元' }] })).body
+  expect((await send('R-101')).state).toBe('done')
+  expect((await ok<KeyPreview>('GET', at('ai-changes', new URL((await send('R-102')).link).hash.split('ai=')[1]!))).rows).toMatchObject([{ code: 'R-102', check: '原文說的是 R-101，這一筆是 R-102' }])
 })
 
 test('確認時列出改前改後；送來之後別人改過的會跳過，沒做成的可以再試', async () => {

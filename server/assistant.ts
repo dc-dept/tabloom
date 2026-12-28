@@ -320,13 +320,30 @@ export async function repeated(db: Db, cat: Catalog, table: Table, items: Item[]
   return new Set(added.filter((i) => found.get(i.values[label]!)?.some((r) => Object.entries(i.values).every(([n, v]) => (r.values[n] ?? null) === (v ?? null)))))
 }
 
-/** 改錯了也不容易發現的：數字差了十倍以上，或要新增的已經有同名的。不必 AI 自己說，都要本人看過。 */
+/** 原文裡說到「改之前」的數字或日期。 */
+const OLD_VALUE = /(原[^\d，,；;。]{0,4}|由|從|舊[^\d，,；;。]{0,3})\s*\d[\d,./月日年-]*/g
+
+/** 改錯了也不容易發現的：數字差了十倍以上、填成原文說的舊內容、改到別筆，或要新增的已經有同名的。不必 AI 自己說，都要本人看過。 */
 export async function suspicious(db: Db, cat: Catalog, table: Table, items: Item[]): Promise<ReadonlyMap<Item, string>> {
   const found = new Map<Item, string>()
   const now = new Map((await getRows(db, cat, table, items.flatMap((i) => i.id ?? []))).map((r) => [r.id, r]))
   for (const item of items) for (const f of table.fields.filter((x) => x.kind === 'number' && !x.primaryKey && x.name in item.values)) {
     const [before, after] = [item.id === undefined ? 0 : Math.abs(Number(now.get(item.id)?.values[f.name] ?? 0)), Math.abs(Number(item.values[f.name] ?? 0))]
     if (before && after && Math.max(before / after, after / before) >= 10) found.set(item, `「${f.name}」和原本差了 ${Math.floor(Math.max(before / after, after / before))} 倍`)
+  }
+  // 「原訂 11/5，改為 11/15」填成 11/5。
+  for (const item of items) for (const [name, v] of Object.entries(item.source ? item.values : {})) {
+    const f = table.fields.find((x) => x.name === name), rest = item.source!.replace(OLD_VALUE, ' ')
+    if (f && /\d/.test(rest) && backed(f, v, item.source!) && !backed(f, v, rest)) found.set(item, `「${name}」填的可能是改之前的內容，請對照原文`)
+  }
+  const code = codeField(table), said = new Map(items.map((i) => [i, i.source?.match(/[A-Za-z0-9][\w-]*\d[\w-]*/g) ?? []]))
+  if (code && items.some((i) => i.id !== undefined && said.get(i)!.length)) {
+    const { rows } = await db.query<{ v: string }>(`select distinct ${quote(code.name)}::text as v from ${cat.ref(table)} where ${quote(code.name)}::text = any($1)`, [[...said.values()].flat()])
+    const known = new Set(rows.map((r) => r.v))
+    for (const i of items) {
+      const own = i.id === undefined ? null : now.get(i.id)?.values[code.name], other = said.get(i)!.find((c) => known.has(c))
+      if (own && other && !i.source!.includes(String(own))) found.set(i, `原文說的是 ${other}，這一筆是 ${own}`)
+    }
   }
   const label = table.fields.find((f) => f.name === table.labelField && f.kind === 'text' && !isBorrowed(f))
   const added = label ? items.filter((i) => i.id === undefined && i.values[label.name]) : []
