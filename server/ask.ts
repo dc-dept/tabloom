@@ -48,12 +48,12 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
     }
   }
   found ??= await readQuestion(db, cat, tables, question, q.clock)
-  const { table: name, unsure, ...plan } = found
+  const { table: name, unsure, aside = [], ...plan } = found
   const table = cat.tables.find((t) => t.name === name)
   const maybe = table ? suggest(table, found) : []
   // 沒有任何條件，又有沒看懂的內容時，不能把整張表當成答案。
   if (!table || (!plan.filters.length && !plan.versus && unsure.length)) {
-    return { ...emptyPlan(), table: table?.name ?? null, unsure, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe }
+    return { ...emptyPlan(), table: table?.name ?? null, unsure, aside, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe }
   }
   const run = (p: AskPlan) => runPlan(db, cat, table, p, Math.min(q.limit ?? SHOWN, 500), viewer)
   let result = await run(plan)
@@ -61,7 +61,7 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   if (plan.calc?.days && result.total !== 1) { plan.calc = null; result = await run(plan) }
   // 只有一筆又沒有要求合計時，直接列出那一筆就好。
   if (!q.plan && result.total === 1 && result.value !== null && plan.calc?.op === 'sum' && !plan.calc.times && !/合計|總|加|共/.test(question)) { plan.calc = null; result = await run(plan) }
-  return { ...plan, table: table.name, unsure, by, maybe, ...result }
+  return { ...plan, table: table.name, unsure, aside, by, maybe, ...result }
 }
 
 /** 沒看懂的話和某個勾選欄位有相同的字時，可能是換了說法，例如「掛在牆上」與「可壁掛」。只拿來問，不自己當成條件。 */

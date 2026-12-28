@@ -396,6 +396,8 @@ export interface Answer extends AskPlan {
   table: string | null
   /** 問題裡沒有用到的內容。 */
   unsure: string[]
+  /** 說明前因後果、不像條件，所以沒有拿來查的話。 */
+  aside?: string[]
   /** fallback 是模型暫時不能用，改用內建的規則。 */
   by: 'ai' | 'rules' | 'fallback'
   rows: Row[]

@@ -40,7 +40,7 @@ export async function judge(q: Question, a: Answer, sql: Sql): Promise<Verdict> 
   return ok ? (a.unsure.length ? 'noted' : 'right') : a.unsure.length ? 'honest' : 'wrong'
 }
 
-const plan = (a: Answer) => JSON.stringify({ t: a.table, f: a.filters.map((f) => `${f.link ? `${f.link}.` : ''}${f.field} ${f.op} ${f.value ?? ''}`), s: a.sorts.map((s) => `${s.field}${s.desc ? '↓' : '↑'}`).join() || undefined, take: a.take, calc: a.calc, sides: a.sides, v: a.value ?? undefined, g: a.groups?.slice(0, 4).map((g) => `${g.label}=${g.value}`), n: a.total, unsure: a.unsure })
+const plan = (a: Answer) => JSON.stringify({ t: a.table, f: a.filters.map((f) => `${f.link ? `${f.link}.` : ''}${f.field} ${f.op} ${f.value ?? ''}`), s: a.sorts.map((s) => `${s.field}${s.desc ? '↓' : '↑'}`).join() || undefined, take: a.take, calc: a.calc, sides: a.sides, v: a.value ?? undefined, g: a.groups?.slice(0, 4).map((g) => `${g.label}=${g.value}`), n: a.total, unsure: a.unsure, aside: a.aside?.length ? a.aside : undefined })
 
 if (process.argv[1]?.endsWith('score.ts')) {
   const [part = ''] = process.argv.slice(2).filter((x) => !x.startsWith('--'))
