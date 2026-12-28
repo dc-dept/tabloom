@@ -255,6 +255,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/splits': () => [[[]]],
   'POST /api/databases/:db/tables/:table/split/preview': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'] }]])),
   'POST /api/databases/:db/tables/:table/split': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'], name: `拆${by}`, acceptLoss: 99 }]])),
+  'POST /api/databases/:db/tables/:table/split/undo': () => each(TABLES, (t) => each(TABLES, (created) => [[[t], { created, link: '客戶', fields: [{ name: '名稱', type: 'text', kind: 'text', options: [], required: false }], cells: [], forms: [] }]])),
   'POST /api/databases/:db/tables/:table/spread/suggest': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { fields: [f, '備註'] }]])),
   'POST /api/databases/:db/tables/:table/spread/preview': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], spreadOf(f, '備註')]])),
   'POST /api/databases/:db/tables/:table/spread': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { ...spreadOf(f, '名稱'), name: `攤${f}` }], [[t], { ...spreadOf(f, '2月'), name: '訂單明細' }]])),
@@ -285,6 +286,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/import': () => each(TABLES, (t) => [true, false].flatMap((check): Attempt[] => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5']], match: '名稱', check, ...zone }], [[t], { fields: ['名稱', '客戶'], rows: [['匯入', '密客']], check, ...zone }], [[t], { fields: ['名稱', '薪等'], rows: [['匯入', '密P5']], check, ...zone }], ...each(['客戶', '參與', '薪等', '薪級'], (f): Attempt[] => [[[t], { fields: ['名稱', f], rows: [['匯入', '新加的']], addNames: true, check, ...zone }]])])),
   'POST /api/databases/:db/import': () => [[[], { name: '匯入的', fields: ['a'], kinds: ['text'], rows: [['1']], check: true, ...zone }], [[], { name: '匯入的', fields: ['a'], kinds: ['text'], rows: [['1']], check: false, ...zone }]],
   'GET /api/databases/:db/tables/:table/rows/:id/history': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
+  'POST /api/databases/:db/tables/:table/links': () => each(TABLES, (t) => [[[t], { ids: rowsOf().slice(0, 21) }]]),
   'GET /api/databases/:db/tables/:table/rows/:id/backlinks': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
   'GET /api/databases/:db/tables/:table/choices': () => each(TABLES, (t) => [[[t]], [[t, `?search=${encodeURIComponent('密')}`]]]),
   'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, match: 'any', filters: [f] } }]]), ...each(PLANS, (p): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, ...p } }]])])],
@@ -422,7 +424,7 @@ async function guarded(who: string) {
 }
 
 // 釘選與看過了只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || r === 'PUT /api/databases/:db/pins' || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|export|ask|reminders|find|narrow|suspects|shelf|news\/seen)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || r === 'PUT /api/databases/:db/pins' || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|shelf|news\/seen)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
@@ -611,6 +613,25 @@ test('刪除會動到看不到的資料時先擋下，其他的照常刪除', as
   expect((await remove('訂單', at.A!)).status).toBe(200)
   // 看得到全部的人照常刪除。
   expect((await remove('客戶', at.甲!, 'fedit')).status).toBe(200)
+}, 60_000)
+
+test('拆成另一張表與整次復原：看不到的題目與別人的畫面不會寫在回應裡，復原後也還在', async () => {
+  await build()
+  await ok('POST', url('tables'), { name: '採購', fields: ['品名', '廠商', '廠商電話'].map((name) => ({ name, kind: 'text' })) }, cookie.lcreate)
+  for (const [品名, 廠商, 廠商電話] of [['A', '甲', '1'], ['B', '甲', '1'], ['C', '乙', '3']]) await add('採購', { 品名, 廠商, 廠商電話 }, cookie.lcreate)
+  await ok('POST', url('tables', '採購', 'fields'), { name: '薪等', kind: 'link', linkTable: '薪資' })
+  const form = { intro: '', fields: ['品名', '薪等', '廠商電話'], required: ['薪等', '廠商電話'] }
+  const shared = await ok('POST', url('tables', '採購', 'views'), { kind: 'form', name: '填單', config: { ...config, form } })
+  await ok('POST', url('tables', '採購', 'views'), { kind: 'grid', name: '密畫面', mine: true, config: { ...config, form: { ...form, intro: '密說明' } } })
+  const done = await send('POST', url('tables', '採購', 'split'), { by: '廠商', fields: ['廠商電話'], name: '廠商表' }, cookie.lcreate)
+  expect(done.status).toBe(200)
+  expect(done.text).not.toMatch(/密|薪/)
+  const { back } = JSON.parse(done.text)
+  expect(back.forms).toEqual([{ view: shared.id, form: { intro: '', fields: ['品名', '廠商電話'], required: ['廠商電話'] } }])
+  expect((await send('POST', url('tables', '採購', 'split', 'undo'), { ...back, fields: back.fields.map((f: object) => ({ ...f, type: '沒有這種' })) }, cookie.lcreate)).status).toBe(400)
+  await ok('POST', url('tables', '採購', 'split', 'undo'), back, cookie.lcreate)
+  const saved = (await ok<DatabaseContents>('GET', url('tables'))).tables.find((t) => t.name === '採購')!.views.find((v) => v.id === shared.id)!.config.form!
+  expect([saved.fields.toSorted(), saved.required.toSorted()]).toEqual([form.fields.toSorted(), form.required.toSorted()])
 }, 60_000)
 
 test('改回自己打字時，帶出來的欄位不會把藏起來的表格內容寫成文字', async () => {
