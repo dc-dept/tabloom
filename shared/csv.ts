@@ -31,7 +31,7 @@ export function parseCsv(input: string, fixed?: string): string[][] {
   const rows: string[][] = []
   let row: string[] = []
   let cell = ''
-  let quoted = false
+  let quoted = false, opened = 0
   const endRow = () => {
     row.push(cell)
     cell = ''
@@ -45,12 +45,14 @@ export function parseCsv(input: string, fixed?: string): string[][] {
       if (ch !== '"') cell += ch
       else if (text[i + 1] === '"') { cell += '"'; i++ }
       else quoted = false
-    } else if (ch === '"' && cell === '') quoted = true
+    } else if (ch === '"' && cell === '') { quoted = true; opened = i }
     else if (ch === delimiter) { row.push(cell); cell = '' }
     else if (ch === '\n') endRow()
     else if (ch === '\r') { if (text[i + 1] !== '\n') endRow() }
     else cell += ch
   }
+  // 引號忘了關：後面整份會變成一格，所以不當成引號。
+  if (quoted && cell.includes('\n')) return parseCsv(text.slice(0, opened) + text.slice(opened + 1), delimiter).filter((r) => fixed || r.some((c) => c.trim() !== ''))
   if (cell !== '' || row.length) endRow()
   return rows
 }

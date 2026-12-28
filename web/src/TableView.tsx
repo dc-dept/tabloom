@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { fillYears } from '../../shared/match.ts'
 import { MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined, UNIT_WORD } from './Advice.tsx'
 import { ViewTabs } from './ViewTabs.tsx'
@@ -533,10 +534,11 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     if (!columns.length || !rows.length) return setError('這裡不能貼上，請選擇可以修改的欄位。')
     if (rows.length > 1000) return setError(`一次最多貼上 1,000 列，這裡有 ${rows.length.toLocaleString()} 列。請改用「匯入 Excel 或 CSV」。`)
     const ids = page!.rows.slice(r, r + rows.length).map((x) => x.id!)
-    api.paste(table.name, columns.map(({ f }) => f.name), ids, rows.map((x) => columns.map(({ i }) => x[i] ?? ''))).then((result) => {
+    const { rows: written, notes: dated } = fillYears(rows.map((x) => columns.map(({ i }) => x[i] ?? '')), columns.map(({ f }) => f))
+    api.paste(table.name, columns.map(({ f }) => f.name), ids, written).then((result) => {
       history.record(result.undo)
       const added = result.undo?.remove?.length ?? 0
-      say([added && `新增了 ${added} 筆`, ids.length && `修改了 ${ids.length} 筆`].filter(Boolean).join('，') || '沒有可以貼上的內容')
+      say([added && `新增了 ${added} 筆`, ids.length && `修改了 ${ids.length} 筆`, ...dated.map((n) => n.text.replace(/。$/, ''))].filter(Boolean).join('，') || '沒有可以貼上的內容')
       const can = result.newNames.filter((n) => n.canAdd)
       if (can.length) {
         const to = [...new Set(can.map((n) => `「${n.table}」`))].join('、')

@@ -1,5 +1,6 @@
 // 打開使用者選的檔案：Excel 或 CSV，回傳每一張工作表。前後端都能用。
 import { parseCsvLines } from './csv.ts'
+import { mendCsv } from './mend.ts'
 import { openOds } from './ods.ts'
 import { tidy, type Grid, type Note } from './tidy.ts'
 import { openExcelXml, openHtml } from './webpage.ts'
@@ -34,7 +35,8 @@ export async function openBook(bytes: Uint8Array<ArrayBuffer>, name: string): Pr
   // 有些系統下載的 .xls 其實是網頁，或是 Excel 2003 的 XML。
   if (/^\uFEFF?\s*<\?xml[\s\S]{0,2000}urn:schemas-microsoft-com:office:spreadsheet/i.test(text)) return openExcelXml(text)
   if (/^\uFEFF?\s*<(!doctype|!--|html|\?xml|head|meta|table|style|div)\b/i.test(text)) return openHtml(text, name)
-  return [{ name, read: async () => ({ ...toGrid(parseCsvLines(text)), uncalculated: 0 }) }]
+  const { rows, told } = mendCsv(parseCsvLines(text))
+  return [{ name, read: async () => ({ ...toGrid(rows), told, uncalculated: 0 }) }]
 }
 
 /** 第一張像表格的工作表；只有一欄的常是說明，藏起來的常是舊資料，沒有別張時才用。 */
