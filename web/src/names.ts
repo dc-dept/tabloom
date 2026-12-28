@@ -2,6 +2,8 @@ import type { Field, Rollup, Table } from '../../shared/types.ts'
 
 // 從欄位名稱猜用途，只用來先選好預設值與給建議，猜錯了使用者可以改。
 export const STARTS = /開始|起|借出|到職|進場|start|from/i
+/** 填了才算結束，不會事先知道的日期。 */
+export const RETURN = /歸還|還回|退房|退還|離場|實際/
 export const ENDS = /結束|完成|完工|歸還|截止|到期|預計|迄|離場|end|due|until/i
 export const PICTURES = /圖片|圖檔|^圖$|照片|相片|封面|image|photo|picture/i
 /** 同一個人、同一間會議室的事，時間才會撞在一起。 */

@@ -3,6 +3,7 @@ import { canBePeriod, canBeResource, canBeUnique, OPS, ruleText, type Field, typ
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
+import { RETURN } from './names.ts'
 import { Dialog } from './ui.tsx'
 
 interface Props {
@@ -17,8 +18,6 @@ interface Props {
   onShow: (rows: Row[], sortBy: string[], kind: NewRule['kind']) => void
 }
 
-/** 填了才算結束，不會事先知道的日期。 */
-const RETURN = /歸還|還回|退房|退還|離場|實際/
 const END = /結束|截止|歸還|退房|完成|迄|訖|到期|止$/
 
 /** 猜最可能的開始與結束，通常不必再選。 */

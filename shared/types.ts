@@ -771,6 +771,8 @@ export interface ConnectPreview {
   canAdd: boolean
   /** 對方現有而且不重複的名稱，用來指出寫法不同的其實是哪一筆；太多時是空的。 */
   names: { id: string; name: string }[]
+  /** 兩邊都有的欄位（例如部門），自己填的和對方的有幾筆不一樣。 */
+  twins: { field: string; differ: number; samples: { name: string; mine: string; theirs: string | null }[] }[]
 }
 /** 這一欄打的內容，大多已經在另一張表裡；values 是不同的內容有幾個。 */
 export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string; /** 一格裡寫了好幾個。 */ many?: boolean }

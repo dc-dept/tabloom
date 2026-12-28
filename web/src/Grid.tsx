@@ -1,12 +1,14 @@
 import type { Gain } from './gains.ts'
 import { canReplace } from './ReplaceDialog.tsx'
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { RETURN, STARTS } from './names.ts'
+import { clock } from './api.ts'
 import { track } from './track.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { linkTo } from './place.ts'
@@ -211,6 +213,8 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     return () => { box.removeEventListener('scroll', count); box.removeEventListener('scrollend', align) }
   }, [])
 
+  /** 借出去、還沒還的，按一下就填今天。 */
+  const back = useMemo(() => { const days = table.fields.filter((f) => f.kind === 'date' && !f.readonly), end = days.find((f) => RETURN.test(f.name)), start = days.find((f) => f !== end && STARTS.test(f.name)); return end && start ? { start, end } : null }, [table])
   const save = (at: Pos, row: Row | undefined, value: CellValue, label?: string | null) => {
     const field = fields[at.c]
     if (field && (row?.values[field.name] ?? null) !== (value === '' && !row ? null : value)) onSave(row, field, value, label)
@@ -495,9 +499,10 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
               </div>
             ) : (
               <>
-                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
+                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
                 {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
+                {row && editable && back && f === back.end && !row.values[f.name] && row.values[back.start.name] && String(row.values[back.start.name]) <= clock().today && <button type="button" className="link" tabIndex={-1} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSave(row, f, clock().today) }}>{/歸還/.test(f.name) ? '今天歸還' : '今天'}</button>}
                 {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}

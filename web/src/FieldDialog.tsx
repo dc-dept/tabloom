@@ -104,7 +104,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const picked = source && shown === untouched && named === source ? [name.trim()] : shown
   // 這張表自己也有同樣名稱的欄位，例如以前手打的部門；帶出來以後就有兩欄。
   const twins = connectable && kind === 'link' ? table.fields.filter((f) => f !== field && !f.primaryKey && !f.readonly && !isBorrowed(f) && shown.includes(f.name)) : []
-  const [replace, setReplace] = useState(false)
+  const [chose, setReplace] = useState<boolean | null>(null)
   const [preview, setPreview] = useState<ConvertPreview | null>(null)
   const [deleting, setDeleting] = useState(!!remove)
   /** 看不懂的原文另外留一欄，按錯了還找得回來。 */
@@ -140,6 +140,10 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const found = matched && { ...matched, found: matched.found + joinedRows, missing: { rows: matched.missing.rows - joinedRows, values: matched.missing.values - joined.length, samples: left } }
   const add = !!found?.canAdd && found.missing.rows > 0 && adding !== false
   const lost = found ? found.ambiguous.rows + (add ? 0 : found.missing.rows) : 0
+  const differ = matched?.twins.filter((t) => t.differ && twins.some((f) => f.name === t.field)) ?? []
+  const changed = differ.reduce((n, t) => n + t.differ, 0), shownDiffer = differ.reduce((n, t) => n + t.samples.length, 0)
+  // 兩邊都一樣時，換掉不會少東西。
+  const replace = chose ?? (!!matched && matched.twins.length > 0 && !differ.length)
   // 文字轉單選時選項由現有資料產生，不需要先輸入。
   const releasing = converting && fromList && kind === 'text'
   const showOptions = (kind === 'select' || kind === 'multi') && !field?.fixedOptions && !converting
@@ -298,10 +302,12 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
         {showable.length > 0 && <ShowFields from={linkTable} fields={showable} value={shown} onChange={setShown} />}
         {twins.length > 0 && (
           <fieldset className="fill-choice"><legend>這張表原本自己填的{twins.map((f) => `「${f.name}」`).join('、')}怎麼辦？</legend>
-            <label className="toggle"><input type="radio" checked={!replace} onChange={() => setReplace(false)} /><span>先留著<span className="hint">會有兩欄，確認沒問題再刪掉</span></span></label>
-            <label className="toggle"><input type="radio" checked={replace} onChange={() => setReplace(true)} /><span>換成帶出來的<span className="hint">原本填的會刪掉，不能復原</span></span></label>
+            <label className="toggle"><input type="radio" checked={replace} onChange={() => setReplace(true)} /><span>換成「{linkTable}」的，以後自動跟著變<span className="hint">{differ.length ? `會改掉 ${changed.toLocaleString()} 筆，原本填的不能復原` : '兩邊寫的都一樣，不會少掉內容'}</span></span></label>
+            <label className="toggle"><input type="radio" checked={!replace} onChange={() => setReplace(false)} /><span>先留著<span className="hint">會有兩欄，之後再自己刪掉</span></span></label>
+            {differ.length > 0 && <ul className="differ">{differ.flatMap((t) => t.samples.slice(0, 5).map((s, i) => <li key={`${t.field}${i}`}>{s.name}：<del>{s.mine}</del> → <strong>{s.theirs ?? '（空白）'}</strong></li>))}{changed > shownDiffer && <li className="hint">還有 {(changed - shownDiffer).toLocaleString()} 筆</li>}</ul>}
           </fieldset>
         )}
+        {connecting && linkTable && <After to={linkTable} />}
         {kind === 'lookup' && <ShowFields from={source!.link.linkTable!} fields={source!.fields} value={picked} onChange={setShown} />}
         {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
         {showOptions && !together && <OptionsEditor options={options} onChange={setOptions} />}
@@ -386,14 +392,20 @@ function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, 
           <strong>有 {ambiguous.rows.toLocaleString()} 筆不知道是哪一筆，會變成空白：</strong>「{to}」裡有好幾筆都叫{ambiguous.samples.map((s) => `「${s}」`).join('、')}。
         </div>
       )}
-      <ul className="hint split-notes">
-        <li>後悔的話，按這一欄的名稱，選「改回自己打字」就好，內容都會留著。</li>
-        <li>這個欄位以前的修改紀錄不再顯示。</li>
-        <li>沒有權限看「{to}」的同事，這一欄也會看不到內容。</li>
-      </ul>
     </>
   )
 }
+
+/** 改成用挑的以後會怎樣，想知道的人再打開。 */
+const After = ({ to }: { to: string }) => (
+  <details className="hint"><summary>想改回來時、誰看得到</summary>
+    <ul className="split-notes">
+      <li>按這一欄的名稱，選「改回自己打字」就好，內容都會留著。</li>
+      <li>沒有權限看「{to}」的同事，這一欄也會看不到內容。</li>
+      <li>這個欄位以前的修改紀錄不再顯示。</li>
+    </ul>
+  </details>
+)
 
 /** 連結本身已經顯示對方的名稱，不必再帶一次。 */
 const showableIn = (from: Table) => from.fields.filter((f) => canLookUp(f) && f.name !== from.labelField)
