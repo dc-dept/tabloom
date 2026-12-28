@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
+  Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 import { Unreachable } from './unsaved.ts'
@@ -151,6 +151,7 @@ export const databaseApi = (db: string) => {
     connect: (table: string, field: string, body: { to: string; add: boolean; acceptLoss: number; same: SameAs[]; many: boolean }) => request('POST', at('tables', table, 'fields', field, 'connect'), body),
     disconnect: (table: string, field: string) => request('POST', at('tables', table, 'fields', field, 'disconnect')),
     advice: (table: string) => request<Advice[]>('GET', at('tables', table, 'advice')),
+    fresh: (tables: string[]) => request<Freshness>('GET', at('fresh') + `?${tables.map((t) => `table=${encodeURIComponent(t)}`).join('&')}`),
     splits: () => request<SplitSuggestion[]>('GET', at('splits')),
     previewSplit: (table: string, split: Split, signal?: AbortSignal) => request<SplitPreview>('POST', at('tables', table, 'split', 'preview'), split, signal),
     split: (table: string, split: Split & { name: string; acceptLoss: number }) => request<{ name: string }>('POST', at('tables', table, 'split'), split),

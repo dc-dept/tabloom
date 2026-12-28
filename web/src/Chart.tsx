@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canChartTotal, canGroup, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Every, type Field, type Filter, type RollupOp, type Table } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
 import { useApi } from './api.ts'
 import { display, groupText, noStars, optionHue, rowTitle, toLocalInput, totalLabel } from './format.ts'
-import { useRows, type LayoutProps } from './layout.ts'
+import { Again, useRows, type LayoutProps } from './layout.ts'
 import { happened, PLANNED } from './names.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
@@ -150,6 +150,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const [all, setAll] = useState(false)
   // 分段的圖看不出每一段多少，直接把數字列在下面。
   const [wantNumbers, setNumbers] = useState<boolean | null>(null)
+  const again = useContext(Again)
   const [picked, setPicked] = useState<{ name: string; picks: ChartPick[]; /** 圖上只算了填齊的，列出來的也一樣。 */ even?: boolean } | null>(null)
   const { match, filters } = query.config
   const { shape: _, flip: __, ...asked } = chart
@@ -163,7 +164,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
       ([[d, ...more], even]) => { setData({ key, by, data: d!, more, even }); setError('') },
       (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
-  }, [api, table, key, query.version])
+  }, [api, table, key, query.version, again])
   // 換了分類方式，原本選的那一塊就不在了。
   useEffect(() => { setPicked(null); setAll(false) }, [by.name, chart.split, every, editing])
 
@@ -197,7 +198,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
     const edge = (desc: boolean) => api.query(table.name, { match, filters: [...q.condition.filters, { field: when.name, op: 'notEmpty' }, ...(left ? filledIn([measured!, ...others].map((f) => f.name)) : [])], sorts: [{ field: when.name, desc }], search: q.search, offset: 0, limit: 1 }, abort.signal).then(({ rows: [r] }) => r?.values[when.name])
     Promise.all([edge(false), edge(true)]).then(([a, b]) => setPeriod(typeof a === 'string' && typeof b === 'string' ? { key, text: `（${[a, b].map((d) => dateText(when.kind === 'date' ? d : toLocalInput(d).slice(0, 10))).join(' 到 ')}）` } : null), () => {})
     return () => abort.abort()
-  }, [api, table, key, query.version, left > 0])
+  }, [api, table, key, query.version, left > 0, again])
   const spans = dated && !years ? slots.filter((s) => s.key !== null) : []
   const range = spans.length > 1 ? `（${spans[0]!.name} 到 ${spans.at(-1)!.name}）` : period?.key === key ? period.text : ''
   // 依時間排的留最近的，其他的留前面的。
