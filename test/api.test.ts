@@ -1864,3 +1864,81 @@ test('拆開後會壞掉或露出內容時先擋下，全部不動', async () =>
   expect(mine).toEqual(['借用', '設備'])
   for (const { id } of Object.values(people)) await ok('DELETE', url('members', id))
 })
+
+test('把打字的欄位改成從已經有的表挑選：先說明對不到哪些，可以順便加過去', async () => {
+  await table('客戶', { name: '電話', kind: 'text' })
+  for (const [名稱, 電話] of [['山海', '02-1'], ['日日', '02-2'], ['同名', '1'], ['同名', '2']]) await add('客戶', { 名稱, 電話 })
+  await table('訂單', { name: '客戶', kind: 'text' }, { name: '金額', kind: 'number' })
+  for (const 客戶 of ['山海', ' 山海 ', '日日', '新的A', '新的a', '同名', null, '  ']) await add('訂單', { 名稱: '單', 客戶, 金額: 1 })
+  await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶', desc: false }], hidden: [] } })
+  const at = (...more: string[]) => url('tables', '訂單', 'fields', '客戶', 'connect', ...more)
+  expect(await ok('POST', at('preview'), { to: '客戶' })).toEqual({
+    label: '名稱', found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, canAdd: true,
+    names: [{ id: expect.any(String), name: '山海' }, { id: expect.any(String), name: '日日' }].sort((a, b) => (a.name < b.name ? -1 : 1)) })
+  expect((await send('POST', at(), { to: '客戶' })).body.error).toContain('3 筆對不到')
+  expect((await send('POST', at(), { to: '客戶', add: true })).body.error).toContain('1 筆對不到')
+  expect((await query('客戶')).total).toBe(4)
+  await ok('POST', at(), { to: '客戶', add: true, acceptLoss: 1 })
+
+  const t = await meta('訂單')
+  expect(t.fields.find((f) => f.name === '客戶')).toMatchObject({ kind: 'link', linkTable: '客戶' })
+  expect(t.layout.order).toEqual(['id', '名稱', '客戶', '金額'])
+  expect((await query('訂單')).rows.map((r) => r.labels['客戶'] ?? null)).toEqual(['山海', '山海', '日日', '新的A', '新的A', null, null, null])
+  expect((await query('客戶')).rows.map((r) => r.values['名稱'])).toEqual(['山海', '日日', '同名', '同名', '新的A'])
+  // 用名稱篩選的檢視照樣能用。
+  expect(t.views[0]!.config).toMatchObject({ filters: [{ field: '客戶', op: 'is', value: '山海' }], sorts: [{ field: '客戶' }] })
+  expect((await query('訂單', { filters: t.views[0]!.config.filters })).total).toBe(2)
+  await ok('PUT', url('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話'] })
+  expect((await query('訂單')).rows[0]!.values['電話']).toBe('02-1')
+})
+
+test('改成連結：保留必填與對方主鍵的型別；會壞掉、看不到或加不進去時先擋下', async () => {
+  await pool.query(`set search_path to ${SCHEMA};
+    create table rooms (code uuid primary key default gen_random_uuid(), name varchar(20) not null unique, floor int not null);
+    insert into rooms (name, floor) values ('A1', 1), ('B2', 2);
+    create table loans (id int primary key, room text not null, state text check (state <> 'x'), n int);
+    insert into loans values (1, 'a1', 'ok', 1), (2, 'B2', 'ok', 2); reset search_path`)
+  const connect = async (field: string, body: object = {}, cookie = owner, from = 'loans') => (await send('POST', url('tables', from, 'fields', field, 'connect'), { to: 'rooms', ...body }, cookie)).body.error
+  expect(await connect('n')).toContain('不能改成連結')
+  expect(await connect('state', { acceptLoss: 9 })).toContain('限制條件')
+  expect(await connect('room', { to: 'loans' })).toContain('自己')
+  // 對方還有其他一定要填的欄位。
+  expect(await connect('room', { add: true })).toContain('不能自動加')
+  const board = await ok('POST', url('tables', 'loans', 'views'), { kind: 'form', name: '填單', config: { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '', fields: ['room'], required: ['room'] } } })
+  expect(await connect('room')).toBeUndefined()
+  const loans = await meta('loans')
+  expect(loans.fields.find((f) => f.name === 'room')).toMatchObject({ kind: 'link', pgType: 'uuid', required: true })
+  expect(loans.views.find((v) => v.id === board.id)!.config.form).toEqual({ intro: '', fields: ['room'], required: ['room'] })
+  expect((await query('loans')).rows.map((r) => r.labels['room'])).toEqual(['A1', 'B2'])
+  const a1 = (await query('rooms')).rows.find((r) => r.values['name'] === 'A1')!
+  expect((await send('POST', url('tables', 'rooms', 'changes'), { remove: [a1.id] })).status).toBe(409)
+
+  // 能建立新表的同事可以改自己的表，但不能藉此看到或加進自己碰不到的資料。
+  const sue = await signUp('sue@example.com')
+  await ok('POST', url('members'), { email: 'sue@example.com', access: 'create' })
+  const id = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'sue@example.com').userId
+  await ok('POST', url('tables'), { name: '借用', fields: [{ name: '房間', kind: 'text' }] }, sue)
+  await ok('POST', url('tables', '借用', 'rows'), { values: { 房間: 'B2' } }, sue)
+  await ok('PUT', url('members', id, 'limits', 'rooms'), { match: 'all', filters: [{ field: 'name', op: 'is', value: 'A1' }] })
+  expect(await connect('房間', { acceptLoss: 9 }, sue, '借用')).toContain('部分資料')
+  await ok('PUT', url('members', id, 'limits', 'rooms'), { match: 'all', filters: [], hidden: true })
+  expect(await connect('房間', { acceptLoss: 9 }, sue, '借用')).toBeTruthy()
+  expect(await connect('state', { acceptLoss: 9 }, sue)).toContain('只有建立這張表的人')
+  await ok('PUT', url('members', id, 'limits', 'rooms'), { match: 'all', filters: [] })
+  expect(await connect('房間', {}, sue, '借用')).toBeUndefined()
+  await ok('DELETE', url('members', id))
+})
+
+test('改成連結時，寫法不同的可以指出是哪一筆，選項與長度的限制不影響', async () => {
+  await table('客戶')
+  const ids = [(await add('客戶', { 名稱: '山海精機股份有限公司' })).id!, (await add('客戶', { 名稱: '日日' })).id!]
+  await pool.query(`set search_path to ${SCHEMA}; create type c as enum ('山海', '日日', '別家'); create table q (id int primary key, a c default '山海', b varchar(4));
+    insert into q values (1, '山海', '山海'), (2, '日日', '日日'), (3, '別家', '山海 '), (4, '山海', null); reset search_path`)
+  const connect = (field: string, body: object) => send('POST', url('tables', 'q', 'fields', field, 'connect'), { to: '客戶', ...body })
+  const same = [{ value: '山海', id: ids[0]! }]
+  expect((await connect('a', { same })).body.error).toContain('1 筆對不到')
+  expect((await connect('b', { same: [{ value: '山海', id: '999' }] })).status).toBe(409)
+  expect((await connect('a', { same, acceptLoss: 1 })).status).toBe(200)
+  expect((await connect('b', { same })).status).toBe(200)
+  expect((await query('q')).rows.map((r) => [r.values['a'], r.values['b']])).toEqual([[ids[0], ids[0]], [ids[1], ids[1]], [null, ids[0]], [ids[0], null]])
+})
