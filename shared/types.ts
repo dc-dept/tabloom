@@ -435,6 +435,8 @@ export interface Row {
 export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
 /** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
 export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; via: string | null; latest: boolean }
+/** 整張表最近新增、現在還在的一筆。 */
+export interface TableAdd { id: string; row: string; name: string | null; at: string; by: string; via: string | null }
 /** via 是透過哪一把金鑰改的，本人自己改的是 null。 */
 export interface HistoryEntry { id: string; at: string; by: string; via: string | null; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
@@ -712,7 +714,13 @@ export interface ImportResult {
 /** 一次最多可以修改或復原的筆數。 */
 export const MAX_CHANGES = 5000
 
-export interface ConvertPreview { total: number; failing: number; samples: string[] }
+export interface ConvertPreview {
+  total: number; failing: number; samples: string[]
+  /** 換了寫法的例子：114/3/1 讀成 2025-03-01。 */
+  read?: { from: string; to: string }[]
+  /** 會拿掉的單位，以及因為單位或時間而少掉一點內容的筆數。 */
+  units?: string[]; trimmed?: number
+}
 
 /** 可以改成從另一張表挑選的欄位。 */
 export const canConnect = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && !f.cell && ['text', 'select'].includes(f.kind)

@@ -102,6 +102,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .only-me { margin-left: 5px; font-size: 11px; font-weight: 400; }
 .recent-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .recent-tools select { width: auto; }
+.recent-tools:empty { display: none; }
 .recent { margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; }
 .recent li { padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .recent .toggle { align-items: baseline; }
@@ -1194,6 +1195,12 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .preview { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; } .preview > .hint { margin: 0 0 8px; }
 .dialog .actions.stay { position: sticky; bottom: 0; margin: 0 -20px -20px; padding: 12px 20px 16px; background: var(--bg); border-top: 1px solid var(--line); }
 .setup[open] { gap: 14px; }
+.setup[open] > :not([hidden]) + * { margin-top: 14px; }
+/* 欄位很多時自己左右捲，不把視窗撐寬。 */
+.read-preview { contain: inline-size; }
+.read-preview .paste-table { margin-top: 6px; max-height: 320px; overflow: auto; font-size: 13px; }
+.read-preview tbody th { color: var(--muted); font-weight: 400; }
+.read-preview .between { color: var(--muted); }
 
 /* iPhone 點進小於 16px 的輸入框時會把整頁放大，填完也不會縮回來。只有 iOS 認得這個條件。 */
 @supports (-webkit-touch-callout: none) {

@@ -1154,6 +1154,16 @@ test('AI 改資料時，開著的表自己更新並能復原；等確認的在�
     await page.getByRole('button', { name: '新增這 21 筆' }).click()
     await page.getByText('已寫入 21 筆').waitFor()
     await page.getByText('共 25 筆').waitFor()
+    // 「最近改了什麼」把同一次新增的放在一起，點名稱就打開那一筆。
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText('最近改了什麼', { exact: true }).click()
+    const added = page.locator('.recent li').filter({ hasText: '新增了 21 筆' })
+    await added.getByText('透過「我的助理」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ai-recent.png` })
+    await added.getByRole('button', { name: '列出全部' }).click()
+    await added.getByRole('link', { name: '很多 7', exact: true }).click()
+    await page.locator('.panel').getByText('很多 7').first().waitFor()
+    await page.locator('.panel').getByRole('button', { name: '關閉' }).first().click()
     await world.call('POST', '/tables', { name: 'AI 建的表', fields: [{ name: '項目', kind: 'text' }] }, token)
     await page.locator('.sidebar').getByText('AI 建的表', { exact: true }).waitFor()
   } finally {
