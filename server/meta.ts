@@ -1,4 +1,4 @@
-import { emptyConfig, OPS, type Arrangement, type FieldKind, type Formula, type Lookup, type Rollup, type RowLimit, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
@@ -147,6 +147,12 @@ export class Meta {
       order: c.order && names(c.order),
       widths: keys(c.widths),
       totals: keys(c.totals),
+      looks: keys(c.looks),
+      marks: c.marks && swap(c.marks),
+      chart: c.chart && {
+        ...c.chart, split: c.chart.split === from ? to ?? undefined : c.chart.split,
+        total: c.chart.total?.field !== from ? c.chart.total : to === null ? undefined : { ...c.chart.total, field: to },
+      },
       form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
     }))
     // 算式用到的欄位要先改掉算式才能刪除，所以這裡只會是改名。
@@ -166,9 +172,14 @@ export class Meta {
     await this.#eachView(table, (c) => (c.form ? { ...c, form: { ...c.form, fields: names(c.form.fields), required: names(c.form.required) } } : c))
   }
 
-  /** 換了類型之後，舊的篩選條件多半不再適用，直接移除。 */
+  /** 換了類型之後，舊的篩選條件、顯示方式與上色多半不再適用，直接移除。 */
   async dropFilters(table: string, field: string) {
-    await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field)))
+    await this.#eachView(table, (c) => ({
+      ...withFilters(c, c.filters.filter((f) => f.field !== field)),
+      looks: c.looks && Object.fromEntries(Object.entries(c.looks).filter(([f]) => f !== field)),
+      marks: c.marks?.filter((m) => m.field !== field),
+      chart: c.chart?.total?.field === field ? { ...c.chart, total: undefined } : c.chart,
+    }))
   }
 
   /** 文字改成連結之後，名稱的比對仍然適用，只移除連結沒有的條件。 */
@@ -187,11 +198,45 @@ export class Meta {
     return rows[0]!
   }
 
+  /** 選項改名後，顏色與上色的條件跟著改。 */
+  async renameOptions(table: string, field: string, names: Map<string, string>) {
+    const to = (o: string) => names.get(o) ?? o
+    await this.#eachView(table, (c) => {
+      const colors = c.looks?.[field]?.colors
+      return {
+        ...c,
+        looks: colors ? { ...c.looks, [field]: { ...c.looks![field], colors: Object.fromEntries(Object.entries(colors).map(([o, i]) => [to(o), i])) } } : c.looks,
+        marks: c.marks?.map((m) => (m.field === field && m.value !== undefined ? { ...m, value: m.op === 'oneOf' ? m.value.split('、').map(to).join('、') : to(m.value) } : m)),
+      }
+    })
+  }
+
+  /** 欄位的顯示方式；沒有特別設定就不留。 */
+  async saveLook(table: string, field: string, look: Look) {
+    const looks = (await this.#base(table))?.looks
+    const { [field]: _, ...rest } = looks ?? {}
+    await this.#saveBase(table, { looks: Object.keys(look).length ? { ...rest, [field]: look } : rest })
+  }
+
+  /** 看不到的欄位的條件照舊，因為設定的人不知道它們存在。 */
+  async saveMarks(table: string, marks: Mark[], seen: (field: string) => boolean) {
+    await this.#saveBase(table, { marks: [...marks, ...((await this.#base(table))?.marks ?? []).filter((m) => !seen(m.field))] })
+  }
+
+  async #base(table: string) {
+    return (await this.views(table)).find((v) => v.kind === 'base')?.config
+  }
+
   async saveLayout(table: string, layout: Arrangement) {
+    await this.#saveBase(table, layout)
+  }
+
+  /** 只換掉給的部分，欄寬、顯示方式與上色才不會互相蓋掉。 */
+  async #saveBase(table: string, part: Partial<ViewConfig>) {
     await this.#db.query(
       `insert into tabloom.views (database_id, table_name, kind, name, config) values ($1, $2, 'base', '', $3)
-       on conflict (database_id, table_name) where kind = 'base' do update set config = excluded.config`,
-      [this.#database, table, { ...emptyConfig(), ...layout }])
+       on conflict (database_id, table_name) where kind = 'base' do update set config = views.config || $4`,
+      [this.#database, table, { ...emptyConfig(), ...part }, part])
   }
 
   async updateView(id: string, { name, config }: { name?: string; config?: ViewConfig }): Promise<View | undefined> {

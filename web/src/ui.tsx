@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import type { CellValue, Field } from '../../shared/types.ts'
+import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
 import { linkOf, optionHue, personName } from './format.ts'
 
 export function Dialog({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
@@ -69,8 +69,9 @@ export function Found({ text, terms }: { text: string; terms: string[] }) {
   return text.split(pattern).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
 }
 
-export const Chip = ({ field, value, terms = [] }: { field: Field; value: string; terms?: string[] }) =>
-  <span className="chip" data-hue={optionHue(field, value)} title={value}><Found text={field.kind === 'person' ? personName(field, value) : value} terms={terms} /></span>
+/** 選過的顏色畫成實心，才會和預設的淡色分得出來。 */
+export const Chip = ({ field, value, terms = [], mark }: { field: Field; value: string; terms?: string[]; /** 依條件上的顏色，優先於選項的顏色。 */ mark?: number }) =>
+  <span className="chip" data-hue={mark ?? optionHue(field, value)} data-strong={mark !== undefined || field.look?.colors?.[value] !== undefined || undefined} title={value}><Found text={field.kind === 'person' ? personName(field, value) : value} terms={terms} /></span>
 
 /** 網址、Email 與電話旁邊的按鈕；沒有可以打開的內容時不顯示。 */
 export function OpenLink({ field, value }: { field: Field; value: CellValue | undefined }) {
@@ -90,3 +91,11 @@ export const Logo = () => (
     <path className="warp" d="M7 2v8m0 8v4M17 2v4m0 8v8" /><path className="weft" d="M2 7h2m6 0h12M2 17h12m6 0h2" />
   </svg>
 )
+
+const VIEW_ICONS: Record<ViewKind, string> = {
+  grid: 'M2 3h12v10H2zM2 6.5h12M6.5 3v10', kanban: 'M2 3h3v10H2zM6.5 3h3v6h-3zM11 3h3v8h-3z', calendar: 'M2 4h12v9H2zM2 7h12M5 2v3M11 2v3',
+  chart: 'M3 13V8M8 13V3M13 13V6', form: 'M3 2h10v12H3zM5.5 5.5h5M5.5 8.5h5M5.5 11.5h3',
+}
+/** 從分頁就看得出點進去是圖表、日曆還是表格。 */
+export const ViewIcon = ({ kind }: { kind: ViewKind }) =>
+  <svg className="view-icon" data-kind={kind} width="14" height="14" viewBox="0 0 16 16" aria-hidden><path d={VIEW_ICONS[kind]} /></svg>

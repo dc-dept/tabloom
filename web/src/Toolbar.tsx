@@ -25,6 +25,8 @@ interface Props {
   onPrint: (() => void) | null
   /** 只能看的人不能設定大家共用的提醒。 */
   onRemind: (() => void) | null
+  /** 依條件上色，同樣是大家共用的。 */
+  onMark: (() => void) | null
   /** 只能看的人沒有東西可以復原。 */
   editable: boolean
   /** 不能新增，或畫面上已經有別的入口時是 null。 */
@@ -34,7 +36,7 @@ interface Props {
   onStep: (step: () => Promise<ChangeResult | null>) => void
 }
 
-export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, onPrint, onRemind, editable }: Props) {
+export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, onPrint, onRemind, onMark, editable }: Props) {
   const phone = usePhone()
   const close = () => setOpen(null)
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
@@ -70,7 +72,7 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
           </Popover>
         )}
       </div>
-      <div className="anchor">
+      {!layout?.summary && <div className="anchor">
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (
           <Popover stay onClose={close}>
@@ -90,7 +92,7 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
             {sorts.length > 0 && unsorted.length > 0 && <button className="link" onClick={() => set({ sorts: [...sorts, { field: unsorted[0]!.name, desc: false }] })}>＋ 再加一個排序</button>}
           </Popover>
         )}
-      </div>
+      </div>}
       {!layout && (
         <div className="anchor">
           {button('group', '分組', (config.group ? 1 : 0) + (config.subgroup ? 1 : 0))}
@@ -123,7 +125,7 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
           )}
         </div>
       )}
-      <div className="anchor">
+      {!layout?.summary && <div className="anchor">
         {button('hide', '隱藏欄位', hidden.length)}
         {open === 'hide' && (
           <Popover stay onClose={close}>
@@ -137,7 +139,8 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
             ))}
           </Popover>
         )}
-      </div>
+      </div>}
+      {onMark && !layout?.summary && <div className="anchor"><button className="tool" data-guide="mark" title="例如過期的標成紅色" onClick={onMark}>上色</button></div>}
       {onRemind && <div className="anchor"><button className="tool" data-guide="remind" onClick={onRemind}>提醒</button></div>}
       <div className="steps">
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>

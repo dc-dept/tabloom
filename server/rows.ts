@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { OPS, opNeedsValue, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type Clock, type Field, type Filter, type Group, type GroupPath, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -83,6 +83,11 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
     const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }
     const after = `(${params.add(today)}::date + ${params.add(value)}::int + 1)`
     return f.kind === 'date' ? `${col} < ${after}` : `${col} < ${after}::timestamp at time zone ${params.add(timeZone)}`
+  }
+  if (filter.op === 'past') {
+    const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }
+    const start = `${params.add(today)}::date`
+    return f.kind === 'date' ? `${col} < ${start}` : `${col} < ${start}::timestamp at time zone ${params.add(timeZone)}`
   }
   const param = () => params.add(value) + (cast ? `::${cast}` : '')
 
@@ -178,6 +183,8 @@ export interface RowQuery {
   search: string
   /** 版面自己的條件，例如看板的某一欄；一定要符合，不受 match 影響。 */
   within?: Filter[]
+  /** 圖上某一塊的資料。 */
+  picks?: ChartPick[]
   group?: string
   subgroup?: string
   folded?: boolean
@@ -195,6 +202,7 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   const params = new Params()
   const conditions = q.filters.map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   const where = (q.within ?? []).map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
+  for (const p of q.picks ?? []) where.push(`${chartKey(cat, table, cat.field(table, p.field), p.every, params, viewer)} is not distinct from ${params.add(p.key)}`)
   if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
   const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
   for (const term of searchTerms(q.search)) {
@@ -293,6 +301,66 @@ async function listGroups(db: Db, cat: Catalog, table: Table, q: RowQuery, viewe
   })
   const [items, before, until] = rows.length ? rows[0]!.slice(2 * n + 3).map(Number) as [number, number, number] : [0, 0, 0]
   return { groups, items, first: q.offset - before, count: rows.length ? q.limit - (until - before) : 0, isOpen }
+}
+
+/** 圖表分組的依據；日期換成那一段時間的第一天。 */
+function chartKey(cat: Catalog, table: Table, f: Field, every: Every | undefined, params: Params, viewer: Viewer) {
+  if (!canChart(f.kind)) throw new UserError(`「${f.name}」不能用來分組。`)
+  if (f.kind !== 'date' && f.kind !== 'datetime') return groupKey(cat, table, f)
+  const col = valueExpr(cat, table, f)
+  const day = f.kind === 'date' ? `${col}::timestamp` : `${col} at time zone ${params.add(viewer.clock?.timeZone ?? 'UTC')}`
+  return `date_trunc('${every && EVERY.has(every) ? every : 'day'}', ${day})::date::text`
+}
+const EVERY = new Set<Every>(['day', 'week', 'month', 'year'])
+/** 一張圖最多幾組；再多也看不清楚。 */
+const MAX_KEYS = 200
+
+export type ChartQuery = Omit<Selection, 'group' | 'subgroup' | 'within' | 'picks'> & { by: string; chart: Omit<ChartConfig, 'shape'> }
+
+/** 每一組有幾筆，或某個欄位的加總、平均。 */
+export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, viewer: Viewer): Promise<ChartData> {
+  const by = cat.field(table, q.by)
+  const { total, every } = q.chart
+  const split = q.chart.split !== undefined && q.chart.split !== q.by ? cat.field(table, q.chart.split) : null
+  if (split && !canGroup(split.kind)) throw new UserError(`「${split.name}」不能用來分組。`)
+  const measured = total && cat.field(table, total.field)
+  if (measured && !canChartTotal(measured)) throw new UserError(`「${measured.name}」不是數字，不能${total.op === 'sum' ? '加總' : '計算'}。`)
+  const { params, from } = selection(cat, table, { match: q.match, filters: q.filters, sorts: [], search: q.search }, viewer)
+  const dated = by.kind === 'date' || by.kind === 'datetime'
+  const key = chartKey(cat, table, by, every, params, viewer)
+  const part = (name: string, f: Field, sql: string) =>
+    `${sql} as ${name}, ${f.kind === 'link' ? textExpr(cat, table, f) : 'null::text'} as ${name}_label, ${dated && f === by ? 'null::text' : ownOrder(cat, table, f, params)} as ${name}_order`
+  const amount = measured ? `trim_scale(${total.op === 'avg' ? 'round(avg(v), 2)' : `${total.op}(v)`})::text` : 'null'
+  // 有自己順序的欄位照順序排，其他的由大到小；空白的放最後。
+  const ordered = dated || ['select', 'number', 'checkbox'].includes(by.kind)
+  const { rows } = await db.query<any[]>({
+    text: `
+      with found as materialized (
+        select ${part('k', by, key)}, ${split ? part('s', split, groupKey(cat, table, split)) : 'null::text as s, null::text as s_label, null::text as s_order'},
+               ${measured ? `(${valueExpr(cat, table, measured)})::numeric` : 'null::numeric'} as v ${from}
+      ), keys as (
+        select k, any_value(k_label) as label, any_value(k_order) as o, count(*) as n, ${measured ? `${total.op}(v)` : 'count(*)'} as size from found group by k
+      ), top as (
+        select *, row_number() over (order by k is null, ${ordered ? 'o nulls last, ' : 'size desc nulls last, '}k ${dated ? 'desc' : ''}) as i, count(*) over () as groups, sum(n) over () as total from keys
+      ), splits as (
+        select s, any_value(s_label) as label, row_number() over (order by s is null, any_value(s_order) nulls last, s) as i from found group by s
+      )
+      select t.i::int, t.k, t.label, t.groups::int, t.total::int, s.i::int, s.s, s.label, count(*)::int, ${amount}
+        from found f join top t on t.k is not distinct from f.k join splits s on s.s is not distinct from f.s
+       where t.i <= ${MAX_KEYS} group by t.i, t.k, t.label, t.groups, t.total, s.i, s.s, s.label order by t.i, s.i`,
+    values: params.values, rowMode: 'array',
+  })
+  const keys: (ChartKey & { i: number })[] = [], splits: (ChartKey & { i: number })[] = []
+  const place = (list: typeof keys, i: number, key: string | null, label: string | null) => {
+    const at = list.findIndex((x) => x.i === i)
+    return at < 0 ? list.push({ i, key, label }) - 1 : at
+  }
+  // 日期太多時留下最近的，再由早到晚排。
+  if (dated) rows.sort((a, b) => (a[1] === null ? 1 : b[1] === null ? -1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[5] - b[5]))
+  for (const r of rows.toSorted((a, b) => a[5] - b[5])) place(splits, r[5], r[6], r[7])
+  const cells = rows.map((r) => ({ key: place(keys, r[0], r[1], r[2]), split: place(splits, r[5], r[6], r[7]), count: r[8], value: r[9] }))
+  const plain = ({ key, label }: ChartKey) => ({ key, label })
+  return { keys: keys.map(plain), splits: splits.map(plain), cells, groups: rows[0]?.[3] ?? 0, total: rows[0]?.[4] ?? 0 }
 }
 
 /** 各個提醒目前有幾筆；讀不到的欄位或已經不適用的條件就略過那個提醒。 */
