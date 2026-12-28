@@ -1121,11 +1121,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const left = payload.items.filter((_, i) => skip.has(i))
     if (!items.length) throw new UserError('請至少勾一筆，或選「全部不要」。')
     await memberKeys.move(owner(req), change.id, 'waiting', 'done')
+    // 先留下沒同意的再寫入；寫入之後才失敗的話，整批會放回去，再按一次就重複了。
+    let rest: string | null = null
     try {
+      if (left.length) rest = await memberKeys.leave(owner(req), change.id, left)
       const { rows, skipped, undo, followed } = await perform(req.params.db, req.me!, change.id, table.name, items, change.key, true)
-      if (left.length) await memberKeys.leave(owner(req), change.id, left)
       return { done: rows.length, skipped, undo, ...(followed && { followed }) }
     } catch (e) {
+      if (rest) await memberKeys.forget(rest)
       await memberKeys.putBack(owner(req), change.id, 'waiting', payload)
       throw isPgError(e) && CONFLICTS.includes(e.code) ? await explainViolation(target, cat, table, e, String(req.headers['x-time-zone'] ?? 'UTC')).catch(() => null) ?? e : e
     }

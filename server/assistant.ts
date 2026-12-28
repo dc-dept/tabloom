@@ -157,8 +157,9 @@ export class MemberKeys {
 
   /** 本人只同意了其中幾筆，剩下的留著等他決定，不會不見。 */
   async leave(owner: Owner, id: string, items: Item[]) {
-    await this.#db.query(`insert into tabloom.key_changes (database_id, user_id, key_id, key_name, table_oid, action, rows, state, payload, at)
-      select database_id, user_id, key_id, key_name, table_oid, action, $2, 'waiting', $3, at from tabloom.key_changes where id = $1`, [id, items.length, this.#seal({ items }, owner)])
+    const { rows: [left] } = await this.#db.query<{ id: string }>(`insert into tabloom.key_changes (database_id, user_id, key_id, key_name, table_oid, action, rows, state, payload, at)
+      select database_id, user_id, key_id, key_name, table_oid, action, $2, 'waiting', $3, at from tabloom.key_changes where id = $1 returning id::text`, [id, items.length, this.#seal({ items }, owner)])
+    return left!.id
   }
 
   async forget(id: string) {

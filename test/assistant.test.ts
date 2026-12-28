@@ -281,6 +281,9 @@ test('有疑問的不管幾筆都要等本人：AI 說不確定、數字差十�
   const shown = await ok<KeyPreview>('GET', at('ai-changes', id), undefined, 'editor')
   expect(shown.rows).toMatchObject([{ name: '螢幕', check: '「數量」和原本差了 10 倍' }, { name: '鍵盤', doubt: '信上寫「大概 25」' }])
   expect((await as('editor', 'POST', at('ai-changes', id, 'accept'), { skip: [0, 1] })).status).toBe(400)
+  // 寫入失敗時整批照舊等待，不會多出一批沒勾的。
+  expect((await as('editor', 'POST', at('ai-changes', id, 'accept'), { skip: [0], edit: [{ row: 1, values: { 數量: '很多' } }] })).status).toBe(400)
+  expect((await mine('editor')).changes.filter((c) => c.state === 'waiting')).toMatchObject([{ id, rows: 2 }])
   expect(await ok('POST', at('ai-changes', id, 'accept'), { skip: [0] }, 'editor')).toMatchObject({ done: 1, skipped: 0 })
   expect((await all()).map((r) => [r.values.品名, r.values.數量])).toEqual([['螢幕', '29'], ['鍵盤', '25']])
   // 沒同意的留著等他決定；當場改成對的再寫入。
