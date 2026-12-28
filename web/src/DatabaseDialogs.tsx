@@ -128,6 +128,7 @@ export function MembersDialog({ database, me, onClose }: { database: Database; m
                 <option value="edit">可以改：能新增、修改和刪除資料</option>
                 <option value="own">使用對方自己的 PostgreSQL 帳號</option>
               </select>
+              <span className="hint">{own ? '看得到哪些表格由對方的帳號決定。' : '包含這個資料庫裡的所有表格，以及之後新增的表格。'}</span>
             </label>
           )}
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
@@ -138,10 +139,14 @@ export function MembersDialog({ database, me, onClose }: { database: Database; m
       <ul className="people">
         {data?.members.map((m) => (
           <li key={m.userId}>
-            <span className="ellipsis" title={m.email}>{m.email}</span>
-            {m.pending && !m.owner && (me.admin
-              ? <button className="link" onClick={() => void account.invite(m.email, false).then((t) => showLink(m.email, t), (e: Error) => setMessage(e.message))}>重新產生連結</button>
-              : <span className="hint">還沒設定密碼</span>)}
+            <span className="ellipsis" title={m.email}>
+              {m.email}
+              {m.pending && !m.owner && (
+                <small className="hint">還沒開啟連結
+                  {me.admin && <button className="link" onClick={() => void account.invite(m.email, false).then((t) => showLink(m.email, t), (e: Error) => setMessage(e.message))}>重新產生</button>}
+                </small>
+              )}
+            </span>
             {m.owner || !m.access
               ? <span className="hint">{m.owner ? '管理者' : m.connected ? '使用自己的帳號' : '尚未輸入帳號'}</span>
               : (
@@ -172,7 +177,7 @@ function InviteLink({ email, url }: { email: string; url: string }) {
   }
   return (
     <div className="notice" role="status">
-      把這個連結傳給 {email}，對方設定密碼後就能使用。3 天內有效，只能用一次。
+      把這個連結傳給 {email}，對方設定密碼後就能使用。tabloom 不會自動寄信。連結 3 天內有效，只能用一次。
       <span className="inline">
         <input readOnly aria-label="設定連結" value={url} onFocus={(e) => e.target.select()} />
         <button type="button" onClick={(e) => copy(e.currentTarget.previousElementSibling as HTMLInputElement)}>{copied ? '已複製' : '複製'}</button>

@@ -30,6 +30,7 @@ npm run seed -- 你的email
 
 - 系統管理員從「使用者」產生邀請連結；同一個功能也用來重設密碼。
 - 任何使用者都可以加入資料庫連線，並成為它的管理者，再加入其他成員。
+- 邀請同事時選「可以看」或「可以改」，tabloom 會替對方建立專屬的 PostgreSQL 角色（`tabloom_…`），移除成員時一併刪除。加入連線的帳號要有 `CREATEROLE`；沒有的話，同事要輸入自己的 PostgreSQL 帳號。
 - 每位成員用**自己的 PostgreSQL 帳號**連線。看得到哪些表格與欄位、能不能修改，都由資料庫的權限決定。
 - 資料庫密碼用 `TABLOOM_SECRET` 加密後存在設定資料庫。
 
@@ -89,6 +90,7 @@ npm test
 | `shared/types.ts` | 前後端共用的型別、各欄位類型可用的篩選條件 |
 | `shared/csv.ts` | CSV 的解析、輸出與欄位類型判斷 |
 | `server/auth.ts` | 登入、邀請、停用帳號 |
+| `server/roles.ts` | 替成員建立、授權與刪除 PostgreSQL 角色 |
 | `server/databases.ts` | 資料庫連線、成員、加密保存的密碼 |
 | `server/meta.ts` | 每個資料庫的欄位顯示設定與檢視 |
 | `server/catalog.ts` | 從 PostgreSQL 系統目錄讀出表格、欄位、連結 |
