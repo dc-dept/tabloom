@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { splitMulti, type CellValue, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableEdit } from '../shared/types.ts'
+import { splitMulti, type CellValue, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { getRow, getRows, labelOf } from './rows.ts'
@@ -12,6 +12,8 @@ const DAYS = 365
 export interface Entry { id: string; action: HistoryEntry['action']; was?: string; before?: Row; after?: Row }
 
 interface Change { attnum: number; before: CellValue; after: CellValue }
+
+const nameOf = (table: Table, row: Row) => (table.labelField ? row.labels[table.labelField] ?? (row.values[table.labelField] === null ? null : String(row.values[table.labelField])) : null)
 
 /** 欄位的編號，改名後不變。連到好幾筆的欄位沒有自己的編號，用配對表格的，並加上負號。 */
 async function fieldKeys(db: Db, cat: Catalog, table: Table) {
@@ -112,9 +114,20 @@ export class RowHistory {
       return read[i]!.map((c): TableEdit => {
         const cell = JSON.stringify([entry.row, c.field]), latest = !later.has(cell) && (row.values[c.field] ?? null) === c.after
         later.add(cell)
-        return { ...entry, ...c, latest, name: table.labelField ? row.labels[table.labelField] ?? (row.values[table.labelField] === null ? null : String(row.values[table.labelField])) : null }
+        return { ...entry, ...c, latest, name: nameOf(table, row) }
       })
     })
+  }
+
+  /** 整張表最近新增了哪些，最新的在前面。和 recent 一樣，只列讀取者看得到、現在還在的。 */
+  async added(target: Db, cat: Catalog, table: Table, database: string): Promise<TableAdd[]> {
+    const { rows } = await this.#db.query<Omit<TableAdd, 'name'>>(
+      `select h.id::text, h.row_id as row, to_json(h.at) #>> '{}' as at, u.email as by, h.via
+         from tabloom.history h join tabloom.users u on u.id = h.user_id
+        where h.database_id = $1 and h.table_oid = $2 and h.action = 'insert' order by h.id desc limit 300`,
+      [database, await tableOid(target, cat, table)])
+    const found = new Map((await getRows(target, cat, table, [...new Set(rows.map((r) => r.row))])).map((r) => [r.id, r]))
+    return rows.flatMap((r) => { const row = found.get(r.row); return row ? [{ ...r, name: nameOf(table, row) }] : [] })
   }
 
   /** 上次看過之後，別人在能修改的表格裡改了什麼。第一次來時看最近七天。 */

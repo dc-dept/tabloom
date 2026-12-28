@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { AiNews, Database, HistoryEntry, KeyChange, KeyPreview, MemberKey, Row, Table } from '../shared/types.ts'
+import type { AiNews, Database, HistoryEntry, KeyChange, KeyPreview, MemberKey, Row, Table, TableAdd } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 
@@ -141,11 +141,18 @@ test('新增與修改：寫名稱與一般的文字就好，紀錄寫出是透�
   const [entry] = await ok<HistoryEntry[]>('GET', at('tables', '訂單', 'rows', first, 'history'))
   expect(entry).toMatchObject({ by: 'editor@example.com', via: '我的助理', action: 'update' })
   expect(entry!.changes.map((c) => c.field).toSorted()).toEqual(['客戶', '完成', '數量'].toSorted())
+  // 整張表最近新增的也看得到是誰、透過什麼；有人看不到的那幾筆，他的清單裡也沒有。
+  const recent = async (who?: string) => (await ok<{ added: TableAdd[] }>('GET', at('tables', '訂單', 'history'), undefined, who)).added
+  expect((await recent())[0]).toMatchObject({ row: id, name: '滑鼠', by: 'editor@example.com', via: '我的助理' })
+  expect((await recent('viewer')).map((a) => a.row)).toEqual([id, first])
+  await ok('PUT', at('members', ids.viewer!, 'limits', '訂單'), { match: 'all', filters: [{ field: '品名', op: 'isNot', value: '滑鼠' }] })
+  expect((await recent('viewer')).map((a) => a.row)).toEqual([first])
   const { changes } = await mine('editor')
   expect(changes).toMatchObject([{ action: 'update', rows: 1, state: 'done', undoable: true, table: '訂單', key: '我的助理' }, { action: 'insert', state: 'done', undoable: true }])
   for (const c of changes) await ok('POST', at('ai-changes', c.id, 'undo'), undefined, 'editor')
   expect((await as('editor', 'POST', at('ai-changes', changes[0]!.id, 'undo'))).status).toBe(409)
   expect(await all()).toMatchObject([{ id: first, values: { 數量: '3', 客戶: shan, 完成: null } }])
+  expect((await recent()).map((a) => a.row)).toEqual([first])
   expect((await v1(token, 'PATCH', '/tables/訂單/rows', { rows: [{ id: first, ...row({ 數量: '3' }) }] })).body).toMatchObject({ state: 'done', rows: [] })
 })
 

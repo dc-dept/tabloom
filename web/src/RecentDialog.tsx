@@ -1,25 +1,46 @@
 import { useEffect, useState } from 'react'
-import type { Change, Table, TableEdit } from '../../shared/types.ts'
+import type { Change, Table, TableAdd, TableEdit } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
+import { linkTo } from './place.ts'
 import { textOf } from './RowHistory.tsx'
 import { Dialog } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+/** 同一個人在一分鐘內接著新增的放在一起，例如 AI 一次加了好幾筆。 */
+const together = (a: TableAdd, b: TableAdd) => a.by === b.by && a.via === b.via && Date.parse(a.at) - Date.parse(b.at) < 60_000
+const FEW = 5
 const keyOf = (e: TableEdit) => `${e.id} ${e.field}`
 
+function Added({ db, table, rows, onGo }: { db: string; table: string; rows: TableAdd[]; onGo: () => void }) {
+  const [all, setAll] = useState(false)
+  const { at, by, via } = rows[0]!
+  return (
+    <li><div className="toggle"><span className="no-check" /><span>
+      <strong>新增</strong>了{rows.length > 1 && ` ${rows.length} 筆：`}
+      {(all ? rows : rows.slice(0, FEW)).map((r, i) => <span key={r.id}>{i > 0 && '、'}<a href={linkTo(db, table, r.row)} onClick={onGo}>{r.name || '未命名'}</a></span>)}
+      {!all && rows.length > FEW && <>…<button type="button" className="link" onClick={() => setAll(true)}>列出全部</button></>}
+      <span className="hint">{when.format(new Date(at))}　{by.split('@')[0]}{via && `　透過「${via}」`}</span>
+    </span></div></li>
+  )
+}
+
 /** 整張表最近改了什麼。改錯好幾筆時，勾一勾就一次改回去。 */
-export function RecentDialog({ table, onClose, onRevert }: { table: Table; onClose: () => void; onRevert: (update: NonNullable<Change['update']>, count: number) => Promise<void> }) {
+export function RecentDialog({ db, table, onClose, onRevert }: { db: string; table: Table; onClose: () => void; onRevert: (update: NonNullable<Change['update']>, count: number) => Promise<void> }) {
   const api = useApi()
   const [edits, setEdits] = useState<TableEdit[] | null>(null)
+  const [added, setAdded] = useState<TableAdd[]>([])
   const [error, setError] = useState('')
   const [who, setWho] = useState(''), [field, setField] = useState('')
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
-  useEffect(() => { api.recentEdits(table.name).then(setEdits, (e: Error) => setError(e.message)) }, [api, table.name])
+  useEffect(() => { api.recentEdits(table.name).then((r) => { setAdded(r.added); setEdits(r.edits) }, (e: Error) => setError(e.message)) }, [api, table.name])
   const fieldOf = (e: TableEdit) => table.fields.find((f) => f.name === e.field)!
   const shown = (edits ?? []).filter((e) => (!who || e.by === who) && (!field || e.field === field))
   // 同一次改了好幾欄的放在一起，勾一下就整次改回。
   const groups = shown.reduce<TableEdit[][]>((all, e) => { const last = all.at(-1); if (last?.[0]!.id === e.id) last.push(e); else all.push([e]); return all }, [])
+  // 篩選欄位時只看修改；新增的是整筆，不屬於哪一欄。
+  const adds = (field ? [] : added).filter((a) => !who || a.by === who).reduce<TableAdd[][]>((all, a) => { const last = all.at(-1); if (last && together(last.at(-1)!, a)) last.push(a); else all.push([a]); return all }, [])
+  const list = [...groups.map((edits) => ({ edits, adds: null, at: edits[0]!.at })), ...adds.map((adds) => ({ edits: null, adds, at: adds[0]!.at }))].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
   const can = (e: TableEdit) => e.latest && table.can.update && !fieldOf(e).readonly
   const open = shown.filter(can), chosen = open.filter((e) => picked.has(keyOf(e)))
   const revert = useAction(async () => {
@@ -32,21 +53,22 @@ export function RecentDialog({ table, onClose, onRevert }: { table: Table; onClo
     }
     await onRevert([...rows.values()], rows.size)
   }, onClose)
-  const people = [...new Set((edits ?? []).map((e) => e.by))], fields = [...new Set((edits ?? []).map((e) => e.field))]
+  const people = [...new Set([...(edits ?? []), ...added].map((e) => e.by))], fields = [...new Set((edits ?? []).map((e) => e.field))]
   return (
     <Dialog title={`「${table.name}」最近改了什麼`} onClose={onClose}>
       {!edits && !error && <p className="hint">讀取中…</p>}
-      {edits?.length === 0 && <p>最近一年還沒有人在 tabloom 裡改過這張表。</p>}
-      {edits && edits.length > 0 && (
+      {edits?.length === 0 && !added.length && <p>最近一年還沒有人在 tabloom 裡新增或改過資料。匯入的不會逐筆列在這裡。</p>}
+      {edits && edits.length + added.length > 0 && (
         <>
-          <p className="hint">最新的在最上面。改錯的勾起來，就能一次改回原本的內容。刪掉的在「最近刪除的資料」。</p>
+          <p className="hint">最新的在最上面。{open.length > 0 && '改錯的勾起來，就能一次改回原本的內容。'}刪掉的在「最近刪除的資料」。</p>
           <div className="recent-tools">
             {people.length > 1 && <select aria-label="誰改的" value={who} onChange={(e) => setWho(e.target.value)}><option value="">所有人改的</option>{people.map((p) => <option key={p}>{p}</option>)}</select>}
             {fields.length > 1 && <select aria-label="改了哪一欄" value={field} onChange={(e) => setField(e.target.value)}><option value="">每一欄</option>{fields.map((f) => <option key={f}>{f}</option>)}</select>}
             {open.length > 1 && <label className="toggle"><input type="checkbox" checked={chosen.length === open.length} onChange={(e) => setPicked(new Set(e.target.checked ? open.map(keyOf) : []))} />全部勾選</label>}
           </div>
           <ul className="recent">
-            {groups.map((g) => {
+            {list.map(({ edits: g, adds }) => {
+              if (!g) return <Added key={adds[0]!.id} db={db} table={table.name} rows={adds} onGo={onClose} />
               const e = g[0]!, mine = g.filter(can)
               const toggle = (on: boolean) => { const next = new Set(picked); for (const x of mine) if (on) next.add(keyOf(x)); else next.delete(keyOf(x)); setPicked(next) }
               return (

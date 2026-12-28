@@ -1,7 +1,8 @@
 // 貼上資料時的解讀：分成一格一格、欄位要對到哪裡、哪幾筆是同一筆。都不需要 AI。
 import { CODE_NAME, guessKind, normalizeCell, parseCsv } from './csv.ts'
 import { toGrid } from './book.ts'
-import { tidy, tidyValues, type Note, type TidyOptions } from './tidy.ts'
+import { readText } from './plain.ts'
+import { FIELD, labelLike, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
 /** 讀出一列一列的內容；headed 是確定第一列就是欄位名稱，text 是看不出格子的一段文字。 */
@@ -12,32 +13,44 @@ const isTitle = (s: string) => s.length > 1 && new TextEncoder().encode(s).lengt
 
 export function readPasted(text: string, options: TidyOptions = {}): Pasted {
   /** 整理成一份清單；只有文字、看不出有沒有欄位名稱時，把第一列一起交出去再判斷。 */
-  const rows = (all: string[][]): Pasted => {
+  const rows = (all: string[][], head = options.head): Pasted => {
     const grid = toGrid(all)
-    const found = tidy(grid, options)
+    const found = tidy(grid, { ...options, head })
+    if (found.header[0] === '分組') found.rows = found.rows.map((r) => r.with(0, r[0]!.replace(/^【(.+)】$/, '$1')))
     const { rows: body, notes } = tidyValues(found)
     // 貼上時沒有選單可以改選。
     const told = [...found.notes, ...notes].map((n) => ({ ...n, text: n.text.replace('可以從上面的選單改選那一份。', '要用那一份的話，請只複製那一塊再貼一次。') }))
     const first = grid.rows[0]?.filter((c) => c.trim()) ?? []
     const title = grid.rows.length > 2 && grid.rows[0]!.length > 1 && first.length === 1 && isTitle(first[0]!.trim()) && !found.header.includes(first[0]!.trim()) && found.head !== 0 ? first[0]!.trim() : undefined
     if (found.sure && found.head !== null) return { rows: [found.header, ...body], headed: true, notes: told, title }
-    return { rows: found.head === null ? body : [found.header, ...body], notes: told, title }
+    // 組名自成一欄時，其他欄位也要有名稱。
+    if (found.head === null && found.header.some((h) => h && !UNNAMED.test(h))) return { rows: [found.header.map((h, i) => (UNNAMED.test(h) ? `欄位 ${i + 1}` : h)), ...body], headed: true, notes: told, title }
+    if (found.head === null) return { rows: body, notes: told, title }
+    const whole = [found.header, ...body]
+    // 第一列也是資料時，手機掉了的 0 等，要當成沒有欄位名稱再看一次。
+    return { rows: looksHeaded(whole, [], false) ? whole : tidyValues({ header: found.header.map(() => ''), rows: [found.header, ...found.rows] }).rows, notes: told, title }
   }
   if (!text.trim()) return null
   if (text.includes('\t')) return rows(parseCsv(text, '\t'))
 
-  // 每行寫成「姓名：王小明」，空一行換下一筆。
-  const blocks = text.trim().split(/\r?\n\s*\n/).map((b) => b.split('\n').filter((l) => l.trim()).map((l) => /^\s*([^：:]{1,20}?)\s*[：:]\s*(.*?)\s*$/.exec(l)))
-  if (blocks.some((b) => b.length > 1) && blocks.every((b) => b.every((m) => m && !/^https?$/i.test(m[1]!)))) {
-    const records = blocks.map((b) => new Map(b.map((m) => [m![1]!, m![2]!])))
-    const head = [...new Set(records.flatMap((r) => [...r.keys()]))]
-    return { rows: [head, ...records.map((r) => head.map((h) => r.get(h) ?? ''))], headed: true }
+  // 不要分欄時，一行就是一格。
+  const csv = parseCsv(text), even = csv.length > 1 && csv[0]!.length > 1 && csv.every((r) => r.length === csv[0]!.length)
+  if (even && text.includes('"')) return rows(csv)
+  const plain = options.keep?.includes('split') ? null : readText(text)
+  if (plain) {
+    const read = plain.headed === undefined ? rows(plain.rows) : rows(plain.rows, plain.headed ? 0 : null)
+    if (!read || !('rows' in read) || !read.rows.length || !read.rows[0]!.length) return { text: true }
+    const notes = [...plain.notes, ...read.notes ?? []]
+    return { ...read, notes: notes.length ? notes : undefined, ...plain.title && { title: plain.title } }
   }
-
-  const csv = parseCsv(text)
-  if (csv.length > 1 && csv[0]!.length > 1 && csv.every((r) => r.length === csv[0]!.length)) return rows(csv)
+  if (even && !options.keep?.includes('split')) return rows(csv)
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-  if (lines.length > 1 && lines.every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.map((l) => [l]) }
+  // 一段一段的短句是文章，不是清單。
+  const verses = /\S[^\n]*\n\S[^\n]*\n\s*\n\s*\S/.test(text.replaceAll('\r', ''))
+  // 「還沒交回條的同學：」底下才是名單。
+  const headed = lines.length > 3 && /[：:]$/.test(lines[0]!) && !lines.slice(1).some((l) => /[：:]/.test(l)) ? lines[0]! : undefined
+  if (headed && !options.keep?.includes('split') && !verses && lines.slice(1).every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.slice(1).map((l) => [l]), title: headed.replace(/[：:]$/, ''), notes: [{ text: '清單前後的文字沒有放進資料', cells: [headed], guess: 'split', undo: '照原樣' }] }
+  if (lines.length > 1 && !verses && lines.every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.map((l) => [l]), ...options.keep?.includes('split') && { notes: [] } }
   return { text: true }
 }
 
@@ -155,6 +168,11 @@ export function looksHeaded(rows: string[][], tables: Table[], seen: boolean) {
   const known = filled.filter((h) => tables.some((t) => t.fields.some((f) => sameName(h, f.name, t) >= 2))).length
   if (known >= filled.length / 2) return true
   if (seen || filled.length < first.length || guessKind(filled) !== 'text' || filled.some((c) => /\d{3}|@/.test(c))) return false
+  if (filled.length > 1 && filled.every(labelLike) && filled.filter((h) => FIELD.test(h)).length * 2 > filled.length) return true
+  // 下面每一筆都有數字，只有第一列沒有：「時間」底下是 08:10-09:00。
+  if (filled.length > 1 && rest.length > 2 && filled.every((h) => labelLike(h) && !/\d/.test(h)) && first.some((h, i) => h && rest.every((r) => /\d/.test(r[i]!)))) return true
+  // 第一列和下面一樣是數字、日期，或同樣的內容下面又出現，就是一筆資料。
+  if (first.some((h, i) => { const below = rest.map((r) => r[i]!).filter(Boolean); return h && below.length > 0 && (below.includes(h) || guessKind([h]) !== 'text' && guessKind([h]) === guessKind(below) || /\d/.test(h) && below.every((v) => /\d/.test(v))) })) return false
   // 下面整欄是數字或日期，或同樣的內容一再出現，第一列卻不同。
   return first.some((h, i) => {
     const below = rest.map((r) => r[i]!).filter(Boolean)
