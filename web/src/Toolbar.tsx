@@ -59,8 +59,8 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
     <div className="toolbar">
       {onAdd && <button className="tool primary" data-guide="add" onClick={onAdd}>＋ 新增一筆</button>}
       {layout && (
-        <select className="layout-by" aria-label={layout.by} title={layout.by} value={config.by ?? ''} onChange={(e) => set({ by: e.target.value })}>
-          {!config.by && <option value="">{layout.by}</option>}
+        <select className="layout-by" aria-label={layout.by} title={layout.by} value={config.by ?? ''} onChange={(e) => set({ by: e.target.value || undefined })}>
+          {(!config.by || layout.free !== undefined) && <option value="">{layout.free ?? layout.by}</option>}
           {fields.filter((f) => layout.kinds.includes(f.kind)).map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}
         </select>
       )}
@@ -146,7 +146,7 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>
         <button className="tool" disabled={!history.redo} title="重做（Ctrl+Shift+Z）" aria-label="重做" onClick={() => onStep(history.redo!)}>↷</button></>}
         <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ 下載 Excel 檔</button>
-        {onPrint && <button className="tool" data-guide="print" title="只印表格，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
+        {onPrint && <button className="tool" data-guide="print" title="只印內容，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
       </div>
       <input type="search" className="search" placeholder={phone ? '搜尋這張表，用空格隔開幾個詞' : '搜尋這張表'} title="用空格隔開幾個詞，可以找得更準" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
     </div>

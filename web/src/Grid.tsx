@@ -5,6 +5,7 @@ import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { track } from './track.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -289,15 +290,6 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
   const moved = useRef(false)
 
-  /** 按住後跟著指標移動，放開時結束。按 Esc 或被系統中斷就取消。 */
-  const track = (onMove: (e: PointerEvent) => void, onEnd: (done: boolean) => void) => {
-    const stop = new AbortController()
-    const end = (done: boolean) => () => { stop.abort(); onEnd(done) }
-    addEventListener('pointermove', onMove, { signal: stop.signal })
-    addEventListener('pointerup', end(true), { signal: stop.signal })
-    addEventListener('pointercancel', end(false), { signal: stop.signal })
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') end(false)() }, { signal: stop.signal })
-  }
   const setWidth = (f: Field, width: number) => onArrange({ widths: { ...arrangement.widths, [f.name]: Math.max(60, Math.min(1200, Math.round(width))) } })
   const startResize = (e: React.PointerEvent, f: Field) => {
     e.preventDefault()

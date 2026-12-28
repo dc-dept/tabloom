@@ -104,6 +104,9 @@ async function build() {
     sorts: [{ field: '薪等', desc: true }], hidden: ['薪級'], group: '薪等', subgroup: '部門', remind: true } })
   at.view = shared.id
   at.board = (await ok('POST', url('tables', '訂單', 'views'), { kind: 'kanban', name: '看板', config: { ...config, by: '薪等', form: { intro: '', fields: ['名稱', '薪等'], required: ['薪等'] }, chart: { shape: 'bar', split: '薪等', total: { op: 'sum', field: '薪級' } } } })).id
+  // 時間軸與報告也會提到薪資的欄位與表格。
+  at.report = (await ok('POST', url('tables', '訂單', 'views'), { kind: 'overview', name: '報告', config: { ...config, timeline: { end: '日期', lane: '薪等' }, tiles: [
+    { table: '薪資' }, { table: '訂單', list: true, fields: ['名稱', '薪等'] }, { table: '訂單', total: { op: 'sum', field: '薪等的金額' } }, { table: '訂單', view: at.view }] } })).id
   await ok('PUT', url('tables', '訂單', 'marks'), { marks: [{ field: '薪等', op: 'is', value: '密P5', color: 1, row: true }, { field: '部門', op: 'is', value: '業務', color: 2, row: false }] })
   await ok('PUT', url('tables', '訂單', 'fields', '薪等', 'look'), { colors: { 密P5: 1 } })
 
@@ -217,7 +220,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/tables/:table/layout': () => each(TABLES, (t) => [[[t], { order: ['名稱'], widths: { 名稱: 99 }, totals: {} }]]),
   'PUT /api/databases/:db/tables/:table/fields/:field/look': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f], { decimals: 1 }]])),
   'PUT /api/databases/:db/tables/:table/marks': () => each(TABLES, (t) => [[[t], { marks: [] }], [[t], { marks: [{ field: '薪等', op: 'is', value: 'x', color: 1, row: false }] }]]),
-  'PATCH /api/databases/:db/views/:id': () => each([at.view!, at.board!], (v) => [[[v], { name: '改' }], [[v], { config: { ...config, ...(v === at.board && { chart: { shape: 'pie' } }) } }]]),
+  'PATCH /api/databases/:db/views/:id': () => each([at.view!, at.board!, at.report!], (v) => [[[v], { name: '改' }], [[v], { config: { ...config, ...(v === at.board && { chart: { shape: 'pie' } }), ...(v === at.report && { timeline: { end: '日期' }, tiles: [{ table: '訂單', list: true, fields: ['名稱'] }, { table: '訂單', view: at.view }] }) } }]]),
   // 會讓後面的試不下去，放在最後。
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
 }
@@ -265,7 +268,9 @@ async function sweep(who: string, secret: RegExp | null, only = (_route: string)
       const query = params.at(-1)?.startsWith('?') ? params.at(-1)! : ''
       let i = 0
       const path = pattern.replace(':db', db).replace(/:\w+/g, () => encodeURIComponent(params[i++]!)) + query
-      const { status, text } = await send(method, path, body, cookie[who])
+      const { status, text: raw } = await send(method, path, body, cookie[who])
+      // 時間的小數每次不同，可能剛好含有要找的數字，例如 15:21:51.777745。
+      const text = raw.replace(/(\d\dT\d\d:\d\d:\d\d)\.\d+/g, '$1')
       const what = `${who} ${method} ${decodeURIComponent(path).replace(`/api/databases/${db}`, '')} ${JSON.stringify(body) ?? ''}`
       if (status === 200) allowed.push(route)
       if (status >= 500) found.add(`${what} → ${status} ${text}`)
@@ -310,7 +315,7 @@ async function guarded(who: string) {
     // 共用的檢視裡，和看不到的欄位有關的部分。
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪")') as marks,
       jsonb_path_query_array(config, '$.order[*] ? (@ like_regex "薪")') as "order", config -> 'widths' -> '薪等' as widths, config -> 'totals' -> '薪等' as totals, config -> 'looks' -> '薪等' as looks,
-      config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board]]),
+      config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total, config #> '{timeline,lane}' as lane, jsonb_path_query_array(config, '$.tiles[*] ? (@.table like_regex "薪" || @.total.field like_regex "薪" || exists (@.fields[*] ? (@ like_regex "薪")))') as tiles from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board, at.report]]),
     trash: await all(`select id, user_id from tabloom.trash where database_id = $1 and user_id <> $2 order by 1`, [db, ids[who]]),
   }
 }
