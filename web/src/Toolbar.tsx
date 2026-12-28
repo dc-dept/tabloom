@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { canGroup, type Arrangement, type ChangeResult, type Field, type ViewConfig } from '../../shared/types.ts'
+import { canGroup, type Arrangement, type Field, type ViewConfig } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { FieldChoices, Filters } from './Filters.tsx'
 import { sortLabel } from './format.ts'
-import type { History } from './history.ts'
+import type { History, Stepped } from './history.ts'
 import type { Layout } from './layout.ts'
 import { usePhone } from './phone.ts'
 import { Popover } from './ui.tsx'
@@ -38,7 +38,7 @@ interface Props {
   onAdd: (() => void) | null
   arrangement: Arrangement
   onArrange: (patch: Arrangement) => void
-  onStep: (step: () => Promise<ChangeResult | null>) => void
+  onStep: (step: () => Promise<Stepped | null>) => void
 }
 
 export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onMark, editable }: Props) {
@@ -156,7 +156,7 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
       {onMark && !layout?.summary && <div className="anchor"><button className="tool" data-guide="mark" title="例如過期的標成紅色" onClick={onMark}>上色</button></div>}
       {onRemind && <div className="anchor"><button className="tool" data-guide="remind" onClick={onRemind}>提醒</button></div>}
       <div className="steps">
-        {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>
+        {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title={history.undoes ? `${history.undoes}（Ctrl+Z）` : 'Ctrl+Z'} onClick={() => onStep(history.undo!)}>↶ 復原</button>
         <button className="tool" disabled={!history.redo} title="重做（Ctrl+Shift+Z）" aria-label="重做" onClick={() => onStep(history.redo!)}>↷</button></>}
         <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ {byGroup ? '下載每組的數字' : narrowed === null ? '下載 Excel 檔' : `下載這 ${narrowed.toLocaleString()} 筆`}</button>
         {onPrint && <button className="tool" data-guide="print" title="只印內容，不會印出選單與按鈕" onClick={onPrint}>列印</button>}

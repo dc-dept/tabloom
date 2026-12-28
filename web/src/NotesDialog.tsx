@@ -22,6 +22,7 @@ export function NotesDialog({ table, field, onClose, onDone }: { table: Table; /
     <Dialog title={`「${table.name}」的說明`} onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">光看名稱不清楚的才要寫，例如單位、縮寫，或什麼時候要填。欄位名稱旁會出現 ⓘ，同事按一下就看得到，AI 助理查資料時也會參考。</p>
+        <p className="hint">平常有別的叫法時，寫「也叫：」，「問問看」就聽得懂，例如「也叫：水位、備貨量」；選項前面加上它的名稱，例如「已下單也叫：成交、確定單」。</p>
         <label>這張表記了什麼<input ref={field ? undefined : start} maxLength={1000} placeholder="例如：可以報價給客戶的產品，由產品部維護" value={about} onChange={(e) => setAbout(e.target.value)} /></label>
         <div className="notes">
           {fields.map((f) => (

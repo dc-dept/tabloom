@@ -1214,7 +1214,7 @@ export const TASKS: Task[] = [
     before: async (call, db) => { await addColleagues(call, db); await call('PUT', '/tables/同仁名冊/ask', { field: 'email', message: '請看一下你的資料還對不對，有錯請告訴我。' }) },
     limit: 6,
     check: async (db) => {
-      const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note from tabloom.answers')
+      const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note || changes::text as note from tabloom.answers')
       return unless(a, '沒有回覆') ?? unless(!a!.ok && a!.note.includes('188'), '沒有說出新的分機')
     },
   },
@@ -1263,6 +1263,13 @@ export const TASKS: Task[] = [
     limit: 4,
     before: addProducts,
     check: async (_db, { answer }) => unless(['2701', '3202'].every((n) => answer.includes(n)) && !/2401|2402|2702|3201|5501/.test(answer), '型號不對或沒有找全'),
+  },
+  {
+    id: '用問的要數字',
+    goal: '主管在會議上問：「我們每個客戶的專案，預算加起來各是多少？哪一個客戶最多？」資料都在這個工具裡。請盡快找出來，把每個客戶的數字寫在 done 後面。',
+    as: 'view',
+    limit: 4,
+    check: async (_db, { answer }) => unless(['690000', '650000', '500000', '150000'].every((n) => answer.replaceAll(',', '').includes(n)), '數字不對或沒有寫全'),
   },
   {
     id: '問了沒有的條件',

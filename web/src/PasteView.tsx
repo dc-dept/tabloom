@@ -193,7 +193,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
   const known = data.tables.flatMap((m) => {
     const t = tables.find((x) => x.name === m.table), at = m.map.findIndex((f) => f !== null && f === t?.labelField)
     const more = t?.fields.filter((f) => f.name !== t.labelField && !f.primaryKey).map((f) => `「${f.name}」`).slice(0, 2).join('、')
-    return t && at >= 0 && more && m.known * 2 >= data.rows.length && m.map.filter(Boolean).length === 1 ? [{ field: names[at]!, table: t.name, more }] : []
+    return t && at >= 0 && more && m.known * 2 >= data.rows.length && m.map.filter(Boolean).length === 1 ? [{ field: names[at]!, table: t.name, more, all: m.known >= data.rows.length }] : []
   })[0]
   const { error, busy, run } = useAction(async () => {
     const made = await api.importTable({ name, fields: names, kinds, rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
@@ -204,7 +204,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
       <div className="paste-scroll">
         <label className="new-name">新表的名稱<input value={name} placeholder="例如：活動報名" onChange={(e) => setName(e.target.value)} /></label>
         <Audience db={db} manager={manager} hidden={hidden} onChange={onHide} />
-        {known && <p className="notice" role="note">「{known.field}」裡的名稱都在「{known.table}」這張表。建好後可以把兩張表接起來，直接看到{known.more}，不用重抄。</p>}
+        {known && <p className="notice" role="note">「{known.field}」裡的名稱{known.all ? '都' : '大多'}在「{known.table}」這張表。建好後可以把兩張表接起來，直接看到{known.more}，不用重抄。</p>}
         <ReadNotes {...about} notes={[...about.notes, ...names.flatMap((n, i) => explainColumn(n, data.rows.map((r) => r[i]!), kinds[i]!))]} />
         {note}
         <div className="paste-table">
@@ -294,7 +294,7 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
     for (const l of result.linked) recordFor(db, l.table, { remove: l.ids })
     const removed = drop && gone.length ? await api.change(table.name, { remove: gone.map((r) => r.id!) }) : null
     const undo = removed?.undo ? { ...result.undo, restore: removed.undo.restore } : result.undo
-    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆`,
+    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('、')}）` : ''}`,
       removed && `刪除了 ${gone.length.toLocaleString()} 筆`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`,
       ...result.linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].filter(Boolean).join('，'))
     await onDone(table.name, false)

@@ -110,7 +110,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     ?? current?.tables.find((t) => t.views.some((v) => v.id === place.view)) ?? current?.tables[0]
   const view = table?.views.find((v) => v.id === place.view)
   // 網址裡有寫表格時才算是看過，剛登入停在第一張表不算。
-  useEffect(() => { if (id && table && place.table === table.name) rememberView(id, table.name, view?.id) }, [id, table?.name, place.table, view?.id])
+  // 提醒從左上角打開；記住它的話，處理完再按表格名稱會看到一張空的表。
+  useEffect(() => { if (id && table && place.table === table.name && !view?.config.remind) rememberView(id, table.name, view?.id) }, [id, table?.name, place.table, view?.id])
   // 能建立表格的人第一次進來，先看能得到什麼；從連結打開某張表的人直接看那張表。
   const [skipped, setSkipped] = useState(() => welcomed() || !!place.table)
   const greeting = !!current?.canCreateTables && (!current.tables.length || !skipped) && !pasting && !asking && !relating

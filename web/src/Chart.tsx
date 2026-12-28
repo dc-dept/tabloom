@@ -3,8 +3,9 @@ import { canChartTotal, canGroup, type ChartConfig, type ChartData, type ChartKe
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
 import { useApi } from './api.ts'
-import { display, groupText, noStars, optionHue, rowTitle, totalLabel } from './format.ts'
+import { display, groupText, noStars, optionHue, rowTitle, toLocalInput, totalLabel } from './format.ts'
 import { useRows, type LayoutProps } from './layout.ts'
+import { happened } from './names.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { canEditHere, EditRows } from './EditRows.tsx'
 import { saveSheet } from './files.ts'
@@ -176,9 +177,18 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的「${measured.name}」${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，${cross ? `${saved.flip ? '直' : '橫'}的是每個` : '依'}「${chart.split}」${cross ? '' : '分段'}` : years ? '，和去年同月比' : ''}`
   const folded = years && current ? foldYears(plain.slots, by) : null
   const { series, slots } = folded ?? plain
-  // 交出去的圖要看得出是哪段時間。
+  // 交出去的圖要看得出是哪段時間；不是依日期畫的，看資料裡最早與最晚的一天。
+  const when = dated || match === 'any' ? undefined : happened(table.fields)
+  const [period, setPeriod] = useState<{ key: string; text: string } | null>(null)
+  useEffect(() => {
+    if (!when) return
+    const abort = new AbortController(), q = JSON.parse(key)
+    const edge = (desc: boolean) => api.query(table.name, { match, filters: [...q.condition.filters, { field: when.name, op: 'notEmpty' }], sorts: [{ field: when.name, desc }], search: q.search, offset: 0, limit: 1 }, abort.signal).then(({ rows: [r] }) => r?.values[when.name])
+    Promise.all([edge(false), edge(true)]).then(([a, b]) => setPeriod(typeof a === 'string' && typeof b === 'string' ? { key, text: `（${[a, b].map((d) => dateText(when.kind === 'date' ? d : toLocalInput(d).slice(0, 10))).join(' 到 ')}）` } : null), () => {})
+    return () => abort.abort()
+  }, [api, table, key, query.version])
   const spans = dated && !years ? slots.filter((s) => s.key !== null) : []
-  const range = spans.length > 1 ? `（${spans[0]!.name} 到 ${spans.at(-1)!.name}）` : ''
+  const range = spans.length > 1 ? `（${spans[0]!.name} 到 ${spans.at(-1)!.name}）` : period?.key === key ? period.text : ''
   // 依時間排的留最近的，其他的留前面的。
   const most = props.onSmall ? 12 : FIRST
   const shown = all || chart.shape !== 'bar' ? slots : dated ? slots.slice(-most) : slots.slice(0, most)
@@ -279,7 +289,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
         {current && (current.total === 0 ? <p className="hint">沒有符合的資料，畫不出圖。</p> : (
           <>
             <div className="chart" ref={box}>
-              <h2>{title}{range}{whenever && '（全部時間）'}</h2>
+              <h2>{title}{range && <span className="hint">{range}</span>}{whenever && !range && <span className="hint">（全部時間）</span>}</h2>
               {compared}
               {legend}
               {how}
@@ -293,7 +303,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
               <span className="hint">共 {current.total.toLocaleString()} 筆。{cross ? '按一下數字' : '按一下圖上的某一塊'}，看是哪些資料。</span>
               <button className="link" title="存成 Excel 檔，數字可以直接再計算" onClick={download}>下載這些數字</button>
               {cross ? <CopyTable box={box} /> : <><button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
-              <button className="link" onClick={() => { void savePicture(box.current!, title, `${table.name} - ${title}`) }}>下載圖片</button></>}
+              <button className="link" onClick={() => { void savePicture(box.current!, `${title}${range}`, `${table.name} - ${title}`) }}>下載圖片</button></>}
             </div>
             {numbers && !cross && figures()}
           </>
@@ -530,7 +540,7 @@ function Upright(props: PlotProps & { line: boolean }) {
                       return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                         d={blockPath(x(n) + shift(p.i) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), (side || p.i === last.up) && p.to > p.from ? 'top' : (side || p.i === last.down) && p.to < p.from ? 'bottom' : null)} />
                     })}
-                  {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && pulling.pulled?.slot !== s.key && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
+                  {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && (s.counts > 0 || s.total === 0) && pulling.pulled?.slot !== s.key && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
                   {pulling.pulled?.slot === s.key && <text className="pulled" x={x(n)} y={y(pulling.pulled.value) - 10} textAnchor="middle">{text(pulling.pulled.value)}</text>}
                   {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
                 </g>

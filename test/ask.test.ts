@@ -15,7 +15,7 @@ let rules: Created, smart: Created
 let owner: string, reader: string, db: string
 
 /** 假的模型：記下收到的內容，回覆 reply。 */
-let reply: { status?: number; content: string } = { content: '' }
+let reply: { status?: number; content: string; refuse?: string } = { content: '' }
 let received = ''
 const model = createServer((req, res) => {
   let body = ''
@@ -24,6 +24,8 @@ const model = createServer((req, res) => {
     received = body
     expect(req.url).toBe('/v1/chat/completions')
     expect(req.headers.authorization).toBe('Bearer test-key')
+    // 有些模型不接受某個設定，會回 400。
+    if (reply.refuse && reply.refuse in JSON.parse(body)) { res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"…","code":"unsupported"}}'); return }
     res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: reply.content } }] }))
   })
 })
@@ -85,7 +87,7 @@ test('從問題看出要查哪張表，也可以指定', async () => {
 test('沒有完全符合時，說出拿掉哪個條件就有；拿掉後重新查', async () => {
   const a = await ask('OLED 的醫療螢幕')
   expect(a.near.map((n) => [a.filters[n.without]!.field, n.count])).toEqual(expect.arrayContaining([['面板', 3], ['應用', 1]]))
-  const b = await ask('OLED 的醫療螢幕', { table: PRODUCTS, condition: { match: 'all', filters: a.filters.filter((f) => f.field === '面板') } })
+  const b = await ask('OLED 的醫療螢幕', { table: PRODUCTS, plan: { match: 'all', filters: a.filters.filter((f) => f.field === '面板'), sorts: [], take: null, calc: null, versus: null } })
   expect(found(b)).toEqual(['DEMO-2702'])
 })
 
@@ -151,4 +153,64 @@ test('模型不能用時改用內建的規則', async () => {
 test('要登入而且是成員才能問', async () => {
   await call(rules, 'POST', `/databases/${db}/ask`, { question: 'IPS' }, '', 401)
   await call(rules, 'POST', `/databases/${db}/ask`, { question: '  ' }, owner, 400)
+})
+
+test('模型的回覆前面有思考過程，或不接受 temperature 時一樣能用', async () => {
+  const plan = JSON.stringify({ table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'IPS' }] })
+  for (const content of [`<think>{"table": "猜的"} 使用者要 IPS</think>${plan}`, `先想一下 {尺寸} 與 {"a": 1}，所以是：\n${plan}\n以上。`, `${JSON.stringify({ table: '草稿', filters: [] })}\n改成 ${plan}`]) {
+    reply = { content }
+    expect(found(await ask('IPS 的有哪些', {}, smart))).toEqual(found(await ask('IPS 的有哪些')))
+  }
+  reply = { content: plan, refuse: 'temperature' }
+  expect(await ask('IPS 的有哪些', {}, smart)).toMatchObject({ by: 'ai', filters: [{ field: '面板', op: 'is', value: 'IPS' }] })
+})
+
+test('模型不能用時只記下狀態與錯誤代碼，不記問題的內容', async () => {
+  const logged: string[] = []
+  const log = console.error
+  console.error = (...args) => { logged.push(args.join(' ')) }
+  try {
+    reply = { status: 429, content: '示範客戶的電話' }
+    await ask('示範客戶的電話', {}, smart)
+  } finally { console.error = log }
+  expect(logged.join()).toContain('HTTP 429')
+  expect(logged.join()).not.toContain('示範客戶')
+})
+
+test('說明裡寫「也叫」的別的說法，問的時候一樣聽得懂，而且不會送出說明', async () => {
+  await call(rules, 'PUT', `/databases/${db}/tables/${PRODUCTS}/notes`, { fields: { 面板: '螢幕用的技術。IPS也叫：廣角屏、寬視屏' } })
+  expect(found(await ask('廣角屏的有哪些'))).toEqual(found(await ask('IPS 的有哪些')))
+  reply = { content: '{"table":null}' }
+  await ask('廣角屏的有哪些', {}, smart)
+  expect(received).toContain('IPS的有哪些')
+  expect(received).not.toContain('螢幕用的技術')
+  await call(rules, 'PUT', `/databases/${db}/tables/${PRODUCTS}/notes`, { fields: { 面板: '' } })
+  expect(await ask('廣角屏的有哪些')).toMatchObject({ rows: [] })
+})
+
+test('模型讀不到資料，名稱寫法不同時換成表格裡有的；找不到就說出來', async () => {
+  reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '型號', op: 'oneOf', value: 'demo2401、DEMO-2701' }] }) }
+  const a = await ask('demo2401 跟 DEMO-2701', {}, smart)
+  expect(found(a)).toEqual(['DEMO-2401', 'DEMO-2701'])
+  expect(a.other).toBeUndefined()
+  reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '型號', op: 'is', value: 'ZZ-1' }] }) }
+  expect(await ask('ZZ-1 多大', {}, smart)).toMatchObject({ total: 0, unsure: ['ZZ-1'] })
+})
+
+test('模型和內建的規則讀得不一樣時，列出另一種讀法', async () => {
+  reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'OLED' }] }) }
+  const a = await ask('IPS 的有哪些', {}, smart)
+  expect(a).toMatchObject({ by: 'ai', filters: [{ value: 'OLED' }], other: { table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'IPS' }] } })
+  reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'IPS' }] }) }
+  expect((await ask('IPS 的有哪些', {}, smart)).other).toBeUndefined()
+})
+
+test('佔百分之幾、同一筆的兩個欄位一不一樣', async () => {
+  const share = await ask('IPS 的產品佔百分之幾')
+  const [ips, all] = [(await ask('IPS 的有哪些')).total, PRODUCT_ROWS.length]
+  expect(share).toMatchObject({ calc: { op: 'count', share: [{ field: '面板', op: 'is', value: 'IPS' }] }, unsure: [] })
+  expect(Number(share.value)).toBeCloseTo(ips / all * 100, 1)
+  const plan = { match: 'all', filters: [{ field: '姓名', op: 'isNot', than: { field: '分機' } }], sorts: [], take: null, calc: null, versus: null }
+  expect((await ask('x', { table: '通訊錄', plan })).total).toBe(2)
+  expect((await ask('x', { table: '通訊錄', plan: { ...plan, filters: [{ field: '姓名', op: 'is', than: { field: '分機' } }] } })).total).toBe(0)
 })
