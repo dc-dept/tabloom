@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { opNeedsValue, type Answer, type Condition, type Field, type Filter, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { daysLeft, display, opLabel, personName, rowTitle } from './format.ts'
@@ -19,8 +19,8 @@ const examples = (tables: Table[]) => tables.map((t) => [t.name, t.fields.flatMa
   .slice(0, 3).map(([name, words]) => `${name}裡，${words.slice(0, 2).join('、')}的有哪些？`)
 
 /** 用一句話問資料。列出來的都是表格裡真的有的，並說明是怎麼理解問題的。 */
-export function Ask({ hidden, tables, onClose, onOpen, onShow }: {
-  hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
+export function Ask({ start, hidden, tables, onClose, onOpen, onShow }: {
+  /** 從別的地方帶著問題過來。 */ start?: { text: string }; hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
 }) {
   const api = useApi()
   const [text, setText] = useState('')
@@ -42,6 +42,7 @@ export function Ask({ hidden, tables, onClose, onOpen, onShow }: {
     } finally { setBusy(false) }
   }
   const ask = (question: string, table?: string) => { setText(question); void run(question, table) }
+  useEffect(() => { if (start) ask(start.text) }, [start])
   const submit = (e: FormEvent) => { e.preventDefault(); if (text.trim() && !busy) ask(text.trim()) }
   const table = tables.find((t) => t.name === answer?.table)
 

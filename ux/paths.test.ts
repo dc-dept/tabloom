@@ -1214,8 +1214,10 @@ for (const as of ['view', 'edit', undefined] as const) {
             expect(await guide.locator('li').first().isVisible()).toBe(true)
             if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-point-${as ?? 'owner'}${phone ? '-phone' : ''}-${i}.png` })
           } else {
-            const opened = page.locator('dialog[open], .paste, .relations, .ask:not([hidden])')
+            const opened = page.locator('dialog[open], .paste, .relations, .ask:not([hidden]), .find')
             await opened.first().waitFor()
+            // 找所有表格是一整頁，沒有要關的東西；畫面上的字換了就是打開了。
+            if (await page.locator('.find').count()) { await page.goBack(); await opened.first().waitFor({ state: 'detached' }); continue }
             if (await page.locator('dialog[open]').count()) await page.keyboard.press('Escape')
             else await page.getByRole('button', { name: /^(取消|關閉|關閉問問看)$/ }).click()
             await opened.first().waitFor({ state: 'detached' })
@@ -1578,6 +1580,46 @@ test('貼上的一欄都是另一張表的名稱時，先說建好後可以接�
     const names = await page.locator('.print-sheet tbody tr td:first-child').allTextContents()
     expect(names.length).toBe(31)
     expect(names.slice(0, 2)).toEqual((await world.pool.query('select 品名 from 價目表 order by 品名 limit 2')).rows.map((r) => r.品名))
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('不知道在哪張表：找遍所有表格，看一筆再回來；結果太多時按條件縮小', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await world.pool.query(`insert into 專案 (名稱, 客戶, 狀態, 預算) select '巡檢 ' || i, 1 + i % 4, (array['規劃中', '進行中', '已完成'])[1 + i % 3], i from generate_series(1, 60) i`)
+  const page = await world.open(browser, { as: 'view' })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.keyboard.press('Control+k')
+    const box = page.getByLabel('在所有表格裡找')
+    await box.fill('山海')
+    await page.locator('.find-row a', { hasText: '山海精機' }).first().waitFor()
+    await page.locator('.find-others').getByRole('button', { name: /專案/ }).waitFor()
+    // 打錯字時說清楚沒有，再列很像的。
+    await box.fill('三海精雞')
+    await page.getByText('表裡都沒有「三海精雞」。').waitFor()
+    await page.locator('.find-row h3 a', { hasText: '山海精機' }).click()
+    await page.getByRole('heading', { name: '客戶' }).waitFor()
+    await page.locator('.panel').getByText('示範聯絡人 A').waitFor()
+    await page.goBack()
+    await page.getByText('表裡都沒有「三海精雞」。').waitFor()
+    expect(await box.inputValue()).toBe('三海精雞')
+
+    await box.fill('巡檢')
+    await page.getByRole('button', { name: /看全部 60 筆/ }).click()
+    const bar = page.getByRole('region', { name: '縮小範圍' })
+    await bar.getByRole('button', { name: /^進行中/ }).click()
+    await page.getByText('共 20 筆').waitFor()
+    await bar.getByRole('button', { name: /狀態：進行中/ }).click()
+    await page.getByText('共 60 筆').waitFor()
+
+    // 在一張表裡找不到，可以直接改到所有表格找。
+    await page.getByLabel('搜尋這張表').fill('安和診所')
+    await page.getByLabel('搜尋這張表').fill('聯絡人 D')
+    await page.getByRole('button', { name: /到所有表格找/ }).click()
+    await page.locator('.find-row a', { hasText: '青田學苑' }).waitFor()
   } finally {
     await page.context().close()
     await world.close()

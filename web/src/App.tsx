@@ -8,8 +8,9 @@ import { Help, pointAt, type HelpAction } from './Help.tsx'
 import { arrive, forgetAll, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
+import { Find } from './Find.tsx'
 import { MyEmail } from './marks.ts'
-import { go, lastView, linkTo, rememberView, usePlace } from './place.ts'
+import { findHref, go, lastView, linkTo, rememberView, usePlace } from './place.ts'
 import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
 import { Reminders } from './Reminders.tsx'
@@ -64,8 +65,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
   // 手機放不下側欄：還沒選表格時先顯示清單，選好就收起來。
-  const [listOpen, setListOpen] = useState(!place.table)
-  useEffect(() => { if (place.table) setListOpen(false) }, [place])
+  const [listOpen, setListOpen] = useState(!place.table && place.find === undefined)
+  useEffect(() => { if (place.table || place.find !== undefined) setListOpen(false) }, [place])
   const close = () => setModal(null)
   /** 正在貼上資料；from 是從哪張表打開的。 */
   const [pasting, setPasting] = useState<{ from: string | null; example?: boolean; text?: string } | null>(null)
@@ -77,9 +78,18 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const [imported, setImported] = useState(0)
   const [askedOnce, setAskedOnce] = useState(false)
   /** 從「問問看」打開表格時帶著的條件。 */
-  const [asked, setAsked] = useState<{ table: string; condition: Condition } | null>(null)
+  const [asked, setAsked] = useState<{ table: string; condition?: Condition; search?: string } | null>(null)
+  /** 帶著哪句話打開「問問看」。 */
+  const [question, setQuestion] = useState<{ text: string }>()
+  const [lastFind, setLastFind] = useState('')
+  const [findings, setFindings] = useState(0)
   useEffect(() => { setPasting(null); setRelating(false); setAsking(false) }, [place])
   const startAsk = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(true); setAskedOnce(true); used('open.ask') }
+  const startFind = (text = lastFind) => {
+    setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setFindings((n) => n + 1)
+    const href = findHref(id!, text)
+    if (location.hash !== href) location.hash = href
+  }
   const startPaste = (from: string | null, text?: string) => { setListOpen(false); setRelating(false); setAsking(false); setPasting({ from, text }) }
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
@@ -112,10 +122,11 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   useEffect(() => { if (id && table && place.table === table.name) rememberView(id, table.name, view?.id) }, [id, table?.name, place.table, view?.id])
   // 能建立表格的人第一次進來，先看能得到什麼；從連結打開某張表的人直接看那張表。
   const [skipped, setSkipped] = useState(() => welcomed() || !!place.table)
-  const greeting = !!current?.canCreateTables && (!current.tables.length || !skipped) && !pasting && !asking && !relating
+  const greeting = !!current?.canCreateTables && (!current.tables.length || !skipped) && !pasting && !asking && !relating && place.find === undefined
   useEffect(() => { if (place.table) { setSkipped(true); setWelcomed() } }, [place.table])
+  const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
   useEffect(() => { if (greeting) setListOpen(false) }, [greeting])
-  useUsage(!current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : greeting ? 'welcome' : table ? view?.kind ?? 'grid' : null)
+  useUsage(!current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : finding ? 'find' : greeting ? 'welcome' : table ? view?.kind ?? 'grid' : null)
   const choose = (m: Modal) => { setMenu(false); setModal(m) }
 
   const [help, setHelp] = useState(false)
@@ -134,7 +145,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const openFromHelp = (action: HelpAction) => {
     leaveHelp()
     setRelating(action === 'relations')
-    if (action === 'ask') startAsk()
+    if (action === 'find') startFind()
+    else if (action === 'ask') startAsk()
     else if (action === 'relations') { setPasting(null); setAsking(false) }
     else if (action === 'paste' || action === 'example') { setAsking(false); setPasting({ from: null, example: action === 'example' }) }
     else setModal(action)
@@ -143,6 +155,16 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     db: id ?? '', tables: current?.tables ?? [],
     onShow: (name: string, condition: Condition) => { setAsked({ table: name, condition }); go(id!, name) },
   }), [id, current])
+  // 找東西是最常做的事，在哪個畫面都能直接開始。
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey) || !current?.tables.length || document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      startFind()
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
   const helpButton = database && ready && <button className="link help-button" data-use="help" aria-expanded={help} onClick={() => { setHelp(!help); setSmall(false) }}>怎麼用</button>
 
   return (
@@ -171,11 +193,12 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             </div>
           )}
           {current && <Reminders contents={current} current={view?.id} onOpen={(r) => { setListOpen(false); go(id, r.table, r.view) }} />}
+          {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}><span aria-hidden>⌕</span> 找所有表格</button>}
           {!!current?.tables.length && <button className="ask-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
               </li>
             ))}
           </ul>
@@ -222,12 +245,14 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           )}
           {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
             onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, name)) }} />}
-          {current && askedOnce && <Ask key={id} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
+          {current && askedOnce && <Ask key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
+          {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); history.replaceState(null, '', findHref(id!, text)) }}
+            onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
-          {table && !greeting && !pasting && !relating && !asking && <TableView me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked.condition : undefined} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
+          {table && !greeting && !pasting && !relating && !asking && !finding && <TableView me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
           {current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
               <h1>沒有可以顯示的表格</h1>

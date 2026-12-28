@@ -32,6 +32,7 @@ import type { InviteStart } from './DatabaseDialogs.tsx'
 import { AskDialog, MyRowsDialog } from './AskDialog.tsx'
 import { CheckDialog, CheckedOn, isStale } from './CheckDialog.tsx'
 import { clockText, TeamsDialog } from './TeamsDialog.tsx'
+import { NarrowBar } from './NarrowBar.tsx'
 import { Toolbar, type Tool } from './Toolbar.tsx'
 import { RecentDialog } from './RecentDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
@@ -64,14 +65,14 @@ const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
 type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople' } | { type: 'myRows' } | { type: 'recent' }
 
-export function TableView({ me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
+export function TableView({ onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
   const phone = usePhone()
   const cards = useCards()
   const saved = clean(view?.config ?? emptyConfig(), table)
   // 尚未儲存的篩選與排序只影響自己的畫面；按「更新」才會套用給所有人。
-  const [draft, setDraft] = useState<ViewConfig | null>(() => start ? { ...emptyConfig(), ...start } : null)
-  const [search, setSearch] = useState('')
+  const [draft, setDraft] = useState<ViewConfig | null>(() => start?.condition ? { ...emptyConfig(), ...start.condition } : null)
+  const [search, setSearch] = useState(start?.search ?? '')
   const [offset, setOffset] = useState(0)
   const [page, setPage] = useState<RowPage | null>(null)
   const [error, setError] = useState('')
@@ -567,6 +568,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           <button className="icon" data-use="gain-close" aria-label="不再顯示這些建議" title="這張表不再顯示這些建議" onClick={() => { closeGains(gainsKey); setGainsHidden(true) }}>✕</button>
         </section>
       )}
+      {!layout && !isForm && !fixing && !tool && page && <NarrowBar table={table} config={config} search={search} total={total} named={!!view && !dirty} idle={!gains.length || gainsHidden || !!view} version={version}
+        onChange={(filters) => change({ ...config, match: 'all', filters })} />}
       <div className="content" data-paper={paper ? layout?.paper : undefined} data-printing={paper || undefined}>
         {paper && <><style>{`@page { size: A4 ${layout!.paper}; margin: 12mm; }`}</style><div className="report-head"><h1>{table.name}：{view!.name}</h1><p>{[new Date().toLocaleDateString('zh-TW'), narrowed].filter(Boolean).join('　')}</p></div></>}
         {layout && (layout.free !== undefined || by && layout.kinds.includes(by.kind) ? (
@@ -619,6 +622,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             {PERIODS.includes(search.trim()) && table.fields.filter((f) => OPS[f.kind].includes('during')).map((f) => (
               <button key={f.name} onClick={() => { setSearch(''); change({ ...config, filters: [...config.filters, { field: f.name, op: 'during', value: search.trim() }] }) }}>只看「{f.name}」是{search.trim()}的</button>
             ))}
+            {search.trim() && onFind && <button onClick={() => onFind(search.trim())}>到所有表格找「{search.trim()}」</button>}
             {search && <button onClick={() => { setSearch(''); setOffset(0) }}>清除搜尋</button>}
             {config.filters.length > 0 && <button onClick={() => { change({ ...config, filters: [] }) }}>不篩選，看全部</button>}
           </div>

@@ -224,6 +224,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/tables/:table/rows/:id/backlinks': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
   'GET /api/databases/:db/tables/:table/choices': () => each(TABLES, (t) => [[[t]], [[t, `?search=${encodeURIComponent('密')}`]]]),
   'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, condition: { match: 'any', filters: [f] } }]])])],
+  'POST /api/databases/:db/find': () => ['密', '密客', '薪資', 'P5', '7777', '密P5 尾牙', '9876', '密刪', '迷客', '蜜背著', '密備駐', '甲 薪等', '活動 密'].flatMap((text): Attempt[] => [[[], { text }], [[], { text, near: true }]]),
+  'POST /api/databases/:db/tables/:table/narrow': () => each(TABLES, (t) => [[[t], { match: 'all', filters: [], search: '' }], [[t], { match: 'all', filters: [], search: '密' }], ...FILTERS.map((f): Attempt => [[t], { match: 'all', filters: [f], search: '' }])]),
   'POST /api/databases/:db/reminders': () => [[[], clock]],
   'POST /api/databases/:db/tables/:table/views': () => each(TABLES, (t) => [[[t], { name: 'x', config: { ...config, filters: [{ field: '薪等', op: 'contains', value: '密' }], remind: true } }]]),
   'PUT /api/databases/:db/tables/:table/layout': () => each(TABLES, (t) => [[[t], { order: ['名稱'], widths: { 名稱: 99 }, totals: {} }]]),
@@ -344,7 +346,7 @@ async function guarded(who: string) {
   }
 }
 
-const isRead = (r: string) => r.startsWith('GET') || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|export|ask|reminders)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|export|ask|reminders|find|narrow)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。

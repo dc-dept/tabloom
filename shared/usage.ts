@@ -2,7 +2,7 @@
 
 /** 停留的畫面。 */
 export const SCREENS: Record<string, string> = {
-  welcome: '第一次進來的畫面', grid: '表格', kanban: '看板', calendar: '日曆', chart: '圖表', overview: '報告', timeline: '時間軸', gallery: '圖庫', form: '表單', paste: '貼上資料', ask: '問問看', relations: '表格之間的關係',
+  welcome: '第一次進來的畫面', grid: '表格', kanban: '看板', calendar: '日曆', chart: '圖表', overview: '報告', timeline: '時間軸', gallery: '圖庫', form: '表單', paste: '貼上資料', ask: '問問看', find: '找所有表格', relations: '表格之間的關係',
 }
 
 /** 打開後要做完才算數的功能；沒做完的比例高，表示卡住了。 */
@@ -13,7 +13,7 @@ export const TASKS: Record<string, string> = {
 /** 按一下就完成的功能，值是按鈕上的 data-guide 或 data-use。 */
 export const CLICKS: Record<string, string> = {
   add: '新增一筆', filter: '篩選', sort: '排序', group: '分組', hide: '隱藏欄位', undo: '復原', download: '下載 Excel 檔', print: '列印', help: '怎麼用',
-  gain: '「還能幫你」的建議', 'gain-close': '關掉「還能幫你」', 'welcome-paste': '第一次進來：貼上我的清單', 'welcome-example': '第一次進來：用範例試', 'welcome-skip': '第一次進來：先看現有的表格',
+  narrow: '縮小範圍的條件', gain: '「還能幫你」的建議', 'gain-close': '關掉「還能幫你」', 'welcome-paste': '第一次進來：貼上我的清單', 'welcome-example': '第一次進來：用範例試', 'welcome-skip': '第一次進來：先看現有的表格',
 }
 
 /** 畫面可以回報的事；完成與失敗由伺服器自己數。 */

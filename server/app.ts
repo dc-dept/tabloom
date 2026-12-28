@@ -15,6 +15,7 @@ import { Catalog } from './catalog.ts'
 import { getRecord, listTables, openApi, queryTable, queryInput, type DataQuery, type Reader } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { restructure, transaction } from './db.ts'
+import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { RowHistory, type Entry } from './history.ts'
@@ -952,6 +953,20 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   // ---- 用一句話問資料，只會讀取 ----
+
+  app.post<Params & { Body: { text: string; near?: boolean } }>('/api/databases/:db/find', { schema: { body: object({ text: { type: 'string', maxLength: 200 }, near: { type: 'boolean' } }, ['text']) } },
+    async (req, reply) => {
+      const { target, cat } = await load(req)
+      // 還在打字時，前一次的搜尋已經沒有人要看了。
+      return findEverywhere(target, cat, req.body.text, !!req.body.near, () => reply.raw.destroyed)
+    })
+
+  app.post<{ Params: TableParams; Body: Pick<rows.RowQuery, 'match' | 'filters' | 'search'> & { clock?: Clock } }>('/api/databases/:db/tables/:table/narrow',
+    { schema: { body: object({ match, filters, search: str, clock }, ['match', 'filters', 'search']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return narrow(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
+    })
 
   app.post<Params & { Body: AskRequest }>('/api/databases/:db/ask',
     { schema: { body: object({ question: { type: 'string', maxLength: 500 }, table: name, condition: object({ match, filters }, ['match', 'filters']), clock }, ['question']) } },

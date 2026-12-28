@@ -426,6 +426,30 @@ export interface Answer extends Condition {
   maybe: { word: string; field: string }[]
 }
 
+/** 一次找遍看得到的每張表。 */
+export interface FindResult {
+  /** exact 是真的有這些字；near 是沒有一模一樣的，改列讀音或寫法很像的；fewer 是少看了一個詞（fewer 的第一項）。 */
+  how: 'exact' | 'near' | 'fewer'
+  /** 最像的在前面。search 是在那張表裡搜尋時要打的字，null 表示寫法很像、照原本的字找不到。 */
+  tables: { table: string; total: number; rows: Row[]; search: string | null; /** 這張表的資料只是連到它，不是它本身。 */ mentions: boolean }[]
+  /** 名稱裡有這些字的表格。 */
+  named: string[]
+  /** 幾個詞沒有同時出現時，少看哪個詞就有幾筆。 */
+  fewer: { without: string; text: string; total: number }[]
+  /** 沒用到的那個詞，可能是在說這些選項。 */
+  maybe: string[]
+  /** 時間不夠或出錯，沒有找完的表格；不能說成沒有。 */
+  unfinished: string[]
+}
+
+/** 結果太多時，挑哪個欄位的哪個內容最快縮小範圍。 */
+export interface Narrowing {
+  field: string
+  /** 總共有幾種內容；choices 只列最多的幾種。 */
+  kinds: number
+  choices: { text: string; count: number; filters: Filter[] }[]
+}
+
 export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
 
 export interface DeletedRow { id: string; label: string | null; deletedAt: string }
