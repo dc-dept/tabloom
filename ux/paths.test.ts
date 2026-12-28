@@ -216,6 +216,24 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('dialog').getByText('新增或修改時會自動更新').waitFor()
     p.answer = '4'
   },
+  async 記錄維修(p) {
+    await p.click('＋ 新增表格'); await p.type('維修紀錄'); await p.press('Enter')
+    await p.type('維修項目'); await p.press('Enter'); await p.type('維修日期'); await p.press('Enter'); await p.type('承辦廠商')
+    await p.click(p.page.getByLabel('從「廠商名單」挑選'))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-repair.png` })
+    await p.click(p.page.locator('dialog').getByRole('button', { name: '建立表格' }))
+    await p.click(p.cell(0, 0)); await p.type('空調漏水'); await p.press('Tab'); await p.type('2026/12/21'); await p.press('Tab')
+    await p.type('順發'); await p.click(p.page.locator('.choices').getByText('順發水電'))
+  },
+  async 貼上幾筆外借(p) {
+    await p.click(p.page.locator('.sidebar').getByText('外借紀錄', { exact: true }))
+    await p.click(p.cell(2, 0)); await p.press('ControlOrMeta+v')
+    // 沒貼上的格子直接標出原本要貼的內容。
+    await p.page.getByRole('gridcell', { name: '麥克風？' }).waitFor()
+    if (process.env.SHOT) { await p.page.screenshot({ path: `${process.env.SHOT}-paste.png` }) }
+    await p.click('加進「設備」並填上')
+    await p.page.getByText('剛才的格子也填好了').waitFor()
+  },
   async 借出新設備(p) {
     await p.click(p.page.locator('.sidebar').getByText('外借紀錄', { exact: true }))
     await p.click(p.cell(4, 0)); await p.type('周書豪'); await p.press('Tab'); await p.type('掃描器'); await p.click('＋ 把「掃描器」加到「設備」')
@@ -806,7 +824,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 挑好幾位(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
-    await p.click('＋ 新增欄位'); await p.type('參與同仁'); await p.choose('類型', 'links'); await p.choose('從哪張表挑選', '同仁')
+    await p.click('＋ 新增欄位'); await p.type('參與同仁'); await p.choose('類型', 'links')
+    // 名稱像「同仁」，就先選好那張表。
+    expect(await p.page.locator('dialog').getByLabel('從「同仁」挑選').isChecked()).toBe(true)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-links.png` })
     await p.click(p.page.locator('dialog .primary'))
     await p.page.getByRole('columnheader', { name: '參與同仁' }).waitFor()
@@ -1411,6 +1431,114 @@ test('後面的工作可以一起延後，也能一步一步退回', { timeout: 
     await page.getByRole('button', { name: /^搬遷，2027\/01\/11 到/ }).waitFor()
     await page.getByRole('button', { name: /^油漆，2027\/01\/07 到/ }).waitFor()
   } finally { await world.close() }
+})
+
+test('貼上後先不加名單，訊息會留著；這段時間自己填好的不會被蓋掉', { timeout: 40_000 }, async () => {
+  const task = TASKS.find((t) => t.id === '貼上幾筆外借')!
+  const world = await newWorld()
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('外借紀錄', { exact: true }).click()
+    await page.getByRole('gridcell', { name: '投影機 A' }).click()
+    await page.evaluate((t) => navigator.clipboard.writeText(t), '掃描器\n麥克風')
+    await page.keyboard.press('Control+v')
+    const offer = page.getByRole('button', { name: '加進「設備」並填上' })
+    await offer.waitFor()
+    expect(await page.locator('.toast').innerText()).not.toContain('修改了')
+    // 沒有貼上的格子保留原本的內容。
+    await page.getByRole('gridcell', { name: '投影機 A' }).waitFor()
+    await page.waitForTimeout(13_000)
+    // 這一格已經選到了，再點一下就打開清單。
+    await page.getByRole('gridcell', { name: '投影機 A' }).click()
+    await page.locator('.choices').getByText('筆電 07').click()
+    expect(await offer.count()).toBe(1)
+    await offer.click()
+    await page.getByText('有 1 筆後來又改過，保留現在的內容').waitFor()
+    await page.getByRole('gridcell', { name: '麥克風' }).waitFor()
+    expect(await page.getByRole('gridcell', { name: '掃描器' }).count()).toBe(0)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('可以挑好幾個的欄位能改回只挑一個，還有好幾個的會說出是哪幾筆', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables/專案/fields', { name: '合作客戶', kind: 'links', linkTable: '客戶' })
+  const { rows } = await world.pool.query<{ id: string; name: string }>('select id::text, "名稱" as name from public."專案" order by id limit 2')
+  await world.call('POST', '/tables/專案/changes', { update: [{ id: rows[0]!.id, values: { 合作客戶: '1\n2' } }, { id: rows[1]!.id, values: { 合作客戶: '1' } }] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    const change = async () => {
+      await page.getByRole('columnheader', { name: '合作客戶' }).getByRole('button', { name: '合作客戶' }).click()
+      await page.getByText('改名稱、類型或選項').click()
+      await page.getByLabel('類型').selectOption('link')
+    }
+    await change()
+    const dialog = page.locator('dialog')
+    await dialog.getByText('有 1 筆挑了好幾個').waitFor()
+    expect(await dialog.innerText()).toContain(`「${rows[0]!.name}」`)
+    expect(await dialog.locator('.primary').isDisabled()).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-one.png` })
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await world.call('POST', '/tables/專案/changes', { update: [{ id: rows[0]!.id, values: { 合作客戶: '2' } }] })
+    await change()
+    await dialog.locator('.primary').click()
+    await page.getByText('「合作客戶」改成只挑一個了').waitFor()
+    await page.locator('td[data-kind=link]').first().waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('從格子直接打開挑好的那一筆，不會變成編輯', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    const cell = page.locator('td[data-kind=link]', { hasText: '山海精機' }).first()
+    await cell.hover()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-goto.png` })
+    await cell.getByRole('link', { name: '打開「山海精機」' }).click()
+    await page.getByRole('heading', { name: '客戶', exact: true }).waitFor()
+    await page.locator('.panel').getByText('山海精機').first().waitFor()
+    await page.goBack()
+    await page.getByRole('heading', { name: '專案', exact: true }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('欄位名稱只是和某張表像時也會問，但不先選好', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    await page.getByText('＋ 新增欄位').click()
+    await page.keyboard.type('介紹客戶')
+    const dialog = page.locator('dialog')
+    expect(await dialog.getByLabel('自己打字').isChecked()).toBe(true)
+    await dialog.getByLabel('從「客戶」挑選').check()
+    await dialog.getByLabel('只有一個').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-like.png` })
+    await dialog.locator('.primary').click()
+    await page.getByRole('columnheader', { name: '介紹客戶' }).waitFor()
+    // 說的是客戶的電話，不是客戶。
+    await page.getByText('＋ 新增欄位').click()
+    await page.keyboard.type('客戶電話')
+    expect(await dialog.getByText('要怎麼填？').count()).toBe(0)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
 })
 
 test('從另一張表挑的欄位可以改回自己打字，內容與帶出來的欄位都留著', { timeout: 30_000 }, async () => {
