@@ -1,0 +1,94 @@
+{{- if not (or .Values.trial .Values.databaseHosts) }}
+{{- fail "trial 關閉時必須設定 databaseHosts，否則使用者可以讓伺服器連到任何內部主機。" }}
+{{- end }}
+{{- $host := required "請設定 host。" .Values.host }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # 新版本就緒後才停掉舊的；新版本起不來時舊的會繼續服務。
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: {{- include "tabloom.labels" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels: {{- include "tabloom.labels" . | nindent 8 }}
+        app.kubernetes.io/component: web
+    spec:
+      automountServiceAccountToken: false
+      {{- include "tabloom.pullSecrets" . | nindent 6 }}
+      securityContext: {{- include "tabloom.podSecurity" . | nindent 8 }}
+        runAsUser: 1000
+      containers:
+        - name: tabloom
+          image: {{ include "tabloom.image" . }}
+          imagePullPolicy: Always
+          securityContext: {{- include "tabloom.containerSecurity" . | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            - { name: TABLOOM_URL, value: {{ printf "https://%s" $host | quote }} }
+            - { name: ADMIN_EMAIL, value: {{ required "請設定 adminEmail。" .Values.adminEmail | quote }} }
+            - { name: TRIAL, value: {{ .Values.trial | quote }} }
+            - { name: DATABASE_HOSTS, value: {{ .Values.databaseHosts | quote }} }
+            - { name: TRUST_PROXY, value: "true" }
+            - name: TABLOOM_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: TABLOOM_SECRET } }
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: DATABASE_URL } }
+          # tabloom 只接受 TABLOOM_URL 的主機名稱，所以要帶上相同的 Host。
+          startupProbe:
+            httpGet: &http { path: /, port: http, httpHeaders: [{ name: Host, value: {{ $host | quote }} }] }
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: *http
+          livenessProbe:
+            httpGet: *http
+            periodSeconds: 30
+            timeoutSeconds: 5
+          lifecycle:
+            # 等流量移到新版本後再關閉。
+            preStop: { exec: { command: [sleep, "5"] } }
+          resources: {{- toYaml .Values.resources.tabloom | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "tabloom.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecret }}
+  tls:
+    - { hosts: [{{ $host | quote }}], secretName: {{ . }} }
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ .Release.Name }}, port: { name: http } } }

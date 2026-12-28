@@ -1,0 +1,53 @@
+# 公司的值（網址、映像檔庫等）寫在內部的私有 repo，不要改這個檔案。
+
+# 必填：使用者看到的網域
+host: ""
+# 必填：第一位管理員的 email
+adminEmail: ""
+
+# 映像檔位址，例如 Harbor 的 proxy cache：harbor.example.com/ghcr/dc-dept/tabloom
+image:
+  repository: ghcr.io/dc-dept/tabloom
+  tag: main
+# 映像檔庫需要登入時，填 docker-registry 類型的 Secret 名稱
+imagePullSecrets: []
+
+# 事先建立的 Secret，內容見 README
+secretName: tabloom
+
+ingress:
+  className: ""
+  # 憑證的 Secret；由平台統一處理憑證時留空
+  tlsSecret: ""
+  annotations:
+    # 匯入 CSV 的上限是 40 MB，ingress-nginx 預設只接受 1 MB
+    nginx.ingress.kubernetes.io/proxy-body-size: 40m
+
+# 試用站：自動加入示範資料，並且只能連到 DATABASE_URL 那一台
+trial: true
+# trial 關閉時必填：可以連線的資料庫主機，逗號分隔，例如 .db.example.com
+databaseHosts: ""
+
+# 放在同一個 namespace 的 PostgreSQL。改用 DBaaS 時設成 false，並更新 Secret 的 DATABASE_URL
+postgres:
+  enabled: true
+  # 留空時使用 <image.repository>:postgres-17
+  image: ""
+  storage: 10Gi
+  storageClassName: ""
+
+# 定時檢查 image.tag 有沒有新版本
+autoUpdate:
+  enabled: true
+  schedule: "*/5 * * * *"
+
+resources:
+  tabloom:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  postgres:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  autoUpdate:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 128Mi }
