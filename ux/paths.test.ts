@@ -2749,6 +2749,9 @@ test('手機上新增表格、邀請同事與畫面標籤都放得下；電腦�
     expect(at.x + at.width).toBeLessThan(390)
     await page.keyboard.press('Escape')
     await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    // 右邊還有幾個要說出來，按了就滑過去。
+    await page.getByRole('button', { name: /^還有 \d+ 個 ›$/ }).click()
+    await page.getByRole('button', { name: /^‹ 還有 \d+ 個$/ }).waitFor()
     await page.locator('.views').getByText('還沒開始的').click()
     await page.locator('.views').waitFor()
     await shot('m-views')

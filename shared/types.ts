@@ -96,9 +96,16 @@ export interface FormulaSample { row: Row; kind: 'number' | 'date'; result: stri
 export const formulaOps = (kind: FieldKind): FormulaOp[] =>
   kind === 'number' ? ['+', '-', '*', '/'] : kind === 'date' ? ['to', '+', '-'] : kind === 'datetime' ? ['to'] : []
 export const formulaFields = ({ first, steps }: Formula) => [...new Set([first, ...steps.flatMap((s) => s.field ?? [])])]
+/** 這個算式最後會用到的所有欄位，包括它用到的算式裡面的。 */
+export function formulaDepends(fields: Field[], formula: Formula): Set<string> {
+  const all = new Set<string>()
+  const add = (f: Formula) => { for (const n of formulaFields(f)) if (!all.has(n)) { all.add(n); const inner = fields.find((x) => x.name === n)?.formula; if (inner) add(inner) } }
+  add(formula)
+  return all
+}
 /** 算出來的類型；算式還沒完成或類型不合時是 null。 */
 export function formulaKind(fields: Field[], { first, steps }: Formula): FieldKind | null {
-  const kindOf = (name: string) => fields.find((f) => f.name === name && !f.formula && !isBorrowed(f))?.kind ?? null
+  const kindOf = (name: string) => fields.find((f) => f.name === name && !isBorrowed(f))?.kind ?? null
   let kind = kindOf(first)
   for (const { op, field, number } of steps) {
     if (!kind || !formulaOps(kind).includes(op) || (field === undefined) === (number === undefined)) return null

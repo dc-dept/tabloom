@@ -165,7 +165,7 @@ export async function spreadTable(tx: pg.PoolClient, cat: Catalog, table: Table,
   const names = columns.map((c) => c.field)
   const totals = await findTotals(tx, cat, table, plan)
 
-  const counting = table.fields.find((f) => f.formula && !totals.some((t) => t.field === f.name) && formulaFields(f.formula).some((n) => names.includes(n)))
+  const counting = table.fields.find((f) => f.formula && !totals.some((t) => t.field === f.name) && formulaFields(f.formula).some((n) => names.includes(n) || totals.some((t) => t.field === n)))
   if (counting) throw new UserError(`「${counting.name}」是用這幾欄算出來的。請先刪除它，改好之後再加回來。`, 409)
   const gone = [...columns.map((c) => c.f), ...totals.map((t) => cat.field(table, t.field))]
   for (const f of gone) {
