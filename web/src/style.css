@@ -1062,7 +1062,8 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .next-list li > span:last-child { white-space: nowrap; }
 
 /* 接著往下排：每一次都能換人或對調。 */
-.series { max-height: 42vh; overflow: auto; }
+.series { max-height: 54vh; overflow: auto; }
+.series td { padding: 2px 11px; vertical-align: middle; } .series td select { min-height: 0; padding-block: 2px; }
 .series thead th { position: sticky; top: 0; z-index: 1; }
 .turn { display: flex; align-items: center; gap: 10px; } .turn select { width: auto; } .turn .link { font-size: 13px; }
 .adjust.every { align-items: center; } .adjust.every > input { max-width: 64px; }
