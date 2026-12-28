@@ -1641,7 +1641,7 @@ export async function readQuestion(db: Db, cat: Catalog, tables: Table[], questi
   const found = tidy(await readSentence(db, cat, tables, question, clock), tables, question)
   // 「從借出日到預計歸還日來看，哪一筆借最久」：目前不會比兩個日期差幾天。
   // 「預算 100 萬最多可以買幾台」「5 台 A 加 2 台 B 要多少」：目前不會這樣算，不能拿別的數字當答案。
-  const budget = /最多(?:可以|能)?買幾|\d+\s*[台個]\s*[a-z]{2,}-?\d+[^,，。]*?[加和跟]\s*\d+\s*[台個]/i.exec(question)
+  const budget = /(?:最多|預算[^,，。]{1,8}?)(?:可以|能|夠)?買(?:得起)?幾|[\d一二兩三四五六七八九十]+\s*[台個]\s*[a-z]{2,}-?\d+[^,，。]*?[加和跟]\s*[\d一二兩三四五六七八九十]+\s*[台個]/i.exec(question)
   if (budget && !found.unsure.length) return { ...found, unsure: [budget[0]] }
   // 「五款印表機各被訂了幾台」：沒有分開算時要說出來。
   if (found.calc && !found.calc.by && !found.versus && /各(?:自|別)?(?:被|有|是|賣|訂|借|出|多少|幾)/.test(question) && !found.unsure.length) return { ...found, unsure: ['各'] }
@@ -1715,6 +1715,10 @@ function tidy(found: Understanding, tables: Table[], question: string): Understa
   // 「平板跟相機的借用紀錄」：一格只寫一樣東西，不可能兩個都符合。
   for (const f of filters) if (f.op === 'contains' && kindOf(f) === 'text' && filters.some((x) => x !== f && x.op === 'contains' && x.field === f.field && x.link === undefined) && new RegExp(`${escape(f.value!)}\\s*(?:[跟和或、]|還有)`).test(question)) { unsure.push(f.value!); break }
   if (/還沒出(?!貨日)/.test(question) && filters.some((f) => f.op === 'isNot') && !filters.some((f) => f.op === 'is' && kindOf(f) === 'select')) unsure.push('還沒出')
+  // 「下單日到今天超過 30 天」：同樣是算到今天，不是算到預計的那天。
+  const open = /到(?:今天|現在|目前)(?:已經|都)?(?:超過|滿)/.test(question) ? filters.find((f) => f.to !== undefined && f.op === 'gt') : undefined
+  const now = open && filters.find((f) => f.field === open.field && f.op === 'lte' && f.to === undefined && /^\d{4}-\d{2}-\d{2}$/.test(f.value ?? ''))
+  if (open && now) filters = filters.filter((f) => f !== open).map((f) => (f === now ? { ...f, op: 'lt' as const, value: shift(f.value!, -Number(open.value)) } : f))
   // 條件少了要比的數字：「加起來比庫存還多」目前的規則不會算。
   for (const f of filters) if (['gt', 'gte', 'lt', 'lte'].includes(f.op) && !f.value && !f.than) unsure.push(f.field)
   filters = filters.filter((f) => !['gt', 'gte', 'lt', 'lte'].includes(f.op) || f.value || f.than)
@@ -1735,6 +1739,14 @@ function tidy(found: Understanding, tables: Table[], question: string): Understa
     const by = calc?.by ?? (named.length === 1 ? { field: named[0]!.name } : undefined)
     if (by) { filters = filters.filter((f) => f !== total); calc = { op: 'sum', field: total.field, by, having: { op: total.op as 'gt', value: total.value! } } } else unsure.push('加起來')
   }
+  // 「完全沒人下過單的產品」「客戶嫌太貴的單」：不會查，也沒有這種欄位。
+  for (const re of [/(?:完全|都|從來)?沒有?人[^,，。\s]{0,4}過/, /(?:客戶|客人|對方)嫌[^,，。\s]{1,4}(?=的)/]) {
+    const said = re.exec(question)
+    if (said && !filters.some((f) => f.from !== undefined || f.op === 'empty')) unsure.push(said[0])
+  }
+  // 「那幾張報價中的加總是多少」：加起來的是金額。
+  const sum = table.fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.lookup && !f.rollup && MONEY.test(f.name))
+  if (calc?.op === 'count' && !calc.by && !calc.share && !found.versus && sum.length === 1 && /加總(?:起來)?(?:是|有)?多少(?![張筆家個台位次件種])/.test(question)) calc = { ...calc, op: 'sum', field: sum[0]!.name }
   // 「水位是 0 的料號，把單找出來」「有出貨、還沒簽約的客戶，幫我抓一下」：要列的是另一張表的。
   const wants = /把(?:訂?單子?)(?:找|列|抓|撈)出來/.exec(question)
   if (wants && !calc && !/單/.test(table.name)) unsure.push(wants[0])
