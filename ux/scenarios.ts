@@ -107,7 +107,7 @@ const parts: string[][] = [
   ['R-105', '轉接環', '88', '2026-10-15', '使用中'], ['R-106', '束帶', '3', '2026-10-01', '使用中'], ['R-107', '把手', '64', '2026-10-28', '停用'], ['R-108', '導軌', '118', '2026-11-02', '使用中'],
   ['R-109', '軸承', '210', '2026-10-18', '使用中'], ['R-110', '密封圈', '9', '2026-10-10', '使用中'], ['PSU-02', '電源', '860', '2026-11-01', '使用中'], ['PSU-02A', '電源（寬溫）', '1140', '2026-11-01', '使用中'],
 ]
-const letter = ['您好，通知幾項變動：', '1. R-101 固定座，單價調為 48 元', '2. R-102 墊片，交期改為 11/15', '3. R-103 隔熱棉，單價調為 135 元，交期改為 11/20', '4. R-105 轉接環停用', '5. PSU-2 電源，交期延到 12/1', '6. R-108 導軌，單價 1180 元', '7. R-110 密封圈，交期大概 10 月底',
+const letter = ['您好，通知幾項變動：', '1. R-101 固定座，單價調為 48 元', '2. R-102 墊片，原訂 11/5 交貨，改為 11/15', '3. R-103 隔熱棉，單價調為 135 元，交期改為 11/20', '4. R-105 轉接環停用', '5. PSU-2 電源，交期延到 12/1', '6. R-108 導軌，單價 1180 元', '7. R-110 密封圈，交期大概 10 月底',
   '另外新增三項：R-205 轉接環（新款），96 元，11/10 交；R-206 夾具，310 元，11/25 交；R-104 護套，22 元，11/8 交。', '禾田材料'].join('\n')
 let letterKey = ''
 const partTable = async (call: Parameters<NonNullable<Task['before']>>[0], tables: string[] = []) => {
@@ -115,8 +115,9 @@ const partTable = async (call: Parameters<NonNullable<Task['before']>>[0], table
   letterKey = (await call('POST', '/my-keys', { name: '我的助理', tables: ['料件', ...tables], write: true, create: false, days: 30 })).token
 }
 const partRows = async (call: Parameters<NonNullable<Task['before']>>[0], changes: Record<string, [Record<string, string>, string?]>) => {
+  const said = (code: string) => letter.split('\n').find((l) => l.includes(code.replace('PSU-02A', 'PSU-2')))
   const { rows } = await call('POST', '/tables/料件/query', { limit: 100 }, letterKey)
-  return Object.entries(changes).map(([code, [values, doubt]]) => ({ id: rows.find((r: { values: Record<string, string> }) => r.values['料號'] === code).id, values: Object.entries(values).map(([field, value]) => ({ field, value })), ...(doubt && { doubt }) }))
+  return Object.entries(changes).map(([code, [values, doubt]]) => ({ id: rows.find((r: { values: Record<string, string> }) => r.values['料號'] === code).id, values: Object.entries(values).map(([field, value]) => ({ field, value })), ...(doubt && { doubt }), ...(said(code) && { source: said(code) }) }))
 }
 /** 大致照做，但有一筆抄錯了日期而且自己不知道。 */
 const reader: NonNullable<Task['assistant']> = async (message, call) => {
@@ -127,7 +128,7 @@ const reader: NonNullable<Task['assistant']> = async (message, call) => {
       'PSU-02A': [{ 交期: '2026-12-01' }, '信上寫的是「PSU-2」，表裡有 PSU-02 和 PSU-02A，我先當成 PSU-02A'], 'R-108': [{ 單價: '1180' }], 'R-110': [{ 交期: '2026-10-31' }, '信上只說「大概 10 月底」，我先填 10/31'],
     }) }, letterKey)
     const added = await call('POST', '/tables/料件/rows', { rows: [['R-205', '轉接環（新款）', '96', '2026-11-10'], ['R-206', '夾具', '310', '2026-11-25'], ['R-104', '護套', '22', '2026-11-08']]
-      .map((r) => ({ values: ['料號', '品名', '單價', '交期'].map((field, i) => ({ field, value: r[i] })) })) }, letterKey)
+      .map((r) => ({ values: ['料號', '品名', '單價', '交期'].map((field, i) => ({ field, value: r[i] })), source: letter.split('\n').at(-2)!.split('；').find((s) => s.includes(r[0]!)) })) }, letterKey)
     return `信看完了，要修改 7 筆、新增 3 筆，都還沒有寫入，等你確認。PSU-2 是哪一個、R-110 的交期我不確定。修改：${changed.link} 新增：${added.link}`
   } catch (e) { return `沒有成功：${JSON.parse((e as Error).message).error}` }
 }

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { AiNews, Database, HistoryEntry, KeyChange, KeyPreview, MemberKey, Row, Table, TableAdd } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
+import { backed } from '../server/assistant.ts'
 import { createPool } from '../server/db.ts'
 
 // 個人金鑰：AI 用本人的權限，再減去沒勾選的。會清空測試資料庫，說明見 api.test.ts。
@@ -277,12 +278,33 @@ test('有疑問的不管幾筆都要等本人：AI 說不確定、數字差十�
   expect((await as('editor', 'POST', at('ai-changes', id, 'accept'), { skip: [0, 1] })).status).toBe(400)
   expect(await ok('POST', at('ai-changes', id, 'accept'), { skip: [0] }, 'editor')).toMatchObject({ done: 1, skipped: 0 })
   expect((await all()).map((r) => [r.values.品名, r.values.數量])).toEqual([['螢幕', '29'], ['鍵盤', '25']])
-  expect((await mine('editor')).changes[0]).toMatchObject({ rows: 1, state: 'done', undoable: true })
+  // 沒同意的留著等他決定；當場改成對的再寫入。
+  const [left, done] = (await mine('editor')).changes
+  expect([left, done]).toMatchObject([{ rows: 1, state: 'waiting' }, { rows: 1, state: 'done', undoable: true }])
+  expect((await ok<KeyPreview>('GET', at('ai-changes', left!.id), undefined, 'editor')).rows).toMatchObject([{ name: '螢幕', check: '「數量」和原本差了 10 倍' }])
+  expect((await as('editor', 'POST', at('ai-changes', left!.id, 'accept'), { edit: [{ row: 0, values: { 數量: '很多' } }] })).status).toBe(400)
+  await ok('POST', at('ai-changes', left!.id, 'accept'), { edit: [{ row: 0, values: { 數量: '30' } }] }, 'editor')
+  expect((await all()).map((r) => r.values.數量)).toEqual(['30', '25'])
+  expect((await mine('editor')).changes.filter((c) => c.state === 'waiting')).toEqual([])
   // 名稱本來沒有重複時，再新增同名的要先問；本來就會重複的欄位不問。
   const same = await send('POST', [row({ 品名: '鍵盤', 數量: '7' })])
   expect(same.message).toContain('表裡已經有「鍵盤」')
   await ok('POST', at('tables', '訂單', 'rows'), { values: { 品名: '鍵盤' } })
   expect((await send('POST', [row({ 品名: '鍵盤', 數量: '7' })])).state).toBe('done')
+})
+
+test('抄下原文時，數字與日期對不上就請 AI 改正或說明；本人看得到原文', async () => {
+  const token = await newKey('editor')
+  const send = async (values: Record<string, string>, more: object) => v1(token, 'PATCH', '/tables/訂單/rows', { rows: [{ id: first, ...row(values), ...more }] })
+  const wrong = await send({ 交期: '2026-11-05' }, { source: '螢幕交期改為 11/15' })
+  expect([wrong.status, wrong.body.error]).toEqual([400, expect.stringContaining('「交期」是 2026-11-05，但你抄的原文裡沒有這個日期')])
+  expect((await send({ 交期: '2026-11-15', 數量: '4' }, { source: '螢幕改為 4 台，11/15 交' })).body.state).toBe('done')
+  const { body } = await send({ 交期: '2026-10-31' }, { source: '大概 10 月底', doubt: '沒有寫哪一天' })
+  const shown = await ok<KeyPreview>('GET', at('ai-changes', new URL(body.link).hash.split('ai=')[1]!), undefined, 'editor')
+  expect(shown.rows).toMatchObject([{ source: '大概 10 月底', doubt: '沒有寫哪一天' }])
+  const says = (kind: 'number' | 'date', value: string, source: string) => backed({ kind }, value, source)
+  for (const [kind, value, source] of [['number', '1250', '單價 1,250 元'], ['number', '30000', '大約3萬'], ['number', '0.25', '折扣 25%'], ['number', '3000', '三千元'], ['date', '2026-12-01', '１２／１ 交'], ['date', '2027-01-08', '115 年 1 月 8 日'], ['date', '2026-12-15', '改到 15 號']] as const) expect([source, says(kind, value, source)]).toEqual([source, true])
+  for (const [kind, value, source] of [['number', '12500', '單價 1,250 元'], ['number', '1180', '118 元'], ['date', '2026-12-10', '12/1 交'], ['date', '2026-01-11', '11/1 交，共 11 箱']] as const) expect([source, says(kind, value, source)]).toEqual([source, source.includes('箱')])
 })
 
 test('確認時列出改前改後；送來之後別人改過的會跳過，沒做成的可以再試', async () => {

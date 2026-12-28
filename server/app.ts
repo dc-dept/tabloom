@@ -1091,15 +1091,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (change.state !== 'waiting' || !payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
     return preview(target, cat, table, payload.items, change)
   })
-  // skip 是本人沒有同意的那幾筆，用送來時的順序。
-  app.post<KeyRequest & { Body: { skip?: number[] } | null }>('/api/databases/:db/ai-changes/:id/accept', { schema: { ...accountParams.schema, body: { ...object({ skip: list({ type: 'integer', minimum: 0 }, 1000) }), type: ['object', 'null'] } } }, async (req) => {
+  // 都用送來時的順序：skip 是本人還沒同意的，留著下次決定；edit 是他當場改的內容。
+  app.post<KeyRequest & { Body: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null }>('/api/databases/:db/ai-changes/:id/accept', { schema: { ...accountParams.schema, body: { ...object({ skip: list({ type: 'integer', minimum: 0 }, 1000), edit: list(object({ row: { type: 'integer', minimum: 0 }, values }, ['row', 'values']), 1000) }), type: ['object', 'null'] } } }, async (req) => {
     const { cat, target, change, table, payload } = await proposal(req)
     if (!payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
-    const skip = new Set(req.body?.skip), items = payload.items.filter((_, i) => !skip.has(i))
-    if (!items.length) throw new UserError('請至少勾一筆，或選「都不要」。')
+    const skip = new Set(req.body?.skip), edited = new Map(req.body?.edit?.map((e) => [e.row, e.values]))
+    const items = payload.items.flatMap((item, i) => (skip.has(i) ? [] : [{ ...item, values: { ...item.values, ...edited.get(i) } }]))
+    const left = payload.items.filter((_, i) => skip.has(i))
+    if (!items.length) throw new UserError('請至少勾一筆，或選「全部不要」。')
     await memberKeys.move(owner(req), change.id, 'waiting', 'done')
     try {
       const { rows, skipped, undo, followed } = await perform(req.params.db, req.me!, change.id, table.name, items, change.key, true)
+      if (left.length) await memberKeys.leave(owner(req), change.id, left)
       return { done: rows.length, skipped, undo, ...(followed && { followed }) }
     } catch (e) {
       await memberKeys.putBack(owner(req), change.id, 'waiting', payload)

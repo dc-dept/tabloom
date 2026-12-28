@@ -1,5 +1,5 @@
 import pg from 'pg'
-import { csvLine } from '../shared/csv.ts'
+import { CODE_NAME, csvLine } from '../shared/csv.ts'
 import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
 import type { Catalog } from './catalog.ts'
@@ -25,6 +25,9 @@ export function hasText(sql: string, value: string, params: Params) {
   if (cased.every((c) => /[a-z]/i.test(c))) return `lower((${sql}) collate "C") like ${params.add(likePattern(value.toLowerCase()))}`
   return `(${sql}) ilike ${params.add(likePattern(value))}`
 }
+
+/** 代表名稱以外的代號，例如料號、工號。 */
+export const codeField = (table: Table) => table.fields.find((f) => f.name !== table.labelField && f.kind === 'text' && !isBorrowed(f) && CODE_NAME.test(f.name))
 
 export function labelOf(target: Table, alias: string) {
   return `${alias}.${quote(target.labelField ?? target.primaryKey!)}::text`

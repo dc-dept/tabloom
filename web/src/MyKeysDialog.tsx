@@ -1,11 +1,12 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
-import { FREE_ROWS, KEY_DAYS, type Change, type Database, type KeyChange, type KeyPreview, type KeySettings, type MemberKey, type Table } from '../../shared/types.ts'
+import { FREE_ROWS, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type Database, type KeyChange, type KeyPreview, type KeySettings, type MemberKey, type Table } from '../../shared/types.ts'
 import { TablePicker, Token } from './AccountsDialog.tsx'
 import { account, useApi } from './api.ts'
 import { RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { textOf } from './RowHistory.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, isComposing } from './ui.tsx'
+import { ValueInput } from './ValueInput.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const day = (at: string) => new Date(at).toLocaleDateString('zh-TW')
@@ -79,25 +80,6 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
       {(save.error || list.error) && <p className="error" role="alert">{save.error || list.error}</p>}
       {shown && <Token key={shown.token} name={shown.key.name} text={keyText(shown.key, shown.token)}>請現在複製，整段貼給「{shown.key.name}」就好，內容不必看懂。它要你分開填時，網址填「MCP 網址」那一行，金鑰填「金鑰」那一行。拿到這段的人就能用你的名義做上面勾選的事，不要傳給別人。</Token>}
       {message && <p className="notice" role="status">{message}</p>}
-      {!!data?.keys.length && <h3>我開的金鑰</h3>}
-      <ul className="people">
-        {data?.keys.map((k) => (
-          <li key={k.id}>
-            <span className="what">{k.name}<span className="hint">可以{canText(k)}：{k.tables.length ? k.tables.join('、') : '還沒有表格'}<br />{untilText(k)}　{k.usedAt ? `上次使用 ${when.format(new Date(k.usedAt))}` : '還沒用過'}</span></span>
-            <button className="link" aria-label={`更改「${k.name}」可以做什麼`} title={k.tables.join('、')} onClick={() => { setShown(null); setMessage(''); setForm({ name: k.name, tables: k.tables, write: k.write, create: k.create }); setEditing(k) }}>更改</button>
-            <RemoveButton label={`更換「${k.name}」的金鑰`} text="換新金鑰" confirm={`舊的馬上失效，新的可以用${lasts(days)}，確定？`} action={async () => {
-              const { token } = await account.renewMyKey(database.id, k.id, days)
-              stop(); setMessage(''); setShown({ key: k, token })
-              await load()
-            }} />
-            <RemoveButton label={`刪除「${k.name}」`} text="刪除" confirm="它會馬上不能用，確定？" action={async () => {
-              await account.removeMyKey(database.id, k.id)
-              stop(); setShown(null)
-              await load()
-            }} />
-          </li>
-        ))}
-      </ul>
       {!!data?.changes.length && <h3>AI 最近做了什麼</h3>}
       <ul className="people">
         {data?.changes.map((c) => { const all = first(c); return (
@@ -121,6 +103,25 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
           </li>
         ) })}
       </ul>
+      {!!data?.keys.length && <h3>我開的金鑰</h3>}
+      <ul className="people">
+        {data?.keys.map((k) => (
+          <li key={k.id}>
+            <span className="what">{k.name}<span className="hint">可以{canText(k)}：{k.tables.length ? k.tables.join('、') : '還沒有表格'}<br />{untilText(k)}　{k.usedAt ? `上次使用 ${when.format(new Date(k.usedAt))}` : '還沒用過'}</span></span>
+            <button className="link" aria-label={`更改「${k.name}」可以做什麼`} title={k.tables.join('、')} onClick={() => { setShown(null); setMessage(''); setForm({ name: k.name, tables: k.tables, write: k.write, create: k.create }); setEditing(k) }}>更改</button>
+            <RemoveButton label={`更換「${k.name}」的金鑰`} text="換新金鑰" confirm={`舊的馬上失效，新的可以用${lasts(days)}，確定？`} action={async () => {
+              const { token } = await account.renewMyKey(database.id, k.id, days)
+              stop(); setMessage(''); setShown({ key: k, token })
+              await load()
+            }} />
+            <RemoveButton label={`刪除「${k.name}」`} text="刪除" confirm="它會馬上不能用，確定？" action={async () => {
+              await account.removeMyKey(database.id, k.id)
+              stop(); setShown(null)
+              await load()
+            }} />
+          </li>
+        ))}
+      </ul>
       <div className="actions">{!!data?.keys.length && !editing && !adding && <button onClick={() => { setShown(null); setMessage(''); setAdding(true) }}>再開一把</button>}<button onClick={onClose}>關閉</button></div>
     </Dialog>
   )
@@ -132,6 +133,21 @@ function keyText({ name, write, create }: KeySettings, token: string) {
     `MCP 網址：${location.origin}/mcp`, `API 說明（OpenAPI）：${location.origin}/api/v1/openapi.json${more && `?can=${more}`}`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
 }
 
+interface Typed { value: CellValue; label: string | null }
+/** 點一下就能改的一格。 */
+function Editable({ field, edit, typed, onType }: { field: Field; edit: FieldEdit; typed?: Typed; onType: (t: Typed) => void }) {
+  const [open, setOpen] = useState(false)
+  const value = typed ? typed.value : edit.after
+  if (!open) return <button type="button" className="edit-value" title="點一下就能改" aria-label={`改「${field.name}」`} onClick={() => setOpen(true)}>{textOf(field, value, typed ? { ...edit, labels: { ...edit.labels, [String(value)]: typed.label } } : edit)}</button>
+  return (
+    <div className="editing" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}
+      onKeyDown={(e) => { if (!isComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) { e.preventDefault(); e.stopPropagation(); setOpen(false) } }}>
+      <ValueInput field={field} value={value} label={typed?.label ?? edit.labels[String(value)] ?? null} autoFocus
+        onChange={(v, label = null) => { onType({ value: v, label }); if (['link', 'select', 'person'].includes(field.kind)) setOpen(false) }} />
+    </div>
+  )
+}
+
 /** 要本人決定的理由；AI 說的和 tabloom 發現的分開寫，才知道是誰說的。 */
 const reasons = (r: KeyPreview['rows'][number]) => [r.doubt && `AI 不確定：${r.doubt}`, r.check && `請留意：${r.check}`, r.repeat && '表裡已經有一樣的，可能是重複送出'].filter(Boolean) as string[]
 
@@ -140,15 +156,16 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
   const api = useApi()
   const [shown, setShown] = useState<KeyPreview | null>(null)
   const [error, setError] = useState('')
+  const [typed, setTyped] = useState<Record<number, Record<string, Typed>>>({})
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set())
   // 有疑問的先不勾，一筆一筆看過才寫入。
   useEffect(() => { api.aiChange(id).then((p) => { setShown(p); setPicked(new Set(p.rows.flatMap((r, i) => (r.stale || reasons(r).length ? [] : [i])))) }, (e: Error) => setError(e.message)) }, [api, id])
   const table = tables.find((t) => t.name === shown?.change.table)
   const accept = useAction(async () => {
-    const skip = shown!.rows.flatMap((_, i) => (picked.has(i) ? [] : [i])), left = shown!.rows.filter((r, i) => !r.stale && !picked.has(i)).length
-    const { done, skipped, undo } = await api.acceptAiChange(id, skip)
-    const moved = skipped + shown!.rows.filter((r) => r.stale).length
-    await onDone(table!.name, undo, `已寫入 ${done} 筆${left ? `，沒有勾的 ${left} 筆沒有寫入` : ''}${moved ? `，另外 ${moved} 筆剛才有人改過，所以沒有動` : ''}`)
+    const skip = shown!.rows.flatMap((r, i) => (picked.has(i) || r.stale ? [] : [i]))
+    const edit = Object.entries(typed).filter(([i]) => picked.has(Number(i))).map(([i, cells]) => ({ row: Number(i), values: Object.fromEntries(Object.entries(cells).map(([n, t]) => [n, t.value])) }))
+    const { done, skipped, undo } = await api.acceptAiChange(id, skip, edit)
+    await onDone(table!.name, undo, `已寫入 ${done} 筆${skip.length ? `，沒勾的 ${skip.length} 筆還留著等你決定` : ''}${skipped ? `，另外 ${skipped} 筆剛才有人改過，所以沒有動` : ''}`)
   }, onClose)
   const refuse = useAction(async () => { await api.refuseAiChange(id); onRefused(`沒有寫入，「${table!.name}」維持原樣`) }, onClose)
   const failed = error || accept.error || refuse.error
@@ -164,8 +181,8 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
   const verb = adding ? '新增' : '修改'
   return (
     <Dialog title={`「${change.key}」想在「${table.name}」${verb} ${rows.length} 筆`} onClose={onClose} wide>
-      <p className="hint">{when.format(new Date(change.at))} 送來的，還沒有寫入。只有勾起來的會{verb}{!adding && '；劃掉的是現在的內容，後面是要改成的內容'}{rows.length > 8 && `，往下捲可以看到全部 ${rows.length} 筆`}。</p>
-      {asked.length > 0 && <p className="notice warn"><strong>有 {asked.length} 筆要你決定</strong>，排在最上面，先沒有勾。看過覺得對，再勾起來。</p>}
+      <p className="hint">{when.format(new Date(change.at))} 送來的，還沒有寫入。只有勾起來的會{verb}，{adding ? '' : '劃掉的是現在的內容，'}點一下內容就能改。{asked.length < open.length && '沒有特別標出來的也請看過，它可能抄錯。'}{rows.length > 5 && `往下捲可以看到全部 ${rows.length} 筆。`}</p>
+      {asked.length > 0 && <p className="notice warn"><strong>有 {asked.length} 筆要你決定</strong>，排在最上面，先沒有勾。對的勾起來，不對的點一下內容就能改。</p>}
       {stale > 0 && <p className="notice">有 {stale} 筆在它送來之後又被改過，會跳過。</p>}
       <div className="ai-rows">
         <table>
@@ -178,15 +195,15 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
               const r = rows[i]!, why = r.stale ? [] : reasons(r), name = r.name ?? `第 ${i + 1} 筆`
               return (
                 <Fragment key={i}>
-                  <tr data-stale={r.stale || undefined} data-asked={why.length > 0 || undefined}>
+                  <tr data-more={why.length > 0 || !!r.source || undefined} data-stale={r.stale || undefined} data-asked={why.length > 0 || undefined}>
                     <td className="choose"><input type="checkbox" aria-label={`${verb}${name}`} disabled={r.stale} checked={picked.has(i)} onChange={() => toggle(i)} /></td>
                     {!adding && <th scope="row">{r.name}{r.code && <span className="code">{r.code}</span>}{r.stale && <span className="hint">會跳過</span>}</th>}
                     {cols.map((f) => {
                       const e = r.edits.find((x) => x.field === f.name)
-                      return <td key={f.name}>{e && <>{!adding && <><del>{textOf(f, e.before, e)}</del> </>}{textOf(f, e.after, e)}</>}</td>
+                      return <td key={f.name}>{e && <>{!adding && <><del>{textOf(f, e.before, e)}</del> </>}{r.stale ? textOf(f, e.after, e) : <Editable field={f} edit={e} typed={typed[i]?.[f.name]} onType={(t) => { setTyped((now) => ({ ...now, [i]: { ...now[i], [f.name]: t } })); setPicked((now) => new Set(now).add(i)) }} />}</>}</td>
                     })}
                   </tr>
-                  {why.length > 0 && <tr className="why"><td /><td colSpan={cols.length + (adding ? 0 : 1)}>{why.map((w) => <span key={w}>{w}</span>)}</td></tr>}
+                  {(why.length > 0 || r.source) && <tr className="why" data-asked={why.length > 0 || undefined}><td /><td colSpan={cols.length + (adding ? 0 : 1)}>{why.map((w) => <span key={w}>{w}</span>)}{r.source && <span className="quote">原文：{r.source}</span>}</td></tr>}
                 </Fragment>
               )
             })}

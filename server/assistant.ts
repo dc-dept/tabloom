@@ -1,14 +1,13 @@
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import { FREE_ROWS, isBorrowed, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../shared/types.ts'
-import { CODE_NAME } from '../shared/csv.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
 import { quote, transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { nameLinks, type Entry } from './history.ts'
 import { convert } from './import.ts'
-import { getRows, insertRows, similarValues } from './rows.ts'
+import { codeField, getRows, insertRows, similarValues } from './rows.ts'
 import { Secrets } from './secrets.ts'
 
 // 個人金鑰：AI 助理用本人的資料庫帳號做事，能做的是本人當下的權限，再減去沒勾選的。
@@ -28,8 +27,8 @@ const UNDO_DAYS = 30
 
 export interface UsedKey { id: string; name: string; database: string; me: Me; tables: ReadonlySet<string>; write: boolean; create: boolean }
 
-/** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容，doubt 是 AI 說哪裡不確定。 */
-export interface Item { id?: string; doubt?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
+/** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容，doubt 是 AI 說哪裡不確定，source 是它抄下的原文。 */
+export interface Item { id?: string; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
 /** 建立新表沒有內容要留。 */
 type Payload = { items: Item[] } | { undo: Change }
 interface Owner { database: string; user: string }
@@ -156,6 +155,12 @@ export class MemberKeys {
     await this.#db.query('update tabloom.member_keys set tables = array_append(tables, $2::bigint) where id = $1', [key.id, table])
   }
 
+  /** 本人只同意了其中幾筆，剩下的留著等他決定，不會不見。 */
+  async leave(owner: Owner, id: string, items: Item[]) {
+    await this.#db.query(`insert into tabloom.key_changes (database_id, user_id, key_id, key_name, table_oid, action, rows, state, payload, at)
+      select database_id, user_id, key_id, key_name, table_oid, action, $2, 'waiting', $3, at from tabloom.key_changes where id = $1`, [id, items.length, this.#seal({ items }, owner)])
+  }
+
   async forget(id: string) {
     await this.#db.query('delete from tabloom.key_changes where id = $1', [id])
   }
@@ -221,12 +226,12 @@ export async function tableNames(db: Db, cat: Catalog): Promise<Map<string, stri
   return new Map(rows.map((r) => [r.oid, r.name]))
 }
 
-export interface RowInput { id?: string; doubt?: string; values: { field: string; value: string | number | boolean | null }[] }
+export interface RowInput { id?: string; doubt?: string; source?: string; values: { field: string; value: string | number | boolean | null }[] }
 
 /** 把 AI 寫的文字轉成欄位的內容；cat 只有這把金鑰看得到的。有一格不對就整批退回，並說出是哪一格。 */
 export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[]): Promise<Item[]> {
   if (!table.can[action]) throw new UserError(`本人不能${action === 'insert' ? '新增' : '修改'}「${table.name}」的資料，所以金鑰也不能。`, 403)
-  const items: Item[] = rows.map(({ id, doubt }) => ({ ...(id !== undefined && { id }), ...(doubt?.trim() && { doubt: doubt.trim() }), values: {} }))
+  const items: Item[] = rows.map(({ id, doubt, source }) => ({ ...(id !== undefined && { id }), ...(doubt?.trim() && { doubt: doubt.trim() }), ...(source?.trim() && { source: source.trim() }), values: {} }))
   if (action === 'update' && new Set(rows.map((r) => r.id)).size !== rows.length) throw new UserError('同一筆資料只能出現一次，請把要改的欄位寫在一起。')
   const cells = new Map<Field, { row: number; text: string }[]>()
   for (const [row, { values }] of rows.entries()) {
@@ -249,6 +254,11 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
       items[row]!.values[f.name] = f.kind === 'checkbox' ? v === 'true' : v
     }
   }
+  // 抄錯數字最難發現，所以先和它自己抄的原文對一次；它說得出原因的，交給本人決定。
+  for (const [i, { source, doubt, values }] of items.entries()) {
+    const wrong = source && !doubt && Object.entries(values).find(([name, v]) => !backed(cat.field(table, name), v, source))
+    if (wrong) throw new UserError(`第 ${i + 1} 筆的「${wrong[0]}」是 ${wrong[1]}，但你抄的原文裡沒有這個${cat.field(table, wrong[0]).kind === 'number' ? '數字' : '日期'}。抄錯了請改正；確定沒錯，就在 doubt 寫出是怎麼來的，讓本人決定。`)
+  }
   if (action === 'insert') {
     const empty = items.findIndex((i) => Object.values(i.values).every((v) => v === null || v === false))
     if (empty >= 0) throw new UserError(`第 ${empty + 1} 筆沒有內容。`)
@@ -264,6 +274,17 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
     const pick = (from: Record<string, CellValue>) => Object.fromEntries(names.map((n) => [n, from[n] ?? null]))
     return names.length ? [{ ...i, values: pick(i.values), expect: pick(now) }] : []
   })
+}
+
+/** 日期或數字在不在原文裡；原文沒有寫數字（例如「下週三」「三千元」）時看不出來，當作有。 */
+export function backed(f: Pick<Field, 'kind'>, value: CellValue, source: string) {
+  if (value === null || (f.kind !== 'number' && f.kind !== 'date')) return true
+  const said = new Set((source.normalize('NFKC').replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(\.\d+)?/g) ?? []).map(Number))
+  if (!said.size) return true
+  if (f.kind === 'date') { const [, month, day] = String(value).split('-').map(Number); return said.has(day!) && (said.has(month!) || !/\d\s*[月/.-]\s*\d/.test(source)) }
+  const n = Math.abs(Number(value))
+  // 三萬寫成 3 萬、25% 寫成 0.25。
+  return n === 0 || [1, 1e3, 1e4, 1e6, 1e8, 0.01].some((by) => [...said].some((s) => Math.abs(s * by - n) < 1e-9 * Math.max(1, n)))
 }
 
 async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
@@ -324,14 +345,14 @@ export async function preview(db: Db, cat: Catalog, table: Table, items: Item[],
   const now = new Map((await getRows(db, cat, table, items.flatMap((i) => i.id ?? []))).map((r) => [r.id, r]))
   const seen = (name: string) => table.fields.some((f) => f.name === name)
   const [twins, odd] = await Promise.all([repeated(db, cat, table, items), suspicious(db, cat, table, items)])
-  const coded = table.fields.find((f) => f.name !== table.labelField && f.kind === 'text' && !isBorrowed(f) && CODE_NAME.test(f.name))
+  const coded = codeField(table)
   const rows = items.map((item) => {
     const { id, values, expect } = item
     const row = id === undefined ? undefined : now.get(id)
     const label = row && table.labelField ? row.labels[table.labelField] ?? row.values[table.labelField] : null
     const code = row && coded && row.values[coded.name]
     const edits: FieldEdit[] = Object.keys(values).filter(seen).map((field) => ({ field, before: row?.values[field] ?? null, after: values[field] ?? null, labels: {} }))
-    return { name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), ...(code && { code: String(code) }), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) ? { repeat: true } : odd.has(item) && { check: odd.get(item)! }), ...(item.doubt && { doubt: item.doubt }), edits }
+    return { name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), ...(code && { code: String(code) }), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) ? { repeat: true } : odd.has(item) && { check: odd.get(item)! }), ...(item.doubt && { doubt: item.doubt }), ...(item.source && { source: item.source }), edits }
   })
   await nameLinks(db, cat, table, rows.flatMap((r) => r.edits))
   const used = new Set(rows.flatMap((r) => r.edits.map((e) => e.field)))
