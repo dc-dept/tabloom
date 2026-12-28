@@ -395,6 +395,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .state:is([data-state=add], [data-state=update]) { background: var(--accent-soft); color: var(--accent); }
 .state[data-state=ask] { background: var(--warn-soft); color: var(--text); }
 .new-name { display: grid; gap: 5px; max-width: 320px; }
+.unplaced { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 label.notice { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 760px) {
   .paste { overflow: auto; }

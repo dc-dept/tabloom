@@ -57,7 +57,7 @@ export function PasteView({ db, contents, from, onClose, onDone, reload }: {
     <section className="paste" aria-label="貼上資料">
       <header className="table-head">
         <h1>貼上資料</h1>
-        <p className="hint">按下寫入之前，什麼都不會改。</p>
+        <p className="hint">按下寫入之前，表格裡的資料都不會改。</p>
       </header>
       <div className="paste-body">
         <div className="paste-source">
@@ -234,7 +234,14 @@ function Compare({ db, table, data, onClose, onDone, reload }: {
   const choose = (i: number, choice: Choice | undefined) => setChoices({ ...choices, [i]: choice })
 
   const titleOf = (i: number) => data.head?.[i] ?? `第 ${i + 1} 欄`
-  const unused = map.flatMap((m, i) => (m === null ? [`「${titleOf(i)}」`] : []))
+  const unused = map.flatMap((m, i) => (m === null && cells.some((r) => r[i]) ? [i] : []))
+  const addable = data.head && table.can.alter ? unused.filter((i) => titleOf(i) && !table.fields.some((f) => f.name === titleOf(i).trim())) : []
+  const adding = useAction(async () => {
+    const next = [...map]
+    for (const i of addable) next[i] = (await api.addField(table.name, { name: titleOf(i), kind: guessKind(cells.map((r) => r[i]!)) })).name
+    await reload()
+    setMap(next)
+  }, () => {})
   const rules = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length > 1 && r.fields.every((n) => map.includes(n)) ? [r.fields] : []))
   const keys = [...rules, ...fields.filter((f) => f.kind !== 'longtext' && f.kind !== 'multi' && f.kind !== 'checkbox').map((f) => [f.name])]
   const asking = count('ask')
@@ -245,7 +252,7 @@ function Compare({ db, table, data, onClose, onDone, reload }: {
     <>
       <div className="paste-scroll">
         <details className="paste-map" open={!fields.length || undefined}>
-          <summary><span>{fields.length} 欄已對好{unused.length > 0 && `，${unused.join('、')}沒有對應的欄位，先不放`}</span> <span className="link">調整</span></summary>
+          <summary><span>{fields.length} 欄已對好</span> <span className="link">調整</span></summary>
           <div className="pairs">
             {map.map((m, i) => (
               <label key={i} data-off={m === null}>{titleOf(i)} →
@@ -269,6 +276,13 @@ function Compare({ db, table, data, onClose, onDone, reload }: {
             )}
           </div>
         </details>
+        {unused.length > 0 && (
+          <div className="notice warn unplaced" role="status">
+            <span><strong>{unused.map((i) => `「${titleOf(i)}」`).join('、')}不會寫入</strong>，這張表沒有對應的欄位。</span>
+            {addable.length > 0 && <button disabled={adding.busy} onClick={adding.run}>在表格新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位</button>}
+          </div>
+        )}
+        {adding.error && <p className="error" role="alert">{adding.error}</p>}
         {ready && !key && !ready.key.length && <p className="notice warn" role="status">看不出用哪一欄判斷是不是同一筆，所以會全部新增。要比對的話，請按「調整」選一欄。</p>}
         {ready?.exactOnly && <p className="hint">這張表很大，只比對完全相同的，沒有找很像的。</p>}
         {newOptions.some((l) => l.length > 0) && (
