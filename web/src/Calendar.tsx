@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CellValue, Field, Row, Sort } from '../../shared/types.ts'
+import type { CellValue, Field, Row, Sort, Table } from '../../shared/types.ts'
+import { useApi, type DatabaseApi } from './api.ts'
 import { display, optionHue, personName, rowTitle } from './format.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { useRows, type LayoutProps } from './layout.ts'
+import { WHO } from './names.ts'
 
 /** 伺服器一次最多給的筆數。 */
 const MAX = 500
@@ -51,7 +53,24 @@ interface Dragging { row: Row; /** 從哪一天抓起；跨日的可以抓中間
 interface DragProps { dragged: Dragging | null; onDrag: ((d: Dragging | null) => void) | null; onDrop: (to: string | null) => void }
 
 /** 依日期欄位把資料放在月曆上，拖曳就能改日期。 */
+/** 改完日期後，同一個人（或場地、設備）那幾天還有哪些事；沒有就是空白。查不到時不擋住修改。 */
+export async function alsoBusy(api: DatabaseApi, table: Table, by: Field, end: Field | undefined, row: Row, start: string, last: string, next: Record<string, CellValue>) {
+  const who = table.fields.find((f) => f.kind === 'person') ?? table.fields.find((f) => WHO.test(f.name) && f.name !== table.labelField && ['select', 'text', 'link'].includes(f.kind))
+  const name = who && row.values[who.name]
+  if (!who || !name || !end) return ''
+  try {
+    const { rows } = await api.query(table.name, { match: 'all', search: '', sorts: [{ field: by.name, desc: false }], limit: 50, offset: 0,
+      filters: [{ field: who.name, op: 'is', value: who.kind === 'link' ? display(who, row) : String(name) }, by.kind === 'date' ? { field: by.name, op: 'lte', value: last } : { field: by.name, op: 'lt', value: dayKey(plusDays(parseDay(last), 1)) }, { field: end.name, op: 'gte', value: start }] })
+    // 有寫幾點的，同一天前後接著用不算重疊。
+    const time = (values: Record<string, CellValue>, f: Field) => (f.kind === 'datetime' && values[f.name] ? Date.parse(String(values[f.name])) : NaN), mine = { ...row.values, ...next }
+    const hit = rows.filter((o) => o.id !== row.id && !(time(o.values, end) <= time(mine, by) || time(mine, end) <= time(o.values, by)))
+    if (!hit.length) return ''
+    return `。${display(who, row)}這幾天還有「${hit.slice(0, 2).map((o) => rowTitle(table.labelField, o)).join('、')}」${hit.length > 2 ? `等 ${hit.length} 件` : ''}`
+  } catch { return '' }
+}
+
 export function Calendar(props: LayoutProps) {
+  const api = useApi()
   const { table, by, onChange, onConfig, query } = props
   const saved = query.config.timeline ?? {}
   const ends = table.fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && f !== by)
@@ -65,7 +84,7 @@ export function Calendar(props: LayoutProps) {
   const opening = useRef(true)
   const turn = (n: number) => { opening.current = false; setMonth((m) => plusMonths(m, n)) }
 
-  const drop = (to: string | null) => {
+  const drop = async (to: string | null) => {
     setDragged(null)
     if (!dragged || dragged.from === to) return
     const { row } = dragged
@@ -73,8 +92,11 @@ export function Calendar(props: LayoutProps) {
     const start = rowDay(by, row), last = end && rowDay(end, row), days = to && dragged.from ? between(dragged.from, to) : 0
     const moved = (day: string) => dayKey(plusDays(parseDay(day), days))
     if (to && start && days) to = moved(start)
-    void onChange(row, { [by.name]: to && onDay(by, to, row.values[by.name]), ...(days && end && last && !end.readonly && { [end.name]: onDay(end, moved(last), row.values[end.name]) }) },
-      `已把「${rowTitle(table.labelField, row)}」${to ? `改到 ${slashed(to)}${days && last && last !== start ? ` 到 ${slashed(moved(last))}` : ''}` : '移到「還沒有日期」'}`)
+    const values = { [by.name]: to && onDay(by, to, row.values[by.name]), ...(days && end && last && !end.readonly && { [end.name]: onDay(end, moved(last), row.values[end.name]) }) }
+    const until = last && days ? moved(last) : last || to
+    const busy = to && until && until >= to ? await alsoBusy(api, table, by, end, row, to, until, values) : ''
+    void onChange(row, values,
+      `已把「${rowTitle(table.labelField, row)}」${to ? `改到 ${slashed(to)}${days && last && last !== start ? ` 到 ${slashed(moved(last))}` : ''}` : '移到「還沒有日期」'}${busy}`)
   }
   const drag: DragProps = { dragged, onDrag: table.can.update && !by.readonly ? setDragged : null, onDrop: drop }
   return (

@@ -403,6 +403,10 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('日曆', { exact: true })); await p.click('建立日曆')
     await p.click(p.page.getByRole('button', { name: '下個月' }))
+    // 搬到同一個人還有別的事的那幾天，要說出是哪一件。
+    await p.page.getByRole('button', { name: /^搬遷，/ }).dragTo(p.page.getByRole('listitem', { name: '2027/01/06' }))
+    await p.page.getByText('黃小姐這幾天還有「家具採購」').waitFor()
+    await p.page.getByRole('button', { name: '搬遷，2027/01/06 到 2027/01/08' }).waitFor()
     await p.drag(p.page.getByRole('button', { name: /^搬遷，/ }), p.page.getByRole('listitem', { name: '2027/01/13' }))
     await p.page.getByText('已把「搬遷」改到 2027/01/13 到 2027/01/15').waitFor()
     await p.page.getByRole('button', { name: '搬遷，2027/01/13 到 2027/01/15' }).waitFor()
