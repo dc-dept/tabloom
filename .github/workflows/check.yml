@@ -27,3 +27,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      # 用打包好的映像檔實際啟動一次，確認試用站部署得起來。
+      - run: docker build -t tabloom .
+      - name: Start the image
+        run: |
+          docker run -d --name tabloom --network host -e TRIAL=true -e PORT=3100 \
+            -e DATABASE_URL=postgres://tabloom:tabloom@localhost:5432/tabloom_test \
+            -e TABLOOM_SECRET="$(openssl rand -hex 32)" tabloom
+          curl --fail --silent --show-error --output /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://localhost:3100/ \
+            || { docker logs tabloom; exit 1; }

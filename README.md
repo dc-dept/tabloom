@@ -37,6 +37,15 @@ npm run seed -- 你的email
 - 設定 `DATABASE_HOSTS`，否則使用者可以讓伺服器連線到內部網路的任何主機。
 - 公司自己的憑證機構用 `NODE_EXTRA_CA_CERTS` 指定，不必關閉憑證驗證。
 
+## 試用站
+
+合併到 `main` 後，檢查通過就會自動更新試用站。設定都在 `render.yaml`（[Render](https://render.com) Blueprint），跑的是 `Dockerfile` 打包的映像檔，正式環境也可以用同一份 `Dockerfile`。
+
+- `TRIAL=true` 時，第一位管理員設定密碼後會自動得到示範資料庫，而且只能連線到試用站自己的資料庫。不要放真實資料。
+- 第一位管理員的設定連結印在 Render 的 Logs。
+- 重置示範資料：刪除三張示範表格、移除「示範資料庫」連線，再到 Render 重新啟動服務。
+- 新版本無法啟動時，Render 會繼續使用上一版。
+
 ## 匯入、匯出與復原
 
 - 匯出的 CSV 就是畫面上的篩選、排序與欄位。可能被試算表當成公式的文字前面會加上 `'`，匯入時會還原。
@@ -66,6 +75,8 @@ npm test
 | `server/rows.ts` | 查詢、修改與匯出資料 |
 | `server/import.ts` | 檢查並匯入 CSV |
 | `server/trash.ts` | 刪除與復原資料 |
+| `server/demo.ts` | 示範資料 |
+| `server/trial.ts` | 試用站的自動設定 |
 | `web/src/` | React 介面 |
 
 表格結構以使用者的 PostgreSQL 為準。它表達不了的設定（單選的選項、多行文字、檢視）存在 tabloom 自己的設定資料庫，不寫進使用者的資料庫。
