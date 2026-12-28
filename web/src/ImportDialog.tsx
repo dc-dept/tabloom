@@ -109,7 +109,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
       <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
         {!file ? (
           <label>{open.busy ? '讀取中…' : '選擇 Excel 或 CSV 檔，最大 10 MB'}
-            <input type="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy}
+            <input type="file" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy}
               // 修正後再選同一個檔案，也要重新讀取。
               onClick={(e) => { e.currentTarget.value = '' }}
               onChange={(e) => { const picked = e.target.files?.[0]; if (picked) open.run(picked) }} />
