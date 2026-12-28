@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import type { DatabaseContents, Reminder } from '../../shared/types.ts'
+import { isStale } from './CheckDialog.tsx'
+import { canArrange, type DatabaseContents, type Reminder } from '../../shared/types.ts'
 import { CHANGED, useApi } from './api.ts'
 
 /** 側欄的提醒；資料改了就重新計算。 */
-export function Reminders({ contents, current, onOpen }: { contents: DatabaseContents; current?: string; onOpen: (r: Reminder) => void }) {
+export function Reminders({ contents, current, onOpen }: { contents: DatabaseContents; current?: string; onOpen: (r: { table: string; view?: string }) => void }) {
   const api = useApi()
   const [list, setList] = useState<Reminder[]>([])
   const wanted = contents.tables.some((t) => t.views.some((v) => v.config.remind))
@@ -20,11 +21,15 @@ export function Reminders({ contents, current, onOpen }: { contents: DatabaseCon
     return () => { live = false; clearTimeout(timer); removeEventListener(CHANGED, soon); removeEventListener('focus', soon) }
   }, [api, contents, wanted])
 
-  if (!list.length) return null
+  const toCheck = contents.tables.filter((t) => t.check?.mine && canArrange(t) && isStale(t))
+  if (!list.length && !toCheck.length) return null
   return (
     <section className="reminders" aria-label="提醒">
       <h2 className="hint">提醒</h2>
       <ul>
+        {toCheck.map((t) => (
+          <li key={t.name}><button onClick={() => onOpen({ table: t.name })}><span className="two-lines">請確認「{t.name}」的內容</span><span className="badge" data-any>1</span></button></li>
+        ))}
         {list.map((r) => (
           <li key={r.view}>
             <button aria-current={r.view === current ? 'page' : undefined} title={`「${r.table}」有 ${r.count} 筆`} onClick={() => onOpen(r)}>

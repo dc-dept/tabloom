@@ -19,11 +19,14 @@ export const launch = () => chromium.launch({
 })
 
 /** 全新的 tabloom：一位剛登入的使用者與示範資料庫。 */
+/** 送到 Teams 的訊息；測試時不會真的送出。 */
+export const sent: string[] = []
+
 export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppOptions, 'oidc'> = {}) {
   const pool = createPool({ connectionString: URL_ })
   await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
   const url = `http://${HOST}:${port || 3000}`
-  const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url, oidc })
+  const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
   const { token } = await auth.acceptInvite(await auth.invite('me@example.com', true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
@@ -31,7 +34,7 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
   await app.listen({ port, host: '127.0.0.1' })
   const origin = `http://${HOST}:${(app.server.address() as AddressInfo).port}`
 
-  const call = async (method: 'GET' | 'POST', path: string, payload?: object) => {
+  const call = async (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => {
     const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
     const res = await app.inject({ method, url: encodeURI(`/api/databases/${d!.id}${path}`), payload, headers: { host: `${HOST}:3000`, cookie: `tabloom_session=${token}` } })
     if (res.statusCode >= 400) throw new Error(res.body)

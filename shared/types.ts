@@ -205,7 +205,9 @@ export interface FormConfig { intro: string; fields: string[]; required: string[
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'chart' | 'form'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 這個提醒也會送到 Teams。 */ teams?: boolean }
+/** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
+export interface TeamsNotice { hour: number; at: string; count: number | null; error: string | null }
 
 /** 由資料庫擋下的規則：內容不能重複，或同一個對象的時段不能重疊。 */
 export type NewRule =
@@ -242,6 +244,10 @@ export interface RowLimit extends Condition {
   hidden?: boolean
 }
 
+/** 每隔幾天確認一次。 */
+export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月', 90: '每三個月', 180: '每半年', 365: '每年' }
+export interface TableCheck { every: number; /** 負責的人的 email。 */ who: string }
+
 export interface Table {
   name: string
   /** 管理者替目前這個人設定的範圍；沒有就是全部看得到。 */
@@ -257,6 +263,8 @@ export interface Table {
   layout: Arrangement
   /** 依序比對，先符合的先上色。 */
   marks: Mark[]
+  /** 約定多久確認一次內容；at 是上次確認的時間，mine 表示由目前這個人負責。 */
+  check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */

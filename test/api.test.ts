@@ -1975,3 +1975,101 @@ test('改成連結時，寫法不同的可以指出是哪一筆，選項與長�
   expect((await connect('b', { same })).status).toBe(200)
   expect((await query('q')).rows.map((r) => [r.values['a'], r.values['b']])).toEqual([[ids[0], ids[0]], [ids[1], ids[1]], [null, ids[0]], [ids[0], null]])
 })
+
+test('提醒送到 Teams：只有管理者能設定，工作天送一次，頻道外的資料送不出去', async () => {
+  const sent: { url: string; card: any }[] = []
+  let status = 202
+  const other = await start({ post: async (to: string, body: string) => { sent.push({ url: to, card: JSON.parse(body).attachments[0].content }); return { status } } })
+  const call = async (method: 'GET' | 'PUT' | 'DELETE' | 'PATCH', path: string, payload?: object, cookie = owner) => {
+    const res = await other.app.inject({ method, url: path, payload, headers: { host: 'localhost:3000', cookie } })
+    return { status: res.statusCode, body: res.json() }
+  }
+  try {
+    await table('設備', { name: '下次保養日', kind: 'date' }, { name: '保管人', kind: 'person' }, { name: '備註', kind: 'text' })
+    await add('設備', { 名稱: '[投影機](http://x.example)', 下次保養日: '2030-01-08', 保管人: 'owner@example.com', 備註: '密碼 1234' })
+    await add('設備', { 名稱: '相機', 下次保養日: '2030-03-01' })
+    const view = await ok('POST', url('tables', '設備', 'views'), { name: '快到期的設備', config: { match: 'all', remind: true, hidden: [],
+      filters: [{ field: '下次保養日', op: 'within', value: '7' }, { field: '保管人', op: 'isMe' }], sorts: [{ field: '下次保養日', desc: false }] } })
+    const at = url('views', view.id, 'teams')
+    const hook = 'https://abc.12.environment.api.powerplatform.com/powerautomate/x?sig=y'
+    const save = { url: hook, hour: 8, timeZone: 'Asia/Taipei' }
+    for (const bad of ['http://a.logic.azure.com/', 'https://localhost/', 'https://logic.azure.com.example.com/', 'https://a.webhook.office.com/x', '亂打']) expect((await call('PUT', at, { ...save, url: bad })).status).toBe(400)
+    expect((await call('PUT', at, { hour: 8, timeZone: 'Asia/Taipei' })).body.error).toContain('請貼上')
+    // Teams 不接受時不會存起來。
+    status = 404
+    expect((await call('PUT', at, save)).body.error).toContain('沒有接受')
+    expect((await call('GET', at)).body.notice).toBeNull()
+    status = 202
+    expect((await call('PUT', at, save)).status).toBe(200)
+    expect((await meta('設備')).views[0]).toMatchObject({ teams: true })
+    expect(JSON.stringify((await call('GET', at)).body)).not.toContain('sig')
+
+    // 2030-01-04 是星期五；台北早上 8 點是 UTC 0 點。
+    await pool.query(`update tabloom.teams set sent_on = '2030-01-03'`)
+    sent.length = 0
+    const tick = (time: string) => other.teams.tick(new Date(time), [0])
+    await tick('2030-01-03T23:59:00Z')
+    expect(sent).toHaveLength(0)
+    await tick('2030-01-04T00:01:00Z')
+    await tick('2030-01-04T00:02:00Z')
+    expect(sent.map((s) => s.url)).toEqual([hook])
+    const text = JSON.stringify(sent[0]!.card)
+    expect(text).toContain('剩 4 天')
+    expect(text).not.toMatch(/1234|相機|"TextBlock"/)
+    expect(sent[0]!.card.body[1].inlines[0].text).toBe('[投影機](http://x.example)')
+    // 週末不送；太忙時再試一次；失敗會記下來。
+    await tick('2030-01-05T03:00:00Z')
+    expect(sent).toHaveLength(1)
+    status = 503
+    await tick('2030-01-07T03:00:00Z')
+    expect(sent).toHaveLength(3)
+    expect((await call('GET', at)).body.notice).toMatchObject({ hour: 8, count: 1, error: expect.stringContaining('太忙') })
+    // 沒有要處理的就不送。
+    await pool.query(`update ${SCHEMA}."設備" set "下次保養日" = null`)
+    await tick('2030-01-08T03:00:00Z')
+    expect(sent).toHaveLength(3)
+    expect((await call('GET', at)).body.notice).toMatchObject({ count: 0, error: null })
+
+    // 能改資料的同事也不能設定，或藉由修改條件送出別的資料。
+    const amy = await signUp('teams@example.com')
+    await ok('POST', url('members'), { email: 'teams@example.com', access: 'edit' })
+    expect((await call('PUT', at, save, amy)).status).toBe(403)
+    expect((await call('DELETE', at, undefined, amy)).status).toBe(403)
+    const config = { match: 'all', remind: true, hidden: [], filters: [], sorts: [] }
+    expect((await call('PATCH', url('views', view.id), { config }, amy)).status).toBe(403)
+    expect((await call('PATCH', url('views', view.id), { name: '保養' }, amy)).status).toBe(200)
+    expect((await call('DELETE', at)).status).toBe(200)
+    expect((await call('PATCH', url('views', view.id), { config }, amy)).status).toBe(200)
+  } finally { await other.app.close() }
+})
+
+test('定期確認：約定由誰多久確認一次，來查的人看得到上次確認的日期', async () => {
+  await table('分機表')
+  const editor = await signUp('keeper@example.com')
+  const reader = await signUp('looker@example.com')
+  await ok('POST', url('members'), { email: 'keeper@example.com', access: 'edit' })
+  await ok('POST', url('members'), { email: 'looker@example.com', access: 'view' })
+  const of = async (cookie = owner) => (await ok<DatabaseContents>('GET', url('tables'), undefined, cookie)).tables.find((t) => t.name === '分機表')!.check
+  const at = url('tables', '分機表', 'check')
+  const { people } = await ok('GET', `${at}/people`)
+  expect(people).toEqual(expect.arrayContaining(['keeper@example.com', 'owner@example.com']))
+  expect(people).not.toContain('looker@example.com')
+  expect((await send('PUT', at, { every: 90, who: 'looker@example.com' })).status).toBe(400)
+  expect((await send('PUT', at, { every: 90, who: 'owner@example.com' }, reader)).status).toBe(403)
+  // 自己負責就從今天算起；交給別人時要等對方確認。
+  await ok('PUT', at, { every: 90, who: 'owner@example.com' })
+  expect(await of()).toMatchObject({ every: 90, who: 'owner@example.com', by: 'owner@example.com', mine: true, at: expect.any(String) })
+  await ok('DELETE', at)
+  expect(await of()).toBeUndefined()
+  expect((await send('POST', at)).status).toBe(404)
+  await ok('PUT', at, { every: 30, who: 'keeper@example.com' })
+  expect(await of(editor)).toMatchObject({ mine: true, at: null, by: null })
+  expect((await send('POST', at, undefined, reader)).status).toBe(403)
+  await ok('POST', at, undefined, editor)
+  expect(await of(reader)).toMatchObject({ mine: false, by: 'keeper@example.com', at: expect.any(String) })
+  // 改名後照舊；負責的人離開後換管理者負責。
+  await ok('PATCH', url('tables', '分機表'), { name: '新分機表' })
+  const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'keeper@example.com')
+  await ok('DELETE', url('members', userId))
+  expect((await ok<DatabaseContents>('GET', url('tables'))).tables[0]!.check).toMatchObject({ who: 'owner@example.com', by: 'keeper@example.com', mine: true })
+})

@@ -668,6 +668,21 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await shot('reminded')
     p.answer = '有 2 台'
   },
+  async 通知頻道(p) {
+    await p.page.getByRole('region', { name: '提醒' }).getByRole('button').click()
+    await p.click('每天送到 Teams'); await p.click('Teams 給的網址'); await p.press('Control+V')
+    await p.choose('什麼時候送', '9'); if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-teams.png` })
+    await p.click('送一則看看，之後每天送')
+    await p.page.getByText('已經送出第一則').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-teams2.png` })
+  },
+  async 看得出是最新的(p) {
+    await p.click('讓大家看得出內容是最新的')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-check.png` })
+    await p.click('開始定期確認')
+    await p.page.getByText('確認過內容是對的').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-check2.png` })
+  },
   async 說出不好用的地方(p) {
     await p.click('給意見'); await p.type('希望能寄信通知'); await p.click(p.page.getByLabel(/附上我的 email/)); await p.click('送出')
     await p.page.getByText('收到了，謝謝').waitFor()
@@ -926,6 +941,26 @@ test('上色只標一格時換標籤的顏色，按錯可以復原；建好圖�
     await page.getByText(/已經存好，大家都看得到/).waitFor()
   } finally {
     await page.context().close()
+    await world.close()
+  }
+})
+
+test('輪到自己確認時，左邊會提醒，按一下大家就看得到', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await world.call('PUT', '/tables/客戶/check', { every: 90, who: 'me@example.com' })
+    await world.pool.query(`update tabloom.checks set at = now() - interval '100 days'`)
+    await page.reload()
+    await page.getByRole('region', { name: '提醒' }).getByRole('button', { name: /請確認「客戶」的內容/ }).click()
+    await page.getByText('可能不是最新的').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-check3.png` })
+    await page.getByRole('button', { name: '內容都對' }).click()
+    await page.getByText('確認過內容是對的').waitFor()
+    await page.getByRole('region', { name: '提醒' }).waitFor({ state: 'detached' })
+  } finally {
+    await page.close()
     await world.close()
   }
 })

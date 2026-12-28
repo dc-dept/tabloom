@@ -822,6 +822,28 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '通知頻道',
+    goal: '「專案」裡已經有一個快截止的提醒，可是大家不會每天打開這個工具，只會看 Teams。請讓快截止的專案每天早上 9 點自動出現在 Teams 的「專案進度」頻道。資訊人員已經幫你在 Teams 弄好，把網址給你了，剛剛已經複製好，直接貼上就可以用。',
+    clipboard: 'https://demo.00.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/abc/triggers/manual/paths/invoke?sig=demo',
+    before: async (call) => {
+      await call('POST', '/tables/專案/views', { name: '快截止的專案', config: { match: 'all', remind: true, filters: [{ field: '截止日', op: 'within', value: '60' }], sorts: [{ field: '截止日', desc: false }], hidden: [] } })
+    },
+    limit: 6,
+    check: async (db) => {
+      const t = await one<{ hour: number }>(db, 'select hour from tabloom.teams')
+      return unless(t, '沒有設定送到 Teams') ?? unless(t!.hour === 9, '不是早上 9 點')
+    },
+  },
+  {
+    id: '看得出是最新的',
+    goal: '你維護「客戶」這張表。同事每次查完都會打來問「這是最新的嗎？」你剛剛整張看過，內容都對。請讓來查的人自己看得出你今天確認過，而且每三個月有人提醒你再看一次。',
+    limit: 4,
+    check: async (db) => {
+      const c = await one<{ every: number; at: string | null }>(db, `select every, at from tabloom.checks where table_name = '客戶'`)
+      return unless(c, '沒有約定確認') ?? unless(c!.every === 90, '不是每三個月') ?? unless(c!.at, '看不出今天確認過')
+    },
+  },
+  {
     id: '說出不好用的地方',
     goal: '你用這個工具一陣子了，希望它能把快到期的設備寄信通知你。你不知道是誰做的這個工具。請在工具裡把這個希望告訴負責的人，而且要讓對方能回覆你。',
     as: 'view',

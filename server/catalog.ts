@@ -237,6 +237,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     // 用到看不見的欄位時不列出來。
     if (rule && ruleFields(rule).every((name) => table.fields.some((f) => f.name === name))) table.rules.push(rule)
   }
+  for (const { table: name, ...check } of await meta.checks()) { const table = tables.get(name); if (table) table.check = check }
   for (const [name, limit] of await meta.myLimits()) { const table = tables.get(name); if (table) table.limit = limit }
   for (const { table_name, ...view } of views) {
     const table = tables.get(table_name)

@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { canArrange, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
-import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
+import { canArrange, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
+import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
 import { connectField, previewConnect } from './connect.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { Auth } from './auth.ts'
@@ -28,6 +28,7 @@ import { previewSplit, splitTable, suggestSplits } from './split.ts'
 import { ensureSettings } from './settings.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
+import { Teams, type Post } from './teams.ts'
 import { SCREENS, type UsageItem } from '../shared/usage.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
@@ -111,10 +112,12 @@ export interface AppOptions {
   oidc?: OidcOptions | null
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
+  /** 送出 Teams 訊息的方法；測試時換掉。 */
+  post?: Post
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, ai = null, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, ai = null, post, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   await ensureSettings(pool)
@@ -123,10 +126,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
   const usage = new Usage(pool)
+  const teams = new Teams(pool, secret, url, async (db, user) => {
+    const { pool: target, schema } = await databases.connect(db, user)
+    const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [user])
+    return { db: target, cat: await Catalog.load(target, schema, new Meta(pool, db, user)), email: u!.email }
+  }, post)
   const purgeAll = async () => { await trash.purge(); await history.purge(); await usage.purge() }
   await purgeAll()
   const purge = setInterval(() => { purgeAll().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
+  let sending: Promise<unknown> | null = null
+  const notify = setInterval(() => { sending ??= teams.tick().catch(() => {}).finally(() => { sending = null }) }, 60_000).unref()
   const { hostname: publicHost, protocol } = new URL(url)
   const secure = protocol === 'https:'
 
@@ -134,7 +144,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const app = Fastify({ logger, trustProxy, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
-  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); await usage.flush().catch(() => {}); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); await usage.flush().catch(() => {}); await databases.close() })
   app.addHook('onResponse', async (req, reply) => {
     // 只算畫面送出的；加入示範資料時也會呼叫這些 API。
     if (req.me && req.headers['x-time-zone']) usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode)
@@ -864,6 +874,36 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return {}
     })
 
+  // ---- 定期確認內容 ----
+
+  /** 只有能修改的人知道內容對不對，也只有他們能約定與確認。 */
+  const checkable = async (req: { params: unknown; me: Me | null }) => {
+    const { cat } = await load(req)
+    const table = cat.table((req.params as TableParams).table)
+    if (!canArrange(table)) throw new UserError('只有可以修改資料的人能確認內容。', 403)
+    return { meta: cat.meta, table: table.name }
+  }
+  const checkUrl = '/api/databases/:db/tables/:table/check'
+  app.get<{ Params: TableParams }>(`${checkUrl}/people`, async (req) => {
+    const { meta, table } = await checkable(req)
+    return { people: (await meta.checkers(table)).map((p) => p.email) }
+  })
+  app.put<{ Params: TableParams; Body: TableCheck }>(checkUrl,
+    { schema: { body: object({ every: { type: 'integer', enum: Object.keys(CHECK_EVERY).map(Number) }, who: name }, ['every', 'who']) } },
+    async (req) => {
+      const { meta, table } = await checkable(req)
+      const who = (await meta.checkers(table)).find((p) => p.email === req.body.who)
+      if (!who) throw new UserError('負責的人要能修改這張表，也要看得到全部的資料。')
+      await meta.saveCheck(table, req.body.every, who.id)
+      return {}
+    })
+  app.post<{ Params: TableParams }>(checkUrl, async (req) => {
+    const { meta, table } = await checkable(req)
+    if (!await meta.confirm(table)) throw new UserError('這張表已經不用定期確認了。', 404)
+    return {}
+  })
+  app.delete<{ Params: TableParams }>(checkUrl, async (req) => { const { meta, table } = await checkable(req); await meta.removeCheck(table); return {} })
+
   /** 看不到那張表的人也不能動它的檢視。 */
   const viewMeta = async (req: { params: unknown; me: Me | null }) => {
     const { cat } = await load(req)
@@ -901,6 +941,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req) => {
       const { name, config } = req.body
       const { meta, table, saved } = await viewMeta(req)
+      // 頻道裡會出現哪些資料由管理者決定，不能靠改條件把別的資料送出去。
+      const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
+      if (config && await teams.read(req.params.id) && shown(keepUnseen(table, saved, config)) !== shown(saved)) await databases.requireOwner(req.params.db, req.me!.id)
       return meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config) })
     })
 
@@ -909,7 +952,27 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return {}
   })
 
+  /** 頻道裡的人不一定有權限看這張表，所以只有管理者能決定要不要送。 */
+  const teamsView = async (req: DbRequest) => {
+    const { db, id } = req.params as { db: string; id: string }
+    await databases.requireOwner(db, req.me!.id)
+    await viewMeta(req)
+    return { db, id }
+  }
+  const teamsUrl = '/api/databases/:db/views/:id/teams'
+  app.get<{ Params: ViewParams }>(teamsUrl, { schema: { params: viewParams } }, async (req) => ({ notice: await teams.read((await teamsView(req)).id) }))
+  app.put<{ Params: ViewParams; Body: { url?: string; hour: number; timeZone: string } }>(teamsUrl,
+    { schema: { params: viewParams, body: object({ url: { type: 'string', minLength: 1, maxLength: 4000 }, hour: { type: 'integer', minimum: 0, maximum: 23 }, timeZone: name }, ['hour', 'timeZone']) } },
+    async (req) => {
+      const { db, id } = await teamsView(req)
+      const { url: given, hour, timeZone } = req.body
+      try { new Intl.DateTimeFormat('sv', { timeZone }) } catch { throw new UserError('不認得這個時區。') }
+      await teams.save(db, req.me!.id, id, given, hour, timeZone)
+      return {}
+    })
+  app.delete<{ Params: ViewParams }>(teamsUrl, { schema: { params: viewParams } }, async (req) => { await teams.remove((await teamsView(req)).id); return {} })
+
   const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
   if (existsSync(dist)) await app.register(fastifyStatic, { root: dist })
-  return { app, auth, oidc }
+  return { app, auth, oidc, teams }
 }

@@ -54,7 +54,8 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
         `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的「打開」'}，打開最下面的「誰改過這筆資料」。`].filter(Boolean),
     },
     shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 看板、日曆、圖表、表單」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },
-    shared && { title: '快到期時提醒我', point: guide('remind'), steps: ['按「提醒」，挑選日期欄位和幾天前要提醒。', '之後打開 tabloom，左上角就會寫著有幾筆快到期。'] },
+    shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', '到期時左邊的「提醒」會請他再看一遍，沒問題就按「內容都對」。', '來查的人在表格名稱旁看得到哪一天確認過。'] },
+    shared && { title: '快到期時提醒我', point: guide('remind'), steps: ['按「提醒」，挑選日期欄位和幾天前要提醒。', '之後打開 tabloom，左上角就會寫著有幾筆快到期。', database.owner && '不想每天打開：在那個提醒的畫面按「每天送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
   ]
   const manage: (Guide | false)[] = [
     (canCreate || (editable && table.can.insert && table.can.update)) && {
