@@ -12,20 +12,16 @@ type State = Map<string, { data: string; shape: string }>
 
 /**
  * 看表格有沒有改過，不必讀內容。PostgreSQL 自己會數每張表改了幾筆，所以其他程式改的也算；
- * 但它最多晚十秒才更新，經由 tabloom 改的另外記，馬上就知道。
+ * 但它最多晚十秒才更新，所以經由 tabloom 改的會請它馬上更新（db.ts 的 transaction），這裡也馬上重新讀。
  */
 export class Fresh {
   // 用亂數的金鑰打散，看不出表格實際改了幾筆：可能有他看不到的資料。
   readonly #key = randomBytes(32)
   readonly #states = new Map<string, { at: number; state: Promise<State> }>()
   readonly #related = new Map<string, { at: number; tables: Promise<Map<string, string[]>> }>()
-  readonly #touched = new Map<string, number>()
 
-  /** 經由 tabloom 改過這張表。 */
-  touch(db: string, table: string) {
-    const key = JSON.stringify([db, table])
-    this.#touched.set(key, (this.#touched.get(key) ?? 0) + 1)
-  }
+  /** 經由 tabloom 改過：下一次問要重新讀。改一次記號只變一次，畫面才不會多更新一次。 */
+  touch(db: string) { this.#states.delete(db) }
 
   #state(db: string, connect: () => Promise<{ pool: pg.Pool; schema: string }>) {
     const now = Date.now(), known = this.#states.get(db)
@@ -66,7 +62,7 @@ export class Fresh {
     const seen = [...new Set(names.flatMap((n) => tables.get(n) ?? []))].toSorted()
     const mark = (parts: unknown) => createHmac('sha256', this.#key).update(JSON.stringify([user, parts])).digest('base64url').slice(0, 16)
     return {
-      data: mark(seen.map((n) => [n, state.get(n)?.data, this.#touched.get(JSON.stringify([db, n])) ?? 0])),
+      data: mark(seen.map((n) => [n, state.get(n)?.data])),
       shape: mark(seen.map((n) => [n, state.get(n)?.shape])),
     }
   }

@@ -122,3 +122,39 @@ test('同事加了一筆，左邊提醒的筆數也跟著變', { timeout: 30_000
     await world.close()
   }
 })
+
+test('自己改的不會說有新的內容；同事改的才會', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const colleague = await page.context().newPage()
+    await colleague.goto(page.url())
+    const { rows } = await send(colleague, 'query', { match: 'all', filters: [], sorts: [], search: '', limit: 1, offset: 0 })
+    await send(colleague, 'changes', { update: [{ id: rows[0].id, values: { 名稱: '我來改', 提醒時間: new Date().toISOString() } }] })
+    await send(colleague, 'views', { kind: 'calendar', name: '每週重點', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '提醒時間' } })
+    await page.bringToFront()
+    await page.setViewportSize({ width: 900, height: 360 })
+    await page.reload()
+    await page.locator('.sidebar').getByText('工作', { exact: true }).click()
+    await page.locator('.views').getByText('每週重點').click()
+    await page.waitForTimeout(1500)
+    const news = page.getByRole('button', { name: '有新的內容，按這裡更新' })
+    // 捲到一半算是正在看，這時才會問要不要更新。
+    const scroll = () => page.evaluate(() => { for (const el of document.querySelectorAll('.content, .content > *')) el.scrollTop = 60; return [...document.querySelectorAll('.content, .content > *')].some((el) => el.scrollTop > 0) })
+    expect(await scroll()).toBe(true)
+    await page.getByText('我來改').first().click()
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
+    await page.locator('.panel').getByLabel('名稱').fill('我改好了')
+    await page.locator('.panel').getByRole('button', { name: '儲存' }).click()
+    await page.locator('.panel').waitFor({ state: 'detached' })
+    await scroll()
+    for (let i = 0; i < 12; i++) { await page.waitForTimeout(1000); await page.evaluate(() => dispatchEvent(new Event('focus'))); expect(await news.count()).toBe(0) }
+    await send(colleague, 'rows', { values: { 名稱: '同事加的' } })
+    await page.evaluate(() => dispatchEvent(new Event('focus')))
+    await news.waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

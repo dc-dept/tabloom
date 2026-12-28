@@ -106,6 +106,15 @@ export function distinctText(cat: Catalog, table: Table, f: Field, test: (sql: s
   return `select distinct ${text} as v from ${cat.ref(target)} m where m.${quote(target.primaryKey!)} in (select r.${quote(link.name)} from ${cat.ref(table)} r) and ${test(text)}`
 }
 
+/** 這一欄的每種內容各有幾筆。 */
+export function countedText(cat: Catalog, table: Table, f: Field, test: (sql: string) => string) {
+  const cell = textExpr(cat, table, f)
+  if (f.kind !== 'link' || isBorrowed(f)) return `select ${cell} as v, count(*) as n from ${cat.ref(table)} r where ${test(cell)} group by 1`
+  // 先算連到同一筆的有幾筆，每個名稱就只要查一次。
+  const target = cat.table(f.linkTable!), name = labelOf(target, 'm')
+  return `select ${name} as v, sum(g.n) as n from (select r.${quote(f.name)} as id, count(*) as n from ${cat.ref(table)} r group by 1) g join ${cat.ref(target)} m on m.${quote(target.primaryKey!)} = g.id where ${test(name)} group by 1`
+}
+
 /** 連到的那一筆叫什麼；id 是它的編號。 */
 function linkedName(cat: Catalog, f: Field, id: string) {
   const target = cat.table(f.linkTable!)
