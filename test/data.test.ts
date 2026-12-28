@@ -160,6 +160,17 @@ test('說明寫在資料庫的註解裡，改類型、搬動後仍然保留', as
   await call('PATCH', at('tables', '訂單', 'fields', '客戶'), { kind: 'links' }, { cookie })
   expect(await described()).toMatchObject({ 三倍: '備援用。自動計算：數量 × 3', 客戶: '付錢的那一家' })
 
+  // 改回自己打字、再接回去。金鑰看不到對方時不能改，否則會看到對方的名稱。
+  const [key] = await ok<AccessKey[]>('GET', at('keys'))
+  await ok('PUT', at('keys', key!.id), { tables: ['訂單'] })
+  expect((await call('POST', at('tables', '訂單', 'fields', '客戶', 'disconnect'), {}, { cookie })).body.error).toContain('看不到「客戶」')
+  await ok('PUT', at('keys', key!.id), { tables: ['訂單', '客戶'] })
+  await ok('POST', at('tables', '訂單', 'fields', '客戶', 'disconnect'), {})
+  expect(await described()).toMatchObject({ 客戶: '付錢的那一家' })
+  await ok('POST', at('tables', '訂單', 'fields', '客戶', 'connect'), { to: '客戶', many: true })
+  expect(await described()).toMatchObject({ 客戶: '付錢的那一家' })
+  expect((await v1(token, 'POST', '/tables/訂單/query', { filters: [{ field: '客戶', op: 'contains', value: '山海' }] })).body.total).toBe(1)
+
   await ok('PUT', at('tables', '訂單', 'notes'), { table: '', fields: { 數量: '' } })
   expect(await described()).toMatchObject({ table: undefined, 數量: undefined })
   // 帶出來的內容，說明寫在原本的表。

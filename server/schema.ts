@@ -162,7 +162,7 @@ function fit(name: string, bytes = 63) {
 }
 
 /** 連到好幾筆：用標準的配對表格存放，兩邊任一筆刪除時配對跟著消失。 */
-async function addLinks(db: Db, cat: Catalog, table: Table, name: string, target: Table, was?: number) {
+export async function addLinks(db: Db, cat: Catalog, table: Table, name: string, target: Table, was?: number) {
   checkCanAlter(table)
   if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，不能建立連結。`)
   const { rows: used } = await db.query<{ name: string }>('select relname as name from pg_class where relnamespace = $1::regnamespace', [quote(cat.schema)])
