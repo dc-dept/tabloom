@@ -103,10 +103,11 @@ for (const [name, t] of [...each].sort((a, b) => b[1].at(0.95) - a[1].at(0.95)))
 }
 for (const [e, n] of errors) console.log(`${n} 次：${e}`)
 
-// 兩個人可能改到同一格，所以只核對沒有別人改過的。
+// 兩個人可能改到同一格，也可能改到別人後來刪掉的，所以只核對沒有別人動過的。
 let lost = 0, checked = 0
 for (const p of people) {
   for (const [id, values] of p.wrote) {
+    if (people.some((o) => o.removed.has(id))) continue
     for (const [field, value] of Object.entries(values)) {
       if (people.some((o) => o !== p && o.wrote.get(id)?.[field] !== undefined)) continue
       const { rows: [row] } = await p.browser.send('POST', `/databases/${p.db}/tables/${encodeURIComponent('設備')}/query`, { match: 'all', filters: [{ field: 'id', op: 'is', value: id }], sorts: [], search: '', limit: 1, offset: 0 })

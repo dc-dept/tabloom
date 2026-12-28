@@ -12,6 +12,8 @@ export interface Person {
   wrote: Map<string, Record<string, unknown>>
   /** 自己新增、還沒刪除的。 */
   added: string[]
+  /** 自己新增又刪掉的，別人改過也不會留下。 */
+  removed: Set<string>
   count: number
 }
 
@@ -32,7 +34,7 @@ const reminders = (p: Person) => p.browser.send('POST', `/databases/${p.db}/remi
 
 /** 打開 tabloom：登入狀態、資料庫、表格，再同時讀第一頁與提醒。 */
 export async function open(browser: Browser, i: number): Promise<Person> {
-  const p: Person = { browser, db: '', editor: canEdit(i), limited: isLimited(i), rows: [], wrote: new Map(), added: [], count: 0 }
+  const p: Person = { browser, db: '', editor: canEdit(i), limited: isLimited(i), rows: [], wrote: new Map(), added: [], removed: new Set(), count: 0 }
   await start(p)
   return p
 }
@@ -115,7 +117,9 @@ export const ACTIONS: Record<string, { weight: number; edits?: boolean; slow?: b
   } },
   刪掉自己新增的: { weight: 3, edits: true, run: async (p) => {
     const id = p.added.shift()
-    if (id) await change(p, { remove: [id] })
+    if (!id) return
+    p.removed.add(id)
+    await change(p, { remove: [id] })
   } },
   整批改一百筆: { weight: 1, edits: true, slow: true, run: (p) => change(p, { update: p.rows.map(({ id }) => ({ id, values: { 盤點過: true } })) }) },
   下載: { weight: 1, slow: true, run: async (p) => {
