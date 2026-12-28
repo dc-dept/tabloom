@@ -91,6 +91,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .view-icon:is([data-kind=chart], [data-kind=timeline]) { stroke-width: 2.6; }
 .layouts .view-icon { margin-right: 7px; vertical-align: -2px; }
 .views > button[aria-current] { color: var(--text); border-color: var(--accent); font-weight: 600; }
+.draft > button:not(.link) { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .draft { display: flex; gap: 14px; align-items: center; margin-left: auto; color: var(--muted); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
 .tool { display: flex; align-items: center; gap: 6px; }

@@ -382,7 +382,7 @@ function Upright(props: PlotProps & { line: boolean }) {
                       return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                         d={blockPath(x(n) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), p.i === last.up && p.to > p.from ? 'top' : p.i === last.down && p.to < p.from ? 'bottom' : null)} />
                     })}
-                  {(capped || (!line && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
+                  {(capped || (!line && s === top1 && (s.total ?? 0) > 0)) && (s.counts > 0 || s.total === 0) && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
                   {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
                 </g>
               )

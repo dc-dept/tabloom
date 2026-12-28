@@ -65,7 +65,7 @@ type Next = { text: string; href: string } | { text: string; run: () => Promise<
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: string } | { type: 'myRows' } | { type: 'recent' }
+type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
 export function TableView({ me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -506,7 +506,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         <div className="title">
           <h1 className="ellipsis" title={table.note}>{table.name}</h1>
           <div className="anchor">
-            {(editable || own) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>}
+            {(editable || own) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>更多 ⋯</button>}
             {menu && (
               <Popover onClose={closeMenu} className="menu">
                 {table.can.alter && <MenuItem text="新增欄位" hint="每一筆多記一項內容，也可以自動計算" onClick={() => { setMenu(false); setModal({ type: 'field', field: null }) }} />}
@@ -663,7 +663,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
             onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(({ rows: [row] }) => { setPanel((p) => p && row ? { ...p, row } : p); say(done); refresh() }, fail) }}
             onSave={async (values) => {
-              let twin: string | undefined
+              let twin: Awaited<ReturnType<typeof findTwin>> = null
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
               if (panel.row) {
@@ -672,7 +672,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
                 if (mine.some((r) => r.id === panel.row!.id)) await api.answerAsk(table.name, { row: panel.row.id!, ok: true, note: '' })
                 if (table.labelField && table.labelField in values) renamed(table.labelField, rows[0]!, '已儲存，')
                 if (!panel.settle) warnTwin(rows[0]!, Object.keys(values)).catch(() => {})
-                else twin = (await findTwin(rows[0]!, Object.keys(values)).catch(() => null))?.text
+                else twin = await findTwin(rows[0]!, Object.keys(values)).catch(() => null)
               }
               else {
                 const created = await api.insert(table.name, values)
@@ -689,7 +689,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               if (panel.settle) {
                 await api.settleAsk(table.name, panel.row.id!)
                 say('已儲存，這則回覆也處理好了')
-                return setModal({ type: 'askPeople', note: twin && `改好了，不過${twin}，請再看一下對不對。` })
+                return setModal({ type: 'askPeople', note: twin ? { text: `改好了，不過${twin.text}，請再看一下對不對。`, row: twin.other } : undefined })
               }
               say('已儲存')
             }} />
@@ -800,14 +800,14 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             }
             arrive(db, table.name, null, `「${name}」已經存好，${mine ? '只有你看得到' : '大家都看得到'}`); await reload(); go(db, table.name, id) }} />
       )}
-      {modal?.type === 'askPeople' && <AskDialog note={modal.note} onInvite={onInvite && ((emails) => { setModal(null); onInvite({ emails, only: table.name }) })} table={table} link={`${location.origin}${location.pathname}#${[db, table.name].map(encodeURIComponent).join('/')}`} onClose={() => setModal(null)}
+      {modal?.type === 'askPeople' && <AskDialog note={modal.note && { text: modal.note.text, open: () => { const { row } = modal.note!; setModal(null); setPanel({ row }) } }} onInvite={onInvite && ((emails) => { setModal(null); onInvite({ emails, only: table.name }) })} table={table} link={`${location.origin}${location.pathname}#${[db, table.name].map(encodeURIComponent).join('/')}`} onClose={() => setModal(null)}
         onChanged={async (text) => { await reload(); if (text) say(text, false) }} onApply={async (fixes) => {
           const { rows, skipped } = await history.apply({ update: fixes.map((f) => ({ id: f.row, values: Object.fromEntries(f.changes.map((c) => [c.field, c.after])), expect: Object.fromEntries(f.changes.map((c) => [c.field, c.before])) })) })
           if (skipped) { refresh(); throw new Error('有幾筆剛被別人改過，沒有動。請重新看一次再改。') }
           for (const f of fixes) await api.settleAsk(table.name, f.row)
           say(`已照${fixes.length === 1 ? `「${fixes[0]!.label}」` : ` ${fixes.length} 位`}說的改好`); refresh()
-          const twins = await Promise.all(rows.slice(0, 20).map((row) => findTwin(row, fixes.find((f) => f.row === row.id)?.changes.map((c) => c.field) ?? []).then((t) => t && `${rowTitle(table.labelField, row)}改好了，不過${t.text}`, () => null)))
-          setModal({ type: 'askPeople', note: twins.filter(Boolean).join('；') || undefined })
+          const twins = await Promise.all(rows.slice(0, 20).map((row) => findTwin(row, fixes.find((f) => f.row === row.id)?.changes.map((c) => c.field) ?? []).then((t) => t && { text: `${rowTitle(table.labelField, row)}改好了，不過${t.text}，請再看一下對不對。`, row: t.other }, () => null)))
+          setModal({ type: 'askPeople', note: twins.find((t) => t) ?? undefined })
         }} onOpenRow={(id, note) => { api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 }).then(({ rows: [row] }) => { setModal(null); if (row) setPanel({ row, settle: note }) }, fail) }} />}
       {modal?.type === 'myRows' && mine.length > 0 && <MyRowsDialog table={table} rows={mine} onClose={() => setModal(null)} onAnswered={(text) => say(text, false)}
         onEdit={table.can.update ? (row) => { setModal(null); setPanel({ row }) } : null} />}

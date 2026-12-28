@@ -117,6 +117,13 @@ test('篩選、排序、搜尋與分頁', async () => {
   expect((await send('POST', url('tables', 't', 'query'), { ...all, filters: [{ field: '分數', op: 'gt', value: 'abc' }] })).status).toBe(400)
 })
 
+test('搜尋時，名稱完全相同的排最前面；自己挑過排序就照排序', async () => {
+  await ok('POST', '/api/databases/' + db + '/import', { name: '廠商', fields: ['廠商', '電話'], kinds: ['text', 'text'], rows: [['安心二廠', '1'], ['安心', '2'], ['大安心', '3']], check: false, timeZone: 'UTC' })
+  const found = async (q: object) => (await query('廠商', q)).rows.map((r) => r.values['廠商'])
+  expect(await found({ search: '安心' })).toEqual(['安心', '安心二廠', '大安心'])
+  expect(await found({ search: '安心', sorts: [{ field: '電話', desc: true }] })).toEqual(['大安心', '安心', '安心二廠'])
+})
+
 test('連結：顯示名稱、反向連結，刪除對方後變成空白', async () => {
   await table('客戶')
   await table('訂單', { name: '客戶', kind: 'link', linkTable: '客戶' })
