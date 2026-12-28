@@ -78,10 +78,11 @@ export const HARDER: Task[] = [
     before: async (call, db) => {
       await call('POST', '/import', { ...zone, name: '通訊錄', fields: ['姓名', 'email', '分機', '座位'], kinds: ['text', 'text', 'text', 'text'], rows: book })
       await call('PUT', '/tables/通訊錄/ask', { field: 'email', message: '' })
-      for (const [name, ok, note] of [[book[1]![0], false, '分機換成 3999 了'], [book[4]![0], false, '座位搬到 5 樓 C9'], [book[0]![0], true, ''], [book[2]![0], true, ''], [book[7]![0], true, '']] as const) {
+      // 一位直接填好新的內容，一位只寫了文字。
+      for (const [name, ok, note] of [[book[1]![0], false, ''], [book[4]![0], false, '座位搬到 5 樓 C9'], [book[0]![0], true, ''], [book[2]![0], true, ''], [book[7]![0], true, '']] as const) {
         await db.query(`insert into tabloom.users (email, password_hash) values ($1, 'x') on conflict do nothing`, [book.find((b) => b[0] === name)![1]])
-        await db.query(`insert into tabloom.answers (ask_id, row_id, user_id, ok, note) select a.id, r.id::text, u.id, $3, $4 from tabloom.asks a, public."通訊錄" r, tabloom.users u where r."姓名" = $1 and u.email = $2`,
-          [name, book.find((b) => b[0] === name)![1], ok, note])
+        await db.query(`insert into tabloom.answers (ask_id, row_id, user_id, ok, note, changes) select a.id, r.id::text, u.id, $3, $4, $5 from tabloom.asks a, public."通訊錄" r, tabloom.users u where r."姓名" = $1 and u.email = $2`,
+          [name, book.find((b) => b[0] === name)![1], ok, note, JSON.stringify(ok || note ? [] : [{ field: '分機', value: '3999' }])])
       }
     },
     limit: 24,

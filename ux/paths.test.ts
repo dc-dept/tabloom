@@ -1391,9 +1391,9 @@ test('處理大家的回覆：改好就結案，並回到名單', { timeout: 30_
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('通訊錄', { exact: true }).click()
     await page.getByRole('button', { name: '看誰回覆了' }).click()
-    await page.getByRole('button', { name: '打開來改' }).first().click()
-    await page.locator('.panel').getByText(/分機換成 3999|座位搬到/).waitFor()
-    await page.locator('.panel').getByLabel('分機').fill('3999')
+    await page.getByRole('button', { name: '打開來改' }).last().click()
+    await page.locator('.panel').getByText(/座位搬到/).waitFor()
+    await page.locator('.panel').getByLabel('座位').fill('5 樓 C9')
     await page.locator('.panel').getByRole('button', { name: '儲存' }).click()
     await page.getByText('要你修改的（1）').waitFor()
   } finally {
@@ -1496,7 +1496,6 @@ test('貼上的一欄都是另一張表的名稱時，先說建好後可以接�
 test('本人填好新的內容，維護的人按一下就照改', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await HARDER.find((t) => t.id === '難題：處理大家的回報')!.before!(world.call, world.pool)
-  await world.pool.query(`update tabloom.answers set note = '', changes = '[{"field": "分機", "value": "3999"}]' where note like '分機%'`)
   await world.pool.query(`update tabloom.answers set note = '', changes = '[{"field": "座位", "value": "5 樓 C9"}]' where note like '座位%'`)
   const page = await world.open(browser)
   try {
