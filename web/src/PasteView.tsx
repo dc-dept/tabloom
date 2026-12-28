@@ -1,0 +1,368 @@
+import { useEffect, useMemo, useState } from 'react'
+import { fieldNames, guessKind, normalizeCell } from '../../shared/csv.ts'
+import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
+import { canMatch, splitMulti, type CompareResult, type DatabaseContents, type EditableKind, type Field, type Row, type Table, type TableMatch } from '../../shared/types.ts'
+import { useApi } from './api.ts'
+import { useAction } from './dialogs.tsx'
+import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
+import { arrive } from './history.ts'
+
+const MAX_ROWS = 1000
+/** 先畫出這麼多筆；要決定的一定會列出來。 */
+const SHOWN = 200
+const STATE: Record<RowState, string> = { add: '新增', update: '修改', same: '一樣，略過', ask: '要你決定', repeat: '重複，略過', skip: '不寫入' }
+
+const writable = (t: Table) => t.can.insert && t.can.update
+
+interface Data { head: string[] | null; rows: string[][]; tables: TableMatch[] }
+
+/** 貼上任何內容：建議放進哪張表、比對已有的資料，確認後才寫入。 */
+export function PasteView({ db, contents, from, onClose, onDone, reload }: {
+  db: string; contents: DatabaseContents; from: string | null; onClose: () => void
+  onDone: (table: string, created: boolean) => Promise<void>; reload: () => Promise<void>
+}) {
+  const api = useApi()
+  const [text, setText] = useState('')
+  const [headed, setHeaded] = useState<boolean | undefined>()
+  const [data, setData] = useState<Data | null>(null)
+  const [error, setError] = useState('')
+  // null 是建立新表。
+  const [target, setTarget] = useState<string | null>(null)
+  const pasted = useMemo(() => readPasted(text), [text])
+  const rows = pasted && 'rows' in pasted ? pasted.rows : null
+  const head = pasted && 'rows' in pasted && pasted.headed || headed
+
+  useEffect(() => {
+    setData(null)
+    setError('')
+    if (!rows) return
+    if (rows.length > MAX_ROWS) return setError(`一次最多貼上 ${MAX_ROWS.toLocaleString()} 列，這裡有 ${rows.length.toLocaleString()} 列。請改用「匯入 Excel 或 CSV」。`)
+    if (rows[0]!.length > 200) return setError('一次最多貼上 200 欄。')
+    const abort = new AbortController()
+    const timer = setTimeout(() => {
+      api.match(rows, head, abort.signal).then((found) => {
+        // 分數差不多時，優先放進剛才在看的表。
+        const score = (t: TableMatch) => t.score + (t.table === from ? 0.05 : 0)
+        const tables = found.tables.toSorted((a, b) => score(b) - score(a))
+        const best = tables.find((t) => t.score >= GOOD_FIT && writable(contents.tables.find((x) => x.name === t.table)!))
+        setData({ head: found.headed ? rows[0]! : null, rows: found.headed ? rows.slice(1) : rows, tables })
+        setTarget(best?.table ?? null)
+      }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
+    }, 200)
+    return () => { clearTimeout(timer); abort.abort() }
+  }, [api, rows, head])
+
+  const table = contents.tables.find((t) => t.name === target)
+  return (
+    <section className="paste" aria-label="貼上資料">
+      <header className="table-head">
+        <h1>貼上資料</h1>
+        <p className="hint">按下寫入之前，表格裡的資料都不會改。</p>
+      </header>
+      <div className="paste-body">
+        <div className="paste-source">
+          <label htmlFor="pasted">你貼的內容</label>
+          <textarea id="pasted" autoFocus spellCheck={false} wrap={text.includes('\t') ? 'off' : 'soft'} value={text}
+            placeholder="從 Excel、網頁或其他地方複製，再貼到這裡" onChange={(e) => { setText(e.target.value); setHeaded(undefined) }} />
+          {data && rows && !(pasted && 'headed' in pasted) && rows.length > 1 && (
+            <label className="toggle"><input type="checkbox" checked={data.head !== null} onChange={(e) => setHeaded(e.target.checked)} />第一列是欄位名稱</label>
+          )}
+        </div>
+        {data && data.rows.length > 0 ? (
+          <div className="paste-result">
+            <Destination data={data} contents={contents} target={target} onPick={setTarget} />
+            {table ? <Compare key={`${table.name} ${text} ${data.head !== null}`} db={db} table={table} data={data} onClose={onClose} onDone={onDone} reload={reload} />
+              : contents.canCreateTables ? <Create key={`${text} ${data.head !== null}`} data={data} onClose={onClose} onDone={(name) => { arrive(db, name, null, `已建立「${name}」，放入 ${data.rows.length.toLocaleString()} 筆`); return onDone(name, true) }} />
+                : <Foot onClose={onClose} message="請選擇一張表。" />}
+          </div>
+        ) : (
+          <div className="paste-result">
+            <div className="paste-scroll">
+              {error ? <p className="error" role="alert">{error}</p>
+                : pasted && 'text' in pasted ? (
+                  <div className="notice warn" role="status"><strong>這是一段文字，看不出每一格是什麼。</strong>請從試算表或網頁的表格複製，或每行寫成「姓名：王小明」，空一行換下一筆。</div>
+                ) : data ? <p className="hint">只有欄位名稱，沒有資料。</p>
+                  : <p className="hint">{text.trim() ? '讀取中…' : '貼上後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</p>}
+            </div>
+            <Foot onClose={onClose} />
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Foot({ message, onClose, children }: { message?: React.ReactNode; onClose: () => void; children?: React.ReactNode }) {
+  return <footer className="paste-foot"><span className="hint">{message}</span><button type="button" onClick={onClose}>取消</button>{children}</footer>
+}
+
+function Destination({ data, contents, target, onPick }: { data: Data; contents: DatabaseContents; target: string | null; onPick: (table: string | null) => void }) {
+  const [all, setAll] = useState(false)
+  const good = data.tables.filter((t) => t.score >= GOOD_FIT)
+  const close = good.filter((t) => t.score > good[0]!.score - 0.1).slice(0, 3)
+  const listed = all ? data.tables : data.tables.filter((t) => close.includes(t) || t.table === target)
+  const locked = (name: string) => !writable(contents.tables.find((t) => t.name === name)!)
+  return (
+    <section className="destination">
+      <h2>{!good.length ? (contents.canCreateTables ? '現有的表都不太適合，建議建立新表' : '現有的表都不太適合')
+        : close.length > 1 ? '有幾張表都適合，要放進哪一張？' : `建議放進「${good[0]!.table}」`}</h2>
+      <div className="destinations">
+        {listed.map((t) => {
+          const n = t.map.filter(Boolean).length
+          return (
+            <button key={t.table} aria-pressed={t.table === target} disabled={locked(t.table)} onClick={() => onPick(t.table)}>
+              <strong>{t.table}</strong>
+              <span className="hint ellipsis">{contents.tables.find((x) => x.name === t.table)!.fields.filter((f) => !(f.primaryKey && f.readonly)).map((f) => f.name).join('、')}</span>
+              <span>{locked(t.table) ? '你不能修改這張表' : n ? `${n} 欄對得上${t.known ? `，約 ${t.known} 筆已經在表裡` : ''}` : '沒有對得上的欄位'}</span>
+            </button>
+          )
+        })}
+        {contents.canCreateTables && (all || !good.length || target === null) && (
+          <button aria-pressed={target === null} onClick={() => onPick(null)}><strong>建立新表</strong><span className="hint">現有的表都不適合時</span></button>
+        )}
+      </div>
+      {!all && <button className="link" onClick={() => setAll(true)}>放進別的表</button>}
+      {target === null && good[0] && good[0].known > 0 && (
+        <p className="notice warn" role="status">「{good[0].table}」裡大約已經有其中 {good[0].known} 筆。另外建一張，以後同樣的資料要改兩次。</p>
+      )}
+    </section>
+  )
+}
+
+function Create({ data, onClose, onDone }: { data: Data; onClose: () => void; onDone: (name: string) => Promise<void> }) {
+  const api = useApi()
+  const [name, setName] = useState('')
+  const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
+  const [kinds, setKinds] = useState<EditableKind[]>(() => data.rows[0]!.map((_, i) => guessKind(data.rows.map((r) => r[i]!))))
+  const { error, busy, run } = useAction(async () => {
+    const made = await api.importTable({ name, fields: names, kinds, rows: data.rows, check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    await onDone(made.table)
+  }, () => {})
+  return (
+    <>
+      <div className="paste-scroll">
+        <label className="new-name">新表的名稱<input value={name} placeholder="例如：活動報名" onChange={(e) => setName(e.target.value)} /></label>
+        <div className="paste-table">
+          <table>
+            <thead><tr>{names.map((n, i) => (
+              <th key={i}>
+                <input aria-label={`第 ${i + 1} 欄的名稱`} value={n} onChange={(e) => setNames(names.with(i, e.target.value))} />
+                <select aria-label={`「${n}」的類型`} value={kinds[i]} onChange={(e) => setKinds(kinds.with(i, e.target.value as EditableKind))}>
+                  {KINDS.filter((k) => k !== 'link').map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                </select>
+              </th>
+            ))}</tr></thead>
+            <tbody>{data.rows.slice(0, SHOWN).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+      </div>
+      <Foot onClose={onClose} message={name.trim() ? '' : '請先輸入新表的名稱。'}>
+        <button className="primary" disabled={busy || !name.trim() || names.some((n) => !n.trim())} onClick={run}>建立並放入 {data.rows.length.toLocaleString()} 筆</button>
+      </Foot>
+    </>
+  )
+}
+
+function Compare({ db, table, data, onClose, onDone, reload }: {
+  db: string; table: Table; data: Data; onClose: () => void; onDone: (table: string, created: boolean) => Promise<void>; reload: () => Promise<void>
+}) {
+  const api = useApi()
+  const [map, setMap] = useState(() => data.tables.find((t) => t.table === table.name)!.map)
+  const [cells, setCells] = useState(data.rows)
+  // undefined 是由 tabloom 判斷。
+  const [key, setKey] = useState<string[] | undefined>()
+  const [found, setFound] = useState<CompareResult | null>(null)
+  const [choices, setChoices] = useState<Record<number, Choice | undefined>>({})
+  const [addOptions, setAddOptions] = useState(true)
+  const [all, setAll] = useState(false)
+  const [failed, setFailed] = useState('')
+
+  const fields = table.fields.filter((f) => map.includes(f.name))
+  const columns = fields.map((f) => map.indexOf(f.name))
+  const names = fields.map((f) => f.name).join('\n')
+  const picked = useMemo(() => cells.map((r) => columns.map((c) => r[c]!)), [cells, map])
+  useEffect(() => {
+    setFailed('')
+    if (!names) return setFound(null)
+    const abort = new AbortController()
+    api.compare(table.name, names.split('\n'), picked, key, abort.signal).then(setFound, (e: Error) => { if (!abort.signal.aborted) setFailed(e.message) })
+    return () => abort.abort()
+    // table 會在重新載入結構後更新，例如加了選項。
+  }, [api, table, picked, names, key])
+
+  const extendable = (f: Field) => (f.kind === 'select' || f.kind === 'multi') && !f.fixedOptions && table.can.alter
+  const accepts = (c: number) => addOptions && !!fields[c] && extendable(fields[c])
+  // 剛改了欄位對應、還沒比對完時，先不畫舊的結果。
+  const ready = found && found.rows.length === picked.length && found.rows.every((r) => r.values.length === fields.length) ? found : null
+  const plans: Plan[] = ready ? ready.rows.map((r, i) => planRow(r, fields, ready.key, choices[i], accepts)) : []
+  const count = (s: RowState) => plans.filter((p) => p.state === s).length
+  const used = (i: number) => plans[i]!.state === 'add' || plans[i]!.state === 'update'
+
+  const newOptions = fields.map((f, c) => (!ready || !extendable(f) ? [] : [...new Set(ready.rows.flatMap((r, i) => (r.bad.includes(c) && plans[i]!.state !== 'skip'
+    ? splitMulti(normalizeCell(picked[i]![c]!, f.kind)).filter((o) => !f.options!.includes(o)) : [])))]))
+  const wrong = ready ? ready.rows.flatMap((r, i) => (used(i) ? r.bad.filter((c) => !accepts(c)) : [])).length : 0
+
+  const { error, busy, run } = useAction(async () => {
+    const extra = addOptions ? newOptions.map((_, c) => [...new Set(ready!.rows.flatMap((r, i) => (used(i) && plans[i]!.changes.includes(c) && r.bad.includes(c)
+      ? newOptions[c]!.filter((o) => splitMulti(normalizeCell(picked[i]![c]!, fields[c]!.kind)).includes(o)) : [])))]) : []
+    for (const [c, list] of extra.entries()) {
+      const f = fields[c]!
+      if (list.length) await api.changeField(table.name, f.name, { options: [...f.options!.map((o) => ({ name: o, was: o })), ...list.map((name) => ({ name }))] })
+    }
+    const order = [...plans.keys()].filter((i) => plans[i]!.state === 'update').concat([...plans.keys()].filter((i) => plans[i]!.state === 'add'))
+    const updates = order.filter((i) => plans[i]!.state === 'update')
+    const result = await api.merge(table.name, {
+      fields: fields.map((f) => f.name),
+      ids: updates.map((i) => plans[i]!.target!.id!),
+      expect: updates.map((i) => Object.fromEntries(plans[i]!.changes.map((c) => [fields[c]!.name, plans[i]!.target!.values[fields[c]!.name] ?? null]))),
+      // 沒有要改的，和看不懂的格子都送空白，伺服器不會動到。
+      rows: order.map((i) => picked[i]!.map((v, c) => (plans[i]!.changes.includes(c) ? v : ''))),
+    })
+    const added = result.undo?.remove?.length ?? 0
+    const changed = updates.length - result.skipped
+    if (extra.some((l) => l.length)) await reload()
+    arrive(db, table.name, result.undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆`,
+      result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`].filter(Boolean).join('，'))
+    await onDone(table.name, false)
+  }, () => {})
+
+  const setCell = (row: number, column: number, value: string) => {
+    setChoices(({ [row]: _, ...rest }) => rest)
+    setCells(cells.with(row, cells[row]!.with(column, value)))
+  }
+  const choose = (i: number, choice: Choice | undefined) => setChoices({ ...choices, [i]: choice })
+
+  const titleOf = (i: number) => data.head?.[i] ?? `第 ${i + 1} 欄`
+  const unused = map.flatMap((m, i) => (m === null && cells.some((r) => r[i]) ? [i] : []))
+  const addable = data.head && table.can.alter ? unused.filter((i) => titleOf(i) && !table.fields.some((f) => f.name === titleOf(i).trim())) : []
+  const [made, setMade] = useState('')
+  const adding = useAction(async () => {
+    const next = [...map]
+    for (const i of addable) next[i] = (await api.addField(table.name, { name: titleOf(i), kind: guessKind(cells.map((r) => r[i]!)) })).name
+    await reload()
+    setMap(next)
+    setMade(addable.map((i) => `「${titleOf(i)}」`).join('、'))
+  }, () => {})
+  const rules = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length > 1 && r.fields.every((n) => map.includes(n)) ? [r.fields] : []))
+  const keys = [...rules, ...fields.filter((f) => canMatch(f) && f.kind !== 'longtext').map((f) => [f.name])]
+  const asking = count('ask')
+  const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`].filter(Boolean).join('、')
+  const shown = plans.flatMap((p, i) => (all || i < SHOWN || p.state === 'ask' ? [i] : []))
+
+  return (
+    <>
+      <div className="paste-scroll">
+        <details className="paste-map" open={!fields.length || undefined}>
+          <summary><span>{fields.length} 欄已對好</span> <span className="link">調整</span></summary>
+          <div className="pairs">
+            {map.map((m, i) => (
+              <label key={i} data-off={m === null}>{titleOf(i)} →
+                <select value={m ?? ''} onChange={(e) => {
+                  const next = e.target.value || null
+                  setMap(map.map((x, j) => (j === i ? next : x === next ? null : x)))
+                  setKey(undefined); setChoices({})
+                }}>
+                  <option value="">不放進來</option>
+                  {table.fields.filter((f) => !f.readonly).map((f) => <option key={f.name}>{f.name}</option>)}
+                </select>
+              </label>
+            ))}
+            {ready && (
+              <label>用哪一欄判斷是同一筆
+                <select value={JSON.stringify(ready.key)} onChange={(e) => { setKey(JSON.parse(e.target.value)); setChoices({}) }}>
+                  {keys.map((k) => <option key={k.join('\n')} value={JSON.stringify(k)}>{k.join('＋')}</option>)}
+                  <option value="[]">不比對，全部新增</option>
+                </select>
+              </label>
+            )}
+          </div>
+        </details>
+        {unused.length > 0 && (
+          <div className="notice warn unplaced" role="status">
+            <span><strong>{unused.map((i) => `「${titleOf(i)}」`).join('、')}不會寫入</strong>，這張表沒有對應的欄位。</span>
+            {addable.length > 0 && <button disabled={adding.busy} onClick={adding.run}>在表格新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位</button>}
+          </div>
+        )}
+        {made && <p className="hint" role="status">已經在「{table.name}」新增{made}欄位，現在取消也會留著。</p>}
+        {adding.error && <p className="error" role="alert">{adding.error}</p>}
+        {ready && !key && !ready.key.length && <p className="notice warn" role="status">看不出用哪一欄判斷是不是同一筆，所以會全部新增。要比對的話，請按「調整」選一欄。</p>}
+        {ready?.exactOnly && <p className="hint">這張表很大，只比對完全相同的，沒有找很像的。</p>}
+        {newOptions.some((l) => l.length > 0) && (
+          <label className="notice warn toggle"><input type="checkbox" checked={addOptions} onChange={(e) => setAddOptions(e.target.checked)} />
+            <span>{newOptions.flatMap((l, c) => (l.length ? [`把${l.map((o) => `「${o}」`).join('、')}加進「${fields[c]!.name}」的選項`] : [])).join('，')}。不勾選就留空白。</span></label>
+        )}
+        {wrong > 0 && <p className="notice warn" role="status"><strong>有 {wrong.toLocaleString()} 格和欄位類型不符</strong>，不會寫入。可以直接在下面改。</p>}
+        {(failed || error) && <p className="error" role="alert">{failed || error}</p>}
+        {ready && (
+          <div className="paste-table">
+            <table>
+              <thead><tr><th>會怎麼處理</th>{fields.map((f) => <th key={f.name}>{f.name}</th>)}</tr></thead>
+              <tbody>
+                {shown.map((i) => (
+                  <PasteRow key={i} table={table} fields={fields} cells={picked[i]!} found={ready.rows[i]!} plan={plans[i]!} chosen={choices[i] !== undefined} accepts={accepts}
+                    onChoose={(c) => choose(i, c)} onCell={(c, v) => setCell(i, columns[c]!, v)} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {shown.length < plans.length && <button className="link" onClick={() => setAll(true)}>再顯示其他 {(plans.length - shown.length).toLocaleString()} 筆</button>}
+        {!ready && !failed && fields.length > 0 && <p className="hint">比對中…</p>}
+      </div>
+      <Foot onClose={onClose} message={!ready ? '' : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
+        {ready && <button className="primary" disabled={busy || asking > 0 || !go} onClick={run}>{busy ? '寫入中…' : go || (asking ? '寫入' : '沒有要寫入的內容')}</button>}
+      </Foot>
+    </>
+  )
+}
+
+function PasteRow({ table, fields, cells, found, plan, chosen, accepts, onChoose, onCell }: {
+  table: Table; fields: Field[]; cells: string[]; found: CompareResult['rows'][number]; plan: Plan; chosen: boolean
+  accepts: (column: number) => boolean; onChoose: (c: Choice | undefined) => void; onCell: (column: number, value: string) => void
+}) {
+  const { state, target } = plan
+  const idle = state === 'same' || state === 'skip' || state === 'repeat'
+  const show = (f: Field, row: Row) => (f.kind === 'checkbox' ? (row.values[f.name] ? '✓' : '') : f.kind === 'person' && row.values[f.name] ? personName(f, String(row.values[f.name])) : display(f, row))
+  const about = (m: Row) => fields.map((f) => (f.name === table.labelField ? '' : show(f, m))).filter(Boolean).slice(0, 3).join('、')
+  return (
+    <>
+      <tr data-idle={idle}>
+        <td className="act">
+          <span className="state" data-state={state}>{STATE[state]}</span>
+          {(state === 'add' || state === 'update') && !(chosen && found.matches.length) && <button className="link" onClick={() => onChoose('skip')}>不要這筆</button>}
+          {chosen && (state === 'skip' || found.matches.length > 0) && <button className="link" onClick={() => onChoose(undefined)}>重新決定</button>}
+          {state === 'repeat' && <button className="link" onClick={() => onChoose('add')}>仍要新增</button>}
+        </td>
+        {fields.map((f, c) => {
+          const old = target && show(f, target)
+          const changes = plan.changes.includes(c)
+          const wrong = found.bad.includes(c) && !accepts(c)
+          if (target && !changes && !wrong) return <td key={f.name} className="kept">{old}</td>
+          return (
+            <td key={f.name} data-new={(changes && !wrong) || undefined} data-wrong={(wrong && !idle) || undefined}>
+              {target && changes && !wrong && <del>{old || '（空白）'}</del>}
+              {state === 'skip' || f.kind === 'longtext' ? <span className="long">{cells[c]}</span> : (
+                <input key={cells[c]} aria-label={`${f.name}：${cells[c] || '空白'}`} defaultValue={cells[c]} size={Math.max(4, Math.min(40, Math.ceil([...cells[c]!].reduce((n, x) => n + (x > '\u2e80' ? 2 : 1.05), 1))))}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur() }}
+                  onBlur={(e) => { if (e.target.value.trim() !== cells[c]) onCell(c, e.target.value.trim()) }} />
+              )}
+            </td>
+          )
+        })}
+      </tr>
+      {state === 'ask' && (
+        <tr className="ask"><td colSpan={fields.length + 1}>
+          <div>
+            <span>{found.exact ? `表裡有 ${found.matches.length} 筆都符合，要更新哪一筆？` : found.matches.length > 1 ? '表裡有很像的，是其中一筆嗎？' : <>表裡有很像的「{rowTitle(table.labelField, found.matches[0]!)}」{about(found.matches[0]!) && `（${about(found.matches[0]!)}）`}，是同一筆嗎？</>}</span>
+            {found.matches.map((m) => (
+              <button key={m.id} onClick={() => onChoose({ update: m.id! })}>{found.matches.length > 1 ? `更新「${rowTitle(table.labelField, m)}」${about(m) && `（${about(m)}）`}` : '同一筆，更新它'}</button>
+            ))}
+            <button onClick={() => onChoose('add')}>不同，另外新增</button>
+            <button onClick={() => onChoose('skip')}>先不寫入</button>
+          </div>
+        </td></tr>
+      )}
+    </>
+  )
+}

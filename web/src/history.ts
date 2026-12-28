@@ -24,6 +24,15 @@ export function recordFor(db: string, table: string, undo: Change | null) {
   push(s.undo, undo)
 }
 
+/** 在別的畫面改完後要顯示的訊息，打開那張表格時才出現。 */
+let arrival: { place: string; text: string; undo: boolean } | null = null
+export function arrive(db: string, table: string, undo: Change | null, text: string) {
+  if (undo) recordFor(db, table, undo)
+  arrival = { place: JSON.stringify([db, table]), text, undo: undo !== null }
+}
+export const arrivalAt = (db: string, table: string) => (arrival?.place === JSON.stringify([db, table]) ? arrival : null)
+export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, table)) arrival = null }
+
 /** 某張表的修改紀錄。所有會改動資料的操作都經過這裡，才能復原。 */
 export function useHistory(db: string, table: string) {
   const api = useApi()

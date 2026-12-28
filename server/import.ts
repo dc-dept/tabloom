@@ -23,6 +23,14 @@ export interface NewTableImport extends ImportRequest { name: string; kinds: Edi
 /** 回傳每一格的值；不符合欄位類型的是 undefined。 */
 export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: string[]): Promise<(string | null | undefined)[]> {
   const values = cells.map((c) => normalizeCell(c, f.kind))
+  // 畫面上的人員只顯示 @ 前面，所以沒有同名的人時，只寫前面也認得。
+  if (f.kind === 'person') {
+    const short = (e: string) => e.split('@')[0]!.toLowerCase()
+    values.forEach((v, i) => {
+      const same = v === null || f.options!.includes(v) ? [] : f.options!.filter((o) => short(o) === v)
+      if (same.length === 1) values[i] = same[0]!
+    })
+  }
   if (f.kind === 'link') {
     const target = cat.table(f.linkTable!)
     const label = labelOf(target, 'l')
@@ -40,7 +48,7 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
   return values.map((v, i) => (bad.has(i) ? undefined : v))
 }
 
-const isText = (f: Field) => ['text', 'longtext', 'select', 'person'].includes(f.kind)
+export const isText = (f: Field) => ['text', 'longtext', 'select', 'person'].includes(f.kind)
 /** 把檔案裡的文字轉成欄位的型別。 */
 const cast = (f: Field, sql: string) => (f.kind === 'multi' ? `string_to_array(${sql}, E'\\n')` : `${sql}::${f.pgType}`)
 /** 只差大小寫或前後空白，算是同一筆。 */
