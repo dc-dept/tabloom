@@ -7,6 +7,7 @@
 使用者看得到的功能見[功能清單](roadmap.md)，這裡只寫接手時需要知道的做法。
 
 - 匯入：Excel 由 `shared/xlsx.ts` 自己解析，沒有相依套件。
+- 雜亂的檔案（`shared/tidy.ts`、`shared/values.ts`）：`tidy` 從工作表找出清單（欄位名稱、合併、小計、組名、另一份表格），匯入與貼上共用；`values.ts` 看懂一格的各種寫法（民國日期、金額、打勾），伺服器的 `normalizeCell` 也用它。放不進清單的內容一定要寫進 `notes`，畫面由 `ReadNotes.tsx` 列出來；猜的整理要能用 `keep` 改回來。`ux/messy/` 是虛構的雜亂檔案與標準答案，`node ux/messy/run.ts` 量讀對的比例。遇到讀錯的檔案，先在 `cases.ts` 加一份同樣亂法的虛構檔案再改。
 - 表單（`FormView.tsx`）只給已登入的成員；開放給沒有帳號的人之前，先問使用者。
 - 排版（欄寬、順序、合計）調整後直接存；「全部資料」的排版存在 `tabloom.views` 的 `base`。
 - 修改紀錄（`server/history.ts`）：每筆資料一年內的修改，加密保存，用讀取者的權限過濾。
@@ -27,7 +28,12 @@
 - 連到多筆（kind 是 `links`，`schema.ts` 的 `addLinks`）：配對存在使用者資料庫裡標準的配對表格（兩個外鍵），名稱記在 `tabloom.fields`，`catalog.ts` 讀到後就不把它列成一般表格。編號與名稱在前後端之間用換行隔開，順序由 `sortIds` 固定，比對與復原才不會出錯。刪除時 `trash.ts` 會連配對一起保留。看不到的連結不會被別人的修改刪掉（`saveLinks`）。配對表格也有資料列權限，兩邊都看得到才看得到那一對（`limits.ts` 的 `limitPairing`），設定限制與新增欄位時都會更新。挑一筆改成挑好幾筆在 `linkToMany`，只能單向，因為改回去會丟資料；會換成新的欄位，原本那一欄的編號記在 `was`，之前刪除的資料與修改紀錄才接得回來。
 - 拆成另一張表（`server/split.ts`、`SplitDialog.tsx`）：新表是一般的表格，原本的表改成外鍵，搬走的欄位用 `lookup` 帶回來並沿用原名，所以檢視都還能用。連結放在新表的名稱欄位上（`labelFieldOf`），不一定是使用者選的那一欄。`checkMovable` 先擋下會壞掉的：算式、規則、看板、別張表的帶出與統計、資料庫的限制條件，以及有人只看得到部分資料（否則新表會露出其他列）。新表的權限由 `sameAccess` 照抄原本的表，所以不必放 `Audience`。拆開後清掉瀏覽器裡的復原紀錄（`forgetFor`）。
 - 把打字的欄位改成連結（`server/connect.ts`、`FieldDialog.tsx` 的 `Matched`）：用對方的名稱欄位（`labelField`）對應，同名的不猜。換成新的一欄而不是原地改型別，否則以前的修改紀錄會把文字當成編號。同事調整自己的表時，由管理者的帳號執行，所以 `app.ts` 先確認他看得到對方全部的資料。
-- 關係圖（`Relations.tsx`、排列在 `diagram.ts`）：只用已經讀到的結構，看不到的表格與連結不會出現。建議來自 `suggestSplits`，每張表只看前一萬筆。
+- 一格寫了好幾個名稱（`connect.ts` 的 `SEPARATOR`、`many`）：拆開後各自對應，建立配對表格（`addLinks`）；不在清單的篩選條件由 `keepLinkFilters` 移除。
+- 改回自己打字（`disconnectField`）：把對方的名稱與帶出來的內容寫成真的欄位，對方那張表不動。有人看不到對方全部資料時不能改，否則會露出內容。拆成另一張表的反悔也走這裡。
+- 建表時的引導（`Advice.tsx`）：欄位名稱對應到哪張表由 `tableNamed` 決定；匯入後的問題來自 `GET /tables/:table/advice`（`suggestConnect`、`suggestSplits`），`TableView.tsx` 一次只問第一個還沒回答的。從問題打開 `SplitDialog` 時（`start`）先給看結果，設定收起來。
+- 當場新增（`ValueInput.tsx` 的 `LinkedTables`）：等這次打的字找完才出現，免得重複加；只看得到對方部分資料的人不能用。
+- 相關的資料（`RecordPanel.tsx`）：替這一筆新增別張表的資料時，在同一個位置打開另一個 `RecordPanel`，連結先填好；記在那張表的復原紀錄（`recordFor`）。有還沒存的修改時，連結開在新的分頁。
+- 關係圖（`Relations.tsx`、排列在 `diagram.ts`，從資料庫名稱旁的「⋯」打開）：只用已經讀到的結構，看不到的表格與連結不會出現。建議來自 `suggestSplits`，每張表只看前一萬筆。
 - 連結欄位也能用「是」「不是」篩選，比對的是對方的名稱。
 - 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。
 - 建立新表時選誰看得到（`Audience.tsx`，API 的 `hiddenFrom`）：在 `app.ts` 的 `create` 裡和建表同一個交易，所以不會有短暫露出。只有管理者能選，預設都看得到。新增其他建立表格的入口時也要放上 `Audience`。
@@ -49,6 +55,8 @@
 - 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
 - 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 
+- 權限的測試（`test/leaks.test.ts`）：用每一種成員的身分把每個 API 都試一遍，再用他的資料庫帳號直接連線。看不到的內容都含「密」、看不到的名稱都含「薪」，回應裡出現就是外洩。新增 API 時要在 `ATTEMPTS` 加上怎麼試，否則測試會失敗。
+- 共用的設定給出去之前先經過 `meta.ts` 的 `seenOnly`，拿掉讀的人看不到的欄位；存回來時用 `keepUnseen`、`keepUnseenLayout` 補回。調整結構一律由 `app.ts` 的 `alter` 先檢查 `own`，因為有些調整只改設定資料庫，PostgreSQL 不會擋；用管理者帳號執行時，錯誤說明裡若有他看不到的名稱會換掉。
 - 正式站（`deploy/`，說明在 [deploy.md](deploy.md)）：一台 VM，用 `tabloom` 指令管理。備份是整個資料庫伺服器的檔案（`pg_basebackup`），不是匯出 SQL：修改紀錄、救回資料與 `tabloom.managers` 都用 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。所以搬到外部的 `move` 要另外換編號，新增用到編號的設定時也要改那裡。`deploy/test.sh` 在自動檢查裡實際走過全部流程，還沒在公司的 VM 上安裝過。
 
 - 速度（`load/`）：`load/setup.ts` 經由 API 建立 10 萬筆的設備表與 50 位同事，`npm run load` 模擬大家同時使用並核對改過的內容，`load/one.ts` 看單一操作要多久。標準是 95% 的操作在 1 秒內、沒有錯誤。只能對用完即丟的環境執行。比對文字用 `rows.ts` 的 `hasText`，不要直接用 `ilike`（10 萬筆時慢 7 倍以上）；連結的名稱用 `textMatches` 先找出對方是哪幾筆，不要每一筆各查一次。

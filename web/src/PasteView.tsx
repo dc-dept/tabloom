@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fieldNames, guessKind, normalizeCell } from '../../shared/csv.ts'
 import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
+import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
 import { canMatch, splitMulti, type CompareResult, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
 import { arrive } from './history.ts'
+import { ReadNotes } from './ReadNotes.tsx'
 import { copyToClipboard } from './ui.tsx'
 import { used } from './usage.ts'
 
@@ -17,6 +19,8 @@ const STATE: Record<RowState, string> = { add: '新增', update: '修改', same:
 
 const writable = (t: Table) => t.can.insert && t.can.update
 
+/** 貼上的內容是怎麼整理的。 */
+interface About { notes: Note[]; keep: Guess[]; onKeep: (keep: Guess[]) => void }
 interface Data { head: string[] | null; rows: string[][]; tables: TableMatch[] }
 
 /** 編出來的清單，還沒有資料的人先用它走一遍。日期接著今天算，試「快到時提醒我」才看得到結果。 */
@@ -43,8 +47,10 @@ export function PasteView({ db, manager, contents, from, example = false, initia
   const [target, setTarget] = useState<string | null>(null)
   // 改了貼上的內容，選好的人也要留著。
   const [hidden, setHidden] = useState<Member[]>([])
+  // 使用者不要的整理。
+  const [keep, setKeep] = useState<Guess[]>([])
+  const pasted = useMemo(() => readPasted(text, { keep }), [text, keep])
   useEffect(() => used('open.import'), [])
-  const pasted = useMemo(() => readPasted(text), [text])
   const rows = pasted && 'rows' in pasted ? pasted.rows : null
   const head = pasted && 'rows' in pasted && pasted.headed || headed
 
@@ -71,6 +77,7 @@ export function PasteView({ db, manager, contents, from, example = false, initia
   }, [api, rows, head])
 
   const table = contents.tables.find((t) => t.name === target)
+  const about = { notes: pasted && 'rows' in pasted && pasted.notes || [], keep, onKeep: setKeep }
   return (
     <section className="paste" aria-label="貼上資料">
       <header className="table-head">
@@ -81,7 +88,7 @@ export function PasteView({ db, manager, contents, from, example = false, initia
         <div className="paste-source">
           <label htmlFor="pasted">你貼的內容</label>
           <textarea id="pasted" autoFocus spellCheck={false} wrap={text.includes('\t') ? 'off' : 'soft'} value={text}
-            placeholder="從 Excel、網頁或其他地方複製，再貼到這裡" onChange={(e) => { setText(e.target.value); setHeaded(undefined) }} />
+            placeholder="從 Excel、網頁或其他地方複製，再貼到這裡" onChange={(e) => { setText(e.target.value); setHeaded(undefined); setKeep([]) }} />
           {data && rows && !(pasted && 'headed' in pasted) && rows.length > 1 && (
             <label className="toggle"><input type="checkbox" checked={data.head !== null} onChange={(e) => setHeaded(e.target.checked)} />第一列是欄位名稱</label>
           )}
@@ -90,8 +97,8 @@ export function PasteView({ db, manager, contents, from, example = false, initia
           <div className="paste-result">
             {trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
               : <Destination data={data} contents={contents} target={target} onPick={setTarget} />}
-            {table ? <Compare key={`${table.name} ${text} ${data.head !== null}`} db={db} table={table} data={data} onClose={onClose} onDone={onDone} reload={reload} />
-              : contents.canCreateTables ? <Create key={`${text} ${data.head !== null}`} db={db} manager={manager} hidden={hidden} onHide={setHidden} initial={trying ? freeName('範例：設備清單', contents) : ''} data={data} onClose={onClose} onDone={(name) => { arrive(db, name, null, `已建立「${name}」，放入 ${data.rows.length.toLocaleString()} 筆${hidden.length ? `，${hidden.length > 3 ? `${hidden.length} 位同事` : hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
+            {table ? <Compare key={`${table.name} ${text} ${keep} ${data.head !== null}`} db={db} table={table} data={data} about={about} onClose={onClose} onDone={onDone} reload={reload} />
+              : contents.canCreateTables ? <Create key={`${text} ${keep} ${data.head !== null}`} db={db} manager={manager} hidden={hidden} onHide={setHidden} initial={trying ? freeName('範例：設備清單', contents) : ''} data={data} about={about} onClose={onClose} onDone={(name) => { arrive(db, name, null, `已建立「${name}」，放入 ${data.rows.length.toLocaleString()} 筆${hidden.length ? `，${hidden.length > 3 ? `${hidden.length} 位同事` : hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
                 : (
                   <>
                     <div className="paste-scroll">
@@ -168,7 +175,7 @@ function Destination({ data, contents, target, onPick }: { data: Data; contents:
   )
 }
 
-function Create({ db, manager, hidden, onHide, initial, data, onClose, onDone }: { db: string; manager: string | null; hidden: Member[]; onHide: (hidden: Member[]) => void; initial: string; data: Data; onClose: () => void; onDone: (name: string) => Promise<void> }) {
+function Create({ db, manager, hidden, onHide, initial, data, about, onClose, onDone }: { about: About; db: string; manager: string | null; hidden: Member[]; onHide: (hidden: Member[]) => void; initial: string; data: Data; onClose: () => void; onDone: (name: string) => Promise<void> }) {
   const api = useApi()
   const [name, setName] = useState(initial)
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
@@ -182,6 +189,7 @@ function Create({ db, manager, hidden, onHide, initial, data, onClose, onDone }:
       <div className="paste-scroll">
         <label className="new-name">新表的名稱<input value={name} placeholder="例如：活動報名" onChange={(e) => setName(e.target.value)} /></label>
         <Audience db={db} manager={manager} hidden={hidden} onChange={onHide} />
+        <ReadNotes {...about} notes={[...about.notes, ...names.flatMap((n, i) => explainColumn(n, data.rows.map((r) => r[i]!), kinds[i]!))]} />
         <div className="paste-table">
           <table>
             <thead><tr>{names.map((n, i) => (
@@ -204,8 +212,8 @@ function Create({ db, manager, hidden, onHide, initial, data, onClose, onDone }:
   )
 }
 
-function Compare({ db, table, data, onClose, onDone, reload }: {
-  db: string; table: Table; data: Data; onClose: () => void; onDone: (table: string, created: boolean) => Promise<void>; reload: () => Promise<void>
+function Compare({ db, table, data, about, onClose, onDone, reload }: {
+  about: About; db: string; table: Table; data: Data; onClose: () => void; onDone: (table: string, created: boolean) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
   const [map, setMap] = useState(() => data.tables.find((t) => t.table === table.name)!.map)
@@ -318,6 +326,7 @@ function Compare({ db, table, data, onClose, onDone, reload }: {
             )}
           </div>
         </details>
+        <ReadNotes {...about} />
         {unused.length > 0 && (
           <div className="notice warn unplaced" role="status">
             <span><strong>{unused.map((i) => `「${titleOf(i)}」`).join('、')}不會寫入</strong>，這張表沒有對應的欄位。</span>
