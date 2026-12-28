@@ -4,7 +4,7 @@ import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field,
 import { clock, useApi } from './api.ts'
 import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './format.ts'
 import { recordFor } from './history.ts'
-import { isInOut } from './names.ts'
+import { isInOut, stockOf } from './names.ts'
 import { linkTo } from './place.ts'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink } from './ui.tsx'
@@ -83,7 +83,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 連續新增時，第幾筆。 */
   const [round, setRound] = useState(0)
   /** 進貨還是領用要自己按過；先幫他選好的話，領用會記成進貨。 */
-  const [sided, setSided] = useState<Record<string, boolean>>({})
+  const [sided, setSided] = useState<Record<string, 'in' | 'out'>>({})
   const undecided = table.fields.find((f) => f.name in draft && !sided[f.name] && /^\s*\d/.test(String(draft[f.name] ?? '')) && !/^\d/.test(String(row?.values[f.name] ?? '')) && isInOut(table, f, tables))
   const save = (again = false) => {
     if (undecided) return setError(`「${undecided.name}」是進貨還是領用？請按一下。`)
@@ -134,6 +134,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           {backlinks.map((b, i) => <button className="link" key={`${b.table}/${b.field}`} onClick={() => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })}>↓ {b.table}（{b.total}）</button>)}
         </p>
       )}
+      {round > 0 && <p className="notice" role="status">已新增 {round} 筆，接著填下一筆。</p>}
       <form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>
         {(order ?? table.fields).map((f, i) => {
           // 自動編號對新手沒有意義，表格上也不顯示。
@@ -154,7 +155,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
                       // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
-                      setDraft((now) => ({ ...now, [f.name]: v }))
+                      // 選過領用之後只改數量，還是領用。
+                      const out = isInOut(table, f, tables) && /^\d/.test(String(v ?? '')) && (sided[f.name] ?? (String(row?.values[f.name] ?? '').startsWith('-') ? 'out' : 'in')) === 'out'
+                      setDraft((now) => ({ ...now, [f.name]: out ? `-${v}` : v }))
                       if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
               {numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
@@ -163,9 +166,10 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 return (
                   <span className="in-out" role="group" aria-label="進貨還是領用">
                     {([['進貨（加上去）', false], ['領用（扣掉）', true]] as const).map(([text, minus]) => (
-                      <button type="button" key={text} aria-pressed={/\d/.test(now) && out === minus && undecided !== f} disabled={!/\d/.test(now)} onClick={() => { setSided((s) => ({ ...s, [f.name]: true })); if (out !== minus) setDraft((d) => ({ ...d, [f.name]: minus ? `-${now}` : now.slice(1) })) }}>{text}</button>
+                      <button type="button" key={text} aria-pressed={/\d/.test(now) && out === minus && undecided !== f} disabled={!/\d/.test(now)} onClick={() => { setSided((s) => ({ ...s, [f.name]: minus ? 'out' : 'in' })); if (out !== minus) setDraft((d) => ({ ...d, [f.name]: minus ? `-${now}` : now.slice(1) })) }}>{text}</button>
                     ))}
                     {(!/\d/.test(now) || undecided === f) && <span className="hint">{undecided === f ? '是進貨還是領用？' : '先填數量，再選是進貨還是領用'}</span>}
+                    <Stock table={table} field={f} tables={tables} id={(n) => (n in draft ? draft[n] : row?.values[n]) ?? null} change={undecided === f || !/\d/.test(now) ? null : Number(now) - (row ? Number(row.values[f.name] ?? 0) : 0)} round={round} />
                   </span>
                 )
               })()}
@@ -206,4 +210,22 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
       )}
     </aside>
   )
+}
+
+/** 登記進出時，直接看得到這一項現在剩多少、登記之後會剩多少。 */
+function Stock({ table, field, tables, id, change, round }: { table: Table; field: Field; tables: Table[]; id: (link: string) => CellValue; change: number | null; round: number }) {
+  const api = useApi()
+  const stock = stockOf(table, field, tables), item = stock && id(stock.link)
+  const [found, setFound] = useState<{ item: CellValue; row: Row } | null>(null)
+  useEffect(() => {
+    if (!stock || !item) return
+    let live = true
+    api.query(stock.table.name, { match: 'all', filters: [{ field: stock.table.primaryKey!, op: 'is', value: String(item) }], sorts: [], search: '', offset: 0, limit: 1 })
+      .then(({ rows: [row] }) => { if (live && row) setFound({ item, row }) }, () => {})
+    return () => { live = false }
+  }, [api, stock?.table.name, item, round])
+  if (!stock || !item || found?.item !== item) return null
+  const now = Number(found.row.values[stock.left.name] ?? 0), unit = stock.unit ? ` ${display(stock.unit, found.row)}` : ''
+  const text = (n: number) => `${Number(n.toFixed(6)).toLocaleString()}${unit}`
+  return <span className="hint" role="status">{rowTitle(stock.table.labelField, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
 }

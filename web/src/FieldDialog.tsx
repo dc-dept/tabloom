@@ -28,9 +28,11 @@ interface Props {
   onRules: ((field: Field) => void) | null
   /** 拿掉了幾個選項；可能還有資料在用。 */
   onDropped: (field: Field, dropped: string[]) => void
+  /** 把幾種寫法改成同一個名稱：併成一種，資料也跟著改。 */
+  onMerged: (field: Field, merged: { from: string; to: string }[]) => void
 }
 
-export function FieldDialog({ table, tables, field, connect, onClose, onDone, onRules, onDropped }: Props) {
+export function FieldDialog({ table, tables, field, connect, onClose, onDone, onRules, onDropped, onMerged }: Props) {
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -125,13 +127,22 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const join = compared?.of === pairing ? compared.found : null
   const blocked = !!join && (join.ambiguous.rows > 0 || (join.missing.rows > 0 && !join.canAdd))
 
+  // 改成已經有的名稱，就是要把兩種寫法併成一種。
+  const merged = showOptions && kind === 'select' && field ? options.flatMap((o, i) => {
+    const to = o.name.trim(), same = options.filter((x) => x.name.trim() === to)
+    const kept = same.find((x) => x.was === to) ?? same[0]
+    return to && o.was && o !== kept && options.indexOf(o) === i ? [{ from: o.was, to }] : []
+  }) : []
+
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
     setError('')
     action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : toOne ? `「${name.trim()}」改成只挑一個了，原本挑好的都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing, connecting ? { table: linkTable, field: name.trim() } : undefined)).then(() => {
       onClose()
       const dropped = showOptions && kind === 'select' ? field?.options?.filter((o) => !options.some((x) => x.was === o || x.name.trim() === o)) ?? [] : []
-      if (dropped.length) onDropped({ ...field!, name: name.trim() }, dropped)
+      const left = dropped.filter((o) => !merged.some((m) => m.from === o))
+      if (merged.length) onMerged({ ...field!, name: name.trim() }, merged)
+      if (left.length) onDropped({ ...field!, name: name.trim() }, left)
     }, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
@@ -186,7 +197,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
     const saved = await api.changeField(table.name, field.name, {
       name,
       ...(converting && { kind: kind as EditableKind, acceptLoss: preview?.failing }),
-      ...(showOptions && { options }),
+      ...(showOptions && { options: options.filter((o) => !merged.some((m) => m.from === o.was)) }),
     })
     return kind === 'link' ? api.setLookups(table.name, saved.name, shown) : undefined
   })
@@ -241,6 +252,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         {kind === 'lookup' && <ShowFields from={source!.link.linkTable!} fields={source!.fields} value={picked} onChange={setShown} />}
         {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
         {showOptions && <OptionsEditor options={options} onChange={setOptions} />}
+        {merged.length > 0 && <p className="notice" role="status">{merged.map((m) => `「${m.from}」會併進「${m.to}」`).join('、')}，用到的資料一起改。</p>}
         {field && !converting && table.rules.filter((r) => ruleFields(r).includes(field.name)).map((r) => <p className="hint" key={r.name}>規則：{ruleText(r)}</p>)}
         {field && onRules && canBeUnique(field) && !converting && <button type="button" className="link" onClick={() => onRules(field)}>避免重複或撞期…</button>}
         {converting && !connecting && kind === 'links' && (

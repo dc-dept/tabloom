@@ -2454,3 +2454,87 @@ test('斷線時改的內容會留著，連上後自動存；別人剛改過同�
     await world.close()
   }
 })
+
+test('手機篩選後打開一筆：畫面不會變寬，最下面的按鈕按得到', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：用手機巡檢')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('滅火器', { exact: true }).click()
+    await page.getByRole('button', { name: '篩選', exact: true }).click()
+    await page.locator('.field-choices').getByText('狀態').click()
+    await page.locator('.choices li', { hasText: '還沒檢查' }).click()
+    await page.getByText('共 8 筆').waitFor()
+    await page.getByText('滅火器 06').click()
+    const save = page.locator('.panel').getByRole('button', { name: '儲存' })
+    await save.waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-wide.png` })
+    const at = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, wide: innerWidth, high: innerHeight }))
+    const box = (await save.boundingBox())!
+    expect({ ...at, ok: box.x + box.width <= 390 && box.y + box.height <= 664 }).toEqual({ page: 390, wide: 390, high: 664, ok: true })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('手機登記領用：看得到剩多少，改數量還是領用，新的在最上面', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：手機領用')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('進出紀錄', { exact: true }).click()
+    await page.getByRole('button', { name: '新增一筆' }).first().click()
+    const panel = page.locator('.panel')
+    await panel.getByLabel('品項').click()
+    await panel.locator('.choices li', { hasText: '口罩' }).click()
+    await panel.getByLabel('數量').fill('3')
+    await panel.getByText('口罩現在剩 6 包').waitFor()
+    await panel.getByRole('button', { name: '領用（扣掉）' }).click()
+    await panel.getByText('口罩現在剩 6 包，存好後剩 3 包').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stock.png` })
+    await panel.getByLabel('數量').fill('4')
+    await panel.getByText('存好後剩 2 包').waitFor()
+    await panel.getByRole('button', { name: '新增後再填一筆' }).click()
+    await panel.getByText('已新增 1 筆，接著填下一筆').waitFor()
+    await panel.getByLabel('關閉').click()
+    // 沒填領用人也認得出來，而且在最上面。
+    await expect.poll(() => page.locator('.card-title').first().innerText()).toBe('口罩')
+    await page.locator('.card-title').first().click()
+    await panel.getByLabel('數量').fill('5')
+    await panel.getByText('口罩現在剩 2 包，存好後剩 1 包').waitFor()
+    await panel.getByRole('button', { name: '儲存' }).click()
+    await expect.poll(async () => (await world.pool.query(`select "數量"::text as n from public."進出紀錄" order by id desc limit 1`)).rows[0].n).toBe('-5')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('把選項改成已經有的名稱，就併成一種，資料一起改', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '設備', fields: ['名稱', '類別'], kinds: ['text', 'select'], rows: [['A', '筆電'], ['B', 'NB'], ['C', '筆記型電腦'], ['D', '螢幕']] })
+  const kinds = async () => (await world.pool.query(`select "類別" as k from public."設備" order by id`)).rows.map((r) => r.k)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('設備', { exact: true }).click()
+    await page.getByRole('columnheader', { name: '類別' }).getByRole('button', { name: '類別' }).click()
+    await page.getByRole('button', { name: '改名稱、類型或選項' }).or(page.getByRole('menuitem', { name: '改名稱、類型或選項' })).click()
+    const inputs = page.locator('dialog input')
+    for (const old of ['NB', '筆記型電腦']) {
+      const n = await inputs.evaluateAll((all, v) => all.findIndex((e) => (e as HTMLInputElement).value === v), old)
+      await inputs.nth(n).fill('筆電')
+    }
+    await page.getByText('「NB」會併進「筆電」、「筆記型電腦」會併進「筆電」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mergeopt.png` })
+    await page.locator('dialog').getByRole('button', { name: '儲存' }).click()
+    await page.getByText('共改了 2 筆').waitFor()
+    expect(await kinds()).toEqual(['筆電', '筆電', '筆電', '螢幕'])
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

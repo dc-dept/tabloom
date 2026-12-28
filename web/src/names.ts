@@ -36,5 +36,13 @@ export function usualRollup(target: Pick<Table, 'fields'>, from: Table, link: st
 }
 
 /** 別張表用這一欄加出「還剩多少」時，領用的要填負的；填成正的，剩下的反而變多。 */
+/** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */
+export const stockOf = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => {
+  for (const t of tables) {
+    const left = t.fields.find((x) => x.rollup?.table === table.name && x.rollup.total?.op === 'sum' && x.rollup.total.field === f.name)
+    if (left && t.fields.some((x) => FLOOR.test(x.name))) return { table: t, left, link: left.rollup!.link, unit: t.fields.find((x) => /單位$/.test(x.name)) }
+  }
+  return null
+}
 export const isInOut = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => f.kind === 'number' && !f.readonly
-  && tables.some((t) => t.fields.some((x) => x.rollup?.table === table.name && x.rollup.total?.op === 'sum' && x.rollup.total.field === f.name) && t.fields.some((x) => FLOOR.test(x.name)))
+  && stockOf(table, f, tables) !== null

@@ -1,6 +1,6 @@
 import { Fragment } from 'react'
 import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
-import { display, groupText, linkOf, totalLabel, totalText } from './format.ts'
+import { display, groupText, linkOf, rowTitle, totalLabel, totalText } from './format.ts'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { Found } from './ui.tsx'
@@ -34,7 +34,7 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, o
     const name = title ? display(title, row) : ''
     return (
       <li key={row.key ?? row.id ?? i} className="card" {...tint(painted.row ?? (title && painted.cells[title.name]))} onClick={() => onOpen(row)}>
-        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : '未命名'}</span></button>
+        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(null, row)}</span></button>
         {shown.length > 0 && (
           <dl>{shown.map((f) => {
             const href = linkOf(f, row.values[f.name])

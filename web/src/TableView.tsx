@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { MAX_CHANGES, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
+import { MAX_CHANGES, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined } from './Advice.tsx'
 import { CHANGED, clock, useApi } from './api.ts'
 import { clean } from './config.ts'
@@ -16,7 +16,7 @@ import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { isTotal, usualRollup } from './names.ts'
+import { isInOut, isTotal, usualRollup } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import type { FollowUp, Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
@@ -186,7 +186,9 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   /** 只看剛複製出來的那幾筆；條件一改就回到平常的樣子。 */
   const [only, setOnly] = useState<{ count: number; within: Filter[] } | null>(null)
   const within = only?.within
-  const queryKey = JSON.stringify({ match, filters, within, sorts, group, subgroup, folded, ...(toggled.length && { toggled }), totals, search, offset })
+  // 手機上看進出紀錄，多半是要找剛登記的那幾筆。
+  const newest = !!cards && !sorts.length && !group && !!table.primaryKey && table.fields.some((f) => isInOut(table, f, tables))
+  const queryKey = JSON.stringify({ match, filters, within, sorts: newest ? [{ field: table.primaryKey!, desc: true }] : sorts, group, subgroup, folded, ...(toggled.length && { toggled }), totals, search, offset })
   // 換了搜尋或篩選就重新選，才不會改到已經看不見的資料。
   const looking = JSON.stringify({ match, filters, search, within })
   useEffect(() => { setChecked(new Set()); setFar([]) }, [looking])
@@ -967,6 +969,19 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         // 卡片不列出空白的欄位，要另外說已經加好了。
         onDone={async (connected, released, to) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field)) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null}
+        onMerged={(field, merged) => { (async () => {
+          const update: NonNullable<Change['update']> = []
+          for (const { from, to } of merged) {
+            for (let at = 0, total = 1; at < total; at += 500) {
+              const p = await api.query(table.name, { match: 'all', filters: [{ field: field.name, op: 'is', value: from }], sorts: [{ field: table.primaryKey!, desc: false }], search: '', offset: at, limit: 500 })
+              total = p.total
+              update.push(...p.rows.map((r) => ({ id: r.id!, values: { [field.name]: to }, expect: { [field.name]: from } })))
+            }
+          }
+          for (let at = 0; at < update.length; at += MAX_CHANGES) await history.apply({ update: update.slice(at, at + MAX_CHANGES) })
+          say(`${merged.map((m) => `「${m.from}」已併進「${m.to}」`).join('、')}，共改了 ${update.length.toLocaleString()} 筆`, update.length > 0)
+          refresh()
+        })().catch(fail) }}
         onDropped={(field, dropped) => { if (replaceable) api.chart(table.name, emptyConfig(), '', field.name, {}).then((d) => {
           const used = dropped.filter((o) => d.keys.some((k) => k.key === o))
           if (used.length) setModal((now) => now ?? { type: 'replace', field, dropped: used })

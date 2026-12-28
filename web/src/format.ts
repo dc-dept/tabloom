@@ -126,7 +126,8 @@ export function personName(field: Field, email: string) {
 }
 
 export const rowTitle = (labelField: string | null, row: Row) =>
-  (labelField && row.values[labelField] ? String(row.values[labelField]) : '') || '未命名'
+  // 沒填名稱的紀錄（領用人空白），用它連到的對象稱呼，才認得出是哪一筆。
+  (labelField && row.values[labelField] ? String(row.values[labelField]) : '') || Object.values(row.labels).find(Boolean) || '未命名'
 
 /** 一組的名稱；label 是連結對象的名稱。 */
 export const groupText = (field: Field, key: string | null, label: string | null) =>
