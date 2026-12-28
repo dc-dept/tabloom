@@ -90,7 +90,7 @@ export const yearLast = (v: string) => YEAR_LAST.test(plain(v).split(' ')[0]!)
 // ---- 數字 ----
 
 /** 只收數量的單位；3 樓、5 號這類是名稱，不是數字。 */
-const UNIT = /^(台|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人|位|名|次|筆|天|日|小時|分鐘|分|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|碼|斤|台斤|兩|尺|吋|大卡|毫克|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
+const UNIT = /^(台|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人|位|名|次|筆|天|日|小時|分鐘|分|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|碼|斤|台斤|兩|尺|吋|大卡|毫克|堂|節|間|戶|棟|座|株|趟|場|杯|碗|桌|串|卷|捲|包裝|kcal|cc|mg\/dl|g\/dl|mmhg|bpm|ppm|rpm|hz|kwh|gb|mb|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
 const TIMES: Record<string, number> = { 萬: 4, 萬元: 4, 千元: 3, 億: 8, 億元: 8 }
 export interface Amount { value: string; /** 寫在數字旁邊、不會留下的字。 */ unit: string; /** 外幣不能和台幣加在一起。 */ money: string }
 

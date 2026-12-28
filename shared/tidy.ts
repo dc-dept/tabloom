@@ -77,7 +77,7 @@ const TOTAL = /^.{0,20}?(小計|合計|總計|總和|共計|總額|加總|總數
 const PAGE = /^[-–—\s]*(第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s*頁?|頁次.*|[-–—]\s*\d+\s*[-–—])[-–—\s]*$/i
 /** 合計列裡的「共 4 攤」「21 CTNS」。 */
 const COUNTED = /^共?\s*[\d,]+\s*[^\d\s]{1,6}$/
-const COUNT = /^(共|合計|總共|計)\s*[\d,]+\s*\S{1,3}$/
+const COUNT = /^(共|合計|總計|總共|計)\s*[\d,]+\s*\S{1,3}$/
 /** 「承辦人　組長　學務長」：只有職稱的簽核欄。 */
 const SIGNER = /^\S{0,6}(人|長|主管|主任|會計|出納|經理|幹事|秘書|簽章|簽名|核章|董事|監事)[:：]?$/
 const REMARK = /^((合計|總計|共計).*(大寫|新[臺台]幣)|註|備註|附註|說明|注意|※|＊|\*|製表|覆核|複核|核准|審核|主管|承辦|簽核|簽名|資料來源|單位[:：]|以上|以下空白|note|remark|source|prepared|approved)/i
@@ -398,7 +398,7 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   // 最後面的說明與簽核：從後面往前看，碰到資料就停。
   const foot: number[] = []
   const gapBefore = (i: number) => reader.lines[body[i]!.at]! - reader.lines[body[i]!.at - 1]! > 1
-  const remark = (b: Body) => { const f = filledOf(b.cells); return f.length > 1 && f.length < width && f.every((i) => SIGNER.test(b.cells[i]!)) || REMARK.test(b.cells[f[0]!]!) && f.length * 2 <= Math.max(2, width) || f.length > 1 && /[：:]$/.test(b.cells[f[0]!]!) && f.filter((i) => /[：:]/.test(b.cells[i]!)).length * 2 >= f.length || f.length > 0 && f.every((i) => /[：:]/.test(b.cells[i]!)) && f.length * 2 <= width + 1 }
+  const remark = (b: Body) => { const f = filledOf(b.cells); return f.length > 1 && f.length < width && f.every((i) => SIGNER.test(b.cells[i]!)) || COUNT.test(b.cells[f[0]!]!) && f.length * 2 <= width || REMARK.test(b.cells[f[0]!]!) && f.length * 2 <= Math.max(2, width) || f.length > 1 && /[：:]$/.test(b.cells[f[0]!]!) && f.filter((i) => /[：:]/.test(b.cells[i]!)).length * 2 >= f.length || f.length > 0 && f.every((i) => /[：:]/.test(b.cells[i]!)) && f.length * 2 <= width + 1 }
   const firsts = body.flatMap((b) => (b.type === 'data' && b.cells[0] ? [b.cells[0]] : []))
   const longest = Math.max(0, ...firsts.map((v) => v.length))
   /** 第一欄的內容和其他筆完全不是同一種東西。 */
@@ -411,6 +411,13 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     return words.length === 1 && filled.length > 1 && filled.length < width && firsts.length >= body.filter((x) => x.type === 'data').length * 0.8 && firsts.length > 2
       && (!b.cells[0] || words[0] === 0 && shapes[0] !== 'text' && shapeOf(b.cells[0]) !== shapes[0])
   }
+  /** 「製表｜｜覆核｜｜機關首長」：只寫了幾格，而且沒有一格是那一欄該有的內容。 */
+  const misfit = (b: Body) => {
+    const filled = filledOf(b.cells), typed = filled.filter((i) => shapes[i] !== 'text')
+    if (filled.length === 1 && !b.cells[0] && width > 3 && firsts.length >= body.filter((x) => x.type === 'data').length * 0.8) return true
+    return filled.length <= width * 0.6 && typed.length > 0 && (typed.length > 1 || !b.cells[0]) && new Set(typed.map((i) => b.cells[i])).size === typed.length
+      && typed.every((i) => !isNothing(b.cells[i]!) && shapeOf(b.cells[i]!) !== shapes[i])
+  }
   let end = body.length
   for (let i = body.length - 1; i >= 0; i--) {
     const b = body[i]!
@@ -418,21 +425,23 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     if (b.type === 'total' || b.type === 'repeat') continue
     const text = b.cells[filledOf(b.cells)[0]!]!
     const apart = body.slice(0, i + 1).some((_, k) => k > 0 && k <= i && gapBefore(k) && body.slice(k, i + 1).every((x) => filledOf(x.cells).length <= Math.max(1, width / 3)))
-    if (width > 1 && (remark(b) || b.type === 'single' && (apart || PAGE.test(text) || filledOf(b.cells)[0] === 0 && odd(b.cells[0]!) && !firsts.includes(text) || text.length > 20 || /[。，；]/.test(text)))) { end = i; if (does('foot')) foot.push(i) } else break
+    if (width > 1 && (remark(b) || b.type === 'data' && misfit(b) || b.type === 'single' && (apart || PAGE.test(text) || filledOf(b.cells)[0] === 0 && odd(b.cells[0]!) && !firsts.includes(text) || text.length > 20 || /[。，；]/.test(text)))) { end = i; if (does('foot')) foot.push(i) } else break
   }
   // 沒有寫「合計」，但數字剛好是上面的總和。
   const lastData = body.findLastIndex((b, i) => i < end && b.type === 'data')
   if (lastData > 1) {
     const filled = filledOf(body[lastData]!.cells)
-    const sums = filled.every((i) => {
+    const adds = (columns: number[]) => columns.every((i) => {
       const values = body.slice(0, lastData).flatMap((b) => (b.type === 'data' ? [Number(readNumber(b.cells[i]!)?.value ?? 0)] : []))
       const now = readNumber(body[lastData]!.cells[i]!)
       return shapes[i] === 'number' && now && Math.abs(values.reduce((a, b) => a + b, 0) - Number(now.value)) < 0.01 * Math.max(1, values.length)
     })
-    if (sums && filled.length * 2 <= width && !filled.includes(0)) body[lastData]!.type = 'total'
+    if (adds(filled) && filled.length * 2 <= width && !filled.includes(0) || filled.length > 2 && filled[0] === 0 && !readNumber(body[lastData]!.cells[0]!) && adds(filled.slice(1))) body[lastData]!.type = 'total'
   }
 
-  // 夾在中間的頁碼與一句說明。
+  // 夾在中間的頁碼、一句說明，與每一頁都印一次的「日期：…」。
+  const printedAbove = new Set(above.flatMap((r) => reader.cells(r, part).filter(Boolean)))
+  if (does('foot')) for (const [i, b] of body.entries()) if (b.type === 'data' && !foot.includes(i) && filledOf(b.cells).length * 2 <= width && b.cells.every((v) => !v || printedAbove.has(v) || PAGE.test(v)) && b.cells.some(Boolean)) foot.push(i)
   const isAside = (b: Body) => { const v = b.cells.find(Boolean)!; return PAGE.test(v) || v.length > 20 || /[。；]/.test(v) || REMARK.test(v) }
   if (does('foot')) for (const [i, b] of body.entries()) if (b.type === 'single' && !foot.includes(i) && isAside(b)) foot.push(i)
 
@@ -594,11 +603,14 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
 
 // ---- 每一欄的內容 ----
 
+const UNNAMED = /^(欄位 \d+)?$/
 const REAL_ZERO = /手機|電話|聯絡|mobile|cell|phone|tel/i
 /** Excel 把 0912345678 當成數字，開頭的 0 就不見了。 */
 export function restoreZeros(name: string, cells: string[]) {
   const filled = cells.filter(Boolean)
-  return REAL_ZERO.test(name) && filled.length > 0 && filled.some((v) => /^9\d{8}$/.test(v)) ? cells.map((v) => (/^9\d{8}$/.test(v) ? `0${v}` : v)) : cells
+  // 沒有欄位名稱時，整欄都是 9 開頭的九位數才算。
+  const phone = REAL_ZERO.test(name) || UNNAMED.test(name) && filled.length > 2 && filled.every((v) => /^(0?9\d{8})$/.test(v))
+  return phone && filled.length > 0 && filled.some((v) => /^9\d{8}$/.test(v)) ? cells.map((v) => (/^9\d{8}$/.test(v) ? `0${v}` : v)) : cells
 }
 
 /** 27/2/11 單看像 2027 年；生日，或同一欄還有 99/5/1、101/3/2 時，是民國 27 年。 */

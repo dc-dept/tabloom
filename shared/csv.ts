@@ -78,7 +78,7 @@ const DATE = /^\d{4}[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])$/
 const DATE_TIME = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?$/
 
 /** 名稱看得出是日期的欄位，1130501 這種寫法也當成日期。 */
-const DATE_NAME = /日期?$|日期|時間|期限|到職|離職|date|day$|deadline/i
+const DATE_NAME = /日期?$|日期|時間|期限|到職|離職|效期|有效|到期|date|day$|deadline/i
 
 /** 認得常見寫法；不認得時原樣回傳，交給後面的檢查回報。 */
 export function normalizeCell(value: string, kind: string): string | null {
@@ -86,7 +86,7 @@ export function normalizeCell(value: string, kind: string): string | null {
   if (kind === 'text' || kind === 'longtext') return value === '' ? null : unescapeFormula(value)
   if (v === '') return null
   if (kind === 'checkbox') { const m = readMark(v); return m === null ? (isNothing(v) ? null : v) : String(m) }
-  if (kind === 'number') return readNumber(v)?.value ?? (isNothing(v) ? null : v)
+  if (kind === 'number') return readNumber(v.replace(/^0+(?=\d+$)/, ''))?.value ?? (isNothing(v) ? null : v)
   if (kind === 'date' || kind === 'datetime') {
     const d = readDate(v, { sure: true })
     return (kind === 'date' ? d?.replace(/ 00:00$/, '') : d) ?? (isNothing(v) ? null : v)
@@ -104,10 +104,17 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /號|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|房間|座位|教室|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|房間|座位|教室|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 尺寸與規格的單位不能拿掉。 */
 const SPEC = /規格|尺寸|型號|容量|^(size|spec|model)/i
+
+/** 20270409 整欄都是真的日期；沒有欄位名稱的舊系統檔案，1070515 也算，但一路遞增的可能是編號。 */
+const packedDates = (values: string[], label: string) => values.length > 2 && values.every((v) => readDate(v, { sure: true }))
+  && (values.every((v) => /^(19|20)\d{6}$/.test(v)) || /^(欄位 \d+)?$/.test(label) && values.length > 7 && values.every((v) => /^[01]\d{6}$/.test(v)) && values.some((v, i) => i > 0 && v < values[i - 1]!))
+
+/** 固定寬度的舊系統檔案，數量前面會補 0。 */
+const QUANTITY = /數量|數$|金額|單價|qty|quantity|amount/i
 
 /** 所有值都符合才採用；0912 這類開頭是 0 的編號，以及分機、工號這類代號保留為文字。 */
 export function guessKind(values: string[], name = ''): EditableKind {
@@ -117,11 +124,12 @@ export function guessKind(values: string[], name = ''): EditableKind {
     const label = name.trim()
     const code = CODE_NAME.test(label)
     // 名稱說是日期，內容也全部看得懂，才把 1130501 當成日期。
-    const dates = filled.map((v) => readDate(v, { sure: DATE_NAME.test(label) && !code }))
+    const dates = filled.map((v) => readDate(v, { sure: (DATE_NAME.test(label) || packedDates(filled, label)) && !code }))
     // 系統匯出的日期常帶著 00:00:00。
     if (dates.every((d) => d !== null)) return dates.some((d) => d!.length > 10 && !d!.endsWith(' 00:00')) || dates.every((d) => d!.length > 10) && filled.some((v) => !/[ T]0?0:00(:00)?/.test(v)) ? 'datetime' : 'date'
     if (filled.every((v) => DATE_TIME.test(v) || DATE.test(v))) return 'datetime'
-    const amounts = filled.map(readNumber)
+    const padded = QUANTITY.test(label) && filled.every((v) => /^\d+$/.test(v))
+    const amounts = filled.map((v) => readNumber(padded ? v.replace(/^0+(?=\d)/, '') : v))
     // 幣別不同不能加在一起；單位不同也是。
     if (amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
       // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。

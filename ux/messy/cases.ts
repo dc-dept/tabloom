@@ -221,3 +221,21 @@ add('每組合計都填滿', 'budget', {}, [m.custom((s) => {
 add('旁邊隔兩欄寫注意事項', 'contacts', {}, [m.custom((s) => { ['注意事項', '集合時間 08:20', '雨天照常'].forEach((v, i) => { s.rows[i]!.push(null, null, v); s.extras.push(v) }) })])
 add('後面幾個月還沒有資料', 'budget', {}, [m.custom((s) => { for (const c of [6, 7]) s.want.rows.forEach((r, i) => { r[c] = null; s.rows[i + 1]![c] = null }) })])
 book('第一張是兩欄的封面', [plain('封面', [['對帳資料'], ['期間', '114年5月'], ['製表', '吳小翰']]), { ...made('expenses'), name: '明細' }], 1, ['封面'])
+
+// ---- 第五輪讀錯的亂法 ----
+add('最後只寫「總務處製表」，在中間一欄', 'stock', {}, [m.foot([null, null, null, '總務處製表'])])
+add('簽核欄從第一欄開始', 'stock', {}, [m.foot(['製表', null, '覆核', null, '機關首長'])])
+add('評審簽名留了編號', 'budget', {}, [m.foot(['評審簽名：', null, '1.', null, '2.', null, '3.'])])
+add('結尾件數與戳章', 'stock', {}, [m.foot(['合計 5 件', null, null, null, '收件戳章'])])
+add('合計列第一格不是「合計」', 'budget', {}, [m.custom((s) => {
+  const sums = [2, 3, 4, 5, 6, 7].map((c) => s.want.rows.reduce((a, r) => a + Number(r[c] ?? 0), 0))
+  s.rows = s.rows.map((r) => r.toSpliced(1, 1)); s.want = { header: s.want.header.toSpliced(1, 1), kinds: s.want.kinds.toSpliced(1, 1), rows: s.want.rows.map((r) => r.toSpliced(1, 1)) }
+  s.rows.push(['全公司', ...sums]); s.extras.push('全公司', ...sums.map(String))
+})])
+add('每頁都印日期與頁碼', 'contacts', {}, [m.repeatHead(4), after(4, '日期：114年3月12日', null, null, '第 2 頁'), before(['日期：114年3月12日', null, null, '第 1 頁'])])
+add('欄位名稱是「一號冰箱」', 'budget', {}, [m.custom((s) => { ['一號冰箱', '二號冰箱'].forEach((n, i) => { s.rows[0]![i + 2] = n; s.want.header[i + 2] = n }) })])
+add('舊系統的數量補 0、效期八碼', 'stock', {}, [m.custom((s) => {
+  s.rows[0]![4] = '數量'; s.rows[0]![3] = '效期'; s.want.header[4] = '數量'; s.want.header[3] = '效期'; s.want.kinds[3] = 'date'; s.want.kinds[4] = 'number'
+  s.want.rows.forEach((r, i) => { s.rows[i + 1]![4] = String(i * 37 + 12).padStart(5, '0'); r[4] = String(i * 37 + 12); s.rows[i + 1]![3] = `202704${10 + i}`; r[3] = `2027-04-${10 + i}` })
+})], 'csv')
+add('剩餘堂數寫「11堂」', 'stock', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { if (i % 2) { s.rows[i + 1]![4] = `${r[4]}堂` } }); s.extras.push('堂') })])
