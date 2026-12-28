@@ -39,9 +39,13 @@ export function explainPgError(e: unknown): UserError | null {
   }
 }
 
+/** 連線還在，但對方一直沒有回應。 */
+export const isUnanswered = (e: unknown) => e instanceof Error && e.message === 'Query read timeout'
+
 /** 連不上使用者的資料庫時，說明原因；和連線無關的錯誤回傳 null。 */
 export function explainConnectError(e: unknown): UserError | null {
   if (!(e instanceof Error) || e instanceof UserError) return null
+  if (isUnanswered(e)) return new UserError('資料庫一直沒有回應，請稍後再試。', 503)
   const code = 'code' in e && typeof e.code === 'string' ? e.code : ''
   if (code === '28P01' || code === '28000') return new UserError('資料庫拒絕登入，請確認帳號、密碼與連線設定。', 409)
   if (code === '3D000') return new UserError('伺服器上沒有這個名稱的資料庫。', 409)
@@ -51,7 +55,7 @@ export function explainConnectError(e: unknown): UserError | null {
   if (['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT', 'ECONNRESET'].includes(code)) {
     return new UserError('連不上資料庫主機，請確認位址、連接埠與網路。', 409)
   }
-  if (/timeout expired|Connection terminated/i.test(e.message)) return new UserError('連線到資料庫逾時，請確認位址與網路。', 409)
+  if (/timeout expired|timeout exceeded|Connection terminated/i.test(e.message)) return new UserError('連線到資料庫逾時，請確認位址與網路。', 409)
   if (/does not support SSL/i.test(e.message)) return new UserError('這個資料庫不支援加密連線，請確認加密設定。', 409)
   if (/CERT|SELF_SIGNED|UNABLE_TO_/.test(code)) return new UserError('無法驗證資料庫的憑證，請確認加密設定。', 409)
   return null
