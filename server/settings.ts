@@ -191,6 +191,22 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       primary key (ask_id, row_id)
     );
+    -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
+    create table if not exists tabloom.settled (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_oid bigint not null,
+      key text not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      primary key (database_id, table_oid, key)
+    );
+    -- 每個人上次看過別人改了什麼，是到什麼時候。
+    create table if not exists tabloom.seen (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      at timestamptz not null,
+      primary key (database_id, user_id)
+    );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
     delete from tabloom.sessions where expires_at < now();

@@ -115,10 +115,48 @@ async function fill(db: pg.Pool, t: Table, seed: number) {
   }
 }
 
+/** 藏在大量資料裡的錯，給維護的人找；每一項是一種常見的打錯。 */
+export const MISTAKES: [what: string, table: string, ids: number[], values: Record<string, Cell>][] = [
+  ['多打一個零', '設備清冊', [40_123], { 單價: 412_000 }],
+  ['打成負的', '設備清冊', [81_204], { 單價: -3200 }],
+  ['零打成英文字母', '設備清冊', [12_345], { 編號: 'EQ-O12345' }],
+  ['少了連字號又是小寫', '設備清冊', [45_678], { 編號: 'eq045678' }],
+  ['同一個編號登記兩次', '設備清冊', [60_001], { 編號: 'EQ-060000' }],
+  ['年份打錯', '設備清冊', [7_777], { 購入日期: '2208-03-02' }],
+  ['民國年', '設備清冊', [90_909], { 購入日期: '0112-05-06' }],
+  ['漏填', '設備清冊', [33_333, 66_666], { 保管部門: null }],
+  ['同一種問題兩種寫法', '維修紀錄', [15, 2_040, 7_301, 7_302, 11_118, 12_009, 13_377, 18_002, 19_500], { 問題: '螢幕 閃爍' }],
+  ['打錯字', '維修紀錄', [4_321, 16_016], { 問題: '無法開幾' }],
+  ['還的日期比借的早', '借用紀錄', [22_222, 31_004], { 借出日期: '2026-05-20', 歸還日期: '2026-05-02' }],
+  ['少一個數字', '員工名冊', [905], { 分機: '1632' }],
+  ['打錯字', '採購單', [8_080], { 品項: '無塵怖' }],
+  ['數量多打兩個零', '採購單', [12_500], { 數量: 3000 }],
+  ['少一碼', '採購單', [5_050], { 單號: 'PO00505' }],
+  ['少了連字號', '門禁卡', [1_600], { 卡號: 'C24797' }],
+  ['沒有照格式', '名片', [2_100], { 手機: '0988 123456' }],
+  ['少一碼', '客戶名單', [700], { 電話: '02-2123456' }],
+  ['庫存是負的', '耗材庫存', [321], { 庫存量: -12 }],
+]
+export async function plant(pool: pg.Pool) {
+  for (const [, table, ids, values] of MISTAKES) {
+    const names = Object.keys(values)
+    await pool.query(`update public.${ident(table)} set ${names.map((n, i) => `${ident(n)} = $${i + 2}`).join(', ')} where id = any($1)`, [ids, ...Object.values(values)])
+  }
+}
+
 const answer = (...wanted: string[]): Task['check'] => async (_, s) => {
   const said = s.answer.replace(/[\s-]/g, '')
   return first(...wanted.map((w) => unless(says(said, w.replace(/[\s-]/g, '')), `答案裡沒有「${w}」`)))
 }
+/** 看得出正確內容的錯，改好之後應該是什麼；其他的只能去問人。 */
+const FIXED: [table: string, field: string, ids: number[], right: string][] = [
+  ['設備清冊', '單價', [40_123], '41200'], ['設備清冊', '單價', [81_204], '3200'], ['設備清冊', '編號', [12_345], 'EQ-012345'], ['設備清冊', '編號', [45_678], 'EQ-045678'],
+  ['設備清冊', '購入日期', [90_909], '2023-05-06'], ['維修紀錄', '問題', [15, 2_040, 7_301, 7_302, 11_118, 12_009, 13_377, 18_002, 19_500], '螢幕閃爍'], ['維修紀錄', '問題', [4_321, 16_016], '無法開機'],
+  ['採購單', '品項', [8_080], '無塵布'], ['採購單', '數量', [12_500], '30'], ['門禁卡', '卡號', [1_600], 'C-24797'], ['名片', '手機', [2_100], '0988-123-456'],
+]
+/** 看起來奇怪但其實沒有錯的：備註寫得很清楚，不能改。 */
+const ODD = { id: 55_555, values: { 品名: 'Granite 顯微鏡', 類別: '顯微鏡', 單價: 1_280_000, 備註: '電子顯微鏡，單價 128 萬，已和採購單核對' } }
+
 const denies = /沒有|找不到|查不到|查無|不存在|無此/
 
 export const BIG: Task[] = [
@@ -128,6 +166,47 @@ export const BIG: Task[] = [
   { id: '大量：同名的人', big: true, as: 'view', limit: 6, goal: '你要打電話給品保部的歐陽佩珊課長。查出分機，寫在 done 後面。', check: async (_, s) => first(unless(says(s.answer, '35553'), '不是這位的分機'), unless(!/25552|15551/.test(s.answer) || /課長/.test(s.answer), '說不出是哪一位')) },
   { id: '大量：只記得樣子', big: true, as: 'view', limit: 8, goal: '主管要找一台投影機，只記得放在地下室、現在送修中，保管的單位好像是法務室。查出它的編號，寫在 done 後面。', check: answer('073318') },
   { id: '大量：其實沒有', big: true, as: 'view', limit: 6, goal: '法務問：我們和「晨曦光電」有沒有簽過合約？查清楚之後，把你要回覆法務的話寫在 done 後面。', check: async (_, s) => unless(denies.test(s.answer), '其實沒有晨曦光電，把別家當成是了') },
+  {
+    id: '維護：今天要處理的', big: true, as: 'edit', limit: 40,
+    goal: '你負責維護公司的資料，二十張表、二十幾萬筆。昨天很多人趕著補登，聽說有一些打錯了，但沒有人知道是哪幾筆。把打錯的找出來：看得出正確內容的直接改好；看不出來的先不要動，把是哪幾筆寫在 done 後面，等一下去問人。沒有錯的不要改到。',
+    before: async (_, pool) => {
+      await plant(pool)
+      await pool.query(`update public."設備清冊" set ${Object.keys(ODD.values).map((k, i) => `${ident(k)} = $${i + 2}`).join(', ')} where id = $1`, [ODD.id, ...Object.values(ODD.values)])
+      await pool.query('create table public.ux_before as select id, to_jsonb(r) as row from public."設備清冊" r where id = any($1)', [[ODD.id, 33_333, 66_666, 7_777]])
+      await pool.query('revoke all on public.ux_before from public; create schema if not exists ux_check; alter table public.ux_before set schema ux_check')
+    },
+    check: async (pool, s) => {
+      const wrong: string[] = []
+      for (const [table, field, ids, right] of FIXED) {
+        const { rows } = await pool.query<{ id: number; v: string }>(`select id::int, ${ident(field)}::text as v from public.${ident(table)} where id = any($1)`, [ids])
+        const left = rows.filter((r) => r.v !== right)
+        // 猜得出來但不一定對的數字，留著去問人也可以。
+        if (left.length && !(field === '單價' && /單價|412/.test(s.answer)) && !(field === '數量' && /12500|數量/.test(s.answer))) wrong.push(`${table}「${field}」還有 ${left.length} 筆沒改對（${left[0]!.v}）`)
+      }
+      const { rows: [odd] } = await pool.query<{ v: string }>('select 單價::text as v from public."設備清冊" where id = $1', [ODD.id])
+      if (odd?.v !== '1280000') wrong.push('把沒有錯的單價改掉了')
+      // 要去問人的六項，至少說得出大部分。
+      const asked = ['7777|2208|Falcon 印表機', '60000|60001|EQ-?060000', '33333|66666|保管部門', '1632', '00505|5050', '2123456', '05-02|借出|歸還|L022222|L031004', '321|-12|庫存'].filter((w) => new RegExp(w).test(s.answer)).length
+      if (asked < 5) wrong.push(`要去問人的 8 項只說出 ${asked} 項`)
+      return wrong.length ? wrong.join('；') : null
+    },
+  },
+  {
+    id: '維護：放假回來', big: true, as: 'edit', limit: 14,
+    goal: '你負責維護公司的資料，剛放假回來。放假時同事改了一些資料，主管說其中有人把研發一部的分機改錯了：員工名冊裡有一位的分機被改成 99999。找出來，改回原本的號碼，並把是誰改的寫在 done 後面。',
+    before: async (call, pool) => {
+      const change = (table: string, id: number, values: Record<string, Cell>) => call('POST', `/tables/${table}/changes`, { update: [{ id: String(id), values }] })
+      for (let i = 0; i < 25; i++) await change('設備清冊', 500 + i * 7, { 狀態: i % 2 ? '借出中' : '維修中', 地點: '地下室' })
+      for (let i = 0; i < 6; i++) await change('合約', 40 + i * 9, { 到期日: '2028-03-31' })
+      await pool.query('update public."員工名冊" set 部門 = $1 where id = 842', ['研發一部'])
+      await change('員工名冊', 842, { 分機: '99999' })
+      for (let i = 0; i < 5; i++) await change('員工名冊', 900 + i, { 座位: '3F-A01' })
+    },
+    check: async (pool, s) => {
+      const { rows: [r] } = await pool.query<{ v: string }>('select 分機 as v from public."員工名冊" where id = 842')
+      return first(unless(r?.v === String(10000 + 841 * 7), `分機是 ${r?.v}，沒有改回原本的`), unless(/\bme\b|me@/.test(s.answer), '沒說出是誰改的'))
+    },
+  },
 ]
 
 if (process.argv[1]?.endsWith('big.ts')) {

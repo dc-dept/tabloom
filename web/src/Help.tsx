@@ -3,7 +3,7 @@ import { doneText } from './next.ts'
 import { useCards } from './phone.ts'
 import { canArrange, type Database, type Table } from '../../shared/types.ts'
 
-export type HelpAction = 'find' | 'ask' | 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'users' | 'relations'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'users' | 'relations'
 
 interface Guide {
   title: string
@@ -47,6 +47,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     },
   ]
   const edit: (Guide | false)[] = !table || !editable ? [] : [
+    { title: '看今天要處理什麼', open: { action: 'todo', label: '打開「要處理的」' }, steps: ['按左邊的「要處理的」，所有表格快到期、漏填、同事回報的都在同一頁。', '下面會列出和其他筆不一樣、可能打錯的，並說明原因。直接在那裡改，或按「這是對的」，以後就不再提。', '最下面是上次來之後別人改了什麼。'] },
     {
       title: '新增或修改一筆', point: table.can.insert ? guide('add') : '.grid, .cards',
       steps: cards ? [table.can.update && '點一下那張卡片，改好後按「儲存」。', table.can.insert && '要多一筆，按下面的「＋ 新增一筆」。'].filter(Boolean) : [table.can.update && '點一下格子直接打字，按 Enter 就存好了，不必另外存檔。', table.can.insert && '要多一筆，按上面的「＋ 新增一筆」，或在最下面空白的那一列打字。'].filter(Boolean),

@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 
-interface Place { db: string; table: string; view: string; /** 直接打開的那一筆。 */ row?: string; /** 正在所有表格裡找的字。 */ find?: string }
+interface Place { db: string; table: string; view: string; /** 直接打開的那一筆。 */ row?: string; /** 正在所有表格裡找的字。 */ find?: string; /** 正在看要處理的。 */ todo?: string }
 
 /** 網址記住目前的資料庫、表格與檢視，重新整理或分享連結時會回到同一處。 */
 function read(): Place {
   try {
-    const [path = '', query = ''] = location.hash.slice(1).split(/\?(?=row=|find=)/)
+    const [path = '', query = ''] = location.hash.slice(1).split(/\?(?=row=|find=|todo=)/)
     const after = (key: string) => (query.startsWith(`${key}=`) ? { [key]: decodeURIComponent(query.slice(key.length + 1)) } : {})
     const [db = '', table = '', view = ''] = path.split('/').map(decodeURIComponent)
-    return { db, table, view, ...after('row'), ...after('find') }
+    return { db, table, view, ...after('row'), ...after('find'), ...after('todo') }
   } catch {
     return { db: '', table: '', view: '' }
   }
@@ -20,6 +20,9 @@ export const go = (...parts: (string | undefined)[]) => {
 
 /** 在所有表格裡找；放在網址裡，看完一筆按「上一頁」就回到結果。 */
 export const findHref = (db: string, text: string) => `#${encodeURIComponent(db)}?find=${encodeURIComponent(text)}`
+
+/** 要處理的；看完一筆按「上一頁」就回到這裡。 */
+export const todoHref = (db: string) => `#${encodeURIComponent(db)}?todo=1`
 
 /** 畫面上的連結，打開那張表。 */
 export const tableHref = (db: string, table: string) => `#${[db, table].map(encodeURIComponent).join('/')}`

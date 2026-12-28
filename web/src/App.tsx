@@ -8,9 +8,10 @@ import { Help, pointAt, type HelpAction } from './Help.tsx'
 import { arrive, forgetAll, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
+import { Todo } from './Todo.tsx'
 import { Find } from './Find.tsx'
 import { MyEmail } from './marks.ts'
-import { findHref, go, lastView, linkTo, rememberView, usePlace } from './place.ts'
+import { findHref, todoHref, go, lastView, linkTo, rememberView, usePlace } from './place.ts'
 import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
 import { Reminders } from './Reminders.tsx'
@@ -58,6 +59,8 @@ type Modal = 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'account
 
 function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
   const place = usePlace()
+  /** 正在看不屬於某張表的畫面。 */
+  const away = place.find !== undefined || place.todo !== undefined
   const [databases, setDatabases] = useState<Database[] | null>(null)
   const [error, setError] = useState('')
   const [inviting, setInviting] = useState<InviteStart>()
@@ -65,8 +68,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
   // 手機放不下側欄：還沒選表格時先顯示清單，選好就收起來。
-  const [listOpen, setListOpen] = useState(!place.table && place.find === undefined)
-  useEffect(() => { if (place.table || place.find !== undefined) setListOpen(false) }, [place])
+  const [listOpen, setListOpen] = useState(!place.table && !away)
+  useEffect(() => { if (place.table || away) setListOpen(false) }, [place])
   const close = () => setModal(null)
   /** 正在貼上資料；from 是從哪張表打開的。 */
   const [pasting, setPasting] = useState<{ from: string | null; example?: boolean; text?: string } | null>(null)
@@ -123,11 +126,14 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   useEffect(() => { if (id && table && place.table === table.name && !view?.config.remind) rememberView(id, table.name, view?.id) }, [id, table?.name, place.table, view?.id])
   // 能建立表格的人第一次進來，先看能得到什麼；從連結打開某張表的人直接看那張表。
   const [skipped, setSkipped] = useState(() => welcomed() || !!place.table)
-  const greeting = !!current?.canCreateTables && (!current.tables.length || !skipped) && !pasting && !asking && !relating && place.find === undefined
+  const greeting = !!current?.canCreateTables && (!current.tables.length || !skipped) && !pasting && !asking && !relating && !away
   useEffect(() => { if (place.table) { setSkipped(true); setWelcomed() } }, [place.table])
   const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
+  const keeps = !!current?.tables.some((t) => t.can.update)
+  const doing = place.todo !== undefined && keeps && !greeting && !pasting && !asking && !relating
+  const startTodo = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = todoHref(id!) }
   useEffect(() => { if (greeting) setListOpen(false) }, [greeting])
-  useUsage(!current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : finding ? 'find' : greeting ? 'welcome' : table ? view?.kind ?? 'grid' : null)
+  useUsage(!current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : finding ? 'find' : doing ? 'todo' : greeting ? 'welcome' : table ? view?.kind ?? 'grid' : null)
   const choose = (m: Modal) => { setMenu(false); setModal(m) }
 
   const [help, setHelp] = useState(false)
@@ -147,6 +153,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     leaveHelp()
     setRelating(action === 'relations')
     if (action === 'find') startFind()
+    else if (action === 'todo') startTodo()
     else if (action === 'ask') startAsk()
     else if (action === 'relations') { setPasting(null); setAsking(false) }
     else if (action === 'paste' || action === 'example') { setAsking(false); setPasting({ from: null, example: action === 'example' }) }
@@ -194,12 +201,13 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             </div>
           )}
           {current && <Reminders contents={current} current={view?.id} onOpen={(r) => { setListOpen(false); go(id, r.table, r.view) }} />}
+          {keeps && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}><span aria-hidden>✓</span> 要處理的</button>}
           {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}><span aria-hidden>⌕</span> 找所有表格</button>}
           {!!current?.tables.length && <button className="ask-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding && !doing ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
               </li>
             ))}
           </ul>
@@ -251,9 +259,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
+          {doing && <Todo key={id} db={id!} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
-          {table && !greeting && !pasting && !relating && !asking && !finding && <TableView me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
+          {table && !greeting && !pasting && !relating && !asking && !finding && !doing && <TableView me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
           {current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
               <h1>沒有可以顯示的表格</h1>

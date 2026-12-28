@@ -1221,10 +1221,10 @@ for (const as of ['view', 'edit', undefined] as const) {
             expect(await guide.locator('li').first().isVisible()).toBe(true)
             if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-point-${as ?? 'owner'}${phone ? '-phone' : ''}-${i}.png` })
           } else {
-            const opened = page.locator('dialog[open], .paste, .relations, .ask:not([hidden]), .find')
+            const opened = page.locator('dialog[open], .paste, .relations, .ask:not([hidden]), .find, .todo')
             await opened.first().waitFor()
             // 找所有表格是一整頁，沒有要關的東西；畫面上的字換了就是打開了。
-            if (await page.locator('.find').count()) { await page.goBack(); await opened.first().waitFor({ state: 'detached' }); continue }
+            if (await page.locator('.find, .todo').count()) { await page.goBack(); await opened.first().waitFor({ state: 'detached' }); continue }
             if (await page.locator('dialog[open]').count()) await page.keyboard.press('Escape')
             else await page.getByRole('button', { name: /^(取消|關閉|關閉問問看)$/ }).click()
             await opened.first().waitFor({ state: 'detached' })
@@ -1955,6 +1955,50 @@ test('不知道在哪張表：找遍所有表格，看一筆再回來；結果�
     await page.getByLabel('搜尋這張表').fill('聯絡人 D')
     await page.getByRole('button', { name: /到所有表格找/ }).click()
     await page.locator('.find-row a', { hasText: '青田學苑' }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('要處理的：可疑的在原地改、一次改完、標成對的；看得到別人改了什麼，都做完就說沒有了', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '備品', fields: [{ name: '料號', kind: 'text' }, { name: '廠商', kind: 'text' }, { name: '單價', kind: 'number' }] })
+  await world.pool.query(`insert into 備品 (料號, 廠商, 單價) select 'M-' || lpad(i::text, 4, '0'), (array['山海精機', '青田電子'])[1 + i % 2], 100 + i from generate_series(1, 200) i`)
+  await world.pool.query(`update 備品 set 廠商 = '山海 精機' where id in (4, 6, 8)`)
+  await world.pool.query(`update 備品 set 單價 = 99000 where id = 20; update 備品 set 料號 = 'M-O030' where id = 30; update 備品 set 單價 = 88000 where id = 40`)
+  const page = await world.open(browser, { as: 'edit' })
+  try {
+    page.setDefaultTimeout(5000)
+    await world.call('POST', '/tables/備品/changes', { update: [{ id: '50', values: { 廠商: '安和科技' } }] })
+    await page.getByRole('button', { name: '要處理的' }).click()
+    const card = (title: RegExp) => page.locator('.todo-card', { hasText: title })
+    await page.getByText(/^看過/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-todo.png` })
+    await page.getByText(/4 項可能有錯/).waitFor()
+    await card(/不同寫法/).getByRole('button', { name: '3 筆都改成「山海精機」' }).click()
+    await page.getByText('已改成「山海精機」').waitFor()
+    expect((await world.pool.query(`select from 備品 where 廠商 = '山海 精機'`)).rowCount).toBe(0)
+    await card(/不同寫法/).getByRole('button', { name: '復原', exact: true }).click()
+    await expect.poll(async () => (await world.pool.query(`select from 備品 where 廠商 = '山海 精機'`)).rowCount).toBe(3)
+    await card(/不同寫法/).getByRole('button', { name: '3 筆都改成「山海精機」' }).click()
+    await card(/寫法和其他筆不一樣/).getByRole('button', { name: '改成「M-0030」' }).click()
+    const price = card(/「單價」和平常差很多/)
+    await price.locator('li', { hasText: '99,000' }).getByText('可能多打了 3 個 0').waitFor()
+    await price.locator('li', { hasText: '99,000' }).getByRole('button', { name: '加進要問人的', exact: true }).click()
+    await page.getByText('有 1 項要先問人').waitFor()
+    await page.getByRole('button', { name: '複製這份清單' }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('備品：M-0020（廠商 山海精機） 的「單價」是「99,000」，可能多打了 3 個 0')
+    await price.locator('li', { hasText: '99,000' }).getByRole('button', { name: /改成別的|自己改/ }).click()
+    await page.locator('#todo-value').fill('120'); await page.keyboard.press('Enter')
+    await price.locator('li', { hasText: '88,000' }).getByRole('button', { name: '這是對的' }).click()
+    await page.getByText('今天沒有要處理的了').waitFor()
+    expect((await world.pool.query(`select 單價::int as v from 備品 where id in (20, 40) order by id`)).rows.map((r) => r.v)).toEqual([120, 88000])
+    await page.getByRole('region', { name: '別人改了什麼' }).getByText('安和科技').waitFor()
+    await page.getByRole('button', { name: '都看過了' }).click()
+    await page.getByText(/以後，沒有別人改過/).waitFor()
+    await page.reload()
+    await page.getByText('今天沒有要處理的了').waitFor()
   } finally {
     await page.context().close()
     await world.close()

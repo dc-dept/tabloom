@@ -954,3 +954,48 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .next-list { list-style: none; margin: 0; padding: 10px 12px; display: grid; gap: 6px; background: var(--bg); border-radius: 8px; }
 .next-list li { display: flex; gap: 12px; justify-content: space-between; min-width: 0; }
 .next-list li > span:last-child { white-space: nowrap; }
+/* 要處理的 */
+.todo { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
+.todo .table-head { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.todo .table-head p { margin: 4px 0 0; }
+.todo-body { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 22px; padding: 14px 18px 28px; }
+.todo-body > * { max-width: 980px; min-width: 0; margin: 0; }
+.todo-body h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 8px; font-size: 17px; }
+.todo-body h2 .hint, .todo-body h4 .hint { font-weight: 400; }
+.todo-body h2 button { margin-left: auto; font-size: 14px; font-weight: 400; }
+.todo-table h3 { margin: 14px 0 6px; font-size: 14px; color: var(--muted); }
+.todo-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.todo-card + .todo-card { margin-top: 8px; }
+.todo-card h4 { margin: 0; font-size: 15px; }
+.todo-card ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.todo-card li { padding: 8px 0; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; }
+.todo-card[data-kind=repeat] li { display: grid; }
+.todo-body-of { flex: 1 1 340px; min-width: 0; display: grid; gap: 2px; }
+.todo-card > .link { margin: 4px 14px 0 0; }
+.todo-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.todo-what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; overflow-wrap: anywhere; }
+.todo-what a, .todo-twin a, .todo-news a { color: var(--accent); text-decoration: none; font-weight: 600; }
+.todo-what b { background: var(--warn-soft); border-radius: 4px; padding: 0 5px; }
+.todo-what b[data-late] { color: var(--danger); }
+.todo-context { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0; font-size: 14px; }
+.todo-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.todo-fix { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.todo-all { margin: 8px 0 4px; }
+.todo-twin { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 10px; border-radius: 7px; background: var(--panel); }
+.todo-twin .todo-acts { margin-left: auto; }
+.todo-twin .todo-edit { flex-basis: 100%; }
+.todo-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.todo-edit input, .todo-edit select { width: 220px; }
+.todo-news li { display: block; }
+.todo-none { padding: 26px 0 10px; }
+.todo-none h2 { font-size: 20px; }
+.todo-done { display: flex; align-items: center; gap: 12px; margin: 0 18px 12px; padding: 8px 14px; border-radius: 8px; background: var(--text); color: var(--bg); }
+.todo-over { color: var(--muted); }
+.todo-card li.todo-over { min-height: 66px; box-sizing: border-box; }
+.todo-ask pre { flex-basis: 100%; max-height: 220px; overflow: auto; margin: 0; white-space: pre-wrap; font: inherit; font-size: 14px; }
+.todo-why { color: var(--danger); font-size: 14px; }
+.todo-asked { padding: 0 8px; border-radius: 6px; background: var(--accent-soft); font-size: 13px; }
+.todo-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.todo-done button { color: var(--text); }
+.todo-done .icon { margin-left: auto; color: inherit; }
+.none-found:has(~ .panel) { right: 380px; }

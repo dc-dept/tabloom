@@ -5,7 +5,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
-import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
+import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, News, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -18,6 +18,7 @@ import { restructure, transaction } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
+import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
@@ -148,6 +149,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const databases = new Databases(pool, secret, databaseHosts)
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
+  const suspects = new Suspects(pool, secret)
   const usage = new Usage(pool)
   const teams = new Teams(pool, secret, url, async (db, user) => {
     const { pool: target, schema } = await databases.connect(db, user)
@@ -991,6 +993,32 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { target, cat } = await load(req)
     return rows.countReminders(target, cat, viewer(req, req.body))
   })
+
+  // ---- 維護的人要處理的 ----
+
+  app.post<{ Params: TableParams }>('/api/databases/:db/tables/:table/suspects', async (req) => {
+    const { target, cat } = await load(req)
+    return suspects.find(target, cat, cat.table(req.params.table), req.params.db)
+  })
+
+  app.post<{ Params: TableParams; Body: { keys: string[]; undo?: boolean } }>('/api/databases/:db/tables/:table/settle',
+    { schema: { body: object({ keys: list({ type: 'string', pattern: '^[\\w-]{43}$' }, 500), undo: { type: 'boolean' } }, ['keys']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      const table = cat.table(req.params.table)
+      if (!table.can.update) throw new UserError('只有可以修改資料的人能決定哪些是對的。', 403)
+      await suspects.settle(target, cat, table, owner(req), req.body.keys, !!req.body.undo)
+      return {}
+    })
+
+  /** 上次看過之後，別人改了什麼。 */
+  app.get<Params>('/api/databases/:db/news', async (req): Promise<News> => {
+    const { target, cat } = await load(req)
+    return history.news(target, cat, owner(req))
+  })
+
+  app.post<Params & { Body: { at: string } }>('/api/databases/:db/news/seen', { schema: { body: object({ at: { type: 'string', maxLength: 40 } }, ['at']) } },
+    async (req) => { await load(req); await history.seen(owner(req), req.body.at); return {} })
 
   // ---- 檢視 ----
 

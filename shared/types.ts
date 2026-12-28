@@ -723,3 +723,38 @@ export function periodRange(period: string, today: string, shift = 0): { from: s
   }
   return { from: start(offset + shift), to: start(offset + shift + 1) }
 }
+
+// ---- 可疑的資料 ----
+
+/**
+ * 和其他筆不一樣、可能打錯的資料，同一欄同一種問題放在一起。
+ * blank 平常都會填；number 差很多；date 年份不對；order 比 other 早；shape 樣子不同；spelling 同一個東西兩種寫法；repeat 可能登記了兩次。
+ */
+export interface Suspect {
+  kind: 'blank' | 'number' | 'date' | 'order' | 'shape' | 'spelling' | 'repeat'
+  field: string
+  /** order 是應該比較早的那一欄；number 是依哪一欄分開看。 */
+  other?: string
+  /** 平常的範圍，或平常的樣子。 */
+  usual?: [string, string]
+  /** shape：每一筆的長度都一樣，所以說得出少了幾個字。 */
+  fixed?: boolean
+  total: number
+  items: SuspectItem[]
+}
+export interface SuspectItem {
+  /** 標成「這是對的」時用的代號。 */
+  key: string
+  /** 先給看的幾筆；ids 是全部。 */
+  rows: Row[]
+  ids: string[]
+  usual?: [string, string]
+  /** 建議改成什麼；sure 是可以整批照改的。 */
+  fix?: { field: string; value: string; sure: boolean }
+  /** spelling：現在的寫法，以及建議的寫法有幾筆。 */
+  from?: string
+  count?: number
+}
+
+/** 別人在 since 之後改了什麼，每張表一項；at 是查的時間，看完後從這裡接著算。 */
+export interface News { since: string; at: string; tables: { table: string; edits: TableEdit[] }[] }
