@@ -56,10 +56,12 @@ export interface AppOptions {
   url: string
   /** 允許連線的資料庫主機；以 . 開頭表示整個網域。null 表示不限制。 */
   databaseHosts?: string[] | null
+  /** 前面有反向代理時，從 X-Forwarded-For 取得使用者的 IP。只有代理連得到時才能開啟。 */
+  trustProxy?: boolean
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   await ensureSettings(pool)
   const auth = new Auth(pool)
@@ -71,7 +73,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, logge
   const secure = protocol === 'https:'
 
   // 不自動轉型，否則空字串或數字會在驗證時被悄悄改成別的值。
-  const app = Fastify({ logger, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
+  const app = Fastify({ logger, trustProxy, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
   app.addHook('onClose', async () => { clearInterval(purge); await databases.close() })

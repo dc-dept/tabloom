@@ -39,12 +39,29 @@ npm run seed -- 你的email
 
 ## 試用站
 
-合併到 `main` 後，檢查通過就會自動更新試用站。設定都在 `render.yaml`（[Render](https://render.com) Blueprint），跑的是 `Dockerfile` 打包的映像檔，正式環境也可以用同一份 `Dockerfile`。
+合併到 `main` 且檢查通過後，GitHub Actions 會把打包好的映像檔發布到 `ghcr.io/dc-dept/tabloom:main`。試用站的 VM 每 5 分鐘檢查一次並自己更新，不需要開放任何連入的部署管道。新版本先在旁邊啟動，正常才會換上。
+
+VM 需要 Ubuntu 24.04、開放連入 443，並能連出到（都是 port 443）：
+
+| 主機 | 用途 |
+| --- | --- |
+| `github.com` | 第一次安裝時下載設定 |
+| `ghcr.io`、`pkg-containers.githubusercontent.com` | 所有映像檔（tabloom、PostgreSQL、Caddy） |
+| Ubuntu 套件庫 | 安裝 Docker |
+
+```sh
+git clone https://github.com/dc-dept/tabloom
+sudo ./tabloom/deploy/install.sh
+```
+
+安裝時會詢問網域、管理員 email、proxy 與憑證，最後印出設定管理員密碼的連結。設定與密鑰都只存在 VM 的 `/opt/tabloom/.env`。
 
 - `TRIAL=true` 時，第一位管理員設定密碼後會自動得到示範資料庫，而且只能連線到試用站自己的資料庫。不要放真實資料。
-- 第一位管理員的設定連結印在 Render 的 Logs。
-- 重置示範資料：刪除三張示範表格、移除「示範資料庫」連線，再到 Render 重新啟動服務。
-- 新版本無法啟動時，Render 會繼續使用上一版。
+- 公司 proxy 會替換憑證時，先把公司的根憑證（`.crt`）放到 `/usr/local/share/ca-certificates/`，執行 `sudo update-ca-certificates`，再安裝。
+- 換憑證：更新 `/opt/tabloom/certs/` 的 `cert.pem` 與 `key.pem`，再執行一次 `install.sh`。
+- `deploy/` 的修改不會自動套用：在 VM 上 `git pull` 後再執行一次 `install.sh`。
+- 更新紀錄：`journalctl -u tabloom-update`。
+- 重置示範資料：刪除三張示範表格、移除「示範資料庫」連線，再執行 `sudo docker restart tabloom-tabloom-1`。
 
 ## 匯入、匯出與復原
 

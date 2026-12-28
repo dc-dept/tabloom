@@ -1,0 +1,54 @@
+# 試用站：一台 VM 上的 Caddy、tabloom 與 PostgreSQL。由 install.sh 複製到 /opt/tabloom。
+name: tabloom
+services:
+  caddy:
+    image: ${IMAGE}:caddy-2
+    restart: unless-stopped
+    ports: ["443:443"]
+    networks: [front, back]
+    environment:
+      DOMAIN: ${DOMAIN}
+      TLS: ${TLS}
+      HTTPS_PROXY: ${PROXY}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      - caddy:/data
+    depends_on:
+      tabloom: { condition: service_healthy }
+  tabloom:
+    image: ${IMAGE}:main
+    restart: unless-stopped
+    networks: [back]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TRIAL: "true"
+      TRUST_PROXY: "true"
+      TABLOOM_URL: https://${DOMAIN}
+      TABLOOM_SECRET: ${TABLOOM_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      DATABASE_URL: postgres://tabloom:${DB_PASSWORD}@db:5432/tabloom
+    depends_on:
+      db: { condition: service_healthy }
+  db:
+    image: ${IMAGE}:postgres-17
+    restart: unless-stopped
+    networks: [back]
+    environment:
+      POSTGRES_USER: tabloom
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    healthcheck:
+      # 指定 127.0.0.1：初始化期間 PostgreSQL 只開本機 socket，還不能算就緒。
+      test: pg_isready -h 127.0.0.1 -U tabloom
+      interval: 5s
+      retries: 20
+    volumes:
+      - db:/var/lib/postgresql/data
+networks:
+  front:
+  # 沒有對外路由：tabloom 與資料庫都不能主動連到公司網路或網際網路。
+  back:
+    internal: true
+volumes:
+  caddy:
+  db:
