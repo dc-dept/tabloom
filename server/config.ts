@@ -1,6 +1,17 @@
 import { createApp } from './app.ts'
 import { createPool } from './db.ts'
+import type { OidcOptions } from './oidc.ts'
 import { setUpTrial } from './trial.ts'
+
+function oidcFromEnv(): OidcOptions | null {
+  const { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret, OIDC_TRUST_EMAIL } = process.env
+  if (!issuer && !clientId && !clientSecret) return null
+  if (!issuer || !clientId || !clientSecret) {
+    console.error('要用公司帳號登入，OIDC_ISSUER、OIDC_CLIENT_ID 與 OIDC_CLIENT_SECRET 三項都要設定。')
+    process.exit(1)
+  }
+  return { issuer, clientId, clientSecret, trustEmail: OIDC_TRUST_EMAIL === 'true' }
+}
 
 /** 依環境變數啟動 tabloom；伺服器與示範資料共用。 */
 export async function startFromEnv() {
@@ -14,12 +25,12 @@ export async function startFromEnv() {
   const url = TABLOOM_URL || `http://localhost:${port}`
   const pool = createPool({ connectionString: DATABASE_URL })
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
-  const { app, auth } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true',
+  const { app, auth, oidc } = await createApp({
+    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(),
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(DATABASE_URL).hostname] : null,
   })
   app.addHook('onClose', () => pool.end())
   if (trial) await setUpTrial({ app, auth }, pool, url, DATABASE_URL)
-  return { app, auth, pool, port, url }
+  return { app, auth, oidc, pool, port, url }
 }

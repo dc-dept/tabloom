@@ -1,8 +1,14 @@
 import { startFromEnv } from './config.ts'
+import { CALLBACK, explain } from './oidc.ts'
 
-const { app, auth, port, url } = await startFromEnv()
+const { app, auth, oidc, port, url } = await startFromEnv()
 await app.listen({ port, host: process.env.HOST ?? '127.0.0.1' })
 console.log(`tabloom 已啟動：${url}`)
+
+// 先試一次，設定有錯時不必等到有人登入才發現。連不上仍然可以用密碼登入。
+oidc?.connect().then(
+  () => console.log(`可以用公司帳號登入，回呼網址是 ${new URL(CALLBACK, url)}`),
+  (e: Error) => console.error(`連不上公司帳號的登入服務，請確認 OIDC_ISSUER：${explain(e.cause)}`))
 
 // 第一位管理員由看得到伺服器輸出的人建立，之後都從介面邀請。
 if (!(await auth.hasUsers())) {

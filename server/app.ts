@@ -15,6 +15,7 @@ import { explainConnectError, explainPgError, isPgError, UserError } from './err
 import { RowHistory, type Entry } from './history.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { Meta } from './meta.ts'
+import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
@@ -68,6 +69,7 @@ interface FieldParams extends TableParams { field: string }
 interface RowParams extends TableParams { id: string }
 
 const COOKIE = 'tabloom_session'
+const FLOW_COOKIE = 'tabloom_oidc'
 
 declare module 'fastify' {
   interface FastifyRequest { me: Me | null }
@@ -84,13 +86,16 @@ export interface AppOptions {
   databaseHosts?: string[] | null
   /** 前面有反向代理時，從 X-Forwarded-For 取得使用者的 IP。只有代理連得到時才能開啟。 */
   trustProxy?: boolean
+  /** 用公司帳號登入；null 表示只用 tabloom 的密碼。 */
+  oidc?: OidcOptions | null
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
+  const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   await ensureSettings(pool)
-  const auth = new Auth(pool)
+  const auth = new Auth(pool, oidc !== null)
   const databases = new Databases(pool, secret, databaseHosts)
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
@@ -106,11 +111,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.decorateRequest('me', null)
   app.addHook('onClose', async () => { clearInterval(purge); await databases.close() })
 
-  const sessionToken = (req: FastifyRequest) =>
-    req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1)
+  const readCookie = (req: FastifyRequest, name: string) =>
+    req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1)
+  const sessionToken = (req: FastifyRequest) => readCookie(req, COOKIE)
 
-  const setCookie = (reply: FastifyReply, value: string, maxAge: number) =>
-    reply.header('set-cookie', `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`)
+  // 設定多個 cookie 時，Fastify 會各自送出。
+  const setCookie = (reply: FastifyReply, value: string, maxAge: number, name = COOKIE, path = '/') =>
+    reply.header('set-cookie', `${name}=${value}; Path=${path}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`)
 
   app.addHook('onRequest', async (req) => {
     if (req.hostname !== publicHost) throw new UserError('不允許的主機名稱。', 403)
@@ -144,7 +151,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   const adminOnly = async (req: FastifyRequest) => { if (!req.me!.admin) throw new UserError('只有管理員可以執行這個動作。', 403) }
 
-  app.get('/api/me', { config: open }, async (req) => ({ me: req.me }))
+  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null }))
 
   app.post<{ Body: { email: string; password: string } }>('/api/login',
     { config: open, schema: { body: object({ email: name, password: secretText }, ['email', 'password']) } },
@@ -155,6 +162,42 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     setCookie(reply, '', 0)
     return {}
   })
+
+  if (oidc) {
+    const flowCookie = (reply: FastifyReply, value: string, maxAge: number) => setCookie(reply, value, maxAge, FLOW_COOKIE, CALLBACK)
+    // 只接受 # 後面的位置，所以不會被帶到別的網站。
+    const home = (hash: string) => { const to = new URL(url); to.pathname = '/'; to.hash = hash; return to.href }
+    const failed = (reply: FastifyReply, e: unknown) => {
+      const problem = e instanceof SignInError ? e.problem : 'failed'
+      // 使用者只看到簡短說明，原因留給維護的人。
+      if (problem === 'unavailable' || problem === 'failed') console.error(`公司帳號登入失敗：${explain(e instanceof SignInError ? e.cause : e)}`)
+      return reply.redirect(home(`sign-in/${problem}`))
+    }
+
+    app.get<{ Querystring: { to?: string } }>('/api/auth/oidc/login',
+      { config: open, schema: { querystring: object({ to: { type: 'string', maxLength: 1500 } }) } },
+      async (req, reply) => {
+        try {
+          const { url: next, cookie } = await oidc.begin(req.query.to ?? '')
+          flowCookie(reply, cookie, FLOW_SECONDS)
+          return reply.redirect(next)
+        } catch (e) {
+          return failed(reply, e)
+        }
+      })
+
+    app.get(CALLBACK, { config: open }, async (req, reply) => {
+      flowCookie(reply, '', 0)
+      try {
+        const { identity, to } = await oidc.finish(new URL(req.url, url).search, readCookie(req, FLOW_COOKIE))
+        const session = await auth.loginWith(identity)
+        setCookie(reply, session.token, session.maxAge)
+        return reply.redirect(home(to))
+      } catch (e) {
+        return failed(reply, e)
+      }
+    })
+  }
 
   // 邀請碼放在內容而不是網址裡，才不會留在伺服器紀錄。
   app.post<{ Body: { token: string } }>('/api/invite/check', { config: open, schema: { body: object({ token: name }, ['token']) } },
@@ -547,5 +590,5 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
   if (existsSync(dist)) await app.register(fastifyStatic, { root: dist })
-  return { app, auth }
+  return { app, auth, oidc }
 }

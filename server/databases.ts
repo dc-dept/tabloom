@@ -181,7 +181,7 @@ export class Databases {
     await this.#owned(id, userId)
     const { rows } = await this.#db.query<Members['members'][number]>(
       `select u.id::text as "userId", u.email, u.id = d.owner_id as owner, m.username is not null as connected, m.access,
-              exists (select from tabloom.invites i where i.email = u.email) as pending
+              u.oidc_subject is null and exists (select from tabloom.invites i where i.email = u.email) as pending
          from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id
         where d.id = $1 order by owner desc, u.email`, [id])
     const { pool } = await this.connect(id, userId)
