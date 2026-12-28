@@ -347,12 +347,14 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     p.answer = await p.page.evaluate(() => navigator.clipboard.readText())
   },
   async 寫說明(p) {
-    await p.click(p.page.getByLabel('表格選項'))
-    await p.click('寫說明')
-    await p.fill('產業', '統計用的分類，照財務部的寫法')
+    await p.click(p.page.getByRole('columnheader', { name: '產業' })); await p.click('寫說明')
+    await p.type('統計用的分類，照財務部的寫法')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-notes.png` })
     await p.click('儲存')
     await p.page.getByText('說明已經儲存').waitFor()
+    await p.page.getByRole('columnheader', { name: '產業' }).click()
+    await p.page.locator('.menu').getByText('照財務部的寫法').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-noted.png` })
   },
   async 一起維護(p) {
     await p.click('＋ 邀請同事、設定權限')

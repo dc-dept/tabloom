@@ -187,7 +187,7 @@ export function MembersDialog({ database, tables, me, company, onAccounts, onClo
           </li>
         ))}
       </ul>
-      <p className="hint">要給報表工具、其他系統或 AI 助理使用？<button className="link" onClick={onAccounts}>建立專用的帳號</button></p>
+      <p className="hint">不是同事，而是報表工具、其他系統或 AI 助理？<button className="link" onClick={onAccounts}>給其他程式或 AI 使用</button></p>
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )

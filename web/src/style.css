@@ -113,6 +113,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .grid th, .grid td { height: 36px; padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .grid th { position: sticky; top: 0; z-index: 3; background: var(--panel); font-weight: 600; text-align: left; }
 .grid th button { display: flex; align-items: center; gap: 7px; width: 100%; height: 35px; padding: 0 10px; border: 0; border-radius: 0; background: none; }
+.grid th .noted { flex: none; color: var(--accent); font-size: 12px; }
+.menu .note { max-width: 260px; margin: 0; padding: 6px 12px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .grid th .caret { margin-left: auto; flex: none; color: var(--muted); font-size: 10px; }
 .grid th button:hover { background: var(--line); }
 /* 欄位再多，「新增欄位」也一直看得到；整欄一起固定，才不會只蓋住右邊欄位的名稱。 */

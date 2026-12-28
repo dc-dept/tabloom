@@ -63,7 +63,7 @@ export function AccountsDialog({ database, tables, onClose }: { database: Databa
               <label className="toggle"><input type="radio" name="how" checked={how === 'key'} onChange={() => setHow('key')} />
                 <span>AI 助理或其他系統<span className="hint">只能查，不能修改；看得到哪些表格由你選</span></span></label>
               <label className="toggle"><input type="radio" name="how" checked={how === 'account'} onChange={() => setHow('account')} />
-                <span>報表工具<span className="hint">直接連到資料庫，看得到所有表格，以及之後新增的表格</span></span></label>
+                <span>報表工具<span className="hint">可以選只能讀；直接連到資料庫，看得到所有表格，以及之後新增的</span></span></label>
             </fieldset>
             {how === 'key' ? <TablePicker legend="看得到哪些表格？" tables={tables} picked={picked} onChange={setPicked} /> : (
               <>
@@ -90,7 +90,7 @@ export function AccountsDialog({ database, tables, onClose }: { database: Databa
             <span className="ellipsis" title={k.name}>{k.name}</span>
             <span className="hint">{k.usedAt ? `上次使用 ${new Date(k.usedAt).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short', hour12: false })}` : '還沒用過'}</span>
             <button className="link" aria-label={`更改「${k.name}」看得到的表格`} title={k.tables.join('、')} onClick={() => { setShown(null); setMessage(''); setPicked(k.tables); setEditing(k) }}>
-              {k.tables.length ? `看得到 ${k.tables.length} 張表` : '什麼都看不到'}，更改</button>
+              {!k.tables.length ? '什麼都看不到' : k.tables.length > 2 ? `看得到 ${k.tables.length} 張表` : `只看得到${names(k.tables)}`}，更改</button>
             <RemoveButton label={`更換「${k.name}」的金鑰`} text="換新金鑰" confirm="舊金鑰會馬上失效，確定？" action={async () => {
               const { token } = await account.renewKey(database.id, k.id)
               stopEditing()
@@ -152,14 +152,16 @@ function Copyable({ label, text, children }: { label: string; text: string; chil
       <textarea ref={box} readOnly aria-label={label} rows={text.split('\n').length + 2} value={text} onFocus={(e) => e.target.select()} />
       <div className="inline"><button type="button" className="primary" onClick={() => {
         box.current!.select()
-        navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {})
+        // 內網沒有加密連線時，瀏覽器不提供 clipboard，改用舊的寫法。
+        if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => setCopied(true), () => {})
+        else setCopied(document.execCommand('copy'))
       }}>{copied ? '已複製' : '複製'}</button></div>
     </div>
   )
 }
 
 function Key({ name, token }: { name: string; token: string }) {
-  const text = [`MCP 網址：${location.origin}/mcp`, `API 說明（OpenAPI）：${location.origin}/api/v1/openapi.json`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
+  const text = [`這是「${name}」查詢 tabloom 資料用的金鑰，只能查，不能修改。支援 MCP 的 AI 助理用 MCP 網址，其他的匯入 API 說明。請不要公開金鑰。`, `MCP 網址：${location.origin}/mcp`, `API 說明（OpenAPI）：${location.origin}/api/v1/openapi.json`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
   return (
     <Copyable label="金鑰" text={text}>
       <strong>「{name}」的金鑰只顯示這一次</strong>，請現在複製，交給管理那個 AI 助理或系統的人。AI 助理用 MCP 網址；不支援 MCP 的，匯入 API 說明。
