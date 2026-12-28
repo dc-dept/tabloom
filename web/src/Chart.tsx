@@ -29,7 +29,7 @@ export const defaultChart = (by: Field): ChartConfig => (isDated(by) ? { shape: 
 const add = (values: (number | null)[]) => values.reduce<number>((n, v) => n + (v ?? 0), 0)
 
 interface Series { name: string; hue: number | undefined; /** 並排比較的是不同欄位時，各自的寫法。 */ text?: (n: number | null) => string; /** 合成的「其他」沒有對應的條件。 */ key?: string | null }
-interface Slot { name: string; key: string | null; /** 每一段的數字，null 是沒有資料。 */ values: (number | null)[]; total: number | null; counts: number; /** 每一段底下有幾筆；只有一筆的才能直接拖。 */ n: number[] }
+interface Slot { name: string; key: string | null; /** 每一段的數字，null 是沒有資料。 */ values: (number | null)[]; total: number | null; counts: number; /** 並排比時，這一格算的是每個數字都有填的那幾筆，可以直接比。 */ even?: boolean; /** 這一格還有幾筆沒填齊，沒有算進去。 */ missing?: number; /** 兩邊都有數字卻不是同一筆的，不能比，畫淡一點。 */ pale?: boolean; /** 每一段底下有幾筆；只有一筆的才能直接拖。 */ n: number[] }
 
 const niceStep = (rough: number) => {
   const power = 10 ** Math.floor(Math.log10(rough))
@@ -214,7 +214,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const pick = (slot: Slot, s?: Series) => {
     if (props.onSmall && !editing) return props.onSmall()
     if (s && s.key === undefined && !versus) return
-    setPicked({ ...aim(slot, versus ? undefined : s), even: left > 0 && slot.values.every((v) => v !== null) })
+    setPicked({ ...aim(slot, versus ? undefined : s), even: left > 0 && !!slot.even })
   }
   // 每一格最多一筆的（例如每月計畫），空的月份拖出來就是新增；一筆一筆累積的表不能這樣加。
   const single = !!measured && dated && by.kind === 'date' && !years && slots.some((s) => s.counts) && slots.every((s) => s.n.every((n) => n <= 1)) && table.can.insert && !filters.length && !query.within?.length
@@ -231,22 +231,30 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
       else pick(slot, s)
     },
   }
+  // 只比有填齊的那幾格；還沒有實際的月份一起算，會以為省了很多。
+  // 兩邊都有數字還不夠：可能總務只填了預算、資訊只填了實際，那是不同筆，不能比。
+  const evenTotal = data?.even[0]?.total ?? 0
+  const full = versus && !saved.whole ? slots.filter((s) => s.even) : [], partly = full.length > 0 && slots.some((s) => !s.even && s.values.some((v) => v !== null))
+  /** 每個數字都有，卻來自不同筆的那幾格。 */
+  const loose = (s: Slot) => full.length > 0 && !s.even && s.values.every((v) => v !== null), mixed = slots.filter(loose), short = full.filter((s) => s.missing)
+  const lacking = (s: Slot) => (loose(s) ? '（還沒填齊）' : full.length && s.missing ? `（還有 ${s.missing} 筆沒填）` : '')
+  const partlyText = `${full.length > 1 && dated && slots.indexOf(full.at(-1)!) - slots.indexOf(full[0]!) === full.length - 1 ? `${full[0]!.name} 到 ${full.at(-1)!.name}` : full.length === 1 ? full[0]!.name : `${full.length} 組`}`
   /** 下載畫出來的數字；和「下載 Excel 檔」的每一筆資料不同。 */
   const download = () => {
     const raw = (v: number | null) => (v === null ? '' : String(Number(v.toFixed(6)))), whole = stackable && !years && !versus, parts = series.length > 1 || cross && !!chart.split
     const head = [by.name, ...(parts ? series.map((s) => s.name) : []), years ? '多或少' : whole || !parts ? (parts ? '合計' : measured ? `${measured.name}（${totalLabel(saved.total!.op, 'number')}）` : '筆數') : null].filter((c) => c !== null)
     const line = (name: string, values: (number | null)[], total: number | null) => [name, ...(parts ? values.map(raw) : []), ...(years ? [values[0] === null || values[1] === null ? '' : raw(values[1]! - values[0]!)] : whole || !parts ? [raw(total)] : [])]
-    const rows = [head, ...slots.map((s) => line(s.name, s.values, s.total)), ...(whole ? [line('合計', series.map((_, i) => add(slots.map((s) => s.values[i]!))), add(slots.map((s) => s.total)))] : [])]
+    const rows = [head, ...slots.map((s) => line(`${s.name}${lacking(s)}`, s.values, s.total)), ...(whole ? [line('合計', series.map((_, i) => add(slots.map((s) => s.values[i]!))), add(slots.map((s) => s.total)))] : [])]
     const table_ = saved.flip && cross ? head.map((_, i) => rows.map((r) => r[i]!)) : rows
     if (saved.flip && cross) table_[0]![0] = chart.split!
     saveSheet(`${table.name} - ${props.name}`, table_[0]!.map((_, i) => (i ? 'number' as const : 'text' as const)), table_)
   }
-  const plot = { series, slots: shown, text, onPick: pick, picked: years ? picked?.picks[0]?.key?.slice(5, 7) : picked?.picks[0]?.key, side: years || versus, hasPick: !!picked, pull, stamp: current }
+  const plot = { series, slots: shown.map((s) => ({ ...s, pale: loose(s), missing: full.length ? s.missing : 0 })), text, onPick: pick, picked: years ? picked?.picks[0]?.key?.slice(5, 7) : picked?.picks[0]?.key, side: years || versus, hasPick: !!picked, pull, stamp: current }
   // 沒有按日期篩選時寫明是全部時間；報告裡的同一張圖可能只算今年，數字會不同。
   const days = table.fields.filter((f) => isDated(f)), whenever = !dated && days.length > 0 && !filters.some((f) => days.some((d) => d.name === f.field))
   const box = useRef<HTMLDivElement>(null)
 
-  const drawing = current && (cross ? <Cross {...plot} by={by.name} split={chart.split} flip={saved.flip && !versus} adds={stackable} apart={versus} part={picked?.picks[1]} measure={measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'} /> : chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />)
+  const drawing = current && (cross ? <Cross {...plot} by={by.name} split={chart.split} flip={saved.flip && !versus} adds={stackable} apart={versus} only={full.length ? { slots: full, text: partly ? `（${partlyText}）` : '' } : undefined} part={picked?.picks[1]} measure={measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'} /> : chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />)
   const legend = !cross && series.length > 1 && <div className="legend" aria-label="顏色的意思">{series.map((s) => <span key={s.name}><span className="dot" data-hue={s.hue} /> {s.name}</span>)}</div>
   const diff = folded?.same && stackable ? Number((folded.same.now - folded.same.old).toFixed(2)) : null
   const compared = folded && (folded.same === null ? <p className="hint">還沒有前一年同月的資料可以比。</p> : diff !== null && (
@@ -254,17 +262,22 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   ))
   // 兩個數字並排時，差多少、是幾成才是要看的。
   const pair = versus && others.length === 1 && stackable ? (a: number | null, b: number | null) => ({ gap: a === null || b === null ? '－' : `${b > a ? '+' : ''}${text(Number((b - a).toFixed(6)))}`, share: a && b !== null && a > 0 ? `${Math.round(b / a * 100)}%` : '－' }) : null
-  // 只比每個數字都有的那幾格；還沒有實際的月份一起算，會以為省了很多。
-  const evenTotal = data?.even[0]?.total ?? 0
-  const full = versus && !saved.whole ? slots.filter((s) => s.values.every((v) => v !== null)) : [], partly = full.length > 0 && slots.some((s) => s.values.some((v) => v === null) && s.values.some((v) => v !== null))
-  const partlyText = `${full.length > 1 && dated && slots.indexOf(full.at(-1)!) - slots.indexOf(full[0]!) === full.length - 1 ? `${full[0]!.name} 到 ${full.at(-1)!.name}` : `${full.length} 組`}`
   const top = pair && full.length > 1 ? full.toSorted((a, b) => (b.values[1]! - b.values[0]!) - (a.values[1]! - a.values[0]!))[0]! : null, most_ = top && top.values[1]! > top.values[0]! ? top : null
   const sums = versus && stackable ? series.map((_, i) => add((full.length ? full : slots).map((s) => s.values[i]!))) : [], [one, two] = [series[0]?.name, series[1]?.name]
-  const weighed = versus && stackable && <p className="compared">{series.map((s, i) => <span key={s.name}>{i > 0 && '，'}「{s.name}」合計 <strong>{s.text!(sums[i]!)}</strong></span>)}{pair && (sums[0] === sums[1] ? '，兩個一樣多' : <>，「{two}」比「{one}」{sums[1]! > sums[0]! ? '多' : '少'} <strong>{text(Math.abs(Number((sums[1]! - sums[0]!).toFixed(6))))}</strong>{sums[0]! > 0 && `（是「${one}」的 ${pair(sums[0]!, sums[1]!).share}）`}</>)}。{most_ && <>多最多的是<strong>{most_.name}</strong>，多 {text(Number((most_.values[1]! - most_.values[0]!).toFixed(6)))}。</>}{(left > 0 || saved.whole) && <span className="hint">{saved.whole ? '還沒填齊的也算在內。' : `只算${[one, two, ...series.slice(2).map((s) => s.name)].map((n) => `「${n}」`).join('')}都有填的 ${evenTotal.toLocaleString()} 筆${partly ? `（${partlyText}）` : ''}，另外 ${left.toLocaleString()} 筆還沒填齊。`}{!props.onSmall && !props.paper && <button className="link" onClick={() => set({ whole: saved.whole ? undefined : true })}>{saved.whole ? '只比都有填的' : '也算進去'}</button>}</span>}</p>
+  const each = versus && stackable && series.map((s, i) => <span key={s.name}>{i > 0 && '，'}「{s.name}」合計 <strong>{s.text!(sums[i]!)}</strong></span>)
+  // 先說結論，再說怎麼算的，最後才是還不能比的。
+  const weighed = versus && stackable && (
+    <p className="compared">
+      {pair ? <>{sums[0] === sums[1] ? `「${two}」和「${one}」一樣多` : <>「{two}」比「{one}」{sums[1]! > sums[0]! ? '多' : '少'} <strong>{text(Math.abs(Number((sums[1]! - sums[0]!).toFixed(6))))}</strong>{sums[0]! > 0 && `（是「${one}」的 ${pair(sums[0]!, sums[1]!).share}）`}</>}。{most_ && <>{PLANNED.test(one!) ? '超出' : '多'}最多的是<strong>{most_.name}</strong>，多 {text(Number((most_.values[1]! - most_.values[0]!).toFixed(6)))}。</>}</> : <>{each}。</>}
+      {(pair || left > 0 || saved.whole) && <span className="short hint">{pair && each}{(left > 0 || saved.whole) && <>{pair && '，'}{saved.whole ? '還沒填齊的也算在內' : `只算都有填的 ${evenTotal.toLocaleString()} 筆${partly ? `（${partlyText}）` : ''}，另外 ${left.toLocaleString()} 筆還沒填齊`}</>}{(pair || left > 0 || saved.whole) && '。'}{(left > 0 || saved.whole) && !props.onSmall && !props.paper && <button className="link" onClick={() => set({ whole: saved.whole ? undefined : true })}>{saved.whole ? '只比都有填的' : '沒填齊的也算進去'}</button>}</span>}
+      {!saved.whole && [...mixed, ...short].slice(0, 3).map((s) => <GapLine key={s.key} table={table} query={query} fields={[measured!, ...others].map((f) => f.name)} picks={aim(s).picks} name={s.name} compared={!!s.even} />)}
+      {!saved.whole && mixed.length + short.length > 3 && <span className="short">另外還有 {mixed.length + short.length - 3} 組沒填齊。</span>}
+    </p>
+  )
   const versusFigures = () => (
     <table className="numbers">
       <thead><tr><th>{by.name}</th>{series.map((s) => <th key={s.name}>{s.name}</th>)}{pair && <><th>比{one}多或少</th><th>佔{one}</th></>}</tr></thead>
-      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{s.values.map((v, i) => <td key={i}>{series[i]!.text!(v)}</td>)}{pair && <><td>{pair(s.values[0]!, s.values[1]!).gap}</td><td>{pair(s.values[0]!, s.values[1]!).share}</td></>}</tr>)}</tbody>
+      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}{lacking(s) && <span className="hint">{lacking(s)}</span>}</td>{s.values.map((v, i) => <td key={i}>{series[i]!.text!(v)}</td>)}{pair && <><td>{loose(s) ? '－' : pair(s.values[0]!, s.values[1]!).gap}</td><td>{loose(s) ? '－' : pair(s.values[0]!, s.values[1]!).share}</td></>}</tr>)}</tbody>
       {stackable && <tfoot><tr><th>合計{partly && `（${partlyText}）`}</th>{sums.map((v, i) => <td key={i}>{series[i]!.text!(v)}</td>)}{pair && <><td>{pair(sums[0]!, sums[1]!).gap}</td><td>{pair(sums[0]!, sums[1]!).share}</td></>}</tr></tfoot>}
     </table>
   )
@@ -359,17 +372,17 @@ const numericOf = (table: Table) => table.fields.filter((f) => canChartTotal(f) 
 const filledIn = (names: string[]): Filter[] => names.map((field) => ({ field, op: 'notEmpty' }))
 
 /** 同一種分類的好幾個數字併在一起，一格裡並排。 */
-function sideBySide(fields: { name: string; text: (n: number | null) => string }[], [parts, even]: { data: ChartData; slots: Slot[] }[][]): { series: Series[]; slots: Slot[] } {
+function sideBySide(fields: { name: string; text: (n: number | null) => string }[], [parts, even_]: { data: ChartData; slots: Slot[] }[][]): { series: Series[]; slots: Slot[] } {
   // 整格都沒填的留空，不當成 0：還沒到的月份不是「花了 0 元」。
   const read = (list: { data: ChartData; slots: Slot[] }[]) => list.map(({ data, slots }) => {
     const filled = new Set(data.cells.filter((c) => c.value !== null).map((c) => data.keys[c.key]!.key))
     return new Map(slots.map((s) => [s.key, filled.has(s.key) ? s.total : null]))
   })
-  const [all, matched] = [read(parts!), read(even!)]
+  const [all, matched] = [read(parts!), read(even_!)]
   return {
     series: fields.map((f, i) => ({ ...f, hue: PLANNED.test(f.name) ? -1 : [0, 2, 1, 3][i] })),
     // 有填齊的只拿那幾筆來比，否則實際還沒填的預算也算進去，看起來都沒有超支。
-    slots: parts![0]!.slots.map((s) => ({ ...s, values: (matched[0]?.get(s.key) != null ? matched : all).map((m) => m.get(s.key) ?? null), n: fields.map(() => s.counts) })),
+    slots: parts![0]!.slots.map((s) => { const even = matched[0]?.get(s.key) != null; return { ...s, even, missing: even ? s.counts - (even_![0]?.slots.find((e) => e.key === s.key)?.counts ?? 0) : 0, values: (even ? matched : all).map((m) => m.get(s.key) ?? null), n: fields.map(() => s.counts) } }),
   }
 }
 
@@ -508,7 +521,7 @@ function Bars(props: PlotProps) {
   const stacks = slots.map(stackOf)
   const high = pull ? top : Math.max(0, ...stacks.map((s) => s.up)), low = Math.min(0, ...stacks.map((s) => s.down))
   const say = (i: number, v: number | null) => (series[i]!.text ?? text)(v)
-  const tail = Math.max(...slots.flatMap((s) => (side ? s.values.map((v, i) => widthOf(say(i, v))) : [widthOf(text(s.total))]))) + 12
+  const tail = Math.max(...slots.flatMap((s) => (side ? s.values.map((v, i) => widthOf(say(i, v)) + (s.pale ? widthOf('（還沒填齊）') : 0)) : [widthOf(text(s.total))]))) + 12
   const before = low < 0 ? tail : 0
   const x = (v: number) => names + before + ((v - low) / (high - low || 1)) * Math.max(20, width - names - tail - before)
   return (
@@ -519,7 +532,7 @@ function Bars(props: PlotProps) {
             const { parts, up, down } = stacks[i]!, y = i * row, at = y + (side ? 7 : (row - thick) / 2)
             const last = { up: parts.findLast((p) => p.to > p.from)?.i, down: parts.findLast((p) => p.to < p.from)?.i }
             return (
-              <g key={s.key ?? '\0'} {...handle(s, x(up), y + row)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[i]!)}>
+              <g key={s.key ?? '\0'} data-pale={s.pale || undefined} {...handle(s, x(up), y + row)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[i]!)}>
                 <rect className="hit" x={0} y={y} width={width} height={row} rx={5} />
                 <text x={names - 10} y={y + row / 2} textAnchor="end" dominantBaseline="central">{cut(s.name, names - 14)}<title>{s.name}</title></text>
                 {parts.map((p) => {
@@ -529,7 +542,7 @@ function Bars(props: PlotProps) {
                   return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                     d={blockPath(p.to > p.from ? a + gap : a, at + lane(p.i), Math.max(1, b - a - gap), thick, (side || p.i === last.up) && p.to > p.from ? 'right' : (side || p.i === last.down) && p.to < p.from ? 'left' : null)} />
                 })}
-                {side ? s.values.map((v, i) => <text key={i} className="tick" x={(v ?? 0) < 0 ? x(v!) - 7 : x(v ?? 0) + 7} y={at + lane(i) + thick / 2} textAnchor={(v ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{say(i, v)}</text>) : <text className="tick" x={(s.total ?? 0) < 0 ? x(down) - 7 : x(up) + 7} y={y + row / 2} textAnchor={(s.total ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{text(s.total)}</text>}
+                {side ? s.values.map((v, i) => <text key={i} className="tick" x={(v ?? 0) < 0 ? x(v!) - 7 : x(v ?? 0) + 7} y={at + lane(i) + thick / 2} textAnchor={(v ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{say(i, v)}{s.pale && i === s.values.length - 1 && '（還沒填齊）'}</text>) : <text className="tick" x={(s.total ?? 0) < 0 ? x(down) - 7 : x(up) + 7} y={y + row / 2} textAnchor={(s.total ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{text(s.total)}</text>}
               </g>
             )
           })}
@@ -595,7 +608,7 @@ function Upright(props: PlotProps & { line: boolean }) {
               const { parts, up, down } = stacks[n]!
               const last = { up: parts.findLast((p) => p.to > p.from)?.i, down: parts.findLast((p) => p.to < p.from)?.i }
               return (
-                <g key={s.key ?? '\0'} {...handle(s, x(n), top)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[n]!)}>
+                <g key={s.key ?? '\0'} data-pale={s.pale || undefined} {...handle(s, x(n), top)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[n]!)}>
                   <rect className="hit" x={x(n) - band / 2} y={0} width={band} height={height} />
                   {line ? s.values.map((v, i) => v !== null && (band > 14 || s.key === null) && <circle key={i} data-series={i} className="fill ring" {...hueProps(series[i]!, series.length === 1)} cx={x(n)} cy={y(v)} r={5} />)
                     : parts.map((p) => {
@@ -604,6 +617,7 @@ function Upright(props: PlotProps & { line: boolean }) {
                         d={blockPath(x(n) + shift(p.i) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), (side || p.i === last.up) && p.to > p.from ? 'top' : (side || p.i === last.down) && p.to < p.from ? 'bottom' : null)} />
                     })}
                   {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && (s.counts > 0 || s.total === 0) && pulling.pulled?.slot !== s.key && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
+                  {side && !line && !pull && (s.pale || !!s.missing) && band > 40 && <text className="tick" x={x(n)} y={y(up) - 10} textAnchor="middle">{s.pale ? '沒填齊' : `${s.missing} 筆沒填`}</text>}
                   {pulling.pulled?.slot === s.key && <text className="pulled" x={x(n)} y={y(pulling.pulled.value) - 10} textAnchor="middle">{text(pulling.pulled.value)}</text>}
                   {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
                 </g>
@@ -659,7 +673,7 @@ function Pie({ slots, text, onPick, picked, hasPick, whole }: PlotProps & { whol
 }
 
 /** 交叉表，和試算表的樞紐分析一樣：直的一種分類、橫的一種分類，數字越大底色越深。 */
-function Cross({ slots, series, text, onPick, picked, hasPick, part, by, split, flip, adds, apart, measure }: PlotProps & { /** 每一欄是不同的數字，橫的不能加起來。 */ apart?: boolean; by: string; split?: string; flip?: boolean; /** 能不能加出合計；平均不行。 */ adds: boolean; /** 選的是哪一欄；選合計時沒有。 */ part?: ChartPick; measure: string }) {
+function Cross({ slots, series, text, onPick, picked, hasPick, part, by, split, flip, adds, apart, only, measure }: PlotProps & { /** 合計只算這幾格。 */ only?: { slots: Slot[]; text: string }; /** 每一欄是不同的數字，橫的不能加起來。 */ apart?: boolean; by: string; split?: string; flip?: boolean; /** 能不能加出合計；平均不行。 */ adds: boolean; /** 選的是哪一欄；選合計時沒有。 */ part?: ChartPick; measure: string }) {
   const high = Math.max(0, ...slots.flatMap((s) => s.values.map((v) => v ?? 0)))
   const many = series.length > 1 || !!split
   // 按第一下時旁邊打開明細，表格會移動；連按兩下的第二下會落在別格，所以不算。
@@ -691,7 +705,7 @@ function Cross({ slots, series, text, onPick, picked, hasPick, part, by, split, 
             <thead><tr><th>{by}{many && !apart && ` ＼ ${split}`}</th>{series.map((c) => <th key={c.name}>{many ? c.name : measure}</th>)}{adds && many && !apart && <th>合計</th>}</tr></thead>
             <tbody>
               {slots.map((s) => <tr key={s.key}><th scope="row">{s.name}</th>{series.map((_, i) => cell(s, i))}{adds && many && !apart && total(s)}</tr>)}
-              {adds && <tr className="sum"><th scope="row">合計</th>{many && series.map((c, i) => <td key={c.name}>{bare((c.text ?? text)(sum(slots.map((s) => s.values[i]!))))}</td>)}{!apart && <td>{whole}</td>}</tr>}
+              {adds && <tr className="sum"><th scope="row">合計{only?.text}</th>{many && series.map((c, i) => <td key={c.name}>{bare((c.text ?? text)(sum((only?.slots ?? slots).map((s) => s.values[i]!))))}</td>)}{!apart && <td>{whole}</td>}</tr>}
             </tbody>
           </>
         )}
@@ -711,6 +725,22 @@ function CopyTable({ box }: { box: React.RefObject<HTMLDivElement | null> }) {
 }
 
 /** 圖上某一塊的資料。 */
+/** 並排比時，哪一筆的哪一欄還沒填；只說「還沒填齊」的話，不知道要去找誰補。 */
+function GapLine({ table, query, fields, picks, name, compared }: { table: Table; query: LayoutProps['query']; fields: string[]; picks: ChartPick[]; name: string; /** 填齊的那幾筆有拿來比。 */ compared: boolean }) {
+  const api = useApi(), [gaps, setGaps] = useState<{ row: string; field: string }[] | null>(null)
+  const { match, filters } = query.config
+  const key = JSON.stringify(fields.map((field) => ({ match, filters, sorts: [], search: query.search, within: [...query.within ?? [], { field, op: 'empty' }], picks, limit: 3, offset: 0 })))
+  useEffect(() => {
+    const abort = new AbortController()
+    Promise.all((JSON.parse(key) as Parameters<typeof api.query>[1][]).map((q) => api.query(table.name, q, abort.signal)))
+      .then((pages) => setGaps(pages.flatMap((p, i) => p.rows.map((r) => ({ row: rowTitle(table.labelField, r), field: fields[i]! })))), () => {})
+    return () => abort.abort()
+  }, [api, table, key, query.version])
+  return (
+    <span className="short"><strong>「{name}」{compared ? '只比填齊的' : '還不能比'}</strong>{gaps?.length ? <>：{gaps.slice(0, 3).map((g) => `「${g.row}」沒填「${g.field}」`).join('，')}{gaps.length > 3 && '…'}</> : compared ? '，有的還沒填' : '，兩邊填的不是同一筆'}。</span>
+  )
+}
+
 function Picked({ table, by, fields, query, name, picks, onOpen, onClose }: LayoutProps & { name: string; picks: ChartPick[]; onClose: () => void }) {
   const [limit, setLimit] = useState(STEP)
   const { page, error } = useRows(table, query, query.within ?? [], limit, picks)

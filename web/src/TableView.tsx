@@ -10,7 +10,7 @@ import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
 import { saveFile, saveSheet } from './files.ts'
-import { sortLabel, conditionText, display, groupText, rowTitle, totalLabel } from './format.ts'
+import { savedText, sortLabel, conditionText, display, groupText, rowTitle, totalLabel } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { CopyDialog } from './CopyDialog.tsx'
@@ -58,6 +58,7 @@ import { Toolbar, type Tool } from './Toolbar.tsx'
 import { RecentDialog } from './RecentDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { canTally } from './Tally.tsx'
+import { useTuck } from './tuck.ts'
 import { dateText } from '../../shared/look.ts'
 import { showCards, useCards, usePhone } from './phone.ts'
 import { NotesDialog } from './NotesDialog.tsx'
@@ -90,9 +91,13 @@ const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
 type Modal = { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
+/** 剛好同時改到的不蓋掉，但要說出來。 */
+const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
+
 export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
   const phone = usePhone()
+  const head = useRef<HTMLElement>(null)
   const cards = useCards()
   const saved = clean(view?.config ?? emptyConfig(), table)
   // 尚未儲存的篩選與排序只影響自己的畫面；按「更新」才會套用給所有人。
@@ -632,7 +637,8 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   /** 在圖或報告上改資料；別張表的修改只能從訊息復原。 */
   const edit: Edit = async (to, change, done) => {
     try {
-      const undo = 'insert' in change ? { remove: [(await api.insert(to.name, change.insert)).id!] } : (await api.change(to.name, change)).undo
+      const changed = 'insert' in change ? null : await api.change(to.name, change), undo = 'insert' in change ? { remove: [(await api.insert(to.name, change.insert)).id!] } : changed!.undo
+      done += leftOut(changed?.skipped)
       if (to.name === table.name) { history.record(undo); say(done) } else say(done, undo ? () => api.change(to.name, undo).then(refresh) : false)
       refresh()
       return true
@@ -829,6 +835,9 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   const by = table.fields.find((f) => f.name === config.by)
   const lastPage = offset + PAGE >= items
 
+  // 換了表格或畫面就重新開始。
+  useTuck(head, phone, `${table.name}/${view?.id ?? ''}`)
+
   // 攤開的欄位要比較每個月，圖得畫在明細表上；使用者不必知道這件事。
   const drawn = modal?.type === 'layout' && modal.kind === 'chart' && !modal.own && !modal.by && details[0] || table
   const drawnValue = table.fields.find((f) => f.cell?.table === drawn.name && f.kind === 'number')?.cell!.value
@@ -872,7 +881,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   return (
     <CheckAgainst value={checkable ? (text) => onPasteData(text, true) : null}>
     <LinkedTables value={linked}>
-      <header className="table-head">
+      <header className="table-head" ref={head}>
         <div className="title">
           <h1 className="ellipsis" title={table.note}>{table.name}</h1>
           <div className="anchor">
@@ -1020,14 +1029,14 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               onShare={(patch) => { if (!view || !own || dirty) return change({ ...config, ...patch }); return api.updateView(view.id, { config: { ...saved, ...arrangement, ...patch } }).then(reload).then(() => say(`已存到「${view.name}」${view.mine ? '' : '，大家看到的都是這樣'}`, false), fail) }}
               onNewField={table.can.alter ? async (field) => { try { const { name } = await api.addField(table.name, field); await reload(); return name } catch (e) { fail(e as Error); return null } } : null}
               onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
-              onOpen={(row) => setPanel({ row })} onAdd={(preset) => setPanel({ row: null, preset })}
+              onOpen={(row) => { /* 手機上，上一件的提示會蓋住這一筆的按鈕。 */ if (phone) setNotice(null); setPanel({ row }) }} onAdd={(preset) => setPanel({ row: null, preset })}
               onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, also: next }); refresh() }, fail)}
               onNewList={async (into, name, filter) => {
                 const list = await api.createView(into, 'grid', name, { ...emptyConfig(), filters: [filter] })
                 await saveTiles((now) => ({ tiles: [...now.tiles ?? [], { table: into, view: list.id, list: true }] }))
                 say('放進來了，也存在表格名稱下面，之後點得到', false)
               }}
-              onShift={(update, done) => history.apply({ update }).then(() => { say(done); refresh() }, fail)} />
+              onShift={(update, done) => history.apply({ update }).then(({ skipped }) => { say(done + leftOut(skipped)); refresh() }, fail)} />
             </Again>
           </AddOption>
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位已經不能用了</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
@@ -1090,6 +1099,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               let twin: Awaited<ReturnType<typeof findTwin>> = null
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
+              let kept = panel.row!
               if (panel.row) {
                 const { id } = panel.row, was = panel.row.values
                 const { rows, skipped } = await history.apply({ update: [{ id: id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, was[n] ?? null])) }] })
@@ -1100,6 +1110,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
                   const changed = table.fields.filter((f) => f.name in values && (latest.values[f.name] ?? null) !== (was[f.name] ?? null))
                   throw new Error(`還沒存。你填寫的時候，同事改了${changed.map((f) => `「${f.name}」，現在是「${display(f, latest) || '空白'}」`).join('；')}。要用你填的，再按一次「儲存」。`)
                 }
+                kept = rows[0] ?? kept
                 // 文字與數字每一筆多半不同，只記得選的、勾的和日期。
                 const again = Object.entries(values).filter(([n, v]) => v !== null && v !== '' && table.fields.some((f) => f.name === n && ['select', 'multi', 'person', 'checkbox', 'date'].includes(f.kind)))
                 if (again.length) setLikes((now) => [...now, { values: JSON.stringify(Object.fromEntries(again.sort(([a], [b]) => (a < b ? -1 : 1)))), at: Date.now() }])
@@ -1130,7 +1141,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
                 say('已儲存，這則回覆也處理好了')
                 return setModal({ type: 'askPeople', note: twin ? { text: `改好了，不過${twin.text}，請再看一下對不對。`, row: twin.other } : undefined })
               }
-              say('已儲存')
+              say(savedText(rowTitle(table.labelField, kept), table.fields.filter((f) => f.name in values), kept))
             }} />
           </AddOption>
         )}
