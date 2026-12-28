@@ -134,6 +134,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     const at = (await p.page.locator('.legend > span').allTextContents()).findIndex((t) => t.trim() === '待處理')
     await p.click(p.page.getByRole('button', { name: /^三樓辦公區/ }).locator(`[data-series="${at}"]`))
     await p.page.getByText('三樓辦公區、待處理').waitFor()
+    await p.page.locator('.pick li strong').first().waitFor()
     p.answer = `三樓辦公區：${(await p.page.locator('.pick li strong').allTextContents()).join('、')}`
   },
   async 過期標紅(p) {
@@ -144,6 +145,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('已經上色').waitFor()
     // 顏色和實際過期的筆數相同。
     expect(await p.page.locator('.grid td[data-mark][data-hue="7"][data-cell$="-0"]').count()).toBe(4)
+    // 固定在左邊的欄位也要有顏色。
+    const shades = await p.page.locator('.grid tr:has(td[data-mark]) >> nth=0').locator('td[data-mark]').evaluateAll((cells) => cells.map((c) => getComputedStyle(c).backgroundColor))
+    expect(new Set(shades).size).toBe(1)
   },
   async 看起來像錢(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))

@@ -415,7 +415,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 @media (min-width: 800px) {
   .grid { scroll-padding-left: calc(108px + var(--first)); }
   .grid tr > .frozen { position: sticky; left: var(--left); z-index: 2; }
-  .grid tbody tr:not(.group, .checked, :hover) > .frozen:not(.in-range) { background: var(--bg); }
+  .grid tbody tr:not(.group, .checked, :hover) > .frozen:not(.in-range, [data-mark]) { background: var(--bg); }
   .grid :is(thead, tfoot) tr > .frozen { z-index: 4; }
 }
 .open-link { margin-right: 6px; text-decoration: none; font-weight: 600; }
