@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
+  SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 import type { UsageReport } from '../../shared/usage.ts'
@@ -22,6 +22,9 @@ const changed = <T>(done: Promise<T>) => {
     return r
   })
 }
+
+/** 結構改回去之後，每張表都要重新讀取。 */
+const followed = <T>(done: Promise<T>) => changed(done).then((r) => { dispatchEvent(new Event(FOLLOWED)); return r })
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response
@@ -151,7 +154,8 @@ export const databaseApi = (db: string) => {
     advice: (table: string) => request<Advice[]>('GET', at('tables', table, 'advice')),
     splits: () => request<SplitSuggestion[]>('GET', at('splits')),
     previewSplit: (table: string, split: Split, signal?: AbortSignal) => request<SplitPreview>('POST', at('tables', table, 'split', 'preview'), split, signal),
-    split: (table: string, split: Split & { name: string; acceptLoss: number }) => request<{ name: string }>('POST', at('tables', table, 'split'), split),
+    split: (table: string, split: Split & { name: string; acceptLoss: number }) => request<{ name: string; back?: SplitBack }>('POST', at('tables', table, 'split'), split),
+    undoSplit: (table: string, back: SplitBack) => followed(request('POST', at('tables', table, 'split', 'undo'), back)),
 
     suggestSpread: (table: string, fields: string[]) => request<SpreadSuggestion>('POST', at('tables', table, 'spread', 'suggest'), { fields }),
     previewSpread: (table: string, spread: Spread, signal?: AbortSignal) => request<SpreadPreview>('POST', at('tables', table, 'spread', 'preview'), spread, signal),

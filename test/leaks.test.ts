@@ -244,6 +244,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/splits': () => [[[]]],
   'POST /api/databases/:db/tables/:table/split/preview': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'] }]])),
   'POST /api/databases/:db/tables/:table/split': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'], name: `拆${by}`, acceptLoss: 99 }]])),
+  'POST /api/databases/:db/tables/:table/split/undo': () => each(TABLES, (t) => each(TABLES, (created) => [[[t], { created, link: '客戶', fields: [{ name: '名稱', type: 'text', kind: 'text', options: [], required: false }], cells: [], forms: [] }]])),
   'POST /api/databases/:db/tables/:table/spread/suggest': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { fields: [f, '備註'] }]])),
   'POST /api/databases/:db/tables/:table/spread/preview': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], spreadOf(f, '備註')]])),
   'POST /api/databases/:db/tables/:table/spread': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { ...spreadOf(f, '名稱'), name: `攤${f}` }], [[t], { ...spreadOf(f, '2月'), name: '訂單明細' }]])),

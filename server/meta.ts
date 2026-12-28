@@ -1,4 +1,4 @@
-import { emptyConfig, type Arrangement, type Ask, type Cell, type FieldKind, type FilterOp, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type Ask, type Cell, type FieldKind, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
@@ -372,6 +372,14 @@ export class Meta {
   async splitForms(table: string, by: string, link: string, moved: string[]) {
     const names = (fields: string[]) => [...new Set(fields.map((f) => (f === by ? link : f)))].filter((f) => f === link || !moved.includes(f))
     await this.#eachView(table, (c) => (c.form ? { ...c, form: { ...c.form, fields: names(c.form.fields), required: names(c.form.required) } } : c))
+  }
+
+  /** 拆開復原後，表單問的欄位也回到原本的。 */
+  async restoreForms(table: string, forms: { view: string; form: FormConfig }[], fields: ReadonlySet<string>) {
+    for (const { id, config } of await this.views(table)) {
+      const form = forms.find((f) => f.view === id)?.form
+      if (form && config.form) await this.updateView(id, { config: { ...config, form: { ...form, fields: form.fields.filter((f) => fields.has(f)), required: form.required.filter((f) => fields.has(f)) } } })
+    }
   }
 
   /** 換了類型之後，舊的篩選條件、顯示方式與上色多半不再適用，直接移除。 */

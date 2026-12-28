@@ -1921,14 +1921,15 @@ test('拆成另一張表：自動找出重複的內容，先說明會消失什�
   expect(preview).toEqual({
     rows: 6, groups: 2, link: '客戶名稱', orphans: 1, lost: 2, filled: 1, merged: ['C01、c01'],
     differing: { 名稱: 2, 客戶名稱: 0, 電話: 1, 等級: 0, 金額: 2 },
-    conflicts: [{ by: 'C01', field: '電話', choices: [{ value: '02-1', count: 2 }, { value: '02-9', count: 1 }] }],
+    conflicts: [{ key: 'c01', by: 'C01', field: '電話', choices: [{ value: '02-1', count: 2, last: true }, { value: '02-9', count: 1 }] }],
     samples: [['C01', '山海', '02-1', '重要'], ['C02', '日日', '02-2', '一般']],
+    keys: ['c01', 'c02'],
   })
   const before = await query('訂單')
   const split = (body: object) => send('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', ...body })
   expect((await split({})).body.error).toContain('2 處')
   expect((await tables()).map((t) => t.name)).toEqual(['訂單'])
-  expect(await ok('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', acceptLoss: 2 })).toEqual({ name: '客戶' })
+  expect(await ok('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', acceptLoss: 2 })).toMatchObject({ name: '客戶' })
 
   const customers = await query('客戶')
   expect(customers.rows.map((r) => [r.values['客戶編號'], r.values['客戶名稱'], r.values['電話'], r.values['等級']])).toEqual([['C01', '山海', '02-1', '重要'], ['C02', '日日', '02-2', '一般']])
@@ -1953,10 +1954,47 @@ test('拆成另一張表：自動找出重複的內容，先說明會消失什�
   expect(await ok('GET', url('splits'))).toEqual([])
 })
 
+test('拆開時逐筆挑要留下的內容，整次復原後和原本一模一樣', async () => {
+  await orders()
+  await ok('POST', url('tables', '訂單', 'views'), { kind: 'form', name: '填單', config: { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '', fields: ['名稱', '客戶編號', '電話', '金額'], required: ['客戶編號'] } } })
+  await add('訂單', { 名稱: '九', 客戶編號: 'C02', 電話: '02-2', 等級: '重要' })
+  const all = async () => (await pool.query(`select id, "名稱", "客戶編號", "客戶名稱", "電話", "等級", "金額" from ${SCHEMA}."訂單" order by id`)).rows
+  const shape = async () => { const t = await meta('訂單'); return { fields: t.fields.map((f) => [f.name, f.kind, f.pgType, f.options, f.required]).toSorted(), form: t.views[0]!.config.form, order: t.layout.order ?? t.fields.map((f) => f.name) } }
+  const [before, was] = [await all(), await shape()]
+  const split = (keep: object[]) => send('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', acceptLoss: 9, keep })
+  // 不是原本就有的選項、已經被改掉的、空白的都不行。
+  expect((await split([{ key: 'c02', field: '等級', value: '別的' }])).body.error).toContain('重新看一次')
+  expect((await split([{ key: 'c99', field: '電話', value: '1' }])).body.error).toContain('重新看一次')
+  expect((await split([{ key: 'c01', field: '電話', value: ' ' }])).body.error).toContain('還沒打')
+  const { body } = await split([{ key: 'c01', field: '電話', value: '02-1、02-9' }, { key: 'c02', field: '等級', value: '重要' }])
+  const customers = (await query('客戶')).rows
+  expect(customers.map((r) => [r.values['電話'], r.values['等級']])).toEqual([['02-1、02-9', '重要'], ['02-2', '重要']])
+
+  // 拆開後改過的內容留著，其他的都回到原本。
+  await change('客戶', { update: [{ id: customers[1]!.id!, values: { 電話: '03-3' } }] })
+  const undo = () => send('POST', url('tables', '訂單', 'split', 'undo'), body.back)
+  await add('客戶', { 客戶編號: 'C03' })
+  expect((await undo()).body.error).toContain('加了別的內容')
+  await change('客戶', { remove: [(await query('客戶')).rows.at(-1)!.id!] })
+  expect((await undo()).status).toBe(200)
+  expect(await all()).toEqual(before.map((r) => (r['電話'] === '02-2' ? { ...r, 電話: '03-3' } : r)))
+  expect(await shape()).toEqual(was)
+  expect((await tables()).map((t) => t.name)).toEqual(['訂單'])
+  expect((await undo()).status).toBe(404)
+})
+
 test('拆開 enum、複選、日期與必填的欄位時，型別與必填都保留', async () => {
   await pool.query(`set search_path to ${SCHEMA}; create type level as enum ('低', '高');
     create table loans (id int primary key, room varchar(20) not null, level level, seats int, tags text[], opened date, note text);
     insert into loans values (1, 'A', '高', 5, '{x,y}', '2026-01-02', 'n1'), (2, 'A', '高', 5, null, '2026-01-02', 'n2'), (3, 'B', '低', 8, '{z}', null, 'n3'); reset search_path`)
+  const table_ = async () => (await pool.query(`select a.attname, format_type(a.atttypid, a.atttypmod) as type, a.attnotnull from pg_attribute a where attrelid = '${SCHEMA}.loans'::regclass and attnum > 0 and not attisdropped order by 1`)).rows
+  const [first, was] = [await table_(), (await pool.query(`select * from ${SCHEMA}.loans order by id`)).rows]
+  for (const by of ['room', 'level']) {
+    const { back } = await ok('POST', url('tables', 'loans', 'split'), { by, fields: ['level', 'seats', 'opened', 'room'].filter((f) => f !== by), name: 'rooms', acceptLoss: 9 })
+    await ok('POST', url('tables', 'loans', 'split', 'undo'), back)
+    expect(await table_()).toEqual(first)
+    expect((await pool.query(`select * from ${SCHEMA}.loans order by id`)).rows).toEqual(was)
+  }
   await ok('POST', url('tables', 'loans', 'split'), { by: 'room', fields: ['level', 'seats', 'opened'], name: 'rooms' })
   const { rows } = await pool.query(`select column_name as c, data_type as t, is_nullable as n from information_schema.columns where table_schema = '${SCHEMA}' and table_name in ('rooms', 'loans') order by table_name, ordinal_position`)
   expect(rows.map((r) => `${r.c} ${r.t} ${r.n}`)).toEqual(['id integer NO', 'tags ARRAY YES', 'note text YES', 'room bigint NO', 'id bigint NO', 'room text YES', 'level USER-DEFINED YES', 'seats integer YES', 'opened date YES'])

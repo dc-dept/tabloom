@@ -56,6 +56,15 @@ const borrowing: Task['before'] = async (call) => {
     ['盤點收尾', 'S-03', '掃描器', '一樓櫃台', null, '阿德', '2026-12-11'],
   ]) await call('POST', '/tables/借用紀錄/rows', { values: Object.fromEntries(names.map((n, i) => [n, row[i]])) })
 }
+/** 叫修紀錄：六家廠商的電話與窗口每次都再抄一遍，抄到後來有幾家不一樣。 */
+const VENDORS: Record<string, [phone: string, contact: string]> = { 快修影印: ['02-2111-2222', '林先生'], 涼風冷氣: ['02-2333-4444', '陳小姐'], 明亮水電: ['02-2555-6666', '王先生'], 安心鎖匙: ['02-2777-8888', '周先生'], 全通網路: ['02-2888-1111', '何小姐'], 順手搬運: ['02-2999-3333', '許先生'] }
+const ODD: Record<number, [phone: string | null, contact: string]> = { 18: ['02-2111-9999', '林先生'], 7: ['0912-000-444', '陳小姐'], 14: ['02-2555-6666', '黃小姐'], 20: ['02-2555-6666', '黃小姐'], 9: ['02-2777-888', '周先生'], 15: ['02-2777-8880', '周先生'], 10: [null, '何小姐'] }
+const calls = Array.from({ length: 24 }, (_, i) => { const name = Object.keys(VENDORS)[i % 6]!; const [phone, contact] = ODD[i] ?? VENDORS[name]!; return [`${['卡紙', '冷氣不冷', '燈不亮', '門鎖壞了', '網路斷線', '搬櫃子'][i % 6]} ${i + 1}`, name, phone, contact, `2026-${String(9 + Math.floor(i / 8)).padStart(2, '0')}-${String(3 + (i % 8) * 3).padStart(2, '0')}`] })
+const calling: Task['before'] = async (call) => {
+  const names = ['問題', '廠商', '廠商電話', '廠商窗口', '叫修日期']
+  await call('POST', '/tables', { name: '叫修紀錄', fields: names.map((name) => ({ name, kind: name === '叫修日期' ? 'date' : 'text' })) })
+  for (const row of calls) await call('POST', '/tables/叫修紀錄/rows', { values: Object.fromEntries(names.map((n, i) => [n, row[i]])) })
+}
 /** 每叫一次修就把廠商的電話再抄一遍的清單。 */
 const repairs = ['日期,地點,問題,廠商,廠商電話,廠商窗口', '2026/11/02,三樓,卡紙,快修影印,02-2111-2222,林先生', '2026/11/05,一樓,冷氣不冷,涼風冷氣,02-2333-4444,陳小姐',
   '2026/11/12,三樓,印不清楚,快修影印,02-2111-2222,林先生', '2026/11/20,二樓,燈不亮,明亮水電,02-2555-6666,王先生', '2026/12/01,四樓,漏水,明亮水電,02-2555-6666,王先生',
@@ -1048,6 +1057,34 @@ export const TASKS: Task[] = [
       if (projector[0]!.row['存放地點'] !== '五樓機房') return '投影機的地點沒有改在設備那一筆'
       return unless(!(await columnNames(db, '借用紀錄')).includes('存放地點'), '借用紀錄裡還留著另一份存放地點')
         ?? unless((await one<{ n: string }>(db, 'select count(*) as n from public."借用紀錄"'))!.n === '7', '借用紀錄少了或多了')
+    },
+  },
+  {
+    id: '挑對的留下來',
+    goal: '「叫修紀錄」每叫一次修，就把廠商的電話和窗口再抄一遍，抄到後來有幾家前後不一樣。你想改成每家廠商只記一份，順便把對的留下來。你知道的是：快修影印上個月才換了電話，最近寫的那支才對；涼風冷氣的市話和手機都有人接，兩支都要留；明亮水電的窗口現在是黃小姐；安心鎖匙的電話是 02-2777-8881，之前每次都抄錯。其他幾家照大部分寫的就對。',
+    limit: 12,
+    before: calling,
+    async check(db) {
+      const { rows: tables } = await db.query<{ name: string }>(`select c.relname as name from pg_constraint f join pg_class c on c.oid = f.confrelid where f.conrelid = 'public."叫修紀錄"'::regclass and f.contype = 'f'`)
+      if (tables.length !== 1) return '沒有整理成每家廠商只記一份'
+      const { rows } = await db.query<{ row: Record<string, string> }>(`select to_jsonb(t) as row from public.${pgName(tables[0]!.name)} t`)
+      if (rows.length !== 6) return '不是每家廠商剛好一筆'
+      const of = (name: string) => JSON.stringify(rows.find((r) => Object.values(r.row).includes(name))?.row ?? {})
+      const need: [string, string[]][] = [['快修影印', ['02-2111-9999', '林先生']], ['涼風冷氣', ['02-2333-4444', '0912-000-444']], ['明亮水電', ['黃小姐', '02-2555-6666']], ['安心鎖匙', ['02-2777-8881', '周先生']], ['全通網路', ['02-2888-1111', '何小姐']], ['順手搬運', ['02-2999-3333']]]
+      const wrong = need.filter(([name, has]) => !has.every((h) => of(name).includes(h))).map(([name]) => name)
+      return wrong.length ? `留下的內容不對：${wrong.join('、')}` : unless((await one<{ n: string }>(db, 'select count(*) as n from public."叫修紀錄"'))!.n === '24', '叫修紀錄少了或多了')
+    },
+  },
+  {
+    id: '拆開後反悔',
+    goal: '「叫修紀錄」每叫一次修，就把廠商的電話和窗口再抄一遍。先把它整理成每家廠商只記一份，看看變成什麼樣子。看完後，主管說還是照原本的做法就好，連抄得不一樣的那幾格也要原封不動。請把它恢復成整理之前的樣子。',
+    limit: 8,
+    before: calling,
+    async check(db) {
+      if (!(await columnNames(db, '叫修紀錄')).includes('廠商電話')) return '叫修紀錄沒有恢復成一張表'
+      const { rows } = await db.query<{ row: string }>(`select concat_ws('|', 問題, 廠商, coalesce(廠商電話, '空'), 廠商窗口, 叫修日期) as row from public."叫修紀錄" order by id`)
+      return unless(JSON.stringify(rows.map((r) => r.row)) === JSON.stringify(calls.map((c) => c.map((v) => v ?? '空').join('|'))), '有幾格和整理之前不一樣')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace and relname like '%廠商%'`))!.n === '0', '還留著另一張廠商的表')
     },
   },
   {

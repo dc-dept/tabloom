@@ -909,11 +909,12 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       )}
       {modal?.type === 'look' && <LookDialog table={table} field={modal.field} samples={page?.rows ?? []} onClose={() => setModal(null)} onDone={async () => { await reload(); say(`已改變「${modal.field.name}」的顯示方式，資料本身沒有變`, () => api.saveLook(table.name, modal.field.name, modal.field.look ?? {})) }} />}
       {modal?.type === 'marks' && <MarksDialog table={table} field={modal.field} onClose={() => setModal(null)} onDone={async (n) => { const was = table.marks; await reload(); say(n ? '已經上色，大家看到的都一樣' : '已經取消上色', () => api.saveMarks(table.name, was)) }} />}
-      {modal?.type === 'split' && <SplitDialog table={table} tables={tables} start={modal.start} field={modal.field?.name} onClose={() => setModal(null)} onDone={async (created, moved) => {
+      {modal?.type === 'split' && <SplitDialog table={table} tables={tables} start={modal.start} field={modal.field?.name} onClose={() => setModal(null)} onDone={async (created, moved, back) => {
         forgetFor(db, table.name)
+        if (back) recordFor(db, table.name, { split: back })
         await reload()
         const rest = moved.slice(1).map((n) => `「${n}」`)
-        say(`整理好了，多了「${created}」這張表。要改${rest.length ? `${rest.slice(0, 2).join('、')}這些內容` : '名稱'}，到「${created}」改一次就好`, false, { text: `打開「${created}」`, href: `#${[db, created].map(encodeURIComponent).join('/')}` })
+        say(`整理好了，多了「${created}」這張表。要改${rest.length ? `${rest.slice(0, 2).join('、')}這些內容` : '名稱'}，到「${created}」改一次就好`, !!back, { text: `打開「${created}」`, href: `#${[db, created].map(encodeURIComponent).join('/')}` })
       }} />}
       {modal?.type === 'spread' && <SpreadDialog table={table} start={modal.start} field={modal.field?.name} onClose={() => setModal(null)} onDone={async (detail) => {
         await reload()

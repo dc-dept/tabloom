@@ -32,10 +32,10 @@ import { mcp, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
-import { previewSplit, splitTable, suggestSplits } from './split.ts'
+import { MAX_BACK, previewSplit, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
-import type { Pin } from '../shared/types.ts'
+import type { Pin, SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
@@ -753,6 +753,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
 
   const split = { by: name, fields: list(name, 200) }
+  const keep = list(object({ key: str, field: name, value: str }, ['key', 'field', 'value']), 100)
   app.post<{ Params: TableParams; Body: Split }>('/api/databases/:db/tables/:table/split/preview', { schema: { body: object(split, ['by', 'fields']) } }, async (req) => {
     const { target, cat } = await load(req)
     return previewSplit(target, cat, own(req, cat), req.body)
@@ -760,14 +761,29 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // 看得到原本那張表的人才看得到新的表，所以不必另外選 hiddenFrom。
   app.post<{ Params: TableParams; Body: Split & { name: string; acceptLoss?: number } }>('/api/databases/:db/tables/:table/split',
-    { schema: { body: object({ ...split, name, acceptLoss: { type: 'integer', minimum: 0 } }, ['by', 'fields', 'name']) } },
+    { schema: { body: object({ ...split, keep, name, acceptLoss: { type: 'integer', minimum: 0 } }, ['by', 'fields', 'name']) } },
     (req) => create(req, (mine) => {
       const table = own(req, mine)
       for (const f of [req.body.by, ...req.body.fields]) mine.field(table, f)
     }, async (tx, cat) => {
-      const created = await splitTable(tx, cat, cat.table(req.params.table), req.body, req.body.name, req.body.acceptLoss ?? 0)
-      return { result: { name: created }, name: created }
+      const result = await splitTable(tx, cat, cat.table(req.params.table), req.body, req.body.name, req.body.acceptLoss ?? 0)
+      return { result, name: result.name }
     }))
+
+  const cellText = { anyOf: [{ type: 'string' }, { type: 'null' }] }
+  app.post<{ Params: TableParams; Body: SplitBack }>('/api/databases/:db/tables/:table/split/undo', { bodyLimit: 40 * 1024 * 1024, schema: { body: object({
+    created: name, link: name,
+    fields: list(object({ name, type: name, kind: { type: 'string', enum: Object.keys(OPS) }, options: list(name, 1000), required: { type: 'boolean' } }, ['name', 'type', 'kind', 'options', 'required']), 200),
+    cells: list(object({ id: name, field: name, now: cellText, was: cellText }, ['id', 'field', 'now', 'was']), MAX_BACK),
+    forms: list(object({ view: id, form: object({ intro: { type: 'string' }, fields: list(name, 2000), required: list(name, 2000) }, ['intro', 'fields', 'required']) }, ['view', 'form']), 500),
+  }, ['created', 'link', 'fields', 'cells', 'forms']) } }, (req) => alter(req, (mine) => {
+    own(req, mine)
+    if (!mine.table(req.body.created).can.alter) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
+    if (mine.table(req.body.created).limit) throw new UserError(`你只看得到「${req.body.created}」的部分資料，請管理者處理。`, 403)
+  }, async (tx, cat) => {
+    await undoSplit(tx, cat, cat.table(req.params.table), req.body)
+    return {}
+  }))
 
   // ---- 把攤開的欄位改成一格存一筆 ----
 

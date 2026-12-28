@@ -614,8 +614,18 @@ export const canSplit = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTab
 export const canSplitBy = (f: Field) => canSplit(f) && (f.kind === 'text' || f.kind === 'select')
 
 /** 把一直重複的內容搬到新的表：by 相同的算同一筆，fields 跟著搬過去。 */
-export interface Split { by: string; fields: string[] }
+export interface Split { by: string; fields: string[]; /** 內容不一致時要留下哪一個；沒有挑的留最常出現的。 */ keep?: SplitKeep[] }
+/** key 是 SplitPreview.conflicts 的 key。文字欄位可以自己打，其他的要是原本就有的內容。 */
+export interface SplitKeep { key: string; field: string; value: string }
+/** 復原拆開時要用的：會和拆開後不一樣的格子原本是什麼，內容都用 PostgreSQL 的文字寫法。 */
+export interface SplitBack {
+  created: string; link: string
+  fields: { name: string; type: string; kind: FieldKind; options: string[]; required: boolean }[]
+  cells: { id: string; field: string; now: string | null; was: string | null }[]
+  forms: { view: string; form: FormConfig }[]
+}
 export interface SplitSuggestion extends Split { table: string }
+export interface SplitChoice { value: string; count: number; /** 編號最大的那一筆寫的。 */ last?: boolean }
 export interface SplitPreview {
   /** 有填 by 的筆數，以及會變成新表的幾筆。 */
   rows: number
@@ -624,8 +634,8 @@ export interface SplitPreview {
   link: string
   /** 每個可以搬的欄位，有幾組的內容前後不一致。 */
   differing: Record<string, number>
-  /** 選到的欄位裡內容不一致的，choices 的第一個是會留下的。 */
-  conflicts: { by: string; field: string; choices: { value: string; count: number }[] }[]
+  /** 選到的欄位裡內容不一致的，最常出現的排前面，沒有另外挑時留第一個；太多時只列前面的。 */
+  conflicts: { key: string; by: string; field: string; choices: SplitChoice[] }[]
   /** 沒有填 by、卻填了其他選到的欄位的筆數；這些內容搬不過去。 */
   orphans: number
   /** 會消失的內容有幾處：不一致的加上搬不過去的。 */
@@ -636,6 +646,8 @@ export interface SplitPreview {
   merged: string[]
   /** 新表的前幾筆，依 by 與 fields 的順序。 */
   samples: (string | null)[][]
+  /** samples 每一筆的 key，和 conflicts 的 key 相同。 */
+  keys: string[]
 }
 
 /** 哪一張表的哪一筆。 */
