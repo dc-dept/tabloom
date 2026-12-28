@@ -50,6 +50,13 @@ async function addVendors(call: Parameters<NonNullable<Task['before']>>[0]) {
   await call('POST', '/import', { name: '廠商窗口', fields: ['廠商', '服務項目', '窗口', '電話', '注意事項'], kinds: ['text', 'select', 'text', 'text', 'longtext'], rows, check: false, timeZone: 'Asia/Taipei' })
 }
 
+/** 三百多人的名冊，分散在六個部門。 */
+async function addContacts(call: Parameters<NonNullable<Task['before']>>[0]) {
+  const depts = ['人事', '採購', '總務', '資訊', '業務', '品保'], surnames = [...'陳林黃張李王吳劉蔡楊']
+  const rows = Array.from({ length: 320 }, (_, i) => [`${surnames[i % 10]}同事${i + 1}`, depts[(i * i + 3) % 6]!, i % 7 === 0 ? '約聘' : '正職', String(1000 + i)])
+  await call('POST', '/import', { name: '通訊錄', fields: ['姓名', '部門', '身分', '分機'], kinds: ['text', 'select', 'select', 'text'], rows, check: false, timeZone: 'Asia/Taipei' })
+}
+
 export const TASKS: Task[] = [
   {
     id: '建清單',
@@ -259,11 +266,7 @@ export const TASKS: Task[] = [
     id: '各部門人數',
     goal: '「通訊錄」是人事同事自己維護的名冊，有三百多位同事。主管想知道每個部門各有幾個人、裡面正職和約聘各幾個，不需要看到人名。做出這個畫面並存起來，讓大家之後都能直接點開看。',
     limit: 9,
-    async before(call) {
-      const depts = ['人事', '採購', '總務', '資訊', '業務', '品保'], surnames = [...'陳林黃張李王吳劉蔡楊']
-      const rows = Array.from({ length: 320 }, (_, i) => [`${surnames[i % 10]}同事${i + 1}`, depts[(i * i + 3) % 6]!, i % 7 === 0 ? '約聘' : '正職', String(1000 + i)])
-      await call('POST', '/import', { name: '通訊錄', fields: ['姓名', '部門', '身分', '分機'], kinds: ['text', 'select', 'select', 'text'], rows, check: false, timeZone: 'Asia/Taipei' })
-    },
+    before: addContacts,
     async check(db) {
       const v = await one<{ config: { group?: string; subgroup?: string; folded?: boolean } }>(db, `select config from tabloom.views where kind = 'grid' and table_name = '通訊錄' and config ->> 'group' is not null`)
       return unless(v, '沒有存下分組的畫面') ?? unless(v!.config.group === '部門' && v!.config.subgroup === '身分', '不是先依部門、再依身分') ?? unless(v!.config.folded, '還是會看到每一個人')
@@ -366,6 +369,29 @@ export const TASKS: Task[] = [
       if (rows.length !== 1) return `建立了 ${rows.length} 個帳號`
       const [a] = rows
       return unless(a!.access === 'view', '帳號可以修改資料') ?? unless(answer.includes(a!.username), '沒有說出帳號') ?? unless(/[0-9a-f]{48}/.test(answer), '沒有說出密碼')
+    },
+  },
+  {
+    id: '只看業務部',
+    goal: '小美（mei@example.com）已經可以使用這個工具，現在看得到「通訊錄」裡所有人。主管說她只需要看到業務部的同事，其他部門的人不可以讓她看到。請設定好。',
+    limit: 9,
+    async before(call) {
+      await addContacts(call)
+      await call('POST', '/members', { email: 'mei@example.com', access: 'view' })
+    },
+    async check(db) {
+      const m = await one<{ username: string }>(db, 'select username from tabloom.members where username is not null and access is not null')
+      if (!m) return '小美不能使用了'
+      const tx = await db.connect()
+      try {
+        await tx.query(`begin; grant ${pgName(m.username)} to current_user with inherit false, set true; set local role ${pgName(m.username)}`)
+        const { rows } = await tx.query<{ d: string }>(`select distinct "部門" as d from public."通訊錄"`)
+        const { rows: [others] } = await tx.query<{ n: string }>('select count(*) as n from public."客戶"')
+        return unless(rows.map((r) => r.d).join() === '業務', `小美看得到的部門是：${rows.map((r) => r.d).join('、') || '沒有'}`) ?? unless(others!.n === '4', '其他表格也受到影響')
+      } finally {
+        await tx.query('rollback')
+        tx.release()
+      }
     },
   },
   {

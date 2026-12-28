@@ -5,7 +5,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { canArrange, MAX_CHANGES } from '../shared/types.ts'
-import type { Access, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, ImportResult, Me, NewRule, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import type { Access, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, ImportResult, Me, NewRule, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
@@ -15,6 +15,7 @@ import { explainConnectError, explainPgError, isPgError, UserError } from './err
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
+import { applyLimit, previewLimit } from './limits.ts'
 import { Meta } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import * as rows from './rows.ts'
@@ -307,7 +308,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const load = async (req: DbRequest) => {
     const { db } = req.params as DatabaseParams
     const { pool: target, schema } = await databases.connect(db, req.me!.id)
-    return { target, cat: await Catalog.load(target, schema, new Meta(pool, db)) }
+    return { target, cat: await Catalog.load(target, schema, new Meta(pool, db, req.me!.id)) }
   }
 
   /**
@@ -318,14 +319,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { db } = req.params as DatabaseParams
     const { pool: target, schema } = await databases.connect(db, req.me!.id)
     return transaction(pool, (settings) => transaction(target, async (tx) =>
-      run(tx, await Catalog.load(tx, schema, new Meta(settings, db)))))
+      run(tx, await Catalog.load(tx, schema, new Meta(settings, db, req.me!.id)))))
   }
 
   /** 只動資料、不動結構：不需要占用設定資料庫的交易。 */
   const write = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
     const { db } = req.params as DatabaseParams
     const { pool: target, schema } = await databases.connect(db, req.me!.id)
-    return transaction(target, async (tx) => run(tx, await Catalog.load(tx, schema, new Meta(pool, db))))
+    return transaction(target, async (tx) => run(tx, await Catalog.load(tx, schema, new Meta(pool, db, req.me!.id))))
   }
 
   const viewer = (req: DbRequest, clock?: Clock): rows.Viewer => {
@@ -351,6 +352,26 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       throw e
     }
   }
+
+  // ---- 每位同事看得到哪些資料 ----
+
+  const rowLimit = object({ match, filters }, ['match', 'filters'])
+  type LimitRequest = { Params: TableParams & { user: string }; Body: RowLimit }
+  app.post<LimitRequest>('/api/databases/:db/members/:user/limits/:table/preview', { schema: { body: rowLimit } }, async (req) => {
+    const { email } = await databases.managedMember(req.params.db, req.me!.id, req.params.user)
+    const { target, cat } = await load(req)
+    return previewLimit(target, cat, cat.table(req.params.table), req.body, email)
+  })
+
+  app.put<LimitRequest>('/api/databases/:db/members/:user/limits/:table', { schema: { body: rowLimit } }, async (req) => {
+    const member = await databases.managedMember(req.params.db, req.me!.id, req.params.user)
+    return change(req, async (tx, cat) => {
+      const table = cat.table(req.params.table)
+      await applyLimit(tx, cat, table, req.body, member)
+      await cat.meta.saveLimit(table.name, req.params.user, req.body)
+      return {}
+    })
+  })
 
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
     const { target, cat } = await load(req)

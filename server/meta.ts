@@ -1,11 +1,11 @@
-import { emptyConfig, type Arrangement, type FieldKind, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type FieldKind, type RowLimit, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 
-/** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
 const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
   ({ ...c, filters, ...(filters.length < c.filters.length && { remind: undefined }) })
 
+/** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
 export type SavedKind = 'longtext' | 'select' | 'multi' | 'person'
 
 /**
@@ -15,9 +15,11 @@ export type SavedKind = 'longtext' | 'select' | 'multi' | 'person'
 export class Meta {
   readonly #db: Db
   readonly #database: string
-  constructor(db: Db, database: string) {
+  readonly #user: string
+  constructor(db: Db, database: string, user: string) {
     this.#db = db
     this.#database = database
+    this.#user = user
   }
 
   async fields() {
@@ -39,6 +41,27 @@ export class Meta {
     return rows.map((r) => r.email)
   }
 
+  /** 這張表限制了哪些同事。 */
+  async limits(table: string) {
+    const { rows } = await this.#db.query<{ user: string; email: string; username: string; limit: RowLimit }>(
+      `select l.user_id::text as user, u.email, m.username, l.config as limit
+         from tabloom.limits l join tabloom.members m using (database_id, user_id) join tabloom.users u on u.id = l.user_id
+        where l.database_id = $1 and l.table_name = $2 and m.access is not null and m.username is not null order by u.email`, [this.#database, table])
+    return rows
+  }
+
+  /** 目前這個人在各張表的限制。 */
+  async myLimits() {
+    const { rows } = await this.#db.query<{ table: string; limit: RowLimit }>(
+      'select table_name as table, config as limit from tabloom.limits where database_id = $1 and user_id = $2', [this.#database, this.#user])
+    return new Map(rows.map((r) => [r.table, r.limit]))
+  }
+
+  async saveLimit(table: string, user: string, limit: RowLimit) {
+    await this.#db.query('delete from tabloom.limits where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])
+    if (limit.filters.length) await this.#db.query('insert into tabloom.limits values ($1, $2, $3, $4)', [this.#database, user, table, limit])
+  }
+
   async views(table?: string) {
     const { rows } = await this.#db.query<Omit<View, 'kind'> & { kind: ViewKind | 'base'; table_name: string }>(
       `select id::text, table_name, kind, name, config from tabloom.views v
@@ -55,14 +78,14 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views']) {
+    for (const t of ['fields', 'views', 'limits']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
   }
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views']) {
+    for (const t of ['fields', 'views', 'limits']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
   }
@@ -86,6 +109,8 @@ export class Meta {
       totals: keys(c.totals),
       form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
     }))
+    // 用到這個欄位的限制要先移除才能刪除欄位，所以這裡只會是改名。
+    for (const { user, limit } of to === null ? [] : await this.limits(table)) await this.saveLimit(table, user, { ...limit, filters: swap(limit.filters) })
   }
 
   /** 換了類型之後，舊的篩選條件多半不再適用，直接移除。 */

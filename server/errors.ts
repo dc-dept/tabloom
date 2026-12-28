@@ -7,7 +7,7 @@ export class UserError extends Error {
   }
 }
 
-export interface PgError { code: string; column?: string; constraint?: string; detail?: string; message: string }
+export interface PgError { code: string; column?: string; constraint?: string; detail?: string; message: string; routine?: string }
 
 export const isPgError = (e: unknown): e is PgError =>
   e instanceof Error && 'code' in e && typeof e.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code)
@@ -29,7 +29,9 @@ export function explainPgError(e: unknown): UserError | null {
     case '42701': return new UserError('這張表已經有同名的欄位。', 409)
     case '2BP01': return new UserError('資料庫裡還有其他物件依賴它，無法刪除。', 409)
     case '0A000': return new UserError(`PostgreSQL 不允許這個變更：${e.message}`, 409)
-    case '42501': return new UserError('目前的資料庫帳號沒有權限執行這個動作。', 403)
+    case '42501': return e.routine === 'ExecWithCheckOptions'
+      ? new UserError('這筆資料會超出管理者開放給你的範圍，所以不能存。', 403)
+      : new UserError('目前的資料庫帳號沒有權限執行這個動作。', 403)
     case '57014': return new UserError('查詢花太久時間，已經停止。請縮小篩選範圍再試。', 503)
     default: return null
   }

@@ -1,10 +1,9 @@
 import { useState } from 'react'
-import { canGroup, OPS, opNeedsValue, type ChangeResult, type Field, type Filter, type FilterOp, type ViewConfig } from '../../shared/types.ts'
-import { KIND_ICON, opLabel } from './format.ts'
+import { canGroup, type ChangeResult, type Field, type ViewConfig } from '../../shared/types.ts'
+import { FieldChoices, Filters } from './Filters.tsx'
 import type { History } from './history.ts'
 import type { Layout } from './layout.ts'
 import { Popover } from './ui.tsx'
-import { ValueInput } from './ValueInput.tsx'
 
 interface Props {
   fields: Field[]
@@ -32,8 +31,6 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
   const { filters, sorts, hidden } = config
   const byName = (name: string) => fields.find((f) => f.name === name)!
   const set = (patch: Partial<ViewConfig>) => onConfig({ ...config, ...patch })
-  const setFilter = (i: number, f: Filter) => set({ filters: filters.with(i, f) })
-  const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS[field.kind][0]! })
   const unsorted = listed.filter((f) => !sorts.some((s) => s.field === f.name))
 
   const button = (key: 'filter' | 'sort' | 'group' | 'hide', text: string, n: number) => (
@@ -54,35 +51,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
         {button('filter', '篩選', filters.length)}
         {open === 'filter' && (
           <Popover onClose={close} className="wide">
-            {filters.length > 1 && (
-              <label className="match">符合
-                <select value={config.match} onChange={(e) => set({ match: e.target.value as 'all' | 'any' })}>
-                  <option value="all">所有條件</option>
-                  <option value="any">任一條件</option>
-                </select>
-              </label>
-            )}
-            {filters.length === 0 && <FieldChoices text="只看符合條件的資料。依哪個欄位？" fields={listed} onPick={(f) => set({ filters: [newFilter(f)] })} />}
-            {filters.map((f, i) => {
-              const field = byName(f.field)
-              return (
-                <div className="condition" key={i}>
-                  <select aria-label="欄位" value={f.field} onChange={(e) => setFilter(i, newFilter(byName(e.target.value)))}>
-                    {listed.map((x) => <option key={x.name}>{x.name}</option>)}
-                  </select>
-                  <select aria-label="條件" value={f.op} onChange={(e) => setFilter(i, changeOp(f, e.target.value as FilterOp))}>
-                    {OPS[field.kind].map((op) => <option key={op} value={op}>{opLabel(op, field.kind)}</option>)}
-                  </select>
-                  {opNeedsValue(f.op) ? (
-                    // 連結是用名稱篩選，所以輸入文字就好。
-                    <ValueInput field={f.op === 'within' ? { ...field, kind: 'number' } : field.kind === 'link' || field.kind === 'longtext' ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
-                      value={f.value ?? ''} onChange={(v) => setFilter(i, { ...f, value: v === null ? '' : String(v) })} />
-                  ) : <span />}
-                  <button className="icon" aria-label="移除條件" onClick={() => set({ filters: filters.toSpliced(i, 1) })}>✕</button>
-                </div>
-              )
-            })}
-            {filters.length > 0 && <button className="link" onClick={() => set({ filters: [...filters, newFilter(listed[0]!)] })}>＋ 再加一個條件</button>}
+            <Filters text="只看符合條件的資料。依哪個欄位？" fields={listed} value={config} onChange={({ match, filters }) => set({ match, filters })} />
           </Popover>
         )}
       </div>
@@ -155,22 +124,5 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
       </div>
       <input type="search" className="search" placeholder="搜尋這張表" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
     </div>
-  )
-}
-
-/** 天數和日期不能互用，換條件時重新開始。 */
-const changeOp = (f: Filter, op: FilterOp): Filter =>
-  op === 'within' ? { ...f, op, value: '7' } : f.op === 'within' ? { field: f.field, op } : { ...f, op }
-
-function FieldChoices({ text, fields, onPick }: { text: string; fields: Field[]; onPick: (field: Field) => void }) {
-  return (
-    <>
-      <p className="hint">{text}</p>
-      <div className="field-choices">
-        {fields.map((f) => (
-          <button key={f.name} onClick={() => onPick(f)}><span className="kind" data-kind={f.kind} aria-hidden>{KIND_ICON[f.kind]}</span> {f.name}</button>
-        ))}
-      </div>
-    </>
   )
 }

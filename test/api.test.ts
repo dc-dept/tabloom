@@ -284,7 +284,7 @@ test('邀請同事時自動建立資料庫帳號，並限制成可以看或可�
   const { members, canCreateAccounts } = await ok('GET', url('members'))
   expect(canCreateAccounts).toBe(true)
   const { userId, ...member } = members.find((m: { email: string }) => m.email === 'amy@example.com')
-  expect(member).toEqual({ email: 'amy@example.com', owner: false, connected: true, access: 'view', pending: false })
+  expect(member).toEqual({ email: 'amy@example.com', owner: false, connected: true, access: 'view', pending: false, limits: [] })
   expect((await send('PUT', url('credentials'), { username, password }, amy)).status).toBe(409)
   expect((await send('PATCH', url('members', userId), { access: 'edit' }, amy)).status).toBe(403)
 
@@ -378,6 +378,85 @@ test('給其他程式的帳號直接連線，只能讀或也能修改，密碼�
   const last = await ok('POST', `/api/databases/${second.id}/accounts`, { name: '同步', access: 'edit' })
   expect(await ok('DELETE', `/api/databases/${second.id}`)).toEqual({ leftover: [] })
   expect(await exists(last.connection.username)).toBe(false)
+})
+
+test('替同事設定看得到哪些資料，由 PostgreSQL 執行', async () => {
+  const amy = await signUp('amy@example.com'), ben = await signUp('ben@example.com')
+  await ok('POST', url('members'), { email: 'amy@example.com', access: 'edit' })
+  await ok('POST', url('members'), { email: 'ben@example.com', access: 'view' })
+  const { members } = await ok('GET', url('members'))
+  const idOf = (email: string) => members.find((m: { email: string }) => m.email === email).userId as string
+  await table('窗口', { name: '電話', kind: 'text' })
+  const 甲 = await add('窗口', { 名稱: '甲' })
+  await table('名冊', { name: '部門', kind: 'select', options: ['業務', "人事's\\\\"] }, { name: '負責人', kind: 'person' }, { name: '薪資', kind: 'number' }, { name: '窗口', kind: 'link', linkTable: '窗口' })
+  const a = await add('名冊', { 名稱: 'a', 部門: '業務', 薪資: '1', 窗口: 甲.id })
+  const b = await add('名冊', { 名稱: 'b', 部門: "人事's\\\\", 負責人: 'amy@example.com', 薪資: '2', 窗口: 甲.id })
+  await add('名冊', { 名稱: 'c', 薪資: '3' })
+  const limits = (who: string, t = '名冊') => url('members', idOf(who), 'limits', t)
+  const sales = { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] }
+  const seen = async (cookie: string) => names(await ok<RowPage>('POST', url('tables', '名冊', 'query'), all, cookie))
+  const secured = async () => (await pool.query(`select relrowsecurity as on, (select count(*)::int from pg_policy where polrelid = c.oid) as n from pg_class c where oid = '${SCHEMA}."名冊"'::regclass`)).rows[0]
+
+  expect(await ok('POST', limits('amy@example.com') + '/preview', sales)).toEqual({ total: 3, visible: 1 })
+  expect(await secured()).toEqual({ on: false, n: 0 })
+  await ok('PUT', limits('amy@example.com'), sales)
+  expect(await seen(amy)).toEqual(['a'])
+  // 其他同事與管理者不受影響。
+  expect(await seen(ben)).toEqual(['a', 'b', 'c'])
+  expect(names(await query('名冊'))).toEqual(['a', 'b', 'c'])
+  expect((await tables(amy)).find((t) => t.name === '名冊')!.limit).toEqual(sales)
+  expect((await tables(ben)).find((t) => t.name === '名冊')!.limit).toBeUndefined()
+  // 看不到的資料，紀錄、修改與連到的清單也看不到。
+  expect((await send('GET', url('tables', '名冊', 'rows', b.id!, 'history'), undefined, amy)).status).toBe(404)
+  expect((await send('POST', url('tables', '名冊', 'changes'), { update: [{ id: b.id!, values: { 名稱: 'x' } }] }, amy)).status).toBe(404)
+  // 改成自己看不到的內容會被擋下；新增時沒填的部門自動帶入。
+  const moved = await send('POST', url('tables', '名冊', 'changes'), { update: [{ id: a.id!, values: { 部門: null } }] }, amy)
+  expect([moved.status, moved.body.error]).toEqual([403, expect.stringContaining('範圍')])
+  expect((await ok<Row>('POST', url('tables', '名冊', 'rows'), { values: { 名稱: 'd' } }, amy)).values['部門']).toBe('業務')
+  // 刪除連結對象時，看不到的資料沒辦法接回去，所以不能說可以復原。
+  expect((await tables(amy)).find((t) => t.name === '窗口')!.restorable).toBe(false)
+  expect((await meta('窗口')).restorable).toBe(true)
+
+  // 只有管理者能設定。
+  expect((await send('PUT', limits('amy@example.com'), { match: 'all', filters: [] }, amy)).status).toBe(403)
+  expect((await send('POST', limits('ben@example.com') + '/preview', sales, amy)).status).toBe(403)
+  // 沒填完、每天會變的條件不能用。
+  for (const filters of [[{ field: '部門', op: 'is' }], [{ field: '薪資', op: 'gt', value: '' }]]) expect((await send('PUT', limits('amy@example.com'), { match: 'any', filters })).status).toBe(400)
+
+  // 選項、欄位與表格改名後仍然有效；用到的欄位不能刪除或換類型。
+  await ok('PATCH', url('tables', '名冊', 'fields', '部門'), { name: '單位', options: [{ name: '營業', was: '業務' }, { name: "人事's\\\\", was: "人事's\\\\" }] })
+  expect(await seen(amy)).toEqual(['a', 'd'])
+  expect((await send('DELETE', url('tables', '名冊', 'fields', '單位'))).body.error).toContain('amy@example.com')
+  expect((await send('PATCH', url('tables', '名冊', 'fields', '單位'), { kind: 'text' })).status).toBe(409)
+  await ok('PATCH', url('tables', '名冊'), { name: '通訊錄' })
+  expect((await tables(amy)).find((t) => t.name === '通訊錄')!.limit).toEqual({ match: 'all', filters: [{ field: '單位', op: 'is', value: '營業' }] })
+  await ok('PATCH', url('tables', '通訊錄'), { name: '名冊' })
+
+  // 特殊字元、是這位同事、連結的名稱。
+  const only = async (...filters: object[]) => { await ok('PUT', limits('amy@example.com'), { match: 'any', filters }); return seen(amy) }
+  expect(await only({ field: '單位', op: 'is', value: "人事's\\\\" })).toEqual(['b'])
+  expect(await only({ field: '負責人', op: 'isMe' }, { field: '薪資', op: 'gte', value: '3' })).toEqual(['b', 'c'])
+  expect(await only({ field: '窗口', op: 'contains', value: '甲' })).toEqual(['a', 'b'])
+  expect((await send('PUT', limits('amy@example.com'), { match: 'all', filters: [{ field: '薪資', op: 'is', value: 'x' }] })).status).toBe(400)
+  expect(await seen(amy)).toEqual(['a', 'b'])
+  // 改變可以看、可以改之後，限制仍然在。
+  await ok('PATCH', url('members', idOf('amy@example.com')), { access: 'view' })
+  expect(await seen(amy)).toEqual(['a', 'b'])
+
+  await ok('PUT', limits('ben@example.com'), { match: 'all', filters: [{ field: '薪資', op: 'lt', value: '2' }] })
+  expect(await seen(ben)).toEqual(['a'])
+  expect(await secured()).toEqual({ on: true, n: 3 })
+  // 有人在外面移除規則時，要看得出來已經失效。
+  await pool.query(`alter table ${SCHEMA}."名冊" disable row level security`)
+  expect((await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'ben@example.com').limits).toMatchObject([{ table: '名冊', active: false }])
+  await pool.query(`alter table ${SCHEMA}."名冊" enable row level security`)
+
+  // 最後一個限制移除後，表格恢復原狀。
+  await ok('DELETE', url('members', idOf('amy@example.com')))
+  expect(await secured()).toEqual({ on: true, n: 2 })
+  await ok('PUT', limits('ben@example.com'), { match: 'all', filters: [] })
+  expect(await seen(ben)).toEqual(['a', 'b', 'c', 'd'])
+  expect(await secured()).toEqual({ on: false, n: 0 })
 })
 
 test('資料庫帳號不能建立角色時，說明原因並改用對方自己的帳號', async () => {

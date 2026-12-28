@@ -104,7 +104,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
                 <Popover onClose={closeMenu} className="menu">
                   <button onClick={() => choose('add')}>加入另一個資料庫</button>
                   {ready && !database.access && <button onClick={() => choose('credentials')}>更換我的資料庫帳號</button>}
-                  {database.owner && <button onClick={() => choose('members')}>邀請與管理同事</button>}
+                  {database.owner && <button onClick={() => choose('members')}>邀請同事、設定權限</button>}
                   {database.owner && <button onClick={() => choose('accounts')}>給其他程式或 AI 使用</button>}
                   {database.owner && <button onClick={() => choose('rename')}>重新命名</button>}
                   <button className="danger-text" onClick={() => choose('remove')}>{database.owner ? '移除連線' : '離開這個資料庫'}</button>
@@ -123,7 +123,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(null)}>＋ 貼上資料</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
-          {ready && database?.owner && <button className="link" onClick={() => setModal('members')}>＋ 邀請同事</button>}
+          {ready && database?.owner && <button className="link" onClick={() => setModal('members')}>＋ 邀請同事、設定權限</button>}
           <div className="account">
             <span className="ellipsis hint" title={me.email}>{me.email}</span>
             {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
@@ -180,7 +180,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         </main>
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
-        {modal === 'members' && <MembersDialog database={database!} me={me} company={company} onClose={close} />}
+        {modal === 'members' && <MembersDialog tables={current?.tables ?? []} database={database!} me={me} company={company} onClose={close} />}
         {modal === 'accounts' && <AccountsDialog database={database!} onClose={close} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>

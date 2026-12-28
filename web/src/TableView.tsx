@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { canArrange, canGroup, emptyConfig, type Arrangement, type CellValue, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
+import { canArrange, canGroup, emptyConfig, opNeedsValue, type Arrangement, type CellValue, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
-import { rowTitle } from './format.ts'
+import { opLabel, rowTitle } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { Grid } from './Grid.tsx'
 import { arrivalAt, clearArrival, useHistory } from './history.ts'
@@ -44,6 +44,12 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
 }
 
 const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.every((k, i) => k === b[i])
+
+/** 自己看得到的範圍，用一句話說明。 */
+const limitText = ({ limit, fields }: Table) => limit!.filters.map((f) => {
+  const field = fields.find((x) => x.name === f.field)
+  return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
+}).join(limit!.match === 'any' ? '，或 ' : '，而且 ')
 
 type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
@@ -382,7 +388,7 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
           <span className="selected-rows" role="status">已選取 {checked.size} 筆
             <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
-        ) : page && <span>共 {total.toLocaleString()} 筆</span>}
+        ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
         {!layout && table.can.insert && (needsForm || !lastPage) && (
           <button className="link" onClick={() => (needsForm ? setPanel({ row: null }) : setOffset(Math.floor(items / PAGE) * PAGE))}>＋ 新增一筆</button>
         )}
