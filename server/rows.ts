@@ -40,7 +40,7 @@ const linkNames = (cat: Catalog, table: Table, f: Field, row: string, separator:
   linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => `coalesce(nullif(replace(${labelOf(cat.table(f.linkTable!), 'l')}, E'\\n', ' '), ''), '#' || ${id})`, separator)
 
 /** source 的資料（在 SQL 裡叫 alias）有沒有用這個欄位連到 id。 */
-const linksTo = (cat: Catalog, source: Table, link: Field, alias: string, id: string) => (link.via
+export const linksTo = (cat: Catalog, source: Table, link: Field, alias: string, id: string) => (link.via
   ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${id})`
   : `${alias}.${quote(link.name)} = ${id}`)
 
@@ -161,7 +161,10 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
     case 'contains': return textMatches(cat, table, f, row, (sql) => hasText(sql, value, params))
     case 'notContains': return `not coalesce(${textMatches(cat, table, f, row, (sql) => hasText(sql, value, params))}, false)`
     case 'is': return f.kind === 'link' ? textMatches(cat, table, f, row, (sql) => `${sql} = ${param()}`) : `${typedCol} = ${param()}`
-    case 'oneOf': return `${col}::text = any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*'))`
+    case 'oneOf': {
+      const listed = () => `any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*'))`
+      return f.kind === 'link' ? textMatches(cat, table, f, row, (sql) => `${sql} = ${listed()}`) : `${col}::text = ${listed()}`
+    }
     case 'isNot': return f.kind === 'link' ? `not coalesce(${textMatches(cat, table, f, row, (sql) => `${sql} = ${param()}`)}, false)` : `${typedCol} is distinct from ${param()}`
     case 'gt': return `${col} > ${param()}`
     case 'gte': return `${col} >= ${param()}`
@@ -183,7 +186,7 @@ function sortExpr(cat: Catalog, table: Table, f: Field, params: Params) {
 const direction = (desc = false) => `${desc ? 'desc' : 'asc'} nulls last`
 
 /** 分組的依據。沒勾選和沒填、空字串和沒填，看起來一樣就算同一組。 */
-function groupKey(cat: Catalog, table: Table, f: Field) {
+export function groupKey(cat: Catalog, table: Table, f: Field) {
   const col = valueExpr(cat, table, f)
   return f.kind === 'checkbox' ? `coalesce(${col}, false)::text` : `nullif(${col}::text, '')`
 }
@@ -245,6 +248,8 @@ export interface RowQuery {
   within?: Filter[]
   /** 圖上某一塊的資料。 */
   picks?: ChartPick[]
+  /** 其他模組組好的條件，例如「問問看」跨表的條件；資料在 SQL 裡叫 r。 */
+  also?: (params: Params) => string[]
   group?: string
   subgroup?: string
   folded?: boolean
@@ -263,6 +268,7 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   const conditions = q.filters.map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   const where = (q.within ?? []).map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   for (const p of q.picks ?? []) where.push(`${chartKey(cat, table, cat.field(table, p.field), p.every, params, viewer)} is not distinct from ${params.add(p.key)}`)
+  where.push(...(q.also?.(params) ?? []))
   if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
   const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
   for (const term of searchTerms(q.search)) {
@@ -389,18 +395,18 @@ async function listGroups(db: Db, cat: Catalog, table: Table, q: RowQuery, viewe
 }
 
 /** 圖表分組的依據；日期換成那一段時間的第一天。 */
-function chartKey(cat: Catalog, table: Table, f: Field, every: Every | undefined, params: Params, viewer: Viewer) {
+export function chartKey(cat: Catalog, table: Table, f: Field, every: Every | 'quarter' | undefined, params: Params, viewer: Viewer) {
   if (!canChart(f.kind)) throw new UserError(`「${f.name}」不能用來分組。`)
   if (f.kind !== 'date' && f.kind !== 'datetime') return groupKey(cat, table, f)
   const col = valueExpr(cat, table, f)
   const day = f.kind === 'date' ? `${col}::timestamp` : `${col} at time zone ${params.add(viewer.clock?.timeZone ?? 'UTC')}`
   return `date_trunc('${every && EVERY.has(every) ? every : 'day'}', ${day})::date::text`
 }
-const EVERY = new Set<Every>(['day', 'week', 'month', 'year'])
+const EVERY = new Set<Every | 'quarter'>(['day', 'week', 'month', 'quarter', 'year'])
 /** 一張圖最多幾組；再多也看不清楚。 */
 const MAX_KEYS = 200
 
-export type ChartQuery = Omit<Selection, 'group' | 'subgroup' | 'within' | 'picks'> & { by: string; chart: Omit<ChartConfig, 'shape'> }
+export type ChartQuery = Omit<Selection, 'group' | 'subgroup' | 'picks'> & { by: string; chart: Omit<ChartConfig, 'shape'> }
 
 /** 每一組有幾筆，或某個欄位的加總、平均。 */
 export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, viewer: Viewer): Promise<ChartData> {
@@ -410,32 +416,38 @@ export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, v
   if (split && !canGroup(split.kind)) throw new UserError(`「${split.name}」不能用來分組。`)
   const measured = total && cat.field(table, total.field)
   if (measured && !canChartTotal(measured)) throw new UserError(`「${measured.name}」不是數字，不能${total.op === 'sum' ? '加總' : '計算'}。`)
-  const { params, from } = selection(cat, table, { match: q.match, filters: q.filters, sorts: [], search: q.search }, viewer)
+  const { params, from } = selection(cat, table, { match: q.match, filters: q.filters, within: q.within, sorts: [], search: q.search }, viewer)
   const dated = by.kind === 'date' || by.kind === 'datetime'
   const key = chartKey(cat, table, by, every, params, viewer)
   const part = (name: string, f: Field, sql: string) =>
-    `${sql} as ${name}, ${f.kind === 'link' ? valueExpr(cat, table, f) : 'null::text'} as ${name}_id, ${dated && f === by || f.kind === 'link' ? 'null::text' : ownOrder(cat, table, f, params)} as ${name}_order`
+    `${sql} as ${name}, any_value(${f.kind === 'link' ? valueExpr(cat, table, f) : 'null::text'}) as ${name}_id, any_value(${dated && f === by || f.kind === 'link' ? 'null::text' : ownOrder(cat, table, f, params)}) as ${name}_order`
   const named = (name: string, f: Field | null) => (f?.kind === 'link' ? linkedName(cat, f, `any_value(${name}_id)`) : 'null::text')
   const placed = (name: string, f: Field | null) => (f?.kind === 'link' ? named(name, f) : `any_value(${name}_order)`)
-  const amount = measured ? `trim_scale(${total.op === 'avg' ? 'round(avg(v), 2)' : `${total.op}(v)`})::text` : 'null'
+  const op = total?.op === 'avg' ? 'sum' : total?.op
+  /** 把幾格合起來的數字；平均要用總和除以筆數，不能再平均一次。 */
+  const merged = total?.op === 'avg' ? 'sum(v) / nullif(sum(filled), 0)' : `${op}(v)`
+  const amount = measured ? `trim_scale(${total.op === 'avg' ? 'round(v / nullif(filled, 0), 2)' : 'v'})::text` : 'null'
+  const number = measured && `(${valueExpr(cat, table, measured)})::numeric`
   // 有自己順序的欄位照順序排，其他的由大到小；空白的放最後。
   const ordered = dated || ['select', 'number', 'checkbox'].includes(by.kind)
   const { rows } = await db.query<any[]>({
     text: `
       with found as materialized (
+        -- 讀的時候就合計成一格一格，後面只需要處理幾十列。
         select ${part('k', by, key)}, ${split ? part('s', split, groupKey(cat, table, split)) : 'null::text as s, null::text as s_id, null::text as s_order'},
-               ${measured ? `(${valueExpr(cat, table, measured)})::numeric` : 'null::numeric'} as v ${from}
+               count(*) as n, ${measured ? `${op}(${number}) as v, count(${number}) as filled` : 'null::numeric as v, 0 as filled'} ${from} group by 1, 4
       ), keys as (
-        select k, ${named('k', by)} as label, ${placed('k', by)} as o, count(*) as n, ${measured ? `${total.op}(v)` : 'count(*)'} as size from found group by k
+        select k, ${named('k', by)} as label, ${placed('k', by)} as o, sum(n) as n, ${measured ? merged : 'sum(n)'} as size from found group by k
       ), top as (
         select *, row_number() over (order by k is null, ${ordered ? 'o nulls last, ' : 'size desc nulls last, '}k ${dated ? 'desc' : ''}) as i, count(*) over () as groups, sum(n) over () as total from keys
       ), splits as (
         select s, ${named('s', split)} as label, row_number() over (order by s is null, ${placed('s', split)} nulls last, s) as i from found group by s
       ), cells as (
-        select k, s, count(*)::int as n, ${amount} as amount from found group by k, s
+        select k, s, n::int, ${amount} as amount from found
       )
       select t.i::int, t.k, t.label, t.groups::int, t.total::int, s.i::int, s.s, s.label, c.n, c.amount
-        from cells c join top t on t.k is not distinct from c.k join splits s on s.s is not distinct from c.s
+        -- 分組的依據不會是空字串，所以用它代表沒填；is not distinct from 不能用雜湊比對，種類多時很慢。
+        from cells c join top t on coalesce(t.k, '') = coalesce(c.k, '') join splits s on coalesce(s.s, '') = coalesce(c.s, '')
        where t.i <= ${MAX_KEYS} order by t.i, s.i`,
     values: params.values, rowMode: 'array',
   })
@@ -450,6 +462,44 @@ export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, v
   const cells = rows.map((r) => ({ key: place(keys, r[0], r[1], r[2]), split: place(splits, r[5], r[6], r[7]), count: r[8], value: r[9] }))
   const plain = ({ key, label }: ChartKey) => ({ key, label })
   return { keys: keys.map(plain), splits: splits.map(plain), cells, groups: rows[0]?.[3] ?? 0, total: rows[0]?.[4] ?? 0 }
+}
+
+/** 不看大小寫、空白與標點時，這一欄有哪些內容含有這段字。 */
+export async function similarValues(db: Db, cat: Catalog, table: Table, name: string, value: string): Promise<string[]> {
+  const plain = (sql: string) => `regexp_replace(lower(${sql}), '[[:space:][:punct:]]+', '', 'g')`
+  const { rows } = await db.query<{ v: string }>(
+    `select distinct v from (select ${textExpr(cat, table, cat.field(table, name))} as v from ${cat.ref(table)} r) x where ${plain('$1::text')} <> '' and strpos(${plain('v')}, ${plain('$1::text')}) > 0 order by v limit 5`, [value])
+  return rows.map((r) => r.v)
+}
+
+/**
+ * 每一組有幾筆與各種合計，給 AI 助理與其他系統用；by 是 null 時全部算成一組。
+ * 日期由早到晚，其他依第一個合計（沒有就是筆數）由大到小；空白的放最後。
+ */
+export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }) {
+  const viewer = { email: '' }
+  const { params, from } = selection(cat, table, q, viewer)
+  const measures = q.totals.map((t) => totalSql(cat, table, cat.field(table, t.field), t.op))
+  const cells = measures.map((m) => `, ${m}`).join('')
+  if (q.by === null) {
+    const { rows: [all] } = await db.query<(string | null)[]>({ text: `select count(*)::text${cells} ${from}`, values: params.values, rowMode: 'array' })
+    return { total: Number(all![0]), count: 1, groups: [{ key: null, count: Number(all![0]), cells: all!.slice(1) }] }
+  }
+  const by = cat.field(table, q.by)
+  const key = chartKey(cat, table, by, q.every, params, viewer)
+  const [first] = q.totals
+  // 合計轉成文字才不會失真，排序則要用原本的大小。
+  const type = first && (['min', 'max'].includes(first.op) && cat.field(table, first.field).kind !== 'number' ? 'timestamptz' : 'numeric')
+  const dated = by.kind === 'date' || by.kind === 'datetime'
+  const { rows } = await db.query<(string | null)[]>({
+    text: `with found as (
+        select ${by.kind === 'link' ? `any_value(${textExpr(cat, table, by)})` : 'null'} as label, ${key} as k, count(*) as n, ${first ? `(${measures[0]})::${type}` : 'count(*)'} as size, array[${measures.join(', ')}]::text[] as cells ${from} group by 2
+      )
+      select ${by.kind === 'link' ? 'label' : 'k'}, n::text, (sum(n) over ())::text, (count(*) over ())::text, to_json(cells)::text from found
+       order by k is null, ${dated ? '' : `size ${direction(!q.asc)}, `}k ${direction(dated && q.asc === false)} limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
+    values: params.values, rowMode: 'array',
+  })
+  return { total: Number(rows[0]?.[2] ?? 0), count: Number(rows[0]?.[3] ?? 0), groups: rows.map((r) => ({ key: r[0]!, count: Number(r[1]), cells: JSON.parse(r[4]!) as (string | null)[] })) }
 }
 
 /** 各個提醒目前有幾筆；讀不到的欄位或已經不適用的條件就略過那個提醒。 */
@@ -469,7 +519,7 @@ export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Prom
   return result
 }
 
-/** 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行。 */
+/** 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行；內容由資料庫存好後就提交，不會一直占著表格。 */
 export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }, viewer: Viewer) {
   const fields = q.fields.map((name) => cat.field(table, name))
   if (!fields.length) throw new UserError('請至少顯示一個欄位再匯出。')
@@ -478,7 +528,8 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
     if (f.kind === 'datetime') return `to_char(${valueExpr(cat, table, f)}, 'YYYY-MM-DD HH24:MI:SS')`
     return f.kind === 'checkbox' ? `upper(${valueExpr(cat, table, f)}::text)` : textExpr(cat, table, f)
   })
-  await tx.query(`declare export no scroll cursor for select ${columns.join(', ')} ${from} ${orderBy()}`, params.values)
+  await tx.query(`declare export no scroll cursor with hold for select ${columns.join(', ')} ${from} ${orderBy()}`, params.values)
+  await tx.query('commit')
   const isText = fields.map((f) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))
   // BOM 讓 Excel 正確辨認中文。
   let chunk = '\uFEFF' + csvLine(fields.map((f) => f.name), fields.map(() => true))
@@ -486,9 +537,10 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
     const { rows } = await tx.query<(string | null)[]>({ text: 'fetch 1000 from export', rowMode: 'array' })
     for (const row of rows) chunk += csvLine(row, isText)
     yield chunk
-    if (rows.length < 1000) return
+    if (rows.length < 1000) break
     chunk = ''
   }
+  await tx.query('close export')
 }
 
 function writable(table: Table): string {
@@ -507,11 +559,11 @@ export async function getRow(db: Db, cat: Catalog, table: Table, id: string, loc
 }
 
 /** 依編號讀取多筆，順序和 ids 相同。 */
-export async function getRows(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<Row[]> {
+export async function getRows(db: Db, cat: Catalog, table: Table, ids: string[], lock = false): Promise<Row[]> {
   const pk = writable(table)
   const list = selectList(cat, table)
   const { rows } = await db.query({
-    text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = any($1::text[]::${cat.field(table, pk).pgType}[])`, values: [ids], rowMode: 'array',
+    text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = any($1::text[]::${cat.field(table, pk).pgType}[]) ${lock ? `order by r.${quote(pk)} for update of r` : ''}`, values: [ids], rowMode: 'array',
   })
   const found = new Map(rows.map(list.toRow).map((r) => [r.id, r]))
   return ids.flatMap((id) => found.get(id) ?? [])
@@ -602,7 +654,8 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
   return getRow(db, cat, table, rows[0]!.id)
 }
 
-export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<Row> {
+/** 寫入一筆，回傳寫入後的編號。 */
+export async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<string> {
   const pk = writable(table)
   const cells = prepare(cat, table, values)
   checkDeciding(cat, table, values)
@@ -610,7 +663,7 @@ export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, 
   if (!cells.length) {
     if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
     await saveLinks(db, cat, table, id, values)
-    return getRow(db, cat, table, id)
+    return id
   }
   const { rows } = await db.query<{ id: string }>(
     `update ${cat.ref(table)} set ${cells.map((c, i) => `${c.column} = ${c.param(i + 2)}`).join(', ')}
@@ -618,7 +671,11 @@ export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, 
     [id, ...cells.map((c) => c.value)])
   if (!rows[0]) throw new UserError('這筆資料已經被刪除。', 404)
   await saveLinks(db, cat, table, rows[0].id, values)
-  return getRow(db, cat, table, rows[0].id)
+  return rows[0].id
+}
+
+export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<Row> {
+  return getRow(db, cat, table, await writeRow(db, cat, table, id, values))
 }
 
 /** 連結欄位的候選資料。 */

@@ -14,7 +14,7 @@ import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { getRecord, listTables, openApi, queryTable, queryInput, type DataQuery, type Reader } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
-import { transaction } from './db.ts'
+import { restructure, transaction } from './db.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { RowHistory, type Entry } from './history.ts'
@@ -57,13 +57,24 @@ const arrangement = {
 }
 const every = { type: 'string', enum: ['day', 'week', 'month', 'year'] }
 const chartParts = { total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']), split: name, every }
+// 「問問看」的查詢；欄位與條件在 askRun.ts 檢查。null 會被轉成預設值，所以要明白允許。
+const askFilters = list(object({ field: name, op: name, value: str, link: name, to: name, from: name, than: object({ field: name, link: name }, ['field']) }, ['field', 'op']))
+const maybe = <T extends { type: string }>(schema: T) => ({ ...schema, nullable: true })
+const askPlan = object({
+  match, filters: askFilters, sorts: list(object({ field: name, desc: { type: 'boolean' }, to: name, times: name }, ['field', 'desc'])), take: maybe({ type: 'integer', minimum: 1, maximum: 500 }),
+  calc: maybe(object({
+    op: { type: 'string', enum: ['count', 'distinct', 'spread', 'sum', 'avg', 'min', 'max'] }, field: name, to: name, per: name, copies: { type: 'number', minimum: 0.01, maximum: 1000000 }, days: { type: 'string', enum: ['since', 'until'] }, times: object({ field: name, link: name }, ['field']), share: askFilters,
+    by: object({ field: name, link: name, every: { type: 'string', enum: [...every.enum, 'quarter'] } }, ['field']), top: object({ desc: { type: 'boolean' }, n: { type: 'integer', minimum: 1, maximum: 500 } }, ['desc', 'n']),
+  }, ['op'])),
+  versus: maybe(object({ sides: list(object({ label: str, filters: askFilters }, ['label', 'filters']), 20), desc: { type: 'boolean' } }, ['sides', 'desc'])),
+}, ['match', 'filters', 'sorts', 'take', 'calc', 'versus'])
 const color = { type: 'integer', minimum: 0, maximum: COLORS.length - 1 }
 const look = object({
   style: { type: 'string', enum: ['plain', 'percent', 'ratio', 'bar', 'stars', 'weekday', 'roc'] }, decimals: { type: 'integer', minimum: 0, maximum: 6 },
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
 const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: name }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie'] }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const rowValues = object({ values }, ['values'])
@@ -93,6 +104,8 @@ interface RowParams extends TableParams { id: string }
 
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
+/** 下載時對方多久沒有繼續收就中斷。 */
+const STALLED = 60_000
 
 const explainError = (e: unknown) => (e instanceof UserError ? e : explainConnectError(e) ?? explainPgError(e))
 
@@ -150,7 +163,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const secure = protocol === 'https:'
 
   // 不自動轉型，否則空字串或數字會在驗證時被悄悄改成別的值。
-  const app = Fastify({ logger, trustProxy, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
+  // 重新啟動時，把已經收到的要求做完；之後的由 Caddy 等新的一份啟動（deploy/Caddyfile）。
+  const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
   app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); await usage.flush().catch(() => {}); await databases.close() })
@@ -411,7 +425,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get('/api/v1/openapi.json', { config: open }, async () => openApi(url))
   app.get('/api/v1/tables', { config: open }, async (req, reply) => listTables(await reader(req, reply)))
-  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500) } },
+  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500, true) } },
     async (req, reply) => queryTable(await reader(req, reply), req.params.table, req.body))
   app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
     async (req, reply) => getRecord(await reader(req, reply), req.params.table, req.params.id))
@@ -444,7 +458,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const change = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
     const { db } = req.params as DatabaseParams
     const { pool: target, schema } = await databases.connect(db, req.me!.id)
-    return transaction(pool, (settings) => transaction(target, async (tx) =>
+    return transaction(pool, (settings) => restructure(target, async (tx) =>
       run(tx, await Catalog.load(tx, schema, new Meta(settings, db, req.me!.id)))))
   }
 
@@ -461,7 +475,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     check(mine)
     let all: Catalog | undefined
     try {
-      return await transaction(pool, (settings) => transaction(manager.pool, async (tx) => {
+      return await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
         all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
         return run(tx, all)
       }))
@@ -781,7 +795,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   app.post<{ Params: TableParams; Body: rows.ChartQuery & { clock?: Clock } }>('/api/databases/:db/tables/:table/chart',
-    { schema: { body: object({ match, filters, search: str, by: name, chart: object(chartParts), clock }, ['match', 'filters', 'search', 'by', 'chart']) } },
+    { schema: { body: object({ match, filters, within: filters, search: str, by: name, chart: object(chartParts), clock }, ['match', 'filters', 'search', 'by', 'chart']) } },
     async (req) => {
       const { target, cat } = await load(req)
       return rows.chart(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
@@ -869,8 +883,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         try {
           await tx.query('begin read only')
           await useTimeZone(tx, req.body.timeZone)
+          // 裡面會提早提交，網路慢的人下載時才不會擋住別人調整表格。
           yield* rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined))
-          await tx.query('commit')
           finished = true
         } finally {
           // 中途失敗或使用者取消時，直接關閉這條連線。
@@ -882,8 +896,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const first = await stream.next()
       return reply.type('text/csv; charset=utf-8').send(Readable.from((async function* () {
         try {
-          if (!first.done) yield first.value
-          yield* stream
+          for (let part = first; !part.done; part = await stream.next()) {
+            // 對方停住不收時中斷，不要一直占著連線。
+            const stalled = setTimeout(() => reply.raw.destroy(), STALLED)
+            try { yield part.value } finally { clearTimeout(stalled) }
+          }
         } finally {
           await stream.return(undefined)
         }
@@ -948,7 +965,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // ---- 用一句話問資料，只會讀取 ----
 
   app.post<Params & { Body: AskRequest }>('/api/databases/:db/ask',
-    { schema: { body: object({ question: { type: 'string', maxLength: 500 }, table: name, condition: object({ match, filters }, ['match', 'filters']), clock }, ['question']) } },
+    { schema: { body: object({ question: { type: 'string', maxLength: 500 }, table: name, plan: askPlan, limit: { type: 'integer', minimum: 1, maximum: 500 }, clock }, ['question']) } },
     async (req) => {
       const { target, cat } = await load(req)
       return ask(target, cat, req.body, viewer(req, req.body.clock), ai)

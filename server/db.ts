@@ -43,3 +43,11 @@ export async function transaction<T>(pool: pg.Pool, run: (tx: pg.PoolClient) => 
     tx.release(broken)
   }
 }
+
+/**
+ * 調整結構用的交易。調整要等別人用完那張表格，等待時後面的人也全部卡住，所以最多等兩秒就放棄，請他稍後再試。
+ */
+export const restructure = <T>(pool: pg.Pool, run: (tx: pg.PoolClient) => Promise<T>) => transaction(pool, async (tx) => {
+  await tx.query(`set local lock_timeout = '2s'`)
+  return run(tx)
+})

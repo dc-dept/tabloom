@@ -52,7 +52,7 @@ function readDay(text: string, { dayFirst, sure }: DateOptions): string | null {
   // 沒有套用日期格式時，Excel 只留下從 1900 年起算的天數。
   if (/^[2-7]\d{4}$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Number(s) * 86400000).toISOString().slice(0, 10)
   if ((m = /^((?:19|20)\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]), Number(m[2]), Number(m[3]))
-  if ((m = /^(0?[4-9]\d|1\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]) + 1911, Number(m[2]), Number(m[3]))
+  if ((m = /^(0\d\d|[1-9]\d|1\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]) + 1911, Number(m[2]), Number(m[3]))
   return null
 }
 
@@ -90,8 +90,10 @@ export const yearLast = (v: string) => YEAR_LAST.test(plain(v).split(' ')[0]!)
 // ---- 數字 ----
 
 /** 只收數量的單位；3 樓、5 號這類是名稱，不是數字。 */
-const UNIT = /^(台|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人|位|名|次|筆|天|日|小時|分鐘|分|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
-const TIMES: Record<string, number> = { 萬: 4, 萬元: 4, 千元: 3, 億: 8, 億元: 8 }
+const UNIT = /^(台|頂|下|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人|位|名|次|筆|天|日|小時|分鐘|分|秒|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|碼|斤|台斤|兩|尺|吋|大卡|毫克|堂|節|間|戶|棟|座|株|趟|場|杯|碗|桌|串|卷|捲|包裝|kcal|cc|mg\/dl|g\/dl|mmhg|bpm|ppm|rpm|hz|kwh|gb|mb|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
+/** 沒看過的單位（48件/箱、2.1kg/cm²）；3 樓、5 號、2 年級這類是名稱。整欄都用同一個單位時才採用。 */
+const ANY_UNIT = /^(?![^/／]*(樓|車|號|級|班|鄰|里|巷|弄|段|期|月|日|年|點|時|區|室|排|代|版|折|星|等|街|路|村|廠|館|店|科|課|線|字)$)(?:[\u4e00-\u9fff]|[a-z]{2,5}|[^\d\s()（）:：,，/／]{1,4}[/／][^\d\s()（）:：,，]{1,6})$/i
+export const TIMES: Record<string, number> = { 萬: 4, 萬元: 4, 千元: 3, 億: 8, 億元: 8 }
 export interface Amount { value: string; /** 寫在數字旁邊、不會留下的字。 */ unit: string; /** 外幣不能和台幣加在一起。 */ money: string }
 
 /** 移動小數點，不經過浮點數。 */
@@ -103,15 +105,20 @@ function move(digits: string, by: number) {
   return `${all.slice(0, at).replace(/^0+(?=\d)/, '')}${fraction && `.${fraction}`}`
 }
 
-export function readNumber(value: string): Amount | null {
-  let s = plain(value).replace(/[−–]/g, '-').replace(/\s+/g, ' ')
+export function readNumber(value: string, anyUnit = false): Amount | null {
+  // cm² 轉成半形會變成 cm2，和數字混在一起。
+  let s = plain(value.replace(/(?<=[a-z\u4e00-\u9fff])²/gi, '平方').replace(/(?<=[a-z\u4e00-\u9fff])³/gi, '立方')).replace(/[−–]/g, '-').replace(/\s+/g, ' ')
+  // 1億7,255萬
+  const large = /^(-?)(\d+)億\s*([\d,]+(?:\.\d+)?)萬(元)?$/.exec(s)
+  if (large) return { value: `${large[1]}${BigInt(large[2]!) * 100000000n + BigInt(move(large[3]!.replaceAll(',', ''), 4).split('.')[0]!)}`, unit: '億', money: '' }
   let minus = false
   const wrapped = /^\((.+)\)$/.exec(s)
   if (wrapped) { s = wrapped[1]!.trim(); minus = true }
   const m = /^([-△▲+]?)\s*(nt\$|ntd|twd|us\$|usd|rmb|cny|jpy|eur|hk\$|[$¥€£])?\s*([-△▲]?)\s*(\d+|\d{1,3}(?:,\d{3})+)(\.\d+)?\s*(\.?-)?\s*(%|[^\d\s%.,-][^\d%]*)?$/i.exec(s)
   if (!m) return null
   const [, before, money = '', after, whole, part = '', tail, unit = ''] = m
-  if (unit && unit !== '%' && unit !== '年' && !UNIT.test(unit)) return null
+  // 元/月、次/分：每一段都是單位。
+  if (unit && unit !== '%' && unit !== '年' && !UNIT.test(unit.replace(/\/(月|年|日|天|週|時|小時|分|人|次|件|個|公斤|坪|台|kg|h)$/i, '')) && !(anyUnit && /^(?![a-z]$)/i.test(unit) && ANY_UNIT.test(unit))) return null
   // 耐用 5 年是數量，113 年是年份。
   if (unit === '年' && Number(whole) >= 100) return null
   if (/^0\d/.test(whole!)) return null
@@ -127,7 +134,7 @@ export function readNumber(value: string): Amount | null {
 
 // ---- 勾選 ----
 
-const PAIRS = [['true', 'false'], ['yes', 'no'], ['y', 'n'], ['是', '否'], ['✓✔√☑v', '✗✘✕xㄨ☐'], ['○◯〇●o', '×╳✗✕xㄨ'], ['■☑☒', '□☐']] as const
+const PAIRS = [['true', 'false'], ['yes', 'no'], ['y', 'n'], ['是', '否'], ['✓✔√☑vˇ★', '✗✘✕xㄨ☐'], ['○◯〇●o', '×╳✗✕xㄨ'], ['■☑☒', '□☐']] as const
 const has = (set: string, v: string) => (set.length > 1 && /[^a-z]/.test(set) && set.length !== 1 ? [...set].includes(v) : set === v)
 const mark = (v: string) => plain(v).toLowerCase()
 

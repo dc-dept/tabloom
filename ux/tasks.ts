@@ -313,6 +313,17 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '畫行事曆',
+    goal: '想把「裝修工程」畫成像牆上的行事曆：一格一天，每件事從開始日到完成日都畫出來，存起來讓大家看。做好後，在行事曆上把「搬遷」改成 2027 年 1 月 13 日開始，天數不變。',
+    limit: 9,
+    before: (call) => addWorks(call),
+    async check(db) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'calendar' and table_name = '裝修工程'`)
+      const row = await one<{ a: string; b: string }>(db, `select "開始日"::text as a, "完成日"::text as b from public."裝修工程" where "項目" = '搬遷'`)
+      return unless(v?.config.by === '開始日' && v.config.timeline?.end === '完成日', '行事曆沒有從開始日畫到完成日') ?? unless(row?.a === '2027-01-13' && row.b === '2027-01-15', `搬遷是 ${row?.a} 到 ${row?.b}`)
+    },
+  },
+  {
     id: '分享給同事',
     goal: '同事小美（mei@example.com）也需要看這些資料，但不希望她不小心改到。讓她可以使用，並拿到要傳給她的東西。',
     limit: 5,
@@ -689,6 +700,35 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '和去年比',
+    goal: '主管問：今年每個月的維修費和去年同一個月比，是多還是少？請把「維修紀錄」的「每月費用」這張圖改成看得出兩年的差別，存好讓大家之後都能看。最後回答：今年到現在比去年同期多花或少花多少？',
+    limit: 5,
+    async before(call) {
+      await addRepairs(call)
+      const rows = Array.from({ length: 24 }, (_, i) => [`去年維修 ${i + 1}`, ['實驗室', '倉庫'][i % 2]!, '已完成', String(9000 + ((i * 2210) % 14000)), `2025-${String(1 + i % 12).padStart(2, '0')}-${String(3 + i).padStart(2, '0')}`])
+      for (const [項目, 地點, 狀態, 費用, 報修日] of rows) await call('POST', '/tables/維修紀錄/rows', { values: { 項目, 地點, 狀態, 費用, 報修日 } })
+      await call('POST', '/tables/維修紀錄/views', { kind: 'chart', name: '每月費用', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '報修日', chart: { shape: 'column', every: 'month', total: { op: 'sum', field: '費用' } } } })
+    },
+    async check(db, { answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'chart' and table_name = '維修紀錄' and (config -> 'chart' ->> 'years')::boolean`)
+      const { rows: [r] } = await db.query<{ n: string }>(`select abs(sum(case when "報修日" >= '2026-01-01' then "費用" else -"費用" end))::text as n from public."維修紀錄"`)
+      return unless(v, '沒有存成和去年比的圖') ?? unless(answer.replaceAll(/[^0-9]/g, '').includes(r!.n), `應該差 ${r!.n}`)
+    },
+  },
+  {
+    id: '每月各地點花費',
+    goal: '主管要一張表：每個月、每個地點各花了多少維修「費用」，還要有合計，就像 Excel 的樞紐分析表。用「維修紀錄」做出來，存好讓大家之後都能看，最後回答：8 月的「倉庫」花了多少？',
+    limit: 7,
+    before: addRepairs,
+    async check(db, { answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'chart' and table_name = '維修紀錄' order by id desc limit 1`)
+      const { rows: [r] } = await db.query<{ n: string }>(`select coalesce(sum("費用"), 0)::text as n from public."維修紀錄" where "地點" = '倉庫' and extract(month from "報修日") = 8`)
+      const c = v?.config, chart = c?.chart
+      return unless(chart?.shape === 'table' && chart.total?.field === '費用' && chart.total.op === 'sum' && [c!.by, chart.split].toSorted().join() === ['地點', '報修日'].toSorted().join(), `存下的是 ${JSON.stringify(c)}`)
+        ?? unless(answer.replaceAll(',', '').includes(String(Number(r!.n))), `應該是 ${r!.n}`)
+    },
+  },
+  {
     id: '圖上找原因',
     goal: '你只是來查資料的。想知道「維修紀錄」裡哪個「地點」報修最多次，以及那個地點還在「待處理」的有哪幾筆。用圖表看，回答地點和那幾筆的項目名稱。',
     as: 'view',
@@ -788,6 +828,22 @@ export const TASKS: Task[] = [
     async check(db) {
       const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and name = '維修月報'`)
       return unless(v?.config.tiles?.some((t) => t.list && t.fields?.toSorted().join() === ['地點', '報修日', '項目'].toSorted().join()), '清單的欄位不對')
+    },
+  },
+  {
+    id: '補交上上個月月報',
+    goal: '主管臨時要 10 月份的「維修月報」：整頁的數字和圖都只算 10 月的，印出來給他。同事平常看的那一頁不要改到。最後回答：10 月維修花了多少？',
+    limit: 6,
+    async before(call) {
+      await addRepairs(call)
+      const v = await call('POST', '/tables/維修紀錄/views', { kind: 'chart', name: '各地點花費', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '地點', chart: { shape: 'bar', total: { op: 'sum', field: '費用' } } } })
+      await call('POST', '/tables/維修紀錄/views', { kind: 'overview', name: '維修月報', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '維修紀錄', total: { op: 'sum', field: '費用' }, during: { field: '報修日', value: '這個月' } }, { table: '維修紀錄' }, { table: '維修紀錄', view: v.id }] } })
+    },
+    async check(db, { printed, answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and name = '維修月報'`)
+      const { rows: [r] } = await db.query<{ n: string }>(`select sum("費用")::text as n from public."維修紀錄" where extract(month from "報修日") = 10`)
+      const digits = (s: string) => s.replaceAll(/[^0-9]/g, ''), paper = printed.at(-1) ?? ''
+      return unless(v?.config.tiles?.[0]?.during?.value === '這個月' && v.config.tiles.length === 3, '改到大家看的那一頁了') ?? unless(digits(paper).includes(digits(r!.n)), '印出來的不是 10 月') ?? unless(digits(answer).includes(digits(r!.n)), `應該是 ${r!.n}`)
     },
   },
   {
@@ -1242,6 +1298,13 @@ export const TASKS: Task[] = [
     limit: 4,
     before: addProducts,
     check: async (_db, { answer }) => unless(['2701', '3202'].every((n) => answer.includes(n)) && !/2401|2402|2702|3201|5501/.test(answer), '型號不對或沒有找全'),
+  },
+  {
+    id: '用問的要數字',
+    goal: '主管在會議上問：「我們每個客戶的專案，預算加起來各是多少？哪一個客戶最多？」資料都在這個工具裡。請盡快找出來，把每個客戶的數字寫在 done 後面。',
+    as: 'view',
+    limit: 4,
+    check: async (_db, { answer }) => unless(['690000', '650000', '500000', '150000'].every((n) => answer.replaceAll(',', '').includes(n)), '數字不對或沒有寫全'),
   },
   {
     id: '問了沒有的條件',

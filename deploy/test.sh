@@ -168,7 +168,15 @@ same "$(running)" "$second" '恢復更新'
 
 step '公司帳號登入的設定'
 sed -i "s#^OIDC_ISSUER=.*#OIDC_ISSUER='https://sso.example.com'#; s/^OIDC_CLIENT_ID=.*/OIDC_CLIENT_ID='tabloom'/; s/^OIDC_CLIENT_SECRET=.*/OIDC_CLIENT_SECRET='x'/" "$dir/.env"
+# 重新啟動的幾秒內，使用者只會等一下，不會看到錯誤。
+touch "$work/restarting"
+while [ -e "$work/restarting" ]; do
+  curl -sS -o /dev/null -w '%{http_code}\n' --max-time 40 --noproxy tabloom.example.com --resolve tabloom.example.com:443:127.0.0.1 "${curl_opts[@]}" https://tabloom.example.com/api/me 2>&1 || true
+  sleep 0.2
+done > "$work/during" & visitor=$!
 tabloom restart
+rm "$work/restarting"; wait "$visitor"
+same "$(sort -u "$work/during")" 200 '重新啟動期間打開網站'
 same "$(api admin GET /me | jq -r .companySignIn)" true '公司帳號登入'
 
 if [ -d /run/systemd/system ]; then

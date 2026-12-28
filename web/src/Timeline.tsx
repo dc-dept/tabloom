@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canGroup, splitMulti, type CellValue, type Field, type Row, type TimelineConfig } from '../../shared/types.ts'
-import { dayKey, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated } from './Calendar.tsx'
+import { alsoBusy, between, dayKey, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated } from './Calendar.tsx'
 import { display, optionHue, rowTitle } from './format.ts'
+import { useApi } from './api.ts'
 import { useRows, type FollowUp, type LayoutProps } from './layout.ts'
 import { Dialog } from './ui.tsx'
 import { WHO } from './names.ts'
@@ -17,11 +18,8 @@ const ZOOMS = [['全部', 0], ['週', 34], ['月', 13], ['季', 4.5]] as const
 /** 這幾種欄位分的是類別，同時有好幾件很正常，不必說重疊。 */
 const CATEGORY = /狀態|進度|階段|類|優先|等級|標籤|部門|地點/
 const BAR = 26, GAP = 6
-const DAY = 86_400_000
 
 export const isDay = (f: Field) => f.kind === 'date' || f.kind === 'datetime'
-/** 兩天相差幾天；用正午算，換日光節約時間也不會差一天。 */
-const between = (a: string, b: string) => Math.round((parseDay(b).setHours(12) - parseDay(a).setHours(12)) / DAY)
 
 interface Bar { row: Row; start: string; /** 包含這一天。 */ end: string; wrong: boolean; level: number }
 interface Lane { key: string; name: string; row?: Row; bars: Bar[]; levels: number; clashes: Clash[] }
@@ -34,6 +32,7 @@ const spanText = (b: Bar, days = 0) => { const at = (d: string) => slashed(dayKe
 /** 每一筆是一條橫線，從開始到結束；拖曳就能改日期。 */
 export function Timeline(props: LayoutProps) {
   const { table, by, query, onOpen, onAdd, onChange, onConfig } = props
+  const api = useApi()
   const phone = usePhone()
   const saved = query.config.timeline ?? {}
   const pick = (name: string | undefined, ok: (f: Field) => boolean) => table.fields.find((f) => f.name === name && ok(f))
@@ -170,7 +169,9 @@ export function Timeline(props: LayoutProps) {
       // 只有開始日的也一起搬；沒有填結束日的，拉長時才填上。
       if (n && end && (part === 'end' || (b.row.values[end.name] !== null && !b.wrong && !end.readonly))) values[end.name] = onDay(end, day(b.end, n), b.row.values[end.name])
       const now = `${slashed(day(b.start, s))}${end && between(b.start, b.end) + n - s ? ` 到 ${slashed(day(b.end, n))}` : ''}`
-      void onChange(b.row, values, `已把「${rowTitle(table.labelField, b.row)}」改成 ${now}`, n > 0 ? followers(b, day(b.end, n), n) : undefined)
+      const next = n > 0 ? followers(b, day(b.end, n), n) : undefined, said = `已把「${rowTitle(table.labelField, b.row)}」改成 ${now}`
+      // 依人分列時，上面已經列出誰的時間重疊。
+      void (next || lane ? Promise.resolve('') : alsoBusy(api, table, by, end, b.row, day(b.start, s), day(b.end, n), values)).then((busy) => onChange(b.row, values, said + busy, next))
     })
   }
 

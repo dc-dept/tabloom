@@ -3,7 +3,7 @@ import type pg from 'pg'
 import { canBePeriod, canBeResource, canBeUnique, ruleFields, ruleText, type Field, type NewRule, type Rule, type RuleCheck, type Table } from '../shared/types.ts'
 import { RULE_PREFIX, type Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
-import { UserError, type PgError } from './errors.ts'
+import { isPgError, UserError, type PgError } from './errors.ts'
 import { getRows, labelOf, textExpr } from './rows.ts'
 
 // 重複用唯一索引、撞期用排除限制，由 PostgreSQL 執行，所以其他程式寫入時也擋得住。
@@ -108,7 +108,13 @@ export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, 
   } else {
     // 時段放前面：同一個對象常有很多筆，先依時段分開，索引才會快。
     const parts = [periodRange(period.start, period.end), ...(period.resource ? [resourceRange(period.resource)] : [])]
-    await tx.query(`alter table ${cat.ref(table)} add constraint ${name} exclude using gist (${parts.map((p) => `${p} with &&`).join(', ')}) ${where}`)
+    try {
+      await tx.query(`alter table ${cat.ref(table)} add constraint ${name} exclude using gist (${parts.map((p) => `${p} with &&`).join(', ')}) ${where}`)
+    } catch (error) {
+      // 現有的資料剛才檢查過都沒有寫反。還會出錯，是剛改掉或刪掉的舊內容仍被別的工作（例如備份）讀取，建立索引時也會算到它。
+      if (!isPgError(error) || error.code !== '22000') throw error
+      throw new UserError('剛才改掉的資料還有別人在讀取，請過幾分鐘再試一次。', 409)
+    }
   }
 }
 

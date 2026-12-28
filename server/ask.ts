@@ -1,32 +1,34 @@
-import { OPS, opNeedsValue, PERIODS, type Answer, type Clock, type Condition, type Field, type Filter, type FilterOp, type Table } from '../shared/types.ts'
+import { OPS, opNeedsValue, PERIODS, type Answer, type AskFilter, type AskPlan, type Clock, type Field, type FilterOp, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
+import { checkName, emptyPlan, readQuestion, translate, type Understanding } from './askRules.ts'
+import { runPlan } from './askRun.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { distinctText, listRows, type Viewer } from './rows.ts'
+import type { Viewer } from './rows.ts'
 
-// 用一句話問資料。問題只會被轉成篩選條件，再用提問的人自己的權限查詢，
+// 用一句話問資料。問題只會被轉成查詢條件（AskPlan），再用提問的人自己的權限查詢，
 // 所以答案一定是表格裡真的有的資料，也看不到權限以外的內容。
-// 轉換由 AI 模型或內建的規則負責，兩者的結果都是 Understanding。
+// 轉換由 AI 模型或內建的規則（askRules.ts）負責，兩者的結果相同，都由 askRun.ts 執行。
 
 export interface AiOptions {
   /** 相容 OpenAI 格式的服務，例如 https://ai.example.com/v1。 */
   url: string
   model: string
   key?: string
-}
-
-interface Understanding extends Condition {
-  table: string | null
-  /** 沒有用到的內容；一定要讓提問的人知道。 */
-  unsure: string[]
+  /** 最多等幾毫秒，超過就改用內建的規則。 */
+  timeout?: number
+  /** 比較成績時要知道為什麼沒有回應。 */
+  onError?: (e: unknown) => void
 }
 
 export interface AskRequest {
   question: string
   /** 指定要問哪張表。 */
   table?: string
-  /** 提問的人調整過的條件；有的話就不再解讀問題。 */
-  condition?: Condition
+  /** 提問的人調整過的查詢；有的話就不再解讀問題。 */
+  plan?: AskPlan
+  /** 一次列出幾筆。 */
+  limit?: number
   clock?: Clock
 }
 
@@ -38,7 +40,7 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   const tables = q.table === undefined ? cat.tables : [cat.table(q.table)]
   let by: Answer['by'] = 'rules'
   let found: Understanding | null = null
-  if (q.condition) found = { table: cat.table(q.table ?? '').name, ...q.condition, unsure: [] }
+  if (q.plan) found = { ...q.plan, table: cat.table(q.table ?? '').name, unsure: [] }
   else if (ai && tables.length) {
     try {
       found = await askModel(ai, question, tables, q.clock)
@@ -46,255 +48,78 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
     } catch (e) {
       // 不記錄問題的內容，裡面可能有客戶名稱。
       console.error(`AI 服務沒有回應可用的內容：${(e as Error).message}`)
+      ai.onError?.(e)
       by = 'fallback'
     }
   }
-  found ??= await readQuestion(db, cat, tables, question)
-  const { table: name, match, filters, unsure } = found
+  const rules = q.plan ? null : await readQuestion(db, cat, tables, question, q.clock)
+  found ??= rules!
+  const { table: name, unsure, aside = [], which, ...plan } = found
+  if (which) return { ...emptyPlan(), table: null, unsure, aside, which, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe: [] }
   const table = cat.tables.find((t) => t.name === name)
+  const maybe = table ? suggest(table, found) : []
   // 沒有任何條件，又有沒看懂的內容時，不能把整張表當成答案。
-  if (!table || (!filters.length && unsure.length)) return { table: table?.name ?? null, match, filters: [], unsure, by, rows: [], total: 0, near: [], maybe: table ? suggest(table, found) : [] }
+  if (!table || (!plan.filters.length && !plan.versus && unsure.length)) {
+    return { ...emptyPlan(), table: table?.name ?? null, unsure, aside, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe }
+  }
+  if (by === 'ai') await settle(db, cat, table, found, viewer)
+  const run = (p: AskPlan) => runPlan(db, cat, table, p, Math.min(q.limit ?? SHOWN, 500), viewer)
+  let result = await run(plan)
+  // 「幾天沒確認」只有一筆時才算得出一個數字，不然就列出是哪幾筆。
+  if (plan.calc?.days && result.total !== 1) { plan.calc = null; result = await run(plan) }
+  // 只有一筆又沒有要求合計時，直接列出那一筆就好。
+  if (!q.plan && result.total === 1 && result.value !== null && plan.calc?.op === 'sum' && !plan.calc.times && !plan.calc.copies && !/合計|總|加|共/.test(question)) { plan.calc = null; result = await run(plan) }
+  // 欄位記的是公斤、問的是公克：數字沒有換算，要說出來。
+  const unit = /(?:多少|幾)個?(公克|公斤|公噸|公分|公尺|毫米|吋|美金|美元|歐元|日圓|人民幣)/.exec(question)?.[1]
+  const counted = plan.calc && table.fields.find((f) => f.name === plan.calc!.field)
+  const units: Record<string, RegExp> = { 公克: /公克|\(g\)/i, 公斤: /公斤|kg/i, 公噸: /公噸|噸/, 公分: /公分|cm/i, 公尺: /公尺|\(m\)/i, 毫米: /毫米|mm/i, 吋: /吋|英寸|inch/i }
+  if (unit && !(counted?.kind === 'number' ? [counted] : table.fields).some((f) => f.kind === 'number' && (units[unit] ?? new RegExp(unit)).test(f.name.normalize('NFKC'))) && !unsure.some((u) => u.includes(unit))) unsure.push(unit)
+  const answer: Answer = { ...plan, table: table.name, unsure, aside, by, maybe, ...result }
+  // 模型和規則讀出來不一樣時，很可能有一邊讀錯了，要讓人看到另一種讀法。
+  if (by === 'ai' && rules?.table && !rules.which && (rules.filters.length || rules.versus || !rules.unsure.length)) {
+    const { table: name, unsure, aside: _, which: __, ...plan } = rules
+    const second = await runPlan(db, cat, cat.table(name), plan, Math.min(q.limit ?? SHOWN, 500), viewer)
+    if (shape({ table: name, ...second }) !== shape(answer)) answer.other = { ...plan, table: name, unsure }
+  }
+  return answer
+}
 
-  const base = { match, sorts: [], search: '', offset: 0 }
-  const { rows, total } = await listRows(db, cat, table, { ...base, filters, limit: SHOWN }, viewer)
-  const near: Answer['near'] = []
-  if (!total && match === 'all' && filters.length > 1) {
-    for (const [i] of filters.entries()) {
-      const { total: count } = await listRows(db, cat, table, { ...base, filters: filters.toSpliced(i, 1), limit: 1 }, viewer)
-      if (count) near.push({ without: i, count })
+/** 兩個答案給人看到的內容一不一樣。 */
+const shape = (a: Pick<Answer, 'table' | 'total' | 'rows' | 'value' | 'groups' | 'sides'>) =>
+  JSON.stringify([a.table, a.total, a.rows.map((r) => r.id).sort(), a.value, a.groups?.map((g) => [g.label, g.value]).sort(), a.sides?.items.map((s) => s.value), a.sides?.winner?.toLowerCase()])
+
+/** 模型看不到資料，名稱的寫法可能和表格裡的不同（vm110 與 VM-110、製造業與製造）。換成表格裡有的寫法；怎麼換都找不到時要說出來。 */
+async function settle(db: Db, cat: Catalog, table: Table, found: Understanding, viewer: Viewer) {
+  const rowsFor = (f: AskFilter) => {
+    // 連結欄位要看對方有沒有這個名稱：「PJ-110 有幾張單」是 0 張，不是沒有 PJ-110。
+    const field = f.link === undefined ? cat.field(table, f.field) : undefined
+    const target = field?.kind === 'link' && !field.lookup ? cat.table(field.linkTable!) : undefined
+    return runPlan(db, cat, target?.labelField ? target : table, { ...emptyPlan(), filters: [target?.labelField ? { ...f, field: target.labelField } : f] }, 20, viewer)
+  }
+  const spellings = (v: string) => [...new Set([v, v.toUpperCase(), v.toUpperCase().replace(/([A-Z])[\s-]*(\d)/g, '$1-$2'), v.replace(/([\u4e00-\u9fff])(?=[a-z0-9])/gi, '$1 '), v.replace(/\s+/g, ''), v.replace(/(?:公司|客戶|業|類|區|部|級|的)$/, '')])].filter(Boolean)
+  const fix = async (f: AskFilter): Promise<AskFilter> => {
+    const owner = f.link === undefined ? table : cat.table(cat.field(table, f.link).linkTable!)
+    if (f.from !== undefined || f.to !== undefined || f.than || !['contains', 'is', 'oneOf'].includes(f.op) || !['text', 'longtext', 'link', 'links'].includes(cat.field(owner, f.field).kind)) return f
+    const names: string[] = []
+    for (const part of f.op === 'oneOf' ? f.value!.split('、').map((p) => p.trim()).filter(Boolean) : [f.value!]) {
+      let name: string | undefined
+      for (const value of spellings(part)) {
+        if ((await rowsFor({ ...f, op: f.op === 'contains' ? 'contains' : 'is', value })).total) { name = value; break }
+      }
+      // 只寫了名稱的一部分時，符合的只有一個名稱才換。
+      if (name === undefined && f.op !== 'contains' && f.link === undefined) {
+        const { total, rows } = await rowsFor({ ...f, op: 'contains', value: part })
+        const all = new Set(rows.map((r) => r.labels[f.field] ?? r.values[f.field] ?? Object.values(r.values).find((v) => typeof v === 'string' && v.includes(part))))
+        const [only] = all
+        if (total <= rows.length && all.size === 1 && typeof only === 'string') name = only
+      }
+      if (name === undefined && !found.unsure.includes(part)) found.unsure.push(part)
+      names.push(name ?? part)
     }
+    return { ...f, value: names.join('、') }
   }
-  return { table: table.name, match, filters, unsure, by, rows, total, near, maybe: suggest(table, found) }
-}
-
-// ---- 內建的規則：比對表格裡有的欄位、選項與內容，不需要模型 ----
-
-const escape = (s: string) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
-
-/** X.2、x2、X-2 都算同一個；英文數字前後不能還有字，免得 Y.2 對到 Y.25。 */
-function pattern(raw: string) {
-  const text = raw.normalize('NFKC').trim()
-  const body = [...text.replace(/[\s.\-_/]+/g, '')].map(escape).join('[\\s.\\-_/]*')
-  if (!body) return null
-  return new RegExp(`${/^[a-z0-9]/i.test(text) ? '(?<![a-z0-9]|\\d\\.)' : ''}${body}${/[a-z0-9]$/i.test(text) ? '(?![a-z0-9]|\\.\\d)' : ''}`, 'gi')
-}
-
-const USED = '\u0000'
-
-/** 問題裡還沒用到的內容；用過的換成記號，位置才不會跑掉。 */
-class Text {
-  rest: string
-  readonly all: string
-  /** 「有沒有」只是在問，不是「沒有」。 */
-  constructor(question: string) { this.all = this.rest = question.replace(/有沒有|有無|是不是|能不能|可不可以|要不要|會不會/g, (w) => ' '.repeat(w.length)) }
-  /** 找出 words 出現的位置，並標成用過。 */
-  take(words: string) {
-    const re = pattern(words)
-    const hits = re ? [...this.rest.matchAll(re)].map((m) => ({ from: m.index, to: m.index + m[0].length })) : []
-    for (const h of hits) this.use(h.from, h.to)
-    return hits
-  }
-  use(from: number, to: number) { this.rest = this.rest.slice(0, from) + USED.repeat(to - from) + this.rest.slice(to) }
-}
-
-const NO = '不需要|不要求|不支援|不包含|不要|不用|不必|不是|不含|不能|不可以?|無需|除了|沒有|沒|非|免|無|不'
-const NOT_BEFORE = new RegExp(`(${NO})(?:有|做|支援)?\\s*(?:[a-z0-9.]+\\s*[和跟與及、/]\\s*)*$`, 'i')
-// 後面還接著別的字時，否定的是那個字：「X.2 不需要觸控」不是不要 X.2，「X.2 不要」才是。
-const NOT_AFTER = /^(?:[^,，。;；]{0,12}?都|\s*)(不需要|不要|不用|不必|沒有)(?=[的了喔啊嗎呢吧\s]*(?:有哪|哪|[,，。;；?？!！]|$)|的)|^\s*(以外|之外|除外)/
-/** 前後有沒有否定的字；有的話標成用過，但不影響後面的字判斷。 */
-function negated(t: Text, { from, to }: { from: number; to: number }) {
-  const b = NOT_BEFORE.exec(t.all.slice(0, from))
-  if (b) t.use(b.index, b.index + b[1]!.length)
-  const a = NOT_AFTER.exec(t.all.slice(to))
-  // 「除了 X.2 以外」前後是同一個否定。
-  if (a && (!b || a[2])) t.use(to + a[0].length - (a[1] ?? a[2])!.length, to + a[0].length)
-  return !!(a || b)
-}
-
-/** 「容量（TB）」分成名稱與單位。 */
-function nameParts(raw: string) {
-  const name = raw.normalize('NFKC').trim()
-  const m = /^(.*?)\s*\(([^()]+)\)$/.exec(name) ?? /^(.*[^\x00-\x7f])\s*([a-z%/"]+)$/i.exec(name)
-  const base = m?.[1] ? m[1] : name
-  return { name, base, unit: m?.[2]?.trim() ?? '' }
-}
-const checkName = (raw: string) => {
-  const { base } = nameParts(raw)
-  const core = base.replace(/^(?:是否|可否|能否|有無|有沒有)?(?:需要|支援|可以|具備|通過|需|可|有|已)?/, '')
-  return core.length > 1 ? core : base
-}
-
-const SIZES: Record<string, number> = { mb: 1, m: 1, gb: 1e3, g: 1e3, tb: 1e6, t: 1e6, pb: 1e9 }
-
-/** 數字前後的「至少」「以上」這類字。 */
-function compare(before: string, after: string): { op: FilterOp; back: number; ahead: number } {
-  const b = /(至少|起碼|不低於|不少於|不小於|大於等於|大於或等於|>=|≥)\s*$|(大於|超過|高於|多於|>)\s*$|(最多|至多|不超過|不高於|不大於|小於等於|小於或等於|<=|≤)\s*$|(小於|低於|少於|不到|<)\s*$/.exec(before)
-  if (b) return { op: b[1] ? 'gte' : b[2] ? 'gt' : b[3] ? 'lte' : 'lt', back: b[0].length, ahead: 0 }
-  const a = /^\s*(?:(以上|起|或更[大多高]|\+)|(以下|以內|之內|內|或更[小少低]))/.exec(after)
-  if (a) return { op: a[1] ? 'gte' : 'lte', back: 0, ahead: a[0].length }
-  return { op: 'is', back: 0, ahead: 0 }
-}
-
-const NUMBER = String.raw`\d+(?:,\d{3})*(?:\.\d+)?`
-
-function numbers(t: Text, fields: Field[], mentioned: ReadonlySet<string>): Filter[] {
-  const found: { field: string; op: FilterOp; value: string; from: number; to: number }[] = []
-  const numeric = fields.filter((f) => f.kind === 'number' && !f.primaryKey).map((f) => ({ f, ...nameParts(f.name) }))
-  // 好幾個欄位的單位相同時（例如讀取與寫入），有提到名稱的優先。
-  const candidates = numeric.toSorted((a, b) => Number(mentioned.has(b.f.name)) - Number(mentioned.has(a.f.name)))
-  for (const m of t.rest.matchAll(new RegExp(`(?<![a-z0-9.])${NUMBER}`, 'gi'))) {
-    const at = m.index
-    const end = at + m[0].length
-    const after = t.all.slice(end)
-    const word = /^\s*([a-z]+)/i.exec(after)
-    const given = word?.[1]!.toLowerCase()
-    for (const { f, base, unit } of candidates) {
-      const u = unit.toLowerCase()
-      let scale: number | null = null
-      let taken = 0
-      const own = u ? new RegExp(`^\\s*${escape(u)}(?![a-z0-9])`, 'i').exec(after) : null
-      if (own) { scale = 1; taken = own[0].length } else if (given && SIZES[given] && SIZES[u]) { scale = SIZES[given] / SIZES[u]; taken = word![0].length }
-      // 「價格 500 以下」：名稱或單位寫在數字前面。
-      const lead = [base, unit].filter(Boolean).map((w) => pattern(w)!.source).join('|')
-      const named = new RegExp(`(?:${lead})\\s*(?:要|需要|是|為|在|:|=)?\\s*(?:至少|起碼|不低於|不少於|大於|超過|高於|最多|不超過|小於|低於|少於|不到|[<>]=?|[≥≤])?\\s*$`, 'i').test(t.all.slice(0, at))
-      // 單位不同就不是在說這個欄位。
-      if (scale === null && named && !given) scale = 1
-      if (scale === null) continue
-      if (own && !named && numeric.some((x) => x.f !== f && x.unit.toLowerCase() === u) && !mentioned.has(f.name)) break
-      const { op, back, ahead } = compare(t.all.slice(0, at), t.all.slice(end + taken))
-      const value = String(Number((Number(m[0].replaceAll(',', '')) * scale).toPrecision(12)))
-      const to = end + taken + ahead
-      found.push({ field: f.name, op, value, from: at - back, to })
-      break
-    }
-  }
-  // 「1 到 4 TB」：前面的數字借用後面的單位。
-  for (const last of found.filter((x) => x.op === 'is')) {
-    const m = new RegExp(`(${NUMBER})\\s*(?:[a-z]+)?\\s*(?:到|至|~|-)\\s*$`, 'i').exec(t.all.slice(0, last.from))
-    if (!m) continue
-    const first = found.find((x) => x !== last && x.from === m.index)
-    if (first) { first.op = 'gte'; first.to = last.from } else found.push({ field: last.field, op: 'gte', value: String(Number(m[1]!.replaceAll(',', ''))), from: m.index, to: last.from })
-    last.op = 'lte'
-  }
-  for (const x of found) t.use(x.from, x.to)
-  found.sort((a, b) => a.from - b.from)
-  return found.map(({ field, op, value }) => ({ field, op, value }))
-}
-
-/** 問句裡常見、拿掉也不影響意思的字。會改變條件的字不能放進來。 */
-const FILLER = /請問一下|請問|幫我|我想要|我想|想要|想找|想問|需要|客戶要|客戶|有沒有|有哪些|有哪幾|哪一[個款種筆張位]|哪[個款種筆些裡]|哪幾[個款種筆位]|多少|什麼|列出來?|查一下|找一下|看一下|推薦|符合|適合(?:當作?|用在|用來)?|條件|可以|應該|現在|目前|謝謝|還有|而且|並且|同時|以及|就好|即可|分別|全部|所有|資料|型號|產品|[可我你他要找查看問有是的嗎呢吧了喔啊請給用做在和跟與及也都誰幾這那,，。?？!！、:：;；"'“”「」()\s]|\.(?![a-z0-9])/gi
-
-async function readTable(db: Db, cat: Catalog, table: Table, question: string): Promise<{ filters: Filter[]; unsure: string[]; score: number }> {
-  const t = new Text(question)
-  const filters: Filter[] = []
-  let score = 0
-  const { fields } = table
-  const mentioned = new Set(fields.filter((f) => !f.primaryKey && [f.name, nameParts(f.name).base].some((n) => pattern(n)?.test(question))).map((f) => f.name))
-
-  // 長的選項先比，「Y.2 22110」才不會只對到「Y.2」。
-  const options = fields.flatMap((f) => (f.kind === 'select' || f.kind === 'multi' || f.kind === 'person' ? f.options! : []).map((o) => ({ f, o, text: f.kind === 'person' ? o.split('@')[0]! : o })))
-    .filter(({ text }) => text.length > 1).toSorted((a, b) => b.text.length - a.text.length)
-  const picked: { at: number; filter: Filter }[] = []
-  for (const { f, o, text } of options) {
-    const [hit] = t.take(text)
-    if (!hit) continue
-    const no = negated(t, hit)
-    picked.push({ at: hit.from, filter: { field: f.name, op: f.kind === 'multi' ? (no ? 'notContains' : 'contains') : no ? 'isNot' : 'is', value: o } })
-    score += 3
-  }
-  filters.push(...picked.sort((a, b) => a.at - b.at).map((p) => p.filter))
-  const mine = fields.find((f) => f.kind === 'person' && new RegExp(`我(?:${escape(nameParts(f.name).base.replace(/[人者]$/, ''))}|的)`).test(question))
-  if (mine) { filters.push({ field: mine.name, op: 'isMe' }); score += 1 }
-
-  for (const f of fields.filter((x) => x.kind === 'checkbox')) {
-    const [hit] = t.take(checkName(f.name))
-    if (!hit) continue
-    const no = negated(t, hit)
-    filters.push({ field: f.name, op: no ? 'isFalse' : 'isTrue' })
-    score += 3
-  }
-
-  const amounts = numbers(t, fields, mentioned)
-  filters.push(...amounts)
-  score += amounts.length * 3
-
-  // 問題裡直接寫出來的內容，例如姓名或公司名稱。
-  const textual = fields.filter((f) => ['text', 'link', 'links'].includes(f.kind))
-  if (textual.length) {
-    const plain = plainFor(question)
-    const inside = (v: string) => `strpos(${plain('$1')}, nullif(${plain(v)}, '')) > 0`
-    // 一格裡用頓號列出好幾項時（從 Excel 匯入的常是這樣），每一項分開比；listed 表示有些格子不只這一項。
-    const { rows } = await db.query<{ i: number; v: string; listed: boolean }>(textual.map((f, i) =>
-      `(select ${i} as i, v, bool_or(v <> cell) as listed
-          from (${distinctText(cat, table, f, (cell) => `(${inside(cell)} or ${cell} ~ '[、,，;；]')`)}) x(cell), unnest(case when cell ~ '[、,，;；]' then array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*') else array[cell] end) v
-         where length(v) between 2 and 200 and ${inside('v')} group by v order by length(v) desc limit 20)`).join(' union all '), [question])
-    const named: { at: number; filter: Filter }[] = []
-    for (const { i, v, listed } of rows.toSorted((a, b) => b.v.length - a.v.length || a.i - b.i)) {
-      const [hit] = t.take(v.normalize('NFKC'))
-      if (!hit) continue
-      const f = textual[i]!
-      const no = negated(t, hit)
-      const exact = f.kind === 'text' && !listed
-      named.push({ at: hit.from, filter: { field: f.name, op: exact ? (no ? 'isNot' : 'is') : no ? 'notContains' : 'contains', value: v } })
-      // 這張表自己的一筆，比連到它的更像是在問的。
-      score += f.name === table.labelField ? 4 : 3
-    }
-    filters.push(...named.sort((a, b) => a.at - b.at).map((n) => n.filter))
-  }
-
-  score += mentioned.size
-  for (const n of [table.name, table.name.replace(/(?:一覽表|清單|名冊|紀錄|表)$/, '')]) if (n.length > 1 && t.take(n).length) { score += 2; break }
-  for (const f of fields) if (mentioned.has(f.name)) for (const n of [f.name, nameParts(f.name).base]) t.take(n)
-
-  // 剩下的字，看看有沒有哪個欄位包含它，例如只寫了公司的簡稱。
-  const unsure: string[] = []
-  const searchable = fields.filter((f) => ['text', 'longtext', 'link', 'links', 'select', 'multi'].includes(f.kind))
-  const names = [table.name, ...fields.filter((f) => !f.primaryKey).map((f) => f.name)]
-  for (const part of leftovers(t.rest)) {
-    const words = part.replace(FILLER, USED).split(USED).filter(Boolean)
-    const missed: string[] = []
-    for (const word of words) {
-      // 只說了表格或欄位名稱的一部分，例如「負責」。
-      if (word.length > 1 && names.some((n) => n.includes(word))) { score += 1; continue }
-      const hit = searchable.length && unsure.length < 5 ? await containing(db, cat, table, searchable, word) : null
-      // 單選與複選只能用完整的選項，這裡不猜是哪一個。
-      if (hit && hit.field.kind !== 'select' && hit.field.kind !== 'multi') { filters.push({ field: hit.field.name, op: 'contains', value: hit.text }); score += 2 } else missed.push(word)
-    }
-    // 整段都沒用到時照原文說，比拆開的字容易懂。
-    unsure.push(...(missed.length && missed.length === words.length ? [part] : missed))
-  }
-  return { filters, unsure, score }
-}
-
-/** 不管大小寫與標點；找到的候選要再用 pattern 確認前後沒有連著別的字。 */
-const plainFor = (asked: string) => {
-  // 問題裡只有英文字母分大小寫時，用 C 的規則轉小寫，資料多時快很多。
-  const c = [...asked].every((x) => x.toLowerCase() === x.toUpperCase() || /[a-z]/i.test(x)) ? ' collate "C"' : ''
-  return (v: string) => `translate(lower((${v})${c}), E' .-_/\\t\\n\\r\\f\\v\\u00a0\\u3000', '')`
-}
-
-/** 哪個欄位的內容包含這段字；text 是表格裡的寫法。 */
-async function containing(db: Db, cat: Catalog, table: Table, fields: Field[], word: string) {
-  const re = pattern(word)
-  if (!re) return null
-  const plain = plainFor(word)
-  const { rows } = await db.query<{ i: number; v: string }>(fields.map((f, i) =>
-    `(select ${i} as i, v from (${distinctText(cat, table, f, (v) => `strpos(${plain(v)}, ${plain('$1')}) > 0`)}) x limit 50)`).join(' union all '), [word])
-  for (const { i, v } of rows.sort((a, b) => a.i - b.i)) {
-    const [text] = v.match(re) ?? []
-    if (text) return { field: fields[i]!, text }
-  }
-  return null
-}
-
-/** 還沒用到的每一段話。拿掉前後的虛字，中間的留著，讀起來才像提問的人說的。 */
-function leftovers(rest: string) {
-  const parts = rest.split(/[\u0000,，。?？!！、;；"'“”「」()]|\.(?![a-z0-9])/i)
-  return [...new Set(parts.map((part) => {
-    const kept = part.replace(FILLER, (w) => USED.repeat(w.length))
-    const from = kept.search(/[^\u0000]/)
-    return from < 0 ? '' : part.slice(from, kept.replace(/\u0000+$/, '').length)
-  }).filter((w) => w && !/^[個款種支筆位台張為]$/.test(w)))]
+  // 直接改 found 裡的條件，呼叫的人手上是同一份。
+  for (const filters of [found.filters, ...(found.versus?.sides.map((s) => s.filters) ?? [])]) for (const [i, f] of filters.entries()) filters[i] = await fix(f)
 }
 
 /** 沒看懂的話和某個勾選欄位有相同的字時，可能是換了說法，例如「掛在牆上」與「可壁掛」。只拿來問，不自己當成條件。 */
@@ -304,74 +129,181 @@ const suggest = (table: Table, { filters, unsure }: Understanding) => table.fiel
   return word === undefined ? [] : [{ word, field: f.name }]
 }).slice(0, 3)
 
-/** 「X.2 或 Y.2」：同一個欄位指定了好幾個值，不可能全部符合，所以改成其中一個就好。數字不能這樣合併，先用第一個並說出來。 */
-function settle(table: Table, filters: Filter[], unsure: string[]): Understanding {
-  const kept: Filter[] = []
-  const missed: string[] = []
-  let merged = false
-  for (const f of filters) {
-    const same = f.op === 'is' ? kept.findIndex((k) => k.field === f.field && (k.op === 'is' || k.op === 'oneOf')) : -1
-    if (same < 0) kept.push(f)
-    else if (OPS[table.fields.find((x) => x.name === f.field)!.kind].includes('oneOf')) { kept[same] = { field: f.field, op: 'oneOf', value: `${kept[same]!.value}、${f.value}` }; merged = true } else missed.push(f.value!)
-  }
-  return { table: table.name, match: 'all', filters: kept, unsure: [...unsure.filter((w) => !(merged && /^[或、]$/.test(w))), ...missed] }
-}
-
-async function readQuestion(db: Db, cat: Catalog, tables: Table[], question: string): Promise<Understanding> {
-  let best: { table: Table; filters: Filter[]; unsure: string[]; score: number } | null = null
-  for (const table of tables) {
-    const found = await readTable(db, cat, table, question)
-    // 看懂得一樣多時，剩下沒看懂的比較少的那張比較對。
-    if (!best || found.score > best.score || (found.score === best.score && found.unsure.length < best.unsure.length)) best = { table, ...found }
-  }
-  if (!best || (!best.score && tables.length > 1)) return { table: null, match: 'all', filters: [], unsure: leftovers(question) }
-  return settle(best.table, best.filters, best.unsure)
-}
-
 // ---- AI 模型：只送出問題，以及表格、欄位與選項的名稱，不送出任何一筆資料 ----
 
 const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSON 物件，不要有其他文字：
-{"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [{"field": 欄位名稱, "op": 條件, "value": 文字}], "unsure": [問題裡沒有轉成條件的要求]}
-規則：
-- table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD。
+{"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [條件], "sort": {"field": 欄位, "to": 日期欄位, "times": 數字欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": 計算 或 null, "compare": {"sides": [{"label": 名稱, "filters": [條件]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
+條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位}, "from": 連結欄位, "to": 日期欄位}
+計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "share": [條件], "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
+用不到的項目不要寫。
+條件的規則：
+- table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD，一段時間用 gte 與 lte 兩個條件。
 - 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，during 的 value 只能是${PERIODS.join('、')}，oneOf 的 value 用頓號隔開。
-- 問題裡的要求找不到對應的欄位時，原文放進 unsure，不要猜，也不要忽略。
-- 不要回答問題本身。沒有適合的表格時 table 是 null。`
+- 名稱、人名這類文字用 contains，value 只寫問題裡的名稱本身。說了兩個以上的名稱、任何一個都可以時用 oneOf。
+- 條件是連結對象的欄位時（例如訂單的客戶在哪一區），link 寫連結欄位的名稱，field 寫對方表格的欄位；其他時候不要寫 link。對方的名稱直接用連結欄位本身，不必寫 link。
+- 同一筆的兩個數字互相比較時（例如數量比庫存多），op 用 gt、gte、lt、lte 其中一個，寫 than，不寫 value。兩個欄位的內容是不是一樣也用 than，op 用 is 或 isNot（例如訂單的業務和客戶的業務不同人）。
+- 同一筆的兩個日期相差幾天時（例如下單到出貨超過 30 天），field 寫較早的日期欄位，to 寫較晚的，op 用 gt、gte、lt、lte 其中一個，value 是天數。
+- 要求可能寫在備註這類文字欄位時，用 contains，value 只寫最短、最關鍵的詞。
+- 問某一筆的狀況時（例如某個型號還有沒有貨），條件只寫它的名稱，讓人看到那一筆的內容，不要把要問的事也當成條件。但「現在是誰借走的」說的是還沒歸還的那筆，要加上這個條件。
+- 有沒有別張表的資料連過來時（例如沒有下過單的客戶），field 寫那張表的名稱，op 用 isTrue 或 isFalse，from 寫那張表的連結欄位。
+- 一週從星期一開始。「最近 N 天」是今天往前 N 天到今天。「超過 N 天沒有…」是日期早於今天減 N 天。逾期是預計的日期早於今天，而且還沒完成。
+計算的規則：
+- 問哪幾筆，或問某一筆的內容時，calc 是 null。問最大、最新的幾筆用 sort；sort 沒有先後以外的意思時不要寫。
+- 要每一筆分別列出來時，calc 是 null。
+- 問幾筆、總共、平均、最大差距用 calc，distinct 是有幾種不同的內容，spread 是最大減最小；每一種各多少加上 by；哪一種最多再加上 top。
+- 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies，有打折就一起乘進去（10 台打 95 折是 9.5）；平均一個多少錢用 per。
+- 佔百分之幾用 share：全部的範圍寫在 filters，占的那一部分的條件寫在 share，op 用 count 或 sum。
+- 依兩個日期相差的天數排列時，sort 的 field 寫較早的日期，to 寫較晚的；依兩個數字相乘的結果排列時寫 times。並列的會自動一起列出。
+- 只能照欄位的單位回答；問的是別的單位時（例如欄位是公斤、問的是公克），把那個單位放進 unsure。
+- 兩個日期相差幾天時 field 寫較早的日期欄位，to 寫較晚的；到今天過了幾天用 days: "since"，離今天還有幾天用 "until"，op 用 max。
+- 拿兩邊互相比較用 compare，兩邊各自的條件寫在 sides，共同的條件寫在 filters，要比的數字寫在 calc（通常是 sum 或 count）；差多少會自動算，不要用 spread。
+其他：
+- 問題裡有要求找不到對應的欄位時，把那段原文放進 unsure，不要猜，也不要忽略。招呼、前因後果不是要求，不必放。
+- 問的事和這些表格完全無關時，table 是 null，並把問的事放進 unsure。
+- 不要回答問題本身。`
+
+/** 回覆前面可能有思考的過程，裡面也可能有大括號；取最後一個看得懂、有 table 的物件。 */
+export function readReply(content: string): Raw | null {
+  const text = content.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '')
+  let found: Raw | null = null
+  for (let from = text.indexOf('{'), tries = 0; from >= 0 && tries < 200; tries++) {
+    let depth = 0, quoted = false, to = -1
+    for (let i = from; i < text.length && to < 0; i++) {
+      const c = text[i]
+      if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false }
+      else if (c === '"') quoted = true
+      else if (c === '{') depth++
+      else if (c === '}' && --depth === 0) to = i + 1
+    }
+    let read: unknown = null
+    if (to > 0) try { read = JSON.parse(text.slice(from, to)) } catch { /* 不是 JSON，往後找。 */ }
+    if (read && typeof read === 'object' && 'table' in read) found = read as Raw
+    from = text.indexOf('{', read ? to : from + 1)
+  }
+  return found
+}
 
 async function askModel(ai: AiOptions, question: string, tables: Table[], clock?: Clock): Promise<Understanding> {
   const schema = tables.map((t) => ({ table: t.name, fields: t.fields.filter((f) => !f.primaryKey).map((f) => ({
-    name: f.name, kind: f.kind, ops: opsFor(f), ...(f.options && f.kind !== 'person' && { options: f.options }) })) }))
-  const res = await fetch(`${ai.url.replace(/\/+$/, '')}/chat/completions`, {
-    method: 'POST', signal: AbortSignal.timeout(20_000), redirect: 'error',
+    name: f.name, kind: f.kind, ops: opsFor(f), ...(f.options && f.kind !== 'person' && { options: f.options }), ...(f.kind === 'link' && { linksTo: f.linkTable }) })) }))
+  const today = clock?.today ?? new Date().toISOString().slice(0, 10)
+  const messages = [
+    { role: 'system', content: `${PROMPT}\n今天是 ${today}，星期${'日一二三四五六'[new Date(`${today}T00:00:00Z`).getUTCDay()]}。\n表格：\n${JSON.stringify(schema)}` },
+    // 說明裡寫的別的說法先換成表格上的名稱，模型不必看到說明。
+    { role: 'user', content: tables[0] ? translate(question, tables[0], tables) : question }]
+  const signal = AbortSignal.timeout(ai.timeout ?? 20_000)
+  const send = (more: object) => fetch(`${ai.url.replace(/\/+$/, '')}/chat/completions`, {
+    method: 'POST', signal, redirect: 'error',
     headers: { 'content-type': 'application/json', ...(ai.key && { authorization: `Bearer ${ai.key}` }) },
-    body: JSON.stringify({ model: ai.model, temperature: 0, messages: [
-      { role: 'system', content: `${PROMPT}\n今天是 ${clock?.today ?? new Date().toISOString().slice(0, 10)}。\n表格：\n${JSON.stringify(schema)}` },
-      { role: 'user', content: question }] }),
+    body: JSON.stringify({ model: ai.model, ...more, messages }),
   })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const content: unknown = ((await res.json()) as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message?.content
-  const json = typeof content === 'string' ? /\{[\s\S]*\}/.exec(content)?.[0] : undefined
+  let res = await send({ temperature: 0 })
+  // 有些模型不接受 temperature。
+  if (res.status === 400) res = await send({})
+  if (!res.ok) throw new AiError(res.status, ((await res.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code, Number(res.headers.get('retry-after')) || undefined)
+  const content: unknown = ((await res.json().catch(() => null)) as { choices?: { message?: { content?: unknown } }[] } | null)?.choices?.[0]?.message?.content
+  const json = typeof content === 'string' ? readReply(content) : null
   if (!json) throw new Error('回覆裡沒有 JSON')
-  return checkModel(JSON.parse(json), tables)
+  return checkModel(json, tables)
+}
+
+/** 只留狀態與錯誤代碼；服務回的訊息可能把問題的內容也寫進去。 */
+export class AiError extends Error {
+  readonly status: number
+  readonly retryAfter: number | undefined
+  constructor(status: number, code: unknown, retryAfter?: number) {
+    super(`HTTP ${status}${typeof code === 'string' && /^[\w.-]{1,60}$/.test(code) ? ` ${code}` : ''}`)
+    this.status = status
+    this.retryAfter = retryAfter
+  }
 }
 
 /** 同事的 Email 不送給模型，所以模型只能問是不是自己、有沒有填。 */
 const opsFor = (f: Field) => (f.kind === 'person' ? OPS.person.filter((op) => !opNeedsValue(op)) : OPS[f.kind])
 
+type Raw = Record<string, unknown>
+const list = (v: unknown) => (Array.isArray(v) ? v : []) as Raw[]
 /** 模型可能編出不存在的欄位或選項；不能用的條件一律放進 unsure 讓人看到。 */
-function checkModel(raw: { table?: unknown; match?: unknown; filters?: unknown; unsure?: unknown }, tables: Table[]): Understanding {
-  const unsure = (Array.isArray(raw.unsure) ? raw.unsure : []).filter((u): u is string => typeof u === 'string' && !!u.trim()).slice(0, 20)
+function checkModel(raw: Raw, tables: Table[]): Understanding {
+  const unsure = list(raw.unsure).filter((u): u is Raw & string => typeof u === 'string' && !!(u as string).trim()).slice(0, 20) as string[]
+  const plan = emptyPlan()
   const table = tables.find((t) => t.name === raw.table)
-  if (!table) return { table: null, match: 'all', filters: [], unsure }
-  const filters: Filter[] = []
-  for (const f of (Array.isArray(raw.filters) ? raw.filters : []) as Record<string, unknown>[]) {
-    const field = table.fields.find((x) => x.name === f?.field)
+  if (!table) return { ...plan, table: null, unsure }
+  const ownerOf = (link: unknown) => (typeof link === 'string' && link ? tables.find((t) => t.name === table.fields.find((x) => x.name === link && x.kind === 'link')?.linkTable) : table)
+  const numberIn = (v: unknown) => { const x = v as Raw | null | undefined; const f = x && ownerOf(x.link)?.fields.find((y) => y.name === x.field && y.kind === 'number' && !y.primaryKey); return f && { field: f.name, ...(ownerOf(x.link) !== table && { link: String(x.link) }) } }
+  const readFilters = (v: unknown): AskFilter[] => list(v).flatMap((f): AskFilter[] => {
+    // 有沒有別張表的資料連過來。
+    if (typeof f?.from === 'string' && f.from) {
+      const source = tables.find((t) => t.name === f.field && t.fields.some((x) => x.name === f.from && x.kind === 'link' && x.linkTable === table.name))
+      if (source && table.primaryKey && (f.op === 'isTrue' || f.op === 'isFalse')) return [{ field: source.name, op: f.op, from: f.from }]
+      unsure.push(String(f.field)); return []
+    }
+    if (f?.than && (f.op === 'is' || f.op === 'isNot')) {
+      const { field, link } = f.than as Raw
+      const comparable = (x: Field | undefined) => x && ['text', 'select', 'number', 'date', 'person', 'link'].includes(x.kind) && !x.primaryKey
+      const [a, b] = [table.fields.find((x) => x.name === f.field), ownerOf(link)?.fields.find((x) => x.name === field)]
+      if (comparable(a) && comparable(b)) return [{ field: a!.name, op: f.op, than: { field: b!.name, ...(ownerOf(link) !== table && { link: String(link) }) } }]
+      unsure.push(String(f.field)); return []
+    }
+    if (f?.than) {
+      const [mine, other] = [table.fields.find((x) => x.name === f.field && x.kind === 'number'), numberIn(f.than)]
+      const op = (['gt', 'gte', 'lt', 'lte'] as const).find((o) => o === f.op)
+      if (mine && other && op) return [{ field: mine.name, op, than: other }]
+      unsure.push(String(f.field)); return []
+    }
+    if (f?.to) {
+      const [a, b] = [f.field, f.to].map((n) => table.fields.find((x) => x.name === n && x.kind === 'date'))
+      const op = (['gt', 'gte', 'lt', 'lte'] as const).find((o) => o === f.op)
+      if (a && b && op && /^\d{1,4}$/.test(String(f.value))) return [{ field: a.name, to: b.name, op, value: String(f.value) }]
+      unsure.push(String(f.field)); return []
+    }
+    const field = ownerOf(f?.link)?.fields.find((x) => x.name === f?.field)
     const op = field && opsFor(field).find((o) => o === f.op)
     const value = typeof f?.value === 'string' || typeof f?.value === 'number' ? String(f.value) : ''
-    if (field && op && (!opNeedsValue(op) || fits(field, op, value))) filters.push({ field: field.name, op, ...(opNeedsValue(op) && { value }) })
-    else unsure.push([f?.field, value].filter(Boolean).join(' ') || '一項條件')
+    if (field && op && (!opNeedsValue(op) || fits(field, op, value))) return [{ field: field.name, op, ...(opNeedsValue(op) && { value }), ...(ownerOf(f.link) !== table && { link: String(f.link) }) }]
+    unsure.push([f?.field, value].filter(Boolean).join(' ') || '一項條件')
+    return []
+  })
+  const count = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 && (v as number) <= 100 ? v as number : 1)
+  plan.match = raw.match === 'any' ? 'any' : 'all'
+  plan.filters = readFilters(raw.filters)
+  const sort = raw.sort as Raw | null | undefined
+  if (sort) {
+    const field = table.fields.find((f) => f.name === sort.field && !f.primaryKey && ['number', 'date', 'datetime'].includes(f.kind))
+    const [to, times] = [table.fields.find((f) => f.name === sort.to && f.kind === 'date'), table.fields.find((f) => f.name === sort.times && f.kind === 'number')]
+    if (field && (!sort.to || (to && field.kind === 'date')) && (!sort.times || (times && field.kind === 'number'))) { plan.sorts = [{ field: field.name, desc: sort.desc !== false, ...(to && { to: to.name }), ...(times && !to && { times: times.name }) }]; plan.take = count(sort.take) } else unsure.push(`依 ${String(sort.field)} 排列`)
   }
-  return { table: table.name, match: raw.match === 'any' ? 'any' : 'all', filters, unsure }
+  const calc = raw.calc as Raw | null | undefined
+  if (calc) {
+    const op = (['count', 'distinct', 'spread', 'sum', 'avg', 'min', 'max'] as const).find((o) => o === calc.op)
+    const dated = (f: Field) => f.kind === 'date' || f.kind === 'datetime'
+    const field = table.fields.find((f) => f.name === calc.field && !f.primaryKey)
+    const to = table.fields.find((f) => f.name === calc.to && dated(f))
+    const days = (['since', 'until'] as const).find((d) => d === calc.days)
+    const [times, per] = [numberIn(calc.times), numberIn(calc.per ? { field: calc.per } : null)]
+    const copies = typeof calc.copies === 'number' && calc.copies > 0 && calc.copies <= 1_000_000 && calc.copies !== 1 ? calc.copies : undefined
+    const by = calc.by as Raw | null | undefined
+    const said = list(calc.share), share = readFilters(said)
+    const group = by && ownerOf(by.link)?.fields.find((f) => f.name === by.field && !f.primaryKey && !['longtext', 'links', 'other'].includes(f.kind))
+    const usable = op === 'count' || (field && (op === 'distinct' ? !['longtext', 'links', 'other'].includes(field.kind) : to || days || op === 'min' || op === 'max' ? field.kind === 'number' || dated(field) : field.kind === 'number'))
+    if (!op || !usable || (said.length && (share.length < said.length || (op !== 'count' && op !== 'sum'))) || (by && !group) || ((to || days) && !dated(field!)) || (calc.times && !times) || (calc.per && !per) || (calc.to && !to)) unsure.push('要算的內容')
+    else {
+      const top = calc.top as Raw | null | undefined
+      const every = (['day', 'week', 'month', 'quarter', 'year'] as const).find((e) => e === by?.every)
+      plan.calc = { op, ...(share.length && { share }), ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }) }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && { top: { desc: top.desc !== false, n: count(top.n) } }) }
+    }
+  }
+  const compared = raw.compare as Raw | null | undefined
+  if (compared) {
+    const sides = list(compared.sides).map((s) => ({ label: String(s?.label ?? ''), filters: readFilters(s?.filters) }))
+    if (sides.length >= 2 && sides.length <= 6 && plan.calc && sides.every((s) => s.label && s.filters.length)) {
+      plan.versus = { sides, desc: compared.desc !== false }
+      // 兩邊差多少由 askRun 算，每一邊只要各自的合計。
+      if (plan.calc.op === 'spread') plan.calc.op = 'sum'
+    }
+    else unsure.push('比較')
+  }
+  return { ...plan, table: table.name, unsure }
 }
 
 function fits(field: Field, op: FilterOp, value: string) {

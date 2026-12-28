@@ -1,3 +1,4 @@
+import http from 'node:http'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage, Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
@@ -1278,6 +1279,38 @@ test('匯出超過一批的資料時不會遺漏或重複', async () => {
   expect(lines).toEqual(Array.from({ length: 2000 }, (_, i) => String(i + 1)))
 })
 
+test('有人慢慢下載時，別人照樣能調整表格', async () => {
+  await table('t')
+  await pool.query(`insert into ${SCHEMA}.t ("名稱") select repeat(md5(i::text), 200) from generate_series(1, 5000) i`)
+  const base = await app.listen({ port: 0, host: '127.0.0.1' })
+  const { limit: _, offset: __, ...rest } = all
+  const res = await new Promise<http.IncomingMessage>((done, fail) => {
+    http.request(`${base}${url('tables', 't', 'export')}`, { method: 'POST', headers: { host: 'localhost:3000', cookie: owner, 'content-type': 'application/json' } }, done)
+      .on('error', fail).end(JSON.stringify({ ...rest, fields: ['名稱'], timeZone: TZ }))
+  })
+  expect(res.statusCode).toBe(200)
+  await ok('POST', url('tables', 't', 'fields'), { name: '備註', kind: 'text' })
+  let size = 0
+  for await (const chunk of res) size += chunk.length
+  expect(size).toBeGreaterThan(5000 * 32 * 200)
+})
+
+test('表格一直有人在用時，調整結構很快就放棄，不會讓大家一起等', async () => {
+  await table('t')
+  const busy = await pool.connect()
+  try {
+    await busy.query(`begin; select from ${SCHEMA}.t`)
+    const started = Date.now()
+    const { status, body } = await send('POST', url('tables', 't', 'fields'), { name: '備註', kind: 'text' })
+    expect([status, body.error]).toEqual([409, '有人正在大量修改或讀取這張表格，現在不能調整。請過一會兒再試。'])
+    expect(Date.now() - started).toBeLessThan(5000)
+  } finally {
+    await busy.query('rollback')
+    busy.release()
+  }
+  await ok('POST', url('tables', 't', 'fields'), { name: '備註', kind: 'text' })
+})
+
 test('匯入既有表格：先檢查，同意後才寫入', async () => {
   await table('客戶')
   await table('t', { name: '金額', kind: 'number' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '級別', kind: 'select', options: ['高'] }, { name: '時間', kind: 'datetime' })
@@ -1682,8 +1715,19 @@ test('時段不能重疊：前後可以緊接著，空白先不檢查，也列�
   expect((await rule('預約', overlap)).status).toBe(409)
   expect(await query('預約')).toEqual(before)
 
-  await change('預約', { remove: [found.groups[0].rows[0].id, wrong.id] })
-  expect((await rule('預約', overlap)).status).toBe(200)
+  // 別人還看得到剛刪掉的那筆「寫反了」時，資料庫不能建立規則，要說明原因。
+  const reader = await pool.connect()
+  try {
+    await reader.query('begin isolation level repeatable read')
+    await reader.query('select 1 from pg_class limit 1')
+    await change('預約', { remove: [found.groups[0].rows[0].id, wrong.id] })
+    expect(await rule('預約', overlap)).toMatchObject({ status: 409, body: { error: '剛才改掉的資料還有別人在讀取，請過幾分鐘再試一次。' } })
+  } finally {
+    await reader.query('rollback')
+    reader.release()
+  }
+  // 資料庫自己的整理工作也可能短暫看著舊內容，所以會再試。
+  await expect.poll(async () => (await rule('預約', overlap)).status, { timeout: 10_000 }).toBe(200)
   expect((await meta('預約')).rules).toMatchObject([{ ...overlap, own: true }])
   expect((await pool.query('select 1 from pg_extension where extname = $1', ['btree_gist'])).rowCount).toBe(0)
 
@@ -1965,7 +2009,7 @@ test('把打字的欄位改成從已經有的表挑選：先說明對不到哪�
   expect((await query('訂單')).rows.map((r) => r.labels['客戶'] ?? null)).toEqual(['山海', '山海', '日日', '新的A', '新的A', null, null, null])
   expect((await query('客戶')).rows.map((r) => r.values['名稱'])).toEqual(['山海', '日日', '同名', '同名', '新的A'])
   // 用名稱篩選的檢視照樣能用。
-  expect(t.views[0]!.config).toMatchObject({ filters: [{ field: '客戶', op: 'is', value: '山海' }], sorts: [{ field: '客戶' }] })
+  expect(t.views[0]!.config).toMatchObject({ filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶' }] })
   expect((await query('訂單', { filters: t.views[0]!.config.filters })).total).toBe(2)
   await ok('PUT', url('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話'] })
   expect((await query('訂單')).rows[0]!.values['電話']).toBe('02-1')
