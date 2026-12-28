@@ -16,7 +16,7 @@ import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { isInOut, isTotal, usualRollup } from './names.ts'
+import { isInOut, isTotal, moneyIn, usualRollup } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import type { FollowUp, Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
@@ -88,7 +88,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string } | null>(null)
-  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
+  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; other?: Extract<Next, { run: unknown }>; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [far, setFar] = useState<Row[]>([])
   const [confirming, setConfirming] = useState<Row[] | null>(null)
@@ -270,15 +270,15 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   })
 
   const fail = (e: Error) => { setError(e.message); refresh() }
-  const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: Next) => { setError(''); setNotice({ text, undo, next }) }
+  const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: Next, other?: Extract<Next, { run: unknown }>) => { setError(''); setNotice({ text, undo, next, other }) }
   /** 改成用挑的之後，對方那張表就能算出各被提到幾次。 */
-  const countIn = (to: string, link: string): Next | undefined => {
+  const countIn = (to: string, link: string, money = false): Extract<Next, { run: unknown }> | undefined => {
     const target = tables.find((t) => t.name === to)
     if (!target?.can.alter || target.fields.some((f) => f.rollup?.table === table.name && f.rollup.link === link)) return
-    const usual = usualRollup(target, table, link)
+    const usual = usualRollup(target, table, link, money)
     let { name } = usual
     while (target.fields.some((f) => f.name === name)) name += ' 2'
-    return { text: usual.rollup.total ? `在「${to}」顯示各剩多少` : `在「${to}」顯示各有幾筆`, run: async () => {
+    return { text: money ? `顯示合計${usual.rollup.total!.field}` : usual.rollup.total ? `在「${to}」顯示各剩多少` : `在「${to}」顯示各有幾筆`, run: async () => {
       await api.saveRollup(to, name, usual.rollup)
       await reload()
       say(`「${to}」多了「${name}」，之後會自動更新`, false, { text: `打開「${to}」`, href: tableHref(db, to) })
@@ -911,6 +911,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           {notice.also && <button className="link" onClick={() => { const { update, done } = notice.also!; setNotice(null); history.apply({ update }).then(() => { say(done); refresh() }, fail) }}>{notice.also.text}</button>}
           {notice.next && ('href' in notice.next ? <a className="link" href={notice.next.href}>{notice.next.text}</a>
             : <button className="link" onClick={() => { const { run } = notice.next as { run: () => Promise<void> }; setNotice(null); run().catch(fail) }}>{notice.next.text}</button>)}
+          {notice.other && <>或<button className="link" onClick={() => { const { run } = notice.other!; setNotice(null); run().catch(fail) }}>{notice.other.text}</button></>}
           {notice.gain && <button className="link" data-use="gain" title={notice.gain.why} onClick={() => gain(notice.gain!.action)}>{notice.gain.text}</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
@@ -986,7 +987,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       }} />}
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} connect={modal.connect} onClose={() => setModal(null)}
         // 卡片不列出空白的欄位，要另外說已經加好了。
-        onDone={async (connected, released, to) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field)) }}
+        onDone={async (connected, released, to) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field), to && moneyIn(table) && countIn(to.table, to.field)?.text.endsWith('各有幾筆') ? countIn(to.table, to.field, true) : undefined) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null}
         onMerged={(field, merged) => { (async () => {
           const update: NonNullable<Change['update']> = []

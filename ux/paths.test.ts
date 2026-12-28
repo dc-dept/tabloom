@@ -2594,3 +2594,32 @@ test('單筆資料填到一半：關掉、上一頁、重新整理、換一筆�
   }
   await world.close()
 })
+
+test('把採購連到廠商後，直接加上金額合計；只算今年時名稱跟著改', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：沒有往來的廠商')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('採購紀錄', { exact: true }).click()
+    await page.getByRole('columnheader', { name: '廠商' }).getByRole('button', { name: '廠商' }).click()
+    await page.getByText('改成從另一張表挑選').click()
+    await page.getByText('改成用挑的', { exact: true }).click()
+    await page.getByRole('button', { name: '在「廠商名冊」顯示各有幾筆' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-money.png` })
+    await page.getByRole('button', { name: '顯示合計金額' }).click()
+    await page.getByText('「廠商名冊」多了「採購金額」').waitFor()
+    await page.getByRole('link', { name: '打開「廠商名冊」' }).click()
+    await page.getByRole('columnheader', { name: '採購金額' }).getByRole('button', { name: '採購金額' }).click()
+    await page.getByText('修改怎麼算、名稱').click()
+    await page.getByLabel('算哪一段時間的').selectOption({ label: '只算今年的' })
+    await expect.poll(() => page.locator('dialog').getByLabel('名稱').inputValue()).toBe('今年採購金額')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-period.png` })
+    await page.locator('dialog').getByRole('button', { name: '儲存' }).click()
+    await page.getByRole('columnheader', { name: '今年採購金額' }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

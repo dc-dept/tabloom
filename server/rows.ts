@@ -1,4 +1,4 @@
-import type pg from 'pg'
+import pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
 import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
@@ -44,10 +44,21 @@ export const linksTo = (cat: Catalog, source: Table, link: Field, alias: string,
   ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${id})`
   : `${alias}.${quote(link.name)} = ${id}`)
 
+/** 只算某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
+function rollupPeriod(source: Table, { during }: Rollup) {
+  if (!during) return ''
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: during.timeZone, dateStyle: 'short' }).format(new Date())
+  const range = periodRange(during.value, today)!
+  const at = (day: string) => `'${day}'::date${source.fields.find((f) => f.name === during.field)!.kind === 'date' ? '' : `::timestamp at time zone ${pg.escapeLiteral(during.timeZone)}`}`
+  return `k.${quote(during.field)} >= ${at(range.from)} and k.${quote(during.field)} < ${at(range.to)}`
+}
+
 /** 統計的那個數字；連過來的資料在 SQL 裡叫 k。 */
 function rollupTotal({ total }: Rollup) {
   if (!total) return 'count(*)::numeric'
   const inner = `k.${quote(total.field)}`
+  // 一筆都沒有時，合計是 0，不是不知道。
+  if (total.op === 'sum') return `coalesce(sum(${inner}), 0)`
   return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
 }
 
@@ -55,7 +66,7 @@ function rollupTotal({ total }: Rollup) {
 export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
-    return `(select ${rollupTotal(f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)})`
+    return `(select ${rollupTotal(f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
   }
   if (f.via) return linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => id, `E'\\n'`)
   if (!f.lookup) return `${row}.${quote(f.name)}`
@@ -305,8 +316,8 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
     /** 統計的內容一次算好每一筆的，不必逐筆查。 */
     const byRollup = (f: Field) => {
       const source = cat.table(f.rollup!.table), link = cat.field(source, f.rollup!.link), as = `s${joins.length}`
-      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(f.rollup!)} as v from ${cat.ref(source)} k group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
-      return f.rollup!.total ? `${as}.v` : `coalesce(${as}.v, 0)`
+      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(f.rollup!)} as v from ${cat.ref(source)} k${f.rollup!.during ? ` where ${rollupPeriod(source, f.rollup!)}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
+      return f.rollup!.total && f.rollup!.total.op !== 'sum' ? `${as}.v` : `coalesce(${as}.v, 0)`
     }
     const sortBy = (f: Field) => (f.kind === 'link' ? byName(f) : f.rollup && !cat.field(cat.table(f.rollup.table), f.rollup.link).via ? byRollup(f) : sortExpr(cat, table, f, params))
     const order = [

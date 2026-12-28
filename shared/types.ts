@@ -65,7 +65,15 @@ export interface Mark extends Filter {
 /** link 是這張表的連結欄位，field 是對方的欄位。 */
 export interface Lookup { link: string; field: string }
 /** 從 table 用 link 連過來的資料；沒有 total 就是算筆數。 */
-export interface Rollup { table: string; link: string; total?: { op: RollupOp; field: string } }
+export interface Rollup {
+  table: string
+  link: string
+  total?: { op: RollupOp; field: string }
+  /** 只算這段時間的，例如今年；時區決定今天是哪一天。 */
+  during?: { field: string; value: string; timeZone: string }
+}
+/** 統計時可以只算哪一段。 */
+export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
 export const rollupOps = (f: Field): RollupOp[] => (isBorrowed(f) || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。 */

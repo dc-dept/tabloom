@@ -666,14 +666,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return {}
     }))
 
-  const rollup = object({ table: name, link: name, total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']) }, ['table', 'link'])
+  const rollup = object({ table: name, link: name, total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']), during: object({ field: name, value: name, timeZone: { type: 'string', maxLength: 64 } }, ['field', 'value', 'timeZone']) }, ['table', 'link'])
   app.put<{ Params: TableParams; Body: { name: string; was?: string; rollup: Rollup } }>('/api/databases/:db/tables/:table/rollups',
     { schema: { body: object({ name, was: name, rollup }, ['name', 'rollup']) } },
     (req) => alter(req, (mine) => {
-      const { table: from, link, total } = req.body.rollup
+      const { table: from, link, total, during } = req.body.rollup
       const table = own(req, mine)
       if (req.body.was !== undefined) mine.field(table, req.body.was)
-      for (const f of [link, ...(total ? [total.field] : [])]) mine.field(mine.table(from), f)
+      for (const f of [link, ...(total ? [total.field] : []), ...(during ? [during.field] : [])]) mine.field(mine.table(from), f)
     }, async (_tx, cat) => {
       const table = cat.table(req.params.table)
       const { was } = req.body

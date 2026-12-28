@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table } from '../../shared/types.ts'
+import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
-import { useApi } from './api.ts'
+import { clock, useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
-import { FLOOR, usualRollup } from './names.ts'
+import { FLOOR, happened, rollupName, usualRollup } from './names.ts'
 import { Dialog } from './ui.tsx'
 
 /** 類型很多，依「怎麼填」分開比較好找。 */
@@ -53,7 +53,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
     .filter((f) => canConnect(f) && (f.name === table.name || (f.name === table.labelField && !(f.name === t.labelField && /^(名稱|姓名|標題|name)$/i.test(f.name)))))
     .map((f) => ({ table: t.name, link: f.name }))))
   const sources = [...incoming, ...joinable]
-  const usual = (s: { table: string; link: string }) => usualRollup(table, tables.find((t) => t.name === s.table)!, s.link)
+  const usual = (s: { table: string; link: string }) => usualRollup(table, tables.find((t) => t.name === s.table)!, s.link, /金額|費|總額|合計|多少錢/.test(name))
   const [pickedRollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
   const rollup = pickedRollup ?? (sources[0] ? usual(sources[0]).rollup : null)
   const joining = !!rollup && joinable.some((j) => j.table === rollup.table && j.link === rollup.link) ? rollup : null
@@ -233,7 +233,11 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
           <FillChoice table={table.name} field={name.trim()} to={asked.name} kind={kind} onPick={(next) => { setLinkTable(asked.name); setChosen(next); setShown([]) }} />
         )}
         {!field && !asked && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
-        {kind === 'rollup' && <RollupEditor stock={table.fields.some((f) => FLOOR.test(f.name))} from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={setRollup} />}
+        {kind === 'rollup' && <RollupEditor stock={table.fields.some((f) => FLOOR.test(f.name))} from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={(next) => {
+          // 名稱是自動取的才跟著改，自己打的不動。
+          if (!name.trim() || name === rollupName(table, rollup!)) setName(rollupName(table, next))
+          setRollup(next)
+        }} />}
         {joining && kind === 'rollup' && <p className={`notice ${blocked ? 'warn' : ''}`} role="status">{!join ? '正在比對…' : blocked ? `「${joining.table}」的「${joining.link}」有 ${(join.missing.rows + join.ambiguous.rows).toLocaleString()} 筆對不到這裡的資料。請先打開「${joining.table}」，把「${joining.link}」改成從「${table.name}」挑選。`
           : `「${joining.table}」的「${joining.link}」會改成從這張表挑選，才知道要算到哪一筆。${join.missing.rows ? `這裡還沒有的 ${join.missing.values.toLocaleString()} 種會一起加進來。` : `${join.found.toLocaleString()} 筆都對得到。`}`}</p>}
         {kind === 'formula' && sources[0] && <p className="hint">這裡只能用同一筆的欄位來算。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>要加總「{sources[0].table}」的內容，按這裡</button></p>}
@@ -358,6 +362,8 @@ function ShowFields({ from, fields, value, onChange }: { from: string; fields: F
 /** 統計連過來的資料：有幾筆，或某個欄位的合計。 */
 function RollupEditor({ stock, from, value, onChange }: { /** 有寫安全存量的表。 */ stock: boolean; from: Table; value: Rollup; onChange: (value: Rollup) => void }) {
   const { total: _, ...via } = value
+  const days = from.fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f))
+  const [day] = useState(() => value.during?.field ?? (happened(days) ?? days[0])?.name)
   return (
     <>
       <label>統計什麼
@@ -369,6 +375,17 @@ function RollupEditor({ stock, from, value, onChange }: { /** 有寫安全存量
           {from.fields.flatMap((f) => rollupOps(f).map((op) => <option key={`${op}:${f.name}`} value={`${op}:${f.name}`}>{f.name}：{totalLabel(op, f.kind)}</option>))}
         </select>
       </label>
+      {day && (
+        <label>算哪一段時間的
+          <select value={value.during ? `${value.during.value}:${value.during.field}` : ''} onChange={(e) => {
+            const [when, ...of] = e.target.value.split(':'), { during: _, ...rest } = value
+            onChange(when ? { ...rest, during: { field: of.join(':'), value: when, timeZone: clock().timeZone } } : rest)
+          }}>
+            <option value="">全部</option>
+            {days.toSorted((a, b) => Number(b.name === day) - Number(a.name === day)).map((d) => <optgroup key={d.name} label={`看「${d.name}」`}>{ROLLUP_PERIODS.map((p) => <option key={p} value={`${p}:${d.name}`}>只算{p}的</option>)}</optgroup>)}
+          </select>
+        </label>
+      )}
       <p className="hint">「{from.name}」新增或修改時會自動更新。{stock && value.total?.op === 'sum' && '領用要登記成負的，加起來才是剩下的數量。'}</p>
     </>
   )

@@ -1568,6 +1568,28 @@ test('貼上：覆蓋既有資料、多的新增，不符合類型的格子保�
   expect((await query('t')).rows.map((r) => r.values)).toEqual([a.values])
 })
 
+test('統計欄位只算今年的；一筆都沒有是 0；日期欄位改名、刪除都跟著', async () => {
+  await table('廠商')
+  await table('採購', { name: '廠商', kind: 'link', linkTable: '廠商' }, { name: '日期', kind: 'date' }, { name: '時間', kind: 'datetime' }, { name: '金額', kind: 'number' })
+  const [a, b] = [await add('廠商', { 名稱: '甲' }), await add('廠商', { 名稱: '乙' })]
+  const year = Number(new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short' }).format(new Date()).slice(0, 4))
+  await add('採購', { 廠商: a.id, 日期: `${year}-01-01`, 時間: `${year}-01-01T00:30:00+08:00`, 金額: 100 })
+  await add('採購', { 廠商: a.id, 日期: `${year - 1}-12-31`, 時間: `${year - 1}-12-31T23:30:00+08:00`, 金額: 50 })
+  const put = (name: string, during?: object, total = true) => send('PUT', url('tables', '廠商', 'rollups'), { name, rollup: { table: '採購', link: '廠商', ...(total && { total: { op: 'sum', field: '金額' } }), ...(during && { during }) } })
+  for (const [name, during, total] of [['全部', undefined, true], ['今年', { field: '日期', value: '今年', timeZone: TZ }, true], ['去年筆數', { field: '時間', value: '去年', timeZone: 'Asia/Taipei' }, false]] as const) expect((await put(name, during, total)).body.error).toBeUndefined()
+  expect((await put('壞', { field: '金額', value: '今年', timeZone: TZ })).body.error).toContain('不是日期')
+  for (const bad of [{ value: '永遠', timeZone: TZ }, { value: '今年', timeZone: "x'; drop" }]) expect((await put('壞', { field: '日期', ...bad })).body.error).toContain('看不懂')
+  const seen = async (sorts: object[] = []) => (await query('廠商', { sorts })).rows.map((r) => [r.values['名稱'], r.values['全部'], r.values['今年'], r.values['去年筆數']])
+  expect(await seen()).toEqual([['甲', '150', '100', '1'], ['乙', '0', '0', '0']])
+  expect((await seen([{ field: '今年', desc: false }]))[0]![0]).toBe('乙')
+  expect(names(await query('廠商', { filters: [{ field: '今年', op: 'is', value: '0' }] }))).toEqual(['乙'])
+  expect(b.id).toBeTruthy()
+  await ok('PATCH', url('tables', '採購', 'fields', '日期'), { name: '採購日' })
+  expect((await meta('廠商')).fields.find((f) => f.name === '今年')?.rollup?.during?.field).toBe('採購日')
+  await ok('DELETE', url('tables', '採購', 'fields', '採購日'))
+  expect((await meta('廠商')).fields.map((f) => f.name)).not.toContain('今年')
+})
+
 test('會讓合計出錯的數字與打錯的年份不收，並說明怎麼填；百分比貼上和打字一樣', async () => {
   await table('t', { name: '金額', kind: 'number' }, { name: '日', kind: 'date' })
   const a = await add('t', { 名稱: 'A', 金額: 5 })
