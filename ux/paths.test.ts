@@ -145,7 +145,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('合作中'))
     await p.page.getByText('共 3 筆').waitFor()
     const download = p.page.waitForEvent('download')
-    await p.click('⤓ 下載 Excel 檔')
+    await p.click(p.page.locator('[data-guide=download]'))
     await download
   },
   async 看進度(p) {

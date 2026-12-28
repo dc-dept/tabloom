@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { fieldNames, guessKind, kindForNew, normalizeCell } from '../../shared/csv.ts'
 import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
@@ -76,6 +76,10 @@ export function PasteView({ db, manager, contents, from, example = false, initia
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, rows, head])
 
+  // 貼上後游標在最後面，寬的內容會捲到右邊，看起來像少了字。
+  const source = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { if (source.current && text.includes('\n')) requestAnimationFrame(() => source.current?.scrollTo({ left: 0, top: 0 })) }, [data])
+
   const table = contents.tables.find((t) => t.name === target)
   const about = { notes: pasted && 'rows' in pasted && pasted.notes || [], keep, onKeep: setKeep }
   return (
@@ -87,7 +91,7 @@ export function PasteView({ db, manager, contents, from, example = false, initia
       <div className="paste-body">
         <div className="paste-source">
           <label htmlFor="pasted">你貼的內容</label>
-          <textarea id="pasted" autoFocus spellCheck={false} wrap={text.includes('\t') ? 'off' : 'soft'} value={text}
+          <textarea id="pasted" autoFocus spellCheck={false} wrap={text.includes('\t') ? 'off' : 'soft'} value={text} ref={source}
             placeholder="從 Excel、網頁或其他地方複製，再貼到這裡" onChange={(e) => { setText(e.target.value); setHeaded(undefined); setKeep([]) }} />
           {data && rows && !(pasted && 'headed' in pasted) && rows.length > 1 && (
             <label className="toggle"><input type="checkbox" checked={data.head !== null} onChange={(e) => setHeaded(e.target.checked)} />第一列是欄位名稱</label>
@@ -179,7 +183,7 @@ function Create({ db, manager, hidden, onHide, initial, data, about, onClose, on
   const api = useApi()
   const [name, setName] = useState(initial)
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
-  const [kinds, setKinds] = useState<EditableKind[]>(() => data.rows[0]!.map((_, i) => kindForNew(data.rows.map((r) => r[i]!), names[i])))
+  const [kinds, setKinds] = useState<EditableKind[]>(() => data.rows[0]!.map((_, i) => (i ? kindForNew : guessKind)(data.rows.map((r) => r[i]!), names[i])))
   const { error, busy, run } = useAction(async () => {
     const made = await api.importTable({ name, fields: names, kinds, rows: data.rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
     await onDone(made.table)

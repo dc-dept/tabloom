@@ -49,7 +49,7 @@ export function gainsOf(table: Table, owner: boolean): Gain[] {
   const spans = start && dates.some((f) => f !== start && ENDS.test(f.name))
   const picture = fields.find((f) => (f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name))
   const sort = pick(fields.filter((f) => f.kind === 'select' || (f.kind === 'text' && /類別|部門|分類|單位|地點/.test(f.name))), /類別|部門|分類/)
-  const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && CODE_NAME.test(f.name) && !/電話|手機|分機/.test(f.name)
+  const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && (CODE_NAME.test(f.name) || /^e-?mail$|信箱/i.test(f.name)) && !/電話|手機|分機/.test(f.name)
     && !table.rules.some((r) => r.kind === 'unique' && r.fields.includes(f.name)))
   return ([
     due && !views.some((v) => v.config.remind) && { text: `「${due.name}」快到時提醒我`, why: '設定一次，之後打開 tabloom 就看到有幾筆快到了，不用自己記。', field: due.name, action: { type: 'remind', date: due.name } },

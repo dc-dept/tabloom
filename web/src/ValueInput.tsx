@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { sortIds, splitMulti, type CellValue, type Field } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
@@ -179,8 +179,21 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
   const [error, setError] = useState('')
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLUListElement>(null)
+  // 篩選框會捲動，清單放在裡面會被切掉，所以固定在輸入框下面；下面放不下就往上開。
+  const [fixedAt, setFixedAt] = useState<React.CSSProperties>()
+  useLayoutEffect(() => {
+    if (!open || !box.current!.closest('.popover')) return setFixedAt(undefined)
+    const place = () => {
+      const { left, top, bottom, width } = box.current!.getBoundingClientRect()
+      const below = innerHeight - bottom - 8
+      setFixedAt({ position: 'fixed', left, right: 'auto', minWidth: width, maxHeight: Math.min(320, Math.max(below, top - 8)), ...(below > 180 || below > top ? { top: bottom } : { top: 'auto', bottom: innerHeight - top }) })
+    }
+    place()
+    addEventListener('scroll', place, true); addEventListener('resize', place)
+    return () => { removeEventListener('scroll', place, true); removeEventListener('resize', place) }
+  }, [open])
   // 靠近畫面底部時，清單會被切掉。
-  useEffect(() => { if (open) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
+  useEffect(() => { if (open && !box.current!.closest('.popover')) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
   const setOpen = (o: boolean) => { setOpenState(o); onOpen?.(o) }
   const items = choices ?? []
   const at = Math.min(active, items.length - 1 + (create ? 1 : 0))
@@ -200,7 +213,7 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
         }} />
       <span className="arrow" aria-hidden>▾</span>
       {open && (
-        <ul ref={list} className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
+        <ul ref={list} style={fixedAt} className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
           {error && <li className="hint error">{error}</li>}
           {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
           {items.map((c, i) => <li key={c.id} aria-selected={i === at} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}

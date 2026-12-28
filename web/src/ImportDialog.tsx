@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
-import { fieldNames, kindForNew } from '../../shared/csv.ts'
+import { fieldNames, guessKind, kindForNew } from '../../shared/csv.ts'
 import { explainColumn, tidy, tidyValues, type TidyOptions } from '../../shared/tidy.ts'
 import { canMatch, type EditableKind, type ImportResult, type Member, type Table } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
@@ -59,7 +59,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
     setMatch('')
     setTargets(to
       ? header.map((h, i) => (writableIn(to).some((w) => w.name === h) && header.indexOf(h) === i ? h : SKIP))
-      : header.map((h, i) => kindForNew(rows.map((r) => r[i]!), h)))
+      : header.map((h, i) => (i ? kindForNew : guessKind)(rows.map((r) => r[i]!), h)))
   }
   const show = ({ name: fileName, sheets }: Source, index: number, data: SheetData) => {
     if (data.rows.length < 2) throw new Error(`「${sheets[index]!.name}」裡沒有資料。`)

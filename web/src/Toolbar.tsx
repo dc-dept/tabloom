@@ -21,6 +21,8 @@ interface Props {
   onSearch: (search: string) => void
   history: History
   onDownload: () => void
+  /** 正在搜尋或篩選時剩下幾筆；看全部時是 null。 */
+  narrowed: number | null
   /** 看板與日曆不能列印。 */
   onPrint: (() => void) | null
   /** 只能看的人不能設定大家共用的提醒。 */
@@ -36,7 +38,7 @@ interface Props {
   onStep: (step: () => Promise<ChangeResult | null>) => void
 }
 
-export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, onPrint, onRemind, onMark, editable }: Props) {
+export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, onPrint, onRemind, onMark, editable }: Props) {
   const phone = usePhone()
   const close = () => setOpen(null)
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
@@ -145,7 +147,7 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
       <div className="steps">
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>
         <button className="tool" disabled={!history.redo} title="重做（Ctrl+Shift+Z）" aria-label="重做" onClick={() => onStep(history.redo!)}>↷</button></>}
-        <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ 下載 Excel 檔</button>
+        <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ {narrowed === null ? '下載 Excel 檔' : `下載這 ${narrowed.toLocaleString()} 筆`}</button>
         {onPrint && <button className="tool" data-guide="print" title="只印內容，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
       </div>
       <input type="search" className="search" placeholder={phone ? '搜尋這張表，用空格隔開幾個詞' : '搜尋這張表'} title="用空格隔開幾個詞，可以找得更準" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />

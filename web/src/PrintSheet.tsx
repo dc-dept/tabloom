@@ -36,9 +36,11 @@ export function PrintDialog({ fields, items, by: now, onClose, onPrint }: { fiel
 }
 
 /** 印在紙上的樣子：只有標題與表格，沒有選單與按鈕。平常看不到，列印時才出現。 */
-export function PrintSheet({ table, title, note, fields, groupBy, page, arrangement, each, sign, onDone }: {
+export function PrintSheet({ table, title, note, fields: all, groupBy, page, arrangement, each, sign, onDone }: {
   table: Table; title: string; note: string; fields: Field[]; groupBy: Field[]; page: RowPage; arrangement: Arrangement; each: boolean; sign: boolean; onDone: () => void
 }) {
+  // 分組的內容已經寫在小標題，不必每一列再印一次。
+  const fields = all.filter((f) => !groupBy.includes(f))
   useEffect(() => {
     // 列印視窗關閉後才拿掉，否則紙上會是空白。
     addEventListener('afterprint', onDone)

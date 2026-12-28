@@ -5,7 +5,7 @@ import { useAction } from './dialogs.tsx'
 import { defaultChart, MeasureSelect } from './Chart.tsx'
 import { totalLabel } from './format.ts'
 import { starterTiles, withChart } from './Overview.tsx'
-import { ENDS, isMoney, PICTURES, STARTS, WHO } from './names.ts'
+import { ENDS, isMoney, isTotal, PICTURES, STARTS, WHO } from './names.ts'
 import { LAYOUTS } from './layouts.ts'
 import { Dialog } from './ui.tsx'
 
@@ -21,7 +21,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
   // 名稱看得出來的先選好：從哪天開始、到哪天結束、哪一欄是圖片。
   const named = (fields: Field[], words: RegExp) => fields.find((f) => words.test(f.name))
   const dated = usable.find((f) => ['date', 'datetime'].includes(f.kind)), sorted = usable.find((f) => f.kind === 'select')
-  const money = table.fields.filter((f) => canChartTotal(f) && f.kind === 'number' && !f.primaryKey).toSorted((a, b) => Number(isMoney(b)) - Number(isMoney(a)))[0]
+  const money = table.fields.filter((f) => canChartTotal(f) && f.kind === 'number' && !f.primaryKey && !/單價/.test(f.name)).toSorted((a, b) => Number(isTotal(b)) - Number(isTotal(a)) || Number(isMoney(b)) - Number(isMoney(a)))[0]
   const sum: ChartConfig['total'] = money && isMoney(money) ? { op: 'sum', field: money.name } : undefined
   // 名稱那一欄每筆都不同，畫出來每條都是 1 筆。
   const sorts = [...new Set([usable.find((f) => f.name === config.group), sorted, usable.find((f) => WHO.test(f.name) && f.kind !== 'select'), usable.find((f) => f.kind === 'person')])].flatMap((f) => (f && f !== dated && f.name !== table.labelField ? [f] : []))

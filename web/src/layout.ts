@@ -53,18 +53,19 @@ export interface Layout {
 }
 
 /** 讀取符合目前篩選的資料；within 是版面自己的條件，例如看板的某一欄。 */
-export function useRows(table: Table, { config, search, version }: LayoutQuery, within: Filter[], limit: number, picks?: ChartPick[], totals?: Arrangement['totals']) {
+export function useRows(table: Table, { config, search, version }: LayoutQuery, within: Filter[], limit: number, picks?: ChartPick[], totals?: Arrangement['totals'], /** 用不到時不讀。 */ skip = false) {
   const api = useApi()
   const [page, setPage] = useState<RowPage | null>(null)
   const [error, setError] = useState('')
   const { match, filters, sorts } = config
   const key = JSON.stringify({ match, filters, sorts, search, within, picks, totals, limit, offset: 0 })
   useEffect(() => {
+    if (skip) return
     const abort = new AbortController()
     api.query(table.name, JSON.parse(key), abort.signal).then(
       (p) => { setPage(p); setError('') },
       (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
-  }, [api, table, key, version])
+  }, [api, table, key, version, skip])
   return { page, setPage, error }
 }
