@@ -28,7 +28,7 @@ async function checkPassword(password: string, stored: string) {
 // 帳號不存在時也做一次相同的計算，避免從回應時間猜出哪些 email 有帳號。
 const DUMMY = `${randomBytes(16).toString('base64')}:${randomBytes(32).toString('base64')}`
 
-export function normalizeEmail(raw: string) {
+function normalizeEmail(raw: string) {
   const email = raw.trim().toLowerCase()
   if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new UserError('請輸入正確的 email。')
   return email

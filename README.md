@@ -84,26 +84,4 @@ npm test
 
 `npm run ux` 用瀏覽器走過新手任務，需要另外一個 `tabloom_ux` 資料庫（每次都會清空）與 Chrome。開發方式見 [docs/loop.md](docs/loop.md)。
 
-## 結構
-
-| 路徑 | 內容 |
-| --- | --- |
-| `shared/types.ts` | 前後端共用的型別、各欄位類型可用的篩選條件 |
-| `shared/csv.ts` | CSV 的解析、輸出與欄位類型判斷 |
-| `shared/xlsx.ts` | 讀取 Excel 活頁簿 |
-| `server/auth.ts` | 登入、邀請、停用帳號 |
-| `server/roles.ts` | 替成員建立、授權與刪除 PostgreSQL 角色 |
-| `server/databases.ts` | 資料庫連線、成員、加密保存的密碼 |
-| `server/meta.ts` | 每個資料庫的欄位顯示設定與檢視 |
-| `server/catalog.ts` | 從 PostgreSQL 系統目錄讀出表格、欄位、連結 |
-| `server/schema.ts` | 建立與修改表格、欄位；轉換類型 |
-| `server/rows.ts` | 查詢、修改與匯出資料 |
-| `server/import.ts` | 檢查並匯入檔案的內容 |
-| `server/trash.ts` | 刪除與復原資料 |
-| `server/demo.ts` | 示範資料 |
-| `server/trial.ts` | 試用站的自動設定 |
-| `server/changes.ts` | 可以復原的批次修改、貼上 |
-| `web/src/` | React 介面 |
-| `ux/` | 新手任務、最短路徑測試、盲測工具 |
-
 表格結構以使用者的 PostgreSQL 為準。它表達不了的設定（單選的選項、多行文字、檢視）存在 tabloom 自己的設定資料庫，不寫進使用者的資料庫。
