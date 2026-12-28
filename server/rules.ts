@@ -29,8 +29,9 @@ function resourceRange(f: Field) {
 }
 
 /** 日期包含結束那一天；時間不包含結束的那一刻，所以前後可以緊接著。 */
-const periodRange = (start: Field, end: Field) => (start.kind === 'date'
-  ? `daterange(${quote(start.name)}, ${quote(end.name)}, '[]')` : `tstzrange(${quote(start.name)}, ${quote(end.name)})`)
+const periodRange = ({ start, end, open }: { start: Field; end: Field; open: boolean }) => (start.kind === 'date'
+  // 還沒還的也要擋時，結束是歸還那一天，當天就能再借出。
+  ? `daterange(${quote(start.name)}, ${quote(end.name)}, '${open ? '[)' : '[]'}')` : `tstzrange(${quote(start.name)}, ${quote(end.name)})`)
 
 /** 檢查規則是否合理，並換成實際的欄位。 */
 function resolve(cat: Catalog, table: Table, rule: NewRule) {
@@ -48,7 +49,8 @@ function resolve(cat: Catalog, table: Table, rule: NewRule) {
   const end = cat.field(table, rule.end)
   if (resource && !canBeResource(resource)) throw new UserError(`「${resource.name}」這種欄位不能用來檢查時段。`)
   if (!canBePeriod(start) || start.kind !== end.kind) throw new UserError('開始和結束要都是日期，或都是日期時間。')
-  return { fields, period: { resource, start, end } }
+  const open = !!rule.open
+  return { fields: open ? fields.filter((f) => f !== end) : fields, period: { resource, start, end, open } }
 }
 
 /** 找出現有資料裡違反規則的部分，不修改任何資料。 */
@@ -69,13 +71,14 @@ export async function checkRule(db: Db, cat: Catalog, table: Table, rule: NewRul
 
   const start = quote(period.start.name)
   const end = quote(period.end.name)
+  const until = period.open ? `coalesce(${end}, 'infinity')` : end
   const { rows: wrong } = await db.query<{ id: string; total: string }>(
     `select ${pk}::text as id, count(*) over () as total ${from} and ${start} > ${end} order by ${pk} limit ${SAMPLES}`)
   // 依開始時間排好，比前面最晚的結束還早開始就是重疊；資料很多時也不必兩兩比較。
-  const before = period.start.kind === 'date' ? '<=' : '<'
+  const before = period.start.kind === 'date' && !period.open ? '<=' : '<'
   const { rows: clashes } = await db.query<{ ids: string[]; total: string }>(
     `with b as materialized (
-       select ${pk} as id, ${period.resource ? keyOf(period.resource) : 'true'} as k, ${start} as s, ${end} as e ${from} and ${start} ${before} ${end}
+       select ${pk} as id, ${period.resource ? keyOf(period.resource) : 'true'} as k, ${start} as s, ${until} as e ${from} and ${start} ${before} ${until}
      ), late as (
        select *, max(e) over (partition by k order by s, id rows between unbounded preceding and 1 preceding) as busy from b
      ), found as (
@@ -93,8 +96,8 @@ export async function checkRule(db: Db, cat: Catalog, table: Table, rule: NewRul
 
 export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, rule: NewRule) {
   const { fields, period } = resolve(cat, table, rule)
-  const same = (a: NewRule) => a.kind === rule.kind && JSON.stringify(a.kind === 'unique' ? ruleFields(a).toSorted() : ruleFields(a))
-    === JSON.stringify(rule.kind === 'unique' ? ruleFields(rule).toSorted() : ruleFields(rule))
+  const same = (a: NewRule) => a.kind === rule.kind && JSON.stringify(a.kind === 'unique' ? ruleFields(a).toSorted() : [...ruleFields(a), !!a.open])
+    === JSON.stringify(rule.kind === 'unique' ? ruleFields(rule).toSorted() : [...ruleFields(rule), !!rule.open])
   if (table.rules.some(same)) throw new UserError('已經有一樣的規則。', 409)
   // 先鎖表再檢查，檢查過的資料才會就是要套用規則的資料。
   await tx.query(`lock table ${cat.ref(table)} in share row exclusive mode`)
@@ -107,7 +110,7 @@ export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, 
     await tx.query(`create unique index ${name} on ${cat.ref(table)} (${fields.map(keyOf).join(', ')}) ${where}`)
   } else {
     // 時段放前面：同一個對象常有很多筆，先依時段分開，索引才會快。
-    const parts = [periodRange(period.start, period.end), ...(period.resource ? [resourceRange(period.resource)] : [])]
+    const parts = [periodRange(period), ...(period.resource ? [resourceRange(period.resource)] : [])]
     try {
       await tx.query(`alter table ${cat.ref(table)} add constraint ${name} exclude using gist (${parts.map((p) => `${p} with &&`).join(', ')}) ${where}`)
     } catch (error) {
@@ -154,23 +157,24 @@ async function explainUnique(db: Db, cat: Catalog, table: Table, rule: Rule & { 
 }
 
 async function explainOverlap(db: Db, cat: Catalog, table: Table, rule: Rule & { kind: 'overlap' }, existing: string | null, timeZone: string) {
-  const { resource, start, end } = resolve(cat, table, rule).period!
+  const { resource, start, end, open } = resolve(cat, table, rule).period!
   // 依索引的順序：先是時段，再來是對象。範圍裡面的逗號後面沒有空格。
   const ranges = existing?.split(/, (?=[[(])/) ?? []
   if (ranges.length !== (resource ? 2 : 1)) return new UserError(`${ruleText(rule)}，這個時段已經有人登記。`, 409)
-  const where = [filled(start), filled(end), `${periodRange(start, end)} = $1::${start.kind === 'date' ? 'daterange' : 'tstzrange'}`]
+  const where = [filled(start), ...(open ? [] : [filled(end)]), `${periodRange({ start, end, open })} = $1::${start.kind === 'date' ? 'daterange' : 'tstzrange'}`]
   const values = [ranges[0]]
   if (resource) { where.unshift(filled(resource)); where.push(`${resourceRange(resource)} = $2::numrange`); values.push(ranges[1]) }
   const iso = (f: Field) => (f.kind === 'date' ? `r.${quote(f.name)}::text` : `to_json(r.${quote(f.name)}) #>> '{}'`)
-  const { rows: [r] } = await db.query<{ label: string | null; what: string; s: string; e: string }>(
+  const { rows: [r] } = await db.query<{ label: string | null; what: string; s: string; e: string | null }>(
     `select ${labelOf(table, 'r')} as label, ${resource ? textExpr(cat, table, resource) : 'null'} as what, ${iso(start)} as s, ${iso(end)} as e
        from ${cat.ref(table)} r where ${where.join(' and ')} limit 1`, values)
   if (!r) return new UserError(`${ruleText(rule)}，這次的內容裡有兩筆互相重疊。`, 409)
   const show = (v: string) => (start.kind === 'date' ? v.replaceAll('-', '/')
     : new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23', timeZone }).format(new Date(v)).replace(/\s/g, ' '))
-  const from = show(r.s)
+  const from = show(r.s), name = r.label && r.label !== r.what ? `（${r.label}）` : ''
+  if (r.e === null) return new UserError(`${resource ? `「${r.what}」` : ''}${from} 登記的那一筆${name}還沒填「${end.name}」。先把它填好，才能再登記。`, 409)
   // 同一天就不重複寫日期。
   const [day, time] = show(r.e).split(' ')
   const to = time && from.startsWith(day!) ? time : show(r.e)
-  return new UserError(`時段重疊：${resource ? `「${r.what}」` : ''}從 ${from} 到 ${to} 已經有人登記${r.label && r.label !== r.what ? `（${r.label}）` : ''}。`, 409)
+  return new UserError(`時段重疊：${resource ? `「${r.what}」` : ''}從 ${from} 到 ${to} 已經有人登記${name}。`, 409)
 }

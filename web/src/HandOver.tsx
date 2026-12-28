@@ -25,9 +25,16 @@ export const placesOf = (tables: Table[], name: string): Place[] => tables.flatM
 
 export const aboutPeople = (places: Place[]) => places.some(({ field }) => field.kind === 'person' || PEOPLE.test(field.name))
 
+const APART = /([、,，;；/／&＆()（）\n])/
+/** 一格寫了好幾個人：「王小明、李四」「王小明（代）」。句子裡提到的不算。 */
+const among = (text: string, name: string) => { const parts = text.split(APART).map((s) => s.trim()); return parts.length > 1 && parts.includes(name) && parts.every((s) => [...s].length <= 10) }
+const swapped = (text: string, name: string, heir: string) => text.split(APART).map((s) => (s.trim() === name ? s.replace(name, heir) : s)).join('')
+/** 同一格還有別人，要不要換讓人決定。 */
+const shared = (f: Field, row: Row, name: string) => f.kind === 'text' && display(f, row).trim() !== name
+
 /** 這個名稱正好是這一格的內容（或其中一個），而不是備註裡提到。 */
 export const holds = (f: Field, row: Row, name: string) => (f.kind === 'multi' ? splitMulti(row.values[f.name]).includes(name)
-  : f.kind === 'links' ? linkedNames(f, row).includes(name) : f.kind === 'person' ? personName(f, display(f, row)) === name || display(f, row) === name : display(f, row) === name)
+  : f.kind === 'links' ? linkedNames(f, row).includes(name) : f.kind === 'person' ? personName(f, display(f, row)) === name || display(f, row) === name : f.kind === 'text' ? display(f, row).trim() === name || among(display(f, row), name) : display(f, row) === name)
 
 export const finished = (row: Row, table: Table) => table.fields.some((f) => f.kind === 'select' && DONE.test(String(row.values[f.name] ?? '')))
 const keyOf = ({ table, field }: Place) => JSON.stringify([table.name, field.name])
@@ -50,7 +57,7 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
       const value = ['select', 'multi', 'person'].includes(p.field.kind) ? optionOf(p.field, name)! : name
       const rows: Row[] = []
       for (let total = 1; rows.length < total;) {
-        const page = await api.query(p.table.name, { match: 'all', filters: [{ field: p.field.name, op: ['multi', 'links'].includes(p.field.kind) ? 'contains' : 'is', value }], sorts: [], search: '', offset: rows.length, limit: 500 })
+        const page = await api.query(p.table.name, { match: 'all', filters: [{ field: p.field.name, op: ['multi', 'links', 'text'].includes(p.field.kind) ? 'contains' : 'is', value }], sorts: [], search: '', offset: rows.length, limit: 500 })
         rows.push(...page.rows)
         total = page.total
         if (!page.rows.length) break
@@ -62,7 +69,7 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
       if (!live) return
       const found = all.filter((p) => p.rows.length)
       setParts(found)
-      setSkip(new Set(found.flatMap((p) => p.rows.filter((r) => finished(r, p.table)).map((r) => id(p, r)))))
+      setSkip(new Set(found.flatMap((p) => p.rows.filter((r) => finished(r, p.table) || shared(p.field, r, name)).map((r) => id(p, r)))))
     }, (e: Error) => { if (live) setFailed(e.message) })
     return () => { live = false }
   }, [api, name])
@@ -103,7 +110,7 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
       for (const r of p.rows) {
         const was = r.values[p.field.name] ?? null, value = next.get(keyOf(p))!
         const list = splitMulti(was), names = p.field.kind === 'links' ? linkedNames(p.field, r) : list
-        const now = ['multi', 'links'].includes(p.field.kind) ? [...new Set(list.map((v, i) => (names[i] === name ? value : v)))].join('\n') : value
+        const now = ['multi', 'links'].includes(p.field.kind) ? [...new Set(list.map((v, i) => (names[i] === name ? value : v)))].join('\n') : shared(p.field, r, name) ? swapped(String(was), name, value) : value
         const item = at.get(r.id!) ?? { id: r.id!, values: {}, expect: {} }
         item.values[p.field.name] = now
         item.expect[p.field.name] = was
@@ -129,18 +136,19 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
         {failed && <p className="error" role="alert">{failed}</p>}
         {!parts && !failed && <p className="hint" role="status">正在找每一張表…</p>}
         {parts?.length === 0 && <p>沒有哪一欄正好填「{name}」，只是在別的內容裡提到。</p>}
-        {parts && parts.length > 0 && <p className="hint">只換欄位正好是「{name}」的。備註之類只是提到的不動。</p>}
+        {parts && parts.length > 0 && <p className="hint">只換填在欄位裡的「{name}」。備註之類只是提到的不動。</p>}
         {total > 0 && <p role="status">{parts!.filter((p) => picked(p).length).map((p) => `${p.table.name} ${picked(p).length.toLocaleString()}`).join('、')}，一共換 <strong>{total.toLocaleString()} 筆</strong></p>}
         {parts?.map((p) => {
-          const keys = p.rows.map((r) => id(p, r)), on = picked(p).length, over = p.rows.filter((r) => finished(r, p.table)).length
+          const keys = p.rows.map((r) => id(p, r)), on = picked(p).length, over = p.rows.filter((r) => finished(r, p.table)).length, several = p.rows.filter((r) => !finished(r, p.table) && shared(p.field, r, name)).length
           return (
             <section className="hand" key={keyOf(p)} aria-label={`${p.table.name}的${p.field.name}`}>
               <label className="toggle"><input type="checkbox" checked={on > 0} ref={(el) => { if (el) el.indeterminate = on > 0 && on < p.rows.length }} onChange={() => toggle(keys, on < p.rows.length)} />
                 <strong>{p.table.name}</strong>的「{p.field.name}」：換 {on.toLocaleString()} 筆{on < p.rows.length && `，另外 ${(p.rows.length - on).toLocaleString()} 筆不換`}</label>
               {over > 0 && <p className="hint">有 {over} 筆看起來已經結束，先不換，保留原本的紀錄。要換就勾起來。</p>}
+              {several > 0 && <p className="hint">另外 {several} 筆同一格還寫了別人，先不換。勾起來就只換掉「{name}」，其他人留著。</p>}
               <ul>{p.rows.map((r) => (
                 <li key={r.id}><label className="toggle"><input type="checkbox" checked={!skip.has(id(p, r))} onChange={(e) => toggle([id(p, r)], e.target.checked)} />
-                  <span>{rowTitle(p.table.labelField, r)} <span className="hint">{about(p, r)}</span></span></label></li>
+                  <span>{rowTitle(p.table.labelField, r)} {shared(p.field, r, name) && <strong>{display(p.field, r)} </strong>}<span className="hint">{about(p, r)}</span></span></label></li>
               ))}</ul>
             </section>
           )

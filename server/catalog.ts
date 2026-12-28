@@ -1,5 +1,5 @@
 import { CODE_NAME } from '../shared/csv.ts'
-import { canLookUp, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
+import { canLookUp, formulaKind, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { seenOnly, type Meta, type SavedKind } from './meta.ts'
@@ -112,6 +112,7 @@ interface RuleRow {
   key_fields: string[]
   used_fields: string[]
   first_key: string
+  condition: string | null
 }
 
 /** tabloom 建立的規則用名稱辨認，才不必在資料庫裡另外留記號。 */
@@ -127,7 +128,7 @@ const RULES = `
                  select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = i.oid
                     and d.refclassid = 'pg_class'::regclass and d.refobjid = c.oid and d.refobjsubid = a.attnum)
                 order by a.attnum) as used_fields,
-         pg_get_indexdef(i.oid, 1, false) as first_key
+         pg_get_indexdef(i.oid, 1, false) as first_key, pg_get_expr(x.indpred, x.indrelid) as condition
     from pg_index x
     join pg_class i on i.oid = x.indexrelid
     join pg_class c on c.oid = x.indrelid
@@ -144,7 +145,9 @@ function readRule(r: RuleRow): Rule | null {
   if (!start || !end) return null
   const plain = (s: string) => (s.startsWith('"') ? s.slice(1, -1).replaceAll('""', '"') : s)
   const period = [plain(start), plain(end)] as const
-  return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], resource: r.used_fields.find((f) => !period.includes(f)) ?? null }
+  return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], resource: r.used_fields.find((f) => !period.includes(f)) ?? null,
+    // 沒有要求填好結束，就是空白的也算使用中。
+    ...(!r.condition?.includes(`(${end} IS NOT NULL)`) && { open: true }) }
 }
 
 /**
@@ -261,8 +264,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name] ?? (field.cell && looks.get(field.cell.table)?.[field.cell.value]); if (look) field.look = look }
   for (const table of tables.values()) for (const field of table.fields) dress(table, field)
   // 帶出來與統計的欄位放在最後。對方的欄位不在了、沒有權限，或名稱被別的程式用掉時就不顯示。
-  const borrowed = [...tables.values()].filter((t) => !parts.has(t.name)).flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
-    if (table.fields.some((f) => f.name === name)) return []
+  const borrowed = (which: 'lookup' | 'rollup') => [...tables.values()].filter((t) => !parts.has(t.name)).flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
+    if (extra.kind !== which || table.fields.some((f) => f.name === name)) return []
     if (extra.kind === 'rollup') {
       const { total, during, ...via } = extra.options
       const source = tables.get(via.table)
@@ -279,8 +282,24 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     return [{ table, field: { name, ...(note && { note }), pgType, primaryKey: false, readonly: true, required: false, lookup: extra.options, ...(look && { look }),
       ...(kind === 'link' || kind === 'links' ? { kind: 'text' as const } : { kind, ...(options && { options, fixedOptions }) }) } satisfies Field }]
   }))
+  /** 用到帶出來的欄位的算式。統計可以再加總它，它又可以用統計的結果，所以分前後兩次。 */
+  const live = (how: 'near' | 'far') => [...tables.values()].flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
+    if (extra.kind !== 'formula' || table.fields.some((f) => f.name === name)) return []
+    const kind = formulaKind(table.fields, extra.options)
+    if (kind !== 'number' && kind !== 'date') return []
+    return [{ table, field: { name, kind, pgType: kind === 'date' ? 'date' : 'numeric', primaryKey: false, readonly: true, required: false, formula: extra.options, live: how } }]
+  }))
   // 沒有另外設定時，和對方的欄位顯示得一樣。
-  for (const { table, field } of borrowed) { dress(table, field); table.fields.push(field) }
+  const put = (found: { table: Table; field: Field }[]) => { for (const { table, field } of found) { dress(table, field); table.fields.push(field) } return found.length }
+  put(borrowed('lookup'))
+  // 算式還能用到別的算式，所以加到沒有新的為止。
+  while (put(live('near')));
+  put(borrowed('rollup'))
+  while (put(live('far')));
+  for (const table of tables.values()) {
+    const order = [...saved.get(table.name)?.keys() ?? []], late = table.fields.filter((f) => f.lookup || f.rollup || f.live)
+    if (late.length > 1) table.fields = [...table.fields.filter((f) => !late.includes(f)), ...late.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))]
+  }
   const { rows: rules } = await db.query<RuleRow>(RULES, [schema])
   for (const r of rules) {
     const table = tables.get(r.table_name)
