@@ -1782,7 +1782,7 @@ test('拆成另一張表：自動找出重複的內容，先說明會消失什�
   await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶名稱', op: 'is', value: '山海' }, { field: '等級', op: 'is', value: '重要' }], sorts: [], hidden: [] } })
   await ok('POST', url('tables', '訂單', 'views'), { kind: 'form', name: '填單', config: { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '', fields: ['名稱', '客戶編號', '電話', '金額'], required: ['客戶編號'] } } })
   // 兩個客戶裡有一個的電話不一致，不主動建議，但仍然可以選。
-  expect(await ok('GET', url('splits'))).toEqual([{ table: '訂單', by: '客戶編號', fields: ['客戶名稱', '等級'] }])
+  expect(await ok('GET', url('splits'))).toEqual([{ table: '訂單', by: '客戶編號', fields: ['客戶名稱', '等級'], example: 'C01', count: 4 }])
 
   const preview = await ok('POST', url('tables', '訂單', 'split', 'preview'), byCode)
   expect(preview).toEqual({
@@ -1923,7 +1923,7 @@ test('把打字的欄位改成從已經有的表挑選：先說明對不到哪�
   await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶', desc: false }], hidden: [] } })
   const at = (...more: string[]) => url('tables', '訂單', 'fields', '客戶', 'connect', ...more)
   expect(await ok('POST', at('preview'), { to: '客戶' })).toEqual({
-    label: '名稱', found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, canAdd: true,
+    label: '名稱', found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, cells: ['新的A', '新的a'],
     names: [{ id: expect.any(String), name: '山海' }, { id: expect.any(String), name: '日日' }].sort((a, b) => (a.name < b.name ? -1 : 1)) })
   expect((await send('POST', at(), { to: '客戶' })).body.error).toContain('3 筆對不到')
   expect((await send('POST', at(), { to: '客戶', add: true })).body.error).toContain('1 筆對不到')
@@ -1991,6 +1991,80 @@ test('改成連結時，寫法不同的可以指出是哪一筆，選項與長�
   expect((await connect('a', { same, acceptLoss: 1 })).status).toBe(200)
   expect((await connect('b', { same })).status).toBe(200)
   expect((await query('q')).rows.map((r) => [r.values['a'], r.values['b']])).toEqual([[ids[0], ids[0]], [ids[1], ids[1]], [null, ids[0]], [ids[0], null]])
+})
+
+test('打開表格時提一件值得整理的事：大多已經在別張表的內容，或一直重抄的內容', async () => {
+  const advice = (name: string, cookie = owner) => ok('GET', url('tables', name, 'advice'), undefined, cookie)
+  await table('廠商', { name: '電話', kind: 'text' })
+  for (const [名稱, 電話] of [['山海', '1'], ['日日', '2'], ['青田', '3']]) await add('廠商', { 名稱, 電話 })
+  await table('叫修', { name: '找誰', kind: 'text' }, { name: '地點', kind: 'text' })
+  for (const [名稱, 找誰, 地點] of [['一', '山海', '三樓'], ['二', ' 日日', '四樓'], ['三', '山海', '五樓'], ['四', '新來的', '三樓']]) await add('叫修', { 名稱, 找誰, 地點 })
+  expect(await advice('叫修')).toEqual([{ connect: { field: '找誰', to: '廠商', values: 3, found: 2, example: '山海' } }])
+  // 名冊自己的名稱和別張表相同，不是在提到別張表。
+  expect(await advice('廠商')).toEqual([])
+  await ok('POST', url('tables', '叫修', 'fields', '找誰', 'connect'), { to: '廠商', add: true })
+  expect(await advice('叫修')).toEqual([])
+
+  await orders()
+  expect((await advice('訂單')).at(-1)).toEqual({ split: { table: '訂單', by: '客戶編號', fields: ['客戶名稱', '等級'], example: 'C01', count: 4 } })
+  const sid = await signUp('sid2@example.com')
+  await ok('POST', url('members'), { email: 'sid2@example.com', access: 'edit' })
+  expect(await advice('訂單', sid)).toEqual([])
+  await ok('DELETE', url('members', (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'sid2@example.com').userId))
+})
+
+test('一格寫了好幾個名字時，改成可以挑好幾個，每個人都分開接上', async () => {
+  await table('同仁')
+  const ids = Object.fromEntries(await Promise.all(['小美', '阿德', '小林'].map(async (名稱) => [名稱, (await add('同仁', { 名稱 })).id!])))
+  await table('會議', { name: '參加的人', kind: 'text' }, { name: '記錄', kind: 'text' })
+  for (const 參加的人 of ['小美、阿德', '小林', '阿德,小美，新來的', '林', null]) await add('會議', { 名稱: '會', 參加的人 })
+  expect(await ok('GET', url('tables', '會議', 'advice'))).toEqual([{ connect: { field: '參加的人', to: '同仁', values: 5, found: 3, example: '小美', many: true } }])
+  const at = (...more: string[]) => url('tables', '會議', 'fields', '參加的人', 'connect', ...more)
+  expect(await ok('POST', at('preview'), { to: '同仁' })).toMatchObject({ found: 1, several: 2 })
+  expect(await ok('POST', at('preview'), { to: '同仁', many: true })).toMatchObject({ found: 5, several: 0, missing: { rows: 2, values: 2 } })
+  const same = [{ value: '林', id: ids['小林']! }]
+  expect((await send('POST', at(), { to: '同仁', many: true, same })).body.error).toContain('1 筆對不到')
+  await ok('POST', at(), { to: '同仁', many: true, add: true, same })
+  expect((await meta('會議')).fields.find((f) => f.name === '參加的人')).toMatchObject({ kind: 'links', linkTable: '同仁' })
+  const people = async () => (await query('會議')).rows.map((r) => (r.labels['參加的人'] ?? '').split('\n').filter(Boolean).toSorted())
+  expect(await people()).toEqual([['小美', '阿德'], ['小林'], ['小美', '新來的', '阿德'].toSorted(), ['小林'], []])
+  expect((await query('同仁')).total).toBe(4)
+})
+
+test('反悔時改回自己打字：名稱與帶出來的內容都留著，對方那張表不動', async () => {
+  await orders()
+  const before = (await query('訂單')).rows.map((r) => [r.values['客戶名稱'], r.values['客戶編號'], r.values['等級'], r.values['金額']])
+  await ok('POST', url('tables', '訂單', 'split'), { by: '客戶編號', fields: ['客戶名稱', '等級'], name: '客戶' })
+  await ok('PUT', url('tables', '客戶', 'rollups'), { name: '張數', rollup: { table: '訂單', link: '客戶名稱' } })
+  const back = () => send('POST', url('tables', '訂單', 'fields', '客戶名稱', 'disconnect'))
+  expect((await back()).body.error).toContain('「客戶」正在')
+  await ok('DELETE', url('tables', '客戶', 'fields', '張數'))
+  expect((await back()).status).toBe(200)
+  const t = await meta('訂單')
+  expect(Object.fromEntries(t.fields.filter((f) => ['客戶名稱', '客戶編號', '等級'].includes(f.name)).map((f) => [f.name, [f.kind, !!f.lookup, f.options]]))).toEqual({
+    客戶名稱: ['text', false, undefined], 客戶編號: ['text', false, undefined], 等級: ['select', false, ['一般', '重要']] })
+  const after = (await query('訂單')).rows.map((r) => [r.values['客戶名稱'], r.values['客戶編號'], r.values['等級'], r.values['金額']])
+  before[2]![1] = 'C01'
+  expect(after).toEqual(before)
+  expect((await query('客戶')).total).toBe(2)
+
+  await table('同仁')
+  const [a, b] = [(await add('同仁', { 名稱: '小美' })).id, (await add('同仁', { 名稱: '阿德' })).id]
+  await table('會議', { name: '誰', kind: 'links', linkTable: '同仁' })
+  await add('會議', { 名稱: '一', 誰: `${a}\n${b}` })
+  await ok('POST', url('tables', '會議', 'fields', '誰', 'disconnect'))
+  expect((await query('會議')).rows[0]!.values['誰']).toBe('小美、阿德')
+  expect((await tables()).map((x) => x.name).toSorted()).toEqual(['會議', '同仁', '客戶', '訂單'].toSorted())
+
+  // 有人看不到對方那張表時，寫回來會露出內容。
+  await ok('POST', url('tables', '會議', 'fields', '誰', 'connect'), { to: '同仁', many: true })
+  const zoe = await signUp('zoe@example.com')
+  await ok('POST', url('members'), { email: 'zoe@example.com', access: 'view' })
+  const id = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'zoe@example.com').userId
+  await ok('PUT', url('members', id, 'limits', '同仁'), { match: 'all', filters: [], hidden: true })
+  expect((await send('POST', url('tables', '會議', 'fields', '誰', 'disconnect'))).body.error).toContain('看不到')
+  expect((await send('POST', url('tables', '會議', 'fields', '誰', 'disconnect'), undefined, zoe)).status).toBe(403)
+  await ok('DELETE', url('members', id))
 })
 
 test('雜亂的檔案：畫面判斷的類型與內容，PostgreSQL 都收得下', async () => {
