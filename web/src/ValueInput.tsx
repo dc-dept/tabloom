@@ -1,16 +1,17 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { type Condition, sortIds, splitMulti, type CellValue, type Field, type Table } from '../../shared/types.ts'
+import { type Condition, sortIds, splitMulti, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
 import { readDate, readNumber, wholePercent } from '../../shared/values.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
+import { NewLinked } from './NewLinked.tsx'
 import { isComposing } from './ui.tsx'
 
 /** 直接在格子裡新增選項；沒有權限時是 null。 */
 export const AddOption = createContext<((field: Field, option: string) => Promise<void>) | null>(null)
 
 /** 挑選時名單裡沒有，就當場加到那張表。db 用來記下可以復原的修改。 */
-export const LinkedTables = createContext<{ db: string; tables: Table[]; onAdded?: (table: string, name: string, id: string) => void; /** 想在只能挑一筆的欄位放好幾筆；不能調整欄位時沒有。 */ onWantMore?: (field: string) => void; /** 到那張表只看符合條件的。 */ onShow?: (table: string, condition: Condition) => void }>({ db: '', tables: [] })
+export const LinkedTables = createContext<{ db: string; tables: Table[]; onAdded?: (table: string, name: string, id: string, /** 沒有還空著的內容。 */ full: boolean) => void; /** 想在只能挑一筆的欄位放好幾筆；不能調整欄位時沒有。 */ onWantMore?: (field: string) => void; /** 到那張表只看符合條件的。 */ onShow?: (table: string, condition: Condition) => void }>({ db: '', tables: [] })
 
 interface Fresh { name: string; first: { id: string; label: string | null }[]; not?: string }
 interface Props {
@@ -188,14 +189,21 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
   // 等這次打的字找完才問，免得把已經有的再加一次；只看得到部分資料的人不知道是不是已經有了。
   const missing = typed !== '' && found?.search === search && !found.choices.some((c) => c.label?.trim().toLowerCase() === typed.toLowerCase())
   const addable = missing && !!target?.can.insert && !target.limit && !!target.labelField && !target.fields.find((f) => f.name === target.labelField)!.readonly
-  const others = target?.fields.filter((f) => f.required && f.name !== target.labelField).map((f) => `「${f.name}」`) ?? []
-  const createWith = (use: (c: Choice) => void) => (addable && !others.length ? { label: fresh ? `＋ 新增${fresh.name}「${typed}」` : `＋ 把「${typed}」加到「${table}」`, run: async () => {
-    const row = await api.insert(table, { [target!.labelField!]: typed })
+  const needs = target?.fields.filter((f) => f.required && f.name !== target.labelField) ?? []
+  const closed = needs.filter((f) => f.readonly)
+  // 還要填別的時，打的字先記著，等填好才加。
+  const [making, setMaking] = useState<string | null>(null)
+  const added = (row: Row, name: string, use: (c: Choice) => void) => {
     recordFor(db, table, { remove: [row.id!] })
-    use({ id: row.id!, label: typed })
-    onAdded?.(table, typed, row.id!)
+    use({ id: row.id!, label: name })
+    onAdded?.(table, name, row.id!, target!.fields.every((f) => f.readonly || f.kind === 'checkbox' || row.values[f.name] != null))
+  }
+  const createWith = (use: (c: Choice) => void) => (addable && !closed.length ? { label: `${fresh ? `＋ 新增${fresh.name}「${typed}」` : `＋ 把「${typed}」加到「${table}」`}${needs.length ? `，再填${needs.slice(0, 3).map((f) => `「${f.name}」`).join('、')}${needs.length > 3 ? `等 ${needs.length} 格` : ''}` : ''}`, run: async () => {
+    if (needs.length) return setMaking(typed)
+    added(await api.insert(table, { [target!.labelField!]: typed }), typed, use)
   } } : null)
-  const none = error || (addable && others.length ? `「${table}」裡沒有。新增時還要填${others.join('、')}，請到那張表加` : `「${table}」裡沒有符合的`)
+  const form = (use: (c: Choice) => void) => making !== null && <NewLinked table={target!} name={making} needs={needs} onClose={() => setMaking(null)} onAdded={(row, name) => { setMaking(null); added(row, name, use) }} />
+  const none = error || (addable && closed.length ? `「${table}」裡沒有。新增時還要填${closed.map((f) => `「${f.name}」`).join('、')}，你不能改這一格，請負責的人先加` : `「${table}」裡沒有符合的`)
 
   if (multi) {
     const names = splitMulti(label)
@@ -205,16 +213,17 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
       onChange(ids.join('\n') || null, ids.map((v) => next.find((c) => c.id === v)!.label ?? '').join('\n'))
     }
     const isPicked = (c: Choice) => picked.some((p) => p.id === c.id)
+    const pickNew = (c: Choice) => save([...picked, c])
     return (
-      <Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" onFinish={onFinish} text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
-        onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={none} clear={value ? '清除' : null} create={createWith((c) => save([...picked, c]))}
-        onPick={(c) => save(!c ? [] : isPicked(c) ? picked.filter((p) => p.id !== c.id) : [...picked, c])} />
+      <><Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" onFinish={onFinish} text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
+        onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={none} clear={value ? '清除' : null} create={createWith(pickNew)}
+        onPick={(c) => save(!c ? [] : isPicked(c) ? picked.filter((p) => p.id !== c.id) : [...picked, c])} />{form(pickNew)}</>
     )
   }
   return (
-    <Picker id={id} autoFocus={autoFocus} placeholder={fresh ? `選一個，或打字新增${fresh.name}` : `搜尋「${table}」`} createFirst={!!fresh && !choices?.some((c) => c.label?.startsWith(typed))} text={value ? label || `#${value}` : ''} search={search} onSearch={setSearch}
+    <><Picker id={id} autoFocus={autoFocus} placeholder={fresh ? `選一個，或打字新增${fresh.name}` : `搜尋「${table}」`} createFirst={!!fresh && !choices?.some((c) => c.label?.startsWith(typed))} text={value ? label || `#${value}` : ''} search={search} onSearch={setSearch}
       onOpen={setOpen} choices={choices} empty={none} clear={value ? '清除' : null} create={createWith((c) => onChange(c.id, c.label))} note={value && onWantMore ? { text: '還有別的？改成可以挑好幾個', run: () => onWantMore(field!) } : undefined}
-      onPick={(c) => onChange(c?.id ?? null, c?.label ?? null)} />
+      onPick={(c) => onChange(c?.id ?? null, c?.label ?? null)} />{form((c) => onChange(c.id, c.label))}</>
   )
 }
 

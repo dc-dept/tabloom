@@ -116,6 +116,8 @@ interface RuleRow {
 
 /** tabloom 建立的規則用名稱辨認，才不必在資料庫裡另外留記號。 */
 export const RULE_PREFIX = 'tabloom_rule_'
+/** 結束空白時當作還沒結束的時段規則。 */
+export const OPEN_RULE = `${RULE_PREFIX}open_`
 
 const RULES = `
   select c.relname as table_name, i.relname as name,
@@ -144,7 +146,7 @@ function readRule(r: RuleRow): Rule | null {
   if (!start || !end) return null
   const plain = (s: string) => (s.startsWith('"') ? s.slice(1, -1).replaceAll('""', '"') : s)
   const period = [plain(start), plain(end)] as const
-  return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], resource: r.used_fields.find((f) => !period.includes(f)) ?? null }
+  return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], ...(r.name.startsWith(OPEN_RULE) && { open: true }), resource: r.used_fields.find((f) => !period.includes(f)) ?? null }
 }
 
 /**

@@ -272,7 +272,7 @@ export interface TeamsNotice { hour: number; at: string; count: number | null; e
 export type NewRule =
   | { kind: 'unique'; fields: string[] }
   /** resource 是不能同時使用的東西，例如會議室；null 表示整張表只有一個。 */
-  | { kind: 'overlap'; resource: string | null; start: string; end: string }
+  | { kind: 'overlap'; resource: string | null; start: string; end: string; /** 結束還空白的當作還沒結束，一直占用；沒有就先不檢查。 */ open?: boolean }
 /** own 是 tabloom 建立的；其他的是資料庫裡原本就有的，不在這裡移除。 */
 export type Rule = NewRule & { name: string; own: boolean }
 
@@ -284,7 +284,7 @@ export const ruleFields = (r: NewRule) => (r.kind === 'unique' ? r.fields : [r.r
 
 const quoted = (names: string[]) => names.map((n) => `「${n}」`).join('、')
 export const ruleText = (r: NewRule) => (r.kind === 'overlap'
-  ? `${r.resource === null ? '' : `同一個「${r.resource}」，`}「${r.start}」到「${r.end}」的時段不能重疊`
+  ? `${r.resource === null ? '' : `同一個「${r.resource}」，`}「${r.start}」到「${r.end}」的時段不能重疊${r.open ? `，沒填「${r.end}」的當作還在用` : ''}`
   : r.fields.length > 1 ? `${quoted(r.fields)}不能全部相同` : `${quoted(r.fields)}不能重複`)
 
 /** 現有的資料裡違反規則的部分。groups 只列出前幾組，每組的 count 可能比 rows 多。 */
@@ -750,7 +750,7 @@ export interface ConnectPreview {
   label: string
   found: number
   /** 對方沒有的；values 是不同的名稱有幾個。 */
-  missing: { rows: number; values: number; samples: { value: string; rows: number }[] }
+  missing: { rows: number; values: number; samples: { value: string; rows: number; /** 寫法很像的那一筆。 */ like?: { id: string; name: string } }[] }
   /** 對方有好幾筆同名，不知道是哪一筆。 */
   ambiguous: { rows: number; samples: string[] }
   /** 目前填的內容，用來畫改完的樣子。 */
@@ -759,8 +759,6 @@ export interface ConnectPreview {
   several: number
   /** 能不能把沒有的直接加到對方那張表。 */
   canAdd: boolean
-  /** 對方現有而且不重複的名稱，用來指出寫法不同的其實是哪一筆；太多時是空的。 */
-  names: { id: string; name: string }[]
 }
 /** 這一欄打的內容，大多已經在另一張表裡；values 是不同的內容有幾個。 */
 export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string; /** 一格裡寫了好幾個。 */ many?: boolean }

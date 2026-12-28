@@ -1969,6 +1969,32 @@ test('日期的時段包含結束那一天；文字、數字與 enum 都能當�
     expect((await loan(y, '2026-12-03', '2026-12-05')).status).toBe(200)
     expect((await loan(x, '2026-12-04', '2026-12-05')).status).toBe(200)
   }
+  // 還沒填結束的當作還沒還：先列出現有的，擋下後說是哪一筆；原本的規則直接換掉。
+  await table('外借', { name: '設備', kind: 'text' }, { name: '借出', kind: 'date' }, { name: '歸還', kind: 'date' })
+  const lend = (名稱: string, 借出: string, 歸還: string | null = null) => send('POST', url('tables', '外借', 'rows'), { values: { 名稱, 設備: '投影機', 借出, 歸還 } })
+  const plain = { kind: 'overlap', resource: '設備', start: '借出', end: '歸還' }, out = { ...plain, open: true }
+  expect((await rule('外借', plain)).status).toBe(200)
+  const first = (await lend('小美', '2026-12-01')).body
+  const second = (await lend('阿德', '2026-12-05', '2026-12-08')).body
+  const listed = await checkRule('外借', out)
+  expect([listed.total, listed.groups[0].rows.map((r: Row) => r.values['名稱'])]).toEqual([1, ['小美', '阿德']])
+  expect((await rule('外借', out)).status).toBe(409)
+  await change('外借', { remove: [second.id] })
+  expect((await rule('外借', out)).status).toBe(200)
+  expect((await rule('外借', out)).status).toBe(409)
+  expect((await meta('外借')).rules).toMatchObject([out])
+  expect((await lend('小林', '2027-03-01', '2027-03-02')).body.error).toBe('時段重疊：「投影機」從 2026/12/01 開始（小美），還沒填「歸還」，所以當作還在用。已經結束的話，先把那一筆的「歸還」填好。')
+  await change('外借', { update: [{ id: first.id, values: { 歸還: '2026-12-03' } }] })
+  expect((await lend('小林', '2027-03-01', '2027-03-02')).status).toBe(200)
+  // 之後已經有人登記時，沒填歸還的這一筆會說要填預計的日期；早就還了的不受影響。
+  expect((await lend('阿德', '2027-01-05')).body.error).toBe('時段重疊：「投影機」從 2027/03/01 到 2027/03/02 已經有人登記（小林）。這一筆沒填「歸還」，會當作一直用到以後；請先填預計的「歸還」。')
+  expect((await lend('阿德', '2027-01-05', '2027-01-06')).status).toBe(200)
+  expect((await lend('阿德', '2027-03-02', '2027-03-06')).body.error).toContain('（小林）。')
+  await ok('PATCH', url('tables', '外借', 'fields', '歸還'), { name: '歸還日' })
+  expect((await meta('外借')).rules).toMatchObject([{ ...out, end: '歸還日' }])
+  expect((await rule('外借', { ...plain, end: '歸還日' })).status).toBe(200)
+  expect((await meta('外借')).rules[0]).not.toHaveProperty('open')
+
   // 整張表只有一個東西。
   await pool.query(`truncate ${SCHEMA}.loans`)
   expect((await rule('loans', { kind: 'overlap', resource: null, start: 's', end: 'e' })).status).toBe(200)
@@ -2238,8 +2264,7 @@ test('把打字的欄位改成從已經有的表挑選：先說明對不到哪�
   await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶', desc: false }], hidden: [] } })
   const at = (...more: string[]) => url('tables', '訂單', 'fields', '客戶', 'connect', ...more)
   expect(await ok('POST', at('preview'), { to: '客戶' })).toEqual({
-    label: '名稱', found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, cells: ['新的A', '新的a'],
-    names: [{ id: expect.any(String), name: '山海' }, { id: expect.any(String), name: '日日' }].sort((a, b) => (a.name < b.name ? -1 : 1)) })
+    label: '名稱', found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, cells: ['新的A', '新的a'] })
   expect((await send('POST', at(), { to: '客戶' })).body.error).toContain('3 筆對不到')
   expect((await send('POST', at(), { to: '客戶', add: true })).body.error).toContain('1 筆對不到')
   expect((await query('客戶')).total).toBe(4)
@@ -2300,6 +2325,8 @@ test('改成連結時，寫法不同的可以指出是哪一筆，選項與長�
   await pool.query(`set search_path to ${SCHEMA}; create type c as enum ('山海', '日日', '別家'); create table q (id int primary key, a c default '山海', b varchar(4));
     insert into q values (1, '山海', '山海'), (2, '日日', '日日'), (3, '別家', '山海 '), (4, '山海', null); reset search_path`)
   const connect = (field: string, body: object) => send('POST', url('tables', 'q', 'fields', field, 'connect'), { to: '客戶', ...body })
+  // 簡稱可能是好幾家，不猜。
+  expect((await ok('POST', url('tables', 'q', 'fields', 'a', 'connect', 'preview'), { to: '客戶' })).missing.samples).toEqual([{ value: '山海', rows: 2 }, { value: '別家', rows: 1 }])
   const same = [{ value: '山海', id: ids[0]! }]
   expect((await connect('a', { same })).body.error).toContain('1 筆對不到')
   expect((await connect('b', { same: [{ value: '山海', id: '999' }] })).status).toBe(409)

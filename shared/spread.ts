@@ -161,6 +161,24 @@ export function nextColumns(table: Table, detail: string) {
   })
 }
 
+/** 從 first 一路加到那一年的十二月；不是一個月一欄，或只剩一個月時是空的。 */
+export function restOfYear(table: Table, first: { name: string; at: string; value: string }) {
+  if (periodOf(first.name)?.unit !== 'month' || !/^\d{4}-\d\d-01$/.test(first.at)) return []
+  const list = [first]
+  while (!list.at(-1)!.at.endsWith('-12-01')) list.push({ ...nextPeriod(list.at(-1)!)!, value: first.value })
+  const taken = (n: { name: string; at: string }) => table.fields.some((f) => f.name === n.name || (f.cell?.value === first.value && f.cell.at === n.at))
+  return list.length > 1 && !list.some(taken) ? list : []
+}
+
+/** 一次加好那幾個月的按鈕怎麼說。 */
+export const restText = (rest: { at: string }[]) => (rest.length === 12 ? `加上 ${rest[0]!.at.slice(0, 4)} 年整年，12 個月` : `一次加到 ${rest[0]!.at.slice(0, 4)} 年 12 月，共 ${rest.length} 個月`)
+
+/** 攤開的月份分成哪幾年；只有一年時不必分。 */
+export function yearsOf(fields: Field[]): { year: string; fields: string[] }[] {
+  const years = groupBy(fields.filter((f) => /^\d{4}-/.test(f.cell?.at ?? '')), (f) => f.cell!.at.slice(0, 4))
+  return years.size < 2 ? [] : [...years].map(([year, all]) => ({ year, fields: all.map((f) => f.name) })).sort((a, b) => (a.year < b.year ? -1 : 1))
+}
+
 /** 新欄位的名稱是不是接著攤開的那幾欄，例如已經有 1月 到 3月，現在要加「4月」。看不出來是 null。 */
 export function placeIn(table: Table, rawName: string): { detail: string; value: string; at: string; like: string[] } | null {
   const name = rawName.trim(), now = name && periodOf(name)

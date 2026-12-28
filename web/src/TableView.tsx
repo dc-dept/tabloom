@@ -382,7 +382,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     } }
   }
   const around = useContext(LinkedTables)
-  const linked = useMemo(() => ({ ...around, onAdded: (to: string, name: string, id: string) => setNotice({ text: `已把「${name}」加到「${to}」，其他內容可以之後再填`, undo: false, next: { text: '現在就填', href: linkTo(db, to, id) } }),
+  const linked = useMemo(() => ({ ...around, onAdded: (to: string, name: string, id: string, full: boolean) => setNotice({ text: `已把「${name}」加到「${to}」${full ? '' : '，其他內容可以之後再填'}`, undo: false, next: { text: full ? '打開看看' : '現在就填', href: linkTo(db, to, id) } }),
     ...(table.can.alter && { onWantMore: (name: string) => setModal({ type: 'field', field: table.fields.find((f) => f.name === name)!, connect: { to: '', many: true } }) }) }), [around, db, table])
 
   // 畫面先更新，再依序存檔。剛新增的資料要等拿到編號，才能存後面填的欄位。
@@ -761,6 +761,18 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       say(`已經加上「${saved.name}」，直接填就好`, () => api.deleteField(table.name, saved.name))
     }, fail)
   }
+  /** 一次加好整年；換年時可以先藏起前一年的，畫面才不會越來越寬。 */
+  const addYear = (field: Field, months: { name: string; at: string }[]) => {
+    const saved: string[] = [], year = months[0]!.at.slice(0, 4)
+    const old = table.fields.filter((f) => f.cell?.table === field.cell!.table && /^\d{4}-/.test(f.cell.at) && f.cell.at < `${year}-` && !config.hidden.includes(f.name)).map((f) => f.name)
+    ;(async () => {
+      for (const { name, at } of months) saved.push((await api.addCell(table.name, { detail: field.cell!.table, name, at, value: field.cell!.value })).name)
+    })().catch(fail).finally(async () => {
+      await reload()
+      if (saved.length) say(`已經加上「${saved[0]}」到「${saved.at(-1)}」，直接填就好`, async () => { for (const n of saved) await api.deleteField(table.name, n) },
+        old.length ? { text: `先藏起 ${year} 年以前的月份`, run: async () => { setNotice(null); change({ ...config, hidden: [...new Set([...config.hidden, ...old])] }) } } : undefined)
+    })
+  }
   const gain = (action: GainAction) => {
     setNotice(null)
     if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
@@ -981,7 +993,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               onRelease={table.can.alter ? (field) => setModal({ type: 'field', field, connect: { to: '', typed: true } }) : null}
               onSplit={splittable ? (field) => setModal({ type: 'split', field }) : null}
               onSpread={splittable && !tables.some((t) => t.fields.some((f) => f.cell?.table === table.name)) ? (field) => setModal({ type: 'spread', field }) : null}
-              onNextCell={table.can.alter ? (field, next) => { if (next) addCell(field, next); else setModal({ type: 'field', field: null }) } : null}
+              onNextCell={table.can.alter ? (field, next, rest) => { if (rest?.length) addYear(field, rest); else if (next) addCell(field, next); else setModal({ type: 'field', field: null }) } : null}
               onUnspread={table.can.alter ? (field) => setModal({ type: 'unspread', field }) : null}
               onNote={table.can.alter ? (field) => setModal({ type: 'notes', field }) : null}
               onRules={table.can.alter && table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} onEditField={(field) => setModal({ type: 'field', field: table.fields.find((f) => f.name === field.lookup?.link) ?? field })} />}
@@ -1167,6 +1179,20 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
         // 卡片不列出空白的欄位，要另外說已經加好了。
         onDone={async (connected, released, to) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field), to && moneyIn(table) && countIn(to.table, to.field)?.text.endsWith('各有幾筆') ? countIn(to.table, to.field, true) : undefined) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null}
+        onYear={(detail, rest) => { setModal(null); addYear(table.fields.find((f) => f.cell?.table === detail && f.cell.value === rest[0]!.value)!, rest) }}
+        onTidied={(field, tidied, many) => { (async () => {
+          const to = new Map(tidied.map((t) => [t.from.trim().toLowerCase(), t.to]))
+          const fix = (text: string) => (many ? text.split(/(\s*[、,，;；\n]\s*)/) : [text]).map((part) => to.get(part.trim().toLowerCase()) ?? part).join('')
+          const update: NonNullable<Change['update']> = []
+          for (let at = 0, total = 1; at < total; at += 500) {
+            const p = await api.query(table.name, { match: 'all', filters: [{ field: field.name, op: 'notEmpty' }], sorts: [{ field: table.primaryKey!, desc: false }], search: '', offset: at, limit: 500 })
+            total = p.total
+            for (const r of p.rows) { const old = String(r.values[field.name] ?? ''), next = fix(old); if (next !== old) update.push({ id: r.id!, values: { [field.name]: next }, expect: { [field.name]: old } }) }
+          }
+          for (let at = 0; at < update.length; at += MAX_CHANGES) await history.apply({ update: update.slice(at, at + MAX_CHANGES) })
+          say(`先改好 ${tidied.length.toLocaleString()} 種寫法，共 ${update.length.toLocaleString()} 筆。剩下的，下次再按「${field.name}」選「改成從另一張表挑選」`, update.length > 0)
+          refresh()
+        })().catch(fail) }}
         onMerged={(field, merged) => { (async () => {
           const update: NonNullable<Change['update']> = []
           for (const { from, to } of merged) {

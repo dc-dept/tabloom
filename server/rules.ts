@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type pg from 'pg'
 import { canBePeriod, canBeResource, canBeUnique, ruleFields, ruleText, type Field, type NewRule, type Rule, type RuleCheck, type Table } from '../shared/types.ts'
-import { RULE_PREFIX, type Catalog } from './catalog.ts'
+import { OPEN_RULE, RULE_PREFIX, type Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { isPgError, UserError, type PgError } from './errors.ts'
 import { getRows, labelOf, textExpr } from './rows.ts'
@@ -28,7 +28,7 @@ function resourceRange(f: Field) {
   return `numrange(${number}, ${number}, '[]')`
 }
 
-/** 日期包含結束那一天；時間不包含結束的那一刻，所以前後可以緊接著。 */
+/** 日期包含結束那一天；時間不包含結束的那一刻，所以前後可以緊接著。沒有結束時，PostgreSQL 的範圍就是一直到以後。 */
 const periodRange = (start: Field, end: Field) => (start.kind === 'date'
   ? `daterange(${quote(start.name)}, ${quote(end.name)}, '[]')` : `tstzrange(${quote(start.name)}, ${quote(end.name)})`)
 
@@ -48,7 +48,7 @@ function resolve(cat: Catalog, table: Table, rule: NewRule) {
   const end = cat.field(table, rule.end)
   if (resource && !canBeResource(resource)) throw new UserError(`「${resource.name}」這種欄位不能用來檢查時段。`)
   if (!canBePeriod(start) || start.kind !== end.kind) throw new UserError('開始和結束要都是日期，或都是日期時間。')
-  return { fields, period: { resource, start, end } }
+  return { fields: rule.open ? fields.filter((f) => f !== end) : fields, period: { resource, start, end } }
 }
 
 /** 找出現有資料裡違反規則的部分，不修改任何資料。 */
@@ -75,7 +75,7 @@ export async function checkRule(db: Db, cat: Catalog, table: Table, rule: NewRul
   const before = period.start.kind === 'date' ? '<=' : '<'
   const { rows: clashes } = await db.query<{ ids: string[]; total: string }>(
     `with b as materialized (
-       select ${pk} as id, ${period.resource ? keyOf(period.resource) : 'true'} as k, ${start} as s, ${end} as e ${from} and ${start} ${before} ${end}
+       select ${pk} as id, ${period.resource ? keyOf(period.resource) : 'true'} as k, ${start} as s, coalesce(${end}, 'infinity') as e ${from} and (${end} is null or ${start} ${before} ${end})
      ), late as (
        select *, max(e) over (partition by k order by s, id rows between unbounded preceding and 1 preceding) as busy from b
      ), found as (
@@ -95,13 +95,17 @@ export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const { fields, period } = resolve(cat, table, rule)
   const same = (a: NewRule) => a.kind === rule.kind && JSON.stringify(a.kind === 'unique' ? ruleFields(a).toSorted() : ruleFields(a))
     === JSON.stringify(rule.kind === 'unique' ? ruleFields(rule).toSorted() : ruleFields(rule))
-  if (table.rules.some(same)) throw new UserError('已經有一樣的規則。', 409)
+  const old = table.rules.filter(same)
+  const open = rule.kind === 'overlap' && !!rule.open
+  if (old.some((r) => !r.own || r.kind === 'unique' || !!r.open === open)) throw new UserError('已經有一樣的規則。', 409)
   // 先鎖表再檢查，檢查過的資料才會就是要套用規則的資料。
   await tx.query(`lock table ${cat.ref(table)} in share row exclusive mode`)
   const { total, reversed } = await checkRule(tx, cat, table, rule)
   if (total + reversed.total) throw new UserError('現有的資料還不符合這條規則，請先處理列出的資料。', 409)
 
-  const name = quote(RULE_PREFIX + randomBytes(6).toString('hex'))
+  // 只是空白的結束改了算法，就換掉原本那一條。
+  for (const r of old) await dropRule(tx, cat, table, r.name)
+  const name = quote((open ? OPEN_RULE : RULE_PREFIX) + randomBytes(6).toString('hex'))
   const where = `where (${fields.map(filled).join(' and ')})`
   if (!period) {
     await tx.query(`create unique index ${name} on ${cat.ref(table)} (${fields.map(keyOf).join(', ')}) ${where}`)
@@ -138,7 +142,10 @@ export async function explainViolation(db: Db, cat: Catalog, table: Table, error
   const detail = error.detail ?? ''
   const at = detail.lastIndexOf(')=(')
   const existing = at < 0 ? null : detail.slice(at + 3, detail.lastIndexOf(')'))
-  return rule.kind === 'unique' ? explainUnique(db, cat, table, rule, existing) : explainOverlap(db, cat, table, rule, existing, timeZone)
+  if (rule.kind === 'unique') return explainUnique(db, cat, table, rule, existing)
+  // 這一筆自己沒填結束，才會碰到以後的登記。
+  const endless = !!rule.open && /=\(.*?[[(][^,]*,\)/.test(detail.slice(0, detail.indexOf(' conflicts with ')))
+  return explainOverlap(db, cat, table, rule, existing, timeZone, endless)
 }
 
 async function explainUnique(db: Db, cat: Catalog, table: Table, rule: Rule & { kind: 'unique' }, existing: string | null) {
@@ -153,24 +160,27 @@ async function explainUnique(db: Db, cat: Catalog, table: Table, rule: Rule & { 
   return new UserError(`${text}，已經有一筆「${rows[0].label || '未命名'}」。`, 409)
 }
 
-async function explainOverlap(db: Db, cat: Catalog, table: Table, rule: Rule & { kind: 'overlap' }, existing: string | null, timeZone: string) {
+async function explainOverlap(db: Db, cat: Catalog, table: Table, rule: Rule & { kind: 'overlap' }, existing: string | null, timeZone: string, endless: boolean) {
   const { resource, start, end } = resolve(cat, table, rule).period!
   // 依索引的順序：先是時段，再來是對象。範圍裡面的逗號後面沒有空格。
   const ranges = existing?.split(/, (?=[[(])/) ?? []
   if (ranges.length !== (resource ? 2 : 1)) return new UserError(`${ruleText(rule)}，這個時段已經有人登記。`, 409)
-  const where = [filled(start), filled(end), `${periodRange(start, end)} = $1::${start.kind === 'date' ? 'daterange' : 'tstzrange'}`]
+  const where = [filled(start), ...(rule.open ? [] : [filled(end)]), `${periodRange(start, end)} = $1::${start.kind === 'date' ? 'daterange' : 'tstzrange'}`]
   const values = [ranges[0]]
   if (resource) { where.unshift(filled(resource)); where.push(`${resourceRange(resource)} = $2::numrange`); values.push(ranges[1]) }
   const iso = (f: Field) => (f.kind === 'date' ? `r.${quote(f.name)}::text` : `to_json(r.${quote(f.name)}) #>> '{}'`)
-  const { rows: [r] } = await db.query<{ label: string | null; what: string; s: string; e: string }>(
+  const { rows: [r] } = await db.query<{ label: string | null; what: string; s: string; e: string | null }>(
     `select ${labelOf(table, 'r')} as label, ${resource ? textExpr(cat, table, resource) : 'null'} as what, ${iso(start)} as s, ${iso(end)} as e
        from ${cat.ref(table)} r where ${where.join(' and ')} limit 1`, values)
   if (!r) return new UserError(`${ruleText(rule)}，這次的內容裡有兩筆互相重疊。`, 409)
   const show = (v: string) => (start.kind === 'date' ? v.replaceAll('-', '/')
     : new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23', timeZone }).format(new Date(v)).replace(/\s/g, ' '))
   const from = show(r.s)
+  const what = resource ? `「${r.what}」` : ''
+  const label = r.label && r.label !== r.what ? `（${r.label}）` : ''
+  if (r.e === null) return new UserError(`時段重疊：${what}從 ${from} 開始${label}，還沒填「${end.name}」，所以當作還在用。已經結束的話，先把那一筆的「${end.name}」填好。`, 409)
   // 同一天就不重複寫日期。
   const [day, time] = show(r.e).split(' ')
   const to = time && from.startsWith(day!) ? time : show(r.e)
-  return new UserError(`時段重疊：${resource ? `「${r.what}」` : ''}從 ${from} 到 ${to} 已經有人登記${r.label && r.label !== r.what ? `（${r.label}）` : ''}。`, 409)
+  return new UserError(`時段重疊：${what}從 ${from} 到 ${to} 已經有人登記${label}。${endless ? `這一筆沒填「${end.name}」，會當作一直用到以後；請先填預計的「${end.name}」。` : ''}`, 409)
 }

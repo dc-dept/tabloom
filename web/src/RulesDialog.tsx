@@ -39,10 +39,13 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
   const [resource, setResource] = useState<string | null | undefined>(resources.find((f) => f.kind === 'link' || f.kind === 'select')?.name)
   const [start, setStart] = useState(guess?.start.name ?? '')
   const [end, setEnd] = useState(guess?.end.name ?? '')
+  // 借東西多半只記日期，沒填就是還沒還；預約會議室這種記到幾點的，空白多半是還沒打完。
+  const [counts, setCounts] = useState<boolean | null>(null)
+  const open = counts ?? periods.find((f) => f.name === end)?.kind === 'date'
   const ends = periods.filter((f) => f.name !== start && f.kind === periods.find((x) => x.name === start)?.kind)
 
   const rule: NewRule | null = kind === 'unique' ? (same.length ? { kind, fields: table.fields.map((f) => f.name).filter((n) => same.includes(n)) } : null)
-    : kind === 'overlap' && resource !== undefined && ends.some((f) => f.name === end) ? { kind, resource, start, end } : null
+    : kind === 'overlap' && resource !== undefined && ends.some((f) => f.name === end) ? { kind, resource, start, end, ...(open && { open }) } : null
   const key = JSON.stringify(rule)
   const [check, setCheck] = useState<{ key: string; result?: RuleCheck; error?: string } | null>(null)
   useEffect(() => {
@@ -62,7 +65,8 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
         <ul className="rules">
           {table.rules.map((r) => (
             <li key={r.name}>
-              <span>{ruleText(r)}</span>
+              <span>{ruleText(r)}{r.kind === 'overlap' && r.own && !r.open && <> <span className="hint">沒填「{r.end}」的先不檢查</span></>}</span>
+              {r.kind === 'overlap' && r.own && !r.open && !kind && <button className="link" onClick={() => { setKind('overlap'); setResource(r.resource); setStart(r.start); setEnd(r.end); setCounts(true) }}>也要檢查</button>}
               {r.own ? <button className="link" disabled={busy} aria-label={`移除規則：${ruleText(r)}`} onClick={() => run(() => api.deleteRule(table.name, r.name), `已移除規則：${ruleText(r)}`)}>移除</button>
                 : <span className="hint">資料庫原本的設定</span>}
             </li>
@@ -108,7 +112,12 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
                 {!ends.some((f) => f.name === end) && <option value="" disabled>沒有同類型的欄位</option>}
                 {ends.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
             </div>
-            <p className="hint">{periods.find((f) => f.name === start)?.kind === 'date' ? '結束那一天也算使用中。' : '前一筆結束的同時，下一筆可以開始。'}有一格空白就先不檢查。</p>
+            <p className="hint">{periods.find((f) => f.name === start)?.kind === 'date' ? '結束那一天也算使用中。' : '前一筆結束的同時，下一筆可以開始。'}</p>
+            {ends.some((f) => f.name === end) && <fieldset className="rule-kinds">
+              <legend>「{end}」還空白的，怎麼算？</legend>
+              <label className="toggle"><input type="radio" name="open" checked={open} onChange={() => setCounts(true)} /><span>還在用，別人不能登記<span className="hint">例如借出去還沒還的設備</span></span></label>
+              <label className="toggle"><input type="radio" name="open" checked={!open} onChange={() => setCounts(false)} /><span>還沒決定，先不檢查<span className="hint">例如預約時還不知道開到幾點</span></span></label>
+            </fieldset>}
           </>
         )}
         {rule && !checked && <p className="hint" role="status">正在檢查現有的資料…</p>}
@@ -130,6 +139,7 @@ function Result({ table, rule, check, onShow }: { table: Table; rule: NewRule; c
   const field = (name: string) => table.fields.find((f) => f.name === name)!
   const text = (row: Row, name: string) => display(field(name), row)
   const rows = [...new Map([...groups.flatMap((g) => g.rows), ...reversed.rows].map((r) => [r.id, r])).values()]
+  const until = (row: Row) => { const { end } = rule as NewRule & { kind: 'overlap' }; return row.values[end] == null ? `還沒填「${end}」` : `到 ${text(row, end)}` }
   const canShow = OPS[field(table.primaryKey!).kind].includes('is')
   return (
     <div className="notice warn" role="status">
@@ -139,7 +149,7 @@ function Result({ table, rule, check, onShow }: { table: Table; rule: NewRule; c
         {groups.map((g, i) => (
           <li key={i}>{rule.kind === 'unique' ? `${rule.fields.map((n) => text(g.rows[0]!, n)).join('、')}：${g.count} 筆`
             : <>{rule.resource !== null && <strong>{text(g.rows[0]!, rule.resource)}</strong>}
-              {g.rows.map((r) => <span key={r.id}>{rowTitle(table.labelField, r)}，{text(r, rule.start)} 到 {text(r, rule.end)}</span>)}</>}</li>
+              {g.rows.map((r) => <span key={r.id}>{rowTitle(table.labelField, r)}，{text(r, rule.start)} {until(r)}</span>)}</>}</li>
         ))}
         {rule.kind === 'overlap' && reversed.rows.map((r) => <li key={r.id}><span>{rowTitle(table.labelField, r)}，{text(r, rule.start)} 到 {text(r, rule.end)}</span></li>)}
       </ul>
