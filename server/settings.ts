@@ -129,6 +129,24 @@ export async function ensureSettings(db: Db) {
       primary key (database_id, table_name),
       foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
     );
+    -- 每天每個功能用了幾次、停留幾秒；不記是誰。
+    create table if not exists tabloom.usage (
+      day date not null,
+      who text not null check (who in ('new', 'keeper', 'reader')),
+      event text not null,
+      n bigint not null,
+      seconds bigint not null,
+      primary key (day, who, event)
+    );
+    -- user_id 是 null 表示沒有附上 email。
+    create table if not exists tabloom.feedback (
+      id bigint generated always as identity primary key,
+      text text not null,
+      screen text not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      done_at timestamptz
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

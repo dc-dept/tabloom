@@ -52,7 +52,7 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     return (await auth.acceptInvite(res.json().token, 'ux-password-2')).token
   }
 
-  const open = async (browser: Browser, { as, phone }: { as?: 'view' | 'edit'; phone?: boolean } = {}): Promise<Page> => {
+  const open = async (browser: Browser, { as, phone, first }: { as?: 'view' | 'edit'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
     const session = as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
@@ -63,9 +63,10 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     await context.clock.setFixedTime('2026-12-28T10:00:00+08:00')
     // 測試用的瀏覽器沒有列印視窗，記下來由試用者或測試處理。
     await context.addInitScript(() => { window.print = () => { document.documentElement.dataset.print = '1' } })
+    if (!first) await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
     const page = await context.newPage()
     await page.goto(origin)
-    await page.locator('.grid, .cards').waitFor()
+    await page.locator('.grid, .cards, .welcome').waitFor()
     return page
   }
   return { pool, origin, call, open, close: async () => { await dropMembers(); await app.close(); await pool.end() } }

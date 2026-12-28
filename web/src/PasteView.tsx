@@ -8,6 +8,7 @@ import { useAction } from './dialogs.tsx'
 import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
 import { arrive } from './history.ts'
 import { copyToClipboard } from './ui.tsx'
+import { used } from './usage.ts'
 
 const MAX_ROWS = 1000
 /** 先畫出這麼多筆；要決定的一定會列出來。 */
@@ -18,13 +19,14 @@ const writable = (t: Table) => t.can.insert && t.can.update
 
 interface Data { head: string[] | null; rows: string[][]; tables: TableMatch[] }
 
-/** 編出來的清單，還沒有資料的人先用它走一遍。 */
+/** 編出來的清單，還沒有資料的人先用它走一遍。日期接著今天算，試「快到時提醒我」才看得到結果。 */
+const soon = (days: number) => { const d = new Date(); d.setDate(d.getDate() + days); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('/') }
 const EXAMPLE = `設備\t類別\t存放地點\t保管人\t下次保養日
-投影機 A\t影音\t3 樓櫃子\t林小姐\t2027/03/15
-投影機 B\t影音\t1 樓會議室\t林小姐\t2027/04/20
-筆電 07\t電腦\t資訊室\t陳先生\t2027/06/01
-相機\t影音\t1 樓總務\t黃小姐\t2027/02/10
-標籤機\t文具\t2 樓櫃子\t吳先生\t2027/05/05`
+投影機 A\t影音\t3 樓櫃子\t林小姐\t${soon(3)}
+投影機 B\t影音\t1 樓會議室\t林小姐\t${soon(40)}
+筆電 07\t電腦\t資訊室\t陳先生\t${soon(75)}
+相機\t影音\t1 樓總務\t黃小姐\t${soon(6)}
+標籤機\t文具\t2 樓櫃子\t吳先生\t${soon(120)}`
 
 /** 貼上任何內容：建議放進哪張表、比對已有的資料，確認後才寫入。 */
 export function PasteView({ db, manager, contents, from, example = false, initial = '', onClose, onDone, reload }: {
@@ -41,6 +43,7 @@ export function PasteView({ db, manager, contents, from, example = false, initia
   const [target, setTarget] = useState<string | null>(null)
   // 改了貼上的內容，選好的人也要留著。
   const [hidden, setHidden] = useState<Member[]>([])
+  useEffect(() => used('open.import'), [])
   const pasted = useMemo(() => readPasted(text), [text])
   const rows = pasted && 'rows' in pasted ? pasted.rows : null
   const head = pasted && 'rows' in pasted && pasted.headed || headed

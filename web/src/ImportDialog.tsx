@@ -114,7 +114,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const nothing = targets.every((t) => t === SKIP)
 
   return (
-    <Dialog title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
+    <Dialog use="import" title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
         {!file ? (
           <label>{open.busy ? '讀取中…' : '選擇 Excel（.xlsx）或 CSV 檔，最大 10 MB'}
