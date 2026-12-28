@@ -31,6 +31,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      # 新手任務的最短路徑，用系統的 Chrome 執行。
+      - if: matrix.postgres == 18
+        run: |
+          psql postgres://tabloom:tabloom@localhost:5432/tabloom_test -c 'create database tabloom_ux'
+          npm run ux
       # 用打包好的映像檔實際啟動一次，確認試用站部署得起來。
       - run: docker build -t tabloom .
       - name: Start the image

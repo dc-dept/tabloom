@@ -12,8 +12,8 @@ export function useAction(action: () => Promise<void>, onDone: () => void) {
   return { error, busy, run }
 }
 
-export function NameDialog({ title, action, initial = '', onClose, onSubmit }: {
-  title: string; action: string; initial?: string; onClose: () => void; onSubmit: (name: string) => Promise<void>
+export function NameDialog({ title, action, hint, initial = '', onClose, onSubmit }: {
+  title: string; action: string; hint?: string; initial?: string; onClose: () => void; onSubmit: (name: string) => Promise<void>
 }) {
   const [name, setName] = useState(initial)
   const { error, busy, run } = useAction(() => onSubmit(name), onClose)
@@ -21,6 +21,7 @@ export function NameDialog({ title, action, initial = '', onClose, onSubmit }: {
     <Dialog title={title} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
+        {hint && <p className="hint">{hint}</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

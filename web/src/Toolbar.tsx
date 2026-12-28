@@ -12,10 +12,11 @@ interface Props {
   onConfig: (config: ViewConfig) => void
   onSearch: (search: string) => void
   history: History
+  onDownload: () => void
   onStep: (step: () => Promise<ChangeResult | null>) => void
 }
 
-export function Toolbar({ fields, config, search, onConfig, onSearch, history, onStep }: Props) {
+export function Toolbar({ fields, config, search, onConfig, onSearch, history, onStep, onDownload }: Props) {
   const [open, setOpen] = useState<'filter' | 'sort' | 'hide' | null>(null)
   const close = () => setOpen(null)
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
@@ -109,6 +110,7 @@ export function Toolbar({ fields, config, search, onConfig, onSearch, history, o
       <div className="steps">
         <button className="tool" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>
         <button className="tool" disabled={!history.redo} title="Ctrl+Shift+Z" onClick={() => onStep(history.redo!)}>↷ 重做</button>
+        <button className="tool" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ 下載 Excel 檔</button>
       </div>
       <input type="search" className="search" placeholder="搜尋這張表" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
     </div>

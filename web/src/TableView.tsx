@@ -170,6 +170,11 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   }
   const { undo, redo } = history
   useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 12_000)
+    return () => clearTimeout(timer)
+  }, [notice])
+  useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const typing = (e.target as Element).closest?.('input:not([type=checkbox]), textarea, select, dialog')
       if (typing || !(e.ctrlKey || e.metaKey)) return
@@ -215,7 +220,6 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
             {menu && (
               <Popover onClose={closeMenu} className="menu">
-                <button onClick={() => { setMenu(false); exportCsv() }}>下載成 Excel 可開的檔案（CSV）</button>
                 {table.can.insert && <button onClick={() => { setMenu(false); setModal({ type: 'import' }) }}>匯入 CSV</button>}
                 {table.can.delete && table.restorable && <button onClick={() => { setMenu(false); setModal({ type: 'trash' }) }}>最近刪除的資料</button>}
                 {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }}>重新命名表格</button>}
@@ -240,19 +244,10 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             </span>
           )}
         </div>
-        <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />
+        <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
-      {checked.size > 0 && (
-        <p className="banner info" role="status">已選取 {checked.size} 筆
-          <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>
-          <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></p>
-      )}
-      {notice && (
-        <p className="banner info" role="status">{notice.text}。{notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
-          <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
-      )}
       <div className="content">
         {page && (
           <AddOption value={table.can.alter ? addOption : null}>
@@ -272,7 +267,11 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
         )}
       </div>
       <footer className="status">
-        <span>共 {total.toLocaleString()} 筆</span>
+        {checked.size > 0 ? (
+          <span className="selected-rows" role="status">已選取 {checked.size} 筆
+            <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>
+            <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
+        ) : <span>共 {total.toLocaleString()} 筆</span>}
         {table.can.insert && (needsForm || !lastPage) && (
           <button className="link" onClick={() => (needsForm ? setPanel({ row: null }) : setOffset(Math.floor(total / PAGE) * PAGE))}>＋ 新增一筆</button>
         )}
@@ -284,6 +283,10 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           </span>
         )}
       </footer>
+      {notice && (
+        <p className="toast" role="status">{notice.text}{notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
+          <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
+      )}
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)} onDone={reload} />}
       {modal?.type === 'import' && <ImportDialog table={table} onClose={() => setModal(null)} onDone={async () => refresh()} />}
       {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (id) => { await history.apply({ restore: [id] }); refresh() }} />}
@@ -296,7 +299,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           onSubmit={async (name) => { const t = await api.renameTable(table.name, name); await reload(); go(db, t.name, view?.id) }} />
       )}
       {modal?.type === 'newView' && (
-        <NameDialog title="存成一個檢視" action="儲存" onClose={() => setModal(null)}
+        <NameDialog title="存成一個檢視" action="儲存" hint="存好後會出現在表格名稱下面，之後點一下就能看到。其他成員也看得到。" onClose={() => setModal(null)}
           onSubmit={async (name) => { const v = await api.createView(table.name, name, config); await reload(); go(db, table.name, v.id) }} />
       )}
       {modal?.type === 'renameView' && (

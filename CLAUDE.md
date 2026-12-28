@@ -12,13 +12,15 @@
 
 - 用繁體中文回覆；介面文字與註解也用繁體中文。
 - 使用者不當審查者。每次修改開 pull request，CI 通過就自己合併到 `main`，不直接推 `main`。
+- 分支：`main` 隨時都能用。一個功能一個分支，從最新的 `main` 開始，做完就合併，不要放太久；合併時壓成一個 commit。同一時間只能有一個分支修改 tabloom 自己的設定資料庫（`server/settings.ts`）。
+- `claude/project-thread-2fjdf2` 是暫停中的 Kubernetes 部署，保持原樣。不要自行刪除任何分支。
 - 後端資料庫只用 PostgreSQL（16 以上）。先用示範資料開發，之後才連接使用者自己的 PostgreSQL 服務。
 - 這個 repo 是公開的：程式碼、commit、PR、文件都不能出現公司名稱、內部系統、email、帳號或密碼。
 - 試用環境跑在使用者電腦的 WSL；Kubernetes 部署先暫停。
 - 參考其他專案時，只能讀 Baserow（MIT，不含 `premium/`、`enterprise/`）與 Grist（Apache 2.0）的原始碼。Teable、Mathesar、NocoDB、undb 只看文件和實際操作，不讀原始碼。
 - 會改變方向的事先問使用者，清單在 [docs/loop.md](docs/loop.md#什麼時候停)。
 
-每次合併都要更新 `docs/handoff.md`，做到一半的也要常常推送，因為工作可能隨時換人接手。
+每次合併都要更新 `docs/handoff.md` 與 [docs/roadmap.md](docs/roadmap.md) 的狀態，做到一半的也要常常推送，因為工作可能隨時換人接手。
 
 ## 開發
 

@@ -50,7 +50,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 救回刪除(p) {
     await p.click(p.page.getByLabel('打開「安和診所」'))
     await p.click('刪除這筆')
-    await p.click(p.page.locator('.banner').getByText('復原'))
+    await p.click(p.page.locator('.toast').getByText('復原'))
     await p.page.getByText('共 4 筆').waitFor()
   },
   async 一次刪多筆(p) {
@@ -63,10 +63,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 交給主管(p) {
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('合作中'))
-    await p.click('表格選項')
     await p.page.getByText('共 3 筆').waitFor()
     const download = p.page.waitForEvent('download')
-    await p.click('下載成 Excel 可開的檔案（CSV）')
+    await p.click('⤓ 下載 Excel 檔')
     await download
   },
 }
