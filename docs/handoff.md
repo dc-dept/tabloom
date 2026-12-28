@@ -43,6 +43,10 @@
 
 - 問問看（`server/ask.ts`、`Ask.tsx`）：問題只會轉成一般的篩選條件（`Condition`），再走 `listRows`，所以權限、資料列限制都和平常的查詢相同，答案也不會是編的。轉換的方法有兩種，結果的形狀相同：內建的規則（`readQuestion`），以及設定 `AI_*` 時的模型（`askModel`，只送名稱、不送資料，回覆要經過 `checkModel`）。沒有用到的內容一定要放進 `unsure` 讓人看到，新增規則時不能悄悄略過。模擬的情境與業務會問的問題在 `ux/products.ts`，改規則時先在那裡加問題。條件 `oneOf`（是其中一個）的值用頓號隔開。
 
+- 圖表（`Chart.tsx`，伺服器是 `rows.ts` 的 `chart()`）：自己畫 SVG，沒有圖表套件。伺服器只回傳每一格的筆數與數字；點圖上的一塊時用 `picks` 查那些資料，條件由伺服器組成，所以時區與空白都和畫圖時一致。日期的每一格用使用者的時區切。
+- 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
+- 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
+
 - 正式站（`deploy/`，說明在 [deploy.md](deploy.md)）：一台 VM，用 `tabloom` 指令管理。備份是整個資料庫伺服器的檔案（`pg_basebackup`），不是匯出 SQL：修改紀錄、救回資料與 `tabloom.managers` 都用 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。所以搬到外部的 `move` 要另外換編號，新增用到編號的設定時也要改那裡。`deploy/test.sh` 在自動檢查裡實際走過全部流程，還沒在公司的 VM 上安裝過。
 
 ## 進行中

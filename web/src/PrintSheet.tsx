@@ -1,11 +1,12 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import type { Arrangement, Field, Group, RowPage } from '../../shared/types.ts'
+import type { Arrangement, Field, Group, RowPage, Table } from '../../shared/types.ts'
+import { tint, usePaint } from './marks.ts'
 import { display, groupText, totalLabel, totalText } from './format.ts'
 
 /** 印在紙上的樣子：只有標題與表格，沒有選單與按鈕。平常看不到，列印時才出現。 */
-export function PrintSheet({ title, note, fields, groupBy, page, arrangement, onDone }: {
-  title: string; note: string; fields: Field[]; groupBy: Field[]; page: RowPage; arrangement: Arrangement; onDone: () => void
+export function PrintSheet({ table, title, note, fields, groupBy, page, arrangement, onDone }: {
+  table: Table; title: string; note: string; fields: Field[]; groupBy: Field[]; page: RowPage; arrangement: Arrangement; onDone: () => void
 }) {
   useEffect(() => {
     // 列印視窗關閉後才拿掉，否則紙上會是空白。
@@ -22,9 +23,11 @@ export function PrintSheet({ title, note, fields, groupBy, page, arrangement, on
     return field && <tr className="group"><th colSpan={fields.length}>{path.length > 1 && '　'}{groupText(field, path.at(-1)!, label)}（{count.toLocaleString()} 筆{sums(totals) && `，${sums(totals)}`}）</th></tr>
   }
   let r = 0
-  const row = (i: number) => (
-    <tr key={page.rows[i]!.id ?? i}>{fields.map((f) => <td key={f.name} data-kind={f.kind}>{f.kind === 'checkbox' ? (page.rows[i]!.values[f.name] ? '✓' : '') : display(f, page.rows[i]!)}</td>)}</tr>
-  )
+  const paintRow = usePaint(table)
+  const row = (i: number) => {
+    const painted = paintRow(page.rows[i]!)
+    return <tr key={page.rows[i]!.id ?? i}>{fields.map((f) => <td key={f.name} {...tint(painted.cells[f.name] ?? painted.row)} data-kind={f.kind}>{f.kind === 'checkbox' ? (page.rows[i]!.values[f.name] ? '✓' : '') : display(f, page.rows[i]!)}</td>)}</tr>
+  }
   return createPortal(
     <div className="print-sheet">
       {/* 欄位多的時候橫著印才放得下。 */}

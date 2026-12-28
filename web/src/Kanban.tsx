@@ -3,6 +3,7 @@ import type { Row } from '../../shared/types.ts'
 import { NameDialog } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
 import { useRows, type LayoutProps } from './layout.ts'
+import { cardColor, tint, usePaint } from './marks.ts'
 import { Chip } from './ui.tsx'
 import { AddOption } from './ValueInput.tsx'
 
@@ -37,6 +38,7 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
 }) {
   const [limit, setLimit] = useState(STEP)
   const [over, setOver] = useState(false)
+  const paintRow = usePaint(table)
   const { page, error } = useRows(table, query, [option === null ? { field: by.name, op: 'empty' } : { field: by.name, op: 'is', value: option }], limit)
   // 都已經分類時，「未分類」只在拖曳時出現。
   if (option === null && !page?.total && !dragging) return null
@@ -51,7 +53,7 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
         {page?.rows.map((row) => (
           <li key={row.id} draggable={onDrag !== null}
             onDragStart={(e) => { e.dataTransfer.setData('text/plain', row.id!); e.dataTransfer.effectAllowed = 'move'; onDrag!(row) }} onDragEnd={() => onDrag!(null)}>
-            <button className="card" onClick={() => onOpen(row)}>
+            <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
               <strong>{rowTitle(table.labelField, row)}</strong>
               {fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && display(f, row)).slice(0, 4).map((f) => (
                 <span key={f.name} className="ellipsis"><span className="hint">{f.name}</span> {display(f, row)}</span>

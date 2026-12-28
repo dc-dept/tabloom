@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CellValue, Field, Row, Sort } from '../../shared/types.ts'
 import { display, rowTitle } from './format.ts'
+import { cardColor, tint, usePaint } from './marks.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 
 /** 伺服器一次最多給的筆數。 */
@@ -181,7 +182,7 @@ function Entry({ table, by, fields, row, onOpen, onDrag }: LayoutProps & { row: 
   const time = by.kind === 'datetime' && !Number.isNaN(at.getTime()) ? [`${pad(at.getHours())}:${pad(at.getMinutes())}`] : []
   const line = [...time, ...more.slice(0, 2).map((f) => display(f, row))].join('・')
   return (
-    <button className="card entry" draggable={onDrag !== null} title={[title, ...more.map((f) => `${f.name}：${display(f, row)}`)].join('\n')}
+    <button className="card entry" {...tint(cardColor(usePaint(table)(row)))} draggable={onDrag !== null} title={[title, ...more.map((f) => `${f.name}：${display(f, row)}`)].join('\n')}
       onClick={() => onOpen(row)} onDragEnd={() => onDrag?.(null)}
       onDragStart={(e) => { e.dataTransfer.setData('text/plain', title); e.dataTransfer.effectAllowed = 'move'; onDrag!({ row, from: rowDay(by, row) }) }}>
       <strong className="ellipsis">{title}</strong>
