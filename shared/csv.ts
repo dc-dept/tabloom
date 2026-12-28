@@ -125,6 +125,15 @@ export function guessKind(values: string[], name = ''): EditableKind {
   return written.some((v) => v.includes('\n') || v.length > 100) ? 'longtext' : 'text'
 }
 
+const SORT_NAME = /狀態|進度|階段|類別|分類|類型|種類|部門|單位|用途|等級|優先|性別|葷素|桌次|組別|梯次|樓層|地區|地點|廠商|供應商/
+
+/** 建立新表時用的類型：名稱是分類、內容又只有幾種的欄位，直接當成單選，才能勾選篩選、做成看板。 */
+export function kindForNew(values: string[], name = ''): EditableKind {
+  const kind = guessKind(values, name)
+  const filled = values.map((v) => v.trim()).filter(Boolean), kinds = new Set(filled)
+  return kind === 'text' && SORT_NAME.test(name) && filled.length >= 5 && kinds.size <= 12 && kinds.size <= filled.length / 2 && [...kinds].every((v) => v.length <= 20) ? 'select' : kind
+}
+
 /** 補上空白的欄位名稱，並避開重複與系統使用的 id。 */
 export function fieldNames(header: string[]) {
   const used = new Set(['id'])

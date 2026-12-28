@@ -21,7 +21,8 @@ import { withChart } from './Overview.tsx'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { newFilter } from './Filters.tsx'
 import { go, linkTo } from './place.ts'
-import { PrintSheet } from './PrintSheet.tsx'
+import { PrintDialog, PrintSheet, type PrintChoice } from './PrintSheet.tsx'
+import { ReplaceDialog } from './ReplaceDialog.tsx'
 import { RulesDialog } from './RulesDialog.tsx'
 import { RecordPanel } from './RecordPanel.tsx'
 import { ReminderDialog } from './ReminderDialog.tsx'
@@ -55,7 +56,7 @@ const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.ever
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null; connect?: boolean } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'check' } | { type: 'askPeople' } | { type: 'myRows' }
+type Modal = { type: 'field'; field: Field | null; connect?: boolean } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field: Field } | { type: 'check' } | { type: 'askPeople' } | { type: 'myRows' }
 
 export function TableView({ me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -75,7 +76,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const history = useHistory(db, table.name)
-  const [printing, setPrinting] = useState<{ page: RowPage; title: string; note: string } | null>(null)
+  const [printing, setPrinting] = useState<{ page: RowPage; title: string; note: string; groupBy: Field[]; each: boolean; sign: boolean } | null>(null)
   // 從同事給的連結進來，直接打開那一筆。
   useEffect(() => {
     if (openId === undefined || !table.primaryKey) return
@@ -318,16 +319,18 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const narrowed = [search.trim() && `搜尋「${search.trim()}」`, config.filters.length > 0 && conditionText(config, table.fields)].filter(Boolean).join('，')
 
   /** 印出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
-  const printAll = async () => {
+  const printAll = async ({ by, each, sign }: PrintChoice) => {
+    const asked = { ...JSON.parse(queryKey), ...(by !== (group ?? '') && { group: by || undefined, subgroup: undefined, folded: undefined, toggled: undefined }) }
     try {
       if (items > 2000) return setError(`一次最多列印 2,000 筆，這裡有 ${items.toLocaleString()} 筆。先用搜尋或篩選縮小範圍，或改成下載 Excel 檔。`)
-      const first = await api.query(table.name, { ...JSON.parse(queryKey), offset: 0, limit: 500 })
+      const first = await api.query(table.name, { ...asked, offset: 0, limit: 500 })
       const pages = [first]
-      for (let at = 500; at < first.items; at += 500) pages.push(await api.query(table.name, { ...JSON.parse(queryKey), offset: at, limit: 500 }))
+      for (let at = 500; at < first.items; at += 500) pages.push(await api.query(table.name, { ...asked, offset: at, limit: 500 }))
       // 一組跨頁時，每一頁都會列出它，只留一次。
       const groups = new Map(pages.flatMap((p) => p.groups).map((g) => [JSON.stringify(g.path), g]))
-      setPrinting({ page: { ...first, rows: pages.flatMap((p) => p.rows), groups: [...groups.values()] }, title: view ? `${table.name}：${view.name}` : table.name,
-        note: [new Date().toLocaleDateString('zh-TW'), `共 ${first.total.toLocaleString()} 筆`, narrowed].filter(Boolean).join('　') })
+      setModal(null)
+      setPrinting({ each, sign, groupBy: by === (group ?? '') ? groupBy : table.fields.filter((f) => f.name === by), page: { ...first, rows: pages.flatMap((p) => p.rows), groups: [...groups.values()] }, title: view ? `${table.name}：${view.name}` : table.name,
+        note: [new Date().toLocaleDateString('zh-TW'), `共 ${first.total.toLocaleString()} 筆`, narrowed, table.check?.at && !isStale(table) && `${new Date(table.check.at).toLocaleDateString('zh-TW')} 已確認內容是對的`].filter(Boolean).join('　') })
     } catch (e) {
       setError((e as Error).message)
     }
@@ -339,7 +342,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     const key = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'p' || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
       e.preventDefault()
-      void printAll()
+      setModal({ type: 'print' })
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
@@ -380,7 +383,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
     else if (action.type === 'group') { change({ ...config, group: action.field, subgroup: undefined }); setTool('group') }
-    else if (action.type === 'rules') setModal({ type: 'rules', field: action.field })
+    else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
     else if (action.type === 'askPeople') setModal({ type: 'askPeople' })
     else if (action.type === 'check') setModal({ type: 'check' })
     else if (action.type === 'newForm') setModal({ type: 'newForm' })
@@ -433,7 +436,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}><ViewIcon kind={v.kind} />{v.name}</button>
           ))}
           {shared && <div className="anchor">
-            <button className="link" data-guide="views" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 圖表、報告、日曆、更多</button>
+            <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }}>＋ 圖表、報告、日曆、更多</button>
             {adding && (
               <Popover onClose={closeAdding} className="layouts">
                 <p className="hint">同一份資料，換個方式看或填寫。</p>
@@ -459,7 +462,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
-        ) : layout?.page ? null : <Toolbar open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onPrint={layout ? (layout.paper ? printLayout : null) : printAll} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+        ) : layout?.page ? null : <Toolbar open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
       {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: [{ field: m.field, op: m.op, value: m.value }] }) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
@@ -524,6 +527,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               onAddField={() => setModal({ type: 'field', field: null })}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
               gains={gains} onGain={(g) => gain(g.action)}
+              onReplace={table.can.update && table.primaryKey ? (field) => setModal({ type: 'replace', field }) : null}
               onFilter={(f) => { change({ ...config, filters: [...config.filters.filter((x) => x.field !== f.name), newFilter(f)] }); setTool('filter') }}
               onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); setTool('group') }}
               onConnect={table.can.alter && tables.some((t) => t !== table && t.primaryKey && t.labelField) ? (field) => setModal({ type: 'field', field, connect: true }) : null}
@@ -599,7 +603,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           say(`已改好 ${modal.rows.length} 筆的「${field.name}」`)
           refresh()
         }} />}
-      {printing && <PrintSheet {...printing} table={table} fields={fields} groupBy={groupBy} arrangement={arrangement} onDone={() => setPrinting(null)} />}
+      {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
+      {modal?.type === 'print' && <PrintDialog fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
+      {modal?.type === 'replace' && <ReplaceDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (rows, value, text) => {
+        await history.apply({ update: rows.map((r) => ({ id: r.id!, values: { [modal.field.name]: value }, expect: { [modal.field.name]: r.values[modal.field.name] ?? null } })) })
+        say(text)
+        refresh()
+      }} />}
       {modal?.type === 'import' && <ImportDialog into={table} db={db} manager={manager} onClose={() => setModal(null)} onDone={async (r) => {
         history.record(r.undo ?? null)
         const { merge } = r
@@ -650,7 +660,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         onEdit={table.can.update ? (row) => { setModal(null); setPanel({ row }) } : null} />}
       {modal?.type === 'check' && <CheckDialog table={table} me={me} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'teams' && view && <TeamsDialog view={view} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
-      {modal?.type === 'remind' && <ReminderDialog table={table} date={modal.date} onClose={() => setModal(null)} onCreated={async (id) => { await reload(); go(db, table.name, id) }} />}
+      {modal?.type === 'remind' && <ReminderDialog table={table} view={view} date={modal.date} onClose={() => setModal(null)} onCreated={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'newForm' && <FormDialog table={table} onClose={() => setModal(null)} onSaved={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'editForm' && <FormDialog table={table} view={view} onClose={() => setModal(null)} onSaved={reload} />}
       {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} />}

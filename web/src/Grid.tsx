@@ -1,4 +1,5 @@
 import type { Gain } from './gains.ts'
+import { canReplace } from './ReplaceDialog.tsx'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
@@ -45,6 +46,7 @@ interface Props {
   onEditField: (field: Field) => void
   /** 欄位名稱的選單。 */
   onSort: (field: Field, desc: boolean) => void
+  onReplace: ((field: Field) => void) | null
   onFilter: (field: Field) => void
   onGroup: (field: Field) => void
   onHide: (field: Field) => void
@@ -72,7 +74,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onLook, onMark, onSplit, onConnect, fresh }: Props) {
+export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onFilter, onGroup, onHide, onRules, onLook, onMark, onSplit, onConnect, fresh }: Props) {
   const { rows } = page
   const paintRow = usePaint(table)
   const [sel, setSel] = useState<Pos | null>(null)
@@ -518,6 +520,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
             {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
+            {onReplace && canReplace(f) && item('把某個內容換成另一個', onReplace)}
             {gains.filter((g) => g.field === f.name && g.action.type !== 'group' && g.action.type !== 'rules').map((g) => <Fragment key={g.text}>{item(g.text, () => onGain(g))}</Fragment>)}
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
             {onMark && item('依條件上色', onMark)}

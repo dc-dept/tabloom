@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { fieldNames, guessKind, normalizeCell } from '../../shared/csv.ts'
+import { fieldNames, guessKind, kindForNew, normalizeCell } from '../../shared/csv.ts'
 import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
 import { canMatch, splitMulti, type CompareResult, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
@@ -150,8 +150,8 @@ function Destination({ data, contents, target, onPick }: { data: Data; contents:
   return (
     <section className="destination">
       <h2>{target !== null && !good.some((t) => t.table === target) ? `放進「${target}」`
-        : !good.length ? (contents.canCreateTables ? '現有的表都不太適合，建議建立新表' : '現有的表都不太適合')
-        : close.length > 1 ? '有幾張表都適合，要放進哪一張？' : `建議放進「${good[0]!.table}」`}</h2>
+        : !good.length ? (contents.canCreateTables ? '建立一張新表' : '現有的表都不太適合')
+        : target === null ? '建立一張新表' : close.length > 1 ? '有幾張表都適合，要放進哪一張？' : `建議放進「${good[0]!.table}」`}</h2>
       <div className="destinations">
         {listed.map((t) => {
           const n = t.map.filter(Boolean).length
@@ -163,8 +163,8 @@ function Destination({ data, contents, target, onPick }: { data: Data; contents:
             </button>
           )
         })}
-        {contents.canCreateTables && (all || !good.length || target === null) && (
-          <button aria-pressed={target === null} onClick={() => onPick(null)}><strong>建立新表</strong><span className="hint">現有的表都不適合時</span></button>
+        {contents.canCreateTables && (
+          <button aria-pressed={target === null} onClick={() => onPick(null)}><strong>建立新表</strong><span className="hint">{good.length ? '和現有的表不是同一種資料時' : '現有的表都不適合時'}</span></button>
         )}
       </div>
       {!all && <button className="link" onClick={() => setAll(true)}>放進別的表</button>}
@@ -179,7 +179,7 @@ function Create({ db, manager, hidden, onHide, initial, data, about, onClose, on
   const api = useApi()
   const [name, setName] = useState(initial)
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
-  const [kinds, setKinds] = useState<EditableKind[]>(() => data.rows[0]!.map((_, i) => guessKind(data.rows.map((r) => r[i]!), names[i])))
+  const [kinds, setKinds] = useState<EditableKind[]>(() => data.rows[0]!.map((_, i) => kindForNew(data.rows.map((r) => r[i]!), names[i])))
   const { error, busy, run } = useAction(async () => {
     const made = await api.importTable({ name, fields: names, kinds, rows: data.rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
     await onDone(made.table)

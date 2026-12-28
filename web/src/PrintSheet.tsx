@@ -1,12 +1,43 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Arrangement, Field, Group, RowPage, Table } from '../../shared/types.ts'
+import { canGroup, type Arrangement, type Field, type Group, type RowPage, type Table } from '../../shared/types.ts'
 import { tint, usePaint } from './marks.ts'
+import { Dialog } from './ui.tsx'
 import { display, groupText, totalLabel, totalText } from './format.ts'
 
+/** 怎麼印：依哪一欄分開、每一組是不是換一張紙、要不要留簽名的空格。 */
+export interface PrintChoice { by: string; each: boolean; sign: boolean }
+
+export function PrintDialog({ fields, items, by: now, onClose, onPrint }: { fields: Field[]; items: number; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
+  const [by, setBy] = useState(now)
+  const [each, setEach] = useState(false)
+  const [sign, setSign] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const groups = fields.filter((f) => canGroup(f.kind) && !f.primaryKey)
+  return (
+    <Dialog title="列印" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onPrint({ by, each: each && by !== '', sign }).finally(() => setBusy(false)) }}>
+        <p className="hint">印出現在看到的 {items.toLocaleString()} 筆，共 {fields.length} 欄。不想印的欄位，先用「隱藏欄位」拿掉。</p>
+        <label>依哪一欄分開
+          <select value={by} onChange={(e) => setBy(e.target.value)}>
+            <option value="">不分開</option>
+            {(now && !groups.some((f) => f.name === now) ? [now] : []).concat(groups.map((f) => f.name)).map((n) => <option key={n}>{n}</option>)}
+          </select>
+        </label>
+        {by && <label className="toggle"><input type="checkbox" checked={each} onChange={(e) => setEach(e.target.checked)} />每個「{by}」印在新的一頁</label>}
+        <label className="toggle"><input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} />最後加一欄空白，讓人簽名</label>
+        <div className="actions">
+          <button type="button" onClick={onClose}>取消</button>
+          <button className="primary" autoFocus disabled={busy}>印出來</button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
 /** 印在紙上的樣子：只有標題與表格，沒有選單與按鈕。平常看不到，列印時才出現。 */
-export function PrintSheet({ table, title, note, fields, groupBy, page, arrangement, onDone }: {
-  table: Table; title: string; note: string; fields: Field[]; groupBy: Field[]; page: RowPage; arrangement: Arrangement; onDone: () => void
+export function PrintSheet({ table, title, note, fields, groupBy, page, arrangement, each, sign, onDone }: {
+  table: Table; title: string; note: string; fields: Field[]; groupBy: Field[]; page: RowPage; arrangement: Arrangement; each: boolean; sign: boolean; onDone: () => void
 }) {
   useEffect(() => {
     // 列印視窗關閉後才拿掉，否則紙上會是空白。
@@ -20,22 +51,22 @@ export function PrintSheet({ table, title, note, fields, groupBy, page, arrangem
   }).filter(Boolean).join('，')
   const head = ({ path, label, count, totals }: Group) => {
     const field = groupBy[path.length - 1]
-    return field && <tr className="group"><th colSpan={fields.length}>{path.length > 1 && '　'}{groupText(field, path.at(-1)!, label)}（{count.toLocaleString()} 筆{sums(totals) && `，${sums(totals)}`}）</th></tr>
+    return field && <tr className="group"><th colSpan={fields.length + (sign ? 1 : 0)}>{path.length > 1 && '　'}{groupText(field, path.at(-1)!, label)}（{count.toLocaleString()} 筆{sums(totals) && `，${sums(totals)}`}）</th></tr>
   }
   let r = 0
   const paintRow = usePaint(table)
   const row = (i: number) => {
     const painted = paintRow(page.rows[i]!)
-    return <tr key={page.rows[i]!.id ?? i}>{fields.map((f) => <td key={f.name} {...tint(painted.cells[f.name] ?? painted.row)} data-kind={f.kind}>{f.kind === 'checkbox' ? (page.rows[i]!.values[f.name] ? '✓' : '') : display(f, page.rows[i]!)}</td>)}</tr>
+    return <tr key={page.rows[i]!.id ?? i}>{fields.map((f) => <td key={f.name} {...tint(painted.cells[f.name] ?? painted.row)} data-kind={f.kind}>{f.kind === 'checkbox' ? (page.rows[i]!.values[f.name] ? '✓' : '') : display(f, page.rows[i]!)}</td>)}{sign && <td />}</tr>
   }
   return createPortal(
-    <div className="print-sheet">
+    <div className="print-sheet" data-each={each || undefined}>
       {/* 欄位多的時候橫著印才放得下。 */}
       <style>{`@page { size: A4 ${fields.length > 6 ? 'landscape' : 'portrait'}; margin: 12mm; }`}</style>
       <h1>{title}</h1>
       <p>{note}</p>
       <table>
-        <thead><tr>{fields.map((f) => <th key={f.name} data-kind={f.kind}>{f.name}</th>)}</tr></thead>
+        <thead><tr>{fields.map((f) => <th key={f.name} data-kind={f.kind}>{f.name}</th>)}{sign && <th className="sign">簽名</th>}</tr></thead>
         {page.groups.map((g) => {
           const from = r
           if (g.path.length === groupBy.length) while (page.rows[r]?.group?.every((k, i) => k === g.path[i])) r++

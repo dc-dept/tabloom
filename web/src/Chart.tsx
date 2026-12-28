@@ -19,6 +19,8 @@ const STEP = 50
 const isDated = (f: Field) => f.kind === 'date' || f.kind === 'datetime'
 export const defaultChart = (by: Field): ChartConfig => (isDated(by) ? { shape: 'column', every: 'month' } : { shape: 'bar' })
 
+const add = (values: (number | null)[]) => values.reduce<number>((n, v) => n + (v ?? 0), 0)
+
 interface Series { name: string; hue: number | undefined; /** 合成的「其他」沒有對應的條件。 */ key?: string | null }
 interface Slot { name: string; key: string | null; /** 每一段的數字，null 是沒有資料。 */ values: (number | null)[]; total: number | null; counts: number }
 
@@ -103,8 +105,10 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const [data, setData] = useState<{ key: string; by: Field; data: ChartData } | null>(null)
   const [error, setError] = useState('')
   const [all, setAll] = useState(false)
-  const [numbers, setNumbers] = useState(false)
+  // 分段的圖看不出每一段多少，直接把數字列在下面。
+  const [wantNumbers, setNumbers] = useState<boolean | null>(null)
   const [picked, setPicked] = useState<{ name: string; picks: ChartPick[] } | null>(null)
+  const numbers = props.paper || (wantNumbers ?? !!chart.split)
   const { match, filters } = query.config
   const { shape: _, ...asked } = chart
   const key = JSON.stringify({ condition: { match, filters }, search: query.search, by: by.name, chart: asked })
@@ -185,12 +189,13 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
               <table className="numbers">
                 <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
                 <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{text(s.total)}</td></tr>)}</tbody>
+                {stackable && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
               </table>
             )}
           </>
         ))}
       </div>
-      {picked && <Picked {...props} {...picked} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
+      {picked && !props.paper && <Picked {...props} {...picked} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
     </>
   )
 }

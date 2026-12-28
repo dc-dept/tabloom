@@ -529,7 +529,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.fill('搜尋這張表', '品保')
     await p.page.getByText(/共 (9|10|11) 筆/).waitFor()
     await p.click('隱藏欄位'); await p.click(p.page.locator('.popover').getByText('手機'))
-    await p.click('列印')
+    await p.click('列印'); await p.click('印出來')
     await p.page.locator('html[data-print]').waitFor()
     await p.print()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-print.png` })
