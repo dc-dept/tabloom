@@ -302,6 +302,10 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const dateFor = (where: Span): Field | null => {
     const near = [...stemHits, ...dated.filter((f) => !planned.includes(f)).flatMap((f) => stems(f).flatMap((s) => [...t.all.matchAll(new RegExp(/[[(]/.test(s) ? s : escape(s), 'g'))].filter((m) => !hits.some((h) => h.from <= m.index && m.index < h.to)).map((m) => ({ f, at: m.index, end: undefined as number | undefined }))))]
       .map((s) => ({ f: s.f, far: (s.end !== undefined && s.end <= where.from ? where.from - s.end - 2 : Math.abs(s.at - where.to)) + (planned.includes(s.f) ? 0 : 0.5) })).sort((a, b) => a.far - b.far)
+    // 「要到 1 月 15 號以後才出」：前面的「下單」說的是狀態。
+    const later = /^(?:以後|之後|以前|之前|後|前)?才(?:會|要|能|可以)?([出交到還歸])/.exec(t.all.slice(where.to))?.[1]
+    const due = later && planned.find((f) => nameOf(f).includes(later === '交' || later === '到' ? '貨' : later === '還' ? '還' : later))
+    if (due) return due
     if (!near.length && whens.includes(where as When)) guessed.add(where as When)
     return near[0]?.f ?? (usual.length === 1 || (usual.length > 1 && dated.length === usual.length && !LATEST.test(usual[0]!.name)) ? usual.length === 1 ? usual[0]! : null : dated.length === 1 && !LATEST.test(nameOf(dated[0]!)) ? dated[0]! : null)
   }
@@ -450,15 +454,16 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     const after = t.all.slice(h.to)
     let f = dated.filter((d) => !planned.includes(d)).map((d) => ({ d, i: after.search(new RegExp([stemOf(d), ...(SAME[stemOf(d)] ?? [])].map(escape).join('|'))) })).filter((x) => x.i >= 0 && x.i < 6).sort((a, b) => a.i - b.i)[0]?.d
     const n = h.m[2] === '半' ? 0.5 : parseNumber(h.m[2]!)
-    if (!f && n !== null && usual.length === 1 && !whens.some((w) => !w.lo && w.hi) && /^(?:成交|下單|確定|回|簽|處理|結)/.test(after)) f = usual[0]
+    if (!f && n !== null && usual.length === 1 && !whens.some((w) => !w.lo && w.hi) && /^(?:成交?|動靜|下文|消息|下單|確定|回|簽|處理|結)/.test(after)) f = usual[0]
     // 「報價超過一個月還沒成交的，就是 11/28 以前下的」：後面說了確切的日期。
-    if (!f && /^(?:成交|下單|確定|回|簽|處理|結)/.test(after) && whens.some((w) => !w.lo && w.hi)) { t.eat(/(?<=\u0000)(?:成交|確定)的?/); continue }
+    if (!f && /^(?:成交?|動靜|下文|消息|下單|確定|回|簽|處理|結)/.test(after) && whens.some((w) => !w.lo && w.hi)) { t.eat(/(?<=\u0000)(?:成交?|確定|動靜|下文|消息)的?/); continue }
     if (!f || n === null) { extra.push(t.all.slice(h.from, h.to)); continue }
     const u = h.m[3]!
     const [y, m, d] = today.split('-').map(Number) as [number, number, number]
     const day = /[天日]/.test(u) ? shift(today, -n) : u === '年' ? iso(Date.UTC(y, m - 1 - n * 12, d)) : u.endsWith('月') ? iso(Date.UTC(y, m - 1 - n, d)) : shift(today, -7 * n)
     const back = shift(day, h.m[1] === '至少' || (h.m[4] && !h.m[1]) ? 1 : 0)
     filters.push({ field: f.name, op: 'lt', value: f.kind === 'date' ? back : zone(back) })
+    t.eat(/(?<=\u0000)(?:成交?|動靜|下文|消息)的?/)
     t.eat(new RegExp([stemOf(f), ...(SAME[stemOf(f)] ?? [])].map(escape).join('|')))
     score += 3
   }

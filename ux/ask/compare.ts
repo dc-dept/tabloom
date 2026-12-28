@@ -15,7 +15,7 @@ if (!AI_URL || !AI_MODEL || !ASK_DATABASE_URL) { console.error('請設定 AI_URL
 interface Line { model: string; ask: string; file: string; ai: Verdict; rules: Verdict; /** 有沒有提醒「換一種讀法」；alone 是不看提醒時的成績。 */ flagged: boolean; alone: Verdict; ms: number; aiSays: string; rulesSay: string }
 const lines: Line[] = existsSync(args.out) ? readFileSync(args.out, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Line).filter((l) => l.model === AI_MODEL) : []
 const done = new Set(lines.map((l) => `${l.file}/${l.ask}`))
-const todo = batches().filter((f) => positionals.length === 0 || positionals.some((p) => f.startsWith(`${p}-`) || f === p)).flatMap((file) => questions(file).map((q) => ({ file, q })))
+const todo = batches().filter((f) => positionals.length === 0 || positionals.some((p) => f.startsWith(`${p}-`) || f === p || f === `${p}.json`)).flatMap((file) => questions(file).map((q) => ({ file, q })))
 const picked = new Set(todo.map(({ file, q }) => `${file}/${q.ask}`))
 const left = todo.filter(({ file, q }) => !done.has(`${file}/${q.ask}`)).slice(0, Number(args.limit))
 console.log(`共 ${todo.length} 題，之前做完 ${todo.length - todo.filter(({ file, q }) => !done.has(`${file}/${q.ask}`)).length} 題，這次做 ${left.length} 題。`)
