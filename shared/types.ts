@@ -46,7 +46,7 @@ export interface ViewConfig {
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
 export interface FormConfig { intro: string; fields: string[]; required: string[] }
 
-export type ViewKind = 'grid' | 'kanban' | 'form'
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'form'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
 

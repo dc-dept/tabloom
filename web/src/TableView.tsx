@@ -249,7 +249,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}>{v.name}</button>
           ))}
           <div className="anchor">
-            <button className="link" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板、表單與其他檢視</button>
+            <button className="link" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板、日曆、表單</button>
             {adding && (
               <Popover onClose={closeAdding} className="layouts">
                 <p className="hint">同一份資料，換個方式看或填寫。</p>
@@ -301,7 +301,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           </AddOption>
         )}
         {panel && (
-          <RecordPanel key={panel.row?.id ?? 'new'} table={table} row={panel.row} preset={panel.preset} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel key={panel.row?.id ?? `new ${JSON.stringify(panel.preset)}`} table={table} row={panel.row} preset={panel.preset} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
             onSave={async (values) => {
               if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
               else history.record({ remove: [(await api.insert(table.name, values)).id!] })

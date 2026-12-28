@@ -167,6 +167,16 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '排時程',
+    goal: '你想像看桌曆一樣，一眼看到每個「專案」是哪一天截止，而且存起來之後都能看。做好之後，「門市庫存盤點」要提早，請在這個畫面上把它的截止日從 1 月 31 日改成 1 月 20 日。',
+    limit: 8,
+    async check(db) {
+      const v = await one<{ by: string }>(db, `select config ->> 'by' as by from tabloom.views where kind = 'calendar' and table_name = '專案'`)
+      const row = await one<{ v: string }>(db, `select "截止日"::text as v from public."專案" where "名稱" = '門市庫存盤點'`)
+      return unless(v?.by === '截止日', '沒有依截止日排列的日曆') ?? unless(row?.v === '2027-01-20', `門市庫存盤點的截止日是 ${row?.v}`)
+    },
+  },
+  {
     id: '請同事填',
     goal: '以後新客戶都請同事自己登記到「客戶」，但不想讓他們對著一大張表格。做一頁讓人照著填的畫面，只問名稱、產業、聯絡人，不要問是否合作中；名稱和聯絡人沒填就不能送出。做好之後自己先試填一筆送出：海岸書店，零售，聯絡人是鄭小姐。',
     limit: 14,
