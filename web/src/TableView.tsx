@@ -354,9 +354,17 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     const known = new Set(seen.rows.map((r) => r.id))
     setNews(p.total !== seen.total || p.rows.some((r) => !known.has(r.id)))
   }
+  // 視窗關掉、選取也取消以後就自己換上，不用再按一次。
+  const reshaped = useRef(false)
+  useEffect(() => {
+    if (!news || (reshaped.current ? busy() : occupied())) return
+    reshaped.current = false
+    setNews(false); void reload(); refresh()
+  }, [news, panel, modal, confirming, adding, printing, checked.size])
   useFresh([table.name, ...(layout?.page ? (config.tiles ?? []).map((t) => t.table) : [])], (what) => {
     if (isForm) return what === 'shape' && !occupied() ? void reload() : undefined
     // 勾選著的重新載入後還在，加了欄位就直接換上。
+    if (what === 'shape' && busy()) reshaped.current = true
     if (what === 'shape' || layout) return (what === 'shape' ? busy() : occupied()) ? setNews(true) : void (what === 'shape' ? reload() : refresh())
     // 沒讀到就等下一次有人改，不打擾正在做的事。
     catchUp().catch(() => {})

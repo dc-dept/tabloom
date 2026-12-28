@@ -150,7 +150,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .toast .link { color: light-dark(#7fe0d5, #0f766e); font-weight: 600; }
 .toast .icon { color: inherit; opacity: .7; }
 .toast button:hover:not(:disabled) { background: none; opacity: 1; }
-.selected-rows { display: flex; align-items: center; gap: 14px; color: var(--text); }
+.selected-rows { display: flex; flex-wrap: wrap; flex: 1; min-width: 0; align-items: center; gap: 4px 14px; color: var(--text); }
 /* 有沒有合計，右邊的按鈕都在同一個位置，才不會按錯。 */
 .picked-count { display: grid; min-width: 150px; white-space: nowrap; line-height: 1.35; } .picked-count small { color: var(--muted); }
 .status:has(.selected-rows) .news { white-space: nowrap; flex: none; }
