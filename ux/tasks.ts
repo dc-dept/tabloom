@@ -22,7 +22,7 @@ export interface Task {
   /** 用手機大小的畫面。 */
   phone?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>, db: pg.Pool) => Promise<void>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
@@ -132,6 +132,8 @@ async function addLoans(call: Parameters<NonNullable<Task['before']>>[0]) {
   }
 }
 
+const addColleagues: NonNullable<Task['before']> = (call) => call('POST', '/import', { name: '同仁名冊', fields: ['工號', '姓名', 'email', '分機', '座位'], kinds: ['text', 'text', 'text', 'text', 'text'], check: false, timeZone: 'Asia/Taipei',
+  rows: [['E001', '陳一', 'chen@example.com', '101', '3 樓 A1'], ['E002', '林二', 'reader@example.com', '102', '3 樓 A2'], ['E003', '張三', 'chang@example.com', '103', '4 樓 B1']] })
 /** 大標題、民國日期、兩列欄位名稱、合併的格子、合計與簽核欄。 */
 const messyExpenses = lay(DATA.expenses, { 日期: 'roc', 金額: 'nt', 已核銷: 'letterV' })
 for (const change of [MESS.mergeSame('經辦人'), MESS.twoRowHead({ 費用: ['金額', '稅額'] }), MESS.total('合計', '費用 金額'), MESS.title('114 年第一季零用金'), MESS.foot([], ['製表：黃詩涵', null, '覆核：'])]) change(messyExpenses)
@@ -1032,6 +1034,58 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '這個月的報價',
+    goal: '桌面上的「十二月報價.csv」是這個月的報價，請全部放進「報價單」這張表。這個月多了新客戶，每一筆報價都要看得出是哪個客戶的，不能是空白。',
+    files: { '十二月報價.csv': '單號,客戶,金額\nQ-11,山海精機,12000\nQ-12,晨光牙醫,8000\nQ-13,日日選物,5000\nQ-14,晨光牙醫,3000\nQ-15,遠山旅行社,9000' },
+    limit: 8,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '報價單', fields: [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '金額', kind: 'number' }] })
+      for (const 單號 of ['Q-01', 'Q-02']) await call('POST', '/tables/報價單/rows', { values: { 單號, 客戶: '1', 金額: 1000 } })
+    },
+    async check(db) {
+      const r = await one<{ n: string; linked: string }>(db, `select count(*) as n, count(c.id) as linked from public."報價單" q left join public."客戶" c on c.id = q."客戶" where q."單號" >= 'Q-11'`)
+      if (r!.n !== '5') return '報價沒有全部放進來'
+      if (r!.linked !== '5') return '有報價沒有接到客戶'
+      return unless((await one<{ n: string }>(db, `select count(*) as n from public."客戶" where "名稱" in ('晨光牙醫', '遠山旅行社')`))!.n === '2', '新客戶重複了或沒有加')
+    },
+  },
+  {
+    id: '從頭管設備',
+    goal: '你剛接手公司的設備外借，手上有兩個檔案：「設備.csv」是所有設備，「外借紀錄.csv」是以前誰借過什麼。請把它們放進這個工具，並做到：以後登記外借時，設備要從設備清單挑，不能打錯；打開設備清單，每一台設備旁邊就直接看得到被借過幾次。最後在今天登記一筆：何雅文借了「投影機 A」。做完在 done 後面寫下投影機 A 一共被借過幾次。',
+    files: {
+      '設備.csv': '設備,類別,存放地點\n投影機 A,影音,3 樓櫃子\n投影機 B,影音,1 樓會議室\n筆電 07,電腦,資訊室\n相機,影音,1 樓總務\n標籤機,文具,2 樓櫃子',
+      '外借紀錄.csv': '借用人,設備,借出日期\n林小安,投影機 A,2026/11/03\n陳大文,筆電 07,2026/11/05\n王雅婷,投影機 A,2026/11/12\n李美玲,相機,2026/11/20\n張志明,投影機 B,2026/11/25\n林小安,相機,2026/12/01\n陳大文,投影機 A,2026/12/09',
+    },
+    limit: 24,
+    async check(db, { answer }) {
+      const link = await one<{ table: string; column: string; target: string }>(db, `select c.relname as table, a.attname as column, t.relname as target from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_class t on t.oid = k.confrelid
+        join pg_attribute a on a.attrelid = c.oid and a.attnum = k.conkey[1] where k.contype = 'f' and k.connamespace = 'public'::regnamespace and c.relname like '%外借%'`)
+      if (!link) return '外借紀錄的設備不是從設備清單挑的'
+      const label = await one<{ n: string }>(db, `select count(*) as n from public.${pgName(link.table)} l join public.${pgName(link.target)} t on t.id = l.${pgName(link.column)} where t."設備" = '投影機 A'`)
+      if (label!.n !== '4') return `投影機 A 應該有 4 筆，現在是 ${label!.n}`
+      return unless(await one(db, `select 1 from tabloom.fields where table_name = $1 and kind = 'rollup'`, [link.target]), '設備清單看不到借過幾次') ?? unless(/4|四/.test(answer), '沒有說出一共幾次')
+    },
+  },
+  {
+    id: '借出新設備',
+    goal: '你負責登記設備外借，表格是同事建好的。今天有兩件事：一、周書豪借走一台剛買的「掃描器」，這台還沒有登記過，類別是「電腦」；請把這筆外借記在「外借紀錄」，掃描器的類別也要填好。二、「投影機 A」的名稱寫錯了，應該叫「投影機 甲」，以前的外借紀錄也都要變成對的名稱。',
+    as: 'edit',
+    limit: 14,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '設備', fields: [{ name: '名稱', kind: 'text' }, { name: '類別', kind: 'select', options: ['影音', '電腦', '文具'] }] })
+      for (const [名稱, 類別] of [['投影機 A', '影音'], ['筆電 07', '電腦'], ['相機', '影音']]) await call('POST', '/tables/設備/rows', { values: { 名稱, 類別 } })
+      await call('POST', '/tables', { name: '外借紀錄', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備' }] })
+      for (const [借用人, 設備] of [['林小安', '1'], ['陳大文', '2'], ['王雅婷', '1'], ['李美玲', '3']]) await call('POST', '/tables/外借紀錄/rows', { values: { 借用人, 設備 } })
+    },
+    async check(db) {
+      const loan = await one<{ kind: string }>(db, `select d."類別" as kind from public."外借紀錄" l join public."設備" d on d.id = l."設備" where l."借用人" = '周書豪' and d."名稱" = '掃描器'`)
+      if (!loan) return '沒有周書豪借掃描器的紀錄'
+      if (loan.kind !== '電腦') return '掃描器的類別沒有填好'
+      return unless((await one<{ n: string }>(db, `select count(*) as n from public."外借紀錄" l join public."設備" d on d.id = l."設備" where d."名稱" = '投影機 甲'`))!.n === '2', '以前的紀錄沒有跟著變')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from public."設備"`))!.n === '4', '設備多了或少了')
+    },
+  },
+  {
     id: '客戶來電',
     goal: '「山海精機」打電話來，說要多做一個叫「展場佈置」的專案。請先看看他們現在有哪些專案，再把新的這個加進去，要記得是山海精機的。最後在 done 後面寫下：加上新的以後，他們一共有幾個專案。',
     limit: 8,
@@ -1066,6 +1120,57 @@ export const TASKS: Task[] = [
       if (!t) return '沒有試一份清單'
       const reminder = await one(db, `select 1 as ok from tabloom.views where table_name = $1 and config->>'remind' = 'true'`, [t])
       return unless(reminder, '沒有設定提醒') ?? unless(/2|兩|二/.test(answer), '沒有說出有幾台快到了')
+    },
+  },
+  {
+    id: '通知頻道',
+    goal: '「專案」裡已經有一個快截止的提醒，可是大家不會每天打開這個工具，只會看 Teams。請讓快截止的專案每天早上 9 點自動出現在 Teams 的「專案進度」頻道。資訊人員已經幫你在 Teams 弄好，把網址給你了，剛剛已經複製好，直接貼上就可以用。',
+    clipboard: 'https://demo.00.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/abc/triggers/manual/paths/invoke?sig=demo',
+    before: async (call) => {
+      await call('POST', '/tables/專案/views', { name: '快截止的專案', config: { match: 'all', remind: true, filters: [{ field: '截止日', op: 'within', value: '60' }], sorts: [{ field: '截止日', desc: false }], hidden: [] } })
+    },
+    limit: 6,
+    check: async (db) => {
+      const t = await one<{ hour: number }>(db, 'select hour from tabloom.teams')
+      return unless(t, '沒有設定送到 Teams') ?? unless(t!.hour === 9, '不是早上 9 點')
+    },
+  },
+  {
+    id: '看得出是最新的',
+    goal: '你維護「客戶」這張表。同事每次查完都會打來問「這是最新的嗎？」你剛剛整張看過，內容都對。請讓來查的人自己看得出你今天確認過，而且每三個月有人提醒你再看一次。',
+    limit: 4,
+    check: async (db) => {
+      const c = await one<{ every: number; at: string | null }>(db, `select every, at from tabloom.checks where table_name = '客戶'`)
+      return unless(c, '沒有約定確認') ?? unless(c!.every === 90, '不是每三個月') ?? unless(c!.at, '看不出今天確認過')
+    },
+  },
+  {
+    id: '請大家確認',
+    goal: '你維護「同仁名冊」，每半年都要一個一個寫信問大家分機、座位有沒有換，很花時間。請讓每位同仁自己看看自己的資料對不對，然後拿到一個可以貼在群組裡的連結。最後在 done 後面寫下：現在還有幾個人沒回覆。',
+    before: addColleagues,
+    limit: 6,
+    check: async (db, { answer }) => unless(await one(db, 'select from tabloom.asks'), '沒有請大家確認') ?? unless(/3|三/.test(answer), '沒有說出還有幾個人沒回覆'),
+  },
+  {
+    id: '確認自己的資料',
+    goal: '你是同仁林二，維護名冊的人請你看一下自己的資料還對不對。你的分機上個月從 102 換成 188 了，其他都沒變。讓對方知道。',
+    as: 'view',
+    before: async (call, db) => { await addColleagues(call, db); await call('PUT', '/tables/同仁名冊/ask', { field: 'email', message: '請看一下你的資料還對不對，有錯請告訴我。' }) },
+    limit: 6,
+    check: async (db) => {
+      const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note from tabloom.answers')
+      return unless(a, '沒有回覆') ?? unless(!a!.ok && a!.note.includes('188'), '沒有說出新的分機')
+    },
+  },
+  {
+    id: '一次邀請一群人',
+    goal: '你維護「同仁名冊」，想請名冊上的三位同仁各自確認自己的資料，可是他們都還不能使用這個工具。讓他們三位都進得來，而且只看得到「同仁名冊」，不能看到客戶、專案和工作。最後拿到可以分別傳給他們的連結。',
+    before: addColleagues,
+    limit: 8,
+    check: async (db) => {
+      const { rows } = await db.query<{ email: string; access: string; hidden: number }>(`select u.email, m.access, (select count(*)::int from tabloom.limits l where l.user_id = u.id and l.config ->> 'hidden' = 'true') as hidden
+        from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id where d.owner_id <> u.id`)
+      return unless(rows.length === 3, `邀請了 ${rows.length} 位，不是 3 位`) ?? unless(rows.every((r) => r.hidden === 3), '有人看得到其他的表') ?? unless(rows.every((r) => r.access === 'view'), '有人可以修改名冊')
     },
   },
   {

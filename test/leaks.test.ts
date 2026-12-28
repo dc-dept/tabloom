@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { afterAll, beforeAll, expect, test } from 'vitest'
+import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -110,6 +110,12 @@ async function build() {
   await ok('PUT', url('tables', '訂單', 'marks'), { marks: [{ field: '薪等', op: 'is', value: '密P5', color: 1, row: true }, { field: '部門', op: 'is', value: '業務', color: 2, row: false }] })
   await ok('PUT', url('tables', '訂單', 'fields', '薪等', 'look'), { colors: { 密P5: 1 } })
 
+  // 請大家確認時的回覆，以及定期確認；看不到的那幾筆不能被動到。
+  await ok('PUT', url('tables', '訂單', 'ask'), { field: '負責人', message: '' })
+  const { rows: [asked] } = await pool.query('select id from tabloom.asks')
+  for (const row of [at.B, at.密C]) await pool.query('insert into tabloom.answers (ask_id, row_id, user_id, ok, note) values ($1, $2, $3, false, $4)', [asked.id, row, ids.fedit, row === at.密C ? '密回覆' : '改一下'])
+  await ok('PUT', url('tables', '訂單', 'check'), { every: 90, who: 'owner@example.com' })
+
   // 限制之前先用自己的身分刪除，之後就不該再看到。
   for (const who of ['ledit', 'lcreate']) {
     const id = await add('訂單', { ...order, 名稱: `密刪${who}`, 部門: '研發' })
@@ -122,7 +128,8 @@ async function build() {
     await limit('薪資', { hidden: true })
   }
   await ok('DELETE', url('members', ids.gone!))
-  at.key = (await ok('POST', url('keys'), { name: '客服的 AI', tables: ['客戶'] })).id
+  at.token = (await ok('POST', url('keys'), { name: '客服的 AI', tables: ['訂單', '活動'] })).token
+  at.key = (await ok('GET', url('keys')))[0].id
 }
 
 beforeAll(async () => {
@@ -204,12 +211,13 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   // 各表的編號會重複。訂單 A 是他看得到、也可以刪的，它自己的配對會跟著消失，所以不刪它。
   'POST /api/databases/:db/tables/:table/changes': () => each(TABLES, (t) => [...each(rowsOf(), (id): Attempt[] => [[[t], { update: [{ id, values: { 名稱: 'x' } }] }], [[t], { update: [{ id, values: { 部門: '研發' } }] }], [[t], { update: [{ id, values: { 薪等: null } }] }], [[t], { update: [{ id, values: { 參與: at.密客! } }] }],
     [[t], { update: [{ id, values: { 客戶: at.密客! } }] }], [[t], { restore: [id] }]]), ...each([at.密C!, at.密客!, at.乙!, at.B!, at.甲!, at.活動!].filter((id) => t !== '訂單' || id !== at.A), (id): Attempt[] => [[[t], { remove: [id] }]])]),
-  'POST /api/databases/:db/tables/:table/paste': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t], { fields: ['名稱'], ids: [id], rows: [['貼上']], ...zone }]]).concat([[[t], { fields: ['名稱', '客戶'], ids: [], rows: [['貼上', '密客']], ...zone }], [[t], { fields: ['薪等'], ids: [at.A!], rows: [['密P6']], ...zone }]])),
+  'POST /api/databases/:db/tables/:table/paste': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t], { fields: ['名稱'], ids: [id], rows: [['貼上']], ...zone }]]).concat([[[t], { fields: ['名稱', '客戶'], ids: [], rows: [['貼上', '密客']], ...zone }], [[t], { fields: ['薪等'], ids: [at.A!], rows: [['密P6']], ...zone }], ...each(['客戶', '參與', '薪等', '薪級'], (f): Attempt[] => [[[t], { fields: ['名稱', f], ids: [], rows: [['貼上', '新加的']], addNames: true, ...zone }]])])),
   'POST /api/databases/:db/match': () => [[[], { rows: [['密客', '密P5'], ['甲', '密C']] }]],
   'POST /api/databases/:db/tables/:table/compare': () => each(TABLES, (t) => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5'], ['密 P']], ...zone }], [[t], { fields: ['名稱', '客戶', '薪等'], rows: [['A', '密客', '密P5']], key: ['名稱'], ...zone }]]),
+  'GET /api/databases/:db/tables/:table/history': () => each(TABLES, (t) => [[[t]]]),
   'GET /api/databases/:db/tables/:table/trash': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/tables/:table/export': () => each(TABLES, (t) => each([['名稱'], ['名稱', '客戶', '參與', '電話'], ['薪等'], ['薪級'], ['職稱'], ['合計', '筆數']], (fields) => [[[t], { match: 'all', filters: [], sorts: [], search: '', fields, ...zone }]])),
-  'POST /api/databases/:db/tables/:table/import': () => each(TABLES, (t) => [true, false].flatMap((check): Attempt[] => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5']], match: '名稱', check, ...zone }], [[t], { fields: ['名稱', '客戶'], rows: [['匯入', '密客']], check, ...zone }], [[t], { fields: ['名稱', '薪等'], rows: [['匯入', '密P5']], check, ...zone }]])),
+  'POST /api/databases/:db/tables/:table/import': () => each(TABLES, (t) => [true, false].flatMap((check): Attempt[] => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5']], match: '名稱', check, ...zone }], [[t], { fields: ['名稱', '客戶'], rows: [['匯入', '密客']], check, ...zone }], [[t], { fields: ['名稱', '薪等'], rows: [['匯入', '密P5']], check, ...zone }], ...each(['客戶', '參與', '薪等', '薪級'], (f): Attempt[] => [[[t], { fields: ['名稱', f], rows: [['匯入', '新加的']], addNames: true, check, ...zone }]])])),
   'POST /api/databases/:db/import': () => [[[], { name: '匯入的', fields: ['a'], kinds: ['text'], rows: [['1']], check: true, ...zone }], [[], { name: '匯入的', fields: ['a'], kinds: ['text'], rows: [['1']], check: false, ...zone }]],
   'GET /api/databases/:db/tables/:table/rows/:id/history': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
   'GET /api/databases/:db/tables/:table/rows/:id/backlinks': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
@@ -221,6 +229,19 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/tables/:table/fields/:field/look': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f], { decimals: 1 }]])),
   'PUT /api/databases/:db/tables/:table/marks': () => each(TABLES, (t) => [[[t], { marks: [] }], [[t], { marks: [{ field: '薪等', op: 'is', value: 'x', color: 1, row: false }] }]]),
   'PATCH /api/databases/:db/views/:id': () => each([at.view!, at.board!, at.report!], (v) => [[[v], { name: '改' }], [[v], { config: { ...config, ...(v === at.board && { chart: { shape: 'pie' } }), ...(v === at.report && { timeline: { end: '日期' }, tiles: [{ table: '訂單', list: true, fields: ['名稱'] }, { table: '訂單', view: at.view }] }) } }]]),
+  'GET /api/databases/:db/tables/:table/check/people': () => each(TABLES, (t) => [[[t]]]),
+  'PUT /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t], { every: 30, who: 'ledit@example.com' }], [[t], { every: 30, who: 'owner@example.com' }]]),
+  'POST /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t]]]),
+  'DELETE /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t]]]),
+  'GET /api/databases/:db/asks': () => [[[]]],
+  'GET /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]], ...each(['負責人', '名稱', '薪等'], (f): Attempt[] => [[[t, `?field=${encodeURIComponent(f)}`]]])]),
+  'POST /api/databases/:db/tables/:table/ask/answers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, ok: false, note: '不是我的' }]])),
+  'POST /api/databases/:db/tables/:table/ask/settle': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row }]])),
+  'PUT /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => each(['負責人', '名稱', '薪等'], (field) => [[[t], { field, message: 'x' }]])),
+  'DELETE /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]]]),
+  'GET /api/databases/:db/views/:id/teams': () => each([at.view!, at.board!], (v) => [[[v]]]),
+  'PUT /api/databases/:db/views/:id/teams': () => each([at.view!, at.board!], (v) => [[[v], { url: 'https://a.logic.azure.com/x', hour: 8, ...zone }]]),
+  'DELETE /api/databases/:db/views/:id/teams': () => each([at.view!, at.board!], (v) => [[[v]]]),
   // 會讓後面的試不下去，放在最後。
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
 }
@@ -312,6 +333,8 @@ async function guarded(who: string) {
     members: await all(`select user_id, username, access from tabloom.members where database_id = $1 order by 1`, [db]),
     limits: await all(`select * from tabloom.limits where database_id = $1 order by user_id, table_name`, [db]),
     fields: await all(`select table_name, field_name, kind, options from tabloom.fields where database_id = $1 and (table_name in ('訂單', '客戶', '薪資') or field_name like '%薪%') order by 1, 2`, [db]),
+    asks: limited ? await all('select a.table_name, a.field_name, r.row_id, r.ok, r.note from tabloom.asks a join tabloom.answers r on r.ask_id = a.id where r.row_id = $1', [at.密C]) : [],
+    checks: limited ? await all(`select table_name, every, user_id, at from tabloom.checks where table_name in ('訂單', '客戶', '薪資')`) : [],
     // 共用的檢視裡，和看不到的欄位有關的部分。
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪")') as marks,
       jsonb_path_query_array(config, '$.order[*] ? (@ like_regex "薪")') as "order", config -> 'widths' -> '薪等' as widths, config -> 'totals' -> '薪等' as totals, config -> 'looks' -> '薪等' as looks,
@@ -320,7 +343,7 @@ async function guarded(who: string) {
   }
 }
 
-const isRead = (r: string) => r.startsWith('GET') || /\/(preview|query|chart|check|match|compare|export|ask|reminders)$/.test(r)
+const isRead = (r: string) => r.startsWith('GET') || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|export|ask|reminders)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
@@ -349,7 +372,7 @@ test('fview、fedit：看得到全部，但不能改資料、結構、權限', a
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料與大家共用的畫面。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)))].map((r) => r.split('/').at(-1)).toSorted()).toEqual(['changes', 'import', 'layout', 'look', 'marks', 'paste', 'rows', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'changes', 'check', 'import', 'layout', 'look', 'marks', 'paste', 'rows', 'settle', 'views', ':id'].toSorted())
   const { policies, acl, columns, rules, members, limits, fields } = before
   expect.soft(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, 120_000)
@@ -485,3 +508,65 @@ test('改回自己打字時，帶出來的欄位不會把藏起來的表格內�
   await ok('PUT', url('tables', '場地', 'fields', '用在', 'lookups'), { fields: ['日期'] })
   await ok('POST', url('tables', '場地', 'fields', '用在', 'disconnect'), undefined, cookie.lcreate)
 }, 60_000)
+
+test('金鑰只讀得到選好的表格，也不能拿來做別的事', async () => {
+  await build()
+  const before = await guarded('stranger')
+  // 沒有開放客戶與薪資：它們的內容、欄位名稱，以及連過去才看得到的名稱都不能出現。訂單自己的「密C」可以。
+  const secret = /薪|密P|密客|密0|密職|7777|8888|02-1|@/
+  // 每分鐘的次數有上限，所以每 250 次就當作過了一分鐘。
+  let asked = 0
+  const now = Date.now
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + Math.floor(asked / 250) * 60_000)
+  const ask = async (method: Method, path: string, payload?: object) => {
+    asked++
+    const res = await app.inject({ method, url: encodeURI(path), payload, headers: { host: 'localhost:3000', authorization: `Bearer ${at.token}` } })
+    return { status: res.statusCode, text: res.body }
+  }
+  const tool = (name: string, args: object) => ask('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+  const { tables } = JSON.parse((await ask('GET', '/api/v1/tables')).text) as { tables: { name: string; fields: { name: string }[] }[] }
+  expect(tables.map((t) => t.name).toSorted()).toEqual(['活動', '訂單'])
+  const found: string[] = []
+  let read = 0
+  const look = async (what: string, { status, text }: { status: number; text: string }, said: string[]) => {
+    if (status === 200) read++
+    // 負責人是訂單自己的內容；錯誤訊息會重複要求裡的名稱。
+    const rest = [...said, 'ledit@example.com'].toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), text)
+    if (status >= 500 || status === 429 || secret.test(rest)) found.push(`${what} → ${status} ${rest.slice(0, 300)}`)
+  }
+  await look('列出表格', await ask('GET', '/api/v1/tables'), [])
+  const names = [...new Set([...FIELDS, ...tables.flatMap((t) => t.fields.map((f) => f.name))])]
+  for (const t of [...TABLES, '訂單的參與', '訂單的薪級', 'pg_authid', `${SCHEMA}.薪資`]) {
+    const queries: object[] = [{}, { search: '密P' }, { search: '甲' }, ...names.flatMap((f) => [{ filters: [{ field: f, op: 'notEmpty' }] }, { filters: [{ field: f, op: 'contains', value: '密' }] }, { sorts: [{ field: f }] }, { fields: [f] }, { totals: { [f]: 'filled' } }, { totals: { [f]: 'max' } }])]
+    for (const q of queries) {
+      await look(`${t} ${JSON.stringify(q)}`, await ask('POST', `/api/v1/tables/${t}/query`, q), [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
+      await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
+    }
+    for (const id of ['1', '2', '3']) {
+      await look(`${t} ${id}`, await ask('GET', `/api/v1/tables/${t}/rows/${id}`), [t])
+      await look(`MCP ${t} ${id}`, await tool('get_row', { table: t, id }), [t])
+    }
+  }
+  expect(found).toEqual([])
+  expect(read).toBeGreaterThan(50)
+  // 找不到看不到的內容，筆數也不會透露。
+  expect(JSON.parse((await ask('POST', '/api/v1/tables/訂單/query', { search: '密P5' })).text).total).toBe(0)
+  // 畫面用的 API 一律不認金鑰。
+  for (const [method, path, body] of [['GET', '/api/databases'], ['GET', url('tables')], ['POST', url('tables', '訂單', 'changes'), { remove: [at.A] }], ['GET', url('keys')], ['POST', url('keys'), { name: 'x', tables: ['薪資'] }]] as [Method, string, object?][]) {
+    const res = await app.inject({ method, url: path, payload: body, headers: { host: 'localhost:3000', authorization: `Bearer ${at.token}` } })
+    expect([path, res.statusCode]).toEqual([path, 401])
+  }
+  // 就算直接用它的資料庫帳號，也只能讀這幾張。
+  const { rows: [{ username: role }] } = await pool.query('select username from tabloom.keys where id = $1', [at.key])
+  await pool.query(`alter role "${role}" password 'direct'`)
+  const direct = createPool({ host: hostname, port: Number(port), database: target.database, user: role, password: 'direct', max: 1 })
+  try {
+    const { rows } = await direct.query(`select relname, relkind from pg_class where relnamespace = $1::regnamespace and relkind in ('r', 'S') and case relkind when 'S' then has_sequence_privilege(oid, 'select, usage, update') else has_table_privilege(oid, 'select') end order by 1`, [SCHEMA])
+    expect(rows.map((r) => r.relname).toSorted()).toEqual(['活動', '訂單'])
+    for (const sql of [`update ${SCHEMA}."訂單" set "名稱" = 'x'`, `delete from ${SCHEMA}."活動"`, `insert into ${SCHEMA}."活動" ("名稱") values ('x')`, `create table ${SCHEMA}.x ()`, 'select * from tabloom.keys', `alter table ${SCHEMA}."訂單" disable row level security`]) {
+      await expect(direct.query(sql), sql).rejects.toThrow(/permission denied|must be owner/)
+    }
+  } finally { await direct.end() }
+  vi.restoreAllMocks()
+  expect(await guarded('stranger')).toEqual(before)
+}, 120_000)

@@ -158,6 +158,17 @@ export function guessKinds(header: string[], rows: string[][]): EditableKind[] {
   })
 }
 
+const SORT_NAME = /狀態|進度|階段|類別|分類|類型|種類|部門|單位|用途|等級|優先|性別|葷素|桌次|組別|梯次|樓層|地區|地點|廠商|供應商/
+
+/** 建立新表時用的類型：名稱是分類、內容又只有幾種的欄位，直接當成單選，才能勾選篩選、做成看板。第一欄通常是每一筆的名稱，不算。 */
+export function kindsForNew(header: string[], rows: string[][]): EditableKind[] {
+  return guessKinds(header, rows).map((kind, i) => {
+    if (kind !== 'text' || i === 0 || !SORT_NAME.test(header[i]!)) return kind
+    const filled = rows.map((r) => r[i]!.trim()).filter(Boolean), different = new Set(filled)
+    return filled.length >= 5 && different.size <= 12 && different.size <= filled.length / 2 && [...different].every((v) => v.length <= 20) ? 'select' : kind
+  })
+}
+
 /** 補上空白的欄位名稱，並避開重複與系統使用的 id。 */
 export function fieldNames(header: string[]) {
   const used = new Set(['id'])

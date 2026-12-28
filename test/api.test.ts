@@ -606,6 +606,9 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
   for (const bad of [{ table: '借用', link: '天數' }, { ...via, total: { op: 'sum', field: '名稱' } }, { ...via, total: { op: 'sum', field: '借出' } }]) expect((await save('x', bad)).status).toBe(400)
   expect((await save('次數', via)).status).toBe(409)
   expect(names(await query('設備', { filters: [{ field: '次數', op: 'gt', value: '0' }], sorts: [{ field: '最近', desc: true }] }))).toEqual(['筆電'])
+  const sorted = async (field: string, desc: boolean, more = {}) => names(await query('設備', { sorts: [{ field, desc }], ...more }))
+  expect([await sorted('次數', false), await sorted('次數', true), await sorted('總天數', false), await sorted('次數', false, { limit: 1, offset: 1 })])
+    .toEqual([['投影機', '筆電'], ['筆電', '投影機'], ['筆電', '投影機'], ['筆電']])
   expect((await query('設備', { totals: { 次數: 'sum' } })).totals).toEqual({ 次數: '2' })
   await change('借用', { update: [{ id: a.id!, values: { 設備: tv.id! } }] })
   expect(await values('次數')).toEqual(['1', '1'])
@@ -678,6 +681,7 @@ test('連到多筆：存成標準的配對表格，可以匯入、復原、統�
   expect(await ok('GET', url('tables', '成員', 'rows', amy.id!, 'backlinks'))).toMatchObject([{ table: '專案', field: '參與的人', total: 1, rows: [{ label: 'A' }] }])
   await ok('PUT', url('tables', '成員', 'rollups'), { name: '專案數', rollup: { table: '專案', link: '參與的人' } })
   expect((await query('成員')).rows.map((r) => r.values['專案數'])).toEqual(['1', '0', '1'])
+  expect((await query('成員', { sorts: [{ field: '專案數', desc: false }] })).rows.map((r) => r.values['專案數'])).toEqual(['0', '1', '1'])
 
   // 匯入與貼上用名稱；名稱裡本來就有逗號也認得，找不到的人不會只放進一部分。
   const file = { fields: ['名稱', '參與的人'], rows: [['C', 'Amy、Carl'], ['D', 'Ben, Jr.'], ['E', 'Amy、Zoe']], timeZone: 'UTC' }
@@ -907,6 +911,11 @@ test('把一張表對某位同事完全藏起來，連直接連線也看不到',
   expect((await query('同仁')).rows[0]!.labels).toEqual({ 薪等: 'P5', 曾任: 'P5' })
 
   expect(JSON.stringify(await ok('GET', url('tables', '同仁', 'rows', amy.id!, 'history'), undefined, gil))).not.toMatch(/薪等|曾任|P5/)
+  // 整張表最近的修改也一樣；自己看得到的才列出來，之後沒再改過的可以改回去。
+  const recent = await ok('GET', url('tables', '同仁', 'history'), undefined, gil)
+  expect(JSON.stringify(recent)).not.toMatch(/薪等|曾任|P5/)
+  expect(recent).toMatchObject([{ row: amy.id, name: 'Amy L.', field: '名稱', before: 'Amy', after: 'Amy L.', by: 'gil@example.com', latest: true }])
+  expect((await ok('GET', url('tables', '同仁', 'history'))).map((e: { field: string }) => e.field)).toEqual(['名稱', '薪等', '曾任'])
 
   // 對方儲存共用的檢視時，用到看不到的欄位的條件照舊。
   const view = await ok('POST', url('tables', '同仁', 'views'), { kind: 'grid', name: '高薪等', config: { match: 'all', filters: [{ field: '薪等', op: 'contains', value: 'P' }], sorts: [], hidden: [], group: '薪等' } })
@@ -1993,6 +2002,142 @@ test('改成連結時，寫法不同的可以指出是哪一筆，選項與長�
   expect((await query('q')).rows.map((r) => [r.values['a'], r.values['b']])).toEqual([[ids[0], ids[0]], [ids[1], ids[1]], [null, ids[0]], [ids[0], null]])
 })
 
+test('提醒送到 Teams：只有管理者能設定，工作天送一次，頻道外的資料送不出去', async () => {
+  const sent: { url: string; card: any }[] = []
+  let status = 202
+  const other = await start({ post: async (to: string, body: string) => { sent.push({ url: to, card: JSON.parse(body).attachments[0].content }); return { status } } })
+  const call = async (method: 'GET' | 'PUT' | 'DELETE' | 'PATCH', path: string, payload?: object, cookie = owner) => {
+    const res = await other.app.inject({ method, url: path, payload, headers: { host: 'localhost:3000', cookie } })
+    return { status: res.statusCode, body: res.json() }
+  }
+  try {
+    await table('設備', { name: '下次保養日', kind: 'date' }, { name: '保管人', kind: 'person' }, { name: '備註', kind: 'text' })
+    await add('設備', { 名稱: '[投影機](http://x.example)', 下次保養日: '2030-01-08', 保管人: 'owner@example.com', 備註: '密碼 1234' })
+    await add('設備', { 名稱: '相機', 下次保養日: '2030-03-01' })
+    const view = await ok('POST', url('tables', '設備', 'views'), { name: '快到期的設備', config: { match: 'all', remind: true, hidden: [],
+      filters: [{ field: '下次保養日', op: 'within', value: '7' }, { field: '保管人', op: 'isMe' }], sorts: [{ field: '下次保養日', desc: false }] } })
+    const at = url('views', view.id, 'teams')
+    const hook = 'https://abc.12.environment.api.powerplatform.com/powerautomate/x?sig=y'
+    const save = { url: hook, hour: 8, timeZone: 'Asia/Taipei' }
+    for (const bad of ['http://a.logic.azure.com/', 'https://localhost/', 'https://logic.azure.com.example.com/', 'https://a.webhook.office.com/x', '亂打']) expect((await call('PUT', at, { ...save, url: bad })).status).toBe(400)
+    expect((await call('PUT', at, { hour: 8, timeZone: 'Asia/Taipei' })).body.error).toContain('請貼上')
+    expect((await call('GET', at)).body).toMatchObject({ notice: null, preview: { title: '快到期的設備：目前沒有要處理的' } })
+    // Teams 不接受時不會存起來。
+    status = 404
+    expect((await call('PUT', at, save)).body.error).toContain('沒有接受')
+    expect((await call('GET', at)).body.notice).toBeNull()
+    status = 202
+    expect((await call('PUT', at, save)).status).toBe(200)
+    expect((await meta('設備')).views[0]).toMatchObject({ teams: 8 })
+    expect(JSON.stringify((await call('GET', at)).body)).not.toContain('sig')
+
+    // 2030-01-04 是星期五；台北早上 8 點是 UTC 0 點。
+    await pool.query(`update tabloom.teams set sent_on = '2030-01-03'`)
+    sent.length = 0
+    const tick = (time: string) => other.teams.tick(new Date(time), [0])
+    await tick('2030-01-03T23:59:00Z')
+    expect(sent).toHaveLength(0)
+    await tick('2030-01-04T00:01:00Z')
+    await tick('2030-01-04T00:02:00Z')
+    expect(sent.map((s) => s.url)).toEqual([hook])
+    const text = JSON.stringify(sent[0]!.card)
+    expect(text).toContain('剩 4 天')
+    expect(text).not.toMatch(/1234|相機|"TextBlock"/)
+    expect(sent[0]!.card.body[1].inlines[0].text).toBe('[投影機](http://x.example)')
+    // 週末不送；太忙時再試一次；失敗會記下來。
+    await tick('2030-01-05T03:00:00Z')
+    expect(sent).toHaveLength(1)
+    status = 503
+    await tick('2030-01-07T03:00:00Z')
+    expect(sent).toHaveLength(3)
+    expect((await call('GET', at)).body.notice).toMatchObject({ hour: 8, count: 1, error: expect.stringContaining('太忙') })
+    // 沒有要處理的就不送。
+    await pool.query(`update ${SCHEMA}."設備" set "下次保養日" = null`)
+    await tick('2030-01-08T03:00:00Z')
+    expect(sent).toHaveLength(3)
+    expect((await call('GET', at)).body.notice).toMatchObject({ count: 0, error: null })
+
+    // 能改資料的同事也不能設定，或藉由修改條件送出別的資料。
+    const amy = await signUp('teams@example.com')
+    await ok('POST', url('members'), { email: 'teams@example.com', access: 'edit' })
+    expect((await call('PUT', at, save, amy)).status).toBe(403)
+    expect((await call('DELETE', at, undefined, amy)).status).toBe(403)
+    const config = { match: 'all', remind: true, hidden: [], filters: [], sorts: [] }
+    expect((await call('PATCH', url('views', view.id), { config }, amy)).status).toBe(403)
+    expect((await call('PATCH', url('views', view.id), { name: '保養' }, amy)).status).toBe(200)
+    expect((await call('DELETE', at)).status).toBe(200)
+    expect((await call('PATCH', url('views', view.id), { config }, amy)).status).toBe(200)
+  } finally { await other.app.close() }
+})
+
+test('定期確認：約定由誰多久確認一次，來查的人看得到上次確認的日期', async () => {
+  await table('分機表')
+  const editor = await signUp('keeper@example.com')
+  const reader = await signUp('looker@example.com')
+  await ok('POST', url('members'), { email: 'keeper@example.com', access: 'edit' })
+  await ok('POST', url('members'), { email: 'looker@example.com', access: 'view' })
+  const of = async (cookie = owner) => (await ok<DatabaseContents>('GET', url('tables'), undefined, cookie)).tables.find((t) => t.name === '分機表')!.check
+  const at = url('tables', '分機表', 'check')
+  const { people } = await ok('GET', `${at}/people`)
+  expect(people).toEqual(expect.arrayContaining(['keeper@example.com', 'owner@example.com']))
+  expect(people).not.toContain('looker@example.com')
+  expect((await send('PUT', at, { every: 90, who: 'looker@example.com' })).status).toBe(400)
+  expect((await send('PUT', at, { every: 90, who: 'owner@example.com' }, reader)).status).toBe(403)
+  // 自己負責就從今天算起；交給別人時要等對方確認。
+  await ok('PUT', at, { every: 90, who: 'owner@example.com' })
+  expect(await of()).toMatchObject({ every: 90, who: 'owner@example.com', by: 'owner@example.com', mine: true, at: expect.any(String) })
+  await ok('DELETE', at)
+  expect(await of()).toBeUndefined()
+  expect((await send('POST', at)).status).toBe(404)
+  await ok('PUT', at, { every: 30, who: 'keeper@example.com' })
+  expect(await of(editor)).toMatchObject({ mine: true, at: null, by: null })
+  expect((await send('POST', at, undefined, reader)).status).toBe(403)
+  await ok('POST', at, undefined, editor)
+  expect(await of(reader)).toMatchObject({ mine: false, by: 'keeper@example.com', at: expect.any(String) })
+  // 改名後照舊；負責的人離開後換管理者負責。
+  await ok('PATCH', url('tables', '分機表'), { name: '新分機表' })
+  const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'keeper@example.com')
+  await ok('DELETE', url('members', userId))
+  expect((await ok<DatabaseContents>('GET', url('tables'))).tables[0]!.check).toMatchObject({ who: 'owner@example.com', by: 'keeper@example.com', mine: true })
+})
+
+test('請每個人確認自己的資料：只看得到自己的，能回報哪裡要改，維護的人看得到進度', async () => {
+  await table('名冊', { name: 'email', kind: 'text' }, { name: '分機', kind: 'text' })
+  await add('名冊', { 名稱: '小安', email: ' Asked@example.com ', 分機: '101' })
+  await add('名冊', { 名稱: '小安的代理人', email: 'not-asked@example.com', 分機: '102' })
+  await add('名冊', { 名稱: '沒有填' })
+  const an = await signUp('asked@example.com')
+  await ok('POST', url('members'), { email: 'asked@example.com', access: 'view' })
+  const at = url('tables', '名冊', 'ask')
+  const mine = (cookie = an) => ok('GET', url('asks'), undefined, cookie)
+  expect(await mine()).toEqual([])
+  expect((await send('PUT', at, { field: 'email', message: '' }, an)).status).toBe(403)
+  expect((await send('PUT', at, { field: '分機', message: '' })).status).toBe(400)
+  expect(await ok('GET', `${at}?field=email`)).toMatchObject({ total: 2, unknown: 1 })
+  await ok('PUT', at, { field: 'email', message: '請看一下' })
+  expect(await ok('GET', at)).toEqual({ total: 2, unknown: 1, fixes: [],
+    waiting: [{ email: 'asked@example.com', label: '小安', member: true, left: 1 }, { email: 'not-asked@example.com', label: '小安的代理人', member: false, left: 1 }] })
+  expect((await send('GET', at, undefined, an)).status).toBe(403)
+
+  const [{ table: name, rows }] = await mine() as any
+  expect([name, rows.map((r: Row) => r.values['名稱'])]).toEqual(['名冊', ['小安']])
+  const answer = (row: string, right: boolean, note = '') => send('POST', `${at}/answers`, { row, ok: right, note }, an)
+  expect((await answer('2', true)).status).toBe(409)
+  expect((await answer(rows[0].id, false)).status).toBe(400)
+  expect((await answer(rows[0].id, false, '分機改成 109')).status).toBe(200)
+  expect((await answer(rows[0].id, true)).status).toBe(409)
+  expect(await mine()).toEqual([{ table: '名冊', rows: [], sent: ['分機改成 109'] }])
+  expect((await ok('GET', at)).fixes).toEqual([{ row: rows[0].id, label: '小安', note: '分機改成 109', email: 'asked@example.com' }])
+  expect((await send('POST', `${at}/settle`, { row: rows[0].id }, an)).status).toBe(403)
+  await ok('POST', `${at}/settle`, { row: rows[0].id })
+  expect(await ok('GET', at)).toMatchObject({ fixes: [], waiting: [{ email: 'not-asked@example.com' }] })
+
+  // 欄位改名照舊；刪掉後就結束。
+  await ok('PATCH', url('tables', '名冊', 'fields', 'email'), { name: '公司信箱' })
+  expect((await meta('名冊')).ask).toMatchObject({ field: '公司信箱', by: 'owner@example.com' })
+  await ok('DELETE', url('tables', '名冊', 'fields', '公司信箱'))
+  expect((await meta('名冊')).ask).toBeUndefined()
+})
 test('打開表格時提一件值得整理的事：大多已經在別張表的內容，或一直重抄的內容', async () => {
   const advice = (name: string, cookie = owner) => ok('GET', url('tables', name, 'advice'), undefined, cookie)
   await table('廠商', { name: '電話', kind: 'text' })
@@ -2075,3 +2220,35 @@ test('雜亂的檔案：畫面判斷的類型與內容，PostgreSQL 都收得下
     expect({ name: c.name, blanked: checked.blanked, samples: checked.samples }).toEqual({ name: c.name, blanked: 0, samples: [] })
   }
 }, 120_000)
+
+test('匯入與貼上時，名單裡沒有的名稱可以一起加進去', async () => {
+  await table('客戶')
+  await table('同仁')
+  for (const 名稱 of ['山海', '日日', '同名', '同名']) await add('客戶', { 名稱 })
+  await add('同仁', { 名稱: '小美' })
+  await table('報價', { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '介紹人', kind: 'link', linkTable: '客戶' }, { name: '參與', kind: 'links', linkTable: '同仁' })
+  const fields = ['名稱', '客戶', '介紹人', '參與']
+  const rows = [['一', ' 山海', '新的A', '小美、阿德'], ['二', '新的a', '', '阿德'], ['三', '同名', '日日', '']]
+  const send = (extra: object) => ok('POST', url('tables', '報價', 'import'), { fields, rows, timeZone: 'Asia/Taipei', ...extra })
+  const found = [{ field: '客戶', table: '客戶', names: ['新的a'], count: 1, canAdd: true }, { field: '介紹人', table: '客戶', names: ['新的A'], count: 1, canAdd: true }, { field: '參與', table: '同仁', names: ['阿德'], count: 1, canAdd: true }]
+  expect(await send({ check: true })).toMatchObject({ blanked: 5, newNames: found })
+  expect(await send({ check: true, addNames: true })).toMatchObject({ blanked: 1, newNames: found, samples: [{ row: 3, field: '客戶', value: '同名' }] })
+  // 檢查不會真的加進去。
+  expect((await query('客戶')).total).toBe(4)
+  const done = await send({ check: false, addNames: true, acceptLoss: 1 })
+  expect(done.linked.map((l: { table: string; ids: string[] }) => [l.table, l.ids.length])).toEqual([['客戶', 1], ['同仁', 1]])
+  const labels = async () => (await query('報價')).rows.map((r) => [r.labels['客戶'], r.labels['介紹人'], r.labels['參與']?.split('\n').toSorted()])
+  expect(await labels()).toEqual([['山海', '新的a', ['小美', '阿德'].toSorted()], ['新的a', null, ['阿德']], [null, '日日', undefined]])
+
+  const pasted = { fields: ['名稱', '客戶'], rows: [['四', '新的B'], ['五', '新的b']], timeZone: 'Asia/Taipei' }
+  const compared = await ok('POST', url('tables', '報價', 'compare'), pasted)
+  expect(compared.newNames).toEqual([{ field: '客戶', table: '客戶', names: ['新的B'], count: 1, canAdd: true }])
+  expect(compared.rows.map((r: { bad: number[]; fresh: number[] }) => [r.bad, r.fresh])).toEqual([[[1], [1]], [[1], [1]]])
+  expect(await ok('POST', url('tables', '報價', 'paste'), { ...pasted, ids: [], addNames: true })).toMatchObject({ rejected: 0, linked: [{ table: '客戶' }] })
+  expect((await query('客戶')).total).toBe(6)
+
+  // 還有其他一定要填的欄位時加不進去。
+  await pool.query(`alter table ${SCHEMA}."同仁" add column "部門" text not null default 'x'; alter table ${SCHEMA}."同仁" alter column "部門" drop default`)
+  expect(await ok('POST', url('tables', '報價', 'import'), { fields: ['名稱', '參與'], rows: [['六', '新人']], check: true, addNames: true, timeZone: 'Asia/Taipei' }))
+    .toMatchObject({ blanked: 1, newNames: [{ canAdd: false }] })
+})
