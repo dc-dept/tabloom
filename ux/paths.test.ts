@@ -102,8 +102,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
 }
 
 let browser: Browser
-beforeAll(async () => { browser = await launch() })
-afterAll(() => browser.close())
+// CI 的機器第一次啟動 Chrome 可能超過預設的 10 秒。
+beforeAll(async () => { browser = await launch() }, 60_000)
+afterAll(() => browser?.close())
 
 for (const task of TASKS) {
   test(task.id, { timeout: 30_000 }, async () => {
