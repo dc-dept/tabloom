@@ -128,6 +128,7 @@ async function build() {
     await limit('薪資', { hidden: true })
   }
   await ok('DELETE', url('members', ids.gone!))
+  at.key = (await ok('POST', url('keys'), { name: '客服的 AI', tables: ['客戶'] })).id
 }
 
 beforeAll(async () => {
@@ -169,11 +170,17 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/accounts': () => [[[], { name: 'x', access: 'edit' }]],
   'POST /api/databases/:db/accounts/:id/password': () => [[['1']]],
   'DELETE /api/databases/:db/accounts/:id': () => [[['1']]],
+  'GET /api/databases/:db/keys': () => [[[]]],
+  'POST /api/databases/:db/keys': () => each(TABLES, (t) => [[[], { name: 'x', tables: [t] }]]),
+  'PUT /api/databases/:db/keys/:id': () => [[[at.key!], { tables: ['薪資'] }]],
+  'POST /api/databases/:db/keys/:id/token': () => [[[at.key!], {}]],
+  'DELETE /api/databases/:db/keys/:id': () => [[[at.key!]]],
   'POST /api/databases/:db/members/:user/limits/:table/preview': () => each(people(), (p) => each(TABLES, (t) => [[[p, t], limitBody]])),
   'PUT /api/databases/:db/members/:user/limits/:table': () => each(people(), (p) => each(TABLES, (t) => [[[p, t], limitBody]])),
   'GET /api/databases/:db/tables': () => [[[]]],
   'POST /api/databases/:db/tables': () => [[[], { name: '新的' }], [[], { name: '新的2', fields: [{ name: 'x', kind: 'link', linkTable: '薪資' }] }], [[], { name: '新的3', hiddenFrom: people() }], [[], { name: '新的4', fields: [{ name: 'x', kind: 'links', linkTable: '客戶' }] }]],
   'PATCH /api/databases/:db/tables/:table': () => each(TABLES, (t) => (t === '活動' ? [] : [[[t], { name: '改名' }]])),
+  'PUT /api/databases/:db/tables/:table/notes': () => each(TABLES, (t) => [[[t], { table: '偷改說明' }], ...each(FIELDS, (f): Attempt[] => [[[t], { fields: { [f]: '偷改說明' } }]])]),
   'POST /api/databases/:db/tables/:table/fields': () => each(TABLES, (t) => [[[t], { name: '新欄', kind: 'link', linkTable: '薪資' }], [[t], { name: '新欄2', kind: 'links', linkTable: '客戶' }], [[t], { name: '新欄3', kind: 'link', linkTable: '客戶' }], [[t], { name: '薪等', kind: 'text' }]]),
   'POST /api/databases/:db/tables/:table/formulas/preview': () => each(TABLES, (t) => [[[t], formula], [[t], { first: '金額', steps: [{ op: '*', number: '2' }] }]]),
   'PUT /api/databases/:db/tables/:table/formulas': () => each(TABLES, (t) => [[[t], { name: '薪合計', was: '薪合計', formula }], [[t], { name: '偷', formula }]]),
@@ -247,11 +254,13 @@ test('每一個資料庫的 API 都有試到', () => {
   expect(routes().filter((r) => r.includes('/api/databases')).toSorted()).toEqual([...Object.keys(ATTEMPTS), ...SEPARATE].toSorted())
 })
 
-/** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用。 */
-const OTHERS: Record<string, ['admin' | 'me' | 'open', object?]> = {
+/** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
+const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/me': ['open'], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],
   'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'PATCH /api/users/:id': ['admin', { active: false }],
+  'GET /api/v1/openapi.json': ['open'], 'GET /api/v1/tables': ['key'], 'POST /api/v1/tables/:table/query': ['key', {}], 'GET /api/v1/tables/:table/rows/:id': ['key'],
+  'POST /mcp': ['key', { jsonrpc: '2.0', id: 1, method: 'tools/list' }],
   'POST /api/usage': ['me', { items: [] }], 'GET /api/usage': ['admin'], 'POST /api/feedback': ['me', { text: 'x', screen: 'x', named: false }], 'POST /api/feedback/:id/done': ['admin'],
 }
 test('管理用的 API 只有系統管理員能用，其他的都要先登入', async () => {
@@ -259,6 +268,7 @@ test('管理用的 API 只有系統管理員能用，其他的都要先登入', 
   for (const [route, [who, body]] of Object.entries(OTHERS)) {
     const [method, path] = route.replace(':id', '1').split(' ') as [Method, string]
     if (who !== 'open') expect([route, (await send(method, path, body, '')).status]).toEqual([route, 401])
+    if (who === 'key') expect([route, (await send(method, path, body, owner)).status]).toEqual([route, 401])
     if (who === 'admin') expect([route, (await send(method, path, body, cookie.stranger)).status]).toEqual([route, 403])
   }
 })
@@ -311,6 +321,9 @@ async function guarded(who: string) {
     acl: await all(`select relname, relacl::text from pg_class where relnamespace = $1::regnamespace and relkind = 'r' and relname = any($2) order by 1`, [s, TABLES]),
     columns: await all(`select relname, attname, format_type(atttypid, atttypmod) from pg_attribute join pg_class c on c.oid = attrelid where relnamespace = $1::regnamespace and relkind = 'r' and attnum > 0 and not attisdropped
       and (relname = any('{訂單,客戶,薪資,訂單的參與,訂單的薪級,薪資的場次}') or attname like '%薪%') order by 1, attnum`, [s]),
+    notes: await all(`select c.relname, a.attname, d.description from pg_description d join pg_class c on c.oid = d.objoid and d.classoid = 'pg_class'::regclass left join pg_attribute a on a.attrelid = c.oid and a.attnum = d.objsubid and d.objsubid > 0
+      where relnamespace = $1::regnamespace and (relname = any('{訂單,客戶,薪資,訂單的參與,訂單的薪級,薪資的場次}') or attname like '%薪%') order by 1, 2`, [s]),
+    keys: await all('select id, name, token_hash, username from tabloom.keys where database_id = $1 order by 1', [db]),
     rules: await all(`select indexname from pg_indexes where schemaname = $1 and indexname like 'tabloom_rule_%' and indexdef like '%薪%'`, [s]),
     members: await all(`select user_id, username, access from tabloom.members where database_id = $1 order by 1`, [db]),
     limits: await all(`select * from tabloom.limits where database_id = $1 order by user_id, table_name`, [db]),
@@ -328,6 +341,10 @@ async function guarded(who: string) {
 const isRead = (r: string) => r.startsWith('GET') || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|export|ask|reminders)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
+  // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
+  await ok('PUT', url('tables', '薪資', 'notes'), { table: '密說明', fields: { 職稱: '密說明' } })
+  await ok('PUT', url('tables', '訂單', 'notes'), { table: '每張訂單', fields: { 薪等: '密說明', 薪級: '密說明' } })
+  await ok('PUT', url('tables', '活動', 'notes'), { fields: { 薪等: '密說明' } })
   at.rule = (await pool.query(`select indexname from pg_indexes where schemaname = $1 and indexname like 'tabloom_rule_%'`, [SCHEMA])).rows[0].indexname
   const before = await guarded(who)
   const reads = await sweep(who, /密|薪|9876|7777|8888/, isRead)

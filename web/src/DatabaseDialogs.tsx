@@ -176,6 +176,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
             {tables.length > 1 && !own && (
               <details className="which" open={!!start?.only || undefined}>
                 <summary>看得到哪些表格：{hidden.length ? `${tables.filter((t) => !hidden.includes(t.name)).length} 張，共 ${tables.length} 張` : `全部 ${tables.length} 張`}（更改）</summary>
+                {tables.length > 2 && <p><button type="button" className="link" onClick={() => setHidden(hidden.length ? [] : tables.filter(hideable).map((t) => t.name))}>{hidden.length ? '全部都勾' : '全部不勾，只勾要給的'}</button></p>}
                 <div className="choices-list">{tables.map((t) => (
                   <label key={t.name} className="toggle"><input type="checkbox" checked={!hidden.includes(t.name)} disabled={!hideable(t)} onChange={(e) => setHidden(e.target.checked ? hidden.filter((n) => n !== t.name) : [...hidden, t.name])} />{t.name}</label>
                 ))}</div>
@@ -230,7 +231,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
           </li>
         ))}
       </ul>
-      <p className="hint">要給報表工具、其他系統或 AI 助理使用？<button className="link" onClick={onAccounts}>建立專用的帳號</button></p>
+      <p className="hint">不是同事，而是報表工具、其他系統或 AI 助理？<button className="link" onClick={onAccounts}>給其他程式或 AI 使用</button></p>
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )

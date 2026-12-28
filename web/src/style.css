@@ -127,6 +127,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .grid th, .grid td { height: 36px; padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .grid th { position: sticky; top: 0; z-index: 3; background: var(--panel); font-weight: 600; text-align: left; }
 .grid th button { display: flex; align-items: center; gap: 7px; width: 100%; height: 35px; padding: 0 10px; border: 0; border-radius: 0; background: none; }
+.grid th .noted { flex: none; color: var(--accent); font-size: 12px; }
+.menu .note { max-width: 260px; margin: 0; padding: 6px 12px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .grid th .caret { margin-left: auto; flex: none; color: var(--muted); font-size: 10px; }
 .grid th button:hover { background: var(--line); }
 /* 欄位再多，「新增欄位」也一直看得到；整欄一起固定，才不會只蓋住右邊欄位的名稱。 */
@@ -811,6 +813,10 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .ask-button { padding: 7px 10px; border-color: transparent; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .ask-button[aria-current] { border-color: var(--accent); }
 .ask-body .notice button { display: block; max-width: 100%; margin-top: 8px; white-space: normal; text-align: left; }
+
+.notes { display: grid; gap: 6px; max-height: 44vh; overflow: auto; padding: 3px; margin: -3px; }
+.dialog .notes label { display: grid; grid-template-columns: minmax(80px, 160px) 1fr; align-items: center; gap: 10px; }
+.dialog h3 { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 
 /* 建表時的引導 */
 .advice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--accent-soft); }

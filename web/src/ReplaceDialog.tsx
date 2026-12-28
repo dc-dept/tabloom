@@ -3,6 +3,7 @@ import { emptyConfig, type CellValue, type ChartKey, type Field, type Row, type 
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { groupText } from './format.ts'
+import { WHO } from './names.ts'
 import { Dialog } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -10,14 +11,17 @@ export const canReplace = (f: Field) => ['text', 'select', 'person', 'link'].inc
 const MOST = 2000
 
 /** 把一欄裡的某個內容全部換成另一個，例如交接時換負責人。不管目前的篩選，整張表都會改。 */
-export function ReplaceDialog({ table, field, onClose, onSave }: { table: Table; field: Field; onClose: () => void; onSave: (rows: Row[], value: CellValue, text: string) => Promise<void> }) {
+export function ReplaceDialog({ table, field: first, onClose, onSave }: { table: Table; /** 沒有指定時自己選。 */ field?: Field; onClose: () => void; onSave: (field: Field, rows: Row[], value: CellValue, text: string) => Promise<void> }) {
   const api = useApi()
+  const fields = table.fields.filter(canReplace)
+  const [field, setField] = useState(first ?? fields.find((f) => WHO.test(f.name)) ?? fields.find((f) => f.name !== table.labelField) ?? fields[0]!)
   const [found, setFound] = useState<{ keys: (ChartKey & { count: number })[]; more: boolean } | null>(null)
   const [from, setFrom] = useState('')
   const [value, setValue] = useState<CellValue>(null)
   const [label, setLabel] = useState<string | null>(null)
   const [failed, setFailed] = useState('')
   useEffect(() => {
+    setFound(null)
     const abort = new AbortController()
     api.chart(table.name, emptyConfig(), '', field.name, {}, abort.signal).then((d) => setFound({
       keys: d.keys.map((k, i) => ({ ...k, count: d.cells.filter((c) => c.key === i).reduce((n, c) => n + c.count, 0) })).filter((k) => k.key !== null), more: d.groups > d.keys.length,
@@ -35,12 +39,19 @@ export function ReplaceDialog({ table, field, onClose, onSave }: { table: Table;
     }
     // 名稱相同的連結可能是不同的兩筆，只改選到的那一個。
     const mine = rows.filter((r) => String(r.values[field.name]) === from)
-    await onSave(mine, value, `已把 ${mine.length.toLocaleString()} 筆的「${nameOf(picked!)}」換成「${label ?? (field.kind === 'person' ? groupText(field, String(value), null) : String(value))}」`)
+    await onSave(field, mine, value, `已把 ${mine.length.toLocaleString()} 筆的「${nameOf(picked!)}」換成「${label ?? (field.kind === 'person' ? groupText(field, String(value), null) : String(value))}」`)
   }, onClose)
   const empty = value === null || value === ''
   return (
-    <Dialog title={`把「${field.name}」的某個內容換成另一個`} onClose={onClose}>
+    <Dialog title="把某個內容全部換成另一個" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
+        {fields.length > 1 && (
+          <label>哪一欄
+            <select value={field.name} onChange={(e) => { setField(fields.find((f) => f.name === e.target.value)!); setFrom(''); setValue(null); setLabel(null) }}>
+              {fields.map((f) => <option key={f.name}>{f.name}</option>)}
+            </select>
+          </label>
+        )}
         <label>把哪個內容換掉
           <select autoFocus value={from} disabled={!found} onChange={(e) => setFrom(e.target.value)}>
             <option value="" disabled>{found ? '請選擇' : '讀取中…'}</option>
@@ -49,7 +60,7 @@ export function ReplaceDialog({ table, field, onClose, onSave }: { table: Table;
         </label>
         {found?.more && <p className="hint">內容太多種，這裡只列出一部分。找不到時，先用搜尋找出來，再勾選一起改。</p>}
         <label htmlFor="replace-value">全部換成</label>
-        <ValueInput id="replace-value" field={field} value={value} label={label} onChange={(v, l) => { setValue(v); setLabel(l ?? null) }} />
+        <ValueInput key={field.name} id="replace-value" field={field} value={value} label={label} onChange={(v, l) => { setValue(v); setLabel(l ?? null) }} />
         <p className="hint">整張表都會改，改完可以按「復原」。</p>
         {picked && picked.count > MOST && <p className="error" role="alert">一次最多換 {MOST.toLocaleString()} 筆，請用「匯入 Excel 或 CSV」更新。</p>}
         {(failed || error) && <p className="error" role="alert">{failed || error}</p>}

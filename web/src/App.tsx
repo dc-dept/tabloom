@@ -155,7 +155,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
                   {!!current?.tables.length && <MenuItem text="表格之間的關係" hint="一張圖看每張表記了什麼、怎麼連在一起" onClick={() => { closeMenu(); setListOpen(false); setPasting(null); setAsking(false); setRelating(true) }} />}
                   <MenuItem text="加入另一個資料庫" hint="連到別的 PostgreSQL，再從左上角切換" onClick={() => choose('add')} />
                   {ready && !database.access && <MenuItem text="更換我的資料庫帳號" hint="密碼換了，或要改用別的帳號連線時" onClick={() => choose('credentials')} />}
-                  {database.owner && <MenuItem text="給其他程式或 AI 使用" hint="建立專用的帳號，讓報表或 AI 助理直接讀這裡的資料" onClick={() => choose('accounts')} />}
+                  {database.owner && <MenuItem text="給其他程式或 AI 使用" hint="讓 AI 助理、其他系統或報表工具查這裡的資料" onClick={() => choose('accounts')} />}
                   {database.owner && <MenuItem text="重新命名" hint="只改這裡顯示的名稱，同事也會看到" onClick={() => choose('rename')} />}
                   <MenuItem danger text={database.owner ? '移除連線' : '離開這個資料庫'} onClick={() => choose('remove')}
                     hint={database.owner ? '大家都不能再從 tabloom 打開，資料本身不會刪除' : '之後要由管理者重新邀請才看得到'} />
@@ -234,7 +234,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         {modal === 'usage' && <UsageDialog onClose={close} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
         {modal === 'members' && <MembersDialog start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onAccounts={() => setModal('accounts')} onClose={close} />}
-        {modal === 'accounts' && <AccountsDialog database={database!} onClose={close} />}
+        {modal === 'accounts' && <AccountsDialog database={database!} tables={current?.tables ?? []} onClose={close} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>
             <CredentialsForm database={database!} onSaved={async () => { close(); await reloadDatabases(); await reload() }} />
