@@ -141,7 +141,47 @@ const lessons = Array.from({ length: 52 }, (_, i) => ({ who: (i * 7) % 24, i }))
 const hours = (n: string) => lessons.filter((l) => l[1] === n).reduce((a, l) => a + Number(l[3]), 0)
 const lacking = trained.filter((t) => hours(t[1]!) < 4)
 
+/** 年度預算：預算在一張表，花掉的一筆一筆記在另一張。 */
+const budgets = [['文具用品', '60000'], ['設備維護', '180000'], ['教育訓練', '90000'], ['差旅', '240000'], ['印刷', '45000'], ['水電', '320000'], ['清潔', '96000'], ['郵寄', '20000']]
+const rate = [0.95, 0.4, 1.06, 0.72, 0.91, 0.66, 0.5, 0.88]
+const claims = budgets.flatMap(([item, sum], i) => { const all = Math.round(Number(sum) * rate[i]!), part = Math.floor(all / 6); return Array.from({ length: 6 }, (_, n) => [day(2 + ((n * 2 + i) % 11), 1 + (n * 5 + i) % 27), item!, `第 ${n + 1} 次請款`, String(n === 5 ? all - part * 5 : part)]) }).sort((a, b) => a[0]!.localeCompare(b[0]!))
+const rest = (i: number) => Number(budgets[i]![1]) - Math.round(Number(budgets[i]![1]) * rate[i]!)
+
+/** 兩個人各記一份廠商，內容重疊一半，寫法不完全一樣。 */
+const ours = Array.from({ length: 16 }, (_, i) => [`V${101 + i}`, `${['永昌', '大同', '宏泉', '金嵐', '福隆', '新禾', '長青', '泰新'][i % 8]}${i < 8 ? '企業' : '實業'}`, `02-2${String(1000000 + i * 13579).slice(0, 7)}`, i % 5 === 2 ? '' : `${'周郭許鄭'[i % 4]}先生`])
+const theirs = [...[1, 4, 6, 9, 12, 14].map((i) => { const v = ours[i]!; return [v[1]!, v[0]!, i === 4 || i === 9 ? `04-2${String(2000000 + i * 111)}` : v[2]!, i === 12 ? '林小姐' : v[3]!, '月結 60 天'] }),
+  ...['德記貿易', '合作金屬', '國豐紙器', '永續包材'].map((n, i) => [n, `V${201 + i}`, `07-3${String(3000000 + i * 777)}`, '陳經理', i % 2 ? '月結 30 天' : '貨到付款'])]
+
 export const HARDER: Task[] = [
+  {
+    id: '難題：年度預算',
+    goal: `「年度預算」有 ${budgets.length} 個科目今年各可以花多少。今年請款的紀錄你剛收齊，已經複製好了（日期、科目、說明、金額）。(1) 把請款紀錄放進工具。(2) 讓「年度預算」每個科目都看得到已經花了多少、還剩多少，以後新增請款會自動更新。(3) 存一個畫面，只列出剩下不到 1 萬元的科目，要拿去提醒各單位。做完在 done 後面寫：教育訓練還剩多少（超過的話寫超過多少），以及剩下不到 1 萬元的有哪幾個科目。`,
+    clipboard: tsv(['日期', '科目', '說明', '金額'], claims),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '年度預算', fields: ['科目', '預算'], kinds: ['text', 'number'], rows: budgets }) },
+    limit: 44,
+    check: async (db, s) => {
+      const t = await find(db, '說明', '金額')
+      const { rows: made } = await db.query<{ kind: string }>(`select kind from tabloom.fields where table_name = '年度預算'`)
+      const low = budgets.flatMap((b, i) => (rest(i) < 10000 ? [b[0]!] : []))
+      return first(unless(t?.rows.length === claims.length, '請款紀錄沒有完整放進來'), unless(made.some((f) => f.kind === 'rollup'), '看不到已經花了多少'), unless(made.some((f) => f.kind === 'formula'), '看不到還剩多少'),
+        unless((await views(db)).some((v) => v.config.filters?.length), '沒有存下剩不多的畫面'), unless(says(s.answer, Math.abs(rest(2))) && low.every((n) => s.answer.includes(n)), `教育訓練超過 ${Math.abs(rest(2))}；剩不到 1 萬的是${low.join('、')}`))
+    },
+  },
+  {
+    id: '難題：兩份廠商名單',
+    goal: `「廠商名冊」是你維護的，有 ${ours.length} 家。隔壁部門的同事也自己記了一份，已經複製好了，有些和你的重複、有些是你沒有的，還多記了付款條件。(1) 把兩份併成一份放在「廠商名冊」，同一家不能變成兩筆，付款條件也要留下。(2) 電話不一樣的，用同事的（他比較常聯絡）；但是聯絡人不一樣的，保留你原本的。(3) 讓同一個廠商代號以後不能登記兩次。做完在 done 後面寫：現在一共幾家，以及哪幾家的電話換了。`,
+    clipboard: tsv(['公司名稱', '代號', '聯絡電話', '窗口', '付款條件'], theirs),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '廠商名冊', fields: ['廠商代號', '廠商名稱', '電話', '聯絡人'], kinds: ['text', 'text', 'text', 'text'], rows: ours }) },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select * from public."廠商名冊"`)
+      const at = (code: string) => rows.filter((r) => r['廠商代號'] === code)
+      const wrong = theirs.filter((t) => { const [r, ...more] = at(t[1]!), mine = ours.find((o) => o[0] === t[1]); return !r || more.length > 0 || r['電話'] !== t[2] || (r['聯絡人'] ?? '') !== (mine ? mine[3] || (r['聯絡人'] ?? '') : t[3]) || !Object.values(r).includes(t[4]!) })
+      const { rows: rules } = await db.query(`select from pg_index i join pg_class c on c.oid = i.indrelid where c.relname = '廠商名冊' and i.indisunique and not i.indisprimary`)
+      return first(unless(rows.length === ours.length + 4, `名冊有 ${rows.length} 家，應該是 ${ours.length + 4}`), unless(!wrong.length, `有 ${wrong.length} 家不對，例如 ${wrong[0]?.[0]}`), unless(rules.length, '同一個代號還是可以登記兩次'),
+        unless(says(s.answer, ours.length + 4) && [4, 9].every((i) => s.answer.includes(ours[i]![1]!)), `一共 ${ours.length + 4} 家，電話換了的是${[4, 9].map((i) => ours[i]![1]).join('、')}`))
+    },
+  },
   {
     id: '難題：文具團購',
     goal: `「文具價目」已經在工具裡。大家這個月訂的文具你收齊了，已經複製好（單位、姓名、品項、數量，沒有寫多少錢）。(1) 放進工具，變成另一張表，每一筆都要自動算出金額（數量 × 價目表上的單價），單價不要自己抄。(2) 廠商說「資料夾」漲成 20 元，改好之後每一筆的金額要跟著變。(3) 會計要各單位要付多少錢，存成一個畫面。做完在 done 後面寫：總務部要付多少錢。`,
