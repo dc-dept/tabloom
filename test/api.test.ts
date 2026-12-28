@@ -668,9 +668,8 @@ test('從連結對象帶出內容，能搜尋、篩選、分組與匯出，改�
   const csv = await app.inject({ method: 'POST', url: url('tables', '借用', 'export'), headers: { host: 'localhost:3000', cookie: owner }, payload: { match: 'all', filters: [], sorts: [], search: '', fields: ['名稱', '保管人', '可借', '更新'], timeZone: 'UTC' } })
   expect(csv.body.split('\r\n')[1]).toBe('a,林小姐,TRUE,2026-01-02 00:00:00')
 
-  // 只是顯示：不能修改、計算或當成限制條件；換了設備，帶出來的內容馬上跟著變。
+  // 只是顯示：不能修改或當成限制條件；換了設備，帶出來的內容馬上跟著變。
   expect((await send('POST', url('tables', '借用', 'changes'), { update: [{ id: a.id!, values: { 價格: '1' } }] })).status).toBe(400)
-  expect((await send('PUT', url('tables', '借用', 'formulas'), { name: 'x', formula: { first: '價格', steps: [{ op: '*', number: '2' }] } })).status).toBe(400)
   expect((await change('借用', { update: [{ id: a.id!, values: { 設備: tv.id! } }] })).rows[0]!.values['設備的地點']).toBe('三樓')
   expect((await send('POST', url('tables', '借用', 'fields'), { name: '保管人', kind: 'text' })).status).toBe(409)
   expect((await send('PATCH', url('tables', '借用', 'fields', '名稱'), { name: '保管人' })).status).toBe(409)
@@ -1978,6 +1977,36 @@ test('日期的時段包含結束那一天；文字、數字與 enum 都能當�
   expect((await send('POST', url('tables', 'loans', 'rows'), { values: { what: 'y', s: '2026-12-02', e: '2026-12-02' } })).status).toBe(409)
 })
 
+test('還沒填歸還日的也算使用中：不能再借出，還了當天就可以', async () => {
+  for (const kind of ['date', 'datetime'] as const) {
+    const name = `鑰匙${kind}`, at = (d: string | null) => d && (kind === 'date' ? d : `${d}T09:00:00+08:00`)
+    await table(name, { name: '鑰匙', kind: 'text' }, { name: '借出 "日', kind }, { name: '歸還, 日', kind })
+    const lend = (名稱: string, key: string | null, s: string | null, e: string | null) => send('POST', url('tables', name, 'rows'), { values: { 名稱, 鑰匙: key, '借出 "日': at(s), '歸還, 日': at(e) } })
+    const open = { kind: 'overlap', resource: '鑰匙', start: '借出 "日', end: '歸還, 日', open: true }
+    const first = (await lend('甲', '倉庫', '2026-12-01', null)).body
+    await lend('乙', '倉庫', '2026-12-05', null)
+    await lend('丙', '機房', '2026-12-01', '2026-12-05')
+    await lend('丁', '機房', '2026-12-05', null)
+    const found = await checkRule(name, open)
+    expect(found).toMatchObject({ total: 1, reversed: { total: 0 } })
+    expect(found.groups[0].rows.map((r: Row) => r.values['名稱'])).toEqual(['甲', '乙'])
+    expect((await rule(name, open)).status).toBe(409)
+    await change(name, { update: [{ id: first.id, values: { '歸還, 日': at('2026-12-05') } }] })
+    expect((await rule(name, open)).status).toBe(200)
+    expect((await meta(name)).rules).toMatchObject([{ ...open, own: true }])
+    const again = await lend('戊', '機房', '2026-12-09', null)
+    expect(again.status).toBe(409)
+    expect(again.body.error).toMatch(/^「機房」2026\/12\/.* 登記的那一筆（丁）還沒填「歸還, 日」。先把它填好，才能再登記。$/)
+    expect((await lend('己', '頂樓', '2026-12-09', null)).status).toBe(200)
+    expect((await lend('庚', null, '2026-12-09', null)).status).toBe(200)
+    // 另一種規則分得出來。
+    const { open: _, ...closed } = open
+    await ok('DELETE', url('tables', name, 'rules', (await meta(name)).rules[0]!.name))
+    expect((await rule(name, closed)).status).toBe(200)
+    expect((await meta(name)).rules[0]).not.toHaveProperty('open')
+  }
+})
+
 test('資料庫原有的唯一限制也列出來，但不能在這裡移除；不是擁有者不能設定規則', async () => {
   await pool.query(`create table ${SCHEMA}.items (id serial primary key, code text unique, state text, n int);
     create unique index on ${SCHEMA}.items (n) where state = 'open'`)
@@ -2456,9 +2485,12 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   const propose = (changes: object[]) => send('POST', `${at}/answers`, { row: rows[0].id, ok: false, note: '', changes }, an)
   expect((await propose([{ field: 'id', value: '9' }])).status).toBe(400)
   expect((await propose([{ field: '沒有這欄', value: '9' }])).status).toBe(400)
-  expect((await propose([{ field: '分機', value: '109' }])).status).toBe(200)
-  expect((await mine() as any)[0].sent).toEqual(['分機改成 109'])
-  expect((await ok('GET', at)).fixes).toMatchObject([{ row: rows[0].id, note: '', changes: [{ field: '分機', before: '101', after: '109' }] }])
+  // 看不懂的日期當場說，不要等維護的人照著改才發現；民國日期換成表格的寫法。
+  await ok('POST', url('tables', '名冊', 'fields'), { name: '到職', kind: 'date' })
+  expect((await propose([{ field: '分機', value: '109' }, { field: '到職', value: '109/2/30' }])).body.error).toContain('「到職」寫的「109/2/30」不是看得懂的日期')
+  expect((await propose([{ field: '分機', value: '109' }, { field: '到職', value: '109/2/28' }])).status).toBe(200)
+  expect((await mine() as any)[0].sent).toEqual(['分機改成 109；到職改成 2020-02-28'])
+  expect((await ok('GET', at)).fixes).toMatchObject([{ row: rows[0].id, note: '', changes: [{ field: '分機', before: '101', after: '109' }, { field: '到職', before: null, after: '2020-02-28' }] }])
   expect((await query('名冊')).rows.map((r) => r.values['分機'])).toContain('101')
 
   // 欄位改名照舊；刪掉後就結束。

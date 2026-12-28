@@ -3,7 +3,7 @@ import type { Arrangement, CellValue, ChartPick, Field, FieldKind, Filter, Row, 
 import { useApi, type NewField } from './api.ts'
 
 /** 改完後可以接著做的事，例如後面的工作也一起延後。 */
-export interface FollowUp { why: string; text: string; update: { id: string; values: Record<string, CellValue> }[]; done: string }
+export interface FollowUp { why: string; text: string; update: { id: string; values: Record<string, CellValue>; /** 預期的目前內容；同事改過的就跳過，不蓋掉。 */ expect?: Record<string, CellValue> }[]; done: string }
 
 /** 在圖或報告上改一張表的資料，會記進復原紀錄；沒有存成時回傳 false。 */
 export type Edit = (table: Table, change: { update: FollowUp['update'] } | { insert: Record<string, CellValue> }, done: string) => Promise<boolean>
@@ -86,5 +86,7 @@ export function useRows(table: Table, { config, search, version }: LayoutQuery, 
       (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
   }, [api, table, key, version, again])
-  return { page, setPage, error }
+  /** 現在就再讀一次，存之前確認同事有沒有剛改過。 */
+  const read = () => api.query(table.name, JSON.parse(key))
+  return { page, setPage, error, read }
 }

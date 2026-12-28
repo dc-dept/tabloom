@@ -32,6 +32,8 @@ export interface Field {
   cell?: Cell
   /** 由其他欄位算出來的。 */
   formula?: Formula
+  /** 算式用到別張表的內容，讀取時才算，資料庫裡沒有這一欄。near 只用到帶出來的，還可以再加總。 */
+  live?: 'near' | 'far'
   /** 從連結對象帶出來的內容，只是顯示，資料仍然在對方的表格。 */
   lookup?: Lookup
   /** 統計有哪些資料連過來。 */
@@ -79,9 +81,9 @@ export interface Rollup {
 /** 統計時可以只算哪一段。 */
 export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
-export const rollupOps = (f: Field): RollupOp[] => (isBorrowed(f) || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
+export const rollupOps = (f: Field): RollupOp[] => ((isBorrowed(f) && f.live !== 'near') || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
-export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell)
+export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live)
 /** 可以從連結對象帶出來的欄位；再往外一層的不行。 */
 export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other'
 
@@ -105,7 +107,7 @@ export function formulaDepends(fields: Field[], formula: Formula): Set<string> {
 }
 /** 算出來的類型；算式還沒完成或類型不合時是 null。 */
 export function formulaKind(fields: Field[], { first, steps }: Formula): FieldKind | null {
-  const kindOf = (name: string) => fields.find((f) => f.name === name && !isBorrowed(f))?.kind ?? null
+  const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
   let kind = kindOf(first)
   for (const { op, field, number } of steps) {
     if (!kind || !formulaOps(kind).includes(op) || (field === undefined) === (number === undefined)) return null
@@ -272,7 +274,7 @@ export interface TeamsNotice { hour: number; at: string; count: number | null; e
 export type NewRule =
   | { kind: 'unique'; fields: string[] }
   /** resource 是不能同時使用的東西，例如會議室；null 表示整張表只有一個。 */
-  | { kind: 'overlap'; resource: string | null; start: string; end: string }
+  | { kind: 'overlap'; resource: string | null; start: string; end: string; /** 結束還沒填的，算還在使用中；結束那一天就可以再登記。 */ open?: boolean }
 /** own 是 tabloom 建立的；其他的是資料庫裡原本就有的，不在這裡移除。 */
 export type Rule = NewRule & { name: string; own: boolean }
 
@@ -283,7 +285,9 @@ export const canBePeriod = (f: Field) => !isBorrowed(f) && (f.kind === 'date' ||
 export const ruleFields = (r: NewRule) => (r.kind === 'unique' ? r.fields : [r.resource, r.start, r.end].filter((f) => f !== null))
 
 const quoted = (names: string[]) => names.map((n) => `「${n}」`).join('、')
-export const ruleText = (r: NewRule) => (r.kind === 'overlap'
+export const ruleText = (r: NewRule) => (r.kind === 'overlap' && r.open
+  ? `${r.resource === null ? '' : `同一個「${r.resource}」，`}還沒填「${r.end}」之前不能再登記`
+  : r.kind === 'overlap'
   ? `${r.resource === null ? '' : `同一個「${r.resource}」，`}「${r.start}」到「${r.end}」的時段不能重疊`
   : r.fields.length > 1 ? `${quoted(r.fields)}不能全部相同` : `${quoted(r.fields)}不能重複`)
 
@@ -577,7 +581,11 @@ export interface Narrowing {
   choices: { text: string; count: number; filters: Filter[] }[]
 }
 
-export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
+/** 這一筆有加總對方的欄位時，sums 是加總的欄位與日期，每一筆的 values 就是那兩格，看得出合計怎麼來的。 */
+export interface Backlink { table: string; field: string; total: number; sums?: { amount: string; day?: string }; rows: { id: string; label: string | null; values?: Record<string, CellValue> }[] }
+
+/** 好幾筆各有幾筆連過來，和每張表一共幾筆（不重複算）。 */
+export interface LinkCounts { each: number[]; tables: { table: string; total: number }[] }
 
 export interface DeletedRow { id: string; label: string | null; deletedAt: string }
 
@@ -592,6 +600,8 @@ export interface Change {
   revive?: boolean
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
   others?: { table: string; update: NonNullable<Change['update']> }[]
+  /** 這一欄填的是接著編的號碼；有人先用掉時，從最後一號接著編。 */
+  number?: { field: string; prefix: string; width: number }
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
 }

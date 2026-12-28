@@ -3,6 +3,7 @@ import { unescapeFormula } from '../shared/csv.ts'
 import type { CellValue, Change, ChangeResult, PasteResult, Row, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { transaction } from './db.ts'
+import { assignNumbers } from './serial.ts'
 import { UserError } from './errors.ts'
 import { addNewNames, convert, findNewNames } from './import.ts'
 import { getRows, insertRows, writeRows } from './rows.ts'
@@ -45,6 +46,8 @@ export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   return { rows, undo, skipped: items.length - wanted.length }
 }
 
+export const CHANGED = '這幾筆剛被別人改過，還沒有合併。請再看一次要留哪個。'
+
 /** 整批在一個交易裡完成，任何一筆失敗就全部不改。 */
 export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change, owner: Owner, log: Entry[], /** 提交之前檢查改名會不會動到權限。 */ guard: (tx: pg.PoolClient, table: Table, log: Entry[]) => Promise<void>, /** 一起改到的其他表格。 */ elsewhere: { table: Table; log: Entry[] }[] = []): Promise<ChangeResult> {
   if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，只能檢視。`, 409)
@@ -71,7 +74,9 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       const merging = remove.length > 0 && !!change.update?.length
       const drop = async () => { if (remove.length) kept = await trash.remove(tx, cat, table, remove, owner) }
       if (merging) { await carry(); await drop() }
+      if (change.number) await assignNumbers(tx, cat, table, change.number, change.update?.map((u) => u.values) ?? [])
       const { rows, undo, skipped } = await updateRows(tx, cat, table, change.update ?? [], log)
+      if (merging && skipped) throw new UserError(CHANGED, 409)
       const restored = change.restore?.length ? await trash.restore(tx, cat, table, change.restore, owner) : []
       rows.push(...await getRows(tx, cat, table, restored))
       await guard(tx, table, log)

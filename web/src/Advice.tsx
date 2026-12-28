@@ -16,11 +16,11 @@ export const declineAgain = (db: string, table: string, link: { name: string; li
 ].slice(-200)))
 
 /** 用他自己的資料問一個答得出來的問題，不提表格之間的關係。 */
-export function AdviceBar({ advice, onLook, onDecline }: { advice: Advice; onLook: () => void; onDecline: () => void }) {
+export function AdviceBar({ advice, sums, onLook, onDecline }: { advice: Advice; /** 可以加總的金額欄位 */ sums?: string; onLook: () => void; onDecline: () => void }) {
   return (
     <section className="advice" aria-label="可以整理的地方">
       <p>{'connect' in advice
-        ? <><strong>「{advice.connect.field}」要不要改成用挑的？</strong>這一欄打的 {advice.connect.values.toLocaleString()} 個名稱{advice.connect.many && '（有些一格寫了好幾個）'}，{advice.connect.found === advice.connect.values ? '都' : `有 ${advice.connect.found.toLocaleString()} 個`}已經在「{advice.connect.to}」裡，例如「{advice.connect.example}」。</>
+        ? <><strong>「{advice.connect.field}」要不要改成用挑的？</strong>這一欄打的 {advice.connect.values.toLocaleString()} 個名稱{advice.connect.many && '（有些一格寫了好幾個）'}，{advice.connect.found === advice.connect.values ? '都' : `有 ${advice.connect.found.toLocaleString()} 個`}已經在「{advice.connect.to}」裡，例如「{advice.connect.example}」。改了以後，就能看到每個「{advice.connect.field}」{sums ? `合計多少${sums}` : '有哪幾筆'}。</>
         : 'spread' in advice
         ? <><strong>想看「{advice.spread.columns[0]!.field}、{advice.spread.columns[1]!.field}…」每一{UNIT_WORD[advice.spread.unit] ?? '個'}的合計或圖嗎？</strong>整理一下就能看。大家填的表不變，以後多加一欄也按一下就好。</>
         : <><strong>「{advice.split.example}」的{quoted(advice.split.fields)}重複打了 {advice.split.count.toLocaleString()} 次，要不要只記在一個地方？</strong>以後挑「{advice.split.example}」就會自己帶出來，要改也只改一次。</>}</p>

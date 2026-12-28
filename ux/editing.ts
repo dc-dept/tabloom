@@ -25,6 +25,7 @@ const december = fixes.slice(0, 6).reduce((s, f) => s + Number(f[3]), 0) - Numbe
 
 const moves = [['找搬家公司', '林小姐', '完成', '2026-12-14', '2026-12-18'], ['簽約', '陳先生', '進行中', '2026-12-28', '2026-12-30'], ['打包', '黃小姐', '待處理', '2026-12-31', '2027-01-06'], ['搬運', '林小姐', '待處理', '2027-01-07', '2027-01-08'], ['網路安裝', '陳先生', '待處理', '2027-01-09', '2027-01-12'], ['驗收', '黃小姐', '待處理', '2027-01-13', '2027-01-14']]
 const kept: Record<string, Rows> = {}
+const many = [['找廠商', '林小姐', '2026-12-21', '2026-12-24'], ['簽約', '陳先生', '2026-12-28', '2026-12-30'], ['打包', '黃小姐', '2027-01-04', '2027-01-08'], ['搬家具', '林小姐', '2027-01-06', '2027-01-08'], ['網路安裝', '陳先生', '2027-01-09', '2027-01-12'], ['舊家具清運', '黃小姐', '2027-01-11', '2027-01-12'], ['請清潔公司', '林小姐', '2027-01-18', '2027-01-19'], ['驗收', '陳先生', '2027-01-20', '2027-01-20'], ['啟用典禮', '黃小姐', '2027-01-22', '2027-01-22']]
 
 /** 每個部門每個月的預算與實際支出；11、12 月還沒有實際。 */
 const spending = Array.from({ length: 36 }, (_, i) => {
@@ -39,7 +40,99 @@ const spent = spending.filter((s) => s.real !== null), over = (list: typeof spen
 const worst = (of: (s: (typeof spending)[number]) => string | number) => [...new Set(spent.map(of))].map((k) => ({ k: String(k), over: over(spent.filter((s) => of(s) === k)) })).toSorted((a, b) => b.over - a.over)
 const [topMonth, topTeam] = [worst((s) => s.month)[0]!, worst((s) => s.team)[0]!]
 
+const jobs = [['一樓燈具', '陳先生', '施工中', '2026-12-21'], ['大廳油漆', '黃小姐', '待排程', '2027-01-04'], ['二樓地板', '陳先生', '排定日期', '2026-12-29'], ['門禁更換', '林小姐', '待驗收', '2026-12-24'], ['冷氣清洗', '陳先生', '排定日期', '2026-12-30'],
+  ['茶水間水管', '黃小姐', '施工中', '2026-12-26'], ['監視器增設', '林小姐', '待排程', '2027-01-06'], ['測試', '林小姐', '待排程', '2026-12-28'], ['逃生指示燈', '黃小姐', '完成', '2026-12-10'], ['測試 2', '林小姐', '待排程', '2026-12-28'], ['停車場劃線', '陳先生', '待排程', '2027-01-11'], ['會議室隔音', '黃小姐', '待驗收', '2026-12-23']]
+const jobTable: Task['before'] = async (call, pool) => {
+  await call('POST', '/import', { ...zone, name: '裝修工作', fields: ['工作', '負責人', '進度', '預計日期'], kinds: ['text', 'select', 'select', 'date'], rows: jobs })
+  const fields = (await pool.query<{ options: string[] }>(`select options from tabloom.fields where table_name = '裝修工作' and field_name = '進度'`)).rows
+  if (!fields.length) throw new Error('沒有「進度」這個欄位')
+  await call('POST', '/tables/裝修工作/views', { kind: 'kanban', name: '進度看板', config: { ...base, by: '進度' } })
+  kept.jobs = await read(pool, '裝修工作')
+}
+
+/** 日曆上改期用的：同樣的工作，再加兩件還沒排日期的。 */
+const dayTable: Task['before'] = async (call, pool) => {
+  const rows = [...jobs.filter((j) => !/^測試/.test(j[0]!)), ['屋頂防水', '林小姐', '待排程', ''], ['電梯保養', '陳先生', '待排程', '']]
+  await call('POST', '/import', { ...zone, name: '裝修工作', fields: ['工作', '負責人', '進度', '預計日期'], kinds: ['text', 'select', 'select', 'date'], rows })
+  await call('POST', '/tables/裝修工作/views', { kind: 'calendar', name: '施工日曆', config: { ...base, by: '預計日期' } })
+  kept.days = await read(pool, '裝修工作')
+}
+
 export const EDITING: Task[] = [
+  {
+    id: '手機甘特圖：臨時改期',
+    goal: '你拿著手機在搬遷現場，「搬遷」裡有一個「時程」（甘特圖）。(1)「簽約」廠商晚到，整件往後 2 天，天數不變。(2)「打包」可以提早 1 天開始，也提早 1 天做完。其他的都不要動到。在 done 後面寫下：現在「簽約」是哪一天到哪一天。',
+    phone: true, limit: 16,
+    before: async (call, pool) => {
+      await call('POST', '/import', { ...zone, name: '搬遷', fields: ['項目', '負責人', '開始日', '完成日'], kinds: ['text', 'select', 'date', 'date'],
+        rows: [['找廠商', '林小姐', '2026-12-21', '2026-12-24'], ['簽約', '陳先生', '2026-12-25', '2026-12-28'], ['打包', '黃小姐', '2027-01-04', '2027-01-08'], ['搬家具', '林小姐', '2027-01-11', '2027-01-13'], ['驗收', '陳先生', '2027-01-18', '2027-01-19']] })
+      await call('POST', '/tables/搬遷/views', { kind: 'timeline', name: '時程', config: { ...base, by: '開始日', timeline: { end: '完成日' } } })
+      kept.move = await read(pool, '搬遷')
+    },
+    check: async (db, s) => {
+      const now = await read(db, '搬遷'), at = (n: string) => { const r = now.find((x) => x['項目'] === n); return `${String(r?.['開始日']).slice(0, 10)} ${String(r?.['完成日']).slice(0, 10)}` }
+      return first(unless(at('簽約') === '2026-12-27 2026-12-30', `「簽約」是 ${at('簽約')}`), unless(at('打包') === '2027-01-03 2027-01-07', `「打包」是 ${at('打包')}`),
+        touched(kept.move!, now, '項目', { 簽約: ['開始日', '完成日'], 打包: ['開始日', '完成日'] }), unless(now.length === 5, '筆數不對'), unless(/27/.test(s.answer) && /30/.test(s.answer), '應該是 12/27 到 12/30'))
+    },
+  },
+  {
+    id: '手機甘特圖：一次改好幾件',
+    goal: '你拿著手機在搬遷現場開會，「搬遷」裡有一個「時程」（甘特圖），大家當場決定改四件事的日期：「網路安裝」延後 3 天，「舊家具清運」提前 2 天，「打包」延後 1 天，「請清潔公司」提前 4 天。每件的天數都不變，其他的都不要動到。在 done 後面寫下：改完以後，最早開始的是哪一件、哪一天。',
+    phone: true, limit: 24,
+    before: async (call, pool) => {
+      await call('POST', '/import', { ...zone, name: '搬遷', fields: ['項目', '負責人', '開始日', '完成日'], kinds: ['text', 'select', 'date', 'date'], rows: many })
+      await call('POST', '/tables/搬遷/views', { kind: 'timeline', name: '時程', config: { ...base, by: '開始日', timeline: { end: '完成日' } } })
+      kept.many = await read(pool, '搬遷')
+    },
+    check: async (db, s) => {
+      const now = await read(db, '搬遷'), at = (n: string) => { const r = now.find((x) => x['項目'] === n); return `${String(r?.['開始日']).slice(0, 10)} ${String(r?.['完成日']).slice(0, 10)}` }
+      const want = [['網路安裝', '2027-01-12 2027-01-15'], ['舊家具清運', '2027-01-09 2027-01-10'], ['打包', '2027-01-05 2027-01-09'], ['請清潔公司', '2027-01-14 2027-01-15']] as const
+      return first(...want.map(([n, d]) => unless(at(n) === d, `「${n}」是 ${at(n)}`)), touched(kept.many!, now, '項目', Object.fromEntries(want.map(([n]) => [n, ['開始日', '完成日']]))), unless(now.length === many.length, '筆數不對'), unless(s.answer.includes('找廠商') && /21/.test(s.answer), '應該是找廠商，12/21'))
+    },
+  },
+  {
+    id: '看圖：預算和實際有的沒填齊',
+    goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
+    limit: 10,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '部門費用', fields: ['項目', '月份', '部門', '預算', '實際支出'], kinds: ['text', 'date', 'select', 'number', 'number'],
+        rows: [['九月總務', '2026-09-01', '總務', '30000', '28000'], ['九月資訊', '2026-09-01', '資訊', '80000', '79500'], ['十月總務', '2026-10-01', '總務', '32000', '35200'], ['十月資訊', '2026-10-01', '資訊', '82000', '80100'], ['十一月總務', '2026-11-01', '總務', '34000', '31000'], ['十一月資訊', '2026-11-01', '資訊', '84000', ''], ['十二月總務', '2026-12-01', '總務', '36000', ''], ['十二月資訊', '2026-12-01', '資訊', '', '91000']] })
+      await call('POST', '/tables/部門費用/views', { kind: 'chart', name: '每月比', config: { ...base, by: '月份', chart: { shape: 'column', every: 'month', total: { op: 'sum', field: '預算' }, also: ['實際支出'] } } })
+    },
+    // 填齊的五筆：預算 258,000、實際 253,800。
+    check: async (_db, s) => first(unless(/少/.test(s.answer) && /4,?200/.test(s.answer), '應該是少 4,200'), unless(/10\s*月|2026\/10|十月/.test(s.answer), '最超支的是 10 月'), unless(/12\s*月|2026\/12|十二月/.test(s.answer), '12 月還不能比')),
+  },
+  {
+    id: '手機日曆：改期與排日期',
+    goal: '你拿著手機在外面，「裝修工作」裡有一個「施工日曆」。(1) 「冷氣清洗」廠商要提早，從 12/30 改到 12/22。(2)「二樓地板」要延後，改到 2027/1/8。(3)「屋頂防水」還沒排日期，排在 12/18。其他的都不要動到。在 done 後面寫下：還有哪一件沒有日期。',
+    phone: true, before: dayTable, limit: 18,
+    check: async (db, s) => {
+      const now = await read(db, '裝修工作'), at = (n: string) => String(now.find((r) => r['工作'] === n)?.['預計日期']).slice(0, 10)
+      return first(...([['冷氣清洗', '2026-12-22'], ['二樓地板', '2027-01-08'], ['屋頂防水', '2026-12-18']] as const).map(([n, d]) => unless(at(n) === d, `「${n}」是 ${at(n)}`)),
+        touched(kept.days!, now, '工作', { 冷氣清洗: ['預計日期'], 二樓地板: ['預計日期'], 屋頂防水: ['預計日期'] }), unless(now.length === 12, '筆數不對'), unless(s.answer.includes('電梯保養') && !s.answer.includes('屋頂'), '沒有日期的那一件不對'))
+    },
+  },
+  {
+    id: '手機看板：現場更新進度',
+    goal: '你拿著手機在工地巡場，「裝修工作」裡有一個「進度看板」。(1)「一樓燈具」做完了，等人來驗收，請改到「待驗收」。(2)「門禁更換」驗收通過，改成「完成」。(3)「大廳油漆」今天已經開工，改成「施工中」。其他的都不要動到。在 done 後面寫下：現在「待驗收」有哪幾件。',
+    phone: true, before: jobTable, limit: 16,
+    check: async (db, s) => {
+      const now = await read(db, '裝修工作'), at = (n: string) => now.find((r) => r['工作'] === n)?.['進度']
+      return first(unless(at('一樓燈具') === '待驗收', `「一樓燈具」是 ${at('一樓燈具')}`), unless(at('門禁更換') === '完成', `「門禁更換」是 ${at('門禁更換')}`), unless(at('大廳油漆') === '施工中', `「大廳油漆」是 ${at('大廳油漆')}`),
+        touched(kept.jobs!, now, '工作', { 一樓燈具: ['進度'], 門禁更換: ['進度'], 大廳油漆: ['進度'] }), unless(now.length === jobs.length, '筆數不對'), unless(s.answer.includes('一樓燈具') && s.answer.includes('會議室隔音') && !/門禁/.test(s.answer), '待驗收的是一樓燈具與會議室隔音'))
+    },
+  },
+  {
+    id: '手機整批：交接與清理',
+    goal: '你只帶了手機，要整理「裝修工作」。(1) 陳先生下週請長假，他負責的還沒完成的工作全部改由林小姐負責。(2) 有兩筆是之前試打的「測試」與「測試 2」，刪掉。(3) 「冷氣清洗」明年 6/30 還要再做一次：照它的內容再加一筆，進度是「待排程」，預計日期 2027/6/30，原本那筆不要動（除了負責人）。在 done 後面寫下現在總共有幾筆。',
+    phone: true, before: jobTable, limit: 26,
+    check: async (db, s) => {
+      const now = await read(db, '裝修工作'), clean = now.filter((r) => r['工作'] === '冷氣清洗'), again = clean.find((r) => String(r['預計日期']).startsWith('2027-06-30')), old = clean.find((r) => String(r['預計日期']).startsWith('2026-12-30'))
+      return first(unless(!now.some((r) => /^測試/.test(r['工作']!)), '試打的還在'), unless(!now.some((r) => r['負責人'] === '陳先生'), '還有陳先生的工作'), unless(clean.length === 2 && !!again && !!old, '沒有多一筆 2027/6/30 的冷氣清洗，或原本的不見了'),
+        unless(again?.['進度'] === '待排程', `新的那筆進度是 ${again?.['進度']}`), unless(again?.['負責人'] === '林小姐', `新的那筆負責人是 ${again?.['負責人']}`),
+        touched(kept.jobs!.filter((r) => !/^測試/.test(r['工作']!)), now.filter((r) => r !== again), '工作', Object.fromEntries(jobs.filter((j) => j[1] === '陳先生').map((j) => [j[0]!, ['負責人']]))), unless(now.length === 11, `共 ${now.length} 筆，應該 11`), unless(says(s.answer, 11), '應該是 11 筆'))
+    },
+  },
   {
     id: '比較：預算和實際',
     goal: '「部門費用」記著今年每個部門每個月的預算和實際支出（11、12 月還沒有實際的數字）。主管要一張圖，每個月的預算和實際放在一起比，存起來讓大家都能看。做好後，在 done 後面寫下：(1) 1 到 10 月合起來，實際比預算多還是少、差多少。(2) 哪一個月超出預算最多。',

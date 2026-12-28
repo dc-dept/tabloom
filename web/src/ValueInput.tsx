@@ -4,6 +4,7 @@ import { readDate, readNumber, wholePercent } from '../../shared/values.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
+import { usePhone } from './phone.ts'
 import { isComposing } from './ui.tsx'
 
 /** 直接在格子裡新增選項；沒有權限時是 null。 */
@@ -113,9 +114,11 @@ function DateInput({ id, value, past, time = false, autoFocus, onChange }: { tim
   // 不是在這一格打的（例如按了「照剛才那筆填」），也要跟著換。
   const text = time || (typing.trim() && parse(typing)) === value ? typing : shown(value)
   const picker = useRef<HTMLInputElement>(null)
+  // 手機上點一下就跳出系統的日期選單，不必在小鍵盤上打；太舊的手機沒有，照樣可以打字。
+  const tap = usePhone() && 'showPicker' in HTMLInputElement.prototype
   return (
     <div className="date-input">
-      <input id={id} autoFocus={autoFocus} placeholder={time ? '年/月/日 時:分' : '年/月/日'} value={text}
+      <input id={id} autoFocus={autoFocus} inputMode={tap ? 'none' : undefined} onClick={tap ? () => picker.current!.showPicker() : undefined} placeholder={time ? '年/月/日 時:分' : '年/月/日'} value={text}
         // 整格先選起來，直接打字就是換掉，不會接在舊的後面；從表格直接打字進來的除外。
         onFocus={(e) => { if (/^\d{4}\/\d\d\/\d\d/.test(e.target.value)) e.target.select() }} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() && parse(e.target.value)) }} />
       {/* 表格裡的格子太窄，只在表單上顯示。 */}
@@ -207,22 +210,24 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
     const isPicked = (c: Choice) => picked.some((p) => p.id === c.id)
     return (
       <Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" onFinish={onFinish} text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
-        onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={none} clear={value ? '清除' : null} create={createWith((c) => save([...picked, c]))}
+        stale={found?.search !== search} onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={none} clear={value ? '清除' : null} create={createWith((c) => save([...picked, c]))}
         onPick={(c) => save(!c ? [] : isPicked(c) ? picked.filter((p) => p.id !== c.id) : [...picked, c])} />
     )
   }
   return (
     <Picker id={id} autoFocus={autoFocus} placeholder={fresh ? `選一個，或打字新增${fresh.name}` : `搜尋「${table}」`} createFirst={!!fresh && !choices?.some((c) => c.label?.startsWith(typed))} text={value ? label || `#${value}` : ''} search={search} onSearch={setSearch}
-      onOpen={setOpen} choices={choices} empty={none} clear={value ? '清除' : null} create={createWith((c) => onChange(c.id, c.label))} note={value && onWantMore ? { text: '還有別的？改成可以挑好幾個', run: () => onWantMore(field!) } : undefined}
+      stale={found?.search !== search} onOpen={setOpen} choices={choices} empty={none} clear={value ? '清除' : null} create={createWith((c) => onChange(c.id, c.label))} note={value && onWantMore ? { text: '還有別的？改成可以挑好幾個', run: () => onWantMore(field!) } : undefined}
       onPick={(c) => onChange(c?.id ?? null, c?.label ?? null)} />
   )
 }
 
 /** 可以打字搜尋的下拉選單。 */
-function Picker({ id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, createFirst, onFinish, onSearch, onOpen, onPick }: {
+function Picker({ stale = false, id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, createFirst, onFinish, onSearch, onOpen, onPick }: {
   onFinish?: () => void
   /** 先反白「新增」，免得順手按 Enter 挑到只是名字有點像的。 */
   createFirst?: boolean
+  /** 清單還是上一次打的字找到的。 */
+  stale?: boolean
   id?: string; autoFocus?: boolean; placeholder: string; text: string; search: string; hint?: string
   /** 複選時已經挑了哪些；挑選後選單保持打開。 */
   picked?: string[]
@@ -255,16 +260,26 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
   const pick = (choice: Choice | null) => { setOpen(picked !== undefined); onSearch(''); onPick(choice) }
   const add = () => { create!.run().then(() => { setOpen(picked !== undefined); onSearch('') }, (e: Error) => setError(e.message)) }
 
+  const take = () => { if (items[at]) pick(items[at]); else if (create) add() }
+  // 打完馬上按 Enter 或 Tab 時，等找到了再選，才不會選到別的。
+  const [waiting, setWaiting] = useState(false)
+  useEffect(() => { if (waiting && !stale) { setWaiting(false); take() } }, [waiting, stale])
+
   return (
     <div className="link-input" ref={box} onBlur={(e) => { if (!box.current!.contains(e.relatedTarget)) { setOpen(false); onSearch('') } }}>
       <input id={id} role="combobox" aria-expanded={open} autoFocus={autoFocus} placeholder={open && text ? text : placeholder} value={open ? search : text}
         onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
-        onChange={(e) => { setOpen(true); setActive(-1); onSearch(e.target.value) }}
+        onChange={(e) => { setOpen(true); setActive(-1); setWaiting(false); onSearch(e.target.value) }}
         onKeyDown={(e) => {
           if (isComposing(e) || !open) return
           if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(at + 1, items.length - 1 + (create ? 1 : 0))) }
           if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(at - 1, 0)) }
-          if (e.key === 'Enter' && (items[at] || create)) { e.preventDefault(); e.stopPropagation(); if (items[at]) pick(items[at]); else add() }
+          if (e.key === 'Enter' && (items[at] || create || (stale && search.trim()))) { e.preventDefault(); e.stopPropagation(); if (stale && search.trim()) setWaiting(true); else take() }
+          // 打了字就按 Tab，也要選起來；表格裡找不到時留在這一格，打的字才不會不見。
+          if (e.key === 'Tab' && !e.shiftKey && search.trim()) {
+            const cell = !!box.current!.closest('.editor')
+            if (stale ? cell : items[at] || create || cell) { e.stopPropagation(); if (stale) setWaiting(true); else take() }
+          }
         }} />
       <span className="arrow" aria-hidden>▾</span>
       {open && (
