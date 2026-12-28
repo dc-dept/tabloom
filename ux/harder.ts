@@ -129,7 +129,46 @@ const units = ['總務部', '業務部', '研發部', '品保部', '財務部']
 const gears = Array.from({ length: 30 }, (_, i) => [`EQ-${301 + i}`, ['筆電', '投影機', '印表機', '相機', '平板'][(i * 2) % 5]!, units[i % 5]!, `${1 + (i % 4)} 樓`, ''])
 const answered = gears.filter((g, i) => g[2] === '總務部' || g[2] === '業務部' || (g[2] === '研發部' && i < 14)).map((g, i) => [g[1]!, g[0]!, ['正常', '正常', '故障', '正常', '找不到'][i % 5]!, i % 4 === 1 ? '倉庫' : g[3]!])
 
+/** 文具團購：價目在另一張表，每個人訂的只寫品項和數量。 */
+const stationery = [['A4 影印紙', '箱', '620'], ['原子筆', '支', '12'], ['便利貼', '包', '45'], ['資料夾', '個', '18'], ['白板筆', '支', '28'], ['膠帶', '捲', '22'], ['計算機', '台', '350'], ['剪刀', '把', '65']]
+const wanted = Array.from({ length: 34 }, (_, i) => [units[(i * 3) % 5]!, turn[(i * 2) % 5]!, stationery[(i * 5) % 8]![0]!, String(1 + (i * 7) % 6)])
+const bill = (unit: string, price = '18') => wanted.filter((o) => o[0] === unit).reduce((n, o) => n + Number(o[3]) * Number(o[2] === '資料夾' ? price : stationery.find((g) => g[0] === o[2])![2]), 0)
+
+/** 訓練時數：有人一堂都沒上，紀錄裡找不到他。 */
+const trained = Array.from({ length: 24 }, (_, i) => [`T${501 + i}`, `${'周郭許鄭謝洪'[i % 6]}${'明德佳玲承恩'[Math.floor(i / 6)]}${'華芳宏儀'[i % 4]}`, units[i % 5]!])
+const lazy = [5, 16]
+const lessons = Array.from({ length: 52 }, (_, i) => ({ who: (i * 7) % 24, i })).filter((x) => !lazy.includes(x.who)).map(({ who, i }) => [day(1 + (i * 5) % 12, 1 + (i * 3) % 27), trained[who]![1]!, ['消防演練', '資安宣導', '急救訓練', '新法說明'][i % 4]!, ['1', '2', '1.5', '3'][(i * 3) % 4]!])
+const hours = (n: string) => lessons.filter((l) => l[1] === n).reduce((a, l) => a + Number(l[3]), 0)
+const lacking = trained.filter((t) => hours(t[1]!) < 4)
+
 export const HARDER: Task[] = [
+  {
+    id: '難題：文具團購',
+    goal: `「文具價目」已經在工具裡。大家這個月訂的文具你收齊了，已經複製好（單位、姓名、品項、數量，沒有寫多少錢）。(1) 放進工具，變成另一張表，每一筆都要自動算出金額（數量 × 價目表上的單價），單價不要自己抄。(2) 廠商說「資料夾」漲成 20 元，改好之後每一筆的金額要跟著變。(3) 會計要各單位要付多少錢，存成一個畫面。做完在 done 後面寫：總務部要付多少錢。`,
+    clipboard: tsv(['單位', '姓名', '品項', '數量'], wanted),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '文具價目', fields: ['品名', '單位', '單價'], kinds: ['text', 'text', 'number'], rows: stationery }) },
+    limit: 44,
+    check: async (db, s) => {
+      const t = await find(db, '姓名', '數量')
+      const { rows: computed } = await db.query(`select from tabloom.fields where kind = 'formula'`)
+      const { rows: [g] } = await db.query<{ p: string }>(`select "單價"::text as p from public."文具價目" where "品名" = '資料夾'`)
+      return first(unless(t?.rows.length === wanted.length, '訂購的紀錄沒有完整放進來'), unless(computed.length, '沒有自動算金額'), unless(Number(g?.p) === 20, '資料夾的單價不是 20'),
+        unless((await views(db)).some((v) => ['chart', 'overview'].includes(v.kind) || v.config.group), '沒有存下各單位多少錢'), unless(says(s.answer, bill('總務部', '20')), `總務部是 ${bill('總務部', '20')}`))
+    },
+  },
+  {
+    id: '難題：訓練時數',
+    goal: `公司規定每個人今年至少要上滿 4 小時的課。「員工」有 ${trained.length} 個人；今年的「上課紀錄」你剛收齊，已經複製好了，一堂一筆，寫了姓名和時數。(1) 把上課紀錄放進工具。(2) 讓「員工」裡每個人都看得到今年一共上了幾小時，以後新增上課紀錄時會自動更新。(3) 存一個畫面，只列出還沒滿 4 小時的人（一堂都沒上的也要在裡面），並下載。做完在 done 後面寫：一共幾個人沒滿 4 小時，其中哪幾位一堂都沒上。`,
+    clipboard: tsv(['日期', '姓名', '課程', '時數'], lessons),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '員工', fields: ['工號', '姓名', '單位'], kinds: ['text', 'text', 'select'], rows: trained }) },
+    limit: 44,
+    check: async (db, s) => {
+      const t = await find(db, '課程', '時數')
+      const { rows: sums } = await db.query(`select from tabloom.fields where kind = 'rollup' and table_name = '員工'`)
+      return first(unless(t?.rows.length === lessons.length, '上課紀錄沒有完整放進來'), unless(sums.length, '「員工」看不到自動加總的時數'), unless((await views(db)).some((v) => v.config.filters?.length), '沒有存下還沒滿的名單'),
+        unless(s.downloads.length, '沒有下載'), unless(says(s.answer, lacking.length) && lazy.every((i) => s.answer.includes(trained[i]![1]!)), `${lacking.length} 個人沒滿，一堂都沒上的是${lazy.map((i) => trained[i]![1]).join('、')}`))
+    },
+  },
   {
     id: '難題：排輪值',
     goal: `「值日表」記著每個星期一輪到誰，五個人照順序輪，排到 2026/12/21 為止。(1) 從 2026/12/28 起，照原本的順序接下去再排 12 週。(2) 排好後，${week(31).replaceAll('-', '/')} 那週和下一週的人對調。(3) 以前的不要動到。做完在 done 後面寫：${week(34).replaceAll('-', '/')} 那週輪到誰。`,
@@ -468,4 +507,4 @@ export const HARDER: Task[] = [
     },
   },
 ]
-export const HARDER_FACTS = { handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
