@@ -920,5 +920,6 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 /* 進出紀錄的數量：正負號用按的，不必自己記。 */
 .in-out { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .in-out button { padding: 3px 10px; font-size: 13px; } .in-out button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .adjust { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; } .adjust > select, .adjust > input { width: auto; } .adjust > input { max-width: 110px; } .adjust > label { margin: 0; }
-.copy-fields { align-items: stretch; max-height: 260px; overflow: auto; } .copy-fields > div { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 4px 12px; align-items: center; } .copy-fields > div > :nth-child(3) { grid-column: 1 / -1; } .copy-fields label { margin: 0; }
+.copy-fields { align-items: stretch; } .copy-fields > div { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 4px 12px; align-items: center; } .copy-fields > div > :nth-child(3) { grid-column: 1 / -1; } .copy-fields label { margin: 0; }
 .swap { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; } .swap select { width: auto; } .copy-fields > div > .swap ~ :last-child { grid-column: 1 / -1; }
+.copy-fields > .kept { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 6px; } .copy-fields > .kept > :nth-child(n) { grid-column: 1; }

@@ -12,6 +12,7 @@ type Do = 'keep' | 'move' | 'clear' | 'set' | 'swap'
 const RESULT = /實際|完成|結案|歸還|上次|結果|簽到|簽收|已|狀態|進度|status|done/i
 /** 新的一輪開始時的狀態；看得出來就先填好，不必留白。 */
 const fresh = (f: Field) => (f.kind === 'select' ? f.options?.find((o) => /^(未|待|尚未|還沒|新|排定|規劃)/.test(o)) : undefined)
+const canSwap = (f: Field) => ['select', 'person', 'link'].includes(f.kind)
 const YEAR = /(?<!\d)(?:19|20)\d\d(?!\d)/g
 
 /** 貼上時看得懂的寫法；日期不加星期，數字不加單位。 */
@@ -46,6 +47,7 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
     if (to === 'move') return adjusted(r.values[f.name], how) ?? ''
     return worded(f) && rename ? nextYear(plain(f, r)) : plain(f, r)
   }))
+  const shown = fields.filter((f) => plan[f.name] !== 'keep'), kept = fields.filter((f) => plan[f.name] === 'keep')
   const label = fields.findIndex((f) => f.name === table.labelField)
   const dates = fields.flatMap((f, i) => (f.kind === 'date' && plan[f.name] !== 'clear' ? [i] : []))
   // 和原本不同的欄位也列出來，按下去之前就看得到狀態會是什麼。
@@ -68,8 +70,8 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
         )}
         {example && <label className="toggle"><input type="checkbox" checked={rename} onChange={(e) => setRename(e.target.checked)} />名稱裡的年份也換，例如「{nextYear(example)}」</label>}
         <fieldset className="choices-list copy-fields">
-          <legend>每一欄要怎麼帶過去</legend>
-          {fields.map((f) => (
+          <legend>和原本不同的欄位</legend>
+          {shown.map((f) => (
             <div key={f.name}>
               <label htmlFor={`copy-${f.name}`} className="ellipsis">{f.name}</label>
               <select id={`copy-${f.name}`} value={plan[f.name]} onChange={(e) => { setPlan({ ...plan, [f.name]: e.target.value as Do }); if (e.target.value === 'swap') setSet({ ...set, [f.name]: { value: null, label: null } }) }}>
@@ -77,7 +79,7 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
                 {f.kind === 'date' && <option value="move">日期往後移</option>}
                 <option value="clear">留白</option>
                 <option value="set">都填一樣的</option>
-                {['select', 'person', 'link'].includes(f.kind) && <option value="swap">換掉其中一種</option>}
+                {canSwap(f) && <option value="swap">換掉其中一種</option>}
               </select>
               {plan[f.name] === 'swap' && (
                 <span className="swap">把
@@ -91,14 +93,16 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
               {once.has(f.name) && plan[f.name] === 'clear' && <span className="hint">不能重複，先留白</span>}
             </div>
           ))}
+          {kept.length > 0 && <div className="kept"><span className="hint">照原本帶過去，要改的按一下</span>
+            <span className="ideas">{kept.map((f) => <button type="button" key={f.name} aria-label={`改「${f.name}」`} onClick={() => setPlan({ ...plan, [f.name]: canSwap(f) ? 'swap' : 'set' })}>{f.name}</button>)}</span></div>}
         </fieldset>
         <p className="hint">複製好的樣子</p>
         <ul className="next-list" aria-label="複製好的樣子">
-          {made.slice(0, 4).map((m, i) => (
+          {made.slice(0, 3).map((m, i) => (
             <li key={rows[i]!.id}><span className="ellipsis">{(label >= 0 && m[label]) || rowTitle(table.labelField, rows[i]!)}</span>
               <span>{[...dates.slice(0, 2).map((d) => m[d] && dateText(m[d], fields[d]!.look)), ...told.map((x) => m[x] || `${fields[x]!.name}留白`)].filter(Boolean).join('、')}</span></li>
           ))}
-          {made.length > 4 && <li className="hint">還有 {made.length - 4} 筆</li>}
+          {made.length > 3 && <li className="hint">還有 {made.length - 3} 筆</li>}
         </ul>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">

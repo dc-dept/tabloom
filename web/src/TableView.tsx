@@ -22,7 +22,7 @@ import { LAYOUTS } from './layouts.ts'
 import { usePrinting } from './printing.ts'
 import { withChart } from './Overview.tsx'
 import { NextDialog } from './NextDialog.tsx'
-import { doneText } from './next.ts'
+import { doneText, repeating } from './next.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { newFilter } from './Filters.tsx'
 import { go, linkTo, tableHref } from './place.ts'
@@ -468,13 +468,16 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
 
   /** 匯出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
   const exportCsv = () => {
+    // 檔名寫出篩選的內容，交給別人時看得出是哪一份。
+    const said = [...(dirty ? config.filters : []).flatMap((f) => (f.op === 'is' && f.value && ['text', 'select', 'person'].includes(table.fields.find((x) => x.name === f.field)?.kind ?? '') ? [f.value] : [])), search.trim()]
+      .filter(Boolean).join('、').replace(/[\\/:*?"<>|\n]/g, ' ').slice(0, 40)
     api.exportCsv(table.name, layout ? { ...config, group: undefined } : config, search, fields.map((f) => f.name)).then(async (csv) => {
       // 做成真正的 Excel 檔，工號開頭的 0 與日期打開時才不會變掉；很大的檔案留成 CSV，免得瀏覽器記憶體不夠。
       const cells = csv.size < 30_000_000 ? parseCsv(await csv.text()) : null
       const blob = cells && cells.length <= 1_000_000 ? writeXlsx(cells[0]!, fields.map((f) => f.kind), cells.slice(1).map((r) => r.map((c, i) => (isPlain(fields[i]!) ? unescapeFormula(c) : c)))) : csv
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = `${table.name}${view ? ` - ${view.name}` : ''}${dirty && config.filters.length || search.trim() ? '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`
+      a.download = `${table.name}${view ? ` - ${view.name}` : ''}${dirty && config.filters.length || search.trim() ? said ? `（${said}）` : '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`
       a.click()
       say(`已下載「${a.download}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}`, false)
       setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
@@ -575,7 +578,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               這樣的畫面要常用嗎？
               {own && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」${view.mine ? '' : '，大家看到的都是這個樣子'}`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」{!view.mine && '，大家都會看到'}</button>}
               <button onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '把這個畫面存起來'}</button>
-              <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>放棄這些調整</button>
+              <button className="link" onClick={() => { setDraft(null); setOffset(0); setTool(null) }}>放棄這些調整</button>
             </span>
           )}
         </div>
@@ -612,7 +615,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       {view?.config.remind && !dirty && page && total === 0 && !search && (
         <p className="banner" role="status">現在沒有要處理的。之後有的話會列在這裡，左邊的「提醒」也會寫著有幾筆。<button className="link" onClick={() => go(db, table.name)}>看全部資料</button></p>
       )}
-      {view?.config.remind && !dirty && !tool && total > 0 && next && <p className="tip">處理完的{cards ? '點開來' : '在左邊勾起來'}，按「{next}」，日期就會往後排。</p>}
+      {view?.config.remind && !dirty && !tool && total > 0 && next && <p className="tip">處理完的{cards ? '點開來' : '在左邊勾起來'}，按「排下一次」，日期就會往後排。</p>}
       {view?.config.remind && !dirty && !tool && (typeof view.teams === 'number' || (!manager && shared)) && (
         <p className="tip">{typeof view.teams === 'number' ? `每個工作天${clockText(view.teams)}也會送到 Teams。` : '不想自己打開來看？'}
           {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{typeof view.teams === 'number' ? '修改或停止' : '自動送到 Teams'}</button>}</p>
@@ -655,7 +658,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
-              checked={checked} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onClear={clear} onPaste={paste}
+              checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onClear={clear} onPaste={paste}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
@@ -677,7 +680,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               <button key={f.name} onClick={() => { setSearch(''); change({ ...config, filters: [...config.filters, { field: f.name, op: 'during', value: search.trim() }] }) }}>只看「{f.name}」是{search.trim()}的</button>
             ))}
             {search && <button onClick={() => { setSearch(''); setOffset(0) }}>清除搜尋</button>}
-            {config.filters.length > 0 && <button onClick={() => { change({ ...config, filters: [] }) }}>不篩選，看全部</button>}
+            {config.filters.length > 0 && <button onClick={() => { change({ ...config, filters: [] }); setTool(null) }}>不篩選，看全部</button>}
           </div>
         )}
         {panel && (
@@ -724,7 +727,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
             {table.can.update && <button className="primary" onClick={() => setModal({ type: 'bulk', rows: chosen() })}>一起修改</button>}
             {copyable && checked.size <= 1000 && <button onClick={() => setModal({ type: 'copy', rows: chosen() })}>複製成新的</button>}
-            {next && <button data-use="next" onClick={() => setModal({ type: 'next', rows: chosen() })}>{next}</button>}
+            {next && <button data-use="next" title={`${next}：把「${repeating(table)!.next.name}」往後排`} onClick={() => setModal({ type: 'next', rows: chosen() })}>「{repeating(table)!.next.name}」排下一次</button>}
             <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆</button>
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
@@ -782,7 +785,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             const words = searchTerms(search).map((w) => w.toLowerCase())
             if (modal.rows.some((r) => { const was = display(field, r).toLowerCase(); return words.some((w) => was.includes(w)) })) setSearch('')
           }
-          say(`已改好 ${update.length} 筆的「${field.name}」`)
+          say(`已改好 ${update.length} 筆的「${field.name}」${config.filters.some((f) => f.field === field.name) ? '。不再符合篩選的，已經不在這個畫面上' : ''}`)
           refresh()
         }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}

@@ -689,7 +689,7 @@ export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox
 type PeriodUnit = 'day' | 'week' | 'month' | 'quarter' | 'year'
 const PERIOD_OF: Record<string, [PeriodUnit, number]> = {
   今天: ['day', 0], 這個星期: ['week', 0], 上個星期: ['week', -1], 下個星期: ['week', 1], 這個月: ['month', 0], 上個月: ['month', -1], 下個月: ['month', 1],
-  這一季: ['quarter', 0], 上一季: ['quarter', -1], 今年: ['year', 0], 去年: ['year', -1],
+  這一季: ['quarter', 0], 上一季: ['quarter', -1], 下一季: ['quarter', 1], 今年: ['year', 0], 去年: ['year', -1], 明年: ['year', 1],
 }
 /** 每天打開都會跟著今天改變的時間範圍。 */
 export const PERIODS = Object.keys(PERIOD_OF)

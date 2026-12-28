@@ -37,6 +37,8 @@ interface Props {
   canAppend: boolean
   checked: ReadonlySet<string>
   onCheck: (ids: ReadonlySet<string>) => void
+  /** 還有別頁時，全選是選到的每一筆，不只這一頁。 */
+  onCheckAll: (() => void) | null
   /** row 是 undefined 時新增一筆。 */
   onSave: (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => void
   onClear: (rows: Row[], fields: Field[]) => void
@@ -79,7 +81,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
+export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
   const { rows } = page
   const paintRow = usePaint(table)
   const [sel, setSel] = useState<Pos | null>(null)
@@ -493,7 +495,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
           <tr>
             <th className="rownum">
               {table.can.delete && ids.length > 0 && (
-                <div><input type="checkbox" aria-label="全選這一頁" checked={ids.every((id) => checked.has(id))} onChange={(e) => onCheck(new Set(e.target.checked ? ids : []))} /></div>
+                <div><input type="checkbox" aria-label="全選" checked={ids.every((id) => checked.has(id))} onChange={(e) => { onCheck(new Set(e.target.checked ? ids : [])); if (e.target.checked) onCheckAll?.() }} /></div>
               )}
             </th>
             {fields.map((f, c) => (
