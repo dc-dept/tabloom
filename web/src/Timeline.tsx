@@ -74,10 +74,12 @@ export function Timeline(props: LayoutProps) {
   let to = plusDays(parseDay(whole ? last : dayKey(plusDays(from, MAX_DAYS))), 12)
   if (whole && today < first && between(today, first) <= 120) from = plusDays(parseDay(today), -7)
   if (whole && today > last && between(last, today) <= 120) to = plusDays(parseDay(today), 14)
+  // 橫條右邊還要寫日期和負責人，最後一件也要放得下。
+  const label = phone ? 104 : 190, beside = lane ? 0 : who ? 190 : 120, space = room - label - 4
+  if (space > beside * 2) { const least = Math.ceil(beside * between(dayKey(from), last) / (space - beside)); if (whole && between(last, dayKey(to)) < least) to = plusDays(parseDay(last), least) }
   const origin = dayKey(from), days = between(origin, dayKey(to)) + 1
   // 先試著一次看到全部；擠到看不清楚時，才改成要左右捲的比例。
-  const label = phone ? 104 : 190
-  const fit = Math.min(34, (room - label - 4) / days)
+  const fit = Math.min(34, space / days)
   // 只在剛打開時決定一次：旁邊打開一筆資料時，圖不會自己換比例。
   const opened = useRef<number | null>(null)
   if (opened.current === null && page && room) opened.current = fit >= 9 ? 0 : between(first, last) <= 45 ? 1 : between(first, last) <= 300 ? 2 : 3
@@ -208,6 +210,7 @@ export function Timeline(props: LayoutProps) {
               {table.fields.filter((f) => f.kind === 'select').map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}
             </select>
           </label>
+          {canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>延後或提前幾天</button>}
         </div>
         {used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}</div>}
         {error && <p className="error" role="alert">{error}</p>}
@@ -276,11 +279,10 @@ export function Timeline(props: LayoutProps) {
         )}
         <div className="chart-tools">
           {page && <span className="hint">共 {page.total.toLocaleString()} 筆。{canMove && !phone && (canStretch ? '拖曳橫條改日期，拉兩端改長短。' : '拖曳就能改日期。')}</span>}
-          {canMove && !end?.readonly && bars.length > 0 && <button className="link" onClick={() => setShifting(true)}>延後或提前幾天</button>}
           {table.can.insert && <button className="link" onClick={() => onAdd({ [by.name]: onDay(by, today) })}>＋ 新增一筆</button>}
         </div>
       </div>
-      {shifting && <ShiftDialog bars={bars.filter((b) => !b.wrong)} title={(b) => rowTitle(table.labelField, b.row)} behind={behind} today={today} onClose={() => setShifting(false)}
+      {shifting && <ShiftDialog bars={bars.filter((b) => !b.wrong)} title={(b) => rowTitle(table.labelField, b.row)} behind={behind} onClose={() => setShifting(false)}
         onShift={(list, days) => { const said = `已把${listed(list.map((b) => rowTitle(table.labelField, b.row)))}${days > 0 ? '延後' : '提前'} ${Math.abs(days)} 天`; void props.onShift(list.map((b) => shifted(b, days)), said) }} />}
       <Undated {...props} dragged={null} onDrag={null} onDrop={() => {}} />
     </>
@@ -288,8 +290,8 @@ export function Timeline(props: LayoutProps) {
 }
 
 /** 直接打天數：不必拖曳，手機和鍵盤也能用。 */
-function ShiftDialog({ bars, title, behind, today, onClose, onShift }: { bars: Bar[]; title: (b: Bar) => string; behind: (b: Bar) => Bar[]; today: string; onClose: () => void; onShift: (list: Bar[], days: number) => void }) {
-  const [id, setId] = useState(() => (bars.find((b) => b.end >= today) ?? bars[0])?.row.id)
+function ShiftDialog({ bars, title, behind, onClose, onShift }: { bars: Bar[]; title: (b: Bar) => string; behind: (b: Bar) => Bar[]; onClose: () => void; onShift: (list: Bar[], days: number) => void }) {
+  const [id, setId] = useState('')
   const [back, setBack] = useState(false), [text, setText] = useState(''), [all, setAll] = useState(false)
   const chosen = bars.find((b) => b.row.id === id)
   const count = Number(text), ok = Number.isInteger(count) && count > 0 && count <= 3650, days = back ? -count : count
@@ -300,13 +302,15 @@ function ShiftDialog({ bars, title, behind, today, onClose, onShift }: { bars: B
   return (
     <Dialog title="延後或提前幾天" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!ok || !chosen) return; onShift(list, days); onClose() }}>
-        <label>哪一件<select value={id ?? ''} onChange={(e) => setId(e.target.value)}>{bars.map((b) => <option key={b.row.id} value={b.row.id!}>{title(b)}（{spanText(b)}）</option>)}</select></label>
-        <label>往哪邊<select value={back ? 'back' : 'later'} onChange={(e) => setBack(e.target.value === 'back')}><option value="later">延後</option><option value="back">提前</option></select></label>
-        <label>幾天<input autoFocus inputMode="numeric" value={text} onChange={(e) => setText(e.target.value.trim())} /></label>
-        {text && !ok && <p className="error" role="alert">請填 1 到 3650 的整數。</p>}
+        <label>哪一件<select autoFocus value={id} onChange={(e) => { setId(e.target.value); setAll(false) }}><option value="" disabled>請選擇</option>{bars.map((b) => <option key={b.row.id} value={b.row.id!}>{title(b)}（{spanText(b)}）</option>)}</select></label>
         {rest.length > 0 && <label className="toggle"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />排在後面的{listed(rest.map(title))}也一起</label>}
+        <label>往哪邊<select value={back ? 'back' : 'later'} onChange={(e) => setBack(e.target.value === 'back')}><option value="later">延後</option><option value="back">提前</option></select></label>
+        <label>幾天<input inputMode="numeric" value={text} onChange={(e) => setText(e.target.value.trim())} /></label>
+        {text && !ok && <p className="error" role="alert">請填 1 到 3650 的整數。</p>}
+        <div className="shift-result">
         {hit && <p className="notice warn">只改這一件的話，會和「{title(hit)}」（{spanText(hit)}）時間重疊。</p>}
-        {ok && <div><strong>改完會是</strong><ul>{list.slice(0, 6).map((b) => <li key={b.row.id}>{title(b)}：{spanText(b, days)}</li>)}{list.length > 6 && <li>還有 {list.length - 6} 件</li>}</ul></div>}
+        {!chosen || !ok ? <p className="hint">選好哪一件、填好幾天，這裡會列出改完的日期。</p> : <div><strong>改完會是</strong><ul>{list.slice(0, 6).map((b) => <li key={b.row.id}>{title(b)}：{spanText(b, days)}</li>)}{list.length > 6 && <li>還有 {list.length - 6} 件</li>}</ul></div>}
+        </div>
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!ok || !chosen}>{ok ? `${list.length > 1 ? `${list.length} 件都` : ''}${back ? '提前' : '延後'} ${count} 天` : '儲存'}</button></div>
       </form>
     </Dialog>

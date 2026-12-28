@@ -227,11 +227,11 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('維修月報')
     const tile = p.page.locator('.tile-number').first()
-    await p.click(tile.getByRole('button', { name: '「維修紀錄」的選項' })); await p.click('改標題、單位或目標')
+    await p.click(tile.getByRole('button', { name: '「維修紀錄」的選項' })); await p.click('改標題、單位、目標或預算')
     await p.type('本月維修費')
-    await p.press('Tab'); await p.type('元'); await p.choose('目標', '不能超過，例如預算'); await p.click(p.page.getByLabel('不能超過多少')); await p.type('40,000')
+    await p.press('Tab'); await p.type('元'); await p.choose('目標或預算', '預算或上限：不能超過'); await p.click(p.page.getByLabel('不能超過多少')); await p.type('40,000')
     await p.click('儲存')
-    await expect.poll(() => tile.innerText()).toMatch(/本月維修費[^]*36,590 元[^]*上限 40,000，還剩 3,410/)
+    await expect.poll(() => tile.innerText()).toMatch(/本月維修費[^]*36,590 元[^]*預算 40,000 元，還剩 3,410 元/)
   },
   async 打字延後兩週(p) {
     await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))

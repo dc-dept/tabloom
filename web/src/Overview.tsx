@@ -8,6 +8,7 @@ import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 import { dayKey, parseDay } from './Calendar.tsx'
+import { isMoney } from './names.ts'
 import { usePrinting } from './printing.ts'
 import { Dialog, MenuItem, Popover } from './ui.tsx'
 
@@ -86,7 +87,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
       {editable && <TileMenu name={view?.name ?? tile.table} items={[
         view?.kind === 'chart' && { text: wide.has(i) ? '縮成一半' : '放大成整排', run: () => save(saved.with(i, { ...tile, wide: !wide.has(i) })) },
         !!tile.list && { text: '挑要列哪些欄位', run: () => setChoosing(i) },
-        { text: isNumber({ tile, i, t, view }) ? '改標題、單位或目標' : '改標題', run: () => setLabelling(i) },
+        { text: isNumber({ tile, i, t, view }) ? '改標題、單位、目標或預算' : '改標題', run: () => setLabelling(i) },
         n > 0 && { text: '往前移', run: () => move(i, group[n - 1]!.i) },
         n < group.length - 1 && { text: '往後移', run: () => move(i, group[n + 1]!.i) },
         { text: '從這一頁拿掉', hint: '原本的資料與圖都還在', run: () => save(saved.toSpliced(i, 1)) },
@@ -160,13 +161,13 @@ function ChartTile({ title, table, view, tables, onVisit, home }: { title?: stri
 const usualTitle = (table: Table, view?: View, total?: Tile['total']) => `${view?.name ?? table.name}${total ? `的${total.field}${totalLabel(total.op, 'number')}` : ''}`
 
 /** 離目標或上限還有多少，直接寫出來。 */
-function GoalLine({ goal, now, text }: { goal: Goal; now: number; text: (v: number) => string }) {
-  const left = Number((goal.value - now).toFixed(2)), over = goal.kind === 'most' && left < 0
+function GoalLine({ goal, now, money, text }: { /** 錢的上限叫預算。 */ money: boolean; goal: Goal; now: number; text: (v: number) => string }) {
+  const left = Number((goal.value - now).toFixed(2)), over = goal.kind === 'most' && left < 0, most = money ? '預算' : '上限'
   return (
     <span className="goal" data-over={over || undefined}>
       {goal.value > 0 && <span className="goal-bar" aria-hidden><i style={{ width: `${Math.min(100, Math.max(0, now / goal.value * 100))}%` }} /></span>}
       {goal.kind === 'least' ? (left > 0 ? `目標 ${text(goal.value)}，還差 ${text(left)}` : `已經達到目標 ${text(goal.value)}`)
-        : over ? `⚠ 超過上限 ${text(goal.value)}，多了 ${text(-left)}` : left === 0 ? `剛好到上限 ${text(goal.value)}` : `上限 ${text(goal.value)}，還剩 ${text(left)}`}
+        : over ? `⚠ 超過${most} ${text(goal.value)}，多了 ${text(-left)}` : left === 0 ? `剛好到${most} ${text(goal.value)}` : `${most} ${text(goal.value)}，還剩 ${text(left)}`}
     </span>
   )
 }
@@ -177,7 +178,7 @@ function LabelDialog({ tile, number, usual, onClose, onSave }: { tile: Tile; num
   // 從試算表或文件貼過來的數字常有逗號。
   const goal = Number(value.replaceAll(/[,，\s]/g, '')), bad = kind !== '' && (!value.trim() || !Number.isFinite(goal))
   return (
-    <Dialog title={number ? '標題、單位與目標' : '改標題'} onClose={onClose}>
+    <Dialog title={number ? '標題、單位、目標或預算' : '改標題'} onClose={onClose}>
       <form onSubmit={(e) => {
         e.preventDefault()
         const { title: _, unit: __, goal: ___, ...rest } = tile
@@ -188,8 +189,8 @@ function LabelDialog({ tile, number, usual, onClose, onSave }: { tile: Tile; num
         <p className="hint">只改這一頁上的字，原本的名稱不變。空白就用「{usual}」。</p>
         {number && <>
           <label>單位<input maxLength={20} value={unit} placeholder="例如 元（未稅）" onChange={(e) => setUnit(e.target.value)} /></label>
-          <label>目標<select value={kind} onChange={(e) => setKind(e.target.value as Goal['kind'] | '')}>
-            <option value="">沒有</option><option value="least">至少要到</option><option value="most">不能超過，例如預算</option>
+          <label>目標或預算<select value={kind} onChange={(e) => setKind(e.target.value as Goal['kind'] | '')}>
+            <option value="">沒有</option><option value="least">目標：至少要到</option><option value="most">預算或上限：不能超過</option>
           </select></label>
           {kind && <label>{kind === 'least' ? '至少要到多少' : '不能超過多少'}<input inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} /></label>}
           {bad && value.trim() && <p className="error" role="alert">請只填數字，例如 40000。</p>}
@@ -275,7 +276,7 @@ function NumberTile({ tile, table, view, total, during, whole, onVisit }: { tile
     <button onClick={() => onVisit(table.name, view?.id)} title="打開看是哪些資料">
       <span className="hint">{tile.title ? `${tile.title}${day ? /（.*）$/.exec(spelled(during.value))?.[0] ?? '' : ''}` : <>{day ? `${spelled(during.value)}　` : whole && '全部　'}{usualTitle(table, view, field && total)}</>}</span>
       <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : written(amount(page))}{page && !error && (tile.unit || !field) && <small> {tile.unit ?? '筆'}</small>}</strong>
-      {tile.goal && page && <GoalLine goal={tile.goal} now={Number(amount(page) ?? 0)} text={written} />}
+      {tile.goal && page && <GoalLine goal={tile.goal} now={Number(amount(page) ?? 0)} money={!!tile.unit?.includes('元') || !!field && isMoney(field) && !/數/.test(field.name)} text={(v) => `${written(v)}${tile.unit ? ` ${tile.unit}` : field ? '' : ' 筆'}`} />}
       {before && <Before {...{ table, config, totals, day, before }} period={during.value} now={page && amount(page)} amount={amount} text={written} />}
     </button>
   )
