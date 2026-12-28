@@ -37,15 +37,23 @@ export function Popover({ onClose, className = '', children }: { onClose: () => 
   return <div ref={ref} className={`popover ${className}`}>{children}</div>
 }
 
-export const Chip = ({ field, value }: { field: Field; value: string }) =>
-  <span className="chip" data-hue={optionHue(field, value)} title={value}>{field.kind === 'person' ? personName(field, value) : value}</span>
+/** 把搜尋到的字標出來。 */
+export function Found({ text, terms }: { text: string; terms: string[] }) {
+  if (!terms.length) return text
+  const pattern = new RegExp(`(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')
+  return text.split(pattern).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
+}
 
-/** 網址與 Email 旁邊的按鈕；沒有可以打開的內容時不顯示。 */
+export const Chip = ({ field, value, terms = [] }: { field: Field; value: string; terms?: string[] }) =>
+  <span className="chip" data-hue={optionHue(field, value)} title={value}><Found text={field.kind === 'person' ? personName(field, value) : value} terms={terms} /></span>
+
+/** 網址、Email 與電話旁邊的按鈕；沒有可以打開的內容時不顯示。 */
 export function OpenLink({ field, value }: { field: Field; value: CellValue | undefined }) {
   const href = linkOf(field, value)
+  const [icon, title] = href?.startsWith('mailto:') ? ['✉', '寫信'] : href?.startsWith('tel:') ? ['☎', '打電話'] : ['↗', '打開網頁']
   return href && (
-    <a className="open-link" href={href} target="_blank" rel="noopener noreferrer" tabIndex={-1} title={href.startsWith('mailto:') ? '寫信' : '打開網頁'}
-      onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>{href.startsWith('mailto:') ? '✉' : '↗'}</a>
+    <a className="open-link" href={href} target="_blank" rel="noopener noreferrer" tabIndex={-1} title={title}
+      onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>{icon}</a>
   )
 }
 

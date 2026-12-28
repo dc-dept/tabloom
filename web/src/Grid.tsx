@@ -3,13 +3,15 @@ import { flushSync } from 'react-dom'
 import { parseCsv, toTsv } from '../../shared/csv.ts'
 import { splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
 import { copyText, display, KIND_ICON, KIND_LABEL, rowTitle, totalLabel, totalText } from './format.ts'
-import { Chip, isComposing, OpenLink } from './ui.tsx'
+import { Chip, Found, isComposing, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 interface Props {
   table: Table
   fields: Field[]
   page: RowPage
+  /** 正在搜尋的文字，找到的地方會標出來。 */
+  terms: string[]
   /** 依這個欄位分組。 */
   group: Field | undefined
   arrangement: Arrangement
@@ -43,7 +45,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'date', 'd
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ table, fields, page, group, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField }: Props) {
+export function Grid({ table, fields, page, terms, group, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField }: Props) {
   const { rows } = page
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
@@ -87,7 +89,8 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
 
   const startEdit = (at: Pos, replace = false) => {
     const row = rows[at.r], field = fields[at.c]!
-    if (field.readonly || !(row ? canEdit : canAppend)) return
+    // 不能改的格子，就打開整筆看完整內容。
+    if (field.readonly || !(row ? canEdit : canAppend)) { if (row && !replace) onOpen(row); return }
     if (field.kind === 'checkbox') return save(at, row, row?.values[field.name] !== true)
     // 選單保留原本的值，只打字搜尋而沒有挑選時才不會被清掉。
     const keep = !replace || ['select', 'multi', 'person', 'link'].includes(field.kind)
@@ -302,10 +305,12 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
             onPointerEnter={() => { if (dragging.current && !edit) setSel({ r, c }) }}
             onClick={(e) => {
               if (editing || e.shiftKey || (range && (range.r1 !== range.r2 || range.c1 !== range.c2))) return
+              // 只來查資料的人，點一下就看完整內容。
+              if (row && !canEdit) return onOpen(row)
               // 勾選，或點 ▾，一下就完成。
-              if ((f.kind === 'checkbox' && row) || (e.target as Element).closest('.arrow')) startEdit({ r, c })
+              if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow')) startEdit({ r, c })
             }}
-            onDoubleClick={() => { if (!editing && f.kind !== 'checkbox') startEdit({ r, c }) }}>
+            onDoubleClick={() => { if (!editing && (f.kind !== 'checkbox' || !editable)) startEdit({ r, c }) }}>
             {editing ? (
               <div className="editor"
                 onBlur={(e) => { if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.row, edit.value, edit.label); setEdit(null) } }}
@@ -325,7 +330,7 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
               </div>
             ) : (
               <>
-                {row ? <Cell field={f} row={row} /> : c === 0 && <span className="hint">＋ 在這裡打字，新增一筆</span>}
+                {row ? <Cell field={f} row={row} terms={terms} /> : c === 0 && <span className="hint">＋ 在這裡打字，新增一筆</span>}
                 {selected && editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}
@@ -337,7 +342,7 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
   )
 
   return (
-    <div className="grid" ref={grid} tabIndex={0} role="grid" aria-label={table.name} aria-rowcount={rows.length}
+    <div className={`grid ${canEdit ? '' : 'lookup'}`} ref={grid} tabIndex={0} role="grid" aria-label={table.name} aria-rowcount={rows.length}
       style={{ '--first': `${fields[0] ? widthOf(fields[0]) : 0}px` } as React.CSSProperties} onKeyDown={onGridKey}
       onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
       <table>
@@ -413,13 +418,13 @@ function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: (
   return <div ref={box} className="popover menu at-pointer" style={at}>{children}</div>
 }
 
-function Cell({ field, row }: { field: Field; row: Row }) {
+function Cell({ field, row, terms }: { field: Field; row: Row; terms: string[] }) {
   const v = row.values[field.name]
   if (field.kind === 'checkbox') return <span className="check" data-on={v === true}>{v === true ? '✓' : ''}</span>
   const text = display(field, row)
   if (!text) return null
-  if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} />
-  if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} />)}</span>
-  if (field.kind === 'link') return <span className="linked">{text}</span>
-  return <span className="ellipsis"><OpenLink field={field} value={v} />{text}</span>
+  if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} terms={terms} />
+  if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} terms={terms} />)}</span>
+  if (field.kind === 'link') return <span className="linked"><Found text={text} terms={terms} /></span>
+  return <span className="ellipsis"><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }

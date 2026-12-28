@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { canGroup, emptyConfig, type Arrangement, type CellValue, type ChangeResult, type Field, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind } from '../../shared/types.ts'
+import { canArrange, canGroup, emptyConfig, type Arrangement, type CellValue, type ChangeResult, type Field, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
@@ -63,6 +63,8 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const [adding, setAdding] = useState(false)
   const closeAdding = useCallback(() => setAdding(false), [])
   const layout = LAYOUTS[view?.kind ?? 'grid']
+  const shared = canArrange(table)
+  const editable = table.can.insert || table.can.update || table.can.delete
   const isForm = view?.kind === 'form'
   const closeMenu = useCallback(() => setMenu(false), [])
 
@@ -75,7 +77,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const arrange = (patch: Arrangement) => {
     const next = { ...arrangement, ...patch }
     setArranged(next)
-    if (!table.can.update) return
+    if (!shared) return
     const save = view ? api.updateView(view.id, { config: { ...saved, ...next } }) : api.saveLayout(table.name, next)
     // 存好後改用重新讀到的設定；這段時間又調整過的話，保留比較新的。
     save.then(reload).then(() => setArranged((now) => (now === next ? null : now)), (e: Error) => setError(`沒有儲存排版：${e.message}`))
@@ -260,15 +262,15 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
         <div className="title">
           <h1 className="ellipsis">{table.name}</h1>
           <div className="anchor">
-            <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
+            {(editable || shared) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>}
             {menu && (
               <Popover onClose={closeMenu} className="menu">
                 {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'field', field: null }) }}>新增欄位</button>}
                 {table.can.insert && <button onClick={() => { setMenu(false); setModal({ type: 'import' }) }}>匯入 Excel 或 CSV</button>}
                 {table.can.delete && table.restorable && <button onClick={() => { setMenu(false); setModal({ type: 'trash' }) }}>最近刪除的資料</button>}
                 {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }}>重新命名表格</button>}
-                {view && <button onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }}>重新命名檢視</button>}
-                {view && <button onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }}>刪除檢視</button>}
+                {view && shared && <button onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }}>重新命名檢視</button>}
+                {view && shared && <button onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }}>刪除檢視</button>}
                 {table.can.alter && <button className="danger-text" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }}>刪除表格</button>}
               </Popover>
             )}
@@ -279,7 +281,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           {table.views.map((v) => (
             <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}>{v.name}</button>
           ))}
-          <div className="anchor">
+          {shared && <div className="anchor">
             <button className="link" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板、日曆、表單</button>
             {adding && (
               <Popover onClose={closeAdding} className="layouts">
@@ -291,12 +293,12 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
                 <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong>表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
               </Popover>
             )}
-          </div>
+          </div>}
           {dirty && (
             <span className="draft">
-              這樣的畫面要常用嗎？
-              {view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => setDraft(null), (e: Error) => setError(e.message))}>儲存檢視</button>}
-              <button className="link" onClick={() => setModal({ type: 'newView' })}>存成一個檢視</button>
+              {shared && '這樣的畫面要常用嗎？'}
+              {shared && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => setDraft(null), (e: Error) => setError(e.message))}>儲存檢視</button>}
+              {shared && <button className="link" onClick={() => setModal({ type: 'newView' })}>存成一個檢視</button>}
               <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>還原</button>
             </span>
           )}
@@ -306,7 +308,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
-        ) : <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onRemind={() => setModal({ type: 'remind' })} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+        ) : <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
@@ -325,12 +327,19 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
         )}
         {!layout && !isForm && page && (
           <AddOption value={table.can.alter ? addOption : null}>
-            <Grid table={table} fields={fields} page={page} offset={offset} group={table.fields.find((f) => f.name === group)}
+            <Grid table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset} group={table.fields.find((f) => f.name === group)}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })} onEditField={(field) => setModal({ type: 'field', field })} />
           </AddOption>
+        )}
+        {!layout && !isForm && page?.total === 0 && (search.trim() || config.filters.length > 0) && (
+          <div className="none-found" role="status">
+            <p>{search.trim() ? `沒有找到「${search.trim()}」。${config.filters.length ? '目前還有篩選條件，可能把它藏起來了。' : '可以少打幾個字，或換個說法。'}` : '沒有符合篩選條件的資料。'}</p>
+            {search && <button onClick={() => { setSearch(''); setOffset(0) }}>清除搜尋</button>}
+            {config.filters.length > 0 && <button onClick={() => { change({ ...config, filters: [] }) }}>不篩選，看全部</button>}
+          </div>
         )}
         {panel && (
           <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}

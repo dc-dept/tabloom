@@ -14,11 +14,12 @@
 - 欄寬、欄位順序、分組與合計（`Grid.tsx`、`rows.ts`）。排版調整後直接存；「全部資料」的排版存在 `tabloom.views` 的 `base`。
 - 修改紀錄（`server/history.ts`）：每筆資料一年內的修改，加密保存，用讀取者的權限過濾。
 - 人員欄位（`person`，PostgreSQL 裡是 Email 文字，選項取自成員）與提醒（檢視設定的 `remind`，`countReminders`、`Reminders.tsx`）。篩選多了「幾天內到期」與「是我自己」，今天是哪一天由瀏覽器告訴伺服器。
+- 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機的表格清單收在「☰ 所有表格」。
 - 開發閉環：`ux/` 的新手任務、最短路徑測試與盲測工具。
 
 ## 進行中
 
-- 查對照表與名冊的情境：分支 `claude/project-thread-nvfa9m`。
+- 用新的 Excel 更新名冊（`import.ts`、`ImportDialog.tsx`）：分支 `claude/project-thread-nvfa9m`。
 - 避免重複：另一個分支進行中，看 pull request 清單。
 
 ## 接下來

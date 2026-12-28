@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Backlink, CellValue, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { display, KIND_ICON, rowTitle } from './format.ts'
+import { display, KIND_ICON, linkOf, rowTitle } from './format.ts'
 import { RowHistory } from './RowHistory.tsx'
 import { OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -53,15 +53,16 @@ export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave,
           // 自動編號對新手沒有意義，表格上也不顯示。
           if (f.readonly && (!row || f.primaryKey)) return null
           const id = `record-${i}`
+          const href = linkOf(f, row?.values[f.name])
           return (
             <div className="record-field" key={f.name}>
               <label htmlFor={id}>
                 <span className="kind" data-kind={f.kind} aria-hidden>{KIND_ICON[f.kind]}</span>{f.name}
-                <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />
+                {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
               </label>
               {f.readonly || !canEdit
-                ? <output id={id}>{row && display(f, row)}</output>
+                ? <output id={id}>{row && (href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : display(f, row))}</output>
                 : <ValueInput id={id} field={f} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {

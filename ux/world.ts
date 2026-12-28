@@ -1,6 +1,6 @@
 import type { AddressInfo } from 'node:net'
-import type { Browser, BrowserContextOptions, Page } from 'playwright-core'
-import { chromium } from 'playwright-core'
+import type { Browser, Page } from 'playwright-core'
+import { chromium, devices } from 'playwright-core'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { addDemo } from '../server/demo.ts'
@@ -39,11 +39,21 @@ export async function newWorld() {
     for (const m of rows) await dropRole(pool, m.username)
   }
 
-  const open = async (browser: Browser, options: BrowserContextOptions = {}): Promise<Page> => {
+  /** 只能看的同事，用 tabloom 建立的帳號連線。 */
+  const addReader = async () => {
+    const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
+    const headers = { host: 'localhost:3000', cookie: `tabloom_session=${token}` }
+    const res = await app.inject({ method: 'POST', url: `/api/databases/${d!.id}/members`, payload: { email: 'reader@example.com', access: 'view' }, headers })
+    return (await auth.acceptInvite(res.json().token, 'ux-password-2')).token
+  }
+
+  const open = async (browser: Browser, { reader, phone }: { reader?: boolean; phone?: boolean } = {}): Promise<Page> => {
+    const session = reader ? await addReader() : token
     const context = await browser.newContext({
-      viewport: { width: 1200, height: 760 }, locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'], ...options,
+      locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
+      ...(phone ? { ...devices['iPhone 13'], defaultBrowserType: undefined } : { viewport: { width: 1200, height: 760 } }),
     })
-    await context.addCookies([{ name: 'tabloom_session', value: token, url: origin }])
+    await context.addCookies([{ name: 'tabloom_session', value: session, url: origin }])
     // 示範資料的日期是固定的，所以「今天」也固定，結果才不會隨執行的日子改變。
     await context.clock.setFixedTime('2026-12-28T10:00:00+08:00')
     const page = await context.newPage()
