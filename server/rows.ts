@@ -141,7 +141,8 @@ export interface Viewer { email: string; clock?: Clock }
 /** row 是這筆資料在 SQL 裡的名稱。 */
 export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params, viewer: Viewer, row = 'r'): string | null {
   const f = cat.field(table, filter.field)
-  if (!OPS[f.kind].includes(filter.op)) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
+  // 編號可以一次指定好幾筆，例如「剛改的這幾筆」。
+  if (!OPS[f.kind].includes(filter.op) && !(f.primaryKey && filter.op === 'oneOf')) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
   if (filter.than !== undefined) {
     const other = cat.field(table, filter.than.field)
     if (!comparable(table.fields, filter).includes(other)) throw new UserError(`「${f.name}」不能和「${other.name}」比。`)

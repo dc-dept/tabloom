@@ -76,7 +76,7 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
         {fields.map((x) => <option key={x.name}>{x.name}</option>)}
       </select>
       <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
-        {OPS[field.kind].filter((op) => !who || !['within', 'past', 'during', 'notDuring'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
+        {[...OPS[field.kind], ...(OPS[field.kind].includes(f.op) ? [] : [f.op])].filter((op) => !who || !['within', 'past', 'during', 'notDuring'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
       {spans(f.op) ? (
         <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>
@@ -108,7 +108,7 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
   )
 }
 
-export function FieldChoices({ text, fields, onPick }: { text: string; fields: Field[]; onPick: (field: Field) => void }) {
+export function FieldChoices({ text, fields, onPick, onNew }: { text: string; fields: Field[]; onPick: (field: Field) => void; onNew?: (() => void) | undefined }) {
   return (
     <>
       <p className="hint">{text}</p>
@@ -116,6 +116,7 @@ export function FieldChoices({ text, fields, onPick }: { text: string; fields: F
         {fields.map((f) => (
           <button type="button" key={f.name} onClick={() => onPick(f)}><span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span> {f.name}</button>
         ))}
+        {onNew && <button type="button" onClick={onNew}>＋ 新增一欄做記號</button>}
       </div>
     </>
   )

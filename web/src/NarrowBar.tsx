@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { opNeedsValue, type Filter, type Narrowing, type Table, type ViewConfig } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { fieldText, opLabel, personName, sortLabel } from './format.ts'
+import { fieldText, opLabel, personName, pickedCount, sortLabel } from './format.ts'
 
 /** 一眼看得完的筆數，不必再縮小。 */
 const FEW = 20
@@ -61,6 +61,8 @@ export function NarrowBar({ table, config: { match, filters, sorts }, search, to
     return list.flatMap((f, i) => {
       const field = table.fields.find((x) => x.name === f.field)
       if (done.has(i) || !field || (opNeedsValue(f.op) && !f.value)) return []
+      const picked = pickedCount(f, table.fields)
+      if (picked) return [{ text: `剛改的 ${picked.toLocaleString()} 筆`, at: [i] }]
       const j = f.op === 'gte' ? list.findIndex((x, k) => k > i && x.field === f.field && x.op === 'lte') : -1
       if (j >= 0) {
         done.add(j)

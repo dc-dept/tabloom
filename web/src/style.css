@@ -151,6 +151,9 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .toast .icon { color: inherit; opacity: .7; }
 .toast button:hover:not(:disabled) { background: none; opacity: 1; }
 .selected-rows { display: flex; align-items: center; gap: 14px; color: var(--text); }
+/* 有沒有合計，右邊的按鈕都在同一個位置，才不會按錯。 */
+.picked-count { display: grid; min-width: 150px; white-space: nowrap; line-height: 1.35; } .picked-count small { color: var(--muted); }
+.status:has(.selected-rows) .news { white-space: nowrap; flex: none; }
 /* 手機上放不下一列，往下排，不把整頁撐寬。 */
 @media (max-width: 699px) { .status:has(.selected-rows) { flex-wrap: wrap; } .selected-rows { flex-wrap: wrap; gap: 6px 10px; padding: 4px 0; } .status:has(.selected-rows) > .link { display: none; } }
 .content { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line); }

@@ -1,6 +1,6 @@
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
-import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Look, type Rollup, type Row, type Total } from '../../shared/types.ts'
+import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type Filter, type FilterOp, type Look, type Rollup, type Row, type Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
@@ -135,8 +135,11 @@ export const groupText = (field: Field, key: string | null, label: string | null
     : display(field, { id: null, values: { [field.name]: key }, labels: { [field.name]: label } })
 
 /** 篩選或限制的條件，用一句話說明。 */
+/** 直接指定的那幾筆，例如剛改好的；不是就是 null。 */
+export const pickedCount = (f: Filter, fields: Field[]) => (f.op === 'oneOf' && f.value && fields.find((x) => x.name === f.field)?.primaryKey ? f.value.split('、').length : null)
 export const conditionText = ({ match, filters }: Condition, fields: Field[]) => filters.map((f) => {
-  const field = fields.find((x) => x.name === f.field)
+  const field = fields.find((x) => x.name === f.field), picked = pickedCount(f, fields)
+  if (picked) return `挑出來的 ${picked.toLocaleString()} 筆`
   if (f.than !== undefined) return `${f.field}${field ? opLabel(f.op, field.kind) : ''}「${f.than.field}」那一欄`
   if (f.op === 'during' || f.op === 'notDuring') return `${f.field}${f.op === 'during' ? '是' : '不是'}「${f.value}」`
   return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`

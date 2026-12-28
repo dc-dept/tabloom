@@ -256,7 +256,9 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   const queryKey = JSON.stringify({ match, filters, within, sorts: newest ? [{ field: table.primaryKey!, desc: true }] : sorts, group, subgroup, folded, ...(toggled.length && { toggled }), totals, search, offset })
   // 換了搜尋或篩選就重新選，才不會改到已經看不見的資料。
   const looking = JSON.stringify({ match, filters, search, within })
-  useEffect(() => { setChecked(new Set()); setFar([]) }, [looking])
+  // 換成只列出剛改的那幾筆時，勾選要留著，才能接著改別的或下載。
+  const holding = useRef(false)
+  useEffect(() => { if (holding.current) { holding.current = false; return } setChecked(new Set()); setFar([]) }, [looking])
 
   /** 每個月輪一次的工作（例如點檢），這個月還有幾筆沒做。有兩個月以前的，就不是每個月做的，不說。 */
   const [routine, setRoutine] = useState<{ field: string; left: number } | null>(null)
@@ -329,7 +331,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   /** 同事改了內容，但正在操作，等他自己按才重新排列。 */
   const [news, setNews] = useState(false)
   useEffect(() => setNews(false), [queryKey, version, table])
-  const occupied = () => !!(panel || modal || confirming || checked.size || adding || printing) || isOccupied()
+  const busy = () => !!(panel || modal || confirming || adding || printing) || isOccupied(), occupied = () => busy() || checked.size > 0
   // 等待伺服器時畫面可能又變了，要看最新的。
   const now = useRef({ page, queryKey, occupied })
   now.current = { page, queryKey, occupied }
@@ -354,7 +356,8 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   }
   useFresh([table.name, ...(layout?.page ? (config.tiles ?? []).map((t) => t.table) : [])], (what) => {
     if (isForm) return what === 'shape' && !occupied() ? void reload() : undefined
-    if (what === 'shape' || layout) return occupied() ? setNews(true) : void (what === 'shape' ? reload() : refresh())
+    // 勾選著的重新載入後還在，加了欄位就直接換上。
+    if (what === 'shape' || layout) return (what === 'shape' ? busy() : occupied()) ? setNews(true) : void (what === 'shape' ? reload() : refresh())
     // 沒讀到就等下一次有人改，不打擾正在做的事。
     catchUp().catch(() => {})
   })
@@ -1154,7 +1157,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       </div>
       {!isForm && !layout?.page && <footer className="status">
         {checked.size > 0 ? (
-          <span className="selected-rows" role="status"><span>已選取 {checked.size.toLocaleString()} 筆{pickedSum && <>，「{pickedSum.name}」合計 <strong>{pickedSum.text}</strong></>}</span>
+          <span className="selected-rows" role="status"><span className="picked-count">已選取 {checked.size.toLocaleString()} 筆{pickedSum && <small>「{pickedSum.name}」合計 <strong>{pickedSum.text}</strong></small>}</span>
             {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
             {table.can.update && <button className="primary" onClick={() => setModal({ type: 'bulk', rows: chosen() })}>一起修改</button>}
             {table.can.update && table.can.delete && table.restorable && checked.size > 1 && checked.size <= 10 && <button onClick={() => setModal({ type: 'merge', rows: chosen() })}>合併成一筆</button>}
@@ -1218,22 +1221,24 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       {modal?.type === 'copy' && <AddOption value={table.can.alter ? addOption : null}><CopyDialog table={table} rows={modal.rows} onClose={() => setModal(null)} onSave={addMany} /></AddOption>}
       {modal?.type === 'series' && <SeriesDialog table={table} onClose={() => setModal(null)} onSave={addMany} />}
       {modal?.type === 'bulk' && <AddOption value={table.can.alter ? addOption : null}><BulkDialog table={table} rows={modal.rows} first={modal.field} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
-        onSave={async (changed, update, kept) => {
+        onSave={async (changed, update, kept, added) => {
+          if (added) await api.addField(table.name, { name: added, kind: 'text' })
           const { rows: done } = await history.apply({ update })
+          if (added) await reload()
           const missed = update.filter((u) => !done.some((r) => r.id === u.id)).map((u) => rowTitle(table.labelField, modal.rows.find((r) => r.id === u.id)!))
           if (kept) {
             const to = new Map(update.map((u) => [u.id, u.values]))
-            setFar(far.map((r) => ({ ...r, values: { ...r.values, ...to.get(r.id!) } })))
+            setFar(modal.rows.map((r) => ({ ...r, values: { ...r.values, ...to.get(r.id!) } })))
           } else {
             setChecked(new Set())
             // 改掉的內容就是剛才搜尋的，留著會變成一張空表；搜尋別欄的就留著，才看得到改好的樣子。
             const words = searchTerms(search).map((w) => w.toLowerCase())
             if (modal.rows.some((r) => changed.some((f) => { const was = display(f, r).toLowerCase(); return words.some((w) => was.includes(w)) }))) setSearch('')
           }
-          // 篩著舊的內容，改完會變成一張空表；自己臨時加的條件就拿掉，存好的畫面不動。
-          const old = kept ? [] : config.filters.filter((f) => changed.some((c) => c.name === f.field) && !saved.filters.some((s) => JSON.stringify(s) === JSON.stringify(f)))
-          if (old.length) { change({ ...config, filters: config.filters.filter((f) => !old.includes(f)) }); if (old.length === config.filters.length) setTool(null) }
-          say(`已改好 ${done.length} 筆的${changed.map((f) => `「${f.name}」`).join('、')}${old.length ? `，也拿掉了「${[...new Set(old.map((f) => f.field))].join('」、「')}」的篩選` : config.filters.some((f) => changed.some((c) => c.name === f.field)) ? '。不再符合篩選的，已經不在這個畫面上' : ''}${missed.length ? `。${missed.slice(0, 3).map((t) => `「${t}」`).join('')}${missed.length > 3 ? `等 ${missed.length} 筆` : ''}剛被別人改過，沒有動` : ''}`)
+          // 篩著舊的內容，改完會變成一張空表，看起來像資料不見了；自己臨時加的條件換成「剛改的這幾筆」，存好的畫面不動。
+          const old = config.filters.filter((f) => changed.some((c) => c.name === f.field) && !saved.filters.some((s) => JSON.stringify(s) === JSON.stringify(f)))
+          if (old.length) { holding.current = kept; change({ ...config, match: 'all', filters: [{ field: table.primaryKey!, op: 'oneOf', value: modal.rows.map((r) => r.id!).join('、') }] }); setTool(null) }
+          say(`已改好 ${done.length} 筆的${changed.map((f) => `「${f.name}」`).join('、')}${old.length ? `，現在只列出這 ${modal.rows.length.toLocaleString()} 筆` : config.filters.some((f) => changed.some((c) => c.name === f.field)) ? '。不再符合篩選的，已經不在這個畫面上' : ''}${missed.length ? `。${missed.slice(0, 3).map((t) => `「${t}」`).join('')}${missed.length > 3 ? `等 ${missed.length} 筆` : ''}剛被別人改過，沒有動` : ''}`)
           refresh()
         }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
