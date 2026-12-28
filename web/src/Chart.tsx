@@ -226,7 +226,9 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
       const s = series.length > 1 && !versus ? series[i] : undefined, { name, picks } = aim(slot, s), field = target(i)
       const said = `已把「${name}」的「${field.name}」改成 ${saying(field)(value)}`
       const page = await api.query(table.name, { match, filters, sorts: [], search: query.search, within: query.within, picks, offset: 0, limit: 2 }).catch(() => null)
-      if (page?.total === 1) await onEdit!(table, { update: [{ id: page.rows[0]!.id!, values: { [field.name]: value } }] }, said)
+      // 拖的時候看到的數字和現在的不同，就是同事剛改過。
+      const now = page?.rows[0]?.values[field.name] ?? null, shown = slot.values[i] ?? null, same = now === null || shown === null ? now === shown : Number(now) === shown
+      if (page?.total === 1) await onEdit!(table, { update: [{ id: page.rows[0]!.id!, values: { [field.name]: value }, expect: { [field.name]: same ? now : shown } }] }, said)
       else if (page?.total === 0 && single) await onEdit!(table, { insert: { [by.name]: slot.key, [field.name]: value, ...(s && { [chart.split!]: s.key! }) } }, `${said}，表格裡也多了這一筆`)
       else pick(slot, s)
     },

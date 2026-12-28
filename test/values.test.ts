@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { guessKind, normalizeCell, parseCsvLines } from '../shared/csv.ts'
 import { readDate, readMark, readNumber } from '../shared/values.ts'
 import { tidyValues } from '../shared/tidy.ts'
-import { addYears, yearIn } from '../shared/years.ts'
+import { addYears, isPast, yearIn } from '../shared/years.ts'
 
 test('日期：民國、中文、英文、星期與上午下午', () => {
   for (const v of ['113/5/1', '113.05.01', '民國113年5月1日', '113年5月1日', '２０２４／５／１', '2024.5.1', '2024年5月1日', '2024/5/1 (三)', '2024/5/1 星期三', 'May 1, 2024', '1-May-2024', '5/1/2024', 'R.O.C. 113.5.1']) expect(readDate(v), v).toBe('2024-05-01')
@@ -63,6 +63,11 @@ test('沒寫年份的日期：星期幾、標題寫的年份、離今天最近�
   expect(addYears(['3/1'], { today: new Date('2026-06-10') })!.years).toEqual([2026])
   expect(addYears(['12/20'], { today: new Date('2027-02-10') })!.years).toEqual([2026])
   expect(years(['12/30', '1/5'])).toMatchObject({ cells: ['2026/12/30', '2027/1/5'], years: [2026, 2027] })
+  // 已經買了的東西不會是明年買的。
+  const late = new Date('2026-12-28')
+  expect(addYears(['1/5'], { today: late })!.years).toEqual([2027])
+  expect(addYears(['11/20', '12/30', '1/5'], { today: late, past: isPast('購入日期') })!.cells).toEqual(['2025/11/20', '2025/12/30', '2026/1/5'])
+  expect(['驗收日', '到職日期', '預計購入日', '借出到期日', '會議日期'].map(isPast)).toEqual([true, true, false, false, false])
   expect(years(['9/6(六)', '9月7日（日）'])).toMatchObject({ cells: ['2025/9/6(六)', '2025年9月7日（日）'], sure: true })
   expect(years(['5/4', '5/5'], yearIn(['113 年 5 月班表'])!)!.cells).toEqual(['2024/5/4', '2024/5/5'])
   // 分數、第幾箱、有年份的都不動。
@@ -70,5 +75,5 @@ test('沒寫年份的日期：星期幾、標題寫的年份、離今天最近�
   expect(yearIn(['115 學年度'])).toBeNull()
   // 名稱不是某一天時不補；生日也不補。
   const tidied = (name: string) => tidyValues({ header: [name], rows: [['3/5'], ['3/6']] }, { today }).rows[0]![0]
-  expect([tidied('借出日'), tidied('回覆交期'), tidied('生日'), tidied('進度')]).toEqual(['2027/3/5', '2027/3/5', '3/5', '3/5'])
+  expect([tidied('借出日'), tidied('回覆交期'), tidied('生日'), tidied('進度')]).toEqual(['2026/3/5', '2027/3/5', '3/5', '3/5'])
 })
