@@ -2551,7 +2551,7 @@ test('耗材庫存：從「耗材」新增欄位也能直接加總還沒連起�
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('耗材', { exact: true }).click()
     await page.getByRole('button', { name: '＋ 新增欄位' }).click()
-    await page.getByLabel('類型').selectOption('自動計算（數量 × 單價、相差幾天…）')
+    await page.getByLabel('類型').selectOption('自動計算（相加減、數量 × 單價、相差幾天…）')
     await page.getByRole('button', { name: '要加總「進出紀錄」的內容，按這裡' }).click()
     await page.getByText('48 筆都對得到').waitFor()
     expect(await page.getByLabel('名稱', { exact: true }).inputValue()).toBe('剩下的數量')
@@ -3651,6 +3651,35 @@ test('同事同時在做：號碼不重複、合併前先看新的內容、交�
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tally-twice.png` })
     expect(await page.getByRole('button', { name: /^新增 \d/ }).count()).toBe(0)
     await page.getByText('1 個不在這張表').waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('預算：花掉的一筆一筆記在另一張，一按就算出還剩多少，打開看得到是哪幾筆加起來的', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const zone = { check: false, timeZone: 'Asia/Taipei' }
+  await world.call('POST', '/import', { ...zone, name: '年度預算', fields: ['科目', '預算'], kinds: ['text', 'number'], rows: [['印刷', '45000'], ['差旅', '9000']] })
+  await world.call('POST', '/import', { ...zone, name: '請款', fields: ['說明', '日期', '科目', '金額'], kinds: ['text', 'date', 'text', 'number'], rows: [['名片', '2026/3/1', '印刷', '1200'], ['型錄', '2026/5/2', '印刷', '30000'], ['高鐵', '2026/5/3', '差旅', '9800']] })
+  await world.call('POST', '/tables/請款/fields/科目/connect', { to: '年度預算', add: true, acceptLoss: 0 })
+  await world.call('PUT', '/tables/年度預算/rollups', { name: '請款金額', rollup: { table: '請款', link: '科目', total: { op: 'sum', field: '金額' } } })
+  const page = await world.open(browser)
+  const column = async (name: string) => { const at = await page.getByRole('columnheader').evaluateAll((all, n) => all.findIndex((h) => h.textContent!.includes(n)), name); return page.locator('.grid tbody tr[data-id]').evaluateAll((all, i) => all.map((r) => r.children[i]!.textContent), at) }
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('年度預算', { exact: true }).click()
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    await page.getByLabel('名稱').fill('剩下')
+    await page.getByText('＝ 預算 − 請款金額').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-left.png` })
+    await page.locator('dialog').getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '算出還剩多少（預算 − 請款金額）' }).click()
+    await expect.poll(() => column('還剩多少')).toEqual(['13,800', '-800'])
+    await page.locator('.grid tbody tr', { hasText: '印刷' }).getByText('打開').click()
+    const list = page.locator('.panel .backlinks.sums li')
+    await expect.poll(() => list.allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, ' ')))).toEqual(['2026/05/02 型錄 30,000', '2026/03/01 名片 1,200'])
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sums.png` })
   } finally {
     await page.context().close()
     await world.close()

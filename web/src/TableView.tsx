@@ -750,9 +750,9 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     else if (action.type === 'check') setModal({ type: 'check' })
     else if (action.type === 'newForm') setModal({ type: 'newForm' })
     else if (action.type === 'amount') {
-      addAmount(api, table, action.amount, '金額').then(async () => {
+      addAmount(api, table, action.amount, action.amount.name).then(async () => {
         await reload()
-        say(`已經加上「金額」，每一筆都算好了${action.amount.from ? `。「${action.amount.from.table}」的「${action.amount.from.field}」改了，這裡會跟著變` : ''}`, false)
+        say(`已經加上「${action.amount.name}」，每一筆都算好了${action.amount.from ? `。「${action.amount.from.table}」的「${action.amount.from.field}」改了，這裡會跟著變` : ''}`, false)
       }, fail)
     } else onInvite?.()
   }

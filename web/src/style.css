@@ -1013,6 +1013,8 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .usage small { display: flex; gap: 10px; align-items: center; }
 @media (max-width: 760px) { .welcome { padding: 20px 16px; } .welcome dl > div { grid-template-columns: 112px 1fr; } }
 .backlinks a { color: inherit; }
+.backlinks.sums { display: grid; gap: 0; }
+.backlinks.sums li:not(.hint) { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; padding: 5px 2px; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
 .jump { font-size: 13px; color: var(--muted); }
 .record-field h3 .link { margin-left: 8px; font-size: 13px; }
 .date-input .today { position: absolute; right: 34px; top: 50%; bottom: auto; transform: translateY(-50%); }

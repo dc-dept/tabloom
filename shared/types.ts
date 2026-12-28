@@ -549,7 +549,8 @@ export interface Narrowing {
   choices: { text: string; count: number; filters: Filter[] }[]
 }
 
-export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
+/** 這一筆有加總對方的欄位時，sums 是加總的欄位與日期，每一筆的 values 就是那兩格，看得出合計怎麼來的。 */
+export interface Backlink { table: string; field: string; total: number; sums?: { amount: string; day?: string }; rows: { id: string; label: string | null; values?: Record<string, CellValue> }[] }
 
 /** 好幾筆各有幾筆連過來，和每張表一共幾筆（不重複算）。 */
 export interface LinkCounts { each: number[]; tables: { table: string; total: number }[] }

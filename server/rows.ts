@@ -906,12 +906,16 @@ export async function backlinks(db: Db, cat: Catalog, table: Table, id: string):
   for (const { table: source, field } of cat.incomingLinks(table.name)) {
     // 攤開的欄位已經顯示在這一筆裡面。
     if (!source.primaryKey || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
-    const { rows } = await db.query<{ id: string; label: string | null; total: string }>(
-      `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total
+    const added = table.fields.find((f) => f.rollup?.table === source.name && f.rollup.link === field.name && f.rollup.total?.op === 'sum')?.rollup?.total?.field
+    const amount = source.fields.find((f) => f.name === added), day = source.fields.find((f) => f.kind === 'date')
+    const cells = amount ? [amount, ...(day ? [day] : [])] : []
+    const { rows } = await db.query<{ id: string; label: string | null; total: string } & Record<string, CellValue>>(
+      `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total${cells.map((f, i) => `, ${valueExpr(cat, source, f, 'l')}::text as v${i}`).join('')}
          from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} desc limit 20`, [id])
     result.push({
       table: source.name, field: field.name, total: Number(rows[0]?.total ?? 0),
-      rows: rows.map((r) => ({ id: r.id, label: r.label })),
+      ...(amount && { sums: { amount: amount.name, ...(day && { day: day.name }) } }),
+      rows: rows.map((r) => ({ id: r.id, label: r.label, ...(cells.length && { values: Object.fromEntries(cells.map((f, i) => [f.name, r[`v${i}`] ?? null])) }) })),
     })
   }
   return result

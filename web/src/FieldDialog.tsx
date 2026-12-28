@@ -4,7 +4,7 @@ import { FillChoice, HowMany } from './Advice.tsx'
 import { clock, useApi } from './api.ts'
 import { nextColumns, periodOf, placeIn, spreadsOf } from '../../shared/spread.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
-import { addAmount, AMOUNT_NAME, amountOf } from './amount.ts'
+import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver } from './amount.ts'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
@@ -79,10 +79,11 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const together = beside && (apart === null ? !!placed : !apart) ? beside : null
   // 單價記在別張表時，帶出來和計算一次做完。
   const priced = field ? null : amountOf(table, tables)
+  const spare = field ? null : leftOver(table)
   const [mine, setMine] = useState(false)
-  const guessed = named ? 'lookup' : counts ? 'rollup' : AMOUNT_NAME.test(name.trim()) && (priced || operands.filter((f) => f.kind === 'number').length > 1) ? 'formula' : listed ? 'link' : kindFromName(name.trim())
+  const guessed = named ? 'lookup' : spare && LEFT_NAME.test(name.trim()) ? 'formula' : counts ? 'rollup' : AMOUNT_NAME.test(name.trim()) && (priced || operands.filter((f) => f.kind === 'number').length > 1) ? 'formula' : listed ? 'link' : kindFromName(name.trim())
   const kind = chosen ?? guessed
-  const whole = kind === 'formula' && !mine && priced?.from ? priced : null
+  const whole = kind !== 'formula' || mine ? null : spare && !AMOUNT_NAME.test(name.trim()) ? spare : priced?.from ? priced : null
   const [formula, setFormula] = useState<Formula | null>(() => field?.formula ?? (operands.length ? guessFormula(operands) : null))
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
   // 打字的欄位改成連結時，用名稱對應到已經有的表。
@@ -249,7 +250,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
             ))}
             {(!field || field.rollup) && sources.map((from, i) => <option key={i} value={`rollup:${i}`}>統計「{from.table}」（{sources.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」，` : ''}有幾筆、合計多少）</option>)}
             {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}
-            {(field?.formula || (!field && (formula || priced))) && <option value="formula">自動計算（數量 × 單價、相差幾天…）</option>}
+            {(field?.formula || (!field && (formula || priced))) && <option value="formula">自動計算（相加減、數量 × 單價、相差幾天…）</option>}
           </select>
         </label>}
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (
@@ -265,8 +266,8 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         {joining && !together && kind === 'rollup' && <p className={`notice ${blocked ? 'warn' : ''}`} role="status">{!join ? '正在比對…' : blocked ? `「${joining.table}」的「${joining.link}」有 ${(join.missing.rows + join.ambiguous.rows).toLocaleString()} 筆對不到這裡的資料。請先打開「${joining.table}」，把「${joining.link}」改成從「${table.name}」挑選。`
           : `「${joining.table}」的「${joining.link}」會改成從這張表挑選，才知道要算到哪一筆。${join.missing.rows ? `這裡還沒有的 ${join.missing.values.toLocaleString()} 種會一起加進來。` : `${join.found.toLocaleString()} 筆都對得到。`}`}</p>}
         {whole && !together && (
-          <div className="notice" role="status"><strong>＝ {whole.by} × {whole.price}</strong>
-            <div className="hint">「{whole.price}」從「{whole.from!.table}」帶過來，也會多一欄。以後那裡改了價格，這裡會跟著變。</div>
+          <div className="notice" role="status"><strong>＝ {whole.by} {whole.op === '-' ? '−' : '×'} {whole.price}</strong>
+            <div className="hint">{whole.from ? `「${whole.price}」從「${whole.from.table}」帶過來，也會多一欄。以後那裡改了價格，這裡會跟著變。` : '每一筆自動算好，內容改了就跟著變。'}</div>
             {formula && <button type="button" className="link" onClick={() => setMine(true)}>不是，我要自己選怎麼算</button>}</div>
         )}
         {kind === 'formula' && !together && !whole && sources[0] && <p className="hint">這裡用同一筆的欄位來算。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>要加總「{sources[0].table}」的內容，按這裡</button></p>}

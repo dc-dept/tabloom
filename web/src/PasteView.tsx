@@ -352,7 +352,10 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const keys = [...rules, ...fields.filter((f) => canMatch(f) && f.kind !== 'longtext').map((f) => [f.name])]
   const asking = count('ask')
   const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`, drop && gone.length > 0 && `刪除 ${gone.length.toLocaleString()} 筆`].filter(Boolean).join('、')
-  const edited = fields.flatMap((f, c) => { const n = plans.filter((p) => p.state === 'update' && p.changes.includes(c)).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
+  const touching = (c: number) => plans.filter((p) => p.state === 'update' && p.changes.includes(c))
+  const edited = fields.flatMap((f, c) => { const n = touching(c).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
+  /** 最怕的是原本的內容被蓋掉，所以和補上空白的分開說。 */
+  const [over, filling] = [true, false].map((covers) => fields.flatMap((f, c) => { const n = touching(c).filter((p) => { const was = p.target!.values[f.name]; return (was !== null && was !== undefined && was !== '' && was !== false) === covers }).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })) as [string[], string[]]
   const same = plans.filter((p) => p.state === 'same').length
   const moving = only ?? (plans.length > 10 && same * 2 > plans.length && same < plans.length)
   const visible = plans.flatMap((p, i) => (moving && p.state === 'same' ? [] : [i]))
@@ -424,7 +427,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
           <label className="notice toggle"><input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} />
             <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{gone.slice(0, 8).map((r) => rowTitle(table.labelField, r) + (ready!.key[0] && ready!.key[0] !== table.labelField ? `（${display(table.fields.find((f) => f.name === ready!.key[0])!, r)}）` : '')).join('、')}{gone.length > 8 && ' 等'}。勾選就一起刪除，刪除後可以復原。</span></label>
         )}
-        {edited.length > 0 && <p className="hint">修改的內容：{edited.join('、')}。</p>}
+        {edited.length > 0 && <p className="hint">{over.length ? <>會換掉原本的內容：<strong>{over.join('、')}</strong>。</> : '原本填好的內容都不會被換掉。'}{filling.length > 0 && `補上原本空白的：${filling.join('、')}。`}</p>}
         {ready && plans.length > 10 && same > 0 && same < plans.length && <label className="toggle"><input type="checkbox" checked={moving} onChange={(e) => setMoving(e.target.checked)} />只看有變動的（{(plans.length - same).toLocaleString()} 筆）</label>}
         {ready && (
           <div className="paste-table">
