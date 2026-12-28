@@ -9,6 +9,9 @@ import { dropRole } from '../server/roles.ts'
 // 每次都會清空這個資料庫，不要指向有資料的資料庫。
 const URL_ = process.env.UX_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_ux'
 
+/** 資料很多的範本，由 ux/big.ts 建立。 */
+export const TEMPLATE = `${new URL(URL_).pathname.slice(1).replace(/\d+$/, '')}_big`
+
 // 用像正式站的網址，畫面才和同事實際看到的一樣；localhost 會多出只給試用環境看的提醒。
 export const HOST = 'data.tabloom.example'
 export const launch = () => chromium.launch({
@@ -18,25 +21,45 @@ export const launch = () => chromium.launch({
   args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=*.tabloom.example`],
 })
 
+async function copyTemplate() {
+  const name = new URL(URL_).pathname.slice(1)
+  const admin = createPool({ connectionString: Object.assign(new URL(URL_), { pathname: '/postgres' }).href })
+  try {
+    const { rows } = await admin.query('select from pg_database where datname = $1', [TEMPLATE])
+    if (!rows.length) throw new Error(`先用 node ux/big.ts 建立資料很多的範本「${TEMPLATE}」。`)
+    await admin.query(`drop database if exists "${name}" with (force)`)
+    await admin.query(`create database "${name}" template "${TEMPLATE}"`)
+  } finally { await admin.end() }
+}
+
 /** 全新的 tabloom：一位剛登入的使用者與示範資料庫。 */
 /** 送到 Teams 的訊息；測試時不會真的送出。 */
 export const sent: string[] = []
 
-export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppOptions, 'oidc'> = {}) {
+export async function newWorld({ port = 0, oidc, demo = true, big = false }: { port?: number; demo?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc'> = {}) {
+  if (big) await copyTemplate()
   const pool = createPool({ connectionString: URL_ })
-  await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
+  if (!big) await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
   const url = `http://${HOST}:${port || 3000}`
   const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
-  const { token } = await auth.acceptInvite(await auth.invite('me@example.com', true), 'ux-password-1')
+  if (!big) await auth.acceptInvite(await auth.invite('me@example.com', true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
-  await addDemo(tabloom, url, URL_, me!.id)
+  const { token } = await auth.startSession(me!.id)
+  if (big) await pool.query('update tabloom.databases set database = current_database()')
+  else if (demo) await addDemo(tabloom, url, URL_, me!.id)
+  else {
+    const to = new URL(URL_)
+    const res = await app.inject({ method: 'POST', url: '/api/databases', headers: { host: `${HOST}:3000`, cookie: `tabloom_session=${token}` },
+      payload: { name: '公司資料', host: to.hostname, port: Number(to.port || 5432), database: to.pathname.slice(1), schema: 'public', ssl: 'disable', username: to.username, password: to.password } })
+    if (res.statusCode >= 400) throw new Error(res.body)
+  }
   await app.listen({ port, host: '127.0.0.1' })
   const origin = `http://${HOST}:${(app.server.address() as AddressInfo).port}`
 
-  const call = async (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => {
+  const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, /** 用金鑰從外面呼叫，像 AI 助理一樣。 */ key?: string) => {
     const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
-    const res = await app.inject({ method, url: encodeURI(`/api/databases/${d!.id}${path}`), payload, headers: { host: `${HOST}:3000`, cookie: `tabloom_session=${token}` } })
+    const res = await app.inject({ method, url: encodeURI(key ? `/api/v1${path}` : `/api/databases/${d!.id}${path}`), payload, headers: { host: `${HOST}:3000`, ...(key ? { authorization: `Bearer ${key}` } : { cookie: `tabloom_session=${token}` }) } })
     if (res.statusCode >= 400) throw new Error(res.body)
     return res.json()
   }
@@ -76,11 +99,13 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     })
     if (!first) await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
     const page = await context.newPage()
+    // 畫面自己壞掉時整頁空白，把原因留在測試紀錄裡。
+    page.on('pageerror', (e) => console.error(e.stack))
     await page.goto(origin)
     await page.locator('.grid, .cards, .welcome').waitFor()
     return page
   }
-  return { pool, origin, call, open, close: async () => {
+  return { pool, origin, url: URL_, call, open, close: async () => {
     // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
     for (const c of contexts) await c.close().catch(() => {})
     await dropMembers(); await app.close(); await pool.end()

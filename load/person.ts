@@ -1,4 +1,4 @@
-import { type Browser, canEdit, DEPARTMENTS, isLimited, KINDS, PLACES, ROWS, STATES } from './world.ts'
+import { type Browser, canEdit, DEPARTMENTS, isLimited, KINDS, PLACES, ROWS, STAFF, staffName, STATES } from './world.ts'
 
 /** 一位正在使用的同事，以及他在畫面上會做的事；每件事送出的請求和瀏覽器一樣。 */
 export interface Person {
@@ -57,6 +57,17 @@ export const ACTIONS: Record<string, { weight: number; edits?: boolean; slow?: b
     const word = pick([...KINDS, 'Alpha', 'granite', `EQ0${Math.floor(Math.random() * 1000)}`, '轉接頭', '陳雅'])
     const page = await query(p, { search: word })
     expect(page.rows.length > 0 || p.limited || word.startsWith('EQ') || word === '陳雅', `找不到「${word}」`)
+  } },
+  找所有表格: { weight: 6, run: async (p) => {
+    const { how } = await p.browser.send('POST', `/databases/${p.db}/find`, { text: pick([staffName(Math.floor(Math.random() * STAFF)), `EQ0${Math.floor(Math.random() * 10_000)}`, `Alpha ${pick(KINDS)}`]) })
+    expect(!!how, '找所有表格')
+  } },
+  找打錯的字: { weight: 1, run: (p) => p.browser.send('POST', `/databases/${p.db}/find`, { text: pick(['陣雅婷', '示波氣', '林之明 投影']) }) },
+  縮小的建議: { weight: 10, run: (p) => p.browser.send('POST', `${table(p)}/narrow`, { match: 'all', filters: [], search: pick(KINDS), clock: clock() }) },
+  釘選與最近看過: { weight: 6, run: (p) => p.browser.send('POST', `/databases/${p.db}/shelf`, { recent: p.rows.slice(0, 12).map(({ id }) => ({ table: '設備', row: id })) }) },
+  要處理的: { weight: 1, edits: true, slow: true, run: async (p) => {
+    await p.browser.send('GET', `/databases/${p.db}/news`)
+    for (const name of ['設備', '人員', '部門', '借用']) await p.browser.send('POST', `${table(p, name)}/suspects`, {})
   } },
   搜尋兩個詞: { weight: 6, run: (p) => query(p, { search: `${pick(KINDS)} ${pick(DEPARTMENTS)}` }) },
   搜尋不存在的: { weight: 2, run: async (p) => expect((await query(p, { search: '不存在的東西' })).total === 0, '不應該找到') },

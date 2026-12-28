@@ -1,10 +1,10 @@
-import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, type Field, type FieldKind, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
+import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
-import { ENDS, isMoney, PICTURES, STARTS, WHO } from './names.ts'
+import { ENDS, isMoney, lowOf, PICTURES, STARTS, WHO } from './names.ts'
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
-  | { type: 'remind'; date: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string }
+  | { type: 'remind'; date?: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string }
   | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' }
 
 /** 維護這份資料之後能得到的一件事。 */
@@ -43,18 +43,21 @@ export function gainsOf(table: Table, owner: boolean): Gain[] {
   const { fields, views, can } = table
   const has = (kind: ViewKind) => views.some((v) => v.kind === kind)
   // 生日、到職日這類已經過去的日期，提醒快到期沒有意義。
-  const due = fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && DUE.test(f.name) && !/實際|已/.test(f.name))
-  const day = due ?? fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !/生日|到職|建立|購買/.test(f.name))
+  const due = fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f) && DUE.test(f.name) && !/實際|已/.test(f.name))
+  // 統計其他表格得到的日期（例如最近一次借出）不能改，也和這一筆自己的日期無關。
+  const day = due ?? fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f) && !/生日|到職|建立|購買/.test(f.name))
   const status = fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name))
-  const dates = fields.filter((f) => f.kind === 'date' || f.kind === 'datetime'), money = fields.find((f) => isMoney(f) && !f.primaryKey)
+  const dates = fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f)), money = fields.find((f) => isMoney(f) && !f.primaryKey)
   const start = dates.find((f) => STARTS.test(f.name)), who = fields.find((f) => ['person', 'select', 'link'].includes(f.kind) && WHO.test(f.name))
-  const last = start && dates.find((f) => f !== start && ENDS.test(f.name)), spans = !!last
+  const last = start && dates.find((f) => f !== start && ENDS.test(f.name) && !/保固|保養|校驗|合約|證/.test(f.name.replace(start.name, ''))), spans = !!last
   const picture = fields.find((f) => (f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name))
   const sort = pick(fields.filter((f) => f.kind === 'select' || (f.kind === 'text' && /類別|部門|分類|單位|地點/.test(f.name))), /類別|部門|分類/)
   const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && (CODE_NAME.test(f.name) || /^e-?mail$|信箱/i.test(f.name)) && !/電話|手機|分機/.test(f.name)
     && !table.rules.some((r) => r.kind === 'unique' && r.fields.includes(f.name)))
+  const low = lowOf(fields)
   return ([
     canKeep(table) && !table.check && LOOKED_UP.test(table.name) && { text: '讓大家看得出內容是最新的', why: '約定多久確認一次，來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」', action: { type: 'check' } },
+    low && !views.some((v) => v.config.remind) && { text: `低於「${low.floor[0]!.name}」時提醒我`, why: '設定一次，之後打開 tabloom 就看到哪些該補了，不用自己一個一個比。', field: low.floor[0]!.name, action: { type: 'remind' } },
     due && !views.some((v) => v.config.remind) && { text: `「${due.name}」快到時提醒我`, why: '設定一次，之後打開 tabloom 就看到有幾筆快到了，不用自己記。', field: due.name, action: { type: 'remind', date: due.name } },
     money && dates.length > 0 && !has('overview') && { text: '每個月的報告不用重做', why: `「${money.name}」的加總、每個月的圖和清單放在同一頁，設定一次，之後打開就是最新的，可以直接列印。`, field: money.name, action: { type: 'layout', kind: 'overview' } },
     spans && !has('timeline') && { text: who ? `看「${who.name}」的時間有沒有撞在一起` : '看每件事從哪天到哪天', why: '從開始到結束畫成橫條，重疊的會標出來，拖曳就能改日期。', field: start.name, action: { type: 'layout', kind: 'timeline', by: start.name } },
@@ -64,7 +67,7 @@ export function gainsOf(table: Table, owner: boolean): Gain[] {
     day && !has('calendar') && { text: last ? `用日曆看「${start.name}」到「${last.name}」` : `用日曆看「${day.name}」`, why: '哪一天有哪些事一眼看完，拖曳就能改日期。', field: (last ? start : day).name, action: { type: 'layout', kind: 'calendar', by: (last ? start : day).name } },
     sort && canGroup(sort.kind) && { text: `看每個「${sort.name}」有幾筆`, why: '不必寫公式，也不必另外做統計表。', field: sort.name, action: { type: 'group', field: sort.name } },
     code && { text: `同一個「${code.name}」不會登記兩次`, why: '重複時當場擋下，不用事後對帳。', field: code.name, action: { type: 'rules', field: code } },
-    canKeep(table) && !table.ask && fields.some(canBeAsked) && /名冊|名單|通訊錄|分機|同仁|員工|人員/.test(table.name) && { text: '請每個人確認自己的資料', why: '每個人只看到自己那一筆，按「都對」或說哪裡要改，你不用一個一個問。', action: { type: 'askPeople' } },
+    canKeep(table) && !table.ask && fields.some(canBeAsked) && /名冊|名單|通訊錄|分機|同仁|員工|人員/.test(table.name) && { text: '請每個人確認自己的資料', why: '每個人先看到自己那一筆，按「都對」或說哪裡要改，你不用一個一個問。', action: { type: 'askPeople' } },
     canKeep(table) && !table.check && !LOOKED_UP.test(table.name) && { text: '讓大家看得出內容是最新的', why: '約定多久確認一次，來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」', action: { type: 'check' } },
     can.insert && !has('form') && { text: '請同事自己填', why: '變成一頁表單，傳連結給同事，你不用再代打。', action: { type: 'newForm' } },
     owner && { text: '讓同事自己查', why: '邀請同事後，大家看的都是最新的這一份，不必再寄檔案、回答同樣的問題。', action: { type: 'invite' } },

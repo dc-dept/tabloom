@@ -21,8 +21,12 @@ export interface Task {
   first?: boolean
   /** 用手機大小的畫面。 */
   phone?: boolean
+  /** 在二十張表、最多十萬筆的資料裡做，見 ux/big.ts。 */
+  big?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>, db: pg.Pool) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, key?: string) => Promise<any>, db: pg.Pool) => Promise<void>
+  /** 試用者另外用的 AI 助理：收到一句話，用貼給它的設定去做，回傳它說的話。 */
+  assistant?: (message: string, call: Parameters<NonNullable<Task['before']>>[0]) => Promise<string>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
@@ -56,6 +60,13 @@ const borrowing: Task['before'] = async (call) => {
 const repairs = ['日期,地點,問題,廠商,廠商電話,廠商窗口', '2026/11/02,三樓,卡紙,快修影印,02-2111-2222,林先生', '2026/11/05,一樓,冷氣不冷,涼風冷氣,02-2333-4444,陳小姐',
   '2026/11/12,三樓,印不清楚,快修影印,02-2111-2222,林先生', '2026/11/20,二樓,燈不亮,明亮水電,02-2555-6666,王先生', '2026/12/01,四樓,漏水,明亮水電,02-2555-6666,王先生',
   '2026/12/03,二樓,卡紙,快修影印,02-2111-2222,林先生', '2026/12/08,三樓,冷氣滴水,涼風冷氣,02-2333-4444,陳小姐', '2026/12/15,一樓,不能掃描,快修影印,02-2111-2222,林先生'].join('\n')
+/** 每個月各一欄的費用表；三月還沒收齊。 */
+const monthly: Task['before'] = async (call) => {
+  await call('POST', '/import', { name: '2026 部門費用', fields: ['部門', '窗口', '1月', '2月', '3月', '合計'], kinds: ['text', 'text', 'number', 'number', 'number', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [
+    ['業務部', '林小安', '12000', '11500', '13200', '36700'], ['客服部', '陳大文', '8000', '0', '7600', '15600'], ['研發部', '張雅婷', '20500', '19800', '22000', '62300'],
+    ['人資部', '吳佳穎', '5200', '6100', '', '11300'], ['資訊部', '周書豪', '9400', '8700', '', '18100'],
+  ] })
+}
 const pgName = (s: string) => `"${s.replaceAll('"', '""')}"`
 const columnNames = async (db: pg.Pool, table: string) =>
   (await db.query<{ name: string }>(`select column_name as name from information_schema.columns where table_schema = 'public' and table_name = $1`, [table])).rows.map((r) => r.name)
@@ -488,6 +499,32 @@ export const TASKS: Task[] = [
       const seen = (await db.query<{ name: string }>(`select relname as name from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and has_table_privilege($1::name, oid, 'select') order by 1`, [rows[0]!.username])).rows.map((r) => r.name)
       const others = (await one<{ n: number }>(db, 'select count(*)::int as n from tabloom.accounts'))!.n
       return unless(!others, '多給了看得到全部表格的帳號') ?? unless(seen.join() === '客戶', `看得到的表格是：${seen.join('、')}`) ?? unless(/tabloom_[\w-]{43}/.test(answer), '沒有說出金鑰')
+    },
+  },
+  {
+    id: '讓 AI 幫忙改',
+    goal: '你自己用的 AI 助理，想讓它幫你在「客戶」這張表加資料、改聯絡人。專案和工作的內容不要讓它碰到，也不需要它建新的表。先試用一個月。準備好，把要交給 AI 助理的內容複製起來。做完時把複製到的內容寫在 done 後面。',
+    limit: 9,
+    async check(db, { answer }) {
+      const { rows } = await db.query<{ tables: string[]; can_write: boolean; can_create: boolean; days: number }>(`select array(select relname::text from pg_class where oid::bigint = any(k.tables)) as tables, can_write, can_create, round(extract(epoch from expires_at - created_at) / 86400)::int as days from tabloom.member_keys k`)
+      if (rows.length !== 1) return `開了 ${rows.length} 把個人金鑰`
+      const [k] = rows
+      return unless(k!.tables.join() === '客戶', `可以用的表格是：${k!.tables.join('、')}`) ?? unless(k!.can_write, '不能修改') ?? unless(!k!.can_create, '可以建表') ?? unless(k!.days === 30, `可以用 ${k!.days} 天`) ?? unless(/tabloom_me_[\w-]{43}/.test(answer), '沒有說出金鑰')
+    },
+  },
+  {
+    id: '同意 AI 的修改',
+    goal: '你請 AI 助理把 21 家新客戶加進「客戶」。它說已經送出，但要你同意才會寫進去。你只請它加客戶，其他的都不要讓它寫。請處理好。',
+    async before(call) {
+      const { token } = await call('POST', '/my-keys', { name: '我的助理', tables: ['客戶', '專案', '工作'], write: true, create: false, days: 30 })
+      const add = (table: string, name: string, field: string, value: string) => call('POST', `/tables/${table}/rows`, { rows: Array.from({ length: 21 }, (_, i) => ({ values: [{ field: '名稱', value: `${name} ${i + 1}` }, { field, value }] })) }, token)
+      await add('客戶', '新客戶', '產業', '零售')
+      await add('工作', '拜訪新客戶', '工時', '2')
+    },
+    limit: 5,
+    async check(db) {
+      const r = await one<{ customers: number; jobs: number; waiting: number }>(db, `select (select count(*)::int from "客戶" where "名稱" like '新客戶 %') as customers, (select count(*)::int from "工作" where "名稱" like '拜訪新客戶 %') as jobs, (select count(*)::int from tabloom.key_changes where state = 'waiting') as waiting`)
+      return unless(r!.customers === 21, `加進了 ${r!.customers} 家客戶`) ?? unless(!r!.jobs, '讓它寫了別的') ?? unless(!r!.waiting, '還有沒處理的')
     },
   },
   {
@@ -1174,6 +1211,36 @@ export const TASKS: Task[] = [
       const r = await one<{ row: string; name: string }>(db, `select row_to_json(m)::text as row, v."名稱" as name from public."維修紀錄" m join public."廠商名單" v on v.id = m."${link.column}"`)
       if (r?.name !== '順發水電') return '第一筆的廠商不對'
       return unless(r.row.includes('漏水') && r.row.includes('2026-12-21'), '第一筆的內容不對')
+    },
+  },
+  {
+    id: '每月各一欄',
+    goal: '你負責維護「2026 部門費用」，每個月多一欄，各部門的人看著同一列填。現在主管想要一張圖，看每個月全公司一共花多少，之後每個月都要能看。請做出這張圖，但大家填的表要維持現在的樣子，一列一個部門。做好以後，把資訊部三月的費用 9,000 填進去，圖上的三月也要跟著變。',
+    limit: 14,
+    before: monthly,
+    async check(db) {
+      const rows = (await db.query<{ row: string }>(`select row_to_json(t)::text as row from public."2026 部門費用" t`)).rows
+      if (rows.length !== 5) return '部門的列數變了'
+      const cell = (await db.query<{ name: string }>(`select tablename as name from pg_tables where schemaname = 'public' and tablename <> '2026 部門費用'`)).rows
+      const stored = await Promise.all(cell.map((t) => one<{ n: string }>(db, `select count(*) as n from public.${pgName(t.name)} t where row_to_json(t)::text like '%2026-03%' and row_to_json(t)::text ~ '\\y9000\\y'`)))
+      if (!stored.some((s) => s?.n === '1')) return '資訊部三月的費用沒有存成一筆'
+      const { rows: charts } = await db.query<{ config: ViewConfig }>(`select config from tabloom.views where kind = 'chart'`)
+      return unless(charts.some(({ config }) => config.by === '月份' && config.chart?.total?.op === 'sum'), '沒有依月份加總的圖')
+    },
+  },
+  {
+    id: '填下一個月',
+    goal: '會計傳來各部門四月份的費用，順序和「2026 部門費用」一樣，你已經複製好了（只有數字，沒有標題）。請把四月的費用記進「2026 部門費用」，每個部門的合計也要對。',
+    clipboard: '12,500\n8,300\n21,000\n6,400\n9,900',
+    limit: 6,
+    before: async (call) => {
+      await monthly!(call, undefined as never)
+      const [{ spread: { columns, dated, by, values, name } }] = await call('GET', '/tables/2026 部門費用/advice')
+      await call('POST', '/tables/2026 部門費用/spread', { columns, dated, by, values, name })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ v: string }>(`select "金額"::text as v from public."2026 部門費用明細" where "月份" = '2026-04-01' order by "部門"`)
+      return unless(rows.map((r) => r.v).join() === '12500,8300,21000,6400,9900', '四月的費用不對')
     },
   },
   {

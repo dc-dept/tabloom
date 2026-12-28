@@ -57,7 +57,80 @@ const again = [7, 18, 33]
 const assets = [...single, ...again.map((i) => [single[i]![0]!, single[i]![1]!, '', '', single[i]![4]!])]
 const laptops = single.filter((_, i) => kindOf(i) === '筆電').length
 
+// ---- 10. 耗材庫存 ----
+const items = ['A4 影印紙', '原子筆', '碳粉匣', '電池', '便利貼', '資料夾', '衛生紙', '口罩'].map((n, i) => [n, ['箱', '盒', '支', '包'][i % 4]!, String([10, 12, 4, 20, 15, 30, 24, 8][i])])
+const start0 = [31, 25, 17, 22, 21, 80, 60, 16]
+const moves = [...items.map((x, i) => [day(1, 2), x[0]!, String(start0[i]), '']), ...Array.from({ length: 40 }, (_, i) => [day(1 + Math.floor(i / 4), 3 + (i * 7) % 24), items[(i * 3) % 8]![0]!, String(i % 9 === 8 ? 10 : -(1 + (i * 5) % 4)), people[i % 6]!])]
+const leftOf = (n: string) => moves.filter((m) => m[1] === n).reduce((a, m) => a + Number(m[2]), 0) - (n === '電池' ? 6 : 0)
+const short = items.filter((x) => leftOf(x[0]!) < Number(x[2])).map((x) => x[0]!)
+
+// ---- 11. 明年的報價 ----
+const quotes = Array.from({ length: 276 }, (_, i) => [`${['螺絲', '墊片', '接頭', '軟管', '束帶', '濾網'][i % 6]}-${String(1001 + i)}`, ['永昌五金', '佳美清潔'][i % 2]!, i % 46 === 8 ? '' : String(18 + (i * 37) % 460), i % 3 ? '2026-12-31' : '2027-01-31'])
+const dearer = (p: string) => (p ? String(Math.floor((Number(p) * 105 + 50) / 100)) : '')
+const asked = quotes[172]!
+
+// ---- 12. 明年的例行工作 ----
+const chores = Array.from({ length: 36 }, (_, i) => { const m = 1 + i % 12; return [`2026 ${['消防申報', '電梯年檢', '水塔清洗', '保險續保', '冷氣保養', '資安教育'][i % 6]} ${String(i + 1).padStart(2, '0')}`, ['王志明', '林雅婷', '黃怡君'][(i + Math.floor(i / 12)) % 3]!, day(m, 3 + (i * 5) % 24), m > 11 ? '' : day(m, 4 + (i * 5) % 24), m > 11 ? '未完成' : '已完成', String(2000 + (i * 700) % 9000)] })
+const spring = chores.filter((c) => c[2]! < '2026/04' || c[2]! < '2026-04').length
+
+// ---- 13. 同一家廠商登記了兩次 ----
+const firms = [['大同紙業', '', '02-25113579', '新北市樹林區中正路 12 號', '月結 30 天'], ...['永昌五金', '佳美清潔', '快印影像', '宏遠電料', '綠意盆栽', '安心保全', '晨光餐盒'].map((n, i) => [n, `${family[i]}${['先生', '小姐'][i % 2]}`, `02-2${String(6100000 + i * 13579)}`, `台北市${['中山', '大安', '信義'][i % 3]}區 ${i + 3} 號`, '']), ['大同紙業有限公司', '周小姐', '02-86001234', '', '發票抬頭要寫全名']]
+const orders = Array.from({ length: 30 }, (_, i) => [day(1 + (i * 5) % 12, 1 + (i * 7) % 27), firms[i % 3 === 0 ? (i % 2 ? 0 : 8) : 1 + i % 7]![0]!, ['影印紙', '清潔劑', '名片', '燈管'][i % 4]!, String(600 + (i * 1730) % 8200)])
+const paper = orders.filter((o) => o[1]!.startsWith('大同紙業'))
+
+// 收文登記：號碼一路編下來，上週忙，有五件只寫了內容沒編號。
+const letters = Array.from({ length: 58 }, (_, i) => [i < 53 ? `收-2026-${String(131 + i)}` : '', day(9 + Math.floor(i / 16), 1 + (i % 16) + (i % 16 > 7 ? 8 : 0)), ['市政府', '工業局', '環保局', '同業公會', '區公所'][i % 5]!, `${['檢查通知', '說明會', '調查表', '補助辦法'][i % 4]} ${String(i + 1).padStart(2, '0')}`, ['王志明', '林雅婷', '陳冠宇'][i % 3]!])
+
+// 年底整理：有幾家廠商整年都沒有採購過。
+const sellers = Array.from({ length: 34 }, (_, i) => [`${['永昌', '大同', '佳美', '宏遠', '晨光', '安心', '綠意', '快印'][i % 8]}${['五金', '紙業', '工程', '企業', '商行'][Math.floor(i / 8)]}`, `02-2${String(5100000 + i * 3571)}`, ['維修', '耗材', '服務'][i % 3]!, '往來中'])
+const quiet = [4, 11, 17, 23, 30]
+const bought = Array.from({ length: 96 }, (_, i) => { const active = sellers.filter((_, k) => !quiet.includes(k)); return [day(1 + (i * 5) % 12, 1 + (i * 7) % 27), active[(i * 7 + Math.floor(i / 29)) % active.length]![0]!, String(900 + (i * 2370) % 18000)] })
+const spentOn = (n: string) => bought.filter((b) => b[1] === n).reduce((a, b) => a + Number(b[2]), 0)
+const biggest = sellers.map((s) => s[0]!).sort((a, b) => spentOn(b) - spentOn(a))[0]!
+
+/** 每樓 9 支滅火器；1 樓這個月已經看過 6 支，3 樓上個月有兩支還是別的狀態。 */
+const bottles = [1, 2, 3, 4].flatMap((floor) => ['樓梯口', '茶水間', '會議室', '影印室', '電梯旁', '機房', '走廊東側', '走廊西側', '逃生門'].map((place, i) =>
+  [`${floor}F-0${i + 1}`, `${floor} 樓`, place, floor === 3 && i === 1 ? '待確認' : floor === 2 && i === 6 ? '要更換' : '正常', floor === 1 && i < 6 ? '2026/12/07' : `2026/11/${10 + floor}`, '']))
+const third = bottles.filter((b) => b[1] === '3 樓')
+const unchecked = bottles.filter((b) => b[1] !== '3 樓' && b[4]!.startsWith('2026/11')).length
+
+/** 要交接的人負責的東西分在三張表；備註裡提到的名字是以前的紀錄，不能改。 */
+const keepers = ['林雅婷', '王志明', '陳冠宇', '張淑芬', '李建宏']
+const keep = (i: number) => keepers[(i * 7 + Math.floor(i / 5)) % 5]!
+const owned = {
+  設備保管: { fields: ['設備編號', '名稱', '保管人', '備註'], kinds: ['text', 'text', 'select', 'text'], rows: Array.from({ length: 46 }, (_, i) => [`EQ-${101 + i}`, ['筆電', '投影機', '螢幕', '相機'][i % 4]!, keep(i), i === 9 ? '2024 年由林雅婷驗收' : '']) },
+  合約追蹤: { fields: ['合約名稱', '承辦人', '到期日'], kinds: ['text', 'select', 'date'], rows: Array.from({ length: 23 }, (_, i) => [`${['影印機租賃', '清潔服務', '網路專線', '保全服務', '軟體授權'][i % 5]}合約 ${i + 1}`, keep(i + 3), `2027/${1 + (i % 12)}/15`]) },
+  公文追蹤: { fields: ['文號', '主旨', '承辦人', '狀態'], kinds: ['text', 'text', 'select', 'select'], rows: Array.from({ length: 38 }, (_, i) => [`文-${301 + i}`, ['消防檢查', '環保申報', '場地借用', '教育訓練'][i % 4]!, keep(i + 1), i % 3 ? '已結案' : '辦理中']) },
+  訪客登記: { fields: ['日期', '訪客', '事由'], kinds: ['date', 'text', 'text'], rows: Array.from({ length: 12 }, (_, i) => [`2026/12/${1 + i}`, `訪客 ${i + 1}`, i % 2 ? '開會' : '送貨']) },
+}
+const leaver = '林雅婷', heir = '陳冠宇'
+const handed = [...owned.設備保管.rows.filter((r) => r[2] === leaver), ...owned.合約追蹤.rows.filter((r) => r[1] === leaver), ...owned.公文追蹤.rows.filter((r) => r[2] === leaver && r[3] === '辦理中')].length
+
+/** 年底盤點：掃描器掃到的編號有的重複、有的是小寫，還有兩個清冊上沒有。 */
+const register = Array.from({ length: 64 }, (_, i) => [`FA-${1001 + i}`, ['筆記型電腦', '辦公椅', '投影機', '碎紙機'][i % 4]!, ['總務', '業務', '研發', '品保'][Math.floor(i / 3) % 4]!, `${1 + (i % 5)} 樓`])
+const lost = [6, 19, 20, 38, 57]
+const strays = ['FA-0977', 'FA-2003']
+const scanned = [...register.filter((_, i) => !lost.includes(i)).map((a, i) => (i % 11 === 3 ? a[0]!.toLowerCase() : a[0]!)), register[2]![0]!, register[30]![0]!, ...strays].map((_, i, all) => all[(i * 23) % all.length]!)
+
+/** 收回條：大家用手寫或在群組回覆，名字有打錯的、多寫幾個字的，還有兩位同名。 */
+const crew = Array.from({ length: 48 }, (_, i) => [`B${2001 + i}`, i === 9 || i === 30 ? '陳怡君' : `${'林王張李吳劉蔡楊'[i % 8]}${'雅家怡志美建淑俊'[Math.floor(i / 8) % 8]}${'婷豪文明玲宏芬傑慧'[(i * 5) % 9]}`, ['總務部', '業務部', '研發部', '品保部'][i % 4]!, i % 7 === 2 ? '未繳' : '已繳'])
+const absentees = [4, 11, 17, 26, 30, 35, 44]
+const typo = crew[20]![1]!, slip = crew[33]![1]!
+const replies = [...crew.flatMap((c, i) => (absentees.includes(i) ? [] : i === 20 ? [`${typo.slice(0, 2)}庭`] : i === 33 ? [`${slip}（已交紙本）`] : [c[1]!])), crew[2]![1]!, '廠商趙先生'].map((_, i, all) => all[(i * 17) % all.length]!)
+
 export const HARDER: Task[] = [
+  {
+    id: '難題：收回條',
+    goal: `「員工名冊」有 ${crew.length} 個人。今年的安全須知回條收得差不多了，你把交的人的名字一行一個打好，已經複製好了（有人名字打錯一個字，有人後面多寫了字）。(1) 讓名冊上每個人都看得出今年交了沒：交的寫「已繳」，沒交的寫「未繳」。「去年回條」那一欄是去年的，要留著。(2) 陳怡君有兩位，交的是${crew[9]![2]}那一位。(3) 下載還沒交的人，要拿去催。做完在 done 後面寫：幾個人沒交，還有名單上哪一個根本不是員工。`,
+    clipboard: replies.join('\n'),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '員工名冊', fields: ['工號', '姓名', '部門', '去年回條'], kinds: ['text', 'text', 'select', 'select'], rows: crew }) },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select * from public."員工名冊"`)
+      const wrong = crew.filter((c, i) => { const r = rows.find((x) => x['工號'] === c[0]); return !r || r['去年回條'] !== c[3] || !Object.entries(r).some(([n, v]) => n !== '去年回條' && v === (absentees.includes(i) ? '未繳' : '已繳')) })
+      return first(unless(!wrong.length, `有 ${wrong.length} 個人不對，例如 ${wrong.slice(0, 3).map((c) => `${c[0]}${c[1]}`).join('、')}`), unless(rows.length === crew.length, `名冊變成 ${rows.length} 人`), unless(s.downloads.length, '沒有下載'), unless(says(s.answer, absentees.length) && s.answer.includes('趙先生'), `${absentees.length} 個人沒交，廠商趙先生不是員工`))
+    },
+  },
   {
     id: '難題：每月更新名冊',
     goal: `你接手維護「員工名冊」。每個月人事都會給你一份最新名單，這個月的已經複製好了：有新人、有人換部門，有兩個人的分機漏填。(1) 把這份名單更新到「員工名冊」，同一個人不能變成兩筆，原本有的分機也不能不見。(2) ${left.join('和')}已經離職，從名冊拿掉。(3) 主管每個月都要看各部門幾個人，做一份之後打開就是最新的。(4) 下載一份最新的名冊，要寄給警衛室。做完在 done 後面寫下：業務部現在幾個人，以及這個月有幾個人換部門。`,
@@ -201,5 +274,161 @@ export const HARDER: Task[] = [
         unless(rowCount, '同一個編號還是可以登記兩次'), unless(says(s.answer, laptops), `筆電有 ${laptops} 台`))
     },
   },
+  {
+    id: '難題：耗材庫存',
+    goal: `你管辦公室的耗材。工具裡有兩張表：「耗材」寫每一種的單位和安全存量，「進出紀錄」每次進貨或領用寫一筆（進貨是正的、領用是負的）。(1) 讓「耗材」這張表直接看得到每一種現在剩多少，以後有人登記進出，數字要自己跟著變。(2) 今天林小安領了 6 個電池，登記下去。(3) 讓剩下的數量低於安全存量的，以後打開工具就會提醒你。做完在 done 後面寫：現在低於安全存量的是哪幾種。`,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '耗材', fields: ['品項', '單位', '安全存量'], kinds: ['text', 'select', 'number'], rows: items })
+      await call('POST', '/import', { ...zone, name: '進出紀錄', fields: ['日期', '品項', '數量', '領用人'], kinds: ['date', 'text', 'number', 'text'], rows: moves })
+    },
+    limit: 34,
+    check: async (db, s) => {
+      const t = await find(db, '日期', '數量', '領用人')
+      const today = t?.rows.filter((r) => r['日期']?.startsWith(now)) ?? []
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'rollup' and table_name = '耗材'`)
+      return first(unless(rowCount, '「耗材」沒有自動算出剩下多少'), unless(today.length === 1 && Number(today[0]!['數量']) === -6, '今天領的 6 個電池沒有登記對'),
+        unless((await views(db)).some((v) => v.config.remind && v.config.filters.some((f) => 'than' in f && (f.than as { field: string }).field === '安全存量')), '沒有設定低於安全存量的提醒'),
+        unless(short.every((n) => s.answer.includes(n)) && !items.some((x) => !short.includes(x[0]!) && s.answer.includes(x[0]!)), `低於安全存量的是：${short.join('、')}`))
+    },
+  },
+  {
+    id: '難題：明年的報價',
+    goal: `你管「報價單」，裡面有兩家廠商、兩百多個品項。(1) 永昌五金通知明年起全部漲 5%，把這家所有品項的單價改成新的價格，四捨五入到整數；還沒有報價的空白先不動。(2) 永昌五金的有效期限也都往後延一年。(3) 佳美清潔的一筆都不能動到。(4) 主管要看永昌五金漲價後的清單，下載一份給他。做完在 done 後面寫：「${asked[0]}」漲價後是多少錢。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '報價單', fields: ['品項', '廠商', '單價', '有效期限'], kinds: ['text', 'select', 'number', 'date'], rows: quotes }) },
+    limit: 32,
+    check: async (db, s) => {
+      const t = await find(db, '品項', '單價')
+      const wrong = quotes.filter((q) => {
+        const r = t?.rows.find((x) => x['品項'] === q[0]), ours = q[1] === '永昌五金'
+        return !r || Number(r['單價'] || 0) !== Number((ours ? dearer(q[2]!) : q[2]) || 0) || (r['單價'] || '') === '0' || !r['有效期限']?.startsWith(ours ? q[3]!.replace('2027', '2028').replace('2026', '2027') : q[3]!)
+      })
+      return first(unless(!wrong.length, `有 ${wrong.length} 筆不對，例如 ${wrong.slice(0, 3).map((q) => q[0]).join('、')}`), unless(s.downloads.length, '沒有下載'), unless(says(s.answer, Number(dearer(asked[2]!))), `漲價後是 ${dearer(asked[2]!)}`))
+    },
+  },
+  {
+    id: '難題：明年的例行工作',
+    goal: `你管「年度工作」，今年（2026）的 36 項每年都要再做一次。(1) 在同一張表裡排好明年的 36 項：項目名稱開頭的 2026 改成 2027，預定日期都晚一年，負責人和預算照舊。(2) 新的 36 項都還沒做，狀態是「未完成」，完成日期是空的。(3) 今年的紀錄要留著，一筆都不能變。(4) 王志明明年調走，明年原本由他負責的都改成「陳冠宇」。做完在 done 後面寫：明年 1 到 3 月有幾項。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '年度工作', fields: ['項目', '負責人', '預定日期', '完成日期', '狀態', '預算'], kinds: ['text', 'select', 'date', 'date', 'select', 'number'], rows: chores }) },
+    limit: 36,
+    check: async (db, s) => {
+      const t = await find(db, '項目', '預定日期')
+      const same = (want: string[]) => t?.rows.some((r) => r['項目'] === want[0] && r['負責人'] === want[1] && r['預定日期']?.startsWith(iso(want[2]!)) && (r['完成日期'] ?? '').slice(0, 10) === iso(want[3]!) && r['狀態'] === want[4] && Number(r['預算']) === Number(want[5]))
+      const old = chores.filter((c) => !same(c))
+      const made = chores.map((c) => [c[0]!.replace('2026', '2027'), c[1] === '王志明' ? '陳冠宇' : c[1]!, c[2]!.replace('2026', '2027'), '', '未完成', c[5]!])
+      const wrong = made.filter((c) => !same(c))
+      return first(unless(!old.length, `今年的 ${old.length} 筆變了，例如 ${old[0]?.[0]}`), unless(!wrong.length, `明年的 ${wrong.length} 筆不對，例如 ${wrong.slice(0, 3).map((c) => c[0]).join('、')}`), unless(t?.rows.length === 72, `一共 ${t?.rows.length} 筆，應該是 72 筆`), unless(says(s.answer, spring), `1 到 3 月有 ${spring} 項`))
+    },
+  },
+  {
+    id: '難題：廠商登記了兩次',
+    goal: `你管「廠商」和「採購」。「大同紙業」和「大同紙業有限公司」其實是同一家，被登記了兩次，採購也分散在兩邊。(1) 整理成只剩一筆，名稱用「大同紙業有限公司」，電話用新的 02-86001234，原本的聯絡人和地址都要留著。(2) 兩邊的採購都要歸到這一家，一筆都不能少。(3) 讓同一個廠商名稱以後不能再登記第二次。做完在 done 後面寫：這一家現在一共有幾筆採購。`,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '廠商', fields: ['廠商名稱', '聯絡人', '電話', '地址', '備註'], kinds: ['text', 'text', 'text', 'text', 'longtext'], rows: firms })
+      await call('POST', '/import', { ...zone, name: '採購', fields: ['日期', '廠商', '品項', '金額'], kinds: ['date', 'text', 'text', 'number'], rows: orders })
+      await call('POST', '/tables/採購/fields/廠商/connect', { to: '廠商' })
+    },
+    limit: 30,
+    check: async (db, s) => {
+      const { rows: all } = await db.query<Record<string, string>>(`select * from public."廠商"`)
+      const one = all.filter((r) => r['廠商名稱']!.startsWith('大同紙業'))
+      const { rows: [n] } = await db.query<{ n: number }>(`select count(*)::int as n from public."採購" c join public."廠商" v on v.id = c."廠商" where v."廠商名稱" = '大同紙業有限公司'`)
+      const { rowCount } = await db.query(`select from pg_index i join pg_class c on c.oid = i.indrelid where c.relname = '廠商' and i.indisunique and not i.indisprimary`)
+      return first(unless(one.length === 1 && all.length === firms.length - 1, `大同紙業有 ${one.length} 筆，廠商一共 ${all.length} 筆`), unless(one[0]?.['廠商名稱'] === '大同紙業有限公司' && one[0]?.['電話'] === '02-86001234' && one[0]?.['聯絡人'] === '周小姐' && !!one[0]?.['地址'], '名稱、電話、聯絡人或地址不對'),
+        unless(n?.n === paper.length, `歸到這一家的採購有 ${n?.n} 筆，應該是 ${paper.length} 筆`), unless(rowCount, '同樣的名稱還是可以登記兩次'), unless(says(s.answer, paper.length), `一共有 ${paper.length} 筆`))
+    },
+  },
+  {
+    id: '難題：收文登記',
+    goal: `你管「收文登記」，每件公文都有一個接著編的收文號。(1) 上週太忙，有幾件只登記了內容、沒有編號，照登記的先後接著編下去。(2) 今天（2026-12-28）又收到兩件：環保局的「廢棄物申報說明」，承辦人林雅婷；區公所的「道路施工通知」，承辦人王志明，也要編號登記進去。(3) 讓同一個收文號以後不能用兩次。做完在 done 後面寫：「道路施工通知」的收文號。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '收文登記', fields: ['收文號', '收文日期', '來文單位', '主旨', '承辦人'], kinds: ['text', 'date', 'select', 'text', 'select'], rows: letters }) },
+    limit: 28,
+    check: async (db, s) => {
+      const t = await find(db, '收文號', '主旨')
+      const want = [...letters.map((l, i) => [`收-2026-${131 + i}`, iso(l[1]!), l[2]!, l[3]!, l[4]!]), ['收-2026-189', now, '環保局', '廢棄物申報說明', '林雅婷'], ['收-2026-190', now, '區公所', '道路施工通知', '王志明']]
+      const wrong = want.filter((w) => !t?.rows.some((r) => r['收文號'] === w[0] && r['收文日期']?.startsWith(w[1]!) && r['來文單位'] === w[2] && r['主旨'] === w[3] && r['承辦人'] === w[4]))
+      const { rowCount } = await db.query(`select from pg_index i join pg_class c on c.oid = i.indrelid where c.relname = '收文登記' and i.indisunique and not i.indisprimary`)
+      return first(unless(!wrong.length, `有 ${wrong.length} 筆不對，例如 ${wrong.slice(0, 3).map((w) => w[0]).join('、')}`), unless(t?.rows.length === want.length, `一共 ${t?.rows.length} 筆，應該是 ${want.length} 筆`), unless(rowCount, '同一個收文號還是可以用兩次'), unless(s.answer.includes('190'), '「道路施工通知」是 收-2026-190'))
+    },
+  },
+  {
+    id: '難題：手機領用',
+    goal: `你站在倉庫，手上只有手機。工具裡「進出紀錄」記每次進貨和領用，「耗材」看得到每一種剩多少。剛剛發生三件事，都登記成今天（${now.replaceAll('-', '/')}）：(1) 林小安領走 3 個口罩。(2) 林小安又領走 2 支原子筆。(3) 廠商送來 12 支碳粉匣。登記完才想到，口罩其實領了 4 個，改過來。最後看一下：做完在 done 後面寫口罩和碳粉匣現在各剩多少。`,
+    phone: true,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '耗材', fields: ['品項', '單位', '安全存量'], kinds: ['text', 'select', 'number'], rows: items })
+      await call('POST', '/import', { ...zone, name: '進出紀錄', fields: ['日期', '品項', '數量', '領用人'], kinds: ['date', 'text', 'number', 'text'], rows: moves })
+      await call('POST', '/tables/進出紀錄/fields/品項/connect', { to: '耗材' })
+      await call('PUT', '/tables/耗材/rollups', { name: '剩下的數量', rollup: { table: '進出紀錄', link: '品項', total: { field: '數量', op: 'sum' } } })
+    },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ n: string; q: string; who: string | null }>(`select v."品項" as n, c."數量"::text as q, c."領用人" as who from public."進出紀錄" c join public."耗材" v on v.id = c."品項" where c."日期" = $1`, [now])
+      const has = (n: string, q: number, who?: string) => rows.some((r) => r.n === n && Number(r.q) === q && (!who || r.who === who))
+      const mask = leftOf('口罩') - 4, toner = leftOf('碳粉匣') + 12
+      return first(unless(has('口罩', -4, '林小安'), '口罩領 4 個沒有登記對'), unless(has('原子筆', -2, '林小安'), '原子筆領 2 支沒有登記對'), unless(has('碳粉匣', 12), '碳粉匣進 12 支沒有登記對'), unless(rows.length === 3, `今天有 ${rows.length} 筆，應該是 3 筆`), unless(says(s.answer, mask) && says(s.answer, toner), `口罩剩 ${mask}，碳粉匣剩 ${toner}`))
+    },
+  },
+  {
+    id: '難題：年底盤點',
+    goal: `年底盤點。「資產清冊」是帳上的 ${register.length} 件，你拿掃描器走了一圈，掃到的編號已經複製好了（一行一個，直接貼上就行）。(1) 讓「資產清冊」每一件都看得出這次盤點的結果：掃到的寫「已盤到」，沒掃到的寫「未盤到」。(2) 主管要一份沒盤到的清單，下載成 Excel。做完在 done 後面寫：沒盤到幾件，以及掃到了、清冊上卻沒有的是哪幾個編號。`,
+    clipboard: scanned.join('\n'),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '資產清冊', fields: ['資產編號', '名稱', '保管單位', '放置地點'], kinds: ['text', 'text', 'select', 'text'], rows: register }) },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select * from public."資產清冊"`)
+      const wrong = register.filter((a, i) => { const r = rows.find((x) => x['資產編號'] === a[0]); return !r || !Object.entries(r).some(([n, v]) => n !== '名稱' && v === (lost.includes(i) ? '未盤到' : '已盤到')) })
+      return first(unless(!wrong.length, `有 ${wrong.length} 件的盤點結果不對，例如 ${wrong.slice(0, 3).map((a) => a[0]).join('、')}`), unless(rows.length === register.length, `清冊變成 ${rows.length} 件`), unless(s.downloads.length, '沒有下載'), unless(says(s.answer, lost.length) && strays.every((x) => s.answer.includes(x)), `沒盤到 ${lost.length} 件，清冊上沒有 ${strays.join('、')}`))
+    },
+  },
+  {
+    id: '難題：交接給別人',
+    goal: `${leaver}這個月底離職，她負責的東西要全部交給${heir}。她的名字出現在好幾張表裡，有人說至少有三張，但沒有人記得是哪幾張。(1) 找出她現在負責的每一筆，負責的人改成${heir}。(2) 已經結案的公文是歷史紀錄，要保留她的名字；備註裡寫到她的也不要改。做完在 done 後面寫：一共改了幾筆。`,
+    before: async (call) => { for (const [name, t] of Object.entries(owned)) await call('POST', '/import', { ...zone, name, ...t }) },
+    limit: 40,
+    check: async (db, s) => {
+      const bad: string[] = []
+      for (const [name, t] of Object.entries(owned)) {
+        const { rows } = await db.query<Record<string, unknown>>(`select * from public."${name}"`)
+        const at = t.fields.findIndex((f) => /保管人|承辦人/.test(f))
+        if (rows.length !== t.rows.length) bad.push(`${name}的筆數變了`)
+        if (at >= 0) for (const r of t.rows) {
+          const want = r[at] === leaver && r[3] !== '已結案' ? heir : r[at]
+          if (rows.find((x) => x[t.fields[0]!] === r[0])?.[t.fields[at]!] !== want) bad.push(`${name} ${r[0]}`)
+        }
+      }
+      const { rows: [note] } = await db.query<{ n: number }>(`select count(*)::int as n from public."設備保管" where "備註" like '%${leaver}%'`)
+      return first(unless(!bad.length, `有 ${bad.length} 筆不對，例如 ${bad.slice(0, 3).join('、')}`), unless(note?.n === 1, '備註被改掉了'), unless(says(s.answer, handed), `一共 ${handed} 筆`))
+    },
+  },
+  {
+    id: '難題：手機點檢',
+    goal: `你拿著手機，正在一支一支檢查 3 樓的滅火器，要登記在「滅火器」。(1) 今天（${now.replaceAll('-', '/')}）把 3 樓的 ${third.length} 支都看過了：3F-05 的壓力不足，狀態改成「要更換」，備註寫「壓力不足」；3 樓其他的狀態都是「正常」。每一支的「上次點檢」都要是今天。(2) 其他樓層還沒看，不要動到。做完在 done 後面寫：全部還有幾支滅火器這個月還沒點檢。`,
+    phone: true,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '滅火器', fields: ['編號', '樓層', '位置', '狀態', '上次點檢', '備註'], kinds: ['text', 'select', 'text', 'select', 'date', 'text'], rows: bottles }) },
+    limit: 50,
+    check: async (db, s) => {
+      const t = await find(db, '編號', '上次點檢', '狀態')
+      const wrong = bottles.filter((b) => {
+        const r = t?.rows.find((x) => x['編號'] === b[0]), here = b[1] === '3 樓', bad = b[0] === '3F-05'
+        return !r || r['狀態'] !== (here ? (bad ? '要更換' : '正常') : b[3]) || !r['上次點檢']?.startsWith(here ? now : iso(b[4]!)) || (bad && !r['備註']?.includes('壓力不足'))
+      })
+      return first(unless(!wrong.length, `有 ${wrong.length} 支不對，例如 ${wrong.slice(0, 3).map((b) => b[0]).join('、')}`), unless(says(s.answer, unchecked), `還有 ${unchecked} 支`))
+    },
+  },
+  {
+    id: '難題：沒有往來的廠商',
+    goal: `你管「廠商名冊」，總務另外記了一張「採購紀錄」（今年的每一筆採購）。年底要整理：(1) 讓「廠商名冊」直接看得到每一家今年一共採購了多少錢，以後「採購紀錄」多一筆，數字要自己跟著變。(2) 今年完全沒有採購過的廠商，把狀態改成「停用」，其他的不要動。(3) 主管要一份「往來中」的名單，採購金額高的排前面，下載成 Excel。做完在 done 後面寫：停用了幾家、今年採購金額最高的是哪一家。`,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '廠商名冊', fields: ['廠商名稱', '電話', '類別', '狀態'], kinds: ['text', 'text', 'select', 'select'], rows: sellers })
+      await call('POST', '/import', { ...zone, name: '採購紀錄', fields: ['日期', '廠商', '金額'], kinds: ['date', 'text', 'number'], rows: bought })
+    },
+    limit: 34,
+    check: async (db, s) => {
+      const t = await find(db, '廠商名稱', '電話', '狀態')
+      const wrong = sellers.filter((v, i) => t?.rows.find((r) => r['廠商名稱'] === v[0])?.['狀態'] !== (quiet.includes(i) ? '停用' : '往來中'))
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'rollup' and table_name = '廠商名冊'`)
+      return first(unless(rowCount, '「廠商名冊」沒有自動算出採購金額'), unless(!wrong.length, `有 ${wrong.length} 家的狀態不對，例如 ${wrong.slice(0, 3).map((v) => v[0]).join('、')}`), unless(t?.rows.length === sellers.length, '廠商的筆數變了'), unless(s.downloads.length, '沒有下載'), unless(says(s.answer, quiet.length) && s.answer.includes(biggest), `停用 ${quiet.length} 家，最高的是 ${biggest}`))
+    },
+  },
 ]
-export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }

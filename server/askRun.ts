@@ -28,7 +28,7 @@ function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, vie
     const added = f.sum === undefined ? null : cat.field(source, f.sum)
     if (added && (added.kind !== 'number' || added.lookup || added.rollup)) throw new UserError(`「${f.sum}」不能加起來。`)
     if (!f.than && !/^-?\d{1,15}(\.\d{1,6})?$/.test(f.value ?? '')) throw new UserError('要比的數字不完整。')
-    return `(select ${added ? `coalesce(sum(k.${quote(added.name)}), 0)` : 'count(*)'} ${from}) ${COMPARE[f.op]} ${f.than ? expected(cat, table, f.than) : `${params.add(f.value)}::numeric`}`
+    return `(select ${added ? `coalesce(sum(${valueExpr(cat, source, added, 'k')}), 0)` : 'count(*)'} ${from}) ${COMPARE[f.op]} ${f.than ? expected(cat, table, f.than) : `${params.add(f.value)}::numeric`}`
   }
   if (f.to !== undefined) {
     if (!Object.hasOwn(COMPARE, f.op) || !/^\d{1,5}$/.test(f.value ?? '')) throw new UserError('天數的條件不完整。')
@@ -87,7 +87,7 @@ function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc
   const owner = via ? cat.table(via.linkTable!) : table
   const f = cat.field(owner, field)
   if (f.kind !== kind || (via && (f.lookup || f.rollup))) throw new UserError(`「${field}」不能這樣用。`)
-  return via ? `(select l.${quote(f.name)} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(via.name)})` : valueExpr(cat, table, f)
+  return via ? `(select ${valueExpr(cat, owner, f, 'l')} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(via.name)})` : valueExpr(cat, table, f)
 }
 
 function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies, minus, days: from }: AskCalc, today: string, share: string | null) {
@@ -137,7 +137,7 @@ async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc
   const dated = f.kind === 'date' || f.kind === 'datetime'
   if (f.kind === 'longtext' || f.kind === 'links' || f.kind === 'other' || (link && (f.kind === 'multi' || dated))) throw new UserError(`「${f.name}」不能用來分組。`)
   const key = f.kind === 'multi' ? 'u.v' : dated ? chartKey(cat, table, f, by.every ?? 'month', params, viewer)
-    : link ? `(select ${f.kind === 'link' ? textExpr(cat, owner, f, 'l') : `nullif(l.${quote(f.name)}::text, '')`} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(link.name)})`
+    : link ? `(select ${f.kind === 'link' ? textExpr(cat, owner, f, 'l') : `nullif(${valueExpr(cat, owner, f, 'l')}::text, '')`} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(link.name)})`
     : f.kind === 'link' ? textExpr(cat, table, f) : groupKey(cat, table, f)
   const { rows: groups } = await db.query<{ label: string | null; value: string | null; count: number }>(
     `select ${key} as label, ${value} as value, count(*)::int as count from ${cat.ref(table)} r ${f.kind === 'multi' ? `cross join lateral unnest(${valueExpr(cat, table, f)}::text[]) u(v)` : ''} where ${where} group by 1 limit 5000`, params.values)

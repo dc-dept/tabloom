@@ -219,9 +219,11 @@ export class Databases {
 
   /** 對這個人藏起來的表格。 */
   async #hidden(id: string, username: string) {
+    // 寬表藏起來時，存每一格的明細表也一起藏。
     const { rows } = await this.#db.query<{ name: string }>(
-      `select l.table_name as name from tabloom.limits l join tabloom.members m using (database_id, user_id)
-        where database_id = $1 and m.username = $2 and l.config ->> 'hidden' = 'true'`, [id, username])
+      `with hidden as (select l.table_name as name from tabloom.limits l join tabloom.members m using (database_id, user_id)
+                        where database_id = $1 and m.username = $2 and l.config ->> 'hidden' = 'true')
+       select name from hidden union select f.options ->> 'table' from tabloom.fields f join hidden h on h.name = f.table_name where f.database_id = $1 and f.kind = 'cell'`, [id, username])
     return rows.map((r) => r.name)
   }
 

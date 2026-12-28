@@ -1,5 +1,6 @@
 // 打開使用者選的檔案：Excel 或 CSV，回傳每一張工作表。前後端都能用。
 import { parseCsvLines } from './csv.ts'
+import { openOds } from './ods.ts'
 import { tidy, type Grid, type Note } from './tidy.ts'
 import { openExcelXml, openHtml } from './webpage.ts'
 import { openXls } from './xls.ts'
@@ -27,7 +28,7 @@ function decode(bytes: Uint8Array<ArrayBuffer>) {
 }
 
 export async function openBook(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<Sheet[]> {
-  if (isZip(bytes)) return openXlsx(bytes)
+  if (isZip(bytes)) return await openOds(bytes) ?? openXlsx(bytes)
   if (isOldExcel(bytes)) return openXls(bytes)
   const text = decode(bytes)
   // 有些系統下載的 .xls 其實是網頁，或是 Excel 2003 的 XML。
@@ -45,9 +46,9 @@ export async function firstSheet(sheets: Sheet[]): Promise<{ index: number; data
     if (data.rows.length < 2) continue
     if (data.rows[0]!.length > 1 && !sheet.hidden && tidy(data).rows.length) {
       const cells = data.rows.flat().filter(Boolean).length
-      // 兩欄的封面（期間、製表人）後面有大得多的工作表時，用後面那一張。
+      // 兩欄的封面（期間、製表人）或只寫了幾個字的平面圖，後面有大得多的工作表時，用後面那一張。
       if (cover && cells < cover.cells * 4) continue
-      if (cover || data.rows[0]!.length > 2 || sheets.slice(index + 1).every((s) => s.hidden)) return { index, data }
+      if (cover || data.rows[0]!.length > 2 && cells > 9 || sheets.slice(index + 1).every((s) => s.hidden)) return { index, data }
       cover = { index, data, cells }
       continue
     }

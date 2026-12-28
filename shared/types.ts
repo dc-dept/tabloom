@@ -28,6 +28,8 @@ export interface Field {
   linkTable?: string
   /** 連到好幾筆時，配對存在這張表；from 是這邊的編號，to 是對方的。 */
   via?: { table: string; from: string; to: string; was?: number }
+  /** 內容存在明細表的一格，例如「1月」：table 裡用 link 連到這一筆、by 是 at 的那一筆的 value。 */
+  cell?: Cell
   /** 由其他欄位算出來的。 */
   formula?: Formula
   /** 從連結對象帶出來的內容，只是顯示，資料仍然在對方的表格。 */
@@ -62,14 +64,24 @@ export interface Mark extends Filter {
   row: boolean
 }
 
+/** key 用來找出修改紀錄：原本就有的是那一欄改存之前的編號，後來加的是建立的時間。 */
+export interface Cell { table: string; link: string; by: string; at: string; value: string; key: number }
 /** link 是這張表的連結欄位，field 是對方的欄位。 */
 export interface Lookup { link: string; field: string }
 /** 從 table 用 link 連過來的資料；沒有 total 就是算筆數。 */
-export interface Rollup { table: string; link: string; total?: { op: RollupOp; field: string } }
+export interface Rollup {
+  table: string
+  link: string
+  total?: { op: RollupOp; field: string }
+  /** 只算這段時間的，例如今年；時區決定今天是哪一天。 */
+  during?: { field: string; value: string; timeZone: string }
+}
+/** 統計時可以只算哪一段。 */
+export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
 export const rollupOps = (f: Field): RollupOp[] => (isBorrowed(f) || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
-/** 內容在別張表，查詢時才取得，不是這張表的欄位。 */
-export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup)
+/** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
+export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell)
 /** 可以從連結對象帶出來的欄位；再往外一層的不行。 */
 export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other'
 
@@ -128,12 +140,14 @@ export type FilterOp =
   | 'within'
   /** 在這段時間裡，value 是 PERIODS 的其中一個。 */
   | 'during'
+  /** 不在這段時間裡，還沒填的也算，例如這個月還沒點檢的。 */
+  | 'notDuring'
   /** 今天以前，不包含今天。 */
   | 'past'
   /** 人員欄位是正在看的這個人。 */
   | 'isMe'
 
-export interface Filter { field: string; op: FilterOp; value?: string }
+export interface Filter { field: string; op: FilterOp; value?: string; /** 不和固定的內容比，而是和同一筆的另一個欄位比，例如剩下的數量小於安全存量。 */ than?: { field: string } }
 export interface Sort { field: string; desc: boolean }
 
 /** 欄位下方可以顯示的合計。 */
@@ -201,9 +215,18 @@ export interface TimelineConfig {
   /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
   lane?: string
   color?: string
+  /** 連到自己這張表的欄位：這一件要等哪幾件做完。 */
+  wait?: string
+  /** 連到自己這張表的欄位：屬於哪個大項。大項的日期由底下的小項決定。 */
+  part?: string
+  /** 勾選欄位：里程碑，畫成菱形。 */
+  mark?: string
+  /** 原定計畫的起訖，和現在的日期比。 */
+  planStart?: string
+  planEnd?: string
 }
 /** 報告裡的一塊：已經存好的圖（view 是圖表）、一個數字，或一份清單；沒有 view 就是整張表。 */
-export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[]; /** 自己取的標題；沒有取時用檢視或表格的名稱。 */ title?: string; /** 寫在數字後面。 */ unit?: string; goal?: Goal }
+export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 圖下面列出數字；沒有設定時，和去年比的圖會列。 */ numbers?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[]; /** 自己取的標題；沒有取時用檢視或表格的名稱。 */ title?: string; /** 寫在數字後面。 */ unit?: string; goal?: Goal }
 /** 至少要到（least），或不能超過（most）。 */
 export interface Goal { kind: 'least' | 'most'; value: number }
 export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey
@@ -373,6 +396,19 @@ export interface AppConnection { name: string; host: string; port: number; datab
 /** 給 AI 助理或其他系統查詢用的金鑰，只能讀選好的表格。usedAt 是最近一次使用。 */
 export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null }
 
+/** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
+export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
+export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean }
+export const KEY_DAYS = [30, 90, 365]
+/** 一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
+export const FREE_ROWS = 20
+/** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
+export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }
+/** 畫面定時來問的。active 是有沒有還能用的金鑰，沒有就不必一直問；fresh 是上次問過之後，AI 直接改好的。 */
+export interface AiNews { active: boolean; latest: string; waiting: KeyChange[]; fresh: KeyChange[] }
+/** 等確認的內容。name 是哪一筆，新增的沒有；stale 是送來之後有人改過，確認時會跳過；repeat 是要新增的，表裡已經有一樣的。 */
+export interface KeyPreview { change: KeyChange; fields: string[]; rows: { name: string | null; stale: boolean; repeat?: boolean; edits: FieldEdit[] }[] }
+
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
 /** superuser 是管理者的連線用了超級使用者帳號。 */
@@ -394,8 +430,9 @@ export interface Row {
 /** labels 是連結對象的名稱，用編號查。 */
 export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
 /** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
-export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; latest: boolean }
-export interface HistoryEntry { id: string; at: string; by: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
+export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; via: string | null; latest: boolean }
+/** via 是透過哪一把金鑰改的，本人自己改的是 null。 */
+export interface HistoryEntry { id: string; at: string; by: string; via: string | null; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
 /** 使用者的今天與時區，用來判斷幾天內到期。 */
 export interface Clock { today: string; timeZone: string }
@@ -494,6 +531,30 @@ export interface Answer extends AskPlan {
   maybe: { word: string; field: string }[]
 }
 
+/** 一次找遍看得到的每張表。 */
+export interface FindResult {
+  /** exact 是真的有這些字；near 是沒有一模一樣的，改列讀音或寫法很像的；fewer 是少看了一個詞（fewer 的第一項）。 */
+  how: 'exact' | 'near' | 'fewer'
+  /** 最像的在前面。search 是在那張表裡搜尋時要打的字，null 表示寫法很像、照原本的字找不到。 */
+  tables: { table: string; total: number; rows: Row[]; search: string | null; /** 這張表的資料只是連到它，不是它本身。 */ mentions: boolean }[]
+  /** 名稱裡有這些字的表格。 */
+  named: string[]
+  /** 幾個詞沒有同時出現時，少看第幾個詞（從 0 開始，重複的詞算一次）就有幾筆。 */
+  fewer: { without: number; total: number }[]
+  /** 沒用到的那個詞，可能是在說這些選項。 */
+  maybe: string[]
+  /** 時間不夠或出錯，沒有找完的表格；不能說成沒有。 */
+  unfinished: string[]
+}
+
+/** 結果太多時，挑哪個欄位的哪個內容最快縮小範圍。 */
+export interface Narrowing {
+  field: string
+  /** 總共有幾種內容；choices 只列最多的幾種。 */
+  kinds: number
+  choices: { text: string; count: number; filters: Filter[] }[]
+}
+
 export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
 
 export interface DeletedRow { id: string; label: string | null; deletedAt: string }
@@ -507,6 +568,10 @@ export interface Change {
   restore?: string[]
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
   revive?: boolean
+  /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
+  others?: { table: string; update: NonNullable<Change['update']> }[]
+  /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
+  same?: string
 }
 
 export interface ChangeResult {
@@ -515,6 +580,8 @@ export interface ChangeResult {
   undo: Change | null
   /** 後來被別人改過，所以沒有套用的筆數。 */
   skipped: number
+  /** 改了名單上的名稱，用到它的條件也跟著改了。 */
+  followed?: boolean
 }
 
 export interface PasteResult extends ChangeResult {
@@ -562,7 +629,7 @@ export interface CompareResult {
 }
 
 /** 可以跟著搬到新表的欄位；連結與算出來的不行。 */
-export const canSplit = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && f.kind !== 'other'
+export const canSplit = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && !f.cell && f.kind !== 'other'
 /** 可以用來代表新表每一筆的欄位，例如客戶名稱。 */
 export const canSplitBy = (f: Field) => canSplit(f) && (f.kind === 'text' || f.kind === 'select')
 
@@ -591,8 +658,12 @@ export interface SplitPreview {
   samples: (string | null)[][]
 }
 
+/** 哪一張表的哪一筆。 */
+export interface Pin { table: string; row: string }
+export interface ShelfItem { table: string; row: Row }
+
 /** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
-export const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
+export const canMatch = (f: Field) => !f.cell && ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
 
 /** 連結的欄位裡，對方那張表還沒有的名稱。 */
 export interface NewNames { field: string; table: string; /** 其中幾個。 */ names: string[]; count: number; /** 能不能只用名稱加進去。 */ canAdd: boolean }
@@ -621,6 +692,11 @@ export interface ImportResult {
     untouched: number
     /** 其中幾筆的名稱，讓人知道是誰。 */
     untouchedNames: string[]
+    /** 每個欄位改到幾筆。 */
+    touched: { field: string; count: number }[]
+    /** 只有檢查時有：哪幾筆不一樣（row 是原本的內容）、哪幾列是新的；at 是檔案裡的第幾列，從 0 開始。 */
+    changes?: { at: number; row: Row; fields: string[] }[]
+    fresh?: number[]
   }
   /** 筆數太多時不能一次復原，就沒有這個欄位。 */
   undo?: Change | null
@@ -632,7 +708,7 @@ export const MAX_CHANGES = 5000
 export interface ConvertPreview { total: number; failing: number; samples: string[] }
 
 /** 可以改成從另一張表挑選的欄位。 */
-export const canConnect = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && ['text', 'select'].includes(f.kind)
+export const canConnect = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && !f.cell && ['text', 'select'].includes(f.kind)
 
 /** 用名稱對應到另一張表的結果；rows 是這張表的筆數。 */
 export interface ConnectPreview {
@@ -655,7 +731,28 @@ export interface ConnectPreview {
 /** 這一欄打的內容，大多已經在另一張表裡；values 是不同的內容有幾個。 */
 export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string; /** 一格裡寫了好幾個。 */ many?: boolean }
 /** 這張表最值得整理的一件事。count 是同樣的內容最多抄了幾次，example 是哪一個。 */
-export type Advice = { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
+/** 哪幾欄改成一格存一筆；at 是那一欄代表哪個月。measure 相同的是同一種內容，存在明細表的 value 那一欄。 */
+export interface Spread {
+  columns: { field: string; at: string; measure: string }[]
+  /** at 是不是日期。 */
+  dated: boolean
+  by: string
+  values: { measure: string; value: string }[]
+}
+/** name 是明細表的名稱。 */
+export interface SpreadSuggestion extends Spread { table: string; name: string; unit: string }
+export interface SpreadPreview {
+  rows: number
+  /** 會存成幾筆。 */
+  cells: number
+  /** 明細表用這個欄位連回來。 */
+  link: string
+  /** 內容剛好是加總的欄位，之後會自動加總。 */
+  totals: { field: string; value: string }[]
+  samples: { name: string | null; values: Record<string, string | null> }[]
+}
+
+export type Advice = { spread: SpreadSuggestion } | { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
 
 const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
 const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
@@ -689,8 +786,8 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   longtext: text,
   number: ordered,
   // 最常問的是「從哪天起」，包含當天。
-  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'within', 'past'],
-  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'within', 'past'],
+  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'notDuring', 'within', 'past'],
+  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'notDuring', 'within', 'past'],
   checkbox: ['isTrue', 'isFalse'],
   select: ['is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
@@ -701,6 +798,13 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
 }
 
+/** 可以拿來和這個條件比的其他欄位：同樣是數字或同樣是日期。 */
+export const comparable = <T extends Pick<Field, 'name' | 'kind'>>(fields: T[], { field, op }: Filter): T[] => {
+  const kind = fields.find((f) => f.name === field)?.kind
+  return ['is', 'isNot', 'gt', 'gte', 'lt', 'lte'].includes(op) && ['number', 'date', 'datetime'].includes(kind!) ? fields.filter((f) => f.kind === kind && f.name !== field) : []
+}
+/** 條件填完了沒有。 */
+export const isComplete = (f: Filter) => !opNeedsValue(f.op) || !!f.value || f.than !== undefined
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)
 
 /** 可以互相轉換的欄位類型。改成連結要對應到另一張表，見 canConnect。 */
@@ -709,13 +813,23 @@ export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox
 type PeriodUnit = 'day' | 'week' | 'month' | 'quarter' | 'year'
 const PERIOD_OF: Record<string, [PeriodUnit, number]> = {
   今天: ['day', 0], 這個星期: ['week', 0], 上個星期: ['week', -1], 下個星期: ['week', 1], 這個月: ['month', 0], 上個月: ['month', -1], 下個月: ['month', 1],
-  這一季: ['quarter', 0], 上一季: ['quarter', -1], 今年: ['year', 0], 去年: ['year', -1],
+  這一季: ['quarter', 0], 上一季: ['quarter', -1], 下一季: ['quarter', 1], 今年: ['year', 0], 去年: ['year', -1], 明年: ['year', 1],
 }
 /** 每天打開都會跟著今天改變的時間範圍。 */
 export const PERIODS = Object.keys(PERIOD_OF)
 
+/** 固定的某一季，例如「2027 年第 1 季」。 */
+const QUARTER = /^(\d{4}) 年第 ([1-4]) 季$/
+/** 今年和明年的每一季。 */
+export const quartersOf = (today: string) => [0, 1].flatMap((n) => [1, 2, 3, 4].map((q) => `${Number(today.slice(0, 4)) + n} 年第 ${q} 季`))
+
 /** 這段時間從哪天開始、到哪天之前（不含）；shift 是再往前或往後幾段，例如 -1 是前一個月。星期從星期一開始。 */
 export function periodRange(period: string, today: string, shift = 0): { from: string; to: string } | null {
+  const quarter = QUARTER.exec(period)
+  if (quarter) {
+    const at = (n: number) => new Date(Date.UTC(Number(quarter[1]), (Number(quarter[2]) - 1 + n) * 3, 1)).toISOString().slice(0, 10)
+    return { from: at(shift), to: at(shift + 1) }
+  }
   const found = Object.hasOwn(PERIOD_OF, period) ? PERIOD_OF[period] : undefined
   if (!found) return null
   const [unit, offset] = found, [y, m, d] = today.split('-').map(Number) as [number, number, number]
@@ -726,3 +840,38 @@ export function periodRange(period: string, today: string, shift = 0): { from: s
   }
   return { from: start(offset + shift), to: start(offset + shift + 1) }
 }
+
+// ---- 可疑的資料 ----
+
+/**
+ * 和其他筆不一樣、可能打錯的資料，同一欄同一種問題放在一起。
+ * blank 平常都會填；number 差很多；date 年份不對；order 比 other 早；shape 樣子不同；spelling 同一個東西兩種寫法；repeat 可能登記了兩次。
+ */
+export interface Suspect {
+  kind: 'blank' | 'number' | 'date' | 'order' | 'shape' | 'spelling' | 'repeat'
+  field: string
+  /** order 是應該比較早的那一欄；number 是依哪一欄分開看。 */
+  other?: string
+  /** 平常的範圍，或平常的樣子。 */
+  usual?: [string, string]
+  /** shape：每一筆的長度都一樣，所以說得出少了幾個字。 */
+  fixed?: boolean
+  total: number
+  items: SuspectItem[]
+}
+export interface SuspectItem {
+  /** 標成「這是對的」時用的代號。 */
+  key: string
+  /** 先給看的幾筆；ids 是全部。 */
+  rows: Row[]
+  ids: string[]
+  usual?: [string, string]
+  /** 建議改成什麼；sure 是可以整批照改的。 */
+  fix?: { field: string; value: string; sure: boolean }
+  /** spelling：現在的寫法，以及建議的寫法有幾筆。 */
+  from?: string
+  count?: number
+}
+
+/** 別人在 since 之後改了什麼，每張表一項；at 是查的時間，看完後從這裡接著算。 */
+export interface News { since: string; at: string; tables: { table: string; edits: TableEdit[] }[] }

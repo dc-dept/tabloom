@@ -8,20 +8,26 @@ const NEXT = /下次|下一次|下回|到期|有效期|續約|換證|next|expir/
 const LAST = /上次|前次|最近|last/i
 const PERIOD = /週期|周期|頻率|間隔|多久/
 
-/** 做完之後要往後排的日期、記下這次哪天做的欄位、寫著隔多久的欄位；沒有會重複的日期就是 null。 */
-export function repeating({ fields, can, primaryKey }: Table): { next: Field; last?: Field; period?: Field } | null {
+/** 做完之後要往後排的日期、記下這次哪天做的欄位、寫著隔多久的欄位；沒有會重複的日期就是 null。by 是提醒看的日期，處理完要改的就是它。 */
+export function repeating({ fields, can, primaryKey }: Table, by?: string | null): { next: Field; last?: Field; period?: Field } | null {
   if (!can.update || !primaryKey) return null
   const dates = fields.filter((f) => f.kind === 'date' && !f.readonly && !/實際|已|保固/.test(f.name))
   const next = dates.find((f) => NEXT.test(f.name))
+  const watched = by ? fields.find((f) => f.name === by && f.kind === 'date' && !f.readonly) : undefined
+  // 提醒看的不是會重複的那個日期時，只改它自己，不要動到別的日期。
+  if (by && watched !== next) return watched ? { next: watched } : null
   return next ? { next, last: dates.find((f) => f !== next && LAST.test(f.name)), period: fields.find((f) => PERIOD.test(f.name)) } : null
 }
 
 /** 續約從原本的到期日接下去；保養與校驗從做好的那天算起。 */
 export const fromOriginal = ({ next, last }: { next: Field; last?: Field }) => !last && /到期|有效期|續約|換證|expir/i.test(next.name)
 
+/** 合約、證照這類到期就要續的，沒設提醒、也沒寫週期，一樣會排下一次。 */
+export const renews = (table: Table, plan: { next: Field; last?: Field }) => fromOriginal(plan) && /合約|契約|租賃|租約|保險|證照|執照|憑證|授權|訂閱|網域|會員|續約|換證/.test([table.name, ...table.fields.map((f) => f.name)].join(' '))
+
 /** 按鈕上的字；合約、證照是更新，不是做完。 */
-export const doneText = (table: Table) => {
-  const plan = repeating(table)
+export const doneText = (table: Table, by?: string | null) => {
+  const plan = repeating(table, by)
   return plan && (fromOriginal(plan) ? '更新好了，排下一次' : '做好了，排下一次')
 }
 

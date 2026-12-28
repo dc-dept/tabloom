@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { splitMulti, type CellValue, type Field, type FieldEdit, type HistoryEntry, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { MyEmail } from './marks.ts'
 import { display } from './format.ts'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
@@ -20,6 +21,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
   onRecent?: () => void
 }) {
   const api = useApi()
+  const me = useContext(MyEmail)
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null)
   const [error, setError] = useState('')
   const box = useRef<HTMLDetailsElement>(null)
@@ -30,14 +32,14 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
   useEffect(() => { if (entries) box.current!.scrollIntoView({ block: 'start' }) }, [entries])
   return (
     <details ref={box} open={open} className="history" onToggle={(e) => { if (e.currentTarget.open) read() }}>
-      <summary>誰改過這筆資料、改回原本的內容</summary>
+      <summary>誰改過這筆資料{table.can.update && '、改回原本的內容'}</summary>
       {error && <p className="error" role="alert">{error}</p>}
       {onRecent && table.can.update && !!entries?.some((e) => e.changes.length) && <p className="hint">好幾筆都改錯了？<button type="button" className="link" onClick={onRecent}>看整張表最近改了什麼，一次改回</button></p>}
       <ol>
         {entries?.map((e) => {
           const back = e.changes.filter((c) => table.can.update && !table.fields.find((f) => f.name === c.field)!.readonly)
           return (<li key={e.id}>
-            <span className="hint">{when.format(new Date(e.at))}　{e.by}</span>
+            <span className="hint">{when.format(new Date(e.at))}　{e.by === me ? '你' : `同事 ${e.by}`}{e.via && `　透過「${e.via}」`}</span>
             {ACTION[e.action] && <span>{ACTION[e.action]}</span>}
             {e.changes.map((c) => {
               const field = table.fields.find((f) => f.name === c.field)!

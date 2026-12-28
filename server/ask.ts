@@ -238,7 +238,7 @@ export class AiError extends Error {
 }
 
 /** 同事的 Email 不送給模型，所以模型只能問是不是自己、有沒有填。 */
-const opsFor = (f: Field) => (f.kind === 'person' ? OPS.person.filter((op) => !opNeedsValue(op)) : OPS[f.kind])
+const opsFor = (f: Field) => (f.kind === 'person' ? OPS.person.filter((op) => !opNeedsValue(op)) : OPS[f.kind].filter((op) => op !== 'notDuring'))
 
 type Raw = Record<string, unknown>
 const list = (v: unknown) => (Array.isArray(v) ? v : []) as Raw[]

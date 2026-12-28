@@ -15,8 +15,12 @@ const startOf = (day: string) => {
 }
 
 /** 這一筆符不符合條件；結果要和伺服器的篩選（rows.ts 的 filterSql）一樣。 */
-export function matches(f: Field, row: Row, { op, value = '' }: Filter, { today, email }: Eyes): boolean {
+export function matches(f: Field, row: Row, { op, value: fixed = '', than }: Filter, { today, email }: Eyes): boolean {
   const v = row.values[f.name] ?? null
+  // 和同一筆的另一欄比時，要比的就是那一欄的內容。
+  const against = than === undefined ? null : row.values[than.field] ?? null
+  if (than !== undefined && against === null) return op === 'isNot' && v !== null
+  const value = than === undefined ? fixed : String(against)
   // 連結是用名稱比對。
   const text = v === null ? null : f.kind === 'link' ? row.labels[f.name] ?? null : f.kind === 'links' ? splitMulti(row.labels[f.name] ?? null).join('、') : String(v)
   switch (op) {
@@ -35,12 +39,12 @@ export function matches(f: Field, row: Row, { op, value = '' }: Filter, { today,
       const end = plusDays(today, Number(value) + 1)
       return f.kind === 'date' ? String(v) < end : new Date(String(v)).getTime() < startOf(end)
     }
-    case 'during': {
+    case 'during': case 'notDuring': {
       const range = periodRange(value, today)
-      if (v === null || !range) return false
-      if (f.kind === 'date') return String(v) >= range.from && String(v) < range.to
-      const at = new Date(String(v)).getTime()
-      return at >= startOf(range.from) && at < startOf(range.to)
+      if (!range) return false
+      const at = v === null ? null : f.kind === 'date' ? String(v) : new Date(String(v)).getTime()
+      const [from, to] = f.kind === 'date' ? [range.from, range.to] : [startOf(range.from), startOf(range.to)]
+      return (at !== null && at >= from && at < to) === (op === 'during')
     }
     case 'contains': case 'notContains': {
       const has = f.kind === 'multi' ? splitMulti(v).includes(value) : (text ?? '').toLowerCase().includes(value.toLowerCase())

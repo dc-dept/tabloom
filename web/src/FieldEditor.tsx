@@ -36,7 +36,7 @@ export function OptionsEditor({ options, onChange }: { options: Option[]; onChan
               e.preventDefault()
               if (o.name.trim()) add(i + 1)
             }} />
-          <button type="button" className="icon" aria-label="移除選項" onClick={() => onChange(options.toSpliced(i, 1))}>✕</button>
+          <button type="button" className="icon" aria-label={`移除選項「${o.name}」`} onClick={() => onChange(options.toSpliced(i, 1))}>✕</button>
         </div>
       ))}
       <button type="button" className="link" onClick={() => add(options.length)}>＋ 新增選項</button>

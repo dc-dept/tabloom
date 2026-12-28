@@ -1,9 +1,10 @@
 import type { NewNames, Advice } from '../../shared/types.ts'
 
+export const UNIT_WORD: Record<string, string> = { month: '個月', quarter: '季', year: '年', week: '週', weekday: '天', day: '天' }
 const quoted = (names: string[]) => names.slice(0, 2).map((n) => `「${n}」`).join('、') + (names.length > 2 ? '等' : '')
 
 /** 同一件事只問一次；內容不同就算另一件。 */
-const keyOf = (db: string, table: string, a: Advice) => JSON.stringify([db, table, ...('connect' in a ? ['connect', a.connect.field, a.connect.to] : ['split', a.split.by])])
+const keyOf = (db: string, table: string, a: Advice) => JSON.stringify([db, table, ...('connect' in a ? ['connect', a.connect.field, a.connect.to] : 'spread' in a ? ['spread', a.spread.unit, a.spread.columns[0]!.field] : ['split', a.split.by])])
 const DECLINED = 'tabloom:advice-declined'
 const declined = (): string[] => { try { return JSON.parse(localStorage.getItem(DECLINED) ?? '[]') as string[] } catch { return [] } }
 export const wasDeclined = (db: string, table: string, a: Advice) => declined().includes(keyOf(db, table, a))
@@ -20,7 +21,9 @@ export function AdviceBar({ advice, onLook, onDecline }: { advice: Advice; onLoo
     <section className="advice" aria-label="可以整理的地方">
       <p>{'connect' in advice
         ? <><strong>「{advice.connect.field}」要不要改成用挑的？</strong>這一欄打的 {advice.connect.values.toLocaleString()} 個名稱{advice.connect.many && '（有些一格寫了好幾個）'}，{advice.connect.found === advice.connect.values ? '都' : `有 ${advice.connect.found.toLocaleString()} 個`}已經在「{advice.connect.to}」裡，例如「{advice.connect.example}」。</>
-        : <><strong>{quoted(advice.split.fields)}要不要只記一次？</strong>「{advice.split.example}」出現了 {advice.split.count.toLocaleString()} 次，每次都重抄一遍{quoted(advice.split.fields)}。</>}</p>
+        : 'spread' in advice
+        ? <><strong>想看「{advice.spread.columns[0]!.field}、{advice.spread.columns[1]!.field}…」每一{UNIT_WORD[advice.spread.unit] ?? '個'}的合計或圖嗎？</strong>整理一下就能看。大家填的表不變，以後多加一欄也按一下就好。</>
+        : <><strong>「{advice.split.example}」的{quoted(advice.split.fields)}重複打了 {advice.split.count.toLocaleString()} 次，要不要只記在一個地方？</strong>以後挑「{advice.split.example}」就會自己帶出來，要改也只改一次。</>}</p>
       <button className="primary" onClick={onLook}>看看會變怎樣</button>
       <button className="link" onClick={onDecline}>先不要</button>
     </section>

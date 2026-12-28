@@ -1,6 +1,8 @@
+import net from 'node:net'
 import { afterAll, expect, test } from 'vitest'
 import { Budget } from '../server/budget.ts'
-import { createPool } from '../server/db.ts'
+import { createPool, transaction } from '../server/db.ts'
+import { explainConnectError } from '../server/errors.ts'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 const watcher = createPool({ connectionString: TEST_URL })
@@ -34,4 +36,32 @@ test('連不上時說明原因，不會占住位置', async () => {
   expect((await good.query('select 1 as ok')).rows).toEqual([{ ok: 1 }])
   expect((await wrong).map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected'])
   await Promise.all([bad.end(), good.end()])
+})
+
+test('網路斷了卻沒有通知時，等一下就放棄，恢復後能繼續用', async () => {
+  const target = new URL(TEST_URL), sockets = new Set<net.Socket>()
+  let cut = false
+  const relay = net.createServer((near) => {
+    const far = net.connect(Number(target.port || 5432), target.hostname)
+    for (const [from, to] of [[near, far], [far, near]] as const) {
+      sockets.add(from)
+      from.on('data', (d) => { if (!cut) to.write(d) }).on('error', () => {})
+    }
+  })
+  await new Promise<void>((done) => relay.listen(0, '127.0.0.1', done))
+  const through = Object.assign(new URL(TEST_URL), { hostname: '127.0.0.1', port: String((relay.address() as net.AddressInfo).port) })
+  const pool = createPool({ connectionString: through.href, query_timeout: 500 }, new Budget(1))
+  try {
+    const stuck = await transaction(pool, async (tx) => {
+      cut = true
+      await tx.query('select 1')
+    }).catch((e: unknown) => e)
+    expect(explainConnectError(stuck)?.message).toBe('資料庫一直沒有回應，請稍後再試。')
+    cut = false
+    expect((await pool.query('select 1 as ok')).rows).toEqual([{ ok: 1 }])
+  } finally {
+    await pool.end()
+    for (const s of sockets) s.destroy()
+    relay.close()
+  }
 })

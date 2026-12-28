@@ -6,6 +6,11 @@ import { seenOnly, type Meta, type SavedKind } from './meta.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
 
+/** 每個人看得到哪幾筆的規則，後面接他的角色。 */
+export const ROWS_PREFIX = 'tabloom_rows_'
+/** 看不到那一筆的人，也看不到它的明細。 */
+export const CELLS_PREFIX = 'tabloom_cells_'
+
 interface ColumnRow {
   table_oid: string
   table_name: string
@@ -44,6 +49,10 @@ const COLUMNS = `
          -- 對方那張表有些看不到，配對就保留不完整。
          and not exists (select from pg_constraint o join pg_policy p on p.polrelid = o.confrelid and not p.polpermissive
                           where o.conrelid = j.oid and o.contype = 'f' and o.oid <> r.oid and (select oid from me) = any(p.polroles)))
+       -- 攤開的欄位存在明細表，也一起保留；明細表另外有限制，或還有別的資料連到明細時就保留不完整。
+       and not exists (select from pg_class j where j.oid = r.conrelid and j.relnamespace = (select oid from pg_namespace where nspname = $1) and j.relname = any($3) and has_table_privilege(j.oid, 'select') and has_table_privilege(j.oid, 'insert')
+         and not exists (select from pg_constraint o where o.confrelid = j.oid)
+         and not exists (select from pg_policy p where p.polrelid = j.oid and not p.polpermissive and not starts_with(p.polname, '${CELLS_PREFIX}') and (select oid from me) = any(p.polroles)))
        and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
        -- 連過來的資料有些看不到，就沒辦法把連結接回去。
        or r.confdeltype = 'n' and not has_table_privilege(r.conrelid, 'select')
@@ -162,10 +171,21 @@ function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): 
   return 'other'
 }
 
-async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> {
+async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null): Promise<Table[]> {
   const saved = await meta.fields()
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
-  const { rows } = await db.query<ColumnRow>(COLUMNS, [schema, pairings.map((p) => p.via)])
+  const spread = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'cell' ? [{ table, name, cell: f.options }] : [])))
+  const { rows: all } = await db.query<ColumnRow>(COLUMNS, [schema, pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]])
+  const paired = new Set(pairings.map((p) => p.via))
+  // 個人金鑰只選了寬表時，明細表只留寬表用到的欄位，而且只能查；和公用金鑰的 shareCells 相同。
+  const parts = new Map<string, Set<string>>()
+  if (only) {
+    const oids = new Map(all.map((c) => [c.table_name, c.table_oid]))
+    const chosen = (name: string) => only.has(oids.get(name) ?? '')
+    for (const { table, cell } of spread) if (chosen(table) && !chosen(cell.table)) parts.set(cell.table, new Set([...parts.get(cell.table) ?? [], cell.link, cell.by, cell.value]))
+  }
+  // 個人金鑰沒選的表格，當作沒有權限，連過去的欄位也就不會出現。
+  const rows = only ? all.filter((c) => only.has(c.table_oid) || paired.has(c.table_name) || (parts.has(c.table_name) && (c.pk || parts.get(c.table_name)!.has(c.field_name ?? '')))) : all
   const views = await meta.views()
   const managed = await meta.managed()
   const people = [...saved.values()].some((t) => [...t.values()].some((f) => f.kind === 'person')) ? await meta.people() : []
@@ -219,17 +239,35 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
       readonly: !(from.can_insert && from.can_delete) || !(table.can.insert || table.can.update) })
   }
   for (const { table, name, via } of pairings) if (tables.get(table)?.fields.some((f) => f.name === name && f.via)) tables.delete(via)
+  if (only) for (const via of paired) if (!only.has(rows.find((c) => c.table_name === via)?.table_oid ?? '')) tables.delete(via)
+  // 「1月、2月…」這種攤開的欄位：內容是明細表裡的一筆，類型和選項都跟著明細表。
+  for (const { table: name, name: field, cell } of spread) {
+    const table = tables.get(name), detail = tables.get(cell.table)
+    const value = detail?.fields.find((f) => f.name === cell.value)
+    if (!table?.primaryKey || !value || detail!.fields.find((f) => f.name === cell.link)?.linkTable !== name || !detail!.fields.some((f) => f.name === cell.by) || table.fields.some((f) => f.name === field)) continue
+    const { kind, pgType, options, fixedOptions } = value
+    table.fields.push({ name: field, kind, pgType, primaryKey: false, required: false, ...(options && { options, fixedOptions }), cell,
+      readonly: value.readonly || !(detail!.can.insert && detail!.can.update && detail!.can.delete) || !(table.can.insert || table.can.update) })
+  }
+  for (const name of parts.keys()) {
+    const detail = tables.get(name)
+    if (!detail) continue
+    if (![...tables.values()].some((t) => t.fields.some((f) => f.cell?.table === name))) { tables.delete(name); continue }
+    detail.can = { insert: false, update: false, delete: false, alter: false }
+    detail.restorable = false
+    for (const f of detail.fields) f.readonly = true
+  }
   const looks = new Map(views.flatMap((v) => (v.kind === 'base' && v.config.looks ? [[v.table_name, v.config.looks]] : [])))
-  const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name]; if (look) field.look = look }
+  const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name] ?? (field.cell && looks.get(field.cell.table)?.[field.cell.value]); if (look) field.look = look }
   for (const table of tables.values()) for (const field of table.fields) dress(table, field)
   // 帶出來與統計的欄位放在最後。對方的欄位不在了、沒有權限，或名稱被別的程式用掉時就不顯示。
-  const borrowed = [...tables.values()].flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
+  const borrowed = [...tables.values()].filter((t) => !parts.has(t.name)).flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
     if (table.fields.some((f) => f.name === name)) return []
     if (extra.kind === 'rollup') {
-      const { total, ...via } = extra.options
+      const { total, during, ...via } = extra.options
       const source = tables.get(via.table)
       const from = source?.fields.find((f) => f.name === total?.field)
-      if (!table.primaryKey || source?.fields.find((f) => f.name === via.link)?.linkTable !== table.name || (total && !(from && rollupOps(from).includes(total.op)))) return []
+      if (!table.primaryKey || source?.fields.find((f) => f.name === via.link)?.linkTable !== table.name || (total && !(from && rollupOps(from).includes(total.op))) || (during && !source.fields.some((f) => f.name === during.field && ['date', 'datetime'].includes(f.kind)))) return []
       const date = from && from.kind !== 'number'
       return [{ table, field: { name, kind: date ? from.kind : 'number', pgType: date ? from.pgType : 'numeric', primaryKey: false, readonly: true, required: false, rollup: extra.options, ...(from?.look && { look: from.look }) } satisfies Field }]
     }
@@ -278,8 +316,9 @@ export class Catalog {
     this.meta = meta
   }
 
-  static async load(db: Db, schema: string, meta: Meta) {
-    return new Catalog(schema, await loadTables(db, schema, meta), meta)
+  /** only 是只能用這幾張表，以編號指定。 */
+  static async load(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null = null) {
+    return new Catalog(schema, await loadTables(db, schema, meta, only), meta)
   }
 
   table(name: string): Table {
@@ -297,6 +336,11 @@ export class Catalog {
   /** 已加上引號、可以放進 SQL 的表格名稱。 */
   ref(table: Table | string) {
     return `${quote(this.schema)}.${quote(typeof table === 'string' ? table : table.name)}`
+  }
+
+  /** 內容存在這張明細表的欄位。 */
+  cellsIn(detail: string) {
+    return this.tables.flatMap((table) => table.fields.flatMap((field) => (field.cell?.table === detail ? [{ table, field, cell: field.cell }] : [])))
   }
 
   incomingLinks(target: string) {

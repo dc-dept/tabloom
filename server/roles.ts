@@ -1,6 +1,7 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
 import type pg from 'pg'
-import type { Access } from '../shared/types.ts'
+import { groupBy } from '../shared/spread.ts'
+import type { Access, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -59,6 +60,7 @@ export async function setReadable(tx: Db, cat: Catalog, role: string, tables: st
   for (const { via, source, target } of pairings(cat)) {
     await tx.query(`revoke all on ${cat.ref(via)} from ${to}; ${wanted.has(source) && wanted.has(target) ? `grant select on ${cat.ref(via)} to ${to}` : ''}`)
   }
+  for (const t of cat.tables) if (wanted.has(t.name)) await shareCells(tx, cat, role, t, wanted)
   // 沒有資格分享時，PostgreSQL 只會警告；別的帳號或 PUBLIC 給的權限也收不回來。要以實際的結果為準。
   const readable = new Set(await readableBy(tx, cat, role))
   const missing = [...wanted].filter((n) => !readable.has(n))
@@ -69,13 +71,26 @@ export async function setReadable(tx: Db, cat: Catalog, role: string, tables: st
 
 const pairings = (cat: Catalog) => cat.tables.flatMap((t) => t.fields.flatMap((f) => (f.via ? [{ via: f.via.table, source: t.name, target: f.linkTable! }] : [])))
 
-/** 這個角色讀得到哪些表格。 */
+/**
+ * 攤開的欄位存在明細表，少了它那幾欄就看不到。只選了寬表的金鑰，明細表只開放寬表用到的欄位；
+ * 明細表之後另外加的欄位（例如備註）不會跟著開放。
+ */
+export async function shareCells(tx: Db, cat: Catalog, role: string, table: Table, whole: ReadonlySet<string>) {
+  for (const [name, cells] of groupBy(table.fields.flatMap((f) => (f.cell ? [f.cell] : [])), (c) => c.table)) {
+    if (whole.has(name)) continue
+    const key = cat.tables.find((t) => t.name === name)?.primaryKey
+    const columns = [...new Set([...(key ? [key] : []), ...cells.flatMap((c) => [c.link, c.by, c.value])])]
+    await tx.query(`revoke all on ${cat.ref(name)} from ${quote(role)}; grant select (${columns.map(quote).join(', ')}) on ${cat.ref(name)} to ${quote(role)}`)
+  }
+}
+
+/** 這個角色讀得到哪些表格；只因為寬表而看得到幾欄的明細表不算。 */
 export async function readableBy(db: Db, cat: Catalog, role: string) {
-  const { rows } = await db.query<{ name: string }>(
-    `select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  const { rows } = await db.query<{ name: string; whole: boolean }>(
+    `select c.relname as name, has_table_privilege($3::name, c.oid, 'select') as whole from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = $1 and c.relname = any($2) and has_any_column_privilege($3::name, c.oid, 'select') order by c.relname`,
     [cat.schema, cat.tables.map((t) => t.name), role])
-  return rows.map((r) => r.name)
+  return rows.filter((r) => r.whole || !cat.cellsIn(r.name).length).map((r) => r.name)
 }
 
 /** 新的配對表格：兩邊都讀得到的金鑰才讀得到配對。 */

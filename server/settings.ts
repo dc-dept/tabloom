@@ -57,7 +57,7 @@ export async function ensureSettings(db: Db) {
       name text not null,
       config jsonb not null
     );
-    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links'));
+    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links', 'cell'));
     -- 帶出來與統計的欄位依建立的先後排列。
     alter table tabloom.fields add column if not exists id bigint generated always as identity;
     -- 公司帳號的身分。登入服務保證 subject 不會改變，email 則可能換人使用。
@@ -113,6 +113,43 @@ export async function ensureSettings(db: Db) {
       used_at timestamptz
     );
     create index if not exists keys_database on tabloom.keys (database_id);
+    -- 個人金鑰：用本人的資料庫帳號連線，所以能做的不會超過本人；離開資料庫時跟著刪除。tables 是表格的編號，改名後不變。
+    create table if not exists tabloom.member_keys (
+      id bigint generated always as identity primary key,
+      database_id bigint not null,
+      user_id bigint not null,
+      name text not null,
+      token_hash bytea not null unique,
+      tables bigint[] not null,
+      can_write boolean not null default false,
+      can_create boolean not null default false,
+      created_at timestamptz not null default now(),
+      expires_at timestamptz not null,
+      used_at timestamptz,
+      foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
+    );
+    create index if not exists member_keys_member on tabloom.member_keys (database_id, user_id);
+    -- 用個人金鑰送來的修改。waiting 要由本人在畫面上確認才會寫入；payload 加密，寫入後改存怎麼復原。
+    create table if not exists tabloom.key_changes (
+      id bigint generated always as identity primary key,
+      database_id bigint not null,
+      user_id bigint not null,
+      key_id bigint references tabloom.member_keys on delete set null,
+      key_name text not null,
+      table_oid bigint not null,
+      action text not null check (action in ('insert', 'update', 'create')),
+      rows int not null,
+      state text not null check (state in ('waiting', 'done', 'undone', 'refused')),
+      -- 本人確認過的不算進「一小時內自動寫入幾筆」；那是同一個人所有金鑰合計。
+      confirmed boolean not null default false,
+      payload bytea,
+      at timestamptz not null default now(),
+      foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
+    );
+    create index if not exists key_changes_member on tabloom.key_changes (database_id, user_id, id);
+    create index if not exists key_changes_key on tabloom.key_changes (key_id);
+    -- 透過哪一把金鑰改的；自己動手改的是 null。
+    alter table tabloom.history add column if not exists via text;
     -- 每位同事看得到哪些資料；實際的限制是使用者資料庫裡的資料列權限。
     create table if not exists tabloom.limits (
       database_id bigint not null,
@@ -190,6 +227,31 @@ export async function ensureSettings(db: Db) {
       note text not null,
       at timestamptz not null default now(),
       primary key (ask_id, row_id)
+    );
+    -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
+    create table if not exists tabloom.settled (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_oid bigint not null,
+      key text not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      primary key (database_id, table_oid, key)
+    );
+    -- 每個人上次看過別人改了什麼，是到什麼時候。
+    create table if not exists tabloom.seen (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      at timestamptz not null,
+      primary key (database_id, user_id)
+    );
+    -- 每個人自己釘選的資料；只存是哪一筆，不存內容。
+    create table if not exists tabloom.pins (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      table_oid bigint not null,
+      row_id text not null,
+      at timestamptz not null default now(),
+      primary key (database_id, user_id, table_oid, row_id)
     );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';

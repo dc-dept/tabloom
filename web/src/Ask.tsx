@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import type { Answer, AskFilter, AskPlan, Condition, Field, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { calcText, canShow, filterText, groupText, havingText, readingText, takeText, valueText } from './askText.ts'
@@ -24,8 +24,8 @@ const examples = (tables: Table[]) => tables.map((t) => [t.name, t.fields.flatMa
 const planOf = ({ match, filters, sorts, take, calc, versus }: Answer): AskPlan => ({ match, filters, sorts, take, calc, versus })
 
 /** 用一句話問資料。列出來的都是表格裡真的有的，並說明是怎麼理解問題的。 */
-export function Ask({ hidden, tables, onClose, onOpen, onShow }: {
-  hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
+export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: {
+  /** 從別的地方帶著問題過來。 */ start?: { text: string }; /** 讓自己的 AI 也能用。 */ onMyAi: () => void; hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
 }) {
   const api = useApi()
   const [text, setText] = useState('')
@@ -57,6 +57,7 @@ export function Ask({ hidden, tables, onClose, onOpen, onShow }: {
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   const ask = (question: string, table?: string) => { setText(question); void run(question, table) }
+  useEffect(() => { if (start) ask(start.text) }, [start])
   const submit = (e: FormEvent) => { e.preventDefault(); if (text.trim() && !busy) ask(text.trim()) }
   const table = tables.find((t) => t.name === answer?.table)
 
@@ -75,6 +76,7 @@ export function Ask({ hidden, tables, onClose, onOpen, onShow }: {
         {!answer && !error && examples(tables).length > 0 && (
           <div className="ask-examples"><p className="hint">可以這樣問：</p>{examples(tables).map((q) => <button key={q} onClick={() => ask(q)}>{q}</button>)}</div>
         )}
+        {!answer && !error && <p className="hint">平常就在用 AI 助理的話，也可以讓它直接查這裡、幫你改資料：<button className="link" onClick={onMyAi}>讓我的 AI 幫忙</button></p>}
         {answer && <Result answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)} onOther={() => void swap()}
           onCondition={(filters, used) => void run(asked, table!.name, { ...planOf(answer), filters }, used)} onMore={() => void run(asked, table!.name, planOf(answer), undefined, 500)} onOpen={onOpen} onShow={onShow} />}
       </div>
