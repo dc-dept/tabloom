@@ -9,6 +9,7 @@ import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
 import { arrive, recordFor } from './history.ts'
+import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { copyToClipboard } from './ui.tsx'
 import { used } from './usage.ts'
@@ -105,7 +106,7 @@ export function PasteView({ db, manager, contents, from, example = false, initia
             {trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
               : <Destination data={data} contents={contents} target={target} onPick={setTarget} />}
             {table ? <Compare key={`${table.name} ${text} ${keep} ${data.head !== null}`} db={db} table={table} data={data} about={about} onClose={onClose} onDone={onDone} reload={reload} />
-              : contents.canCreateTables ? <Create tables={contents.tables} key={`${text} ${keep} ${data.head !== null}`} db={db} manager={manager} hidden={hidden} onHide={setHidden} initial={trying ? freeName('範例：設備清單', contents) : ''} data={data} about={about} onClose={onClose} onDone={(name) => { arrive(db, name, null, `已建立「${name}」，放入 ${data.rows.length.toLocaleString()} 筆${hidden.length ? `，${hidden.length > 3 ? `${hidden.length} 位同事` : hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
+              : contents.canCreateTables ? <Create tables={contents.tables} key={`${text} ${keep} ${data.head !== null}`} db={db} manager={manager} hidden={hidden} onHide={setHidden} initial={trying ? freeName('範例：設備清單', contents) : ''} data={data} about={about} onClose={onClose} onDone={(name, count) => { arrive(db, name, null, `已建立「${name}」，放入 ${count.toLocaleString()} 筆${hidden.length ? `，${hidden.length > 3 ? `${hidden.length} 位同事` : hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
                 : (
                   <>
                     <div className="paste-scroll">
@@ -182,11 +183,12 @@ function Destination({ data, contents, target, onPick }: { data: Data; contents:
   )
 }
 
-function Create({ tables, db, manager, hidden, onHide, initial, data, about, onClose, onDone }: { tables: Table[]; about: About; db: string; manager: string | null; hidden: Member[]; onHide: (hidden: Member[]) => void; initial: string; data: Data; onClose: () => void; onDone: (name: string) => Promise<void> }) {
+function Create({ tables, db, manager, hidden, onHide, initial, data, about, onClose, onDone }: { tables: Table[]; about: About; db: string; manager: string | null; hidden: Member[]; onHide: (hidden: Member[]) => void; initial: string; data: Data; onClose: () => void; onDone: (name: string, count: number) => Promise<void> }) {
   const api = useApi()
   const [name, setName] = useState(initial)
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
   const [kinds, setKinds] = useState<EditableKind[]>(() => kindsForNew(names, data.rows))
+  const { rows, note } = useDoubts(names, kinds, data.rows)
   // 有一欄打的都是另一張表裡的名稱：先說建好後會接起來，不然會以為只能各記各的。
   const known = data.tables.flatMap((m) => {
     const t = tables.find((x) => x.name === m.table), at = m.map.findIndex((f) => f !== null && f === t?.labelField)
@@ -194,8 +196,8 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
     return t && at >= 0 && more && m.known * 2 >= data.rows.length && m.map.filter(Boolean).length === 1 ? [{ field: names[at]!, table: t.name, more, all: m.known >= data.rows.length }] : []
   })[0]
   const { error, busy, run } = useAction(async () => {
-    const made = await api.importTable({ name, fields: names, kinds, rows: data.rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
-    await onDone(made.table)
+    const made = await api.importTable({ name, fields: names, kinds, rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    await onDone(made.table, rows.length)
   }, () => {})
   return (
     <>
@@ -204,6 +206,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
         <Audience db={db} manager={manager} hidden={hidden} onChange={onHide} />
         {known && <p className="notice" role="note">「{known.field}」裡的名稱{known.all ? '都' : '大多'}在「{known.table}」這張表。建好後可以把兩張表接起來，直接看到{known.more}，不用重抄。</p>}
         <ReadNotes {...about} notes={[...about.notes, ...names.flatMap((n, i) => explainColumn(n, data.rows.map((r) => r[i]!), kinds[i]!))]} />
+        {note}
         <div className="paste-table">
           <table>
             <thead><tr>{names.map((n, i) => (
@@ -214,13 +217,13 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
                 </select>
               </th>
             ))}</tr></thead>
-            <tbody>{data.rows.slice(0, SHOWN).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+            <tbody>{rows.slice(0, SHOWN).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
           </table>
         </div>
         {error && <p className="error" role="alert">{error}</p>}
       </div>
       <Foot onClose={onClose} message={name.trim() ? '' : '請先輸入新表的名稱。'}>
-        <button className="primary" disabled={busy || !name.trim() || names.some((n) => !n.trim())} onClick={run}>建立並放入 {data.rows.length.toLocaleString()} 筆</button>
+        <button className="primary" disabled={busy || !name.trim() || names.some((n) => !n.trim())} onClick={run}>建立並放入 {rows.length.toLocaleString()} 筆</button>
       </Foot>
     </>
   )
