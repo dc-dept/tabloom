@@ -2220,3 +2220,35 @@ test('雜亂的檔案：畫面判斷的類型與內容，PostgreSQL 都收得下
     expect({ name: c.name, blanked: checked.blanked, samples: checked.samples }).toEqual({ name: c.name, blanked: 0, samples: [] })
   }
 }, 120_000)
+
+test('匯入與貼上時，名單裡沒有的名稱可以一起加進去', async () => {
+  await table('客戶')
+  await table('同仁')
+  for (const 名稱 of ['山海', '日日', '同名', '同名']) await add('客戶', { 名稱 })
+  await add('同仁', { 名稱: '小美' })
+  await table('報價', { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '介紹人', kind: 'link', linkTable: '客戶' }, { name: '參與', kind: 'links', linkTable: '同仁' })
+  const fields = ['名稱', '客戶', '介紹人', '參與']
+  const rows = [['一', ' 山海', '新的A', '小美、阿德'], ['二', '新的a', '', '阿德'], ['三', '同名', '日日', '']]
+  const send = (extra: object) => ok('POST', url('tables', '報價', 'import'), { fields, rows, timeZone: 'Asia/Taipei', ...extra })
+  const found = [{ field: '客戶', table: '客戶', names: ['新的a'], count: 1, canAdd: true }, { field: '介紹人', table: '客戶', names: ['新的A'], count: 1, canAdd: true }, { field: '參與', table: '同仁', names: ['阿德'], count: 1, canAdd: true }]
+  expect(await send({ check: true })).toMatchObject({ blanked: 5, newNames: found })
+  expect(await send({ check: true, addNames: true })).toMatchObject({ blanked: 1, newNames: found, samples: [{ row: 3, field: '客戶', value: '同名' }] })
+  // 檢查不會真的加進去。
+  expect((await query('客戶')).total).toBe(4)
+  const done = await send({ check: false, addNames: true, acceptLoss: 1 })
+  expect(done.linked.map((l: { table: string; ids: string[] }) => [l.table, l.ids.length])).toEqual([['客戶', 1], ['同仁', 1]])
+  const labels = async () => (await query('報價')).rows.map((r) => [r.labels['客戶'], r.labels['介紹人'], r.labels['參與']?.split('\n').toSorted()])
+  expect(await labels()).toEqual([['山海', '新的a', ['小美', '阿德'].toSorted()], ['新的a', null, ['阿德']], [null, '日日', undefined]])
+
+  const pasted = { fields: ['名稱', '客戶'], rows: [['四', '新的B'], ['五', '新的b']], timeZone: 'Asia/Taipei' }
+  const compared = await ok('POST', url('tables', '報價', 'compare'), pasted)
+  expect(compared.newNames).toEqual([{ field: '客戶', table: '客戶', names: ['新的B'], count: 1, canAdd: true }])
+  expect(compared.rows.map((r: { bad: number[]; fresh: number[] }) => [r.bad, r.fresh])).toEqual([[[1], [1]], [[1], [1]]])
+  expect(await ok('POST', url('tables', '報價', 'paste'), { ...pasted, ids: [], addNames: true })).toMatchObject({ rejected: 0, linked: [{ table: '客戶' }] })
+  expect((await query('客戶')).total).toBe(6)
+
+  // 還有其他一定要填的欄位時加不進去。
+  await pool.query(`alter table ${SCHEMA}."同仁" add column "部門" text not null default 'x'; alter table ${SCHEMA}."同仁" alter column "部門" drop default`)
+  expect(await ok('POST', url('tables', '報價', 'import'), { fields: ['名稱', '參與'], rows: [['六', '新人']], check: true, addNames: true, timeZone: 'Asia/Taipei' }))
+    .toMatchObject({ blanked: 1, newNames: [{ canAdd: false }] })
+})

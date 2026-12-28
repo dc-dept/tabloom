@@ -815,7 +815,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
     { bodyLimit: 10 * 1024 * 1024, schema: { body: object({
-      fields: list(name, 200), ids, rows: cells(1000), expect: list(values, 1000), timeZone: name,
+      fields: list(name, 200), ids, rows: cells(1000), expect: list(values, 1000), addNames: { type: 'boolean' }, timeZone: name,
     }, ['fields', 'ids', 'rows', 'timeZone']) } },
     (req) => writeLogged(req, async (tx, cat, table, log) => {
       await useTimeZone(tx, req.body.timeZone)
@@ -914,7 +914,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const bodyLimit = 40 * 1024 * 1024
 
   app.post<{ Params: TableParams; Body: ImportRequest & ImportBody }>('/api/databases/:db/tables/:table/import',
-    { bodyLimit, schema: { body: object({ ...importBody, match: name }, ['fields', 'rows', 'check', 'timeZone']) } },
+    { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' } }, ['fields', 'rows', 'check', 'timeZone']) } },
     (req) => dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log) => {
       await useTimeZone(tx, req.body.timeZone)
       return done(await importRows(tx, cat, table, req.body, log))

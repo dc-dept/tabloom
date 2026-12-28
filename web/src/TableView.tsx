@@ -11,7 +11,7 @@ import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { closeGains, gainsClosed, gainsOf, type Gain, type GainAction } from './gains.ts'
 import { Grid } from './Grid.tsx'
-import { arrivalAt, arrive, clearArrival, forgetFor, useHistory } from './history.ts'
+import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
@@ -21,7 +21,7 @@ import { usePrinting } from './printing.ts'
 import { withChart } from './Overview.tsx'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { newFilter } from './Filters.tsx'
-import { go, linkTo } from './place.ts'
+import { go, linkTo, tableHref } from './place.ts'
 import { PrintDialog, PrintSheet, type PrintChoice } from './PrintSheet.tsx'
 import { canReplace, ReplaceDialog } from './ReplaceDialog.tsx'
 import { RulesDialog } from './RulesDialog.tsx'
@@ -56,6 +56,9 @@ const same = (a: ViewConfig, b: ViewConfig) =>
 
 const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.every((k, i) => k === b[i])
 
+/** 訊息旁邊接著可以做的事。 */
+type Next = { text: string; href: string } | { text: string; run: () => Promise<void> }
+
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
@@ -75,7 +78,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string } | null>(null)
-  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: { text: string; href: string }; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
+  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const history = useHistory(db, table.name)
@@ -194,7 +197,19 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   }, [api, table, layout, isForm, queryKey, version])
 
   const fail = (e: Error) => { setError(e.message); refresh() }
-  const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: { text: string; href: string }) => { setError(''); setNotice({ text, undo, next }) }
+  const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: Next) => { setError(''); setNotice({ text, undo, next }) }
+  /** 改成用挑的之後，對方那張表就能算出各被提到幾次。 */
+  const countIn = (to: string, link: string): Next | undefined => {
+    const target = tables.find((t) => t.name === to)
+    if (!target?.can.alter || target.fields.some((f) => f.rollup?.table === table.name && f.rollup.link === link)) return
+    let name = `${table.name}筆數`
+    while (target.fields.some((f) => f.name === name)) name += ' 2'
+    return { text: `在「${to}」顯示各有幾筆`, run: async () => {
+      await api.saveRollup(to, name, { table: table.name, link })
+      await reload()
+      say(`「${to}」多了「${name}」，之後會自動更新`, false, { text: `打開「${to}」`, href: tableHref(db, to) })
+    } }
+  }
   const around = useContext(LinkedTables)
   const linked = useMemo(() => ({ ...around, onAdded: (to: string, name: string, id: string) => setNotice({ text: `已把「${name}」加到「${to}」，其他內容可以之後再填`, undo: false, next: { text: '現在就填', href: linkTo(db, to, id) } }),
     ...(table.can.alter && { onWantMore: (name: string) => setModal({ type: 'field', field: table.fields.find((f) => f.name === name)!, connect: { to: '', many: true } }) }) }), [around, db, table])
@@ -215,6 +230,15 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         if (!queue.waiting) refresh()
       }
     })
+  }
+
+  /** 改了代表這一筆的名稱時，說出別張表有幾筆跟著變，免得還要自己去看。 */
+  const renamed = (field: string, row: Row, done: string) => {
+    if (field !== table.labelField || !tables.some((t) => t.fields.some((f) => f.linkTable === table.name && !f.lookup))) return
+    api.backlinks(table.name, row.id!).then((all) => {
+      const used = all.filter((b) => b.total > 0).map((b) => `${b.total.toLocaleString()} 筆「${b.table}」`)
+      if (used.length) say(`${done}${used.join('、')}也跟著顯示新的名稱「${rowTitle(table.labelField, row)}」`)
+    }, () => {})
   }
 
   const saveCell = (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => {
@@ -238,6 +262,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       const { rows } = await history.apply({ update: [{ id, values }] })
       // 主鍵本身被修改時，舊的 id 已經不能用了。
       if (rows[0]!.id !== id) queue.ids.set(key, rows[0]!.id!)
+      if (row.values[field.name] && value) renamed(field.name, rows[0]!, '')
       return rows[0]!
     })
   }
@@ -261,7 +286,9 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       history.record(result.undo)
       const added = result.undo?.remove?.length ?? 0
       say([added && `新增了 ${added} 筆`, ids.length && `修改了 ${ids.length} 筆`].filter(Boolean).join('，') || '沒有可以貼上的內容')
-      if (result.rejected) setError(`有 ${result.rejected} 格和欄位類型不符，沒有貼上，例如${result.samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
+      const listed = result.samples.find((x) => table.fields.some((f) => f.name === x.field && f.linkTable))
+      if (listed) setError(`有 ${result.rejected} 格沒有貼上，例如「${table.fields.find((f) => f.name === listed.field)!.linkTable}」裡對不到「${listed.value}」。改用左邊的「＋ 貼上資料」，可以把新的名稱一起加進去。`)
+      else if (result.rejected) setError(`有 ${result.rejected} 格和欄位類型不符，沒有貼上，例如${result.samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
       refresh()
     }, fail)
   }
@@ -604,9 +631,10 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
               if (panel.row) {
-                await history.apply({ update: [{ id: panel.row.id!, values }] })
+                const { rows } = await history.apply({ update: [{ id: panel.row.id!, values }] })
                 // 本人自己改好，就等於確認過了。
                 if (mine.some((r) => r.id === panel.row!.id)) await api.answerAsk(table.name, { row: panel.row.id!, ok: true, note: '' })
+                if (table.labelField && table.labelField in values) renamed(table.labelField, rows[0]!, '已儲存，')
               }
               else {
                 const created = await api.insert(table.name, values)
@@ -654,7 +682,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           ? <button className="link" onClick={() => { const back = notice.undo as () => Promise<unknown>; setNotice(null); back().then(reload).catch((e: Error) => setError(e.message)) }}>復原</button>
           : notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
           {notice.also && <button className="link" onClick={() => { const { update, done } = notice.also!; setNotice(null); history.apply({ update }).then(() => { say(done); refresh() }, fail) }}>{notice.also.text}</button>}
-          {notice.next && <a className="link" href={notice.next.href}>{notice.next.text}</a>}
+          {notice.next && ('href' in notice.next ? <a className="link" href={notice.next.href}>{notice.next.text}</a>
+            : <button className="link" onClick={() => { const { run } = notice.next as { run: () => Promise<void> }; setNotice(null); run().catch(fail) }}>{notice.next.text}</button>)}
           {notice.gain && <button className="link" data-use="gain" title={notice.gain.why} onClick={() => gain(notice.gain!.action)}>{notice.gain.text}</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
@@ -676,13 +705,15 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       }} />}
       {modal?.type === 'import' && <ImportDialog into={table} db={db} manager={manager} onClose={() => setModal(null)} onDone={async (r) => {
         history.record(r.undo ?? null)
-        const { merge } = r
-        say(merge ? `已更新 ${merge.updated.toLocaleString()} 筆，新增 ${merge.added.toLocaleString()} 筆` : `已匯入 ${r.rows.toLocaleString()} 筆`, !!r.undo)
+        const { merge, linked = [] } = r
+        for (const l of linked) recordFor(db, l.table, { remove: l.ids })
+        const also = linked.map((l) => `，也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`).join('')
+        say(merge ? `已更新 ${merge.updated.toLocaleString()} 筆，新增 ${merge.added.toLocaleString()} 筆${also}` : `已匯入 ${r.rows.toLocaleString()} 筆${also}`, !!r.undo, linked[0] && { text: `打開「${linked[0].table}」`, href: tableHref(db, linked[0].table) })
         refresh()
       }} />}
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} connect={modal.connect} onClose={() => setModal(null)}
         // 卡片不列出空白的欄位，要另外說已經加好了。
-        onDone={async (connected, released) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false) }}
+        onDone={async (connected, released, to) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field)) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} />}
       {modal?.type === 'notes' && <NotesDialog table={table} field={modal.field?.name} onClose={() => setModal(null)} onDone={async () => { await reload(); say('說明已經儲存', false) }} />}
       {modal?.type === 'rules' && (
