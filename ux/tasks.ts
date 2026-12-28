@@ -166,4 +166,17 @@ export const TASKS: Task[] = [
       return unless(v?.by === '狀態', '沒有依狀態分欄的看板') ?? unless(row?.v === '進行中', '會員系統更新不是進行中')
     },
   },
+  {
+    id: '請同事填',
+    goal: '以後新客戶都請同事自己登記到「客戶」，但不想讓他們對著一大張表格。做一頁讓人照著填的畫面，只問名稱、產業、聯絡人，不要問是否合作中；名稱和聯絡人沒填就不能送出。做好之後自己先試填一筆送出：海岸書店，零售，聯絡人是鄭小姐。',
+    limit: 14,
+    async check(db) {
+      const v = await one<{ form: { fields: string[]; required: string[] } }>(db, `select config -> 'form' as form from tabloom.views where kind = 'form' and table_name = '客戶'`)
+      if (!v) return '沒有客戶的表單'
+      const { rows } = await db.query(`select "產業", "聯絡人" from public."客戶" where "名稱" = '海岸書店'`)
+      return unless([...v.form.fields].sort().join() === ['名稱', '產業', '聯絡人'].sort().join(), '問的問題不對')
+        ?? unless(['名稱', '聯絡人'].every((f) => v.form.required.includes(f)), '名稱或聯絡人不是必填')
+        ?? unless(rows.length === 1 && rows[0].產業 === '零售' && rows[0].聯絡人 === '鄭小姐', '試填的那一筆不正確')
+    },
+  },
 ]

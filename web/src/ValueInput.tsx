@@ -81,7 +81,7 @@ function SelectInput({ id, field, value, autoFocus, onChange }: {
   const isNew = q !== '' && addOption !== null && !field.fixedOptions && !field.options!.some((o) => o.toLowerCase() === q)
   return (
     <Picker id={id} autoFocus={autoFocus} placeholder="挑選" text={value} search={search} onSearch={setSearch}
-      choices={choices} empty={isNew ? null : field.options!.length ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
+      choices={choices} empty={isNew ? null : field.options!.length || !addOption ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
       create={isNew ? { label: `＋ 新增選項「${search.trim()}」`, run: async () => { await addOption(field, search.trim()); onChange(search.trim()) } } : null}
       onPick={(c) => onChange(c?.id ?? '')} />
   )
