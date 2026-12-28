@@ -1270,7 +1270,7 @@ test('上色只標一格時換標籤的顏色，按錯可以復原；建好圖�
     await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
     // 按右鍵也打得開欄位的選單，和 Excel 一樣。
     await page.getByRole('columnheader', { name: '狀態' }).getByRole('button', { name: '狀態' }).click({ button: 'right' })
-    await page.getByText('上色', { exact: true }).click()
+    await page.locator('.popover.menu').getByText('上色', { exact: true }).click()
     await page.locator('dialog').getByRole('combobox', { name: '挑選' }).or(page.locator('dialog input[role=combobox]')).first().click()
     await page.locator('.choices').getByText('報廢', { exact: true }).click()
     await page.getByRole('button', { name: '儲存', exact: true }).click()
@@ -2126,6 +2126,28 @@ test('手機上新增表格、邀請同事與畫面標籤都放得下；電腦�
     expect((await wide.getByText('重新命名表格').boundingBox())!.y).toBeLessThan(740)
   } finally {
     await wide.context().close()
+    await world.close()
+  }
+})
+
+test('在格子裡打民國日期、有逗號或幣別的金額，和貼上時一樣看得懂', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '設備', fields: ['名稱', '購買日', '金額'], kinds: ['text', 'date', 'number'], rows: [['投影機', '', ''], ['卡尺', '', '']] })
+  const page = await world.open(browser)
+  const saved = async () => (await world.pool.query(`select "購買日"::text as d, "金額"::text as n from public."設備" order by id`)).rows
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('設備', { exact: true }).click()
+    const type = async (row: number, column: number, text: string) => {
+      await page.locator('.grid tbody tr[data-id]').nth(row).getByRole('gridcell').nth(column).click()
+      await page.keyboard.type(text); await page.keyboard.press('Enter')
+    }
+    const start = await page.locator('.grid tbody tr[data-id]').first().getByRole('gridcell').evaluateAll((all) => all.findIndex((c) => c.textContent === '投影機'))
+    await type(0, start + 1, '114/3/1'); await type(0, start + 2, 'NT$12,000')
+    await type(1, start + 1, '民國114年3月1日'); await type(1, start + 2, '1,250.5')
+    await expect.poll(saved).toEqual([{ d: '2025-03-01', n: '12000' }, { d: '2025-03-01', n: '1250.5' }])
+  } finally {
+    await page.context().close()
     await world.close()
   }
 })

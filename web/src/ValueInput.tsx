@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type Condition, sortIds, splitMulti, type CellValue, type Field, type Table } from '../../shared/types.ts'
+import { readDate, readNumber } from '../../shared/values.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
@@ -27,9 +28,7 @@ export function ValueInput({ id, field, value, label, autoFocus, onChange }: Pro
     case 'longtext':
       return <textarea id={id} autoFocus={autoFocus} rows={4} value={text} onChange={(e) => onChange(e.target.value)} />
     case 'number':
-      return <input id={id} autoFocus={autoFocus} inputMode="decimal" className="num" value={text}
-        // 改數字多半是整個換掉；接在後面打會變成另一個數字。
-        onFocus={(e) => e.target.select()} onChange={(e) => onChange(e.target.value)} />
+      return <NumberInput id={id} field={field} value={text} autoFocus={autoFocus} onChange={onChange} />
     case 'checkbox':
       return <input id={id} autoFocus={autoFocus} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
     case 'date':
@@ -63,7 +62,7 @@ function parseDate(text: string): string {
   if (t === '今天') return day(0)
   if (t === '明天') return day(1)
   const m = /^(?:(\d{4})\s*[-/.年]\s*)?(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?$/.exec(t) ?? /^(\d{4})(\d{2})(\d{2})$/.exec(t)
-  return m ? `${m[1] ?? new Date().getFullYear()}-${pad(m[2]!)}-${pad(m[3]!)}` : t
+  return m ? `${m[1] ?? new Date().getFullYear()}-${pad(m[2]!)}-${pad(m[3]!)}` : readDate(t, { sure: true })?.slice(0, 10) ?? t
 }
 
 /** 日期後面接時間，例如 2026/12/1 15:00、12/1 下午3點；一律用 24 小時制顯示。沒寫時間是 0 點。 */
@@ -79,6 +78,23 @@ function parseDateTime(text: string, day0 = ''): string {
 }
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+
+/** 看得懂 12,000、NT$1,200、3 萬；外幣與看不懂的照原樣送出，由資料庫擋下來。 */
+export function typedNumber(text: string, field?: Field): string {
+  const t = text.trim()
+  if (!t || /^-?\d+(\.\d+)?$/.test(t)) return t
+  const read = readNumber(t, true)
+  if (!read || read.money) return t
+  // 欄位本來就用 25 表示 25% 時，打 25% 也是 25。
+  return read.unit === '%' && field?.look?.style !== 'ratio' ? t.normalize('NFKC').replace(/[%\s,]/g, '') : read.value
+}
+
+function NumberInput({ id, field, value, autoFocus, onChange }: { id?: string; field: Field; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
+  const [text, setText] = useState(value)
+  return <input id={id} autoFocus={autoFocus} inputMode="decimal" className="num" value={typedNumber(text, field) === value ? text : value}
+    // 改數字多半是整個換掉；接在後面打會變成另一個數字。
+    onFocus={(e) => e.target.select()} onChange={(e) => { setText(e.target.value); onChange(typedNumber(e.target.value, field)) }} />
+}
 
 function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
   const shown = (v: string) => v.replaceAll('-', '/').replace('T', ' ')
