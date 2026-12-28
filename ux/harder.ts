@@ -301,5 +301,23 @@ export const HARDER: Task[] = [
       return first(unless(!wrong.length, `有 ${wrong.length} 筆不對，例如 ${wrong.slice(0, 3).map((w) => w[0]).join('、')}`), unless(t?.rows.length === want.length, `一共 ${t?.rows.length} 筆，應該是 ${want.length} 筆`), unless(rowCount, '同一個收文號還是可以用兩次'), unless(s.answer.includes('190'), '「道路施工通知」是 收-2026-190'))
     },
   },
+  {
+    id: '難題：手機領用',
+    goal: `你站在倉庫，手上只有手機。工具裡「進出紀錄」記每次進貨和領用，「耗材」看得到每一種剩多少。剛剛發生三件事，都登記成今天（${now.replaceAll('-', '/')}）：(1) 林小安領走 3 個口罩。(2) 林小安又領走 2 支原子筆。(3) 廠商送來 12 支碳粉匣。登記完才想到，口罩其實領了 4 個，改過來。最後看一下：做完在 done 後面寫口罩和碳粉匣現在各剩多少。`,
+    phone: true,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '耗材', fields: ['品項', '單位', '安全存量'], kinds: ['text', 'select', 'number'], rows: items })
+      await call('POST', '/import', { ...zone, name: '進出紀錄', fields: ['日期', '品項', '數量', '領用人'], kinds: ['date', 'text', 'number', 'text'], rows: moves })
+      await call('POST', '/tables/進出紀錄/fields/品項/connect', { to: '耗材' })
+      await call('PUT', '/tables/耗材/rollups', { name: '剩下的數量', rollup: { table: '進出紀錄', link: '品項', total: { field: '數量', op: 'sum' } } })
+    },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ n: string; q: string; who: string | null }>(`select v."品項" as n, c."數量"::text as q, c."領用人" as who from public."進出紀錄" c join public."耗材" v on v.id = c."品項" where c."日期" = $1`, [now])
+      const has = (n: string, q: number, who?: string) => rows.some((r) => r.n === n && Number(r.q) === q && (!who || r.who === who))
+      const mask = leftOf('口罩') - 4, toner = leftOf('碳粉匣') + 12
+      return first(unless(has('口罩', -4, '林小安'), '口罩領 4 個沒有登記對'), unless(has('原子筆', -2, '林小安'), '原子筆領 2 支沒有登記對'), unless(has('碳粉匣', 12), '碳粉匣進 12 支沒有登記對'), unless(rows.length === 3, `今天有 ${rows.length} 筆，應該是 3 筆`), unless(says(s.answer, mask) && says(s.answer, toner), `口罩剩 ${mask}，碳粉匣剩 ${toner}`))
+    },
+  },
 ]
 export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
