@@ -141,3 +141,9 @@ export const conditionText = ({ match, filters }: Condition, fields: Field[]) =>
   if (f.op === 'during' || f.op === 'notDuring') return `${f.field}${f.op === 'during' ? '是' : '不是'}「${f.value}」`
   return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
 }).join(match === 'any' ? '，或 ' : '，而且 ')
+
+/** 存好一筆後的提示：說出哪一筆、改成什麼，不必再打開確認。 */
+export function savedText(title: string, changed: Field[], row: Row): string {
+  const said = changed.map((f) => { const now = display(f, row); return !now ? `「${f.name}」改成空白` : now.length > 20 ? `改了「${f.name}」` : `「${f.name}」改成 ${now}` })
+  return `已儲存${title ? `「${title}」` : ''}${!said.length ? '' : said.length > 2 ? `，改了 ${said.length} 個欄位` : `：${said.join('、')}`}`
+}

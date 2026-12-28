@@ -12,7 +12,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Browser, FileChooser, Page } from 'playwright-core'
-import { Person, typeText } from './person.ts'
+import { fingerDrag, Person, typeText } from './person.ts'
 import { BIG } from './big.ts'
 import { EDITING } from './editing.ts'
 import { HARDER } from './harder.ts'
@@ -58,6 +58,11 @@ async function start(id: string) {
   await task.before?.(world.call, world.pool)
   const page = await world.open(browser, task)
   now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now() }
+  if (task.phone) {
+    // 真的手機會跳出系統的日期選單，這裡的瀏覽器畫不出來，改成念給試用者聽。
+    const stub = () => { HTMLInputElement.prototype.showPicker = function () { (window as { picker?: HTMLInputElement }).picker = this } }
+    await page.addInitScript(stub); await page.evaluate(stub)
+  }
   page.on('filechooser', (c) => { now!.chooser = c })
   if (task.clipboard) await page.evaluate((t) => navigator.clipboard.writeText(t), task.clipboard)
   return `目標：${task.goal}\n${await look()}`
@@ -83,12 +88,20 @@ async function act(name: string, a: string[]): Promise<string> {
       break
     }
     case 'choose':
+      if (await page.evaluate((day) => {
+        const el = (window as { picker?: HTMLInputElement }).picker
+        if (!el?.isConnected) return false
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, day); el.dispatchEvent(new Event('input', { bubbles: true }))
+        delete (window as { picker?: HTMLInputElement }).picker
+        return true
+      }, (a[2] ?? '').split(/[/-]/).map((n) => n.padStart(2, '0')).join('-'))) break
       await page.evaluate(([px, py]) => { document.querySelector('[data-ux]')?.removeAttribute('data-ux'); document.elementFromPoint(px as number, py as number)?.closest('select')?.setAttribute('data-ux', '') }, [x, y])
       await page.locator('select[data-ux]').selectOption({ label: a.slice(2).join(' ') }, { timeout: 2000 })
       break
     case 'doubleclick': await page.mouse.dblclick(x, y); break
     case 'drag': {
       const [, , tx, ty] = a.map(Number) as [number, number, number, number]
+      if (task.phone) { await fingerDrag(page, [x, y], [tx, ty]); break }
       await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move((x + tx) / 2, (y + ty) / 2, { steps: 5 }); await page.mouse.move(tx, ty, { steps: 5 }); await page.mouse.up()
       break
     }
@@ -134,6 +147,7 @@ async function act(name: string, a: string[]): Promise<string> {
   now.log.push([name, ...a].join(' '))
   // 報告要先把清單讀完才會印。
   if (await page.locator('[data-printing]').count()) await page.locator('html[data-print]').waitFor({ timeout: 9000 }).catch(() => {})
+  if (name === 'click' && await page.evaluate(() => !!(window as { picker?: HTMLInputElement }).picker?.isConnected)) note = `手機跳出選日期的月曆（截圖裡看不到）。用 choose ${x} ${y} <年/月/日> 點選那一天，例如 choose ${x} ${y} 2026/1/5。`
   let screen = await look()
   if (a[0]?.toLowerCase() === 'control+p' || await page.evaluate(() => { const p = document.documentElement.dataset.print; delete document.documentElement.dataset.print; return p })) {
     await person.print()

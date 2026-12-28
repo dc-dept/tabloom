@@ -3,7 +3,7 @@ import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { openXlsx } from '../shared/xlsx.ts'
 import { emptyConfig } from '../shared/types.ts'
-import { Person, typeText } from './person.ts'
+import { fingerDrag, Person, typeText } from './person.ts'
 import { EDITING } from './editing.ts'
 import { HARDER, HARDER_FACTS } from './harder.ts'
 import { MESSY } from './messy.ts'
@@ -2007,6 +2007,116 @@ test('只看每組的數字時，下載的也是每組的數字；圖表的數�
   }
 })
 
+test('手機上的日曆，按住一件事拖到別天就改日期，停在換月的按鈕上會翻頁', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機日曆：改期與排日期')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  const at = async (name: string) => (await world.pool.query<{ d: string | null }>(`select "預計日期"::text as d from "裝修工作" where "工作" = $1`, [name])).rows[0]!.d
+  const middle = async (l: import('playwright-core').Locator): Promise<[number, number]> => { await l.scrollIntoViewIfNeeded(); const b = (await l.boundingBox())!; return [b.x + b.width / 2, b.y + b.height / 2] }
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('裝修工作', { exact: true }).first().click()
+    await page.getByRole('button', { name: '施工日曆' }).click()
+    await page.getByRole('heading', { name: '2026 年 12 月' }).waitFor()
+    const entry = (name: string) => page.locator('.entry', { hasText: name }), day = (d: string) => page.getByRole('listitem', { name: d, exact: true })
+    // 一打開就說還有幾筆沒有日期，點了就捲過去。
+    await page.getByRole('button', { name: '還有 2 筆沒有日期' }).click()
+    await expect.poll(async () => (await entry('電梯保養').boundingBox())!.y).toBeLessThan(page.viewportSize()!.height)
+    await day('2026/12/30').scrollIntoViewIfNeeded(); await page.waitForTimeout(500)
+    const [x, y] = await middle(entry('冷氣清洗')), b = (await day('2026/12/22').boundingBox())!
+    await fingerDrag(page, [x, y], [b.x + b.width / 2, b.y + b.height / 2])
+    await page.getByText('已把「冷氣清洗」改到 2026/12/22').waitFor()
+    expect(await at('冷氣清洗')).toBe('2026-12-22')
+    await day('2026/12/22').locator('.entry', { hasText: '冷氣清洗' }).waitFor()
+    await page.waitForTimeout(300)
+    // 目標那一格有一半捲到上面去了，照樣放得進去；放到月曆外面會說沒有改到。
+    await page.locator('.calendar').evaluate((el) => { el.scrollTop = 170 })
+    const half = (await day('2026/12/09').boundingBox())!, box = (await page.locator('.calendar').boundingBox())!
+    await fingerDrag(page, await middle(entry('冷氣清洗')), [half.x + half.width / 2, Math.max(half.y + half.height / 2, box.y + 6)])
+    await page.getByText('已把「冷氣清洗」改到 2026/12/09').waitFor(); await day('2026/12/09').locator('.entry').waitFor(); await page.waitForTimeout(300)
+    await fingerDrag(page, await middle(entry('冷氣清洗')), [box.width / 2, 20])
+    await page.getByText('沒有改到日期').waitFor(); if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-miss.png` }); await page.getByRole('button', { name: '知道了' }).click()
+    // 停在「下個月」上會翻到一月，再拖到那一天。
+    const from = await middle(entry('二樓地板'))
+    {
+      const cdp = await page.context().newCDPSession(page), send = (type: 'touchStart' | 'touchMove' | 'touchEnd', p?: [number, number]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p[0], y: p[1] }] : [] })
+      await send('touchStart', from); await page.locator('.held').waitFor()
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-day.png` })
+      const next = (await page.locator('.turns').getByRole('button', { name: '下個月' }).boundingBox())!
+      await send('touchMove', [next.x + next.width / 2, next.y + next.height / 2])
+      await page.getByRole('heading', { name: '2027 年 1 月' }).waitFor()
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-turn.png` })
+      const to = (await day('2027/01/08').boundingBox())!, p: [number, number] = [to.x + to.width / 2, to.y + to.height / 2]
+      await send('touchMove', p); await page.locator('.held', { hasText: '放開就改到 1/8（五）' }).waitFor()
+      await send('touchEnd'); await cdp.detach()
+      await page.getByText('已把「二樓地板」改到 2027/01/08').waitFor()
+      expect(await at('二樓地板')).toBe('2027-01-08')
+    }
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變；輕輕滑過去只是捲動', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機甘特圖：臨時改期')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  const at = async () => (await world.pool.query<{ d: string }>(`select "開始日"::text || ' ' || "完成日"::text as d from "搬遷" where "項目" = '簽約'`)).rows[0]!.d
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('搬遷', { exact: true }).first().click()
+    await page.getByRole('button', { name: '時程' }).click()
+    const bar = page.locator('.time-bar button[aria-label^="簽約，"]')
+    await bar.waitFor(); await bar.scrollIntoViewIfNeeded(); await page.waitForTimeout(300)
+    const b = (await bar.boundingBox())!, [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt0.png` })
+    await fingerDrag(page, [x, y], [x + 60, y], { hold: 0 })
+    await page.waitForTimeout(300)
+    expect(await at()).toBe('2026-12-25 2026-12-28')
+    await bar.scrollIntoViewIfNeeded()
+    const c = (await bar.boundingBox())!, from: [number, number] = [c.x + c.width / 2, c.y + c.height / 2]
+    const cdp = await page.context().newCDPSession(page), send = (type: 'touchStart' | 'touchMove' | 'touchEnd', p?: [number, number]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p[0], y: p[1] }] : [] })
+    await send('touchStart', from); await page.locator('.held').waitFor()
+    await send('touchMove', [from[0] + 28, from[1]])
+    await page.locator('.held', { hasText: '放開就改成 2026/12/27 到 2026/12/30（延後 2 天）' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt.png` })
+    await send('touchEnd'); await cdp.detach()
+    await page.getByText('已把「簽約」改成 2026/12/27 到 2026/12/30').waitFor()
+    expect(await at()).toBe('2026-12-27 2026-12-30')
+    // 拖完放開不算點一下，不會打開卡片。
+    expect(await page.getByRole('form').count()).toBe(0)
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('手機看板欄位多時，上面列出每一欄有幾件，點了就跳過去', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機看板：現場更新進度')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('裝修工作', { exact: true }).first().click()
+    await page.getByRole('button', { name: '進度看板' }).click()
+    const columns = page.getByRole('navigation', { name: '跳到哪一欄' })
+    await columns.getByRole('button', { name: '待驗收 2' }).waitFor()
+    const x = async () => (await page.locator('[data-column=":待驗收"]').boundingBox())!.x
+    const width = page.viewportSize()!.width
+    expect(await x()).toBeGreaterThan(width)
+    await columns.getByRole('button', { name: '待驗收 2' }).click()
+    await expect.poll(x).toBeLessThan(width / 2)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-columns.png` })
+    // 點日期就跳出系統的日期選單；存好後說出哪一筆、改成什麼。
+    await page.evaluate(() => { HTMLInputElement.prototype.showPicker = function () { (window as { opened?: string }).opened = this.type } })
+    await page.locator('[data-column=":待驗收"] li', { hasText: '會議室隔音' }).locator('.card').click()
+    await page.locator('.panel').getByLabel('預計日期').click()
+    expect(await page.evaluate(() => (window as { opened?: string }).opened)).toBe('date')
+    await page.locator('.panel').getByLabel('預計日期').fill('2027/1/8'); await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await page.getByText('已儲存「會議室隔音」：「預計日期」改成 2027/01/08').waitFor()
+    await page.locator('[data-column=":待驗收"] li', { hasText: '門禁更換' }).locator('select.move-to').selectOption({ label: '完成' })
+    await columns.getByRole('button', { name: '待驗收 1' }).waitFor(); await columns.getByRole('button', { name: '完成 2' }).waitFor()
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機上在看板卡片下方選要移到哪一欄，也能復原', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await HARDER.find((t) => t.id === '難題：交維修月報')!.before!(world.call, world.pool)
@@ -2019,6 +2129,22 @@ test('手機上在看板卡片下方選要移到哪一欄，也能復原', { tim
     await page.getByText('維修紀錄', { exact: true }).first().click()
     await page.getByRole('button', { name: '看板' }).click()
     const was = await open()
+    // 上面列出每一欄有幾筆，欄位夠多才列；這裡只有兩欄。
+    expect(await page.locator('.columns').count()).toBe(0)
+    // 按住卡片拖到旁邊那一欄；放開不會打開那一筆。還沒按夠久就滑動，只是捲動。
+    const first = page.locator('section[data-column=":完成"] li').first()
+    await first.waitFor()
+    const at = (await first.boundingBox())!, from: [number, number] = [at.x + 60, at.y + 30], others = page.viewportSize()!.width - 12
+    await fingerDrag(page, from, [others, from[1] + 40], { hold: 40 })
+    expect(await open()).toBe(was)
+    await page.locator('.kanban').evaluate((e) => { e.scrollLeft = 0 })
+    // 拖到邊緣會自動往旁邊捲，停久一點就到得了看不見的那一欄。
+    const [a, b] = [(await first.boundingBox())!, (await page.locator('section[data-column=":處理中"]').boundingBox())!]
+    await fingerDrag(page, [a.x + 60, a.y + 30], [b.x > a.x ? others : 12, a.y + 60], { stay: 500 })
+    await expect.poll(open).toBe(was + 1)
+    expect(await page.locator('[role=dialog], .panel').count()).toBe(0)
+    await page.getByRole('button', { name: '復原' }).click()
+    await expect.poll(open).toBe(was)
     // 各欄分別載入，先出現的可能就是「處理中」那一欄的卡片，那裡沒有這個選項。
     await page.locator('select.move-to', { has: page.locator('option', { hasText: '處理中' }) }).first().selectOption({ label: '處理中' })
     await expect.poll(open).toBe(was + 1)

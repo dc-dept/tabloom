@@ -9,7 +9,7 @@ import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
 import { saveFile, saveSheet } from './files.ts'
-import { sortLabel, conditionText, display, groupText, rowTitle, totalLabel } from './format.ts'
+import { savedText, sortLabel, conditionText, display, groupText, rowTitle, totalLabel } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { CopyDialog } from './CopyDialog.tsx'
@@ -942,7 +942,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               onShare={(patch) => { if (!view || !own || dirty) return change({ ...config, ...patch }); return api.updateView(view.id, { config: { ...saved, ...arrangement, ...patch } }).then(reload).then(() => say(`已存到「${view.name}」${view.mine ? '' : '，大家看到的都是這樣'}`, false), fail) }}
               onNewField={table.can.alter ? async (field) => { try { const { name } = await api.addField(table.name, field); await reload(); return name } catch (e) { fail(e as Error); return null } } : null}
               onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
-              onOpen={(row) => setPanel({ row })} onAdd={(preset) => setPanel({ row: null, preset })}
+              onOpen={(row) => { /* 手機上，上一件的提示會蓋住這一筆的按鈕。 */ if (phone) setNotice(null); setPanel({ row }) }} onAdd={(preset) => setPanel({ row: null, preset })}
               onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, also: next }); refresh() }, fail)}
               onNewList={async (into, name, filter) => {
                 const list = await api.createView(into, 'grid', name, { ...emptyConfig(), filters: [filter] })
@@ -1012,6 +1012,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               let twin: Awaited<ReturnType<typeof findTwin>> = null
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
+              let kept = panel.row!
               if (panel.row) {
                 const { id } = panel.row, was = panel.row.values
                 const { rows, skipped } = await history.apply({ update: [{ id: id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, was[n] ?? null])) }] })
@@ -1022,6 +1023,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
                   const changed = table.fields.filter((f) => f.name in values && (latest.values[f.name] ?? null) !== (was[f.name] ?? null))
                   throw new Error(`還沒存。你填寫的時候，同事改了${changed.map((f) => `「${f.name}」，現在是「${display(f, latest) || '空白'}」`).join('；')}。要用你填的，再按一次「儲存」。`)
                 }
+                kept = rows[0] ?? kept
                 // 文字與數字每一筆多半不同，只記得選的、勾的和日期。
                 const again = Object.entries(values).filter(([n, v]) => v !== null && v !== '' && table.fields.some((f) => f.name === n && ['select', 'multi', 'person', 'checkbox', 'date'].includes(f.kind)))
                 if (again.length) setLikes((now) => [...now, { values: JSON.stringify(Object.fromEntries(again.sort(([a], [b]) => (a < b ? -1 : 1)))), at: Date.now() }])
@@ -1053,7 +1055,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
                 say('已儲存，這則回覆也處理好了')
                 return setModal({ type: 'askPeople', note: twin ? { text: `改好了，不過${twin.text}，請再看一下對不對。`, row: twin.other } : undefined })
               }
-              say('已儲存')
+              say(savedText(rowTitle(table.labelField, kept), table.fields.filter((f) => f.name in values), kept))
             }} />
           </AddOption>
         )}

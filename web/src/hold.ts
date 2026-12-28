@@ -1,0 +1,49 @@
+/** 手指按多久才算要拖；短一點會和捲動、點一下混在一起。 */
+const HOLD = 350
+/** 靠近邊緣多少就往那邊捲。 */
+const EDGE = 48
+/** 在邊緣停多久才開始捲；很快放開的，畫面不能在放開前跑掉。 */
+const DWELL = 450
+
+interface Held {
+  /** 按住夠久，開始拖。 */
+  onStart: () => void
+  /** 手指現在在哪裡。 */
+  onMove: (x: number, y: number) => void
+  /** 放開的地方；被打斷時是 null。 */
+  onEnd: (at: { x: number; y: number } | null) => void
+}
+
+/** 手機上按住再拖。還沒按夠久就移動，仍然是一般的捲動；拖到 box 的邊緣會自動往那邊捲。 */
+export function holdDrag(e: React.TouchEvent, box: HTMLElement, { onStart, onMove, onEnd }: Held) {
+  if (e.touches.length > 1) return
+  const target = e.target as HTMLElement, stop = new AbortController(), { signal } = stop
+  let { clientX: x, clientY: y } = e.touches[0]!, on = false, frame = 0, since = 0
+  const [fromX, fromY] = [x, y]
+  // 本來就按在邊緣的，要往那邊移動才捲，不然還沒拖畫面就跑掉了。
+  const toward = (d: number, moved: number) => (d * moved > 12 ? d : 0)
+  const finish = (at: { x: number; y: number } | null) => {
+    stop.abort(); clearTimeout(timer); cancelAnimationFrame(frame)
+    if (on) onEnd(at)
+  }
+  const scroll = () => {
+    const r = box.getBoundingClientRect(), near = (v: number, low: number, high: number) => (v < low + EDGE ? -1 : v > high - EDGE ? 1 : 0)
+    const dx = toward(near(x, Math.max(0, r.left), Math.min(innerWidth, r.right)), x - fromX), dy = toward(near(y, Math.max(0, r.top), Math.min(innerHeight, r.bottom)), y - fromY)
+    if (!dx && !dy) since = 0
+    else if (!since) since = performance.now()
+    if (since && performance.now() - since > DWELL) { box.scrollBy(dx * 5, dy * 6); onMove(x, y) }
+    frame = requestAnimationFrame(scroll)
+  }
+  const timer = setTimeout(() => { on = true; navigator.vibrate?.(12); onStart(); /* 等跟著手指的卡片畫出來。 */ frame = requestAnimationFrame(() => { onMove(x, y); scroll() }) }, HOLD)
+  // 瀏覽器只有在 passive 是 false 時，才能擋下捲動。
+  target.addEventListener('touchmove', (m) => {
+    ({ clientX: x, clientY: y } = m.touches[0]!)
+    if (!on) { if (Math.hypot(x - fromX, y - fromY) > 8) finish(null); return }
+    m.preventDefault()
+    onMove(x, y)
+  }, { signal, passive: false })
+  // 拖完放開不算點一下。
+  target.addEventListener('touchend', (m) => { if (on) m.preventDefault(); finish({ x, y }) }, { signal, passive: false })
+  target.addEventListener('touchcancel', () => finish(null), { signal })
+  addEventListener('keydown', (k) => { if (k.key === 'Escape') finish(null) }, { signal })
+}

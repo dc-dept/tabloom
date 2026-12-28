@@ -436,9 +436,20 @@ p.report-note { white-space: pre-wrap; margin: 0; }
   .content:has(> .timeline) { flex-direction: column; overflow: auto; } .timeline { flex: none; }
 }
 
-.kanban { flex: 1; display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 14px 18px; overflow: auto; }
+.board { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.columns { flex: none; display: flex; gap: 6px; padding: 10px 18px 0; overflow-x: auto; scrollbar-width: none; } .columns button { flex: none; padding: 5px 10px; border-radius: 999px; }
+.kanban { flex: 1; min-height: 0; position: relative; display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 14px 18px; overflow: auto; }
 .kanban section { flex: none; display: flex; flex-direction: column; gap: 8px; width: 228px; max-height: 100%; padding: 10px; border-radius: 10px; background: var(--panel); }
 .kanban section[data-over=true] { box-shadow: inset 0 0 0 2px var(--accent); }
+/* 滑到最左邊還繼續滑時，手機瀏覽器會當成「上一頁」，整個畫面就不見了。 */
+html, body { overscroll-behavior-x: none; }
+/* 手機上按住再拖：長按時不要選到文字或跳出系統選單。 */
+.calendar .entry, .calendar .span, .time-bar > button, .kanban li:has(.move-to) .card { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.kanban[data-holding] { scroll-snap-type: none; }
+/* 拖的時候，換月的按鈕放在月曆上面那一塊，才拖得到別的月份，又不蓋住日期。 */
+.turns { position: fixed; left: 0; right: 0; z-index: 29; display: flex; gap: 10px; height: 62px; padding: 7px 10px; background: var(--bg); border-bottom: 1px solid var(--line); } .turns button { flex: 1; } .turns button[data-over=true] { background: var(--accent-soft); border-color: var(--accent); }
+.missed { position: fixed; left: 10px; right: 10px; bottom: 12px; z-index: 30; box-shadow: var(--shadow); }
+.held.card { position: fixed; left: 0; top: 0; z-index: 30; width: 200px; margin: -22px 0 0 -100px; transform: translateY(-100%); pointer-events: none; border-color: var(--accent); box-shadow: var(--shadow); rotate: 2deg; }
 .kanban h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .kanban ul { display: grid; gap: 8px; min-height: 24px; overflow: auto; }
 .kanban section > .link { text-align: left; }
@@ -507,8 +518,8 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 @media (max-width: 760px) {
   .calendar { flex-direction: column; } .month { flex: none; min-width: 0; padding: 10px 8px; }
   .days { grid-auto-rows: minmax(64px, auto); } .days > li { padding: 2px; } .day .icon { display: none; } .weekdays span { padding-left: 0; text-align: center; }
-  .span { margin: 0 -3px; padding: 0 4px; height: 20px; font-size: 11px; } .span-gap { height: 20px; } .days .entry { padding: 2px 4px; font-size: 11px; } .days .entry .ellipsis:not(strong) { display: none; } .days .link { padding: 0 2px; font-size: 11px; }
-  .undated { width: auto; overflow: visible; }
+  .span { margin: 0 -3px; padding: 0 4px; height: 20px; font-size: 11px; } .span-gap { height: 20px; } .days .entry { padding: 2px 3px; font-size: 11px; border-radius: 5px; } .days .entry strong, .days[data-dense] .entry strong { white-space: normal; word-break: break-all; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } .days .entry .ellipsis:not(strong) { display: none; } .days .link { padding: 0 2px; font-size: 11px; }
+  .calendar > .undated { width: auto; overflow: visible; }
   .kanban { align-items: stretch; } .kanban section { max-height: none; height: max-content; } .kanban ul { overflow: visible; }
   .overview .chart-tools label { flex-wrap: wrap; white-space: normal; }
   .tile-number > button { padding-right: 34px; } .tile-number strong { padding-right: 0; margin-right: -22px; font-size: 20px; overflow-wrap: anywhere; } .tile-number :is(.hint, .before) { overflow-wrap: anywhere; white-space: normal; }
