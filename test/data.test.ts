@@ -31,8 +31,13 @@ beforeAll(async () => {
   db = (await ok<Database>('POST', '/api/databases', { name: '測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password })).id
 })
 let customers: string[]
+/** 同一台伺服器上，別的資料庫也可能有金鑰的帳號。 */
+let others: string[] = []
+const keyRoles = async () => (await pool.query<{ name: string }>(`select rolname as name from pg_roles where rolname like 'tabloom\\_key\\_%'`)).rows.map((r) => r.name)
+const leftover = async () => (await keyRoles()).filter((r) => !others.includes(r))
 beforeEach(async () => {
   for (const k of await ok<AccessKey[]>('GET', at('keys'))) await ok('DELETE', at('keys', k.id))
+  others = await keyRoles()
   await pool.query(`drop schema ${SCHEMA} cascade; create schema ${SCHEMA}; delete from tabloom.fields; delete from tabloom.views`)
   await ok('POST', at('tables'), { name: '客戶', fields: [{ name: '名稱', kind: 'text' }, { name: '電話', kind: 'text' }] })
   await ok('POST', at('tables'), { name: '薪資', fields: [{ name: '姓名', kind: 'text' }, { name: '金額', kind: 'number' }] })
@@ -185,14 +190,14 @@ test('只有管理者能管理金鑰；更換或刪除後舊的馬上失效', as
   expect((await v1(renewed, 'GET', '/tables')).status).toBe(200)
   await ok('DELETE', at('keys', key!.id))
   expect((await v1(renewed, 'GET', '/tables')).status).toBe(401)
-  expect((await pool.query(`select from pg_roles where rolname like 'tabloom\\_key\\_%'`)).rowCount).toBe(0)
+  expect(await leftover()).toEqual([])
 })
 
 test('資料庫開放給所有人讀的表格，不能假裝沒有開放', async () => {
   await pool.query(`grant select on ${SCHEMA}."薪資" to public`)
   const { status, body } = await call('POST', at('keys'), { name: 'x', tables: ['客戶'] }, { cookie })
   expect([status, body.error]).toEqual([409, '資料庫另外開放了讀取「薪資」的權限，沒辦法只給選好的表格。請資料庫管理者調整。'])
-  expect((await pool.query(`select from pg_roles where rolname like 'tabloom\\_key\\_%'`)).rowCount).toBe(0)
+  expect(await leftover()).toEqual([])
 })
 
 test('查詢太頻繁時請對方稍後再試', async () => {
