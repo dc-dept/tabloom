@@ -204,7 +204,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
               </div>
             )}
             {checked?.merge && table && (
-              <MergeList table={table} merge={checked.merge} skip={skip} onSkip={setSkip}
+              <MergeList table={table} match={match} merge={checked.merge} skip={skip} onSkip={setSkip}
                 cell={(at, field) => file!.rows[at]?.[targets.indexOf(field)] ?? ''} />
             )}
             {checked?.newNames && <NewNamesNote list={checked.newNames} add={addNames} onAdd={(add) => { setAddNames(add); check.run(match, add) }} />}

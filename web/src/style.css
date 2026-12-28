@@ -1006,7 +1006,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .none-found:has(~ .panel) { right: 380px; }
 
 /* 匯入新版檔案時，和表格不一樣的那幾筆。 */
-.merge-list { display: grid; gap: 12px; }
+.merge-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
 .merge-list h3 { margin: 0 0 6px; font-size: 15px; }
 .merge-list h3 small { font-weight: normal; color: var(--muted); }
 .merge-list ul { list-style: none; margin: 6px 0; padding: 0; max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
@@ -1016,8 +1016,11 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .merge-list li[data-off=true] span { opacity: .55; }
 .merge-list .edit { margin-left: 14px; }
 .merge-list del, .merge-list small { color: var(--muted); }
-.merge-list .pick { padding: 2px 10px; border-radius: 99px; font-size: 13px; }
-.merge-list .pick[aria-pressed=true] { border-color: transparent; background: var(--accent-soft); color: var(--accent); }
+.merge-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.merge-fields button { padding: 2px 10px; border-radius: 99px; font-size: 13px; }
+.merge-fields button[aria-pressed=true] { border-color: transparent; background: var(--accent-soft); color: var(--accent); }
+.merge-list .key { color: var(--muted); }
+.merge-list .odd { color: var(--danger); font-size: 13px; }
 
 /* 釘選的與最近看過的。 */
 .shelf { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
@@ -1027,3 +1030,10 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .shelf a:hover strong { text-decoration: underline; }
 .shelf a strong { color: var(--accent); }
 .shelf a strong, .shelf a .hint, .shelf button { flex: none; }
+
+/* 左側的釘選 */
+.sidebar .pinned { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.sidebar .pinned h2 { margin: 0 0 2px; padding: 0 10px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.sidebar .pinned a { display: block; padding: 6px 10px; border-radius: 6px; color: inherit; text-decoration: none; }
+.sidebar .pinned a:hover { background: var(--line); }
+.sidebar .pinned a .hint { font-size: 12px; }
