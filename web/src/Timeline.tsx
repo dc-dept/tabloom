@@ -241,8 +241,8 @@ export function Timeline(props: LayoutProps) {
     // 自動往後排時不會跳過假日，原本不在週末的要說一聲。
     const off = (day: string, by = 0) => [0, 6].includes(plusDays(parseDay(day), by).getDay())
     const weekend = [...extra.values()].filter(({ bar: b, days }) => !off(b.start) && !off(b.end) && (off(b.start, days) || off(b.end, days)))
-    const names = [...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)), days = weekend.slice(0, 2).map(({ bar: b, days }) => `${rowTitle(table.labelField, b.row)} ${slashed(dayKey(plusDays(parseDay(off(b.start, days) ? b.start : b.end), days))).slice(5)}`)
-    return `，要等它的${names.length > 2 ? ` ${names.length} 件` : listed(names)}也往後排了${weekend.length ? `（${days.join('、')}${weekend.length > 2 ? `等 ${weekend.length} 件` : ''}碰到週末）` : ''}`
+    const names = [...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row))
+    return `，要等它的${names.length > 2 ? ` ${names.length} 件` : listed(names)}也往後排好了${weekend.length ? `（提醒：有 ${weekend.length} 件碰到週末）` : ''}`
   }
   /** 還沒等到前面做完就開始的。 */
   const early = bars.flatMap((b) => (b.wrong ? [] : waitsFor(b).filter((p) => p !== b && !p.wrong && b.start < p.end).map((p) => ({ b, p }))))

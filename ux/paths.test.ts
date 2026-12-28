@@ -2560,7 +2560,7 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
       await page.locator('.bar-card').getByRole('button', { name: '儲存' }).click()
     }
     await change('簽約', '完成日', '2027/01/01')
-    await page.getByText(/已把「簽約」的「完成日」改成「2027\/01\/01」，要等它的「打包、搬運」也往後排了（打包 01\/02、搬運 01\/09碰到週末）/).waitFor()
+    await page.getByText(/已把「簽約」的「完成日」改成「2027\/01\/01」，要等它的「打包、搬運」也往後排好了（提醒：有 2 件碰到週末）/).waitFor()
     // 兩天的長條只有幾個像素寬，點到邊緣也要打開，不能變成拉長短。
     await page.locator('.time-bar').last().scrollIntoViewIfNeeded()
     const bar = (await page.locator('.time-bar').last().boundingBox())!
@@ -2666,7 +2666,7 @@ test('甘特圖：從空白拖出一條就新增；點一下改內容；標出�
     // 前面延三天，後面兩件都跟著延，一次復原。
     const grip = await mid(bar('找廠商').locator('.time-grip[data-side=end]')), one = (await bar('找廠商').boundingBox())!.width / 4
     await pull(grip, one * 3)
-    await page.getByText(/要等它的「簽約、搬家具」也往後排了/).waitFor()
+    await page.getByText(/要等它的「簽約、搬家具」也往後排好了/).waitFor()
     await expect.poll(rows).toMatchObject({ 找廠商: '12-21 12-27 林小姐', 簽約: '12-28 12-31 林小姐', 搬家具: '01-01 01-05 林小姐' })
     await page.locator('.toast').getByRole('button', { name: '復原' }).click()
     await expect.poll(rows).toMatchObject({ 找廠商: '12-21 12-24 林小姐', 簽約: '12-25 12-28 林小姐', 搬家具: '12-29 01-02 林小姐' })
