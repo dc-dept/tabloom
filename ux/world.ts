@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net'
-import type { Browser, Page } from 'playwright-core'
+import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { chromium, devices } from 'playwright-core'
 import { createApp, type AppOptions } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -52,12 +52,14 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     return (await auth.acceptInvite(res.json().token, 'ux-password-2')).token
   }
 
+  const contexts: BrowserContext[] = []
   const open = async (browser: Browser, { as, phone, first }: { as?: 'view' | 'edit'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
     const session = as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
       ...(phone ? { ...devices['iPhone 13'], defaultBrowserType: undefined } : { viewport: { width: 1200, height: 760 } }),
     })
+    contexts.push(context)
     await context.addCookies([{ name: 'tabloom_session', value: session, url: origin }])
     // 示範資料的日期是固定的，所以「今天」也固定，結果才不會隨執行的日子改變。
     await context.clock.setFixedTime('2026-12-28T10:00:00+08:00')
@@ -74,5 +76,9 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     await page.locator('.grid, .cards, .welcome').waitFor()
     return page
   }
-  return { pool, origin, call, open, close: async () => { await dropMembers(); await app.close(); await pool.end() } }
+  return { pool, origin, call, open, close: async () => {
+    // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
+    for (const c of contexts) await c.close().catch(() => {})
+    await dropMembers(); await app.close(); await pool.end()
+  } }
 }

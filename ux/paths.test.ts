@@ -1111,6 +1111,7 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
   try {
     await task.before!(world.call)
     const p = new Person(await world.open(browser))
+    p.page.setDefaultTimeout(5000)
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('報告', { exact: true }))
     await p.click('順便畫一張「每月費用」的圖'); await p.click('建立報告')
