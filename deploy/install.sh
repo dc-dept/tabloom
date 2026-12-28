@@ -34,6 +34,10 @@ OIDC_ISSUER=''
 OIDC_CLIENT_ID=''
 OIDC_CLIENT_SECRET=''
 OIDC_TRUST_EMAIL=''
+# 「問問看」使用的 AI 模型，說明見 README；留空時用內建的規則
+AI_URL=''
+AI_MODEL=''
+AI_KEY=''
 # 自動產生，不要修改
 TABLOOM_SECRET='$(openssl rand -hex 32)'
 SETTINGS_PASSWORD='$(openssl rand -hex 24)'

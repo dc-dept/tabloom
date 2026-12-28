@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { canArrange, canGroup, emptyConfig, type Arrangement, type CellValue, type NewRule, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
+import { canArrange, canGroup, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
@@ -61,13 +61,13 @@ const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
 type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind } | { type: 'bulk'; rows: Row[] } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
-export function TableView({ db, manager, table, view, openId, tables, reload, onPasteData }: { db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
+export function TableView({ start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
   const phone = usePhone()
   const cards = useCards()
   const saved = clean(view?.config ?? emptyConfig(), table)
   // 尚未儲存的篩選與排序只影響自己的畫面；按「儲存檢視」才會套用給所有人。
-  const [draft, setDraft] = useState<ViewConfig | null>(null)
+  const [draft, setDraft] = useState<ViewConfig | null>(() => start ? { ...emptyConfig(), ...start } : null)
   const [search, setSearch] = useState('')
   const [offset, setOffset] = useState(0)
   const [page, setPage] = useState<RowPage | null>(null)

@@ -1,0 +1,154 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterAll, beforeAll, expect, test } from 'vitest'
+import type { Answer } from '../shared/types.ts'
+import { createApp, type AppOptions } from '../server/app.ts'
+import { createPool } from '../server/db.ts'
+import { dropRole } from '../server/roles.ts'
+import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS, QUESTIONS } from '../ux/products.ts'
+
+const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
+const pool = createPool({ connectionString: TEST_URL })
+const SCHEMA = 'tabloom_test'
+type Created = Awaited<ReturnType<typeof createApp>>
+let rules: Created, smart: Created
+let owner: string, reader: string, db: string
+
+/** 假的模型：記下收到的內容，回覆 reply。 */
+let reply: { status?: number; content: string } = { content: '' }
+let received = ''
+const model = createServer((req, res) => {
+  let body = ''
+  req.on('data', (c) => { body += c })
+  req.on('end', () => {
+    received = body
+    expect(req.url).toBe('/v1/chat/completions')
+    expect(req.headers.authorization).toBe('Bearer test-key')
+    res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: reply.content } }] }))
+  })
+})
+
+const start = (options: Partial<AppOptions> = {}) => createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000', ...options })
+async function call<T = any>({ app }: Created, method: 'GET' | 'POST' | 'PUT', path: string, payload?: object, cookie = owner, status = 200): Promise<T> {
+  const res = await app.inject({ method, url: encodeURI(`/api${path}`), payload, headers: { host: 'localhost:3000', cookie } })
+  expect(res.statusCode, res.body).toBe(status)
+  return res.json()
+}
+const ask = (question: string, more: object = {}, app = rules, cookie = owner) => call<Answer>(app, 'POST', `/databases/${db}/ask`, { question, ...more }, cookie)
+const found = (a: Answer) => a.rows.map((r) => r.values['型號']).sort()
+
+beforeAll(async () => {
+  await pool.query(`drop schema if exists tabloom cascade; drop schema if exists ${SCHEMA} cascade; create schema ${SCHEMA}`)
+  await new Promise<void>((done) => { model.listen(0, '127.0.0.1', done) })
+  rules = await start()
+  smart = await start({ ai: { url: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1/`, model: 'test', key: 'test-key' } })
+  const signUp = async (token: string) => `tabloom_session=${(await rules.auth.acceptInvite(token, 'correct horse battery')).token}`
+  owner = await signUp(await rules.auth.invite('owner@example.com', true))
+  const { hostname: host, port, pathname, username, password } = new URL(TEST_URL)
+  db = (await call(rules, 'POST', '/databases', { name: '測試', host, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password })).id
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: PRODUCTS, fields: PRODUCT_FIELDS })
+  for (const values of PRODUCT_ROWS) await call(rules, 'POST', `/databases/${db}/tables/${PRODUCTS}/rows`, { values })
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '通訊錄', fields: [{ name: '姓名', kind: 'text' }, { name: '分機', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '採購'] }] })
+  for (const [姓名, 分機, 部門] of [['王小明', '1201', '業務'], ['陳美玲', '1305', '採購']]) await call(rules, 'POST', `/databases/${db}/tables/通訊錄/rows`, { values: { 姓名, 分機, 部門 } })
+  reader = await signUp((await call(rules, 'POST', `/databases/${db}/members`, { email: 'reader@example.com', access: 'view' })).token)
+})
+afterAll(async () => {
+  const { rows } = await pool.query<{ username: string }>('select username from tabloom.members where access is not null')
+  await rules.app.close(); await smart.app.close()
+  for (const r of rows) await dropRole(pool, r.username)
+  await pool.end()
+  model.close()
+})
+
+test.each(QUESTIONS)('業務問：$ask', async ({ ask: question, find, unsure = [] }) => {
+  const a = await ask(question)
+  expect({ found: found(a), unsure: a.unsure }).toEqual({ found: find, unsure })
+  expect(a.by).toBe('rules')
+})
+
+test('換了說法時不自己猜，問是不是在說某個欄位', async () => {
+  const a = await ask('要 27 吋以上、可以掛在牆上、醫療用的螢幕，有哪些型號？')
+  expect(a).toMatchObject({ total: 3, unsure: ['掛在牆上'], maybe: [{ word: '掛在牆上', field: '是否可壁掛' }] })
+  expect((await ask('OLED、支援觸控')).maybe).toEqual([])
+})
+
+test('從問題看出要查哪張表，也可以指定', async () => {
+  const a = await ask('王小明的分機')
+  expect(a.table).toBe('通訊錄')
+  expect(a.rows.map((r) => r.values['分機'])).toEqual(['1201'])
+  // 指定的表裡沒有這個人，不能把整張表當成答案。
+  expect(await ask('王小明的分機', { table: PRODUCTS })).toMatchObject({ table: PRODUCTS, rows: [], total: 0, unsure: ['王小明的分機'] })
+  // 只寫了一部分也找得到。
+  expect((await ask('小明的分機')).rows.map((r) => r.values['姓名'])).toEqual(['王小明'])
+})
+
+test('沒有完全符合時，說出拿掉哪個條件就有；拿掉後重新查', async () => {
+  const a = await ask('OLED 的醫療螢幕')
+  expect(a.near.map((n) => [a.filters[n.without]!.field, n.count])).toEqual(expect.arrayContaining([['面板', 3], ['應用', 1]]))
+  const b = await ask('OLED 的醫療螢幕', { table: PRODUCTS, condition: { match: 'all', filters: a.filters.filter((f) => f.field === '面板') } })
+  expect(found(b)).toEqual(['DEMO-2702'])
+})
+
+test('兩個都不要、範圍與沒有對應欄位的數字', async () => {
+  expect((await ask('壁掛、防眩光都不要')).filters).toEqual([{ field: '是否可壁掛', op: 'isFalse' }, { field: '防眩光', op: 'isFalse' }])
+  expect((await ask('IPS，重量 5 公斤以下')).unsure.join()).toContain('公斤以下')
+  // 數字不能合併成其中一個，要說出沒用到哪一個。
+  expect(await ask('可壁掛，27 吋、55 吋')).toMatchObject({ total: 2, unsure: ['55'] })
+  const a = await ask('可壁掛的 IPS 或 OLED')
+  expect({ found: found(a), unsure: a.unsure }).toEqual({ found: ['DEMO-2401', 'DEMO-2701', 'DEMO-2702', 'DEMO-3202'], unsure: [] })
+})
+
+test('從 Excel 匯入、都是文字的表也問得到', async () => {
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '零件', fields: [{ name: '料號', kind: 'text' }, { name: '規格', kind: 'text' }, { name: '用途', kind: 'text' }, { name: '容量 (TB)', kind: 'number' }] })
+  for (const [料號, 規格, 用途, tb] of [['P-1', 'X.2', '開機碟、資料庫', 3.84], ['P-2', 'Y.2 2280', '開機碟', 0.96], ['P-3', 'Y.2 22110', '邊緣運算', 0.96]]) await call(rules, 'POST', `/databases/${db}/tables/零件/rows`, { values: { 料號, 規格, 用途, '容量 (TB)': tb } })
+  const parts = async (q: string) => { const a = await ask(q); return [a.rows.map((r) => r.values['料號']).join(), a.unsure.join()] }
+  // 一格列出好幾項的也要找到，不能只找剛好一樣的。
+  expect(await parts('開機碟有哪些')).toEqual(['P-1,P-2', ''])
+  expect(await parts('x2，3840GB 以上')).toEqual(['P-1', ''])
+  expect(await parts('Y.2 960G')).toEqual(['P-2,P-3', ''])
+  expect(await parts('X.2 或 Y2 22110')).toEqual(['P-1,P-3', ''])
+  expect(await parts('X.3 的零件')).toEqual(['', 'X.3'])
+  await call(rules, 'POST', `/databases/${db}/tables/零件/query`, { match: 'all', filters: [{ field: '規格', op: 'oneOf', value: 'X.2 、Y.2 2280' }], sorts: [], search: '', limit: 9, offset: 0 }).then((p) => expect(p.total).toBe(2))
+})
+
+test('只看得到自己權限內的資料', async () => {
+  const { members } = await call(rules, 'GET', `/databases/${db}/members`)
+  const { userId } = members.find((m: { email: string }) => m.email === 'reader@example.com')
+  await call(rules, 'PUT', `/databases/${db}/members/${userId}/limits/${PRODUCTS}`, { match: 'all', filters: [{ field: '應用', op: 'contains', value: '辦公' }] })
+  await call(rules, 'PUT', `/databases/${db}/members/${userId}/limits/通訊錄`, { match: 'all', filters: [], hidden: true })
+  expect(found(await ask('IPS 的有哪些', {}, rules, reader))).toEqual(['DEMO-2401', 'DEMO-2701'])
+  expect((await ask('DEMO-5501 的負責人是誰', {}, rules, reader)).total).toBe(0)
+  expect((await ask('王小明的分機', {}, rules, reader)).rows).toEqual([])
+  // 送給模型的內容也不能提到看不到的表格。
+  reply = { content: '{"table":null}' }
+  await ask('王小明的分機', {}, smart, reader)
+  expect(received).not.toContain('通訊錄')
+})
+
+test('接上模型：只送出名稱，不送出資料；結果仍由資料庫查詢', async () => {
+  reply = { content: `好的：\n\`\`\`json\n${JSON.stringify({ table: PRODUCTS, match: 'all', filters: [{ field: '尺寸（吋）', op: 'gte', value: 27 }, { field: '應用', op: 'contains', value: '醫療' }], unsure: ['便宜'] })}\n\`\`\`` }
+  const a = await ask('大一點、醫院用的，便宜就好', {}, smart)
+  expect(a).toMatchObject({ by: 'ai', unsure: ['便宜'] })
+  expect(found(a)).toEqual(['DEMO-2701', 'DEMO-2703', 'DEMO-3202'])
+  expect(received).toContain('醫療')
+  for (const secret of ['DEMO-', '示範 PM', '王小明', 'example.com']) expect(received).not.toContain(secret)
+})
+
+test('模型編出不存在的欄位、選項或表格時不照做，並說出來', async () => {
+  reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'TN' }, { field: '價格', op: 'lt', value: '5000' }, { field: '面板', op: 'gt', value: 'IPS' }, null] }) }
+  expect(await ask('TN 面板 5000 以下', {}, smart)).toMatchObject({ by: 'ai', filters: [], rows: [], total: 0, unsure: ['面板 TN', '價格 5000', '面板 IPS', '一項條件'] })
+  reply = { content: JSON.stringify({ table: 'tabloom.users', filters: [] }) }
+  expect(await ask('密碼', {}, smart)).toMatchObject({ table: null, rows: [] })
+})
+
+test('模型不能用時改用內建的規則', async () => {
+  for (const r of [{ status: 500, content: '' }, { content: '我不知道' }]) {
+    reply = r
+    expect(await ask('有沒有 OLED 的電競螢幕', {}, smart)).toMatchObject({ by: 'fallback', total: 1 })
+  }
+})
+
+test('要登入而且是成員才能問', async () => {
+  await call(rules, 'POST', `/databases/${db}/ask`, { question: 'IPS' }, '', 401)
+  await call(rules, 'POST', `/databases/${db}/ask`, { question: '  ' }, owner, 400)
+})

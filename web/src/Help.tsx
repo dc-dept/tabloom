@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useCards } from './phone.ts'
 import { canArrange, type Database, type Table } from '../../shared/types.ts'
 
-export type HelpAction = 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'users'
+export type HelpAction = 'ask' | 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'users'
 
 interface Guide {
   title: string
@@ -24,6 +24,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       title: '找一筆資料', point: '.search',
       steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」。', cards ? '點一下那張卡片，看完整的內容。' : editable ? '按那一列最左邊的「打開」，看完整的內容。' : '點一下那一列，看完整的內容。'],
     },
+    { title: '用一句話問', open: { action: 'ask', label: '打開「問問看」' }, steps: ['按左邊的「問問看」，像問同事一樣打出需求，例如「進行中的專案有哪些？」。', '上面會列出它用了哪些條件，不對的按一下就拿掉；沒有用到的內容也會說出來。'] },
     {
       title: '只看其中一部分', point: guide('filter'),
       steps: ['按「篩選」（或按欄位的名稱），挑一個欄位和條件，例如狀態是「進行中」。', shared ? '這時只有你的畫面會變。常常要看的話，按「存成一個檢視」取個名字，之後大家都能一點就看到。' : '只有你的畫面會變，不會影響別人。'],
