@@ -470,7 +470,8 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
             <layout.component onConfig={(patch) => (layout.page ? editPage(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} onVisit={(name, v) => go(db, name, v)}
               onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
               onOpen={(row) => setPanel({ row })} onAdd={(preset) => setPanel({ row: null, preset })}
-              onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, next }); refresh() }, fail)} />
+              onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, next }); refresh() }, fail)}
+              onShift={(update, done) => history.apply({ update }).then(() => { say(done); refresh() }, fail)} />
           </AddOption>
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位已經不能用了</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
         {isForm && (

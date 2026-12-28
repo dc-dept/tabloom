@@ -18,6 +18,8 @@ export interface LayoutProps {
   onAdd: (values: Record<string, CellValue>) => void
   /** 修改一筆，會記進復原紀錄。done 是完成後的提示。 */
   onChange: (row: Row, values: Record<string, CellValue>, done: string, next?: FollowUp) => Promise<void>
+  /** 一次改好幾筆，復原時一起復原。 */
+  onShift: (update: FollowUp['update'], done: string) => Promise<void>
   /** 調整這個檢視的設定；先只影響自己，存成檢視才會共用。 */
   onConfig: (patch: Partial<ViewConfig>) => void
   /** 這個檢視的名稱。 */

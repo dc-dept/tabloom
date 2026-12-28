@@ -764,6 +764,31 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '報告設預算',
+    goal: '「維修月報」這一頁最前面的數字是這個月的維修費。主管要看到標題寫「本月維修費」、數字後面有「元」，而且每個月的預算是 40000，希望一眼看出還剩多少。改好讓大家看到。',
+    limit: 12,
+    async before(call) {
+      await addRepairs(call)
+      await call('POST', '/tables/維修紀錄/views', { kind: 'overview', name: '維修月報', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '維修紀錄', total: { op: 'sum', field: '費用' }, during: { field: '報修日', value: '這個月' } }, { table: '維修紀錄' }] } })
+    },
+    async check(db) {
+      const t = (await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and name = '維修月報'`))?.config.tiles?.[0]
+      return unless(t?.title === '本月維修費' && t.unit === '元' && t.goal?.kind === 'most' && t.goal.value === 40000, `現在是 ${JSON.stringify(t)}`)
+    },
+  },
+  {
+    id: '打字延後兩週',
+    goal: '「裝修工程」的「工程進度」這張圖裡，油漆要延後 14 天，天數不變；排在油漆後面的搬遷和驗收也都一起延後 14 天。請把這幾件都改好。',
+    as: 'edit',
+    limit: 9,
+    before: (call) => addWorks(call, true),
+    async check(db) {
+      const { rows } = await db.query<{ n: string; a: string; b: string }>(`select "項目" as n, "開始日"::text as a, "完成日"::text as b from public."裝修工程" where "開始日" >= '2027-01-01' order by "開始日"`)
+      const now = rows.map((r) => `${r.n} ${r.a} ${r.b}`).join('，')
+      return unless(now === '油漆 2027-01-18 2027-01-22，搬遷 2027-01-25 2027-01-27，驗收 2027-01-28 2027-01-28', `現在是 ${now}`)
+    },
+  },
+  {
     id: '印工程進度',
     goal: '等一下要開會，大家想看「裝修工程」的「工程進度」這張圖。把它印出來帶去，紙上要看得到每一件事。',
     as: 'edit',

@@ -223,6 +223,26 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.locator('.tile-list th').allTextContents()).toEqual(['項目', '地點', '報修日'])
     await p.page.getByText('大家看到的都是這樣').waitFor()
   },
+  async 報告設預算(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('維修月報')
+    const tile = p.page.locator('.tile-number').first()
+    await p.click(tile.getByRole('button', { name: '「維修紀錄」的選項' })); await p.click('改標題、單位或目標')
+    await p.type('本月維修費')
+    await p.press('Tab'); await p.type('元'); await p.choose('目標', '不能超過，例如預算'); await p.click(p.page.getByLabel('不能超過多少')); await p.type('40,000')
+    await p.click('儲存')
+    await expect.poll(() => tile.innerText()).toMatch(/本月維修費[^]*36,590 元[^]*上限 40,000，還剩 3,410/)
+  },
+  async 打字延後兩週(p) {
+    await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
+    await p.click('工程進度'); await p.click('延後或提前幾天')
+    await p.choose('哪一件', '油漆（2027/01/04 到 2027/01/08）')
+    await p.click(p.page.getByLabel('幾天', { exact: true })); await p.type('14')
+    await p.page.getByText('時間重疊').last().waitFor()
+    await p.click('排在後面的「搬遷、驗收」也一起')
+    await p.click('3 件都延後 14 天')
+    await p.page.getByText('已把「油漆、搬遷、驗收」延後 14 天').waitFor()
+  },
   async 印工程進度(p) {
     await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
     await p.click('工程進度'); await p.click('列印')
