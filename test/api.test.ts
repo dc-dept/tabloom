@@ -1303,6 +1303,36 @@ test('匯出超過一批的資料時不會遺漏或重複', async () => {
   expect(lines).toEqual(Array.from({ length: 2000 }, (_, i) => String(i + 1)))
 })
 
+test('很多筆一起寫，結果和一筆一筆寫一樣', async () => {
+  await table('t', { name: '金額', kind: 'number' }, { name: '日', kind: 'date' }, { name: '時間', kind: 'datetime' }, { name: '完成', kind: 'checkbox' },
+    { name: '級別', kind: 'select', options: ['高', '低'] }, { name: '標籤', kind: 'multi', options: ['a', 'b'] })
+  await pool.query(`alter table ${SCHEMA}.t add column "代碼" varchar(5), add column "定長" char(3), add column "價" numeric(6,2)`)
+  const values = { 名稱: `it's "甲"`, 金額: '0.10', 日: '2026-02-03', 時間: '2026-02-03T04:05:06Z', 完成: true, 級別: '高', 標籤: 'a\nb', 代碼: 'ABCDE', 定長: 'xyz', 價: '1234.567' }
+  const [one, two, three] = [await add('t', {}), await add('t', {}), await add('t', {})]
+  const single = (await change('t', { update: [{ id: one.id!, values }] })).rows[0]!
+  const { rows: both, undo } = await change('t', { update: [{ id: three.id!, values }, { id: two.id!, values }] })
+  expect(both.map((r) => r.id)).toEqual([three.id, two.id])
+  for (const r of both) expect({ ...r.values, id: 0 }).toEqual({ ...single.values, id: 0 })
+  await change('t', undo!)
+  expect((await query('t')).rows.slice(1).map((r) => r.values)).toEqual([two.values, three.values])
+
+  // 太長時要說明，不能默默截短；全部都不改。
+  const long = await send('POST', url('tables', 't', 'changes'), { update: [{ id: two.id, values: { 代碼: '1' } }, { id: three.id, values: { 代碼: '123456' } }] })
+  expect([long.status, long.body.error]).toEqual([400, '文字太長，超過欄位上限。'])
+  expect((await query('t')).rows[1]!.values['代碼']).toBeNull()
+
+  // 編號依序往後移，一起寫會暫時重複，仍然要能完成；真的重複時擋下。
+  await ok('POST', url('tables', 't', 'rules'), { kind: 'unique', fields: ['代碼'] })
+  const codes = (...list: string[]) => ({ update: [one, two, three].map((r, i) => ({ id: r.id!, values: { 代碼: list[i]! } })).reverse() })
+  await change('t', codes('1', '2', '3'))
+  await change('t', codes('2', '3', '4'))
+  expect((await query('t')).rows.map((r) => r.values['代碼'])).toEqual(['2', '3', '4'])
+  expect((await send('POST', url('tables', 't', 'changes'), codes('7', '8', '8'))).status).toBe(409)
+
+  const pasted = await ok('POST', url('tables', 't', 'paste'), { fields: ['名稱', '金額', '標籤'], ids: [], timeZone: TZ, rows: [['丙', '3', 'a'], ['甲', 'x', ''], ['乙', '2', 'a、b'], ['丁', '1', 'b']] })
+  expect(pasted.rows.map((r: Row) => [r.values['名稱'], r.values['金額'], r.values['標籤']])).toEqual([['丙', '3', 'a'], ['甲', null, null], ['乙', '2', 'a\nb'], ['丁', '1', 'b']])
+})
+
 test('有人慢慢下載時，別人照樣能調整表格', async () => {
   await table('t')
   await pool.query(`insert into ${SCHEMA}.t ("名稱") select repeat(md5(i::text), 200) from generate_series(1, 5000) i`)
