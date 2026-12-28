@@ -494,6 +494,8 @@ export interface AskCalc {
   minus?: string
   /** 同時算另一個欄位，並排著比；只算兩個都有填的，例如「預算和實際支出各多少」。 */
   also?: string
+  /** 和連過來的資料的合計比，例如「庫存 − 已下單的數量」。left 是扣掉後剩多少，over 是反過來多出多少，times 是合計為這個欄位的幾倍。 */
+  against?: { field: string; from: string; sum: string; where?: (Filter & { link?: string })[]; as: 'left' | 'over' | 'times' }
   /** 每一種各多少。 */
   by?: { field: string; link?: string; every?: Every | 'quarter' }
   /** 只要最多或最少的幾組。 */

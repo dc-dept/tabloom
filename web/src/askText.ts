@@ -43,6 +43,11 @@ export function calcText(table: Table, calc: AskCalc, tables: Table[] = []): str
   const { op, field = '', to, times, per, copies, days } = calc
   if (calc.share) return `「${calc.share.map((f) => filterText(table, tables, f)).join('、')}」占${op === 'count' ? '筆數' : field}的比例`
   if (op === 'count') return '筆數'
+  if (calc.against) {
+    const { field: name, sum, where, as } = calc.against, source = tables.find((t) => t.name === name)
+    const theirs = `${name}的${sum}合計${where?.length && source ? `（${where.map((w) => filterText(source, tables, w)).join('、')}）` : ''}`
+    return as === 'left' ? `${field} − ${theirs}` : as === 'over' ? `${theirs} − ${field}` : `${theirs} ÷ ${field}`
+  }
   if (op === 'distinct') return `有幾種不同的${field}`
   if (days) return days === 'since' ? `${field}到今天過了幾天` : `離${field}還有幾天`
   if (per !== undefined) return `平均每 1 ${per}的${field}`
@@ -58,7 +63,7 @@ export function valueText(table: Table, calc: AskCalc, value: string | null): st
   if (value === null) return '－'
   if (calc.share) return `${Number(value).toLocaleString('zh-TW')}%`
   const field = find(table, calc.field)
-  if (field && calc.to === undefined && !calc.days && !calc.times && !['count', 'distinct'].includes(calc.op)) {
+  if (field && calc.to === undefined && !calc.days && !calc.times && !calc.against && !['count', 'distinct'].includes(calc.op)) {
     return display({ ...field, look: field.look?.style === 'stars' || field.look?.style === 'bar' ? undefined : field.look }, { id: null, values: { [field.name]: value }, labels: {} })
   }
   const n = Number(value)

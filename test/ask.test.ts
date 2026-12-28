@@ -131,6 +131,12 @@ test('連過來的資料要符合條件：沒買過、這一季沒下單、合�
   expect(await list('沒買過印表機的客戶，報價跟已出貨的不算')).toEqual(['大山,新來'])
   expect(await list('從來沒買過印表機的客戶，已出貨才算買')).toEqual(['大山,新來'])
   expect(await list('手上沒有任何已出貨訂單的客戶')).toEqual(['大山,新來'])
+  // 自己的數字和連過來的合計相減、相除。
+  await call(rules, 'POST', `/databases/${db}/tables/商品/rows`, { values: { 品名: 'PR-330', 類別: '印表機', 庫存: '10' } }).then((p) => add('訂單', { 單號: 'A5', 客戶: west, 商品: p.id, 數量: '25', 下單日: '2026-12-05', 狀態: '已下單' }))
+  for (const [q, n] of [['PR-330 庫存扣掉已下單的還剩多少', -15], ['PR-330 已下單的加起來比庫存多幾台', 15], ['假設已下單的 PR-330 全部出掉，庫存還剩多少', -15], ['PR-330 已下單的數量是庫存的幾倍', 2.5]] as const) {
+    const a = await ask(q); expect([Number(a.value), a.unsure], q).toEqual([n, []])
+  }
+  expect((await ask('每一支已下單的數量是庫存的幾倍')).groups?.map((g) => [g.label, Number(g.value)])).toEqual([['PR-330', 2.5], ['S1', 1.4], ['R1', 0.89]])
   // 看不懂的條件要說出來，不能當成從來沒下過單。
   expect((await list('沒買過會發光的客戶')).length).toBeGreaterThan(1)
   expect(await list('5 磅以下的商品')).toEqual(['R1'])

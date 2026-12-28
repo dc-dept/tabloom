@@ -1729,7 +1729,7 @@ async function readLinked(db: Db, cat: Catalog, tables: Table[], question: strin
       const stock = plainNumbers(table).filter((f) => /庫存|存貨|現貨/.test(f.name)), amount = plainNumbers(source).filter((f) => /數量|台數/.test(f.name))
       if (stock.length !== 1 || amount.length !== 1 || !tables.includes(source) || link.kind !== 'link') continue
       if (!/型號|產品|機型|機種|料號|商品/.test(question) && !table.fields.some((f) => f.kind === 'select' && f.options?.some((o) => question.includes(o)))) continue
-      const state = source.fields.filter((f) => f.kind === 'select').flatMap((f) => (f.options ?? []).filter((o) => o.length > 1 && question.includes(o)).map((value) => ({ field: f.name, op: 'is' as const, value })))
+      const state = source.fields.filter((f) => f.kind === 'select').flatMap((f) => (f.options ?? []).filter((o) => o.length > 1 && translate(question, source, cat.tables).includes(o)).map((value) => ({ field: f.name, op: 'is' as const, value })))
       if (state.length > 1 || (!state.length && /還沒|未/.test(question))) return null
       // 其他的條件（例如類別）用同一張表再讀一次。
       const rest = base.replace(state[0]?.value ?? /$^/, '').replace(/還沒出貨?(?:的)?|(?:的)?訂單|加起來|的?(?:數量|台數|量)(?=\s*(?:的|$))/g, '')
@@ -1737,6 +1737,26 @@ async function readLinked(db: Db, cat: Catalog, tables: Table[], question: strin
       const extra = other?.found.table === table.name && other.source === source ? other : null
       if (!extra) return null
       return { ...extra.found, filters: [{ field: source.name, from: link.name, op: 'gt', sum: amount[0]!.name, than: { field: stock[0]!.name }, ...(state.length && { where: state }) }, ...extra.rest] }
+    }
+  }
+
+  // 「PR-330 的庫存扣掉已下單的還剩多少」「已下單的比庫存多幾台」「每個型號已下單的是庫存的幾倍」
+  const times = /庫存的?(?:幾|多少)倍/.test(question)
+  const over = !times && /庫存[^,，。]{0,10}還差(?:幾|多少)|(?:減|扣掉?)(?:掉|去)?庫存|比(?:現在|現有|目前)?(?:的)?庫存(?:還)?多(?:出|了)?(?:幾|多少)/.test(question)
+  const remain = !times && !over && /庫存[^,，。]{0,8}(?:扣掉?|減掉?|減去)|(?:出掉|出完|出貨)[^庫]{0,8}庫存[^,，。]{0,4}剩/.test(question)
+  if (times || over || remain) for (const table of tables) for (const { table: source, field: link } of cat.incomingLinks(table.name)) {
+    const stock = plainNumbers(table).filter((f) => /庫存|存貨|現貨/.test(f.name)), amount = plainNumbers(source).filter((f) => /數量|台數/.test(f.name))
+    if (stock.length !== 1 || amount.length !== 1 || !tables.includes(source) || link.kind !== 'link' || !table.labelField) continue
+    const state = source.fields.filter((f) => f.kind === 'select').flatMap((f) => (f.options ?? []).filter((o) => o.length > 1 && translate(question, source, cat.tables).includes(o)).map((value) => ({ field: f.name, op: 'is' as const, value })))
+    const codes = [...new Set(question.match(/[a-z]{2,}-?\d{2,}/gi) ?? [])], each = /每(?:一)?(?:支|款|台|個型號)|各型號/.test(question)
+    // 還說了別的條件（類別、日期）時不猜。
+    if (state.length !== 1 || codes.length > 1 || (!codes.length && !each) || new RegExp(`${PERIOD}|平均|前[一二三\\d]|最`).test(question) || table.fields.some((f) => f.options?.some((o) => o.length > 1 && question.includes(o)))) return null
+    const one = codes[0] ? await read(codes[0], [table]) : null
+    if (one && (one.unsure.length || one.which || one.filters.length !== 1 || one.filters[0]!.field !== table.labelField)) return null
+    const facing = { field: source.name, from: link.name, where: state }
+    return {
+      ...(one ?? await read(`${bare}的${table.name}`, tables)), sorts: [], take: null, versus: null, unsure: [], filters: one ? one.filters : [{ ...facing, op: 'isTrue' }],
+      calc: { op: 'sum', field: stock[0]!.name, against: { ...facing, sum: amount[0]!.name, as: times ? 'times' : over ? 'over' : 'left' }, ...(!one && { by: { field: table.labelField } }) },
     }
   }
 
