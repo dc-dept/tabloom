@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { canArrange, canGroup, emptyConfig, type Arrangement, type CellValue, type ChangeResult, type Field, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
+import { canArrange, canGroup, emptyConfig, type Arrangement, type CellValue, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
@@ -23,7 +23,7 @@ import { AddOption } from './ValueInput.tsx'
 const PAGE = 100
 
 const same = (a: ViewConfig, b: ViewConfig) =>
-  a.match === b.match && a.by === b.by && a.group === b.group && ['filters', 'sorts', 'hidden'].every((k) => {
+  a.match === b.match && a.by === b.by && a.group === b.group && a.subgroup === b.subgroup && !a.folded === !b.folded && ['filters', 'sorts', 'hidden'].every((k) => {
     const key = k as 'filters' | 'sorts' | 'hidden'
     return JSON.stringify(a[key]) === JSON.stringify(b[key])
   })
@@ -31,16 +31,19 @@ const same = (a: ViewConfig, b: ViewConfig) =>
 /** 拿掉已不存在的欄位，例如在 tabloom 之外被刪除的。 */
 function clean(config: ViewConfig, table: Table): ViewConfig {
   const known = (name: string) => table.fields.some((f) => f.name === name)
+  const [group, subgroup] = [config.group, config.subgroup].filter((name, i, all) => all.indexOf(name) === i && table.fields.some((f) => f.name === name && canGroup(f.kind)))
   return {
     match: config.match,
     filters: config.filters.filter((f) => known(f.field)).map(({ field, op, value }) => ({ field, op, value })),
     sorts: config.sorts.filter((s) => known(s.field)).map(({ field, desc }) => ({ field, desc })),
     hidden: config.hidden.filter(known),
     ...(config.by && known(config.by) && { by: config.by }),
-    ...(table.fields.some((f) => f.name === config.group && canGroup(f.kind)) && { group: config.group }),
+    ...(group && { group, ...(subgroup && { subgroup }), ...(config.folded && { folded: true }) }),
     ...(config.remind && { remind: true }),
   }
 }
+
+const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.every((k, i) => k === b[i])
 
 type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
@@ -84,15 +87,25 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
     save.then(reload).then(() => setArranged((now) => (now === next ? null : now)), (e: Error) => setError(`沒有儲存排版：${e.message}`))
   }
   const refresh = () => setVersion((v) => v + 1)
-  const { match, filters, sorts, group } = config
-  const queryKey = JSON.stringify({ match, filters, sorts, group, totals, search, offset })
+  const { match, filters, sorts, group, subgroup, folded } = config
+  // 個別收合或展開的組只影響自己的畫面；換了分組方式就重新開始。
+  const grouping = JSON.stringify([table.name, group, subgroup, folded])
+  const [toggles, setToggles] = useState<{ grouping: string; paths: GroupPath[] }>({ grouping, paths: [] })
+  const toggled = toggles.grouping === grouping ? toggles.paths : []
+  const toggleGroup = (path: GroupPath) => {
+    const rest = toggled.filter((p) => !samePath(p, path))
+    setToggles({ grouping, paths: rest.length < toggled.length ? rest : [...toggled, path] })
+  }
+  const queryKey = JSON.stringify({ match, filters, sorts, group, subgroup, folded, ...(toggled.length && { toggled }), totals, search, offset })
 
   const queue = useRef({ last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
 
   // 改了一格只重算合計，不重新排列，資料才不會在編輯時跳走。
   const recount = () => {
     if (group === undefined && !Object.keys(totals ?? {}).length) return
-    api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE }).then((p) => setPage((now) => now && { ...now, totals: p.totals, groups: p.groups }), () => {})
+    api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE }).then((p) => setPage((now) => now && {
+      ...now, totals: p.totals, groups: now.groups.map((g) => p.groups.find((x) => samePath(x.path, g.path)) ?? { ...g, count: 0, totals: {} }),
+    }), () => {})
   }
 
   useEffect(() => clearArrival(db, table.name), [db, table.name])
@@ -108,7 +121,7 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
           if (loadFailed.current) setError('')
           loadFailed.current = false
           // 最後一頁的資料刪光了就往前一頁。
-          if (!p.rows.length && offset > 0) setOffset(Math.max(0, Math.floor((p.total - 1) / PAGE) * PAGE))
+          if (!p.rows.length && !p.groups.length && offset > 0) setOffset(Math.max(0, Math.floor((p.items - 1) / PAGE) * PAGE))
           else setPage({ ...p, rows: p.rows.map((r) => (queue.keys.has(r.id!) ? { ...r, key: queue.keys.get(r.id!) } : r)) })
         },
         (e: Error) => { if (!abort.signal.aborted) { loadFailed.current = true; setError(e.message) } })
@@ -144,7 +157,7 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
     const values = { [field.name]: value }
     if (!row) {
       const key = `new-${Math.random()}`
-      setPage((p) => p && { ...p, rows: [...p.rows, { id: null, key, values, labels: { [field.name]: label ?? null } }], total: p.total + 1 })
+      setPage((p) => p && { ...p, rows: [...p.rows, { id: null, key, values, labels: { [field.name]: label ?? null } }], total: p.total + 1, items: p.items + 1 })
       return enqueue(key, false, async () => {
         const created = await api.insert(table.name, values)
         queue.ids.set(key, created.id!)
@@ -156,7 +169,7 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
     const key = row.key ?? row.id!
     setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r
       : { ...r, values: { ...r.values, ...values }, labels: { ...r.labels, [field.name]: label ?? null } })) })
-    enqueue(key, field.name === group, async (id) => {
+    enqueue(key, field.name === group || field.name === subgroup, async (id) => {
       const { rows } = await history.apply({ update: [{ id, values }] })
       // 主鍵本身被修改時，舊的 id 已經不能用了。
       if (rows[0]!.id !== id) queue.ids.set(key, rows[0]!.id!)
@@ -245,6 +258,7 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
     arrange({ order: names.toSpliced(before ? names.indexOf(before.name) : names.length, 0, from.name) })
   }
   const total = page?.total ?? 0
+  const items = page?.items ?? 0
 
   /** 匯出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
   const exportCsv = () => {
@@ -259,9 +273,9 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
   }
 
   // 有必填欄位時要一次填好，不能從空白的一列開始。
-  const needsForm = table.fields.some((f) => f.required)
+  const needsForm = table.fields.some((f) => f.required) || !!folded
   const by = table.fields.find((f) => f.name === config.by)
-  const lastPage = offset + PAGE >= total
+  const lastPage = offset + PAGE >= items
 
   return (
     <>
@@ -336,7 +350,8 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
         )}
         {!layout && !isForm && page && (
           <AddOption value={table.can.alter ? addOption : null}>
-            <Grid table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset} group={table.fields.find((f) => f.name === group)}
+            <Grid table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset}
+              groupBy={[group, subgroup].flatMap((name) => table.fields.find((f) => f.name === name) ?? [])} onToggleGroup={toggleGroup}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
@@ -369,13 +384,13 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆</span>}
         {!layout && table.can.insert && (needsForm || !lastPage) && (
-          <button className="link" onClick={() => (needsForm ? setPanel({ row: null }) : setOffset(Math.floor(total / PAGE) * PAGE))}>＋ 新增一筆</button>
+          <button className="link" onClick={() => (needsForm ? setPanel({ row: null }) : setOffset(Math.floor(items / PAGE) * PAGE))}>＋ 新增一筆</button>
         )}
-        {total > PAGE && (
+        {items > PAGE && (
           <span className="pager">
             <button disabled={offset === 0} onClick={() => setOffset(offset - PAGE)}>上一頁</button>
-            {Math.floor(offset / PAGE) + 1} / {Math.ceil(total / PAGE)}
-            <button disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>下一頁</button>
+            {Math.floor(offset / PAGE) + 1} / {Math.ceil(items / PAGE)}
+            <button disabled={offset + PAGE >= items} onClick={() => setOffset(offset + PAGE)}>下一頁</button>
           </span>
         )}
       </footer>}

@@ -28,6 +28,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
   const close = () => setOpen(null)
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
   const listed = fields.filter((f) => !(f.primaryKey && f.readonly) || config.filters.some((x) => x.field === f.name) || config.sorts.some((x) => x.field === f.name))
+  const groupable = listed.filter((f) => canGroup(f.kind))
   const { filters, sorts, hidden } = config
   const byName = (name: string) => fields.find((f) => f.name === name)!
   const set = (patch: Partial<ViewConfig>) => onConfig({ ...config, ...patch })
@@ -108,17 +109,26 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
       </div>
       {!layout && (
         <div className="anchor">
-          {button('group', '分組', config.group ? 1 : 0)}
+          {button('group', '分組', (config.group ? 1 : 0) + (config.subgroup ? 1 : 0))}
           {open === 'group' && (
             <Popover onClose={close}>
               {config.group ? (
-                <div className="condition sort">
-                  <select aria-label="分組的欄位" value={config.group} onChange={(e) => set({ group: e.target.value })}>
-                    {listed.filter((f) => canGroup(f.kind)).map((x) => <option key={x.name}>{x.name}</option>)}
-                  </select>
-                  <button className="link" onClick={() => { set({ group: undefined }); close() }}>取消分組</button>
-                </div>
-              ) : <FieldChoices text="把相同內容的資料排在一起，看每組幾筆、合計多少。依哪個欄位？" fields={listed.filter((f) => canGroup(f.kind))} onPick={(f) => { set({ group: f.name }); close() }} />}
+                <>
+                  <label>先依
+                    <select aria-label="分組的欄位" value={config.group} onChange={(e) => set({ group: e.target.value, ...(e.target.value === config.subgroup && { subgroup: undefined }) })}>
+                      {groupable.map((x) => <option key={x.name}>{x.name}</option>)}
+                    </select>
+                  </label>
+                  <label>再依
+                    <select aria-label="每一組裡再依哪個欄位分組" value={config.subgroup ?? ''} onChange={(e) => set({ subgroup: e.target.value || undefined })}>
+                      <option value="">不再細分</option>
+                      {groupable.filter((x) => x.name !== config.group).map((x) => <option key={x.name}>{x.name}</option>)}
+                    </select>
+                  </label>
+                  <label className="toggle"><input type="checkbox" checked={!!config.folded} onChange={(e) => set({ folded: e.target.checked || undefined })} />只看每組的筆數與合計</label>
+                  <button className="link" onClick={() => { set({ group: undefined, subgroup: undefined, folded: undefined }); close() }}>取消分組</button>
+                </>
+              ) : <FieldChoices text="把相同內容的資料排在一起，看每組幾筆、合計多少。依哪個欄位？" fields={groupable} onPick={(f) => set({ group: f.name })} />}
             </Popover>
           )}
         </div>

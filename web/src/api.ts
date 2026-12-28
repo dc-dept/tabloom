@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
+  Access, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, GroupPath, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -47,7 +47,7 @@ export interface FieldPatch {
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
 interface ImportData { fields: string[]; rows: string[][]; match?: string; check: boolean; acceptLoss: number; timeZone: string }
-export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind'> & { search: string; within?: Filter[]; limit: number; offset: number }
+export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind'> & { search: string; within?: Filter[]; toggled?: GroupPath[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
 export interface NewDatabase {
@@ -119,8 +119,8 @@ export const databaseApi = (db: string) => {
     merge: (table: string, data: { fields: string[]; ids: string[]; expect: Values[]; rows: string[][] }) =>
       changed(request<PasteResult>('POST', at('tables', table, 'paste'), { ...data, timeZone: clock().timeZone })),
     trash: (table: string) => request<DeletedRow[]>('GET', at('tables', table, 'trash')),
-    exportCsv: (table: string, { match, filters, sorts, group }: ViewConfig, search: string, fields: string[]) =>
-      request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, search, fields, ...clock() }),
+    exportCsv: (table: string, { match, filters, sorts, group, subgroup }: ViewConfig, search: string, fields: string[]) =>
+      request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, subgroup, search, fields, ...clock() }),
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[] }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),

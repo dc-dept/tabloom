@@ -408,13 +408,13 @@ test('分組與合計包含所有頁，排版大家共用', async () => {
 
   const totals = { 金額: 'sum', 日期: 'max', 已核准: 'checked', 備註: 'empty', 名稱: 'sum' }
   const page = await query('支出', { group: '類別', totals, sorts: [{ field: '名稱', desc: true }], limit: 2 })
-  expect(page.rows.map((r) => [r.values['名稱'], r.group])).toEqual([['b', '交通'], ['d', '餐飲']])
+  expect(page.rows.map((r) => [r.values['名稱'], r.group])).toEqual([['b', ['交通']], ['d', ['餐飲']]])
   expect(page.total).toBe(4)
   expect(page.totals).toEqual({ 金額: '100000000000000000000.3', 日期: '2026-03-01', 已核准: '1', 備註: '4' })
   // 這一頁只看得到一筆餐飲，合計仍然是兩筆。
-  expect(page.groups.find((g) => g.key === '餐飲')).toEqual({ key: '餐飲', count: 2, totals: { 金額: '0.1', 日期: '2026-01-02', 已核准: '1', 備註: '2' } })
+  expect(page.groups.find((g) => g.path[0] === '餐飲')).toEqual({ path: ['餐飲'], label: null, open: true, count: 2, totals: { 金額: '0.1', 日期: '2026-01-02', 已核准: '1', 備註: '2' } })
 
-  const by = async (group: string, sorts: object[] = []) => (await query('支出', { group, sorts })).rows.map((r) => r.group)
+  const by = async (group: string, sorts: object[] = []) => (await query('支出', { group, sorts })).rows.map((r) => r.group![0])
   expect(await by('類別')).toEqual(['交通', '餐飲', '餐飲', '舊值'])
   expect(await by('類別', [{ field: '類別', desc: true }])).toEqual(['餐飲', '餐飲', '交通', '舊值'])
   expect(await by('已核准')).toEqual(['false', 'false', 'false', 'true'])
@@ -432,6 +432,60 @@ test('分組與合計包含所有頁，排版大家共用', async () => {
   await ok('DELETE', url('tables', '支出', 'fields', '花費'))
   expect((await meta('支出')).layout).toEqual({ widths: {}, order: ['名稱'], totals: {} })
   expect((await meta('支出')).views[0]!.config.group).toBeUndefined()
+})
+
+test('兩層分組與收合：每一頁接起來不遺漏也不重複', async () => {
+  await table('窗口')
+  const [甲, 乙] = [await add('窗口', { 名稱: '同名' }), await add('窗口', { 名稱: '同名' })]
+  await table('支出', { name: '類別', kind: 'select', options: ['餐飲', '交通'] }, { name: '窗口', kind: 'link', linkTable: '窗口' }, { name: '金額', kind: 'number' })
+  const data = [['a', '餐飲', 甲.id, 1], ['b', '餐飲', 甲.id, 2], ['c', '餐飲', 乙.id, 6], ['d', '交通', null, 10], ['e', '交通', 甲.id, 20], ['f', null, 乙.id, 100]] as const
+  for (const [名稱, 類別, 窗口, 金額] of data) await add('支出', { 名稱, 類別, 窗口, 金額: String(金額) })
+  const q = { group: '類別', subgroup: '窗口', totals: { 金額: 'avg' } }
+  const outline = (p: RowPage) => p.groups.map((g) => [...g.path, g.count, g.totals['金額'], g.open])
+
+  const all = await query('支出', q)
+  expect(names(all).join('')).toBe('abcedf')
+  // 外層的平均不能用內層的平均推算；同名的窗口各自一組。
+  expect(outline(all)).toEqual([
+    ['餐飲', 3, '3', true], ['餐飲', 甲.id, 2, '1.5', true], ['餐飲', 乙.id, 1, '6', true],
+    ['交通', 2, '15', true], ['交通', 甲.id, 1, '20', true], ['交通', null, 1, '10', true],
+    [null, 1, '100', true], [null, 乙.id, 1, '100', true]])
+  expect(all.groups[1]!.label).toBe('同名')
+
+  // 只看合計：外層照樣展開，看得到每一層的數字，沒有任何一筆資料。
+  const folded = await query('支出', { ...q, folded: true })
+  expect(folded).toMatchObject({ rows: [], total: 6, items: 5, totals: { 金額: '23.17' } })
+  expect(outline(folded).map((g) => g.slice(0, -2))).toEqual(outline(all).map((g) => g.slice(0, -2)))
+
+  const cases = [{}, { subgroup: undefined }, { toggled: [['餐飲']] }, { toggled: [['交通', null], [null]] }, { toggled: [['餐飲', 甲.id], ['交通']] },
+    { folded: true }, { folded: true, toggled: [['餐飲', 甲.id], ['交通']] }, { folded: true, subgroup: undefined, toggled: [[null]] }, { subgroup: undefined, toggled: [['餐飲'], ['交通'], [null]] }]
+  for (const c of cases) {
+    const whole = await query('支出', { ...q, ...c })
+    const closed = whole.groups.filter((g) => !g.open).length
+    expect(whole.items).toBe(whole.rows.length + closed)
+    for (const limit of [1, 2, 4]) {
+      const pages: RowPage[] = []
+      for (let offset = 0; offset < whole.items; offset += limit) pages.push(await query('支出', { ...q, ...c, limit, offset }))
+      expect(pages.flatMap(names)).toEqual(names(whole))
+      expect(pages.flatMap((p) => p.groups.filter((g) => !g.open))).toEqual(whole.groups.filter((g) => !g.open))
+      let seen = 0
+      for (const p of pages) {
+        expect(p.rows.length + p.groups.filter((g) => !g.open).length).toBeLessThanOrEqual(limit)
+        if (p.rows.length) expect(p.first).toBe(seen)
+        seen += p.rows.length
+        // 每一筆的每一層標題都在同一頁。
+        for (const r of p.rows) for (let n = 1; n <= r.group!.length; n++) expect(p.groups).toContainEqual(expect.objectContaining({ path: r.group!.slice(0, n), open: true }))
+      }
+    }
+  }
+  expect((await query('支出', { ...q, offset: 100 })).rows).toEqual([])
+
+  // 外層的欄位刪掉後，由內層接手。
+  await ok('POST', url('tables', '支出', 'views'), { name: 'v', config: { match: 'all', filters: [], sorts: [], hidden: [], group: '類別', subgroup: '窗口', folded: true } })
+  await ok('PATCH', url('tables', '支出', 'fields', '窗口'), { name: '對象' })
+  await ok('DELETE', url('tables', '支出', 'fields', '類別'))
+  expect((await meta('支出')).views[0]!.config).toMatchObject({ group: '對象', folded: true })
+  expect((await meta('支出')).views[0]!.config.subgroup).toBeUndefined()
 })
 
 test('複選可以篩選、改選項名稱、復原、匯入與轉換', async () => {

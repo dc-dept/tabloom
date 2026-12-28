@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { OPS, opNeedsValue, searchTerms, splitMulti, totalsFor, type Backlink, type CellValue, type Clock, type Field, type Filter, type Group, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { OPS, opNeedsValue, searchTerms, splitMulti, totalsFor, type Backlink, type CellValue, type Clock, type Field, type Filter, type Group, type GroupPath, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -91,12 +91,15 @@ function groupKey(f: Field) {
   return f.kind === 'checkbox' ? `coalesce(${col}, false)::text` : `nullif(${col}::text, '')`
 }
 
-function groupOrder(cat: Catalog, f: Field, desc: boolean | undefined, params: Params) {
-  const key = groupKey(f)
-  const own = ['text', 'longtext', 'checkbox'].includes(f.kind) ? [] : [`${sortExpr(cat, f, params)} ${direction(desc)}`]
-  // 名稱相同的連結、已經不在選項裡的值，也要各自排在一起。
-  return [...own, `${key} ${direction(desc)}`]
-}
+/** 組的先後：先依欄位自己的順序；名稱相同的連結、已經不在選項裡的值，再依內容各自排在一起。 */
+const ownOrder = (cat: Catalog, f: Field, params: Params) => (['text', 'longtext', 'checkbox'].includes(f.kind) ? 'null::text' : sortExpr(cat, f, params))
+
+/** 由外到內的分組欄位。 */
+const levelsOf = (cat: Catalog, table: Table, q: Pick<RowQuery, 'group' | 'subgroup' | 'sorts'>) =>
+  (q.group === undefined ? [] : [q.group, ...(q.subgroup === undefined || q.subgroup === q.group ? [] : [q.subgroup])]).map((name) => {
+    const field = cat.field(table, name)
+    return { field, key: groupKey(field), desc: q.sorts.find((s) => s.field === name)?.desc }
+  })
 
 function totalSql(f: Field, total: Total) {
   const col = f.kind === 'multi' ? `array_to_string(r.${quote(f.name)}, ',')` : `r.${quote(f.name)}`
@@ -140,12 +143,17 @@ export interface RowQuery {
   /** 版面自己的條件，例如看板的某一欄；一定要符合，不受 match 影響。 */
   within?: Filter[]
   group?: string
+  subgroup?: string
+  folded?: boolean
+  /** 和預設相反的組：平常展開的收合，平常收合的展開。 */
+  toggled?: GroupPath[]
   totals?: Record<string, Total>
+  /** 收合的組也算一列。 */
   limit: number
   offset: number
 }
 
-type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals'>
+type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals' | 'folded' | 'toggled'>
 
 function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   const params = new Params()
@@ -157,9 +165,9 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
     const pattern = params.add(likePattern(term))
     where.push(searchable.length ? `(${searchable.map((f) => `${textExpr(cat, f)} ilike ${pattern}`).join(' or ')})` : 'false')
   }
-  const from = `from ${cat.ref(table)} r ${where.length ? `where ${where.join(' and ')}` : ''}`
+  const from = `from ${cat.ref(table)} r where ${where.join(' and ') || 'true'}`
   const orderBy = () => {
-    const group = q.group === undefined ? [] : groupOrder(cat, cat.field(table, q.group), q.sorts.find((s) => s.field === q.group)?.desc, params)
+    const group = levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [`${ownOrder(cat, field, params)} ${direction(desc)}`, `${key} ${direction(desc)}`])
     const order = [...group, ...q.sorts.map((s) => `${sortExpr(cat, cat.field(table, s.field), params)} ${direction(s.desc)}`)]
     if (table.primaryKey) order.push(`r.${quote(table.primaryKey)}`)
     return order.length ? `order by ${order.join(', ')}` : ''
@@ -180,25 +188,75 @@ export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery, 
   })
   const { rows: [sums] } = await db.query<(string | null)[]>({ text: `select ${aggregates} ${from}`, values: [...params.values], rowMode: 'array' })
   const { count: total, totals } = read(sums!)
-  const key = q.group === undefined ? null : groupKey(cat.field(table, q.group))
   const list = selectList(cat, table)
+  const levels = levelsOf(cat, table, q)
+  const { groups, items, first, count: size, isOpen } = levels.length
+    ? await listGroups(db, cat, table, q, viewer, levels, aggregates, read)
+    : { groups: [], items: total, first: q.offset, count: q.limit, isOpen: null }
+  if (!size) return { rows: [], total, totals, groups, items, first }
+
+  const shown = isOpen ? `and ${isOpen(params)}` : ''
   const { rows } = await db.query({
-    text: `select ${list.sql}${key ? `, ${key}` : ''} ${from} ${orderBy()} limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
+    text: `select ${[list.sql, ...levels.map((l) => l.key)].join(', ')} ${from} ${shown} ${orderBy()} limit ${params.add(size)} offset ${params.add(first)}`,
     values: params.values,
     rowMode: 'array',
   })
-  if (!key) return { rows: rows.map(list.toRow), total, totals, groups: [] }
+  return {
+    rows: rows.map((r) => ({ ...list.toRow(r), ...(levels.length && { group: r.slice(-levels.length) }) })),
+    total, totals, groups, items, first,
+  }
+}
 
-  // 只算這一頁看得到的組，組數很多時也不會傳回一大堆。
-  const keys = [...new Set(rows.map((r) => r.at(-1) as string | null))]
-  const inner = selection(cat, table, q, viewer)
-  const { rows: found } = await db.query<(string | null)[]>({
-    text: `select ${key}, ${aggregates} ${inner.from} group by 1 having ${key} = any(${inner.params.add(keys)}::text[]) or ${key} is null`,
-    values: inner.params.values,
+/**
+ * 找出這一頁看得到的組，以及要讀哪一段資料。
+ * 把畫面想成一長串：展開的組占它的筆數，收合的組占一列，依順序排好再切頁。
+ */
+async function listGroups(db: Db, cat: Catalog, table: Table, q: RowQuery, viewer: Viewer, levels: ReturnType<typeof levelsOf>, aggregates: string,
+  read: (cells: (string | null)[]) => { count: number; totals: Totals }) {
+  const { params, from } = selection(cat, table, q, viewer)
+  const two = levels.length === 2
+  const keys = levels.map((l) => l.key)
+  const isShut = (path: string[], leaf: boolean, p: Params) =>
+    `(jsonb_build_array(${path.join(', ')}) = any(${p.add((q.toggled ?? []).map((t) => JSON.stringify(t)))}::jsonb[]))${leaf && q.folded ? ' is false' : ''}`
+  /** 這一筆資料所屬的每一層是不是都展開。 */
+  const isOpen = (p: Params) => `not (${[...(two ? [isShut(keys.slice(0, 1), false, p)] : []), isShut(keys, true, p)].join(' or ')})`
+
+  const names = levels.map((_, i) => `k${i}`)
+  const order = levels.flatMap((l, i) => [...(i ? ['outer_level desc'] : []), `o${i} ${direction(l.desc)}`, `k${i} ${direction(l.desc)}`]).join(', ')
+  const page = [params.add(q.offset), params.add(q.offset + q.limit)] as const
+  const { rows } = await db.query<any[]>({
+    text: `
+      with found as (
+        select ${levels.map((l, i) => `${l.key} as k${i}, any_value(${ownOrder(cat, l.field, params)}) as o${i},
+               ${l.field.kind === 'link' ? `any_value(${textExpr(cat, l.field)})` : 'null'} as l${i}`).join(', ')},
+               ${two ? `grouping(${keys[1]}) = 1` : 'false'} as outer_level, count(*) as n, array[${aggregates.replace('count(*)', 'count(*)::text')}] as cells
+          ${from} group by ${two ? `grouping sets ((${keys.join(', ')}), (${keys[0]}))` : keys[0]}
+      ), marked as (
+        select *, ${two ? isShut(['k0'], false, params) : 'false'} as outer_shut, ${isShut(names, true, params)} as shut from found
+      ), sized as (
+        select *, case when outer_level or outer_shut then (outer_level and outer_shut)::int when shut then 1 else n end as size from marked
+      ), placed as (
+        select *, sum(size) over (order by ${order} rows unbounded preceding) - size as start,
+               case when outer_level then sum(size) over (partition by k0) else size end as span, sum(size) over () as items,
+               case when outer_level then not outer_shut else not shut end as open
+          from sized
+      ), counted as (
+        select *, count(*) filter (where not open and size = 1 and start < ${page[0]}::int) over () as shut_before,
+               count(*) filter (where not open and size = 1 and start < ${page[1]}::int) over () as shut_until
+          from placed
+      )
+      select ${names.join(', ')}, ${levels.map((_, i) => `l${i}`).join(', ')}, outer_level, open, cells, items, shut_before, shut_until from counted
+       where span > 0 and start < ${page[1]}::int and start + span > ${page[0]}::int order by ${order}`,
+    values: params.values,
     rowMode: 'array',
   })
-  const groups: Group[] = found.map(([k, ...cells]) => ({ key: k!, ...read(cells) }))
-  return { rows: rows.map((r) => ({ ...list.toRow(r), group: r.at(-1) })), total, totals, groups }
+  const n = levels.length
+  const groups: Group[] = rows.map((r) => {
+    const depth = r[2 * n] ? 1 : n
+    return { path: r.slice(0, depth), label: r[n + depth - 1], open: r[2 * n + 1], ...read(r[2 * n + 2]) }
+  })
+  const [items, before, until] = rows.length ? rows[0]!.slice(2 * n + 3).map(Number) as [number, number, number] : [0, 0, 0]
+  return { groups, items, first: q.offset - before, count: rows.length ? q.limit - (until - before) : 0, isOpen }
 }
 
 /** 各個提醒目前有幾筆；讀不到的欄位或已經不適用的條件就略過那個提醒。 */

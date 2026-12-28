@@ -256,6 +256,20 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '各部門人數',
+    goal: '「通訊錄」是人事同事自己維護的名冊，有三百多位同事。主管想知道每個部門各有幾個人、裡面正職和約聘各幾個，不需要看到人名。做出這個畫面並存起來，讓大家之後都能直接點開看。',
+    limit: 9,
+    async before(call) {
+      const depts = ['人事', '採購', '總務', '資訊', '業務', '品保'], surnames = [...'陳林黃張李王吳劉蔡楊']
+      const rows = Array.from({ length: 320 }, (_, i) => [`${surnames[i % 10]}同事${i + 1}`, depts[(i * i + 3) % 6]!, i % 7 === 0 ? '約聘' : '正職', String(1000 + i)])
+      await call('POST', '/import', { name: '通訊錄', fields: ['姓名', '部門', '身分', '分機'], kinds: ['text', 'select', 'select', 'text'], rows, check: false, timeZone: 'Asia/Taipei' })
+    },
+    async check(db) {
+      const v = await one<{ config: { group?: string; subgroup?: string; folded?: boolean } }>(db, `select config from tabloom.views where kind = 'grid' and table_name = '通訊錄' and config ->> 'group' is not null`)
+      return unless(v, '沒有存下分組的畫面') ?? unless(v!.config.group === '部門' && v!.config.subgroup === '身分', '不是先依部門、再依身分') ?? unless(v!.config.folded, '還是會看到每一個人')
+    },
+  },
+  {
     id: '調整版面',
     goal: '「專案」這張表，你最常看的是「截止日」，希望它排在「名稱」的右邊。另外「說明」的字被切掉了，把那一欄拉寬一點。',
     limit: 4,

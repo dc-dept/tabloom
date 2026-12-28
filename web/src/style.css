@@ -303,7 +303,10 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .grid th.drop-after { box-shadow: inset -3px 0 0 var(--accent); }
 .grid tr.group td { background: var(--panel) !important; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .grid tr.group td + td { border-right-color: transparent; }
-.group-label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.grid .group-label { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; border: 0; background: none; text-align: left; font-weight: 600; }
+.grid tr.inner .group-label { padding-left: 18px; font-weight: 500; }
+.group-label .fold { flex: none; width: 12px; color: var(--muted); }
+.group-label .hint { flex: none; }
 .group-label .hint { font-weight: 400; }
 .grid tfoot td { position: sticky; bottom: 0; z-index: 3; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .grid tfoot td.rownum { z-index: 4; background: var(--panel); }
