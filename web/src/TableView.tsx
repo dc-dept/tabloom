@@ -594,8 +594,11 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   useEffect(() => {
     if (!notice || (notice.next && 'stay' in notice.next)) return
     const timer = setTimeout(() => setNotice(null), 12_000)
-    return () => clearTimeout(timer)
-  }, [notice])
+    // 手機畫面小，訊息會蓋住剛改完要看的地方；看過以後繼續做別的事就收起來。
+    const since = Date.now(), done = (e: PointerEvent) => { if (Date.now() - since > 2500 && !(e.target as Element).closest?.('.toast')) setNotice(null) }
+    if (phone) addEventListener('pointerdown', done)
+    return () => { clearTimeout(timer); removeEventListener('pointerdown', done) }
+  }, [notice, phone])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const typing = (e.target as Element).closest?.('input:not([type=checkbox]), textarea, select, dialog')

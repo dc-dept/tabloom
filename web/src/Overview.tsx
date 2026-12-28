@@ -155,7 +155,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
           {editable && !editing && tiles.length > 1 && <span className="hint mouse-only">拖曳可以換位置。</span>}
         </div>
       )}
-      {editing && <p className="notice screen-only editing" role="status"><strong>正在改資料。</strong>點清單的格子就能改；點數字或圖上的一塊，會列出底下的那幾筆。改了表格裡也會變，可以復原。</p>}
+      {editing && <p className="notice screen-only editing" role="status"><strong>正在改資料。</strong>點清單的格子就能改；點數字或圖上的一塊，會列出底下的那幾筆。每改一格就存進表格，可以復原。</p>}
       {span && <p className="hint screen-only">現在只看 {span.text}（依「{cutBy.join('、')}」），印出來也是。同事看到的不變，<button className="link" onClick={() => setWhen('')}>回到原本的設定</button></p>}
       {editable ? <Note value={query.config.note ?? ''} onSave={(note) => onConfig({ note: note || undefined })} /> : query.config.note && <p className="report-note">{query.config.note}</p>}
       {!tiles.length && <p className="hint">這一頁還是空的。{editable && '按「放進數字、圖或清單」，挑選要放在一起看的內容。'}</p>}
@@ -306,13 +306,14 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
   return (
     <div data-loading={loading && !error || undefined}>
       <h2><button className="link" title="打開這份清單" onClick={open}>{title ?? view?.name ?? table.name}</button><span className="hint">{page && `${page.total.toLocaleString()} 筆`}</span></h2>
+      {onEdit && view && view.config.filters.length > 0 && <p className="hint screen-only">這裡只列「{view.name}」。要改別筆，點上面的數字或圖，就會列出來。</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {page && page.total > 0 && (
         <table>
           <thead><tr>{shown.map((f) => <th key={f.name} data-kind={f.kind} data-main={f.name === table.labelField || undefined}>{f.name}</th>)}</tr></thead>
           <tbody>{page.rows.slice(0, limit).map((row, i) => {
             const painted = paintRow(row)
-            return <tr key={row.id ?? i} onClick={onEdit ? undefined : open}>{shown.map((f) => { const { base, chip } = cellPaint(f, row, painted); return <td key={f.name} data-kind={f.kind} {...tint(base)}>{onEdit ? <EditCell table={table} field={f} row={row} mark={chip} onEdit={onEdit} /> : <Cell field={f} row={row} terms={[]} due={false} mark={chip} />}</td> })}</tr>
+            return <tr key={row.id ?? i} onClick={onEdit ? undefined : open}>{shown.map((f) => { const { base, chip } = cellPaint(f, row, painted); return <td key={f.name} data-kind={f.kind} data-label={f.name} data-main={f.name === table.labelField || undefined} {...tint(base)}>{onEdit ? <EditCell table={table} field={f} row={row} mark={chip} onEdit={onEdit} /> : <Cell field={f} row={row} terms={[]} due={false} mark={chip} />}</td> })}</tr>
           })}</tbody>
         </table>
       )}
@@ -364,13 +365,17 @@ function NumberTile({ version, onRows, span, usualDay, tile, table, view, total,
   return (
     <button onClick={() => (onRows ? onRows(config, within, `${period ? `${period} ` : ''}${tile.title ?? usualTitle(table, view, field && total)}`) : onVisit(table.name, view?.id))} title={onRows ? '列出這幾筆來改' : '打開看是哪些資料'}>
       <span className="hint">{tile.title ? `${tile.title}${day ? /（.*）$/.exec(period)?.[0] ?? (span ? `（${period}）` : '') : ''}` : <>{day ? `${period}　` : (whole || span) && '全部　'}{usualTitle(table, view, field && total)}</>}</span>
-      <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : written(amount(page))}{page && !error && (tile.unit || !field) && <small> {tile.unit ?? '筆'}</small>}</strong>
+      <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : fitted(written(amount(page)))}{page && !error && (tile.unit || !field) && <small> {tile.unit ?? '筆'}</small>}</strong>
+      {onRows && <span className="tile-lists-it">列出這幾筆來改 ›</span>}
       {tile.goal && fair && page && <GoalLine goal={tile.goal} now={Number(amount(page) ?? 0)} money={!!tile.unit?.includes('元') || !!field && isMoney(field) && !/數/.test(field.name)} text={(v) => `${written(v)}${tile.unit ? ` ${tile.unit}` : field ? '' : ' 筆'}`} />}
       {before && day && <Before {...{ table, config, totals, day, version }} range={before} before={before.text} now={page && amount(page)} amount={amount} text={written} />}
       {lastYear && day && <Before {...{ table, config, totals, day, version }} quiet range={lastYear} before={lastYear.text} now={page && amount(page)} amount={amount} text={written} />}
     </button>
   )
 }
+
+/** 金額長到方塊放不下時縮小字，不截斷也不超出去；一個字大約是字級的 0.62 倍寬。 */
+const fitted = (text: string) => <b data-long={text.length > 11 || undefined} style={{ '--long': Math.max(1, [...text].length) } as React.CSSProperties}>{text}</b>
 
 /** 比前一段時間多還是少，直接寫出來，不必自己減。 */
 function Before({ version, quiet, table, config, totals, day, before, range, now, amount, text }: {
