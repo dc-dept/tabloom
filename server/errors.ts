@@ -17,7 +17,8 @@ export function explainPgError(e: unknown): UserError | null {
   if (!isPgError(e)) return null
   switch (e.code) {
     case '23502': return new UserError(`「${e.column}」是必填欄位。`)
-    case '23503': return new UserError('這筆資料和其他表格的連結有衝突：連結的對象不存在，或還有資料連到它。', 409)
+    // PostgreSQL 18 起，on delete restrict 擋下時用另一個錯誤碼。
+    case '23001': case '23503': return new UserError('這筆資料和其他表格的連結有衝突：連結的對象不存在，或還有資料連到它。', 409)
     case '23505': return new UserError('已經有相同的值，這個欄位不允許重複。', 409)
     case '23P01': return new UserError('和另一筆資料衝突，資料庫不允許。', 409)
     case '23514': return new UserError('這個值不符合資料庫設定的限制條件。')
