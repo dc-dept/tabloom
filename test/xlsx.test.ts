@@ -1,0 +1,63 @@
+import { expect, test } from 'vitest'
+import { guessHeader, guessKind, splitHeader } from '../shared/csv.ts'
+import { openXlsx } from '../shared/xlsx.ts'
+import { line, xlsx, zip } from '../ux/xlsx.ts'
+
+const open = (file: Buffer) => openXlsx(new Uint8Array(file))
+const first = async (file: Buffer) => (await open(file))[0]!.read()
+
+test('讀取文字：共用字串、分段格式、注音、跳脫字元', async () => {
+  const strings = ['<si><t>甲 &amp; 乙&#10;二</t></si>', '<si><r><t>粗</t></r><r><t xml:space="preserve"> 體</t></r><rPh sb="0" eb="1"><t>ㄘㄨ</t></rPh></si>', '<si><t>a_x000D_\nb</t></si>']
+  const { rows } = await first(xlsx([{ name: 'a', rows: '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="inlineStr"><is><t>0912</t></is></c><c r="E1" t="b"><v>1</v></c><c r="F1" t="e"><v>#N/A</v></c></row>' }], { strings }))
+  expect(rows).toEqual([['甲 & 乙\n二', '粗 體', 'a\nb', '0912', 'TRUE', '#N/A']])
+})
+
+test('數字照儲存的值，去掉浮點誤差與科學記號，保留補零的編號', async () => {
+  const { rows } = await first(xlsx([{ name: 'a', rows: line(0.30000000000000004, 1200.5, -0.0000012, 1.5e+20, { v: 0.5, s: 1 }, { v: 42, s: 2 }, { v: 1200, s: 3 }, { v: 1200, s: 4 }, { v: 7, s: 5 }) }],
+    { formats: ['0.0%', '00000', '"$"#,##0.00_);[Red]\\(#,##0\\)', 'General"月"', '0.00E+00'] }))
+  expect(rows[0]).toEqual(['0.3', '1200.5', '-0.0000012', '150000000000000000000', '0.5', '00042', '1200', '1200', '7'])
+})
+
+test('日期與時間：內建、自訂、民國年與 1904 年制', async () => {
+  const formats = [14, 22, '[$-404]e/m/d;@', 'yyyy"年"m"月"d"日"', 'h:mm AM/PM', '[h]:mm', 'mmm', 58]
+  const cells = line({ v: 46384, s: 1 }, { v: 46384.395833333336, s: 2 }, { v: 46384, s: 3 }, { v: 46384, s: 4 }, { v: 0.75, s: 5 }, { v: 1.5, s: 6 }, { v: 46384, s: 7 }, { v: 46384, s: 8 }, { v: 1, s: 1 }, { v: 61, s: 1 })
+  expect((await first(xlsx([{ name: 'a', rows: cells }], { formats }))).rows[0])
+    .toEqual(['2026-12-28', '2026-12-28 09:30', '2026-12-28', '2026-12-28', '18:00', '36:00', '2026-12-28', '2026-12-28', '1900-01-01', '1900-03-01'])
+  expect((await first(xlsx([{ name: 'a', rows: line({ v: 44922, s: 1 }) }], { formats, date1904: true }))).rows[0]).toEqual(['2026-12-28'])
+  expect(guessKind(['2026-12-28', '2026-12-28 09:30'])).toBe('datetime')
+})
+
+test('去掉空白的列與欄；上下合併的儲存格補到每一列', async () => {
+  const cell = (ref: string, text: string) => `<c r="${ref}" t="str"><v>${text}</v></c>`
+  const { rows } = await first(xlsx([{
+    name: 'a', merges: ['B2:D2', 'B4:B1048576'],
+    rows: `<row r="2">${cell('B2', '標題')}</row><row r="3">${cell('B3', '部門')}${cell('D3', '姓名')}</row><row r="4">${cell('B4', '業務')}${cell('D4', '甲')}</row><row r="5">${cell('D5', '乙')}</row><row r="6"><c r="B6" s="1"/></row>`,
+  }]))
+  expect(rows).toEqual([['標題', ''], ['部門', '姓名'], ['業務', '甲'], ['業務', '乙']])
+  expect(guessHeader(rows)).toBe(1)
+  expect(splitHeader([['說明', '', ''], ['', '名稱', ''], ['', 'a', '1']], 1)).toEqual({ header: ['名稱', '欄位 2'], rows: [['a', '1']] })
+  expect(guessHeader([['名稱', '數量'], ['a', '1']])).toBe(0)
+  expect(guessHeader([['名稱'], ['a']])).toBe(0)
+})
+
+test('公式用存下的結果；沒有結果的會回報，算不出來的不影響類型判斷', async () => {
+  const { rows, uncalculated } = await first(xlsx([{ name: 'a', rows: '<row><c><f>1+1</f><v>2</v></c><c><f>A1</f><v></v></c><c t="str"><f>""</f><v></v></c><c><f>B1</f></c></row>' }]))
+  expect(rows).toEqual([['2']])
+  expect(uncalculated).toBe(2)
+  expect(guessKind(['1', '#DIV/0!', '2'])).toBe('number')
+})
+
+test('列出看得到的工作表，也認得有前綴的標籤', async () => {
+  const sheets = await open(xlsx([{ name: '說明 & "附註"', rows: '' }, { name: '藏起來', hidden: true, rows: '' }, { name: '資料', rows: '<x:row><x:c><x:v>1</x:v></x:c></x:row>' }]))
+  expect(sheets.map((s) => s.name)).toEqual(['說明 & "附註"', '資料'])
+  expect((await sheets[0]!.read()).rows).toEqual([])
+  expect((await sheets[1]!.read()).rows).toEqual([['1']])
+})
+
+test('不是活頁簿或檔案損壞時，說明怎麼處理', async () => {
+  await expect(open(zip({ 'word/document.xml': '<a/>' }))).rejects.toThrow('這不是 Excel 活頁簿')
+  const file = xlsx([{ name: 'a', rows: line(1) }])
+  await expect(open(file.subarray(0, 200))).rejects.toThrow('可能已經損壞')
+  file.fill(0xff, 40, 120)
+  await expect(open(file)).rejects.toThrow('可能已經損壞')
+})
