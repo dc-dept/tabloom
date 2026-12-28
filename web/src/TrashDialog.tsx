@@ -10,15 +10,17 @@ export function TrashDialog({ table, onClose, restore }: { table: Table; onClose
   const api = useApi()
   const [rows, setRows] = useState<DeletedRow[] | null>(null)
   const load = useCallback(() => api.trash(table.name).then(setRows), [api, table.name])
+  const [back, setBack] = useState('')
   const list = useAction(load, () => {})
   useEffect(() => { list.run() }, [load])
 
   return (
     <Dialog title={`「${table.name}」最近刪除的資料`} onClose={onClose}>
       <p className="hint">你刪除的資料會保留 7 天，只有你看得到。</p>
-      {rows?.length === 0 && <p>沒有可以復原的資料。</p>}
+      {back && <p className="notice" role="status">「{back}」已經救回來了。</p>}
+      {rows?.length === 0 && !back && <p>沒有可以復原的資料。</p>}
       <ul className="people">
-        {rows?.map((r) => <Item key={r.id} row={r} restore={async () => { await restore(r.id); await load() }} />)}
+        {rows?.map((r) => <Item key={r.id} row={r} restore={async () => { await restore(r.id); setBack(r.label || '未命名'); await load() }} />)}
       </ul>
       {list.error && <p className="error" role="alert">{list.error}</p>}
       <div className="actions"><button onClick={onClose}>關閉</button></div>
