@@ -1160,6 +1160,12 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 /* 內容很長時，確定的按鈕一直看得到。 */
 .dialog .actions.stay { position: sticky; bottom: 0; margin: 0 -20px -20px; padding: 12px 20px 16px; background: var(--bg); border-top: 1px solid var(--line); }
 .setup[open] { gap: 14px; }
+.setup[open] > :not([hidden]) + * { margin-top: 14px; }
+/* 欄位很多時自己左右捲，不把視窗撐寬。 */
+.read-preview { contain: inline-size; }
+.read-preview .paste-table { margin-top: 6px; max-height: 320px; overflow: auto; font-size: 13px; }
+.read-preview tbody th { color: var(--muted); font-weight: 400; }
+.read-preview .between { color: var(--muted); }
 
 /* 手機上打開篩選時，先讓出位置給篩出來的資料；常用的時間排成一列，左右滑動。 */
 @media (max-width: 699px) {

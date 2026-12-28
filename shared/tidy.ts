@@ -1070,12 +1070,6 @@ export function tidy(given: Grid, options: TidyOptions = {}): Tidy {
   }
   if (options.head === undefined && !options.keep?.includes('sections')) grid = split(grid)
   const result = arrangeRows(grid, options)
-  if (result.parts.length > 1) {
-    // 「旁邊那一份」下面隔了幾列才寫的一句話，不屬於任何一份。
-    const parts = new Reader(grid).parts(), told = new Set(result.notes.flatMap((n) => n.cells ?? []))
-    const cells = grid.rows.flatMap((row, r) => row.filter((v, c) => v && !told.has(v) && !parts.some((p) => r >= p.from && r <= p.to && c >= p.left && c <= p.right)))
-    if (cells.length) result.notes.push({ text: '寫在表格旁邊的文字沒有放進資料', cells })
-  }
   return notes.length ? { ...result, notes: [...notes, ...result.notes] } : result
 }
 
@@ -1088,8 +1082,9 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   const cards = picked === undefined && wanted === undefined && does('turn') ? readCards(reader) ?? readSlips(reader) : null
   if (cards) return cards
 
-  const parts = reader.parts()
-  const size = (p: Part) => { let n = 0; for (let r = p.from; r <= p.to; r++) n += reader.cells(r, p).filter(Boolean).length; return n }
+  const every = reader.parts(), size = (p: Part) => { let n = 0; for (let r = p.from; r <= p.to; r++) n += reader.cells(r, p).filter(Boolean).length; return n }
+  // 只有兩三格的「本月應收 37900」不是一份表格。
+  const parts = every.some((p) => size(p) > 3) ? every.filter((p) => size(p) > 3) : every
   const largest = parts.reduce((best, p, i) => (size(p) > size(parts[best]!) ? i : best), 0)
   const which = picked != null ? Math.max(0, parts.findIndex((p) => picked >= p.from && picked <= p.to && (wanted === undefined || parts[wanted] === p))) : wanted ?? largest
   const part = parts[which]!
@@ -1102,6 +1097,10 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
       notes.push({ text: `這張工作表裡還有另一份表格（${titleOf(p)}），沒有放進來。可以從上面的選單改選那一份。`, cells })
     }
   }
+
+  // 上面、旁邊的幾格字，和「旁邊那一份」下面隔了幾列才寫的一句話，不屬於任何一份。
+  const apart = grid.rows.flatMap((row, r) => row.filter((v, c) => v && !parts.some((p) => r >= p.from && r <= p.to && c >= p.left && c <= p.right)))
+  if (apart.length) notes.push({ text: '寫在表格上面或旁邊的文字沒有放進資料', cells: apart })
 
   // ---- 欄位名稱 ----
   const guess = reader.findHead(part)
