@@ -663,6 +663,8 @@ legend { padding: 0 0 5px; color: var(--muted); }
   .sidebar li button { padding: 11px 10px; }
   /* 手機上多半是來查資料的，搜尋放最前面。 */
   .toolbar .search { order: -1; flex-basis: 100%; max-width: none; margin: 0; }
+  /* 往下捲時只留表格名稱。 */
+  main[data-tuck] > .table-head > :not(.title), main[data-tuck] > .gains { display: none; } main[data-tuck] > .table-head { padding: 6px 18px; border-bottom: 1px solid var(--line); }
   .steps { margin: 0; }
   .app:not([data-help=true]) .toolbar[data-more=false] > :is(.steps, .anchor:not(:has([data-guide=filter], [data-active=true], [aria-expanded=true]))) { display: none; }
   .condition { grid-template-columns: 1fr 1fr auto; }

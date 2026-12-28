@@ -2031,7 +2031,7 @@ test('手機上的日曆，按住一件事拖到別天就改日期，停在換�
     await day('2026/12/22').locator('.entry', { hasText: '冷氣清洗' }).waitFor()
     await page.waitForTimeout(300)
     // 目標那一格有一半捲到上面去了，照樣放得進去；放到月曆外面會說沒有改到。
-    await page.locator('.calendar').evaluate((el) => { el.scrollTop = 170 })
+    await page.locator('.calendar').evaluate((el) => { el.scrollTop = 170 }); await page.waitForTimeout(400)
     const half = (await day('2026/12/09').boundingBox())!, box = (await page.locator('.calendar').boundingBox())!
     await fingerDrag(page, await middle(entry('冷氣清洗')), [half.x + half.width / 2, Math.max(half.y + half.height / 2, box.y + 6)])
     await page.getByText('已把「冷氣清洗」改到 2026/12/09').waitFor(); await day('2026/12/09').locator('.entry').waitFor(); await page.waitForTimeout(300)
@@ -2085,6 +2085,36 @@ test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變�
     expect(await at()).toBe('2026-12-27 2026-12-30')
     // 拖完放開不算點一下，不會打開卡片。
     expect(await page.getByRole('form').count()).toBe(0)
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳；往上捲就放回來', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機日曆：改期與排日期')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('裝修工作', { exact: true }).first().click()
+    const search = page.getByPlaceholder(/搜尋這張表/), card = page.locator('.card', { hasText: '監視器增設' }), name = page.getByRole('heading', { name: '裝修工作' })
+    await card.waitFor()
+    const wheel = async (dy: number) => { await page.mouse.move(190, 500); await page.mouse.wheel(0, dy) }
+    await card.scrollIntoViewIfNeeded(); await wheel(60)
+    await search.waitFor({ state: 'hidden' })
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tuck.png` })
+    expect(await name.isVisible()).toBe(true)
+    // 放回來時，那一筆留在原來的地方。
+    await wheel(-60); await page.waitForTimeout(60)
+    const y = (await card.boundingBox())!.y
+    await search.waitFor()
+    expect(Math.abs((await card.boundingBox())!.y - y)).toBeLessThan(3)
+    await wheel(300); await search.waitFor({ state: 'hidden' })
+    await wheel(-5000); await search.waitFor()
+    // 日曆也一樣，月底和還沒有日期的一起看得到。
+    await page.getByRole('button', { name: '施工日曆' }).click()
+    await page.getByRole('button', { name: '還有 2 筆沒有日期' }).click()
+    await search.waitFor({ state: 'hidden' })
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tuck2.png` })
   } finally { await page.context().close(); await world.close() }
 })
 

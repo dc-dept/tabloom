@@ -633,7 +633,7 @@ function ShiftDialog({ first, bars, title, behind, onClose, onShift }: { first: 
   // 對話框打開時游標會在第一格；已經知道是哪一件，就移到天數。
   useEffect(() => { if (first) amount.current!.focus() }, [])
   const [id, setId] = useState(first)
-  const [back, setBack] = useState(false), [text, setText] = useState(''), [all, setAll] = useState(false)
+  const [back, setBack] = useState(false), [text, setText] = useState(''), [all, setAll] = useState(false), [saved, setSaved] = useState('')
   const chosen = bars.find((b) => b.row.id === id)
   const count = Number(text), ok = Number.isInteger(count) && count > 0 && count <= 3650, days = back ? -count : count
   const rest = chosen ? behind(chosen) : []
@@ -654,7 +654,8 @@ function ShiftDialog({ first, bars, title, behind, onClose, onShift }: { first: 
         {hit && <p className="notice warn">{chosen!.kids.length ? `「${title(chosen!)}」這樣改` : '只改這一件的話'}，會和「{title(hit)}」（{spanText(hit)}）時間重疊。{!back && rest.length > 0 && '上面沒有勾的話，它的日期不會動。'}</p>}
         {!chosen || !ok ? <p className="hint">選好哪一件、填好幾天，這裡會列出改完的日期。</p> : <div>{inside.length > 0 && <p>底下的 {inside.length} 件（{inside.map(title).slice(0, 6).join('、')}{inside.length > 6 && '…'}）一起{back ? '提前' : '延後'} {count} 天。</p>}<strong>改完會是</strong><ul>{shown.slice(0, 6).map((b) => <li key={b.row.id}>{title(b)}：{spanText(b, days)}</li>)}{shown.length > 6 && <li>還有 {shown.length - 6} 件</li>}</ul></div>}
         </div>
-        <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!ok || !chosen}>{ok ? `${total > 1 ? `${total} 件都` : ''}${back ? '提前' : '延後'} ${count} 天` : '儲存'}</button></div>
+        {saved && <p className="hint" role="status">{saved}</p>}
+        <div className="actions"><button type="button" onClick={onClose}>{saved ? '好了' : '取消'}</button>{ok && chosen && <button type="button" onClick={() => { setSaved(`已把「${title(chosen)}」${back ? '提前' : '延後'} ${count} 天，再選下一件。`); onShift(list, days); setId(''); setText(''); setAll(false) }}>改好，再改一件</button>}<button className="primary" disabled={!ok || !chosen}>{ok ? `${total > 1 ? `${total} 件都` : ''}${back ? '提前' : '延後'} ${count} 天` : '儲存'}</button></div>
       </form>
     </Dialog>
   )

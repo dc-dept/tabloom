@@ -54,6 +54,7 @@ import { Toolbar, type Tool } from './Toolbar.tsx'
 import { RecentDialog } from './RecentDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { canTally } from './Tally.tsx'
+import { useTuck } from './tuck.ts'
 import { showCards, useCards, usePhone } from './phone.ts'
 import { NotesDialog } from './NotesDialog.tsx'
 import { MenuItem, Popover, ViewIcon } from './ui.tsx'
@@ -88,6 +89,7 @@ type Modal = { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: bo
 export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
   const phone = usePhone()
+  const head = useRef<HTMLElement>(null)
   const cards = useCards()
   const saved = clean(view?.config ?? emptyConfig(), table)
   // 尚未儲存的篩選與排序只影響自己的畫面；按「更新」才會套用給所有人。
@@ -787,6 +789,9 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   const by = table.fields.find((f) => f.name === config.by)
   const lastPage = offset + PAGE >= items
 
+  // 換了表格或畫面就重新開始。
+  useTuck(head, phone, `${table.name}/${view?.id ?? ''}`)
+
   // 攤開的欄位要比較每個月，圖得畫在明細表上；使用者不必知道這件事。
   const drawn = modal?.type === 'layout' && modal.kind === 'chart' && !modal.own && !modal.by && details[0] || table
   const drawnValue = table.fields.find((f) => f.cell?.table === drawn.name && f.kind === 'number')?.cell!.value
@@ -795,7 +800,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   return (
     <CheckAgainst value={checkable ? (text) => onPasteData(text, true) : null}>
     <LinkedTables value={linked}>
-      <header className="table-head">
+      <header className="table-head" ref={head}>
         <div className="title">
           <h1 className="ellipsis" title={table.note}>{table.name}</h1>
           <div className="anchor">
