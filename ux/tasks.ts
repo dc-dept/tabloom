@@ -412,7 +412,7 @@ export const TASKS: Task[] = [
   {
     id: '帶出設備資訊',
     goal: '「借用紀錄」只寫了借了哪一台設備。常有人問那台設備放在哪裡、由誰保管，每次都要再去翻「設備」那張表。請讓借用紀錄上直接看得到每台設備的存放地點和保管人，而且以後設備換地方時不用兩邊都改。',
-    limit: 6,
+    limit: 7,
     async before(call) {
       await call('POST', '/tables', { name: '設備', fields: [{ name: '設備名稱', kind: 'text' }, { name: '存放地點', kind: 'text' }, { name: '保管人', kind: 'text' }, { name: '購買日期', kind: 'date' }] })
       const ids: string[] = []

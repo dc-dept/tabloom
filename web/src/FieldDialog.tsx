@@ -21,18 +21,30 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
-  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | null>(field?.formula ? 'formula' : field?.kind ?? null)
+  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | null>(field?.formula ? 'formula' : field?.kind ?? null)
+  // 新增欄位時，也可以從已經連結的表格帶出內容。
+  const links = field ? [] : table.fields.flatMap((f) => {
+    const from = tables.find((t) => t.name === f.linkTable)
+    const fields = from ? showableIn(from).filter((x) => !table.fields.some((l) => l.lookup?.link === f.name && l.lookup.field === x.name)) : []
+    return f.kind === 'link' && fields.length ? [{ link: f, fields }] : []
+  })
+  const named = links.find((l) => l.fields.some((f) => f.name === name.trim()))
+  const [via, setVia] = useState<string | null>(null)
+  const source = links.find((l) => l.link.name === via) ?? named
   const operands = usable(table)
-  const guessed = /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : kindFromName(name.trim())
+  const guessed = named ? 'lookup' : /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : kindFromName(name.trim())
   const kind = chosen ?? guessed
   const [formula, setFormula] = useState<Formula | null>(() => field?.formula ?? (operands.length ? guessFormula(operands) : null))
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
   const linkable = tables.filter((t) => t.primaryKey)
   const [linkTable, setLinkTable] = useState(field?.linkTable ?? linkable[0]?.name ?? '')
-  const [shown, setShown] = useState<string[]>(() => table.fields.flatMap((f) => (field && f.lookup?.link === field.name ? [f.lookup.field] : [])))
+  const [untouched] = useState<string[]>(() => table.fields.flatMap((f) => (field && f.lookup?.link === field.name ? [f.lookup.field] : [])))
+  const [shown, setShown] = useState(untouched)
   const target = kind === 'link' ? tables.find((t) => t.name === linkTable) : undefined
   // 連結本身已經顯示對方的名稱。
-  const showable = target?.fields.filter((f) => canLookUp(f) && f.name !== target.labelField) ?? []
+  const showable = target ? showableIn(target) : []
+  // 名稱剛好是對方的欄位時，直接替他勾好。
+  const picked = source && shown === untouched && named === source ? [name.trim()] : shown
   const [preview, setPreview] = useState<ConvertPreview | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState('')
@@ -50,14 +62,20 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
     action().then(onDone).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
-  const chooseKind = (next: EditableKind | 'formula') => {
+  const chooseKind = (value: string) => {
+    const next = value.startsWith('lookup:') ? 'lookup' : value as EditableKind | 'formula'
     setChosen(next)
+    if (next === 'lookup') { setVia(value.slice(7)); setShown([]); return }
     setPreview(null)
     setError('')
     if (field && next !== 'formula' && next !== field.kind) api.previewConversion(table.name, field.name, next).then(setPreview, (e: Error) => setError(e.message))
   }
 
   const submit = () => run(async () => {
+    if (kind === 'lookup') {
+      const now = table.fields.flatMap((f) => (f.lookup?.link === source!.link.name ? [f.lookup.field] : []))
+      return api.setLookups(table.name, source!.link.name, [...now, ...picked])
+    }
     if (kind === 'formula') return api.saveFormula(table.name, name, formula!, field?.name)
     if (!field) {
       await api.addField(table.name, {
@@ -91,10 +109,11 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   return (
     <Dialog title={field ? '編輯欄位' : '新增欄位'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); submit() }}>
-        <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
+        {(kind !== 'lookup' || !via) && <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
         <label>類型
-          <select value={kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value as EditableKind | 'formula')}>
+          <select value={kind === 'lookup' ? `lookup:${source!.link.name}` : kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value)}>
             {kinds.map((k) => <option key={k} value={k} disabled={k === 'link' && !linkable.length}>{KIND_LABEL[k]}</option>)}
+            {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}
             {(field?.formula || (!field && formula)) && <option value="formula">自動計算（從其他欄位算出來）</option>}
           </select>
         </label>
@@ -106,17 +125,8 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
             </select>
           </label>
         )}
-        {showable.length > 0 && (
-          <fieldset className="show-fields">
-            <legend>同時顯示「{linkTable}」的哪些內容</legend>
-            {showable.map((f) => (
-              <label className="toggle" key={f.name}>
-                <input type="checkbox" checked={shown.includes(f.name)} onChange={(e) => setShown(e.target.checked ? [...shown, f.name] : shown.filter((n) => n !== f.name))} />{f.name}
-              </label>
-            ))}
-            <p className="hint">選好對象後會自動帶出來。內容仍然在「{linkTable}」，要修改請到那張表。</p>
-          </fieldset>
-        )}
+        {showable.length > 0 && <ShowFields from={linkTable} fields={showable} value={shown} onChange={setShown} />}
+        {kind === 'lookup' && <ShowFields from={source!.link.linkTable!} fields={source!.fields} value={picked} onChange={setShown} />}
         {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
         {showOptions && <OptionsEditor options={options} onChange={setOptions} />}
         {field && !converting && table.rules.filter((r) => ruleFields(r).includes(field.name)).map((r) => <p className="hint" key={r.name}>規則：{ruleText(r)}</p>)}
@@ -131,11 +141,28 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         <div className="actions">
           {field && !field.primaryKey && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className={converting && preview?.failing ? 'danger' : 'primary'} disabled={busy || !name.trim() || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (converting && !preview)}>
+          <button className={converting && preview?.failing ? 'danger' : 'primary'} disabled={busy || (kind === 'lookup' ? !picked.length : !name.trim()) || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (converting && !preview)}>
             {!field ? '新增' : converting && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : '儲存'}
           </button>
         </div>
       </form>
     </Dialog>
+  )
+}
+
+/** 連結本身已經顯示對方的名稱，不必再帶一次。 */
+const showableIn = (from: Table) => from.fields.filter((f) => canLookUp(f) && f.name !== from.labelField)
+
+function ShowFields({ from, fields, value, onChange }: { from: string; fields: Field[]; value: string[]; onChange: (value: string[]) => void }) {
+  return (
+    <fieldset className="show-fields">
+      <legend>顯示「{from}」的哪些內容</legend>
+      {fields.map((f) => (
+        <label className="toggle" key={f.name}>
+          <input type="checkbox" checked={value.includes(f.name)} onChange={(e) => onChange(e.target.checked ? [...value, f.name] : value.filter((n) => n !== f.name))} />{f.name}
+        </label>
+      ))}
+      <p className="hint">選好是哪一筆「{from}」後，這些內容會自動帶出來。內容仍然在「{from}」，要修改請到那張表。</p>
+    </fieldset>
   )
 }
