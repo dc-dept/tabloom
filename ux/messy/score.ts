@@ -32,7 +32,7 @@ export function score(c: Case, got: Got | { failed: string }): Score {
   let shown = 0
   want.rows.forEach((r, i) => r.forEach((v, j) => {
     const g = got.values[i]?.[j]
-    if (g === v) return
+    if (g === v || want.kinds[j] === 'number' && g && v && Number(g) === Number(v)) return
     if (shown++ < 3) why.push(`第 ${i + 1} 筆「${want.header[j]}」是 ${JSON.stringify(g)}，應該是 ${JSON.stringify(v)}`)
     // 民國 113/5/1 讀成文字不算遺失；整格不見才算。
     if (v !== null && g === null && !everything.includes(bare(v))) lost.push(v)
