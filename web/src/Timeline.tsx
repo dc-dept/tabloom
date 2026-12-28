@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canGroup, sortIds, splitMulti, type CellValue, type Field, type Row, type TimelineConfig } from '../../shared/types.ts'
 import { BarCard } from './BarCard.tsx'
 import { PlanMarks, type Marking } from './PlanMarks.tsx'
-import { alsoBusy, between, dayKey, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated } from './Calendar.tsx'
+import { alsoBusy, between, dayKey, dayName, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated } from './Calendar.tsx'
 import { display, optionHue, rowTitle } from './format.ts'
 import { useApi } from './api.ts'
 import { WaitsDialog } from './WaitsDialog.tsx'
@@ -590,7 +590,7 @@ export function Timeline(props: LayoutProps) {
             })}>都往後排，接在前面做完之後</button>}
           </div>
         )}
-        {held && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table.labelField, held.row)}</strong><span className="hint">{moving?.start ? `放開就改成 ${newSpan(held, moving.start, moving.end)}（${moving.start > 0 ? '延後' : '提前'} ${Math.abs(moving.start)} 天）` : '左右拖，就能改日期'}</span></div>}
+        {held && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table.labelField, held.row)}</strong><span className="hint">{moving?.start ? `放開就改成 ${newSpan(held, moving.start, moving.end).split(' 到 ').map((d) => dayName(d.replaceAll('/', '-'))).join('到 ')}，${moving.start > 0 ? '延後' : '提前'} ${Math.abs(moving.start)} 天` : '左右拖，就能改日期'}</span></div>}
         {(bars.length > 0 || page && canAdd && !phone) && (
           <div className="time-box" ref={box}>
             <div className="time-grid" ref={grid} data-waits={wait ? (phone ? 'near' : 'far') : undefined} style={{ width: label + days * width, '--label': `${label}px` } as React.CSSProperties}>
@@ -695,7 +695,7 @@ export function Timeline(props: LayoutProps) {
         }} />}
       {marking && <PlanMarks list={markings} onClose={() => setMarking(false)} />}
       {ordering && canOrder && <WaitsDialog list={[...bars].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end)).map((b) => ({ id: b.row.id!, name: rowTitle(table.labelField, b.row), when: spanText(b).replace(/\d{4}\//g, ''), waits: waitsFor(b).map((p) => p.row.id!) }))} onClose={() => setOrdering(false)} onSave={saveWaits} />}
-      {card && <BarCard key={card.row?.id ?? 'new'} table={table} fields={quickFor(card.row)} {...card} part={part && { name: part.name, first: bars.filter((b) => b.kids.length && b.row.id !== card.row?.id).map((b) => ({ id: b.row.id!, label: rowTitle(table.labelField, b.row) })) }}
+      {card && <BarCard key={card.row?.id ?? 'new'} table={table} by={by} end={end} fields={quickFor(card.row)} {...card} part={part && { name: part.name, first: bars.filter((b) => b.kids.length && b.row.id !== card.row?.id).map((b) => ({ id: b.row.id!, label: rowTitle(table.labelField, b.row) })) }}
         onShift={card.row && known.get(card.row.id!)?.kids.length && canMove && !end?.readonly ? () => { setTouched(card.row!.id!); setCard(null); setAlone(true); setShifting(true) } : undefined} onSave={saveCard} onClose={closeCard} onOpen={(values) => { closeCard(); if (card.row) onOpen(card.row); else onAdd(values) }} />}
       <Undated {...props} skip={bars.filter((b) => b.kids.length && rowDay(by, b.row) === null).map((b) => b.row.id!)} dragged={null} onDrag={null} onDrop={() => {}} />
     </>

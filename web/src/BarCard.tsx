@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CellValue, Field, Row, Table } from '../../shared/types.ts'
 import { rowTitle } from './format.ts'
 import { ValueInput } from './ValueInput.tsx'
+import { between, dayKey, dayName, parseDay, plusDays, rowDay } from './Calendar.tsx'
 
 /** 時間軸上按一條，或剛拖出一條：就在旁邊改最常改的幾項。row 是 null 時是新增。 */
-export function BarCard({ table, fields, row, preset, labels, at, part, onShift, onSave, onOpen, onClose }: {
-  table: Table; fields: Field[]; row: Row | null; preset: Record<string, CellValue>; labels?: Record<string, string | null>; at: { x: number; y: number }; /** 記屬於哪個大項的欄位。 */ part?: { name: string; first: { id: string; label: string | null }[] }; /** 大項的日期照小項算，要改就整組延後或提前。 */ onShift?: () => void
+export function BarCard({ table, fields, by, end, row, preset, labels, at, part, onShift, onSave, onOpen, onClose }: {
+  table: Table; fields: Field[]; /** 開始日與完成日。 */ by: Field; end?: Field; row: Row | null; preset: Record<string, CellValue>; labels?: Record<string, string | null>; at: { x: number; y: number }; /** 記屬於哪個大項的欄位。 */ part?: { name: string; first: { id: string; label: string | null }[] }; /** 大項的日期照小項算，要改就整組延後或提前。 */ onShift?: () => void
   /** 沒有存成時回傳原因，或 false（原因已經在別處說了）。 */ onSave: (values: Record<string, CellValue>) => Promise<boolean | string>; /** 打開完整的一筆；新增時帶著已經填好的內容。 */ onOpen: (values: Record<string, CellValue>) => void; onClose: () => void
 }) {
   const [values, setValues] = useState<Record<string, CellValue>>(preset), [names, setNames] = useState<Record<string, string | null>>(labels ?? {})
@@ -30,6 +31,17 @@ export function BarCard({ table, fields, row, preset, labels, at, part, onShift,
   typed.current = row ? Object.keys(edits).length > 0 : Object.entries(values).some(([k, v]) => String(v ?? '') !== String(preset[k] ?? ''))
   changed.current = row ? Object.keys(edits).length > 0 : true
   const close = () => (typed.current ? setAsking(true) : onClose())
+  /** 正在填的日期是星期幾、要做幾天，不必自己翻月曆。 */
+  const said = () => {
+    const [from, to] = [by, end].map((f) => f && fields.includes(f) && rowDay(f, { ...row, values } as Row))
+    if (!from || !/^\d{4}-/.test(from)) return ''
+    if (!to || to === from || !/^\d{4}-/.test(to)) return dayName(from)
+    const days = between(from, to) + 1
+    if (days < 1 || days > 3700) return ''
+    const work = Array.from({ length: days }, (_, i) => plusDays(parseDay(from), i).getDay() % 6).filter(Boolean).length
+    return `${dayName(from)}到 ${dayName(dayKey(parseDay(to)))}，${days} 天${work < days ? `，平日 ${work} 天` : ''}`
+  }
+  const span = said()
   const label = table.fields.find((f) => f.name === table.labelField)
   const missing = !row && label && !label.primaryKey && !String(values[label.name] ?? '').trim()
   return (
@@ -40,6 +52,7 @@ export function BarCard({ table, fields, row, preset, labels, at, part, onShift,
         <div className="bar-line" key={f.name}><label htmlFor={`bar-${f.name}`}>{f.name}</label>
           <ValueInput fresh={f.name === part?.name ? { name: '大項', first: part.first, not: row?.id ?? undefined } : undefined} onFinish={row && !missing ? () => box.current!.requestSubmit() : undefined} self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && !row} onChange={(v, l) => { setValues((now) => ({ ...now, [f.name]: v })); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
       ))}
+      {span && <p className="hint bar-span">{span}</p>}
       {onShift && <p className="hint">日期跟著底下的小項。<button type="button" className="link" onClick={onShift}>整組延後或提前幾天</button></p>}
       {error && <p className="error" role="alert">{error}</p>}
       {asking ? <div className="actions" role="alert"><span>還沒儲存。</span><button type="button" onClick={onClose}>不要了</button><button type="button" onClick={() => setAsking(false)}>繼續填</button><button className="primary" disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>

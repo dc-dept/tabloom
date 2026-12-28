@@ -341,7 +341,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-clash { position: absolute; top: 2px; bottom: 2px; z-index: 2; border: 2px solid light-dark(#d03b3b, #eb6263); border-radius: 5px; background: light-dark(#d03b3b1f, #eb626333); pointer-events: none; }
 .clashes { display: grid; gap: 3px; } .clashes ul { margin: 0; padding: 0; list-style: none; } .clashes .link { text-align: left; white-space: normal; }
 .time-name { z-index: 2; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg); position: absolute; top: 0; left: calc(100% + 6px); line-height: 26px; font-size: 13px; white-space: nowrap; }
-.time-moving { z-index: 4; padding: 0 8px; border-radius: 6px; background: var(--text); color: var(--bg); }
+.time-moving { z-index: 4; text-shadow: none; padding: 0 8px; border-radius: 6px; background: var(--text); color: var(--bg); }
 .time-grip { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; } .time-grip[data-side=start] { left: -4px; } .time-grip[data-side=end] { right: -4px; } /* 只有一兩天的橫條很窄，拉的地方移到外面，中間才按得到。 */ .time-grip[data-side=end][data-thin] { right: -7px; width: 7px; }
 .time-bar:hover .time-grip[data-side=end] { border-right: 3px solid var(--c, var(--accent)); border-radius: 0 6px 6px 0; }
 .content:has(> .timeline) { min-height: 0; }
@@ -359,7 +359,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-waits marker path { fill: var(--muted); stroke: none; } .time-waits marker[data-bad] path { fill: light-dark(#d03b3b, #eb6263); } .time-waits .joining { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; }
 .time-join { position: absolute; top: 50%; right: -21px; z-index: 5; width: 14px; height: 14px; margin-top: -7px; border: 2px solid var(--accent); border-radius: 50%; background: var(--bg); cursor: crosshair; } .time-bar:hover .time-join { background: var(--accent); }
 .bar-card { position: fixed; z-index: 26; display: grid; gap: 8px; width: 310px; max-height: calc(100dvh - 20px); padding: 12px 14px; overflow: visible; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); }
-.bar-card:has(.choices .finish) .actions { visibility: hidden; }
+.bar-span { margin: 0; font-size: 13px; letter-spacing: -.01em; } .bar-card:has(.choices .finish) .actions { visibility: hidden; }
 .waits { display: grid; gap: 0; } .waits li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 200px); align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); } .waits li > span { overflow-wrap: anywhere; } .waits .hint { display: block; } dialog form .waits li label { display: flex; flex-direction: row; margin: 0; align-items: center; gap: 6px; white-space: nowrap; } .waits select { flex: 1; min-width: 0; width: 100%; }
 .bar-card header { display: flex; align-items: center; justify-content: space-between; } .bar-line { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 8px; } .bar-line label { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .bar-card .actions { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }

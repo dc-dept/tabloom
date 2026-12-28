@@ -16,6 +16,8 @@ const perDay = (weeks: number, bars: boolean) => Math.max(bars ? 3 : 2, Math.min
 const SPANS = [1, 3, 6]
 const DAY = 86_400_000
 const STEP = 50
+/** 12/28（一） */
+export const dayName = (key: string) => { const d = parseDay(key); return `${d.getMonth() + 1}/${d.getDate()}（${WEEKDAYS[d.getDay()]}）` }
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
 const pad = (n: number, width = 2) => String(n).padStart(width, '0')
