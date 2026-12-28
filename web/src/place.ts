@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LOOK_AGAIN } from './fresh.ts'
 
 interface Place { db: string; table: string; view: string; /** 直接打開的那一筆。 */ row?: string; /** 正在所有表格裡找的字。 */ find?: string; /** 正在看要處理的。 */ todo?: string; /** 要確認的那一次修改，由 AI 給的連結帶過來。 */ ai?: string }
 
@@ -15,7 +16,9 @@ function read(): Place {
 }
 
 export const go = (...parts: (string | undefined)[]) => {
-  location.hash = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
+  const to = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
+  if (location.hash === `#${to}`) dispatchEvent(new Event(LOOK_AGAIN))
+  else location.hash = to
 }
 
 /** 在所有表格裡找；放在網址裡，看完一筆按「上一頁」就回到結果。 */

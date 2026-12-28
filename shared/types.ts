@@ -98,9 +98,16 @@ export interface FormulaSample { row: Row; kind: 'number' | 'date'; result: stri
 export const formulaOps = (kind: FieldKind): FormulaOp[] =>
   kind === 'number' ? ['+', '-', '*', '/'] : kind === 'date' ? ['to', '+', '-'] : kind === 'datetime' ? ['to'] : []
 export const formulaFields = ({ first, steps }: Formula) => [...new Set([first, ...steps.flatMap((s) => s.field ?? [])])]
+/** 這個算式最後會用到的所有欄位，包括它用到的算式裡面的。 */
+export function formulaDepends(fields: Field[], formula: Formula): Set<string> {
+  const all = new Set<string>()
+  const add = (f: Formula) => { for (const n of formulaFields(f)) if (!all.has(n)) { all.add(n); const inner = fields.find((x) => x.name === n)?.formula; if (inner) add(inner) } }
+  add(formula)
+  return all
+}
 /** 算出來的類型；算式還沒完成或類型不合時是 null。 */
 export function formulaKind(fields: Field[], { first, steps }: Formula): FieldKind | null {
-  const kindOf = (name: string) => fields.find((f) => f.name === name && !f.formula)?.kind ?? null
+  const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
   let kind = kindOf(first)
   for (const { op, field, number } of steps) {
     if (!kind || !formulaOps(kind).includes(op) || (field === undefined) === (number === undefined)) return null
@@ -203,6 +210,10 @@ export type Every = 'day' | 'week' | 'month' | 'year'
 export interface ChartConfig {
   shape: ChartShape
   total?: { op: RollupOp; field: string }
+  /** 和 total 並排比較的其他數字欄位，算法和 total 相同，例如「預算」旁邊放「實際」。 */
+  also?: string[]
+  /** 並排比時，還沒填齊的資料也算進去，例如整年的預算和到目前為止的支出。 */
+  whole?: boolean
   /** 每一條再依這個欄位分成幾段。 */
   split?: string
   every?: Every
@@ -435,6 +446,8 @@ export interface Row {
 export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
 /** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
 export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; via: string | null; latest: boolean }
+/** 整張表最近新增、現在還在的一筆。 */
+export interface TableAdd { id: string; row: string; name: string | null; at: string; by: string; via: string | null }
 /** via 是透過哪一把金鑰改的，本人自己改的是 null。 */
 export interface HistoryEntry { id: string; at: string; by: string; via: string | null; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
@@ -448,6 +461,9 @@ export type Totals = Record<string, string | null>
 export type GroupPath = (string | null)[]
 /** label 是連結對象的名稱。 */
 export interface Group { path: GroupPath; label: string | null; open: boolean; count: number; totals: Totals }
+/** 內容或結構改過時，對應的記號就會不同；記號本身沒有意思。 */
+export interface Freshness { data: string; shape: string }
+
 /**
  * total、totals 與每一組的數字包含所有頁，不只這一頁；groups 只有這一頁看得到的組。
  * 收合的組在分頁時算一列，所以 items 是要分頁的列數，first 是這一頁之前有幾筆展開的資料。
@@ -461,9 +477,13 @@ export interface AskFilter extends Filter {
   /** 從 field 到這個日期欄位相差幾天。 */
   to?: string
   /** 和同一筆的另一個欄位比，例如「訂的數量比庫存多」「業務和客戶的業務不同」；有 link 時是連結對象的欄位。 */
-  than?: { field: string; link?: string }
-  /** 有沒有（isTrue、isFalse）別張表的資料連過來；field 是那張表的名稱。 */
+  than?: { field: string; link?: string; /** 先乘上這張表的這個數字欄位，例如「售價 × 數量」。 */ times?: string; /** 再乘上這個數，例如九五折是 0.95。 */ rate?: number }
+  /** 有沒有（isTrue、isFalse）別張表的資料連過來；field 是那張表的名稱。op 是大小時，比的是那些資料的筆數，或 sum 那個欄位的合計。 */
   from?: string
+  /** 有 from 時，那張表的資料還要符合這些條件，例如「沒有已出貨的單」。 */
+  where?: (Filter & { link?: string })[]
+  /** 有 from 時，把那張表的這個數字欄位加起來再比；沒有就是比筆數。 */
+  sum?: string
 }
 /** 沒有 field 就是算筆數；to 是算兩個日期相差幾天。 */
 export interface AskCalc {
@@ -481,10 +501,14 @@ export interface AskCalc {
   times?: { field: string; link?: string }
   /** 符合這些條件的占全部的百分之幾；op 只能是 count 或 sum。 */
   share?: AskFilter[]
+  /** 每一筆算完再減掉這個欄位，例如「售價 × 數量 − 金額」。 */
+  minus?: string
   /** 每一種各多少。 */
   by?: { field: string; link?: string; every?: Every | 'quarter' }
   /** 只要最多或最少的幾組。 */
   top?: { desc: boolean; n: number }
+  /** 只要算出來符合的那幾組，例如「超過 100 萬的客戶」。 */
+  having?: { op: 'is' | 'gt' | 'gte' | 'lt' | 'lte'; value: string }
 }
 export interface AskSide { label: string; filters: AskFilter[] }
 /** 一句話被理解成的查詢。 */
@@ -636,8 +660,18 @@ export const canSplit = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTab
 export const canSplitBy = (f: Field) => canSplit(f) && (f.kind === 'text' || f.kind === 'select')
 
 /** 把一直重複的內容搬到新的表：by 相同的算同一筆，fields 跟著搬過去。 */
-export interface Split { by: string; fields: string[] }
+export interface Split { by: string; fields: string[]; /** 內容不一致時要留下哪一個；沒有挑的留最常出現的。 */ keep?: SplitKeep[] }
+/** key 是 SplitPreview.conflicts 的 key。文字欄位可以自己打，其他的要是原本就有的內容。 */
+export interface SplitKeep { key: string; field: string; value: string }
+/** 復原拆開時要用的：會和拆開後不一樣的格子原本是什麼，內容都用 PostgreSQL 的文字寫法。 */
+export interface SplitBack {
+  created: string; link: string
+  fields: { name: string; type: string; kind: FieldKind; options: string[]; required: boolean }[]
+  cells: { id: string; field: string; now: string | null; was: string | null }[]
+  forms: { view: string; form: FormConfig }[]
+}
 export interface SplitSuggestion extends Split { table: string }
+export interface SplitChoice { value: string; count: number; /** 編號最大的那一筆寫的。 */ last?: boolean }
 export interface SplitPreview {
   /** 有填 by 的筆數，以及會變成新表的幾筆。 */
   rows: number
@@ -646,8 +680,8 @@ export interface SplitPreview {
   link: string
   /** 每個可以搬的欄位，有幾組的內容前後不一致。 */
   differing: Record<string, number>
-  /** 選到的欄位裡內容不一致的，choices 的第一個是會留下的。 */
-  conflicts: { by: string; field: string; choices: { value: string; count: number }[] }[]
+  /** 選到的欄位裡內容不一致的，最常出現的排前面，沒有另外挑時留第一個；太多時只列前面的。 */
+  conflicts: { key: string; by: string; field: string; choices: SplitChoice[] }[]
   /** 沒有填 by、卻填了其他選到的欄位的筆數；這些內容搬不過去。 */
   orphans: number
   /** 會消失的內容有幾處：不一致的加上搬不過去的。 */
@@ -658,6 +692,8 @@ export interface SplitPreview {
   merged: string[]
   /** 新表的前幾筆，依 by 與 fields 的順序。 */
   samples: (string | null)[][]
+  /** samples 每一筆的 key，和 conflicts 的 key 相同。 */
+  keys: string[]
 }
 
 /** 哪一張表的哪一筆。 */
@@ -707,7 +743,13 @@ export interface ImportResult {
 /** 一次最多可以修改或復原的筆數。 */
 export const MAX_CHANGES = 5000
 
-export interface ConvertPreview { total: number; failing: number; samples: string[] }
+export interface ConvertPreview {
+  total: number; failing: number; samples: string[]
+  /** 換了寫法的例子：114/3/1 讀成 2025-03-01。 */
+  read?: { from: string; to: string }[]
+  /** 會拿掉的單位，以及因為單位或時間而少掉一點內容的筆數。 */
+  units?: string[]; trimmed?: number
+}
 
 /** 可以改成從另一張表挑選的欄位。 */
 export const canConnect = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && !f.cell && ['text', 'select'].includes(f.kind)

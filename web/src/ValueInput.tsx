@@ -21,11 +21,15 @@ interface Props {
   autoFocus?: boolean
   /** 挑連結時，把「加到某張表」說成新增這個，例如大項；沒有開頭相同的時，按 Enter 就是新增。已經有的（first）排在前面，not 是自己，不列出來。 */
   fresh?: Fresh
+  /** 自己是哪一筆：連到同一張表時不列出來，例如不能要等自己做完。 */
+  self?: string
+  /** 挑好幾個時，選單最下面的按鈕直接存起來，不必按「完成」又按「儲存」。 */
+  onFinish?: () => void
   onChange: (value: CellValue, label?: string | null) => void
 }
 
 /** 依欄位類型顯示對應的輸入方式；格子編輯與單筆資料面板共用。 */
-export function ValueInput({ id, field, value, label, autoFocus, fresh, onChange }: Props) {
+export function ValueInput({ id, field, value, label, autoFocus, fresh, self, onFinish, onChange }: Props) {
   const text = value === null || value === undefined ? '' : String(value)
   switch (field.kind) {
     case 'longtext':
@@ -44,9 +48,9 @@ export function ValueInput({ id, field, value, label, autoFocus, fresh, onChange
     case 'multi':
       return <SelectInput id={id} field={field} value={text} autoFocus={autoFocus} multi onChange={(v) => onChange(v || null)} />
     case 'link':
-      return <LinkInput fresh={fresh} id={id} table={field.linkTable!} field={field.name} value={text} label={label ?? null} autoFocus={autoFocus} onChange={onChange} />
+      return <LinkInput fresh={fresh} self={self} id={id} table={field.linkTable!} field={field.name} value={text} label={label ?? null} autoFocus={autoFocus} onChange={onChange} />
     case 'links':
-      return <LinkInput id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} multi onChange={onChange} />
+      return <LinkInput self={self} onFinish={onFinish} id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} multi onChange={onChange} />
     default:
       return <input id={id} autoFocus={autoFocus} value={text} onChange={(e) => onChange(e.target.value)} />
   }
@@ -150,8 +154,8 @@ function SelectInput({ id, field, value, autoFocus, multi, onChange }: {
   )
 }
 
-function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, onChange }: {
-  fresh?: Fresh
+function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, self, onFinish, onChange }: {
+  fresh?: Fresh; self?: string; onFinish?: () => void
   id?: string; table: string; /** 只能挑一筆時才有。 */ field?: string; value: string; label: string | null; autoFocus?: boolean
   /** 可以挑好幾筆；編號與名稱都用換行隔開，順序相同。 */
   multi?: boolean
@@ -161,7 +165,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, on
   const [search, setSearch] = useState('')
   const [found, setFound] = useState<{ search: string; choices: Choice[] } | null>(null)
   const ahead = fresh && found && !found.search ? fresh.first : []
-  const choices = found ? [...ahead, ...found.choices.filter((c) => !ahead.some((a) => a.id === c.id))].filter((c) => c.id !== fresh?.not) : null
+  const choices = found ? [...ahead, ...found.choices.filter((c) => !ahead.some((a) => a.id === c.id))].filter((c) => c.id !== fresh?.not && c.id !== self) : null
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
   // 打開時已經挑好的排在最前面；挑選途中不重新排列，免得按錯。
@@ -202,7 +206,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, on
     }
     const isPicked = (c: Choice) => picked.some((p) => p.id === c.id)
     return (
-      <Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
+      <Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" onFinish={onFinish} text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
         stale={found?.search !== search} onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={none} clear={value ? '清除' : null} create={createWith((c) => save([...picked, c]))}
         onPick={(c) => save(!c ? [] : isPicked(c) ? picked.filter((p) => p.id !== c.id) : [...picked, c])} />
     )
@@ -215,7 +219,8 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, on
 }
 
 /** 可以打字搜尋的下拉選單。 */
-function Picker({ stale = false, id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, createFirst, onSearch, onOpen, onPick }: {
+function Picker({ stale = false, id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, createFirst, onFinish, onSearch, onOpen, onPick }: {
+  onFinish?: () => void
   /** 先反白「新增」，免得順手按 Enter 挑到只是名字有點像的。 */
   createFirst?: boolean
   /** 清單還是上一次打的字找到的。 */
@@ -234,18 +239,18 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
   // 篩選框會捲動，清單放在裡面會被切掉，所以固定在輸入框下面；下面放不下就往上開。
   const [fixedAt, setFixedAt] = useState<React.CSSProperties>()
   useLayoutEffect(() => {
-    if (!open || !box.current!.closest('.popover, .dialog')) return setFixedAt(undefined)
+    if (!open || !box.current!.closest('.popover, .dialog, .bar-card, .edit-rows')) return setFixedAt(undefined)
     const place = () => {
       const { left, top, bottom, width } = box.current!.getBoundingClientRect()
-      const below = innerHeight - bottom - 8
-      setFixedAt({ position: 'fixed', left, right: 'auto', minWidth: width, maxHeight: Math.min(320, Math.max(below, top - 8)), ...(below > 180 || below > top ? { top: bottom } : { top: 'auto', bottom: innerHeight - top }) })
+      const below = innerHeight - bottom - 8, down = below > 300 || below > top
+      setFixedAt({ position: 'fixed', left, right: 'auto', minWidth: width, maxHeight: Math.min(320, down ? below : top - 8), ...(down ? { top: bottom } : { top: 'auto', bottom: innerHeight - top }) })
     }
     place()
     addEventListener('scroll', place, true); addEventListener('resize', place)
     return () => { removeEventListener('scroll', place, true); removeEventListener('resize', place) }
   }, [open])
   // 靠近畫面底部時，清單會被切掉。
-  useEffect(() => { if (open && !box.current!.closest('.popover, .dialog')) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
+  useEffect(() => { if (open && !box.current!.closest('.popover, .dialog, .bar-card, .edit-rows')) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
   const setOpen = (o: boolean) => { setOpenState(o); onOpen?.(o) }
   const items = choices ?? []
   const at = active < 0 ? (create && createFirst ? items.length : 0) : Math.min(active, items.length - 1 + (create ? 1 : 0))
@@ -282,7 +287,7 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
           {hint && !search && items.length > 0 && <li className="hint">{hint}</li>}
           {/* 放在最後面：打開選單就按，不會不小心清成空白。 */}
           {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
-          {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => (document.activeElement as HTMLElement).blur()}>完成</button></li>}
+          {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => { (document.activeElement as HTMLElement).blur(); onFinish?.() }}>{onFinish ? '儲存' : '完成'}</button></li>}
           {note && !search && <li className="note create" onClick={note.run}>{note.text}</li>}
           {choices && !items.length && empty && !create && <li className="hint">{empty}</li>}
         </ul>

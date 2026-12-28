@@ -1,6 +1,7 @@
 import pg from 'pg'
 import { splitMulti, canLookUp, CONVERTIBLE, isBorrowed, rollupOps, ROLLUP_PERIODS, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
+import { inJson, readTexts } from './convertible.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
@@ -21,6 +22,8 @@ export function checkName(raw: string, what: string) {
   const name = raw.trim()
   if (!name) throw new UserError(`請輸入${what}名稱。`)
   if (/[\u0000-\u001f\u007f]/.test(name)) throw new UserError(`${what}名稱不能包含控制字元。`)
+  // 瀏覽器會把網址裡的「.」與「..」當成目前與上一層的位置，之後就打不開。
+  if (name === '.' || name === '..') throw new UserError(`${what}名稱不能是「${name}」。`)
   if (Buffer.byteLength(name) > 63) throw new UserError(`${what}名稱太長，最多約 21 個中文字或 63 個英文字母。`)
   return name
 }
@@ -76,12 +79,16 @@ export function checkFree(table: Table, name: string) {
 
 export async function renameField(db: Db, cat: Catalog, table: Table, field: Field, name: string) {
   checkFree(table, name)
-  if (!field.via && !field.cell && !field.live) await db.query(`alter table ${cat.ref(table)} rename column ${quote(field.name)} to ${quote(name)}`)
+  if (!field.via && !isBorrowed(field)) await db.query(`alter table ${cat.ref(table)} rename column ${quote(field.name)} to ${quote(name)}`)
   await cat.meta.renameField(table.name, field.name, name)
   const now = (n: string) => (n === field.name ? name : n)
   await cat.meta.renameCells((c) => (c.table === table.name && [c.link, c.by, c.value].includes(field.name) ? { ...c, link: now(c.link), by: now(c.by), value: now(c.value) } : c))
   for (const { table: source, field: shown } of lookupsOf(cat, table, field)) {
     await cat.meta.saveComputed(source.name, shown.name, { kind: 'lookup', options: { ...shown.lookup!, field: name } })
+    // 名稱照來源的，跟著改；已經有人用時，加上是從哪個連結來的。
+    const { link } = shown.lookup!
+    const next = [name, `${link}的${name}`].find((n) => Buffer.byteLength(n) <= 63 && !source.fields.some((f) => f.name === n))
+    if (next && [field.name, `${link}的${field.name}`].includes(shown.name)) await renameField(db, cat, source, { ...shown, lookup: { ...shown.lookup!, field: name } }, next)
   }
   for (const { table: owner, name: shown, options: { total, link, during } } of rollupsOf(cat, table, field)) {
     await cat.meta.saveComputed(owner, shown, { kind: 'rollup', options: {
@@ -342,17 +349,8 @@ const asText = (field: Field) => (field.kind === 'multi' ? `nullif(array_to_stri
 export async function previewConversion(db: Db, cat: Catalog, table: Table, field: Field, to: EditableKind): Promise<ConvertPreview> {
   if (field.via && !field.lookup && to === 'link') return severalLinked(db, cat, table, field)
   checkConversion(table, field, to)
-  const text = asText(field)
-  const { rows } = await db.query<{ total: string; failing: string; samples: string[] | null }>(
-    `with bad as (
-       select ${text} as v, not ($1 = 'text[]' or pg_input_is_valid(${text}, $1)) as failed
-         from ${cat.ref(table)} where coalesce(${text}, '') <> ''
-     )
-     select count(*) as total, count(*) filter (where failed) as failing,
-            (select array_agg(v) from (select distinct left(v, 40) as v from bad where failed limit 5) s) as samples
-       from bad`, [PG_TYPE[to as Exclude<EditableKind, 'link' | 'links'>]])
-  const r = rows[0]!
-  return { total: Number(r.total), failing: Number(r.failing), samples: r.samples ?? [] }
+  const { written: _, original: __, ...preview } = await readTexts(db, cat.ref(table), asText(field), to, PG_TYPE[to as Exclude<EditableKind, 'link' | 'links'>])
+  return preview
 }
 
 export interface FieldChange {
@@ -362,6 +360,18 @@ export interface FieldChange {
   options?: { name: string; was?: string }[]
   /** 使用者看過預檢後同意清空的筆數。 */
   acceptLoss?: number
+  /** 看不懂或會少掉單位的，把原文留在新的一欄。 */
+  keepOriginal?: boolean
+}
+
+/** 放原文的那一欄叫什麼。 */
+function originalName(table: Table, name: string) {
+  for (let n = 1; ; n++) {
+    const tail = `（原文${n > 1 ? ` ${n}` : ''}）`
+    let front = name
+    while (Buffer.byteLength(front + tail) > 63) front = [...front].slice(0, -1).join('')
+    if (!table.fields.some((f) => f.name === front + tail)) return front + tail
+  }
 }
 
 export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table, field: Field, change: FieldChange) {
@@ -404,15 +414,19 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
     const to = kind as Exclude<EditableKind, 'link' | 'links'>
     // 先鎖表再預檢，確保檢查過的資料就是要轉換的資料。
     await db.query(`lock table ${ref} in access exclusive mode`)
-    const { failing } = await previewConversion(db, cat, table, field, to)
-    if (failing > (change.acceptLoss ?? 0)) {
+    const text = asText(field)
+    const { failing, written, original } = await readTexts(db, ref, text, to, PG_TYPE[to])
+    if (!change.keepOriginal && failing > (change.acceptLoss ?? 0)) {
       throw new UserError(`有 ${failing} 筆資料無法轉換，轉換後會變成空白。請確認後再試一次。`, 409)
+    }
+    if (change.keepOriginal && original.length) {
+      const kept = await addField(db, cat, table, { name: originalName(table, field.name), kind: 'text' })
+      await db.query(`alter table ${ref} alter column ${quote(kept)} type text using case when ${inJson(original)} ? ${text} then ${text} end`)
     }
     if (PG_TYPE[to] !== PG_TYPE[field.kind as typeof to] || field.pgType !== PG_TYPE[to]) {
       await db.query(`alter table ${ref} alter column ${col} drop default`)
-      const text = asText(field)
       // 單選的一個選項就是一個；其他文字依頓號、逗號等拆開。
-      const value = to !== 'multi' ? `case when pg_input_is_valid(${text}, '${PG_TYPE[to]}') then ${text}::${PG_TYPE[to]} end`
+      const value = to !== 'multi' ? `case when ${text} = '' then null when ${inJson(written)} ? ${text} then (${inJson(written)} ->> ${text})::${PG_TYPE[to]} when ${inJson(original)} ? ${text} then null else ${text}::${PG_TYPE[to]} end`
         : field.kind === 'select' ? `case when ${col} <> '' then array[${col}] end`
         : `nullif(array_remove(regexp_split_to_array(btrim(${text}), '\\s*[、,，;；\\n]\\s*'), ''), '{}')`
       await db.query(`alter table ${ref} alter column ${col} type ${PG_TYPE[to]} using ${value}`)

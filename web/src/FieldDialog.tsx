@@ -66,7 +66,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const [pickedRollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
   const rollup = pickedRollup ?? (sources[0] ? usual(sources[0]).rollup : null)
   const joining = !!rollup && joinable.some((j) => j.table === rollup.table && j.link === rollup.link) ? rollup : null
-  const operands = usable(table)
+  const operands = usable(table, field?.name)
   // 名稱正好是某張表裡的東西時，先當成從那裡挑，並問他要不要。
   const listed = field ? undefined : tableNamed(name, tables)
   const counts = !field && sources.length > 0 && /^(剩|現有|目前)|庫存|[幾多]少?(次|筆|個|件|張|份|台|位)|次數$|筆數$|時數$|工時$/.test(name)
@@ -107,6 +107,8 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const [replace, setReplace] = useState(false)
   const [preview, setPreview] = useState<ConvertPreview | null>(null)
   const [deleting, setDeleting] = useState(!!remove)
+  /** 看不懂的原文另外留一欄，按錯了還找得回來。 */
+  const [keeping, setKeeping] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -189,6 +191,9 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
     if (field && next !== 'formula' && next !== 'links' && next !== 'link' && !fromList && next !== field.kind || (field?.kind === 'links' && next === 'link')) api.previewConversion(table.name, field!.name, next as EditableKind).then(setPreview, (e: Error) => setError(e.message))
   }
 
+  /** 轉換後會少掉內容的有幾筆。 */
+  const lossy = (preview?.failing ?? 0) + (preview?.trimmed ?? 0)
+
   // 從提問或「還有別的？」打開時只問那一件事，名稱與類型不必看到。
   const guided = !!connect && (kind === 'link' || kind === 'links' || releasing)
 
@@ -225,7 +230,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
     }
     const saved = await api.changeField(table.name, field.name, {
       name,
-      ...(converting && { kind: kind as EditableKind, acceptLoss: preview?.failing }),
+      ...(converting && { kind: kind as EditableKind, acceptLoss: preview?.failing, keepOriginal: keeping, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
       ...(showOptions && { options: options.filter((o) => !merged.some((m) => m.from === o.was)) }),
     })
     return kind === 'link' ? api.setLookups(table.name, saved.name, shown) : undefined
@@ -279,7 +284,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
             {formula && <button type="button" className="link" onClick={() => setMine(true)}>不是，我要自己選怎麼算</button>}</div>
         )}
         {kind === 'formula' && !together && !whole && sources[0] && <p className="hint">這裡用同一筆的欄位來算。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>要加總「{sources[0].table}」的內容，按這裡</button></p>}
-        {kind === 'formula' && formula && !together && !whole && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
+        {kind === 'formula' && formula && !together && !whole && <FormulaEditor table={table} self={field?.name} value={formula} onChange={setFormula} />}
         {(kind === 'link' || kind === 'links') && !together && asked?.name !== linkTable && (
           <label>從哪張表挑選
             <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLinkTable(e.target.value); setShown(alike(e.target.value)); setAdding(null); setSame({}); setError('') }}>
@@ -328,14 +333,18 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
           <div className="notice warn" role="status">
             {preview.total} 筆資料中有 <strong>{preview.failing} 筆無法轉換</strong>，轉換後會變成空白，例如：
             {preview.samples.map((s) => `「${s}」`).join('、')}
+            <Rewritten preview={preview} />
           </div>
-        ) : <div className="notice" role="status">{preview.total ? `${preview.total} 筆資料都可以轉換。` : '這個欄位還沒有資料，可以直接轉換。'}</div>)}
+        ) : <div className="notice" role="status">{preview.total ? `${preview.total} 筆資料都可以轉換。` : '這個欄位還沒有資料，可以直接轉換。'}<Rewritten preview={preview} /></div>)}
+        {converting && !toOne && preview && lossy > 0 && (
+          <label className="toggle"><input type="checkbox" checked={keeping} onChange={(e) => setKeeping(e.target.checked)} />把這 {lossy.toLocaleString()} 筆的原文留在新的一欄「{field!.name}（原文）」</label>
+        )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           {field && !field.primaryKey && !guided && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className={(connecting ? lost : converting && !toOne && preview?.failing) ? 'danger' : 'primary'} disabled={busy || (!together && !!pairing && (!join || blocked)) || (kind === 'lookup' ? !picked.length : !name.trim()) || (!together && kind === 'formula' && !whole && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
-            {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && !toOne && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : releasing && guided ? '改回自己打字' : '儲存'}
+          <button className={(connecting ? lost : converting && !toOne && preview?.failing && !keeping) ? 'danger' : 'primary'} disabled={busy || (!together && !!pairing && (!join || blocked)) || (kind === 'lookup' ? !picked.length : !name.trim()) || (!together && kind === 'formula' && !whole && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
+            {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && !toOne && preview?.failing && !keeping ? `轉換並清空 ${preview.failing} 筆` : releasing && guided ? '改回自己打字' : '儲存'}
           </button>
         </div>
       </form>
@@ -400,6 +409,17 @@ function ShowFields({ from, fields, value, onChange }: { from: string; fields: F
       ))}
       <p className="hint">選好是哪一筆「{from}」後，這些內容會自動帶出來。內容仍然在「{from}」，要修改請到那張表。</p>
     </fieldset>
+  )
+}
+
+/** 換了寫法的例子，讓人確認沒有讀錯。 */
+function Rewritten({ preview: { read = [], units = [] } }: { preview: ConvertPreview }) {
+  if (!read.length && !units.length) return null
+  return (
+    <ul className="hint split-notes">
+      {read.length > 0 && <li>{read.map((r) => `「${r.from}」讀成 ${r.to === 'true' ? '勾選' : r.to === 'false' ? '不勾選' : r.to}`).join('，')}。</li>}
+      {units.length > 0 && <li>不留下單位：{units.map((u) => `「${u}」`).join('、')}。</li>}
+    </ul>
   )
 }
 

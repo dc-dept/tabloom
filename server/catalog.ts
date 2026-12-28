@@ -290,7 +290,12 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     return [{ table, field: { name, kind, pgType: kind === 'date' ? 'date' : 'numeric', primaryKey: false, readonly: true, required: false, formula: extra.options, live: how } }]
   }))
   // 沒有另外設定時，和對方的欄位顯示得一樣。
-  for (const add of [() => borrowed('lookup'), () => live('near'), () => borrowed('rollup'), () => live('far')]) for (const { table, field } of add()) { dress(table, field); table.fields.push(field) }
+  const put = (found: { table: Table; field: Field }[]) => { for (const { table, field } of found) { dress(table, field); table.fields.push(field) } return found.length }
+  put(borrowed('lookup'))
+  // 算式還能用到別的算式，所以加到沒有新的為止。
+  while (put(live('near')));
+  put(borrowed('rollup'))
+  while (put(live('far')));
   for (const table of tables.values()) {
     const order = [...saved.get(table.name)?.keys() ?? []], late = table.fields.filter((f) => f.lookup || f.rollup || f.live)
     if (late.length > 1) table.fields = [...table.fields.filter((f) => !late.includes(f)), ...late.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))]

@@ -81,12 +81,12 @@ test('用到的欄位不能刪掉或換類型；改名就跟著改', async () =>
   expect((await call('PATCH', '/tables/價目/fields/單價', { kind: 'text' }, 409)).error).toContain('「金額」用「單價」來計算')
   await call('PATCH', '/tables/訂購/fields/數量', { name: '件數' })
   await call('PATCH', '/tables/價目/fields/單價', { name: '定價' })
-  expect((await field('訂購', '金額'))?.formula).toEqual({ first: '件數', steps: [{ op: '*', field: '單價' }] })
+  expect((await field('訂購', '金額'))?.formula).toEqual({ first: '件數', steps: [{ op: '*', field: '定價' }] })
   expect(await values('訂購', '金額')).toEqual(['200', '80', '200', null, null])
 })
 
 test('改名稱、改算式、改成只用自己的欄位再改回來，都算得出來', async () => {
-  const live = { first: '件數', steps: [{ op: '*', field: '單價' }] }, own = { first: '件數', steps: [{ op: '*', number: '2' }] }
+  const live = { first: '件數', steps: [{ op: '*', field: '定價' }] }, own = { first: '件數', steps: [{ op: '*', number: '2' }] }
   await call('PUT', '/tables/訂購/formulas', { name: '應付', was: '金額', formula: live })
   expect(await field('訂購', '金額')).toBeUndefined()
   expect(await values('員工', '一共')).toEqual(['400', '80'])
@@ -96,6 +96,17 @@ test('改名稱、改算式、改成只用自己的欄位再改回來，都算�
   await call('PUT', '/tables/訂購/formulas', { name: '小計', was: '應付', formula: live })
   expect(await values('訂購', '小計')).toEqual(['200', '80', '200', null, null])
   expect(await values('員工', '含稅')).toEqual(['420', '84'])
+  // 算式用到算式：底下那一個改成要讀別張表時，用到它的也一起改成讀取時才算；改回來就都存回資料庫。
+  await call('PUT', '/tables/訂購/formulas', { name: '加運費', formula: { first: '小計', steps: [{ op: '+', number: '10' }] } })
+  expect((await field('訂購', '加運費'))?.live).toBe('near')
+  expect(await values('訂購', '加運費')).toEqual(['210', '90', '210', null, null])
+  await call('PUT', '/tables/訂購/formulas', { name: '小計', was: '小計', formula: own })
+  expect((await field('訂購', '加運費'))?.live).toBeUndefined()
+  expect(await values('訂購', '加運費')).toEqual(['14', '18', '30', '12', '16'])
+  await call('PUT', '/tables/訂購/formulas', { name: '小計', was: '小計', formula: live })
+  expect(await values('訂購', '加運費')).toEqual(['210', '90', '210', null, null])
+  expect((await call('PUT', '/tables/訂購/formulas', { name: '小計', was: '小計', formula: { first: '加運費', steps: [{ op: '+', number: '1' }] } }, 400)).error).toContain('自己')
+  await call('DELETE', '/tables/訂購/fields/加運費')
   await call('PUT', '/tables/員工/formulas', { name: '含稅', was: '含稅', formula: { first: '一共', steps: [{ op: '+', number: '1' }] } })
   await call('DELETE', '/tables/員工/fields/含稅')
   await call('DELETE', '/tables/訂購/fields/小計')

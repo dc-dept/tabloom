@@ -80,6 +80,16 @@ test('兩欄的清單不會當成卡片', () => {
   expect(tidy(list)).toMatchObject({ header: ['類別', '品名'], rows: { length: 5 } })
 })
 
+test('表格旁邊隔了幾列才寫的字、底下沒有資料的組名，都會說出來', () => {
+  const staff = [...'葉羅游梁戴吳洪周蕭彭盧孫李'].map((n, i) => `${1100 + i}|${n}先生|組裝課|日班|07:${40 + i}|正常|||${i === 4 ? '記得補單' : ''}|`)
+  const beside = grid(['工號|姓名|課別|班別|打卡|狀態||班別|應到|實到', '1001|劉小姐|車削課|夜班|19:41|正常||日班|12|11', '1002|郭先生|研磨課|日班|07:56|正常||夜班|4|3', ...staff].join('\n'))
+  expect(tidy(beside).header).toHaveLength(6)
+  expect(told(tidy(beside))).toContain('記得補單')
+  const groups = grid('單號|客戶|件數\n區域：北區\nS-1|大發|4\nS-2|立新|21\n區域：東區\n區域：南區\nS-3|永昌|18\nS-4|和泰|13'.split('\n').map((l) => (l.includes('|') ? l : `${l}||`)).join('\n'))
+  expect(tidy(groups).rows.map((r) => r[0])).toEqual(['北區', '北區', '南區', '南區'])
+  expect(told(tidy(groups))).toContain('東區')
+})
+
 test('通訊地址寫「同上」時不補上別人的地址', () => {
   const people = grid('姓名|戶籍地址|通訊地址|組別\n王|中正路1號|中山路5號|甲\n李|中正路2號|同上|同上')
   expect(tidy(people).rows[1]).toEqual(['李', '中正路2號', '同上', '甲'])

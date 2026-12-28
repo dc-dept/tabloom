@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isStale } from './CheckDialog.tsx'
 import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Reminder } from '../../shared/types.ts'
 import { waitingText } from './ai.ts'
 import { CHANGED, useApi } from './api.ts'
+import { useFresh } from './fresh.ts'
 
 /** 側欄的提醒；資料改了就重新計算。 */
 export function Reminders({ contents, current, waiting, onOpen, onReview }: { contents: DatabaseContents; /** 看 AI 送來的修改。 */ onReview: (c: KeyChange) => void; waiting: KeyChange[]; current?: string; onOpen: (r: { table: string; view?: string }) => void }) {
@@ -27,6 +28,15 @@ export function Reminders({ contents, current, waiting, onOpen, onReview }: { co
     addEventListener('focus', soon)
     return () => { live = false; clearTimeout(timer); removeEventListener(CHANGED, soon); removeEventListener('focus', soon) }
   }, [api, contents, wanted, asking])
+
+  // 同事改的也要算進去。每個提醒都要數一次整張表，大家一直在改時最多一分鐘算一次。
+  const counting = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const counted = useRef(0)
+  useFresh(contents.tables.filter((t) => t.ask || t.views.some((v) => v.config.remind)).map((t) => t.name), () => {
+    clearTimeout(counting.current)
+    counting.current = setTimeout(() => { counted.current = Date.now(); dispatchEvent(new Event(CHANGED)) }, Math.max(0, counted.current + 60_000 - Date.now()))
+  })
+  useEffect(() => () => clearTimeout(counting.current), [])
 
   const toCheck = contents.tables.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
   if (!list.length && !toCheck.length && !asked.length && !waiting.length) return null

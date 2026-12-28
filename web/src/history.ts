@@ -1,9 +1,11 @@
 import { useCallback, useState } from 'react'
-import type { Change, ChangeResult } from '../../shared/types.ts'
+import type { Change, ChangeResult, SplitBack } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 
 const LIMIT = 100
-interface Stacks { undo: Change[]; redo: Change[] }
+/** split 是把拆開的表格整次改回去，不能重做。 */
+export type Step = Change & { split?: SplitBack }
+interface Stacks { undo: Step[]; redo: Step[] }
 // 放在元件之外，切換檢視或表格再回來仍然可以復原。
 const stacks = new Map<string, Stacks>()
 
@@ -12,13 +14,13 @@ const stacksOf = (db: string, table: string) => {
   if (!stacks.has(key)) stacks.set(key, { undo: [], redo: [] })
   return stacks.get(key)!
 }
-function push(to: Change[], undo: Change | null) {
-  if (undo && (undo.update?.length || undo.remove?.length || undo.restore?.length)) to.push(undo)
+function push(to: Step[], undo: Step | null) {
+  if (undo && (undo.split || undo.update?.length || undo.remove?.length || undo.restore?.length)) to.push(undo)
   if (to.length > LIMIT) to.shift()
 }
 
 /** 在表格畫面以外完成的修改，例如從側欄匯入，回到表格後也能復原。 */
-export function recordFor(db: string, table: string, undo: Change | null) {
+export function recordFor(db: string, table: string, undo: Step | null) {
   const s = stacksOf(db, table)
   s.redo.length = 0
   push(s.undo, undo)
@@ -49,7 +51,8 @@ export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, t
 export interface Stepped extends ChangeResult { undone: string }
 
 /** 按下去會動到什麼；看得出是哪一步，才敢按。 */
-export function changeText({ update = [], remove = [], restore = [], others }: Change): string {
+export function changeText({ update = [], remove = [], restore = [], others, split }: Step): string {
+  if (split) return `變回一張表，拿掉左邊的「${split.created}」表格，原本不一樣的內容也都放回來`
   if (others && (restore.length || remove.length)) return restore.length ? `合併的 ${restore.length + 1} 筆分開來` : '再合併一次'
   const fields = [...new Set(update.flatMap((u) => Object.keys(u.values)))]
   const named = fields.slice(0, 3).map((f) => `「${f}」`).join('') + (fields.length > 3 ? `等 ${fields.length} 欄` : '')
@@ -70,11 +73,15 @@ export function useHistory(db: string, table: string) {
     return result
   }, [api, table, record])
 
-  const step = async (from: Change[], to: Change[]): Promise<Stepped | null> => {
+  const step = async (from: Step[], to: Step[]): Promise<Stepped | null> => {
     const change = from.pop()
     if (!change) return null
     // 失敗的那一步直接丟掉，例如欄位已經刪除，否則會一直卡在同一步。
     render((n) => n + 1)
+    if (change.split) {
+      await api.undoSplit(table, change.split)
+      return { rows: [], undo: null, skipped: 0, undone: changeText(change) }
+    }
     const result = await api.change(table, { ...change, revive: true })
     push(to, result.undo)
     render((n) => n + 1)

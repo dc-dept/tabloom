@@ -109,7 +109,7 @@ async function build() {
   const shared = await ok('POST', url('tables', '訂單', 'views'), { name: '共用', config: { ...config, ...arranged, filters: [{ field: '薪等', op: 'contains', value: '密P' }, { field: '部門', op: 'is', value: '業務' }],
     sorts: [{ field: '薪等', desc: true }], hidden: ['薪級'], group: '薪等', subgroup: '部門', remind: true } })
   at.view = shared.id
-  at.board = (await ok('POST', url('tables', '訂單', 'views'), { kind: 'kanban', name: '看板', config: { ...config, by: '薪等', form: { intro: '', fields: ['名稱', '薪等'], required: ['薪等'] }, chart: { shape: 'bar', split: '薪等', total: { op: 'sum', field: '薪級' } } } })).id
+  at.board = (await ok('POST', url('tables', '訂單', 'views'), { kind: 'kanban', name: '看板', config: { ...config, by: '薪等', form: { intro: '', fields: ['名稱', '薪等'], required: ['薪等'] }, chart: { shape: 'bar', split: '薪等', total: { op: 'sum', field: '薪級' }, also: ['薪等的金額'] } } })).id
   // 時間軸與報告也會提到薪資的欄位與表格。
   at.report = (await ok('POST', url('tables', '訂單', 'views'), { kind: 'overview', name: '報告', config: { ...config, timeline: { end: '日期', lane: '薪等' }, tiles: [
     { table: '薪資' }, { table: '訂單', list: true, fields: ['名稱', '薪等'] }, { table: '訂單', total: { op: 'sum', field: '薪等的金額' } }, { table: '訂單', view: at.view }] } })).id
@@ -140,7 +140,9 @@ async function build() {
   at.key = (await ok('GET', url('keys')))[0].id
   // 看得到全部的人開的金鑰，以及等他確認的修改。
   const mine = (await ok('POST', url('my-keys'), { name: '密助理', tables: ['訂單', '薪資'], write: true, create: false, days: 30 }, cookie.fedit)).token
-  at.mine = (await ok('GET', url('my-keys'), undefined, cookie.fedit)).keys[0].id
+  // 表格自己的設定存在同一個地方，不能當成檢視來改。
+  at.base = (await pool.query(`select id::text from tabloom.views where database_id = $1 and table_name = '訂單' and kind = 'base'`, [db])).rows[0].id
+  at.myKey = (await ok('GET', url('my-keys'), undefined, cookie.fedit)).keys[0].id
   const proposed = await app.inject({ method: 'POST', url: encodeURI('/api/v1/tables/薪資/rows'), headers: { host: 'localhost:3000', authorization: `Bearer ${mine}` }, payload: { rows: Array.from({ length: 21 }, () => ({ values: [{ field: '名稱', value: '密新' }] })) } })
   expect(proposed.json().state).toBe('waiting')
   at.waiting = (await ok('GET', url('ai-changes'), undefined, cookie.fedit)).waiting[0].id
@@ -172,6 +174,11 @@ const PLANS = [
   { calc: { op: 'sum', field: '金額', times: { field: '金額', link: '薪等' } } }, { calc: { op: 'sum', field: '金額', per: '薪等的金額' } }, { calc: { op: 'max', field: '日期', to: '薪等' } },
   { filters: [{ field: '名稱', op: 'isNot', than: { field: '電話', link: '客戶' } }] }, { filters: [{ field: '名稱', op: 'is', than: { field: '職稱', link: '薪等' } }] }, { filters: [{ field: '薪等', op: 'isNot', than: { field: '名稱' } }] },
   { calc: { op: 'count', share: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] } }, { calc: { op: 'sum', field: '薪等的金額', share: [{ field: '薪等', op: 'contains', value: '密' }] } },
+  { filters: [{ field: '訂單', from: '客戶', op: 'isTrue', where: [{ field: '薪等', op: 'contains', value: '密' }] }] }, { filters: [{ field: '薪資', from: '活動', op: 'isTrue', where: [{ field: '職稱', op: 'contains', value: '密' }] }] },
+  { filters: [{ field: '金額', op: 'gt', than: { field: '金額', link: '薪等', times: '金額', rate: 0.5 } }] }, { filters: [{ field: '金額', op: 'is', than: { field: '成本', times: '薪等的金額' } }] },
+  { filters: [{ field: '訂單', from: '客戶', op: 'isTrue', where: [{ field: '職稱', link: '薪等', op: 'contains', value: '密' }] }] }, { filters: [{ field: '訂單', from: '客戶', op: 'gte', value: '1', where: [{ field: '薪等', op: 'contains', value: '密' }] }] },
+  { filters: [{ field: '訂單', from: '客戶', op: 'gt', value: '0', sum: '薪等的金額' }] }, { filters: [{ field: '薪資', from: '活動', op: 'gt', value: '0', sum: '金額' }] },
+  { calc: { op: 'sum', field: '金額', minus: '薪等的金額' } }, { calc: { op: 'count', by: { field: '薪等' }, having: { op: 'gte', value: '1' } } },
   { calc: { op: 'max', field: '客戶' } }, { calc: { op: 'distinct', field: '客戶' } },
   { calc: { op: 'count', by: { field: '薪等' } } }, { calc: { op: 'count', by: { field: '職稱', link: '薪等' } } }, { calc: { op: 'count', by: { field: '電話', link: '客戶' } } }, { calc: { op: 'count', by: { field: '客戶' }, top: { desc: true, n: 5 } } },
   { calc: { op: 'sum', field: '金額', by: { field: '名稱' } } },
@@ -213,11 +220,11 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   // 個人金鑰的內容在下面另外試；這裡確認選不到看不到的表格，也碰不到別人的。
   'GET /api/databases/:db/my-keys': () => [[[]]],
   'POST /api/databases/:db/my-keys': () => each(TABLES, (t) => [false, true].map((on): Attempt => [[], { name: 'x', tables: [t], write: on, create: on, days: 30 }])),
-  'PUT /api/databases/:db/my-keys/:id': () => [[[at.mine!], { name: 'x', tables: ['薪資'], write: true, create: false }], [[at.mine!], { name: 'x', tables: ['訂單'], write: true, create: false }]],
-  'POST /api/databases/:db/my-keys/:id/token': () => [[[at.mine!], { days: 30 }]],
-  'DELETE /api/databases/:db/my-keys/:id': () => [[[at.mine!]]],
+  'PUT /api/databases/:db/my-keys/:id': () => [[[at.myKey!], { name: 'x', tables: ['薪資'], write: true, create: false }], [[at.myKey!], { name: 'x', tables: ['訂單'], write: true, create: false }]],
+  'POST /api/databases/:db/my-keys/:id/token': () => [[[at.myKey!], { days: 30 }]],
+  'DELETE /api/databases/:db/my-keys/:id': () => [[[at.myKey!]]],
   'GET /api/databases/:db/member-keys': () => [[[]]],
-  'DELETE /api/databases/:db/member-keys/:id': () => [[[at.mine!]]],
+  'DELETE /api/databases/:db/member-keys/:id': () => [[[at.myKey!]]],
   'GET /api/databases/:db/ai-changes': () => [[[]], [['?after=0']]],
   'GET /api/databases/:db/ai-changes/:id': () => [[[at.waiting!]]],
   'POST /api/databases/:db/ai-changes/:id/accept': () => [[[at.waiting!]]],
@@ -241,9 +248,11 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/fields/:field/connect': () => each(TABLES, (t) => each([...FIELDS, '客戶名'], (f) => each(['客戶', '薪資'], (to) => [[[t, f], { to, add: true, acceptLoss: 0 }], [[t, f], { to, many: true, add: true, acceptLoss: 0 }]]))),
   'POST /api/databases/:db/tables/:table/fields/:field/disconnect': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f]]])),
   'GET /api/databases/:db/tables/:table/advice': () => each(TABLES, (t) => [[[t]]]),
+  'GET /api/databases/:db/fresh': () => [[['?table=薪資']], [['?table=訂單&table=薪資']]],
   'GET /api/databases/:db/splits': () => [[[]]],
   'POST /api/databases/:db/tables/:table/split/preview': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'] }]])),
   'POST /api/databases/:db/tables/:table/split': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'], name: `拆${by}`, acceptLoss: 99 }]])),
+  'POST /api/databases/:db/tables/:table/split/undo': () => each(TABLES, (t) => each(TABLES, (created) => [[[t], { created, link: '客戶', fields: [{ name: '名稱', type: 'text', kind: 'text', options: [], required: false }], cells: [], forms: [] }]])),
   'POST /api/databases/:db/tables/:table/spread/suggest': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { fields: [f, '備註'] }]])),
   'POST /api/databases/:db/tables/:table/spread/preview': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], spreadOf(f, '備註')]])),
   'POST /api/databases/:db/tables/:table/spread': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { ...spreadOf(f, '名稱'), name: `攤${f}` }], [[t], { ...spreadOf(f, '2月'), name: '訂單明細' }]])),
@@ -292,7 +301,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/tables/:table/layout': () => each(TABLES, (t) => [[[t], { order: ['名稱'], widths: { 名稱: 99 }, totals: {} }]]),
   'PUT /api/databases/:db/tables/:table/fields/:field/look': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f], { decimals: 1 }]])),
   'PUT /api/databases/:db/tables/:table/marks': () => each(TABLES, (t) => [[[t], { marks: [] }], [[t], { marks: [{ field: '薪等', op: 'is', value: 'x', color: 1, row: false }] }]]),
-  'PATCH /api/databases/:db/views/:id': () => each([at.view!, at.board!, at.report!, at.mine!], (v) => [[[v], { name: '改' }], [[v], { mine: false }], [[v], { config: { ...config, ...(v === at.board && { chart: { shape: 'pie' } }), ...(v === at.report && { timeline: { end: '日期' }, tiles: [{ table: '訂單', list: true, fields: ['名稱'] }, { table: '訂單', view: at.view }] }) } }]]),
+  'PATCH /api/databases/:db/views/:id': () => each([at.view!, at.board!, at.report!, at.mine!, at.base!], (v) => [[[v], { name: '改' }], [[v], { mine: false }], [[v], { config: { ...config, ...(v === at.board && { chart: { shape: 'pie' } }), ...(v === at.report && { timeline: { end: '日期' }, tiles: [{ table: '訂單', list: true, fields: ['名稱'] }, { table: '訂單', view: at.view }] }) } }]]),
   'GET /api/databases/:db/tables/:table/check/people': () => each(TABLES, (t) => [[[t]]]),
   'PUT /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t], { every: 30, who: 'ledit@example.com' }], [[t], { every: 30, who: 'owner@example.com' }]]),
   'POST /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t]]]),
@@ -342,6 +351,9 @@ test('管理用的 API 只有系統管理員能用，其他的都要先登入', 
 })
 
 const wordsOf = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [k, ...wordsOf(v)]) : [])
+
+/** 每個人要送幾千個請求，慢的機器要一兩分鐘。 */
+const LONG = 240_000
 
 /** 每一種都試，回傳成功的 API 與外洩的內容。 */
 async function sweep(who: string, secret: RegExp | null, only = (_route: string) => true) {
@@ -403,7 +415,7 @@ async function guarded(who: string) {
     // 共用的檢視裡，和看不到的欄位有關的部分。
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪")') as marks,
       jsonb_path_query_array(config, '$.order[*] ? (@ like_regex "薪")') as "order", config -> 'widths' -> '薪等' as widths, config -> 'totals' -> '薪等' as totals, config -> 'looks' -> '薪等' as looks,
-      config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total, config #> '{timeline,lane}' as lane, jsonb_path_query_array(config, '$.tiles[*] ? (@.table like_regex "薪" || @.total.field like_regex "薪" || exists (@.fields[*] ? (@ like_regex "薪")))') as tiles, owner, case when owner is not null then name end as private from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board, at.report, at.mine]]),
+      config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total, config #> '{chart,also}' as also, config #> '{timeline,lane}' as lane, jsonb_path_query_array(config, '$.tiles[*] ? (@.table like_regex "薪" || @.total.field like_regex "薪" || exists (@.fields[*] ? (@ like_regex "薪")))') as tiles, owner, case when owner is not null then name end as private from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board, at.report, at.mine, at.base]]),
     trash: await all(`select id, user_id from tabloom.trash where database_id = $1 and user_id <> $2 order by 1`, [db, ids[who]]),
   }
 }
@@ -426,23 +438,27 @@ test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內
   expect.soft(changes.found).toEqual([])
   if (who !== 'lview') expect(changes.allowed.length).toBeGreaterThan(5)
   expect(await guarded(who)).toEqual(before)
-}, 120_000)
+}, LONG)
 
-test('fview、fedit：看得到全部，但不能改資料、結構、權限', async () => {
+test('fview：看得到全部，但什麼都不能改', async () => {
   await build()
   const before = await guarded('fview')
   const view = await sweep('fview', null)
   expect.soft(view.found).toEqual([])
   // 誰都能開自己的金鑰，能做的不會超過本人。
   expect.soft(view.allowed.filter((r) => !isRead(r) && !r.endsWith('/my-keys'))).toEqual([])
-  expect.soft(await guarded('fview')).toEqual(before)
+  expect(await guarded('fview')).toEqual(before)
+}, LONG)
+
+test('fedit：看得到全部，能改資料，但不能改結構、權限', async () => {
+  await build()
+  const { policies, acl, columns, rules, members, limits, fields } = await guarded('fedit')
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料與大家共用的畫面。
   expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'changes', 'check', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
-  const { policies, acl, columns, rules, members, limits, fields } = before
-  expect.soft(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
-}, 120_000)
+  expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
+}, LONG)
 
 test('沒有登入、不是成員、已經移除、還沒設定帳號的人，什麼都打不開', async () => {
   await build()
@@ -455,7 +471,7 @@ test('沒有登入、不是成員、已經移除、還沒設定帳號的人，�
     if (who !== 'pending') expect.soft((await send('GET', '/api/databases', undefined, cookie[who] ?? '')).text).not.toContain(SCHEMA)
   }
   expect(await guarded('stranger')).toEqual(before)
-}, 120_000)
+}, LONG)
 
 /** 用這位成員自己的 PostgreSQL 帳號真的連進去。 */
 async function login(who: string) {
@@ -596,6 +612,25 @@ test('刪除會動到看不到的資料時先擋下，其他的照常刪除', as
   expect((await remove('客戶', at.甲!, 'fedit')).status).toBe(200)
 }, 60_000)
 
+test('拆成另一張表與整次復原：看不到的題目與別人的畫面不會寫在回應裡，復原後也還在', async () => {
+  await build()
+  await ok('POST', url('tables'), { name: '採購', fields: ['品名', '廠商', '廠商電話'].map((name) => ({ name, kind: 'text' })) }, cookie.lcreate)
+  for (const [品名, 廠商, 廠商電話] of [['A', '甲', '1'], ['B', '甲', '1'], ['C', '乙', '3']]) await add('採購', { 品名, 廠商, 廠商電話 }, cookie.lcreate)
+  await ok('POST', url('tables', '採購', 'fields'), { name: '薪等', kind: 'link', linkTable: '薪資' })
+  const form = { intro: '', fields: ['品名', '薪等', '廠商電話'], required: ['薪等', '廠商電話'] }
+  const shared = await ok('POST', url('tables', '採購', 'views'), { kind: 'form', name: '填單', config: { ...config, form } })
+  await ok('POST', url('tables', '採購', 'views'), { kind: 'grid', name: '密畫面', mine: true, config: { ...config, form: { ...form, intro: '密說明' } } })
+  const done = await send('POST', url('tables', '採購', 'split'), { by: '廠商', fields: ['廠商電話'], name: '廠商表' }, cookie.lcreate)
+  expect(done.status).toBe(200)
+  expect(done.text).not.toMatch(/密|薪/)
+  const { back } = JSON.parse(done.text)
+  expect(back.forms).toEqual([{ view: shared.id, form: { intro: '', fields: ['品名', '廠商電話'], required: ['廠商電話'] } }])
+  expect((await send('POST', url('tables', '採購', 'split', 'undo'), { ...back, fields: back.fields.map((f: object) => ({ ...f, type: '沒有這種' })) }, cookie.lcreate)).status).toBe(400)
+  await ok('POST', url('tables', '採購', 'split', 'undo'), back, cookie.lcreate)
+  const saved = (await ok<DatabaseContents>('GET', url('tables'))).tables.find((t) => t.name === '採購')!.views.find((v) => v.id === shared.id)!.config.form!
+  expect([saved.fields.toSorted(), saved.required.toSorted()]).toEqual([form.fields.toSorted(), form.required.toSorted()])
+}, 60_000)
+
 test('改回自己打字時，帶出來的欄位不會把藏起來的表格內容寫成文字', async () => {
   await build()
   await ok('POST', url('tables'), { name: '場地', fields: [{ name: '名稱', kind: 'text' }, { name: '用在', kind: 'link', linkTable: '活動' }] }, cookie.lcreate)
@@ -679,7 +714,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   } finally { await direct.end() }
   vi.restoreAllMocks()
   expect(await guarded('stranger')).toEqual(before)
-}, 120_000)
+}, LONG)
 
 test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不到、改不到看不到的內容', async (who) => {
   await build()
@@ -727,7 +762,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   expect(found).toEqual([])
   expect([...worked].toSorted()).toEqual(['list_tables', 'query_table', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'create' ? ['create_table'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
-}, 240_000)
+}, LONG)
 
 test('撞到看不到的那一筆時，只說撞到了，不說是哪一筆', async () => {
   await build()

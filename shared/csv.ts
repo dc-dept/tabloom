@@ -107,7 +107,7 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /診間(?!數)|^(工廠|廠別|倉別|庫別)$|單據$|號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話(?!問安|訪|諮詢|關懷|費|數|量|通數)|手機|傳真|郵遞區號|班級(?!數)|員編|齒位|階層|年月$|房間|病房|床位|座位(?!數)|教室(?![\u4e00-\u9fff])|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /診間(?!數)|^(工廠|廠別|倉別|庫別)$|單據$|號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話(?!問安|訪|諮詢|關懷|費|數|量|通數)|手機|門號|傳真|[a-z]\s*no\.?$|郵遞區號|[\u4e00-\u9fff]\s?ID$|班級(?!數)|員編|齒位|階層|年月$|房間|病房|床位|座位(?=號|$)|教室(?![\u4e00-\u9fff])|會議室$|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 尺寸與規格的單位不能拿掉。 */
 const SPEC = /^(?!.*(重量|數量|價)).*(量級|規格|尺寸|型號|容量|厚度|記憶體|螢幕|硬碟)|^(size|spec|model)/i
@@ -129,7 +129,8 @@ export function guessKind(values: string[], name = ''): EditableKind {
     if (/月份?$/.test(label) && filled.length > 1 && filled.every((v) => /^1\d\d(0[1-9]|1[0-2])$/.test(v))) return 'text'
     // 打卡機的 0830、1730。
     if (/上班|下班|簽到|簽退|打卡|時間$/.test(label) && filled.every((v) => /^([01]\d|2[0-3])[0-5]\d$/.test(v))) return 'text'
-    const code = CODE_NAME.test(label)
+    // 車次 1105 是代號；「車次 3」是跑了幾趟。
+    const code = CODE_NAME.test(label) || /[車班航]次$/.test(label) && filled.every((v) => /^\d{3,}$/.test(v))
     // 53/5/2、50/2/17：前面不可能是月或日，整欄都是民國年的日期。
     const roc = filled.length > 3 && filled.every((v) => Number(/^(\d{2})([/.])\d{1,2}\2\d{1,2}$/.exec(v)?.[1]) > 39)
     // 名稱說是日期，內容也全部看得懂，才把 1130501 當成日期。

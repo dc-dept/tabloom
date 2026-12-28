@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react'
-import { formulaKind, formulaOps, formulaText, isBorrowed, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Table } from '../../shared/types.ts'
+import { formulaDepends, formulaKind, formulaOps, formulaText, isBorrowed, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { display, rowTitle } from './format.ts'
 
 const OP_LABEL: Record<FormulaOp, string> = { '+': '＋ 加上', '-': '－ 減去', '*': '× 乘以', '/': '÷ 除以', to: '到哪一天，相差幾天' }
 const opText = (op: FormulaOp, kind: FieldKind) => (kind === 'datetime' ? '到什麼時候，相差幾小時' : kind === 'date' && op !== 'to' ? `${OP_LABEL[op]}天數` : OP_LABEL[op])
 
-/** 可以拿來計算的欄位；算出來的欄位不能再拿來算。 */
-export const usable = (table: Table) => {
-  const fields = table.fields.filter((f) => formulaOps(f.kind).length > 0 && !f.formula && !(f.primaryKey && f.readonly))
+/** 可以拿來計算的欄位；self 是正在修改的算式，不能用到它自己。 */
+export const usable = (table: Table, self?: string) => {
+  const fields = table.fields.filter((f) => formulaOps(f.kind).length > 0 && f.name !== self && !(self && f.formula && formulaDepends(table.fields, f.formula).has(self)) && !(f.primaryKey && f.readonly))
   return fields.filter((f) => f.kind !== 'datetime' || fields.some((x) => x !== f && x.kind === 'datetime'))
 }
 
 /** 最可能想算的：兩個數字相乘，或兩個日期相差幾天。 */
-export function guessFormula(fields: Field[]): Formula {
+export function guessFormula(all: Field[]): Formula {
+  const plain = all.filter((f) => !f.formula)
+  const fields = plain.length ? plain : all
   const [a, b] = fields.filter((f) => f.kind === 'number')
   const price = fields.find((f) => f.kind === 'number' && /單價|價格|售價|定價|費率|時薪/.test(f.name))
   const count = price && fields.find((f) => f.kind === 'number' && f !== price && /數/.test(f.name))
@@ -35,9 +37,9 @@ function nextStep(fields: Field[], from: Field, op?: FormulaOp): FormulaStep {
 }
 
 /** 用挑選的方式組出算式，不必背函數。 */
-export function FormulaEditor({ table, value, onChange }: { table: Table; value: Formula; onChange: (value: Formula) => void }) {
+export function FormulaEditor({ table, self, value, onChange }: { table: Table; self?: string; value: Formula; onChange: (value: Formula) => void }) {
   const api = useApi()
-  const fields = usable(table)
+  const fields = usable(table, self)
   const [samples, setSamples] = useState<FormulaSample[] | string>([])
   const { first, steps } = value
   const start = fields.find((f) => f.name === first) ?? fields[0]!
@@ -61,6 +63,8 @@ export function FormulaEditor({ table, value, onChange }: { table: Table; value:
     const field = (name: string) => table.fields.find((f) => f.name === name)!
     return `${rowTitle(table.labelField, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
   }
+
+  const users = self ? table.fields.filter((f) => f.formula && formulaDepends(table.fields, f.formula).has(self)).map((f) => `「${f.name}」`) : []
 
   return (
     <div className="formula" role="group" aria-label="算式">
@@ -99,6 +103,7 @@ export function FormulaEditor({ table, value, onChange }: { table: Table; value:
           {samples.map((s) => <div key={s.row.id} className="hint">{show(s)}</div>)}
         </div>
       )}
+      {users.length > 0 && <p>{users.join('、')}用到這一欄，也會跟著重算。</p>}
       <p className="hint">欄位的內容改變時會自動重算。加減時空白當成 0，乘除時有空白就不計算。</p>
     </div>
   )
