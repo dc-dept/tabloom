@@ -82,7 +82,7 @@
 {"ask": "擴音器總共被借過幾次", "type": "value", "table": "設備借用", "sql": "select count(*) from \"設備借用\" where \"設備\"='擴音器'"},
 {"ask": "不是工程部借的平板有哪幾筆", "type": "rows", "table": "設備借用", "sql": "select id from \"設備借用\" where \"設備\" like '平板%' and \"部門\"<>'工程部' order by id"},
 {"ask": "最早的一筆借用紀錄是哪筆", "type": "rows", "table": "設備借用", "sql": "select id from \"設備借用\" where \"借出日\"=(select min(\"借出日\") from \"設備借用\") order by id"},
-{"ask": "林怡君跟周雅婷誰借的次數比較多", "type": "value", "table": "設備借用", "sql": "select \"借用人\" from \"設備借用\" where \"借用人\" in ('林怡君','周雅婷') group by 1 order by count(*) desc limit 1"},
+{"ask": "林怡君跟周雅婷誰借的次數比較多", "type": "groups", "table": "設備借用", "sql": "select \"借用人\", count(*) from \"設備借用\" where \"借用人\" in ('林怡君','周雅婷') group by 1"},
 {"ask": "業務部借過的東西列出來", "type": "rows", "table": "設備借用", "sql": "select id from \"設備借用\" where \"部門\"='業務部' order by id"},
 {"ask": "外出拍攝那幾次分別借了什麼", "type": "rows", "table": "設備借用", "sql": "select id from \"設備借用\" where \"用途\"='外出拍攝' order by id"},
 {"ask": "十月借了幾次相機", "type": "value", "table": "設備借用", "sql": "select count(*) from \"設備借用\" where \"設備\" like '相機%' and \"借出日\" between '2026-10-01' and '2026-10-31'"},
