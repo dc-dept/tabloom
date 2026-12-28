@@ -111,7 +111,7 @@ const SPEC = /^(?!.*(重量|數量|價)).*(量級|規格|尺寸|型號|容量)|^
 
 /** 20270409 整欄都是真的日期；沒有欄位名稱的舊系統檔案，1070515 也算，但一路遞增的可能是編號。 */
 const packedDates = (values: string[], label: string) => values.length > 2 && values.every((v) => readDate(v, { sure: true }))
-  && (values.every((v) => /^(19|20)\d{6}$/.test(v)) || /^(欄位 \d+)?$/.test(label) && values.length > 7 && values.every((v) => /^[01]\d{6}$/.test(v)) && values.some((v, i) => i > 0 && v < values[i - 1]!))
+  && (values.every((v) => /^(19|20)\d{6}$/.test(v)) || /^(欄位 \d+)?$/.test(label) && values.length > 4 && values.every((v) => /^[01]\d{6}$/.test(v)) && new Set(values).size > 2)
 
 /** 固定寬度的舊系統檔案，數量前面會補 0。 */
 const QUANTITY = /數量|數$|金額|單價|qty|quantity|amount/i
