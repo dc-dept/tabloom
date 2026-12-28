@@ -88,6 +88,12 @@ const bought = Array.from({ length: 96 }, (_, i) => { const active = sellers.fil
 const spentOn = (n: string) => bought.filter((b) => b[1] === n).reduce((a, b) => a + Number(b[2]), 0)
 const biggest = sellers.map((s) => s[0]!).sort((a, b) => spentOn(b) - spentOn(a))[0]!
 
+/** 每樓 9 支滅火器；1 樓這個月已經看過 6 支，3 樓上個月有兩支還是別的狀態。 */
+const bottles = [1, 2, 3, 4].flatMap((floor) => ['樓梯口', '茶水間', '會議室', '影印室', '電梯旁', '機房', '走廊東側', '走廊西側', '逃生門'].map((place, i) =>
+  [`${floor}F-0${i + 1}`, `${floor} 樓`, place, floor === 3 && i === 1 ? '待確認' : floor === 2 && i === 6 ? '要更換' : '正常', floor === 1 && i < 6 ? '2026/12/7' : `2026/11/${10 + floor}`, '']))
+const third = bottles.filter((b) => b[1] === '3 樓')
+const unchecked = bottles.filter((b) => b[1] !== '3 樓' && b[4]!.startsWith('2026/11')).length
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -324,6 +330,21 @@ export const HARDER: Task[] = [
       const has = (n: string, q: number, who?: string) => rows.some((r) => r.n === n && Number(r.q) === q && (!who || r.who === who))
       const mask = leftOf('口罩') - 4, toner = leftOf('碳粉匣') + 12
       return first(unless(has('口罩', -4, '林小安'), '口罩領 4 個沒有登記對'), unless(has('原子筆', -2, '林小安'), '原子筆領 2 支沒有登記對'), unless(has('碳粉匣', 12), '碳粉匣進 12 支沒有登記對'), unless(rows.length === 3, `今天有 ${rows.length} 筆，應該是 3 筆`), unless(says(s.answer, mask) && says(s.answer, toner), `口罩剩 ${mask}，碳粉匣剩 ${toner}`))
+    },
+  },
+  {
+    id: '難題：手機點檢',
+    goal: `你拿著手機，正在一支一支檢查 3 樓的滅火器，要登記在「滅火器」。(1) 今天（${now.replaceAll('-', '/')}）把 3 樓的 ${third.length} 支都看過了：3F-05 的壓力不足，狀態改成「要更換」，備註寫「壓力不足」；3 樓其他的狀態都是「正常」。每一支的「上次點檢」都要是今天。(2) 其他樓層還沒看，不要動到。做完在 done 後面寫：全部還有幾支滅火器這個月還沒點檢。`,
+    phone: true,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '滅火器', fields: ['編號', '樓層', '位置', '狀態', '上次點檢', '備註'], kinds: ['text', 'select', 'text', 'select', 'date', 'text'], rows: bottles }) },
+    limit: 50,
+    check: async (db, s) => {
+      const t = await find(db, '編號', '上次點檢', '狀態')
+      const wrong = bottles.filter((b) => {
+        const r = t?.rows.find((x) => x['編號'] === b[0]), here = b[1] === '3 樓', bad = b[0] === '3F-05'
+        return !r || r['狀態'] !== (here ? (bad ? '要更換' : '正常') : b[3]) || !r['上次點檢']?.startsWith(here ? now : iso(b[4]!)) || (bad && !r['備註']?.includes('壓力不足'))
+      })
+      return first(unless(!wrong.length, `有 ${wrong.length} 支不對，例如 ${wrong.slice(0, 3).map((b) => b[0]).join('、')}`), unless(says(s.answer, unchecked), `還有 ${unchecked} 支`))
     },
   },
   {

@@ -534,6 +534,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .panel { display: flex; flex-direction: column; width: min(380px, 100vw); border-left: 1px solid var(--line); background: var(--bg); }
 .panel header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .panel form { flex: 1; display: grid; align-content: start; gap: 12px; padding: 16px; overflow: auto; }
+.panel .same { flex: none; margin: 12px 16px 0; padding: 10px 12px; height: auto; text-align: left; white-space: normal; border-color: var(--accent); }
 .panel footer { padding: 12px 16px; border-top: 1px solid var(--line); }
 .record-field { display: grid; gap: 6px; justify-items: start; min-width: 0; }
 .record-field label { display: flex; align-items: center; gap: 7px; color: var(--muted); }

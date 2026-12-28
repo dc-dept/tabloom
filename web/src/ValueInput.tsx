@@ -32,7 +32,7 @@ export function ValueInput({ id, field, value, label, autoFocus, onChange }: Pro
     case 'checkbox':
       return <input id={id} autoFocus={autoFocus} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
     case 'date':
-      return <DateInput id={id} autoFocus={autoFocus} value={text} onChange={(v) => onChange(v || null)} />
+      return <DateInput id={id} past={LAST.test(field.name)} autoFocus={autoFocus} value={text} onChange={(v) => onChange(v || null)} />
     case 'datetime':
       return <DateInput time id={id} autoFocus={autoFocus} value={toLocalInput(value)} onChange={(v) => onChange(fromLocalInput(v) || v || null)} />
     case 'select':
@@ -95,11 +95,16 @@ function NumberInput({ id, field, value, autoFocus, onChange }: { id?: string; f
     onFocus={(e) => e.target.select()} onChange={(e) => { setText(e.target.value); onChange(typedNumber(e.target.value, field)) }} />
 }
 
-function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
+/** 記錄上一次什麼時候做的；改的時候多半是今天剛做完。 */
+const LAST = /^(上次|上一次|最近|最後|前次)/
+
+function DateInput({ id, value, past, time = false, autoFocus, onChange }: { time?: boolean; past?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
   const shown = (v: string) => v.replaceAll('-', '/').replace('T', ' ')
   const [day0] = useState(value.slice(0, 10))
   const parse = (t: string) => (time ? parseDateTime(t, day0) : parseDate(t))
-  const [text, setText] = useState(shown(value))
+  const [typing, setText] = useState(shown(value))
+  // 不是在這一格打的（例如按了「照剛才那筆填」），也要跟著換。
+  const text = time || (typing.trim() && parse(typing)) === value ? typing : shown(value)
   const picker = useRef<HTMLInputElement>(null)
   return (
     <div className="date-input">
@@ -107,7 +112,7 @@ function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: bo
         // 整格先選起來，直接打字就是換掉，不會接在舊的後面；從表格直接打字進來的除外。
         onFocus={(e) => { if (/^\d{4}\/\d\d\/\d\d/.test(e.target.value)) e.target.select() }} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() && parse(e.target.value)) }} />
       {/* 表格裡的格子太窄，只在表單上顯示。 */}
-      {id && !time && !text && <button type="button" className="link today" tabIndex={-1} onClick={() => { const day = today(); setText(shown(day)); onChange(day) }}>今天</button>}
+      {id && !time && (!text || (past && /^\d{4}-/.test(value) && value < today())) && <button type="button" className="link today" tabIndex={-1} onClick={() => { const day = today(); setText(shown(day)); onChange(day) }}>今天</button>}
       <button type="button" className="icon" aria-label="從日曆挑選" tabIndex={-1} onClick={() => picker.current!.showPicker()}>▾</button>
       <input ref={picker} type={time ? 'datetime-local' : 'date'} tabIndex={-1} aria-hidden max={time ? '9999-12-31T23:59' : '9999-12-31'} value={/^\d{4}-\d{2}-\d{2}/.test(parse(text)) ? parse(text) : ''}
         onChange={(e) => { setText(shown(e.target.value)); onChange(e.target.value) }} />

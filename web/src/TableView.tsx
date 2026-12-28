@@ -87,7 +87,12 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const [error, setError] = useState('')
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
-  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string } | null>(null)
+  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string; /** 打開時清單上的順序；改完重新排序或不符合篩選了，還是照這個順序看下一筆。 */ walk?: string[] } | null>(null)
+  /** 剛才在單筆資料改成什麼。一筆一筆點檢時下一筆多半一樣，提最常見的那一種，不是剛好壞掉的那一筆。 */
+  const [likes, setLikes] = useState<{ values: string; at: number }[]>([])
+  const recent = likes.filter((l) => Date.now() - l.at < 10 * 60_000).map((l) => l.values)
+  const times = (v: string) => recent.filter((x) => x === v).length
+  const like = recent.length ? recent.reduceRight((best, v) => (times(v) > times(best) ? v : best)) : null
   const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; other?: Extract<Next, { run: unknown }>; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [far, setFar] = useState<Row[]>([])
@@ -121,6 +126,17 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       setError('那一筆已經不在了，或是你沒有權限看，填到一半的內容用不上了。')
     }, (e: Error) => setError(e.message))
   }, [api, db, table.name, resuming])
+  const openRow = (row: Row, showHistory?: boolean) => setPanel({ row, showHistory, walk: page?.rows.flatMap((r) => r.id ?? []) })
+  const following = panel?.row && panel.settle === undefined ? panel.walk?.[panel.walk.indexOf(panel.row.id!) + 1] : undefined
+  const openNext = async () => {
+    const { walk } = panel!
+    // 剛被別人刪掉的就跳過。
+    for (const id of walk!.slice(walk!.indexOf(following!))) {
+      const { rows: [row] } = await api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 })
+      if (row) return setPanel({ row, walk })
+    }
+    throw new Error('後面的資料剛被刪除，這是最後一筆了。')
+  }
   const closePanel = () => { setPanel(null); if (openId !== undefined) go(db, table.name, view?.id) }
   const [version, setVersion] = useState(0)
   const [fresh, setFresh] = useState<string | null>(null)
@@ -797,13 +813,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             {cards ? (
               <Cards table={table} fields={fields} page={page} terms={searchTerms(search)} arrangement={arrangement}
                 groupBy={groupBy} onToggleGroup={toggleGroup} due={due}
-                onOpen={(row) => setPanel({ row })} onAddField={() => setModal({ type: 'field', field: null })} />
+                onOpen={(row) => openRow(row)} onAddField={() => setModal({ type: 'field', field: null })} />
             ) : <Grid narrow={panel !== null} table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onClear={clear} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
-              onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
+              onOpen={openRow} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
               gains={gains} onGain={(g) => gain(g.action)}
@@ -830,7 +846,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         )}
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
-          <RecordPanel order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, value: codeAt(serial.code) } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, value: codeAt(serial.code) } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onNext={following ? openNext : undefined} like={like ? JSON.parse(like) : undefined} onDelete={() => askRemove([panel.row!])}
             onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }], revive: true }).then(({ rows: [row] }) => { setPanel((p) => p && row ? { ...p, row } : p); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               let twin: Awaited<ReturnType<typeof findTwin>> = null
@@ -846,6 +862,9 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
                   const changed = table.fields.filter((f) => f.name in values && (latest.values[f.name] ?? null) !== (was[f.name] ?? null))
                   throw new Error(`還沒存。你填寫的時候，同事改了${changed.map((f) => `「${f.name}」，現在是「${display(f, latest) || '空白'}」`).join('；')}。要用你填的，再按一次「儲存」。`)
                 }
+                // 文字與數字每一筆多半不同，只記得選的、勾的和日期。
+                const again = Object.entries(values).filter(([n, v]) => v !== null && v !== '' && table.fields.some((f) => f.name === n && ['select', 'multi', 'person', 'checkbox', 'date'].includes(f.kind)))
+                if (again.length) setLikes((now) => [...now, { values: JSON.stringify(Object.fromEntries(again.sort(([a], [b]) => (a < b ? -1 : 1)))), at: Date.now() }])
                 // 本人自己改好，就等於確認過了。
                 if (mine.some((r) => r.id === panel.row!.id)) await api.answerAsk(table.name, { row: panel.row.id!, ok: true, note: '' })
                 if (table.labelField && table.labelField in values) renamed(table.labelField, rows[0]!, '已儲存，')

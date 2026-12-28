@@ -30,6 +30,10 @@ interface Props {
   link: (row: Row) => string
   onClose: () => void
   onSave: (values: Record<string, CellValue>) => Promise<unknown>
+  /** 照清單的順序看下一筆；已經是最後一筆就沒有。 */
+  onNext?: () => Promise<unknown>
+  /** 剛才在另一筆改了什麼，這一筆多半也要改成一樣。 */
+  like?: Record<string, CellValue>
   onDelete: () => void
   /** 這次做好了，把日期排到下一次；沒有會重複的日期就是 null。 */
   done?: { text: string; run: () => void } | null
@@ -49,7 +53,7 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
+export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
   const api = useApi()
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   /** 正在替這一筆新增哪張表的資料。 */
@@ -104,7 +108,12 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 進貨還是領用要自己按過；先幫他選好的話，領用會記成進貨。 */
   const [sided, setSided] = useState<Record<string, 'in' | 'out'>>({})
   const undecided = table.fields.find((f) => f.name in draft && !sided[f.name] && /^\s*\d/.test(String(draft[f.name] ?? '')) && !/^\d/.test(String(row?.values[f.name] ?? '')) && isInOut(table, f, tables))
-  const save = (again = false) => {
+  /** 和剛才那筆一樣改的話，這一筆有哪幾格會變。 */
+  const same = row && canEdit && like ? table.fields.filter((f) => f.name in like && !f.readonly && !(f.name in draft) && (row.values[f.name] ?? null) !== like[f.name]) : []
+  const [alike, setAlike] = useState(false)
+  const next = () => { setBusy(true); onNext!().catch((e: Error) => { setError(e.message); setBusy(false) }) }
+  const save = (then?: 'again' | 'next') => {
+    const again = then === 'again'
     if (undecided) return setError(`「${undecided.name}」是進貨還是領用？請按一下。`)
     setBusy(true)
     setError('')
@@ -112,6 +121,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
       finished.current = !again
       dropDraft(db, table.name, row?.id ?? null)
       setKept(undefined)
+      if (then === 'next') return next()
       if (!again) return onClose()
       // 一次登記好幾筆時，日期多半都是今天，其他的重新填。
       const { today } = clock()
@@ -163,6 +173,12 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           <button className="link" onClick={startOver}>不要了，{row ? '看原本的' : '重新填'}</button></p>
       )}
       {round > 0 && <p className="notice" role="status">已新增 {round} 筆，接著填下一筆。</p>}
+      {alike && <p className="notice same" role="status">已照剛才那筆填好，還沒存。</p>}
+      {same.length > 0 && !alike && (
+        <button className="same" onClick={() => { setAlike(true); setDraft((now) => ({ ...now, ...Object.fromEntries(same.map((f) => [f.name, like![f.name]!])) })) }}>
+          照剛才那筆填：{same.map((f) => `${f.name}「${f.kind === 'checkbox' ? '是' : display(f, { ...row!, values: { ...row!.values, ...like } })}」`).join('、')}
+        </button>
+      )}
       <form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>
         {(order ?? table.fields).map((f, i) => {
           // 自動編號對新手沒有意義，表格上也不顯示。
@@ -231,7 +247,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           <div className="actions">
             {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆</button>}
             {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
-            {canEdit && !row && more && <button disabled={busy} onClick={() => { if (form.current!.reportValidity()) save(true) }}>新增後再填一筆</button>}
+            {canEdit && !row && more && <button disabled={busy} onClick={() => { if (form.current!.reportValidity()) save('again') }}>新增後再填一筆</button>}
+            {onNext && <button disabled={busy} onClick={() => { if (!dirty) next(); else if (form.current!.reportValidity()) save('next') }}>{dirty ? '存好，看下一筆' : '下一筆'}</button>}
             {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{row ? '儲存' : '新增'}</button>}
           </div>
         </footer>

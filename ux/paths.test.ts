@@ -2518,6 +2518,36 @@ test('手機登記領用：看得到剩多少，改數量還是領用，新的�
   }
 })
 
+test('手機一支一支點檢：和剛才那筆一樣，按一下就填好，直接看下一筆', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：手機點檢')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('滅火器', { exact: true }).click()
+    await page.locator('.card', { hasText: '3F-01' }).click()
+    const panel = page.locator('.panel'), title = panel.getByRole('heading', { level: 2 })
+    await panel.getByRole('button', { name: '今天' }).click()
+    await panel.getByRole('button', { name: '存好，看下一筆' }).click()
+    await expect.poll(() => title.innerText()).toBe('3F-02')
+    // 剛才只改了日期，就只帶日期。
+    await panel.getByRole('button', { name: '照剛才那筆填：上次點檢「2026/12/28」' }).click()
+    expect(await panel.getByLabel('上次點檢').inputValue()).toBe('2026/12/28')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-walk.png` })
+    await panel.getByRole('button', { name: '存好，看下一筆' }).click()
+    await expect.poll(() => title.innerText()).toBe('3F-03')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-same.png` })
+    // 沒有要改的，直接跳過。
+    await panel.getByRole('button', { name: '下一筆', exact: true }).click()
+    await expect.poll(() => title.innerText()).toBe('3F-04')
+    const { rows } = await world.pool.query(`select "編號" as k from public."滅火器" where "上次點檢" = '2026-12-28' order by 1`)
+    expect(rows.map((r) => r.k)).toEqual(['3F-01', '3F-02'])
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('把選項改成已經有的名稱，就併成一種，資料一起改', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '設備', fields: ['名稱', '類別'], kinds: ['text', 'select'], rows: [['A', '筆電'], ['B', 'NB'], ['C', '筆記型電腦'], ['D', '螢幕']] })
