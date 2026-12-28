@@ -1,5 +1,6 @@
 // 從雜亂的工作表裡找出那一份清單：欄位名稱在哪裡、哪些列不是資料、合併的格子怎麼補。
 // 原則：放不進清單的內容，一定寫進 notes 讓人看到；猜的事情都可以改回來（keep）。
+import { addYears, DATED, yearIn, yearNote } from './years.ts'
 import { CODE_NAME, guessKind, normalizeCell } from './csv.ts'
 import type { EditableKind } from './types.ts'
 import { dayComesFirst, isNothing, readDate, readNumber, yearLast } from './values.ts'
@@ -19,10 +20,12 @@ export interface Grid {
   images?: number
   /** 並排的幾份接起來時，寫在每一份上面的名稱在哪幾列。 */
   titled?: number[]
+  /** 打開檔案時就發現的事。 */
+  told?: Note[]
 }
 
 /** 可以改回來的判斷。 */
-export type Guess = 'repeats' | 'totals' | 'foot' | 'sections' | 'fill' | 'stack' | 'turn' | 'split'
+export type Guess = 'repeats' | 'totals' | 'foot' | 'sections' | 'fill' | 'stack' | 'turn' | 'split' | 'year'
 export interface Note { text: string; /** 沒有放進資料的內容。 */ cells?: string[]; /** 可以改回來的判斷，與按鈕上的字。 */ guess?: Guess; undo?: string }
 export interface TidyOptions {
   /** 使用者指定欄位名稱在哪一列；null 是沒有欄位名稱。 */
@@ -79,7 +82,7 @@ const TOTAL = /^.{0,20}?(小計|合計|總計|總和|共計|總額|總(?:經費|
 /** 網頁的表格裡按得下去的字。 */
 const BUTTONS = /^((編輯|修改|刪除|檢視|查看|檢閱|詳情|詳細|明細|更多|下載|列印|複製|選擇|選取|加入購物車|購買|訂購|報名|取消|審核|edit|delete|view|more|download|details?)[\s|｜/／、]*)+$/i
 /** 印出來的頁碼。 */
-const PAGE = /^[-–—\s]*(P\.?\s*\d+|頁\s*\d+|第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s*頁?|頁次.*|[（(]?(續[上前]|接[上下前])頁[)）]?|[-–—]\s*\d+\s*[-–—])[-–—\s]*$/i
+const PAGE = /^[-–—~～\s]*(P\.?\s*\d+|頁\s*\d+|第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s*頁?|頁次.*|[（(]?(續[上下前]|接[上下前])頁[)）]?|[-–—]\s*\d+\s*[-–—])[-–—~～\s]*$/i
 /** 合計列裡的「共 4 攤」「21 CTNS」。 */
 const COUNTED = /^共?\s*[\d,]+\s*[^\d\s]{1,6}$/
 /** 最後面的「早班人數」「最高分」：只有這個詞，其他都是數字。 */
@@ -243,7 +246,7 @@ class Reader {
         if (p.right - p.left !== 1 || across.length !== 2) return false
         const rows = this.rows.flatMap((_, i) => (this.cells(i, p).some(Boolean) ? [i] : []))
         const main = this.findHead(q), after = this.rows.filter((_, r) => r > rows.at(-1)! && this.cells(r, q).filter(Boolean).length > 2).length
-        return main.found && rows[0] === main.at && rows.length > 2 && rows.at(-1)! - rows[0] === rows.length - 1 && after > 2 && rows.slice(1).every((r) => this.cells(r, p).every(Boolean)) && q.right - q.left > 3
+        return main.found && rows[0]! >= main.at && rows[0]! < main.at + 3 && rows.length > 2 && rows.at(-1)! - rows[0]! === rows.length - 1 && after > 2 && rows.slice(1).every((r) => this.cells(r, p).every(Boolean)) && q.right - q.left > 3
       }
       const legend = (used.length < this.rows.length / 2 || p.left === p.right && this.columns[p.left]! - this.columns[q.right]! > 2 && used.slice(1).every((r) => LEGEND.test(this.cells(r, p)[0]!))) && used.every((r) => this.cells(r, p).filter(Boolean).every((v, i) => LEGEND.test(v) || v.length > 6 || !i && r === used[0] && used.length > 1)) && used.some((r) => this.cells(r, p).some((v) => LEGEND.test(v)))
       if (!unnamed(used) && !remark && !legend && !aside && !beforeHead() && !lookup()) if (p.right - p.left > 2 || this.columns[p.left]! - this.columns[q.right]! < 3 || used.length * 2 >= this.rows.length || used.at(-1)! - used[0]! >= used.length) break
@@ -374,6 +377,9 @@ class Reader {
       const lettered = filled.length > 2 && filled.every((i) => /^[A-Z]([=＝][A-Z+\-−*/×÷()（）\d至~～]+)?$/.test(next[i]!)) && filled.some((i) => /[=＝]/.test(next[i]!))
       // 第一次出現的 (1) (2)，後面寫著怎麼算：(3)=(1)-(2)、(3)/(2)。
       if (filled.length > 2 && !next[0] && filled.every((i) => /^[（(]\d{1,2}[)）]([=＝+\-−*/×÷]?[（(]\d{1,2}[)）])*$/.test(next[i]!))) { bottom++; break }
+      // 問卷匯出：「Q1」底下是題目。
+      const before = this.cells(bottom, part)
+      if (filled.length > 1 && !next[0] && filled.every((i) => /^Q\d{1,2}$/i.test(before[i]!) && !readNumber(next[i]!)) && before.every((v, i) => !/^Q\d{1,2}$/i.test(v) || next[i])) { bottom++; break }
       if (lettered) { bottom++; break }
       // 團購單的品名底下是單價。
       const after = this.cells(Math.min(bottom + 2, part.to), part)
@@ -740,6 +746,8 @@ function withoutStrays(grid: Grid, notes: Note[]): Grid {
     if (!c && columns[1]! - at > 1 && grid.rows[0]!.length > 3 && /(說明|須知|注意|注意事項|提醒|規則|圖例|備註)[:：]?$/.test(cells[0]!) && cells.length > 1) return true
     // 最左邊隔了好幾欄，零星寫了幾件待辦的事。
     if (!c && columns[1]! - at > 2 && cells.length * 3 <= grid.rows.length && dense.length > 3 && !grid.rows[dense[0]!]![0]) return true
+    // 最右邊隔了一欄：「主管核章」。
+    if (c === columns.length - 1 && at - columns[c - 1]! > 1 && cells.length < 3 && /(核章|簽章|蓋章|核准|簽核)$/.test(cells[0]!)) return true
     // 最右邊隔了一欄：「紅底：急件」「平均脈搏｜74.6」。
     if (c === columns.length - 1 && at - columns[c - 1]! > 1 && grid.rows.length > 5 && cells.length < 3 && cells.some((v) => /[：:＝=]./.test(v) || readNumber(v)) && cells.some((v) => !readNumber(v))) return true
     return cells.length === 1 && c < columns.length - 3 && columns[c + 1]! - at > 1 && (!c || at - columns[c - 1]! > 1)
@@ -850,7 +858,7 @@ function besideTable(grid: Grid): Grid {
 
 /** 讀之前先處理：畫線的列、合併整張表高度的直書標題、整張表貼在同一欄。 */
 function prepare(grid: Grid): { grid: Grid; notes: Note[] } {
-  const notes: Note[] = []
+  const notes: Note[] = [...grid.told ?? []]
   if (!grid.rows.length) return { grid, notes }
   // 一個字一行的直書。
   const upright = (v: string) => (/^\S(\s*\n\s*\S)+$/.test(v) && CHINESE.test(v) ? v.replace(/\s+/g, '') : v)
@@ -1292,7 +1300,7 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   const isTotal = (cells: string[], r: number) => {
     const filled = filledOf(cells)
     if (filled.length > 1 && filled.length * 2 <= width && COUNT.test(cells[filled[0]!]!) && filled.slice(1).every((i) => readNumber(cells[i]!))) return true
-    if (filled.length === 1 && (COUNT.test(cells[filled[0]!]!) || (counted.get(numberless(cells[filled[0]!]!)) ?? 0) > 1)) return true
+    if (filled.length === 1 && (COUNT.test(cells[filled[0]!]!) || /\S\s+共?計\s*\d+\s*[人筆項件位]$/.test(cells[filled[0]!]!) || (counted.get(numberless(cells[filled[0]!]!)) ?? 0) > 1)) return true
     if (!cells[0] && filled.length === 2 && /^[本當][日週月]\S{0,4}[數計]$/.test(cells[filled[0]!]!) && readNumber(cells[filled[1]!]!)) return true
     // 「廢票」「當日熱量」橫的合併了好幾欄，右邊只有數字；別的列都沒有這樣合併。
     if (filled.length > 1 && filled[0] === 0 && labelWide.has(r) && labelWide.size * 2 < part.to - bottom && !readNumber(cells[0]!) && filled.slice(1).every((i) => readNumber(cells[i]!))) return true
@@ -1508,6 +1516,19 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
       return shapes[i] === 'number' && now && Math.abs(values.reduce((a, b) => a + b, 0) - Number(now.value)) < 0.01 * Math.max(1, values.length)
     })
     if (adds(filled) && filled.length * 2 <= width && !filled.includes(0) || filled.length > 2 && (filled[0] === 0 || filled[0] === 1 && filled.length > 4 && reader.merges.some((m) => m.left === part.left && m.right === m.left && m.top > bottom && m.bottom > m.top)) && !readNumber(body[lastData]!.cells[filled[0]!]!) && adds(filled.slice(1))) body[lastData]!.type = 'total'
+  }
+
+  // 「點檢人｜育誠｜凱文｜育誠」：每個月都是打勾，只有最後一列是名字。
+  const signedBy = body.findLastIndex((b, i) => b.type === 'data' && !foot.includes(i))
+  if (does('foot') && signedBy > 3 && /^(點檢|檢查|巡檢|填表|紀錄|記錄|覆核|抽查|負責|值班|值日|簽名|日期|檢核)(人|者|人員|日期|欄)?$/.test(compact(body[signedBy]!.cells.find(Boolean)!))) {
+    const marks = usually.filter((i) => shapes[i] === 'mark'), own = body[signedBy]!.cells
+    if (marks.length > 2 && marks.every((i) => !own[i] || shapeOf(own[i]!) !== 'mark')) foot.push(signedBy)
+  }
+  // 「總箱數｜4箱｜總重｜61.45」：一個名稱接一個數字。
+  const lastRow = body.findLast((b, i) => b.type === 'data' && !foot.includes(i))
+  if (lastRow && body.length > 4) {
+    const own = filledOf(lastRow.cells).map((i) => lastRow.cells[i]!)
+    if (own.length === 4 && own.length < width && [0, 2].every((k) => SUMMARY.test(compact(own[k]!)) || TOTAL.test(compact(own[k]!))) && [1, 3].every((k) => readNumber(own[k]!))) lastRow.type = 'total'
   }
 
   // 合計下面隔了一列，另外寫著「店家｜好味便當｜電話｜02-…」：每一筆該有的數字都沒有。
@@ -1849,15 +1870,19 @@ function settleDates(name: string, cells: string[]): { cells: string[]; note?: N
 }
 
 /** 補回手機開頭的 0，並統一要整欄一起看的日期。 */
-export function tidyValues({ header, rows }: Pick<Tidy, 'header' | 'rows'>): { rows: string[][]; notes: Note[] } {
+export function tidyValues({ header, rows }: Pick<Tidy, 'header' | 'rows'>, { keep = [], about = [], today }: { keep?: Guess[]; /** 表格上面的文字，可能寫了年份。 */ about?: string[]; today?: Date } = {}): { rows: string[][]; notes: Note[] } {
   const notes: Note[] = []
+  const others = keep.includes('year') ? [] : header.flatMap((h, i) => (DATED.test(h) ? rows.map((r) => r[i]!) : []))
   const columns = header.map((h, i) => {
     const cells = rows.map((r) => r[i]!)
     const settled = settleDates(h, settleYears(h, cells))
     if (settled.note) notes.push(settled.note)
     const fixed = restoreZeros(h, settled.cells)
     if (fixed !== settled.cells) notes.push({ text: `「${h}」開頭的 0 在 Excel 裡不見了，已經補回來。` })
-    return fixed
+    const dated = keep.includes('year') ? null : addYears(fixed, { today, year: yearIn(about), others })
+    if (!dated || !(DATED.test(h) || /^(欄位 \d+)?$/.test(h) && (dated.weekdays || fixed.some((c) => c.includes('月'))))) return fixed
+    notes.push({ text: yearNote(h || `第 ${i + 1} 欄`, dated), guess: 'year', undo: '不要加年份' })
+    return dated.cells
   })
   return columns.some((c, i) => c.some((v, r) => v !== rows[r]![i])) ? { rows: rows.map((_, r) => columns.map((c) => c[r]!)), notes } : { rows, notes }
 }

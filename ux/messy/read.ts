@@ -2,25 +2,25 @@
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, guessKinds, normalizeCell } from '../../shared/csv.ts'
 import { looksHeaded, readPasted } from '../../shared/match.ts'
-import { explainColumn, tidy, tidyValues, type Note } from '../../shared/tidy.ts'
+import { explainColumn, tidy, tidyValues, type Note, type TidyOptions } from '../../shared/tidy.ts'
 import type { Input, Got } from './score.ts'
 
 /** PostgreSQL 收不收這個值；不收的，檢查時會列出來，匯入後是空白。 */
 const VALID: Record<string, RegExp> = { number: /^-?\d+(\.\d+)?$/, date: /^\d{4}-\d\d-\d\d$/, datetime: /^\d{4}-\d\d-\d\d( \d\d:\d\d(:\d\d)?)?$/, checkbox: /^(true|false)$/ }
 
-export async function read(input: Input): Promise<Got> {
+export async function read(input: Input, options: TidyOptions = {}): Promise<Got> {
   let notes: Note[] = []
   let table: { header: string[]; rows: string[][] }
   if ('text' in input) {
-    const pasted = readPasted(input.text)
+    const pasted = readPasted(input.text, options)
     if (!pasted || !('rows' in pasted)) return { header: [], kinds: [], values: [], told: '' }
     table = pasted.headed || looksHeaded(pasted.rows, [], false) ? { header: pasted.rows[0]!, rows: pasted.rows.slice(1) } : { header: pasted.rows[0]!.map((_, i) => `欄位 ${i + 1}`), rows: pasted.rows }
     notes = pasted.notes ?? []
   } else {
     const sheets = await openBook(input.bytes, '檔案')
     const { index, data } = await firstSheet(sheets)
-    const found = tidy(data)
-    const fixed = tidyValues(found)
+    const found = tidy(data, options)
+    const fixed = tidyValues(found, { keep: options.keep, about: found.head ? data.rows.slice(0, found.head).flat().filter(Boolean) : [] })
     table = { header: found.header, rows: fixed.rows }
     notes = [...otherSheets(sheets, index), ...found.notes, ...fixed.notes]
   }

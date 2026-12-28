@@ -906,7 +906,9 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .state[data-state=ask] { background: var(--warn-soft); color: var(--text); }
 .paste-example { margin: 14px 18px 0; }
 .new-name { display: grid; gap: 5px; max-width: 320px; }
-.unplaced { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.unmatched { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.unmatched label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.unmatched select { width: auto; }
 label.notice { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 760px) {
   .paste { overflow: auto; }

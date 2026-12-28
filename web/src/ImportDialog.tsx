@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, kindsForNew } from '../../shared/csv.ts'
+import { fillYears, matchFields } from '../../shared/match.ts'
 import { explainColumn, tidy, tidyValues, type TidyOptions } from '../../shared/tidy.ts'
 import { canMatch, type EditableKind, type ImportResult, type Member, type Table } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
@@ -26,9 +27,9 @@ async function openFile(file: File): Promise<Source> {
 }
 
 /** 整理成一份清單，連同畫面上要說明的事。 */
-function readSheet(data: SheetData, options: TidyOptions) {
+function readSheet(data: SheetData, options: TidyOptions, file: string) {
   const found = tidy(data, options)
-  const { rows, notes } = tidyValues(found)
+  const { rows, notes } = tidyValues(found, { keep: options.keep, about: [file, ...(found.head ? data.rows.slice(0, found.head).flat() : [])].filter(Boolean) })
   return { ...found, rows, notes: [...found.notes, ...notes] }
 }
 
@@ -45,7 +46,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const [sheet, setSheet] = useState<{ index: number; data: SheetData } | null>(null)
   // 使用者改過的判斷：哪一列是欄位名稱、哪些整理不要做。
   const [options, setOptions] = useState<TidyOptions>({})
-  const file = useMemo(() => sheet && readSheet(sheet.data, options), [sheet, options])
+  const file = useMemo(() => sheet && readSheet(sheet.data, options, source?.name ?? ''), [sheet, options, source])
   const [name, setName] = useState('')
   const [hiddenFrom, setHiddenFrom] = useState<Member[]>([])
   // 每一欄的去處：新表格是欄位類型，既有表格是欄位名稱；空字串表示不匯入。
@@ -64,12 +65,12 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
     : tables.find((t) => t.can.insert && file.header.every((h) => writableIn(t).some((f) => f.name === h.trim())))
 
   const reread = (data: SheetData, next: TidyOptions, to = table) => {
-    const { header, rows } = readSheet(data, next)
+    const { header, rows } = readSheet(data, next, source?.name ?? '')
     setOptions(next)
     setChecked(null)
     setMatch('')
     setTargets(to
-      ? header.map((h, i) => (writableIn(to).some((w) => w.name === h) && header.indexOf(h) === i ? h : SKIP))
+      ? matchFields(header, header.map((_, i) => rows.map((r) => r[i]!)), { table: { ...to, fields: writableIn(to) }, seen: () => 0 }).map((f) => f ?? SKIP)
       : kindsForNew(header, rows))
   }
   const show = ({ name: fileName, sheets }: Source, index: number, data: SheetData) => {
@@ -92,9 +93,11 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   // 只在建立新表時問；放進既有的表會逐筆比對。
   const doubts = useDoubts(file?.header ?? [], targets as EditableKind[], table ? NONE : file?.rows ?? NONE)
   const [addNames, setAddNames] = useState(true)
+  // 放進日期欄位的「3/5」要補上年份。
+  const dated = useMemo(() => file && table && fillYears(file.rows, file.header.map((h, i) => ({ name: h, kind: table.fields.find((f) => f.name === targets[i])?.kind }))), [file, table, targets])
   const send = (check: boolean, by = match, names = addNames) => {
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
-    const rows = (table ? file!.rows : doubts.rows).map((r) => kept.map((i) => r[i]!))
+    const rows = (table ? dated!.rows : doubts.rows).map((r) => kept.map((i) => r[i]!))
     const shared = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
       ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...shared })
@@ -158,7 +161,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
               </select>
             </label>
             <Preview header={file.header} rows={file.rows} />
-            <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind)))]}
+            <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...dated?.notes ?? [], ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind)))]}
               keep={options.keep} disabled={busy} onKeep={(keep) => reread(sheet!.data, { ...options, keep })} />
             {!table && <fieldset className="plain" disabled={busy || !!checked}>{doubts.note}</fieldset>}
             <div className="mapping">
