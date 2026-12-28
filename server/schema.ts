@@ -4,11 +4,11 @@ import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
-import { checkUnlimited, limitPairing, renameLimitValues } from './limits.ts'
+import { checkUnlimited, limitPairing, limitsOn, renameLimitValues } from './limits.ts'
 import { sharePairing } from './roles.ts'
 import { columnNames } from './trash.ts'
 
-const PG_TYPE: Record<Exclude<EditableKind, 'link' | 'links'>, string> = {
+export const PG_TYPE: Record<Exclude<EditableKind, 'link' | 'links'>, string> = {
   text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text',
   number: 'numeric', checkbox: 'boolean', date: 'date', datetime: 'timestamptz',
 }
@@ -72,8 +72,10 @@ export function checkFree(table: Table, name: string) {
 
 export async function renameField(db: Db, cat: Catalog, table: Table, field: Field, name: string) {
   checkFree(table, name)
-  if (!field.via) await db.query(`alter table ${cat.ref(table)} rename column ${quote(field.name)} to ${quote(name)}`)
+  if (!field.via && !field.cell) await db.query(`alter table ${cat.ref(table)} rename column ${quote(field.name)} to ${quote(name)}`)
   await cat.meta.renameField(table.name, field.name, name)
+  const now = (n: string) => (n === field.name ? name : n)
+  await cat.meta.renameCells((c) => (c.table === table.name && [c.link, c.by, c.value].includes(field.name) ? { ...c, link: now(c.link), by: now(c.by), value: now(c.value) } : c))
   for (const { table: source, field: shown } of lookupsOf(cat, table, field)) {
     await cat.meta.saveComputed(source.name, shown.name, { kind: 'lookup', options: { ...shown.lookup!, field: name } })
   }
@@ -81,6 +83,14 @@ export async function renameField(db: Db, cat: Catalog, table: Table, field: Fie
     await cat.meta.saveComputed(owner, shown, { kind: 'rollup', options: {
       table: table.name, link: link === field.name ? name : link, ...(total && { total: { ...total, field: total.field === field.name ? name : total.field } }) } })
   }
+}
+
+/** 別張表攤開的欄位存在這裡，刪掉或換類型就填不了了。field 沒給就是整張表。 */
+export function checkNoCells(cat: Catalog, table: Table, field?: Field) {
+  const used = cat.cellsIn(table.name).filter(({ cell }) => !field || [cell.link, cell.by, cell.value].includes(field.name))
+  if (!used.length) return
+  const names = used.slice(0, 3).map((u) => `「${u.field.name}」`).join('、')
+  throw new UserError(`「${used[0]!.table.name}」的${names}${used.length > 3 ? `等 ${used.length} 欄` : ''}存在這裡，所以不能${field ? '這樣改' : '刪除'}。請先到「${used[0]!.table.name}」改回原本的樣子。`, 409)
 }
 
 /** 統計這張表（或其中一個欄位）的地方。 */
@@ -150,17 +160,28 @@ export async function renameTable(db: Db, cat: Catalog, table: Table, rawName: s
   if (name === table.name) return name
   await db.query(`alter table ${cat.ref(table)} rename to ${quote(name)}`)
   await cat.meta.renameTable(table.name, name)
+  await cat.meta.renameCells((c) => (c.table === table.name ? { ...c, table: name } : c))
   for (const r of rollupsOf(cat, table)) await cat.meta.saveComputed(r.table === table.name ? name : r.table, r.name, { kind: 'rollup', options: { ...r.options, table: name } })
   return name
 }
 
 export async function dropTable(db: Db, cat: Catalog, table: Table) {
-  const links = cat.incomingLinks(table.name).filter((l) => l.table.name !== table.name)
+  checkNoCells(cat, table)
+  // 明細就是這張表的內容，跟著刪除；另外還有別的資料連到明細時才擋下來。
+  const details = [...new Set(table.fields.flatMap((f) => f.cell?.table ?? []))]
+  const links = [table.name, ...details].flatMap((name) => cat.incomingLinks(name)).filter((l) => l.table.name !== table.name && !details.includes(l.table.name))
   if (links.length) {
     const list = links.map((l) => `「${l.table.name}」的「${l.field.name}」`).join('、')
     throw new UserError(`還有欄位連到這張表：${list}。請先刪除這些欄位。`, 409)
   }
   for (const f of table.fields) if (f.via) await db.query(`drop table ${cat.ref(f.via.table)}`)
+  for (const name of details) {
+    const detail = cat.table(name)
+    for (const f of detail.fields) if (f.via) await db.query(`drop table ${cat.ref(f.via.table)}`)
+    await db.query(`drop table ${cat.ref(name)}`)
+    for (const r of rollupsOf(cat, detail)) if (r.table !== table.name) await forgetBorrowed(cat, r.table, r.name)
+    await cat.meta.forgetTable(name)
+  }
   await db.query(`drop table ${cat.ref(table)}`)
   for (const r of rollupsOf(cat, table)) if (r.table !== table.name) await forgetBorrowed(cat, r.table, r.name)
   await cat.meta.forgetTable(table.name)
@@ -188,7 +209,7 @@ export async function addLinks(db: Db, cat: Catalog, table: Table, name: string,
   await db.query(`create index on ${cat.ref(via)} (${quote(to)})`)
   await cat.meta.saveComputed(table.name, name, { kind: 'links', options: { via, was } })
   // 已經有同事只看得到部分資料時，配對也要跟著限制。
-  const limited = [...await cat.meta.limits(table.name), ...await cat.meta.limits(target.name)]
+  const limited = [...await limitsOn(cat, table), ...await limitsOn(cat, target)]
   for (const member of limited) await limitPairing(db, cat, { table: via, from, to }, table, target, member)
   await sharePairing(db, cat, via, table.name, target.name)
   return via
@@ -273,6 +294,7 @@ export async function dropField(db: Db, cat: Catalog, table: Table, field: Field
     return forgetBorrowed(cat, table.name, field.name)
   }
   checkUnused(table, field.name)
+  checkNoCells(cat, table, field)
   await checkUnlimited(cat, table, field.name)
   await db.query(field.via ? `drop table ${cat.ref(field.via.table)}` : `alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
   await cat.meta.saveField(table.name, field.name, 'text')
@@ -283,6 +305,7 @@ export async function dropField(db: Db, cat: Catalog, table: Table, field: Field
 }
 
 function checkConversion(table: Table, field: Field, to: FieldKind) {
+  if (field.cell) throw new UserError(`「${field.name}」和同一排的其他欄位存在一起，不能只換這一欄的類型。請到「${field.cell.table}」換「${field.cell.value}」的類型。`, 409)
   const rule = table.rules.find((r) => r.own && ruleFields(r).includes(field.name))
   if (rule) throw new UserError(`這個欄位有一條規則：${ruleText(rule)}。請先到「避免重複或撞期」移除，再換類型。`, 409)
   if (field.primaryKey || field.readonly || field.fixedOptions || !CONVERTIBLE.includes(field.kind) || !CONVERTIBLE.includes(to)) {
@@ -321,6 +344,15 @@ export interface FieldChange {
 
 export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table, field: Field, change: FieldChange) {
   if (field.formula) throw new UserError('這個欄位是算出來的，請改它的算式。')
+  if (field.cell) {
+    checkCanAlter(table)
+    const { table: detail, value } = field.cell
+    if (change.kind && change.kind !== field.kind) checkConversion(table, field, change.kind)
+    if (change.options) await changeField(db, cat, cat.table(detail), cat.field(cat.table(detail), value), { options: change.options })
+    const name = checkName(change.name ?? field.name, '欄位')
+    if (name !== field.name) await renameField(db, cat, table, field, name)
+    return name
+  }
   if (isBorrowed(field)) throw new UserError('這個欄位的內容來自別張表，請到那張表修改。')
   if (field.via) {
     checkCanAlter(table)
@@ -343,6 +375,7 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
 
   if (kind !== field.kind) {
     checkConversion(table, field, kind)
+    if (cat.cellsIn(table.name).some(({ cell }) => [cell.link, cell.by].includes(field.name))) checkNoCells(cat, table, field)
     checkUnused(table, field.name)
     await checkUnlimited(cat, table, field.name)
     const to = kind as Exclude<EditableKind, 'link' | 'links'>
@@ -378,6 +411,10 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
           : `update ${ref} set ${col} = case ${col} ${cases} else ${col} end where ${col} = any(${was})`,
           [...renames.flatMap((o) => [o.was, o.name.trim()]), renames.map((o) => o.was)])
         await cat.meta.renameOptions(table.name, field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
+        await cat.meta.renameCells((c) => {
+          const o = c.table === table.name && c.by === field.name ? renames.find((o) => o.was === c.at) : undefined
+          return o ? { ...c, at: o.name.trim() } : c
+        })
         await renameLimitValues(db, cat, table, field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
       }
     }

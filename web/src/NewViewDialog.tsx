@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { canChartTotal, canGroup, emptyConfig, type ChartConfig, type Field, type Table, type ViewConfig, type ViewKind } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { OnlyMe, useAction } from './dialogs.tsx'
@@ -11,8 +11,8 @@ import { Dialog } from './ui.tsx'
 
 const NEW = '\0new'
 
-export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, onCreated }: {
-  /** 放進報告裡的，和那一頁給同樣的人看。 */ into?: 'shared' | 'mine'; table: Table; /** 先選好的欄位。 */ by?: string; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string, mine: boolean) => Promise<void>
+export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, onCreated, about, measure }: {
+  /** 放進報告裡的，和那一頁給同樣的人看。 */ into?: 'shared' | 'mine'; /** 放在最前面的說明或選擇。 */ about?: ReactNode; /** 名稱看不出來，但確定要加總的欄位。 */ measure?: string; table: Table; /** 先選好的欄位。 */ by?: string; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string, mine: boolean) => Promise<void>
 }) {
   const api = useApi()
   const layout = LAYOUTS[kind]!
@@ -22,7 +22,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const named = (fields: Field[], words: RegExp) => fields.find((f) => words.test(f.name))
   const dated = usable.find((f) => ['date', 'datetime'].includes(f.kind)), sorted = usable.find((f) => f.kind === 'select')
   const money = table.fields.filter((f) => canChartTotal(f) && f.kind === 'number' && !f.primaryKey && !/單價/.test(f.name)).toSorted((a, b) => Number(isTotal(b)) - Number(isTotal(a)) || Number(isMoney(b)) - Number(isMoney(a)))[0]
-  const sum: ChartConfig['total'] = money && isMoney(money) ? { op: 'sum', field: money.name } : undefined
+  const sum: ChartConfig['total'] = measure !== undefined ? { op: 'sum', field: measure } : money && isMoney(money) ? { op: 'sum', field: money.name } : undefined
   // 名稱那一欄每筆都不同，畫出來每條都是 1 筆。
   const sorts = [...new Set([usable.find((f) => f.name === config.group), sorted, usable.find((f) => WHO.test(f.name) && f.kind !== 'select'), usable.find((f) => f.kind === 'person')])].flatMap((f) => (f && f !== dated && f.name !== table.labelField ? [f] : []))
   const guess = kind === 'chart' ? usable.find((f) => f.name === config.group) ?? (sum && dated) ?? sorts[0] ?? dated ?? usable.find((f) => f.name !== table.labelField) ?? usable[0] : kind === 'timeline' ? named(usable, STARTS) ?? usable.find((f) => !ENDS.test(f.name)) ?? usable[0] : kind === 'calendar' ? named(usable, STARTS) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : usable[0]
@@ -88,6 +88,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
     <Dialog use="view" title={`新增${layout.label}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">{layout.hint}。{layout.page ? '會先放進這張表已經有的內容，之後也能放別張表的' : `資料和原本的表格是同一份，${layout.summary ? '資料改了，圖也跟著變' : '兩邊都能修改'}`}。</p>
+        {about}
         {ideas.length > 1 && (
           <div className="ideas" role="group" aria-label="常用的圖">
             {ideas.map((i) => <button type="button" key={i.text} aria-pressed={by === i.by && split === i.split && cross === !!i.split && JSON.stringify(total) === JSON.stringify(i.total)} onClick={() => { setBy(i.by); setTotal(i.total); setSplit(i.split); setCross(!!i.split) }}>{i.text}</button>)}

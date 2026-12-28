@@ -117,7 +117,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('＋ 匯入 Excel 或 CSV'); await p.upload('叫修紀錄.csv', TASKS.find((t) => t.id === '廠商換電話')!.files!['叫修紀錄.csv']!)
     await p.click(p.page.locator('dialog .primary')); await p.click(p.page.locator('dialog .primary'))
     // 匯入後直接用他的資料問。
-    await p.page.getByText('「快修影印」出現了 4 次').waitFor()
+    await p.page.getByText('重複打了 4 次').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-ask.png` })
     await p.click('看看會變怎樣')
     await p.page.getByRole('heading', { name: '「廠商」的內容只記一次' }).waitFor()
@@ -423,6 +423,34 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.getByRole('group', { name: '常用的時間' }).getByText('上個月'))
     await p.page.getByText('7 筆').first().waitFor()
     p.answer = '7 筆'
+  },
+  async 每月各一欄(p) {
+    await p.click(p.page.locator('.sidebar').getByText('2026 部門費用', { exact: true }))
+    await p.click('看看會變怎樣')
+    await p.page.getByText('「合計」以後會自己加總').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-spread.png` })
+    await p.click('就這樣改')
+    await p.click('畫一張圖')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-draw.png` })
+    await p.click('建立圖表')
+    await p.page.getByRole('button', { name: '2026/03' }).waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-chart.png` })
+    await p.click(p.page.locator('.sidebar').getByText('2026 部門費用', { exact: true }))
+    await p.click(p.cell(4, 4)); await p.type('9000'); await p.press('Enter')
+    await expect.poll(() => p.cell(4, 5).innerText()).toMatch(/27,?100/)
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-wide.png` })
+    // 從填寫的表也找得到剛畫的圖。
+    await p.click(p.page.locator('.views').getByText('每月金額')); await p.page.getByText('51,800').waitFor()
+  },
+  async 填下一個月(p) {
+    await p.click(p.page.locator('.sidebar').getByText('2026 部門費用', { exact: true }))
+    await p.click(p.page.getByRole('columnheader', { name: '3月' }).getByRole('button', { name: '3月' }))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-menu.png` })
+    await p.click('加上「4月」')
+    await p.page.getByText('已經加上「4月」').waitFor()
+    await p.click(p.cell(0, 5)); await p.press('Control+v')
+    await expect.poll(() => p.cell(2, 6).innerText()).toMatch(/83,?300/)
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-april.png` })
   },
   async 看時間有沒有撞(p) {
     await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
@@ -1077,6 +1105,39 @@ for (const task of TASKS) {
     }
   })
 }
+
+test('替一筆新增相關的資料後，上面的統計跟著變；第二個統計欄位的名稱跟著內容換', { timeout: 30_000 }, async () => {
+  const task = TASKS.find((t) => t.id === '數借用次數')!
+  const world = await newWorld()
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const count = async (total?: string) => {
+      await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+      await page.getByLabel('類型').selectOption('統計「借用紀錄」（有幾筆、合計多少）')
+      if (total) await page.getByLabel('統計什麼').selectOption(total)
+      await page.locator('dialog .primary').click()
+    }
+    await page.locator('.sidebar').getByText('設備', { exact: true }).click()
+    await count()
+    await page.getByRole('columnheader', { name: '借用紀錄筆數' }).waitFor()
+    await count('借出日期：最晚')
+    await page.getByRole('columnheader', { name: '最晚的借出日期' }).waitFor()
+    await page.getByRole('gridcell', { name: '2026/12/15' }).waitFor()
+
+    await page.getByRole('gridcell').getByText('打開').or(page.getByRole('button', { name: '打開' })).first().click()
+    const panel = page.locator('.panel')
+    const total = panel.locator('.record-field', { hasText: '借用紀錄筆數' }).locator('output')
+    const was = Number(await total.innerText())
+    await panel.getByText('＋ 新增一筆').click()
+    await page.getByRole('button', { name: '新增', exact: true }).click()
+    await expect.poll(async () => Number(await total.innerText())).toBe(was + 1)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
 
 test('手機上的卡片能修改、新增、分組與多加欄位', { timeout: 30_000 }, async () => {
   const world = await newWorld()

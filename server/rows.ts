@@ -1,6 +1,7 @@
-import type pg from 'pg'
+import pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, isBorrowed } from '../shared/types.ts'
+import { groupBy } from '../shared/spread.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -56,6 +57,10 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
     return `(select ${rollupTotal(f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)})`
+  }
+  if (f.cell) {
+    const { table: detail, link, by, at, value } = f.cell
+    return `(select c.${quote(value)} from ${cat.ref(detail)} c where c.${quote(link)} = ${row}.${quote(table.primaryKey!)} and c.${quote(by)} = ${pg.escapeLiteral(at)}::${cat.field(cat.table(detail), by).pgType})`
   }
   if (f.via) return linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => id, `E'\\n'`)
   if (!f.lookup) return `${row}.${quote(f.name)}`
@@ -309,7 +314,7 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
       ...exact().map((sql) => ({ sql, desc: true })),
       ...(table.primaryKey ? [{ sql: `r.${quote(table.primaryKey)}`, desc: false }] : []),
     ].map((o, i) => ({ ...o, as: `"tabloom ${i}"`, way: direction(o.desc) }))
-    const columns = table.fields.filter((f) => !f.lookup && !f.rollup && !f.via).map((f) => `r.${quote(f.name)}`)
+    const columns = table.fields.filter((f) => !f.lookup && !f.rollup && !f.via && !f.cell).map((f) => `r.${quote(f.name)}`)
     const by = (sql: (o: typeof order[number]) => string) => (order.length ? `order by ${order.map((o) => `${sql(o)} ${o.way}`).join(', ')}` : '')
     return `(select ${[...columns, ...order.map((o) => `${o.sql} as ${o.as}`)].join(', ')} from ${cat.ref(table)} r ${joins.join(' ')}
       where ${filter} ${more} ${by((o) => o.as)} limit ${params.add(limit)} offset ${params.add(offset)}) r ${by((o) => `r.${o.as}`)}`
@@ -594,6 +599,37 @@ async function saveLinks(db: Db, cat: Catalog, table: Table, id: string, values:
   }
 }
 
+/** 攤開的欄位：每一格是明細表裡的一筆。清空就刪掉那一筆，但明細裡另外寫了別的內容時只清這一格。 */
+export async function saveCells(db: Db, cat: Catalog, table: Table, rows: { id: string; values: Record<string, CellValue | undefined> }[]) {
+  const cells = table.fields.flatMap((f) => (f.cell ? [{ ...f.cell, name: f.name }] : []))
+  for (const same of groupBy(cells, (c) => JSON.stringify([c.table, c.value])).values()) {
+    const { table: name, link, by, value } = same[0]!
+    const items = rows.flatMap(({ id, values }) => same.flatMap((c) => {
+      const v = values[c.name]
+      return v === undefined ? [] : [{ id, at: c.at, v: v === '' || v === false ? null : v }]
+    }))
+    if (!items.length) continue
+    const detail = cat.table(name)
+    const [ref, l, b, v] = [cat.ref(detail), quote(link), quote(by), quote(value)]
+    const type = (field: string) => cat.field(detail, field).pgType
+    const [filled, blank] = [items.filter((i) => i.v !== null), items.filter((i) => i.v === null)]
+    if (filled.length) {
+      await db.query(`insert into ${ref} (${l}, ${b}, ${v}) select u.l::${type(link)}, u.b::${type(by)}, u.v::${type(value)} from unnest($1::text[], $2::text[], $3::text[]) with ordinality as u(l, b, v, n) order by n
+        on conflict (${l}, ${b}) do update set ${v} = excluded.${v} where ${ref}.${v} is distinct from excluded.${v}`, [filled.map((i) => i.id), filled.map((i) => i.at), filled.map((i) => String(i.v))])
+    }
+    if (blank.length) {
+      const at = [blank.map((i) => i.id), blank.map((i) => i.at)]
+      const match = `from unnest($1::text[], $2::text[]) as u(l, b) where d.${l} = u.l::${type(link)} and d.${b} = u.b::${type(by)}`
+      const others = detail.fields.filter((f) => !f.primaryKey && ![link, by, value].includes(f.name) && !f.formula && !f.lookup && !f.rollup && !f.via && !f.cell).map((f) => `d.${quote(f.name)}`)
+      // 有別張表連過來時不刪，免得連結跟著斷掉；那張表可能是對方看不到的，所以直接問資料庫。
+      const { rows: [r] } = await db.query<{ linked: boolean }>(`select exists (select from pg_constraint where contype = 'f' and confrelid = $1::regclass) as linked`, [ref])
+      const keep = r!.linked ? 'true' : others.length ? `num_nonnulls(${others.join(', ')}) > 0` : 'false'
+      await db.query(`update ${ref} d set ${v} = null ${match} and ${keep} and d.${v} is not null`, at)
+      await db.query(`delete from ${ref} d using ${match.slice(5)} and not (${keep})`, at)
+    }
+  }
+}
+
 /** 檢查並整理要寫入的值；型別本身交給 PostgreSQL 檢查。 */
 function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) {
   return Object.entries(values).flatMap(([name, raw]) => {
@@ -609,6 +645,7 @@ function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) 
       const unknown = splitMulti(value).find((o) => !f.options!.includes(o))
       if (unknown !== undefined) throw new UserError(`「${unknown}」不在「${name}」的選項裡。`)
     }
+    if (f.cell) return []
     return { column: quote(name), value, param: (n: number) => (f.kind === 'multi' ? `string_to_array($${n}, E'\\n')` : `$${n}`) }
   })
 }
@@ -658,6 +695,7 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
   const { rows } = await db.query<{ id: string }>(
     `insert into ${cat.ref(table)} ${body} returning ${quote(pk)}::text as id`, cells.map((c) => c.value))
   await saveLinks(db, cat, table, rows[0]!.id, values)
+  await saveCells(db, cat, table, [{ id: rows[0]!.id, values }])
   return getRow(db, cat, table, rows[0]!.id)
 }
 
@@ -670,6 +708,7 @@ export async function writeRow(db: Db, cat: Catalog, table: Table, id: string, v
   if (!cells.length) {
     if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
     await saveLinks(db, cat, table, id, values)
+    await saveCells(db, cat, table, [{ id, values }])
     return id
   }
   const { rows } = await db.query<{ id: string }>(
@@ -678,6 +717,7 @@ export async function writeRow(db: Db, cat: Catalog, table: Table, id: string, v
     [id, ...cells.map((c) => c.value)])
   if (!rows[0]) throw new UserError('這筆資料已經被刪除。', 404)
   await saveLinks(db, cat, table, rows[0].id, values)
+  await saveCells(db, cat, table, [{ id: rows[0].id, values }])
   return rows[0].id
 }
 
@@ -700,7 +740,8 @@ export async function linkChoices(db: Db, cat: Catalog, table: Table, search: st
 export async function backlinks(db: Db, cat: Catalog, table: Table, id: string): Promise<Backlink[]> {
   const result: Backlink[] = []
   for (const { table: source, field } of cat.incomingLinks(table.name)) {
-    if (!source.primaryKey) continue
+    // 攤開的欄位已經顯示在這一筆裡面。
+    if (!source.primaryKey || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
     const { rows } = await db.query<{ id: string; label: string | null; total: string }>(
       `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total
          from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} desc limit 20`, [id])

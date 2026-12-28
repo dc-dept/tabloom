@@ -113,7 +113,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
             <div className="record-field" key={f.name}>
               <label htmlFor={id}>
                 <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>{f.name}
-                {(f.formula || isBorrowed(f)) && <span className="hint">{fieldText(f)}</span>}
+                {(f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
               </label>

@@ -875,6 +875,16 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .picture figure { overflow: auto; }
 .new-field .fill-choice label { margin-left: 0; padding-left: 0; border-left: 0; }
 @media (max-width: 760px) { .picture { display: grid; } }
+.spread-picture { display: flex; align-items: start; gap: 12px; }
+.spread-picture figure { flex: 1; min-width: 0; margin: 0; }
+.spread-picture figcaption { margin-bottom: 4px; color: var(--muted); font-size: 13px; }
+.spread-picture > span { align-self: center; }
+.spread-picture .scroll { overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
+.spread-picture table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.spread-picture :is(th, td) { padding: 4px 8px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.spread-picture tr:last-child td { border-bottom: 0; }
+.spread-picture th { background: var(--panel); font-weight: 600; }
+@media (max-width: 760px) { .spread-picture { display: grid; } }
 .split-adjust summary { cursor: pointer; color: var(--accent); }
 .split-adjust > div { display: grid; gap: 12px; padding-top: 10px; }
 .cells-after p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; }

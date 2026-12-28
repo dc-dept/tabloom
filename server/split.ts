@@ -1,11 +1,12 @@
 import type pg from 'pg'
 import { canSplit, canSplitBy, ruleFields, ruleText, type Field, type Split, type SplitPreview, type SplitSuggestion, type Table } from '../shared/types.ts'
 import { Catalog, labelFieldOf } from './catalog.ts'
+import { limitsOn } from './limits.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
 import { createRule } from './rules.ts'
-import { createTable, lookupsOf, rollupsOf, setNote } from './schema.ts'
+import { checkNoCells, createTable, lookupsOf, rollupsOf, setNote } from './schema.ts'
 
 // 把一直重複的內容（例如每筆訂單都抄一次的客戶電話）搬到新的表，原本的表改成連過去，
 // 再把搬走的欄位帶回來顯示，所以畫面和之前一樣，但以後只要改一個地方。
@@ -92,6 +93,7 @@ async function checkMovable(tx: Db, cat: Catalog, table: Table, by: Field, link:
   const names = moving.map((f) => f.name)
   for (const f of moving) {
     checkUnused(table, f.name)
+    checkNoCells(cat, table, f)
     const shown = [...lookupsOf(cat, table, f).map((l) => l.table.name), ...rollupsOf(cat, table, f).map((r) => r.table)]
     if (shown.length) throw new UserError(`「${shown[0]}」正在顯示或統計這張表的「${f.name}」，請先移除那個欄位。`, 409)
   }
@@ -100,21 +102,25 @@ async function checkMovable(tx: Db, cat: Catalog, table: Table, by: Field, link:
   const board = table.views.find((v) => v.config.by === by.name || v.config.by === link.name)
   if (board) throw new UserError(`「${board.name}」用「${board.config.by}」來排列，拆開後就不能用了。請先刪除那個檢視，或改用別的欄位。`, 409)
 
-  // 新的表列出全部的內容，只看得到部分資料的人會因此看到原本看不到的。
-  const limited = (await cat.meta.limits(table.name)).filter((l) => !l.limit.hidden).map((l) => l.email)
+  await checkOpenTo(tx, cat, table, names, '拆開')
+}
+
+/** 新的表列出全部的內容，只看得到部分資料的人會因此看到原本看不到的；資料庫另外設的限制也搬不過去。 */
+export async function checkOpenTo(tx: Db, cat: Catalog, table: Table, names: string[], what: '拆開' | '改') {
+  const limited = (await limitsOn(cat, table)).filter((l) => !l.limit.hidden).map((l) => l.email)
   const { rows: [r] } = await tx.query<{ rows: boolean; columns: boolean; checked: boolean }>(
     `select c.relrowsecurity as rows, exists (select from pg_constraint k join pg_attribute a on a.attrelid = c.oid and a.attnum = any(k.conkey)
                                                where k.conrelid = c.oid and k.contype in ('c', 'f', 'u', 'x') and a.attname = any($2)) as checked, exists (select from pg_attribute a, aclexplode(a.attacl) x where a.attrelid = c.oid and x.grantee <> c.relowner) as columns
        from pg_class c where c.oid = $1::regclass`, [cat.ref(table), names])
   if (limited.length || r!.rows) {
-    throw new UserError(`${limited.length ? limited.join('、') : '有些人'}只看得到「${table.name}」的部分資料，拆開後會看到原本看不到的內容。請先到「邀請同事、設定權限」取消限制，或把整張表藏起來。`, 409)
+    throw new UserError(`${limited.length ? limited.join('、') : '有些人'}只看得到「${table.name}」的部分資料，${what}了會看到原本看不到的內容。請先到「邀請同事、設定權限」取消限制，或把整張表藏起來。`, 409)
   }
-  if (r!.checked) throw new UserError('資料庫替這些欄位設定了限制條件，拆開後會失效，所以不能拆開。請資料庫管理者處理。', 409)
-  if (r!.columns) throw new UserError(`資料庫裡有人只能讀「${table.name}」的部分欄位，所以不能拆開。請資料庫管理者處理。`, 409)
+  if (r!.checked) throw new UserError(`資料庫替這些欄位設定了限制條件，${what}了會失效，所以不能${what}。請資料庫管理者處理。`, 409)
+  if (r!.columns) throw new UserError(`資料庫裡有人只能讀「${table.name}」的部分欄位，所以不能${what}。請資料庫管理者處理。`, 409)
 }
 
 /** 新的表和原本的表開放給同樣的人；建立時預設給的權限也要收回，原本看不到的人才不會看到。 */
-async function sameAccess(tx: Db, cat: Catalog, from: Table, to: string) {
+export async function sameAccess(tx: Db, cat: Catalog, from: Table, to: string, { follow = false } = {}) {
   const { rows } = await tx.query<{ sql: string }>(
     `with s as (select * from pg_class where oid = $1::regclass), n as (select * from pg_class where oid = $2::regclass), who as (
        select 1 as step, 'revoke all on %s from %s' as what, x.grantee, null::text as privilege from n, aclexplode(n.relacl) x where x.grantee <> n.relowner
@@ -123,6 +129,8 @@ async function sameAccess(tx: Db, cat: Catalog, from: Table, to: string) {
      )
      select format(what, $2::text, case when grantee = 0 then 'public' else quote_ident(pg_get_userbyid(grantee)) end, privilege) as sql from who order by step`, [cat.ref(from), cat.ref(to)])
   for (const { sql } of rows) await tx.query(sql)
+  // 明細表跟著寬表藏起來與開放，不另外記，重新開放寬表時才會一起回來。
+  if (follow) return
   for (const { user, limit } of await cat.meta.limits(from.name)) if (limit.hidden) await cat.meta.saveLimit(to, user, { match: 'all', filters: [], hidden: true })
 }
 

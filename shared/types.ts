@@ -28,6 +28,8 @@ export interface Field {
   linkTable?: string
   /** 連到好幾筆時，配對存在這張表；from 是這邊的編號，to 是對方的。 */
   via?: { table: string; from: string; to: string; was?: number }
+  /** 內容存在明細表的一格，例如「1月」：table 裡用 link 連到這一筆、by 是 at 的那一筆的 value。 */
+  cell?: Cell
   /** 由其他欄位算出來的。 */
   formula?: Formula
   /** 從連結對象帶出來的內容，只是顯示，資料仍然在對方的表格。 */
@@ -62,14 +64,16 @@ export interface Mark extends Filter {
   row: boolean
 }
 
+/** key 用來找出修改紀錄：原本就有的是那一欄改存之前的編號，後來加的是建立的時間。 */
+export interface Cell { table: string; link: string; by: string; at: string; value: string; key: number }
 /** link 是這張表的連結欄位，field 是對方的欄位。 */
 export interface Lookup { link: string; field: string }
 /** 從 table 用 link 連過來的資料；沒有 total 就是算筆數。 */
 export interface Rollup { table: string; link: string; total?: { op: RollupOp; field: string } }
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
 export const rollupOps = (f: Field): RollupOp[] => (isBorrowed(f) || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
-/** 內容在別張表，查詢時才取得，不是這張表的欄位。 */
-export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup)
+/** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
+export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell)
 /** 可以從連結對象帶出來的欄位；再往外一層的不行。 */
 export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other'
 
@@ -554,7 +558,7 @@ export interface CompareResult {
 }
 
 /** 可以跟著搬到新表的欄位；連結與算出來的不行。 */
-export const canSplit = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && f.kind !== 'other'
+export const canSplit = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && !f.cell && f.kind !== 'other'
 /** 可以用來代表新表每一筆的欄位，例如客戶名稱。 */
 export const canSplitBy = (f: Field) => canSplit(f) && (f.kind === 'text' || f.kind === 'select')
 
@@ -584,7 +588,7 @@ export interface SplitPreview {
 }
 
 /** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
-export const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
+export const canMatch = (f: Field) => !f.cell && ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
 
 /** 連結的欄位裡，對方那張表還沒有的名稱。 */
 export interface NewNames { field: string; table: string; /** 其中幾個。 */ names: string[]; count: number; /** 能不能只用名稱加進去。 */ canAdd: boolean }
@@ -624,7 +628,7 @@ export const MAX_CHANGES = 5000
 export interface ConvertPreview { total: number; failing: number; samples: string[] }
 
 /** 可以改成從另一張表挑選的欄位。 */
-export const canConnect = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && ['text', 'select'].includes(f.kind)
+export const canConnect = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && !f.cell && ['text', 'select'].includes(f.kind)
 
 /** 用名稱對應到另一張表的結果；rows 是這張表的筆數。 */
 export interface ConnectPreview {
@@ -647,7 +651,28 @@ export interface ConnectPreview {
 /** 這一欄打的內容，大多已經在另一張表裡；values 是不同的內容有幾個。 */
 export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string; /** 一格裡寫了好幾個。 */ many?: boolean }
 /** 這張表最值得整理的一件事。count 是同樣的內容最多抄了幾次，example 是哪一個。 */
-export type Advice = { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
+/** 哪幾欄改成一格存一筆；at 是那一欄代表哪個月。measure 相同的是同一種內容，存在明細表的 value 那一欄。 */
+export interface Spread {
+  columns: { field: string; at: string; measure: string }[]
+  /** at 是不是日期。 */
+  dated: boolean
+  by: string
+  values: { measure: string; value: string }[]
+}
+/** name 是明細表的名稱。 */
+export interface SpreadSuggestion extends Spread { table: string; name: string; unit: string }
+export interface SpreadPreview {
+  rows: number
+  /** 會存成幾筆。 */
+  cells: number
+  /** 明細表用這個欄位連回來。 */
+  link: string
+  /** 內容剛好是加總的欄位，之後會自動加總。 */
+  totals: { field: string; value: string }[]
+  samples: { name: string | null; values: Record<string, string | null> }[]
+}
+
+export type Advice = { spread: SpreadSuggestion } | { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
 
 const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
 const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()

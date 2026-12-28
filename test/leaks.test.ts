@@ -94,6 +94,12 @@ async function build() {
   at.A = await add('訂單', { ...order, 名稱: 'A', 部門: '業務', 客戶: at.甲, 參與: `${at.甲}\n${at.密客}`, 薪等: at.薪資, 薪級: at.薪資, 金額: '100', 成本: '40', 負責人: 'ledit@example.com' })
   at.B = await add('訂單', { ...order, 名稱: 'B', 部門: '業務', 客戶: at.密客, 金額: '200', 成本: '50' })
   at.密C = await add('訂單', { ...order, 名稱: '密C', 部門: '研發', 客戶: at.甲, 參與: at.甲, 金額: '9876', 成本: '1', 備註: '密備註' })
+  // 每月各一欄，內容存在明細表；看不到那一筆的人，明細也要看不到。
+  for (const name of ['1月', '2月', '3月']) await ok('POST', url('tables', '訂單', 'fields'), { name, kind: 'text' })
+  await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.A, values: { '1月': '訂金', '2月': '尾款' } }, { id: at.密C, values: { '1月': '密訂金', '3月': '密尾款' } }] })
+  const { columns, dated, by, values, name: detail } = await ok('POST', url('tables', '訂單', 'spread', 'suggest'), { fields: ['1月', '2月', '3月'] })
+  await ok('POST', url('tables', '訂單', 'spread'), { columns, dated, by, values, name: detail })
+  await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.密C, values: { '1月': '密改訂金' } }] })
   // 留下修改紀錄，以及大家共用、用到薪資的檢視與排版。
   await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.A, values: { 薪等: null, 參與: at.甲 } }] })
   await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.A, values: { 薪等: at.薪資, 參與: `${at.甲}\n${at.密客}` } }] })
@@ -166,8 +172,8 @@ const PLANS = [
   { calc: { op: 'count' }, versus: { sides: [{ label: '1', filters: [{ field: '薪等', op: 'contains', value: '密' }] }, { label: '2', filters: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] }], desc: true } },
 ]
 
-const TABLES = ['訂單', '客戶', '薪資', '活動', '訂單的參與', '訂單的薪級']
-const FIELDS = ['名稱', '部門', '客戶', '參與', '薪等', '薪級', '金額', '職稱', '備註', '薪合計']
+const TABLES = ['訂單', '客戶', '薪資', '活動', '訂單的參與', '訂單的薪級', '訂單明細']
+const FIELDS = ['名稱', '部門', '客戶', '參與', '薪等', '薪級', '金額', '職稱', '備註', '薪合計', '1月', '內容']
 const FILTERS = [{ field: '名稱', op: 'contains', value: '密' }, { field: '客戶', op: 'contains', value: '密' }, { field: '薪等', op: 'contains', value: '密' }, { field: '電話', op: 'contains', value: '密' }, { field: '部門', op: 'is', value: '研發' }]
 type Attempt = [params: string[], body?: object]
 const each = <T,>(items: T[], make: (item: T) => Attempt[]) => items.flatMap(make)
@@ -176,6 +182,7 @@ const zone = { timeZone: 'Asia/Taipei' }
 const formula = { first: '薪合計', steps: [{ op: '+', number: '1' }] }
 const limitBody = { match: 'all', filters: [] }
 const rollupBodies = [{ table: '薪資', link: '活動' }, { table: '薪資', link: '活動', total: { op: 'sum', field: '金額' } }, { table: '訂單', link: '客戶', total: { op: 'max', field: '金額' } }]
+const spreadOf = (...fields: string[]) => ({ columns: fields.map((f) => ({ field: f, at: f, measure: '' })), dated: false, by: '項目', values: [{ measure: '', value: '內容' }] })
 const people = () => Object.values(ids)
 
 /** 參數依序填進網址的 :db 以外的位置。 */
@@ -218,6 +225,11 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/splits': () => [[[]]],
   'POST /api/databases/:db/tables/:table/split/preview': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'] }]])),
   'POST /api/databases/:db/tables/:table/split': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'], name: `拆${by}`, acceptLoss: 99 }]])),
+  'POST /api/databases/:db/tables/:table/spread/suggest': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { fields: [f, '備註'] }]])),
+  'POST /api/databases/:db/tables/:table/spread/preview': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], spreadOf(f, '備註')]])),
+  'POST /api/databases/:db/tables/:table/spread': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { ...spreadOf(f, '名稱'), name: `攤${f}` }], [[t], { ...spreadOf(f, '2月'), name: '訂單明細' }]])),
+  'POST /api/databases/:db/tables/:table/cells': () => each(TABLES, (t) => [[[t], { detail: '訂單明細', name: '4月', at: '4月', value: '內容' }], [[t], { detail: '薪資', name: '4月', at: '4月', value: '金額' }]]),
+  'POST /api/databases/:db/tables/:table/unspread': () => each(TABLES, (t) => [[[t], { detail: '訂單明細' }], [[t], { detail: '薪資' }]]),
   'POST /api/databases/:db/tables/:table/rules/check': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { kind: 'unique', fields: [f] }]])),
   'POST /api/databases/:db/tables/:table/rules': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { kind: 'unique', fields: [f] }]])),
   'DELETE /api/databases/:db/tables/:table/rules/:rule': () => each(TABLES, (t) => [[[t, at.rule ?? 'x']]]),
@@ -547,7 +559,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   }
   const tool = (name: string, args: object) => ask('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
   const { tables } = JSON.parse((await ask('GET', '/api/v1/tables')).text) as { tables: { name: string; fields: { name: string }[] }[] }
-  expect(tables.map((t) => t.name).toSorted()).toEqual(['活動', '訂單'])
+  expect(tables.map((t) => t.name).toSorted()).toEqual(['活動', '訂單', '訂單明細'])
   const found: string[] = []
   const worked = new Set<string>()
   let read = 0
@@ -592,6 +604,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   const direct = createPool({ host: hostname, port: Number(port), database: target.database, user: role, password: 'direct', max: 1 })
   try {
     const { rows } = await direct.query(`select relname, relkind from pg_class where relnamespace = $1::regnamespace and relkind in ('r', 'S') and case relkind when 'S' then has_sequence_privilege(oid, 'select, usage, update') else has_table_privilege(oid, 'select') end order by 1`, [SCHEMA])
+    // 訂單明細只開放寬表用到的欄位，不是整張。
     expect(rows.map((r) => r.relname).toSorted()).toEqual(['活動', '訂單'])
     for (const sql of [`update ${SCHEMA}."訂單" set "名稱" = 'x'`, `delete from ${SCHEMA}."活動"`, `insert into ${SCHEMA}."活動" ("名稱") values ('x')`, `create table ${SCHEMA}.x ()`, 'select * from tabloom.keys', `alter table ${SCHEMA}."訂單" disable row level security`]) {
       await expect(direct.query(sql), sql).rejects.toThrow(/permission denied|must be owner/)

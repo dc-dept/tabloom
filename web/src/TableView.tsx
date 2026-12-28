@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { type Advice, type Split, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, canChartTotal } from '../../shared/types.ts'
-import { AdviceBar, decline, declineAgain, wasDeclined } from './Advice.tsx'
+import { type Advice, type Split, type SpreadSuggestion, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, canChartTotal } from '../../shared/types.ts'
+import { AdviceBar, UNIT_WORD, decline, declineAgain, wasDeclined } from './Advice.tsx'
 import { CHANGED, useApi } from './api.ts'
 import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
@@ -30,7 +30,9 @@ import { canReplace, ReplaceDialog } from './ReplaceDialog.tsx'
 import { RulesDialog } from './RulesDialog.tsx'
 import { RecordPanel } from './RecordPanel.tsx'
 import { ReminderDialog } from './ReminderDialog.tsx'
+import { periodOf, spreadsOf } from '../../shared/spread.ts'
 import { SplitDialog } from './SplitDialog.tsx'
+import { SpreadDialog, UnspreadDialog } from './SpreadDialog.tsx'
 import type { InviteStart } from './DatabaseDialogs.tsx'
 import { AskDialog, MyRowsDialog } from './AskDialog.tsx'
 import { CheckDialog, CheckedOn, isStale } from './CheckDialog.tsx'
@@ -65,7 +67,7 @@ type Next = { text: string; href: string } | { text: string; run: () => Promise<
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
+type Modal = { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
 export function TableView({ me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -122,6 +124,10 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     api.advice(table.name).then((a) => { if (current) setAdvice(a) }, () => {})
     return () => { current = false }
   }, [api, table, view])
+  /** 這張表攤開的欄位存在哪裡。 */
+  const details = tables.filter((t) => table.fields.some((f) => f.cell?.table === t.name))
+  /** 這張表存的是哪張表攤開的欄位。 */
+  const source = tables.find((t) => t.fields.some((f) => f.cell?.table === table.name))
   const question = advice.find((a) => !wasDeclined(db, table.name, a))
 
   const config = draft ? clean(draft, table) : saved
@@ -508,6 +514,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const gains = gainsOf(table, onInvite !== null)
   const gainsKey = `${db}/${table.name}`
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
+  /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */
+  const addCell = (field: Field, { name, at }: { name: string; at: string }) => {
+    api.addCell(table.name, { detail: field.cell!.table, name, at, value: field.cell!.value }).then(async (saved) => {
+      await reload()
+      say(`已經加上「${saved.name}」，直接填就好`, () => api.deleteField(table.name, saved.name))
+    }, fail)
+  }
   const gain = (action: GainAction) => {
     setNotice(null)
     if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
@@ -526,13 +539,19 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     if (!was || table.fields.length <= was.length) return
     before.current = null
     const next = gainsOf({ ...table, fields: table.fields.filter((f) => !was.includes(f.name)) }, false).find((g) => g.field)
-    setNotice({ text: cards ? '欄位已經加好，打開任何一筆就能填寫' : '欄位已經加好，放在最右邊', undo: false, gain: next })
+    const beside = table.fields.find((f) => f.cell && !was.includes(f.name))
+    setNotice({ text: beside ? `已經加上「${beside.name}」，直接填就好` : cards ? '欄位已經加好，打開任何一筆就能填寫' : '欄位已經加好，放在最右邊', undo: false, gain: next })
   }, [table])
 
   // 有必填欄位時要一次填好，不能從空白的一列開始。
   const needsForm = table.fields.some((f) => f.required) || !!folded
   const by = table.fields.find((f) => f.name === config.by)
   const lastPage = offset + PAGE >= items
+
+  // 攤開的欄位要比較每個月，圖得畫在明細表上；使用者不必知道這件事。
+  const drawn = modal?.type === 'layout' && modal.kind === 'chart' && !modal.own && !modal.by && details[0] || table
+  const drawnValue = table.fields.find((f) => f.cell?.table === drawn.name && f.kind === 'number')?.cell!.value
+  const suggested = advice.flatMap((a) => ('spread' in a ? [a.spread] : []))[0]
 
   return (
     <LinkedTables value={linked}>
@@ -569,6 +588,10 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           {table.views.map((v) => (
             <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}><ViewIcon kind={v.kind} />{v.name}{v.mine && <span className="hint only-me" title="只有你看得到">只有我</span>}</button>
           ))}
+          {/* 每個月的圖存在明細表，從填寫的這張表也找得到。 */}
+          {details.flatMap((d) => d.views.filter((v) => v.kind === 'chart' || v.kind === 'overview').map((v) => (
+            <button key={v.id} title={`在「${d.name}」`} onClick={() => go(db, d.name, v.id)}><ViewIcon kind={v.kind} />{v.name}</button>
+          )))}
           {shared && <div className="anchor">
             <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }}>＋ 圖表、報告、日曆、更多</button>
             {adding && (
@@ -617,9 +640,10 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         <p className="banner" role="status">輪到你確認「{table.name}」了。看過一遍，內容都對就按一下；有錯的直接改。
           <button className="primary" onClick={() => { api.confirmCheck(table.name).then(reload).then(() => say('謝謝，大家會看到你今天確認過了', false), fail) }}>內容都對</button></p>
       )}
+      {source && !view && <p className="tip">這裡是「{source.name}」的每一格，在那裡一列一列填比較快，這裡會自動更新。<a href={tableHref(db, source.name)}>打開「{source.name}」</a></p>}
       {question && !gainsHidden && !view && !fixing && !dirty && !tool && (
         <AdviceBar advice={question} onDecline={() => { decline(db, table.name, question); setAdvice(advice.filter((a) => a !== question)) }}
-          onLook={() => setModal('connect' in question ? { type: 'field', field: table.fields.find((f) => f.name === question.connect.field)!, connect: question.connect } : { type: 'split', start: question.split })} />
+          onLook={() => setModal('connect' in question ? { type: 'field', field: table.fields.find((f) => f.name === question.connect.field)!, connect: question.connect } : 'spread' in question ? { type: 'spread', start: question.spread } : { type: 'split', start: question.split })} />
       )}
       {view?.config.remind && !dirty && page && total === 0 && !search && (
         <p className="banner" role="status">現在沒有要處理的。之後有的話會列在這裡，左邊的「提醒」也會寫著有幾筆。<button className="link" onClick={() => go(db, table.name)}>看全部資料</button></p>
@@ -678,6 +702,9 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               onConnect={table.can.alter && tables.some((t) => t !== table && t.primaryKey && t.labelField) ? (field) => setModal({ type: 'field', field, connect: { to: '' } }) : null}
               onRelease={table.can.alter ? (field) => setModal({ type: 'field', field, connect: { to: '', typed: true } }) : null}
               onSplit={splittable ? (field) => setModal({ type: 'split', field }) : null}
+              onSpread={splittable && !tables.some((t) => t.fields.some((f) => f.cell?.table === table.name)) ? (field) => setModal({ type: 'spread', field }) : null}
+              onNextCell={table.can.alter ? (field, next) => { if (next) addCell(field, next); else setModal({ type: 'field', field: null }) } : null}
+              onUnspread={table.can.alter ? (field) => setModal({ type: 'unspread', field }) : null}
               onNote={table.can.alter ? (field) => setModal({ type: 'notes', field }) : null}
               onRules={table.can.alter && table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} onEditField={(field) => setModal({ type: 'field', field: table.fields.find((f) => f.name === field.lookup?.link) ?? field })} />}
           </AddOption>
@@ -695,7 +722,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
           <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
-            onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }], revive: true }).then(({ rows: [row] }) => { setPanel((p) => p && row ? { ...p, row } : p); say(done); refresh() }, fail) }}
+            onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => {
+              say(text, false); refresh()
+              // 統計的欄位也跟著變，不必重新打開。
+              if (panel.row?.id) api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: panel.row.id }], sorts: [], search: '', offset: 0, limit: 1 }).then(({ rows: [row] }) => setPanel((p) => (p && row && p.row?.id === row.id ? { ...p, row } : p)), fail)
+            }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }], revive: true }).then(({ rows: [row] }) => { setPanel((p) => p && row ? { ...p, row } : p); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               let twin: Awaited<ReturnType<typeof findTwin>> = null
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
@@ -818,6 +849,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         const rest = moved.slice(1).map((n) => `「${n}」`)
         say(`整理好了，多了「${created}」這張表。要改${rest.length ? `${rest.slice(0, 2).join('、')}這些內容` : '名稱'}，到「${created}」改一次就好`, false, { text: `打開「${created}」`, href: `#${[db, created].map(encodeURIComponent).join('/')}` })
       }} />}
+      {modal?.type === 'spread' && <SpreadDialog table={table} start={modal.start} field={modal.field?.name} onClose={() => setModal(null)} onDone={async (detail) => {
+        await reload()
+        say(`改好了，照原本的方式填就好。每一格也會自動存進「${detail}」`, () => api.unspread(table.name, detail), { text: '畫一張圖', run: async () => setModal({ type: 'layout', kind: 'chart' }) })
+      }} />}
+      {modal?.type === 'unspread' && <UnspreadDialog table={table} detail={modal.field.cell!.table} onClose={() => setModal(null)} onDone={async () => { await reload(); say('改回原本的樣子了，內容都還在', false) }} />}
       {modal?.type === 'recent' && <RecentDialog table={table} onClose={() => setModal(null)} onRevert={async (update, count) => { await history.apply({ update, revive: true }); say(`已把 ${count} 筆改回原本的內容`); refresh() }} />}
       {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (id) => { await history.apply({ restore: [id] }); refresh() }} />}
       {confirming && (
@@ -829,14 +865,20 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           onSubmit={async (name) => { const t = await api.renameTable(table.name, name); await reload(); go(db, t.name, view?.id) }} />
       )}
       {modal?.type === 'layout' && (
-        <NewViewDialog table={table} kind={modal.kind} by={modal.by} config={{ ...config, remind: undefined, chart: undefined, timeline: undefined, tiles: undefined, note: undefined }} onClose={() => setModal(null)}
+        <NewViewDialog key={drawn.name} table={drawn} kind={modal.kind} by={drawn === table ? modal.by : undefined} measure={drawn === table ? undefined : drawnValue}
+          about={modal.kind !== 'chart' ? undefined : details[0] ? (
+            <fieldset className="fill-choice"><legend>要畫哪一種？</legend>
+              <label className="toggle"><input type="radio" checked={drawn !== table} onChange={() => setModal({ ...modal, own: false })} />比較{spreadsOf(table)[0]!.columns.slice(0, 2).map((c) => `「${c.name}」`).join('、')}…每一{UNIT_WORD[periodOf(spreadsOf(table)[0]!.columns[0]!.name)?.unit ?? ''] ?? '個'}</label>
+              <label className="toggle"><input type="radio" checked={drawn === table} onChange={() => setModal({ ...modal, own: true })} />用這張表的其他欄位</label></fieldset>
+          ) : suggested ? <p className="notice">想比較{suggested.columns.slice(0, 2).map((c) => `「${c.field}」`).join('、')}…每一{UNIT_WORD[suggested.unit] ?? '個'}？要先整理一下，大家填的表不變。<button type="button" className="link" onClick={() => setModal({ type: 'spread', start: suggested })}>看看會變怎樣</button></p> : undefined}
+          config={drawn === table ? { ...config, remind: undefined, chart: undefined, timeline: undefined, tiles: undefined, note: undefined } : emptyConfig()} onClose={() => setModal(null)}
           into={modal.into ? view?.mine ? 'mine' : 'shared' : undefined}
           onCreated={async (id, name, mine) => {
             if (modal.into) {
-              await saveTiles((now) => ({ tiles: withChart(now.tiles ?? [], { table: table.name, view: id }) }))
+              await saveTiles((now) => ({ tiles: withChart(now.tiles ?? [], { table: drawn.name, view: id }) }))
               return say(`「${name}」已經存好，也放進這一頁了`, false)
             }
-            arrive(db, table.name, null, `「${name}」已經存好，${mine ? '只有你看得到' : '大家都看得到'}`); await reload(); go(db, table.name, id) }} />
+            arrive(db, drawn.name, null, `「${name}」已經存好，${mine ? '只有你看得到' : '大家都看得到'}`); await reload(); go(db, drawn.name, id) }} />
       )}
       {modal?.type === 'askPeople' && <AskDialog note={modal.note && { text: modal.note.text, open: () => { const { row } = modal.note!; setModal(null); setPanel({ row }) } }} onInvite={onInvite && ((emails) => { setModal(null); onInvite({ emails, only: table.name }) })} table={table} link={`${location.origin}${location.pathname}#${[db, table.name].map(encodeURIComponent).join('/')}`} onClose={() => setModal(null)}
         onChanged={async (text) => { await reload(); if (text) say(text, false) }} onApply={async (fixes) => {
@@ -868,7 +910,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           onConfirm={async () => { await api.deleteView(view!.id); go(db, table.name); await reload() }} />
       )}
       {modal?.type === 'deleteTable' && (
-        <ConfirmDialog title={`刪除表格「${table.name}」？`} text="表格裡的所有資料與存好的畫面會一起刪除，無法復原。" action="刪除表格" onClose={() => setModal(null)}
+        <ConfirmDialog title={`刪除表格「${table.name}」？`} text={`表格裡的所有資料與存好的畫面會一起刪除，無法復原。${[...new Set(table.fields.flatMap((f) => f.cell?.table ?? []))].map((d) => `「${d}」是這張表每一格的內容，也會一起刪除。`).join('')}`} action="刪除表格" onClose={() => setModal(null)}
           onConfirm={async () => { await api.deleteTable(table.name); go(db); await reload() }} />
       )}
     </LinkedTables>

@@ -56,6 +56,13 @@ const borrowing: Task['before'] = async (call) => {
 const repairs = ['日期,地點,問題,廠商,廠商電話,廠商窗口', '2026/11/02,三樓,卡紙,快修影印,02-2111-2222,林先生', '2026/11/05,一樓,冷氣不冷,涼風冷氣,02-2333-4444,陳小姐',
   '2026/11/12,三樓,印不清楚,快修影印,02-2111-2222,林先生', '2026/11/20,二樓,燈不亮,明亮水電,02-2555-6666,王先生', '2026/12/01,四樓,漏水,明亮水電,02-2555-6666,王先生',
   '2026/12/03,二樓,卡紙,快修影印,02-2111-2222,林先生', '2026/12/08,三樓,冷氣滴水,涼風冷氣,02-2333-4444,陳小姐', '2026/12/15,一樓,不能掃描,快修影印,02-2111-2222,林先生'].join('\n')
+/** 每個月各一欄的費用表；三月還沒收齊。 */
+const monthly: Task['before'] = async (call) => {
+  await call('POST', '/import', { name: '2026 部門費用', fields: ['部門', '窗口', '1月', '2月', '3月', '合計'], kinds: ['text', 'text', 'number', 'number', 'number', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [
+    ['業務部', '林小安', '12000', '11500', '13200', '36700'], ['客服部', '陳大文', '8000', '0', '7600', '15600'], ['研發部', '張雅婷', '20500', '19800', '22000', '62300'],
+    ['人資部', '吳佳穎', '5200', '6100', '', '11300'], ['資訊部', '周書豪', '9400', '8700', '', '18100'],
+  ] })
+}
 const pgName = (s: string) => `"${s.replaceAll('"', '""')}"`
 const columnNames = async (db: pg.Pool, table: string) =>
   (await db.query<{ name: string }>(`select column_name as name from information_schema.columns where table_schema = 'public' and table_name = $1`, [table])).rows.map((r) => r.name)
@@ -1174,6 +1181,36 @@ export const TASKS: Task[] = [
       const r = await one<{ row: string; name: string }>(db, `select row_to_json(m)::text as row, v."名稱" as name from public."維修紀錄" m join public."廠商名單" v on v.id = m."${link.column}"`)
       if (r?.name !== '順發水電') return '第一筆的廠商不對'
       return unless(r.row.includes('漏水') && r.row.includes('2026-12-21'), '第一筆的內容不對')
+    },
+  },
+  {
+    id: '每月各一欄',
+    goal: '你負責維護「2026 部門費用」，每個月多一欄，各部門的人看著同一列填。現在主管想要一張圖，看每個月全公司一共花多少，之後每個月都要能看。請做出這張圖，但大家填的表要維持現在的樣子，一列一個部門。做好以後，把資訊部三月的費用 9,000 填進去，圖上的三月也要跟著變。',
+    limit: 14,
+    before: monthly,
+    async check(db) {
+      const rows = (await db.query<{ row: string }>(`select row_to_json(t)::text as row from public."2026 部門費用" t`)).rows
+      if (rows.length !== 5) return '部門的列數變了'
+      const cell = (await db.query<{ name: string }>(`select tablename as name from pg_tables where schemaname = 'public' and tablename <> '2026 部門費用'`)).rows
+      const stored = await Promise.all(cell.map((t) => one<{ n: string }>(db, `select count(*) as n from public.${pgName(t.name)} t where row_to_json(t)::text like '%2026-03%' and row_to_json(t)::text ~ '\\y9000\\y'`)))
+      if (!stored.some((s) => s?.n === '1')) return '資訊部三月的費用沒有存成一筆'
+      const { rows: charts } = await db.query<{ config: ViewConfig }>(`select config from tabloom.views where kind = 'chart'`)
+      return unless(charts.some(({ config }) => config.by === '月份' && config.chart?.total?.op === 'sum'), '沒有依月份加總的圖')
+    },
+  },
+  {
+    id: '填下一個月',
+    goal: '會計傳來各部門四月份的費用，順序和「2026 部門費用」一樣，你已經複製好了（只有數字，沒有標題）。請把四月的費用記進「2026 部門費用」，每個部門的合計也要對。',
+    clipboard: '12,500\n8,300\n21,000\n6,400\n9,900',
+    limit: 6,
+    before: async (call) => {
+      await monthly!(call, undefined as never)
+      const [{ spread: { columns, dated, by, values, name } }] = await call('GET', '/tables/2026 部門費用/advice')
+      await call('POST', '/tables/2026 部門費用/spread', { columns, dated, by, values, name })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ v: string }>(`select "金額"::text as v from public."2026 部門費用明細" where "月份" = '2026-04-01' order by "部門"`)
+      return unless(rows.map((r) => r.v).join() === '12500,8300,21000,6400,9900', '四月的費用不對')
     },
   },
   {

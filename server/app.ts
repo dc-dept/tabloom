@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
-import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
+import { canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields, type Proposal } from '../shared/types.ts'
+import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, Spread, SameAs, ViewKind } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -28,6 +28,7 @@ import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
 import { previewSplit, splitTable, suggestSplits } from './split.ts'
+import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
@@ -622,7 +623,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: newField } },
     (req) => alter(req, (mine) => { own(req, mine); if (req.body.linkTable !== undefined) mine.table(req.body.linkTable) }, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
 
-  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name }, ['op']), 10), minItems: 1 } }, ['first', 'steps'])
+  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name }, ['op']), 50), minItems: 1 } }, ['first', 'steps'])
   app.post<{ Params: TableParams; Body: Formula }>('/api/databases/:db/tables/:table/formulas/preview', { schema: { body: formula } }, async (req) => {
     const { target, cat } = await load(req)
     return previewFormula(target, cat, cat.table(req.params.table), req.body)
@@ -729,6 +730,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const table = cat.table(req.params.table)
     if (!table.can.alter || !table.primaryKey || table.limit) return []
     const connect = await suggestConnect(target, cat, table)
+    const spread = !connect && access !== 'view' && access !== 'edit' ? await suggestSpread(target, cat, table) : null
+    if (spread) return [{ spread }]
     const [split] = access === 'view' || access === 'edit' ? [] : await suggestSplits(target, cat, [table])
     return [...(connect ? [{ connect }] : []), ...(split ? [{ split }] : [])]
   })
@@ -754,6 +757,35 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const created = await splitTable(tx, cat, cat.table(req.params.table), req.body, req.body.name, req.body.acceptLoss ?? 0)
       return { result: { name: created }, name: created }
     }))
+
+  // ---- 把攤開的欄位改成一格存一筆 ----
+
+  app.post<{ Params: TableParams; Body: { fields: string[] } }>('/api/databases/:db/tables/:table/spread/suggest', { schema: { body: object({ fields: { ...list(name, 200), minItems: 2 } }, ['fields']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return proposeSpread(target, cat, own(req, cat), req.body.fields)
+  })
+
+  const spread = {
+    columns: { ...list(object({ field: name, at: name, measure: { type: 'string', maxLength: 200 } }, ['field', 'at', 'measure']), 200), minItems: 2 }, dated: { type: 'boolean' }, by: name,
+    values: { ...list(object({ measure: { type: 'string', maxLength: 200 }, value: name }, ['measure', 'value']), 20), minItems: 1 },
+  }
+  app.post<{ Params: TableParams; Body: Spread }>('/api/databases/:db/tables/:table/spread/preview', { schema: { body: object(spread, ['columns', 'dated', 'by', 'values']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return previewSpread(target, cat, own(req, cat), req.body)
+  })
+
+  // 和拆成另一張表一樣，看得到原本那張表的人才看得到明細。
+  app.post<{ Params: TableParams; Body: Spread & { name: string } }>('/api/databases/:db/tables/:table/spread', { schema: { body: object({ ...spread, name }, ['columns', 'dated', 'by', 'values', 'name']) } },
+    (req) => create(req, (mine) => { const table = own(req, mine); for (const c of req.body.columns) mine.field(table, c.field) }, async (tx, cat) => {
+      const created = await spreadTable(tx, cat, cat.table(req.params.table), req.body, req.body.name)
+      return { result: { name: created }, name: created }
+    }))
+
+  app.post<{ Params: TableParams; Body: { detail: string; name: string; at: string; value: string } }>('/api/databases/:db/tables/:table/cells', { schema: { body: object({ detail: name, name, at: name, value: name }, ['detail', 'name', 'at', 'value']) } },
+    (req) => alter(req, (mine) => { own(req, mine); mine.table(req.body.detail) }, async (_, cat) => ({ name: await addCell(cat, cat.table(req.params.table), req.body) })))
+
+  app.post<{ Params: TableParams; Body: { detail: string } }>('/api/databases/:db/tables/:table/unspread', { schema: { body: object({ detail: name }, ['detail']) } },
+    (req) => alter(req, (mine) => { own(req, mine); mine.table(req.body.detail) }, async (tx, cat) => { await unspread(tx, cat, cat.table(req.params.table), req.body.detail); return {} }))
 
   // ---- 避免重複與撞期 ----
 

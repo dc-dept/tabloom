@@ -6,7 +6,7 @@ import { updateRows } from './changes.ts'
 import { quote } from './db.ts'
 import type { Entry } from './history.ts'
 import { UserError } from './errors.ts'
-import { labelOf, valueExpr } from './rows.ts'
+import { labelOf, saveCells, valueExpr } from './rows.ts'
 import { addField, createTable } from './schema.ts'
 
 export interface ImportRequest {
@@ -172,22 +172,24 @@ async function insertAll(tx: pg.PoolClient, cat: Catalog, table: Table, fields: 
   if (!at.length) return []
   // 連到好幾筆的內容要等資料有編號之後才能寫入。
   const linked = fields.flatMap((f, i) => (f.via ? [{ via: f.via, column: columns[i]!, type: cat.field(cat.table(f.linkTable!), cat.table(f.linkTable!).primaryKey!).pgType }] : []))
-  if (linked.length) {
-    columns = columns.filter((_, i) => !fields[i]!.via)
-    fields = fields.filter((f) => !f.via)
+  const cells = fields.flatMap((f, i) => (f.cell ? [{ name: f.name, column: columns[i]!, checkbox: f.kind === 'checkbox' }] : []))
+  if (linked.length || cells.length) {
+    columns = columns.filter((_, i) => !fields[i]!.via && !fields[i]!.cell)
+    fields = fields.filter((f) => !f.via && !f.cell)
     if (!fields.length) throw new UserError('請至少再放進一個其他的欄位。')
   }
   const { rows } = await tx.query<{ id: string }>(
     `insert into ${cat.ref(table)} (${fields.map((f) => quote(f.name)).join(', ')})
      select ${fields.map((f, i) => cast(f, `u.c${i}`)).join(', ')}
        from unnest(${fields.map((_, i) => `$${i + 1}::text[]`).join(', ')}) with ordinality as u(${fields.map((_, i) => `c${i}`).join(', ')}, n)
-      order by u.n ${table.primaryKey && (linked.length || at.length <= MAX_CHANGES) ? `returning ${quote(table.primaryKey)}::text as id` : ''}`,
+      order by u.n ${table.primaryKey && (linked.length || cells.length || at.length <= MAX_CHANGES) ? `returning ${quote(table.primaryKey)}::text as id` : ''}`,
     columns.map((col) => at.map((i) => col[i] ?? null)))
   for (const { via, column, type } of linked) {
     const pairs = at.flatMap((i, n) => splitMulti(column[i] ?? null).map((to) => [rows[n]!.id, to] as const))
     await tx.query(`insert into ${cat.ref(via.table)} (${quote(via.from)}, ${quote(via.to)}) select * from unnest($1::text[]::${cat.field(table, table.primaryKey!).pgType}[], $2::text[]::${type}[])`,
       [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
   }
+  if (cells.length) await saveCells(tx, cat, table, at.map((i, n) => ({ id: rows[n]!.id, values: Object.fromEntries(cells.map((c) => [c.name, c.checkbox ? c.column[i] === 'true' : c.column[i] ?? null])) })))
   return rows.length && rows.length <= MAX_CHANGES ? rows.map((r) => r.id) : null
 }
 
