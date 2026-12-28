@@ -818,6 +818,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .tally-sides { display: grid; gap: 8px; padding: 0; list-style: none; }
 .tally-sides li { display: grid; grid-template-columns: 5.5em 5em auto minmax(0, 200px); justify-content: start; align-items: center; gap: 10px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 9px; }
 .tally fieldset { display: grid; gap: 6px; }
+.tally legend { float: left; font-weight: 600; }
 .paste-foot { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 11px 18px; border-top: 1px solid var(--line); background: var(--bg); }
 .paste-foot .hint { flex: 1; min-width: 180px; }
 .paste-map summary { color: inherit; }

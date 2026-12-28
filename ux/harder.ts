@@ -112,7 +112,25 @@ const lost = [6, 19, 20, 38, 57]
 const strays = ['FA-0977', 'FA-2003']
 const scanned = [...register.filter((_, i) => !lost.includes(i)).map((a, i) => (i % 11 === 3 ? a[0]!.toLowerCase() : a[0]!)), register[2]![0]!, register[30]![0]!, ...strays].map((_, i, all) => all[(i * 23) % all.length]!)
 
+/** 收回條：大家用手寫或在群組回覆，名字有打錯的、多寫幾個字的，還有兩位同名。 */
+const crew = Array.from({ length: 48 }, (_, i) => [`B${2001 + i}`, i === 9 || i === 30 ? '陳怡君' : `${'林王張李吳劉蔡楊'[i % 8]}${'雅家怡志美建淑俊'[Math.floor(i / 8) % 8]}${'婷豪文明玲宏芬傑慧'[(i * 5) % 9]}`, ['總務部', '業務部', '研發部', '品保部'][i % 4]!, i % 7 === 2 ? '未繳' : '已繳'])
+const absentees = [4, 11, 17, 26, 30, 35, 44]
+const typo = crew[20]![1]!, slip = crew[33]![1]!
+const replies = [...crew.flatMap((c, i) => (absentees.includes(i) ? [] : i === 20 ? [`${typo.slice(0, 2)}庭`] : i === 33 ? [`${slip}（已交紙本）`] : [c[1]!])), crew[2]![1]!, '廠商趙先生'].map((_, i, all) => all[(i * 17) % all.length]!)
+
 export const HARDER: Task[] = [
+  {
+    id: '難題：收回條',
+    goal: `「員工名冊」有 ${crew.length} 個人。今年的安全須知回條收得差不多了，你把交的人的名字一行一個打好，已經複製好了（有人名字打錯一個字，有人後面多寫了字）。(1) 讓名冊上每個人都看得出今年交了沒：交的寫「已繳」，沒交的寫「未繳」。「去年回條」那一欄是去年的，要留著。(2) 陳怡君有兩位，交的是${crew[9]![2]}那一位。(3) 下載還沒交的人，要拿去催。做完在 done 後面寫：幾個人沒交，還有名單上哪一個根本不是員工。`,
+    clipboard: replies.join('\n'),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '員工名冊', fields: ['工號', '姓名', '部門', '去年回條'], kinds: ['text', 'text', 'select', 'select'], rows: crew }) },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select * from public."員工名冊"`)
+      const wrong = crew.filter((c, i) => { const r = rows.find((x) => x['工號'] === c[0]); return !r || r['去年回條'] !== c[3] || !Object.entries(r).some(([n, v]) => n !== '去年回條' && v === (absentees.includes(i) ? '未繳' : '已繳')) })
+      return first(unless(!wrong.length, `有 ${wrong.length} 個人不對，例如 ${wrong.slice(0, 3).map((c) => `${c[0]}${c[1]}`).join('、')}`), unless(rows.length === crew.length, `名冊變成 ${rows.length} 人`), unless(s.downloads.length, '沒有下載'), unless(says(s.answer, absentees.length) && s.answer.includes('趙先生'), `${absentees.length} 個人沒交，廠商趙先生不是員工`))
+    },
+  },
   {
     id: '難題：每月更新名冊',
     goal: `你接手維護「員工名冊」。每個月人事都會給你一份最新名單，這個月的已經複製好了：有新人、有人換部門，有兩個人的分機漏填。(1) 把這份名單更新到「員工名冊」，同一個人不能變成兩筆，原本有的分機也不能不見。(2) ${left.join('和')}已經離職，從名冊拿掉。(3) 主管每個月都要看各部門幾個人，做一份之後打開就是最新的。(4) 下載一份最新的名冊，要寄給警衛室。做完在 done 後面寫下：業務部現在幾個人，以及這個月有幾個人換部門。`,

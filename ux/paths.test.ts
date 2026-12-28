@@ -3062,6 +3062,34 @@ test('手機卡片勾選好幾筆，一次改兩欄，再看還有哪些沒做',
   }
 })
 
+test('收回條：打錯一個字、多寫幾個字、同名的，問過才算', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：收回條')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '員工名冊' }).first().click()
+    await page.getByRole('button', { name: '貼上資料' }).first().click()
+    await page.getByLabel('你貼的內容').fill(task.clipboard!)
+    await page.getByRole('button', { name: /^核對/ }).waitFor()
+    const tally = page.getByRole('region', { name: '對照名單' }), unsure = tally.getByRole('group')
+    await tally.getByText('1 個不在這張表').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-reply.png` })
+    expect(await unsure.getByRole('checkbox').count()).toBe(4)
+    await unsure.getByRole('checkbox', { name: /陳怡君.*業務部/ }).check()
+    for (const name of [/已交紙本/, /庭」/]) await unsure.getByRole('checkbox', { name }).check()
+    // 用的字跟著去年那一欄。
+    await tally.getByLabel('新欄位的名稱').fill('今年回條')
+    await page.getByRole('button', { name: '標記 48 筆' }).click()
+    await page.getByText('已標記 41 筆「已繳」、7 筆「未繳」').waitFor()
+    expect(await task.check(world.pool, { answer: '7 個，廠商趙先生', downloads: ['x'] } as unknown as Parameters<typeof task.check>[1])).toBeNull()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('年底盤點：貼上掃到的編號，沒掃到的也一次標好，可以復原', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   const task = HARDER.find((t) => t.id === '難題：年底盤點')!
