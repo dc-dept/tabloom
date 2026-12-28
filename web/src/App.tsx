@@ -156,7 +156,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             </div>
           )}
           {current && pasting && (
-            <PasteView db={id!} contents={current} from={pasting.from} onClose={() => setPasting(null)}
+            <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} onClose={() => setPasting(null)}
               onDone={async (name, created) => { if (created) await reload(); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
           {table && !pasting && <TableView key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} table={table} view={view} tables={current!.tables} reload={reload} onPasteData={() => startPaste(table.name)} />}
@@ -172,7 +172,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               ) : (
                 <>
                   <h1>沒有可以顯示的表格</h1>
-                  <p>帳號「{database!.username}」還沒有讀取任何表格的權限，請資料庫的管理者開放。</p>
+                  <p>{database!.access ? `管理者（${database!.manager}）還沒有開放任何表格給你，請對方設定。` : `帳號「${database!.username}」還沒有讀取任何表格的權限，請資料庫的管理者開放。`}</p>
                 </>
               )}
             </div>

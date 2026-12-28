@@ -39,16 +39,16 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     for (const m of rows) await dropRole(pool, m.username)
   }
 
-  /** 只能看的同事，用 tabloom 建立的帳號連線。 */
-  const addReader = async () => {
+  /** 受邀的同事，用 tabloom 建立的帳號連線。 */
+  const addMember = async (access: 'view' | 'edit') => {
     const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
     const headers = { host: 'localhost:3000', cookie: `tabloom_session=${token}` }
-    const res = await app.inject({ method: 'POST', url: `/api/databases/${d!.id}/members`, payload: { email: 'reader@example.com', access: 'view' }, headers })
+    const res = await app.inject({ method: 'POST', url: `/api/databases/${d!.id}/members`, payload: { email: 'reader@example.com', access }, headers })
     return (await auth.acceptInvite(res.json().token, 'ux-password-2')).token
   }
 
-  const open = async (browser: Browser, { reader, phone }: { reader?: boolean; phone?: boolean } = {}): Promise<Page> => {
-    const session = reader ? await addReader() : token
+  const open = async (browser: Browser, { as, phone }: { as?: 'view' | 'edit'; phone?: boolean } = {}): Promise<Page> => {
+    const session = as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
       ...(phone ? { ...devices['iPhone 13'], defaultBrowserType: undefined } : { viewport: { width: 1200, height: 760 } }),

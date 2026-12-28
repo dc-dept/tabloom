@@ -17,8 +17,8 @@ const writable = (t: Table) => t.can.insert && t.can.update
 interface Data { head: string[] | null; rows: string[][]; tables: TableMatch[] }
 
 /** 貼上任何內容：建議放進哪張表、比對已有的資料，確認後才寫入。 */
-export function PasteView({ db, contents, from, onClose, onDone, reload }: {
-  db: string; contents: DatabaseContents; from: string | null; onClose: () => void
+export function PasteView({ db, manager, contents, from, onClose, onDone, reload }: {
+  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; onClose: () => void
   onDone: (table: string, created: boolean) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
@@ -73,7 +73,17 @@ export function PasteView({ db, contents, from, onClose, onDone, reload }: {
             <Destination data={data} contents={contents} target={target} onPick={setTarget} />
             {table ? <Compare key={`${table.name} ${text} ${data.head !== null}`} db={db} table={table} data={data} onClose={onClose} onDone={onDone} reload={reload} />
               : contents.canCreateTables ? <Create key={`${text} ${data.head !== null}`} data={data} onClose={onClose} onDone={(name) => { arrive(db, name, null, `已建立「${name}」，放入 ${data.rows.length.toLocaleString()} 筆`); return onDone(name, true) }} />
-                : <Foot onClose={onClose} message="請選擇一張表。" />}
+                : (
+                  <>
+                    <div className="paste-scroll">
+                      <div className="notice warn" role="status">
+                        <strong>這份資料需要一張新表，但你不能建立新表。</strong>
+                        {manager ? `請把這份內容傳給管理者（${manager}），請對方按「＋ 貼上資料」建立新表。建好後你就看得到。` : '你的資料庫帳號沒有建立表格的權限，請資料庫管理者開放。'}
+                      </div>
+                    </div>
+                    <Foot onClose={onClose} message="也可以在上面改選現有的表。" />
+                  </>
+                )}
           </div>
         ) : (
           <div className="paste-result">
