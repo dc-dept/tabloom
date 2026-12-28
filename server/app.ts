@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import type { CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import type { Access, CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, Shared, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
@@ -29,6 +29,7 @@ const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxIte
 const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'link'] }
 const filters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
+const access = { type: 'string', enum: ['view', 'edit'] }
 const match = { type: 'string', enum: ['all', 'any'] }
 const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
@@ -169,7 +170,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.patch<Params & { Body: { name: string } }>('/api/databases/:db', { schema: { body: object({ name }, ['name']) } },
     async (req) => { await databases.rename(req.params.db, req.me!.id, req.body.name); return {} })
 
-  app.delete<Params>('/api/databases/:db', async (req) => { await databases.remove(req.params.db, req.me!.id); return {} })
+  app.delete<Params>('/api/databases/:db', async (req) => ({ leftover: await databases.remove(req.params.db, req.me!.id) }))
 
   app.put<Params & { Body: Credentials }>('/api/databases/:db/credentials',
     { schema: { body: object(credentials, ['username', 'password']) } },
@@ -177,11 +178,21 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get<Params>('/api/databases/:db/members', async (req) => databases.members(req.params.db, req.me!.id))
 
-  app.post<Params & { Body: { email: string } }>('/api/databases/:db/members', { schema: { body: object({ email: name }, ['email']) } },
-    async (req) => { await databases.addMember(req.params.db, req.me!.id, req.body.email); return {} })
+  app.post<Params & { Body: { email: string; access?: Access } }>('/api/databases/:db/members',
+    { schema: { body: object({ email: name, access }, ['email']) } },
+    async (req): Promise<Shared> => {
+      // 先確認是管理者，才查詢或建立對方的帳號。
+      await databases.requireOwner(req.params.db, req.me!.id)
+      const { token, ...member } = await auth.colleague(req.body.email, req.me!.admin)
+      return { token, unshared: await databases.share(req.params.db, req.me!.id, member, req.body.access ?? null) }
+    })
+
+  app.patch<{ Params: DatabaseParams & { user: string }; Body: { access: Access } }>('/api/databases/:db/members/:user',
+    { schema: { params: object({ db: id, user: id }, ['db', 'user']), body: object({ access }, ['access']) } },
+    async (req): Promise<Shared> => ({ token: null, unshared: await databases.setAccess(req.params.db, req.me!.id, req.params.user, req.body.access) }))
 
   app.delete<{ Params: DatabaseParams & { user: string } }>('/api/databases/:db/members/:user',
-    async (req) => { await databases.removeMember(req.params.db, req.me!.id, req.params.user); return {} })
+    async (req) => ({ leftover: await databases.removeMember(req.params.db, req.me!.id, req.params.user) }))
 
   // ---- 表格 ----
 

@@ -88,6 +88,26 @@ export class Auth {
     return token
   }
 
+  /** 找出同事的帳號；管理員可以直接邀請還沒有帳號的人，這時會附上設定連結。 */
+  async colleague(rawEmail: string, admin: boolean): Promise<{ id: string; email: string; token: string | null }> {
+    const email = normalizeEmail(rawEmail)
+    const find = async () => (await this.#db.query<{ id: string; active: boolean; pending: boolean }>(
+      `select id::text, active, exists (select from tabloom.invites i where i.email = u.email) as pending
+         from tabloom.users u where email = $1`, [email])).rows[0]
+    let user = await find()
+    if (user && !user.active) throw new UserError('這個帳號已經停用，請先請管理員啟用。', 409)
+    if (!user && !admin) throw new UserError('這個 email 還沒有 tabloom 帳號，請先請管理員邀請。', 404)
+    if (!user) {
+      // 先放一組沒有人知道的密碼，對方用連結設定後才能登入。
+      await this.#db.query(
+        `insert into tabloom.users (email, admin, password_hash)
+         values ($1, coalesce((select admin from tabloom.invites where email = $1), false), $2) on conflict (email) do nothing`,
+        [email, await hashPassword(newToken())])
+      user = { ...(await find())!, pending: true }
+    }
+    return { id: user.id, email, token: admin && user.pending ? await this.invite(email, false) : null }
+  }
+
   async inviteEmail(token: string) {
     const { rows: [invite] } = await this.#db.query<{ email: string }>(
       'select email from tabloom.invites where token_hash = $1 and expires_at > now()', [hashToken(token)])

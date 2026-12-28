@@ -1,8 +1,8 @@
 import type pg from 'pg'
-import type { Database, Member, SslMode } from '../shared/types.ts'
+import type { Access, Database, Members, SslMode } from '../shared/types.ts'
 import { createPool, type Db } from './db.ts'
 import { explainConnectError, UserError } from './errors.ts'
-import { normalizeEmail } from './auth.ts'
+import { canCreateRoles, changeAccess, createRole, dropRole } from './roles.ts'
 import { Secrets } from './secrets.ts'
 
 export interface Target { host: string; port: number; database: string; schema: string; ssl: SslMode }
@@ -12,7 +12,7 @@ interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_e
 
 const SELECT = `
   select d.id::text, d.name, d.host, d.port, d.database, d.schema_name as schema, d.ssl,
-         d.owner_id = m.user_id as owner, m.username, m.password_encrypted
+         d.owner_id = m.user_id as owner, m.username, m.access, m.password_encrypted
     from tabloom.databases d join tabloom.members m on m.database_id = d.id`
 
 const publicFields = ({ password_encrypted: _, ...d }: MemberRow): Database => d
@@ -89,6 +89,10 @@ export class Databases {
     return row
   }
 
+  async requireOwner(id: string, userId: string) {
+    await this.#owned(id, userId)
+  }
+
   async connect(id: string, userId: string): Promise<{ pool: pg.Pool; schema: string }> {
     const row = await this.#get(id, userId)
     if (row.username === null || !row.password_encrypted) throw new UserError('請先設定你在這個資料庫的帳號與密碼。', 409)
@@ -116,8 +120,38 @@ export class Databases {
   }
 
   async setCredentials(id: string, userId: string, credentials: Credentials) {
-    await this.#test(await this.#get(id, userId), credentials)
+    const row = await this.#get(id, userId)
+    if (row.access) throw new UserError('你的資料庫帳號由管理者設定，不能自行更換。', 409)
+    await this.#test(row, credentials)
     await this.#save(id, userId, credentials)
+    if (!row.owner) return
+    // 之後的表格會由新帳號建立，要重新授權，成員才看得到。
+    const { pool, schema } = await this.connect(id, userId)
+    const failed: string[] = []
+    for (const m of await this.#managed(id)) {
+      await changeAccess(pool, schema, m.username, m.access).catch(() => failed.push(m.email))
+    }
+    if (failed.length) throw new UserError(`帳號已經更換，但新帳號無法更新這些成員的權限：${failed.join('、')}。`, 409)
+  }
+
+  async #managed(id: string) {
+    const { rows } = await this.#db.query<{ userId: string; email: string; username: string; access: Access }>(
+      `select m.user_id::text as "userId", u.email, m.username, m.access
+         from tabloom.members m join tabloom.users u on u.id = m.user_id
+        where m.database_id = $1 and m.access is not null and m.username is not null`, [id])
+    return rows
+  }
+
+  /** 刪除 tabloom 建立的帳號；刪不掉的回傳名稱，不影響成員已經被移除。 */
+  async #dropRoles(id: string, ownerId: string, roles: string[]): Promise<string[]> {
+    const left: string[] = []
+    if (!roles.length) return left
+    const { pool } = await this.connect(id, ownerId).catch(() => ({ pool: null }))
+    for (const role of roles) {
+      if (pool) await dropRole(pool, role).catch(() => left.push(role))
+      else left.push(role)
+    }
+    return left
   }
 
   async #save(id: string, userId: string, { username, password }: Credentials) {
@@ -133,36 +167,87 @@ export class Databases {
     await this.#db.query('update tabloom.databases set name = $2 where id = $1', [id, name.trim()])
   }
 
-  /** 只移除 tabloom 裡的連線與檢視，不會動到資料庫本身。 */
-  async remove(id: string, userId: string) {
+  /** 移除連線與檢視，以及 tabloom 替成員建立的帳號；不會動到資料。回傳刪不掉的帳號。 */
+  async remove(id: string, userId: string): Promise<string[]> {
     const { owner } = await this.#get(id, userId)
-    if (owner) await this.#db.query('delete from tabloom.databases where id = $1', [id])
-    else await this.#db.query('delete from tabloom.members where database_id = $1 and user_id = $2', [id, userId])
-    for (const key of this.#pools.keys()) if (owner ? key.startsWith(`${id}/`) : key === `${id}/${userId}`) this.#forget(key)
+    if (!owner) return this.#removeMember(id, userId)
+    const left = await this.#dropRoles(id, userId, (await this.#managed(id)).map((m) => m.username))
+    await this.#db.query('delete from tabloom.databases where id = $1', [id])
+    for (const key of this.#pools.keys()) if (key.startsWith(`${id}/`)) this.#forget(key)
+    return left
   }
 
-  async members(id: string, userId: string): Promise<Member[]> {
+  async members(id: string, userId: string): Promise<Members> {
     await this.#owned(id, userId)
-    const { rows } = await this.#db.query<Member>(
-      `select u.id::text as "userId", u.email, u.id = d.owner_id as owner, m.username is not null as connected
+    const { rows } = await this.#db.query<Members['members'][number]>(
+      `select u.id::text as "userId", u.email, u.id = d.owner_id as owner, m.username is not null as connected, m.access,
+              exists (select from tabloom.invites i where i.email = u.email) as pending
          from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id
         where d.id = $1 order by owner desc, u.email`, [id])
-    return rows
+    const { pool } = await this.connect(id, userId)
+    try {
+      return { members: rows, canCreateAccounts: await canCreateRoles(pool) }
+    } catch (e) {
+      throw explainConnectError(e) ?? e
+    }
   }
 
-  async addMember(id: string, userId: string, email: string) {
-    await this.#owned(id, userId)
-    const { rowCount } = await this.#db.query(
-      `insert into tabloom.members (database_id, user_id) select $1, id from tabloom.users where email = $2 and active
-       on conflict (database_id, user_id) do update set username = tabloom.members.username`, [id, normalizeEmail(email)])
-    if (!rowCount) throw new UserError('這個 email 還沒有 tabloom 帳號，請先請管理員邀請。', 404)
+  /** 加入成員或改變權限。access 是 null 時，對方要自己輸入 PostgreSQL 帳號。回傳沒有資格分享的表格。 */
+  async share(id: string, ownerId: string, member: { id: string; email: string }, access: Access | null): Promise<string[]> {
+    const target = await this.#owned(id, ownerId)
+    if (member.id === ownerId) throw new UserError('你是管理者，本來就可以使用全部的內容。')
+    const { rows: [current] } = await this.#db.query<{ username: string | null; access: Access | null }>(
+      'select username, access from tabloom.members where database_id = $1 and user_id = $2', [id, member.id])
+    if (!access) {
+      if (current?.access) throw new UserError('這位成員已經有 tabloom 建立的帳號。要改用自己的帳號，請先移除再重新加入。', 409)
+      await this.#db.query('insert into tabloom.members (database_id, user_id) values ($1, $2) on conflict do nothing', [id, member.id])
+      return []
+    }
+    const { pool, schema } = await this.connect(id, ownerId)
+    if (current?.access && current.username) {
+      const unshared = await changeAccess(pool, schema, current.username, access)
+      await this.#db.query('update tabloom.members set access = $3 where database_id = $1 and user_id = $2', [id, member.id, access])
+      return unshared
+    }
+    const { unshared, ...credentials } = await createRole(pool, schema, member.email, access)
+    try {
+      await this.#test(target, credentials).catch((e) => {
+        throw e instanceof UserError ? new UserError(`已經可以建立帳號，但新帳號連不上資料庫：${e.message}`, 409) : e
+      })
+      await this.#db.query(
+        `insert into tabloom.members (database_id, user_id, access) values ($1, $2, $3)
+         on conflict (database_id, user_id) do update set access = excluded.access`, [id, member.id, access])
+      await this.#save(id, member.id, credentials)
+    } catch (e) {
+      await dropRole(pool, credentials.username).catch(() => {})
+      throw e
+    }
+    return unshared
   }
 
-  async removeMember(id: string, userId: string, memberId: string) {
+  async setAccess(id: string, ownerId: string, memberId: string, access: Access): Promise<string[]> {
+    await this.#owned(id, ownerId)
+    const { rows: [member] } = await this.#db.query<{ id: string; email: string }>(
+      `select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id
+        where m.database_id = $1 and u.id = $2`, [id, memberId])
+    if (!member) throw new UserError('找不到這位成員。', 404)
+    return this.share(id, ownerId, member, access)
+  }
+
+  async removeMember(id: string, userId: string, memberId: string): Promise<string[]> {
     await this.#owned(id, userId)
     if (memberId === userId) throw new UserError('不能移除自己；不再使用時可以移除整個連線。')
-    await this.#db.query('delete from tabloom.members where database_id = $1 and user_id::text = $2', [id, memberId])
+    return this.#removeMember(id, memberId)
+  }
+
+  // 先移除成員再刪帳號：資料庫連不上時，對方也會馬上失去使用權。
+  async #removeMember(id: string, memberId: string): Promise<string[]> {
+    const { rows: [gone] } = await this.#db.query<{ username: string | null; access: Access | null; ownerId: string }>(
+      `delete from tabloom.members m using tabloom.databases d
+        where d.id = m.database_id and m.database_id = $1 and m.user_id = $2
+        returning m.username, m.access, d.owner_id::text as "ownerId"`, [id, memberId])
     this.#forget(`${id}/${memberId}`)
+    return gone?.access && gone.username ? this.#dropRoles(id, gone.ownerId, [gone.username]) : []
   }
 
   #forget(key: string) {

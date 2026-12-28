@@ -4,6 +4,7 @@ import { chromium } from 'playwright-core'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { addDemo } from '../server/demo.ts'
+import { dropRole } from '../server/roles.ts'
 
 // 每次都會清空這個資料庫，不要指向有資料的資料庫。
 const URL_ = process.env.UX_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_ux'
@@ -25,6 +26,12 @@ export async function newWorld() {
   await app.listen({ port: 0, host: '127.0.0.1' })
   const origin = `http://localhost:${(app.server.address() as AddressInfo).port}`
 
+  // 角色屬於整個伺服器，清空資料庫時不會消失。
+  const dropMembers = async () => {
+    const { rows } = await pool.query<{ username: string }>('select username from tabloom.members where access is not null')
+    for (const m of rows) await dropRole(pool, m.username)
+  }
+
   const open = async (browser: Browser, options: BrowserContextOptions = {}): Promise<Page> => {
     const context = await browser.newContext({
       viewport: { width: 1200, height: 760 }, locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'], ...options,
@@ -35,5 +42,5 @@ export async function newWorld() {
     await page.getByRole('grid').waitFor()
     return page
   }
-  return { pool, origin, open, close: async () => { await app.close(); await pool.end() } }
+  return { pool, origin, open, close: async () => { await dropMembers(); await app.close(); await pool.end() } }
 }

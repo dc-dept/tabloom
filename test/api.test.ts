@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
+import { dropRole } from '../server/roles.ts'
 
 // 測試會清空這個資料庫裡的 tabloom 與 tabloom_test schema，不要指向有資料的資料庫。
 // 帳號需要 CREATEROLE，才能測試不同角色的權限。
@@ -25,6 +26,9 @@ const signUp = async (email: string, admin = false) => cookieOf(await auth.accep
 beforeAll(async () => {
   await pool.query('drop schema if exists tabloom cascade')
   await pool.query(`create schema if not exists ${SCHEMA}`)
+  // 角色屬於整個伺服器；上次中途失敗時會留下來。
+  const { rows } = await pool.query(`select rolname from pg_roles where rolname like 'tabloom\\_amy\\_%'`)
+  for (const r of rows) await dropRole(pool, r.rolname)
   ;({ app, auth } = await start())
   owner = await signUp('owner@example.com', true)
   db = (await ok<Database>('POST', '/api/databases', target)).id
@@ -254,10 +258,78 @@ test('每位成員用自己的資料庫角色，權限由 PostgreSQL 決定', as
 
   const { rows } = await pool.query('select password_encrypted from tabloom.members where username = $1', [role])
   expect(rows[0].password_encrypted.includes('reader-pw')).toBe(false)
-  const { userId } = (await ok('GET', url('members'))).find((m: { email: string }) => m.email === 'member@example.com')
+  const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'member@example.com')
   await ok('DELETE', url('members', userId))
   expect((await send('GET', url('tables'), undefined, member)).status).toBe(404)
   await pool.query(`revoke all on all tables in schema ${SCHEMA} from ${role}; revoke all on schema ${SCHEMA} from ${role}; drop role ${role}`)
+})
+
+test('邀請同事時自動建立資料庫帳號，並限制成可以看或可以改', async () => {
+  await table('客戶', { name: '電話', kind: 'text' })
+  const row = await add('客戶', { 名稱: 'A' })
+  const roles = async () => (await pool.query(`select rolname from pg_roles where rolname like 'tabloom\\_amy\\_%'`)).rows.map((r) => r.rolname)
+
+  const { token, unshared } = await ok('POST', url('members'), { email: 'Amy@example.com', access: 'view' })
+  expect(unshared).toEqual([])
+  expect((await send('POST', '/api/login', { email: 'amy@example.com', password: 'guess' })).status).toBe(401)
+  const amy = cookieOf(await auth.acceptInvite(token, PASSWORD))
+  const can = async () => (await tables(amy)).map((t) => [t.name, t.can])
+  const readOnly = { insert: false, update: false, delete: false, alter: false }
+  expect(await can()).toEqual([['客戶', readOnly]])
+  expect((await send('POST', url('tables', '客戶', 'rows'), { values: { 名稱: 'B' } }, amy)).status).toBeGreaterThanOrEqual(400)
+  // 之後建立的表格也看得到。
+  await table('新表')
+  expect(await can()).toEqual([['客戶', readOnly], ['新表', readOnly]])
+
+  const { members, canCreateAccounts } = await ok('GET', url('members'))
+  expect(canCreateAccounts).toBe(true)
+  const { userId, ...member } = members.find((m: { email: string }) => m.email === 'amy@example.com')
+  expect(member).toEqual({ email: 'amy@example.com', owner: false, connected: true, access: 'view', pending: false })
+  expect((await send('PUT', url('credentials'), { username, password }, amy)).status).toBe(409)
+  expect((await send('PATCH', url('members', userId), { access: 'edit' }, amy)).status).toBe(403)
+
+  await ok('PATCH', url('members', userId), { access: 'edit' })
+  const editable = { insert: true, update: true, delete: true, alter: false }
+  expect(await can()).toEqual([['客戶', editable], ['新表', editable]])
+  await ok('PATCH', url('tables', '客戶', 'rows', row.id!), { values: { 電話: '02' } }, amy)
+  await ok('POST', url('tables', '新表', 'rows'), { values: { 名稱: 'B' } }, amy)
+  expect((await send('DELETE', url('tables', '新表'), undefined, amy)).status).toBe(403)
+  expect(await roles()).toHaveLength(1)
+
+  await ok('PATCH', url('members', userId), { access: 'view' })
+  expect(await can()).toEqual([['客戶', readOnly], ['新表', readOnly]])
+  // 不是由 tabloom 給的修改權限收不回來，要說清楚，不能假裝只能看。
+  await pool.query(`grant update on ${SCHEMA}."客戶" to public`)
+  expect((await send('PATCH', url('members', userId), { access: 'view' })).body.error).toContain('「客戶」')
+  await pool.query(`revoke update on ${SCHEMA}."客戶" from public`)
+
+  expect(await ok('DELETE', url('members', userId))).toEqual({ leftover: [] })
+  expect((await send('GET', url('tables'), undefined, amy)).status).toBe(404)
+  expect(await roles()).toEqual([])
+
+  // 不是系統管理員的人，不能替沒有帳號的 email 建立帳號。
+  const boss = await signUp('boss@example.com')
+  const own = await ok<Database>('POST', '/api/databases', target, boss)
+  expect((await send('POST', `/api/databases/${own.id}/members`, { email: 'nobody@example.com', access: 'view' }, boss)).status).toBe(404)
+  // 自己離開或整個連線移除時，帳號也會刪除。
+  await ok('POST', `/api/databases/${own.id}/members`, { email: 'amy@example.com', access: 'edit' }, boss)
+  expect(await roles()).toHaveLength(1)
+  expect(await ok('DELETE', `/api/databases/${own.id}`, undefined, boss)).toEqual({ leftover: [] })
+  expect(await roles()).toEqual([])
+})
+
+test('資料庫帳號不能建立角色時，說明原因並改用對方自己的帳號', async () => {
+  await table('客戶')
+  const role = 'tabloom_test_plain'
+  await pool.query(`do $$ begin create role ${role} login password 'plain-pw'; exception when duplicate_object then null; end $$;
+    grant usage on schema ${SCHEMA} to ${role}; grant select on all tables in schema ${SCHEMA} to ${role}`)
+  const { id } = await ok<Database>('POST', '/api/databases', { ...target, username: role, password: 'plain-pw' })
+  expect((await ok('GET', `/api/databases/${id}/members`)).canCreateAccounts).toBe(false)
+  await signUp('carl@example.com')
+  expect((await send('POST', `/api/databases/${id}/members`, { email: 'carl@example.com', access: 'view' })).body.error).toContain('CREATEROLE')
+  await ok('POST', `/api/databases/${id}/members`, { email: 'carl@example.com' })
+  await ok('DELETE', `/api/databases/${id}`)
+  await pool.query(`drop owned by ${role}; drop role ${role}`).catch(() => pool.query(`revoke all on all tables in schema ${SCHEMA} from ${role}; revoke all on schema ${SCHEMA} from ${role}; drop role ${role}`))
 })
 
 test('加入資料庫前先測試連線，錯誤訊息說明原因', async () => {

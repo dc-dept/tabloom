@@ -140,4 +140,15 @@ export const TASKS: Task[] = [
       return unless(v?.by === '狀態', '沒有依狀態分欄的看板') ?? unless(row?.v === '進行中', '會員系統更新不是進行中')
     },
   },
+  {
+    id: '分享給同事',
+    goal: '同事小美（mei@example.com）也需要看這些資料，但不希望她不小心改到。讓她可以使用，並拿到要傳給她的東西。',
+    limit: 5,
+    async check(db) {
+      const m = await one<{ access: string; reads: boolean; writes: boolean }>(db, `select m.access, has_table_privilege(m.username, 'public."客戶"', 'select') as reads,
+          has_table_privilege(m.username, 'public."客戶"', 'insert, update, delete') as writes
+        from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'mei@example.com'`)
+      return unless(m, '小美還不能使用') ?? unless(m!.access === 'view' && m!.reads && !m!.writes, '小美的權限不是只能看')
+    },
+  },
 ]
