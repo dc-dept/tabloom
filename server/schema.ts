@@ -4,7 +4,7 @@ import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
-import { checkUnlimited, renameLimitValues } from './limits.ts'
+import { checkUnlimited, limitPairing, renameLimitValues } from './limits.ts'
 
 const PG_TYPE: Record<Exclude<EditableKind, 'link' | 'links'>, string> = {
   text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text',
@@ -156,6 +156,9 @@ async function addLinks(db: Db, cat: Catalog, table: Table, name: string, target
   await db.query(`create table ${cat.ref(via)} (${column(from, table)}, ${column(to, target)}, primary key (${quote(from)}, ${quote(to)}))`)
   await db.query(`create index on ${cat.ref(via)} (${quote(to)})`)
   await cat.meta.saveComputed(table.name, name, { kind: 'links', options: { via } })
+  // 已經有同事只看得到部分資料時，配對也要跟著限制。
+  const limited = [...await cat.meta.limits(table.name), ...await cat.meta.limits(target.name)].map((l) => l.username)
+  for (const username of new Set(limited)) await limitPairing(db, cat, { table: via, from, to }, table, target, username)
 }
 
 export async function addField(db: Db, cat: Catalog, table: Table, spec: NewField) {

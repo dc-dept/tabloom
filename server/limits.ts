@@ -1,5 +1,5 @@
 import pg from 'pg'
-import { isBorrowed, type Filter, type RowLimit, type Table } from '../shared/types.ts'
+import { isBorrowed, type Field, type Filter, type RowLimit, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { isPgError, UserError } from './errors.ts'
@@ -46,10 +46,14 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
     `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on from pg_class where oid = $1::regclass`, [ref])
   if (!now!.mine) throw new UserError(`「${table.name}」不是用你的資料庫帳號建立的，不能設定誰看得到哪些資料。請資料庫管理者處理。`, 403)
   await tx.query(`drop policy if exists ${policy} on ${ref}`)
-  if (!limit.filters.length) return tidy(tx, [ref])
+  if (!limit.filters.length) {
+    await tidy(tx, [ref])
+    return limitPairings(tx, cat, table, member.username)
+  }
 
-  if (!now!.on) await tx.query(`alter table ${ref} enable row level security; create policy ${quote(EVERYONE)} on ${ref} using (true) with check (true)`)
+  if (!now!.on) await openToEveryone(tx, ref)
   await tx.query(`create policy ${policy} on ${ref} as restrictive to ${role} using (${condition(cat, table, limit, member.email)})`)
+  await limitPairings(tx, cat, table, member.username)
   // 用對方的身分實際讀一次，確定條件能用。
   try {
     await tx.query(`grant ${role} to current_user with inherit false, set true; set local role ${role}; select count(*) from ${ref}; reset role`)
@@ -59,8 +63,37 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
   }
 }
 
+/** 和這張表有關的配對表格，都跟著調整。 */
+async function limitPairings(tx: pg.PoolClient, cat: Catalog, table: Table, username: string) {
+  for (const source of cat.tables) {
+    for (const { via, linkTable } of source.fields) {
+      if (via && (source === table || linkTable === table.name)) await limitPairing(tx, cat, via, source, cat.table(linkTable!), username)
+    }
+  }
+}
+
+/** 連到好幾筆的配對：兩邊都看得到，才看得到這一對。兩張表都沒有限制這個人時就不必加。 */
+export async function limitPairing(tx: Db, cat: Catalog, via: NonNullable<Field['via']>, source: Table, target: Table, username: string) {
+  const ref = cat.ref(via.table)
+  const name = PREFIX + username
+  const { rows: [now] } = await tx.query<{ mine: boolean; on: boolean; limited: boolean }>(
+    `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on,
+            exists (select from pg_policy where polname = $2 and polrelid in ($3::regclass, $4::regclass)) as limited
+       from pg_class where oid = $1::regclass`, [ref, name, cat.ref(source), cat.ref(target)])
+  if (!now!.mine) throw new UserError(`「${via.table}」不是用你的資料庫帳號建立的，不能設定誰看得到哪些資料。請資料庫管理者處理。`, 403)
+  await tx.query(`drop policy if exists ${quote(name)} on ${ref}`)
+  if (!now!.limited) return tidy(tx, [ref])
+  if (!now!.on) await openToEveryone(tx, ref)
+  // 這兩個查詢用對方的身分執行，所以會套用那兩張表的限制。
+  const seen = (to: Table, column: string) => `exists (select from ${cat.ref(to)} t where t.${quote(to.primaryKey!)} = ${ref}.${quote(column)})`
+  await tx.query(`create policy ${quote(name)} on ${ref} as restrictive to ${quote(username)} using (${seen(source, via.from)} and ${seen(target, via.to)})`)
+}
+
+const openToEveryone = (tx: Db, ref: string) =>
+  tx.query(`alter table ${ref} enable row level security; create policy ${quote(EVERYONE)} on ${ref} using (true) with check (true)`)
+
 /** 沒有人受限制時，把表格恢復原狀；使用者自己加的規則不動。 */
-async function tidy(tx: pg.PoolClient, refs: string[]) {
+async function tidy(tx: Db, refs: string[]) {
   for (const ref of refs) {
     const { rows } = await tx.query<{ name: string }>('select polname as name from pg_policy where polrelid = $1::regclass', [ref])
     if (rows.length === 1 && rows[0]!.name === EVERYONE) await tx.query(`drop policy ${quote(EVERYONE)} on ${ref}; alter table ${ref} disable row level security`)
