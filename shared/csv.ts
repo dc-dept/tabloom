@@ -78,7 +78,7 @@ const DATE = /^\d{4}[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])$/
 const DATE_TIME = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?$/
 
 /** 名稱看得出是日期的欄位，1130501 這種寫法也當成日期。 */
-const DATE_NAME = /日期?$|日期|時間|期限|到職|離職|效期|有效|到期|date|day$|deadline/i
+const DATE_NAME = /日期?$|出生|生日|日期|時間|期限|到職|離職|效期|有效|到期|date|day$|deadline/i
 
 /** 認得常見寫法；不認得時原樣回傳，交給後面的檢查回報。 */
 export function normalizeCell(value: string, kind: string): string | null {
@@ -104,7 +104,7 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /診間(?!數)|單據$|號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級(?!數)|員編|齒位|階層|年月$|房間|病房|床位|座位(?!數)|教室(?!數)|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /診間(?!數)|^(工廠|廠別|倉別|庫別)$|單據$|號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級(?!數)|員編|齒位|階層|年月$|房間|病房|床位|座位(?!數)|教室(?!數)|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 尺寸與規格的單位不能拿掉。 */
 const SPEC = /^(?!.*(重量|數量|價)).*(量級|規格|尺寸|型號|容量)|^(size|spec|model)/i
@@ -152,7 +152,7 @@ export function guessKind(values: string[], name = ''): EditableKind {
 /** 每一欄的類型；「1 日」到「31 日」這種同一組的欄位要一起看，有一欄不是打勾，其他欄也不算。 */
 export function guessKinds(header: string[], rows: string[][]): EditableKind[] {
   const kinds = header.map((h, i) => guessKind(rows.map((r) => r[i]!), h))
-  const family = (h: string) => (/\d/.test(h) ? h.replace(/\d+/g, '#').replace(/[一二三四五六日]$/, '') : null)
+  const family = (h: string) => (/[（(]\d+\D{0,3}[)）]$/.test(h) ? `#${h.replace(/^.*[（(]\d+/, '')}` : /\d/.test(h) ? h.replace(/\d+/g, '#').replace(/[一二三四五六日]$/, '') : null)
   return kinds.map((k, i) => {
     const mine = family(header[i]!)
     // 9 月還沒有資料時，和 1 月到 8 月一樣。
