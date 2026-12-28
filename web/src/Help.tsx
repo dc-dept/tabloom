@@ -74,8 +74,12 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
         `tabloom 會建議放進哪張表，並標出哪些是新的、哪些會修改。${canCreate ? '沒有合適的表就建立新表。' : ''}按下寫入之前都不會改到資料。`,
         canCreate && database.owner && '建立新表時會列出誰看得到，不想給誰看就先取消勾選。'].filter(Boolean),
     },
+    editable && table.can.insert && table.fields.some((f) => f.kind === 'date') && {
+      title: '值日、輪班：接著往下排',
+      steps: ['打開那張表，按表格名稱旁的「更多 ⋯」，選「照順序接著往下排」。', 'tabloom 會看出多久一次、誰接著誰，填再排幾次就好；要換人或對調，在預覽上直接改。', '已經排好的，在最左邊勾選兩筆，按下面的「對調」。'],
+    },
     editable && table.can.update && {
-      title: '盤點、點名：核對一份名單', steps: ['把掃到的編號或簽到的名字複製起來，一行一個。', '打開那張表，按表格名稱旁的「⋯」，選「拿一份名單來核對」，貼上。', 'tabloom 會列出誰在名單上、誰不在，按「標記」就一次寫好，並先只列出不在名單上的。'],
+      title: '盤點、點名：核對一份名單', steps: ['把掃到的編號或簽到的名字複製起來，一行一個。', '打開那張表，按表格名稱旁的「更多 ⋯」，選「拿一份名單來核對」，貼上。', 'tabloom 會列出誰在名單上、誰不在，按「標記」就一次寫好，並先只列出不在名單上的。'],
     },
     canCreate && {
       title: '從頭建立一張表', open: { action: 'newTable', label: '新增表格' },

@@ -1061,6 +1061,13 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .next-list li { display: flex; gap: 12px; justify-content: space-between; min-width: 0; }
 .next-list li > span:last-child { white-space: nowrap; }
 
+/* 接著往下排：每一次都能換人或對調。 */
+.series { max-height: 42vh; overflow: auto; }
+.series thead th { position: sticky; top: 0; z-index: 1; }
+.turn { display: flex; align-items: center; gap: 10px; } .turn select { width: auto; } .turn .link { font-size: 13px; }
+.adjust.every { align-items: center; } .adjust.every > input { max-width: 64px; }
+.turns { display: flex; flex-wrap: wrap; gap: 4px 16px; } .turns legend { font-size: 13px; }
+
 /* 進出紀錄的數量：正負號用按的，不必自己記。 */
 .in-out { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .in-out button { padding: 3px 10px; font-size: 13px; } .in-out button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .adjust { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; } .adjust > select, .adjust > input { width: auto; } .adjust > input { max-width: 110px; } .adjust > label { margin: 0; }

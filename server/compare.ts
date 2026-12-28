@@ -50,7 +50,9 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
     const n = table.labelField && label >= 0 ? folded[label]!.filter((v) => found.get(table.name)?.get(table.labelField!)?.has(v)).length : 0
     // 同一個客戶出現好幾次，貼的就是往來紀錄，不是客戶名單。
     const named = label >= 0 ? folded[label]! : []
-    const repeats = named.length > 3 && new Set(named).size < named.length * 0.7
+    // 有一欄每筆都不同、又大多在表裡（例如財產編號），名稱重複只是同一種東西有好幾件。
+    const coded = map.some((f, i) => f && i !== label && folded[i]!.length > 1 && new Set(folded[i]).size === folded[i]!.length && seen(i, f) >= 0.5)
+    const repeats = !coded && named.length > 3 && new Set(named).size < named.length * 0.7
     // 一筆都沒見過，欄位名稱又大多不同，只是剛好長得像。
     const stranger = !!head && !n && head.filter((h, i) => map[i] && sameName(h, map[i]!, table) === 3).length < width / 2
     return { table: table.name, map, known: n, score: fitness(map, n, Math.max(1, body.length), table) * (repeats ? 0.5 : stranger ? 0.8 : 1) }

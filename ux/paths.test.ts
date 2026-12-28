@@ -3062,6 +3062,60 @@ test('手機卡片勾選好幾筆，一次改兩欄，再看還有哪些沒做',
   }
 })
 
+test('排輪值：照原本的間隔和順序接著排，排的時候或排好以後都能對調', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：排輪值')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  const right = () => task.check(world.pool, { answer: '張家豪', downloads: [] } as unknown as Parameters<typeof task.check>[1])
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '值日表' }).first().click()
+    await page.getByText('目前排到 2026/12/21').waitFor()
+    await page.getByRole('button', { name: '接著往下排' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('次，到 2027/03/15').waitFor()
+    await dialog.getByRole('button', { name: '2027/02/08 和下一次對調' }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-series.png` })
+    await dialog.getByRole('button', { name: '新增 12 筆' }).click()
+    await page.getByText('已新增 12 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-series2.png` })
+    expect(await right()).toBeNull()
+    // 排好以後再對調回來。
+    for (const day of ['2027/02/08', '2027/02/15']) await page.getByRole('row', { name: day }).getByRole('checkbox').check()
+    await page.getByRole('button', { name: '對調「值日生」' }).click()
+    await page.getByText('已把這兩筆的「值日生」對調').waitFor()
+    expect(await right()).toContain('有 2 週不對')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('各單位回報：欄位名稱不同也直接選對清冊，新的一欄打開就看得到', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：各單位回報')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '設備清冊' }).first().click()
+    await page.getByRole('button', { name: '貼上資料' }).first().click()
+    await page.getByLabel('你貼的內容').fill(task.clipboard!)
+    await page.getByRole('heading', { name: '建議放進「設備清冊」' }).waitFor()
+    await page.getByRole('button', { name: '在表格新增「狀況」欄位' }).click()
+    await page.getByText('新增「狀況」欄位，現在取消也會留著').waitFor()
+    await page.getByRole('button', { name: /^修改 15 筆/ }).click()
+    await page.getByText('修改了 15 筆').waitFor()
+    const head = page.getByRole('columnheader', { name: '狀況' })
+    await expect.poll(async () => { const b = (await head.boundingBox())!; return b.x + 60 < 1200 }).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-units.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('收回條：打錯一個字、多寫幾個字、同名的，問過才算', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   const task = HARDER.find((t) => t.id === '難題：收回條')!

@@ -48,7 +48,11 @@ interface Props {
   /** 貼上時對不到、還沒放進來的內容，依「編號\n欄位」。 */
   unplaced?: ReadonlyMap<string, string>
   onOpen: (row: Row, showHistory?: boolean) => void
+  /** 在別的畫面剛新增的欄位。 */
+  added?: string[]
   onDuplicate: (row: Row) => void
+  /** 看得出順序的表，可以接著往下排。 */
+  onContinue: (() => void) | null
   onDelete: (rows: Row[]) => void
   onAddField: () => void
   onEditField: (field: Field) => void
@@ -92,7 +96,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onSort, onReplace, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -144,15 +148,15 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
   // 編輯中的那一筆若已不在畫面上（換頁、篩選），結束編輯。
   useEffect(() => { setEdit(null); setSel(null) }, [table.name, offset])
   // 剛新增的欄位可能在畫面外，捲過去才看得出已經加好了。
-  const known = useRef({ table: table.name, names: fields.map((f) => f.name) })
+  const known = useRef({ table: table.name, names: fields.map((f) => f.name).filter((n) => !added?.includes(n)) })
   useEffect(() => {
     const was = known.current
     known.current = { table: table.name, names: fields.map((f) => f.name) }
-    const added = was.table === table.name && fields.length > was.names.length ? fields.filter((f) => !was.names.includes(f.name)).at(-1) : undefined
-    const head = added && grid.current?.querySelector<HTMLElement>(`th[data-field="${CSS.escape(added.name)}"]`)
+    const last = was.table === table.name && fields.length > was.names.length ? fields.filter((f) => !was.names.includes(f.name)).at(-1) : undefined
+    const head = last && grid.current?.querySelector<HTMLElement>(`th[data-field="${CSS.escape(last.name)}"]`)
     if (!head) return
     // 加了下個月，最想看的是旁邊的合計有沒有跟著變，一起捲進來。
-    const after = added.cell && fields[fields.indexOf(added) + 1]
+    const after = last.cell && fields[fields.indexOf(last) + 1]
     if (after) grid.current!.querySelector(`th[data-field="${CSS.escape(after.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     head.setAttribute('data-pointed', '')
@@ -588,6 +592,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
           <button onClick={() => { closeMenu(); onOpen(menu.row) }}>打開這筆</button>
           <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {table.can.insert && <button onClick={() => { closeMenu(); onDuplicate(menu.row) }}>再製一筆相同的</button>}
+          {onContinue && <button onClick={() => { closeMenu(); onContinue() }}>照順序接著往下排</button>}
           {table.can.delete && <button className="danger-text" onClick={() => { closeMenu(); onDelete(menuRows) }}>{menuRows.length > 1 ? `刪除選取的 ${menuRows.length} 筆` : '刪除這筆'}</button>}
         </RowMenu>
       )}
