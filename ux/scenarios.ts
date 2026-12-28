@@ -7,14 +7,14 @@ import type { Task } from './tasks.ts'
 type Data = Record<string, string | null>
 type Check = Task['check']
 
-const tsv = (head: string[], rows: string[][]) => [head, ...rows].map((r) => r.join('\t')).join('\n')
-const unless = (ok: unknown, why: string) => (ok ? null : why)
-const people = ['林小安', '陳柏宇', '黃詩涵', '張家銘', '李佳穎', '王志遠']
-const count = <T>(list: T[], key: (item: T) => string) => list.reduce((m, x) => m.set(key(x), (m.get(key(x)) ?? 0) + 1), new Map<string, number>())
-const day = (month: number, d: number, year = 2026) => `${year}/${String(month).padStart(2, '0')}/${String(d).padStart(2, '0')}`
+export const tsv = (head: string[], rows: string[][]) => [head, ...rows].map((r) => r.join('\t')).join('\n')
+export const unless = (ok: unknown, why: string) => (ok ? null : why)
+export const people = ['林小安', '陳柏宇', '黃詩涵', '張家銘', '李佳穎', '王志遠']
+export const count = <T>(list: T[], key: (item: T) => string) => list.reduce((m, x) => m.set(key(x), (m.get(key(x)) ?? 0) + 1), new Map<string, number>())
+export const day = (month: number, d: number, year = 2026) => `${year}/${String(month).padStart(2, '0')}/${String(d).padStart(2, '0')}`
 
 /** 試用者自己取表名，所以用欄位找；沿用原本的欄位名稱。 */
-async function find(db: pg.Pool, ...columns: string[]): Promise<{ name: string; rows: Data[] } | null> {
+export async function find(db: pg.Pool, ...columns: string[]): Promise<{ name: string; rows: Data[] } | null> {
   const { rows } = await db.query<{ name: string }>(
     `select table_name as name from information_schema.columns where table_schema = 'public' and column_name = any($1)
       group by table_name having count(*) = $2 order by table_name desc limit 1`, [columns, columns.length])
@@ -23,12 +23,12 @@ async function find(db: pg.Pool, ...columns: string[]): Promise<{ name: string; 
   const all = await db.query<{ row: Data }>(`select to_jsonb(t) as row from public."${name.replaceAll('"', '""')}" t`)
   return { name, rows: all.rows.map((r) => r.row) }
 }
-const views = async (db: pg.Pool) => (await db.query<{ kind: string; config: { remind?: boolean; group?: string; filters: { field: string; op: string }[] } }>(`select kind, config from tabloom.views where kind <> 'base'`)).rows
+export const views = async (db: pg.Pool) => (await db.query<{ kind: string; config: { remind?: boolean; group?: string; filters: { field: string; op: string }[] } }>(`select kind, config from tabloom.views where kind <> 'base'`)).rows
 /** 交得出去的東西：印出來、下載、存成圖表或報告，或存成分組的畫面。 */
-const handedIn = async (db: pg.Pool, s: Parameters<Check>[1]) => s.printed.length > 0 || s.downloads.length > 0 || (await views(db)).some((v) => ['chart', 'overview'].includes(v.kind) || v.config.group)
-const says = (answer: string, value: number | string) => answer.replaceAll(',', '').includes(String(value))
+export const handedIn = async (db: pg.Pool, s: Parameters<Check>[1]) => s.printed.length > 0 || s.downloads.length > 0 || (await views(db)).some((v) => ['chart', 'overview'].includes(v.kind) || v.config.group)
+export const says = (answer: string, value: number | string) => answer.replaceAll(',', '').includes(String(value))
 /** 依序檢查，回傳第一個沒做到的。 */
-const first = async (...checks: (string | null | Promise<string | null>)[]) => { for (const c of checks) { const why = await c; if (why) return why } return null }
+export const first = async (...checks: (string | null | Promise<string | null>)[]) => { for (const c of checks) { const why = await c; if (why) return why } return null }
 
 // ---- 1. 業務窗口 ----
 const topics = ['識別證補發', '名片印製', '會議室設備', '訪客停車', '影印機故障', '出差訂票', '快遞寄送', '辦公文具', '門禁權限', '教室借用', '軟體安裝', '電話分機', '制服申請', '零用金', '合約用印', '廢紙回收', '冷氣報修', '照明報修', '清潔加班', '飲水機濾心', '急救箱補充', '消防演練', '員工旅遊', '健康檢查', '社團補助', '新人報到', '離職手續', '在職證明', '停車證', '公務車', '團購', '募捐活動']

@@ -11,11 +11,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Browser, FileChooser, Page } from 'playwright-core'
 import { Person, typeText } from './person.ts'
+import { HARDER } from './harder.ts'
 import { SCENARIOS } from './scenarios.ts'
 import { TASKS as SHORT, type Task } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
-const TASKS = [...SHORT, ...SCENARIOS]
+const TASKS = [...SHORT, ...SCENARIOS, ...HARDER]
 
 const PORT = Number(process.env.UX_TRY_PORT ?? 4555)
 const [command = '', ...args] = process.argv.slice(2)
@@ -48,7 +49,7 @@ async function start(id: string) {
   await old?.page.context().close()
   await old?.world.close()
   const world = await newWorld()
-  await task.before?.(world.call)
+  await task.before?.(world.call, world.pool)
   const page = await world.open(browser, task)
   now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now() }
   page.on('filechooser', (c) => { now!.chooser = c })

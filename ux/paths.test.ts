@@ -938,7 +938,7 @@ afterAll(() => browser?.close())
 for (const task of TASKS) {
   test(task.id, { timeout: 30_000 }, async () => {
     const world = await newWorld()
-    await task.before?.(world.call)
+    await task.before?.(world.call, world.pool)
     const page = await world.open(browser, task)
     try {
       page.setDefaultTimeout(5000)
@@ -1058,7 +1058,7 @@ test('在表格上直接貼上沒有標題的清單：帶到比對畫面，並�
 
 test('問問看：看得出資料多久沒確認，拿掉條件、看一筆再回來、帶著條件打開表格', { timeout: 30_000 }, async () => {
   const world = await newWorld()
-  await TASKS.find((t) => t.id === '用問的找型號')!.before!(world.call)
+  await TASKS.find((t) => t.id === '用問的找型號')!.before!(world.call, world.pool)
   const page = await world.open(browser, { as: 'view' })
   try {
     page.setDefaultTimeout(5000)
@@ -1140,7 +1140,7 @@ for (const as of ['view', 'edit', undefined] as const) {
 
 test('上色只標一格時換標籤的顏色，按錯可以復原；建好圖會說已經存好', { timeout: 30_000 }, async () => {
   const world = await newWorld()
-  await TASKS.find((t) => t.id === '報廢要醒目')!.before!(world.call)
+  await TASKS.find((t) => t.id === '報廢要醒目')!.before!(world.call, world.pool)
   const page = await world.open(browser)
   try {
     page.setDefaultTimeout(5000)
@@ -1221,7 +1221,7 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
   const task = TASKS.find((t) => t.id === '做維修月報')!
   const world = await newWorld()
   try {
-    await task.before!(world.call)
+    await task.before!(world.call, world.pool)
     const p = new Person(await world.open(browser))
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('報告', { exact: true }))
@@ -1255,7 +1255,7 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
 test('後面的工作可以一起延後，也能一步一步退回', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   try {
-    await TASKS.find((t) => t.id === '工期往後延')!.before!(world.call)
+    await TASKS.find((t) => t.id === '工期往後延')!.before!(world.call, world.pool)
     const page = await world.open(browser)
     page.setDefaultTimeout(8000)
     await page.locator('.sidebar').getByText('裝修工程', { exact: true }).click()

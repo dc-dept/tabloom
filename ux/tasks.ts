@@ -22,7 +22,7 @@ export interface Task {
   /** 用手機大小的畫面。 */
   phone?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>, db: pg.Pool) => Promise<void>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
@@ -1103,7 +1103,7 @@ export const TASKS: Task[] = [
     id: '確認自己的資料',
     goal: '你是同仁林二，維護名冊的人請你看一下自己的資料還對不對。你的分機上個月從 102 換成 188 了，其他都沒變。讓對方知道。',
     as: 'view',
-    before: async (call) => { await addColleagues(call); await call('PUT', '/tables/同仁名冊/ask', { field: 'email', message: '請看一下你的資料還對不對，有錯請告訴我。' }) },
+    before: async (call, db) => { await addColleagues(call, db); await call('PUT', '/tables/同仁名冊/ask', { field: 'email', message: '請看一下你的資料還對不對，有錯請告訴我。' }) },
     limit: 6,
     check: async (db) => {
       const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note from tabloom.answers')

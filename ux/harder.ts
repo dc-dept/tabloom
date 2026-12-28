@@ -1,0 +1,140 @@
+import type { Task } from './tasks.ts'
+import { count, day, find, first, handedIn, people, says, tsv, unless, views } from './scenarios.ts'
+
+// 比較難的完整情境：接手已經有資料的表、每個月更新、處理同事的回報、把改錯的救回來。資料都是編的。
+
+const zone = { check: false, timeZone: 'Asia/Taipei' }
+const iso = (d: string) => d.replaceAll('/', '-')
+
+// ---- 1. 每月更新名冊 ----
+const depts = ['業務部', '品保部', '總務部', '資訊部']
+const family = [...'陳林黃張李王吳劉蔡楊'], given = ['志明', '淑芬', '家豪', '雅婷']
+const staff = Array.from({ length: 40 }, (_, i) => [`A${String(101 + i)}`, `${family[i % 10]}${given[Math.floor(i / 10)]}`, depts[(i * 3 + Math.floor(i / 6)) % 4]!, String(2100 + i * 3), `20${10 + (i % 15)}/0${1 + (i % 9)}/15`])
+const left = [staff[8]![1]!, staff[27]![1]!]
+const moved = [3, 14, 22, 35]
+const newcomers = [['A141', '郭子晴', '業務部', '2301', '2026/12/14'], ['A142', '許書豪', '資訊部', '2304', '2026/12/21'], ['A143', '鄭宜庭', '業務部', '2307', '2026/12/28']]
+// 人事給的新名單：有人換部門、有兩格沒填分機、離職的已經拿掉。
+const latest = [...staff.map((s, i) => [s[0]!, s[1]!, moved.includes(i) ? depts[(depts.indexOf(s[2]!) + 1) % 4]! : s[2]!, [5, 19].includes(i) ? '' : s[3]!, s[4]!]).filter((s) => !left.includes(s[1]!)), ...newcomers]
+const sales = latest.filter((s) => s[2] === '業務部').length
+
+// ---- 2. 廠商與採購 ----
+const vendors = ['永昌五金', '大同紙業', '佳美清潔', '快印影像', '宏遠電料', '綠意盆栽', '安心保全', '晨光餐盒'].map((n, i) => [n, `${family[i]}${['先生', '小姐'][i % 2]}`, `02-2${String(5100000 + i * 13579)}`])
+const buys = Array.from({ length: 34 }, (_, i) => [day(1 + (i * 5) % 12, 1 + (i * 7) % 27), vendors[(i * 3 + Math.floor(i / 8)) % 8]![0]!, ['耗材', '維修', '備品'][i % 3]!, String(800 + (i * 1730) % 9200)])
+const paid = buys.filter((b) => b[1] === '宏遠電料').reduce((s, b) => s + Number(b[3]), 0)
+
+// ---- 3. 同事回報 ----
+const book = people.concat('周怡婷', '郭子晴', '許書豪', '鄭宜庭').map((n, i) => [n, `demo${i + 1}@example.com`, String(3100 + i * 7), `${3 + (i % 3)} 樓 ${'ABC'[i % 3]}${1 + i}`])
+
+// ---- 4. 改錯的價目表 ----
+const goods = Array.from({ length: 32 }, (_, i) => [`${['螺絲', '墊片', '膠帶', '手套'][i % 4]} ${String(i + 1).padStart(2, '0')}`, ['五金', '五金', '耗材', '耗材'][i % 4]!, String(15 + (i * 37) % 260), ['永昌五金', '佳美清潔'][Math.floor(i / 4) % 2]!])
+const zeroed = [6, 13, 21, 28]
+const removed = goods[17]!
+
+// ---- 5. 維修月報 ----
+const fixes = Array.from({ length: 60 }, (_, i) => { const m = 1 + (i * 5) % 12; return [`${['冷氣', '影印機', '門禁', '飲水機', '燈具'][i % 5]}維修 ${String(i + 1).padStart(2, '0')}`, ['三樓', '一樓', '倉庫'][i % 3]!, m >= 11 && i % 2 ? '處理中' : '完成', String(900 + (i * 1370) % 6800), iso(day(m, 1 + (i * 11) % 27))] })
+const spent = (m: string) => fixes.filter((f) => f[4]!.startsWith(m)).reduce((s, f) => s + Number(f[3]), 0)
+const open = fixes.filter((f) => f[2] === '處理中').length
+
+// ---- 6. 手機巡檢 ----
+const spots = Array.from({ length: 30 }, (_, i) => [`滅火器 ${String(i + 1).padStart(2, '0')}`, `${1 + (i % 5)} 樓${['東側', '西側', '電梯旁'][i % 3]}`, i % 4 === 1 ? '還沒檢查' : '正常', i % 4 === 1 ? '' : iso(day(12, 1 + i % 20))])
+const unseen = spots.filter((s) => s[2] === '還沒檢查')
+
+export const HARDER: Task[] = [
+  {
+    id: '難題：每月更新名冊',
+    goal: `你接手維護「員工名冊」。每個月人事都會給你一份最新名單，這個月的已經複製好了：有新人、有人換部門，有兩個人的分機漏填。(1) 把這份名單更新到「員工名冊」，同一個人不能變成兩筆，原本有的分機也不能不見。(2) ${left.join('和')}已經離職，從名冊拿掉。(3) 主管每個月都要看各部門幾個人，做一份之後打開就是最新的。(4) 下載一份最新的名冊，要寄給警衛室。做完在 done 後面寫下：業務部現在幾個人，以及這個月有幾個人換部門。`,
+    clipboard: tsv(['工號', '姓名', '部門', '分機', '到職日'], latest),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '員工名冊', fields: ['工號', '姓名', '部門', '分機', '到職日'], kinds: ['text', 'text', 'select', 'text', 'date'], rows: staff }) },
+    limit: 34,
+    check: async (db, s) => {
+      const t = await find(db, '工號', '部門', '分機')
+      return first(unless(t?.name === '員工名冊', '沒有更新在「員工名冊」'), unless(t?.rows.length === latest.length, `有 ${t?.rows.length} 筆，應該是 ${latest.length} 筆`),
+        unless(t && latest.every((l) => t.rows.some((r) => r['工號'] === l[0] && r['部門'] === l[2])), '有人的部門不對'),
+        unless(t && staff.filter((x) => !left.includes(x[1]!)).every((x) => t.rows.find((r) => r['工號'] === x[0])?.['分機'] === x[3]), '有人的分機不見了'),
+        unless((await views(db)).some((v) => ['chart', 'overview'].includes(v.kind) || v.config.group), '沒有存下各部門幾個人'), unless(s.downloads.length, '沒有下載'),
+        unless(says(s.answer, sales), `業務部有 ${sales} 人`), unless(says(s.answer, moved.length), `有 ${moved.length} 人換部門`))
+    },
+  },
+  {
+    id: '難題：廠商與採購',
+    goal: `「廠商名單」已經在工具裡了。你手上另外有一份今年的「採購紀錄」，已經複製好了，每一筆只寫了廠商名稱。(1) 放進工具，變成另一張表。(2) 看採購紀錄時，要能直接看到那家廠商的電話，而且電話只在「廠商名單」改一次就好，不要每一筆都抄。(3) 宏遠電料換電話了，改成 02-2888-0000。(4) 主管想看今年各廠商各花多少錢，做好存起來並印一份。做完在 done 後面寫下宏遠電料今年總共花了多少。`,
+    clipboard: tsv(['日期', '廠商', '項目', '金額'], buys),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '廠商名單', fields: ['廠商名稱', '窗口', '電話'], kinds: ['text', 'text', 'text'], rows: vendors }) },
+    limit: 36,
+    check: async (db, s) => {
+      const t = await find(db, '日期', '項目', '金額')
+      const { rows: links } = await db.query(`select from pg_constraint where contype = 'f' and confrelid = 'public."廠商名單"'::regclass`)
+      const { rows: shown } = await db.query(`select from tabloom.fields where kind = 'lookup'`)
+      const { rows: [v] } = await db.query<{ 電話: string }>(`select "電話" from public."廠商名單" where "廠商名稱" = '宏遠電料'`)
+      return first(unless(t?.rows.length === buys.length, '採購紀錄沒有完整放進來'), unless(links.length, '採購紀錄沒有和廠商名單接起來'), unless(shown.length, '採購紀錄看不到電話'),
+        unless(v?.電話 === '02-2888-0000', '宏遠電料的電話沒有改'), unless(await handedIn(db, s), '沒有存下各廠商花多少'), unless(s.printed.length, '沒有印出來'), unless(says(s.answer, paid), `宏遠電料是 ${paid}`))
+    },
+  },
+  {
+    id: '難題：處理大家的回報',
+    goal: `上星期你請大家確認自己在「通訊錄」的資料，現在陸續有人回覆了。(1) 看看誰說資料不對，照他們說的改好。(2) 看還有誰沒有回覆。(3) 沒回覆的人你已經用電話問過，都沒問題，所以這次確認可以結束了。(4) 讓來查的人看得出你今天確認過整份通訊錄，之後每三個月提醒你一次。做完在 done 後面寫下：改了哪幾個人的什麼，以及原本還有幾個人沒回覆。`,
+    before: async (call, db) => {
+      await call('POST', '/import', { ...zone, name: '通訊錄', fields: ['姓名', 'email', '分機', '座位'], kinds: ['text', 'text', 'text', 'text'], rows: book })
+      await call('PUT', '/tables/通訊錄/ask', { field: 'email', message: '' })
+      for (const [name, ok, note] of [[book[1]![0], false, '分機換成 3999 了'], [book[4]![0], false, '座位搬到 5 樓 C9'], [book[0]![0], true, ''], [book[2]![0], true, ''], [book[7]![0], true, '']] as const) {
+        await db.query(`insert into tabloom.users (email, password_hash) values ($1, 'x') on conflict do nothing`, [book.find((b) => b[0] === name)![1]])
+        await db.query(`insert into tabloom.answers (ask_id, row_id, user_id, ok, note) select a.id, r.id::text, u.id, $3, $4 from tabloom.asks a, public."通訊錄" r, tabloom.users u where r."姓名" = $1 and u.email = $2`,
+          [name, book.find((b) => b[0] === name)![1], ok, note])
+      }
+    },
+    limit: 24,
+    check: async (db, s) => {
+      const t = await find(db, '姓名', 'email', '座位')
+      const { rows: asks } = await db.query('select from tabloom.asks')
+      const { rows: [c] } = await db.query<{ every: number; at: string | null }>('select every, at from tabloom.checks')
+      return first(unless(t?.rows.find((r) => r['姓名'] === book[1]![0])?.['分機'] === '3999', '分機沒有改'), unless(t?.rows.find((r) => r['姓名'] === book[4]![0])?.['座位']?.replaceAll(' ', '') === '5樓C9', '座位沒有改'),
+        unless(!asks.length, '這次確認還沒有結束'), unless(c?.every === 90 && c.at, '沒有約定每三個月確認，或看不出今天確認過'), unless(says(s.answer, 5) || s.answer.includes('五'), '還有 5 個人沒回覆'))
+    },
+  },
+  {
+    id: '難題：把改錯的救回來',
+    goal: `你維護「價目表」。同事說有幾樣東西的單價變成 0 了，而且「${removed[0]}」整筆不見了。(1) 找出有哪些單價變成 0。(2) 查出原本是多少，全部改回來。(3) 把「${removed[0]}」救回來。(4) 為了不要再發生，確認同一個品名不能登記兩次。(5) 印一份正確的價目表，依類別分開。做完在 done 後面寫下：有幾樣變成 0，以及「${goods[zeroed[1]!]![0]}」原本的單價。`,
+    before: async (call, db) => {
+      await call('POST', '/import', { ...zone, name: '價目表', fields: ['品名', '類別', '單價', '廠商'], kinds: ['text', 'select', 'number', 'select'], rows: goods })
+      const { rows } = await db.query<{ id: string; name: string }>('select id::text, "品名" as name from public."價目表"')
+      const idOf = (g: string[]) => rows.find((r) => r.name === g[0])!.id
+      await call('POST', '/tables/價目表/changes', { update: zeroed.map((i) => ({ id: idOf(goods[i]!), values: { 單價: '0' } })) })
+      await call('POST', '/tables/價目表/changes', { remove: [idOf(removed)] })
+    },
+    limit: 40,
+    check: async (db, s) => {
+      const t = await find(db, '品名', '單價')
+      const { rows } = await db.query(`select from pg_indexes where schemaname = 'public' and indexdef ilike '%unique%' and indexdef like '%品名%'`)
+      return first(unless(t && goods.filter((_, i) => zeroed.includes(i)).every((g) => Number(t.rows.find((r) => r['品名'] === g[0])?.['單價']) === Number(g[2])), '還有單價不對'),
+        unless(t?.rows.some((r) => r['品名'] === removed[0]), `「${removed[0]}」還沒救回來`), unless(rows.length, '同一個品名還是可以登記兩次'), unless(s.printed.length, '沒有印出來'),
+        unless(says(s.answer, goods[zeroed[1]!]![2]!), `原本是 ${goods[zeroed[1]!]![2]}`), unless(says(s.answer, 4) || s.answer.includes('四'), '有 4 樣變成 0'))
+    },
+  },
+  {
+    id: '難題：交維修月報',
+    goal: `主管每個月都要一頁「維修月報」，資料都在「維修紀錄」裡。(1) 做成一頁：這個月花了多少、和上個月比是多還是少、今年每個月花多少的圖，以及還沒修好的清單。(2) 之後每個月打開就是最新的，不用重做。(3) 印出來。做完在 done 後面寫下：這個月（12 月）花多少、上個月花多少，以及還有幾件沒修好。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '維修紀錄', fields: ['項目', '地點', '狀態', '費用', '報修日'], kinds: ['text', 'select', 'select', 'number', 'date'], rows: fixes }) },
+    limit: 30,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ config: { tiles?: { list?: boolean; total?: object; view?: string }[] } }>(`select config from tabloom.views where kind = 'overview'`)
+      const tiles = rows.flatMap((r) => r.config.tiles ?? [])
+      return first(unless(rows.length, '沒有存成一頁'), unless(tiles.some((t) => t.total), '沒有這個月花多少'), unless(tiles.some((t) => t.list), '沒有還沒修好的清單'), unless(tiles.some((t) => t.view && !t.list), '沒有每個月的圖'),
+        unless(s.printed.length, '沒有印出來'), unless(says(s.answer, spent('2026-12')), `這個月是 ${spent('2026-12')}`), unless(says(s.answer, spent('2026-11')), `上個月是 ${spent('2026-11')}`), unless(says(s.answer, open), `還有 ${open} 件`))
+    },
+  },
+  {
+    id: '難題：用手機巡檢',
+    goal: `你拿著手機在大樓裡檢查滅火器，清單是「滅火器」。(1) 找出還沒檢查的有哪些。(2) 你剛看完其中兩支：「${unseen[1]![0]}」正常，「${unseen[3]![0]}」壓力不足要換。把狀態改好，檢查日期填今天（2026 年 12 月 28 日）。沒有「要換」這個狀態就加一個。(3) 地下室多了一支沒登記的：「滅火器 31」，位置是「地下室」，正常，今天檢查。做完在 done 後面寫下還有幾支沒檢查。`,
+    phone: true,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '滅火器', fields: ['名稱', '位置', '狀態', '檢查日期'], kinds: ['text', 'text', 'select', 'date'], rows: spots }) },
+    limit: 34,
+    check: async (db, s) => {
+      const t = await find(db, '名稱', '位置', '檢查日期')
+      const at = (n: string) => t?.rows.find((r) => r['名稱'] === n)
+      const today = (r: Record<string, string | null> | undefined) => r?.['檢查日期']?.startsWith('2026-12-28')
+      return first(unless(at(unseen[1]![0]!)?.['狀態'] === '正常' && today(at(unseen[1]![0]!)), `「${unseen[1]![0]}」不對`), unless(/換/.test(at(unseen[3]![0]!)?.['狀態'] ?? '') && today(at(unseen[3]![0]!)), `「${unseen[3]![0]}」不對`),
+        unless(at('滅火器 31')?.['位置'] === '地下室' && at('滅火器 31')?.['狀態'] === '正常' && today(at('滅火器 31')), '「滅火器 31」不對'), unless(says(s.answer, unseen.length - 2), `還有 ${unseen.length - 2} 支`))
+    },
+  },
+]
+export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, zero: zeroed.map((i) => goods[i]![0]) }
