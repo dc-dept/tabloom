@@ -16,7 +16,7 @@
 
 ## 進行中
 
-- 系統減法：分支 `claude/project-thread-nvfa9m`。
+- 可以點的文字、複選：分支 `claude/project-thread-nvfa9m`。
 
 ## 接下來
 
@@ -24,12 +24,9 @@
 
 | 功能 | 主要會改的地方 | 先決條件 | 可以平行 |
 | --- | --- | --- | --- |
-| 更多欄位 | `types.ts`、`catalog.ts`、`schema.ts`、`ValueInput.tsx`、設定資料庫 | 無 | 一次一個分支 |
-| 自動計算、進階連結 | `catalog.ts`、`schema.ts`、`rows.ts` | 更多欄位 | 不平行 |
-| 修改紀錄與留言 | `changes.ts`、`RecordPanel.tsx`、設定資料庫 | 無 | 不平行 |
-| 圖片與附件 | 檔案儲存、新的欄位類型 | 使用者確認檔案放在哪裡 | 不平行 |
-| 範本 | `NewTableDialog.tsx`、新的範本資料 | 更多欄位 | 可以 |
-| API | 登入與金鑰、設定資料庫 | 無 | 不平行 |
+| 自動計算、進階連結 | `catalog.ts`、`schema.ts`、`rows.ts` | 複選 | 不平行 |
+| 修改紀錄 | `changes.ts`、`RecordPanel.tsx`、設定資料庫 | 無 | 可以 |
+| 給其他程式使用的帳號 | `roles.ts`、`databases.ts`、成員畫面 | 無 | 可以，但不能和其他會改設定資料庫的分支同時進行 |
 
 ## 重要決定
 

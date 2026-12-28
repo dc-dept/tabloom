@@ -295,9 +295,6 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<{ Params: TableParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/tables/:table/rows', { schema: { body: rowValues } },
     (req) => write(req, (tx, cat) => rows.insertRow(tx, cat, cat.table(req.params.table), req.body.values)))
 
-  app.patch<{ Params: RowParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/tables/:table/rows/:id', { schema: { body: rowValues } },
-    (req) => write(req, (tx, cat) => rows.updateRow(tx, cat, cat.table(req.params.table), req.params.id, req.body.values)))
-
   // ---- 刪除與復原 ----
 
   const trashOwner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
