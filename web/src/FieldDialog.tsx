@@ -95,6 +95,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         )}
         {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
         {showOptions && <OptionsEditor options={options} onChange={setOptions} />}
+        {field && !converting && table.rules.filter((r) => ruleFields(r).includes(field.name)).map((r) => <p className="hint" key={r.name}>規則：{ruleText(r)}</p>)}
         {field && onRules && canBeUnique(field) && !converting && <button type="button" className="link" onClick={() => onRules(field)}>避免重複或撞期…</button>}
         {converting && preview && (preview.failing > 0 ? (
           <div className="notice warn" role="status">
