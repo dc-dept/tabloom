@@ -118,6 +118,13 @@ test('篩選、排序、搜尋與分頁', async () => {
   expect((await send('POST', url('tables', 't', 'query'), { ...all, filters: [{ field: '分數', op: 'gt', value: 'abc' }] })).status).toBe(400)
 })
 
+test('搜尋時，名稱完全相同的排最前面；自己挑過排序就照排序', async () => {
+  await ok('POST', '/api/databases/' + db + '/import', { name: '廠商', fields: ['廠商', '電話'], kinds: ['text', 'text'], rows: [['安心二廠', '1'], ['安心', '2'], ['大安心', '3']], check: false, timeZone: 'UTC' })
+  const found = async (q: object) => (await query('廠商', q)).rows.map((r) => r.values['廠商'])
+  expect(await found({ search: '安心' })).toEqual(['安心', '安心二廠', '大安心'])
+  expect(await found({ search: '安心', sorts: [{ field: '電話', desc: true }] })).toEqual(['大安心', '安心', '安心二廠'])
+})
+
 test('連結：顯示名稱、反向連結，刪除對方後變成空白', async () => {
   await table('客戶')
   await table('訂單', { name: '客戶', kind: 'link', linkTable: '客戶' })
@@ -326,6 +333,23 @@ test('邀請同事時自動建立資料庫帳號，並限制成可以看或可�
   expect((await send('POST', url('tables', '客戶', 'views'), { name: 'x', config }, amy)).status).toBe(403)
   expect((await send('PATCH', url('views', id), { name: 'x' }, amy)).status).toBe(403)
   expect((await send('DELETE', url('views', id), undefined, amy)).status).toBe(403)
+  // 只給自己看的不影響別人：只能看的人也能存、改、刪，但不能給大家看；別人看不到，也動不了。
+  const viewsOf = async (who?: string) => ((await send('GET', url('tables'), undefined, ...(who ? [who] : []))).body.tables as Table[]).find((t) => t.name === '客戶')!.views
+  const mine = (await send('POST', url('tables', '客戶', 'views'), { name: '我的', config, mine: true }, amy)).body
+  expect(mine).toMatchObject({ name: '我的', mine: true })
+  expect((await send('PATCH', url('views', mine.id), { name: '我常看的' }, amy)).body).toMatchObject({ name: '我常看的', mine: true })
+  expect((await send('PATCH', url('views', mine.id), { mine: false }, amy)).status).toBe(403)
+  expect((await viewsOf(amy)).map((v) => v.name)).toEqual(['共用', '我常看的'])
+  expect((await viewsOf()).map((v) => v.name)).toEqual(['共用'])
+  for (const [method, body] of [['PATCH', { name: 'x' }], ['PATCH', { mine: false }], ['DELETE', undefined]] as const) expect((await send(method, url('views', mine.id), body)).status).toBe(404)
+  expect((await send('DELETE', url('views', mine.id), undefined, amy)).status).toBe(200)
+  expect((await send('POST', url('tables', '客戶', 'views'), { kind: 'form', name: 'x', config, mine: true }, amy)).status).toBe(403)
+  // 給大家看時，報告裡的圖也一起。
+  const chart = await ok('POST', url('tables', '客戶', 'views'), { kind: 'chart', name: '圖', config, mine: true })
+  const page = await ok('POST', url('tables', '客戶', 'views'), { kind: 'overview', name: '頁', config: { ...config, tiles: [{ table: '客戶', view: chart.id }] }, mine: true })
+  expect((await viewsOf(amy)).map((v) => v.name)).toEqual(['共用'])
+  expect((await ok('PATCH', url('views', page.id), { mine: false })).mine).toBeUndefined()
+  expect((await viewsOf(amy)).map((v) => v.name)).toEqual(['共用', '圖', '頁'])
   expect(await ok('DELETE', url('members', userId))).toEqual({ leftover: [] })
   expect((await send('GET', url('tables'), undefined, amy)).status).toBe(404)
   expect(await roles()).toEqual([])
@@ -2191,10 +2215,20 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   expect((await answer(rows[0].id, false, '分機改成 109')).status).toBe(200)
   expect((await answer(rows[0].id, true)).status).toBe(409)
   expect(await mine()).toEqual([{ table: '名冊', rows: [], sent: ['分機改成 109'] }])
-  expect((await ok('GET', at)).fixes).toEqual([{ row: rows[0].id, label: '小安', note: '分機改成 109', email: 'asked@example.com' }])
+  expect((await ok('GET', at)).fixes).toEqual([{ row: rows[0].id, label: '小安', note: '分機改成 109', email: 'asked@example.com', changes: [] }])
   expect((await send('POST', `${at}/settle`, { row: rows[0].id }, an)).status).toBe(403)
   await ok('POST', `${at}/settle`, { row: rows[0].id })
   expect(await ok('GET', at)).toMatchObject({ fixes: [], waiting: [{ email: 'not-asked@example.com' }] })
+
+  // 重新請一次，這次直接填好新的內容；表裡的資料要等維護的人照改才會變。
+  await ok('PUT', at, { field: 'email', message: '' })
+  const propose = (changes: object[]) => send('POST', `${at}/answers`, { row: rows[0].id, ok: false, note: '', changes }, an)
+  expect((await propose([{ field: 'id', value: '9' }])).status).toBe(400)
+  expect((await propose([{ field: '沒有這欄', value: '9' }])).status).toBe(400)
+  expect((await propose([{ field: '分機', value: '109' }])).status).toBe(200)
+  expect((await mine() as any)[0].sent).toEqual(['分機改成 109'])
+  expect((await ok('GET', at)).fixes).toMatchObject([{ row: rows[0].id, note: '', changes: [{ field: '分機', before: '101', after: '109' }] }])
+  expect((await query('名冊')).rows.map((r) => r.values['分機'])).toContain('101')
 
   // 欄位改名照舊；刪掉後就結束。
   await ok('PATCH', url('tables', '名冊', 'fields', 'email'), { name: '公司信箱' })

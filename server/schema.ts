@@ -1,5 +1,5 @@
 import pg from 'pg'
-import { canLookUp, CONVERTIBLE, isBorrowed, rollupOps, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
+import { splitMulti, canLookUp, CONVERTIBLE, isBorrowed, rollupOps, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -22,6 +22,19 @@ export function checkName(raw: string, what: string) {
   if (/[\u0000-\u001f\u007f]/.test(name)) throw new UserError(`${what}名稱不能包含控制字元。`)
   if (Buffer.byteLength(name) > 63) throw new UserError(`${what}名稱太長，最多約 21 個中文字或 63 個英文字母。`)
   return name
+}
+
+/** 要改回的內容用到已經拿掉的選項時，把選項加回來，才改得回去。 */
+export async function reviveOptions(cat: Catalog, table: Table, values: Record<string, CellValue>[]) {
+  if (!table.can.alter) return
+  for (const f of table.fields) {
+    if ((f.kind !== 'select' && f.kind !== 'multi') || f.fixedOptions || f.readonly) continue
+    const wanted = values.flatMap((v) => (f.kind === 'multi' ? splitMulti(v[f.name] ?? null) : v[f.name] ? [String(v[f.name])] : []))
+    const missing = [...new Set(wanted)].filter((o) => !f.options!.includes(o))
+    if (!missing.length) continue
+    f.options = checkOptions([...f.options!, ...missing])
+    await cat.meta.saveField(table.name, f.name, f.kind, f.options)
+  }
 }
 
 function checkOptions(raw: string[]) {

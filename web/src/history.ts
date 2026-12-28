@@ -39,6 +39,16 @@ export function arrive(db: string, table: string, undo: Change | null, text: str
 export const arrivalAt = (db: string, table: string) => (arrival?.place === JSON.stringify([db, table]) ? arrival : null)
 export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, table)) arrival = null }
 
+/** undone 是這次復原了什麼；重做時是空的。 */
+export interface Stepped extends ChangeResult { undone: string }
+
+/** 按下去會動到什麼；看得出是哪一步，才敢按。 */
+export function changeText({ update = [], remove = [], restore = [] }: Change): string {
+  const fields = [...new Set(update.flatMap((u) => Object.keys(u.values)))]
+  const named = fields.slice(0, 3).map((f) => `「${f}」`).join('') + (fields.length > 3 ? `等 ${fields.length} 欄` : '')
+  return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${remove.length.toLocaleString()} 筆`, restore.length && `救回刪除的 ${restore.length.toLocaleString()} 筆`].filter(Boolean).join('，')
+}
+
 /** 某張表的修改紀錄。所有會改動資料的操作都經過這裡，才能復原。 */
 export function useHistory(db: string, table: string) {
   const api = useApi()
@@ -53,19 +63,21 @@ export function useHistory(db: string, table: string) {
     return result
   }, [api, table, record])
 
-  const step = async (from: Change[], to: Change[]): Promise<ChangeResult | null> => {
+  const step = async (from: Change[], to: Change[]): Promise<Stepped | null> => {
     const change = from.pop()
     if (!change) return null
     // 失敗的那一步直接丟掉，例如欄位已經刪除，否則會一直卡在同一步。
     render((n) => n + 1)
-    const result = await api.change(table, change)
+    const result = await api.change(table, { ...change, revive: true })
     push(to, result.undo)
     render((n) => n + 1)
-    return result
+    return { ...result, undone: from === s.undo ? changeText(change) : '' }
   }
   return {
     apply, record,
     undo: s.undo.length ? () => step(s.undo, s.redo) : null,
+    /** 下一次復原會動到什麼。 */
+    undoes: s.undo.length ? changeText(s.undo.at(-1)!) : '',
     redo: s.redo.length ? () => step(s.redo, s.undo) : null,
   }
 }

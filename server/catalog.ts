@@ -253,10 +253,11 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
   for (const { table: name, ...ask } of await meta.asks()) { const table = tables.get(name); if (table?.fields.some((f) => f.name === ask.field)) table!.ask = ask }
   for (const { table: name, ...check } of await meta.checks()) { const table = tables.get(name); if (table) table.check = check }
   for (const [name, limit] of await meta.myLimits()) { const table = tables.get(name); if (table) table.limit = limit }
-  for (const { table_name, config: whole, ...rest } of views) {
+  for (const { table_name, config: whole, owner, ...rest } of views) {
     const table = tables.get(table_name)
-    if (!table) continue
-    const view = { ...rest, config: seenOnly(table, whole, [...tables.values()]) }
+    // 別人只給自己看的，不列出來。
+    if (!table || (owner && !meta.isMe(owner))) continue
+    const view = { ...rest, ...(owner && { mine: true }), config: seenOnly(table, whole, [...tables.values()]) }
     if (view.kind !== 'base') table.views.push(view as View)
     else {
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }

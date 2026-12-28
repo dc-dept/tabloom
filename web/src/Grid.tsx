@@ -93,6 +93,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
   const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null)
   const [headMenu, setHeadMenu] = useState<{ x: number; y: number; field: Field } | null>(null)
   const grid = useRef<HTMLDivElement>(null)
+  const again = useRef(false)
   const dragging = useRef(false)
   // finish() 移走焦點時會觸發輸入框的 blur，這時不能再存一次（按 Esc 時更不能存）。
   const finishing = useRef(false)
@@ -112,6 +113,21 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
   useLayoutEffect(() => {
     if (pos) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [pos?.r, pos?.c])
+  // 右邊打開一筆時表格會變窄，正在看的那一欄不能被擠到畫面外。
+  const looking = useRef(pos)
+  looking.current = pos
+  useEffect(() => {
+    const el = grid.current
+    if (!el) return
+    let width = el.clientWidth
+    const watch = new ResizeObserver(() => {
+      const was = width, at = looking.current
+      width = el.clientWidth
+      if (at && width < was) el.querySelector(`[data-cell="${at.r}-${at.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
 
   // 編輯中的那一筆若已不在畫面上（換頁、篩選），結束編輯。
   useEffect(() => { setEdit(null); setSel(null) }, [table.name, offset])
@@ -424,6 +440,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
               if (editing || e.button !== 0) return
               dragging.current = true
               tabFrom.current = null
+              again.current = selected
               select({ r, c }, e.shiftKey)
             }}
             onPointerEnter={() => { if (dragging.current && !edit) setSel({ r, c }) }}
@@ -431,8 +448,8 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
               if (editing || e.shiftKey || (range && (range.r1 !== range.r2 || range.c1 !== range.c2))) return
               // 只來查資料的人，點一下就看完整內容。
               if (row && !canEdit) return onOpen(row)
-              // 勾選，或點 ▾，一下就完成。
-              if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow')) startEdit({ r, c })
+              // 勾選，或點 ▾，一下就完成；已經選到的，再點一下格子就打開清單。
+              if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow') || (again.current && editable && PICKED.includes(f.kind))) startEdit({ r, c })
             }}
             onDoubleClick={() => { if (!editing && (f.kind !== 'checkbox' || !editable)) startEdit({ r, c }) }}>
             {editing ? (
@@ -510,7 +527,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
             ))}
-            <th className="add">{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
+            <th className="add" data-loose={due.size > 0 || undefined}>{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
           </tr>
         </thead>
         <tbody>
@@ -550,7 +567,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
       {menu && (
         <RowMenu x={menu.x} y={menu.y} onClose={closeMenu}>
           <button onClick={() => { closeMenu(); onOpen(menu.row) }}>打開這筆</button>
-          <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>誰改過這筆</button>
+          <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>誰改過、改回</button>
           {table.can.insert && <button onClick={() => { closeMenu(); onDuplicate(menu.row) }}>再製一筆相同的</button>}
           {table.can.delete && <button className="danger-text" onClick={() => { closeMenu(); onDelete(menuRows) }}>{menuRows.length > 1 ? `刪除選取的 ${menuRows.length} 筆` : '刪除這筆'}</button>}
         </RowMenu>
