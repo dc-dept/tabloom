@@ -19,6 +19,8 @@ import type { FollowUp, Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
 import { usePrinting } from './printing.ts'
 import { withChart } from './Overview.tsx'
+import { NextDialog } from './NextDialog.tsx'
+import { doneText } from './next.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { newFilter } from './Filters.tsx'
 import { go, linkTo } from './place.ts'
@@ -59,7 +61,7 @@ const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.ever
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople' } | { type: 'myRows' } | { type: 'recent' }
+type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople' } | { type: 'myRows' } | { type: 'recent' }
 
 export function TableView({ me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -78,6 +80,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: { text: string; href: string }; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
+  const next = doneText(table)
   const history = useHistory(db, table.name)
   const [printing, setPrinting] = useState<{ page: RowPage; title: string; note: string; groupBy: Field[]; each: boolean; sign: boolean } | null>(null)
   // 從同事給的連結進來，直接打開那一筆。
@@ -529,6 +532,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       {view?.config.remind && !dirty && page && total === 0 && !search && (
         <p className="banner" role="status">現在沒有要處理的。之後有的話會列在這裡，左邊的「提醒」也會寫著有幾筆。<button className="link" onClick={() => go(db, table.name)}>看全部資料</button></p>
       )}
+      {view?.config.remind && !dirty && !tool && total > 0 && next && <p className="tip">處理完的{cards ? '點開來' : '在左邊勾起來'}，按「{next}」，日期就會往後排。</p>}
       {view?.config.remind && !dirty && !tool && (typeof view.teams === 'number' || (!manager && shared)) && (
         <p className="tip">{typeof view.teams === 'number' ? `每個工作天${clockText(view.teams)}也會送到 Teams。` : '不想自己打開來看？'}
           {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{typeof view.teams === 'number' ? '修改或停止' : '自動送到 Teams'}</button>}</p>
@@ -598,7 +602,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         )}
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
-          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
             onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(() => { setPanel(null); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
@@ -633,7 +637,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       {!isForm && !layout?.page && <footer className="status">
         {checked.size > 0 ? (
           <span className="selected-rows" role="status">已選取 {checked.size} 筆
-            {table.can.update && <button className="primary" onClick={() => setModal({ type: 'bulk', rows: page!.rows.filter((r) => r.id && checked.has(r.id)) })}>改成一樣的內容</button>}
+            {next && <button className="primary" data-use="next" onClick={() => setModal({ type: 'next', rows: page!.rows.filter((r) => r.id && checked.has(r.id)) })}>{next}</button>}
+            {table.can.update && <button className={next ? undefined : 'primary'} onClick={() => setModal({ type: 'bulk', rows: page!.rows.filter((r) => r.id && checked.has(r.id)) })}>改成一樣的內容</button>}
             <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>{table.restorable && <span className="hint">刪除後可以復原</span>}
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
@@ -658,6 +663,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           {notice.gain && <button className="link" data-use="gain" title={notice.gain.why} onClick={() => gain(notice.gain!.action)}>{notice.gain.text}</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
+      {modal?.type === 'next' && <NextDialog table={table} rows={modal.rows} place={`${db}/${table.name}`} onClose={() => setModal(null)} onSave={async (update, text) => {
+        await history.apply({ update })
+        setChecked(new Set())
+        setPanel(null)
+        say(text)
+        refresh()
+      }} />}
       {modal?.type === 'bulk' && <BulkDialog table={table} rows={modal.rows} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
         onSave={async (field, value) => {
           await history.apply({ update: modal.rows.map((r) => ({ id: r.id!, values: { [field.name]: value } })) })

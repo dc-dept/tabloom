@@ -41,6 +41,10 @@ const open = fixes.filter((f) => f[2] === '處理中').length
 const spots = Array.from({ length: 30 }, (_, i) => [`滅火器 ${String(i + 1).padStart(2, '0')}`, `${1 + (i % 5)} 樓${['東側', '西側', '電梯旁'][i % 3]}`, i % 4 === 1 ? '還沒檢查' : '正常', i % 4 === 1 ? '' : iso(day(12, 1 + i % 20))])
 const unseen = spots.filter((s) => s[2] === '還沒檢查')
 
+// ---- 7. 校驗與續約 ----
+const gear = Array.from({ length: 26 }, (_, i) => [`${['卡尺', '壓力表', '電子秤', '溫度計'][i % 4]}-${String(i + 1).padStart(2, '0')}`, ['王志明', '林雅婷', '陳冠宇'][i % 3]!, ['每年', '每半年'][i % 2]!, ...(i < 6 ? [i % 2 ? `2026-07-0${1 + i}` : `2026-01-0${2 + i}`, i % 2 ? `2027-01-0${1 + i}` : `2027-01-0${2 + i}`] : [i % 2 ? `2026-10-${10 + (i % 15)}` : `2026-06-${10 + (i % 15)}`, i % 2 ? `2027-04-${10 + (i % 15)}` : `2027-06-${10 + (i % 15)}`])])
+const deals = [['影印機租賃', '快印影像', '2027-01-10'], ['清潔服務', '佳美清潔', '2027-08-31'], ['冷氣保養', '清涼空調', '2027-05-20'], ['保全服務', '安心保全', '2027-10-15'], ['飲水機租賃', '好水生活', '2027-03-31']]
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -137,6 +141,24 @@ export const HARDER: Task[] = [
       const today = (r: Record<string, string | null> | undefined) => r?.['檢查日期']?.startsWith(now)
       return first(unless(at(unseen[1]![0]!)?.['狀態'] === '正常' && today(at(unseen[1]![0]!)), `「${unseen[1]![0]}」不對`), unless(/換/.test(at(unseen[3]![0]!)?.['狀態'] ?? '') && today(at(unseen[3]![0]!)), `「${unseen[3]![0]}」不對`),
         unless(at('滅火器 31')?.['位置'] === '地下室' && at('滅火器 31')?.['狀態'] === '正常' && today(at('滅火器 31')), '「滅火器 31」不對'), unless(says(s.answer, unseen.length - 2), `還有 ${unseen.length - 2} 支`))
+    },
+  },
+  {
+    id: '難題：校驗完排下一次',
+    goal: `你保管「儀器校驗」和「合約」兩份清單。(1) 以後打開這個工具，30 天內要校驗的儀器就會提醒你。(2) 今天廠商把現在快到期的那幾台全部校驗好了：記下今天校驗過，並依每一台自己的週期排好下一次。(3) 「合約」裡的「影印機租賃」談好續約一年，日子接著原本的到期日，更新它。(4) 你發現「${gear[2]![0]}」其實沒有校驗，要重來，把它改回原本的日期。做完在 done 後面寫下：「${gear[1]![0]}」下次校驗是哪一天。`,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '儀器校驗', fields: ['儀器', '保管人', '校驗週期', '上次校驗日', '下次校驗日'], kinds: ['text', 'select', 'select', 'date', 'date'], rows: gear })
+      await call('POST', '/import', { ...zone, name: '合約', fields: ['合約', '廠商', '到期日'], kinds: ['text', 'text', 'date'], rows: deals })
+    },
+    limit: 34,
+    check: async (db, s) => {
+      const t = await find(db, '儀器', '下次校驗日'), c = await find(db, '合約', '到期日')
+      const at = (n: string) => t?.rows.find((r) => r['儀器'] === n)
+      const wrong = gear.slice(0, 6).filter((g, i) => i !== 2 && !(at(g[0]!)?.['上次校驗日']?.startsWith(now) && at(g[0]!)?.['下次校驗日']?.startsWith(i % 2 ? '2027-06-28' : '2027-12-28')))
+      const touched = gear.filter((g, i) => (i === 2 || i >= 6) && !(at(g[0]!)?.['上次校驗日']?.startsWith(g[3]!) && at(g[0]!)?.['下次校驗日']?.startsWith(g[4]!)))
+      return first(unless((await views(db)).some((v) => v.config.remind && v.config.filters?.some((f: { op: string; value?: string }) => f.op === 'within' && f.value === '30')), '沒有設定 30 天前提醒'), unless(!wrong.length, `這幾台不對：${wrong.map((g) => g[0]).join('、')}`),
+        unless(!touched.length, `這幾台不該變：${touched.map((g) => g[0]).join('、')}`), unless(c?.rows.find((r) => r['合約'] === '影印機租賃')?.['到期日']?.startsWith('2028-01-10'), '合約的到期日應該是 2028/1/10'),
+        unless(/2027.?0?6.?28|0?6.28/.test(s.answer), '答案應該是 2027/6/28'))
     },
   },
 ]

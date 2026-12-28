@@ -1531,3 +1531,44 @@ test('單選的格子已經選到時，再點一下就打開清單', { timeout: 
     await world.close()
   }
 })
+
+test('校驗完按「做好了」，照每一台自己的週期排下一次；續約接著原本的日期', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：校驗完排下一次')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  const shot = async (n: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-next-${n}.png` }) }
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('儀器校驗', { exact: true }).click()
+    await page.getByText('「下次校驗日」快到時提醒我').click()
+    // 校驗要先約廠商，預設一個月前就提醒。
+    expect(await page.getByLabel('提前幾天提醒').inputValue()).toBe('30')
+    await page.getByRole('button', { name: '開始提醒' }).click()
+    await page.getByText('共 6 筆').waitFor()
+    await shot('list')
+    for (const n of ['卡尺-01', '壓力表-02', '電子秤-03', '溫度計-04', '卡尺-05', '壓力表-06']) await page.getByLabel(`選取「${n}」`).click()
+    await page.getByRole('button', { name: '做好了，排下一次' }).click()
+    await page.getByRole('button', { name: '照每一筆自己的間隔' }).waitFor()
+    await shot('dialog')
+    await page.getByRole('button', { name: '記下來，排好下一次' }).click()
+    await page.getByText('現在沒有要處理的').waitFor()
+    await page.getByText('已排好 6 筆').waitFor()
+    await page.locator('.sidebar').getByText('合約', { exact: true }).click()
+    await page.getByRole('row', { name: /影印機租賃/ }).getByRole('button', { name: /打開/ }).click()
+    await page.getByRole('button', { name: '更新好了，排下一次' }).click()
+    expect(await page.getByLabel(/原本的「到期日」/).isChecked()).toBe(true)
+    await page.getByText('2028/01/10').waitFor()
+    await shot('one')
+    await page.getByRole('button', { name: '記下來，排好下一次' }).click()
+    await page.getByText(/排到 2028\/01\/10/).waitFor()
+    const { rows } = await world.pool.query(`select "儀器" n, "上次校驗日"::text l, "下次校驗日"::text d from public."儀器校驗" order by id limit 6`)
+    expect(rows.map((r) => [r.l, r.d])).toEqual([0, 1, 2, 3, 4, 5].map((i) => ['2026-12-28', i % 2 ? '2027-06-28' : '2027-12-28']))
+    await page.locator('.sidebar').getByText('儀器校驗', { exact: true }).click()
+    await page.locator('[data-guide=undo]').click()
+    await expect.poll(() => world.pool.query(`select "下次校驗日"::text d from public."儀器校驗" order by id limit 2`).then((r) => r.rows.map((x) => x.d))).toEqual(['2027-01-02', '2027-01-02'])
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

@@ -23,6 +23,8 @@ interface Props {
   onClose: () => void
   onSave: (values: Record<string, CellValue>) => Promise<unknown>
   onDelete: () => void
+  /** 這次做好了，把日期排到下一次；沒有會重複的日期就是 null。 */
+  done?: { text: string; run: () => void } | null
   /** 一開始就打開修改紀錄。 */
   showHistory?: boolean
   onRevert: (values: Record<string, CellValue>, done: string) => void
@@ -37,7 +39,7 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, showHistory, link, onRevert, onRelated, reply }: Props) {
+export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, done, showHistory, link, onRevert, onRelated, reply }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>(preset ?? {})
   const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
@@ -151,6 +153,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
           {error && <p className="error" role="alert">{error}</p>}
           <div className="actions">
             {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆</button>}
+            {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
             {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{row ? '儲存' : '新增'}</button>}
           </div>
         </footer>

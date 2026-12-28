@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { doneText } from './next.ts'
 import { useCards } from './phone.ts'
 import { canArrange, type Database, type Table } from '../../shared/types.ts'
 
@@ -59,6 +60,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },
     shared && !!table?.primaryKey && { title: '請每個人確認自己的資料', point: '[aria-label=表格選項]', steps: ['表格裡要有「人員」欄位，或名稱是 email 的欄位，才知道每一筆是誰的。', '按表格名稱旁的「⋯」，選「請每個人確認自己的資料」，再把連結貼到群組。', '每個人只看到自己那幾筆，按「都對」或寫下哪裡要改；你在同一個地方看得到誰還沒回覆。'] },
     shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', '到期時左邊的「提醒」會請他再看一遍，沒問題就按「內容都對」。', '來查的人在表格名稱旁看得到哪一天確認過。'] },
+    !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [cards ? '點一下那張卡片打開它。' : '在最左邊勾選做完的那幾筆。', `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`] },
     shared && { title: '快到期時提醒我', point: guide('remind'), steps: ['按「提醒」，挑選日期欄位和幾天前要提醒。', '之後打開 tabloom，左上角就會寫著有幾筆快到期。', database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
   ]
   const manage: (Guide | false)[] = [
