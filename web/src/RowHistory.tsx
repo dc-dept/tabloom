@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CellValue, Field, FieldEdit, HistoryEntry, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { display } from './format.ts'
@@ -13,15 +13,18 @@ function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
 }
 
 /** 這筆資料的修改紀錄；打開才讀取。 */
-export function RowHistory({ table, id, onRevert }: {
-  table: Table; id: string
+export function RowHistory({ table, id, open, onRevert }: {
+  table: Table; id: string; open?: boolean
   onRevert: (values: Record<string, CellValue>, done: string) => void
 }) {
   const api = useApi()
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null)
   const [error, setError] = useState('')
+  const box = useRef<HTMLDetailsElement>(null)
+  // 紀錄在面板下方，捲過去才看得到有東西打開了。
+  useEffect(() => { if (entries) box.current!.scrollIntoView({ block: 'start' }) }, [entries])
   return (
-    <details className="history" onToggle={(e) => { if (e.currentTarget.open) api.rowHistory(table.name, id).then(setEntries, (x: Error) => setError(x.message)) }}>
+    <details ref={box} open={open} className="history" onToggle={(e) => { if (e.currentTarget.open) api.rowHistory(table.name, id).then(setEntries, (x: Error) => setError(x.message)) }}>
       <summary>誰改過這筆資料</summary>
       {error && <p className="error" role="alert">{error}</p>}
       <ol>
@@ -35,7 +38,7 @@ export function RowHistory({ table, id, onRevert }: {
                 <span key={c.field}>「{c.field}」<del>{textOf(field, c.before, c)}</del> → {textOf(field, c.after, c)}
                   {table.can.update && !field.readonly && (
                     <button type="button" className="link" aria-label={`把「${c.field}」改回 ${textOf(field, c.before, c)}`}
-                      onClick={() => onRevert({ [c.field]: c.before }, `已把「${c.field}」改回 ${textOf(field, c.before, c)}`)}>改回</button>
+                      onClick={() => onRevert({ [c.field]: c.before }, `已把「${c.field}」改回 ${textOf(field, c.before, c)}`)}>改回{textOf(field, c.before, c).length <= 12 ? ` ${textOf(field, c.before, c)}` : '原本的'}</button>
                   )}
                 </span>
               )

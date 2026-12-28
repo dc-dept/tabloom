@@ -26,7 +26,7 @@ interface Props {
   onSave: (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => void
   onClear: (rows: Row[], fields: Field[]) => void
   onPaste: (row: number, column: number, cells: string[][]) => void
-  onOpen: (row: Row) => void
+  onOpen: (row: Row, showHistory?: boolean) => void
   onDuplicate: (row: Row) => void
   onDelete: (rows: Row[]) => void
   onAddField: () => void
@@ -386,6 +386,7 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
       {menu && (
         <RowMenu x={menu.x} y={menu.y} onClose={closeMenu}>
           <button onClick={() => { closeMenu(); onOpen(menu.row) }}>打開這筆</button>
+          <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>誰改過這筆</button>
           {table.can.insert && <button onClick={() => { closeMenu(); onDuplicate(menu.row) }}>再製一筆相同的</button>}
           {table.can.delete && <button className="danger-text" onClick={() => { closeMenu(); onDelete(menuRows) }}>{menuRows.length > 1 ? `刪除選取的 ${menuRows.length} 筆` : '刪除這筆'}</button>}
         </RowMenu>
