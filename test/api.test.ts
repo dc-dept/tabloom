@@ -991,6 +991,26 @@ test('挑一筆的連結改成挑好幾筆，原本的內容、位置與檢視�
   expect((await query('專案')).rows.map((r) => r.labels['負責的人'])).toEqual(['Amy', null])
   await change('專案', { update: [{ id: a.id!, values: { 負責的人: `${amy.id}\n${ben.id}` } }] })
   expect((await query('成員')).rows.map((r) => r.values['專案數'])).toEqual(['1', '1'])
+
+  // 改回只挑一筆：挑了好幾筆的還在時不改，也說得出是哪幾筆。
+  const field = url('tables', '專案', 'fields', '負責的人')
+  await ok('PUT', url('tables', '專案', 'notes'), { fields: { 負責的人: '主要窗口' } })
+  expect(await ok('GET', `${field}/conversion?to=link`)).toEqual({ total: 1, failing: 1, samples: ['A'] })
+  const back = () => send('PATCH', field, { name: '窗口', kind: 'link' })
+  expect((await back()).body.error).toContain('1 筆挑了好幾個')
+  const gone = await add('專案', { 名稱: 'C', 負責的人: ben.id })
+  const trashed = await remove('專案', gone.id!)
+  await change('專案', { update: [{ id: a.id!, values: { 負責的人: ben.id } }] })
+  expect((await back()).status).toBe(200)
+  const one = await meta('專案')
+  expect(one.fields.find((f) => f.name === '窗口')).toMatchObject({ kind: 'link', linkTable: '成員', note: '主要窗口' })
+  expect(one.layout.order!.slice(0, 4)).toEqual(['id', '名稱', '窗口', '備註'])
+  expect(one.views[0]!.config.filters[0]!.field).toBe('窗口')
+  expect((await query('專案')).rows.map((r) => r.labels['窗口'])).toEqual(['Ben', null])
+  expect((await query('成員')).rows.map((r) => r.values['專案數'])).toEqual(['0', '1'])
+  await change('專案', { restore: [trashed] })
+  expect((await query('專案')).rows.map((r) => r.labels['窗口'])).toEqual(['Ben', null, null])
+  expect((await pool.query(`select from pg_class where relnamespace = $1::regnamespace and relname like '專案的%'`, [SCHEMA])).rows).toHaveLength(0)
 })
 
 test('看不到的連結不會被別人的修改刪掉', async () => {
@@ -2324,6 +2344,15 @@ test('匯入與貼上時，名單裡沒有的名稱可以一起加進去', async
   expect(compared.rows.map((r: { bad: number[]; fresh: number[] }) => [r.bad, r.fresh])).toEqual([[[1], [1]], [[1], [1]]])
   expect(await ok('POST', url('tables', '報價', 'paste'), { ...pasted, ids: [], addNames: true })).toMatchObject({ rejected: 0, linked: [{ table: '客戶' }] })
   expect((await query('客戶')).total).toBe(6)
+
+  // 直接貼在表格上：先說缺了哪些，也說得出每一列是哪一筆。
+  const first = (await query('報價')).rows[0]!.id!
+  const direct = { fields: ['客戶', '介紹人'], ids: [first], rows: [['新的C', '山海'], ['日日', ''], ['新的c', ''], ['同名', '']], timeZone: 'Asia/Taipei' }
+  const before = (await query('報價')).total
+  const partly = await ok('POST', url('tables', '報價', 'paste'), direct)
+  expect(partly).toMatchObject({ rejected: 3, missing: [{ row: 0, field: '客戶' }, { row: 2, field: '客戶' }], newNames: [{ field: '客戶', names: ['新的C'], count: 1, canAdd: true }], samples: [{ field: '客戶', value: '同名' }], linked: [] })
+  expect(partly.ids).toEqual([first, expect.any(String), null, null])
+  expect((await query('報價')).total).toBe(before + 1)
 
   // 還有其他一定要填的欄位時加不進去。
   await pool.query(`alter table ${SCHEMA}."同仁" add column "部門" text not null default 'x'; alter table ${SCHEMA}."同仁" alter column "部門" drop default`)
