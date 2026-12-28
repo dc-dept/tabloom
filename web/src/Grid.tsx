@@ -87,6 +87,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
   const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null)
   const [headMenu, setHeadMenu] = useState<{ x: number; y: number; field: Field } | null>(null)
   const grid = useRef<HTMLDivElement>(null)
+  const again = useRef(false)
   const dragging = useRef(false)
   // finish() 移走焦點時會觸發輸入框的 blur，這時不能再存一次（按 Esc 時更不能存）。
   const finishing = useRef(false)
@@ -418,6 +419,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
               if (editing || e.button !== 0) return
               dragging.current = true
               tabFrom.current = null
+              again.current = selected
               select({ r, c }, e.shiftKey)
             }}
             onPointerEnter={() => { if (dragging.current && !edit) setSel({ r, c }) }}
@@ -425,8 +427,8 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
               if (editing || e.shiftKey || (range && (range.r1 !== range.r2 || range.c1 !== range.c2))) return
               // 只來查資料的人，點一下就看完整內容。
               if (row && !canEdit) return onOpen(row)
-              // 勾選，或點 ▾，一下就完成。
-              if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow')) startEdit({ r, c })
+              // 勾選，或點 ▾，一下就完成；已經選到的，再點一下格子就打開清單。
+              if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow') || (again.current && editable && PICKED.includes(f.kind))) startEdit({ r, c })
             }}
             onDoubleClick={() => { if (!editing && (f.kind !== 'checkbox' || !editable)) startEdit({ r, c }) }}>
             {editing ? (

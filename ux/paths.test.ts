@@ -1513,3 +1513,21 @@ test('本人填好新的內容，維護的人按一下就照改', { timeout: 30_
     await world.close()
   }
 })
+
+test('單選的格子已經選到時，再點一下就打開清單', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    const cell = page.locator('.grid td[data-kind="select"]').first()
+    await cell.click({ position: { x: 60, y: 10 } })
+    expect(await page.locator('.choices').count()).toBe(0)
+    await page.waitForTimeout(600)
+    await cell.click({ position: { x: 60, y: 10 } })
+    await page.locator('.choices').waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
