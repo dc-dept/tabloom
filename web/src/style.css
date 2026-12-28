@@ -325,7 +325,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-bar:hover .time-grip[data-side=end] { border-right: 3px solid var(--c, var(--accent)); border-radius: 0 6px 6px 0; }
 .content:has(> .timeline) { min-height: 0; }
 .time-track[data-draw] { cursor: crosshair; } .time-drawn { position: absolute; top: 6px; height: 26px; border: 2px dashed var(--accent); border-radius: 6px; background: var(--accent-soft); pointer-events: none; }
-.time-grid[data-waits] .time-bar > .time-name { left: calc(100% + 25px); } .time-new .time-label .hint { margin: 0; }
+.time-grid[data-waits=far] .time-bar > .time-name { left: calc(100% + 25px); } .time-grid[data-waits=near] .time-bar > .time-name { left: calc(100% + 15px); } .time-new .time-label .hint { margin: 0; }
 .time-new { border-bottom: 0; } .time-invite { position: sticky; left: calc(var(--label) + 12px); display: inline-block; padding: 0 12px; line-height: 38px; color: var(--muted); font-size: 13px; pointer-events: none; }
 .time-bar[data-mark] { border: 0; background: none; } .time-bar[data-mark]::before { content: ''; position: absolute; inset: 4px; border-radius: 3px; background: var(--c, var(--accent)); transform: rotate(45deg); } .time-bar[data-mark] > button:hover { background: none; }
 .time-bar[data-whole] { height: 12px !important; margin-top: 7px; border: 0; border-radius: 3px; background: color-mix(in srgb, var(--text) 62%, var(--bg)); } .time-bar[data-whole] > button > .ellipsis { display: none; } .time-bar[data-whole] .time-name { line-height: 12px; font-weight: 600; }
@@ -357,6 +357,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 }
 .tile-number { padding: 0; min-width: 170px; }
 .tile-number > button { display: grid; gap: 2px; width: 100%; padding: 12px 40px 12px 16px; border: 0; border-radius: 10px; background: none; text-align: left; }
+.tile-number > button { container-type: inline-size; } .tile-number strong b { font: inherit; font-size: min(1em, calc(100cqw / var(--long) / .62)); white-space: nowrap; } .tile-lists-it { color: var(--accent); font-size: 13px; }
 .tile-number strong { font-size: 26px; font-weight: 650; line-height: 1.25; } .tile-number small { font-size: 13px; font-weight: 400; color: var(--muted); }
 .tile-number .before { font-size: 14px; font-weight: 600; color: var(--text); }
 .goal { display: grid; gap: 4px; margin-top: 2px; font-size: 15px; } .goal[data-over] { color: light-dark(#b52a2a, #f08a8a); font-weight: 600; }
@@ -408,7 +409,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .tile-lists { display: grid; gap: 7px; }
 .tile-new { display: flex; flex-wrap: wrap; gap: 6px; } .tile-new select { flex: 1 1 120px; width: auto; min-width: 0; }
 @media (max-width: 700px) {
-  .tiles { grid-template-columns: minmax(0, 1fr); } .tile-number { flex: 1 1 140px; min-width: 0; }
+  .tiles { grid-template-columns: minmax(0, 1fr); } .tile-number { flex: 1 1 140px; min-width: 0; } .tile-number:has(b[data-long]) { flex-basis: 100%; }
   .gallery ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .tile-picker { position: fixed; inset: auto 0 0; z-index: 30; width: auto; max-height: 55dvh; border: 0; border-top: 1px solid var(--line); box-shadow: var(--shadow); } .content:has(.tile-picker) .overview { padding-bottom: 58dvh; }
   /* 手機上先看圖，怎麼排在電腦上調整。 */
@@ -468,9 +469,14 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .edit-rows .card { display: grid; gap: 4px; cursor: default; } .edit-rows .card strong { font-weight: 600; }
 .overview ~ .edit-rows, .tile .edit-rows { width: 330px; } .tile .edit-rows { position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; box-shadow: var(--shadow); }
 .overview[data-editing] { outline: 2px solid var(--accent); outline-offset: -2px; } .overview[data-editing] .editing { position: sticky; top: 0; z-index: 6; margin: 0; }
-.overview:has(.tile .edit-rows) { padding-right: 348px; } @media (max-width: 760px) { .overview:has(.tile .edit-rows) { padding-right: 18px; } .tile .edit-rows, .overview ~ .edit-rows { position: fixed; inset: auto 0 0; width: auto; max-height: 60dvh; overflow: auto; overscroll-behavior: contain; z-index: 30; }
+.overview:has(.tile .edit-rows) { padding-right: 348px; } @media (max-width: 760px) { .overview:has(.tile .edit-rows) { padding-right: 18px; } .tile .edit-rows, .overview ~ .edit-rows { position: fixed; inset: auto 0 0; width: auto; max-height: 70dvh; overflow: auto; overscroll-behavior: contain; z-index: 30; }
   /* 改完要馬上看得到「已改好」，所以放在面板上面。 */
-  .content:has(.edit-rows:not(.edit-here)) ~ .toast { position: fixed; bottom: calc(60dvh + 8px); z-index: 31; } }
+  .content:has(.edit-rows:not(.edit-here)) ~ .toast { position: fixed; bottom: auto; top: 54px; z-index: 31; }
+  /* 面板開著時，分頁先收起來，留多一點地方給清單；標題與關閉一直看得到。 */
+  .table-head:has(~ .content .edit-rows:not(.edit-here)) .views { display: none; }
+  .edit-rows header { position: sticky; top: -14px; z-index: 12; margin: -14px -14px 0; padding: 12px 14px 8px; background: var(--panel); }
+  /* 訊息會蓋住最下面幾列，捲到底時要讓得開。 */
+  .timeline { padding-bottom: 64px; } }
 /* 沒有內容時不留一條空白。 */
 .status:empty { display: none; }
 .tile[data-locked] { opacity: .55; } .edit-how { margin: 0 0 6px; }

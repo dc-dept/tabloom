@@ -62,7 +62,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
 
   const [version, setVersion] = useState(0)
   useEffect(() => {
-    if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then(setBacklinks, (e: Error) => setError(e.message))
+    if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then((all) => setBacklinks(all.filter((b) => b.total > 0 || b.table !== table.name)), (e: Error) => setError(e.message))
   }, [api, table.name, row?.id, version])
 
   const save = () => {
@@ -107,7 +107,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
           <button className="link" onClick={() => setHistory(true)}>誰改過、改回</button>
           {related > 3 // 連到它的表很多時只留一個入口，免得把這一筆的內容擠到下面。
             ? <button className="link" onClick={() => scrollTo(backlinks.findIndex((b) => b.total > 0))}>↓ 相關的紀錄（{backlinks.reduce((n, b) => n + b.total, 0).toLocaleString()}）</button>
-            : backlinks.map((b, i) => (b.total > 0 || backlinks.length <= 3) && <button className="link" key={`${b.table}/${b.field}`} onClick={() => scrollTo(i)}>↓ {b.table === table.name ? '連到這一筆的' : b.table}（{b.total}）</button>)}
+            : backlinks.map((b, i) => (b.total > 0 || backlinks.length <= 3) && <button className="link" key={`${b.table}/${b.field}`} onClick={() => scrollTo(i)}>↓ {b.table === table.name ? '同一張表裡連到它的' : b.table}（{b.total}）</button>)}
         </p>
       )}
       <form id="record" onSubmit={(e) => { e.preventDefault(); save() }}>
@@ -126,7 +126,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
               </label>
               {f.readonly || !canEdit
                 ? <output id={id}>{row && (href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
-                : <ValueInput id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
+                : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
                       // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
@@ -141,7 +141,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
         })}
         {backlinks.map((b, i) => (
           <div className="record-field" id={`related-${i}`} key={`${b.table}/${b.field}`}>
-            <h3>{b.table === table.name ? `「${b.field}」選了這一筆的` : `相關的「${b.table}」`}{b.table !== table.name && backlinks.some((x) => x !== b && x.table === b.table) && `，依「${b.field}」`}（{b.total}）
+            <h3>{b.table === table.name ? `「${b.field}」選了它的` : `相關的「${b.table}」`}{b.table !== table.name && backlinks.some((x) => x !== b && x.table === b.table) && `，依「${b.field}」`}（{b.total}）
               {tables.some((t) => t.name === b.table && t.can.insert && t.fields.some((f) => f.name === b.field && !f.readonly)) && (
                 <button type="button" className="link" title={`替「${rowTitle(table.labelField, row!)}」新增一筆「${b.table}」`} onClick={() => setAdding(b)}>＋ 新增一筆</button>
               )}</h3>

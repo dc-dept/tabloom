@@ -115,7 +115,7 @@ export function Timeline(props: LayoutProps) {
   if (whole && today < first && between(today, first) <= 120) from = plusDays(parseDay(today), -7)
   if (whole && today > last && between(last, today) <= 120) to = plusDays(parseDay(today), 14)
   // 橫條右邊還要寫日期和負責人，最後一件也要放得下。
-  const label = phone ? 104 : 190, beside = lane ? 0 : phone ? 92 : who ? 190 : 120, space = room - label - 4
+  const label = phone ? 104 : 190, beside = lane ? 0 : phone ? 100 : who ? 190 : 120, space = room - label - 4
   if (space > beside * 2) { const least = Math.ceil(beside * between(dayKey(from), last) / (space - beside)); if (whole && between(last, dayKey(to)) < least) to = plusDays(parseDay(last), least) }
   if (!bars.length) to = plusDays(parseDay(today), 45)
   const origin = dayKey(from), days = between(origin, dayKey(to)) + 1
@@ -488,7 +488,7 @@ export function Timeline(props: LayoutProps) {
         )}
         {(bars.length > 0 || page && canAdd && !phone) && (
           <div className="time-box" ref={box}>
-            <div className="time-grid" ref={grid} data-waits={!!wait && !phone || undefined} style={{ width: label + days * width, '--label': `${label}px` } as React.CSSProperties}>
+            <div className="time-grid" ref={grid} data-waits={wait ? (phone ? 'near' : 'far') : undefined} style={{ width: label + days * width, '--label': `${label}px` } as React.CSSProperties}>
               <div className="time-head">
                 <div className="time-corner">{lane ? lane.name : table.labelField ?? ''}</div>
                 <div className="time-scale" aria-hidden>
@@ -512,7 +512,7 @@ export function Timeline(props: LayoutProps) {
                   <div className="time-label" title={l.name} style={l.depth ? { paddingLeft: 10 + Math.min(l.depth, 4) * 18 } : undefined}>
                     {l.row ? <>
                       {l.bars[0]!.kids.length > 0 && !props.paper && <button className="time-fold" aria-expanded={!folded.includes(l.key)} aria-label={`${folded.includes(l.key) ? '展開' : '收起'}「${l.name}」`} onClick={() => setFolded((f) => (f.includes(l.key) ? f.filter((k) => k !== l.key) : [...f, l.key]))}>{folded.includes(l.key) ? '▸' : '▾'}</button>}
-                      <button data-whole={l.bars[0]!.kids.length > 0 || undefined} onClick={() => onOpen(l.row!)}>{l.name}</button>
+                      <button data-whole={l.bars[0]!.kids.length > 0 || undefined} onClick={(e) => (phone ? showCard(l.row!, { x: e.clientX, y: e.clientY }) : onOpen(l.row!))}>{l.name}</button>
                       {l.bars[0]!.kids.length > 0 && counted(l.bars[0]!)}
                       {part && canAdd && !phone && !props.paper && !part.readonly && !l.bars[0]!.mark && (l.depth === 0 || l.bars[0]!.kids.length > 0) && <button className="time-under" aria-label={`在「${l.name}」底下加一件`} title={`在「${l.name}」底下加一件`} onClick={(e) => addUnder(l.bars[0]!, { x: e.clientX, y: e.clientY })}>＋</button>}
                     </> : <><span className="ellipsis">{l.name}</span><span className="hint">{l.bars.length}</span></>}
