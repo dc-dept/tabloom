@@ -166,6 +166,20 @@ export class Trash {
       const oid = await tableOid(tx, cat, side.via)
       const pairs = payloads.flatMap((p) => (p.pairs ?? []).filter((x) => x.table === oid && x.mine === side.mine)
         .flatMap((x) => x.ids.map((other) => [idOf(p), other] as const)))
+      // 刪除之後這個欄位才從挑一筆改成挑好幾筆的，把當時的內容放進配對。
+      if (side.was && side.mine === 'from') {
+        for (const p of payloads) {
+          const column = p.columns.find((c) => c.attnum === side.was)
+          const value = column && JSON.parse(p.row)[column.name]
+          if (value !== undefined && value !== null) pairs.push([idOf(p), String(value)])
+        }
+      } else if (side.was) {
+        const source = await tableOid(tx, cat, side.target)
+        const old = payloads.flatMap((p) => p.links.filter((l) => l.table === source && l.attnum === side.was).flatMap((l) => l.ids.map((other) => [idOf(p), other] as const)))
+        // 已經改連到別筆的保留新的。
+        const { rows: taken } = await tx.query<{ id: string }>(`select ${side.other}::text as id from ${cat.ref(side.via)} where ${side.other}::text = any($1)`, [old.map((x) => x[1])])
+        pairs.push(...old.filter((x) => !taken.some((t) => t.id === x[1])))
+      }
       if (!pairs.length) continue
       // 對方後來也被刪除的就不接回去。
       await tx.query(
@@ -182,7 +196,7 @@ const pairings = (cat: Catalog, table: Table) => cat.tables.flatMap((source) => 
   if (!via) return []
   const [from, to] = [quote(via.from), quote(via.to)]
   const side = (mine: 'from' | 'to', target: Table) => ({
-    via: via.table, mine, own: mine === 'from' ? from : to, other: mine === 'from' ? to : from, target, otherKey: quote(target.primaryKey!), writable: !readonly,
+    via: via.table, was: via.was, mine, own: mine === 'from' ? from : to, other: mine === 'from' ? to : from, target, otherKey: quote(target.primaryKey!), writable: !readonly,
   })
   return [...(source === table ? [side('from', cat.table(linkTable!))] : []), ...(linkTable === table.name ? [side('to', source)] : [])]
 }))
