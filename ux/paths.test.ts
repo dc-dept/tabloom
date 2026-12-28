@@ -476,6 +476,22 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('時段重疊：「101」從 2026/12/29 14:00 到 15:30 已經有人登記（客戶拜訪）').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-overlap2.png` })
   },
+  async 先試試看(p) {
+    await p.click('＋ 貼上資料')
+    await p.click('用範例試一次')
+    await p.click('建立並放入 5 筆')
+    await p.page.getByRole('heading', { name: '範例：設備清單' }).waitFor()
+    await p.page.getByText('共 5 筆').waitFor()
+  },
+  async 找誰更正(p) {
+    await p.click(p.cell(0, 0))
+    p.answer = (await p.page.locator('.panel footer').textContent())!
+  },
+  async 自己找答案(p) {
+    await p.click(p.page.locator('.sidebar .help-button'))
+    await p.click('改錯了、刪錯了')
+    p.answer = (await p.page.locator('.help details[open]').textContent())!
+  },
 }
 
 let browser: Browser
@@ -504,4 +520,51 @@ for (const task of TASKS) {
       await world.close()
     }
   })
+}
+
+// 說明寫了什麼，畫面上就要找得到；改了按鈕而忘了改說明時會在這裡失敗。
+for (const as of ['view', 'edit', undefined] as const) {
+  for (const phone of [false, true]) {
+    test(`說明指得到畫面上的按鈕：${as ?? '管理者'}${phone ? '，手機' : ''}`, { timeout: 60_000 }, async () => {
+      const world = await newWorld()
+      const page = await world.open(browser, { as, phone })
+      try {
+        page.setDefaultTimeout(5000)
+        const show = async () => { if (!(await page.locator('.help').isVisible())) await page.locator('.help-button:visible').last().click() }
+        await show()
+        const guides = page.locator('.help details')
+        const n = await guides.count()
+        expect(n).toBeGreaterThan(4)
+        for (let i = 0; i < n; i++) {
+          await show()
+          const guide = guides.nth(i)
+          if (!(await guide.evaluate((d: HTMLDetailsElement) => d.open))) await guide.locator('summary').click()
+          const title = await guide.locator('summary').textContent()
+          if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-help-${as ?? 'owner'}${phone ? '-phone' : ''}-${i}.png` })
+          const button = guide.locator('button')
+          if (!(await button.count())) continue
+          const pointing = (await button.textContent()) === '在畫面上指給我看'
+          await button.click()
+          if (pointing) {
+            const target = page.locator('[data-pointed]')
+            await target.waitFor()
+            await expect.poll(() => target.evaluate((t) => { const r = t.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.top >= 0 && r.left < innerWidth && r.bottom <= innerHeight + 1 }), { message: title! }).toBe(true)
+            if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-point-${as ?? 'owner'}${phone ? '-phone' : ''}-${i}.png` })
+          } else {
+            const opened = page.locator('dialog[open], .paste')
+            await opened.first().waitFor()
+            if (await page.locator('dialog[open]').count()) await page.keyboard.press('Escape')
+            else await page.getByRole('button', { name: '取消', exact: true }).click()
+            await opened.first().waitFor({ state: 'detached' })
+          }
+        }
+      } catch (e) {
+        await page.screenshot({ path: `/tmp/tabloom-ux-help-${as ?? 'owner'}${phone ? '-phone' : ''}.png` })
+        throw e
+      } finally {
+        await page.context().close()
+        await world.close()
+      }
+    })
+  }
 }

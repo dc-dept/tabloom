@@ -16,13 +16,21 @@ const writable = (t: Table) => t.can.insert && t.can.update
 
 interface Data { head: string[] | null; rows: string[][]; tables: TableMatch[] }
 
+/** 編出來的清單，還沒有資料的人先用它走一遍。 */
+const EXAMPLE = `設備\t類別\t存放地點\t保管人\t下次保養日
+投影機 A\t影音\t3 樓櫃子\t林小姐\t2027/03/15
+投影機 B\t影音\t1 樓會議室\t林小姐\t2027/04/20
+筆電 07\t電腦\t資訊室\t陳先生\t2027/06/01
+相機\t影音\t1 樓總務\t黃小姐\t2027/02/10
+標籤機\t文具\t2 樓櫃子\t吳先生\t2027/05/05`
+
 /** 貼上任何內容：建議放進哪張表、比對已有的資料，確認後才寫入。 */
-export function PasteView({ db, manager, contents, from, onClose, onDone, reload }: {
-  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; onClose: () => void
+export function PasteView({ db, manager, contents, from, example = false, onClose, onDone, reload }: {
+  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; example?: boolean; onClose: () => void
   onDone: (table: string, created: boolean) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
-  const [text, setText] = useState('')
+  const [text, setText] = useState(example ? EXAMPLE : '')
   const [headed, setHeaded] = useState<boolean | undefined>()
   const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState('')
@@ -32,6 +40,8 @@ export function PasteView({ db, manager, contents, from, onClose, onDone, reload
   const rows = pasted && 'rows' in pasted ? pasted.rows : null
   const head = pasted && 'rows' in pasted && pasted.headed || headed
 
+  // 範例一律建立新表，不混進真的資料。
+  const trying = text === EXAMPLE && contents.canCreateTables
   useEffect(() => {
     setData(null)
     setError('')
@@ -46,7 +56,7 @@ export function PasteView({ db, manager, contents, from, onClose, onDone, reload
         const tables = found.tables.toSorted((a, b) => score(b) - score(a))
         const best = tables.find((t) => t.score >= GOOD_FIT && writable(contents.tables.find((x) => x.name === t.table)!))
         setData({ head: found.headed ? rows[0]! : null, rows: found.headed ? rows.slice(1) : rows, tables })
-        setTarget(best?.table ?? null)
+        setTarget(trying ? null : best?.table ?? null)
       }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     }, 200)
     return () => { clearTimeout(timer); abort.abort() }
@@ -70,9 +80,10 @@ export function PasteView({ db, manager, contents, from, onClose, onDone, reload
         </div>
         {data && data.rows.length > 0 ? (
           <div className="paste-result">
-            <Destination data={data} contents={contents} target={target} onPick={setTarget} />
+            {trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表，同事也看得到；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
+              : <Destination data={data} contents={contents} target={target} onPick={setTarget} />}
             {table ? <Compare key={`${table.name} ${text} ${data.head !== null}`} db={db} table={table} data={data} onClose={onClose} onDone={onDone} reload={reload} />
-              : contents.canCreateTables ? <Create key={`${text} ${data.head !== null}`} data={data} onClose={onClose} onDone={(name) => { arrive(db, name, null, `已建立「${name}」，放入 ${data.rows.length.toLocaleString()} 筆`); return onDone(name, true) }} />
+              : contents.canCreateTables ? <Create key={`${text} ${data.head !== null}`} initial={trying ? freeName('範例：設備清單', contents) : ''} data={data} onClose={onClose} onDone={(name) => { arrive(db, name, null, `已建立「${name}」，放入 ${data.rows.length.toLocaleString()} 筆`); return onDone(name, true) }} />
                 : (
                   <>
                     <div className="paste-scroll">
@@ -93,6 +104,7 @@ export function PasteView({ db, manager, contents, from, onClose, onDone, reload
                   <div className="notice warn" role="status"><strong>這是一段文字，看不出每一格是什麼。</strong>請從試算表或網頁的表格複製，或每行寫成「姓名：王小明」，空一行換下一筆。</div>
                 ) : data ? <p className="hint">只有欄位名稱，沒有資料。</p>
                   : <p className="hint">{text.trim() ? '讀取中…' : '貼上後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</p>}
+              {!text && contents.canCreateTables && <p>手邊沒有清單？<button className="link" onClick={() => setText(EXAMPLE)}>用範例試一次</button></p>}
             </div>
             <Foot onClose={onClose} />
           </div>
@@ -100,6 +112,13 @@ export function PasteView({ db, manager, contents, from, onClose, onDone, reload
       </div>
     </section>
   )
+}
+
+/** 還沒有人用的表格名稱。 */
+function freeName(name: string, { tables }: DatabaseContents) {
+  let free = name
+  for (let n = 2; tables.some((t) => t.name === free); n++) free = `${name} ${n}`
+  return free
 }
 
 function Foot({ message, onClose, children }: { message?: React.ReactNode; onClose: () => void; children?: React.ReactNode }) {
@@ -139,9 +158,9 @@ function Destination({ data, contents, target, onPick }: { data: Data; contents:
   )
 }
 
-function Create({ data, onClose, onDone }: { data: Data; onClose: () => void; onDone: (name: string) => Promise<void> }) {
+function Create({ initial, data, onClose, onDone }: { initial: string; data: Data; onClose: () => void; onDone: (name: string) => Promise<void> }) {
   const api = useApi()
-  const [name, setName] = useState('')
+  const [name, setName] = useState(initial)
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
   const [kinds, setKinds] = useState<EditableKind[]>(() => data.rows[0]!.map((_, i) => guessKind(data.rows.map((r) => r[i]!))))
   const { error, busy, run } = useAction(async () => {

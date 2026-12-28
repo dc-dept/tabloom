@@ -17,7 +17,7 @@ import { RecordPanel } from './RecordPanel.tsx'
 import { ReminderDialog } from './ReminderDialog.tsx'
 import { Toolbar } from './Toolbar.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
-import { Popover } from './ui.tsx'
+import { MenuItem, Popover } from './ui.tsx'
 import { AddOption } from './ValueInput.tsx'
 
 const PAGE = 100
@@ -53,7 +53,7 @@ const limitText = ({ limit, fields }: Table) => limit!.filters.map((f) => {
 
 type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
-export function TableView({ db, table, view, tables, reload, onPasteData }: { db: string; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: () => void }) {
+export function TableView({ db, manager, table, view, tables, reload, onPasteData }: { db: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: () => void }) {
   const api = useApi()
   const saved = clean(view?.config ?? emptyConfig(), table)
   // 尚未儲存的篩選與排序只影響自己的畫面；按「儲存檢視」才會套用給所有人。
@@ -292,15 +292,15 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
             {(editable || shared) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>}
             {menu && (
               <Popover onClose={closeMenu} className="menu">
-                {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'field', field: null }) }}>新增欄位</button>}
-                {table.can.insert && <button onClick={() => { setMenu(false); setModal({ type: 'import' }) }}>匯入 Excel 或 CSV</button>}
-                {table.can.insert && table.can.update && <button onClick={() => { setMenu(false); onPasteData() }}>貼上資料並比對</button>}
-                {table.can.delete && table.restorable && <button onClick={() => { setMenu(false); setModal({ type: 'trash' }) }}>最近刪除的資料</button>}
-                {table.can.alter && table.primaryKey && <button onClick={() => { setMenu(false); setModal({ type: 'rules' }) }}>避免重複或撞期</button>}
-                {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }}>重新命名表格</button>}
-                {view && shared && <button onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }}>重新命名檢視</button>}
-                {view && shared && <button onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }}>刪除檢視</button>}
-                {table.can.alter && <button className="danger-text" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }}>刪除表格</button>}
+                {table.can.alter && <MenuItem text="新增欄位" hint="每一筆多記一項內容，也可以自動計算" onClick={() => { setMenu(false); setModal({ type: 'field', field: null }) }} />}
+                {table.can.insert && <MenuItem text="匯入 Excel 或 CSV" hint="加進整個檔案，或用新版的檔案更新" onClick={() => { setMenu(false); setModal({ type: 'import' }) }} />}
+                {table.can.insert && table.can.update && <MenuItem text="貼上資料並比對" hint="先看哪些是新的、哪些會修改，再寫入" onClick={() => { setMenu(false); onPasteData() }} />}
+                {table.can.delete && table.restorable && <MenuItem text="最近刪除的資料" hint="你刪除的資料，7 天內都能救回來" onClick={() => { setMenu(false); setModal({ type: 'trash' }) }} />}
+                {table.can.alter && table.primaryKey && <MenuItem text="避免重複或撞期" hint="同一個編號、同一個時段不能登記兩次" onClick={() => { setMenu(false); setModal({ type: 'rules' }) }} />}
+                {table.can.alter && <MenuItem text="重新命名表格" onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }} />}
+                {view && shared && <MenuItem text="重新命名檢視" onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }} />}
+                {view && shared && <MenuItem text="刪除檢視" hint="只刪除這個畫面，資料都還在" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
+                {table.can.alter && <MenuItem danger text="刪除表格" hint="連同裡面的資料一起刪除，無法復原" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }} />}
               </Popover>
             )}
           </div>
@@ -311,7 +311,7 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
             <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}>{v.name}</button>
           ))}
           {shared && <div className="anchor">
-            <button className="link" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板、日曆、表單</button>
+            <button className="link" data-guide="views" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板、日曆、表單</button>
             {adding && (
               <Popover onClose={closeAdding} className="layouts">
                 <p className="hint">同一份資料，換個方式看或填寫。</p>
@@ -373,7 +373,7 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
           </div>
         )}
         {panel && (
-          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
             onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(() => { setPanel(null); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
@@ -391,7 +391,7 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
         {!layout && table.can.insert && (needsForm || !lastPage) && (
-          <button className="link" onClick={() => (needsForm ? setPanel({ row: null }) : setOffset(Math.floor(items / PAGE) * PAGE))}>＋ 新增一筆</button>
+          <button className="link" data-guide="add" onClick={() => (needsForm ? setPanel({ row: null }) : setOffset(Math.floor(items / PAGE) * PAGE))}>＋ 新增一筆</button>
         )}
         {items > PAGE && (
           <span className="pager">

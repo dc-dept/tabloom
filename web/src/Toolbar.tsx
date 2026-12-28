@@ -34,7 +34,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
   const unsorted = listed.filter((f) => !sorts.some((s) => s.field === f.name))
 
   const button = (key: 'filter' | 'sort' | 'group' | 'hide', text: string, n: number) => (
-    <button className="tool" data-active={n > 0} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
+    <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
       {text}{n > 0 && <span className="count">{n}</span>}
     </button>
   )
@@ -116,11 +116,11 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
           </Popover>
         )}
       </div>
-      {onRemind && <div className="anchor"><button className="tool" onClick={onRemind}>提醒</button></div>}
+      {onRemind && <div className="anchor"><button className="tool" data-guide="remind" onClick={onRemind}>提醒</button></div>}
       <div className="steps">
-        {editable && <><button className="tool" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>
+        {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>
         <button className="tool" disabled={!history.redo} title="Ctrl+Shift+Z" onClick={() => onStep(history.redo!)}>↷ 重做</button></>}
-        <button className="tool" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ 下載 Excel 檔</button>
+        <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ 下載 Excel 檔</button>
       </div>
       <input type="search" className="search" placeholder="搜尋這張表" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
     </div>

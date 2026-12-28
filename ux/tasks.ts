@@ -557,4 +557,30 @@ export const TASKS: Task[] = [
       return unless(!(await book('101', '09:30', '09:45')), '撞期還是可以登記') ?? unless(await book('102', '09:30', '09:45'), '不同會議室也被擋下') ?? unless(await book('101', '10:00', '11:00'), '前後緊接著也被擋下')
     },
   },
+  {
+    id: '先試試看',
+    goal: '你第一次打開這個工具，聽說可以把手上的清單變成一張表，想先看看是怎麼回事。但你現在手邊沒有任何清單，也不想自己編內容。請弄出一張有內容的新表來玩玩看。',
+    limit: 3,
+    async check(db) {
+      const t = await tableWith(db, ['投影機 A', '標籤機'])
+      return t ? unless((await columnTypes(db, t)).includes('date'), '保養日不是日期欄位') : '沒有多出一張有內容的表'
+    },
+  },
+  {
+    id: '找誰更正',
+    goal: '你是來查資料的同事。你發現「客戶」裡山海精機的聯絡人寫錯了，想更正。照畫面做做看；如果你自己改不了，在 done 後面寫下要找誰（寫出 email）。',
+    as: 'view',
+    limit: 2,
+    check: async (_db, { answer }) => unless(answer.includes('me@example.com'), '沒有說出要找誰'),
+  },
+  {
+    id: '自己找答案',
+    goal: '你剛受邀一起使用這個工具，沒有人教你。你擔心哪天刪錯資料，過幾天才發現。請在這個工具裡找出：最多幾天內還救得回來、要從哪裡救。不要真的刪除任何資料。做完時把答案寫在 done 後面。',
+    as: 'edit',
+    limit: 3,
+    async check(db, { answer }) {
+      return unless(/7|七/.test(answer), '沒有說出幾天') ?? unless(answer.includes('最近刪除'), '沒有說出從哪裡救')
+        ?? unless((await one<{ n: string }>(db, 'select count(*) as n from public."客戶"'))!.n === '4', '刪掉了資料')
+    },
+  },
 ]

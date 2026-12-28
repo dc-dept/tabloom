@@ -37,6 +37,10 @@ export function Popover({ onClose, className = '', children }: { onClose: () => 
   return <div ref={ref} className={`popover ${className}`}>{children}</div>
 }
 
+/** 選單裡的一項：名稱說不清楚的，下面用一行說明會發生什麼事。 */
+export const MenuItem = ({ text, hint, danger, onClick }: { text: string; hint?: string; danger?: boolean; onClick: () => void }) =>
+  <button onClick={onClick}><span className={danger ? 'danger-text' : undefined}>{text}</span>{hint && <small className="hint">{hint}</small>}</button>
+
 /** 把搜尋到的字標出來。 */
 export function Found({ text, terms }: { text: string; terms: string[] }) {
   if (!terms.length) return text

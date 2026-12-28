@@ -1,0 +1,124 @@
+import type { ReactNode } from 'react'
+import { canArrange, type Database, type Table } from '../../shared/types.ts'
+
+export type HelpAction = 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'users'
+
+interface Guide {
+  title: string
+  steps: ReactNode[]
+  /** 按鈕在畫面上的位置，用 CSS 選擇器表示。 */
+  point?: string
+  /** 直接打開那個功能。 */
+  open?: { action: HelpAction; label: string }
+}
+
+const guide = (at: string) => `[data-guide=${at}]`
+
+/** 只列出這個人在這張表真的做得到的事；做不到的說明要找誰。 */
+function guides({ database, table, canCreate, admin }: { database: Database; table?: Table; canCreate: boolean; admin: boolean }) {
+  const shared = !!table && canArrange(table)
+  const editable = !!table && (table.can.insert || table.can.update)
+  const find: (Guide | false)[] = !table ? [] : [
+    {
+      title: '找一筆資料', point: '.search',
+      steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」。', editable ? '按那一列最左邊的 ⤢，看完整的內容。' : '點一下那一列，看完整的內容。'],
+    },
+    {
+      title: '只看其中一部分', point: guide('filter'),
+      steps: ['按「篩選」，挑一個欄位和條件，例如狀態是「進行中」。', shared ? '這時只有你的畫面會變。常常要看的話，按「存成一個檢視」取個名字，之後大家都能一點就看到。' : '只有你的畫面會變，不會影響別人。'],
+    },
+    { title: '看每一類有幾筆', point: guide('group'), steps: ['按「分組」，挑一個欄位，例如部門。', '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
+    { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', '按「下載 Excel 檔」，下載的就是畫面上看到的內容。'] },
+    !editable && {
+      title: '想修改內容',
+      steps: [database.access === 'view' ? '你的權限是「可以看」，所以不能修改。' : '你現在用的資料庫帳號不能修改這張表。', <>要更正內容，或需要修改的權限，請找管理者：<b>{database.manager}</b></>],
+    },
+  ]
+  const edit: (Guide | false)[] = !table || !editable ? [] : [
+    {
+      title: '新增或修改一筆', point: table.can.insert ? `.new-row [data-cell], ${guide('add')}` : '.grid',
+      steps: [table.can.update && '點一下格子直接打字，按 Enter 就存好了，不必另外存檔。', table.can.insert && '要多一筆，就在最下面空白的那一列打字；沒有空白列時，按下面的「＋ 新增一筆」。'].filter(Boolean),
+    },
+    {
+      title: '改錯了、刪錯了', point: guide('undo'),
+      steps: ['按「復原」，或按 Ctrl+Z，可以一步一步退回。',
+        table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按表格名稱旁的「⋯」，選「最近刪除的資料」。別人刪除的，要由對方自己救回。',
+        '想知道是誰改的，按那一列最左邊的 ⤢，打開最下面的「誰改過這筆資料」。'].filter(Boolean),
+    },
+    shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 看板、日曆、表單」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },
+    shared && { title: '快到期時提醒我', point: guide('remind'), steps: ['按「提醒」，挑選日期欄位和幾天前要提醒。', '之後打開 tabloom，左上角就會寫著有幾筆快到期。'] },
+  ]
+  const manage: (Guide | false)[] = [
+    (canCreate || (editable && table.can.insert && table.can.update)) && {
+      title: '把手上的清單放進來', open: canCreate ? { action: 'example', label: '用範例試一次' } : { action: 'paste', label: '打開「貼上資料」' },
+      steps: ['在 Excel 或網頁選取整份清單，連同第一列的欄位名稱一起複製。', '按左邊的「＋ 貼上資料」貼上。',
+        `tabloom 會建議放進哪張表，並標出哪些是新的、哪些會修改。${canCreate ? '沒有合適的表就建立新表。' : ''}按下寫入之前都不會改到資料。`],
+    },
+    canCreate && {
+      title: '從頭建立一張表', open: { action: 'newTable', label: '新增表格' },
+      steps: ['按左邊的「＋ 新增表格」，寫下每一筆要記錄哪些內容，例如品名、借用人、借出日期。', '已經有 Excel 檔的話，改按「＋ 匯入 Excel 或 CSV」比較快。'],
+    },
+    !!table?.can.alter && {
+      title: '多記一項內容', point: guide('add-field'),
+      steps: ['按表格右邊的「＋ 新增欄位」，取個名稱、選好類型。', '類型選「單選」，之後就用挑的，不會打錯；也可以自動計算，或從另一張表挑選。', '之後要改，按欄位的名稱。'],
+    },
+    database.owner && {
+      title: '讓同事一起用', open: { action: 'members', label: '邀請同事' },
+      steps: [<>輸入同事的 email，選對方可以做什麼：<ul>
+        <li><b>可以看</b>：只查資料。大部分的人選這個就夠。</li>
+        <li><b>可以改</b>：一起新增、修改和刪除資料。</li>
+        <li><b>可以改，也能建立新表</b>：還能放進自己的清單，並管理自己建立的表。</li>
+      </ul></>, '把產生的連結傳給對方。之後隨時能換權限，也能藏起某些表。'],
+    },
+    database.owner && {
+      title: '讓其他系統或 AI 讀資料', open: { action: 'accounts', label: '建立帳號' },
+      steps: ['替那個程式建立一組專用的帳號，通常選「只能讀」。', '把連線資料貼到那個程式的 PostgreSQL 連線設定。它讀到的就是這裡的資料，不必另外匯出。'],
+    },
+    admin && { title: '同事忘記密碼', open: { action: 'users', label: '打開「使用者」' }, steps: ['在「使用者」輸入對方的 email，按「產生連結」。', '把連結傳給對方，重新設定密碼。'] },
+  ]
+  const kept = (list: (Guide | false)[]) => list.filter((g) => g !== false)
+  const groups = [{ title: '查資料', list: kept(find) }, { title: '修改資料', list: kept(edit) }]
+  const managing = { title: canCreate || database.owner ? '建立與分享' : '放進資料', list: kept(manage) }
+  // 能建立表格的人先看怎麼開始，其他人先看怎麼查。
+  return (canCreate ? [managing, ...groups] : [...groups, managing]).filter((g) => g.list.length)
+}
+
+/** 放在畫面旁邊，才能一邊看說明一邊做。 */
+export function Help({ onPoint, onOpen, onClose, ...who }: Parameters<typeof guides>[0] & {
+  onPoint: (selector: string) => void; onOpen: (action: HelpAction) => void; onClose: () => void
+}) {
+  return (
+    <aside className="help" aria-label="怎麼用">
+      <header><h2>想做什麼？</h2><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
+      {guides(who).map((group, g) => (
+        <section key={group.title}>
+          <h3>{group.title}</h3>
+          {group.list.map(({ title, steps, point, open }, i) => (
+            <details key={title} name="guide" open={g + i === 0 || undefined}>
+              <summary>{title}</summary>
+              <ol>{steps.map((s, j) => <li key={j}>{s}</li>)}</ol>
+              {point && <button onClick={() => onPoint(point)}>在畫面上指給我看</button>}
+              {open && <button onClick={() => onOpen(open.action)}>{open.label}</button>}
+            </details>
+          ))}
+        </section>
+      ))}
+    </aside>
+  )
+}
+
+/** 標出畫面上的按鈕；剛換畫面時還沒出現，所以等一下再找。 */
+export function pointAt(selector: string) {
+  document.querySelector('[data-pointed]')?.removeAttribute('data-pointed')
+  const until = Date.now() + 3000
+  const find = () => {
+    const target = document.querySelector(selector)
+    if (!target) return void (Date.now() < until && setTimeout(find, 50))
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    target.setAttribute('data-pointed', '')
+    const stop = () => { target.removeAttribute('data-pointed'); removeEventListener('pointerdown', stop); clearTimeout(timer) }
+    const timer = setTimeout(stop, 6000)
+    addEventListener('pointerdown', stop)
+  }
+  setTimeout(find)
+}

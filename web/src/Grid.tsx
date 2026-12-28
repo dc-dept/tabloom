@@ -406,7 +406,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
             ))}
-            <th className="add">{table.can.alter && <button onClick={onAddField}>＋ 新增欄位</button>}</th>
+            <th className="add">{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
           </tr>
         </thead>
         <tbody>
