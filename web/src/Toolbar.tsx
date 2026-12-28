@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { OPS, opNeedsValue, type ChangeResult, type Field, type Filter, type FilterOp, type ViewConfig } from '../../shared/types.ts'
 import { KIND_ICON, opLabel } from './format.ts'
 import type { History } from './history.ts'
+import type { Layout } from './layout.ts'
 import { Popover } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -9,6 +10,8 @@ interface Props {
   fields: Field[]
   config: ViewConfig
   search: string
+  /** 看板等版面可以改變依據的欄位。 */
+  layout?: Layout
   onConfig: (config: ViewConfig) => void
   onSearch: (search: string) => void
   history: History
@@ -16,7 +19,7 @@ interface Props {
   onStep: (step: () => Promise<ChangeResult | null>) => void
 }
 
-export function Toolbar({ fields, config, search, onConfig, onSearch, history, onStep, onDownload }: Props) {
+export function Toolbar({ fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload }: Props) {
   const [open, setOpen] = useState<'filter' | 'sort' | 'hide' | null>(null)
   const close = () => setOpen(null)
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
@@ -36,6 +39,12 @@ export function Toolbar({ fields, config, search, onConfig, onSearch, history, o
 
   return (
     <div className="toolbar">
+      {layout && (
+        <select className="layout-by" aria-label={layout.by} title={layout.by} value={config.by ?? ''} onChange={(e) => set({ by: e.target.value })}>
+          {!config.by && <option value="">{layout.by}</option>}
+          {fields.filter((f) => layout.kinds.includes(f.kind)).map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}
+        </select>
+      )}
       <div className="anchor">
         {button('filter', '篩選', filters.length)}
         {open === 'filter' && (

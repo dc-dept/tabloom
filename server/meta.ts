@@ -1,4 +1,4 @@
-import type { FieldKind, View, ViewConfig } from '../shared/types.ts'
+import type { FieldKind, View, ViewConfig, ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 
 /**
@@ -26,7 +26,7 @@ export class Meta {
 
   async views(table?: string) {
     const { rows } = await this.#db.query<View & { table_name: string }>(
-      `select id::text, table_name, name, config from tabloom.views
+      `select id::text, table_name, kind, name, config from tabloom.views
         where database_id = $1 and ($2::text is null or table_name = $2) order by id`, [this.#database, table ?? null])
     return rows
   }
@@ -59,6 +59,7 @@ export class Meta {
     await this.#eachView(table, (c) => ({
       ...c, filters: swap(c.filters), sorts: swap(c.sorts),
       hidden: c.hidden.flatMap((f) => (f !== from ? [f] : to === null ? [] : [to])),
+      by: c.by === from ? to ?? undefined : c.by,
     }))
   }
 
@@ -71,17 +72,17 @@ export class Meta {
     for (const view of await this.views(table)) await this.updateView(view.id, { config: change(view.config) })
   }
 
-  async createView(table: string, name: string, config: ViewConfig): Promise<View> {
+  async createView(table: string, kind: ViewKind, name: string, config: ViewConfig): Promise<View> {
     const { rows } = await this.#db.query<View>(
-      'insert into tabloom.views (database_id, table_name, name, config) values ($1, $2, $3, $4) returning id::text, name, config',
-      [this.#database, table, name, config])
+      'insert into tabloom.views (database_id, table_name, kind, name, config) values ($1, $2, $3, $4, $5) returning id::text, kind, name, config',
+      [this.#database, table, kind, name, config])
     return rows[0]!
   }
 
   async updateView(id: string, { name, config }: { name?: string; config?: ViewConfig }): Promise<View | undefined> {
     const { rows } = await this.#db.query<View>(
       `update tabloom.views set name = coalesce($3, name), config = coalesce($4, config)
-        where id = $1 and database_id = $2 returning id::text, name, config`, [id, this.#database, name ?? null, config ?? null])
+        where id = $1 and database_id = $2 returning id::text, kind, name, config`, [id, this.#database, name ?? null, config ?? null])
     return rows[0]
   }
 

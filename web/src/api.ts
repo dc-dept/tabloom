@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Backlink, CellValue, Change, ChangeResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, ImportResult, Me, Member, PasteResult, Row, RowPage, SslMode, User, View, ViewConfig,
+  Backlink, CellValue, Change, ChangeResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, ImportResult, Me, Member, PasteResult, Row, RowPage, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -35,7 +35,7 @@ export interface FieldPatch {
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
 interface ImportData { fields: string[]; rows: string[][]; check: boolean; acceptLoss: number; timeZone: string }
-export type Query = ViewConfig & { search: string; limit: number; offset: number }
+export type Query = Omit<ViewConfig, 'hidden' | 'by'> & { search: string; within?: Filter[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
 export interface NewDatabase {
@@ -83,22 +83,22 @@ export const databaseApi = (db: string) => {
     previewConversion: (table: string, field: string, to: EditableKind) =>
       request<ConvertPreview>('GET', `${at('tables', table, 'fields', field, 'conversion')}?to=${to}`),
 
-    query: (table: string, { hidden: _, ...q }: Query, signal?: AbortSignal) =>
+    query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), q, signal),
     insert: (table: string, values: Values) => request<Row>('POST', at('tables', table, 'rows'), { values }),
     change: (table: string, change: Change) => request<ChangeResult>('POST', at('tables', table, 'changes'), change),
     paste: (table: string, fields: string[], ids: string[], rows: string[][]) =>
       request<PasteResult>('POST', at('tables', table, 'paste'), { fields, ids, rows, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     trash: (table: string) => request<DeletedRow[]>('GET', at('tables', table, 'trash')),
-    exportCsv: (table: string, { hidden: _, ...config }: ViewConfig, search: string, fields: string[]) =>
-      request<Blob>('POST', at('tables', table, 'export'), { ...config, search, fields, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    exportCsv: (table: string, { match, filters, sorts }: ViewConfig, search: string, fields: string[]) =>
+      request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, search, fields, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     importRows: (table: string, data: ImportData) => request<ImportResult>('POST', at('tables', table, 'import'), data),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[] }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
 
-    createView: (table: string, name: string, config: ViewConfig) => request<View>('POST', at('tables', table, 'views'), { name, config }),
+    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig) => request<View>('POST', at('tables', table, 'views'), { kind, name, config }),
     updateView: (id: string, patch: { name?: string; config?: ViewConfig }) => request<View>('PATCH', at('views', id), patch),
     deleteView: (id: string) => request('DELETE', at('views', id)),
   }

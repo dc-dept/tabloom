@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import type { CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, User, ViewConfig } from '../shared/types.ts'
+import type { CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
@@ -30,7 +30,7 @@ const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 
 const filters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
 const match = { type: 'string', enum: ['all', 'any'] }
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000) }, ['match', 'filters', 'sorts', 'hidden'])
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const rowValues = object({ values }, ['values'])
 const newField = object({ name, kind, options: list(name, 200), linkTable: name }, ['name', 'kind'])
@@ -267,7 +267,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Params: TableParams; Body: rows.RowQuery }>('/api/databases/:db/tables/:table/query',
     { schema: { body: object({
-      match, filters, sorts, search: str,
+      match, filters, sorts, search: str, within: filters,
       limit: { type: 'integer', minimum: 1, maximum: 500 }, offset: { type: 'integer', minimum: 0 },
     }, ['match', 'filters', 'sorts', 'search', 'limit', 'offset']) } },
     async (req) => {
@@ -403,11 +403,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return raw.trim()
   }
 
-  app.post<{ Params: TableParams; Body: { name: string; config: ViewConfig } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ name, config: viewConfig }, ['name', 'config']) } },
+  app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig } }>('/api/databases/:db/tables/:table/views',
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban'] }, name, config: viewConfig }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
-      return cat.meta.createView(cat.table(req.params.table).name, viewName(req.body.name), req.body.config)
+      return cat.meta.createView(cat.table(req.params.table).name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config)
     })
 
   /** 看不到那張表的人也不能動它的檢視。 */

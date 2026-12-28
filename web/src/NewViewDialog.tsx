@@ -1,0 +1,47 @@
+import { useState } from 'react'
+import type { Table, ViewConfig, ViewKind } from '../../shared/types.ts'
+import { useApi } from './api.ts'
+import { useAction } from './dialogs.tsx'
+import { LAYOUTS } from './layouts.ts'
+import { Dialog } from './ui.tsx'
+
+const NEW = '\0new'
+
+export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
+  table: Table; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string) => Promise<void>
+}) {
+  const api = useApi()
+  const layout = LAYOUTS[kind]!
+  const usable = table.fields.filter((f) => layout.kinds.includes(f.kind))
+  const [name, setName] = useState(layout.label)
+  const [by, setBy] = useState(usable[0]?.name ?? (table.can.alter ? NEW : ''))
+  const { error, busy, run } = useAction(async () => {
+    const field = by === NEW ? (await api.addField(table.name, layout.starter)).name : by
+    await onCreated((await api.createView(table.name, kind, name, { ...config, by: field })).id)
+  }, onClose)
+  const { starter } = layout
+
+  return (
+    <Dialog title={`新增${layout.label}`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); run() }}>
+        <p className="hint">{layout.hint}。資料和原本的表格是同一份，兩邊都能修改。</p>
+        <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
+        {by ? (
+          <label>{layout.by}
+            <select value={by} onChange={(e) => setBy(e.target.value)}>
+              {usable.map((f) => <option key={f.name}>{f.name}</option>)}
+              {table.can.alter && !table.fields.some((f) => f.name === starter.name) && (
+                <option value={NEW}>＋ 建立新的「{starter.name}」欄位{starter.options ? `（${starter.options.join('、')}）` : ''}</option>
+              )}
+            </select>
+          </label>
+        ) : <p className="error">這張表沒有可以使用的欄位，請有權限的人先新增。</p>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions">
+          <button type="button" onClick={onClose}>取消</button>
+          <button className="primary" disabled={busy || !name.trim() || !by}>建立{layout.label}</button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}

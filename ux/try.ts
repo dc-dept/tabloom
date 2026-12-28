@@ -24,6 +24,7 @@ if (command !== 'serve') {
 const shots = join(tmpdir(), 'tabloom-ux')
 mkdirSync(shots, { recursive: true })
 const browser: Browser = await launch()
+process.on('SIGTERM', () => process.exit())
 let now: { task: Task; world: Awaited<ReturnType<typeof newWorld>>; person: Person; page: Page; log: string[]; chooser: FileChooser | null; started: number } | null = null
 let shot = 0
 
