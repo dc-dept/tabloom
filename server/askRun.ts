@@ -42,7 +42,7 @@ const whereOf = (cat: Catalog, table: Table, { match, filters, sorts, take }: Om
     return parts.length ? `(${parts.join(match === 'any' ? ' or ' : ' and ')})` : 'true'
   }
   if (take === null || !sorts[0] || !table.primaryKey) return [all()]
-  const by = sorts[0].to !== undefined ? days(cat, table, sorts[0].field, sorts[0].to) : valueExpr(cat, table, cat.field(table, sorts[0].field))
+  const by = sorts[0].times !== undefined ? `(${valueExpr(cat, table, cat.field(table, sorts[0].field))} * ${factor(cat, table, { field: sorts[0].times })})` : sorts[0].to !== undefined ? days(cat, table, sorts[0].field, sorts[0].to) : valueExpr(cat, table, cat.field(table, sorts[0].field))
   const pk = quote(table.primaryKey)
   return [`r.${pk} in (select t.id from (select r.${pk} as id, rank() over (order by ${by} ${sorts[0].desc ? 'desc' : 'asc'}) as place from ${cat.ref(table)} r where ${all()} and ${by} is not null) t where t.place <= ${params.add(take)}::int)`]
 }

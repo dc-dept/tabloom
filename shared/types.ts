@@ -382,7 +382,7 @@ export interface AskPlan {
   match: 'all' | 'any'
   filters: AskFilter[]
   /** 有 to 時，依兩個日期相差幾天排列。 */
-  sorts: (Sort & { to?: string })[]
+  sorts: (Sort & { to?: string; /** 先乘上這個欄位再排。 */ times?: string })[]
   /** 依 sorts 只取前幾筆；同樣大小的一起列出。 */
   take: number | null
   calc: AskCalc | null
