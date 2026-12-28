@@ -60,6 +60,11 @@ textarea { resize: vertical; }
 .sidebar li button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 10px; }
 .sidebar li button:hover { background: var(--line); }
 .sidebar li button[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.reminders { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.reminders h2 { margin: 0; padding: 4px 10px; font-size: 13px; font-weight: 600; }
+.reminders li button { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.badge { flex: none; padding: 0 7px; border-radius: 99px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.badge[data-any=true] { background: var(--warn-soft); color: var(--text); }
 .sidebar > .link { text-align: left; padding: 4px 10px; }
 
 .database { display: flex; align-items: center; }

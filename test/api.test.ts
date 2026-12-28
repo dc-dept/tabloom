@@ -701,6 +701,47 @@ test('表單：欄位改名或刪除後，要問的問題跟著更新', async ()
   expect((await send('POST', url('tables', 't', 'views'), { kind: 'form', name: '壞的', config: { ...config, form: { intro: '' } } })).status).toBe(400)
 })
 
+test('人員欄位只能挑成員；提醒依每個人與他的今天計算', async () => {
+  const helper = await signUp('helper@example.com')
+  await ok('POST', url('members'), { email: 'helper@example.com' })
+  await ok('PUT', url('credentials'), { username, password }, helper)
+  await table('t', { name: '期限', kind: 'date' }, { name: '時間', kind: 'datetime' }, { name: '負責人', kind: 'person' }, { name: '完成', kind: 'checkbox' })
+  expect((await meta('t')).fields.find((f) => f.name === '負責人')!.options).toEqual(expect.arrayContaining(['helper@example.com', 'owner@example.com']))
+  for (const [名稱, 期限, 時間, 負責人] of [
+    ['過期', '2026-12-01', null, 'owner@example.com'], ['邊界內', '2027-01-04', '2027-01-04T15:59:59Z', 'helper@example.com'],
+    ['邊界外', '2027-01-05', '2027-01-04T16:00:00Z', 'owner@example.com'], ['沒填', null, null, null],
+  ]) await add('t', { 名稱, 期限, 時間, 負責人 })
+  expect((await send('POST', url('tables', 't', 'rows'), { values: { 負責人: 'nobody@example.com' } })).status).toBe(400)
+  const pasted = await ok('POST', url('tables', 't', 'paste'), { fields: ['負責人'], ids: [], timeZone: TZ, rows: [['Helper@example.com'], ['路人']] })
+  expect(pasted).toMatchObject({ rejected: 1 })
+  await change('t', pasted.undo)
+
+  const clock = { today: '2026-12-28', timeZone: 'Asia/Taipei' }
+  const within = (field: string) => query('t', { filters: [{ field, op: 'within', value: '7' }], clock })
+  expect(names(await within('期限'))).toEqual(['過期', '邊界內'])
+  expect(names(await within('時間'))).toEqual(['邊界內'])
+  expect((await send('POST', url('tables', 't', 'query'), { ...all, filters: [{ field: '期限', op: 'within', value: '很多' }] })).status).toBe(400)
+  expect((await send('POST', url('reminders'), { ...clock, timeZone: '火星' })).status).toBe(400)
+
+  const filters = [{ field: '期限', op: 'within', value: '7' }, { field: '負責人', op: 'isMe' }, { field: '完成', op: 'isFalse' }]
+  const config = { match: 'all', filters, sorts: [], hidden: [], remind: true }
+  await ok('POST', url('tables', 't', 'views'), { name: '快到期', config })
+  await ok('POST', url('tables', 't', 'views'), { name: '沒有負責人', config: { ...config, filters: [{ field: '負責人', op: 'empty' }] } })
+  const counts = async (cookie?: string, day = clock) => (await ok('POST', url('reminders'), day, cookie)).map((r: { count: number }) => r.count)
+  expect(await counts()).toEqual([1, 1])
+  expect(await counts(undefined, { ...clock, today: '2026-12-29' })).toEqual([2, 1])
+  expect(await counts(helper)).toEqual([1, 1])
+
+  // 欄位改名後照常提醒；條件少了一個就停止，不會突然多出不相干的資料。
+  await ok('PATCH', url('tables', 't', 'fields', '負責人'), { name: '承辦' })
+  expect(await counts()).toEqual([1, 1])
+  await ok('DELETE', url('tables', 't', 'fields', '完成'))
+  expect(await counts()).toEqual([1])
+  // 換成文字後內容還在。
+  await ok('PATCH', url('tables', 't', 'fields', '承辦'), { kind: 'text', acceptLoss: 0 })
+  expect((await query('t')).rows[0]!.values['承辦']).toBe('owner@example.com')
+})
+
 const rule = (name: string, r: object) => send('POST', url('tables', name, 'rules'), r)
 const checkRule = (name: string, r: object) => ok('POST', url('tables', name, 'rules', 'check'), r)
 

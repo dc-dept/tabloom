@@ -15,7 +15,7 @@ const keyOf = (f: Field) => (f.kind === 'text' ? `lower(btrim(${quote(f.name)}))
 
 /** 空白不算重複，也不占用時段。 */
 const filled = (f: Field) => (f.kind === 'text' ? `btrim(${quote(f.name)}) <> ''`
-  : f.kind === 'select' && !f.fixedOptions ? `${quote(f.name)} <> ''` : `${quote(f.name)} is not null`)
+  : (f.kind === 'select' && !f.fixedOptions) || f.kind === 'person' ? `${quote(f.name)} <> ''` : `${quote(f.name)} is not null`)
 
 /**
  * 內建的 GiST 索引比不了文字和編號是否相同，一般要另外安裝 btree_gist。
@@ -106,7 +106,8 @@ export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, 
   if (!period) {
     await tx.query(`create unique index ${name} on ${cat.ref(table)} (${fields.map(keyOf).join(', ')}) ${where}`)
   } else {
-    const parts = [...(period.resource ? [resourceRange(period.resource)] : []), periodRange(period.start, period.end)]
+    // 時段放前面：同一個對象常有很多筆，先依時段分開，索引才會快。
+    const parts = [periodRange(period.start, period.end), ...(period.resource ? [resourceRange(period.resource)] : [])]
     await tx.query(`alter table ${cat.ref(table)} add constraint ${name} exclude using gist (${parts.map((p) => `${p} with &&`).join(', ')}) ${where}`)
   }
 }
@@ -148,22 +149,22 @@ async function explainUnique(db: Db, cat: Catalog, table: Table, rule: Rule & { 
 
 async function explainOverlap(db: Db, cat: Catalog, table: Table, rule: Rule & { kind: 'overlap' }, existing: string | null, timeZone: string) {
   const { resource, start, end } = resolve(cat, table, rule).period!
-  // 前面是資源，最後一個是時段；資源的範圍裡沒有空格。
+  // 依索引的順序：先是時段，再來是對象。範圍裡面的逗號後面沒有空格。
   const ranges = existing?.split(/, (?=[[(])/) ?? []
   if (ranges.length !== (resource ? 2 : 1)) return new UserError(`${ruleText(rule)}，這個時段已經有人登記。`, 409)
   const where = [filled(start), filled(end), `${periodRange(start, end)} = $1::${start.kind === 'date' ? 'daterange' : 'tstzrange'}`]
-  const values = [ranges.at(-1)]
-  if (resource) { where.unshift(filled(resource)); where.push(`${resourceRange(resource)} = $2::numrange`); values.push(ranges[0]) }
+  const values = [ranges[0]]
+  if (resource) { where.unshift(filled(resource)); where.push(`${resourceRange(resource)} = $2::numrange`); values.push(ranges[1]) }
   const iso = (f: Field) => (f.kind === 'date' ? `r.${quote(f.name)}::text` : `to_json(r.${quote(f.name)}) #>> '{}'`)
   const { rows: [r] } = await db.query<{ label: string | null; what: string; s: string; e: string }>(
     `select ${labelOf(table, 'r')} as label, ${resource ? textExpr(cat, resource) : 'null'} as what, ${iso(start)} as s, ${iso(end)} as e
        from ${cat.ref(table)} r where ${where.join(' and ')} limit 1`, values)
   if (!r) return new UserError(`${ruleText(rule)}，這次的內容裡有兩筆互相重疊。`, 409)
   const show = (v: string) => (start.kind === 'date' ? v.replaceAll('-', '/')
-    : new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23', timeZone }).format(new Date(v)))
+    : new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23', timeZone }).format(new Date(v)).replace(/\s/g, ' '))
   const from = show(r.s)
   // 同一天就不重複寫日期。
-  const [day, time] = show(r.e).split(/\s/)
+  const [day, time] = show(r.e).split(' ')
   const to = time && from.startsWith(day!) ? time : show(r.e)
   return new UserError(`時段重疊：${resource ? `「${r.what}」` : ''}從 ${from} 到 ${to} 已經有人登記${r.label && r.label !== r.what ? `（${r.label}）` : ''}。`, 409)
 }

@@ -76,7 +76,7 @@ interface RuleRow {
   plain: boolean
   key_fields: string[]
   used_fields: string[]
-  last_key: string
+  first_key: string
 }
 
 /** tabloom 建立的規則用名稱辨認，才不必在資料庫裡另外留記號。 */
@@ -92,7 +92,7 @@ const RULES = `
                  select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = i.oid
                     and d.refclassid = 'pg_class'::regclass and d.refobjid = c.oid and d.refobjsubid = a.attnum)
                 order by a.attnum) as used_fields,
-         pg_get_indexdef(i.oid, x.indnkeyatts, false) as last_key
+         pg_get_indexdef(i.oid, 1, false) as first_key
     from pg_index x
     join pg_class i on i.oid = x.indexrelid
     join pg_class c on c.oid = x.indrelid
@@ -105,7 +105,7 @@ function readRule(r: RuleRow): Rule | null {
   const own = r.name.startsWith(RULE_PREFIX)
   if (!r.overlap) return own || r.plain ? { name: r.name, own, kind: 'unique', fields: r.plain ? r.key_fields : r.used_fields } : null
   const name = '("(?:[^"]|"")+"|[^\\s,()"]+)'
-  const [, start, end] = (own && new RegExp(`^(?:tstz|date)range\\(${name}, ${name}[,)]`).exec(r.last_key)) || []
+  const [, start, end] = (own && new RegExp(`^(?:tstz|date)range\\(${name}, ${name}[,)]`).exec(r.first_key)) || []
   if (!start || !end) return null
   const plain = (s: string) => (s.startsWith('"') ? s.slice(1, -1).replaceAll('""', '"') : s)
   const period = [plain(start), plain(end)] as const
@@ -115,7 +115,7 @@ function readRule(r: RuleRow): Rule | null {
 function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): FieldKind {
   if (linkable) return 'link'
   if (c.enum_options) return 'select'
-  if (['text', 'varchar', 'bpchar'].includes(c.base_type)) return saved === 'longtext' || saved === 'select' ? saved : 'text'
+  if (['text', 'varchar', 'bpchar'].includes(c.base_type)) return saved === 'longtext' || saved === 'select' || saved === 'person' ? saved : 'text'
   if (c.base_type === '_text' && saved === 'multi') return 'multi'
   if (['int2', 'int4', 'int8', 'numeric', 'float4', 'float8'].includes(c.base_type)) return 'number'
   if (c.base_type === 'bool') return 'checkbox'
@@ -128,6 +128,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
   const { rows } = await db.query<ColumnRow>(COLUMNS, [schema])
   const saved = await meta.fields()
   const views = await meta.views()
+  const people = [...saved.values()].some((t) => [...t.values()].some((f) => f.kind === 'person')) ? await meta.people() : []
 
   const primaryKeys = new Map<string, string>()
   for (const c of rows) if (c.pk && c.pk_columns === 1) primaryKeys.set(c.table_name, c.field_name!)
@@ -159,6 +160,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
       field.options = c.enum_options ?? extra?.options ?? []
       field.fixedOptions = c.enum_options !== null
     }
+    if (kind === 'person') field.options = people
     if (kind === 'link') field.linkTable = c.link_table!
     table.fields.push(field)
     if (!table.labelField && (kind === 'text' || kind === 'longtext')) table.labelField = field.name

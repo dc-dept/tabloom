@@ -14,6 +14,7 @@ import { NewViewDialog } from './NewViewDialog.tsx'
 import { go } from './place.ts'
 import { RulesDialog } from './RulesDialog.tsx'
 import { RecordPanel } from './RecordPanel.tsx'
+import { ReminderDialog } from './ReminderDialog.tsx'
 import { Toolbar } from './Toolbar.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { Popover } from './ui.tsx'
@@ -37,10 +38,11 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
     hidden: config.hidden.filter(known),
     ...(config.by && known(config.by) && { by: config.by }),
     ...(table.fields.some((f) => f.name === config.group && canGroup(f.kind)) && { group: config.group }),
+    ...(config.remind && { remind: true }),
   }
 }
 
-type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' }
+type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
 export function TableView({ db, table, view, tables, reload }: { db: string; table: Table; view?: View; tables: Table[]; reload: () => Promise<void> }) {
   const api = useApi()
@@ -267,6 +269,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
             {menu && (
               <Popover onClose={closeMenu} className="menu">
+                {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'field', field: null }) }}>新增欄位</button>}
                 {table.can.insert && <button onClick={() => { setMenu(false); setModal({ type: 'import' }) }}>匯入 Excel 或 CSV</button>}
                 {table.can.delete && table.restorable && <button onClick={() => { setMenu(false); setModal({ type: 'trash' }) }}>最近刪除的資料</button>}
                 {table.can.alter && table.primaryKey && <button onClick={() => { setMenu(false); setModal({ type: 'rules' }) }}>避免重複或撞期</button>}
@@ -310,7 +313,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
-        ) : <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+        ) : <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onRemind={() => setModal({ type: 'remind' })} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
@@ -340,6 +343,8 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
             onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(() => { setPanel(null); say(done); refresh() }, fail) }}
             onSave={async (values) => {
+              // 上一個動作的提示會蓋住這裡的錯誤訊息。
+              setNotice(null)
               if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
               else history.record({ remove: [(await api.insert(table.name, values)).id!] })
               refresh()
@@ -388,22 +393,23 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           onSubmit={async (name) => { const t = await api.renameTable(table.name, name); await reload(); go(db, t.name, view?.id) }} />
       )}
       {modal?.type === 'layout' && (
-        <NewViewDialog table={table} kind={modal.kind} config={config} onClose={() => setModal(null)}
+        <NewViewDialog table={table} kind={modal.kind} config={{ ...config, remind: undefined }} onClose={() => setModal(null)}
           onCreated={async (id) => { await reload(); go(db, table.name, id) }} />
       )}
+      {modal?.type === 'remind' && <ReminderDialog table={table} onClose={() => setModal(null)} onCreated={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'newForm' && <FormDialog table={table} onClose={() => setModal(null)} onSaved={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'editForm' && <FormDialog table={table} view={view} onClose={() => setModal(null)} onSaved={reload} />}
       {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} />}
       {modal?.type === 'newView' && (
         <NameDialog title="存成一個檢視" action="儲存" hint="存好後會出現在表格名稱下面，之後點一下就能看到。其他成員也看得到。" onClose={() => setModal(null)}
-          onSubmit={async (name) => { const v = await api.createView(table.name, 'grid', name, { ...config, ...arrangement }); await reload(); go(db, table.name, v.id) }} />
+          onSubmit={async (name) => { const v = await api.createView(table.name, 'grid', name, { ...config, ...arrangement, remind: undefined }); await reload(); go(db, table.name, v.id) }} />
       )}
       {modal?.type === 'renameView' && (
         <NameDialog title="重新命名檢視" action="儲存" initial={view!.name} onClose={() => setModal(null)}
           onSubmit={async (name) => { await api.updateView(view!.id, { name }); await reload() }} />
       )}
       {modal?.type === 'deleteView' && (
-        <ConfirmDialog title={`刪除檢視「${view!.name}」？`} text="只會刪除這個畫面設定，資料不受影響。" action="刪除檢視" onClose={() => setModal(null)}
+        <ConfirmDialog title={`刪除檢視「${view!.name}」？`} text={view!.config.remind ? '左邊不會再提醒，資料不受影響。' : '只會刪除這個畫面設定，資料不受影響。'} action="刪除檢視" onClose={() => setModal(null)}
           onConfirm={async () => { await api.deleteView(view!.id); go(db, table.name); await reload() }} />
       )}
       {modal?.type === 'deleteTable' && (

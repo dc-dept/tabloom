@@ -27,7 +27,7 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
     const ids = new Map(rows.map((r) => [r.label, r.id]))
     return values.map((v) => (v === null ? null : ids.get(v)))
   }
-  if (f.kind === 'select' && !f.fixedOptions) return values.map((v) => (v === null || f.options!.includes(v) ? v : undefined))
+  if (f.kind === 'person' || f.kind === 'select' && !f.fixedOptions) return values.map((v) => (v === null || f.options!.includes(v) ? v : undefined))
   if (f.kind === 'multi') return values.map((v) => (splitMulti(v).every((o) => f.options!.includes(o)) ? v : undefined))
   const { rows } = await tx.query<{ i: string }>(
     `select i from unnest($1::text[]) with ordinality as u(v, i) where v is not null and not pg_input_is_valid(v, $2)`, [values, f.pgType])

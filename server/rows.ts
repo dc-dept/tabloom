@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { OPS, opNeedsValue, splitMulti, totalsFor, type Backlink, type CellValue, type Field, type Filter, type Group, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { OPS, opNeedsValue, splitMulti, totalsFor, type Backlink, type CellValue, type Clock, type Field, type Filter, type Group, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -29,7 +29,10 @@ export function textExpr(cat: Catalog, f: Field) {
   return `(select ${labelOf(target, 'l')} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${col})`
 }
 
-function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params): string | null {
+/** 誰在看、他的今天是哪一天。 */
+export interface Viewer { email: string; clock?: Clock }
+
+function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params, viewer: Viewer): string | null {
   const f = cat.field(table, filter.field)
   if (!OPS[f.kind].includes(filter.op)) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
   const value = filter.value ?? ''
@@ -39,6 +42,13 @@ function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params): 
   const col = `r.${quote(f.name)}`
   const cast = { number: 'numeric', date: 'date', datetime: 'timestamptz' }[f.kind as string]
   const typedCol = cast ? col : `${col}::text`
+  if (filter.op === 'isMe') return `lower(${col}) = ${params.add(viewer.email)}`
+  if (filter.op === 'within') {
+    if (!/^\d{1,4}$/.test(value)) throw new UserError('天數請填 0 到 9999 的整數。')
+    const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }
+    const after = `(${params.add(today)}::date + ${params.add(value)}::int + 1)`
+    return f.kind === 'date' ? `${col} < ${after}` : `${col} < ${after}::timestamp at time zone ${params.add(timeZone)}`
+  }
   const param = () => params.add(value) + (cast ? `::${cast}` : '')
 
   if (f.kind === 'multi') {
@@ -137,10 +147,10 @@ export interface RowQuery {
 
 type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals'>
 
-function selection(cat: Catalog, table: Table, q: Selection) {
+function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   const params = new Params()
-  const conditions = q.filters.map((f) => filterSql(cat, table, f, params)).filter((c) => c !== null)
-  const where = (q.within ?? []).map((f) => filterSql(cat, table, f, params)).filter((c) => c !== null)
+  const conditions = q.filters.map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
+  const where = (q.within ?? []).map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
   if (q.search) {
     const pattern = params.add(likePattern(q.search))
@@ -157,8 +167,8 @@ function selection(cat: Catalog, table: Table, q: Selection) {
   return { params, from, orderBy }
 }
 
-export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery): Promise<RowPage> {
-  const { params, from, orderBy } = selection(cat, table, q)
+export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery, viewer: Viewer): Promise<RowPage> {
+  const { params, from, orderBy } = selection(cat, table, q, viewer)
   // 換過類型的欄位可能留著不適用的合計，略過就好。
   const wanted = Object.entries(q.totals ?? {}).flatMap(([name, total]) => {
     const f = table.fields.find((x) => x.name === name)
@@ -181,7 +191,7 @@ export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery):
 
   // 只算這一頁看得到的組，組數很多時也不會傳回一大堆。
   const keys = [...new Set(rows.map((r) => r.at(-1) as string | null))]
-  const inner = selection(cat, table, q)
+  const inner = selection(cat, table, q, viewer)
   const { rows: found } = await db.query<(string | null)[]>({
     text: `select ${key}, ${aggregates} ${inner.from} group by 1 having ${key} = any(${inner.params.add(keys)}::text[]) or ${key} is null`,
     values: inner.params.values,
@@ -191,11 +201,28 @@ export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery):
   return { rows: rows.map((r) => ({ ...list.toRow(r), group: r.at(-1) })), total, totals, groups }
 }
 
+/** 各個提醒目前有幾筆；讀不到的欄位或已經不適用的條件就略過那個提醒。 */
+export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Promise<Reminder[]> {
+  const result: Reminder[] = []
+  for (const table of cat.tables) {
+    for (const view of table.views.filter((v) => v.config.remind)) {
+      try {
+        const { params, from } = selection(cat, table, { ...view.config, search: '' }, viewer)
+        const { rows: [r] } = await db.query<{ n: string }>(`select count(*) as n ${from}`, params.values)
+        result.push({ view: view.id, table: table.name, name: view.name, count: Number(r!.n) })
+      } catch (e) {
+        if (!(e instanceof UserError)) throw e
+      }
+    }
+  }
+  return result
+}
+
 /** 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行。 */
-export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }) {
+export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }, viewer: Viewer) {
   const fields = q.fields.map((name) => cat.field(table, name))
   if (!fields.length) throw new UserError('請至少顯示一個欄位再匯出。')
-  const { params, from, orderBy } = selection(cat, table, q)
+  const { params, from, orderBy } = selection(cat, table, q, viewer)
   const columns = fields.map((f) => {
     if (f.kind === 'datetime') return `to_char(r.${quote(f.name)}, 'YYYY-MM-DD HH24:MI:SS')`
     return f.kind === 'checkbox' ? `upper(r.${quote(f.name)}::text)` : textExpr(cat, f)
@@ -246,7 +273,7 @@ function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) 
     if (f.readonly) throw new UserError(`「${name}」由資料庫自動產生，不能修改。`)
     const isText = f.kind === 'text' || f.kind === 'longtext'
     const value = raw === '' && !isText ? null : raw
-    if (f.kind === 'select' && value !== null && !f.options!.includes(String(value))) {
+    if ((f.kind === 'select' || f.kind === 'person') && value !== null && !f.options!.includes(String(value))) {
       throw new UserError(`「${value}」不在「${name}」的選項裡。`)
     }
     if (f.kind === 'multi') {

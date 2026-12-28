@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { Person } from './person.ts'
+import { Person, typeText } from './person.ts'
 import { TASKS } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
@@ -168,6 +168,32 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.getByLabel('把「預算」改回 480,000'))
     await p.page.getByText('已把「預算」改回 480,000').waitFor()
   },
+  async 指定負責人(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    // 表格右邊的「＋ 新增欄位」在畫面外時，從選單也找得到。
+    await p.click(p.page.getByLabel('表格選項')); await p.click('新增欄位'); await p.type('負責人'); await p.choose('類型', 'person')
+    await p.click(p.page.getByRole('button', { name: '新增', exact: true }))
+    await p.page.locator('th[data-field="負責人"]').waitFor()
+    await p.doubleClick(p.page.locator('tr', { hasText: '會員系統更新' }).locator('td[data-kind=person]'))
+    await p.click(p.page.locator('.choices').getByText('me@example.com'))
+    await p.page.locator('.chip', { hasText: /^me$/ }).waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-person.png` })
+  },
+  async 快截止提醒(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.click('提醒'); await p.fill('提前幾天提醒', '60')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-remind.png` })
+    await p.click('開始提醒')
+    const badge = p.page.getByRole('region', { name: '提醒' }).locator('.badge')
+    await p.page.getByText('共 1 筆').waitFor(); await expect.poll(() => badge.textContent()).toBe('1')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-remind2.png` })
+    // 重新打開、改看別張表，仍然看得到；日期改了數字也跟著變。
+    await p.page.goto(p.page.url().split('#')[0]!); await p.page.reload()
+    await expect.poll(() => badge.textContent()).toBe('1')
+    await p.page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    await p.page.getByLabel('打開「門市庫存盤點」').click(); await p.page.getByRole('button', { name: '刪除這筆' }).click()
+    await expect.poll(() => badge.textContent()).toBe('0')
+  },
   async 擋重複(p) {
     await p.click(p.page.getByRole('columnheader', { name: '名稱' }).getByRole('button')); await p.click('避免重複或撞期…')
     await p.page.getByText('有 1 組資料重複').waitFor()
@@ -182,7 +208,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('已開始檢查：「名稱」不能重複').waitFor()
     // 再登記一次會說明原因；再製時先留白。
     await p.page.getByRole('button', { name: '還原', exact: true }).click()
-    await p.page.locator('[data-cell="4-0"]').click(); await p.page.keyboard.type('山海精機'); await p.page.keyboard.press('Enter')
+    await p.page.locator('[data-cell="4-0"]').click(); await typeText(p.page, '山海精機'); await p.page.keyboard.press('Enter')
     await p.page.getByText('「名稱」不能重複，已經有一筆「山海精機」').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-unique3.png` })
     await p.page.getByText('共 4 筆').waitFor()
@@ -201,6 +227,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await open()
     await p.click('開始擋下')
     await p.page.getByText('已開始檢查').waitFor()
+    await p.page.getByRole('gridcell', { name: '2026/12/29 16:00' }).waitFor()
     // 打開一筆改成撞期的時間，會說和誰衝突。
     await p.page.getByLabel('打開「面試」').click()
     await p.page.locator('.panel').getByLabel(/開始時間/).fill('2026-12-29T15:00')

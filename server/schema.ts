@@ -4,7 +4,7 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 
 const PG_TYPE: Record<Exclude<EditableKind, 'link'>, string> = {
-  text: 'text', longtext: 'text', select: 'text', multi: 'text[]',
+  text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text',
   number: 'numeric', checkbox: 'boolean', date: 'date', datetime: 'timestamptz',
 }
 
@@ -179,7 +179,7 @@ export async function changeField(db: Db, cat: Catalog, table: Table, field: Fie
     await cat.meta.saveField(table.name, field.name, 'text')
     await cat.meta.rewriteViews(table.name, field.name, name)
   }
-  if (!field.fixedOptions) await cat.meta.saveField(table.name, name, kind, options)
+  if (!field.fixedOptions) await cat.meta.saveField(table.name, name, kind, kind === 'person' ? [] : options)
   if (kind !== field.kind) await cat.meta.dropFilters(table.name, name)
   return name
 }

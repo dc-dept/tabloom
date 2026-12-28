@@ -16,10 +16,11 @@ interface Props {
   onSearch: (search: string) => void
   history: History
   onDownload: () => void
+  onRemind: () => void
   onStep: (step: () => Promise<ChangeResult | null>) => void
 }
 
-export function Toolbar({ fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload }: Props) {
+export function Toolbar({ fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, onRemind }: Props) {
   const [open, setOpen] = useState<'filter' | 'sort' | 'group' | 'hide' | null>(null)
   const close = () => setOpen(null)
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
@@ -65,12 +66,12 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
                   <select aria-label="欄位" value={f.field} onChange={(e) => setFilter(i, newFilter(byName(e.target.value)))}>
                     {listed.map((x) => <option key={x.name}>{x.name}</option>)}
                   </select>
-                  <select aria-label="條件" value={f.op} onChange={(e) => setFilter(i, { ...f, op: e.target.value as FilterOp })}>
+                  <select aria-label="條件" value={f.op} onChange={(e) => setFilter(i, changeOp(f, e.target.value as FilterOp))}>
                     {OPS[field.kind].map((op) => <option key={op} value={op}>{opLabel(op, field.kind)}</option>)}
                   </select>
                   {opNeedsValue(f.op) ? (
                     // 連結是用名稱篩選，所以輸入文字就好。
-                    <ValueInput field={field.kind === 'link' || field.kind === 'longtext' ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
+                    <ValueInput field={f.op === 'within' ? { ...field, kind: 'number' } : field.kind === 'link' || field.kind === 'longtext' ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
                       value={f.value ?? ''} onChange={(v) => setFilter(i, { ...f, value: v === null ? '' : String(v) })} />
                   ) : <span />}
                   <button className="icon" aria-label="移除條件" onClick={() => set({ filters: filters.toSpliced(i, 1) })}>✕</button>
@@ -133,6 +134,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
           </Popover>
         )}
       </div>
+      <div className="anchor"><button className="tool" onClick={onRemind}>提醒</button></div>
       <div className="steps">
         <button className="tool" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>
         <button className="tool" disabled={!history.redo} title="Ctrl+Shift+Z" onClick={() => onStep(history.redo!)}>↷ 重做</button>
@@ -142,6 +144,10 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
     </div>
   )
 }
+
+/** 天數和日期不能互用，換條件時重新開始。 */
+const changeOp = (f: Filter, op: FilterOp): Filter =>
+  op === 'within' ? { ...f, op, value: '7' } : f.op === 'within' ? { field: f.field, op } : { ...f, op }
 
 function FieldChoices({ text, fields, onPick }: { text: string; fields: Field[]; onPick: (field: Field) => void }) {
   return (
