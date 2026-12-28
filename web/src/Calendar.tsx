@@ -277,14 +277,16 @@ interface Span { row: Row; /** 這一週裡從第幾格到第幾格。 */ left: 
 const weeksOf = (n: number): Span[][][] => Array.from({ length: n }, () => [])
 
 /** 跨日的事，每一天各畫一段，接起來是一條。 */
-function Span({ table, color, bar, day, at, onOpen, onDrag }: LayoutProps & { color?: Field; bar: Span; day: string; at: number; onDrag: DragProps['onDrag'] }) {
+function Span({ table, by, fields, color, bar, day, at, onOpen, onDrag }: LayoutProps & { color?: Field; bar: Span; day: string; at: number; onDrag: DragProps['onDrag'] }) {
   const { row, start, last } = bar, title = rowTitle(table.labelField, row), span = last === start ? slashed(start) : `${slashed(start)} 到 ${slashed(last)}`
+  // 只看得到設備，看不出是誰借的，就得一條一條點開。
+  const more = fields.filter((f) => f.name !== table.labelField && f !== by && !['date', 'datetime', 'checkbox'].includes(f.kind) && display(f, row))
   return (
     <button className="span" {...tint(cardColor(usePaint(table)(row)) ?? colorOf(color, row))} data-first={day === start || undefined} data-last={day === last || undefined} draggable={onDrag !== null}
-      tabIndex={at === bar.left ? 0 : -1} aria-label={at === bar.left ? `${title}，${span}` : undefined} aria-hidden={at !== bar.left || undefined} title={`${title}\n${span}`}
+      tabIndex={at === bar.left ? 0 : -1} aria-label={at === bar.left ? `${title}，${span}` : undefined} aria-hidden={at !== bar.left || undefined} title={[title, span, ...more.map((f) => `${f.name}：${display(f, row)}`)].join('\n')}
       onClick={() => onOpen(row)} onDragEnd={() => onDrag?.(null)}
       onDragStart={(e) => { e.dataTransfer.setData('text/plain', title); e.dataTransfer.effectAllowed = 'move'; onDrag!({ row, from: day }) }}>
-      {at === bar.left && <span className="ellipsis">{title}</span>}
+      {at === bar.left && <span className="ellipsis">{more[0] ? `${title}・${display(more[0], row)}` : title}</span>}
     </button>
   )
 }
