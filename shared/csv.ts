@@ -104,14 +104,14 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /單據$|號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級(?!數)|員編|齒位|階層|年月$|房間|病房|床位|座位(?!數)|教室(?!數)|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /診間(?!數)|單據$|號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級(?!數)|員編|齒位|階層|年月$|房間|病房|床位|座位(?!數)|教室(?!數)|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 尺寸與規格的單位不能拿掉。 */
 const SPEC = /^(?!.*(重量|數量|價)).*(量級|規格|尺寸|型號|容量)|^(size|spec|model)/i
 
 /** 20270409 整欄都是真的日期；沒有欄位名稱的舊系統檔案，1070515 也算，但一路遞增的可能是編號。 */
 const packedDates = (values: string[], label: string) => values.length > 2 && values.every((v) => readDate(v, { sure: true }))
-  && (values.every((v) => /^(19|20)\d{6}$/.test(v)) || /^(欄位 \d+)?$/.test(label) && values.length > 7 && values.every((v) => /^[01]\d{6}$/.test(v)) && values.some((v, i) => i > 0 && v < values[i - 1]!))
+  && (values.every((v) => /^(19|20)\d{6}$/.test(v)) || /^(欄位 \d+)?$/.test(label) && values.length > 4 && values.every((v) => /^[01]\d{6}$/.test(v)) && new Set(values).size > 2)
 
 /** 固定寬度的舊系統檔案，數量前面會補 0。 */
 const QUANTITY = /數量|數$|金額|單價|qty|quantity|amount/i
@@ -122,6 +122,8 @@ export function guessKind(values: string[], name = ''): EditableKind {
   const filled = written.filter((v) => !isNothing(v))
   if (filled.length > 0) {
     const label = name.trim()
+    // 打卡機的 0830、1730。
+    if (/上班|下班|簽到|簽退|打卡|時間$/.test(label) && filled.every((v) => /^([01]\d|2[0-3])[0-5]\d$/.test(v))) return 'text'
     const code = CODE_NAME.test(label)
     // 名稱說是日期，內容也全部看得懂，才把 1130501 當成日期。
     // 大多是 115/1/30，偶爾寫成 1150130，也是日期。
@@ -136,7 +138,9 @@ export function guessKind(values: string[], name = ''): EditableKind {
     const loose = strict.some((n) => n === null) && filled.length > 1 ? filled.map((v) => readNumber(v, true)) : strict
     const amounts = loose.every((n) => n?.unit && n.unit === loose[0]!.unit) ? loose : strict
     // 幣別不同不能加在一起；單位不同也是。
-    if (amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit && !(n!.unit in TIMES) ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
+    // 項次 1.1、1.10，版本 2.0：不是小數。
+    const outline = /項次|編號|章節|版本|韌體|version|firmware|wbs/i.test(label) && filled.some((v) => /^\d+\.\d+$/.test(v))
+    if (!outline && amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit && !(n!.unit in TIMES) ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
       // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。
       if (!code || filled.includes('1') && filled.every((v) => /^\d+$/.test(v))) return 'number'
     }

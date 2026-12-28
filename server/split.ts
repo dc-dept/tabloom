@@ -214,21 +214,29 @@ export function findSplit(fields: Pick<Field, 'name' | 'kind' | 'pgType' | 'prim
     const inRepeated = repeated.reduce((n, g) => n + g.length, 0)
     // 大部分的內容都要重複，拆開才有意義。
     if (repeated.length < 2 || inRepeated < 5 || inRepeated * 2 < rows.length) return
+    const kinds = new Map<string, number>()
     const follow = fields.filter((f, c) => {
       if (c === k || f.kind === 'checkbox') return false
-      let agree = 0, seen = 0
+      let agree = 0, seen = 0, filled = 0, odd = 0
       const values = new Set<string>()
       for (const g of repeated) {
-        const v = new Set(g.map((r) => r[c]).filter((x) => x !== null))
-        if (g.filter((r) => r[c] !== null).length < 2) continue
+        const v = new Map<string, number>()
+        for (const r of g) if (r[c] !== null) v.set(r[c]!, (v.get(r[c]!) ?? 0) + 1)
+        const written = [...v.values()].reduce((a, b) => a + b, 0)
+        if (written < 2) continue
         seen++
+        filled += written
+        odd += written - Math.max(...v.values())
         if (v.size > 1) continue
         agree++
-        for (const x of v) values.add(x!)
+        for (const x of v.keys()) values.add(x)
       }
+      kinds.set(f.name, values.size)
       // 每一組都是同一個內容時，看不出和誰有關。偶爾寫錯的仍然算，那正是要整理的地方。
-      return agree > 1 && values.size > 1 && seen - agree <= Math.max(1, seen / 4)
+      return agree > 1 && values.size > 1 && seen - agree <= Math.max(1, seen / 4) && odd <= Math.max(1, filled / 10)
     })
+    // 只有分類跟著走，而且好幾組是同一類，例如「2 樓」都是筆電，多半是碰巧，也沒有要抄的內容。
+    if (follow.every((f) => f.kind === 'select' && kinds.get(f.name)! < repeated.length)) return
     // 帶動最多欄位的優先；一樣多時取排在前面的，名冊通常先寫名稱。
     if (follow.length > (best?.fields.length ?? 0)) best = { by: by.name, fields: follow.map((f) => f.name) }
   })
