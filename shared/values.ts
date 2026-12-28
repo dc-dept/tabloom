@@ -127,7 +127,7 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
   if (!m) return null
   const [, before, money = '', after, whole, part = '', tail, unit = ''] = m
   // 元/月、次/分：每一段都是單位；$9,500/月 省略了元。
-  if (unit && !(money && /^\/(月|年|日|天|週|時|小時|人|次|件|個|坪|台|kg|h)$/i.test(unit)) && unit !== '%' && unit !== '年' && !UNIT.test(unit.replace(/\/(月|年|日|天|週|時|小時|分|人|次|件|個|公斤|坪|台|kg|h)$/i, '')) && !(anyUnit && /^(?![a-z]$)/i.test(unit) && ANY_UNIT.test(unit))) return null
+  if (unit && !/^\/hr$/i.test(unit) && !(money && /^\/(月|年|日|天|週|時|小時|人|次|件|個|坪|台|kg|h)$/i.test(unit)) && unit !== '%' && unit !== '年' && !UNIT.test(unit.replace(/\/(月|年|日|天|週|時|小時|分|人|次|件|個|公斤|坪|台|kg|h)$/i, '')) && !(anyUnit && /^(?![a-z]$)/i.test(unit) && ANY_UNIT.test(unit))) return null
   // 耐用 5 年是數量，113 年是年份。
   if (unit === '年' && Number(whole) >= 100) return null
   if (/^0\d/.test(whole!)) return null
