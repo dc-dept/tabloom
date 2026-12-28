@@ -386,6 +386,19 @@ export interface AppConnection { name: string; host: string; port: number; datab
 /** 給 AI 助理或其他系統查詢用的金鑰，只能讀選好的表格。usedAt 是最近一次使用。 */
 export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null }
 
+/** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
+export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
+export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean }
+export const KEY_DAYS = [30, 90, 365]
+/** 一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
+export const FREE_ROWS = 20
+/** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
+export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }
+/** 畫面定時來問的。active 是有沒有還能用的金鑰，沒有就不必一直問；fresh 是上次問過之後，AI 直接改好的。 */
+export interface AiNews { active: boolean; latest: string; waiting: KeyChange[]; fresh: KeyChange[] }
+/** 等確認的內容。name 是哪一筆，新增的沒有；stale 是送來之後有人改過，確認時會跳過；repeat 是要新增的，表裡已經有一樣的。 */
+export interface KeyPreview { change: KeyChange; fields: string[]; rows: { name: string | null; stale: boolean; repeat?: boolean; edits: FieldEdit[] }[] }
+
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
 /** superuser 是管理者的連線用了超級使用者帳號。 */
@@ -407,8 +420,9 @@ export interface Row {
 /** labels 是連結對象的名稱，用編號查。 */
 export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
 /** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
-export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; latest: boolean }
-export interface HistoryEntry { id: string; at: string; by: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
+export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; via: string | null; latest: boolean }
+/** via 是透過哪一把金鑰改的，本人自己改的是 null。 */
+export interface HistoryEntry { id: string; at: string; by: string; via: string | null; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
 /** 使用者的今天與時區，用來判斷幾天內到期。 */
 export interface Clock { today: string; timeZone: string }

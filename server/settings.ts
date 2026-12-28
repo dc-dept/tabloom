@@ -113,6 +113,43 @@ export async function ensureSettings(db: Db) {
       used_at timestamptz
     );
     create index if not exists keys_database on tabloom.keys (database_id);
+    -- 個人金鑰：用本人的資料庫帳號連線，所以能做的不會超過本人；離開資料庫時跟著刪除。tables 是表格的編號，改名後不變。
+    create table if not exists tabloom.member_keys (
+      id bigint generated always as identity primary key,
+      database_id bigint not null,
+      user_id bigint not null,
+      name text not null,
+      token_hash bytea not null unique,
+      tables bigint[] not null,
+      can_write boolean not null default false,
+      can_create boolean not null default false,
+      created_at timestamptz not null default now(),
+      expires_at timestamptz not null,
+      used_at timestamptz,
+      foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
+    );
+    create index if not exists member_keys_member on tabloom.member_keys (database_id, user_id);
+    -- 用個人金鑰送來的修改。waiting 要由本人在畫面上確認才會寫入；payload 加密，寫入後改存怎麼復原。
+    create table if not exists tabloom.key_changes (
+      id bigint generated always as identity primary key,
+      database_id bigint not null,
+      user_id bigint not null,
+      key_id bigint references tabloom.member_keys on delete set null,
+      key_name text not null,
+      table_oid bigint not null,
+      action text not null check (action in ('insert', 'update', 'create')),
+      rows int not null,
+      state text not null check (state in ('waiting', 'done', 'undone', 'refused')),
+      -- 本人確認過的不算進「一小時內自動寫入幾筆」；那是同一個人所有金鑰合計。
+      confirmed boolean not null default false,
+      payload bytea,
+      at timestamptz not null default now(),
+      foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
+    );
+    create index if not exists key_changes_member on tabloom.key_changes (database_id, user_id, id);
+    create index if not exists key_changes_key on tabloom.key_changes (key_id);
+    -- 透過哪一把金鑰改的；自己動手改的是 null。
+    alter table tabloom.history add column if not exists via text;
     -- 每位同事看得到哪些資料；實際的限制是使用者資料庫裡的資料列權限。
     create table if not exists tabloom.limits (
       database_id bigint not null,
