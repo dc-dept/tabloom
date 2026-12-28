@@ -591,9 +591,8 @@ test('從連結對象帶出內容，能搜尋、篩選、分組與匯出，改�
   const csv = await app.inject({ method: 'POST', url: url('tables', '借用', 'export'), headers: { host: 'localhost:3000', cookie: owner }, payload: { match: 'all', filters: [], sorts: [], search: '', fields: ['名稱', '保管人', '可借', '更新'], timeZone: 'UTC' } })
   expect(csv.body.split('\r\n')[1]).toBe('a,林小姐,TRUE,2026-01-02 00:00:00')
 
-  // 只是顯示：不能修改、計算或當成限制條件；換了設備，帶出來的內容馬上跟著變。
+  // 只是顯示：不能修改或當成限制條件；換了設備，帶出來的內容馬上跟著變。
   expect((await send('POST', url('tables', '借用', 'changes'), { update: [{ id: a.id!, values: { 價格: '1' } }] })).status).toBe(400)
-  expect((await send('PUT', url('tables', '借用', 'formulas'), { name: 'x', formula: { first: '價格', steps: [{ op: '*', number: '2' }] } })).status).toBe(400)
   expect((await change('借用', { update: [{ id: a.id!, values: { 設備: tv.id! } }] })).rows[0]!.values['設備的地點']).toBe('三樓')
   expect((await send('POST', url('tables', '借用', 'fields'), { name: '保管人', kind: 'text' })).status).toBe(409)
   expect((await send('PATCH', url('tables', '借用', 'fields', '名稱'), { name: '保管人' })).status).toBe(409)

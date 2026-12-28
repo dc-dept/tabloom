@@ -1,13 +1,15 @@
 import type pg from 'pg'
-import { formulaFields, formulaKind, ruleFields, type Field, type Formula, type FormulaSample, type Table } from '../shared/types.ts'
+import { formulaFields, formulaKind, isBorrowed, ruleFields, type Field, type Formula, type FormulaSample, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnlimited } from './limits.ts'
-import { getRow } from './rows.ts'
-import { checkFree, checkName, renameField, setNote } from './schema.ts'
+import { formulaSql } from './formulaSql.ts'
+import { getRow, valueExpr } from './rows.ts'
+import { checkCanAlter, checkFree, checkName, renameField, setNote } from './schema.ts'
 
 // 自動計算是 PostgreSQL 的產生欄位（generated column），其他程式讀到的也是算好的結果。
+// 用到帶出來或統計的欄位時例外：只記下算式，讀取時才算，所以另一張表的單價改了，金額就跟著變。
 
 const TYPE = { number: 'numeric', date: 'date' } as const
 
@@ -20,35 +22,18 @@ function check(table: Table, formula: Formula) {
   return kind
 }
 
-/** 由前往後一步一步算。加減時空白當成 0，乘除時空白就沒有結果；全部空白就是空白。 */
-function toSql(cat: Catalog, table: Table, formula: Formula) {
-  const column = (name: string) => {
-    const f = cat.field(table, name)
-    return f.kind === 'number' ? `${quote(name)}::numeric` : quote(name)
-  }
-  let kind = cat.field(table, formula.first).kind
-  let sql = column(formula.first)
-  for (const { op, field, number } of formula.steps) {
-    const value = field === undefined ? `${Number(number) < 0 ? `(${number})` : number}::numeric` : column(field)
-    if (op === 'to') {
-      sql = kind === 'date' ? `(${value} - ${sql})::numeric` : `round(extract(epoch from (${value} - ${sql})) / 3600, 2)`
-      kind = 'number'
-    } else if (kind === 'date') sql = `(${sql} ${op} coalesce(${value}, 0)::int)`
-    else if (op === '*') sql = `(${sql} * ${value})`
-    else if (op === '/') sql = `round(${sql} / nullif(${value}, 0), 6)`
-    else sql = `(coalesce(${sql}, 0) ${op} coalesce(${value}, 0))`
-  }
-  if (kind === 'date') return sql
-  return `case when num_nonnulls(${formulaFields(formula).map(quote).join(', ')}) > 0 then trim_scale(${sql}) end`
-}
+/** 產生欄位的算式；只用得到這張表自己的欄位。 */
+const toSql = (cat: Catalog, table: Table, formula: Formula) => formulaSql(formula, (name) => cat.field(table, name).kind, quote)
+/** 用到別張表的內容（例如帶出來的單價）時，PostgreSQL 的產生欄位做不到，改成每次讀取時算。 */
+const isLive = (table: Table, formula: Formula) => formulaFields(formula).some((name) => isBorrowed(table.fields.find((f) => f.name === name)!))
 
 /** 拿現有的資料算幾筆，讓人確認算式對不對。 */
 export async function previewFormula(db: Db, cat: Catalog, table: Table, formula: Formula): Promise<FormulaSample[]> {
   const kind = check(table, formula)
-  const used = formulaFields(formula)
+  const used = formulaFields(formula), value = (name: string) => valueExpr(cat, table, cat.field(table, name))
   const { rows } = await db.query<string[]>({
-    text: `select ${table.primaryKey ? quote(table.primaryKey) : 'null'}::text, (${toSql(cat, table, formula)})::text from ${cat.ref(table)}
-      where (${toSql(cat, table, formula)}) is not null and num_nulls(${used.map(quote).join(', ')}) = 0 ${table.primaryKey ? `order by ${quote(table.primaryKey)}` : ''} limit 2`,
+    text: `select ${table.primaryKey ? `r.${quote(table.primaryKey)}` : 'null'}::text, v.v::text from ${cat.ref(table)} r cross join lateral (select ${formulaSql(formula, (name) => cat.field(table, name).kind, value)} as v) v
+      where v.v is not null and num_nulls(${used.map(value).join(', ')}) = 0 ${table.primaryKey ? `order by r.${quote(table.primaryKey)}` : ''} limit 2`,
     rowMode: 'array',
   })
   if (!table.primaryKey) return []
@@ -60,22 +45,23 @@ export async function saveFormula(tx: pg.PoolClient, cat: Catalog, table: Table,
   const kind = check(table, formula)
   const name = checkName(rawName, '欄位')
   const ref = cat.ref(table)
-  const generated = `generated always as (${toSql(cat, table, formula)}) stored`
+  const live = isLive(table, formula)
+  const generated = live ? '' : `generated always as (${toSql(cat, table, formula)}) stored`
+  if (live) checkCanAlter(table)
   if (!field) {
     checkFree(table, name)
-    await tx.query(`alter table ${ref} add column ${quote(name)} ${TYPE[kind]} ${generated}`)
+    if (!live) await tx.query(`alter table ${ref} add column ${quote(name)} ${TYPE[kind]} ${generated}`)
   } else {
     if (!field.formula) throw new UserError(`「${field.name}」不是自動計算的欄位。`)
     if (JSON.stringify(field.formula) !== JSON.stringify(formula)) {
       await checkUnlimited(cat, table, field.name)
       if (table.rules.some((r) => ruleFields(r).includes(field.name))) throw new UserError('這個欄位有「不能重複」的規則，請先移除再改算式。', 409)
-      await tx.query(`alter table ${ref} drop column ${quote(field.name)}, add column ${quote(field.name)} ${TYPE[kind]} ${generated}`)
-      if (field.note) await setNote(tx, cat, table.name, field, field.note)
+      const parts = [!field.live && `drop column ${quote(field.name)}`, !live && `add column ${quote(field.name)} ${TYPE[kind]} ${generated}`].filter(Boolean)
+      if (parts.length) await tx.query(`alter table ${ref} ${parts.join(', ')}`)
+      if (field.note && !live) await setNote(tx, cat, table.name, field, field.note)
       if (field.kind !== kind) await cat.meta.dropFilters(table.name, field.name)
     }
-    if (name !== field.name) {
-      await renameField(tx, cat, table, field, name)
-    }
+    if (name !== field.name) await renameField(tx, cat, table, { ...field, live: live ? 'near' : undefined }, name)
   }
   await cat.meta.saveComputed(table.name, name, { kind: 'formula', options: formula })
   return name

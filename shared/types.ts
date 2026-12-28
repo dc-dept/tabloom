@@ -32,6 +32,8 @@ export interface Field {
   cell?: Cell
   /** 由其他欄位算出來的。 */
   formula?: Formula
+  /** 算式用到別張表的內容，讀取時才算，資料庫裡沒有這一欄。near 只用到帶出來的，還可以再加總。 */
+  live?: 'near' | 'far'
   /** 從連結對象帶出來的內容，只是顯示，資料仍然在對方的表格。 */
   lookup?: Lookup
   /** 統計有哪些資料連過來。 */
@@ -79,9 +81,9 @@ export interface Rollup {
 /** 統計時可以只算哪一段。 */
 export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
-export const rollupOps = (f: Field): RollupOp[] => (isBorrowed(f) || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
+export const rollupOps = (f: Field): RollupOp[] => ((isBorrowed(f) && f.live !== 'near') || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
-export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell)
+export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live)
 /** 可以從連結對象帶出來的欄位；再往外一層的不行。 */
 export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other'
 
@@ -98,7 +100,7 @@ export const formulaOps = (kind: FieldKind): FormulaOp[] =>
 export const formulaFields = ({ first, steps }: Formula) => [...new Set([first, ...steps.flatMap((s) => s.field ?? [])])]
 /** 算出來的類型；算式還沒完成或類型不合時是 null。 */
 export function formulaKind(fields: Field[], { first, steps }: Formula): FieldKind | null {
-  const kindOf = (name: string) => fields.find((f) => f.name === name && !f.formula && !isBorrowed(f))?.kind ?? null
+  const kindOf = (name: string) => fields.find((f) => f.name === name && !f.formula)?.kind ?? null
   let kind = kindOf(first)
   for (const { op, field, number } of steps) {
     if (!kind || !formulaOps(kind).includes(op) || (field === undefined) === (number === undefined)) return null

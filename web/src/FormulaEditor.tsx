@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { formulaKind, formulaOps, formulaText, isBorrowed, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Table } from '../../shared/types.ts'
+import { formulaKind, formulaOps, formulaText, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { display, rowTitle } from './format.ts'
 
@@ -8,7 +8,7 @@ const opText = (op: FormulaOp, kind: FieldKind) => (kind === 'datetime' ? '到�
 
 /** 可以拿來計算的欄位；算出來的欄位不能再拿來算。 */
 export const usable = (table: Table) => {
-  const fields = table.fields.filter((f) => formulaOps(f.kind).length > 0 && !f.formula && !isBorrowed(f) && !(f.primaryKey && f.readonly))
+  const fields = table.fields.filter((f) => formulaOps(f.kind).length > 0 && !f.formula && !(f.primaryKey && f.readonly))
   return fields.filter((f) => f.kind !== 'datetime' || fields.some((x) => x !== f && x.kind === 'datetime'))
 }
 

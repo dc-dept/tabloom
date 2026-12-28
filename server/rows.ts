@@ -2,6 +2,7 @@ import pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
 import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
+import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { decidingColumns } from './deciding.ts'
@@ -58,9 +59,9 @@ function rollupPeriod(source: Table, { during }: Rollup) {
 const blankTotal = (table: Table, from: string) => table.fields.some((f) => f.cell?.table === from)
 
 /** 統計的那個數字；連過來的資料在 SQL 裡叫 k。 */
-function rollupTotal(table: Table, { total, table: from }: Rollup) {
+function rollupTotal(cat: Catalog, table: Table, { total, table: from }: Rollup) {
   if (!total) return 'count(*)::numeric'
-  const inner = `k.${quote(total.field)}`
+  const source = cat.table(from), inner = valueExpr(cat, source, cat.field(source, total.field), 'k')
   // 一筆都沒有時，合計是 0，不是不知道；照寬表填的那幾格都空白時，合計也空白。
   if (total.op === 'sum') return blankTotal(table, from) ? `sum(${inner})` : `coalesce(sum(${inner}), 0)`
   return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
@@ -70,18 +71,21 @@ function rollupTotal(table: Table, { total, table: from }: Rollup) {
 export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
-    return `(select ${rollupTotal(table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
+    return `(select ${rollupTotal(cat, table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
   }
   if (f.cell) {
     const { table: detail, link, by, at, value } = f.cell
     return `(select c.${quote(value)} from ${cat.ref(detail)} c where c.${quote(link)} = ${row}.${quote(table.primaryKey!)} and c.${quote(by)} = ${pg.escapeLiteral(at)}::${cat.field(cat.table(detail), by).pgType})`
   }
   if (f.via) return linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => id, `E'\\n'`)
+  if (f.live) return `(${formulaSql(f.formula!, (name) => cat.field(table, name).kind, (name) => valueExpr(cat, table, cat.field(table, name), row))})`
   if (!f.lookup) return `${row}.${quote(f.name)}`
   const target = cat.table(cat.field(table, f.lookup.link).linkTable!)
   const field = cat.field(target, f.lookup.field)
-  const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, 'k') : `k.${quote(field.name)}`
-  return `(select ${value} from ${cat.ref(target)} k where k.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
+  // 統計時外層已經叫 k。
+  const as = row === 'k' ? 'm' : 'k'
+  const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, as) : `${as}.${quote(field.name)}`
+  return `(select ${value} from ${cat.ref(target)} ${as} where ${as}.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
 }
 
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
@@ -325,7 +329,7 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
     /** 統計的內容一次算好每一筆的，不必逐筆查。 */
     const byRollup = (f: Field) => {
       const source = cat.table(f.rollup!.table), link = cat.field(source, f.rollup!.link), as = `s${joins.length}`
-      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(table, f.rollup!)} as v from ${cat.ref(source)} k${f.rollup!.during ? ` where ${rollupPeriod(source, f.rollup!)}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
+      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(cat, table, f.rollup!)} as v from ${cat.ref(source)} k${f.rollup!.during ? ` where ${rollupPeriod(source, f.rollup!)}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
       return f.rollup!.total && (f.rollup!.total.op !== 'sum' || blankTotal(table, source.name)) ? `${as}.v` : `coalesce(${as}.v, 0)`
     }
     const sortBy = (f: Field) => (f.kind === 'link' ? byName(f) : f.rollup && !cat.field(cat.table(f.rollup.table), f.rollup.link).via ? byRollup(f) : sortExpr(cat, table, f, params))
@@ -335,7 +339,7 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
       ...exact().map((sql) => ({ sql, desc: true })),
       ...(table.primaryKey ? [{ sql: `r.${quote(table.primaryKey)}`, desc: false }] : []),
     ].map((o, i) => ({ ...o, as: `"tabloom ${i}"`, way: direction(o.desc) }))
-    const columns = table.fields.filter((f) => !f.lookup && !f.rollup && !f.via && !f.cell).map((f) => `r.${quote(f.name)}`)
+    const columns = table.fields.filter((f) => !f.lookup && !f.rollup && !f.via && !f.cell && !f.live).map((f) => `r.${quote(f.name)}`)
     const by = (sql: (o: typeof order[number]) => string) => (order.length ? `order by ${order.map((o) => `${sql(o)} ${o.way}`).join(', ')}` : '')
     return `(select ${[...columns, ...order.map((o) => `${o.sql} as ${o.as}`)].join(', ')} from ${cat.ref(table)} r ${joins.join(' ')}
       where ${filter} ${more} ${by((o) => o.as)} limit ${params.add(limit)} offset ${params.add(offset)}) r ${by((o) => `r.${o.as}`)}`
