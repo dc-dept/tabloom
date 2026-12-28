@@ -4,6 +4,7 @@ import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
 import { rowTitle } from './format.ts'
+import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { Grid } from './Grid.tsx'
 import { useHistory } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
@@ -37,7 +38,7 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
   }
 }
 
-type Modal = { type: 'field'; field: Field | null } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' }
+type Modal = { type: 'field'; field: Field | null } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' }
 
 export function TableView({ db, table, view, tables, reload }: { db: string; table: Table; view?: View; tables: Table[]; reload: () => Promise<void> }) {
   const api = useApi()
@@ -59,6 +60,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const [adding, setAdding] = useState(false)
   const closeAdding = useCallback(() => setAdding(false), [])
   const layout = LAYOUTS[view?.kind ?? 'grid']
+  const isForm = view?.kind === 'form'
   const closeMenu = useCallback(() => setMenu(false), [])
 
   const config = draft ? clean(draft, table) : saved
@@ -69,7 +71,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
 
   const first = useRef(true)
   useEffect(() => {
-    if (layout) return
+    if (layout || isForm) return
     const abort = new AbortController()
     const timer = setTimeout(() => {
       api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE }, abort.signal).then(
@@ -84,7 +86,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
     first.current = false
     return () => { clearTimeout(timer); abort.abort() }
     // table 物件在每次重新載入結構後都會更新，藉此重新取得資料。
-  }, [api, table, layout, queryKey, version])
+  }, [api, table, layout, isForm, queryKey, version])
 
   const fail = (e: Error) => { setError(e.message); refresh() }
   const say = (text: string, undo = true) => setNotice({ text, undo })
@@ -186,7 +188,8 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const typing = (e.target as Element).closest?.('input:not([type=checkbox]), textarea, select, dialog')
-      if (typing || !(e.ctrlKey || e.metaKey)) return
+      // 表單上看不到資料，復原了什麼也看不出來。
+      if (isForm || typing || !(e.ctrlKey || e.metaKey)) return
       const run = e.key.toLowerCase() === 'z' ? (e.shiftKey ? redo : undo) : e.key.toLowerCase() === 'y' ? redo : null
       if (run) { e.preventDefault(); step(run) }
     }
@@ -246,13 +249,14 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}>{v.name}</button>
           ))}
           <div className="anchor">
-            <button className="link" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板與其他檢視</button>
+            <button className="link" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板、表單與其他檢視</button>
             {adding && (
               <Popover onClose={closeAdding} className="layouts">
-                <p className="hint">同一份資料，換個方式看。</p>
+                <p className="hint">同一份資料，換個方式看或填寫。</p>
                 {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).map(([kind, l]) => (
                   <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong>{l.label}</strong><span className="hint">{l.hint}</span></button>
                 ))}
+                {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong>表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
                 <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong>表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
               </Popover>
             )}
@@ -266,7 +270,12 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             </span>
           )}
         </div>
-        <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />
+        {isForm ? (
+          <div className="toolbar">
+            <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
+            <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
+          </div>
+        ) : <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
@@ -278,7 +287,12 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
               onChange={(row, values, done) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); refresh() }, fail)} />
           </AddOption>
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位已經不能用了</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
-        {!layout && page && (
+        {isForm && (
+          <FormView table={table} view={view}
+            onSubmit={async (values) => { const row = await api.insert(table.name, values); history.record({ remove: [row.id!] }); return row }}
+            onWithdraw={table.can.delete && table.restorable ? (row) => history.apply({ remove: [row.id!] }) : null} />
+        )}
+        {!layout && !isForm && page && (
           <AddOption value={table.can.alter ? addOption : null}>
             <Grid table={table} fields={fields} rows={page.rows} offset={offset} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
@@ -295,7 +309,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             }} />
         )}
       </div>
-      <footer className="status">
+      {!isForm && <footer className="status">
         {checked.size > 0 ? (
           <span className="selected-rows" role="status">已選取 {checked.size} 筆
             <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>
@@ -311,7 +325,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             <button disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>下一頁</button>
           </span>
         )}
-      </footer>
+      </footer>}
       {notice && (
         <p className="toast" role="status">{notice.text}{notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
@@ -331,6 +345,9 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
         <NewViewDialog table={table} kind={modal.kind} config={config} onClose={() => setModal(null)}
           onCreated={async (id) => { await reload(); go(db, table.name, id) }} />
       )}
+      {modal?.type === 'newForm' && <FormDialog table={table} onClose={() => setModal(null)} onSaved={async (id) => { await reload(); go(db, table.name, id) }} />}
+      {modal?.type === 'editForm' && <FormDialog table={table} view={view} onClose={() => setModal(null)} onSaved={reload} />}
+      {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} />}
       {modal?.type === 'newView' && (
         <NameDialog title="存成一個檢視" action="儲存" hint="存好後會出現在表格名稱下面，之後點一下就能看到。其他成員也看得到。" onClose={() => setModal(null)}
           onSubmit={async (name) => { const v = await api.createView(table.name, 'grid', name, config); await reload(); go(db, table.name, v.id) }} />

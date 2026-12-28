@@ -144,6 +144,16 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .kanban .add-column { flex: none; padding: 10px; }
 .card { display: grid; gap: 3px; width: 100%; padding: 10px 12px; text-align: left; white-space: normal; cursor: grab; }
 .card strong { font-weight: 600; overflow-wrap: anywhere; }
+.form-page { flex: 1; min-width: 0; padding: 24px 18px 48px; overflow: auto; background: var(--panel); }
+.form-sheet { display: grid; gap: 20px; width: min(560px, 100%); margin: 0 auto; padding: 26px 28px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.form-sheet h2 { font-size: 20px; overflow-wrap: anywhere; }
+.form-sheet .record-field label { color: var(--text); font-weight: 600; }
+.form-sheet [data-wrong=true] input { border-color: var(--danger); }
+.form-intro { white-space: pre-wrap; overflow-wrap: anywhere; }
+.form-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.questions, .questions ul { width: 100%; }
+.questions ul { max-height: 34dvh; overflow: auto; }
+.questions li { display: flex; justify-content: space-between; gap: 14px; padding: 6px 2px; border-bottom: 1px solid var(--line); }
 .layouts button { display: grid; text-align: left; white-space: normal; }
 .layout-by { width: auto !important; }
 

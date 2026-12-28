@@ -480,3 +480,13 @@ test('看板：依欄位取資料，欄位改名或刪除後設定跟著更新',
   await ok('DELETE', url('tables', 't', 'fields', '進度'))
   expect((await meta('t')).views[0]!.config.by).toBeUndefined()
 })
+
+test('表單：欄位改名或刪除後，要問的問題跟著更新', async () => {
+  await table('t', { name: '分機', kind: 'text' }, { name: '部門', kind: 'text' })
+  const config = { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '請填寫', fields: ['名稱', '分機', '部門'], required: ['名稱', '分機'] } }
+  expect(await ok('POST', url('tables', 't', 'views'), { kind: 'form', name: '登記', config })).toMatchObject({ kind: 'form', config })
+  await ok('PATCH', url('tables', 't', 'fields', '分機'), { name: '電話' })
+  await ok('DELETE', url('tables', 't', 'fields', '部門'))
+  expect((await meta('t')).views[0]!.config.form).toEqual({ intro: '請填寫', fields: ['名稱', '電話'], required: ['名稱', '電話'] })
+  expect((await send('POST', url('tables', 't', 'views'), { kind: 'form', name: '壞的', config: { ...config, form: { intro: '' } } })).status).toBe(400)
+})

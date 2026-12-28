@@ -65,7 +65,9 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
 
   // 切換資料庫後，舊的內容還沒換掉之前不顯示。
   const current = contents?.db === id && ready ? contents : null
-  const table = current?.tables.find((t) => t.name === place.table) ?? current?.tables[0]
+  // 表格改名後，之前分享的檢視連結仍然找得到。
+  const table = current?.tables.find((t) => t.name === place.table)
+    ?? current?.tables.find((t) => t.views.some((v) => v.id === place.view)) ?? current?.tables[0]
   const view = table?.views.find((v) => v.id === place.view)
   // 網址裡有寫表格時才算是看過，剛登入停在第一張表不算。
   useEffect(() => { if (id && table && place.table === table.name) rememberView(id, table.name, view?.id) }, [id, table?.name, place.table, view?.id])
