@@ -1385,6 +1385,38 @@ test('貼上後先不加名單，訊息會留著；這段時間自己填好的�
   }
 })
 
+test('可以挑好幾個的欄位能改回只挑一個，還有好幾個的會說出是哪幾筆', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables/專案/fields', { name: '合作客戶', kind: 'links', linkTable: '客戶' })
+  const { rows } = await world.pool.query<{ id: string; name: string }>('select id::text, "名稱" as name from public."專案" order by id limit 2')
+  await world.call('POST', '/tables/專案/changes', { update: [{ id: rows[0]!.id, values: { 合作客戶: '1\n2' } }, { id: rows[1]!.id, values: { 合作客戶: '1' } }] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    const change = async () => {
+      await page.getByRole('columnheader', { name: '合作客戶' }).getByRole('button', { name: '合作客戶' }).click()
+      await page.getByText('改名稱、類型或選項').click()
+      await page.getByLabel('類型').selectOption('link')
+    }
+    await change()
+    const dialog = page.locator('dialog')
+    await dialog.getByText('有 1 筆挑了好幾個').waitFor()
+    expect(await dialog.innerText()).toContain(`「${rows[0]!.name}」`)
+    expect(await dialog.locator('.primary').isDisabled()).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-one.png` })
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await world.call('POST', '/tables/專案/changes', { update: [{ id: rows[0]!.id, values: { 合作客戶: '2' } }] })
+    await change()
+    await dialog.locator('.primary').click()
+    await page.getByText('「合作客戶」改成只挑一個了').waitFor()
+    await page.locator('td[data-kind=link]').first().waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('欄位名稱只是和某張表像時也會問，但不先選好', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   const page = await world.open(browser)

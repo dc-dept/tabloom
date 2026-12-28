@@ -966,6 +966,26 @@ test('挑一筆的連結改成挑好幾筆，原本的內容、位置與檢視�
   expect((await query('專案')).rows.map((r) => r.labels['負責的人'])).toEqual(['Amy', null])
   await change('專案', { update: [{ id: a.id!, values: { 負責的人: `${amy.id}\n${ben.id}` } }] })
   expect((await query('成員')).rows.map((r) => r.values['專案數'])).toEqual(['1', '1'])
+
+  // 改回只挑一筆：挑了好幾筆的還在時不改，也說得出是哪幾筆。
+  const field = url('tables', '專案', 'fields', '負責的人')
+  await ok('PUT', url('tables', '專案', 'notes'), { fields: { 負責的人: '主要窗口' } })
+  expect(await ok('GET', `${field}/conversion?to=link`)).toEqual({ total: 1, failing: 1, samples: ['A'] })
+  const back = () => send('PATCH', field, { name: '窗口', kind: 'link' })
+  expect((await back()).body.error).toContain('1 筆挑了好幾個')
+  const gone = await add('專案', { 名稱: 'C', 負責的人: ben.id })
+  const trashed = await remove('專案', gone.id!)
+  await change('專案', { update: [{ id: a.id!, values: { 負責的人: ben.id } }] })
+  expect((await back()).status).toBe(200)
+  const one = await meta('專案')
+  expect(one.fields.find((f) => f.name === '窗口')).toMatchObject({ kind: 'link', linkTable: '成員', note: '主要窗口' })
+  expect(one.layout.order!.slice(0, 4)).toEqual(['id', '名稱', '窗口', '備註'])
+  expect(one.views[0]!.config.filters[0]!.field).toBe('窗口')
+  expect((await query('專案')).rows.map((r) => r.labels['窗口'])).toEqual(['Ben', null])
+  expect((await query('成員')).rows.map((r) => r.values['專案數'])).toEqual(['0', '1'])
+  await change('專案', { restore: [trashed] })
+  expect((await query('專案')).rows.map((r) => r.labels['窗口'])).toEqual(['Ben', null, null])
+  expect((await pool.query(`select from pg_class where relnamespace = $1::regnamespace and relname like '專案的%'`, [SCHEMA])).rows).toHaveLength(0)
 })
 
 test('看不到的連結不會被別人的修改刪掉', async () => {

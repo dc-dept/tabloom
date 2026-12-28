@@ -76,9 +76,11 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   // 從另一張表挑的，隨時可以改回自己打字。
   const fromList = toMany || (field?.kind === 'links' && !field.readonly && !field.lookup)
   const canConvert = !field || fromList || (!field.primaryKey && !field.readonly && !field.fixedOptions && CONVERTIBLE.includes(field.kind))
-  const kinds = !field ? KINDS : fromList ? KINDS.filter((k) => k === 'text' || k === field.kind || k === 'links') : canConvert ? KINDS.filter((k) => CONVERTIBLE.includes(k) || ((k === 'link' || k === 'links') && connectable && linkable.length > 0)) : [field.kind]
+  const kinds = !field ? KINDS : fromList ? KINDS.filter((k) => k === 'text' || k === 'link' || k === 'links') : canConvert ? KINDS.filter((k) => CONVERTIBLE.includes(k) || ((k === 'link' || k === 'links') && connectable && linkable.length > 0)) : [field.kind]
   const converting = field !== null && kind !== 'formula' && kind !== 'rollup' && kind !== field.kind
   const many = kind === 'links'
+  // 改回只挑一個：每一筆都只剩一個時才能改。
+  const toOne = field?.kind === 'links' && kind === 'link'
   const connecting = connectable && (kind === 'link' || many)
   const [match, setMatch] = useState<{ to: string; many: boolean; found: ConnectPreview } | null>(null)
   // null 表示還沒選過：能加就加，才不會有內容消失。
@@ -105,7 +107,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
     setError('')
-    action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing, connecting ? { table: linkTable, field: name.trim() } : undefined)).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
+    action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : toOne ? `「${name.trim()}」改成只挑一個了，原本挑好的都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing, connecting ? { table: linkTable, field: name.trim() } : undefined)).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
   const chooseKind = (value: string) => {
@@ -122,7 +124,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
     if (next === 'lookup') { setVia(value.slice(7)); setShown([]); return }
     setPreview(null)
     setError('')
-    if (field && next !== 'formula' && next !== 'links' && next !== 'link' && !fromList && next !== field.kind) api.previewConversion(table.name, field.name, next).then(setPreview, (e: Error) => setError(e.message))
+    if (field && next !== 'formula' && next !== 'links' && next !== 'link' && !fromList && next !== field.kind || (field?.kind === 'links' && next === 'link')) api.previewConversion(table.name, field!.name, next as EditableKind).then(setPreview, (e: Error) => setError(e.message))
   }
 
   // 從提問或「還有別的？」打開時只問那一件事，名稱與類型不必看到。
@@ -215,7 +217,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         {converting && !connecting && kind === 'links' && (
           <div className="notice" role="status">
             <strong>原本挑好的都會保留，</strong>之後每一筆可以再多挑幾個。
-            <ul className="hint split-notes"><li>改了以後不能再改回只挑一個，也不能用這一欄分組。</li><li>這個欄位以前的修改紀錄不再顯示。</li></ul>
+            <ul className="hint split-notes"><li>不能用這一欄分組。之後要改回只挑一個，每一筆都要先剩一個。</li><li>這個欄位以前的修改紀錄不再顯示。</li></ul>
             {untouched.length > 0 && <strong>　從「{linkTable}」帶出來的{untouched.map((n) => `「${n}」`).join('、')}會移除，內容仍然在「{linkTable}」。</strong>}
           </div>
         )}
@@ -228,7 +230,12 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
             </ul>
           </div>
         )}
-        {converting && preview && (preview.failing > 0 ? (
+        {toOne && preview && (preview.failing > 0 ? (
+          <div className="notice warn" role="status">
+            <strong>有 {preview.failing.toLocaleString()} 筆挑了好幾個，</strong>不知道要留哪一個：{preview.samples.map((s) => `「${s}」`).join('、')}{preview.failing > preview.samples.length && '…'}。請先把這幾筆改成只剩一個，再回來改。
+          </div>
+        ) : <div className="notice" role="status"><strong>原本挑好的都會保留，</strong>之後每一筆只能挑一個。<ul className="hint split-notes"><li>這個欄位以前的修改紀錄不再顯示；之前刪除的資料救回來時，這一欄會是空白。</li></ul></div>)}
+        {converting && !toOne && preview && (preview.failing > 0 ? (
           <div className="notice warn" role="status">
             {preview.total} 筆資料中有 <strong>{preview.failing} 筆無法轉換</strong>，轉換後會變成空白，例如：
             {preview.samples.map((s) => `「${s}」`).join('、')}
@@ -238,8 +245,8 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         <div className="actions">
           {field && !field.primaryKey && !guided && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className={(connecting ? lost : converting && preview?.failing) ? 'danger' : 'primary'} disabled={busy || (kind === 'lookup' ? !picked.length : !name.trim()) || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
-            {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : releasing && guided ? '改回自己打字' : '儲存'}
+          <button className={(connecting ? lost : converting && !toOne && preview?.failing) ? 'danger' : 'primary'} disabled={busy || (kind === 'lookup' ? !picked.length : !name.trim()) || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
+            {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && !toOne && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : releasing && guided ? '改回自己打字' : '儲存'}
           </button>
         </div>
       </form>
