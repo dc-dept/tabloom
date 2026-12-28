@@ -4,6 +4,8 @@ weave your tables into working apps.
 
 不用寫 SQL 就能操作 PostgreSQL 的介面。每張表格都是資料庫裡真正的資料表，欄位也是真正的型別與外鍵，其他工具可以直接使用同一份資料；在 tabloom 之外建立的表格也能打開。
 
+能做什麼、接下來會做什麼，見[功能清單](docs/roadmap.md)。
+
 ## 執行
 
 需要 Node.js 22.18 以上與 PostgreSQL 16 以上。
@@ -78,6 +80,8 @@ npm test
 
 測試需要一個 `tabloom_test` 資料庫，或用 `TEST_DATABASE_URL` 指定；帳號要有 `CREATEROLE`。測試會清空其中的 `tabloom` 與 `tabloom_test` schema。
 
+`npm run ux` 用瀏覽器走過新手任務，需要另外一個 `tabloom_ux` 資料庫（每次都會清空）與 Chrome。開發方式見 [docs/loop.md](docs/loop.md)。
+
 ## 結構
 
 | 路徑 | 內容 |
@@ -94,6 +98,8 @@ npm test
 | `server/trash.ts` | 刪除與復原資料 |
 | `server/demo.ts` | 示範資料 |
 | `server/trial.ts` | 試用站的自動設定 |
+| `server/changes.ts` | 可以復原的批次修改、貼上 |
 | `web/src/` | React 介面 |
+| `ux/` | 新手任務、最短路徑測試、盲測工具 |
 
 表格結構以使用者的 PostgreSQL 為準。它表達不了的設定（單選的選項、多行文字、檢視）存在 tabloom 自己的設定資料庫，不寫進使用者的資料庫。

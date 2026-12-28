@@ -1,0 +1,97 @@
+import type { Browser } from 'playwright-core'
+import { afterAll, beforeAll, expect, test } from 'vitest'
+import { Person } from './person.ts'
+import { TASKS } from './tasks.ts'
+import { launch, newWorld } from './world.ts'
+
+/** 每個任務的最短路徑：做得到，而且步數不超過上限。 */
+const PATHS: Record<string, (p: Person) => Promise<void>> = {
+  async 建清單(p) {
+    await p.click('＋ 新增表格')
+    await p.type('設備借用'); await p.press('Enter')
+    for (const name of ['品名', '借用人', '借出日期', '已歸還']) { await p.type(name); await p.press('Enter') }
+    await p.click('建立表格')
+    await p.page.getByRole('heading', { name: '設備借用' }).waitFor()
+    await p.page.locator('.grid:focus').waitFor()
+    for (const text of ['筆電', '王小明', '2026/12/1']) { await p.type(text); await p.press('Tab') }
+    await p.click(p.cell(1, 0))
+    for (const text of ['投影機', '李小華', '2026/12/15']) { await p.type(text); await p.press('Tab') }
+    await p.press('Space')
+  },
+  async 匯入檔案(p) {
+    await p.click('＋ 從 CSV 建立')
+    await p.upload('通訊錄.csv', TASKS.find((t) => t.id === '匯入檔案')!.files!['通訊錄.csv']!)
+    await p.click('下一步')
+    await p.click('檢查')
+    await p.click('匯入 5 筆')
+    await p.page.getByRole('heading', { name: '通訊錄' }).waitFor()
+  },
+  async 固定清單(p) {
+    await p.click(p.page.locator('.sidebar').getByText('工作', { exact: true }))
+    await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('完成'))
+    await p.choose('條件', 'isFalse')
+    await p.click('排序'); await p.click(p.page.locator('.field-choices').getByText('工時'))
+    await p.choose('方向', 'true')
+    await p.click('存成一個檢視'); await p.fill('名稱', '未完成'); await p.click('儲存')
+    await p.page.locator('.views').getByText('未完成').waitFor()
+  },
+  async 從名單挑選(p) {
+    await p.click('＋ 新增欄位'); await p.type('負責人'); await p.choose('類型', 'select')
+    await p.fill('選項 1', '小安'); await p.press('Enter'); await p.type('小柏')
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByRole('columnheader', { name: '負責人' }).waitFor()
+    await p.click(p.cell(0, 4)); await p.click(p.cell(0, 4).locator('.arrow')); await p.click(p.page.locator('.choices').getByText('小安'))
+  },
+  async 反悔修改(p) {
+    await p.click(p.cell(1, 2)); await p.press('Delete')
+    await p.page.getByText('已清除').waitFor()
+    await p.press('Control+z')
+  },
+  async 救回刪除(p) {
+    await p.click(p.page.getByLabel('打開「安和診所」'))
+    await p.click('刪除這筆')
+    await p.click(p.page.locator('.toast').getByText('復原'))
+    await p.page.getByText('共 4 筆').waitFor()
+  },
+  async 一次刪多筆(p) {
+    await p.click(p.page.locator('.sidebar').getByText('工作', { exact: true }))
+    for (const name of ['訪談產線主管', '錄製示範課程', '撰寫保養手冊']) await p.click(p.page.getByLabel(`選取「${name}」`))
+    await p.click('刪除 3 筆')
+  },
+  async 貼上表格(p) {
+    await p.click(p.cell(4, 0)); await p.press('Control+v')
+  },
+  async 交給主管(p) {
+    await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('合作中'))
+    await p.page.getByText('共 3 筆').waitFor()
+    const download = p.page.waitForEvent('download')
+    await p.click('⤓ 下載 Excel 檔')
+    await download
+  },
+}
+
+let browser: Browser
+beforeAll(async () => { browser = await launch() })
+afterAll(() => browser.close())
+
+for (const task of TASKS) {
+  test(task.id, { timeout: 30_000 }, async () => {
+    const world = await newWorld()
+    const page = await world.open(browser)
+    try {
+      page.setDefaultTimeout(5000)
+      if (task.clipboard) await page.evaluate((t) => navigator.clipboard.writeText(t), task.clipboard)
+      const person = new Person(page)
+      await PATHS[task.id]!(person)
+      await expect.poll(() => task.check(world.pool, person), { timeout: 3000 }).toBeNull()
+      console.log(`${task.id}：${person.steps} 步（上限 ${task.limit}）`)
+      expect.soft(person.steps).toBeLessThanOrEqual(task.limit)
+    } catch (e) {
+      await page.screenshot({ path: `/tmp/tabloom-ux-${task.id}.png` })
+      throw e
+    } finally {
+      await page.context().close()
+      await world.close()
+    }
+  })
+}

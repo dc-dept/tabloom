@@ -1,0 +1,133 @@
+import type pg from 'pg'
+
+export interface Task {
+  id: string
+  /** 給試用者看的目標：新手會怎麼說，不提按鈕或功能名稱。 */
+  goal: string
+  /** 桌面上的檔案。 */
+  files?: Record<string, string>
+  /** 開始前已經複製到剪貼簿的內容。 */
+  clipboard?: string
+  /** 最短路徑的步數上限。 */
+  limit: number
+  /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
+  check: (db: pg.Pool, session: { downloads: { name: string; text: string }[] }) => Promise<string | null>
+}
+
+const one = async <T extends pg.QueryResultRow>(db: pg.Pool, sql: string, values: unknown[] = []) => (await db.query<T>(sql, values)).rows[0]
+const unless = (ok: unknown, why: string) => (ok ? null : why)
+
+/** 找出內容包含所有指定文字的表格。 */
+async function tableWith(db: pg.Pool, texts: string[]) {
+  const { rows } = await db.query<{ name: string }>(`select tablename as name from pg_tables where schemaname = 'public'`)
+  for (const { name } of rows) {
+    const found = await one<{ all: string | null }>(db, `select string_agg(to_jsonb(t)::text, ' ') as all from public.${pgName(name)} t`)
+    if (texts.every((t) => found?.all?.includes(t))) return name
+  }
+  return null
+}
+const pgName = (s: string) => `"${s.replaceAll('"', '""')}"`
+const columnTypes = async (db: pg.Pool, table: string) =>
+  (await db.query<{ type: string }>(`select data_type as type from information_schema.columns where table_schema = 'public' and table_name = $1`, [table])).rows.map((r) => r.type)
+
+export const TASKS: Task[] = [
+  {
+    id: '建清單',
+    goal: '你負責管理公司借出去的設備，想用這個工具取代紙本。做一張清單，要能記錄：品名、借用人、借出日期、是否已歸還。然後記下兩筆：筆電，王小明借的，2026 年 12 月 1 日借出，還沒還；投影機，李小華借的，2026 年 12 月 15 日借出，已經還了。',
+    limit: 27,
+    async check(db) {
+      const t = await tableWith(db, ['筆電', '王小明', '投影機', '李小華', '2026-12-01', '2026-12-15'])
+      if (!t) return '找不到同時有兩筆資料的表格'
+      const types = await columnTypes(db, t)
+      if (!types.includes('date')) return '借出日期不是日期欄位'
+      const { rows } = await db.query<{ row: object }>(`select to_jsonb(t) as row from public.${pgName(t)} t`)
+      const filled = rows.map((r) => JSON.stringify(r.row)).filter((r) => /筆電|投影機/.test(r))
+      return unless(filled.length === 2, '應該剛好有兩筆')
+        ?? unless(types.includes('boolean') ? filled.filter((r) => r.includes('true')).length === 1 : true, '應該只有一筆已歸還')
+    },
+  },
+  {
+    id: '匯入檔案',
+    goal: '你的桌面上有一個 Excel 存出來的「通訊錄.csv」，裡面有五個人。把它放進這個工具，變成一張可以查的表。',
+    files: { '通訊錄.csv': '姓名,分機,到職日\n陳一,101,2020-01-05\n林二,102,2021-03-10\n張三,103,2022-07-01\n黃四,104,2023-09-15\n吳五,105,2024-11-20\n' },
+    limit: 6,
+    async check(db) {
+      const t = await tableWith(db, ['陳一', '林二', '張三', '黃四', '吳五'])
+      return t ? unless((await columnTypes(db, t)).includes('date'), '到職日不是日期欄位') : '找不到匯入的表格'
+    },
+  },
+  {
+    id: '固定清單',
+    goal: '你每天早上都要看「還沒完成的工作」，工時多的排前面。把畫面設定成這樣，而且明天、後天打開都能一點就看到，不必重新設定。',
+    limit: 14,
+    async check(db) {
+      const v = await one<{ config: { filters: { field: string; op: string; value?: string }[]; sorts: { field: string; desc: boolean }[] } }>(db,
+        `select config from tabloom.views where config::text like '%工時%' and config::text like '%完成%' limit 1`)
+      return !v ? '沒有保存同時包含篩選與排序的檢視'
+        : unless(v.config.filters.some((f) => f.field === '完成' && f.op === 'isFalse'), '篩選不是未完成')
+          ?? unless(v.config.sorts[0]?.field === '工時' && v.config.sorts[0].desc, '排序不是工時由大到小')
+    },
+  },
+  {
+    id: '從名單挑選',
+    goal: '每個客戶都由一位同事負責：小安或小柏。你想在「客戶」裡記下是誰負責，而且用挑選的，不要每次打字，以免打錯。設定好之後，記下「山海精機」由小安負責。',
+    limit: 14,
+    async check(db) {
+      const row = await one<{ row: Record<string, unknown> }>(db, `select to_jsonb(c) as row from public."客戶" c where "名稱" = '山海精機'`)
+      const extra = Object.entries(row!.row).filter(([k, v]) => !['id', '名稱', '產業', '聯絡人', '合作中'].includes(k) && v !== null)
+      if (!extra.length) return '山海精機沒有負責人'
+      const [field, value] = extra[0]!
+      const options = await one<{ options: string[] | null }>(db, `select options from tabloom.fields where field_name = $1 limit 1`, [field]).catch(() => undefined)
+      const linked = await one<{ n: string }>(db, `select count(*) as n from information_schema.table_constraints where table_schema = 'public' and table_name = '客戶' and constraint_type = 'FOREIGN KEY'`)
+      return unless(value === '小安' ? options?.options?.includes('小安') && options.options.includes('小柏') : Number(linked!.n) > 0, '不是用挑選的，或少了一位同事')
+    },
+  },
+  {
+    id: '反悔修改',
+    goal: '把「日日選物」的聯絡人清空。清掉之後你發現弄錯了：請讓它變回原本的樣子，但你已經不記得原本寫什麼，所以不能重新打字。',
+    limit: 6,
+    async check(db) {
+      const row = await one<{ v: string }>(db, `select "聯絡人" as v from public."客戶" where "名稱" = '日日選物'`)
+      return unless(row?.v === '示範聯絡人 B', '聯絡人沒有變回原本的內容')
+    },
+  },
+  {
+    id: '救回刪除',
+    goal: '把客戶「安和診所」整筆刪掉。刪完之後你後悔了，請把它救回來。',
+    limit: 7,
+    async check(db) {
+      const row = await one<{ n: string }>(db, `select count(*) as n from public."專案" p join public."客戶" c on c.id = p."客戶" where c."名稱" = '安和診所'`)
+      return unless(row?.n === '1', '安和診所不在，或原本的專案沒有接回來')
+    },
+  },
+  {
+    id: '一次刪多筆',
+    goal: '「工作」裡已經完成的項目不需要了，把它們全部刪掉，還沒完成的要留著。',
+    limit: 9,
+    async check(db) {
+      const row = await one<{ done: string; open: string }>(db, `select count(*) filter (where "完成") as done, count(*) filter (where not "完成") as open from public."工作"`)
+      return unless(row?.done === '0', '還有已完成的工作') ?? unless(row?.open === '6', '未完成的工作少了')
+    },
+  },
+  {
+    id: '貼上表格',
+    goal: '你剛剛在 Excel 裡複製了三列資料（名稱、產業、聯絡人），內容已經在剪貼簿裡。把這三個新客戶加進「客戶」。',
+    clipboard: '北風物流\t零售\t周小姐\n晨光牙醫\t醫療\t許先生\n海岸書店\t零售\t鄭小姐',
+    limit: 5,
+    async check(db) {
+      const { rows } = await db.query(`select "名稱", "產業", "聯絡人" from public."客戶" order by id`)
+      if (rows.length !== 7) return `應該有 7 個客戶，現在是 ${rows.length} 個`
+      return unless(JSON.stringify(rows.slice(4)) === JSON.stringify([['北風物流', '零售', '周小姐'], ['晨光牙醫', '醫療', '許先生'], ['海岸書店', '零售', '鄭小姐']]
+        .map(([名稱, 產業, 聯絡人]) => ({ 名稱, 產業, 聯絡人 }))), '三筆的內容不正確')
+    },
+  },
+  {
+    id: '交給主管',
+    goal: '主管只用 Excel。把目前「合作中」的客戶做成一個檔案，讓主管可以打開。',
+    limit: 8,
+    async check(_db, { downloads }) {
+      const file = downloads.at(-1)
+      return !file ? '沒有下載檔案' : unless(['山海精機', '日日選物', '青田學苑'].every((n) => file.text.includes(n)) && !file.text.includes('安和診所'), '檔案內容不是合作中的客戶')
+    },
+  },
+]

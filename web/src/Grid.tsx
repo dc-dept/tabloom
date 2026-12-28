@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { parseCsv, toTsv } from '../../shared/csv.ts'
 import type { CellValue, Field, Row, Table } from '../../shared/types.ts'
-import { display, KIND_ICON, KIND_LABEL, rowTitle } from './format.ts'
+import { copyText, display, KIND_ICON, KIND_LABEL, rowTitle } from './format.ts'
 import { Chip, isComposing } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -10,9 +11,17 @@ interface Props {
   fields: Field[]
   rows: Row[]
   offset: number
-  onSave: (row: Row, field: Field, value: CellValue, label?: string | null) => void
+  /** 最後面顯示一列空白的，直接打字就會新增。 */
+  canAppend: boolean
+  checked: ReadonlySet<string>
+  onCheck: (ids: ReadonlySet<string>) => void
+  /** row 是 undefined 時新增一筆。 */
+  onSave: (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => void
+  onClear: (rows: Row[], fields: Field[]) => void
+  onPaste: (row: number, column: number, cells: string[][]) => void
   onOpen: (row: Row) => void
-  onAddRow: () => void
+  onDuplicate: (row: Row) => void
+  onDelete: (rows: Row[]) => void
   onAddField: () => void
   onEditField: (field: Field) => void
 }
@@ -20,19 +29,30 @@ interface Props {
 type Pos = { r: number; c: number }
 type Edit = Pos & { value: CellValue; label?: string | null }
 
-const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 190 }
+const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210 }
+/** 有清單或日曆可以挑選的類型，選到格子時顯示 ▾。 */
+const PICKED: Field['kind'][] = ['select', 'link', 'date', 'datetime']
 
-export function Grid({ table, fields, rows, offset, onSave, onOpen, onAddRow, onAddField, onEditField }: Props) {
+export function Grid({ table, fields, rows, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField }: Props) {
   const [sel, setSel] = useState<Pos | null>(null)
+  // 選取範圍的另一個角；沒有範圍時和 sel 相同。
+  const [anchor, setAnchor] = useState<Pos | null>(null)
   const [edit, setEdit] = useState<Edit | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null)
   const grid = useRef<HTMLDivElement>(null)
+  const dragging = useRef(false)
   // finish() 移走焦點時會觸發輸入框的 blur，這時不能再存一次（按 Esc 時更不能存）。
   const finishing = useRef(false)
   const canEdit = table.can.update
+  const last = { r: rows.length - (canAppend ? 0 : 1), c: fields.length - 1 }
 
   // 資料或欄位變少時，選取範圍跟著收回來。
-  const pos = sel && rows.length && fields.length
-    ? { r: Math.min(sel.r, rows.length - 1), c: Math.min(sel.c, fields.length - 1) } : null
+  const clamp = (p: Pos): Pos => ({ r: Math.max(0, Math.min(p.r, last.r)), c: Math.max(0, Math.min(p.c, last.c)) })
+  const pos = sel && last.r >= 0 && last.c >= 0 ? clamp(sel) : null
+  const from = pos && clamp(anchor ?? pos)
+  const range = pos && from && { r1: Math.min(pos.r, from.r), r2: Math.max(pos.r, from.r), c1: Math.min(pos.c, from.c), c2: Math.max(pos.c, from.c) }
+  const inRange = (r: number, c: number) => range !== null && r >= range.r1 && r <= range.r2 && c >= range.c1 && c <= range.c2
+  const select = (p: Pos, extend = false) => { setSel(p); if (!extend) setAnchor(p) }
 
   useLayoutEffect(() => {
     if (pos) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -40,17 +60,27 @@ export function Grid({ table, fields, rows, offset, onSave, onOpen, onAddRow, on
 
   // 編輯中的那一筆若已不在畫面上（換頁、篩選），結束編輯。
   useEffect(() => { setEdit(null); setSel(null) }, [table.name, offset])
+  // 空的表格直接把游標放好，可以馬上打字。
+  useEffect(() => { if (!rows.length && canAppend && document.activeElement === document.body) grid.current?.focus() }, [])
+  useEffect(() => {
+    const up = () => { dragging.current = false }
+    addEventListener('pointerup', up)
+    return () => removeEventListener('pointerup', up)
+  }, [])
+  const closeMenu = useCallback(() => setMenu(null), [])
 
   const save = (at: Pos, value: CellValue, label?: string | null) => {
     const row = rows[at.r], field = fields[at.c]
-    if (row && field && (row.values[field.name] ?? null) !== value) onSave(row, field, value, label)
+    if (field && (row?.values[field.name] ?? null) !== (value === '' && !row ? null : value)) onSave(row, field, value, label)
   }
 
   const startEdit = (at: Pos, replace = false) => {
-    const row = rows[at.r]!, field = fields[at.c]!
-    if (!canEdit || field.readonly) return
-    if (field.kind === 'checkbox') return save(at, row.values[field.name] !== true)
-    setEdit({ ...at, value: replace ? '' : row.values[field.name] ?? null, label: row.labels[field.name] })
+    const row = rows[at.r], field = fields[at.c]!
+    if (field.readonly || !(row ? canEdit : canAppend)) return
+    if (field.kind === 'checkbox') return save(at, row?.values[field.name] !== true)
+    // 選單保留原本的值，只打字搜尋而沒有挑選時才不會被清掉。
+    const keep = !replace || field.kind === 'select' || field.kind === 'link'
+    setEdit({ ...at, value: keep ? row?.values[field.name] ?? null : '', label: row?.labels[field.name] })
   }
 
   const finish = (commit: boolean, dr = 0, dc = 0, picked?: Edit) => {
@@ -58,7 +88,8 @@ export function Grid({ table, fields, rows, offset, onSave, onOpen, onAddRow, on
     if (!e) return
     if (commit) save(e, e.value, e.label)
     setEdit(null)
-    setSel({ r: Math.min(e.r + dr, rows.length - 1), c: Math.max(0, Math.min(e.c + dc, fields.length - 1)) })
+    // 剛新增的那一筆還沒出現在 rows 裡，先不要限制範圍。
+    select({ r: e.r + dr, c: Math.max(0, Math.min(e.c + dc, fields.length - 1)) })
     finishing.current = true
     grid.current?.focus({ preventScroll: true })
     finishing.current = false
@@ -68,7 +99,7 @@ export function Grid({ table, fields, rows, offset, onSave, onOpen, onAddRow, on
     if (edit || !pos || e.target !== grid.current) return
     const move = (dr: number, dc: number) => {
       e.preventDefault()
-      setSel({ r: Math.max(0, Math.min(pos.r + dr, rows.length - 1)), c: Math.max(0, Math.min(pos.c + dc, fields.length - 1)) })
+      select(clamp({ r: pos.r + dr, c: pos.c + dc }), e.shiftKey && e.key !== 'Tab')
     }
     const field = fields[pos.c]!
     switch (e.key) {
@@ -83,89 +114,187 @@ export function Grid({ table, fields, rows, offset, onSave, onOpen, onAddRow, on
       }
       case 'Enter': case 'F2': e.preventDefault(); return startEdit(pos)
       case ' ':
+        if (field.kind !== 'checkbox' && !rows[pos.r]) return
         e.preventDefault()
         return field.kind === 'checkbox' ? startEdit(pos) : onOpen(rows[pos.r]!)
       case 'Delete': case 'Backspace':
         e.preventDefault()
-        if (canEdit && !field.readonly) save(pos, field.kind === 'checkbox' ? false : null)
+        if (canEdit) onClear(rows.slice(range!.r1, range!.r2 + 1), fields.slice(range!.c1, range!.c2 + 1).filter((f) => !f.readonly))
         return
+      case 'a': if (e.ctrlKey || e.metaKey) {
+        e.preventDefault()
+        setAnchor({ r: 0, c: 0 })
+        return setSel({ r: Math.max(0, rows.length - 1), c: last.c })
+      }
     }
     // 直接打字就開始編輯。同步顯示輸入框，讓這次按鍵（包含中文輸入法）落在裡面。
     const typing = (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) || e.key === 'Process' || e.keyCode === 229
-    if (typing && ['text', 'longtext', 'number', 'link'].includes(field.kind)) flushSync(() => startEdit(pos, true))
+    if (typing && !['checkbox', 'other'].includes(field.kind)) flushSync(() => startEdit(pos, true))
   }
+
+  const onCopy = (e: ClipboardEvent, cut = false) => {
+    if (document.activeElement !== grid.current || !range || !e.clipboardData) return
+    e.preventDefault()
+    const picked = rows.slice(range.r1, range.r2 + 1), columns = fields.slice(range.c1, range.c2 + 1)
+    e.clipboardData.setData('text/plain', toTsv(picked.map((row) => columns.map((f) => copyText(f, row)))))
+    if (cut && canEdit) onClear(picked, columns.filter((f) => !f.readonly))
+  }
+
+  const onPasteCells = (e: ClipboardEvent) => {
+    const active = document.activeElement
+    const text = e.clipboardData?.getData('text/plain')
+    const at = edit ?? pos
+    if (!at || !text || !(edit ? grid.current!.contains(active) : active === grid.current)) return
+    // 正在編輯格子時，只有多格的內容才當成表格貼上。
+    if (edit && !text.includes('\t') && !(text.trimEnd().includes('\n') && fields[edit.c]!.kind !== 'longtext')) return
+    e.preventDefault()
+    if (edit) finish(false)
+    let cells = parseCsv(text, '\t')
+    // 只複製一格、選了一個範圍時，填滿整個範圍。
+    if (range && !edit && cells.length === 1 && cells[0]!.length === 1) {
+      cells = Array.from({ length: range.r2 - range.r1 + 1 }, () => Array<string>(range.c2 - range.c1 + 1).fill(cells[0]![0]!))
+    }
+    onPaste(edit ? at.r : range!.r1, edit ? at.c : range!.c1, cells)
+  }
+
+  // 事件的 target 取決於瀏覽器的文字選取位置，不一定在表格裡，所以掛在 document 上。
+  useEffect(() => {
+    const cut = (e: ClipboardEvent) => onCopy(e, true)
+    const copy = (e: ClipboardEvent) => onCopy(e)
+    document.addEventListener('copy', copy)
+    document.addEventListener('cut', cut)
+    document.addEventListener('paste', onPasteCells)
+    return () => {
+      document.removeEventListener('copy', copy)
+      document.removeEventListener('cut', cut)
+      document.removeEventListener('paste', onPasteCells)
+    }
+  })
+
+  const ids = rows.flatMap((r) => r.id ?? [])
+  const toggle = (id: string) => { const next = new Set(checked); if (!next.delete(id)) next.add(id); onCheck(next) }
+  const menuRows = menu && checked.has(menu.row.id!) ? rows.filter((r) => checked.has(r.id!)) : menu ? [menu.row] : []
+
+  const line = (row: Row | undefined, r: number) => (
+    <tr key={row ? row.key ?? row.id ?? r : 'new'} className={row ? row.id && checked.has(row.id) ? 'checked' : '' : 'new-row'}
+      onContextMenu={(e) => { if (row?.id && !edit) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, row }) } }}>
+      <td className="rownum">
+        {row && (
+          <div>
+            {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table.labelField, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
+            <span>{offset + r + 1}</span>
+            <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table.labelField, row)}」`} title="打開這筆資料">⤢</button>
+          </div>
+        )}
+      </td>
+      {fields.map((f, c) => {
+        const editing = edit?.r === r && edit.c === c
+        const selected = pos?.r === r && pos.c === c
+        const editable = !f.readonly && (row ? canEdit : canAppend)
+        return (
+          <td key={f.name} data-cell={`${r}-${c}`} data-kind={f.kind} role="gridcell" aria-selected={inRange(r, c)}
+            className={`${selected ? 'selected' : ''} ${inRange(r, c) && !selected ? 'in-range' : ''} ${editing ? 'editing' : ''} ${f.readonly ? 'readonly' : ''}`}
+            onPointerDown={(e) => {
+              if (editing || e.button !== 0) return
+              dragging.current = true
+              select({ r, c }, e.shiftKey)
+            }}
+            onPointerEnter={() => { if (dragging.current && !edit) setSel({ r, c }) }}
+            onClick={(e) => {
+              if (editing || e.shiftKey || (range && (range.r1 !== range.r2 || range.c1 !== range.c2))) return
+              // 勾選，或點 ▾，一下就完成。
+              if ((f.kind === 'checkbox' && row) || (e.target as Element).closest('.arrow')) startEdit({ r, c })
+            }}
+            onDoubleClick={() => { if (!editing && f.kind !== 'checkbox') startEdit({ r, c }) }}>
+            {editing ? (
+              <div className="editor"
+                onBlur={(e) => { if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.value, edit.label); setEdit(null) } }}
+                onKeyDown={(e) => {
+                  if (isComposing(e)) return
+                  if (e.key === 'Escape') { e.preventDefault(); finish(false) }
+                  else if (e.key === 'Tab') { e.preventDefault(); finish(true, 0, e.shiftKey ? -1 : 1) }
+                  else if (e.key === 'Enter' && !(f.kind === 'longtext' && e.shiftKey)) { e.preventDefault(); finish(true, 1) }
+                }}>
+                <ValueInput field={f} value={edit.value} label={edit.label} autoFocus
+                  onChange={(value, label) => {
+                    const next = { ...edit, value, label }
+                    // 選單類型選好就算完成。
+                    if (f.kind === 'link' || f.kind === 'select') finish(true, 0, 0, next)
+                    else setEdit(next)
+                  }} />
+              </div>
+            ) : (
+              <>
+                {row ? <Cell field={f} row={row} /> : c === 0 && <span className="hint">＋ 在這裡打字，新增一筆</span>}
+                {selected && editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
+              </>
+            )}
+          </td>
+        )
+      })}
+      <td className="add" />
+    </tr>
+  )
 
   return (
     <div className="grid" ref={grid} tabIndex={0} role="grid" aria-label={table.name} aria-rowcount={rows.length} onKeyDown={onGridKey}
-      onFocus={(e) => { if (e.target === grid.current && !sel && rows.length) setSel({ r: 0, c: 0 }) }}>
+      onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
       <table>
         <colgroup>
-          <col style={{ width: 64 }} />
+          <col style={{ width: 96 }} />
           {fields.map((f) => <col key={f.name} style={{ width: WIDTH[f.kind] ?? 168 }} />)}
-          <col style={{ width: 56 }} />
+          <col style={{ width: 112 }} />
         </colgroup>
         <thead>
           <tr>
-            <th className="rownum" aria-label="列號" />
+            <th className="rownum">
+              {table.can.delete && ids.length > 0 && (
+                <div><input type="checkbox" aria-label="全選這一頁" checked={ids.every((id) => checked.has(id))} onChange={(e) => onCheck(new Set(e.target.checked ? ids : []))} /></div>
+              )}
+            </th>
             {fields.map((f) => (
               <th key={f.name}>
-                <button disabled={!table.can.alter} onClick={() => onEditField(f)} title={`${KIND_LABEL[f.kind]}（${f.pgType}）`}>
+                <button disabled={!table.can.alter} onClick={() => onEditField(f)} title={`${KIND_LABEL[f.kind]}。點一下可以改名稱或類型`}>
                   <span className="kind" data-kind={f.kind} aria-hidden>{KIND_ICON[f.kind]}</span>
                   <span className="ellipsis">{f.name}</span>
                 </button>
               </th>
             ))}
-            <th className="add">{table.can.alter && <button onClick={onAddField} aria-label="新增欄位" title="新增欄位">＋</button>}</th>
+            <th className="add">{table.can.alter && <button onClick={onAddField}>＋ 新增欄位</button>}</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, r) => (
-            <tr key={row.id ?? r}>
-              <td className="rownum">
-                <span>{offset + r + 1}</span>
-                <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table.labelField, row)}」`} title="打開這筆資料">⤢</button>
-              </td>
-              {fields.map((f, c) => {
-                const editing = edit?.r === r && edit.c === c
-                const selected = pos?.r === r && pos.c === c
-                return (
-                  <td key={f.name} data-cell={`${r}-${c}`} data-kind={f.kind} role="gridcell" aria-selected={selected}
-                    className={`${selected ? 'selected' : ''} ${editing ? 'editing' : ''} ${f.readonly ? 'readonly' : ''}`}
-                    onClick={() => {
-                      if (editing) return
-                      if (f.kind === 'checkbox') startEdit({ r, c })
-                      setSel({ r, c })
-                    }}
-                    onDoubleClick={() => { if (!editing && f.kind !== 'checkbox') startEdit({ r, c }) }}>
-                    {editing ? (
-                      <div className="editor"
-                        onBlur={(e) => { if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.value, edit.label); setEdit(null) } }}
-                        onKeyDown={(e) => {
-                          if (isComposing(e)) return
-                          if (e.key === 'Escape') { e.preventDefault(); finish(false) }
-                          else if (e.key === 'Tab') { e.preventDefault(); finish(true, 0, e.shiftKey ? -1 : 1) }
-                          else if (e.key === 'Enter' && !(f.kind === 'longtext' && e.shiftKey)) { e.preventDefault(); finish(true, 1) }
-                        }}>
-                        <ValueInput field={f} value={edit.value} label={edit.label} autoFocus
-                          onChange={(value, label) => {
-                            const next = { ...edit, value, label }
-                            // 選單類型選好就算完成。
-                            if (f.kind === 'link' || f.kind === 'select') finish(true, 0, 0, next)
-                            else setEdit(next)
-                          }} />
-                      </div>
-                    ) : <Cell field={f} row={row} />}
-                  </td>
-                )
-              })}
-              <td className="add" />
-            </tr>
-          ))}
+          {rows.map(line)}
+          {canAppend && line(undefined, rows.length)}
         </tbody>
       </table>
-      {table.can.insert && <button className="add-row" onClick={onAddRow}>＋ 新增一筆</button>}
+      {menu && (
+        <RowMenu x={menu.x} y={menu.y} onClose={closeMenu}>
+          <button onClick={() => { closeMenu(); onOpen(menu.row) }}>打開這筆</button>
+          {table.can.insert && <button onClick={() => { closeMenu(); onDuplicate(menu.row) }}>再製一筆相同的</button>}
+          {table.can.delete && <button className="danger-text" onClick={() => { closeMenu(); onDelete(menuRows) }}>{menuRows.length > 1 ? `刪除選取的 ${menuRows.length} 筆` : '刪除這筆'}</button>}
+        </RowMenu>
+      )}
     </div>
   )
+}
+
+function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [at, setAt] = useState({ left: x, top: y })
+  useLayoutEffect(() => {
+    const { width, height } = box.current!.getBoundingClientRect()
+    setAt({ left: Math.min(x, innerWidth - width - 8), top: Math.min(y, innerHeight - height - 8) })
+  }, [x, y])
+  useEffect(() => {
+    const down = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) onClose() }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    addEventListener('pointerdown', down)
+    addEventListener('keydown', key)
+    addEventListener('scroll', onClose, true)
+    return () => { removeEventListener('pointerdown', down); removeEventListener('keydown', key); removeEventListener('scroll', onClose, true) }
+  }, [onClose])
+  return <div ref={box} className="popover menu at-pointer" style={at}>{children}</div>
 }
 
 function Cell({ field, row }: { field: Field; row: Row }) {

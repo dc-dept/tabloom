@@ -4,6 +4,7 @@ import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
 import { AddDatabaseDialog, CredentialsForm, MembersDialog, UsersDialog } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
+import { NewTableDialog } from './NewTableDialog.tsx'
 import { go, usePlace } from './place.ts'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { TableView } from './TableView.tsx'
@@ -158,8 +159,8 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         )}
         {modal === 'import' && <ImportDialog table={null} onClose={close} onDone={async (name) => { await reload(); go(id, name) }} />}
         {modal === 'newTable' && (
-          <NameDialog title="新增表格" action="新增" onClose={close}
-            onSubmit={async (name) => { const t = await api!.createTable(name); await reload(); go(id, t.name) }} />
+          <NewTableDialog tables={current?.tables ?? []} onClose={close}
+            onCreate={async (name, fields) => { const t = await api!.createTable(name, fields); await reload(); go(id, t.name) }} />
         )}
       </div>
     </ApiContext>

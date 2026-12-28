@@ -1,0 +1,39 @@
+import type { AddressInfo } from 'node:net'
+import type { Browser, BrowserContextOptions, Page } from 'playwright-core'
+import { chromium } from 'playwright-core'
+import { createApp } from '../server/app.ts'
+import { createPool } from '../server/db.ts'
+import { addDemo } from '../server/demo.ts'
+
+// 每次都會清空這個資料庫，不要指向有資料的資料庫。
+const URL_ = process.env.UX_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_ux'
+
+export const launch = () => chromium.launch(
+  // CI 用系統的 Chrome；其他環境用 CHROME_PATH 指定。
+  process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' })
+
+/** 全新的 tabloom：一位剛登入的使用者與示範資料庫。 */
+export async function newWorld() {
+  const pool = createPool({ connectionString: URL_ })
+  await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
+  const url = 'http://localhost:3000'
+  const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url })
+  const { app, auth } = tabloom
+  const { token } = await auth.acceptInvite(await auth.invite('me@example.com', true), 'ux-password-1')
+  const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
+  await addDemo(tabloom, url, URL_, me!.id)
+  await app.listen({ port: 0, host: '127.0.0.1' })
+  const origin = `http://localhost:${(app.server.address() as AddressInfo).port}`
+
+  const open = async (browser: Browser, options: BrowserContextOptions = {}): Promise<Page> => {
+    const context = await browser.newContext({
+      viewport: { width: 1200, height: 760 }, locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'], ...options,
+    })
+    await context.addCookies([{ name: 'tabloom_session', value: token, url: origin }])
+    const page = await context.newPage()
+    await page.goto(origin)
+    await page.getByRole('grid').waitFor()
+    return page
+  }
+  return { pool, origin, open, close: async () => { await app.close(); await pool.end() } }
+}

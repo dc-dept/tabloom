@@ -74,7 +74,7 @@ textarea { resize: vertical; }
 .sign-in label > *, .stack label > * { color: var(--text); }
 a { color: var(--accent); }
 
-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .table-head { padding: 14px 18px 0; }
 .title { display: flex; align-items: center; gap: 4px; }
 .views { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; margin-top: 6px; border-bottom: 1px solid var(--line); }
@@ -91,6 +91,11 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .banner.error { background: var(--danger-soft); }
 .banner .icon { margin-left: auto; }
 
+.toast { position: absolute; z-index: 25; left: 50%; bottom: 52px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: calc(100% - 32px); padding: 8px 8px 8px 18px; border-radius: 9px; background: var(--text); color: var(--bg); box-shadow: var(--shadow); }
+.toast .link { color: light-dark(#7fe0d5, #0f766e); font-weight: 600; }
+.toast .icon { color: inherit; opacity: .7; }
+.toast button:hover:not(:disabled) { background: none; opacity: 1; }
+.selected-rows { display: flex; align-items: center; gap: 14px; color: var(--text); }
 .content { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line); }
 .grid { flex: 1; min-width: 0; overflow: auto; outline: none; }
 .grid table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; }
@@ -110,13 +115,25 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .grid tbody tr:hover td { background: color-mix(in srgb, var(--panel) 55%, var(--bg)); }
 .grid .rownum { position: sticky; left: 0; z-index: 2; background: var(--bg); color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
 .grid th.rownum { z-index: 4; background: var(--panel); }
-.rownum button { position: absolute; inset: 0; border: 0; border-radius: 0; opacity: 0; background: var(--panel); color: var(--accent); }
-tr:hover .rownum button, .rownum button:focus-visible { opacity: 1; }
+.rownum > div { display: grid; grid-template-columns: 16px 1fr 26px; align-items: center; gap: 4px; padding: 0 4px 0 10px; }
+.rownum input { opacity: .45; margin: 0; }
+tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1; }
+.rownum button { border: 0; padding: 2px 4px; background: none; color: var(--muted); }
+.rownum button:hover { color: var(--accent); }
+.grid td.in-range, .grid tr.checked td { background: var(--accent-soft); }
+.grid .new-row td { background: none; }
+.grid .new-row .hint { white-space: nowrap; }
+.arrow { position: absolute; right: 0; top: 0; bottom: 0; display: grid; place-items: center; width: 26px; color: var(--accent); cursor: pointer; }
+.link-input > .arrow { pointer-events: none; }
+.link-input > input { padding-right: 26px !important; }
+.date-input { position: relative; display: flex; width: 100%; height: 100%; }
+.date-input > input[type=date] { position: absolute; right: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.date-input > button { position: absolute; right: 0; top: 0; bottom: 0; }
+.steps { display: flex; gap: 8px; margin-left: 10px; }
 .editor { position: absolute; inset: 0; z-index: 1; }
-.editor > :is(input, select), .editor .link-input > input { height: 100%; border-radius: 0; border: 2px solid var(--accent); outline: none; }
+.editor > :is(input, select), .editor .link-input > input, .editor .date-input > input:first-child { height: 100%; border-radius: 0; border: 2px solid var(--accent); outline: none; }
 .editor > textarea { min-height: 110px; border-radius: 0 0 6px 6px; border: 2px solid var(--accent); outline: none; box-shadow: var(--shadow); }
 .editor .link-input { height: 100%; }
-.add-row { position: sticky; left: 0; border: 0; border-radius: 0; background: none; padding: 9px 18px; color: var(--muted); }
 
 .kind { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; font-size: 11px; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; background: var(--bg); }
 .kind[data-kind=link] { color: var(--accent); }
@@ -138,6 +155,7 @@ tr:hover .rownum button, .rownum button:focus-visible { opacity: 1; }
 .popover { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; display: grid; gap: 8px; min-width: 260px; max-height: 60dvh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); box-shadow: var(--shadow); }
 .popover.wide { width: min(560px, 80vw); }
 .popover .link { justify-self: start; }
+.popover.at-pointer { position: fixed; right: auto; }
 .popover.menu { min-width: 160px; padding: 5px; gap: 0; }
 .menu button { border: 0; text-align: left; }
 .danger-text { color: var(--danger); }
@@ -145,6 +163,7 @@ tr:hover .rownum button, .rownum button:focus-visible { opacity: 1; }
 .match select { width: auto; }
 .condition { display: grid; grid-template-columns: 1fr 1fr 1.3fr auto; gap: 6px; align-items: center; }
 .condition.sort { grid-template-columns: 1fr 1fr auto; min-width: 320px; }
+.field-choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .toggle { display: flex; align-items: center; gap: 8px; }
 
 .dialog { width: min(420px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
@@ -171,6 +190,11 @@ summary { cursor: pointer; color: var(--accent); }
 fieldset { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; justify-items: start; }
 legend { padding: 0 0 5px; color: var(--muted); }
 .option { display: flex; width: 100%; }
+.new-fields { display: grid; gap: 8px; max-height: 50dvh; overflow: auto; padding: 2px; justify-items: start; }
+.new-field { display: grid; gap: 8px; width: 100%; }
+.new-field select { max-width: 210px; }
+.new-field fieldset, .new-field label { margin-left: 14px; padding-left: 12px; border-left: 2px solid var(--accent-soft); }
+.choices .create { color: var(--accent); }
 .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .notice { padding: 9px 12px; border-radius: 7px; background: var(--accent-soft); overflow-wrap: anywhere; }
 .notice.warn { background: var(--warn-soft); }

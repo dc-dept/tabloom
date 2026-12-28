@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { OPS, opNeedsValue, type Field, type Filter, type FilterOp, type ViewConfig } from '../../shared/types.ts'
-import { opLabel } from './format.ts'
+import { OPS, opNeedsValue, type ChangeResult, type Field, type Filter, type FilterOp, type ViewConfig } from '../../shared/types.ts'
+import { KIND_ICON, opLabel } from './format.ts'
+import type { History } from './history.ts'
 import { Popover } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -10,17 +11,22 @@ interface Props {
   search: string
   onConfig: (config: ViewConfig) => void
   onSearch: (search: string) => void
+  history: History
+  onDownload: () => void
+  onStep: (step: () => Promise<ChangeResult | null>) => void
 }
 
-export function Toolbar({ fields, config, search, onConfig, onSearch }: Props) {
+export function Toolbar({ fields, config, search, onConfig, onSearch, history, onStep, onDownload }: Props) {
   const [open, setOpen] = useState<'filter' | 'sort' | 'hide' | null>(null)
   const close = () => setOpen(null)
+  // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
+  const listed = fields.filter((f) => !(f.primaryKey && f.readonly) || config.filters.some((x) => x.field === f.name) || config.sorts.some((x) => x.field === f.name))
   const { filters, sorts, hidden } = config
   const byName = (name: string) => fields.find((f) => f.name === name)!
   const set = (patch: Partial<ViewConfig>) => onConfig({ ...config, ...patch })
   const setFilter = (i: number, f: Filter) => set({ filters: filters.with(i, f) })
   const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS[field.kind][0]! })
-  const unsorted = fields.filter((f) => !sorts.some((s) => s.field === f.name))
+  const unsorted = listed.filter((f) => !sorts.some((s) => s.field === f.name))
 
   const button = (key: 'filter' | 'sort' | 'hide', text: string, n: number) => (
     <button className="tool" data-active={n > 0} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
@@ -42,13 +48,13 @@ export function Toolbar({ fields, config, search, onConfig, onSearch }: Props) {
                 </select>
               </label>
             )}
-            {filters.length === 0 && <p className="hint">目前顯示所有資料。</p>}
+            {filters.length === 0 && <FieldChoices text="只看符合條件的資料。依哪個欄位？" fields={listed} onPick={(f) => set({ filters: [newFilter(f)] })} />}
             {filters.map((f, i) => {
               const field = byName(f.field)
               return (
                 <div className="condition" key={i}>
                   <select aria-label="欄位" value={f.field} onChange={(e) => setFilter(i, newFilter(byName(e.target.value)))}>
-                    {fields.map((x) => <option key={x.name}>{x.name}</option>)}
+                    {listed.map((x) => <option key={x.name}>{x.name}</option>)}
                   </select>
                   <select aria-label="條件" value={f.op} onChange={(e) => setFilter(i, { ...f, op: e.target.value as FilterOp })}>
                     {OPS[field.kind].map((op) => <option key={op} value={op}>{opLabel(op, field.kind)}</option>)}
@@ -62,7 +68,7 @@ export function Toolbar({ fields, config, search, onConfig, onSearch }: Props) {
                 </div>
               )
             })}
-            <button className="link" disabled={!fields.length} onClick={() => set({ filters: [...filters, newFilter(fields[0]!)] })}>＋ 新增條件</button>
+            {filters.length > 0 && <button className="link" onClick={() => set({ filters: [...filters, newFilter(listed[0]!)] })}>＋ 再加一個條件</button>}
           </Popover>
         )}
       </div>
@@ -70,7 +76,7 @@ export function Toolbar({ fields, config, search, onConfig, onSearch }: Props) {
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (
           <Popover onClose={close}>
-            {sorts.length === 0 && <p className="hint">目前依建立順序排列。</p>}
+            {sorts.length === 0 && <FieldChoices text="目前依建立順序排列。改依哪個欄位？" fields={listed} onPick={(f) => set({ sorts: [{ field: f.name, desc: false }] })} />}
             {sorts.map((s, i) => (
               <div className="condition sort" key={s.field}>
                 <select aria-label="欄位" value={s.field} onChange={(e) => set({ sorts: sorts.with(i, { ...s, field: e.target.value }) })}>
@@ -83,7 +89,7 @@ export function Toolbar({ fields, config, search, onConfig, onSearch }: Props) {
                 <button className="icon" aria-label="移除排序" onClick={() => set({ sorts: sorts.toSpliced(i, 1) })}>✕</button>
               </div>
             ))}
-            <button className="link" disabled={!unsorted.length} onClick={() => set({ sorts: [...sorts, { field: unsorted[0]!.name, desc: false }] })}>＋ 新增排序</button>
+            {sorts.length > 0 && unsorted.length > 0 && <button className="link" onClick={() => set({ sorts: [...sorts, { field: unsorted[0]!.name, desc: false }] })}>＋ 再加一個排序</button>}
           </Popover>
         )}
       </div>
@@ -91,7 +97,7 @@ export function Toolbar({ fields, config, search, onConfig, onSearch }: Props) {
         {button('hide', '隱藏欄位', hidden.length)}
         {open === 'hide' && (
           <Popover onClose={close}>
-            {fields.map((f) => (
+            {listed.map((f) => (
               <label className="toggle" key={f.name}>
                 <input type="checkbox" checked={!hidden.includes(f.name)}
                   onChange={(e) => set({ hidden: e.target.checked ? hidden.filter((h) => h !== f.name) : [...hidden, f.name] })} />
@@ -101,7 +107,25 @@ export function Toolbar({ fields, config, search, onConfig, onSearch }: Props) {
           </Popover>
         )}
       </div>
+      <div className="steps">
+        <button className="tool" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>
+        <button className="tool" disabled={!history.redo} title="Ctrl+Shift+Z" onClick={() => onStep(history.redo!)}>↷ 重做</button>
+        <button className="tool" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ 下載 Excel 檔</button>
+      </div>
       <input type="search" className="search" placeholder="搜尋這張表" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
     </div>
+  )
+}
+
+function FieldChoices({ text, fields, onPick }: { text: string; fields: Field[]; onPick: (field: Field) => void }) {
+  return (
+    <>
+      <p className="hint">{text}</p>
+      <div className="field-choices">
+        {fields.map((f) => (
+          <button key={f.name} onClick={() => onPick(f)}><span className="kind" data-kind={f.kind} aria-hidden>{KIND_ICON[f.kind]}</span> {f.name}</button>
+        ))}
+      </div>
+    </>
   )
 }

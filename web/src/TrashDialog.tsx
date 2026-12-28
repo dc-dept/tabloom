@@ -6,7 +6,7 @@ import { Dialog } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 
-export function TrashDialog({ table, onClose, onRestored }: { table: Table; onClose: () => void; onRestored: () => void }) {
+export function TrashDialog({ table, onClose, restore }: { table: Table; onClose: () => void; restore: (id: string) => Promise<void> }) {
   const api = useApi()
   const [rows, setRows] = useState<DeletedRow[] | null>(null)
   const load = useCallback(() => api.trash(table.name).then(setRows), [api, table.name])
@@ -18,7 +18,7 @@ export function TrashDialog({ table, onClose, onRestored }: { table: Table; onCl
       <p className="hint">你刪除的資料會保留 7 天，只有你看得到。</p>
       {rows?.length === 0 && <p>沒有可以復原的資料。</p>}
       <ul className="people">
-        {rows?.map((r) => <Item key={r.id} row={r} restore={async () => { await api.restore(table.name, r.id); onRestored(); await load() }} />)}
+        {rows?.map((r) => <Item key={r.id} row={r} restore={async () => { await restore(r.id); await load() }} />)}
       </ul>
       {list.error && <p className="error" role="alert">{list.error}</p>}
       <div className="actions"><button onClick={onClose}>關閉</button></div>

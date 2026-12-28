@@ -1,11 +1,13 @@
 import type pg from 'pg'
 import type { DeletedRow, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
-import { quote, transaction, type Db } from './db.ts'
+import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { Secrets } from './secrets.ts'
 
 const DAYS = 7
+
+export interface Owner { database: string; user: string }
 
 interface Payload {
   label: string | null
@@ -33,56 +35,59 @@ export class Trash {
     await this.#db.query('delete from tabloom.trash where expires_at < now()')
   }
 
-  async deleteRow(target: pg.Pool, cat: Catalog, table: Table, id: string, owner: { database: string; user: string }): Promise<{ trash: string | null }> {
-    const pk = table.primaryKey
-    if (!pk) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，只能檢視。`, 409)
-    const gone = () => new UserError('這筆資料已經被刪除。', 404)
-    const where = `${quote(pk)} = $1`
+  /** 刪除資料並保留一份；回傳保留的編號，無法復原的表格回傳 null。交易失敗時要用 forget 清掉。 */
+  async remove(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], owner: Owner): Promise<string[] | null> {
+    const pk = quote(table.primaryKey!)
+    const key = `any($1::text[]::${cat.field(table, table.primaryKey!).pgType}[])`
+    const remove = async () => {
+      const { rowCount } = await tx.query(`delete from ${cat.ref(table)} where ${pk} = ${key}`, [ids])
+      if (rowCount !== ids.length) throw new UserError(ids.length > 1 ? '有些資料已經被刪除，請重新整理後再試。' : '這筆資料已經被刪除。', 404)
+    }
     if (!table.restorable) {
-      const { rowCount } = await target.query(`delete from ${cat.ref(table)} where ${where}`, [id])
-      if (!rowCount) throw gone()
-      return { trash: null }
+      await remove()
+      return null
     }
 
-    let trash: string | null = null
+    const { rows: found } = await tx.query<{ id: string; row: string; label: string | null }>(
+      `select r.${pk}::text as id, to_jsonb(r)::text as row, r.${quote(table.labelField ?? table.primaryKey!)}::text as label
+         from ${cat.ref(table)} r where r.${pk} = ${key}`, [ids])
+    const columns = [...await columnNames(tx, cat.ref(table))].map(([attnum, name]) => ({ attnum, name }))
+    const links = new Map<string, Payload['links']>(found.map((f) => [f.id, []]))
+    for (const { table: source, field } of cat.incomingLinks(table.name)) {
+      if (!source.primaryKey) continue
+      const { rows } = await tx.query<{ id: string; ids: string[] }>(
+        `select l.${quote(field.name)}::text as id, array_agg(l.${quote(source.primaryKey)}::text) as ids
+           from ${cat.ref(source)} l where l.${quote(field.name)} = ${key} group by 1`, [ids])
+      if (!rows.length) continue
+      const oid = await tableOid(tx, cat, source)
+      const attnum = [...await columnNames(tx, cat.ref(source))].find(([, name]) => name === field.name)![0]
+      for (const r of rows) links.get(r.id)?.push({ table: oid, attnum, ids: r.ids })
+    }
+
+    // 先存好再刪除：萬一中途失敗，最多是多一筆可以復原的紀錄，不會兩邊都沒有。
+    const payloads = found.map((f) => {
+      const payload: Payload = { label: f.label, row: f.row, columns, links: links.get(f.id)! }
+      return this.#secrets.encrypt(JSON.stringify(payload), `${owner.database}/${owner.user}`)
+    })
+    const { rows: saved } = await this.#db.query<{ id: string }>(
+      `insert into tabloom.trash (database_id, user_id, table_oid, payload, expires_at)
+       select $1, $2, $3, p, now() + make_interval(days => $5) from unnest($4::bytea[]) as p returning id::text`,
+      [owner.database, owner.user, await tableOid(tx, cat, table), payloads, DAYS])
+    const trash = saved.map((r) => r.id)
     try {
-      return await transaction(target, async (tx) => {
-        const label = quote(table.labelField ?? pk)
-        const { rows: [found] } = await tx.query<{ row: string; label: string | null; columns: Payload['columns'] }>(
-          `select to_jsonb(r)::text as row, r.${label}::text as label,
-                  (select jsonb_agg(jsonb_build_object('attnum', attnum, 'name', attname)) from pg_attribute
-                    where attrelid = $2::regclass and attnum > 0 and not attisdropped and attgenerated = '') as columns
-             from ${cat.ref(table)} r where r.${where}`, [id, cat.ref(table)])
-        if (!found) throw gone()
-
-        const links: Payload['links'] = []
-        for (const { table: source, field } of cat.incomingLinks(table.name)) {
-          if (!source.primaryKey) continue
-          const { rows: [link] } = await tx.query<{ table: string; attnum: number; ids: string[] | null }>(
-            `select a.attrelid::text as table, a.attnum,
-                    (select array_agg(l.${quote(source.primaryKey)}::text) from ${cat.ref(source)} l where l.${quote(field.name)} = $1) as ids
-               from pg_attribute a where a.attrelid = $2::regclass and a.attname = $3`, [id, cat.ref(source), field.name])
-          if (link?.ids) links.push({ table: Number(link.table), attnum: link.attnum, ids: link.ids })
-        }
-
-        // 先存好再刪除：萬一中途失敗，最多是多一筆可以復原的紀錄，不會兩邊都沒有。
-        const payload: Payload = { label: found.label, row: found.row, columns: found.columns, links }
-        const { rows: [saved] } = await this.#db.query<{ id: string }>(
-          `insert into tabloom.trash (database_id, user_id, table_oid, payload, expires_at)
-           values ($1, $2, $3, $4, now() + make_interval(days => $5)) returning id::text`,
-          [owner.database, owner.user, await tableOid(tx, cat, table), this.#secrets.encrypt(JSON.stringify(payload), `${owner.database}/${owner.user}`), DAYS])
-        trash = saved!.id
-        const { rowCount } = await tx.query(`delete from ${cat.ref(table)} where ${where}`, [id])
-        if (!rowCount) throw gone()
-        return { trash }
-      })
+      await remove()
     } catch (e) {
-      if (trash) await this.#db.query('delete from tabloom.trash where id = $1', [trash])
+      await this.forget(trash, owner)
       throw e
     }
+    return trash
   }
 
-  #open(payload: Buffer, owner: { database: string; user: string }): Payload | null {
+  async forget(ids: string[], owner: Owner) {
+    await this.#db.query('delete from tabloom.trash where id = any($1) and database_id = $2 and user_id = $3', [ids, owner.database, owner.user])
+  }
+
+  #open(payload: Buffer, owner: Owner): Payload | null {
     try {
       return JSON.parse(this.#secrets.decrypt(payload, `${owner.database}/${owner.user}`))
     } catch {
@@ -90,7 +95,7 @@ export class Trash {
     }
   }
 
-  async list(target: Db, cat: Catalog, table: Table, owner: { database: string; user: string }): Promise<DeletedRow[]> {
+  async list(target: Db, cat: Catalog, table: Table, owner: Owner): Promise<DeletedRow[]> {
     const { rows } = await this.#db.query<{ id: string; payload: Buffer; deleted_at: string }>(
       `select id::text, payload, to_json(deleted_at) #>> '{}' as deleted_at from tabloom.trash
         where database_id = $1 and user_id = $2 and table_oid = $3 and expires_at > now() order by id desc limit 100`,
@@ -101,37 +106,52 @@ export class Trash {
     })
   }
 
-  async restore(target: pg.Pool, cat: Catalog, table: Table, trashId: string, owner: { database: string; user: string }) {
-    const { rows: [entry] } = await this.#db.query<{ payload: Buffer }>(
-      `select payload from tabloom.trash where id = $1 and database_id = $2 and user_id = $3 and table_oid = $4 and expires_at > now()`,
-      [trashId, owner.database, owner.user, await tableOid(target, cat, table)])
-    const payload = entry && this.#open(entry.payload, owner)
-    if (!payload) throw new UserError('這筆資料已經復原，或超過保留期限。', 404)
+  /** 復原資料並回傳主鍵；交易完成後要用 forget 清掉保留的那一份。 */
+  async restore(tx: pg.PoolClient, cat: Catalog, table: Table, trash: string[], owner: Owner): Promise<string[]> {
+    const { rows } = await this.#db.query<{ payload: Buffer }>(
+      `select payload from tabloom.trash
+        where id = any($1) and database_id = $2 and user_id = $3 and table_oid = $4 and expires_at > now() order by id`,
+      [trash, owner.database, owner.user, await tableOid(tx, cat, table)])
+    const payloads = rows.flatMap((r) => this.#open(r.payload, owner) ?? [])
+    if (payloads.length !== trash.length) throw new UserError('這筆資料已經復原，或超過保留期限。', 404)
 
-    await transaction(target, async (tx) => {
-      const current = await columnNames(tx, cat.ref(table))
-      const kept = payload.columns.filter((c) => current.has(c.attnum))
-      const names = kept.map((c) => current.get(c.attnum)!)
-      const list = names.map(quote).join(', ')
-      const { rows: [restored] } = await tx.query<{ id: string }>(
-        `insert into ${cat.ref(table)} (${list}) overriding system value
-         select ${list} from jsonb_populate_record(null::${cat.ref(table)},
-           (select jsonb_object_agg(n.now, $1::jsonb -> n.was) from unnest($2::text[], $3::text[]) as n(was, now)))
-         returning ${quote(table.primaryKey!)}::text as id`, [payload.row, kept.map((c) => c.name), names])
-
-      // 只補回現在還是空白的連結；刪除後改連到別筆的保留新的。
-      for (const link of payload.links) {
-        for (const { table: source, field } of cat.incomingLinks(table.name)) {
-          if (field.readonly || !source.can.update || !source.primaryKey) continue
-          if (await tableOid(tx, cat, source) !== link.table) continue
-          if ((await columnNames(tx, cat.ref(source))).get(link.attnum) !== field.name) continue
-          await tx.query(
-            `update ${cat.ref(source)} set ${quote(field.name)} = $1
-              where ${quote(field.name)} is null and ${quote(source.primaryKey)}::text = any($2::text[])`, [restored!.id, link.ids])
-        }
-      }
+    const current = await columnNames(tx, cat.ref(table))
+    const renamed = payloads.map((p) => JSON.stringify(p.columns.flatMap((c) => (current.has(c.attnum) ? [{ was: c.name, now: current.get(c.attnum) }] : []))))
+    const names = [...current.values()].filter((name) => payloads.some((p) => p.columns.some((c) => current.get(c.attnum) === name)))
+    const pk = quote(table.primaryKey!)
+    const values = names.map((name) => {
+      const f = cat.field(table, name)
+      if (f.kind !== 'link' || f.required) return `r.${quote(name)}`
+      // 原本連到的資料可能後來也被刪除了；這時留空白，不要因此整筆救不回來。
+      const linked = cat.table(f.linkTable!)
+      const exists = `exists (select from ${cat.ref(linked)} l where l.${quote(linked.primaryKey!)} = r.${quote(name)})`
+      return `case when ${exists}${linked.name === table.name ? ` or r.${quote(name)} in (select ${pk} from r)` : ''} then r.${quote(name)} end`
     })
-    await this.#db.query('delete from tabloom.trash where id = $1', [trashId])
+    // 一句寫入全部，同時刪除又互相連結的資料才能一起回來。
+    const { rows: restored } = await tx.query<{ id: string }>(
+      `with r as materialized (
+         select p.* from unnest($1::text[], $2::text[]) as t(old, map), lateral jsonb_populate_record(null::${cat.ref(table)},
+           (select jsonb_object_agg(n.now, t.old::jsonb -> n.was) from jsonb_to_recordset(t.map::jsonb) as n(was text, now text))) as p
+       )
+       insert into ${cat.ref(table)} (${names.map(quote).join(', ')}) overriding system value
+       select ${values.join(', ')} from r returning ${pk}::text as id`, [payloads.map((p) => p.row), renamed])
+
+    // 只補回現在還是空白的連結；刪除後改連到別筆的保留新的。
+    const pkColumn = [...current].find(([, name]) => name === table.primaryKey)![0]
+    for (const { table: source, field } of cat.incomingLinks(table.name)) {
+      if (field.readonly || !source.can.update || !source.primaryKey) continue
+      const oid = await tableOid(tx, cat, source)
+      const attnum = [...await columnNames(tx, cat.ref(source))].find(([, name]) => name === field.name)?.[0]
+      const pairs = payloads.flatMap((p) => {
+        const id = String(JSON.parse(p.row)[p.columns.find((c) => c.attnum === pkColumn)!.name])
+        return p.links.filter((l) => l.table === oid && l.attnum === attnum).flatMap((l) => l.ids.map((from) => [from, id] as const))
+      })
+      if (!pairs.length) continue
+      await tx.query(
+        `update ${cat.ref(source)} s set ${quote(field.name)} = l.id from unnest($1::text[], $2::text[]::${field.pgType}[]) as l(source, id)
+          where s.${quote(field.name)} is null and s.${quote(source.primaryKey)}::text = l.source`, [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
+    }
+    return restored.map((r) => r.id)
   }
 }
 

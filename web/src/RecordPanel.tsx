@@ -9,17 +9,16 @@ interface Props {
   /** null 表示填寫新的一筆。 */
   row: Row | null
   onClose: () => void
-  onChanged: () => void
-  onDeleted: (label: string, trash: string | null) => void
+  onSave: (values: Record<string, CellValue>) => Promise<unknown>
+  onDelete: () => void
 }
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ table, row, onClose, onChanged, onDeleted }: Props) {
+export function RecordPanel({ table, row, onClose, onSave, onDelete }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>({})
   const [labels, setLabels] = useState<Record<string, string | null>>({})
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
-  const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const canEdit = row ? table.can.update : table.can.insert
@@ -29,10 +28,10 @@ export function RecordPanel({ table, row, onClose, onChanged, onDeleted }: Props
     if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then(setBacklinks, (e: Error) => setError(e.message))
   }, [api, table.name, row?.id])
 
-  const run = (action: () => Promise<unknown>) => {
+  const save = () => {
     setBusy(true)
     setError('')
-    action().then(() => { onChanged(); onClose() }, (e: Error) => { setError(e.message); setBusy(false) })
+    onSave(draft).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
   return (
@@ -41,7 +40,7 @@ export function RecordPanel({ table, row, onClose, onChanged, onDeleted }: Props
         <h2 className="ellipsis">{row ? rowTitle(table.labelField, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
       </header>
-      <form id="record" onSubmit={(e) => { e.preventDefault(); run(() => (row ? api.update(table.name, row.id!, draft) : api.insert(table.name, draft))) }}>
+      <form id="record" onSubmit={(e) => { e.preventDefault(); save() }}>
         {table.fields.map((f, i) => {
           if (!row && f.readonly) return null
           const id = `record-${i}`
@@ -77,18 +76,10 @@ export function RecordPanel({ table, row, onClose, onChanged, onDeleted }: Props
       {(canEdit || (row && table.can.delete)) && (
         <footer>
           {error && <p className="error" role="alert">{error}</p>}
-          {confirming ? (
-            <div className="actions">
-              <span>{table.restorable ? '7 天內可以復原。' : '刪除後無法復原。'}</span>
-              <button onClick={() => setConfirming(false)}>取消</button>
-              <button className="danger" disabled={busy} onClick={() => run(async () => onDeleted(rowTitle(table.labelField, row!), (await api.remove(table.name, row!.id!)).trash))}>確定刪除</button>
-            </div>
-          ) : (
-            <div className="actions">
-              {row && table.can.delete && <button className="danger quiet" onClick={() => setConfirming(true)}>刪除這筆</button>}
-              {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{row ? '儲存' : '新增'}</button>}
-            </div>
-          )}
+          <div className="actions">
+            {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆</button>}
+            {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{row ? '儲存' : '新增'}</button>}
+          </div>
         </footer>
       )}
     </aside>

@@ -155,11 +155,11 @@ function writable(table: Table): string {
   return table.primaryKey
 }
 
-export async function getRow(db: Db, cat: Catalog, table: Table, id: string): Promise<Row> {
+export async function getRow(db: Db, cat: Catalog, table: Table, id: string, lock = false): Promise<Row> {
   const pk = writable(table)
   const list = selectList(cat, table)
   const { rows } = await db.query({
-    text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = $1`, values: [id], rowMode: 'array',
+    text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = $1 ${lock ? 'for update of r' : ''}`, values: [id], rowMode: 'array',
   })
   if (!rows[0]) throw new UserError('這筆資料已經不存在。', 404)
   return list.toRow(rows[0])

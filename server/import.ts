@@ -16,7 +16,7 @@ export interface ImportRequest {
 export interface NewTableImport extends ImportRequest { name: string; kinds: EditableKind[] }
 
 /** 回傳每一格的值；不符合欄位類型的是 undefined。 */
-async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: string[]): Promise<(string | null | undefined)[]> {
+export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: string[]): Promise<(string | null | undefined)[]> {
   const values = cells.map((c) => normalizeCell(c, f.kind))
   if (f.kind === 'link') {
     const target = cat.table(f.linkTable!)
