@@ -1,6 +1,7 @@
 // 沒有 Tab 的文字：LINE 訊息、信件、PDF、Markdown、舊系統的報表。找出清單在哪幾行、每一行怎麼分欄；不需要 AI。
 import { parseCsv, guessKind } from './csv.ts'
-import { readDate, readNumber } from './values.ts'
+import { gapOf } from './mend.ts'
+import { readDate } from './values.ts'
 import { byPosition, FIELD, labelLike, RULE, type Note } from './tidy.ts'
 
 interface Lines {
@@ -75,6 +76,8 @@ function labelled(lines: string[]): Lines | null {
 
 /** 網頁上的卡片：每一格自己一行，每一筆之間空一行。 */
 function stackedCells(lines: string[]): Lines | null {
+  // 「（1）黑色墨水匣」是有編號的清單。
+  if (lines.filter((l) => NUMBERING.test(l)).length * 2 > lines.filter((l) => !isBlank(l)).length) return null
   const blocks = lines.join('\n').trim().split(/\n\s*\n/).map((b) => b.split('\n').map((l) => l.trim()))
   const typical = (list: string[][], single = false) => { const kinds = list[0]!.map((_, c) => list.map((b) => b[c]!)).map((v) => guessKind(v) !== 'text' || v.every((x) => /\d/.test(x)) || v[0]!.length > 1 && new Set(v).size > 1 && v.every((x) => x.at(-1) === v[0]!.at(-1) && /[市縣區元號]$/.test(x))); return kinds.some(Boolean) && !(single && kinds.every(Boolean)) }
   if (blocks.length === 1) {
@@ -171,30 +174,6 @@ const CUTS: { by: string; cut: (l: string) => string[]; mixed?: boolean; strict?
 /** 像不像一列欄位名稱：每一格都很短、沒有數字。 */
 const columnsLike = (cells: string[]) => cells.every((c) => labelLike(c) && !/\d/.test(c) && c.length < 7) && !cells.some((c) => /[表單錄冊]$/.test(c))
 
-/** 少寫一格的那一行，空的是哪一欄：看每一格像哪一欄的內容。看不出來是 null。 */
-function gapOf(row: string[], columns: string[][], optional: boolean): { gap: number; sure: boolean } | null {
-  const amount = (v: string) => { const n = readNumber(v.replace(/^[x×*＊]\s*(?=\d+$)/i, '')); return n && Number(n.value) }
-  const looks = columns.map((c) => {
-    const numbers = c.map(amount), kind = c.length && numbers.every((n) => n !== null) ? 'number' : c.length && c.every((v) => readDate(v)) ? 'date' : 'text'
-    const sizes = numbers.map((n) => Math.abs(n ?? 0)).filter(Boolean)
-    return { kind, low: Math.min(...sizes) / 5, high: Math.max(...sizes) * 5, comma: c.every((v) => /[,$＄]/.test(v)), plain: !c.some((v) => /[,$＄]/.test(v)), seen: new Set(c) }
-  })
-  const fits = (v: string, i: number, close: boolean) => {
-    const { kind, low, high, comma, plain, seen } = looks[i]!, n = amount(v)
-    if (kind === 'number') return n !== null && (!close || Math.abs(n) >= low && Math.abs(n) <= high && !(plain && /[,$＄]/.test(v)) && !(comma && Math.abs(n) > 999 && !/[,$＄]/.test(v)))
-    if (kind === 'date') return !!readDate(v)
-    // 別的欄位一再出現的「葷」，放在這一欄就不像。
-    return !close || seen.has(v) || n === null && !readDate(v) && !looks.some((l) => l !== looks[i] && l.seen.has(v))
-  }
-  for (const close of [true, false]) {
-    const gaps = columns.flatMap((_, g) => (row.every((v, k) => fits(v, k < g ? k : k + 1, close)) ? [g] : []))
-    if (gaps.length === 1) return { gap: gaps[0]!, sure: close && gaps[0] === columns.length - 1 }
-    // 「小安 雞腿飯」：最後面的備註有的寫、有的沒寫。
-    if (gaps.length) return optional && gaps.includes(columns.length - 1) || looks.slice(gaps[0]).every((l) => l.kind === 'text') && gaps.includes(columns.length - 1) ? { gap: columns.length - 1, sure: false } : null
-  }
-  return null
-}
-
 const shortNotes = (short: string[], unclear: string[]): Note[] => [
   ...unclear.length ? [{ text: '這幾行少了格子，看不出少的是哪一欄，沒有放進來', cells: unclear }] : [],
   ...short.length ? [{ text: '這幾行少一格，已經依內容放到比較像的欄位，請對一下', cells: short }] : [],
@@ -215,6 +194,9 @@ function delimited(lines: string[]): Lines | null {
   let headLine = from - 1
   while (headLine >= 0 && !plain[headLine]) headLine--
   if (headLine >= 0 && /\d/.test(plain[headLine]!)) headLine = -1
+  // 「🚚 0312 台南線」：只有組名前面有圖案。
+  const pictured = raw.map((l) => /^\p{Extended_Pictographic}/u.test(l)), pictures = pictured.filter(Boolean).length
+  const starred = (i: number) => pictures > 1 && pictures * 3 <= written && pictured[i]!
   let best: { score: number; result: Lines } | null = null
   for (const { by, cut, mixed, strict } of CUTS) {
     const split = bare.map((l) => (l ? cut(l).map((c) => c.trim()) : []))
@@ -225,7 +207,7 @@ function delimited(lines: string[]): Lines | null {
     // 最後面的備註有的寫、有的沒寫。
     const more = [usual - 1, usual + 1].filter((k) => k > 1 && (counts.get(k) ?? 0) > 1).sort((a, b) => counts.get(b)! - counts.get(a)!)[0]
     for (const sizes of more && !mixed ? [[usual], [Math.min(usual, more), Math.max(usual, more)]] : [[usual]]) {
-      const width = sizes.at(-1)!, fits = (i: number) => !/^#+\s/.test(plain[i]!) && sizes.includes(split[i]!.length) && (items === 0 || bare === plain || marked[i] || i === headLine && split[i]!.length === width)
+      const width = sizes.at(-1)!, fits = (i: number) => !/^#+\s/.test(plain[i]!) && !starred(i) && sizes.includes(split[i]!.length) && (items === 0 || bare === plain || marked[i] || i === headLine && split[i]!.length === width)
       const all = split.flatMap((_, i) => (fits(i) ? [i] : []))
       // 「大家好，今天 10:30 截止」剛好也分成一樣多格。
       const polite = (i: number) => by.includes('空格') && GREETING.test(plain[i]!.replace(/(?<=\d),(?=\d{3})/g, '')) && !all.slice(1, -1).some((k) => GREETING.test(plain[k]!))
@@ -252,7 +234,7 @@ function delimited(lines: string[]): Lines | null {
       const between = split.flatMap((p, i) => (i > first && i < last && p.length && !kept.has(i) ? [i] : []))
       // 夾在中間的只能是組名，底下緊接著就是資料。
       const follows = (i: number) => { let k = i + 1; while (k < plain.length && !plain[k]) k++; return k < plain.length && fits(k) && k - i < 3 }
-      const isGroup = (i: number) => plain[i]!.length < 20 && !SENTENCE.test(plain[i]!) && (!marked[i] || bare === plain && !/^[\d(（①-⑳]/.test(plain[i]!)) && (split[i]!.length < 2 && !/\s/.test(plain[i]!) || /^#|^[^：:]+[：:]/.test(plain[i]!)) && follows(i)
+      const isGroup = (i: number) => plain[i]!.length < 20 && !SENTENCE.test(plain[i]!) && (!marked[i] || bare === plain && !/^[\d(（①-⑳]/.test(plain[i]!)) && (starred(i) || split[i]!.length < 2 && !/\s/.test(plain[i]!) || /^#|^[^：:]+[：:]/.test(plain[i]!)) && follows(i)
       if (!between.every(isGroup)) continue
       const full = at.map((i) => split[i]!)
       // 「高山茶 ： $450」用空格分，中間那一格只有符號。
@@ -305,9 +287,9 @@ function delimited(lines: string[]): Lines | null {
       let records = records0.filter((_, k) => !unclear.includes(k))
       const lines = at.filter((_, k) => !unclear.includes(k))
       // 「x5」是 5 個。
-      for (let c = 0; c < width; c++) if (records.every((r) => !r[c] || /^[x×*＊]\s*\d+$/i.test(r[c]!))) for (const r of records) if (r[c]) r[c] = r[c]!.replace(/^\D+/, '')
+      for (let c = 0; c < width; c++) if (records.some((r) => /^[x×*＊]\s*\d+$/i.test(r[c]!)) && records.every((r, k) => !r[c] || !k && names || /^[x×*＊]\s*\d+$/i.test(r[c]!))) for (const r of records) if (r[c] && /^[x×*＊]\s*\d+$/i.test(r[c]!)) r[c] = r[c]!.replace(/^\D+/, '')
       if (heads.length) {
-        const texts = heads.map((i) => plain[i]!.replace(/^#+\s*/, '').replace(DECOR, '').replace(/^【(.+)】$/, '$1').replace(/^[◆■●▪★☆◎▲▼※]\s*/, '').replace(/[：:]$/, '')), key = KEYED.exec(texts[0]!)?.[1], same = !!key && texts.every((v) => KEYED.exec(v)?.[1] === key)
+        const texts = heads.map((i) => plain[i]!.replace(/^#+\s*/, '').replace(DECOR, '').replace(/^【(.+)】$/, '$1').replace(/^[◆■●▪★☆◎▲▼※▎▌▍▏┃]\s*/, '').replace(/[：:]$/, '')), key = KEYED.exec(texts[0]!)?.[1], same = !!key && texts.every((v) => KEYED.exec(v)?.[1] === key)
         const groupOf = (i: number) => { const k = heads.findLastIndex((h) => h < i); return k < 0 ? '' : same ? KEYED.exec(texts[k]!)![2]! : texts[k]! }
         const headed = at[0]! < heads[0]!
         const header = [same ? key : '分組', ...headed ? records[0]! : records[0]!.map((_, c) => `欄位 ${c + 2}`)]
