@@ -3,11 +3,9 @@ import type pg from 'pg'
 import type { Access } from '../shared/types.ts'
 import { quote, transaction } from './db.ts'
 import { UserError } from './errors.ts'
-import { dropLimits } from './limits.ts'
+import { dropLimits, PRIVILEGES } from './limits.ts'
 
 // 替成員建立專屬的 PostgreSQL 角色。權限仍由資料庫執行，tabloom 只負責授權。
-
-const PRIVILEGES: Record<Access, string[]> = { view: ['select'], edit: ['select', 'insert', 'update', 'delete'] }
 
 /** 只把驗證碼送給資料庫，密碼才不會出現在資料庫的紀錄檔。 */
 function scramVerifier(password: string) {
@@ -52,11 +50,12 @@ export async function changePassword(pool: pg.Pool, role: string) {
 /** 直接連線的程式不必在每張表前面加上 schema。 */
 export const useSchema = (pool: pg.Pool, role: string, schema: string) => pool.query(`alter role ${quote(role)} set search_path to ${quote(schema)}`)
 
-export const changeAccess = (pool: pg.Pool, schema: string, role: string, access: Access) =>
-  transaction(pool, (tx) => grant(tx, schema, role, access))
+/** hidden 是對這個人藏起來的表格，pairings 是存放配對的表格；藏起來的以及和它有關的配對都不重新授權。 */
+export const changeAccess = (pool: pg.Pool, schema: string, role: string, access: Access, hidden: string[], pairings: string[]) =>
+  transaction(pool, (tx) => grant(tx, schema, role, access, hidden, pairings))
 
 /** 授權目前與之後建立的表格；回傳自己沒有資格分享的表格。 */
-async function grant(tx: pg.PoolClient, schema: string, role: string, access: Access): Promise<string[]> {
+async function grant(tx: pg.PoolClient, schema: string, role: string, access: Access, hidden: string[] = [], pairings: string[] = []): Promise<string[]> {
   const to = quote(role)
   const inSchema = quote(schema)
   const wanted = PRIVILEGES[access]
@@ -71,7 +70,9 @@ async function grant(tx: pg.PoolClient, schema: string, role: string, access: Ac
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = $1 and c.relkind in ('r', 'p', 'S') and not c.relispartition
         and (c.relkind = 'S' or has_any_column_privilege(c.oid, 'select'))
-      order by c.relname`, [schema, wanted])
+        and c.relname <> all($3) and not (c.relname = any($4) and exists (
+              select from pg_constraint k join pg_class t on t.oid = k.confrelid where k.conrelid = c.oid and k.contype = 'f' and t.relname = any($3)))
+      order by c.relname`, [schema, wanted, hidden, pairings])
 
   const statements = [
     can!.connect && `grant connect on database ${quote(can!.database)} to ${to}`,

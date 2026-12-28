@@ -173,7 +173,12 @@ export interface RuleCheck {
 }
 
 /** 某位同事在一張表裡只看得到符合條件的資料。 */
-export interface RowLimit { match: 'all' | 'any'; filters: Filter[] }
+export interface Condition { match: 'all' | 'any'; filters: Filter[] }
+
+export interface RowLimit extends Condition {
+  /** 整張表都看不到。 */
+  hidden?: boolean
+}
 
 export interface Table {
   name: string

@@ -1,5 +1,6 @@
 import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Lookup, type Rollup, type RowLimit, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
+import type { Managed } from './limits.ts'
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
 const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
@@ -47,10 +48,16 @@ export class Meta {
 
   /** 這張表限制了哪些同事。 */
   async limits(table: string) {
-    const { rows } = await this.#db.query<{ user: string; email: string; username: string; limit: RowLimit }>(
-      `select l.user_id::text as user, u.email, m.username, l.config as limit
+    const { rows } = await this.#db.query<Managed & { limit: RowLimit }>(
+      `select l.user_id::text as user, u.email, m.username, m.access, l.config as limit
          from tabloom.limits l join tabloom.members m using (database_id, user_id) join tabloom.users u on u.id = l.user_id
         where l.database_id = $1 and l.table_name = $2 and m.access is not null and m.username is not null order by u.email`, [this.#database, table])
+    return rows
+  }
+
+  async limitsOf(user: string) {
+    const { rows } = await this.#db.query<{ name: string; filters: RowLimit['filters'] }>(
+      `select table_name as name, config -> 'filters' as filters from tabloom.limits where database_id = $1 and user_id = $2`, [this.#database, user])
     return rows
   }
 
@@ -63,7 +70,7 @@ export class Meta {
 
   async saveLimit(table: string, user: string, limit: RowLimit) {
     await this.#db.query('delete from tabloom.limits where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])
-    if (limit.filters.length) await this.#db.query('insert into tabloom.limits values ($1, $2, $3, $4)', [this.#database, user, table, limit])
+    if (limit.hidden || limit.filters.length) await this.#db.query('insert into tabloom.limits values ($1, $2, $3, $4)', [this.#database, user, table, limit])
   }
 
   async views(table?: string) {

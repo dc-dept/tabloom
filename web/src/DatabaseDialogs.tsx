@@ -131,7 +131,7 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
                 <option value="edit">可以改：能新增、修改和刪除資料</option>
                 <option value="own">使用對方自己的 PostgreSQL 帳號</option>
               </select>
-              <span className="hint">{own ? '看得到哪些表格由對方的帳號決定。' : '包含這個資料庫裡的所有表格，以及之後新增的表格。邀請後可以在下面限制他看得到哪些資料。'}</span>
+              <span className="hint">{own ? '看得到哪些表格由對方的帳號決定。' : '包含這個資料庫裡的所有表格，以及之後新增的表格。邀請後可以在下面藏起某些表格，或限制他看得到哪些資料。'}</span>
             </label>
           )}
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
@@ -155,8 +155,8 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
               : (
                 <>
                 <button className={m.limits.some((l) => !l.active) ? 'link danger-text' : 'link'} aria-label={`${m.email} 看得到哪些資料`}
-                  title={m.limits.map((l) => l.table).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
-                  {m.limits.some((l) => !l.active) ? '限制已失效，重新設定' : `${m.limits.length ? '看得到部分資料' : '看得到全部'}（更改）`}
+                  title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : '部分資料'}）`).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
+                  {m.limits.some((l) => !l.active) ? '限制已失效，重新設定' : `${seesText(m)}（更改）`}
                 </button>
                 <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => void change(m.userId, e.target.value as Access)}>
                   {Object.entries(ACCESS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
@@ -174,6 +174,12 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )
+}
+
+function seesText({ limits }: Member) {
+  const hidden = limits.filter((l) => l.hidden)
+  if (!hidden.length) return limits.length ? '看得到部分資料' : '看得到全部'
+  return hidden.length === 1 ? `看不到「${hidden[0]!.table}」` : `看不到 ${hidden.length} 張表`
 }
 
 function InviteLink({ email, url, company }: { email: string; url: string; company: boolean }) {

@@ -359,7 +359,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 每位同事看得到哪些資料 ----
 
-  const rowLimit = object({ match, filters }, ['match', 'filters'])
+  const rowLimit = object({ match, filters, hidden: { type: 'boolean' } }, ['match', 'filters'])
   type LimitRequest = { Params: TableParams & { user: string }; Body: RowLimit }
   app.post<LimitRequest>('/api/databases/:db/members/:user/limits/:table/preview', { schema: { body: rowLimit } }, async (req) => {
     const { email } = await databases.managedMember(req.params.db, req.me!.id, req.params.user)

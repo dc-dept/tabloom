@@ -692,6 +692,58 @@ test('連到多筆：存成標準的配對表格，可以匯入、復原、統�
   expect((await pool.query(`select from pg_tables where schemaname = '${SCHEMA}' and tablename <> '案子'`)).rowCount).toBe(0)
 })
 
+test('把一張表對某位同事完全藏起來，連直接連線也看不到', async () => {
+  await table('薪資', { name: '級別', kind: 'text' })
+  const grade = await add('薪資', { 名稱: 'P5', 級別: '高' })
+  await table('同仁', { name: '薪等', kind: 'link', linkTable: '薪資' }, { name: '曾任', kind: 'links', linkTable: '薪資' })
+  const amy = await add('同仁', { 名稱: 'Amy' })
+  await change('同仁', { update: [{ id: amy.id!, values: { 薪等: grade.id, 曾任: grade.id } }] })
+  await ok('PUT', url('tables', '同仁', 'fields', '薪等', 'lookups'), { fields: ['級別'] })
+  const gil = await signUp('gil@example.com')
+  await ok('POST', url('members'), { email: 'gil@example.com', access: 'edit' })
+  const member = async () => (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'gil@example.com')
+  const { userId } = await member()
+  const limit = (name: string, body: object) => send('PUT', url('members', userId, 'limits', name), { match: 'all', filters: [], ...body })
+  const { rows: [{ username: role }] } = await pool.query('select username from tabloom.members where user_id = $1 and database_id = $2', [userId, db])
+  const readable = async () => (await pool.query(`select c.relname as t from pg_class c where relnamespace = '${SCHEMA}'::regnamespace and relkind = 'r' and has_any_column_privilege($1::name, oid, 'select, insert, update') order by 1`, [role])).rows.map((r) => r.t)
+  const seen = async () => (await tables(gil)).map((t) => [t.name, ...t.fields.map((f) => f.name)])
+
+  // 同仁的條件要查薪資，藏起來的話連同仁都打不開，所以先擋下。
+  await limit('同仁', { filters: [{ field: '薪等', op: 'contains', value: 'P' }] })
+  expect((await limit('薪資', { hidden: true })).body.error).toContain('「同仁」的條件')
+  await limit('同仁', {})
+
+  expect((await limit('薪資', { hidden: true })).status).toBe(200)
+  expect((await member()).limits).toMatchObject([{ table: '薪資', hidden: true, active: true }])
+  expect(await seen()).toEqual([['同仁', 'id', '名稱']])
+  expect(await readable()).toEqual(['同仁'])
+  expect((await send('POST', url('tables', '薪資', 'query'), all, gil)).status).toBe(404)
+  expect((await limit('同仁', { filters: [{ field: '薪等', op: 'contains', value: 'P' }] })).body.error).toContain('對方看不到的表')
+
+  // 對方仍然可以修改同仁，看不到的欄位不受影響，紀錄裡也沒有。
+  await ok('POST', url('tables', '同仁', 'changes'), { update: [{ id: amy.id!, values: { 名稱: 'Amy L.' } }] }, gil)
+  expect((await query('同仁')).rows[0]!.labels).toEqual({ 薪等: 'P5', 曾任: 'P5' })
+
+  expect(JSON.stringify(await ok('GET', url('tables', '同仁', 'rows', amy.id!, 'history'), undefined, gil))).not.toMatch(/薪等|曾任|P5/)
+
+  // 換權限不會把藏起來的表格又打開；之後才加的配對也看不到，新的表格看得到。
+  await ok('PATCH', url('members', userId), { access: 'view' })
+  await ok('POST', url('tables', '同仁', 'fields'), { name: '期望', kind: 'links', linkTable: '薪資' })
+  await table('公告')
+  expect(await readable()).toEqual(['公告', '同仁'].sort())
+
+  // 取消之後恢復成目前的權限。
+  await limit('薪資', {})
+  expect((await seen()).length).toBe(3)
+  expect((await readable()).length).toBe(5)
+  expect(await ok('GET', url('members'))).toMatchObject({ members: expect.arrayContaining([expect.objectContaining({ email: 'gil@example.com', access: 'view', limits: [] })]) })
+  expect((await tables(gil)).find((t) => t.name === '薪資')!.can).toMatchObject({ insert: false, update: false })
+  // PUBLIC 開放的收不回來，不能說已經藏好。
+  await pool.query(`grant select on ${SCHEMA}."薪資" to public`)
+  expect((await limit('薪資', { hidden: true })).status).toBe(409)
+  await ok('DELETE', url('members', userId))
+})
+
 test('挑一筆的連結改成挑好幾筆，原本的內容、位置與檢視都保留', async () => {
   await table('成員', { name: '電話', kind: 'text' })
   const [amy, ben] = [await add('成員', { 名稱: 'Amy' }), await add('成員', { 名稱: 'Ben' })]
