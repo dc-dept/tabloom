@@ -5,5 +5,9 @@
 {$DOMAIN} {
 	tls {$TLS}
 	encode
-	reverse_proxy tabloom:3000
+	reverse_proxy tabloom:3000 {
+		# 更新或重新啟動 tabloom 的幾秒內連不上，等它好了再送出，使用者只會覺得慢一點
+		lb_try_duration 30s
+		lb_try_interval 250ms
+	}
 }

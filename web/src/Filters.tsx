@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { OPS, opNeedsValue, PERIODS, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { fieldIcon, opLabel } from './format.ts'
 import { ValueInput } from './ValueInput.tsx'
@@ -13,6 +14,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
   text: string; fields: Field[]; value: Condition; who?: string; onChange: (value: Condition) => void
 }) {
   const byName = (name: string) => fields.find((f) => f.name === name)!
+  const [more, setMore] = useState(false)
   const set = (filters: Filter[]) => onChange({ match, filters })
   if (!filters.length) return <FieldChoices text={text} fields={fields} onPick={(f) => set([newFilter(f)])} />
   const last = filters.at(-1)!
@@ -41,7 +43,8 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
         </div>
       )}
       {blank && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
-      <button type="button" className="link" onClick={() => set([...filters, newFilter(fields[0]!)])}>＋ 再加一個條件</button>
+      <button type="button" className="link" onClick={() => setMore(!more)}>＋ 再加一個條件</button>
+      {more && <FieldChoices text="再看哪個欄位？" fields={fields} onPick={(f) => { setMore(false); set([...filters, newFilter(f)]) }} />}
     </>
   )
 }

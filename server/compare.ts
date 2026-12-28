@@ -1,9 +1,9 @@
-import { fitness, looksHeaded, matchFields, similarFinder } from '../shared/match.ts'
+import { fitness, looksHeaded, matchFields, sameName, similarFinder } from '../shared/match.ts'
 import { isBorrowed, type CellValue, type CompareResult, type CompareRow, type Field, type MatchResult, type Row, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { convert, isText, KEY_NAME, sameKey } from './import.ts'
+import { convert, findNewNames, isText, KEY_NAME, sameKey } from './import.ts'
 import { getRows, textExpr } from './rows.ts'
 import type pg from 'pg'
 
@@ -38,17 +38,22 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
   const head = hasHead ? rows[0]! : null
   const body = hasHead ? rows.slice(1) : rows
   const columns = Array.from({ length: width }, (_, i) => body.map((r) => r[i]!))
+  const folded = columns.map((c) => c.filter(Boolean).map(fold))
 
   const tables = cat.tables.filter((t) => t.primaryKey).map((table) => {
     const seen = (i: number, field: string) => {
-      const filled = columns[i]!.filter(Boolean)
       const set = found.get(table.name)?.get(field)
-      return set && filled.length ? filled.filter((v) => set.has(fold(v))).length / filled.length : 0
+      return set?.size && folded[i]!.length ? folded[i]!.filter((v) => set.has(v)).length / folded[i]!.length : 0
     }
     const map = matchFields(head, columns, { table, seen })
     const label = map.indexOf(table.labelField)
-    const n = table.labelField && label >= 0 ? body.filter((r) => found.get(table.name)?.get(table.labelField!)?.has(fold(r[label]!))).length : 0
-    return { table: table.name, map, known: n, score: fitness(map, n, Math.max(1, body.length), table) }
+    const n = table.labelField && label >= 0 ? folded[label]!.filter((v) => found.get(table.name)?.get(table.labelField!)?.has(v)).length : 0
+    // 同一個客戶出現好幾次，貼的就是往來紀錄，不是客戶名單。
+    const named = label >= 0 ? folded[label]! : []
+    const repeats = named.length > 3 && new Set(named).size < named.length * 0.7
+    // 一筆都沒見過，欄位名稱又大多不同，只是剛好長得像。
+    const stranger = !!head && !n && head.filter((h, i) => map[i] && sameName(h, map[i]!, table) === 3).length < width / 2
+    return { table: table.name, map, known: n, score: fitness(map, n, Math.max(1, body.length), table) * (repeats ? 0.5 : stranger ? 0.8 : 1) }
   }).sort((a, b) => b.score - a.score)
   return { headed: hasHead, tables }
 }
@@ -94,10 +99,12 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
     raw.push(column)
     values.push(await canonical(tx, f, column.map((v) => v ?? null)))
   }
+  const { list, fresh } = await findNewNames(tx, cat, fields, fields.map((_, c) => req.rows.map((r) => r[c]!)))
+  const newNames = list.map(({ all: _, ...n }) => n)
   const rows: CompareRow[] = req.rows.map((_, i) => ({
-    values: values.map((v) => v[i]!), bad: raw.flatMap((v, c) => (v[i] === undefined ? [c] : [])), exact: true, matches: [], repeats: null,
+    values: values.map((v) => v[i]!), bad: raw.flatMap((v, c) => (v[i] === undefined ? [c] : [])), fresh: fresh.flatMap((set, c) => (set.has(i) ? [c] : [])), exact: true, matches: [], repeats: null,
   }))
-  if (!at.length) return { key, rows, exactOnly: false }
+  if (!at.length) return { key, rows, newNames, exactOnly: false }
 
   // 判斷的欄位有空白或看不懂的內容，就無從比對。
   const usable = rows.flatMap((_, i) => (at.every((c) => (raw[c]![i] ?? '').trim() !== '') ? [i] : []))
@@ -135,5 +142,5 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
 
   const loaded = new Map((await getRows(tx, cat, table, [...new Set([...ids.values()].flat())])).map((r) => [r.id, r]))
   for (const [i, list] of ids) rows[i]!.matches = list.flatMap((id): Row[] => { const r = loaded.get(id); return r ? [r] : [] })
-  return { key, rows, exactOnly }
+  return { key, rows, newNames, exactOnly }
 }

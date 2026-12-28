@@ -63,3 +63,24 @@ test('說出不留下的單位、當成空白的記號，與差一點就是日�
   expect(text('到期日', ['113/1/2', '113/1/3', '113/1/4', '待確認'], 'text')).toContain('待確認')
   expect(text('數量', ['1', '2,000'], 'number')).toBe('')
 })
+
+test('欄位名稱在最左邊時轉過來；一般的表格不轉，也可以改回來', () => {
+  const compare = grid('廠商|甲|乙\n電話|(03)5550-0777|(03)5550-0700\n單價|12800|11500\n交貨日|2026/1/5|2026/1/9')
+  expect(tidy(compare)).toMatchObject({ header: ['廠商', '電話', '單價', '交貨日'], rows: [['甲', '(03)5550-0777', '12800', '2026/1/5'], ['乙', '(03)5550-0700', '11500', '2026/1/9']] })
+  expect(told(tidy(compare))).toContain('已經轉過來')
+  expect(tidy(compare, { keep: ['turn'] }).header).toEqual(['廠商', '甲', '乙'])
+  const months = grid('科目|1月|2月\n水費|100|200\n電費|300|400\n郵資|50|60')
+  expect(tidy(months).header).toEqual(['科目', '1月', '2月'])
+  const meters = grid('戶別|上期|本期|備註\n2F-1|1200|1250|\n2F-2|1300|1360|\n3F-1|900度|950|\n3F-2|800|870|\n合計|4200|4430|')
+  expect(tidy(meters).header).toEqual(['戶別', '上期', '本期', '備註'])
+})
+
+test('兩欄的清單不會當成卡片', () => {
+  const list = grid('類別|品名\n文具|原子筆\n文具|膠水\n清潔|抹布\n清潔|水桶\n文具|剪刀')
+  expect(tidy(list)).toMatchObject({ header: ['類別', '品名'], rows: { length: 5 } })
+})
+
+test('通訊地址寫「同上」時不補上別人的地址', () => {
+  const people = grid('姓名|戶籍地址|通訊地址|組別\n王|中正路1號|中山路5號|甲\n李|中正路2號|同上|同上')
+  expect(tidy(people).rows[1]).toEqual(['李', '中正路2號', '同上', '甲'])
+})

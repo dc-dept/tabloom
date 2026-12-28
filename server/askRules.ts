@@ -2,7 +2,7 @@ import { OPS } from '../shared/types.ts'
 import type { AskCalc, AskFilter, AskPlan, AskSide, Clock, Every, Field, FilterOp, Sort, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
-import { plain, textExpr } from './rows.ts'
+import { distinctText, textExpr } from './rows.ts'
 import { compare, CONCEPTS, dates, escape, FILLER, iso, NUM, parseNumber, pattern, polarity, shift, Text, ALIAS, ASIDE, isStory, STRONG, SYNONYM, CHAT, UNITS, USED, plainWords, type Concept, type Span, type When } from './askWords.ts'
 
 // 內建的規則：比對表格裡有的欄位、選項與內容，加上常見的說法，不需要模型。
@@ -113,11 +113,13 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const words: Word[] = withOptions.flatMap((source) => source.f.options!.map((o) => ({ text: source.f.kind === 'person' ? o.split('@')[0]! : o, value: o, source, op: (source.f.kind === 'multi' ? 'contains' : 'is') as FilterOp })))
   const textual = sources.filter(({ f }) => ['text', 'link', 'links', 'longtext'].includes(f.kind) && !(f.kind === 'link' && linked.some((l) => l.link === f)))
   if (textual.length) {
+    const plain = plainFor(question)
+    const inside = (v: string) => `strpos(${plain('$1')}, nullif(${plain(v)}, '')) > 0`
     // 一格裡用頓號列出好幾項時（從 Excel 匯入的常是這樣），每一項分開比；listed 表示有些格子不只這一項。
     const { rows } = await db.query<{ i: number; v: string; listed: boolean; n: number }>(textual.map(({ f, owner }, i) =>
       `(select ${i} as i, v, bool_or(v <> cell) as listed, max(n)::int as n
-          from (select ${textExpr(cat, owner, f)} as cell, count(*) as n from ${cat.ref(owner)} r group by 1) x, unnest(array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*')) v
-         where length(v) between 2 and 200 and ${plain('v')} <> '' and strpos(${plain('$1')}, ${plain('v')}) > 0 group by v order by length(v) desc limit 20)`).join(' union all '), [question])
+          from (select ${textExpr(cat, owner, f)} as cell, count(*) as n from ${cat.ref(owner)} r where ${inside(textExpr(cat, owner, f))} or ${textExpr(cat, owner, f)} ~ '[、,，;；]' group by 1) x, unnest(case when cell ~ '[、,，;；]' then array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*') else array[cell] end) v
+         where length(v) between 2 and 200 and ${inside('v')} group by v order by length(v) desc limit 20)`).join(' union all '), [question])
     for (const { i, v, listed, n } of rows) words.push({ single: n === 1, text: v.normalize('NFKC'), value: v, source: textual[i]!, op: textual[i]!.f.kind === 'text' && !listed ? 'is' : 'contains' })
   }
   // 只叫名字：「怡君姐手上有哪些客戶」。
@@ -1485,14 +1487,22 @@ function superlative(t: Text): { adjective: Adjective; n: number; span: Span } |
   return { adjective, n: n ? parseNumber(n.m[1]!) ?? 1 : far ? parseNumber(far[1]!) ?? 1 : 1, span: h }
 }
 
+/** 不管大小寫與標點；找到的候選要再用 pattern 確認前後沒有連著別的字。 */
+const plainFor = (asked: string) => {
+  // 問題裡只有英文字母分大小寫時，用 C 的規則轉小寫，資料多時快很多。
+  const c = [...asked].every((x) => x.toLowerCase() === x.toUpperCase() || /[a-z]/i.test(x)) ? ' collate "C"' : ''
+  return (v: string) => `translate(lower((${v})${c}), E' .-_/\\t\\n\\r\\f\\v\\u00a0\\u3000', '')`
+}
+
 /** 哪個欄位的內容包含這段字；text 是表格裡的寫法。 */
 async function containing(db: Db, cat: Catalog, table: Table, fields: Field[], word: string) {
   const re = pattern(word)
   // 「客戶」說的是那張表，不是用途裡剛好寫到的字。
   if (cat.tables.some((x) => x !== table && x.name === word)) return null
   if (!re || /^\s*\d{1,2}\s*$/.test(word)) return null
+  const plain = plainFor(word)
   const { rows } = await db.query<{ i: number; v: string }>(fields.map((f, i) =>
-    `(select ${i} as i, v from (select distinct ${textExpr(cat, table, f)} as v from ${cat.ref(table)} r) x where strpos(${plain('v')}, ${plain('$1')}) > 0 limit 50)`).join(' union all '), [word])
+    `(select ${i} as i, v from (${distinctText(cat, table, f, (v) => `strpos(${plain(v)}, ${plain('$1')}) > 0`)}) x limit 50)`).join(' union all '), [word])
   for (const { i, v } of rows.sort((a, b) => a.i - b.i)) {
     // 「2634」要對得到「SO-2634」，所以這裡只看後面有沒有連著別的字。
     const [text] = v.match(re) ?? (/^\d{3,}$/.test(word) && new RegExp(`(?<!\\d)${word}(?!\\d)`).test(v) ? [word] : [])
@@ -1507,6 +1517,7 @@ async function phrase(db: Db, cat: Catalog, table: Table, fields: Field[], part:
   const cuts = (i: number) => /[a-z0-9.\-_]/i.test(part[i - 1] ?? '') && /[a-z0-9.\-_]/i.test(part[i] ?? '')
   const chunks = [...new Set([...part].flatMap((_, i) => Array.from({ length: Math.max(0, Math.min(12, part.length - i - 2)) }, (_, k) => (cuts(i) || cuts(i + k + 3) ? '' : part.slice(i, i + k + 3)))))].filter((c) => c && c.trim() === c && !/^\d+$/.test(c) && c.replace(FILLER, '') !== '').slice(0, 200)
   if (!fields.length || !chunks.length) return null
+  const plain = plainFor(part)
   const { rows: [r] } = await db.query<{ i: number; c: string }>(`select i, c from (${fields.map((f, i) => `select ${i} as i, c from unnest($1::text[]) c where exists (select from ${cat.ref(table)} r where strpos(${plain(textExpr(cat, table, f))}, ${plain('c')}) > 0)`).join(' union all ')}) x order by length(c) desc, i limit 1`, [chunks])
   return r ? { field: fields[r.i]!, text: r.c } : null
 }

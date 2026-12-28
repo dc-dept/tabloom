@@ -4,27 +4,48 @@ import type { CellValue, Change, ChangeResult, PasteResult, Row, Table } from '.
 import type { Catalog } from './catalog.ts'
 import { transaction } from './db.ts'
 import { UserError } from './errors.ts'
-import { convert } from './import.ts'
-import { getRow, insertRow, updateRow } from './rows.ts'
+import { addNewNames, convert } from './import.ts'
+import { getRow, getRows, insertRow, writeRow } from './rows.ts'
 import type { Entry, RowHistory } from './history.ts'
 import type { Owner, Trash } from './trash.ts'
 
 const pick = (row: Row, names: string[]) => Object.fromEntries(names.map((n) => [n, row.values[n] ?? null]))
 
-export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, items: NonNullable<Change['update']>, log: Entry[]) {
-  const rows: Row[] = []
-  const undo: NonNullable<Change['update']> = []
-  let skipped = 0
-  for (const { id, values, expect } of items) {
-    const names = Object.keys(values)
-    const before = await getRow(tx, cat, table, id, true)
-    if (expect && Object.keys(expect).some((n) => before.values[n] !== expect[n])) { skipped++; continue }
-    const after = await updateRow(tx, cat, table, id, values)
-    rows.push(after)
-    log.push({ id: after.id!, was: id, action: 'update', before, after })
-    undo.push({ id: after.id!, values: pick(before, names), expect: pick(after, names) })
+interface Updated { rows: Row[]; undo: NonNullable<Change['update']>; skipped: number }
+
+/** 一次讀完全部的前後內容，只有寫入是逐筆的，幾千筆才不會讓別人等太久。 */
+export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, items: NonNullable<Change['update']>, log: Entry[]): Promise<Updated> {
+  // 同一筆出現好幾次時，後面的要看到前面改過的內容。
+  if (new Set(items.map((i) => i.id)).size !== items.length) {
+    const all: Updated = { rows: [], undo: [], skipped: 0 }
+    for (const item of items) {
+      const one = await updateRows(tx, cat, table, [item], log)
+      all.rows.push(...one.rows)
+      all.undo.push(...one.undo)
+      all.skipped += one.skipped
+    }
+    return all
   }
-  return { rows, undo, skipped }
+  if (!items.length) return { rows: [], undo: [], skipped: 0 }
+  const read = async (ids: string[], lock: boolean) => {
+    const found = new Map((await getRows(tx, cat, table, ids, lock)).map((r) => [r.id!, r]))
+    return ids.map((id) => {
+      const row = found.get(id)
+      if (!row) throw new UserError('這筆資料已經不存在。', 404)
+      return row
+    })
+  }
+  const before = await read(items.map((i) => i.id), true)
+  const wanted = items.flatMap((item, i) => (Object.entries(item.expect ?? {}).some(([n, v]) => before[i]!.values[n] !== v) ? [] : [{ ...item, before: before[i]! }]))
+  const ids: string[] = []
+  for (const { id, values } of wanted) ids.push(await writeRow(tx, cat, table, id, values))
+  const rows = await read(ids, false)
+  const undo = wanted.map(({ values, before }, i) => {
+    const names = Object.keys(values)
+    return { id: ids[i]!, values: pick(before, names), expect: pick(rows[i]!, names) }
+  })
+  log.push(...wanted.map(({ id, before }, i) => ({ id: ids[i]!, was: id, action: 'update' as const, before, after: rows[i]! })))
+  return { rows, undo, skipped: items.length - wanted.length }
 }
 
 /** 整批在一個交易裡完成，任何一筆失敗就全部不改。 */
@@ -61,14 +82,17 @@ export interface PasteRequest {
   rows: string[][]
   /** 比對過才貼上時，每一筆當時的內容。有給的話，空白的格子不會清掉原本的內容，後來被別人改過的也會跳過。 */
   expect?: Record<string, CellValue>[]
+  /** 連結的欄位裡對方還沒有的名稱，一起加進去。 */
+  addNames?: boolean
 }
 
 /** 貼上試算表的內容。不符合欄位類型的格子保留原樣，並回報給使用者。 */
-export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, ids, rows, expect }: PasteRequest, log: Entry[]): Promise<PasteResult> {
+export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, ids, rows, expect, addNames }: PasteRequest, log: Entry[]): Promise<PasteResult> {
   if (new Set(names).size !== names.length || rows.some((r) => r.length !== names.length)) throw new UserError('貼上的內容和欄位對不起來。')
   if (expect && expect.length !== ids.length) throw new UserError('貼上的內容和資料對不起來。')
   const samples: PasteResult['samples'] = []
   let rejected = 0
+  const linked = addNames ? await addNewNames(tx, cat, names.map((n) => cat.field(table, n)), names.map((_, c) => rows.map((r) => unescapeFormula(r[c]!)))) : []
   const values: Record<string, CellValue>[] = rows.map(() => ({}))
   for (const [c, name] of names.entries()) {
     const f = cat.field(table, name)
@@ -88,5 +112,5 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
     if (Object.values(v).some((x) => x !== null && x !== false)) added.push(await insertRow(tx, cat, table, v))
   }
   log.push(...added.map((r) => ({ id: r.id!, action: 'insert' as const })))
-  return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: updated.skipped, rejected, samples }
+  return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: updated.skipped, linked, rejected, samples }
 }

@@ -45,3 +45,9 @@ test('CSV：上面有說明、sep= 與 ="0012"', () => {
   expect(parseCsvLines('庫存, 單位：個;;\n\n料號;數量\n1;2\n3;4')).toEqual([['庫存, 單位：個', '', ''], [''], ['料號', '數量'], ['1', '2'], ['3', '4']])
   expect(parseCsvLines('sep=;\r\na;b\r\n="0012";1')).toEqual([['a', 'b'], ['0012', '1']])
 })
+
+test('沒看過的單位，整欄都一樣才拿掉；名稱不動', () => {
+  expect(guessKind(['48件/箱', '36件/箱'], '箱入數')).toBe('number')
+  expect(normalizeCell('2.1kg/cm²', 'number')).toBe('2.1')
+  for (const names of [['1樓飲水機', '2樓飲水機'], ['98無鉛', '95無鉛'], ['111年度', '112年度'], ['1車', '2車'], ['3樓', '4樓'], ['3A', '4A']]) expect(guessKind(names, '項目')).toBe('text')
+})

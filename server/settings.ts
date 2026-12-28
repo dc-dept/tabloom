@@ -147,6 +147,48 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       done_at timestamptz
     );
+    -- 送到 Teams 頻道的提醒。知道網址的人就能在頻道發言，所以加密保存。
+    create table if not exists tabloom.teams (
+      view_id bigint primary key references tabloom.views on delete cascade,
+      url bytea not null,
+      hour smallint not null check (hour between 0 and 23),
+      zone text not null,
+      sent_on date not null,
+      at timestamptz not null,
+      count int,
+      error text
+    );
+    -- 每張表約定多久確認一次內容。負責的人離開後，由管理者負責。
+    create table if not exists tabloom.checks (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      every int not null check (every > 0),
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz,
+      by_id bigint references tabloom.users on delete set null,
+      primary key (database_id, table_name)
+    );
+    -- 請每個人確認自己那一筆，每張表同時只有一次。
+    create table if not exists tabloom.asks (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      field_name text not null,
+      message text not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      unique (database_id, table_name)
+    );
+    -- ok 是 false 表示本人說要改，note 是他寫的內容。
+    create table if not exists tabloom.answers (
+      ask_id bigint not null references tabloom.asks on delete cascade,
+      row_id text not null,
+      user_id bigint references tabloom.users on delete set null,
+      ok boolean not null,
+      note text not null,
+      at timestamptz not null default now(),
+      primary key (ask_id, row_id)
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

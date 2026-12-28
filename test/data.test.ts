@@ -127,7 +127,7 @@ test('查詢的條件、合計與分頁', async () => {
   expect(await names({ filters: [{ field: '數量', op: 'gte', value: 1 }, { field: '認證', op: 'contains', value: '甲' }] })).toEqual(['螢幕'])
   expect(await names({ match: 'any', filters: [{ field: '日期', op: 'empty' }, { field: '狀態', op: 'oneOf', value: '完成' }], sorts: [{ field: '數量', desc: true }] })).toEqual(['鍵盤', '螢幕'])
   expect(await names({ search: '山海 螢幕' })).toEqual(['螢幕'])
-  expect(await query(token, '訂單', { limit: 1, fields: ['品名'], totals: { 數量: 'max' } })).toMatchObject({ total: 2, nextOffset: 1, totals: { 數量: '12345678901234567890' }, rows: [{ values: { 品名: '螢幕' } }] })
+  expect(await query(token, '訂單', { limit: 1, fields: ['品名'], totals: [{ field: '數量', op: 'max' }, { field: '數量', op: 'min' }, { field: '日期', op: 'max' }] })).toMatchObject({ total: 2, nextOffset: 1, totals: { 'max(數量)': '12345678901234567890', 'min(數量)': 3.84, 'max(日期)': '2026-12-01' }, rows: [{ values: { 品名: '螢幕' } }] })
   expect((await v1(token, 'GET', '/tables/訂單/rows/2')).body.values.品名).toBe('鍵盤')
   expect((await v1(token, 'GET', '/tables/訂單/rows/99')).status).toBe(404)
   expect((await v1(token, 'GET', '/tables/訂單/rows/x')).status).toBe(400)
@@ -138,7 +138,9 @@ test('查詢的條件、合計與分頁', async () => {
   expect(await wrong({ field: '數量', op: 'gte' })).toBe('「數量」的條件 gte 要有 value。')
   expect(await wrong({ field: '數量', op: 'contains', value: '1' })).toContain('不能用 contains，可以用：is')
   expect(await wrong({ field: '顏色', op: 'is', value: '1' })).toContain('沒有「顏色」這個欄位。有的欄位：id、品名')
-  expect(await wrong({ field: '日期', op: 'gte', value: '明天以後' })).toBe('值的格式不符合欄位類型。')
+  expect(await wrong({ field: '日期', op: 'gte', value: '明天以後' })).toBe('「日期」要和日期比，「明天以後」不是正確的日期，請寫成 YYYY-MM-DD。')
+  expect(await wrong({ field: '日期', op: 'lte', value: '2026-11-31' })).toContain('「2026-11-31」不是正確的日期')
+  expect(await wrong({ field: '數量', op: 'gt', value: '很多' })).toContain('「很多」不是數字')
   expect(await wrong({ field: `品名" or 1=1 --`, op: 'empty' })).toContain('沒有「品名" or 1=1 --」這個欄位')
   expect((await v1(token, 'POST', '/tables/訂單/query', { sql: 'select 1' })).status).toBe(400)
 })
@@ -151,7 +153,7 @@ test('說明寫在資料庫的註解裡，改類型、搬動後仍然保留', as
     const order = (await v1(token, 'GET', '/tables')).body.tables.find((t: Table) => t.name === '訂單')
     return { table: order.description, ...Object.fromEntries(order.fields.map((f: { name: string; description?: string }) => [f.name, f.description])) }
   }
-  expect(await described()).toMatchObject({ table: '客戶下的單', 數量: '單位是 TB', 客戶: '付錢的那一家', 協力: '一起做的廠商', 電話: '總機。從「客戶」帶出的「電話」' })
+  expect(await described()).toMatchObject({ table: '客戶下的單', 數量: '單位是 TB', 客戶: '付錢的那一家。「客戶」的欄位寫成「客戶.欄位名稱」，例如「客戶.電話」', 協力: '一起做的廠商', 電話: '總機。從「客戶」帶出的「電話」' })
   expect((await pool.query(`select obj_description('${SCHEMA}."訂單"'::regclass) as d`)).rows).toEqual([{ d: '客戶下的單' }])
 
   await ok('PUT', at('tables', '訂單', 'formulas'), { name: '兩倍', formula: { first: '數量', steps: [{ op: '*', number: '2' }] } })
@@ -215,6 +217,34 @@ test('只有管理者能管理金鑰；更換或刪除後舊的馬上失效', as
   expect(await leftover()).toEqual([])
 })
 
+test('分組統計，以及直接用連結對象的欄位', async () => {
+  const token = await newKey('訂單', '客戶')
+  await ok('POST', at('tables', '訂單', 'rows'), { values: { 品名: '螢幕', 數量: '8.0', 日期: '2026-12-31', 狀態: '完成', 客戶: customers[0] } })
+  const groups = async (q: object) => { const { total, groupCount, groups } = await query(token, '訂單', q); return [total, groupCount, groups] }
+  expect(await groups({ groupBy: { field: '品名' }, totals: [{ field: '數量', op: 'sum' }] })).toEqual([3, 2, [
+    { group: '鍵盤', count: 1, totals: { 'sum(數量)': '12345678901234567890' } }, { group: '螢幕', count: 2, totals: { 'sum(數量)': 11.84 } }]])
+  expect(await groups({ groupBy: { field: '日期', every: 'month' } })).toEqual([3, 2, [{ group: '2026-12-01', count: 2 }, { group: null, count: 1 }]])
+  expect(await groups({ groupBy: { field: '客戶', asc: true }, limit: 1 })).toEqual([3, 2, [{ group: '日日', count: 1 }]])
+  expect(await query(token, '訂單', { groupBy: { field: '客戶' }, limit: 1 })).toMatchObject({ nextOffset: 1, groups: [{ group: '山海' }] })
+  expect((await query(token, '訂單', { groupBy: { field: '客戶' }, offset: 9 })).error).toBe('後面沒有更多組了。')
+  expect((await query(token, '訂單', { groupBy: { field: '認證' } })).error).toContain('「認證」不能用來分組。可以用的有：品名、')
+
+  expect(await groups({ groupBy: { field: '客戶.電話' }, filters: [{ field: '客戶.名稱', op: 'contains', value: '山' }] })).toEqual([2, 1, [{ group: '02-1', count: 2 }]])
+  expect((await query(token, '訂單', { sorts: [{ field: '客戶.電話', desc: true }], fields: ['數量', '客戶.電話'] })).rows.map((r: { values: object }) => Object.values(r.values))).toEqual([['12345678901234567890', '02-2'], [3.84, '02-1'], [8, '02-1']])
+  expect((await query(token, '訂單', { filters: [{ field: '客戶.顏色', op: 'empty' }] })).error).toContain('「客戶」沒有「顏色」這個欄位')
+
+  // 一筆都沒有時說出是哪個名稱對不到。
+  expect(await query(token, '訂單', { filters: [{ field: '客戶', op: 'is', value: '山 海' }, { field: '狀態', op: 'is', value: '完成' }] })).toMatchObject({ total: 0, hint: '「客戶」沒有「山 海」的資料，相近的有：山海。' })
+  expect((await query(token, '訂單', { filters: [{ field: '品名', op: 'is', value: '鍵盤' }, { field: '狀態', op: 'is', value: '完成' }] })).hint).toBeUndefined()
+
+  // 看不到對方那張表時，這個寫法也用不了。
+  const [key] = await ok<AccessKey[]>('GET', at('keys'))
+  await ok('PUT', at('keys', key!.id), { tables: ['訂單'] })
+  for (const q of [{ filters: [{ field: '客戶.電話', op: 'contains', value: '02' }] }, { groupBy: { field: '客戶.電話' } }, { fields: ['客戶.電話'] }, { sorts: [{ field: '客戶.電話' }] }, { totals: [{ field: '客戶.電話', op: 'filled' }] }]) {
+    expect((await query(token, '訂單', q)).error).toContain('沒有「客戶.電話」這個欄位')
+  }
+})
+
 test('資料庫開放給所有人讀的表格，不能假裝沒有開放', async () => {
   await pool.query(`grant select on ${SCHEMA}."薪資" to public`)
   const { status, body } = await call('POST', at('keys'), { name: 'x', tables: ['客戶'] }, { cookie })
@@ -235,6 +265,10 @@ test('OpenAPI 說明不需要金鑰，也不透露有哪些表格', async () => 
   expect(body.servers).toEqual([{ url: 'http://localhost:3000/api/v1' }])
   expect(Object.keys(body.paths)).toEqual(['/tables', '/tables/{table}/query', '/tables/{table}/rows/{id}'])
   expect(JSON.stringify(body)).not.toContain('訂單')
+  // 有些平台不接受好幾種 type 與自由取名的參數。
+  const { requestBody } = body.paths['/tables/{table}/query'].post
+  expect(body.openapi).toBe('3.0.3')
+  expect(JSON.stringify(requestBody)).not.toMatch(/"type":\[|"additionalProperties":(true|\{)/)
 })
 
 // ---- MCP ----
@@ -269,6 +303,13 @@ test.each(['auto', 'legacy'] as const)('AI 助理用 MCP 連線（%s）', async 
   expect(await client.callTool({ name: 'query_table', arguments: { table: '訂單', limit: 1000 } })).toMatchObject({ isError: true })
   await expect(client.callTool({ name: 'drop_table', arguments: {} })).rejects.toThrow('Unknown tool')
   await client.close()
+})
+
+test('舊的用戶端報哪個版本就用哪個版本，回別的它會斷線', async () => {
+  const authorization = `Bearer ${await newKey('客戶')}`
+  const agreed = async (protocolVersion: string) => (await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion, capabilities: {}, clientInfo: { name: 'x', version: '1' } } }, { authorization })).body.result.protocolVersion
+  for (const v of ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']) expect(await agreed(v)).toBe(v)
+  expect(await agreed('2020-01-01')).toBe('2025-11-25')
 })
 
 test('MCP 的版本與標頭不對時，照標準回覆', async () => {

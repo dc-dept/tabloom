@@ -1,6 +1,6 @@
 // CSV 的解析、輸出與欄位類型判斷；沒有相依套件，前後端都能用。
 import type { EditableKind } from './types.ts'
-import { isNothing, markPair, readDate, readMark, readNumber } from './values.ts'
+import { TIMES, isNothing, markPair, readDate, readMark, readNumber } from './values.ts'
 
 /** 哪個分隔符號讓最多行分成一樣多格；上面的標題或說明不影響。 */
 function detectDelimiter(text: string) {
@@ -78,7 +78,7 @@ const DATE = /^\d{4}[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])$/
 const DATE_TIME = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?$/
 
 /** 名稱看得出是日期的欄位，1130501 這種寫法也當成日期。 */
-const DATE_NAME = /日期?$|日期|時間|期限|到職|離職|date|day$|deadline/i
+const DATE_NAME = /日期?$|日期|時間|期限|到職|離職|效期|有效|到期|date|day$|deadline/i
 
 /** 認得常見寫法；不認得時原樣回傳，交給後面的檢查回報。 */
 export function normalizeCell(value: string, kind: string): string | null {
@@ -86,7 +86,7 @@ export function normalizeCell(value: string, kind: string): string | null {
   if (kind === 'text' || kind === 'longtext') return value === '' ? null : unescapeFormula(value)
   if (v === '') return null
   if (kind === 'checkbox') { const m = readMark(v); return m === null ? (isNothing(v) ? null : v) : String(m) }
-  if (kind === 'number') return readNumber(v)?.value ?? (isNothing(v) ? null : v)
+  if (kind === 'number') return readNumber(v.replace(/^0+(?=\d+$)/, ''), true)?.value ?? (isNothing(v) ? null : v)
   if (kind === 'date' || kind === 'datetime') {
     const d = readDate(v, { sure: true })
     return (kind === 'date' ? d?.replace(/ 00:00$/, '') : d) ?? (isNothing(v) ? null : v)
@@ -104,10 +104,17 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /號|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|房間|座位|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|齒位|階層|年月$|房間|病房|床位|座位(?!數)|教室(?!數)|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 尺寸與規格的單位不能拿掉。 */
-const SPEC = /規格|尺寸|型號|容量|^(size|spec|model)/i
+const SPEC = /量級|規格|尺寸|型號|容量|^(size|spec|model)/i
+
+/** 20270409 整欄都是真的日期；沒有欄位名稱的舊系統檔案，1070515 也算，但一路遞增的可能是編號。 */
+const packedDates = (values: string[], label: string) => values.length > 2 && values.every((v) => readDate(v, { sure: true }))
+  && (values.every((v) => /^(19|20)\d{6}$/.test(v)) || /^(欄位 \d+)?$/.test(label) && values.length > 7 && values.every((v) => /^[01]\d{6}$/.test(v)) && values.some((v, i) => i > 0 && v < values[i - 1]!))
+
+/** 固定寬度的舊系統檔案，數量前面會補 0。 */
+const QUANTITY = /數量|數$|金額|單價|qty|quantity|amount/i
 
 /** 所有值都符合才採用；0912 這類開頭是 0 的編號，以及分機、工號這類代號保留為文字。 */
 export function guessKind(values: string[], name = ''): EditableKind {
@@ -117,28 +124,48 @@ export function guessKind(values: string[], name = ''): EditableKind {
     const label = name.trim()
     const code = CODE_NAME.test(label)
     // 名稱說是日期，內容也全部看得懂，才把 1130501 當成日期。
-    const dates = filled.map((v) => readDate(v, { sure: DATE_NAME.test(label) && !code }))
+    const dates = filled.map((v) => readDate(v, { sure: (DATE_NAME.test(label) || packedDates(filled, label)) && !code }))
     // 系統匯出的日期常帶著 00:00:00。
     if (dates.every((d) => d !== null)) return dates.some((d) => d!.length > 10 && !d!.endsWith(' 00:00')) || dates.every((d) => d!.length > 10) && filled.some((v) => !/[ T]0?0:00(:00)?/.test(v)) ? 'datetime' : 'date'
     if (filled.every((v) => DATE_TIME.test(v) || DATE.test(v))) return 'datetime'
-    const amounts = filled.map(readNumber)
+    const padded = QUANTITY.test(label) && filled.every((v) => /^\d+$/.test(v))
+    const strict = filled.map((v) => readNumber(padded ? v.replace(/^0+(?=\d)/, '') : v))
+    // 沒看過的單位，整欄每一格都寫著同一個才算。
+    const loose = strict.some((n) => n === null) && filled.length > 1 ? filled.map((v) => readNumber(v, true)) : strict
+    const amounts = loose.every((n) => n?.unit && n.unit === loose[0]!.unit) ? loose : strict
     // 幣別不同不能加在一起；單位不同也是。
-    if (amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
+    if (amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit && !(n!.unit in TIMES) ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
       // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。
-      if (!code || filled.includes('1')) return 'number'
+      if (!code || filled.includes('1') && filled.every((v) => /^\d+$/.test(v))) return 'number'
     }
-    if (written.every((v) => BOOLEAN.test(v)) || markPair(written)) return 'checkbox'
+    if (written.every((v) => BOOLEAN.test(v)) || markPair(written) && !(/^(欄位 \d+)?$/.test(label) && written.every((v) => v === '★'))) return 'checkbox'
   }
   return written.some((v) => v.includes('\n') || v.length > 100) ? 'longtext' : 'text'
 }
 
-/** 每一欄的類型；「1 日」到「31 日」這種同一組的欄位，有一欄不是打勾，其他欄也不算。 */
+/** 每一欄的類型；「1 日」到「31 日」這種同一組的欄位要一起看，有一欄不是打勾，其他欄也不算。 */
 export function guessKinds(header: string[], rows: string[][]): EditableKind[] {
   const kinds = header.map((h, i) => guessKind(rows.map((r) => r[i]!), h))
   const family = (h: string) => (/\d/.test(h) ? h.replace(/\d+/g, '#').replace(/[一二三四五六日]$/, '') : null)
   return kinds.map((k, i) => {
     const mine = family(header[i]!)
+    // 9 月還沒有資料時，和 1 月到 8 月一樣。
+    if (mine && rows.every((r) => !r[i])) {
+      const others = new Set(kinds.filter((_, j) => family(header[j]!) === mine && rows.some((r) => r[j])))
+      return others.size === 1 ? [...others][0]! : k
+    }
     return k === 'checkbox' && mine && kinds.some((other, j) => other === 'text' && family(header[j]!) === mine && rows.some((r) => markPair([r[j]!]))) ? 'text' : k
+  })
+}
+
+const SORT_NAME = /狀態|進度|階段|類別|分類|類型|種類|部門|單位|用途|等級|優先|性別|葷素|桌次|組別|梯次|樓層|地區|地點|廠商|供應商/
+
+/** 建立新表時用的類型：名稱是分類、內容又只有幾種的欄位，直接當成單選，才能勾選篩選、做成看板。第一欄通常是每一筆的名稱，不算。 */
+export function kindsForNew(header: string[], rows: string[][]): EditableKind[] {
+  return guessKinds(header, rows).map((kind, i) => {
+    if (kind !== 'text' || i === 0 || !SORT_NAME.test(header[i]!)) return kind
+    const filled = rows.map((r) => r[i]!.trim()).filter(Boolean), different = new Set(filled)
+    return filled.length >= 5 && different.size <= 12 && different.size <= filled.length / 2 && [...different].every((v) => v.length <= 20) ? 'select' : kind
   })
 }
 
