@@ -77,3 +77,8 @@ test('兩欄的清單不會當成卡片', () => {
   const list = grid('類別|品名\n文具|原子筆\n文具|膠水\n清潔|抹布\n清潔|水桶\n文具|剪刀')
   expect(tidy(list)).toMatchObject({ header: ['類別', '品名'], rows: { length: 5 } })
 })
+
+test('通訊地址寫「同上」時不補上別人的地址', () => {
+  const people = grid('姓名|戶籍地址|通訊地址|組別\n王|中正路1號|中山路5號|甲\n李|中正路2號|同上|同上')
+  expect(tidy(people).rows[1]).toEqual(['李', '中正路2號', '同上', '甲'])
+})

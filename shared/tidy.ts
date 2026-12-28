@@ -72,7 +72,7 @@ function labelLike(v: string) {
 }
 
 const filledOf = (row: string[]) => row.flatMap((c, i) => (c ? [i] : []))
-const TOTAL = /^.{0,20}?(小計|合計|總計|總和|共計|總額|加總|總數|平均|平均值|subtotal|grandtotal|total|sum|average)(\(.*\))?[:：]?$/i
+const TOTAL = /^.{0,20}?(小計|合計|總計|總和|共計|總額|總(?:經費|費用|支出|收入|人數|件數|工時)|加總|總數|平均|平均值|subtotal|grandtotal|total|sum|average)(\(.*\))?[:：]?$/i
 /** 印出來的頁碼。 */
 const PAGE = /^[-–—\s]*(第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s*頁?|頁次.*|[-–—]\s*\d+\s*[-–—])[-–—\s]*$/i
 /** 合計列裡的「共 4 攤」「21 CTNS」。 */
@@ -144,7 +144,8 @@ class Reader {
     let [head, data] = [0, 0]
     const cells = this.cells(at, part)
     // 1、2、3… 是每一天或每個月的欄位名稱。
-    const counts = (i: number) => /^\d{1,4}$/.test(cells[i]!) && [-1, 1].some((d) => [1, 2].every((n) => Number(cells[i + d * n]) === Number(cells[i]) + d * n) || Number(cells[i - 1]) + 1 === Number(cells[i]) && Number(cells[i + 1]) - 1 === Number(cells[i]))
+    const order = cells.map((v) => (/^\d{1,4}\s*(日|月|週|周|季|年|節|號|次|期)?$/.test(v) ? Number.parseInt(v, 10) : NaN))
+    const counts = (i: number) => [-2, -1, 0].some((d) => [0, 1, 2].every((n) => order[i + d + n] === order[i]! + d + n))
     cells.forEach((v, i) => {
       if (!v || below[i] === 'text') return
       if (!YEAR.test(v) && !counts(i) && shapeOf(v) === below[i]) data++
@@ -356,7 +357,9 @@ function sideways(lines: string[][]) {
   if (!names.every((n) => n && labelLike(n)) || new Set(names).size !== names.length) return false
   const kinds = lines.slice(1).map((l) => {
     const values = l.slice(1).filter((v) => v && !isNothing(v))
-    const all = new Set(values.map(shapeOf))
+    // 批號 FL25A07、HA2291，血型 A、O：代號、記號和文字混在一起，還是文字。
+    const seen = new Set(values.map(shapeOf))
+    const all = seen.size > 1 && [...seen].every((k) => k === 'text' || k === 'code' || k === 'mark') ? new Set<Shape>(['text']) : seen
     return values.length < 2 ? null : all.size === 1 ? [...all][0]! : 'mixed'
   })
   const known = kinds.filter((k) => k !== null)
@@ -374,8 +377,11 @@ function readCards(reader: Reader): Tidy | null {
   const first = label(rows[start]!)
   const cards: Map<string, string>[] = []
   const rest: string[] = rows.slice(0, start).flatMap((r) => r.filter(Boolean))
+  const titles = new Set(rest)
   for (const r of rows.slice(start)) {
     if (!r[0]) return null
+    // 每一張上面都印一次的標題。
+    if (!r[1] && titles.has(r[0])) continue
     if (label(r) === first) cards.push(new Map())
     // 最後面只有一格的是說明。
     else if (!r[1] && r === rows.at(-1) && !cards[0]!.has(label(r))) { rest.push(r[0]); continue }
@@ -564,8 +570,11 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   const sections = !printed && does('sections') && singles.length > 0 && singles.every(leads)
     && (first !== undefined || singles[0] === 0 && (singles.length > 1 || fullMerge(body[0]!.at)) || singles.every((i) => fullMerge(body[i]!.at)))
   if (first !== undefined && sections) above.pop()
+  // 「午休」夾在兩組合併的格子中間，不屬於任何一組。
+  const grouped = (r: number) => reader.merges.some((m) => m.left === part.left && m.right === m.left && m.bottom > m.top && m.top <= r && m.bottom >= r)
+  if (!sections && !printed && does('foot')) for (const i of singles) if (body[i]!.cells[0] && body[i - 1] && body[i + 1] && !grouped(body[i]!.at) && grouped(body[i - 1]!.at) && grouped(body[i + 1]!.at)) foot.push(i)
   // 不是組名，和這一欄的其他內容也不是同一種。
-  if (!sections && !printed && does('foot')) for (const i of singles) if (body[i]!.cells[0] && odd(body[i]!.cells[0]!)) foot.push(i)
+  if (!sections && !printed && does('foot')) for (const i of singles) if (!foot.includes(i) && body[i]!.cells[0] && odd(body[i]!.cells[0]!)) foot.push(i)
   foot.sort((a, b) => b - a)
 
   // ---- 補上合併的格子 ----
@@ -646,7 +655,8 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     const same = new Set<string>()
     let n = 0
     for (let i = 0; i < span; i++) for (const [r, b] of out.entries()) {
-      if (r && DITTO.test(b.cells[i]!) && out[r - 1]!.cells[i]) { b.cells = b.cells.with(i, out[r - 1]!.cells[i]!); same.add(header[i] || `欄位 ${i + 1}`); n++ }
+      // 通訊地址寫「同上」，指的是同一筆的戶籍地址，不是上面那個人。
+      if (r && DITTO.test(b.cells[i]!) && !(b.cells[i] === '同上' && /地址|住址|電話|手機|聯絡/.test(header[i]!)) && out[r - 1]!.cells[i]) { b.cells = b.cells.with(i, out[r - 1]!.cells[i]!); same.add(header[i] || `欄位 ${i + 1}`); n++ }
     }
     if (n) notes.push({ text: `${[...same].map((h) => `「${h}」`).join('、')}寫「〃」或「同上」的 ${n.toLocaleString()} 格，已經換成上面一筆的內容。`, guess: 'fill', undo: '照原樣' })
   }
@@ -775,7 +785,7 @@ export function explainColumn(name: string, cells: string[], kind: EditableKind)
     if (blank.length) notes.push({ text: `「${name}」的${blank.slice(0, 3).map((b) => `「${b}」`).join('、')}當成空白。` })
     const sample = filled.findIndex((v, i) => values[i] !== null && !(kind === 'number' ? /^-?[\d,.]+$/.test(v) : kind === 'checkbox' ? true : YMD.test(v)))
     if (sample >= 0 && values[sample] !== filled[sample]) {
-      const units = kind === 'number' ? [...new Set(filled.flatMap((v) => { const u = readNumber(v)?.unit; return u ? [u] : [] }).concat(filled.flatMap((v) => /^[^\d]*?(nt\$|us\$|[a-z]{3}(?=\s*\d))/i.exec(v.normalize('NFKC'))?.[1] ?? [])))] : []
+      const units = kind === 'number' ? [...new Set(filled.flatMap((v) => { const u = readNumber(v, true)?.unit; return u ? [u] : [] }).concat(filled.flatMap((v) => /^[^\d]*?(nt\$|us\$|[a-z]{3}(?=\s*\d))/i.exec(v.normalize('NFKC'))?.[1] ?? [])))] : []
       notes.push({ text: `「${name}」的 ${filled[sample]} 讀成 ${values[sample]}${units.length && units[0] !== '%' ? `，不留下「${units.join('」「')}」` : ''}。` })
     }
   } else if (kind === 'text' && filled.length > 1) {
