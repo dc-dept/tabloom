@@ -271,7 +271,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .cross td button { width: 100%; padding: 5px 12px; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: right; } .cross td button:is(:hover, :focus-visible):not(:disabled) { text-decoration: underline; }
 .cross .sum { font-weight: 650; } .cross td[data-picked=true] { box-shadow: inset 0 0 0 1px var(--accent); }
 .chart .rule { stroke: var(--line); stroke-width: 1; } .chart .base { stroke: var(--muted); stroke-width: 1; }
-.compared { margin: 0 0 6px; } [data-hue="-1"] { --c: light-dark(#a9b8b6, #61706e); }
+.compared { margin: 0 0 6px; } .compared .short { display: block; margin-top: 2px; } .compared .short strong { color: var(--text); } [data-pale] .fill { opacity: .35; } [data-hue="-1"] { --c: light-dark(#a9b8b6, #61706e); }
 .chart .fill { fill: var(--c, var(--muted)); } .chart .stroke { fill: none; stroke: var(--c, var(--muted)); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .ring { stroke: var(--bg); stroke-width: 2; }
 .chart .hit { fill: transparent; } .chart [role=button] { cursor: pointer; outline: none; }
@@ -381,6 +381,8 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .tile-number .before { font-size: 14px; font-weight: 600; color: var(--text); }
 .goal { display: grid; gap: 4px; margin-top: 2px; font-size: 15px; } .goal[data-over] { color: light-dark(#b52a2a, #f08a8a); font-weight: 600; }
 .goal-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; } .goal-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); } .goal[data-over] .goal-bar i { background: currentColor; }
+.way { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .way button { min-height: 44px; } .way button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.dialog:has(.way) { margin-top: 6vh; }
 .shift-result { min-height: 11em; } .shift-result > * { margin-top: 0; }
 .tile-number strong[data-warn] { color: light-dark(#b52a2a, #f08a8a); }
 .tile-menu > .icon { color: var(--text); font-weight: 700; } .tile-menu { position: absolute; top: 7px; right: 7px; z-index: 2; }

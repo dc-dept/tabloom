@@ -2100,7 +2100,8 @@ test('同一個月裡有的只填了一半：並排比只算填齊的，整個�
     await page.getByRole('button', { name: '每月比', exact: true }).click()
     // 二月的預算是總務的、實際是資訊的；兩個相減會說成多花，結論就反了。
     await page.getByText('「預算」合計 2,000，「實際支出」合計 1,850，「實際支出」比「預算」少 150').waitFor()
-    await page.getByText('「2026/02」的數字來自不同筆，沒有拿來比').waitFor()
+    await page.getByText('「2026/02」還不能比：有的只填了「預算」、有的只填了「實際支出」。').waitFor()
+    expect(await page.locator('g[data-pale]').count()).toBe(1)
     expect(await page.locator('.compared').innerText()).not.toContain('多最多')
     await page.locator('table.numbers tbody tr').first().waitFor()
     const cells = (await page.locator('table.numbers tbody tr').allInnerTexts()).map((t) => t.split(/\s+/))

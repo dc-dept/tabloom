@@ -43,7 +43,11 @@ export function holdDrag(e: React.TouchEvent, box: HTMLElement, { onStart, onMov
     onMove(x, y)
   }, { signal, passive: false })
   // 拖完放開不算點一下。
-  target.addEventListener('touchend', (m) => { if (on) m.preventDefault(); finish({ x, y }) }, { signal, passive: false })
+  // 手機瀏覽器把移動不到 15 像素的當成手抖，中途不會告訴我們；放開時再看一次真正的位置。
+  target.addEventListener('touchend', (m) => {
+    if (on) { m.preventDefault(); const last = m.changedTouches[0]; if (last && (last.clientX !== x || last.clientY !== y)) { ({ clientX: x, clientY: y } = last); onMove(x, y) } }
+    finish({ x, y })
+  }, { signal, passive: false })
   target.addEventListener('touchcancel', () => finish(null), { signal })
   addEventListener('keydown', (k) => { if (k.key === 'Escape') finish(null) }, { signal })
 }
