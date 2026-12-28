@@ -322,6 +322,9 @@ test('管理用的 API 只有系統管理員能用，其他的都要先登入', 
 
 const wordsOf = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [k, ...wordsOf(v)]) : [])
 
+/** 每個人要送幾千個請求，慢的機器要一兩分鐘。 */
+const LONG = 240_000
+
 /** 每一種都試，回傳成功的 API 與外洩的內容。 */
 async function sweep(who: string, secret: RegExp | null, only = (_route: string) => true) {
   const found = new Set<string>()
@@ -405,22 +408,26 @@ test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內
   expect.soft(changes.found).toEqual([])
   if (who !== 'lview') expect(changes.allowed.length).toBeGreaterThan(5)
   expect(await guarded(who)).toEqual(before)
-}, 120_000)
+}, LONG)
 
-test('fview、fedit：看得到全部，但不能改資料、結構、權限', async () => {
+test('fview：看得到全部，但什麼都不能改', async () => {
   await build()
   const before = await guarded('fview')
   const view = await sweep('fview', null)
   expect.soft(view.found).toEqual([])
   expect.soft(view.allowed.filter((r) => !isRead(r))).toEqual([])
-  expect.soft(await guarded('fview')).toEqual(before)
+  expect(await guarded('fview')).toEqual(before)
+}, LONG)
+
+test('fedit：看得到全部，能改資料，但不能改結構、權限', async () => {
+  await build()
+  const { policies, acl, columns, rules, members, limits, fields } = await guarded('fedit')
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料與大家共用的畫面。
   expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'changes', 'check', 'import', 'layout', 'look', 'marks', 'paste', 'rows', 'settle', 'views', ':id'].toSorted())
-  const { policies, acl, columns, rules, members, limits, fields } = before
-  expect.soft(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
-}, 120_000)
+  expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
+}, LONG)
 
 test('沒有登入、不是成員、已經移除、還沒設定帳號的人，什麼都打不開', async () => {
   await build()
@@ -433,7 +440,7 @@ test('沒有登入、不是成員、已經移除、還沒設定帳號的人，�
     if (who !== 'pending') expect.soft((await send('GET', '/api/databases', undefined, cookie[who] ?? '')).text).not.toContain(SCHEMA)
   }
   expect(await guarded('stranger')).toEqual(before)
-}, 120_000)
+}, LONG)
 
 /** 用這位成員自己的 PostgreSQL 帳號真的連進去。 */
 async function login(who: string) {
@@ -623,7 +630,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   } finally { await direct.end() }
   vi.restoreAllMocks()
   expect(await guarded('stranger')).toEqual(before)
-}, 120_000)
+}, LONG)
 
 test('撞到看不到的那一筆時，只說撞到了，不說是哪一筆', async () => {
   await build()

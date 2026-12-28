@@ -52,8 +52,8 @@ jobs:
       - name: npm test
         run: |
           part() { TEST_DATABASE_URL="postgres://tabloom:tabloom@localhost:$1/tabloom_test" npm test -- "${@:2}" > "/tmp/test-$1.log" 2>&1; }
-          part 5432 leaks.test.ts -t '^(lview|ledit)：' & a=$!
-          part 5435 leaks.test.ts -t '^(?!(lview|ledit)：)' & d=$!
+          part 5432 leaks.test.ts -t '^(lview|ledit|fview|fedit)：' & a=$!
+          part 5435 leaks.test.ts -t '^(?!(lview|ledit|fview|fedit)：)' & d=$!
           part 5433 api.test.ts & b=$!
           part 5434 --exclude '**/leaks.test.ts' --exclude '**/api.test.ts' & c=$!
           failed=0
