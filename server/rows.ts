@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -44,14 +44,18 @@ const linksTo = (cat: Catalog, source: Table, link: Field, alias: string, id: st
   ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${id})`
   : `${alias}.${quote(link.name)} = ${id}`)
 
+/** 統計的那個數字；連過來的資料在 SQL 裡叫 k。 */
+function rollupTotal({ total }: Rollup) {
+  if (!total) return 'count(*)::numeric'
+  const inner = `k.${quote(total.field)}`
+  return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
+}
+
 /** 欄位的內容；帶出來的欄位現查對方的資料，所以看不看得到由對方表格的權限決定。 */
 export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
-    const { total } = f.rollup
-    const inner = total && `k.${quote(total.field)}`
-    const value = !total ? 'count(*)::numeric' : total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
-    return `(select ${value} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)})`
+    return `(select ${rollupTotal(f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)})`
   }
   if (f.via) return linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => id, `E'\\n'`)
   if (!f.lookup) return `${row}.${quote(f.name)}`
@@ -62,13 +66,27 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
 }
 
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
-export function textExpr(cat: Catalog, table: Table, f: Field, row = 'r') {
+export function textExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
   if (f.via) return linkNames(cat, table, f, row, `'、'`)
   const col = valueExpr(cat, table, f, row)
   if (f.kind === 'multi') return `array_to_string(${col}, '、')`
-  if (f.kind !== 'link') return `${col}::text`
+  return f.kind === 'link' ? linkedName(cat, f, col) : `${col}::text`
+}
+
+/** 這個欄位出現過、符合 test 的每一種文字，沒有重複。先篩再去掉重複，資料多時才快。 */
+export function distinctText(cat: Catalog, table: Table, f: Field, test: (sql: string) => string) {
+  const link = f.lookup ? cat.field(table, f.lookup.link) : f.kind === 'link' ? f : null
+  if (!link) return `select distinct ${textExpr(cat, table, f)} as v from ${cat.ref(table)} r where ${test(textExpr(cat, table, f))}`
+  // 從對方那邊找，不必替每一筆資料各查一次。
+  const target = cat.table(link.linkTable!)
+  const text = f.lookup ? textExpr(cat, target, cat.field(target, f.lookup.field), 'm') : labelOf(target, 'm')
+  return `select distinct ${text} as v from ${cat.ref(target)} m where m.${quote(target.primaryKey!)} in (select r.${quote(link.name)} from ${cat.ref(table)} r) and ${test(text)}`
+}
+
+/** 連到的那一筆叫什麼；id 是它的編號。 */
+function linkedName(cat: Catalog, f: Field, id: string) {
   const target = cat.table(f.linkTable!)
-  return `(select ${labelOf(target, 'l')} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${col})`
+  return `(select ${labelOf(target, 'l')} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${id})`
 }
 
 /** 數字與日期顯示出來只會有這些字，搜尋其他的字時不必看。 */
@@ -173,6 +191,10 @@ function groupKey(cat: Catalog, table: Table, f: Field) {
 /** 組的先後：先依欄位自己的順序；名稱相同的連結、已經不在選項裡的值，再依內容各自排在一起。 */
 const ownOrder = (cat: Catalog, table: Table, f: Field, params: Params) => (['text', 'longtext', 'checkbox'].includes(f.kind) ? 'null::text' : sortExpr(cat, table, f, params))
 
+/** 整組的順序；連結的名稱每一組只查一次，不必每一筆都查。 */
+const groupOrder = (cat: Catalog, table: Table, f: Field, params: Params) =>
+  (f.kind === 'link' ? linkedName(cat, f, `any_value(${valueExpr(cat, table, f)})`) : `any_value(${ownOrder(cat, table, f, params)})`)
+
 /** 由外到內的分組欄位。 */
 const levelsOf = (cat: Catalog, table: Table, q: Pick<RowQuery, 'group' | 'subgroup' | 'sorts'>) =>
   (q.group === undefined ? [] : [q.group, ...(q.subgroup === undefined || q.subgroup === q.group ? [] : [q.subgroup])]).map((name) => {
@@ -246,18 +268,44 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   for (const term of searchTerms(q.search)) {
     where.push(`(${searchable.map((f) => searchSql(cat, table, f, term, params)).filter((c) => c !== null).join(' or ') || 'false'})`)
   }
-  const from = `from ${cat.ref(table)} r where ${where.join(' and ') || 'true'}`
+  const filter = where.join(' and ') || 'true'
+  const from = `from ${cat.ref(table)} r where ${filter}`
   const orderBy = () => {
     const group = levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [`${ownOrder(cat, table, field, params)} ${direction(desc)}`, `${key} ${direction(desc)}`])
     const order = [...group, ...q.sorts.map((s) => `${sortExpr(cat, table, cat.field(table, s.field), params)} ${direction(s.desc)}`)]
     if (table.primaryKey) order.push(`r.${quote(table.primaryKey)}`)
     return order.length ? `order by ${order.join(', ')}` : ''
   }
-  return { params, from, orderBy }
+  /** 先排序並切出這一頁，外層再組出每一欄的內容，前面幾頁的內容才不必白算。 */
+  const page = (more: string, limit: number, offset: number) => {
+    const joins: string[] = []
+    const byName = (f: Field) => {
+      const target = cat.table(f.linkTable!), as = `s${joins.length}`
+      joins.push(`left join ${cat.ref(target)} ${as} on ${as}.${quote(target.primaryKey!)} = r.${quote(f.name)}`)
+      return labelOf(target, as)
+    }
+    /** 統計的內容一次算好每一筆的，不必逐筆查。 */
+    const byRollup = (f: Field) => {
+      const source = cat.table(f.rollup!.table), link = cat.field(source, f.rollup!.link), as = `s${joins.length}`
+      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(f.rollup!)} as v from ${cat.ref(source)} k group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
+      return f.rollup!.total ? `${as}.v` : `coalesce(${as}.v, 0)`
+    }
+    const sortBy = (f: Field) => (f.kind === 'link' ? byName(f) : f.rollup && !cat.field(cat.table(f.rollup.table), f.rollup.link).via ? byRollup(f) : sortExpr(cat, table, f, params))
+    const order = [
+      ...levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [{ sql: field.kind === 'link' ? byName(field) : ownOrder(cat, table, field, params), desc }, { sql: key, desc }]),
+      ...q.sorts.map((s) => { const f = cat.field(table, s.field); return { sql: sortBy(f), desc: s.desc } }),
+      ...(table.primaryKey ? [{ sql: `r.${quote(table.primaryKey)}`, desc: false }] : []),
+    ].map((o, i) => ({ ...o, as: `"tabloom ${i}"`, way: direction(o.desc) }))
+    const columns = table.fields.filter((f) => !f.lookup && !f.rollup && !f.via).map((f) => `r.${quote(f.name)}`)
+    const by = (sql: (o: typeof order[number]) => string) => (order.length ? `order by ${order.map((o) => `${sql(o)} ${o.way}`).join(', ')}` : '')
+    return `(select ${[...columns, ...order.map((o) => `${o.sql} as ${o.as}`)].join(', ')} from ${cat.ref(table)} r ${joins.join(' ')}
+      where ${filter} ${more} ${by((o) => o.as)} limit ${params.add(limit)} offset ${params.add(offset)}) r ${by((o) => `r.${o.as}`)}`
+  }
+  return { params, from, orderBy, page }
 }
 
 export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery, viewer: Viewer): Promise<RowPage> {
-  const { params, from, orderBy } = selection(cat, table, q, viewer)
+  const { params, from, page } = selection(cat, table, q, viewer)
   // 換過類型的欄位可能留著不適用的合計，略過就好。
   const wanted = Object.entries(q.totals ?? {}).flatMap(([name, total]) => {
     const f = table.fields.find((x) => x.name === name)
@@ -278,7 +326,7 @@ export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery, 
 
   const shown = isOpen ? `and ${isOpen(params)}` : ''
   const { rows } = await db.query({
-    text: `select ${[list.sql, ...levels.map((l) => l.key)].join(', ')} ${from} ${shown} ${orderBy()} limit ${params.add(size)} offset ${params.add(first)}`,
+    text: `select ${[list.sql, ...levels.map((l) => l.key)].join(', ')} from ${page(shown, size, first)}`,
     values: params.values,
     rowMode: 'array',
   })
@@ -308,8 +356,8 @@ async function listGroups(db: Db, cat: Catalog, table: Table, q: RowQuery, viewe
   const { rows } = await db.query<any[]>({
     text: `
       with found as (
-        select ${levels.map((l, i) => `${l.key} as k${i}, any_value(${ownOrder(cat, table, l.field, params)}) as o${i},
-               ${l.field.kind === 'link' ? `any_value(${textExpr(cat, table, l.field)})` : 'null'} as l${i}`).join(', ')},
+        select ${levels.map((l, i) => `${l.key} as k${i}, ${groupOrder(cat, table, l.field, params)} as o${i},
+               ${l.field.kind === 'link' ? groupOrder(cat, table, l.field, params) : 'null'} as l${i}`).join(', ')},
                ${two ? `grouping(${keys[1]}) = 1` : 'false'} as outer_level, count(*) as n, array[${aggregates.replace('count(*)', 'count(*)::text')}] as cells
           ${from} group by ${two ? `grouping sets ((${keys.join(', ')}), (${keys[0]}))` : keys[0]}
       ), marked as (
@@ -366,25 +414,29 @@ export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, v
   const dated = by.kind === 'date' || by.kind === 'datetime'
   const key = chartKey(cat, table, by, every, params, viewer)
   const part = (name: string, f: Field, sql: string) =>
-    `${sql} as ${name}, ${f.kind === 'link' ? textExpr(cat, table, f) : 'null::text'} as ${name}_label, ${dated && f === by ? 'null::text' : ownOrder(cat, table, f, params)} as ${name}_order`
+    `${sql} as ${name}, ${f.kind === 'link' ? valueExpr(cat, table, f) : 'null::text'} as ${name}_id, ${dated && f === by || f.kind === 'link' ? 'null::text' : ownOrder(cat, table, f, params)} as ${name}_order`
+  const named = (name: string, f: Field | null) => (f?.kind === 'link' ? linkedName(cat, f, `any_value(${name}_id)`) : 'null::text')
+  const placed = (name: string, f: Field | null) => (f?.kind === 'link' ? named(name, f) : `any_value(${name}_order)`)
   const amount = measured ? `trim_scale(${total.op === 'avg' ? 'round(avg(v), 2)' : `${total.op}(v)`})::text` : 'null'
   // 有自己順序的欄位照順序排，其他的由大到小；空白的放最後。
   const ordered = dated || ['select', 'number', 'checkbox'].includes(by.kind)
   const { rows } = await db.query<any[]>({
     text: `
       with found as materialized (
-        select ${part('k', by, key)}, ${split ? part('s', split, groupKey(cat, table, split)) : 'null::text as s, null::text as s_label, null::text as s_order'},
+        select ${part('k', by, key)}, ${split ? part('s', split, groupKey(cat, table, split)) : 'null::text as s, null::text as s_id, null::text as s_order'},
                ${measured ? `(${valueExpr(cat, table, measured)})::numeric` : 'null::numeric'} as v ${from}
       ), keys as (
-        select k, any_value(k_label) as label, any_value(k_order) as o, count(*) as n, ${measured ? `${total.op}(v)` : 'count(*)'} as size from found group by k
+        select k, ${named('k', by)} as label, ${placed('k', by)} as o, count(*) as n, ${measured ? `${total.op}(v)` : 'count(*)'} as size from found group by k
       ), top as (
         select *, row_number() over (order by k is null, ${ordered ? 'o nulls last, ' : 'size desc nulls last, '}k ${dated ? 'desc' : ''}) as i, count(*) over () as groups, sum(n) over () as total from keys
       ), splits as (
-        select s, any_value(s_label) as label, row_number() over (order by s is null, any_value(s_order) nulls last, s) as i from found group by s
+        select s, ${named('s', split)} as label, row_number() over (order by s is null, ${placed('s', split)} nulls last, s) as i from found group by s
+      ), cells as (
+        select k, s, count(*)::int as n, ${amount} as amount from found group by k, s
       )
-      select t.i::int, t.k, t.label, t.groups::int, t.total::int, s.i::int, s.s, s.label, count(*)::int, ${amount}
-        from found f join top t on t.k is not distinct from f.k join splits s on s.s is not distinct from f.s
-       where t.i <= ${MAX_KEYS} group by t.i, t.k, t.label, t.groups, t.total, s.i, s.s, s.label order by t.i, s.i`,
+      select t.i::int, t.k, t.label, t.groups::int, t.total::int, s.i::int, s.s, s.label, c.n, c.amount
+        from cells c join top t on t.k is not distinct from c.k join splits s on s.s is not distinct from c.s
+       where t.i <= ${MAX_KEYS} order by t.i, s.i`,
     values: params.values, rowMode: 'array',
   })
   const keys: (ChartKey & { i: number })[] = [], splits: (ChartKey & { i: number })[] = []

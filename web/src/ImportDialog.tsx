@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
-import { fieldNames, guessKinds } from '../../shared/csv.ts'
+import { fieldNames, kindsForNew } from '../../shared/csv.ts'
 import { explainColumn, tidy, tidyValues, type TidyOptions } from '../../shared/tidy.ts'
 import { canMatch, type EditableKind, type ImportResult, type Member, type Table } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
 import { useApi } from './api.ts'
+import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
@@ -51,6 +52,9 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const writableIn = (t: Table | null) => t?.fields.filter((f) => !f.readonly) ?? []
   const writable = writableIn(table)
   const twin = table ? undefined : tables.find((t) => t.name === name.trim() && t.can.insert)
+  // 每月一份的檔案名稱會變，欄位不變。
+  const alike = table || twin || !file || file.header.length < 2 ? undefined
+    : tables.find((t) => t.can.insert && file.header.every((h) => writableIn(t).some((f) => f.name === h.trim())))
 
   const reread = (data: SheetData, next: TidyOptions, to = table) => {
     const { header, rows } = readSheet(data, next)
@@ -59,7 +63,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
     setMatch('')
     setTargets(to
       ? header.map((h, i) => (writableIn(to).some((w) => w.name === h) && header.indexOf(h) === i ? h : SKIP))
-      : guessKinds(header, rows))
+      : kindsForNew(header, rows))
   }
   const show = ({ name: fileName, sheets }: Source, index: number, data: SheetData) => {
     if (data.rows.length < 2) throw new Error(`「${sheets[index]!.name}」裡沒有資料。`)
@@ -78,15 +82,16 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   }, () => {})
   const turn = useAction(async (index: number) => show(source!, index, await source!.sheets[index]!.read()), () => {})
 
-  const send = (check: boolean, by = match) => {
+  const [addNames, setAddNames] = useState(true)
+  const send = (check: boolean, by = match, names = addNames) => {
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
     const rows = file!.rows.map((r) => kept.map((i) => r[i]!))
     const shared = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
-      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), ...shared })
+      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...shared })
       : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...shared })
   }
-  const check = useAction(async (by: string) => { setMatch(by); setChecked(null); setChecked(await send(true, by)) }, () => {})
+  const check = useAction(async (by: string, names: boolean = addNames) => { setMatch(by); setChecked(null); setChecked(await send(true, by, names)) }, () => {})
   const commit = useAction(async () => onDone(await send(false)), onClose)
   const error = open.error || turn.error || check.error || commit.error
   const busy = turn.busy || check.busy || commit.busy
@@ -117,6 +122,12 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
               <div className="notice warn" role="status">
                 <strong>已經有「{twin.name}」這張表格。</strong>要把檔案的內容放進去，或更新裡面的資料嗎？不要的話，請換一個名稱。
                 <div className="inline"><button type="button" className="primary" onClick={() => { setTable(twin); reread(sheet!.data, options, twin) }}>放進「{twin.name}」</button></div>
+              </div>
+            )}
+            {alike && (
+              <div className="notice" role="status">
+                <strong>這個檔案的欄位和「{alike.name}」一樣。</strong>要加進那張表嗎？直接按「檢查」會另外開一張新的表。
+                <div className="inline"><button type="button" onClick={() => { setTable(alike); reread(sheet!.data, options, alike) }}>放進「{alike.name}」</button></div>
               </div>
             )}
             {file.parts.length > 1 && (
@@ -189,6 +200,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                 </ul>
               </div>
             )}
+            {checked?.newNames && <NewNamesNote list={checked.newNames} add={addNames} onAdd={(add) => { setAddNames(add); check.run(match, add) }} />}
             {checked && (checked.blanked > 0 ? (
               <div className="notice warn" role="status">
                 <strong>有 {checked.blanked.toLocaleString()} 格不符合欄位類型</strong>，匯入後會變成空白，例如：

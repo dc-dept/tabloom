@@ -18,7 +18,7 @@ const ON_SCREEN = 8, ON_PAPER = 200
 /** 這張表新增報告時先放什麼：有幾筆、需要注意的，以及已經畫好的圖。 */
 export const starterTiles = (table: Table, sum?: Tile['total'], day?: Field): Tile[] => [
   ...(sum && day ? [{ table: table.name, total: sum, during: { field: day.name, value: '這個月' } }] : []),
-  { table: table.name },
+  ...(sum && day ? [] : [{ table: table.name }]),
   ...(sum ? [{ table: table.name, total: sum }] : []),
   ...table.views.filter((v) => v.config.remind).map((v) => ({ table: table.name, view: v.id })),
   ...table.views.filter((v) => v.kind === 'chart').map((v) => ({ table: table.name, view: v.id })),
@@ -29,7 +29,7 @@ export const starterTiles = (table: Table, sum?: Tile['total'], day?: Field): Ti
 export const withChart = (tiles: Tile[], chart: Tile) => { const i = tiles.findIndex((t) => t.list); return tiles.toSpliced(i < 0 ? tiles.length : i, 0, chart) }
 
 /** 把數字、圖和清單放在同一頁；可以放別張表的。 */
-export function Overview({ name, table, tables, query, onConfig, onVisit, onNewChart }: LayoutProps) {
+export function Overview({ name, table, tables, query, onConfig, onVisit, onNewChart, onNewList }: LayoutProps) {
   const saved = query.config.tiles ?? []
   // 看不到的表格、已經刪掉的檢視就略過，但保留設定。
   const tiles = saved.flatMap((tile, i) => {
@@ -103,7 +103,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
       {(
         <div className="chart-tools">
           {editable && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
-          <button onClick={print}>列印或存成 PDF</button>
+          <button onClick={() => { setAdding(false); print() }}>列印或存成 PDF</button>
           {editable && tiles.length > 1 && <span className="hint mouse-only">拖曳可以換位置。</span>}
         </div>
       )}
@@ -118,7 +118,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
     {editable && adding && (
       <aside className="tile-picker" aria-label="放進數字、圖或清單">
         <header><h2>要放什麼？</h2><button onClick={() => setAdding(false)}>放好了</button></header>
-        <Picker table={table} tables={tables} tiles={saved} onToggle={add} onNewChart={onNewChart!} />
+        <Picker table={table} tables={tables} tiles={saved} onToggle={add} onNewChart={onNewChart!} onNewList={onNewList!} />
       </aside>
     )}
     </>
@@ -298,7 +298,7 @@ function Before({ table, config, totals, day, before, period, now, amount, text 
   return <span className="before">{diff === 0 ? `和${before}一樣` : `比${before}${diff > 0 ? '多' : '少'} ${text(Math.abs(diff))}`}{diff !== 0 && <span className="hint">（{before} {text(old)}）</span>}</span>
 }
 
-function Picker({ table, tables, tiles, onToggle, onNewChart }: { table: Table; tables: Table[]; tiles: Tile[]; onToggle: (tiles: Tile[]) => void; onNewChart: () => void }) {
+function Picker({ table, tables, tiles, onToggle, onNewChart, onNewList }: { onNewList: NonNullable<LayoutProps['onNewList']>; table: Table; tables: Table[]; tiles: Tile[]; onToggle: (tiles: Tile[]) => void; onNewChart: () => void }) {
   const [of, setOf] = useState(table.name)
   const [total, setTotal] = useState<Tile['total']>()
   const chosen = tables.find((t) => t.name === of) ?? table
@@ -311,6 +311,8 @@ function Picker({ table, tables, tiles, onToggle, onNewChart }: { table: Table; 
   const views = (kind: string) => sorted.flatMap((t) => t.views.filter((v) => v.kind === kind).map((v) => [t, v] as const))
   const charts = views('chart').map(([t, v]) => box(t, v)), saved = views('grid')
   const days = dates(chosen)
+  const parts = sorted.flatMap((t) => t.fields.filter((f) => f.kind === 'select' && f.options?.length).map((f) => ({ t, f })))
+  const [part, setPart] = useState(''), [busy, setBusy] = useState(false)
   // 選項的值是「哪段時間:哪個日期欄位」。
   const [when, setWhen] = useState('')
   const [period, ...rest] = when.split(':')
@@ -333,6 +335,22 @@ function Picker({ table, tables, tiles, onToggle, onNewChart }: { table: Table; 
       </div>
       {saved.length > 0 && saved.map(([t, v]) => box(t, v))}
       <strong>一份清單</strong>
+      {parts.length > 0 && (
+        <div className="tile-new">
+          <select aria-label="只列哪一種" value={part} onChange={(e) => setPart(e.target.value)}>
+            <option value="">只列某一種，例如還沒完成的</option>
+            {parts.map(({ t, f }) => <optgroup key={`${t.name}/${f.name}`} label={`${t.name}的「${f.name}」`}>
+              {f.options!.map((o) => <option key={o} value={JSON.stringify([t.name, f.name, 'is', o])}>{f.name}是「{o}」</option>)}
+              {f.options!.length > 2 && f.options!.map((o) => <option key={o} value={JSON.stringify([t.name, f.name, 'isNot', o])}>{f.name}不是「{o}」</option>)}
+            </optgroup>)}
+          </select>
+          <button disabled={!part || busy} onClick={() => {
+            const [into, field, op, value] = JSON.parse(part) as [string, string, 'is' | 'isNot', string]
+            setBusy(true)
+            void onNewList(into, `${field}${op === 'is' ? '是' : '不是'}${value}`, { field, op, value }).finally(() => { setBusy(false); setPart('') })
+          }}>放進來</button>
+        </div>
+      )}
       <div className="tile-lists">
         {saved.map(([t, v]) => box(t, v, true))}
         {sorted.map((t) => box(t, undefined, true))}

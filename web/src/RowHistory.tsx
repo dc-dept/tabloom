@@ -6,7 +6,7 @@ import { display } from './format.ts'
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 const ACTION: Record<HistoryEntry['action'], string> = { insert: '新增了這筆', update: '', delete: '刪除了這筆', restore: '救回了這筆' }
 
-function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
+export function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
   if (field.kind === 'checkbox') return v === true ? '已勾選' : '未勾選'
   const label = v === null ? null : field.via ? splitMulti(v).map((id) => labels[id] ?? '').join('\n') : labels[String(v)] ?? null
   return display(field, { id: null, values: { [field.name]: v }, labels: { [field.name]: label } }) || '空白'

@@ -19,11 +19,14 @@ export const launch = () => chromium.launch({
 })
 
 /** 全新的 tabloom：一位剛登入的使用者與示範資料庫。 */
+/** 送到 Teams 的訊息；測試時不會真的送出。 */
+export const sent: string[] = []
+
 export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppOptions, 'oidc'> = {}) {
   const pool = createPool({ connectionString: URL_ })
   await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
   const url = `http://${HOST}:${port || 3000}`
-  const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url, oidc })
+  const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
   const { token } = await auth.acceptInvite(await auth.invite('me@example.com', true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
@@ -52,6 +55,7 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     return (await auth.acceptInvite(res.json().token, 'ux-password-2')).token
   }
 
+  // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
   const contexts: BrowserContext[] = []
   const open = async (browser: Browser, { as, phone, first }: { as?: 'view' | 'edit'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
     const session = as ? await addMember(as) : token

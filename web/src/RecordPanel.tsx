@@ -28,6 +28,8 @@ interface Props {
   onRevert: (values: Record<string, CellValue>, done: string) => void
   /** 從這一筆新增了別張表的資料，統計的數字要重算。 */
   onRelated?: (text: string) => void
+  /** 正在處理誰的回覆；改的時候要看得到他說了什麼。 */
+  reply?: string
 }
 
 /** 挑好的每一筆的編號與名稱。 */
@@ -35,7 +37,7 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, showHistory, link, onRevert, onRelated }: Props) {
+export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, showHistory, link, onRevert, onRelated, reply }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>(preset ?? {})
   const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
@@ -87,6 +89,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
         <h2 className="ellipsis">{row ? rowTitle(table.labelField, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
       </header>
+      {reply !== undefined && <p className="notice" role="note">{reply}</p>}
       {row?.id && table.primaryKey && (
         <p className="panel-tools">
           {OPS[table.fields.find((f) => f.name === table.primaryKey)!.kind].includes('is') && (
@@ -115,8 +118,9 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
                 : <ValueInput id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
-                      setDraft({ ...draft, [f.name]: v })
-                      if (f.linkTable) setLabels({ ...labels, [f.name]: label ?? null })
+                      // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
+                      setDraft((now) => ({ ...now, [f.name]: v }))
+                      if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
               {f.linkTable && !isBorrowed(f) && row && !(f.name in draft) && row.values[f.name] && tables.some((t) => t.name === f.linkTable && t.primaryKey) && (
                 <span className="jump">打開{linkedOf(f, row).map(([to, name]) => <a key={to} href={linkTo(db, f.linkTable!, to)} {...jump}>「{name}」</a>)}</span>
