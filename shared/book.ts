@@ -1,6 +1,8 @@
 // 打開使用者選的檔案：Excel 或 CSV，回傳每一張工作表。前後端都能用。
 import { parseCsvLines } from './csv.ts'
 import { tidy, type Grid, type Note } from './tidy.ts'
+import { openExcelXml, openHtml } from './webpage.ts'
+import { openXls } from './xls.ts'
 import { isOldExcel, isZip, openXlsx, type Sheet, type SheetData } from './xlsx.ts'
 
 /** 去掉空白的列與欄，記得原本的位置。 */
@@ -26,23 +28,32 @@ function decode(bytes: Uint8Array<ArrayBuffer>) {
 
 export async function openBook(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<Sheet[]> {
   if (isZip(bytes)) return openXlsx(bytes)
-  const text = isOldExcel(bytes) ? '' : decode(bytes)
-  // 有些系統下載的 .xls 其實是網頁。
-  if (isOldExcel(bytes) || /^\uFEFF?\s*<(!doctype|html|\?xml|table)/i.test(text)) {
-    throw new Error('這是舊版的 Excel 檔，或設了開啟密碼。請在 Excel 打開，取消密碼並另存成「Excel 活頁簿 (.xlsx)」，再匯入一次。')
-  }
+  if (isOldExcel(bytes)) return openXls(bytes)
+  const text = decode(bytes)
+  // 有些系統下載的 .xls 其實是網頁，或是 Excel 2003 的 XML。
+  if (/^\uFEFF?\s*<\?xml[\s\S]{0,2000}urn:schemas-microsoft-com:office:spreadsheet/i.test(text)) return openExcelXml(text)
+  if (/^\uFEFF?\s*<(!doctype|!--|html|\?xml|head|meta|table|style|div)\b/i.test(text)) return openHtml(text, name)
   return [{ name, read: async () => ({ ...toGrid(parseCsvLines(text)), uncalculated: 0 }) }]
 }
 
 /** 第一張像表格的工作表；只有一欄的常是說明，藏起來的常是舊資料，沒有別張時才用。 */
 export async function firstSheet(sheets: Sheet[]): Promise<{ index: number; data: SheetData }> {
+  let cover: { index: number; data: SheetData; cells: number } | null = null
   let spare: { index: number; data: SheetData } | null = null
   for (const [index, sheet] of sheets.entries()) {
     const data = await sheet.read()
     if (data.rows.length < 2) continue
-    if (data.rows[0]!.length > 1 && !sheet.hidden && tidy(data).rows.length) return { index, data }
+    if (data.rows[0]!.length > 1 && !sheet.hidden && tidy(data).rows.length) {
+      const cells = data.rows.flat().filter(Boolean).length
+      // 兩欄的封面（期間、製表人）後面有大得多的工作表時，用後面那一張。
+      if (cover && cells < cover.cells * 4) continue
+      if (cover || data.rows[0]!.length > 2 || sheets.slice(index + 1).every((s) => s.hidden)) return { index, data }
+      cover = { index, data, cells }
+      continue
+    }
     if (!spare || sheets[spare.index]!.hidden && !sheet.hidden) spare = { index, data }
   }
+  if (cover) return { index: cover.index, data: cover.data }
   if (!spare) throw new Error('檔案裡沒有資料。要有一列欄位名稱，資料從下一列開始。')
   return spare
 }
