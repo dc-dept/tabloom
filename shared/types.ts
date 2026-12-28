@@ -400,7 +400,7 @@ export interface AskCalc {
   /** 先乘上這個欄位再算，例如「庫存 × 售價」；有 link 時是連結對象的欄位。 */
   times?: { field: string; link?: string }
   /** 每一種各多少。 */
-  by?: { field: string; link?: string; every?: Every }
+  by?: { field: string; link?: string; every?: Every | 'quarter' }
   /** 只要最多或最少的幾組。 */
   top?: { desc: boolean; n: number }
 }

@@ -350,14 +350,14 @@ async function listGroups(db: Db, cat: Catalog, table: Table, q: RowQuery, viewe
 }
 
 /** 圖表分組的依據；日期換成那一段時間的第一天。 */
-export function chartKey(cat: Catalog, table: Table, f: Field, every: Every | undefined, params: Params, viewer: Viewer) {
+export function chartKey(cat: Catalog, table: Table, f: Field, every: Every | 'quarter' | undefined, params: Params, viewer: Viewer) {
   if (!canChart(f.kind)) throw new UserError(`「${f.name}」不能用來分組。`)
   if (f.kind !== 'date' && f.kind !== 'datetime') return groupKey(cat, table, f)
   const col = valueExpr(cat, table, f)
   const day = f.kind === 'date' ? `${col}::timestamp` : `${col} at time zone ${params.add(viewer.clock?.timeZone ?? 'UTC')}`
   return `date_trunc('${every && EVERY.has(every) ? every : 'day'}', ${day})::date::text`
 }
-const EVERY = new Set<Every>(['day', 'week', 'month', 'year'])
+const EVERY = new Set<Every | 'quarter'>(['day', 'week', 'month', 'quarter', 'year'])
 /** 一張圖最多幾組；再多也看不清楚。 */
 const MAX_KEYS = 200
 

@@ -137,7 +137,7 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     if (!op || (op !== 'count' && !field) || (by && !group)) unsure.push('要算的內容')
     else {
       const top = calc.top as Raw | null | undefined
-      const every = (['day', 'week', 'month', 'year'] as const).find((e) => e === by?.every)
+      const every = (['day', 'week', 'month', 'quarter', 'year'] as const).find((e) => e === by?.every)
       plan.calc = { op, ...(op !== 'count' && { field: field!.name }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && { top: { desc: top.desc !== false, n: count(top.n) } }) }
     }
   }

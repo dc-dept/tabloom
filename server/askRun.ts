@@ -104,15 +104,16 @@ async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc
     : f.kind === 'link' ? textExpr(cat, table, f) : groupKey(cat, table, f)
   const { rows } = await db.query<{ label: string | null; value: string | null; count: number }>(
     `select ${key} as label, ${value} as value, count(*)::int as count from ${cat.ref(table)} r ${f.kind === 'multi' ? `cross join lateral unnest(${valueExpr(cat, table, f)}::text[]) u(v)` : ''} where ${where} group by 1 limit 5000`, params.values)
+  const named = (label: string | null) => (f.kind === 'checkbox' ? (label === 'true' ? '是' : '否') : !label || !dated ? label : by.every === 'quarter' ? `${label.slice(0, 4)} 第 ${Math.ceil(Number(label.slice(5, 7)) / 3)} 季` : label.slice(0, by.every === 'year' ? 4 : by.every === 'day' || by.every === 'week' ? 10 : 7))
   const size = (r: { value: string | null }) => (r.value === null ? -Infinity : Number(r.value))
   if (top) {
     const sorted = rows.filter((r) => r.label !== null && r.value !== null).sort((a, b) => (top.desc ? size(b) - size(a) : size(a) - size(b)))
     const last = sorted[Math.min(top.n, sorted.length) - 1]
-    return last ? sorted.filter((r) => (top.desc ? size(r) >= size(last) : size(r) <= size(last))) : []
+    return last ? sorted.filter((r) => (top.desc ? size(r) >= size(last) : size(r) <= size(last))).map((r) => ({ ...r, label: named(r.label) })) : []
   }
   const place = (r: { label: string | null }) => (r.label === null ? Infinity : f.options ? f.options.indexOf(r.label) : 0)
   rows.sort((a, b) => place(a) - place(b) || (dated ? (a.label! < b.label! ? -1 : 1) : size(b) - size(a)))
-  return rows.slice(0, MAX_GROUPS).map((r) => ({ ...r, label: f.kind === 'checkbox' ? (r.label === 'true' ? '是' : '否') : r.label && dated ? r.label.slice(0, by.every === 'year' ? 4 : by.every === 'day' || by.every === 'week' ? 10 : 7) : r.label }))
+  return rows.slice(0, MAX_GROUPS).map((r) => ({ ...r, label: named(r.label) }))
 }
 
 export type Result = Pick<Answer, 'rows' | 'total' | 'value' | 'groups' | 'sides' | 'near'>
