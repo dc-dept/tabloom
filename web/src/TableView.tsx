@@ -358,6 +358,7 @@ export function TableView({ db, table, view, tables, reload, onPasteData }: { db
           <AddOption value={table.can.alter ? addOption : null}>
             <Grid table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={[group, subgroup].flatMap((name) => table.fields.find((f) => f.name === name) ?? [])} onToggleGroup={toggleGroup}
+              due={new Set(config.filters.filter((f) => f.op === 'within').map((f) => f.field))}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
