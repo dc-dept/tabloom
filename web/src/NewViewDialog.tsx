@@ -73,7 +73,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
     await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }),
-      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'overview' && { tiles: [drawn, second].reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id }) : all), tiles) }) })).id, name.trim())
+      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'overview' && { tiles: [drawn, second].reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn && { wide: true }) }) : all), tiles) }) })).id, name.trim())
   }, onClose)
 
   return (

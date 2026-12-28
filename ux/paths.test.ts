@@ -1415,7 +1415,7 @@ test('貼上整份新名單時，列出名單上沒有的人，勾選就一起�
     await page.getByText('2 筆不在這份名單上').click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-absent.png` })
     await page.getByRole('button', { name: '新增 3 筆、修改 4 筆、刪除 2 筆' }).click()
-    await page.getByText('新增了 3 筆，修改了 4 筆，刪除了 2 筆').waitFor()
+    await page.getByText('新增了 3 筆，修改了 4 筆（「部門」4 筆），刪除了 2 筆').waitFor()
     expect(await count()).toBe(41)
     await page.locator('.toast').getByText('復原').click()
     await expect.poll(count).toBe(40)

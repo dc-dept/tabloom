@@ -286,7 +286,7 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
     if (extra.some((l) => l.length)) await reload()
     const removed = drop && gone.length ? await api.change(table.name, { remove: gone.map((r) => r.id!) }) : null
     const undo = removed?.undo ? { ...result.undo, restore: removed.undo.restore } : result.undo
-    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆`,
+    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('、')}）` : ''}`,
       removed && `刪除了 ${gone.length.toLocaleString()} 筆`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`].filter(Boolean).join('，'))
     await onDone(table.name, false)
   }, () => {})
