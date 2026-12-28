@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CellValue, Field } from '../../shared/types.ts'
-import { api } from './api.ts'
+import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { isComposing } from './ui.tsx'
 
@@ -47,6 +47,7 @@ function LinkInput({ id, table, value, label, autoFocus, onChange }: {
   id?: string; table: string; value: string; label: string | null; autoFocus?: boolean
   onChange: (value: CellValue, label?: string | null) => void
 }) {
+  const api = useApi()
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
@@ -63,7 +64,7 @@ function LinkInput({ id, table, value, label, autoFocus, onChange }: {
         (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     }, search ? 150 : 0)
     return () => { clearTimeout(timer); abort.abort() }
-  }, [open, search, table])
+  }, [api, open, search, table])
 
   const pick = (choice: { id: string; label: string | null } | null) => {
     setOpen(false)

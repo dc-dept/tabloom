@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Backlink, CellValue, Row, Table } from '../../shared/types.ts'
-import { api } from './api.ts'
+import { useApi } from './api.ts'
 import { display, KIND_ICON, rowTitle } from './format.ts'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -14,18 +14,19 @@ interface Props {
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
 export function RecordPanel({ table, row, onClose, onChanged }: Props) {
+  const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>({})
   const [labels, setLabels] = useState<Record<string, string | null>>({})
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const canEdit = table.primaryKey !== null
+  const canEdit = row ? table.can.update : table.can.insert
   const dirty = Object.keys(draft).length > 0
 
   useEffect(() => {
-    if (row?.id) api.backlinks(table.name, row.id).then(setBacklinks, (e: Error) => setError(e.message))
-  }, [table.name, row?.id])
+    if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then(setBacklinks, (e: Error) => setError(e.message))
+  }, [api, table.name, row?.id])
 
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
@@ -72,7 +73,7 @@ export function RecordPanel({ table, row, onClose, onChanged }: Props) {
           </div>
         ))}
       </form>
-      {canEdit && (
+      {(canEdit || (row && table.can.delete)) && (
         <footer>
           {error && <p className="error" role="alert">{error}</p>}
           {confirming ? (
@@ -83,8 +84,8 @@ export function RecordPanel({ table, row, onClose, onChanged }: Props) {
             </div>
           ) : (
             <div className="actions">
-              {row && <button className="danger quiet" onClick={() => setConfirming(true)}>刪除這筆</button>}
-              <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{row ? '儲存' : '新增'}</button>
+              {row && table.can.delete && <button className="danger quiet" onClick={() => setConfirming(true)}>刪除這筆</button>}
+              {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{row ? '儲存' : '新增'}</button>}
             </div>
           )}
         </footer>

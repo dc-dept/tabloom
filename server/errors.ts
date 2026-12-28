@@ -28,6 +28,25 @@ export function explainPgError(e: unknown): UserError | null {
     case '2BP01': return new UserError('資料庫裡還有其他物件依賴它，無法刪除。', 409)
     case '0A000': return new UserError(`PostgreSQL 不允許這個變更：${e.message}`, 409)
     case '42501': return new UserError('目前的資料庫帳號沒有權限執行這個動作。', 403)
+    case '57014': return new UserError('查詢花太久時間，已經停止。請縮小篩選範圍再試。', 503)
     default: return null
   }
+}
+
+/** 連不上使用者的資料庫時，說明原因；和連線無關的錯誤回傳 null。 */
+export function explainConnectError(e: unknown): UserError | null {
+  if (!(e instanceof Error) || e instanceof UserError) return null
+  const code = 'code' in e && typeof e.code === 'string' ? e.code : ''
+  if (code === '28P01' || code === '28000') return new UserError('資料庫拒絕登入，請確認帳號、密碼與連線設定。', 409)
+  if (code === '3D000') return new UserError('伺服器上沒有這個名稱的資料庫。', 409)
+  if (code === '53300') return new UserError('資料庫的連線數已滿，請稍後再試。', 503)
+  if (code.startsWith('08') || code.startsWith('57P')) return new UserError('和資料庫的連線中斷，請稍後再試。', 503)
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return new UserError('找不到這個主機，請確認位址。', 409)
+  if (['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT', 'ECONNRESET'].includes(code)) {
+    return new UserError('連不上資料庫主機，請確認位址、連接埠與網路。', 409)
+  }
+  if (/timeout expired|Connection terminated/i.test(e.message)) return new UserError('連線到資料庫逾時，請確認位址與網路。', 409)
+  if (/does not support SSL/i.test(e.message)) return new UserError('這個資料庫不支援加密連線，請確認加密設定。', 409)
+  if (/CERT|SELF_SIGNED|UNABLE_TO_/.test(code)) return new UserError('無法驗證資料庫的憑證，請確認加密設定。', 409)
+  return null
 }

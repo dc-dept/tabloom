@@ -28,7 +28,7 @@ export function Grid({ table, fields, rows, offset, onSave, onOpen, onAddRow, on
   const grid = useRef<HTMLDivElement>(null)
   // finish() 移走焦點時會觸發輸入框的 blur，這時不能再存一次（按 Esc 時更不能存）。
   const finishing = useRef(false)
-  const canEdit = table.primaryKey !== null
+  const canEdit = table.can.update
 
   // 資料或欄位變少時，選取範圍跟著收回來。
   const pos = sel && rows.length && fields.length
@@ -109,13 +109,13 @@ export function Grid({ table, fields, rows, offset, onSave, onOpen, onAddRow, on
             <th className="rownum" aria-label="列號" />
             {fields.map((f) => (
               <th key={f.name}>
-                <button onClick={() => onEditField(f)} title={`${KIND_LABEL[f.kind]}（${f.pgType}）`}>
+                <button disabled={!table.can.alter} onClick={() => onEditField(f)} title={`${KIND_LABEL[f.kind]}（${f.pgType}）`}>
                   <span className="kind" data-kind={f.kind} aria-hidden>{KIND_ICON[f.kind]}</span>
                   <span className="ellipsis">{f.name}</span>
                 </button>
               </th>
             ))}
-            <th className="add"><button onClick={onAddField} aria-label="新增欄位" title="新增欄位">＋</button></th>
+            <th className="add">{table.can.alter && <button onClick={onAddField} aria-label="新增欄位" title="新增欄位">＋</button>}</th>
           </tr>
         </thead>
         <tbody>
@@ -163,7 +163,7 @@ export function Grid({ table, fields, rows, offset, onSave, onOpen, onAddRow, on
           ))}
         </tbody>
       </table>
-      {canEdit && <button className="add-row" onClick={onAddRow}>＋ 新增一筆</button>}
+      {table.can.insert && <button className="add-row" onClick={onAddRow}>＋ 新增一筆</button>}
     </div>
   )
 }

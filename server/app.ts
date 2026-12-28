@@ -1,17 +1,23 @@
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import Fastify, { type FastifyInstance } from 'fastify'
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import type { CellValue, EditableKind, ViewConfig } from '../shared/types.ts'
-import { Catalog, ensureMeta } from './catalog.ts'
-import { transaction, type Db } from './db.ts'
-import { explainPgError, UserError } from './errors.ts'
+import type { CellValue, DatabaseContents, EditableKind, Me, User, ViewConfig } from '../shared/types.ts'
+import { Auth } from './auth.ts'
+import { Catalog } from './catalog.ts'
+import { Databases, type Credentials, type Target } from './databases.ts'
+import { transaction } from './db.ts'
+import { explainConnectError, explainPgError, UserError } from './errors.ts'
+import { Meta } from './meta.ts'
 import * as rows from './rows.ts'
 import * as schemaOps from './schema.ts'
+import { ensureSettings } from './settings.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
 const name = { type: 'string', maxLength: 200 } as const
+const secretText = { type: 'string', minLength: 1, maxLength: 1000 } as const
+const id = { type: 'string', pattern: '^[0-9]{1,18}$' } as const
 const object = (properties: Record<string, unknown>, required: string[] = []) =>
   ({ type: 'object', properties, required, additionalProperties: false }) as const
 const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxItems }) as const
@@ -27,36 +33,64 @@ const rowValues = {
   required: ['values'],
 } as const
 
-interface TableParams { table: string }
+interface DatabaseParams { db: string }
+interface TableParams extends DatabaseParams { table: string }
 interface FieldParams extends TableParams { field: string }
 interface RowParams extends TableParams { id: string }
 
+const COOKIE = 'tabloom_session'
+
+declare module 'fastify' {
+  interface FastifyRequest { me: Me | null }
+}
+
 export interface AppOptions {
+  /** tabloom 自己的設定資料庫。 */
   pool: pg.Pool
-  schema: string
-  /** 允許的 Host 標頭；沒有登入機制時，用來擋下惡意網頁透過 DNS 指到本機的請求。 */
-  allowedHosts?: string[]
+  /** 用來加密使用者的資料庫密碼。 */
+  secret: string
+  /** 使用者看到的網址，例如 https://tabloom.example.com。 */
+  url: string
+  /** 允許連線的資料庫主機；以 . 開頭表示整個網域。null 表示不限制。 */
+  databaseHosts?: string[] | null
   logger?: boolean
 }
 
-export async function createApp({ pool, schema, allowedHosts, logger = false }: AppOptions): Promise<FastifyInstance> {
-  const { rows: [server] } = await pool.query<{ version: number; found: boolean }>(
-    `select current_setting('server_version_num')::int as version, to_regnamespace(quote_ident($1)) is not null as found`, [schema])
-  if (server!.version < 160000) throw new Error('tabloom 需要 PostgreSQL 16 以上。')
-  if (!server!.found) throw new Error(`資料庫裡沒有「${schema}」這個 schema。`)
-  await ensureMeta(pool)
+export async function createApp({ pool, secret, url, databaseHosts = null, logger = false }: AppOptions) {
+  if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
+  await ensureSettings(pool)
+  const auth = new Auth(pool)
+  const databases = new Databases(pool, secret, databaseHosts)
+  const { hostname: publicHost, protocol } = new URL(url)
+  const secure = protocol === 'https:'
 
   // 不自動轉型，否則空字串或數字會在驗證時被悄悄改成別的值。
   const app = Fastify({ logger, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
-  if (allowedHosts) {
-    app.addHook('onRequest', async (req) => {
-      if (!allowedHosts.includes(req.hostname)) throw new UserError('不允許的主機名稱。', 403)
-    })
-  }
+  app.decorateRequest('me', null)
+  app.addHook('onClose', () => databases.close())
+
+  const sessionToken = (req: FastifyRequest) =>
+    req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1)
+
+  const setCookie = (reply: FastifyReply, value: string, maxAge: number) =>
+    reply.header('set-cookie', `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`)
+
+  app.addHook('onRequest', async (req) => {
+    if (req.hostname !== publicHost) throw new UserError('不允許的主機名稱。', 403)
+    // 別的網站不能借用使用者的登入狀態送出修改。
+    const { origin, host } = req.headers
+    if (origin && !['GET', 'HEAD'].includes(req.method) && (!URL.canParse(origin) || new URL(origin).host !== host)) {
+      throw new UserError('不允許從其他網站送出的請求。', 403)
+    }
+    if (!req.routeOptions.url?.startsWith('/api/')) return
+    const token = sessionToken(req)
+    if (token) req.me = await auth.user(token)
+    if (!req.me && !(req.routeOptions.config as { public?: boolean }).public) throw new UserError('請先登入。', 401)
+  })
 
   app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
-    const known = error instanceof UserError ? error : explainPgError(error)
+    const known = error instanceof UserError ? error : explainConnectError(error) ?? explainPgError(error)
     if (known) return reply.code(known.status).send({ error: known.message })
     if (error.statusCode && error.statusCode < 500) return reply.code(error.statusCode).send({ error: `請求格式不正確：${error.message}` })
     req.log.error(error)
@@ -64,45 +98,150 @@ export async function createApp({ pool, schema, allowedHosts, logger = false }: 
     return reply.code(500).send({ error: '伺服器發生錯誤，請稍後再試。' })
   })
 
-  const load = (db: Db = pool) => Catalog.load(db, schema)
-  /** 結構變更都在一個交易裡，失敗時表格與設定一起還原。 */
-  const change = <T>(run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) =>
-    transaction(pool, async (tx) => run(tx, await load(tx)))
+  // ---- 登入與帳號 ----
 
-  app.get('/api/tables', async () => (await load()).tables)
+  const open = { public: true }
+  const signIn = (reply: FastifyReply, session: { token: string; maxAge: number }) => {
+    setCookie(reply, session.token, session.maxAge)
+    return auth.user(session.token)
+  }
+  const adminOnly = async (req: FastifyRequest) => { if (!req.me!.admin) throw new UserError('只有管理員可以執行這個動作。', 403) }
 
-  app.post<{ Body: { name: string } }>('/api/tables', { schema: { body: object({ name }, ['name']) } },
-    (req) => change(async (tx, cat) => ({ name: await schemaOps.createTable(tx, cat, req.body.name) })))
+  app.get('/api/me', { config: open }, async (req) => ({ me: req.me }))
 
-  app.patch<{ Params: TableParams; Body: { name: string } }>('/api/tables/:table', { schema: { body: object({ name }, ['name']) } },
-    (req) => change(async (tx, cat) => ({ name: await schemaOps.renameTable(tx, cat, cat.table(req.params.table), req.body.name) })))
+  app.post<{ Body: { email: string; password: string } }>('/api/login',
+    { config: open, schema: { body: object({ email: name, password: secretText }, ['email', 'password']) } },
+    async (req, reply) => ({ me: await signIn(reply, await auth.login(req.body.email, req.body.password, req.ip)) }))
 
-  app.delete<{ Params: TableParams }>('/api/tables/:table',
-    (req) => change(async (tx, cat) => { await schemaOps.dropTable(tx, cat, cat.table(req.params.table)); return {} }))
+  app.post('/api/logout', async (req, reply) => {
+    await auth.logout(sessionToken(req)!)
+    setCookie(reply, '', 0)
+    return {}
+  })
+
+  // 邀請碼放在內容而不是網址裡，才不會留在伺服器紀錄。
+  app.post<{ Body: { token: string } }>('/api/invite/check', { config: open, schema: { body: object({ token: name }, ['token']) } },
+    async (req) => ({ email: await auth.inviteEmail(req.body.token) }))
+
+  app.post<{ Body: { token: string; password: string } }>('/api/invite/accept',
+    { config: open, schema: { body: object({ token: name, password: secretText }, ['token', 'password']) } },
+    async (req, reply) => ({ me: await signIn(reply, await auth.acceptInvite(req.body.token, req.body.password)) }))
+
+  app.get('/api/users', { preHandler: adminOnly }, async () =>
+    (await pool.query<User>('select id::text, email, admin, active from tabloom.users order by email')).rows)
+
+  app.post<{ Body: { email: string; admin: boolean } }>('/api/users/invite',
+    { preHandler: adminOnly, schema: { body: object({ email: name, admin: { type: 'boolean' } }, ['email', 'admin']) } },
+    async (req) => ({ token: await auth.invite(req.body.email, req.body.admin) }))
+
+  app.patch<{ Params: { id: string }; Body: { active: boolean } }>('/api/users/:id',
+    { preHandler: adminOnly, schema: { params: object({ id }, ['id']), body: object({ active: { type: 'boolean' } }, ['active']) } },
+    async (req) => {
+      if (req.params.id === req.me!.id) throw new UserError('不能停用自己的帳號。')
+      await auth.setActive(req.params.id, req.body.active)
+      return {}
+    })
+
+  // ---- 資料庫連線 ----
+
+  const credentials = { username: { type: 'string', minLength: 1, maxLength: 200 }, password: secretText }
+  type Params = { Params: DatabaseParams }
+
+  app.get('/api/databases', async (req) => databases.list(req.me!.id))
+
+  app.post<{ Body: { name: string } & Target & Credentials }>('/api/databases',
+    { schema: { body: object({
+      name, host: { ...name, minLength: 1 }, port: { type: 'integer', minimum: 1, maximum: 65535 }, database: { ...name, minLength: 1 },
+      schema: { ...name, minLength: 1 }, ssl: { type: 'string', enum: ['verify', 'require', 'disable'] }, ...credentials,
+    }, ['name', 'host', 'port', 'database', 'schema', 'ssl', 'username', 'password']) } },
+    async (req) => {
+      const { name, username, password, ...target } = req.body
+      return databases.add(req.me!.id, name, target, { username, password })
+    })
+
+  app.patch<Params & { Body: { name: string } }>('/api/databases/:db', { schema: { body: object({ name }, ['name']) } },
+    async (req) => { await databases.rename(req.params.db, req.me!.id, req.body.name); return {} })
+
+  app.delete<Params>('/api/databases/:db', async (req) => { await databases.remove(req.params.db, req.me!.id); return {} })
+
+  app.put<Params & { Body: Credentials }>('/api/databases/:db/credentials',
+    { schema: { body: object(credentials, ['username', 'password']) } },
+    async (req) => { await databases.setCredentials(req.params.db, req.me!.id, req.body); return {} })
+
+  app.get<Params>('/api/databases/:db/members', async (req) => databases.members(req.params.db, req.me!.id))
+
+  app.post<Params & { Body: { email: string } }>('/api/databases/:db/members', { schema: { body: object({ email: name }, ['email']) } },
+    async (req) => { await databases.addMember(req.params.db, req.me!.id, req.body.email); return {} })
+
+  app.delete<{ Params: DatabaseParams & { user: string } }>('/api/databases/:db/members/:user',
+    async (req) => { await databases.removeMember(req.params.db, req.me!.id, req.params.user); return {} })
+
+  // ---- 表格 ----
+
+  type DbRequest = { params: unknown; me: Me | null }
+
+  const load = async (req: DbRequest) => {
+    const { db } = req.params as DatabaseParams
+    const { pool: target, schema } = await databases.connect(db, req.me!.id)
+    return { target, cat: await Catalog.load(target, schema, new Meta(pool, db)) }
+  }
+
+  /**
+   * 結構與設定分別在兩個資料庫，各開一個交易。先提交使用者的資料庫：
+   * 萬一設定沒跟上，只會少了選項或檢視，不會留下指向不存在結構的設定。
+   */
+  const change = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
+    const { db } = req.params as DatabaseParams
+    const { pool: target, schema } = await databases.connect(db, req.me!.id)
+    return transaction(pool, (settings) => transaction(target, async (tx) =>
+      run(tx, await Catalog.load(tx, schema, new Meta(settings, db)))))
+  }
+
+  /** 只動資料、不動結構：不需要占用設定資料庫的交易。 */
+  const write = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
+    const { db } = req.params as DatabaseParams
+    const { pool: target, schema } = await databases.connect(db, req.me!.id)
+    return transaction(target, async (tx) => run(tx, await Catalog.load(tx, schema, new Meta(pool, db))))
+  }
+
+  app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
+    const { target, cat } = await load(req)
+    const { rows: [r] } = await target.query<{ ok: boolean }>(`select has_schema_privilege($1, 'create') as ok`, [cat.schema])
+    return { tables: cat.tables, canCreateTables: r!.ok }
+  })
+
+  app.post<Params & { Body: { name: string } }>('/api/databases/:db/tables', { schema: { body: object({ name }, ['name']) } },
+    (req) => change(req, async (tx, cat) => ({ name: await schemaOps.createTable(tx, cat, req.body.name) })))
+
+  app.patch<{ Params: TableParams; Body: { name: string } }>('/api/databases/:db/tables/:table', { schema: { body: object({ name }, ['name']) } },
+    (req) => change(req, async (tx, cat) => ({ name: await schemaOps.renameTable(tx, cat, cat.table(req.params.table), req.body.name) })))
+
+  app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table',
+    (req) => change(req, async (tx, cat) => { await schemaOps.dropTable(tx, cat, cat.table(req.params.table)); return {} }))
 
   // ---- 欄位 ----
 
-  app.post<{ Params: TableParams; Body: schemaOps.NewField }>('/api/tables/:table/fields',
+  app.post<{ Params: TableParams; Body: schemaOps.NewField }>('/api/databases/:db/tables/:table/fields',
     { schema: { body: object({ name, kind, options: list(name, 200), linkTable: name }, ['name', 'kind']) } },
-    (req) => change(async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
+    (req) => change(req, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
 
-  app.get<{ Params: FieldParams; Querystring: { to: EditableKind } }>('/api/tables/:table/fields/:field/conversion',
+  app.get<{ Params: FieldParams; Querystring: { to: EditableKind } }>('/api/databases/:db/tables/:table/fields/:field/conversion',
     { schema: { querystring: object({ to: kind }, ['to']) } },
     async (req) => {
-      const cat = await load()
+      const { target, cat } = await load(req)
       const table = cat.table(req.params.table)
-      return schemaOps.previewConversion(pool, cat, table, cat.field(table, req.params.field), req.query.to)
+      return schemaOps.previewConversion(target, cat, table, cat.field(table, req.params.field), req.query.to)
     })
 
-  app.patch<{ Params: FieldParams; Body: schemaOps.FieldChange }>('/api/tables/:table/fields/:field',
+  app.patch<{ Params: FieldParams; Body: schemaOps.FieldChange }>('/api/databases/:db/tables/:table/fields/:field',
     { schema: { body: object({ name, kind, options: list(object({ name, was: name }, ['name']), 200), acceptLoss: { type: 'integer', minimum: 0 } }) } },
-    (req) => change(async (tx, cat) => {
+    (req) => change(req, async (tx, cat) => {
       const table = cat.table(req.params.table)
       return { name: await schemaOps.changeField(tx, cat, table, cat.field(table, req.params.field), req.body) }
     }))
 
-  app.delete<{ Params: FieldParams }>('/api/tables/:table/fields/:field',
-    (req) => change(async (tx, cat) => {
+  app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field',
+    (req) => change(req, async (tx, cat) => {
       const table = cat.table(req.params.table)
       await schemaOps.dropField(tx, cat, table, cat.field(table, req.params.field))
       return {}
@@ -110,38 +249,38 @@ export async function createApp({ pool, schema, allowedHosts, logger = false }: 
 
   // ---- 資料列 ----
 
-  app.post<{ Params: TableParams; Body: rows.RowQuery }>('/api/tables/:table/query',
+  app.post<{ Params: TableParams; Body: rows.RowQuery }>('/api/databases/:db/tables/:table/query',
     { schema: { body: object({
       match, filters, sorts, search: str,
       limit: { type: 'integer', minimum: 1, maximum: 500 }, offset: { type: 'integer', minimum: 0 },
     }, ['match', 'filters', 'sorts', 'search', 'limit', 'offset']) } },
     async (req) => {
-      const cat = await load()
-      return rows.listRows(pool, cat, cat.table(req.params.table), req.body)
+      const { target, cat } = await load(req)
+      return rows.listRows(target, cat, cat.table(req.params.table), req.body)
     })
 
-  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue> } }>('/api/tables/:table/rows', { schema: { body: rowValues } },
-    (req) => change((tx, cat) => rows.insertRow(tx, cat, cat.table(req.params.table), req.body.values)))
+  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/tables/:table/rows', { schema: { body: rowValues } },
+    (req) => write(req, (tx, cat) => rows.insertRow(tx, cat, cat.table(req.params.table), req.body.values)))
 
-  app.patch<{ Params: RowParams; Body: { values: Record<string, CellValue> } }>('/api/tables/:table/rows/:id', { schema: { body: rowValues } },
-    (req) => change((tx, cat) => rows.updateRow(tx, cat, cat.table(req.params.table), req.params.id, req.body.values)))
+  app.patch<{ Params: RowParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/tables/:table/rows/:id', { schema: { body: rowValues } },
+    (req) => write(req, (tx, cat) => rows.updateRow(tx, cat, cat.table(req.params.table), req.params.id, req.body.values)))
 
-  app.delete<{ Params: RowParams }>('/api/tables/:table/rows/:id', async (req) => {
-    const cat = await load()
-    await rows.deleteRow(pool, cat, cat.table(req.params.table), req.params.id)
+  app.delete<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id', async (req) => {
+    const { target, cat } = await load(req)
+    await rows.deleteRow(target, cat, cat.table(req.params.table), req.params.id)
     return {}
   })
 
-  app.get<{ Params: RowParams }>('/api/tables/:table/rows/:id/backlinks', async (req) => {
-    const cat = await load()
-    return rows.backlinks(pool, cat, cat.table(req.params.table), req.params.id)
+  app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/backlinks', async (req) => {
+    const { target, cat } = await load(req)
+    return rows.backlinks(target, cat, cat.table(req.params.table), req.params.id)
   })
 
-  app.get<{ Params: TableParams; Querystring: { search?: string } }>('/api/tables/:table/choices',
+  app.get<{ Params: TableParams; Querystring: { search?: string } }>('/api/databases/:db/tables/:table/choices',
     { schema: { querystring: object({ search: str }) } },
     async (req) => {
-      const cat = await load()
-      return rows.linkChoices(pool, cat, cat.table(req.params.table), req.query.search ?? '')
+      const { target, cat } = await load(req)
+      return rows.linkChoices(target, cat, cat.table(req.params.table), req.query.search ?? '')
     })
 
   // ---- 檢視 ----
@@ -151,32 +290,37 @@ export async function createApp({ pool, schema, allowedHosts, logger = false }: 
     return raw.trim()
   }
 
-  app.post<{ Params: TableParams; Body: { name: string; config: ViewConfig } }>('/api/tables/:table/views',
+  app.post<{ Params: TableParams; Body: { name: string; config: ViewConfig } }>('/api/databases/:db/tables/:table/views',
     { schema: { body: object({ name, config: viewConfig }, ['name', 'config']) } },
-    (req) => change(async (tx, cat) => {
-      const { rows: [view] } = await tx.query(
-        `insert into tabloom_meta.views (schema_name, table_name, name, config) values ($1, $2, $3, $4) returning id::text, name, config`,
-        [schema, cat.table(req.params.table).name, viewName(req.body.name), req.body.config])
-      return view
-    }))
-
-  app.patch<{ Params: { id: string }; Body: { name?: string; config?: ViewConfig } }>('/api/views/:id',
-    { schema: { body: object({ name, config: viewConfig }) } },
     async (req) => {
-      const { rows: [view] } = await pool.query(
-        `update tabloom_meta.views set name = coalesce($3, name), config = coalesce($4, config)
-          where id = $1 and schema_name = $2 returning id::text, name, config`,
-        [req.params.id, schema, req.body.name === undefined ? null : viewName(req.body.name), req.body.config ?? null])
-      if (!view) throw new UserError('這個檢視已經被刪除。', 404)
-      return view
+      const { cat } = await load(req)
+      return cat.meta.createView(cat.table(req.params.table).name, viewName(req.body.name), req.body.config)
     })
 
-  app.delete<{ Params: { id: string } }>('/api/views/:id', async (req) => {
-    await pool.query('delete from tabloom_meta.views where id = $1 and schema_name = $2', [req.params.id, schema])
+  /** 看不到那張表的人也不能動它的檢視。 */
+  const viewMeta = async (req: { params: unknown; me: Me | null }) => {
+    const { cat } = await load(req)
+    const view = await cat.meta.view((req.params as { id: string }).id)
+    if (!view || !cat.tables.some((t) => t.name === view.table_name)) throw new UserError('這個檢視已經被刪除。', 404)
+    return cat.meta
+  }
+
+  type ViewParams = DatabaseParams & { id: string }
+  const viewParams = object({ db: name, id }, ['db', 'id'])
+
+  app.patch<{ Params: ViewParams; Body: { name?: string; config?: ViewConfig } }>('/api/databases/:db/views/:id',
+    { schema: { params: viewParams, body: object({ name, config: viewConfig }) } },
+    async (req) => {
+      const { name, config } = req.body
+      return (await viewMeta(req)).updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config })
+    })
+
+  app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {
+    await (await viewMeta(req)).deleteView(req.params.id)
     return {}
   })
 
   const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
   if (existsSync(dist)) await app.register(fastifyStatic, { root: dist })
-  return app
+  return { app, auth }
 }
