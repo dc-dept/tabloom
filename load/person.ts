@@ -60,6 +60,8 @@ export const ACTIONS: Record<string, { weight: number; edits?: boolean; slow?: b
   } },
   搜尋兩個詞: { weight: 6, run: (p) => query(p, { search: `${pick(KINDS)} ${pick(DEPARTMENTS)}` }) },
   搜尋不存在的: { weight: 2, run: async (p) => expect((await query(p, { search: '不存在的東西' })).total === 0, '不應該找到') },
+  找所有表格: { weight: 6, run: (p) => p.browser.send('POST', `/databases/${p.db}/find`, { text: pick(['9995', '維修中', '陳雅', `${pick(KINDS)} ${pick(PLACES)}`, '不存在的東西']) }) },
+  縮小範圍: { weight: 3, run: (p) => p.browser.send('POST', `${table(p)}/narrow`, { match: 'all', filters: [], search: pick(KINDS), clock: clock() }) },
   篩選: { weight: 8, run: async (p) => {
     const state = pick(STATES)
     const page = await query(p, { filters: [{ field: '狀態', op: 'is', value: state }, { field: '單價', op: 'gt', value: '20000' }] })
@@ -106,6 +108,7 @@ export const ACTIONS: Record<string, { weight: number; edits?: boolean; slow?: b
     const id = p.added.shift()
     if (id) await change(p, { remove: [id] })
   } },
+  找出可疑的: { weight: 1, edits: true, slow: true, run: (p) => p.browser.send('POST', `${table(p)}/suspects`, {}) },
   整批改一百筆: { weight: 1, edits: true, slow: true, run: (p) => change(p, { update: p.rows.map(({ id }) => ({ id, values: { 盤點過: true } })) }) },
   下載: { weight: 1, slow: true, run: async (p) => {
     const csv: string = await p.browser.send('POST', `${table(p)}/export`, { match: 'all', filters: [{ field: '類別', op: 'is', value: pick(KINDS) }], sorts: [], search: '', fields: ['編號', '名稱', '部門', '單價'], ...clock() })
