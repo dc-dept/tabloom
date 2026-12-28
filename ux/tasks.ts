@@ -1,11 +1,12 @@
 import type pg from 'pg'
+import { line, xlsx } from './xlsx.ts'
 
 export interface Task {
   id: string
   /** 給試用者看的目標：新手會怎麼說，不提按鈕或功能名稱。 */
   goal: string
   /** 桌面上的檔案。 */
-  files?: Record<string, string>
+  files?: Record<string, string | Buffer>
   /** 開始前已經複製到剪貼簿的內容。 */
   clipboard?: string
   /** 最短路徑的步數上限。 */
@@ -54,6 +55,30 @@ export const TASKS: Task[] = [
     async check(db) {
       const t = await tableWith(db, ['陳一', '林二', '張三', '黃四', '吳五'])
       return t ? unless((await columnTypes(db, t)).includes('date'), '到職日不是日期欄位') : '找不到匯入的表格'
+    },
+  },
+  {
+    id: '匯入 Excel',
+    goal: '你的桌面上有一個 Excel 檔「設備管理.xlsx」，裡面有好幾張工作表。把其中「借用紀錄」的四筆資料放進這個工具，變成一張可以查的表。',
+    files: {
+      '設備管理.xlsx': xlsx([
+        { name: '使用說明', rows: line('這份檔案記錄設備的借用') + line('借用時請填寫「借用紀錄」') + line('有問題請洽管理員') },
+        {
+          name: '借用紀錄', merges: ['A1:D1'],
+          rows: line('2026 年設備借用紀錄') + line() + line('設備', '借用人', '借出日期', '押金')
+            + line('筆電', '陳一', { v: 46357, s: 1 }, 1500) + line('投影機', '林二', { v: 46371, s: 1 }, 800)
+            + line('相機', '張三', { v: 46378, s: 1 }, 2000) + line('麥克風', '黃四', { v: 46384, s: 1 }, 300),
+        },
+      ], { formats: [14] }),
+    },
+    limit: 8,
+    async check(db) {
+      const t = await tableWith(db, ['筆電', '投影機', '相機', '麥克風', '2026-12-01', '2026-12-28'])
+      if (!t) return '找不到匯入的表格，或日期不正確'
+      const { rows } = await db.query<{ row: object }>(`select to_jsonb(t) as row from public.${pgName(t)} t`)
+      const types = await columnTypes(db, t)
+      return unless(rows.length === 4, '應該剛好有四筆') ?? unless(['設備', '借用人', '借出日期', '押金'].every((n) => n in rows[0]!.row), '欄位名稱不正確')
+        ?? unless(types.includes('date') && types.includes('numeric'), '日期或押金的類型不正確')
     },
   },
   {

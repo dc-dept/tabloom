@@ -135,7 +135,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
     const columns = fields.slice(c, c + Math.max(...cells.map((x) => x.length))).map((f, i) => ({ f, i })).filter(({ f }) => !f.readonly)
     const rows = table.can.insert ? cells : cells.slice(0, page!.rows.length - r)
     if (!columns.length || !rows.length) return setError('這裡不能貼上，請選擇可以修改的欄位。')
-    if (rows.length > 1000) return setError(`一次最多貼上 1,000 列，這裡有 ${rows.length.toLocaleString()} 列。請改用「匯入 CSV」。`)
+    if (rows.length > 1000) return setError(`一次最多貼上 1,000 列，這裡有 ${rows.length.toLocaleString()} 列。請改用「匯入 Excel 或 CSV」。`)
     const ids = page!.rows.slice(r, r + rows.length).map((x) => x.id!)
     api.paste(table.name, columns.map(({ f }) => f.name), ids, rows.map((x) => columns.map(({ i }) => x[i] ?? ''))).then((result) => {
       history.record(result.undo)
@@ -220,7 +220,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
             <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
             {menu && (
               <Popover onClose={closeMenu} className="menu">
-                {table.can.insert && <button onClick={() => { setMenu(false); setModal({ type: 'import' }) }}>匯入 CSV</button>}
+                {table.can.insert && <button onClick={() => { setMenu(false); setModal({ type: 'import' }) }}>匯入 Excel 或 CSV</button>}
                 {table.can.delete && table.restorable && <button onClick={() => { setMenu(false); setModal({ type: 'trash' }) }}>最近刪除的資料</button>}
                 {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }}>重新命名表格</button>}
                 {view && <button onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }}>重新命名檢視</button>}
