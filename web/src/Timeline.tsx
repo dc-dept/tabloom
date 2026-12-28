@@ -72,6 +72,8 @@ export function Timeline(props: LayoutProps) {
   const [shifting, setShifting] = useState(false)
   /** 剛點過的那一件，按「延後」時就不必再選。 */
   const [touched, setTouched] = useState('')
+  // 改完或換了資料就放掉，按鈕上才不會留著上一件的名字。
+  useEffect(() => { setTouched('') }, [query.version])
   const dragged = useRef(false)
   const box = useRef<HTMLDivElement>(null), tools = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState(0)
@@ -233,11 +235,13 @@ export function Timeline(props: LayoutProps) {
   const circles = (from: Bar, target: Bar): boolean => { const seen = new Set<Bar>(), go = (b: Bar): boolean => b === target || !seen.has(b) && (seen.add(b), [...waitsFor(b), ...b.kids, ...uppers(b).flatMap(waitsFor)].some(go)); return go(from) }
   const join = (first: Bar, then: Bar) => {
     const [a, b] = [first, then].map((x) => rowTitle(table.labelField, x.row)), list = waitsFor(then)
-    if (first === then || list.includes(first)) return
+    // 被篩選掉、沒有畫出來的也要留著，不能因為多拉一條線就不見。
+    const waited = splitMulti(String(then.row.values[wait!.name] ?? '') || null)
+    if (first === then || list.includes(first) || waited.includes(first.row.id!)) return
     if (uppers(first).includes(then) || uppers(then).includes(first)) return setSaid(`「${a}」和「${b}」是大項和它底下的小項，不必再標先後`)
     if (circles(first, then)) return setSaid(`「${a}」已經在等「${b}」，不能反過來再等一次`)
     setSaid('')
-    void onEdit!(table, { update: [{ id: then.row.id!, values: { [wait!.name]: wait!.kind === 'links' ? [...list.map((x) => x.row.id!), first.row.id!].join('\n') : first.row.id! } }] }, `「${b}」要等「${a}」做完`)
+    void onEdit!(table, { update: [{ id: then.row.id!, values: { [wait!.name]: wait!.kind === 'links' ? [...waited, first.row.id!].join('\n') : first.row.id! } }] }, `「${b}」要等「${a}」做完`)
   }
   const [said, setSaid] = useState('')
   /** 先後是工作內容的一部分，標了就讓大家都看到，不必再存一次畫面。 */
@@ -444,7 +448,7 @@ export function Timeline(props: LayoutProps) {
               {table.fields.filter((f) => f.kind === 'select').map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}
             </select>
           </label>
-          {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>先後、里程碑、原定計畫…</button>}
+          {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>先後、里程碑、大項、原定計畫…</button>}
           {canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>{picked ? `延後或提前「${rowTitle(table.labelField, picked.row)}」` : '延後或提前幾天'}</button>}
         </div>
         {used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}</div>}
@@ -516,7 +520,7 @@ export function Timeline(props: LayoutProps) {
                       const span = `${slashed(b.start)}${b.end !== b.start ? ` 到 ${slashed(b.end)}，共 ${between(b.start, b.end) + 1} 天` : ''}${b.mark ? '，里程碑' : ''}${b.was ? `，原定 ${spanText({ ...b, ...b.was })}${late ? `，${moreLess(late)}` : ''}` : ''}`
                       const wide = right - left > 70 && !b.mark
                       return (
-                        <div key={b.row.id} className="time-bar" data-bar={b.row.id} data-hue={hue(b)} data-mark={b.mark || undefined} data-whole={b.kids.length > 0 || undefined} data-wrong={b.wrong || undefined} data-moving={!!(shift.start || shift.end) || undefined}
+                        <div key={b.row.id} className="time-bar" data-bar={b.row.id} data-hue={hue(b)} data-touched={touched === b.row.id || undefined} data-mark={b.mark || undefined} data-whole={b.kids.length > 0 || undefined} data-wrong={b.wrong || undefined} data-moving={!!(shift.start || shift.end) || undefined}
                           style={{ left, width: Math.max(8, right - left - 2), top: GAP + b.level * (BAR + GAP), height: BAR }}>
                           <button aria-label={`${title}，${span}`} title={`${title}\n${span}${b.wrong ? `\n「${end!.name}」比「${by.name}」早，請檢查` : ''}`} style={{ cursor: canMove ? 'grab' : undefined }}
                             onPointerDown={(e) => canMove && startDrag(e, b, 'move')} onClick={(e) => { if (!dragged.current) showCard(b.row, { x: e.clientX || e.currentTarget.getBoundingClientRect().left, y: e.clientY || e.currentTarget.getBoundingClientRect().top }); setTouched(b.row.id!); dragged.current = false }}
@@ -590,7 +594,7 @@ function ShiftDialog({ first, bars, title, behind, onClose, onShift }: { first: 
         <label>幾天<input ref={amount} inputMode="numeric" value={text} onChange={(e) => setText(e.target.value.trim())} /></label>
         {text && !ok && <p className="error" role="alert">請填 1 到 3650 的整數。</p>}
         <div className="shift-result">
-        {hit && <p className="notice warn">{chosen!.kids.length ? `「${title(chosen!)}」這樣改` : '只改這一件的話'}，會和「{title(hit)}」（{spanText(hit)}）時間重疊。</p>}
+        {hit && <p className="notice warn">{chosen!.kids.length ? `「${title(chosen!)}」這樣改` : '只改這一件的話'}，會和「{title(hit)}」（{spanText(hit)}）時間重疊。{!back && rest.length > 0 && '上面沒有勾的話，它的日期不會動。'}</p>}
         {!chosen || !ok ? <p className="hint">選好哪一件、填好幾天，這裡會列出改完的日期。</p> : <div>{inside.length > 0 && <p>底下的 {inside.length} 件（{inside.map(title).slice(0, 6).join('、')}{inside.length > 6 && '…'}）一起{back ? '提前' : '延後'} {count} 天。</p>}<strong>改完會是</strong><ul>{shown.slice(0, 6).map((b) => <li key={b.row.id}>{title(b)}：{spanText(b, days)}</li>)}{shown.length > 6 && <li>還有 {shown.length - 6} 件</li>}</ul></div>}
         </div>
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!ok || !chosen}>{ok ? `${total > 1 ? `${total} 件都` : ''}${back ? '提前' : '延後'} ${count} 天` : '儲存'}</button></div>

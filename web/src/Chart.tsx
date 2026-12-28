@@ -7,7 +7,7 @@ import { display, groupText, noStars, optionHue, rowTitle, toLocalInput, totalLa
 import { useRows, type LayoutProps } from './layout.ts'
 import { happened } from './names.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
-import { canEditHere, EditRows } from './EditRows.tsx'
+import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
 import { saveSheet } from './files.ts'
 import { track } from './track.ts'
 import { copyToClipboard } from './ui.tsx'
@@ -176,6 +176,8 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const cross = chart.shape === 'table'
   const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的「${measured.name}」${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，${cross ? `${saved.flip ? '直' : '橫'}的是每個` : '依'}「${chart.split}」${cross ? '' : '分段'}` : years ? '，和去年同月比' : ''}`
   const folded = years && current ? foldYears(plain.slots, by) : null
+  /** 和去年比時只畫兩年，其他年份有幾筆要說一聲。 */
+  const elsewhere = folded ? plain.slots.filter((s) => s.key !== null && !folded.series.some((y) => s.key!.startsWith(y.key!))) : []
   const { series, slots } = folded ?? plain
   // 交出去的圖要看得出是哪段時間；不是依日期畫的，看資料裡最早與最晚的一天。
   const when = dated || match === 'any' ? undefined : happened(table.fields)
@@ -246,7 +248,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
       {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
     </table>
   )
-  const editor = editing && picked && <EditRows key={JSON.stringify(picked.picks)} table={table} query={query} {...picked} first={[measured?.name, by.name, chart.split]} onEdit={onEdit!} onClose={() => setPicked(null)} />
+  const editor = editing && picked && <EditRows key={JSON.stringify(picked.picks)} table={table} query={query} {...picked} first={[measured?.name, by.name, chart.split]} onEdit={onEdit!} onClose={() => setPicked(null)} /> || editing && !props.onSmall && !props.paper && <EditHere text="點圖上的一塊，就在這裡改。" />
   const how = editing && <p className="hint edit-how">{pull && slots.some((s) => s.n.some((_, i) => pull.can(s, i))) ? `上下拖${chart.shape === 'line' ? '圓點' : chart.shape === 'bar' ? '（橫條是左右拖）長條' : '長條'}就能改數字；點一下可以直接打。` : '這裡每一塊都是好幾筆加起來的，點一下就列出那幾筆，在旁邊改。'}</p>
   if (props.onSmall) {
     return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <p className="hint">沒有符合的資料。</p> : (
@@ -300,6 +302,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
             {cross && !stackable && current.splits.length > series.length && chart.split && <p className="notice warn">「{chart.split}」有 {current.splits.length} 種，只列出 {series.length} 種。用篩選縮小範圍。</p>}
             {current.groups > current.keys.length && <p className="notice warn">共有 {current.groups.toLocaleString()} 組，只畫出{dated ? '最近的' : '前面'} {current.keys.length} 組。用篩選縮小範圍，或換一個欄位分類。</p>}
             <div className="chart-tools">
+              {elsewhere.length > 0 && <span className="hint">{[...new Set(elsewhere.map((s) => s.key!.slice(0, 4)))].join('、')} 年的 {elsewhere.reduce((n, s) => n + s.counts, 0).toLocaleString()} 筆沒有畫在這裡，取消「和去年同月比」就看得到。</span>}
               <span className="hint">共 {current.total.toLocaleString()} 筆。{cross ? '按一下數字' : '按一下圖上的某一塊'}，看是哪些資料。</span>
               <button className="link" title="存成 Excel 檔，數字可以直接再計算" onClick={download}>下載這些數字</button>
               {cross ? <CopyTable box={box} /> : <><button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>

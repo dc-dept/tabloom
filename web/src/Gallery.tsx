@@ -47,7 +47,7 @@ function Picture({ url, title, now }: { url: string | null; title: string; /** �
   const [failed, setFailed] = useState(false)
   const usable = url && /^https?:/.test(url)
   return (
-    <span className="picture">
+    <span className="photo">
       {usable && !failed
         ? <img src={url} alt="" loading={now ? 'eager' : 'lazy'} referrerPolicy="no-referrer" onError={() => setFailed(true)} />
         : <span className="no-picture" data-failed={failed || undefined}>{failed ? '圖片打不開' : [...title][0]}</span>}
