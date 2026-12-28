@@ -1,4 +1,5 @@
 import { createApp } from './app.ts'
+import type { AiOptions } from './ask.ts'
 import { createPool } from './db.ts'
 import type { OidcOptions } from './oidc.ts'
 import { setUpTrial } from './trial.ts'
@@ -11,6 +12,16 @@ function oidcFromEnv(): OidcOptions | null {
     process.exit(1)
   }
   return { issuer, clientId, clientSecret, trustEmail: OIDC_TRUST_EMAIL === 'true' }
+}
+
+function aiFromEnv(): AiOptions | null {
+  const { AI_URL: url, AI_MODEL: model, AI_KEY: key } = process.env
+  if (!url && !model) return null
+  if (!url || !model || !URL.canParse(url)) {
+    console.error('「問問看」要使用 AI 模型時，AI_URL（完整的網址）與 AI_MODEL 都要設定。')
+    process.exit(1)
+  }
+  return { url, model, key }
 }
 
 /** 依環境變數啟動 tabloom；伺服器與示範資料共用。 */
@@ -26,7 +37,7 @@ export async function startFromEnv() {
   const pool = createPool({ connectionString: DATABASE_URL })
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
   const { app, auth, oidc } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(),
+    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(),
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(DATABASE_URL).hostname] : null,
   })

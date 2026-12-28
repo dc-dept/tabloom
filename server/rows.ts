@@ -100,6 +100,7 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
     case 'contains': return `${textExpr(cat, table, f, row)} ilike ${params.add(likePattern(value))}`
     case 'notContains': return `coalesce(${textExpr(cat, table, f, row)}, '') not ilike ${params.add(likePattern(value))}`
     case 'is': return `${typedCol} = ${param()}`
+    case 'oneOf': return `${col}::text = any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*'))`
     case 'isNot': return `${typedCol} is distinct from ${param()}`
     case 'gt': return `${col} > ${param()}`
     case 'gte': return `${col} >= ${param()}`
