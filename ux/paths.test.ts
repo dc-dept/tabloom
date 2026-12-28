@@ -1422,6 +1422,31 @@ test('問問看：比較兩邊、看是哪幾筆算出來的、一個數字、�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('問問看：只看得到部分資料的人，沒有符合和合計都說只算看得到的', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, { as: 'view' })
+  try {
+    page.setDefaultTimeout(5000)
+    const { members } = await world.call('GET', '/members')
+    const { userId } = members.find((m: { email: string }) => m.email === 'reader@example.com')
+    await world.call('PUT', `/members/${userId}/limits/專案`, { match: 'all', filters: [{ field: '名稱', op: 'is', value: '產線看板' }] })
+    await page.reload()
+    await page.getByRole('button', { name: '問問看', exact: true }).click()
+    const ask = async (text: string) => { await page.getByLabel('想問什麼').fill(text); await page.keyboard.press('Enter') }
+    const note = page.getByText('管理者設定你只看得到部分資料，這裡只用你看得到的回答')
+    await ask('所有專案的預算總共多少')
+    await page.locator('.ask-number').waitFor()
+    await note.waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ask-limit.png` })
+    await ask('預算超過 9 億的專案')
+    await page.getByRole('heading', { name: '沒有符合的資料' }).waitFor()
+    await note.waitFor()
+    await ask('總共有幾家客戶')
+    await page.locator('.ask-number').waitFor()
+    expect(await note.count()).toBe(0)
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('上色只標一格時換標籤的顏色，按錯可以復原；建好圖會說已經存好', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await TASKS.find((t) => t.id === '報廢要醒目')!.before!(world.call, world.pool)
