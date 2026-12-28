@@ -361,9 +361,12 @@ export interface AskFilter extends Filter {
 }
 /** 沒有 field 就是算筆數；to 是算兩個日期相差幾天。 */
 export interface AskCalc {
-  op: 'count' | RollupOp
+  /** spread 是最大與最小相差多少。 */
+  op: 'count' | 'spread' | RollupOp
   field?: string
   to?: string
+  /** 先乘上這個欄位再算，例如「庫存 × 售價」；有 link 時是連結對象的欄位。 */
+  times?: { field: string; link?: string }
   /** 每一種各多少。 */
   by?: { field: string; link?: string; every?: Every }
   /** 只要最多或最少的幾組。 */

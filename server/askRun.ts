@@ -47,12 +47,24 @@ const whereOf = (cat: Catalog, table: Table, { match, filters, sorts, take }: Om
   return [`r.${pk} in (select t.id from (select r.${pk} as id, rank() over (order by ${by} ${sorts[0].desc ? 'desc' : 'asc'}) as place from ${cat.ref(table)} r where ${all()} and ${by} is not null) t where t.place <= ${params.add(take)}::int)`]
 }
 
-function amount(cat: Catalog, table: Table, { op, field, to }: AskCalc) {
+/** 相乘的另一個欄位。 */
+function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc['times']>) {
+  const via = link === undefined ? null : cat.field(table, link)
+  if (via && (via.kind !== 'link' || via.lookup)) throw new UserError(`「${link}」不是連結欄位。`)
+  const owner = via ? cat.table(via.linkTable!) : table
+  const f = cat.field(owner, field)
+  if (f.kind !== 'number' || (via && (f.lookup || f.rollup))) throw new UserError(`「${field}」不能用來相乘。`)
+  return via ? `(select l.${quote(f.name)} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(via.name)})` : valueExpr(cat, table, f)
+}
+
+function amount(cat: Catalog, table: Table, { op, field, to, times }: AskCalc) {
   if (op === 'count') return 'count(*)::text'
   const f = cat.field(table, field!)
   const dated = f.kind === 'date' || f.kind === 'datetime'
   if (to === undefined && f.kind !== 'number' && !(dated && (op === 'min' || op === 'max'))) throw new UserError(`「${f.name}」不能這樣計算。`)
-  const value = to === undefined ? valueExpr(cat, table, f) : days(cat, table, f.name, to)
+  if (times && f.kind !== 'number') throw new UserError(`「${f.name}」不能用來相乘。`)
+  const value = to !== undefined ? days(cat, table, f.name, to) : times ? `(${valueExpr(cat, table, f)} * ${factor(cat, table, times)})` : valueExpr(cat, table, f)
+  if (op === 'spread') return `trim_scale((max(${value}) - min(${value}))::numeric)::text`
   return op === 'avg' ? `trim_scale(round(avg(${value})::numeric, 2))::text` : dated && to === undefined ? `${op}(${value})::text` : `trim_scale(${op}(${value})::numeric)::text`
 }
 
