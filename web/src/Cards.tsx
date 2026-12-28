@@ -2,7 +2,7 @@ import { Fragment } from 'react'
 import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
 import { display, groupText, linkOf, totalLabel, totalText } from './format.ts'
 import { Cell } from './Grid.tsx'
-import { tint, usePaint } from './marks.ts'
+import { cellPaint, tint, usePaint } from './marks.ts'
 import { Found } from './ui.tsx'
 
 /** 一張卡片最多先列出幾項；搜尋找到的一定列出來。 */
@@ -41,9 +41,9 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, o
             return (
               <Fragment key={f.name}>
                 <dt>{f.name}</dt>
-                <dd data-kind={f.kind} {...tint(painted.cells[f.name])}>{href
+                <dd data-kind={f.kind} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
-                  : f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} />}</dd>
+                  : f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
               </Fragment>
             )
           })}</dl>

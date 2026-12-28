@@ -10,7 +10,7 @@ import { Dialog } from './ui.tsx'
 const NEW = '\0new'
 
 export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
-  table: Table; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string) => Promise<void>
+  table: Table; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string) => Promise<void>
 }) {
   const api = useApi()
   const layout = LAYOUTS[kind]!
@@ -31,7 +31,7 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
   const name = typed ?? (chart ? `${chart.every ? '每月' : `各${by}`}${total ? `${total.field}${total.op === 'sum' ? '' : totalLabel(total.op, 'number')}` : '筆數'}` : layout.label)
   const { error, busy, run } = useAction(async () => {
     const field = by === NEW ? (await api.addField(table.name, { ...layout.starter!, name: starterName })).name : by
-    await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }) })).id)
+    await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }) })).id, name.trim())
   }, onClose)
 
   return (
@@ -49,6 +49,7 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
             </select>
           </label>
         ) : <p className="error">這張表沒有可以使用的欄位，請有權限的人先新增。</p>}
+        {chart && chart.every && <p className="hint">每個月一格。建好後可以改成每天、每週或每年。</p>}
         {chart && <label>算什麼<MeasureSelect table={table} value={total} onChange={setTotal} /></label>}
         {now.length > 0 && (
           <label className="toggle"><input type="checkbox" checked={kept} onChange={(e) => setKept(e.target.checked)} />沿用現在的{now.join('、')}</label>

@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { COLORS, type Field, type Look, type NumberStyle, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
-import { optionHue } from './format.ts'
 import { Cell } from './Grid.tsx'
 import { Chip, Dialog } from './ui.tsx'
 
@@ -30,7 +29,7 @@ export function LookDialog({ table, field, samples, onClose, onDone }: { table: 
   const shown = { ...field, look }
 
   return (
-    <Dialog title={field.options ? `「${field.name}」選項的顏色` : `「${field.name}」要怎麼顯示`} onClose={onClose}>
+    <Dialog title={field.options ? `「${field.name}」標籤的顏色` : `「${field.name}」要怎麼顯示`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         {field.kind === 'number' && (
           <>
@@ -65,7 +64,10 @@ export function LookDialog({ table, field, samples, onClose, onDone }: { table: 
             {field.options!.map((o) => (
               <li key={o}>
                 <Chip field={shown} value={o} />
-                <Swatches label={`「${o}」的顏色`} value={Number(optionHue(shown, o))} onChange={(color) => setLook({ ...look, colors: { ...look.colors, [o]: color } })} />
+                <Swatches label={`「${o}」的顏色`} value={look.colors?.[o]} onChange={(color) => {
+                  const { [o]: was, ...rest } = look.colors ?? {}
+                  setLook({ ...look, colors: was === color ? rest : { ...rest, [o]: color } })
+                }} />
               </li>
             ))}
           </ul>
@@ -73,6 +75,7 @@ export function LookDialog({ table, field, samples, onClose, onDone }: { table: 
         {!field.options && filled.length > 0 && (
           <p className="notice look-sample" role="status">看起來會是：{filled.map((r) => <span key={r.id}><Cell field={shown} row={r} terms={[]} due={false} /></span>)}</p>
         )}
+        {field.options && <p className="hint">選過顏色的標籤會比較醒目；再按一次同一個顏色，就恢復成原本的淡色。</p>}
         <p className="hint">只改變畫面，資料本身不變。大家看到的都一樣。</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
@@ -84,7 +87,7 @@ export function LookDialog({ table, field, samples, onClose, onDone }: { table: 
   )
 }
 
-export function Swatches({ label, value, onChange }: { label: string; value: number; onChange: (color: number) => void }) {
+export function Swatches({ label, value, onChange }: { label: string; value?: number; onChange: (color: number) => void }) {
   return (
     <span className="swatches" role="group" aria-label={label}>
       {COLORS.map((name, i) => <button type="button" key={name} data-hue={i} aria-label={name} title={name} aria-pressed={value === i} onClick={() => onChange(i)} />)}

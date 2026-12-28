@@ -140,7 +140,6 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 過期標紅(p) {
     await p.click(p.page.locator('.sidebar').getByText('儀器清單', { exact: true }))
     await p.click('上色'); await p.click(p.page.locator('.field-choices').getByText('下次校驗日'))
-    await p.choose('標在哪裡', 'true')
     await p.click('儲存')
     await p.page.getByText('已經上色').waitFor()
     // 顏色和實際過期的筆數相同。
@@ -158,10 +157,11 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 報廢要醒目(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
-    await p.click(p.page.getByRole('columnheader', { name: '狀態' })); await p.click('選項的顏色')
+    await p.click(p.page.getByRole('columnheader', { name: '狀態' })); await p.click('標籤的顏色')
     await p.click(p.page.getByRole('group', { name: '「報廢」的顏色' }).getByRole('button', { name: '紅', exact: true }))
     await p.click('儲存')
-    await p.page.locator('.grid .chip[data-hue="7"]').first().waitFor()
+    const red = p.page.locator('.grid .chip[data-hue="7"][data-strong]')
+    await red.first().waitFor()
   },
   async 排時程(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
@@ -841,3 +841,31 @@ for (const as of ['view', 'edit', undefined] as const) {
     })
   }
 }
+
+test('上色只標一格時換標籤的顏色，按錯可以復原；建好圖會說已經存好', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await TASKS.find((t) => t.id === '報廢要醒目')!.before!(world.call)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
+    // 按右鍵也打得開欄位的選單，和 Excel 一樣。
+    await page.getByRole('columnheader', { name: '狀態' }).getByRole('button', { name: '狀態' }).click({ button: 'right' })
+    await page.getByText('依條件上色').click()
+    await page.locator('dialog').getByRole('combobox', { name: '挑選' }).or(page.locator('dialog input[role=combobox]')).first().click()
+    await page.locator('.choices').getByText('報廢', { exact: true }).click()
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    const red = page.locator('.grid .chip[data-hue="7"][data-strong]')
+    await red.first().waitFor()
+    expect(await page.locator('.grid td[data-mark]').count()).toBe(0)
+    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await red.first().waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: '＋ 看板、日曆、圖表、表單' }).click()
+    await page.locator('.layouts').getByText('圖表', { exact: true }).click()
+    await page.getByRole('button', { name: '建立圖表' }).click()
+    await page.getByText(/已經存好，大家都看得到/).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

@@ -8,7 +8,7 @@ import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { Grid } from './Grid.tsx'
-import { arrivalAt, clearArrival, useHistory } from './history.ts'
+import { arrivalAt, arrive, clearArrival, useHistory } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
@@ -80,7 +80,7 @@ export function TableView({ start, db, manager, table, view, openId, tables, rel
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean } | null>(null)
-  const [notice, setNotice] = useState<{ text: string; undo: boolean } | null>(() => arrivalAt(db, table.name))
+  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>) } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const history = useHistory(db, table.name)
@@ -168,7 +168,7 @@ export function TableView({ start, db, manager, table, view, openId, tables, rel
   }, [api, table, layout, isForm, queryKey, version])
 
   const fail = (e: Error) => { setError(e.message); refresh() }
-  const say = (text: string, undo = true) => { setError(''); setNotice({ text, undo }) }
+  const say = (text: string, undo: boolean | (() => Promise<unknown>) = true) => { setError(''); setNotice({ text, undo }) }
 
   // 畫面先更新，再依序存檔。剛新增的資料要等拿到編號，才能存後面填的欄位。
   const enqueue = (key: string, regroup: boolean, save: (id: string) => Promise<Row>) => {
@@ -503,7 +503,9 @@ export function TableView({ start, db, manager, table, view, openId, tables, rel
         )}
       </footer>}
       {notice && (
-        <p className="toast" role="status">{notice.text}{notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
+        <p className="toast" role="status">{notice.text}{typeof notice.undo === 'function'
+          ? <button className="link" onClick={() => { const back = notice.undo as () => Promise<unknown>; setNotice(null); back().then(reload).catch((e: Error) => setError(e.message)) }}>復原</button>
+          : notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
       {modal?.type === 'bulk' && <BulkDialog table={table} rows={modal.rows} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
@@ -532,8 +534,8 @@ export function TableView({ start, db, manager, table, view, openId, tables, rel
               filters: rows.map((r) => ({ field: table.primaryKey!, op: 'is', value: r.id! })), sorts: sortBy.map((field) => ({ field, desc: false })) })
           }} />
       )}
-      {modal?.type === 'look' && <LookDialog table={table} field={modal.field} samples={page?.rows ?? []} onClose={() => setModal(null)} onDone={async () => { await reload(); say(`已改變「${modal.field.name}」的顯示方式，資料本身沒有變`, false) }} />}
-      {modal?.type === 'marks' && <MarksDialog table={table} field={modal.field} onClose={() => setModal(null)} onDone={async (n) => { await reload(); say(n ? '已經上色，大家看到的都一樣' : '已經取消上色', false) }} />}
+      {modal?.type === 'look' && <LookDialog table={table} field={modal.field} samples={page?.rows ?? []} onClose={() => setModal(null)} onDone={async () => { await reload(); say(`已改變「${modal.field.name}」的顯示方式，資料本身沒有變`, () => api.saveLook(table.name, modal.field.name, modal.field.look ?? {})) }} />}
+      {modal?.type === 'marks' && <MarksDialog table={table} field={modal.field} onClose={() => setModal(null)} onDone={async (n) => { await reload(); const was = table.marks; say(n ? '已經上色，大家看到的都一樣' : '已經取消上色', () => api.saveMarks(table.name, was)) }} />}
       {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (id) => { await history.apply({ restore: [id] }); refresh() }} />}
       {confirming && (
         <ConfirmDialog title={confirming.length === 1 ? `刪除「${rowTitle(table.labelField, confirming[0]!)}」？` : `刪除 ${confirming.length} 筆資料？`}
@@ -545,7 +547,7 @@ export function TableView({ start, db, manager, table, view, openId, tables, rel
       )}
       {modal?.type === 'layout' && (
         <NewViewDialog table={table} kind={modal.kind} config={{ ...config, remind: undefined }} onClose={() => setModal(null)}
-          onCreated={async (id) => { await reload(); go(db, table.name, id) }} />
+          onCreated={async (id, name) => { arrive(db, table.name, null, `「${name}」已經存好，大家都看得到`); await reload(); go(db, table.name, id) }} />
       )}
       {modal?.type === 'remind' && <ReminderDialog table={table} onClose={() => setModal(null)} onCreated={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'newForm' && <FormDialog table={table} onClose={() => setModal(null)} onSaved={async (id) => { await reload(); go(db, table.name, id) }} />}

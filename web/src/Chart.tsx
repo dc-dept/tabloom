@@ -323,6 +323,8 @@ function Upright(props: PlotProps & { line: boolean }) {
   const widest = Math.max(...slots.map((s) => widthOf(s.name)))
   const every = Math.max(1, Math.ceil(Math.min(widest + 10, 110) / band))
   // 每一根上面的數字放得下才寫。
+  // 放不下時至少寫出最高的那一根，那通常就是要找的答案。
+  const top1 = slots.reduce((a, b) => ((b.total ?? 0) > (a.total ?? 0) ? b : a), slots[0]!)
   const capped = !line && band > Math.max(...slots.map((s) => widthOf(text(s.total)))) + 6
   return (
     <div ref={ref}>
@@ -343,7 +345,7 @@ function Upright(props: PlotProps & { line: boolean }) {
                       return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                         d={blockPath(x(n) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), p.i === last.up && p.to > p.from ? 'top' : p.i === last.down && p.to < p.from ? 'bottom' : null)} />
                     })}
-                  {capped && s.counts > 0 && <text className="tick" x={x(n)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{text(s.total)}</text>}
+                  {(capped || (!line && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(text(s.total)) / 2), inner - widthOf(text(s.total)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{text(s.total)}</text>}
                   {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
                 </g>
               )

@@ -4,12 +4,13 @@ import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { ConditionInputs, FieldChoices, newFilter } from './Filters.tsx'
 import { conditionText } from './format.ts'
+import { marksChip } from './marks.ts'
 import { Swatches } from './LookDialog.tsx'
 import { Dialog } from './ui.tsx'
 
 const RED = 7
-/** 最常標的是過期的日期。 */
-const newMark = (f: Field): Mark => ({ ...(OPS[f.kind].includes('past') ? { field: f.name, op: 'past' } : newFilter(f)), color: RED, row: false })
+/** 最常標的是過期的日期，而且要整列才醒目。 */
+const newMark = (f: Field): Mark => ({ ...(OPS[f.kind].includes('past') ? { field: f.name, op: 'past' } : newFilter(f)), color: RED, row: OPS[f.kind].includes('past') })
 const ready = (m: Filter) => !opNeedsValue(m.op) || !!m.value
 export const markText = (m: Mark, fields: Field[]) => conditionText({ match: 'all', filters: [m] }, fields)
 
@@ -35,7 +36,7 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
                 <div className="mark-how">
                   <Swatches label="顏色" value={m.color} onChange={(color) => set(i, { color })} />
                   <select aria-label="標在哪裡" value={String(m.row)} onChange={(e) => set(i, { row: e.target.value === 'true' })}>
-                    <option value="false">只標「{m.field}」這一格</option>
+                    <option value="false">{marksChip(fields.find((f) => f.name === m.field)!) ? `只標「${m.field}」的標籤` : `只標「${m.field}」這一格`}</option>
                     <option value="true">標一整列</option>
                   </select>
                   <Matching table={table} mark={m} />

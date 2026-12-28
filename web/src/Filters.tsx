@@ -50,7 +50,7 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
       <select aria-label="欄位" value={f.field} onChange={(e) => setFilter(newFilter(byName(e.target.value)))}>
         {fields.map((x) => <option key={x.name}>{x.name}</option>)}
       </select>
-      <select aria-label="條件" value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
+      <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
         {OPS[field.kind].filter((op) => !who || (op !== 'within' && op !== 'past')).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
       {opNeedsValue(f.op) ? (
@@ -58,7 +58,7 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
         <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
           autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
           value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />
-      ) : <span />}
+      ) : null}
     </>
   )
 }

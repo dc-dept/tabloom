@@ -34,7 +34,7 @@ export const opLabel = (op: FilterOp, kind: FieldKind) =>
 
 /** 可以選顯示方式的欄位。 */
 export const canDress = (f: Field) => ['number', 'date', 'datetime', 'select', 'multi'].includes(f.kind) && !f.primaryKey
-export const dressLabel = (f: Field) => (f.options ? '選項的顏色' : f.kind === 'number' ? '顯示成金額、百分比…' : '日期的寫法')
+export const dressLabel = (f: Field) => (f.options ? '標籤的顏色' : f.kind === 'number' ? '顯示成金額、百分比…' : '日期的寫法')
 
 /** 加總與平均不適合畫成星星。 */
 export const noStars = (look: Look | undefined) => (look?.style === 'stars' ? { ...look, style: undefined } : look)

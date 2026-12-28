@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { canBeUnique, canGroup, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
-import { tint, usePaint } from './marks.ts'
+import { cellPaint, tint, usePaint } from './marks.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -273,7 +273,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
     }
   })
 
-  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0))
+  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
@@ -407,7 +407,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
         const selected = pos?.r === r && pos.c === c
         const editable = !f.readonly && (row ? canEdit : canAppend)
         return (
-          <td key={f.name} data-cell={`${r}-${c}`} {...tint(painted?.cells[f.name] ?? painted?.row)} data-kind={f.kind} role="gridcell" aria-selected={inRange(r, c)}
+          <td key={f.name} data-cell={`${r}-${c}`} {...tint(row && painted && cellPaint(f, row, painted).base)} data-kind={f.kind} role="gridcell" aria-selected={inRange(r, c)}
             className={`${selected ? 'selected' : ''} ${inRange(r, c) && !selected ? 'in-range' : ''} ${editing ? 'editing' : ''} ${f.readonly ? 'readonly' : ''} ${frozen(c)}`}
             style={place(c)}
             onPointerDown={(e) => {
@@ -444,7 +444,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
               </div>
             ) : (
               <>
-                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
+                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
                 {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}
@@ -477,6 +477,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
               <th key={f.name} data-field={f.name} onPointerDown={(e) => startMove(e, c)} style={place(c)}
                 className={`${frozen(c)} ${moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}`}>
                 <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${fieldText(f)}。點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
+                  onContextMenu={(e) => { e.preventDefault(); e.currentTarget.click() }}
                   onClick={(e) => {
                     const { left, bottom } = e.currentTarget.getBoundingClientRect()
                     if (!moved.current) setHeadMenu({ x: left, y: bottom, field: f })
@@ -518,7 +519,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
             {item('篩選這一欄', onFilter)}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
-            {onMark && item('依內容上色', onMark)}
+            {onMark && item('依條件上色', onMark)}
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.formula || f.rollup || f.lookup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
@@ -558,12 +559,12 @@ function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: (
   return <div ref={box} className="popover menu at-pointer" style={at}>{children}</div>
 }
 
-export function Cell({ field, row, terms, due }: { field: Field; row: Row; terms: string[]; due: boolean }) {
+export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row; terms: string[]; due: boolean; /** 標籤的顏色 */ mark?: number }) {
   const v = row.values[field.name]
   if (field.kind === 'checkbox') return <span className="check" data-on={v === true}>{v === true ? '✓' : ''}</span>
   const text = display(field, row)
   if (!text) return null
-  if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} terms={terms} />
+  if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} terms={terms} mark={mark} />
   if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} terms={terms} />)}</span>
   if (field.kind === 'links') return <span className="chips">{linkedNames(field, row).map((name, i) => <span className="linked" key={i}><Found text={name} terms={terms} /></span>)}</span>
   if (field.kind === 'link') return <span className="linked"><Found text={text} terms={terms} /></span>

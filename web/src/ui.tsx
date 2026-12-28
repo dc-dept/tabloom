@@ -69,8 +69,9 @@ export function Found({ text, terms }: { text: string; terms: string[] }) {
   return text.split(pattern).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
 }
 
-export const Chip = ({ field, value, terms = [] }: { field: Field; value: string; terms?: string[] }) =>
-  <span className="chip" data-hue={optionHue(field, value)} title={value}><Found text={field.kind === 'person' ? personName(field, value) : value} terms={terms} /></span>
+/** 選過的顏色畫成實心，才會和預設的淡色分得出來。 */
+export const Chip = ({ field, value, terms = [], mark }: { field: Field; value: string; terms?: string[]; /** 依條件上的顏色，優先於選項的顏色。 */ mark?: number }) =>
+  <span className="chip" data-hue={mark ?? optionHue(field, value)} data-strong={mark !== undefined || field.look?.colors?.[value] !== undefined || undefined} title={value}><Found text={field.kind === 'person' ? personName(field, value) : value} terms={terms} /></span>
 
 /** 網址、Email 與電話旁邊的按鈕；沒有可以打開的內容時不顯示。 */
 export function OpenLink({ field, value }: { field: Field; value: CellValue | undefined }) {

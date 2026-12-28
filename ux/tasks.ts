@@ -660,7 +660,11 @@ export const TASKS: Task[] = [
     limit: 5,
     before: addRepairs,
     async check(db) {
-      const colors = (await lookOf(db, '維修紀錄'))?.looks?.['狀態']?.colors ?? {}
+      const config = await lookOf(db, '維修紀錄')
+      const colors = config?.looks?.['狀態']?.colors ?? {}
+      // 從「上色」只標這一格，標籤一樣會變紅。
+      const [mark, ...more] = config?.marks ?? []
+      if (mark && !more.length && !Object.keys(colors).length && mark.field === '狀態' && mark.op === 'is' && mark.value === '報廢' && mark.color === 7 && !mark.row) return null
       return unless(colors.報廢 === 7, '「報廢」不是紅色') ?? unless(Object.keys(colors).length === 1, '其他選項也被改了')
     },
   },
