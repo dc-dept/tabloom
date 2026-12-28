@@ -507,11 +507,11 @@ export async function getRow(db: Db, cat: Catalog, table: Table, id: string, loc
 }
 
 /** 依編號讀取多筆，順序和 ids 相同。 */
-export async function getRows(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<Row[]> {
+export async function getRows(db: Db, cat: Catalog, table: Table, ids: string[], lock = false): Promise<Row[]> {
   const pk = writable(table)
   const list = selectList(cat, table)
   const { rows } = await db.query({
-    text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = any($1::text[]::${cat.field(table, pk).pgType}[])`, values: [ids], rowMode: 'array',
+    text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = any($1::text[]::${cat.field(table, pk).pgType}[]) ${lock ? `order by r.${quote(pk)} for update of r` : ''}`, values: [ids], rowMode: 'array',
   })
   const found = new Map(rows.map(list.toRow).map((r) => [r.id, r]))
   return ids.flatMap((id) => found.get(id) ?? [])
@@ -602,7 +602,8 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
   return getRow(db, cat, table, rows[0]!.id)
 }
 
-export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<Row> {
+/** 寫入一筆，回傳寫入後的編號。 */
+export async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<string> {
   const pk = writable(table)
   const cells = prepare(cat, table, values)
   checkDeciding(cat, table, values)
@@ -610,7 +611,7 @@ export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, 
   if (!cells.length) {
     if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
     await saveLinks(db, cat, table, id, values)
-    return getRow(db, cat, table, id)
+    return id
   }
   const { rows } = await db.query<{ id: string }>(
     `update ${cat.ref(table)} set ${cells.map((c, i) => `${c.column} = ${c.param(i + 2)}`).join(', ')}
@@ -618,7 +619,11 @@ export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, 
     [id, ...cells.map((c) => c.value)])
   if (!rows[0]) throw new UserError('這筆資料已經被刪除。', 404)
   await saveLinks(db, cat, table, rows[0].id, values)
-  return getRow(db, cat, table, rows[0].id)
+  return rows[0].id
+}
+
+export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<Row> {
+  return getRow(db, cat, table, await writeRow(db, cat, table, id, values))
 }
 
 /** 連結欄位的候選資料。 */
