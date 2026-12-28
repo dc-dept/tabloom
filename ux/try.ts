@@ -101,7 +101,10 @@ async function act(name: string, a: string[]): Promise<string> {
     case 'doubleclick': await page.mouse.dblclick(x, y); break
     case 'drag': {
       const [, , tx, ty] = a.map(Number) as [number, number, number, number]
-      if (task.phone) { await fingerDrag(page, [x, y], [tx, ty]); break }
+      if (task.phone) { // 真的手指會一邊拖一邊看，所以放開前也給看一眼。
+        let path = ''
+        await fingerDrag(page, [x, y], [tx, ty], { before: async () => { path = `放開前的${await look()}` } })
+        note = path; break }
       await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move((x + tx) / 2, (y + ty) / 2, { steps: 5 }); await page.mouse.move(tx, ty, { steps: 5 }); await page.mouse.up()
       break
     }

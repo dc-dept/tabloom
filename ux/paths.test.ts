@@ -1936,7 +1936,7 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     expect((await world.pool.query(`select from tabloom.views where kind = 'chart' and table_name = '部門費用'`)).rowCount).toBe(0)
     await page.getByRole('dialog').getByRole('button', { name: /^建立/ }).click()
     await page.getByRole('dialog').waitFor({ state: 'detached' })
-    await page.getByText('「預算」合計 2,000，「實際支出」合計 2,200，「實際支出」比「預算」多 200（是「預算」的 110%）。多最多的是2026/02，多 300。只算「預算」「實際支出」都有填的 2 筆（2026/01 到 2026/02），另外 1 筆還沒填齊。').waitFor()
+    await page.getByText('「預算」合計 2,000，「實際支出」合計 2,200，「實際支出」比「預算」多 200（是「預算」的 110%）。超出最多的是2026/02，多 300。只算「預算」「實際支出」都有填的 2 筆（2026/01 到 2026/02），另外 1 筆還沒填齊。').waitFor()
     await page.locator('table.numbers tbody tr').first().waitFor()
     expect((await page.locator('table.numbers tbody tr').allInnerTexts()).map((t) => t.split(/\s+/))).toEqual([['2026/01', '1,000', '900', '-100', '90%'], ['2026/02', '1,000', '1,300', '+300', '130%'], ['2026/03', '1,000', '－', '－', '－']])
     // 四種畫法都畫得出兩個數字。
@@ -2085,6 +2085,21 @@ test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變�
     expect(await at()).toBe('2026-12-27 2026-12-30')
     // 拖完放開不算點一下，不會打開卡片。
     expect(await page.getByRole('form').count()).toBe(0)
+    // 看一週時還看得到剛改的那件；橫條在畫面外的那一列，按住再滑不會改到它。
+    await page.getByRole('button', { name: '週', exact: true }).click(); await page.waitForTimeout(300)
+    expect((await bar.boundingBox())!.x).toBeLessThan(390)
+    const far = (await page.locator('.time-row[aria-label="驗收"] .time-track').boundingBox())!.y + 18, before = await world.pool.query('select * from "搬遷" order by 1')
+    await fingerDrag(page, [330, far], [150, far]); await page.waitForTimeout(400)
+    expect((await world.pool.query('select * from "搬遷" order by 1')).rows).toEqual(before.rows)
+    // 一次改好幾件。
+    await page.getByRole('button', { name: '延後或提前幾天' }).click()
+    const later = page.getByRole('button', { name: '「打包」延後一天' }), sooner = page.getByRole('button', { name: '「驗收」提前一天' })
+    await later.click(); await later.click(); await sooner.click()
+    await page.getByText('改成 01/06 到 01/10').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-many.png` })
+    await page.getByRole('button', { name: '儲存這 2 件' }).click()
+    await page.getByText('已改好 2 件：「打包」延後 2 天、「驗收」提前 1 天').waitFor()
+    expect((await world.pool.query(`select "開始日"::text as d from "搬遷" where "項目" in ('打包', '驗收') order by 1`)).rows.map((r) => r.d)).toEqual(['2027-01-06', '2027-01-17'])
   } finally { await page.context().close(); await world.close() }
 })
 
@@ -2102,7 +2117,7 @@ test('同一個月裡有的只填了一半：並排比只算填齊的，整個�
     await page.getByText('「預算」合計 2,000，「實際支出」合計 1,850，「實際支出」比「預算」少 150').waitFor()
     await page.getByText('「2026/02」還不能比：有的只填了「預算」、有的只填了「實際支出」。').waitFor()
     expect(await page.locator('g[data-pale]').count()).toBe(1)
-    expect(await page.locator('.compared').innerText()).not.toContain('多最多')
+    expect(await page.locator('.compared').innerText()).not.toContain('最多的是')
     await page.locator('table.numbers tbody tr').first().waitFor()
     const cells = (await page.locator('table.numbers tbody tr').allInnerTexts()).map((t) => t.split(/\s+/))
     expect(cells[1]).toEqual(['2026/02（還沒填齊）', '500', '1,700', '－', '－'])

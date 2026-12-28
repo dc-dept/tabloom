@@ -78,7 +78,7 @@ export function Timeline(props: LayoutProps) {
   const paintRow = usePaint(table)
   const [chosen, setZoom] = useState<number | null>(null)
   const [moving, setMoving] = useState<{ id: string; start: number; end: number } | null>(null)
-  const [shifting, setShifting] = useState(false)
+  const [shifting, setShifting] = useState(false), [alone, setAlone] = useState(false)
   /** 剛點過的那一件，按「延後」時就不必再選。 */
   const [touched, setTouched] = useState('')
   // 改完或換了資料就放掉，按鈕上才不會留著上一件的名字。
@@ -174,7 +174,8 @@ export function Timeline(props: LayoutProps) {
   const ready = page !== null
   useLayoutEffect(() => {
     if (!ready || !box.current) return
-    const target = today >= origin && today <= dayKey(to) ? today : first
+    // 剛改過或點過某一件，換比例後還要看得到它。
+    const target = picked?.start ?? (today >= origin && today <= dayKey(to) ? today : first)
     box.current.scrollLeft = Math.max(0, x(target) - box.current.clientWidth * 0.3)
   }, [ready, zoom, origin, room > 0])
 
@@ -596,7 +597,7 @@ export function Timeline(props: LayoutProps) {
                   <div className="time-track" data-draw={canAdd || undefined} onPointerDown={(e) => startDraw(e, l)}
                     // 一天的橫條在手機上只有幾個像素寬，點那一列的任何地方都算。
                     /* 橫條很短時手指不好按，按在同一列的空白處也算。 */
-                    onTouchStart={phone && canMove && l.bars.length === 1 && !l.bars[0]!.wrong ? (e) => { if (!(e.target as HTMLElement).closest('.time-bar button')) startHold(e, l.bars[0]!) } : undefined}
+                    onTouchStart={phone && canMove && l.bars.length === 1 && !l.bars[0]!.wrong ? (e) => { if ((e.target as HTMLElement).closest('.time-bar button')) return; /* 橫條很細，旁邊一點也算；離得遠或橫條在畫面外的是要捲動。 */ const r = e.currentTarget.querySelector('.time-bar')!.getBoundingClientRect(), at = e.touches[0]!.clientX; if (at > r.left - 28 && at < r.right + 28) startHold(e, l.bars[0]!) } : undefined}
                     onClick={phone && l.bars.length === 1 ? (e) => { if (!(e.target as HTMLElement).closest('.time-bar button')) showCard(l.bars[0]!.row, { x: e.clientX, y: e.clientY }) } : undefined}>
                     {drawn?.lane === l.key && <i className="time-drawn" style={{ left: drawn.from * width, width: (drawn.to - drawn.from + 1) * width - 2 }} />}
                     {planStart && l.bars.map((b) => b.was && <i key={`${b.row.id} 原定`} className="time-plan" style={{ left: x(b.was.start), width: (between(b.was.start, b.was.end) + 1) * width - 2, top: (b.level + 1) * (BAR + GAP) - 1 }} />)}
@@ -646,7 +647,16 @@ export function Timeline(props: LayoutProps) {
           {phone && setups}
         </div>
       </div>
-      {shifting && <ShiftDialog first={picked?.row.id ?? ''} bars={bars.filter((b) => !b.wrong)} title={(b) => rowTitle(table.labelField, b.row)} behind={behind} onClose={() => setShifting(false)}
+      {shifting && phone && !alone && <ShiftMany bars={bars.filter((b) => !b.wrong && !b.kids.length)} title={(b) => rowTitle(table.labelField, b.row)} onClose={() => setShifting(false)} onOne={() => setAlone(true)}
+        onSave={async (list) => {
+          const text = await outdated(list.map(({ b }) => b.row.id!), '再按一次')
+          if (text) return text
+          const extra = pushed(new Map(list.flatMap(({ b, days }) => [...newDays([b], days)]))), way = (d: number) => `${d > 0 ? '延後' : '提前'} ${Math.abs(d)} 天`
+          const said = `已改好 ${list.length} 件：${list.slice(0, 4).map(({ b, days }) => `「${rowTitle(table.labelField, b.row)}」${way(days)}`).join('、')}${list.length > 4 ? '…' : ''}${alsoSaid(extra)}`
+          void props.onShift([...list.flatMap(({ b, days }) => shifted([b], days)), ...extraMoves(extra)], said)
+          return ''
+        }} />}
+      {shifting && (!phone || alone) && <ShiftDialog first={picked?.row.id ?? ''} bars={bars.filter((b) => !b.wrong)} title={(b) => rowTitle(table.labelField, b.row)} behind={behind} onClose={() => { setShifting(false); setAlone(false) }}
         onShift={async (list, days) => {
           const text = await outdated(list.map((b) => b.row.id!), '再按一次')
           if (text) return text
@@ -658,9 +668,36 @@ export function Timeline(props: LayoutProps) {
       {marking && <PlanMarks list={markings} onClose={() => setMarking(false)} />}
       {ordering && <WaitsDialog list={[...bars].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end)).map((b) => ({ id: b.row.id!, name: rowTitle(table.labelField, b.row), when: spanText(b).replace(/\d{4}\//g, ''), waits: waitsFor(b).map((p) => p.row.id!) }))} onClose={() => setOrdering(false)} onSave={saveWaits} />}
       {card && <BarCard key={card.row?.id ?? 'new'} table={table} fields={quickFor(card.row)} {...card} part={part && { name: part.name, first: bars.filter((b) => b.kids.length && b.row.id !== card.row?.id).map((b) => ({ id: b.row.id!, label: rowTitle(table.labelField, b.row) })) }}
-        onShift={card.row && known.get(card.row.id!)?.kids.length && canMove && !end?.readonly ? () => { setTouched(card.row!.id!); setCard(null); setShifting(true) } : undefined} onSave={saveCard} onClose={closeCard} onOpen={(values) => { closeCard(); if (card.row) onOpen(card.row); else onAdd(values) }} />}
+        onShift={card.row && known.get(card.row.id!)?.kids.length && canMove && !end?.readonly ? () => { setTouched(card.row!.id!); setCard(null); setAlone(true); setShifting(true) } : undefined} onSave={saveCard} onClose={closeCard} onOpen={(values) => { closeCard(); if (card.row) onOpen(card.row); else onAdd(values) }} />}
       <Undated {...props} skip={bars.filter((b) => b.kids.length && rowDay(by, b.row) === null).map((b) => b.row.id!)} dragged={null} onDrag={null} onDrop={() => {}} />
     </>
+  )
+}
+
+/** 手機上一次改好幾件：每一件按「提前」「延後」，按一下是一天，最後一起存。 */
+function ShiftMany({ bars, title, onClose, onOne, onSave }: { bars: Bar[]; title: (b: Bar) => string; onClose: () => void; /** 改成一件一件打天數。 */ onOne: () => void; /** 沒有改成時回傳原因。 */ onSave: (list: { b: Bar; days: number }[]) => Promise<string> }) {
+  const [moves, setMoves] = useState<Record<string, number>>({}), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const list = bars.flatMap((b) => { const days = moves[b.row.id!]; return days ? [{ b, days }] : [] })
+  return (
+    <Dialog title="延後或提前幾天" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onSave(list).then((text) => { setBusy(false); setError(text); if (!text) onClose() }) }}>
+        <p className="hint">按一下是一天，可以改好幾件再一起存。<button type="button" className="link" onClick={onOne}>要打天數，或後面的一起動</button></p>
+        <ul className="shift-many">{bars.map((b) => {
+          const id = b.row.id!, days = moves[id] ?? 0, by = (n: number) => setMoves({ ...moves, [id]: days + n })
+          return (
+            <li key={id} data-changed={days !== 0 || undefined}>
+              <strong className="ellipsis">{title(b)}</strong>
+              <span className="when">{days !== 0 && '改成 '}{spanText(b, days).replace(/\d{4}\//g, '')}</span>
+              <button type="button" aria-label={`「${title(b)}」提前一天`} onClick={() => by(-1)}>提前</button>
+              <output>{days ? `${days > 0 ? '延後' : '提前'} ${Math.abs(days)} 天` : '不變'}</output>
+              <button type="button" aria-label={`「${title(b)}」延後一天`} onClick={() => by(1)}>延後</button>
+            </li>
+          )
+        })}</ul>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!list.length || busy}>{list.length ? `儲存這 ${list.length} 件` : '儲存'}</button></div>
+      </form>
+    </Dialog>
   )
 }
 
