@@ -313,8 +313,8 @@ async function sweep(who: string, secret: RegExp | null, only = (_route: string)
       let i = 0
       const path = pattern.replace(':db', db).replace(/:\w+/g, () => encodeURIComponent(params[i++]!)) + query
       const { status, text: raw } = await send(method, path, body, cookie[who])
-      // 時間的小數每次不同，可能剛好含有要找的數字，例如 15:21:51.777745。
-      const text = raw.replace(/(\d\d[T ]\d\d:\d\d:\d\d)\.\d+/g, '$1')
+      // 時間的小數與亂數產生的編號、帳號每次不同，可能剛好含有要找的數字，例如 15:21:51.777745、tabloom_ledit_31d88885。
+      const text = raw.replace(/(\d\d[T ]\d\d:\d\d:\d\d)\.\d+/g, '$1').replace(/\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|(?<=\btabloom_\w+_)[0-9a-f]{8}\b/g, '')
       const what = `${who} ${method} ${decodeURIComponent(path).replace(`/api/databases/${db}`, '')} ${JSON.stringify(body) ?? ''}`
       if (status === 200) allowed.push(route)
       if (status >= 500) found.add(`${what} → ${status} ${text}`)
@@ -554,7 +554,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   let read = 0
   const look = async (what: string, { status, text }: { status: number; text: string }, said: string[]) => {
     if (status === 200) read++
-    // 負責人是訂單自己的內容；錯誤訊息會重複要求裡的名稱。
+    // 負責人是訂單自己的內容；錯誤訊息與 summary 會重複要求裡的內容。
     const rest = [...said, 'ledit@example.com'].toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), text)
     if (status >= 500 || status === 429 || secret.test(rest)) found.push(`${what} → ${status} ${rest.slice(0, 300)}`)
   }
@@ -569,8 +569,8 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
       const res = await ask('POST', `/api/v1/tables/${t}/query`, q)
       if (res.status === 200) for (const kind of ['groupBy', 'totals']) if (kind in q) worked.add(kind)
       if (res.status === 200 && across.some((f) => JSON.stringify(q).includes(f))) found.push(`${t} ${JSON.stringify(q)} 查得到`)
-      await look(`${t} ${JSON.stringify(q)}`, res, [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
-      await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
+      await look(`${t} ${JSON.stringify(q)}`, res, [t, ...names.filter((n) => JSON.stringify(q).includes(n)), ...('search' in q ? [`找得到「${q.search}」`] : [])])
+      await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), [t, ...names.filter((n) => JSON.stringify(q).includes(n)), ...('search' in q ? [`找得到「${q.search}」`] : [])])
     }
     for (const id of ['1', '2', '3']) {
       await look(`${t} ${id}`, await ask('GET', `/api/v1/tables/${t}/rows/${id}`), [t])

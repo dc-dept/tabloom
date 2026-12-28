@@ -19,6 +19,8 @@
 
 公司的 proxy 或登入服務使用公司自己的憑證機構時，先把公司的根憑證（`.crt`）放到 VM 的 `/usr/local/share/ca-certificates/`，再執行 `sudo update-ca-certificates`。
 
+VM 要多大，看最大的一張表有幾筆。以每人每 4 秒做一件事（比平常密集）測試：2 vCPU、資料庫裝在同一台時，10 萬筆夠 50 人同時使用，95% 的操作在 0.4 秒內。100 萬筆時 5 人很順，12 人開始變慢；要給更多人用，就加 vCPU。
+
 ## 2. 安裝
 
 用 SSH 登入 VM 後執行。要經過 proxy 才能下載時，先執行 `export https_proxy=http://proxy.example.com:8080`。

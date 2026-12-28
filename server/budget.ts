@@ -5,7 +5,7 @@ const WAIT = 15_000
 
 /**
  * 每位成員用自己的帳號連線，所以連線不能共用；人多時加起來會超過 PostgreSQL 允許的數量，連不進去。
- * 這裡管總數：滿了就關掉別人閒置的那一條，全部都在忙才排隊。
+ * 這裡管總數：滿了就關掉別人閒置的連線，全部都在忙才排隊。
  */
 export class Budget {
   readonly #max: number
@@ -42,7 +42,9 @@ export class Budget {
       if (pool.idleCount > pool.waitingCount || pool.totalCount >= pool.options.max) return start()
       if (first) {
         if (this.#open < this.#max) return start()
-        const idle = [...this.#pools].find((p) => p !== pool && p.idleCount > p.waitingCount)
+        // 先關有好幾條的人多出來的，否則每個人唯一的那一條會輪流被關掉，每次操作都要重新連線。
+        const free = [...this.#pools].filter((p) => p !== pool && p.idleCount > p.waitingCount)
+        const idle = free.find((p) => p.totalCount > 1) ?? free[0]
         if (idle) { await idle.dropIdle(); continue }
       }
       await this.#turn(end - Date.now())

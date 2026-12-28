@@ -1,5 +1,6 @@
 import pg from 'pg'
 import { SharedPool, type Budget } from './budget.ts'
+import { isUnanswered } from './errors.ts'
 
 // 日期與時間保留 PostgreSQL 給的文字，避免被轉成執行環境的時區。
 const keepText = new Set<number>([pg.types.builtins.DATE, pg.types.builtins.TIMESTAMP, pg.types.builtins.TIMESTAMPTZ])
@@ -9,6 +10,10 @@ export function createPool(config: pg.PoolConfig, budget?: Budget) {
   const options: pg.PoolConfig = {
     max: 10,
     statement_timeout: 30_000,
+    // 網路斷了卻沒有通知時，上一行的時限傳不回來：這邊自己放棄，資料庫那邊也不要一直鎖著資料。
+    query_timeout: 35_000,
+    idle_in_transaction_session_timeout: 120_000,
+    keepAlive: true,
     connectionTimeoutMillis: 10_000,
     // 這裡的查詢都很短，編譯（JIT）花的時間比省下的多，資料多時常多等 0.2 秒以上。
     onConnect: async (c) => { await c.query('set jit = off') },
@@ -37,7 +42,9 @@ export async function transaction<T>(pool: pg.Pool, run: (tx: pg.PoolClient) => 
     await tx.query('commit')
     return result
   } catch (e) {
-    await tx.query('rollback').catch((err: Error) => { broken = err })
+    // 對方沒有回應時，還原也不會有回應；關掉連線，資料庫會自己還原。
+    if (isUnanswered(e)) broken = e as Error
+    else await tx.query('rollback').catch((err: Error) => { broken = err })
     throw e
   } finally {
     tx.release(broken)
