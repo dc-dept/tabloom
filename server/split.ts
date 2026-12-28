@@ -1,17 +1,25 @@
 import type pg from 'pg'
-import { canSplit, canSplitBy, ruleFields, ruleText, type Field, type Split, type SplitPreview, type SplitSuggestion, type Table } from '../shared/types.ts'
+import { canSplit, canSplitBy, ruleFields, ruleText, type Field, type Split, type SplitBack, type SplitPreview, type SplitSuggestion, type Table } from '../shared/types.ts'
 import { Catalog, labelFieldOf } from './catalog.ts'
 import { limitsOn } from './limits.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
+import { disconnectField } from './connect.ts'
 import { checkUnused } from './formulas.ts'
 import { createRule } from './rules.ts'
-import { checkNoCells, createTable, lookupsOf, rollupsOf, setNote } from './schema.ts'
+import { checkNoCells, createTable, dropTable, lookupsOf, rollupsOf, setNote } from './schema.ts'
 
 // 把一直重複的內容（例如每筆訂單都抄一次的客戶電話）搬到新的表，原本的表改成連過去，
 // 再把搬走的欄位帶回來顯示，所以畫面和之前一樣，但以後只要改一個地方。
 
 const SAMPLES = 5
+/** 新表先列幾筆給他看。 */
+const SHOWN = 100
+/** 一次最多列出幾處不一致的，每一處最多列幾種寫法。 */
+const CLASHES = 100
+const CHOICES = 20
+/** 拆開後會不一樣的格子太多時，就不能按「復原」。 */
+export const MAX_BACK = 20_000
 
 /** 看起來是空白的都當成沒有填。 */
 function valueOf(f: Field) {
@@ -27,6 +35,7 @@ const filled = (f: Field) => `btrim(${quote(f.name)}::text) <> ''`
 const textOf = (f: Field, sql: string) => (f.kind === 'multi' ? `array_to_string(${sql}, '、')` : `${sql}::text`)
 
 /** 同一組裡最常見的內容；一樣多時固定取排在前面的，預覽和實際執行才會相同。 */
+const firstId = (sql: string, way: 'asc' | 'desc' = 'asc') => `(array_agg(${sql} order by ${sql} ${way}))[1]`
 const pick = (sql: string) => `mode() within group (order by ${sql})`
 
 function resolve(cat: Catalog, table: Table, { by: name, fields }: Split) {
@@ -56,14 +65,18 @@ export async function previewSplit(db: Db, cat: Catalog, table: Table, split: Sp
   const differing = Object.fromEntries(others.map((f, i) => [f.name, Number(sums![2 + i * 2])]))
 
   const conflicts: SplitPreview['conflicts'] = []
+  // 只有流水號看得出哪一筆比較新。
+  const numbered = cat.field(table, table.primaryKey!).kind === 'number'
   for (const f of moved) {
-    if (!differing[f.name] || conflicts.length >= SAMPLES) continue
-    const { rows } = await db.query<{ by: string; choices: { value: string; count: number }[] }>(
-      `with v as (select ${keyOf(by)} as k, ${pick(textOf(by, valueOf(by)))} as by, ${valueOf(f)} as v, count(*) as n, min(${pk}) as first
-                    from ${ref} where ${filled(by)} and ${valueOf(f)} is not null group by 1, 3)
-       select (array_agg(by order by n desc, v))[1] as by, json_agg(json_build_object('value', ${textOf(f, 'v')}, 'count', n) order by n desc, v) as choices
-         from v group by k having count(*) > 1 order by min(first) limit ${SAMPLES - conflicts.length}`)
-    conflicts.push(...rows.map((r) => ({ by: r.by, field: f.name, choices: r.choices })))
+    if (!differing[f.name] || conflicts.length >= CLASHES) continue
+    const { rows } = await db.query<SplitPreview['conflicts'][number]>(
+      `with v as (select ${keyOf(by)} as k, ${pick(textOf(by, valueOf(by)))} as by, ${valueOf(f)} as v, count(*) as n, ${firstId(pk)} as first, ${firstId(pk, 'desc')} as last
+                    from ${ref} where ${filled(by)} and ${valueOf(f)} is not null group by 1, 3),
+            c as (select *, row_number() over (partition by k order by n desc, v) as at, row_number() over (partition by k order by last desc) = 1 as latest from v)
+       select k as key, (array_agg(by order by n desc, v))[1] as by,
+              (json_agg(json_strip_nulls(json_build_object('value', ${textOf(f, 'v')}, 'count', n, 'last', case when latest then ${numbered} end)) order by n desc, v) filter (where at <= ${CHOICES} or latest)) as choices
+         from c group by k having count(*) > 1 order by ${firstId('first')} limit ${CLASHES - conflicts.length}`)
+    conflicts.push(...rows.map((r) => ({ key: r.key, by: r.by, field: f.name, choices: r.choices })))
   }
 
   let orphans = 0
@@ -74,13 +87,13 @@ export async function previewSplit(db: Db, cat: Catalog, table: Table, split: Sp
   }
   const { rows: merged } = await db.query<{ names: string }>(
     `select string_agg(distinct ${valueOf(by)}::text collate "C", '、') as names from ${ref} where ${filled(by)}
-      group by ${keyOf(by)} having count(distinct ${valueOf(by)}) > 1 order by min(${pk}) limit ${SAMPLES}`)
-  const { rows: samples } = await db.query<(string | null)[]>({
-    text: `select ${[by, ...moved].map((f) => textOf(f, pick(valueOf(f)))).join(', ')} from ${ref} where ${filled(by)} group by ${keyOf(by)} order by min(${pk}) limit ${SAMPLES}`,
+      group by ${keyOf(by)} having count(distinct ${valueOf(by)}) > 1 order by ${firstId(pk)} limit ${SAMPLES}`)
+  const { rows: shown } = await db.query<(string | null)[]>({
+    text: `select ${keyOf(by)}, ${[by, ...moved].map((f) => textOf(f, pick(valueOf(f)))).join(', ')} from ${ref} where ${filled(by)} group by ${keyOf(by)} order by ${firstId(pk)} limit ${SHOWN}`,
     rowMode: 'array',
   })
   return {
-    rows: Number(sums![1] ?? 0), groups: Number(sums![0]), link: link.name, differing, conflicts, orphans, samples,
+    rows: Number(sums![1] ?? 0), groups: Number(sums![0]), link: link.name, differing, conflicts, orphans, samples: shown.map((r) => r.slice(1)), keys: shown.map((r) => r[0]!),
     lost: orphans + moved.reduce((n, f) => n + differing[f.name]!, 0),
     // 沒勾選不算空白。
     filled: others.reduce((n, f, i) => n + (moved.includes(f) && f.kind !== 'checkbox' ? Number(sums![3 + i * 2] ?? 0) : 0), 0),
@@ -134,8 +147,8 @@ export async function sameAccess(tx: Db, cat: Catalog, from: Table, to: string, 
   for (const { user, limit } of await cat.meta.limits(from.name)) if (limit.hidden) await cat.meta.saveLimit(to, user, { match: 'all', filters: [], hidden: true })
 }
 
-/** 回傳新表的名稱。acceptLoss 是使用者看過預覽後，同意會消失的內容有幾處。 */
-export async function splitTable(tx: pg.PoolClient, cat: Catalog, table: Table, split: Split, rawName: string, acceptLoss: number) {
+/** 回傳新表的名稱，以及復原要用的內容。acceptLoss 是使用者看過預覽後，同意會消失的內容有幾處。 */
+export async function splitTable(tx: pg.PoolClient, cat: Catalog, table: Table, split: Split, rawName: string, acceptLoss: number): Promise<{ name: string; back?: SplitBack }> {
   const { by, moved, link } = resolve(cat, table, split)
   const ref = cat.ref(table)
   // 先鎖表再檢查，確保看過的資料就是要搬的資料。
@@ -153,7 +166,9 @@ export async function splitTable(tx: pg.PoolClient, cat: Catalog, table: Table, 
   await tx.query(`alter table ${to} ${columns.map((f) => `add column ${quote(f.name)} ${f === by ? 'text' : f.pgType}`).join(', ')}`)
   for (const f of columns) if (f !== by && !f.fixedOptions) await cat.meta.saveField(name, f.name, f.kind, f.kind === 'person' ? [] : f.options)
   await tx.query(`insert into ${to} (${columns.map((f) => quote(f.name)).join(', ')})
-    select ${columns.map((f) => (f === by ? textOf(f, pick(valueOf(f))) : pick(valueOf(f)))).join(', ')} from ${ref} where ${filled(by)} group by ${keyOf(by)} order by min(${quote(table.primaryKey!)})`)
+    select ${columns.map((f) => (f === by ? textOf(f, pick(valueOf(f))) : pick(valueOf(f)))).join(', ')} from ${ref} where ${filled(by)} group by ${keyOf(by)} order by ${firstId(quote(table.primaryKey!))}`)
+
+  await keepChosen(tx, cat, table, split, by, moved, to)
 
   // 先用暫時的名稱，因為原本的欄位還在。
   let temporary = 'tabloom_link'
@@ -161,6 +176,7 @@ export async function splitTable(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const now = quote(temporary)
   await tx.query(`alter table ${ref} add column ${now} bigint`)
   await tx.query(`update ${ref} set ${now} = n.new_id from (select id as new_id, ${keyOf(by)} as new_key from ${to}) n where ${keyOf(by).replace(quote(by.name), `${ref}.${quote(by.name)}`)} = n.new_key`)
+  const back = await rememberSplit(tx, table, name, link, columns, `${ref} s left join ${to} n on n.id = s.${now}`)
   await tx.query(`alter table ${ref} ${moving.map((f) => `drop column ${quote(f.name)}`).join(', ')}`)
   await tx.query(`alter table ${ref} rename column ${now} to ${quote(link.name)}`)
   const { rows: [blank] } = await tx.query<{ any: boolean }>(`select exists (select from ${ref} where ${quote(link.name)} is null) as any`)
@@ -182,7 +198,83 @@ export async function splitTable(tx: pg.PoolClient, cat: Catalog, table: Table, 
   // 同一個客戶之後也只會有一筆。
   const after = await Catalog.load(tx, cat.schema, cat.meta)
   await createRule(tx, after, after.table(name), { kind: 'unique', fields: [by.name] })
-  return name
+  return { name, ...(back && { back }) }
+}
+
+/** 使用者替不一致的內容挑好的，換掉最常出現的那一種。 */
+async function keepChosen(tx: Db, cat: Catalog, table: Table, { keep = [] }: Split, by: Field, moved: Field[], to: string) {
+  for (const f of moved) {
+    const chosen = keep.filter((k) => k.field === f.name)
+    if (!chosen.length) continue
+    const keys = chosen.map((k) => k.key), values = chosen.map((k) => k.value.trim())
+    const written = f.kind === 'text' || f.kind === 'longtext'
+    if (written && values.some((v) => !v)) throw new UserError(`「${f.name}」有一格還沒打要留下的內容。`)
+    const { rowCount } = await tx.query(written
+      ? `update ${to} n set ${quote(f.name)} = c.v from unnest($1::text[], $2::text[]) c(k, v) where ${keyOf(by).replace(quote(by.name), `n.${quote(by.name)}`)} = c.k`
+      : `update ${to} n set ${quote(f.name)} = s.v from (select distinct on (1) ${keyOf(by)} as k, ${valueOf(f)} as v from ${cat.ref(table)} join unnest($1::text[], $2::text[]) c(k, v) on c.k = ${keyOf(by)} and c.v = btrim(${textOf(f, valueOf(f))}) order by 1) s
+          where ${keyOf(by).replace(quote(by.name), `n.${quote(by.name)}`)} = s.k`, [keys, values])
+    if (rowCount !== new Set(keys).size) throw new UserError('內容剛剛被別人改過，請重新看一次再拆開。', 409)
+  }
+}
+
+/** 拆開後會變得不一樣的格子，記下原本是什麼。 */
+async function rememberSplit(tx: Db, table: Table, created: string, link: Field, columns: Field[], joined: string): Promise<SplitBack | undefined> {
+  const cells: SplitBack['cells'] = []
+  for (const f of columns) {
+    const { rows } = await tx.query<SplitBack['cells'][number]>(
+      `select s.${quote(table.primaryKey!)}::text as id, n.${quote(f.name)}::text as now, s.${quote(f.name)}::text as was from ${joined} where n.${quote(f.name)}::text is distinct from s.${quote(f.name)}::text limit ${MAX_BACK + 1 - cells.length}`)
+    for (const r of rows) cells.push({ ...r, field: f.name })
+    if (cells.length > MAX_BACK) return undefined
+  }
+  return { created, link: link.name, cells,
+    fields: columns.map((f) => ({ name: f.name, type: f.pgType, kind: f.kind, options: f.fixedOptions ? [] : f.options ?? [], required: f.required })),
+    forms: table.views.flatMap((v) => (v.config.form ? [{ view: v.id, form: v.config.form }] : [])) }
+}
+
+/** 拆表用的是管理者看到的內容，回給拆的人之前，拿掉他看不到的表單與題目。 */
+export function seenBack(back: SplitBack, seen: Table): SplitBack {
+  const names = new Set(seen.fields.map((f) => f.name))
+  const only = (list: string[]) => list.filter((f) => names.has(f))
+  return { ...back, forms: back.forms.filter((f) => seen.views.some((v) => v.id === f.view && v.kind === 'form'))
+    .map(({ view, form }) => ({ view, form: { ...form, fields: only(form.fields), required: only(form.required) } })) }
+}
+
+/** 整次復原：欄位搬回來，不一致的、空白的、沒搬過去的都回到原本的內容。拆開後才改過的格子留著改過的。 */
+export async function undoSplit(tx: pg.PoolClient, cat: Catalog, table: Table, back: SplitBack, /** 復原的人看到的這張表。 */ seen: Table) {
+  const other = '請改用欄位選單裡的「改回自己打字」。'
+  const link = table.fields.find((f) => f.name === back.link && f.linkTable === back.created && !f.lookup && !f.via)
+  const created = cat.tables.find((t) => t.name === back.created)
+  const names = back.fields.map((f) => f.name)
+  if (!link || !created || names.some((n) => n !== link.name && !table.fields.some((f) => f.name === n && f.lookup?.link === link.name))) throw new UserError(`拆開後又調整過欄位，不能整次復原。${other}`, 409)
+  if (!created.can.alter) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
+  await tx.query(`lock table ${cat.ref(table)}, ${cat.ref(created)} in access exclusive mode`)
+  const { rows: [extra] } = await tx.query<{ any: boolean }>(`select exists (select from ${cat.ref(created)} n where not exists (select from ${cat.ref(table)} s where s.${quote(link.name)} = n.id)) as any`)
+  if (extra!.any || created.views.length || created.fields.some((f) => !f.primaryKey && !names.includes(f.name)) || cat.incomingLinks(created.name).length > 1) {
+    throw new UserError(`「${created.name}」拆開後又加了別的內容，整次復原會弄丟它們。${other}`, 409)
+  }
+  await disconnectField(tx, cat, table, link)
+
+  const ref = cat.ref(table)
+  const pk = quote(table.primaryKey!)
+  const free = await Catalog.load(tx, cat.schema, cat.meta)
+  await dropTable(tx, free, free.table(created.name))
+  for (const f of back.fields) {
+    const col = quote(f.name)
+    const mine = back.cells.filter((c) => c.field === f.name)
+    const { rows: [type] } = await tx.query<{ sql: string | null }>(`select format_type(to_regtype($1::text), null) || coalesce(substring($1::text from '[(][0-9, ]+[)]'), '') as sql`, [f.type])
+    if (!type!.sql) throw new UserError(`「${f.name}」原本的類型已經不在了，不能整次復原。${other}`, 400)
+    // 先用文字比對，再換回原本的類型。
+    await tx.query(`alter table ${ref} alter column ${col} type text using ${col}::text`)
+    await tx.query(`update ${ref} r set ${col} = c.was from unnest($1::text[], $2::text[], $3::text[]) c(id, now, was) where r.${pk}::text = c.id and r.${col} is not distinct from c.now`,
+      [mine.map((c) => c.id), mine.map((c) => c.now), mine.map((c) => c.was)])
+    if (type!.sql !== 'text') await tx.query(`alter table ${ref} alter column ${col} type ${type!.sql} using ${col}::${type!.sql}`)
+    if (f.required) {
+      const { rows: [blank] } = await tx.query<{ any: boolean }>(`select exists (select from ${ref} where ${col} is null) as any`)
+      if (!blank!.any) await tx.query(`alter table ${ref} alter column ${col} set not null`)
+    }
+    await cat.meta.saveField(table.name, f.name, f.kind, f.kind === 'person' ? [] : f.options)
+  }
+  await cat.meta.restoreForms(seen, back.forms)
 }
 
 /** 每張表只看前幾筆，用來提示哪裡可能值得拆開；實際的數字由 previewSplit 算。 */
@@ -242,7 +334,9 @@ export function findSplit(fields: Pick<Field, 'name' | 'kind' | 'pgType' | 'prim
       }
       kinds.set(f.name, values.size)
       // 每一組都是同一個內容時，看不出和誰有關。偶爾寫錯的仍然算，那正是要整理的地方。
-      return agree > 1 && values.size > 1 && seen - agree <= Math.max(1, seen / 4) && odd <= Math.max(1, filled / 10)
+      // 名稱就寫著是誰的（「廠商」與「廠商電話」），抄錯多一點也算；不一致的拆開時會逐一挑。
+      const named = f.name.startsWith(by.name.replace(/(編號|代號|代碼|名稱|姓名|名字)$/, '') || by.name)
+      return agree > 1 && values.size > 1 && seen - agree <= Math.max(1, seen / (named ? 2 : 4)) && odd <= Math.max(1, filled / (named ? 4 : 10))
     })
     // 只有分類跟著走，而且好幾組是同一類，例如「2 樓」都是筆電，多半是碰巧，也沒有要抄的內容。
     if (follow.every((f) => f.kind === 'select' && kinds.get(f.name)! < repeated.length)) return

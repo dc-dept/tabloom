@@ -58,7 +58,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const [pickedRollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
   const rollup = pickedRollup ?? (sources[0] ? usual(sources[0]).rollup : null)
   const joining = !!rollup && joinable.some((j) => j.table === rollup.table && j.link === rollup.link) ? rollup : null
-  const operands = usable(table)
+  const operands = usable(table, field?.name)
   // 名稱正好是某張表裡的東西時，先當成從那裡挑，並問他要不要。
   const listed = field ? undefined : tableNamed(name, tables)
   const counts = !field && sources.length > 0 && /^(剩|現有|目前)|庫存|[幾多]少?(次|筆|個|件|張|份|台|位)|次數$|筆數$/.test(name)
@@ -259,7 +259,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         {joining && !together && kind === 'rollup' && <p className={`notice ${blocked ? 'warn' : ''}`} role="status">{!join ? '正在比對…' : blocked ? `「${joining.table}」的「${joining.link}」有 ${(join.missing.rows + join.ambiguous.rows).toLocaleString()} 筆對不到這裡的資料。請先打開「${joining.table}」，把「${joining.link}」改成從「${table.name}」挑選。`
           : `「${joining.table}」的「${joining.link}」會改成從這張表挑選，才知道要算到哪一筆。${join.missing.rows ? `這裡還沒有的 ${join.missing.values.toLocaleString()} 種會一起加進來。` : `${join.found.toLocaleString()} 筆都對得到。`}`}</p>}
         {kind === 'formula' && !together && sources[0] && <p className="hint">這裡只能用同一筆的欄位來算。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>要加總「{sources[0].table}」的內容，按這裡</button></p>}
-        {kind === 'formula' && formula && !together && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
+        {kind === 'formula' && formula && !together && <FormulaEditor table={table} self={field?.name} value={formula} onChange={setFormula} />}
         {(kind === 'link' || kind === 'links') && !together && asked?.name !== linkTable && (
           <label>從哪張表挑選
             <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLinkTable(e.target.value); setShown([]); setAdding(null); setSame({}); setError('') }}>

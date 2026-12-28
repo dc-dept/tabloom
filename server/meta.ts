@@ -1,4 +1,4 @@
-import { emptyConfig, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
@@ -376,6 +376,19 @@ export class Meta {
   async splitForms(table: string, by: string, link: string, moved: string[]) {
     const names = (fields: string[]) => [...new Set(fields.map((f) => (f === by ? link : f)))].filter((f) => f === link || !moved.includes(f))
     await this.#eachView(table, (c) => (c.form ? { ...c, form: { ...c.form, fields: names(c.form.fields), required: names(c.form.required) } } : c))
+  }
+
+  /** 拆開復原後，表單問的欄位也回到原本的。 */
+  async restoreForms(table: Pick<Table, 'name' | 'fields' | 'views'>, forms: { view: string; form: FormConfig }[]) {
+    const unseen = unseenIn(table)
+    for (const { id, config } of await this.views(table.name)) {
+      const form = forms.find((f) => f.view === id)?.form
+      const saved = config.form
+      if (!form || !saved || !table.views.some((v) => v.id === id && v.kind === 'form')) continue
+      // 他看不到的題目不會在 forms 裡，留在原本的位置。
+      const merge = (was: string[], next: string[]) => mergeOrder(was, next.filter((f) => !unseen(f)), unseen)!
+      await this.updateView(id, { config: { ...config, form: { ...form, fields: merge(saved.fields, form.fields), required: merge(saved.required, form.required) } } })
+    }
   }
 
   /** 換了類型之後，舊的篩選條件、顯示方式與上色多半不再適用，直接移除。 */
