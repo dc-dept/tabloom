@@ -216,6 +216,15 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('dialog').getByText('新增或修改時會自動更新').waitFor()
     p.answer = '4'
   },
+  async 記錄維修(p) {
+    await p.click('＋ 新增表格'); await p.type('維修紀錄'); await p.press('Enter')
+    await p.type('維修項目'); await p.press('Enter'); await p.type('維修日期'); await p.press('Enter'); await p.type('承辦廠商')
+    await p.click(p.page.getByLabel('從「廠商名單」挑選'))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-repair.png` })
+    await p.click(p.page.locator('dialog').getByRole('button', { name: '建立表格' }))
+    await p.click(p.cell(0, 0)); await p.type('空調漏水'); await p.press('Tab'); await p.type('2026/12/21'); await p.press('Tab')
+    await p.type('順發'); await p.click(p.page.locator('.choices').getByText('順發水電'))
+  },
   async 貼上幾筆外借(p) {
     await p.click(p.page.locator('.sidebar').getByText('外借紀錄', { exact: true }))
     await p.click(p.cell(2, 0)); await p.press('ControlOrMeta+v')
