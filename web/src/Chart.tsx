@@ -104,7 +104,7 @@ function foldYears(slots: Slot[], by: Field): { series: Series[]; slots: Slot[];
   })
   // 今年還沒過完，只拿兩年都有的月份來比。
   const both = rows.filter((r) => r.values[0] !== null && r.values[1] !== null), sum = (i: number) => add(both.map((r) => r.values[i]!))
-  const today = new Date(), month = both.at(-1)?.name, early = year === now && month === `${today.getMonth() + 1} 月` && new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getDate() !== 1 ? `${month}還沒過完。` : ''
+  const today = new Date(), month = both.at(-1)?.name, early = year === now && month === `${today.getMonth() + 1} 月` && new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getDate() !== 1 ? `${month}還沒過完，前一年算的是整個月。` : ''
   return {
     series: [{ name: everyText(`${last}-01-01`, 'year', by), key: last, hue: -1 }, { name: everyText(`${year}-01-01`, 'year', by), key: year, hue: 2 }], slots: rows,
     same: both.length ? { old: sum(0), now: sum(1), months: both.length === 1 ? both[0]!.name : `${both[0]!.key!.replace(/^0/, '')} 到 ${both.at(-1)!.name}`, early } : null,
@@ -237,6 +237,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
               <table className="numbers">
                 <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{years ? '多或少' : measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
                 <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{years ? gap(s.values) : text(s.total)}</td></tr>)}</tbody>
+                {stackable && folded?.same && <tfoot><tr><th>合計（{folded.same.months}）</th><td>{text(folded.same.old)}</td><td>{text(folded.same.now)}</td><td>{gap([folded.same.old, folded.same.now])}</td></tr></tfoot>}
                 {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
               </table>
             )}

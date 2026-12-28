@@ -490,7 +490,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           {dirty && !layout?.page && (
             <span className="draft">
               {shared && '這樣的畫面要常用嗎？'}
-              {shared && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」，大家看到的都是這個樣子`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」，大家都會看到</button>}
+              {shared && view && <button onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」，大家看到的都是這個樣子`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」，大家都會看到</button>}
               {shared && <button className="link" onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '存成一個檢視'}</button>}
               <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>放棄這些調整</button>
             </span>
