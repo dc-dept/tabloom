@@ -9,6 +9,8 @@ import { WHO } from './names.ts'
 /** 伺服器一次最多給的筆數。 */
 const MAX = 500
 const PER_DAY = 3
+/** 畫成長條時比較矮，可以多列幾件。 */
+const PER_DAY_BARS = 5
 /** 一次可以看幾個月。 */
 const SPANS = [1, 3, 6]
 const DAY = 86_400_000
@@ -175,7 +177,7 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
       if (free < 0) levels.push([bar]); else levels[free]!.push(bar)
     }
   }
-  const today = dayKey(new Date())
+  const today = dayKey(new Date()), most = end ? PER_DAY_BARS : PER_DAY
   const last = page?.rows.at(-1)
 
   return (
@@ -196,14 +198,14 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
           const rows = byDay.get(day) ?? []
           const lines = bars[Math.floor(i / 7)]!.map((l) => l.find((b) => b.left <= i && i <= b.right))
           const used = lines.findLastIndex((b) => b) + 1, all = open === day
-          const long = lines.slice(0, all ? used : Math.min(used, PER_DAY)), shown = all ? rows : rows.slice(0, Math.max(0, PER_DAY - used))
+          const long = lines.slice(0, all ? used : Math.min(used, most)), shown = all ? rows : rows.slice(0, Math.max(0, most - used))
           const total = rows.length + lines.filter((b) => b).length, hidden = total - shown.length - long.filter((b) => b).length
           return (
             <li key={day} aria-label={slashed(day)} aria-current={day === today ? 'date' : undefined}
               data-outside={outside} data-over={over === day && dragged !== null}
               onDragOver={(e) => { if (dragged) { e.preventDefault(); setOver(day) } }}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null) }}
-              onDrop={(e) => { e.preventDefault(); setOver(null); onDrop(day) }}>
+              onDrop={(e) => { e.preventDefault(); setOver(null); onDrop(day); /* 剛搬來的不能藏在「還有幾筆」裡。 */ setOpen(day) }}>
               <div className="day">
                 <span>{date.getDate() === 1 ? `${date.getMonth() + 1}/1` : date.getDate()}</span>
                 {table.can.insert && !by.readonly && (
@@ -212,7 +214,7 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
               </div>
               {long.map((b, n) => (b ? <Span key={b.row.id} {...props} color={color} bar={b} day={day} at={i} onDrag={onDrag} /> : <div key={`:${n}`} className="span-gap" />))}
               {shown.map((row) => <Entry key={row.id} {...props} color={color} row={row} onDrag={onDrag} />)}
-              {(hidden > 0 || all && total > PER_DAY) && (
+              {(hidden > 0 || all && total > most) && (
                 <button className="link" onClick={() => setOpen(open === day ? null : day)}>{open === day ? '收合' : `還有 ${hidden} 筆`}</button>
               )}
             </li>
