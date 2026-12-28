@@ -86,6 +86,9 @@ const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
 type Modal = { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
+/** 剛好同時改到的不蓋掉，但要說出來。 */
+const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
+
 export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
   const phone = usePhone()
@@ -621,7 +624,8 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   /** 在圖或報告上改資料；別張表的修改只能從訊息復原。 */
   const edit: Edit = async (to, change, done) => {
     try {
-      const undo = 'insert' in change ? { remove: [(await api.insert(to.name, change.insert)).id!] } : (await api.change(to.name, change)).undo
+      const changed = 'insert' in change ? null : await api.change(to.name, change), undo = 'insert' in change ? { remove: [(await api.insert(to.name, change.insert)).id!] } : changed!.undo
+      done += leftOut(changed?.skipped)
       if (to.name === table.name) { history.record(undo); say(done) } else say(done, undo ? () => api.change(to.name, undo).then(refresh) : false)
       refresh()
       return true
@@ -954,7 +958,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
                 await saveTiles((now) => ({ tiles: [...now.tiles ?? [], { table: into, view: list.id, list: true }] }))
                 say('放進來了，也存在表格名稱下面，之後點得到', false)
               }}
-              onShift={(update, done) => history.apply({ update }).then(() => { say(done); refresh() }, fail)} />
+              onShift={(update, done) => history.apply({ update }).then(({ skipped }) => { say(done + leftOut(skipped)); refresh() }, fail)} />
             </Again>
           </AddOption>
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位已經不能用了</h2><p>請在上方選擇「{layout.by}」。</p></div>)}

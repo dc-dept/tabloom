@@ -72,7 +72,7 @@ export function Timeline(props: LayoutProps) {
   const [drawn, setDrawn] = useState<{ lane: string; from: number; to: number } | null>(null)
   const [joining, setJoining] = useState<{ id: string; x: number; y: number } | null>(null)
   const set = (patch: TimelineConfig) => onConfig({ timeline: { ...saved, ...patch } })
-  const { page, error } = useRows(table, sortedBy(query, { field: by.name, desc: false }), [{ field: by.name, op: 'notEmpty' }], MAX)
+  const { page, setPage, error, read } = useRows(table, sortedBy(query, { field: by.name, desc: false }), [{ field: by.name, op: 'notEmpty' }], MAX)
   // 大項可以不填日期，照底下的小項算。
   const blank = useRows(table, query, part ? [{ field: by.name, op: 'empty' }] : null, MAX).page
   const paintRow = usePaint(table)
@@ -191,7 +191,7 @@ export function Timeline(props: LayoutProps) {
   /** 這幾件連同底下的小項都移動幾天。 */
   const shifted = (list: Bar[], days: number) => [...new Set(list.flatMap(family).map((b) => b.row))].flatMap((row) => {
     const values = Object.fromEntries([by, ...(end && !end.readonly ? [end] : [])].flatMap((f) => { const d = rowDay(f, row); return d ? [[f.name, onDay(f, dayKey(plusDays(parseDay(d), days)), row.values[f.name])]] : [] }))
-    return Object.keys(values).length ? [{ id: row.id!, values }] : []
+    return Object.keys(values).length ? [{ id: row.id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, row.values[n] ?? null])) }] : []
   })
   const newDays = (list: Bar[], start: number, end = start) => new Map(list.flatMap(leaves).map((b) => [b.row.id!, { start: dayKey(plusDays(parseDay(b.start), start)), end: dayKey(plusDays(parseDay(b.end), end)) }]))
   /** 延後之後撞到原本排在後面的事：問要不要一起延。依人分列時只看同一個人的。 */
@@ -259,6 +259,32 @@ export function Timeline(props: LayoutProps) {
     void onEdit!(table, { update: [{ id: then.row.id!, values: { [wait!.name]: wait!.kind === 'links' ? [...waited, first.row.id!].join('\n') : first.row.id! } }] }, `「${b}」要等「${a}」做完`)
   }
   const [said, setSaid] = useState('')
+  /**
+   * 畫面打開後同事可能改過日期，照舊的日期往後推會蓋掉。存之前重讀一次：會被牽動的有變，就換成最新的、說出改了哪一件，讓人再決定一次。
+   * 回傳要說的話；沒有變就是空的。連不上時照樣往下走，由存檔回報。
+   */
+  const outdated = async (ids: string[], retry: string) => {
+    const now = await read().catch(() => null)
+    if (!now) return ''
+    const near = new Set(ids), size = () => near.size
+    for (let was = -1; was !== size();) {
+      was = size()
+      for (const b of bars) if (waitsFor(b).some((p) => near.has(p.row.id!)) || [...b.kids, ...uppers(b)].some((x) => near.has(x.row.id!))) near.add(b.row.id!)
+    }
+    const watched = [by, end, wait, part].filter((f): f is Field => !!f), latest = new Map(now.rows.map((r) => [r.id!, r]))
+    const moved = [...latest.values()].filter((r) => {
+      const old = known.get(r.id!)?.row
+      return (near.has(r.id!) || wait && splitMulti(String(r.values[wait.name] ?? '') || null).some((id) => near.has(id))) && (!old || watched.some((f) => String(old.values[f.name] ?? '') !== String(r.values[f.name] ?? '')))
+    })
+    // 自己沒有日期的大項本來就不在這次讀到的裡面。
+    const gone = now.total <= now.rows.length ? bars.filter((b) => near.has(b.row.id!) && rowDay(by, b.row) && !latest.has(b.row.id!)) : []
+    if (!moved.length && !gone.length) return ''
+    setPage(now)
+    const days = (r: Row) => { const a = rowDay(by, r), b = end && rowDay(end, r); return `「${rowTitle(table.labelField, r)}」${a ? `（現在是 ${slashed(a)}${b && b !== a ? ` 到 ${slashed(b)}` : ''}）` : '（現在沒有日期）'}` }
+    return `還沒改。同事剛改了${[...moved.slice(0, 3).map(days), ...gone.slice(0, 2).map((b) => `「${rowTitle(table.labelField, b.row)}」（已經不在這張圖上）`)].join('、')}${moved.length > 3 ? `等 ${moved.length} 件` : ''}。圖上已經換成最新的，要照樣改，${retry}。`
+  }
+  /** 確認過是最新的才改；不是的話在圖上方說明。 */
+  const whenFresh = (ids: string[], retry: string, go: () => void) => { setSaid(''); void outdated(ids, retry).then((text) => (text ? setSaid(text) : go())) }
   /** 先後是工作內容的一部分，標了就讓大家都看到，不必再存一次畫面。 */
   const share = (patch: TimelineConfig) => (props.onShare ? props.onShare({ timeline: { ...saved, ...patch } }) : set(patch))
   const canJoin = !!wait && !wait.readonly && table.can.update && !!onEdit && !phone && !props.paper
@@ -289,11 +315,14 @@ export function Timeline(props: LayoutProps) {
   }) }, `已存好 ${list.length} 件的先後`)
   const saveCard = async (values: Record<string, CellValue>) => {
     const row = card!.row
+    if (!row && end && values[by.name] && values[end.name] && String(values[end.name]) < String(values[by.name])) return `「${end.name}」比「${by.name}」早，請改一下。`
     if (!row) return onEdit!(table, { insert: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null && v !== '')) }, `已新增「${String(values[table.labelField ?? ''] ?? '')}」`)
     const self = known.get(row.id!), up = part && values[part.name]
     if (up && (String(up) === row.id || chain(all.get(String(up)) ?? row).some((r) => r.id === row.id))) { setSaid(`「${rowTitle(table.labelField, row)}」不能屬於自己或自己底下的小項`); return false }
-    const b = self?.kids.length ? undefined : self, next = { ...row, values: { ...row.values, ...values } }
+    const b = self?.kids.length ? undefined : self, next = { ...self?.row ?? row, values: { ...(self?.row ?? row).values, ...values } }
     const start = rowDay(by, next), last = (end && rowDay(end, next)) || start
+    if (start && last && last < start && (by.name in values || end!.name in values)) return `「${end!.name}」${slashed(last)} 比「${by.name}」${slashed(start)} 早，請改一下。`
+    if ([by, end, wait, part].some((f) => f && f.name in values)) { const text = await outdated([row.id!], '再按一次「儲存」'); if (text) return text }
     const extra = b && start && last && last >= start ? pushed(new Map([[row.id!, { start, end: last }]])) : pushed(new Map())
     // 圖上不一定看得到改了什麼（例如負責人），所以說出來。
     const edited = Object.keys(values).flatMap((n) => table.fields.find((f) => f.name === n && f.name !== table.labelField) ?? []), one = edited.length === 1 && !/^links?$/.test(edited[0]!.kind) && display(edited[0]!, next)
@@ -367,8 +396,8 @@ export function Timeline(props: LayoutProps) {
       onEnd: (done) => { setHeld(null); setMoving(null); setTouched(b.row.id!); if (done) landed(b, 'move', shift, shift) },
     })
   }
-  const landed = (b: Bar, part: 'move' | 'start' | 'end', s: number, n: number) => {
-    if (!s && !n) return
+  const landed = (b: Bar, part: 'move' | 'start' | 'end', s: number, n: number) => { if (s || n) whenFresh([b.row.id!], '再拖一次', () => moveBar(b, part, s, n)) }
+  const moveBar = (b: Bar, part: 'move' | 'start' | 'end', s: number, n: number) => {
     if (b.kids.length) {
       const extra = pushed(newDays([b], s))
       return void onEdit!(table, { update: [...shifted([b], s), ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, b.row)}」和底下 ${leaves(b).length} 件一起${s > 0 ? '延後' : '提前'} ${Math.abs(s)} 天${alsoSaid(extra)}`)
@@ -521,11 +550,11 @@ export function Timeline(props: LayoutProps) {
           <div className="notice warn clashes" role="status">
             <strong>有 {early.length} 件在前面做完之前就開始</strong>
             <ul>{early.slice(0, 5).map(({ b, p }) => <li key={`${b.row.id} ${p.row.id}`}><button className="link" title="在圖上找到這幾天" onClick={() => showDay(b.start)}>「{rowTitle(table.labelField, b.row)}」{slashed(b.start)} 開始，但「{rowTitle(table.labelField, p.row)}」{slashed(p.end)} 才做完</button></li>)}</ul>
-            {canMove && !end?.readonly && onEdit && <button onClick={() => {
+            {canMove && !end?.readonly && onEdit && <button onClick={() => whenFresh(early.flatMap(({ b, p }) => [b.row.id!, p.row.id!]), '再按一次', () => {
               const extra = pushed(newDays(early.map(({ p }) => p), 0))
               // 前面的自己也要等別件時，它也可能需要往後。
               void onEdit(table, { update: extraMoves(extra) }, `已把${listed([...extra.values()].map((x) => rowTitle(table.labelField, x.bar.row)))}往後排，接在前面做完之後`)
-            }}>都往後排，接在前面做完之後</button>}
+            })}>都往後排，接在前面做完之後</button>}
           </div>
         )}
         {held && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table.labelField, held.row)}</strong><span className="hint">{moving?.start ? `放開就改成 ${newSpan(held, moving.start, moving.end)}（${moving.start > 0 ? '延後' : '提前'} ${Math.abs(moving.start)} 天）` : '左右拖，就能改日期'}</span></div>}
@@ -613,11 +642,11 @@ export function Timeline(props: LayoutProps) {
         </div>
       </div>
       {shifting && <ShiftDialog first={picked?.row.id ?? ''} bars={bars.filter((b) => !b.wrong)} title={(b) => rowTitle(table.labelField, b.row)} behind={behind} onClose={() => setShifting(false)}
-        onShift={(list, days) => {
+        onShift={(list, days) => whenFresh(list.map((b) => b.row.id!), '再做一次', () => {
           const extra = pushed(newDays(list, days))
           const said = `已把${listed(list.map((b) => rowTitle(table.labelField, b.row)))}${days > 0 ? '延後' : '提前'} ${Math.abs(days)} 天${alsoSaid(extra)}`
           void props.onShift([...shifted(list, days), ...extraMoves(extra)], said)
-        }} />}
+        })} />}
       {marking && <PlanMarks list={markings} onClose={() => setMarking(false)} />}
       {ordering && <WaitsDialog list={[...bars].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end)).map((b) => ({ id: b.row.id!, name: rowTitle(table.labelField, b.row), when: spanText(b).replace(/\d{4}\//g, ''), waits: waitsFor(b).map((p) => p.row.id!) }))} onClose={() => setOrdering(false)} onSave={saveWaits} />}
       {card && <BarCard key={card.row?.id ?? 'new'} table={table} fields={quickFor(card.row)} {...card} part={part && { name: part.name, first: bars.filter((b) => b.kids.length && b.row.id !== card.row?.id).map((b) => ({ id: b.row.id!, label: rowTitle(table.labelField, b.row) })) }}

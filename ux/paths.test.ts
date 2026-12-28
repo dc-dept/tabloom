@@ -2088,6 +2088,61 @@ test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('同一個月裡有的只填了一半：並排比只算填齊的，整個月都沒填齊的寫明，不拿來比', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '部門費用', fields: ['項目', '月份', '部門', '預算', '實際支出'], kinds: ['text', 'date', 'select', 'number', 'number'],
+    rows: [['a', '2026/01/01', '總務', '1000', '900'], ['b', '2026/01/01', '資訊', '1000', '950'], ['c', '2026/02/01', '總務', '500', ''], ['d', '2026/02/01', '資訊', '', '1700'], ['e', '2026/03/01', '總務', '300', '']] })
+  await world.call('POST', '/tables/部門費用/views', { kind: 'chart', name: '每月比', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '月份', chart: { shape: 'column', every: 'month', total: { op: 'sum', field: '預算' }, also: ['實際支出'] } } })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('部門費用', { exact: true }).click()
+    await page.getByRole('button', { name: '每月比', exact: true }).click()
+    // 二月的預算是總務的、實際是資訊的；兩個相減會說成多花，結論就反了。
+    await page.getByText('「預算」合計 2,000，「實際支出」合計 1,850，「實際支出」比「預算」少 150').waitFor()
+    await page.getByText('「2026/02」的數字來自不同筆，沒有拿來比').waitFor()
+    expect(await page.locator('.compared').innerText()).not.toContain('多最多')
+    await page.locator('table.numbers tbody tr').first().waitFor()
+    const cells = (await page.locator('table.numbers tbody tr').allInnerTexts()).map((t) => t.split(/\s+/))
+    expect(cells[1]).toEqual(['2026/02（還沒填齊）', '500', '1,700', '－', '－'])
+    expect((await page.locator('table.numbers tfoot').innerText()).split(/\s+/)).toEqual(expect.arrayContaining(['2,000', '1,850', '-150']))
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-uneven.png` })
+    await page.getByRole('button', { name: '交叉表', exact: true }).click()
+    expect(await page.locator('.cross tr.sum').innerText()).toMatch(/2,000\s+1,850/)
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('甘特圖連動時同事剛改過日期就先不改，說明後可以再存一次；完成日不能比開始日早', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const fields = [{ name: '開始', kind: 'date' }, { name: '結束', kind: 'date' }]
+  await world.call('POST', '/tables', { name: '工作表' })
+  for (const f of fields) await world.call('POST', '/tables/工作表/fields', f)
+  await world.call('POST', '/tables/工作表/fields', { name: '等', kind: 'links', linkTable: '工作表' })
+  const ids: string[] = []
+  for (const [n, s, e, x] of [['甲', '2026-12-28', '2026-12-30', null], ['乙', '2026-12-31', '2027-01-04', 0], ['丙', '2027-01-05', '2027-01-06', 1]] as const) ids.push((await world.call('POST', '/tables/工作表/rows', { values: { 名稱: n, 開始: s, 結束: e, 等: x === null ? null : ids[x]! } }) as { id: string }).id)
+  await world.call('POST', '/tables/工作表/views', { kind: 'timeline', name: '時程', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '開始', timeline: { end: '結束', wait: '等' } } })
+  const days = async () => (await world.pool.query(`select "名稱" || ' ' || "開始" || ' ' || "結束" as d from "工作表" order by "開始"`)).rows.map((r) => r.d)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('工作表', { exact: true }).click()
+    await page.getByRole('button', { name: '時程', exact: true }).click()
+    const card = page.locator('.bar-card')
+    await page.locator('.time-bar button[aria-label^="甲，"]').click(); await card.waitFor()
+    await world.call('POST', '/tables/工作表/changes', { update: [{ id: ids[2], values: { 開始: '2027-02-01', 結束: '2027-02-02' } }] })
+    const last = card.getByLabel('結束')
+    await last.fill('2026/12/01'); await card.locator('header').click(); await card.getByRole('button', { name: '儲存' }).click()
+    await card.getByText('「結束」2026/12/01 比「開始」2026/12/28 早').waitFor()
+    await last.fill('2027/01/10'); await card.locator('header').click(); await card.getByRole('button', { name: '儲存' }).click()
+    await card.getByText(/還沒改。同事剛改了「丙」（現在是 2027\/02\/01 到 2027\/02\/02/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stale.png` })
+    expect(await days()).toEqual(['甲 2026-12-28 2026-12-30', '乙 2026-12-31 2027-01-04', '丙 2027-02-01 2027-02-02'])
+    // 剛填的還在，再按一次就存。丙已經排在後面，不用動。
+    await card.getByRole('button', { name: '儲存' }).click(); await card.waitFor({ state: 'detached' })
+    await expect.poll(days).toEqual(['甲 2026-12-28 2027-01-10', '乙 2027-01-11 2027-01-15', '丙 2027-02-01 2027-02-02'])
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳；往上捲就放回來', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機日曆：改期與排日期')!.before!(world.call, world.pool)
@@ -2112,8 +2167,8 @@ test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳�
     await wheel(-5000); await search.waitFor()
     // 日曆也一樣，月底和還沒有日期的一起看得到。
     await page.getByRole('button', { name: '施工日曆' }).click()
-    await page.getByRole('button', { name: '還有 2 筆沒有日期' }).click()
-    await search.waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: '還有 2 筆沒有日期' }).waitFor()
+    await wheel(2000); await search.waitFor({ state: 'hidden' })
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tuck2.png` })
   } finally { await page.context().close(); await world.close() }
 })

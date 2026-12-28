@@ -11,7 +11,7 @@ export function useTuck(header: RefObject<HTMLElement | null>, on: boolean, key:
   useEffect(() => {
     const main = header.current?.parentElement
     if (!main || !on) return
-    let box: HTMLElement | null = null, from = 0, timer = 0
+    let box: HTMLElement | null = null, from = 0, timer = 0, finger = 0
     const settle = () => {
       timer = 0
       const el = box, content = main.querySelector<HTMLElement>(':scope > .content')
@@ -37,11 +37,15 @@ export function useTuck(header: RefObject<HTMLElement | null>, on: boolean, key:
       last.set(el, el.scrollTop)
       // 左右捲不算。
       if (was === el.scrollTop) return
-      if (box !== el) { box = el; from = was }
+      // 新增後自動捲到那一筆，不是人在捲，不收。
+      if (box !== el) { if (Date.now() - finger > 1000) return; box = el; from = was }
       clearTimeout(timer)
       timer = window.setTimeout(settle, REST)
     }
+    const moved = () => { finger = Date.now() }
     main.addEventListener('scroll', scrolled, true)
-    return () => { main.removeEventListener('scroll', scrolled, true); clearTimeout(timer); delete main.dataset.tuck }
+    main.addEventListener('touchmove', moved, { passive: true })
+    main.addEventListener('wheel', moved, { passive: true })
+    return () => { main.removeEventListener('scroll', scrolled, true); main.removeEventListener('touchmove', moved); main.removeEventListener('wheel', moved); clearTimeout(timer); delete main.dataset.tuck }
   }, [on, key])
 }
