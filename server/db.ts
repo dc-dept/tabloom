@@ -1,19 +1,24 @@
 import pg from 'pg'
+import { SharedPool, type Budget } from './budget.ts'
 
 // 日期與時間保留 PostgreSQL 給的文字，避免被轉成執行環境的時區。
 const keepText = new Set<number>([pg.types.builtins.DATE, pg.types.builtins.TIMESTAMP, pg.types.builtins.TIMESTAMPTZ])
 
-export function createPool(config: pg.PoolConfig) {
-  const pool = new pg.Pool({
+/** budget 是要和其他人共用的連線總數。 */
+export function createPool(config: pg.PoolConfig, budget?: Budget) {
+  const options: pg.PoolConfig = {
     max: 10,
     statement_timeout: 30_000,
     connectionTimeoutMillis: 10_000,
+    // 這裡的查詢都很短，編譯（JIT）花的時間比省下的多，資料多時常多等 0.2 秒以上。
+    onConnect: async (c) => { await c.query('set jit = off') },
     ...config,
     types: {
       getTypeParser: (oid: number, format?: 'text' | 'binary') =>
         keepText.has(oid) ? (v: string) => v : pg.types.getTypeParser(oid, format as 'text'),
     } as pg.CustomTypesConfig,
-  })
+  }
+  const pool = budget ? new SharedPool(options, budget) : new pg.Pool(options)
   // 閒置連線斷掉時 pool 會自己補上；沒有監聽的話整個程式會結束。
   pool.on('error', () => {})
   return pool
