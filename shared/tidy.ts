@@ -516,6 +516,11 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     return words.length === 1 && filled.length > 1 && filled.length < width && firsts.length >= body.filter((x) => x.type === 'data').length * 0.8 && firsts.length > 2
       && (!b.cells[0] || words[0] === 0 && shapes[0] !== 'text' && shapeOf(b.cells[0]) !== shapes[0])
   }
+  /** 夾在小計和總計中間的「營業稅 5%」。 */
+  const isTax = (b: Body, i: number) => {
+    const filled = filledOf(b.cells)
+    return body[i - 1]?.type === 'total' && body[i + 1]?.type === 'total' && filled.length === 2 && !b.cells[0] && !readNumber(b.cells[filled[0]!]!) && !!readNumber(b.cells[filled[1]!]!)
+  }
   /** 最後面的「本期結餘」；有日期的是流水帳裡的一筆。 */
   const isBalance = (b: Body) => {
     const filled = filledOf(b.cells)
@@ -523,6 +528,8 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   }
   /** 「製表｜｜覆核｜｜機關首長」：只寫了幾格，而且沒有一格是那一欄該有的內容。 */
   const misfit = (b: Body) => {
+    // 左邊的格子和上面合併，就是同一組的下一筆。
+    if (reader.merges.some((m) => m.left <= part.left && m.right >= part.left && m.top < b.at && m.bottom >= b.at)) return false
     const filled = filledOf(b.cells), typed = filled.filter((i) => shapes[i] !== 'text')
     if (filled.length === 1 && !b.cells[0] && width > 3 && firsts.length >= body.filter((x) => x.type === 'data').length * 0.8) return true
     return filled.length <= width * 0.6 && typed.length > 0 && (typed.length > 1 || !b.cells[0]) && new Set(typed.map((i) => b.cells[i])).size === typed.length
@@ -531,7 +538,7 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   let end = body.length
   for (let i = body.length - 1; i >= 0; i--) {
     const b = body[i]!
-    if (b.type === 'data' && (isSummary(b) || isBalance(b))) b.type = 'total'
+    if (b.type === 'data' && (isSummary(b) || isBalance(b) || isTax(b, i))) b.type = 'total'
     if (b.type === 'total' || b.type === 'repeat') continue
     const text = b.cells[filledOf(b.cells)[0]!]!
     const apart = body.slice(0, i + 1).some((_, k) => k > 0 && k <= i && gapBefore(k) && body.slice(k, i + 1).every((x) => filledOf(x.cells).length <= Math.max(1, width / 3)))
