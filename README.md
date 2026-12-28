@@ -108,6 +108,6 @@ npm test
 
 測試需要一個 `tabloom_test` 資料庫，或用 `TEST_DATABASE_URL` 指定；帳號要有 `CREATEROLE`。測試會清空其中的 `tabloom` 與 `tabloom_test` schema。
 
-`npm run ux` 用瀏覽器走過新手任務，需要另外一個 `tabloom_ux` 資料庫（每次都會清空）與 Chrome。開發方式見 [docs/loop.md](docs/loop.md)。
+`npm run ux` 用瀏覽器走過新手任務，需要另外一個 `tabloom_ux` 資料庫（每次都會清空）與 Chrome。設定 `KEYCLOAK_URL` 時也會測試公司帳號登入：要用拋棄式的 Keycloak（`start-dev`，管理員帳密都是 `admin`），測試會在裡面建立假帳號。自動檢查每次都會執行。開發方式見 [docs/loop.md](docs/loop.md)。
 
 表格結構以使用者的 PostgreSQL 為準。它表達不了的設定（單選的選項、多行文字、檢視）存在 tabloom 自己的設定資料庫，不寫進使用者的資料庫。
