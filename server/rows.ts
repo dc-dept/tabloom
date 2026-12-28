@@ -391,6 +391,44 @@ export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, v
   return { keys: keys.map(plain), splits: splits.map(plain), cells, groups: rows[0]?.[3] ?? 0, total: rows[0]?.[4] ?? 0 }
 }
 
+/** 不看大小寫、空白與標點時，這一欄有哪些內容含有這段字。 */
+export async function similarValues(db: Db, cat: Catalog, table: Table, name: string, value: string): Promise<string[]> {
+  const plain = (sql: string) => `regexp_replace(lower(${sql}), '[[:space:][:punct:]]+', '', 'g')`
+  const { rows } = await db.query<{ v: string }>(
+    `select distinct v from (select ${textExpr(cat, table, cat.field(table, name))} as v from ${cat.ref(table)} r) x where ${plain('$1::text')} <> '' and strpos(${plain('v')}, ${plain('$1::text')}) > 0 order by v limit 5`, [value])
+  return rows.map((r) => r.v)
+}
+
+/**
+ * 每一組有幾筆與各種合計，給 AI 助理與其他系統用；by 是 null 時全部算成一組。
+ * 日期由早到晚，其他依第一個合計（沒有就是筆數）由大到小；空白的放最後。
+ */
+export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }) {
+  const viewer = { email: '' }
+  const { params, from } = selection(cat, table, q, viewer)
+  const measures = q.totals.map((t) => totalSql(cat, table, cat.field(table, t.field), t.op))
+  const cells = measures.map((m) => `, ${m}`).join('')
+  if (q.by === null) {
+    const { rows: [all] } = await db.query<(string | null)[]>({ text: `select count(*)::text${cells} ${from}`, values: params.values, rowMode: 'array' })
+    return { total: Number(all![0]), count: 1, groups: [{ key: null, count: Number(all![0]), cells: all!.slice(1) }] }
+  }
+  const by = cat.field(table, q.by)
+  const key = chartKey(cat, table, by, q.every, params, viewer)
+  const [first] = q.totals
+  // 合計轉成文字才不會失真，排序則要用原本的大小。
+  const type = first && (['min', 'max'].includes(first.op) && cat.field(table, first.field).kind !== 'number' ? 'timestamptz' : 'numeric')
+  const dated = by.kind === 'date' || by.kind === 'datetime'
+  const { rows } = await db.query<(string | null)[]>({
+    text: `with found as (
+        select ${by.kind === 'link' ? `any_value(${textExpr(cat, table, by)})` : 'null'} as label, ${key} as k, count(*) as n, ${first ? `(${measures[0]})::${type}` : 'count(*)'} as size, array[${measures.join(', ')}]::text[] as cells ${from} group by 2
+      )
+      select ${by.kind === 'link' ? 'label' : 'k'}, n::text, (sum(n) over ())::text, (count(*) over ())::text, to_json(cells)::text from found
+       order by k is null, ${dated ? '' : `size ${direction(!q.asc)}, `}k ${direction(dated && q.asc === false)} limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
+    values: params.values, rowMode: 'array',
+  })
+  return { total: Number(rows[0]?.[2] ?? 0), count: Number(rows[0]?.[3] ?? 0), groups: rows.map((r) => ({ key: r[0]!, count: Number(r[1]), cells: JSON.parse(r[4]!) as (string | null)[] })) }
+}
+
 /** 各個提醒目前有幾筆；讀不到的欄位或已經不適用的條件就略過那個提醒。 */
 export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Promise<Reminder[]> {
   const result: Reminder[] = []
