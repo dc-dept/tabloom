@@ -18,12 +18,18 @@ interface Props {
   due: ReadonlySet<string>
   arrangement: Arrangement
   onToggleGroup: (path: GroupPath) => void
+  checked: ReadonlySet<string>
+  /** 不能修改也不能刪除時，勾起來沒有用。 */
+  onCheck: ((ids: ReadonlySet<string>) => void) | null
+  /** 連同別頁的一起勾。 */
+  onCheckAll: (() => void) | null
+  total: number
   onOpen: (row: Row) => void
   onAddField: () => void
 }
 
 /** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
-export function Cards({ table, fields, page, terms, groupBy, due, arrangement, onToggleGroup, onOpen, onAddField }: Props) {
+export function Cards({ table, fields, page, terms, groupBy, due, arrangement, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField }: Props) {
   const paintRow = usePaint(table)
   const low = table.fields.some((f) => f.rollup) ? lowOf(table.fields) : null
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
@@ -40,6 +46,12 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, o
     const name = title ? display(title, row) : ''
     return (
       <li key={row.key ?? row.id ?? i} className="card" {...tint(painted.row ?? (title && painted.cells[title.name]))} onClick={() => onOpen(row)}>
+        {onCheck && row.id && (
+          <label className="card-check" onClick={(e) => e.stopPropagation()}>
+            <input type="checkbox" aria-label={`選取「${name || rowTitle(null, row)}」`} checked={checked.has(row.id)}
+              onChange={(e) => { const ids = new Set(checked); if (e.target.checked) ids.add(row.id!); else ids.delete(row.id!); onCheck(ids) }} />
+          </label>
+        )}
         <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(null, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}</span></button>
         {shown.length > 0 && (
           <dl className={brief ? 'brief' : undefined}>{shown.map((f) => {
@@ -91,6 +103,10 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, o
   })
   return (
     <div className="cards" aria-label={table.name}>
+      {onCheck && page.rows.length > 1 && (onCheckAll || total === page.rows.length) && (
+        <label className="check-all"><input type="checkbox" checked={checked.size >= total} onChange={(e) => { if (!e.target.checked) onCheck(new Set()); else if (onCheckAll) onCheckAll(); else onCheck(new Set(page.rows.flatMap((r) => r.id ?? []))) }} />
+          全選這 {total.toLocaleString()} 筆，一起修改</label>
+      )}
       {groups}
       {r < page.rows.length && <ul>{page.rows.slice(r).map(card)}</ul>}
       {sums(page.totals)}

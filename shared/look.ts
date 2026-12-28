@@ -39,12 +39,12 @@ export function matches(f: Field, row: Row, { op, value: fixed = '', than }: Fil
       const end = plusDays(today, Number(value) + 1)
       return f.kind === 'date' ? String(v) < end : new Date(String(v)).getTime() < startOf(end)
     }
-    case 'during': {
+    case 'during': case 'notDuring': {
       const range = periodRange(value, today)
-      if (v === null || !range) return false
-      if (f.kind === 'date') return String(v) >= range.from && String(v) < range.to
-      const at = new Date(String(v)).getTime()
-      return at >= startOf(range.from) && at < startOf(range.to)
+      if (!range) return false
+      const at = v === null ? null : f.kind === 'date' ? String(v) : new Date(String(v)).getTime()
+      const [from, to] = f.kind === 'date' ? [range.from, range.to] : [startOf(range.from), startOf(range.to)]
+      return (at !== null && at >= from && at < to) === (op === 'during')
     }
     case 'contains': case 'notContains': {
       const has = f.kind === 'multi' ? splitMulti(v).includes(value) : (text ?? '').toLowerCase().includes(value.toLowerCase())

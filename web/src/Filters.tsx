@@ -10,9 +10,11 @@ export const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS
 /** 同一個日期或數字已經有開頭了，再加一個多半是要填結尾。 */
 const nextFilter = (filters: Filter[], f: Field): Filter => (filters.some((x) => x.field === f.name && ['gt', 'gte'].includes(x.op)) ? { field: f.name, op: 'lte' } : newFilter(f))
 
+/** 比的是一段時間，例如這個月。 */
+const spans = (op: FilterOp) => op === 'during' || op === 'notDuring'
 const changeOp = (f: Filter, op: FilterOp): Filter =>
   f.than !== undefined && !['is', 'isNot', 'gt', 'gte', 'lt', 'lte'].includes(op) ? { field: f.field, op }
-    : op === 'within' ? { ...f, op, value: '7' } : op === 'during' ? { ...f, op, value: '這個月' } : f.op === 'within' || f.op === 'during' || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
+    : op === 'within' ? { ...f, op, value: '7' } : spans(op) ? { ...f, op, value: spans(f.op) ? f.value : '這個月' } : f.op === 'within' || spans(f.op) || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
 
 /** 一組條件。who 有值時是替別人設定範圍：「是我自己」指的是他，也不能用每天會變的條件。 */
 export function Filters({ text, fields, value: { match, filters }, who, onChange }: {
@@ -69,9 +71,9 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
         {fields.map((x) => <option key={x.name}>{x.name}</option>)}
       </select>
       <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
-        {OPS[field.kind].filter((op) => !who || !['within', 'past', 'during'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
+        {OPS[field.kind].filter((op) => !who || !['within', 'past', 'during', 'notDuring'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
-      {f.op === 'during' ? (
+      {spans(f.op) ? (
         <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>
           {PERIODS.map((p) => <option key={p}>{p}</option>)}
           <optgroup label="固定的某一季">{[...new Set([...quartersOf(clock().today), ...(f.value && !PERIODS.includes(f.value) ? [f.value] : [])])].map((p) => <option key={p}>{p}</option>)}</optgroup>

@@ -68,9 +68,9 @@ test('上色的條件和伺服器的篩選結果相同', async () => {
   let checked = 0
   for (const f of fields.filter((x) => !x.primaryKey)) {
     for (const op of OPS[f.kind]) {
-      for (const value of op === 'during' ? PERIODS : opNeedsValue(op) ? tries[f.kind]! : [undefined]) {
+      for (const value of op === 'during' || op === 'notDuring' ? PERIODS : opNeedsValue(op) ? tries[f.kind]! : [undefined]) {
         if (op === 'within' ? !/^\d$/.test(value!) : ['date', 'datetime'].includes(f.kind) && value === '7') continue
-        if ((op === 'during') !== PERIODS.includes(value!)) continue
+        if ((op === 'during' || op === 'notDuring') !== PERIODS.includes(value!)) continue
         const filter: Filter = { field: f.name, op, ...(value !== undefined && { value }) }
         const wanted = (await query([filter])).rows.map((r) => r.id)
         expect([filter, rows.filter((r) => matches(f, r, filter, { today: clock.today, email: 'owner@example.com' })).map((r) => r.id)]).toEqual([filter, wanted])

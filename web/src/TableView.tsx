@@ -813,6 +813,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             {cards ? (
               <Cards table={table} fields={fields} page={page} terms={searchTerms(search)} arrangement={arrangement}
                 groupBy={groupBy} onToggleGroup={toggleGroup} due={due}
+                checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} total={total}
+                onCheck={table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
                 onOpen={(row) => openRow(row)} onAddField={() => setModal({ type: 'field', field: null })} />
             ) : <Grid narrow={panel !== null} table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
@@ -900,7 +902,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       </div>
       {!isForm && !layout?.page && <footer className="status">
         {checked.size > 0 ? (
-          <span className="selected-rows" role="status">已選取 {checked.size.toLocaleString()} 筆
+          <span className="selected-rows" role="status"><span>已選取 {checked.size.toLocaleString()} 筆</span>
             {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
             {table.can.update && <button className="primary" onClick={() => setModal({ type: 'bulk', rows: chosen() })}>一起修改</button>}
             {table.can.update && table.can.delete && table.restorable && checked.size > 1 && checked.size <= 10 && <button onClick={() => setModal({ type: 'merge', rows: chosen() })}>合併成一筆</button>}
@@ -968,7 +970,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         refresh()
       }} /></AddOption>}
       {modal?.type === 'bulk' && <AddOption value={table.can.alter ? addOption : null}><BulkDialog table={table} rows={modal.rows} first={modal.field} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
-        onSave={async (field, update, kept) => {
+        onSave={async (changed, update, kept) => {
           await history.apply({ update })
           if (kept) {
             const to = new Map(update.map((u) => [u.id, u.values]))
@@ -977,12 +979,12 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             setChecked(new Set())
             // 改掉的內容就是剛才搜尋的，留著會變成一張空表；搜尋別欄的就留著，才看得到改好的樣子。
             const words = searchTerms(search).map((w) => w.toLowerCase())
-            if (modal.rows.some((r) => { const was = display(field, r).toLowerCase(); return words.some((w) => was.includes(w)) })) setSearch('')
+            if (modal.rows.some((r) => changed.some((f) => { const was = display(f, r).toLowerCase(); return words.some((w) => was.includes(w)) }))) setSearch('')
           }
           // 篩著舊的內容，改完會變成一張空表；自己臨時加的條件就拿掉，存好的畫面不動。
-          const old = kept ? [] : config.filters.filter((f) => f.field === field.name && !saved.filters.some((s) => JSON.stringify(s) === JSON.stringify(f)))
+          const old = kept ? [] : config.filters.filter((f) => changed.some((c) => c.name === f.field) && !saved.filters.some((s) => JSON.stringify(s) === JSON.stringify(f)))
           if (old.length) { change({ ...config, filters: config.filters.filter((f) => !old.includes(f)) }); if (old.length === config.filters.length) setTool(null) }
-          say(`已改好 ${update.length} 筆的「${field.name}」${old.length ? `，也拿掉了「${field.name}」的篩選` : config.filters.some((f) => f.field === field.name) ? '。不再符合篩選的，已經不在這個畫面上' : ''}`)
+          say(`已改好 ${update.length} 筆的${changed.map((f) => `「${f.name}」`).join('、')}${old.length ? `，也拿掉了「${[...new Set(old.map((f) => f.field))].join('」、「')}」的篩選` : config.filters.some((f) => changed.some((c) => c.name === f.field)) ? '。不再符合篩選的，已經不在這個畫面上' : ''}`)
           refresh()
         }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}

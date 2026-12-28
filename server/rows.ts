@@ -150,12 +150,13 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
     const after = `(${params.add(today)}::date + ${params.add(value)}::int + 1)`
     return f.kind === 'date' ? `${col} < ${after}` : `${col} < ${after}::timestamp at time zone ${params.add(timeZone)}`
   }
-  if (filter.op === 'during') {
+  if (filter.op === 'during' || filter.op === 'notDuring') {
     const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }
     const range = periodRange(value, today)
     if (!range) throw new UserError(`看不懂「${value}」這段時間。`)
     const at = (day: string) => `${params.add(day)}::date${f.kind === 'date' ? '' : `::timestamp at time zone ${params.add(timeZone)}`}`
-    return `(${col} >= ${at(range.from)} and ${col} < ${at(range.to)})`
+    const inside = `(${col} >= ${at(range.from)} and ${col} < ${at(range.to)})`
+    return filter.op === 'during' ? inside : `${inside} is not true`
   }
   if (filter.op === 'past') {
     const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }

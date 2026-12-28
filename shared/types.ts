@@ -136,6 +136,8 @@ export type FilterOp =
   | 'within'
   /** 在這段時間裡，value 是 PERIODS 的其中一個。 */
   | 'during'
+  /** 不在這段時間裡，還沒填的也算，例如這個月還沒點檢的。 */
+  | 'notDuring'
   /** 今天以前，不包含今天。 */
   | 'past'
   /** 人員欄位是正在看的這個人。 */
@@ -691,8 +693,8 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   longtext: text,
   number: ordered,
   // 最常問的是「從哪天起」，包含當天。
-  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'within', 'past'],
-  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'within', 'past'],
+  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'notDuring', 'within', 'past'],
+  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'notDuring', 'within', 'past'],
   checkbox: ['isTrue', 'isFalse'],
   select: ['is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],

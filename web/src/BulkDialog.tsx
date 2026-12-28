@@ -16,19 +16,29 @@ const start = (field: Field, rows: Row[]): Adjust => (field.kind === 'date' ? { 
 const usual = (field: Field, rows: Row[]) =>
   (['number', 'date'].includes(field.kind) && new Set(rows.map((r) => r.values[field.name]).filter((v) => v !== null && v !== undefined && v !== '')).size > rows.length / 2 ? start(field, rows) : null)
 
-/** 把選取的每一筆，同一個欄位改成一樣的內容，或照各自原本的數字與日期加減。 */
+/** 把選取的每一筆，同樣的欄位改成一樣的內容，或照各自原本的數字與日期加減。 */
 export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
   table: Table; fields: Field[]; rows: Row[]; /** 從欄位的選單打開時，已經知道要改哪一欄。 */ first?: Field; onClose: () => void; /** kept 是各自調整：選取的那幾筆多半還要改別的欄位。 */
-  onSave: (field: Field, update: { id: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }[], kept: boolean) => Promise<void>
+  onSave: (fields: Field[], update: { id: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }[], kept: boolean) => Promise<void>
 }) {
   const [field, setField] = useState<Field | null>(first ?? null)
   const [value, setValue] = useState<CellValue>(first?.kind === 'checkbox' ? true : null)
   const [label, setLabel] = useState<string | null>(null)
   const [how, setHow] = useState<Adjust | null>(first ? usual(first, rows) : null)
   const changes = field && how ? rows.flatMap((r) => { const to = adjusted(r.values[field.name], how); return to === null || to === r.values[field.name] ? [] : [{ row: r, to }] }) : []
-  const { error, busy, run } = useAction(() => onSave(field!, how
-    ? changes.map(({ row, to }) => ({ id: row.id!, values: { [field!.name]: to }, expect: { [field!.name]: row.values[field!.name]! } }))
-    : rows.map((r) => ({ id: r.id!, values: { [field!.name]: value } })), !!how), onClose)
+  /** 還要一起改的另外幾欄，都是改成一樣的內容。 */
+  const [others, setOthers] = useState<{ field: Field; value: CellValue; label: string | null }[]>([])
+  const said = others.map((o) => `「${o.field.name}」改成「${o.field.kind === 'checkbox' ? (o.value ? '是' : '否') : display(o.field, { ...rows[0]!, values: { [o.field.name]: o.value }, labels: { [o.field.name]: o.label } })}」`)
+  const { error, busy, run } = useAction(() => {
+    const also = Object.fromEntries(others.map((o) => [o.field.name, o.value]))
+    const to = new Map(changes.map((c) => [c.row.id, c]))
+    return onSave([...others.map((o) => o.field), ...(field ? [field] : [])], rows.flatMap((r) => {
+      const c = to.get(r.id)
+      if (!field || !how) return [{ id: r.id!, values: field ? { ...also, [field.name]: value } : also }]
+      return c || others.length ? [{ id: r.id!, values: { ...also, ...(c && { [field.name]: c.to }) }, ...(c && { expect: { [field.name]: r.values[field.name]! } }) }] : []
+    }), !!how)
+  }, onClose)
+  const left = fields.filter((f) => !others.some((o) => o.field === f))
   const pick = (f: Field) => { setField(f); setValue(f.kind === 'checkbox' ? true : null); setLabel(null); setHow(usual(f, rows)) }
   const canAdjust = field?.kind === 'number' || field?.kind === 'date'
   const blank = field && how && amountOf(how.amount) ? rows.filter((r) => { const v = r.values[field.name]; return v === null || v === undefined || v === '' }).length : 0
@@ -38,11 +48,12 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
     <Dialog title={`一起修改${first ? '' : '選取的'} ${rows.length} 筆`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">{rows.slice(0, 5).map((r) => rowTitle(table.labelField, r)).join('、')}{rows.length > 5 && `，還有 ${rows.length - 5} 筆`}</p>
-        {!field ? <FieldChoices text="要改哪一欄？" fields={fields} onPick={pick} /> : (
+        {others.length > 0 && <ul className="next-list" aria-label="要改的欄位">{others.map((o, i) => <li key={o.field.name}><span>{said[i]}</span><button type="button" className="link" aria-label={`不改「${o.field.name}」`} onClick={() => setOthers(others.filter((x) => x !== o))}>不改了</button></li>)}</ul>}
+        {!field ? <FieldChoices text={others.length ? '還要改哪一欄？' : '要改哪一欄？'} fields={left} onPick={pick} /> : (
           <>
             <label>要改哪一欄
               <select value={field.name} onChange={(e) => pick(fields.find((f) => f.name === e.target.value)!)}>
-                {fields.map((f) => <option key={f.name}>{f.name}</option>)}
+                {left.map((f) => <option key={f.name}>{f.name}</option>)}
               </select>
             </label>
             {canAdjust && (
@@ -74,14 +85,15 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
               </>
             ) : <><label htmlFor="bulk-value">{rows.length} 筆的「{field.name}」都改成</label>
             <ValueInput key={field.name} id="bulk-value" field={field} value={value} label={label} autoFocus onChange={(v, l) => { setValue(v); setLabel(l ?? null) }} /></>}
+            {!how && left.length > 1 && (field.kind === 'checkbox' || !empty) && <button type="button" className="link" onClick={() => { setOthers([...others, { field, value, label }]); setField(null) }}>＋ 同時再改一欄</button>}
             <p className="hint">原本的內容會被蓋掉，改完可以按「復原」。</p>
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
-          {field && !how && field.kind !== 'checkbox' && empty && <button type="button" className="danger quiet" disabled={busy} onClick={run}>清空這一欄</button>}
+          {field && !how && !others.length && field.kind !== 'checkbox' && empty && <button type="button" className="danger quiet" disabled={busy} onClick={run}>清空這一欄</button>}
           <button type="button" onClick={onClose}>取消</button>
-          {field && <button className="primary" disabled={busy || (how ? !changes.length : empty && field.kind !== 'checkbox')}>改 {how && changes.length ? changes.length : rows.length} 筆</button>}
+          {(field || others.length > 0) && <button className="primary" disabled={busy || (field !== null && (how ? !changes.length : empty && field.kind !== 'checkbox'))}>改 {how && changes.length && !others.length ? changes.length : rows.length} 筆</button>}
         </div>
       </form>
     </Dialog>

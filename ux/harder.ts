@@ -90,7 +90,7 @@ const biggest = sellers.map((s) => s[0]!).sort((a, b) => spentOn(b) - spentOn(a)
 
 /** 每樓 9 支滅火器；1 樓這個月已經看過 6 支，3 樓上個月有兩支還是別的狀態。 */
 const bottles = [1, 2, 3, 4].flatMap((floor) => ['樓梯口', '茶水間', '會議室', '影印室', '電梯旁', '機房', '走廊東側', '走廊西側', '逃生門'].map((place, i) =>
-  [`${floor}F-0${i + 1}`, `${floor} 樓`, place, floor === 3 && i === 1 ? '待確認' : floor === 2 && i === 6 ? '要更換' : '正常', floor === 1 && i < 6 ? '2026/12/7' : `2026/11/${10 + floor}`, '']))
+  [`${floor}F-0${i + 1}`, `${floor} 樓`, place, floor === 3 && i === 1 ? '待確認' : floor === 2 && i === 6 ? '要更換' : '正常', floor === 1 && i < 6 ? '2026/12/07' : `2026/11/${10 + floor}`, '']))
 const third = bottles.filter((b) => b[1] === '3 樓')
 const unchecked = bottles.filter((b) => b[1] !== '3 樓' && b[4]!.startsWith('2026/11')).length
 

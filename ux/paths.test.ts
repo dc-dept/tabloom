@@ -2548,6 +2548,44 @@ test('手機一支一支點檢：和剛才那筆一樣，按一下就填好，�
   }
 })
 
+test('手機卡片勾選好幾筆，一次改兩欄，再看還有哪些沒做', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：手機點檢')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('滅火器', { exact: true }).click()
+    // 同一天點檢的日期都一樣，不是重複登記。
+    await page.locator('.card').first().waitFor()
+    expect(await page.getByText('要不要只記一次').count()).toBe(0)
+    await page.getByPlaceholder(/搜尋/).first().fill('3F')
+    await page.getByLabel('全選這 9 筆，一起修改').check()
+    const wide = () => page.evaluate(() => document.documentElement.scrollWidth)
+    await page.getByText('已選取 9 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-picked.png` })
+    expect(await wide()).toBe(390)
+    await page.getByRole('button', { name: '一起修改' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: '狀態' }).click()
+    await dialog.getByLabel('9 筆的「狀態」都改成').click()
+    await dialog.locator('.choices li', { hasText: '正常' }).click()
+    await dialog.getByRole('button', { name: '＋ 同時再改一欄' }).click()
+    await dialog.getByRole('button', { name: '上次點檢' }).click()
+    await dialog.getByRole('button', { name: '今天' }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-two.png` })
+    expect(await wide()).toBe(390)
+    await dialog.getByRole('button', { name: '改 9 筆' }).click()
+    await page.getByText('已改好 9 筆的「狀態」、「上次點檢」').waitFor()
+    const { rows: [done] } = await world.pool.query(`select count(*)::int as n from public."滅火器" where "狀態" = '正常' and "上次點檢" = '2026-12-28'`)
+    expect(done.n).toBe(9)
+    await page.getByRole('button', { name: '復原' }).last().click()
+    await expect.poll(async () => (await world.pool.query(`select count(*)::int as n from public."滅火器" where "上次點檢" = '2026-12-28'`)).rows[0].n).toBe(0)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('把選項改成已經有的名稱，就併成一種，資料一起改', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '設備', fields: ['名稱', '類別'], kinds: ['text', 'select'], rows: [['A', '筆電'], ['B', 'NB'], ['C', '筆記型電腦'], ['D', '螢幕']] })
