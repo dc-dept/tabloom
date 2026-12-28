@@ -23,6 +23,7 @@
 - 貼上資料（`PasteView.tsx`、`server/compare.ts`、`shared/match.ts`）：建議放進哪張表，逐筆分出新增、修改、一樣與很像的，寫入時走 `/paste`。空白不蓋掉原本的內容，比對後被別人改過的列會跳過（`expect`）。同一筆的判斷和匯入共用 `sameKey` 與 `KEY_NAME`，另外支援由好幾個欄位組成的唯一規則。目前不用 AI，一段文章拆不出欄位；要不要用 AI、用哪個模型由使用者決定。
 - 分組可以分兩層、收合、只看數字（`rows.ts` 的 `listGroups`）：分頁時展開的組占它的筆數，收合的組占一列（`items`）。「只看數字」存在檢視裡，個別展開或收合只影響自己的畫面。
 - 每個人看到不同的資料（`server/limits.ts`、`LimitDialog.tsx`、`Filters.tsx`）：用 PostgreSQL 的資料列權限（RLS）。受限制的表格有一條所有人適用的 `tabloom_everyone`，再替每個受限制的角色加一條只會縮小範圍的 `tabloom_rows_…`；最後一個限制移除時，表格恢復原狀。條件也存在 `tabloom.limits`，畫面才顯示得出來。只適用於 tabloom 建立帳號的同事。整張表藏起來（`RowLimit.hidden`）是收回那個角色對表格與相關配對表格的權限；改變權限時 `grant` 會略過藏起來的表格。連到看不到的表格的欄位，`catalog.ts` 直接不列出來；直接連線仍讀得到那一欄的編號，因為權限是整張表一起給的。
+- 代表名稱的欄位（`labelFieldOf`）和權限（`server/deciding.ts`）：用連結當條件時，規則看的是設定當時的那一欄。調整結構會讓代表的欄位換成另一欄時，`keepDeciding` 會擋下。
 - 能建立新表的同事（權限 `create`）：他的角色在資料庫裡和「可以改」一樣，不擁有表格也不能建立，否則他可以在表格上放觸發程序，讓管理者寫入時用管理者的權限執行。結構的修改一律經過 `app.ts` 的 `alter`／`create`：先用他看得到的結構檢查（`own`），再用管理者的連線執行。新增會動到結構的 API 時也要走這裡。誰能調整哪張表記在 `tabloom.managers`，連同表格編號。`databases.ts` 的 `#reclaim` 在啟動後第一次使用時，把較早版本由同事擁有的表格收回並清掉會自動執行的內容。
 - 自動計算（`server/formulas.ts`、`FormulaEditor.tsx`）：PostgreSQL 的產生欄位，算式另外存在 `tabloom.fields`（kind 是 `formula`）才能顯示與修改。由前往後逐步計算。算出來的欄位不能再拿來算；PostgreSQL 16 不能直接改算式，所以修改時會重新建立欄位，沒有自訂過欄位順序時會移到最後。
 - 帶出連結對象的內容（`lookup`）：只存在設定資料庫，查詢時由 `rows.ts` 的 `valueExpr` 現查對方，所以看不看得到由對方表格的權限決定。寫 SQL 時不要直接用 `r.欄位`，要用 `valueExpr`。同名的檢查在 `checkFree`，因為 PostgreSQL 不知道有這個欄位。
@@ -35,6 +36,7 @@
 - 改回自己打字（`disconnectField`）：把對方的名稱與帶出來的內容寫成真的欄位，對方那張表不動。有人看不到對方全部資料時不能改，否則會露出內容。拆成另一張表的反悔也走這裡。
 - 照寬表填寫（`shared/spread.ts`、`server/spread.ts`、`SpreadDialog.tsx`）：「1月、2月…」改存成明細表的列（`unique(連結, 月份)`，月份是每月 1 日的日期），原本的欄位變成 `Field.cell`，只存在設定資料庫。`isBorrowed` 對它是真的，但可以修改；讀用 `valueExpr`，寫只走 `rows.ts` 的 `saveCells`：空白就刪掉那一筆（有別的資料連著時只清空），0 照樣存。剛好等於各月加總的欄位改成 `rollup`。`key` 是原本欄位的編號，修改紀錄與最近刪除靠它對上。
 - 明細表的權限跟著寬表（`limits.ts` 的 `limitDetails`）：看不到的列有另一條規則（`tabloom_cells_`），整張藏起來時一起收回，重新開放時一起還回去。金鑰只選寬表時，明細只開放用到的欄位（`roles.ts` 的 `shareCells`）。明細表不能另外限制，也不能再攤開。
+- 名稱改了，條件跟著改（`server/follow.ts`）：篩選、提醒、上色與權限的條件存的是名稱，所以選項改名、名單上的名稱改了、把幾種寫法併成一種（`Change.same`）之後都要一起換。併進原本就有的名稱時，條件兩個都留著，復原後才找得到。改名前後，受限的同事看到的必須是同一批，會變的由 `guardNames` 在提交前擋下；新增會改資料的路徑時，要呼叫 `writeLogged`，或把 `guard` 交給 `applyChange`。條件裡的內容真的不在了，由 `gone.ts` 說明。
 - 建表時的引導（`Advice.tsx`）：欄位名稱對應到哪張表由 `tableNamed` 決定，只是像的由 `tableLike` 找，會問但不預選；匯入後的問題來自 `GET /tables/:table/advice`（`suggestConnect`、`suggestSplits`），`TableView.tsx` 一次只問第一個還沒回答的。從問題打開 `SplitDialog` 時（`start`）先給看結果，設定收起來。
 - 匯入與貼上時補名單（`import.ts` 的 `findNewNames`、`addNewNames`，畫面是 `Advice.tsx` 的 `NewNamesNote`）：連結的名稱由 `lookUp` 對應，不分大小寫，同名有好幾筆時不猜。能不能只用名稱新增由 `canAddName` 決定。加進別張表的編號放在結果的 `linked`，記到那張表的復原紀錄。直接貼在表格上時，`changes.ts` 先查出名單裡沒有的，其他格照樣貼上；`Grid.tsx` 的 `unplaced` 標出沒貼上的格子，訊息上的按鈕把名稱加進去再填回，中途自己填過的不蓋掉。
 - 訊息旁邊接著可以做的事（`TableView.tsx` 的 `Next`）：連結或按一下就完成的動作，例如改成用挑的之後在對方那張表加上統計（`countIn`）。

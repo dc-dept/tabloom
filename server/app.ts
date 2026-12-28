@@ -11,6 +11,8 @@ import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { isMemberToken, MemberKeys, preview, repeated, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './assistant.ts'
 import { Auth } from './auth.ts'
+import { followNames, guardNames, isUsed, movedIn, viewsUse } from './follow.ts'
+import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type DataQuery, type TableInput } from './data.ts'
@@ -435,14 +437,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const alter = async <T>(req: DbRequest & { body?: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
     const { db } = req.params as DatabaseParams
     const manager = await databases.asManager(db, req.me!.id)
-    if (!manager) return change(req, (tx, cat) => { check(cat); return run(tx, cat) })
+    if (!manager) return change(req, (tx, cat) => { check(cat); return keepDeciding(tx, cat, () => run(tx, cat)) })
     const mine = (await load(req)).cat
     check(mine)
     let all: Catalog | undefined
     try {
       return await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
-        all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
-        return run(tx, all)
+        const cat = all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
+        return keepDeciding(tx, cat, () => run(tx, cat))
       }))
     } catch (e) {
       throw all && e instanceof UserError && mentionsUnseen(e.message, mine, all, req) ? new UserError(UNSEEN, 409) : e
@@ -504,17 +506,57 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const owner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
 
-  /** 修改資料並留下紀錄。 */
-  const writeLogged = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[]) => Promise<T>, via: string | null = null) => {
-    let logged: string[] = []
+  /**
+   * 名單上的名稱改了，或同一種內容換了寫法（same 是哪一欄），存好的條件跟著改。
+   * 用到它的可能是改的人看不到的表格，所以用管理者的帳號。資料已經存好了，這裡失敗也不能說沒存成。
+   */
+  const follow = async (req: DbRequest, cat: Catalog, table: Table, log: Entry[], same?: string): Promise<{ followed?: true }> => {
+    const { db } = req.params as DatabaseParams
+    const moved = [...new Set([table.labelField, same])].flatMap((f) => (f && log.length ? [[f, movedIn(f, log)] as const] : [])).filter(([, m]) => m.size)
+    if (!moved.length) return {}
     try {
-      return await write(req, async (tx, cat) => {
+      const names = new Set(moved.flatMap(([, m]) => [...m.values()].map((x) => x.from)))
+      if (!await isUsed(new Meta(pool, db, req.me!.id), names)) return {}
+      const manager = await databases.manager(db)
+      await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
+        const all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
+        for (const [field, m] of moved) await followNames(tx, all, all.table(table.name), field, m, field === same)
+      }))
+      // 只在他看得到的畫面用到時才說，免得透露看不到的條件。
+      return cat.tables.some((t) => viewsUse(t.views, names)) ? { followed: true } : {}
+    } catch (e) {
+      app.log.error(e, '條件沒有跟著改名')
+      return {}
+    }
+  }
+
+  /** 改名會不會讓受限的同事看到不一樣的資料；多半沒有設定限制，不必往下查。 */
+  const guard = async (req: DbRequest, tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[], /** 說明會交給 AI，不能寫出是誰受限制。 */ outside = false) => {
+    const label = table.labelField
+    if (!label || !log.some((e) => e.action === 'update' && e.before?.values[label] !== e.after?.values[label])) return
+    if (!(await cat.meta.limitFilters()).some((f) => f.length)) return
+    const { db } = req.params as DatabaseParams
+    const manager = await databases.manager(db)
+    // 管理者自己改的，用同一個連線就看得到全部。
+    if (manager.user === req.me!.id) return guardNames(tx, tx, cat, table, log, true, !outside)
+    const all = await Catalog.load(manager.pool, manager.schema, new Meta(pool, db, manager.user))
+    await guardNames(tx, manager.pool, all, all.table(table.name), log, false)
+  }
+
+  /** 修改資料並留下紀錄。check 讓還沒提交就要知道結果的人先檢查。 */
+  const writeLogged = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[], check: () => Promise<void>) => Promise<T>, via: string | null = null) => {
+    let logged: string[] = []
+    const log: Entry[] = []
+    try {
+      const done = await write(req, async (tx, cat) => {
         const table = cat.table((req.params as TableParams).table)
-        const log: Entry[] = []
-        const result = await run(tx, cat, table, log)
+        const check = () => guard(req, tx, cat, table, log, via !== null)
+        const result = await run(tx, cat, table, log, check)
+        await check()
         logged = await history.save(tx, cat, table, log, owner(req), via)
-        return result
+        return { result, table, cat }
       })
+      return { ...done.result, ...await follow(req, done.cat, done.table, log) }
     } catch (e) {
       await history.forget(logged)
       throw e
@@ -1022,8 +1064,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (!payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
     await memberKeys.move(owner(req), change.id, 'waiting', 'done')
     try {
-      const { rows, skipped, undo } = await perform(req.params.db, req.me!, change.id, table.name, payload.items, change.key)
-      return { done: rows.length, skipped, undo }
+      const { rows, skipped, undo, followed } = await perform(req.params.db, req.me!, change.id, table.name, payload.items, change.key)
+      return { done: rows.length, skipped, undo, ...(followed && { followed }) }
     } catch (e) {
       await memberKeys.putBack(owner(req), change.id, 'waiting', payload)
       throw isPgError(e) && CONFLICTS.includes(e.code) ? await explainViolation(target, cat, table, e, String(req.headers['x-time-zone'] ?? 'UTC')).catch(() => null) ?? e : e
@@ -1040,8 +1082,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await memberKeys.move(owner(req), change.id, 'done', 'undone')
     try {
       await checkRemoval(req, target, access, table, payload.undo.remove ?? [])
-      const { skipped } = await applyChange(target, trash, history, cat, table, payload.undo, owner(req))
-      return { skipped }
+      const log: Entry[] = []
+      const { skipped } = await applyChange(target, trash, history, cat, table, payload.undo, owner(req), log, (tx) => guard(req, tx, cat, table, log))
+      return { skipped, ...await follow(req, cat, table, log, payload.undo.same) }
     } catch (e) {
       await memberKeys.putBack(owner(req), change.id, 'done', payload)
       throw e
@@ -1063,13 +1106,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   }
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' } }) } },
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name }) } },
     async (req) => {
       const { target, cat, access } = await load(req)
       const table = cat.table(req.params.table)
       await checkRemoval(req, target, access, table, req.body.remove ?? [])
       if (req.body.revive) await schemaOps.reviveOptions(cat, table, req.body.update?.map((u) => u.values) ?? [])
-      return applyChange(target, trash, history, cat, table, req.body, owner(req))
+      const log: Entry[] = []
+      const done = await applyChange(target, trash, history, cat, table, req.body, owner(req), log, (tx) => guard(req, tx, cat, table, log))
+      return { ...done, ...await follow(req, cat, table, log, req.body.same) }
     })
 
   app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
@@ -1177,9 +1222,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Params: TableParams; Body: ImportRequest & ImportBody }>('/api/databases/:db/tables/:table/import',
     { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' }, skip: { type: 'array', maxItems: 1000, items: { type: 'integer', minimum: 0 } } }, ['fields', 'rows', 'check', 'timeZone']) } },
-    (req) => dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log) => {
+    (req) => dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log, check) => {
       await useTimeZone(tx, req.body.timeZone)
-      return done(await importRows(tx, cat, table, req.body, log))
+      const result = await importRows(tx, cat, table, req.body, log)
+      await check()
+      return done(result)
     })))
 
   app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
