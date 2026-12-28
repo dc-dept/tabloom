@@ -224,7 +224,11 @@ export interface FormConfig { intro: string; fields: string[]; required: string[
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
+/** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
+/** 現在送出的話，頻道裡會看到的內容。 */
+export interface TeamsPreview { title: string; lines: string[] }
+export interface TeamsNotice { hour: number; at: string; count: number | null; error: string | null }
 
 /** 由資料庫擋下的規則：內容不能重複，或同一個對象的時段不能重疊。 */
 export type NewRule =
@@ -261,6 +265,25 @@ export interface RowLimit extends Condition {
   hidden?: boolean
 }
 
+/** 請每個人確認自己那一筆；field 是用來找到本人的欄位，by 是發起的人。 */
+export interface Ask { id: string; field: string; message: string; by: string | null }
+/** sent 是已經回報、對方還沒改好的。 */
+export interface AskedOf { table: string; rows: Row[]; sent: string[] }
+export interface AskProgress {
+  /** 有幾位要確認。 */
+  total: number
+  waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; left: number }[]
+  /** 本人說哪裡不對，還沒改好的。 */
+  fixes: { row: string; label: string; note: string; email: string }[]
+  /** 不知道是誰的有幾筆。 */
+  unknown: number
+}
+export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' || (f.kind === 'text' && /e-?mail|信箱|電子郵件/i.test(f.name)))
+
+/** 每隔幾天確認一次。 */
+export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月', 90: '每三個月', 180: '每半年', 365: '每年' }
+export interface TableCheck { every: number; /** 負責的人的 email。 */ who: string }
+
 export interface Table {
   name: string
   /** 這張表記了什麼。 */
@@ -278,6 +301,10 @@ export interface Table {
   layout: Arrangement
   /** 依序比對，先符合的先上色。 */
   marks: Mark[]
+  /** 約定多久確認一次內容；at 是上次確認的時間，mine 表示由目前這個人負責。 */
+  check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
+  /** 正在請每個人確認自己的資料。 */
+  ask?: Ask
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
@@ -286,6 +313,9 @@ export interface Table {
 
 /** 檢視、提醒與「全部資料」的排版大家共用，只來查資料的人不能更動。沒有主鍵的表格不能改資料，但擁有的人仍然可以調整。 */
 export const canArrange = ({ can }: Table) => can.update || can.alter
+
+/** 能替整張表負責：說內容都對、請大家確認。只看得到一部分的人不知道其他的對不對。 */
+export const canKeep = (table: Table) => canArrange(table) && !table.limit
 
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
@@ -356,6 +386,8 @@ export interface Row {
 
 /** labels 是連結對象的名稱，用編號查。 */
 export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
+/** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
+export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; latest: boolean }
 export interface HistoryEntry { id: string; at: string; by: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
 /** 使用者的今天與時區，用來判斷幾天內到期。 */
