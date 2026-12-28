@@ -16,6 +16,7 @@ export function readPasted(text: string, options: TidyOptions = {}): Pasted {
   const rows = (all: string[][], head = options.head): Pasted => {
     const grid = toGrid(all)
     const found = tidy(grid, { ...options, head })
+    if (found.header[0] === '分組') found.rows = found.rows.map((r) => r.with(0, r[0]!.replace(/^【(.+)】$/, '$1')))
     const { rows: body, notes } = tidyValues(found)
     // 貼上時沒有選單可以改選。
     const told = [...found.notes, ...notes].map((n) => ({ ...n, text: n.text.replace('可以從上面的選單改選那一份。', '要用那一份的話，請只複製那一塊再貼一次。') }))
