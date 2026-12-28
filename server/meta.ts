@@ -1,10 +1,113 @@
 import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
+import type { Table } from '../shared/types.ts'
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
 const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
   ({ ...c, filters, ...(filters.length < c.filters.length && { remind: undefined }) })
+
+/** 看不到的欄位，或已經不存在的。 */
+const unseenIn = (table: Pick<Table, 'fields'>) => (name: string | undefined) => name !== undefined && !table.fields.some((f) => f.name === name)
+const pickKeys = <T>(items: Record<string, T>, keep: (name: string) => boolean) => Object.fromEntries(Object.entries(items).filter(([name]) => keep(name)))
+
+type Seen = Pick<Table, 'name' | 'fields'>[]
+
+/** 報告的一格用到的表格與欄位都看得到，才給他看；少了條件的數字會誤導。 */
+const seesTile = (tables: Seen) => (t: Tile) => {
+  const table = tables.find((x) => x.name === t.table)
+  return !!table && ![t.total?.field, t.during?.field].some(unseenIn(table))
+}
+
+/** 清單裡挑過的欄位。 */
+const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
+  const unseen = unseenIn(tables.find((x) => x.name === t.table)!)
+  return (t.fields ?? []).filter((f) => unseen(f) === (keep === 'unseen'))
+}
+
+/**
+ * 檢視是大家共用的，但條件的內容、欄位的名稱可能來自某個人看不到的表格，所以給他之前先拿掉。
+ * 少了條件的提醒會多算，所以不提醒他。
+ */
+export function seenOnly(table: Pick<Table, 'fields'>, config: ViewConfig, tables: Seen): ViewConfig {
+  const unseen = unseenIn(table)
+  const seen = (name: string) => !unseen(name)
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, ...rest } = config
+  const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
+  return {
+    ...withFilters(rest, rest.filters.filter((f) => seen(f.field))),
+    sorts: rest.sorts.filter((s) => seen(s.field)), hidden: rest.hidden.filter(seen),
+    ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
+    ...(order && { order: order.filter(seen) }), ...(widths && { widths: pickKeys(widths, seen) }), ...(totals && { totals: pickKeys(totals, seen) }),
+    ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => seen(m.field)) }),
+    ...(form && { form: { ...form, fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
+    ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined } }),
+    ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
+    ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
+      const left = tileFields(tables, { ...t, fields }, 'seen')
+      return { ...t, ...(left.length > 0 && { fields: left }) }
+    }) }),
+  }
+}
+
+/** 看不到的那幾格留在原本的位置；清單裡看不到的欄位也留著。 */
+function keepUnseenTiles(tables: Seen, saved: Tile[], next: Tile[]) {
+  const sees = seesTile(tables)
+  const key = (t: Tile) => JSON.stringify([t.table, t.view, t.list, t.total, t.during])
+  const merged = next.filter(sees).map((t) => {
+    const was = saved.find((s) => sees(s) && key(s) === key(t))
+    const kept = was ? tileFields(tables, was, 'unseen') : []
+    return kept.length ? { ...t, fields: [...tileFields(tables, t, 'seen'), ...kept] } : t
+  })
+  for (const [i, t] of saved.entries()) if (!sees(t)) merged.splice(i, 0, t)
+  return merged
+}
+
+/** 看不到的欄位放回原本前面那一欄的後面。 */
+function mergeOrder(saved: string[] | undefined, next: string[] | undefined, unseen: (name: string) => boolean) {
+  if (!saved?.some(unseen)) return next
+  const merged = next?.filter((f) => !unseen(f)) ?? saved.filter((f) => !unseen(f))
+  for (const [i, name] of saved.entries()) if (unseen(name)) merged.splice(i ? merged.indexOf(saved[i - 1]!) + 1 : 0, 0, name)
+  return merged
+}
+
+/** 調整排版的人看不到的欄位，原本的排版照舊。 */
+export function keepUnseenLayout(table: Pick<Table, 'fields'>, saved: Arrangement, next: Arrangement): Arrangement {
+  const unseen = unseenIn(table)
+  const order = mergeOrder(saved.order, next.order, unseen)
+  const both = <T>(was?: Record<string, T>, now?: Record<string, T>) => {
+    const kept = pickKeys(was ?? {}, unseen)
+    return Object.keys(kept).length ? { ...pickKeys(now ?? {}, (n) => !unseen(n)), ...kept } : now
+  }
+  const [widths, totals] = [both(saved.widths, next.widths), both(saved.totals, next.totals)]
+  return { ...(order && { order }), ...(widths && { widths }), ...(totals && { totals }) }
+}
+
+/** 儲存的人看不到的欄位，原本的設定照舊，不能因此影響別人的畫面。 */
+export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next: ViewConfig, tables: Seen): ViewConfig {
+  const unseen = unseenIn(table)
+  const form = next.form && { ...next.form,
+    fields: [...next.form.fields, ...(saved.form?.fields ?? []).filter((f) => unseen(f) && !next.form!.fields.includes(f))],
+    required: [...next.form.required, ...(saved.form?.required ?? []).filter((f) => unseen(f) && !next.form!.required.includes(f))] }
+  const seen = { filters: next.filters.filter((f) => !unseen(f.field)), sorts: next.sorts.filter((s) => !unseen(s.field)), hidden: next.hidden.filter((f) => !unseen(f)) }
+  const { order: _, widths: __, totals: ___, ...rest } = next
+  const filters = saved.filters.filter((f) => unseen(f.field))
+  return {
+    ...rest, ...keepUnseenLayout(table, saved, next),
+    filters: [...seen.filters, ...filters],
+    sorts: [...seen.sorts, ...saved.sorts.filter((s) => unseen(s.field))],
+    hidden: [...seen.hidden, ...saved.hidden.filter(unseen)],
+    // 他看不到這個檢視有提醒，所以不是他取消的。
+    ...(filters.length && saved.remind && { remind: true }),
+    ...(!next.by && unseen(saved.by) && { by: saved.by }),
+    ...(unseen(saved.group) && (!next.group || next.group === saved.subgroup) ? { group: saved.group, subgroup: saved.subgroup, folded: next.folded ?? saved.folded }
+      : next.group && next.group === saved.group && !next.subgroup && unseen(saved.subgroup) && { subgroup: saved.subgroup }),
+    ...(form && { form }),
+    ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart } }),
+    ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
+    ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
+  }
+}
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
 export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'longtext' | 'select' | 'multi' | 'person'
@@ -243,6 +346,12 @@ export class Meta {
 
   async #base(table: string) {
     return (await this.views(table)).find((v) => v.kind === 'base')?.config
+  }
+
+  /** 「全部資料」完整的排版，包含讀的人看不到的欄位。 */
+  async layout(table: string): Promise<Arrangement> {
+    const { order, widths, totals } = await this.#base(table) ?? {}
+    return { order, widths, totals }
   }
 
   async saveLayout(table: string, layout: Arrangement) {

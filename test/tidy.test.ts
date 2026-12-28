@@ -1,0 +1,65 @@
+import { expect, test } from 'vitest'
+import { toGrid } from '../shared/book.ts'
+import { explainColumn, tidy, tidyValues } from '../shared/tidy.ts'
+import { cases } from '../ux/messy/cases.ts'
+import { read } from '../ux/messy/read.ts'
+import { input, score } from '../ux/messy/score.ts'
+
+const grid = (text: string) => toGrid(text.split('\n').map((l) => l.trim().split('|')))
+const told = (t: ReturnType<typeof tidy>) => t.notes.map((n) => [n.text, ...n.cells ?? []].join(' ')).join('\n')
+
+test('雜亂的檔案：都讀對，而且沒有不說就不見的內容', async () => {
+  const scores = await Promise.all(cases.map(async (c) => score(c, await read(input(c)))))
+  expect(scores.filter((s) => !s.right).map((s) => ({ name: s.name, why: s.why, lost: s.lost }))).toEqual([])
+})
+
+test('整齊的清單不會被改動', () => {
+  const plain = grid('姓名|部門|備註\n王|業務|\n李||週五休假\n張|總務|')
+  expect(tidy(plain)).toMatchObject({ header: ['姓名', '部門', '備註'], rows: [['王', '業務', ''], ['李', '', '週五休假'], ['張', '總務', '']], notes: [] })
+  // 只填了名稱的最後一筆，是還沒填完，不是說明。
+  expect(tidy(grid('姓名|部門|分機\n王|業務|101\n李||')).rows).toHaveLength(2)
+  // 名稱剛好叫「合計」但整列都有內容，還是資料。
+  expect(tidy(grid('項目|金額|經辦\n合計|3|王\n文具|4|李')).rows).toHaveLength(2)
+})
+
+test('猜的整理都可以改回來', () => {
+  const g = grid('項目|金額|經辦\n文具|3|王\n便當|4|李\n合計|7|\n註：含稅||')
+  const t = tidy(g)
+  expect(t.rows).toHaveLength(2)
+  expect(told(t)).toMatch(/合計[\s\S]*7/)
+  expect(told(t)).toContain('註：含稅')
+  expect(t.notes.map((n) => n.guess)).toEqual(['totals', 'foot'])
+  expect(tidy(g, { keep: ['totals', 'foot'] }).rows).toHaveLength(4)
+  const filled = grid('部門|姓名\n業務|王\n|李\n總務|張')
+  expect(tidy(filled).rows.map((r) => r[0])).toEqual(['業務', '業務', '總務'])
+  expect(tidy(filled, { keep: ['fill'] }).rows.map((r) => r[0])).toEqual(['業務', '', '總務'])
+})
+
+test('指定欄位名稱在哪一列，或沒有欄位名稱', () => {
+  const g = grid('甲|1\n乙|2')
+  expect(tidy(g)).toMatchObject({ header: ['欄位 1', '欄位 2'], head: null })
+  expect(tidy(g, { head: 0 })).toMatchObject({ header: ['甲', '1'], rows: [['乙', '2']] })
+  expect(tidy(grid('名稱|數量\n甲|1'), { head: null }).rows).toEqual([['名稱', '數量'], ['甲', '1']])
+})
+
+test('一張工作表有兩份表格時，說出另一份，也能改選', () => {
+  const g = grid('品名|數量\n筆|3\n紙|5\n\n\n姓名|到職日\n王|2024/1/2')
+  expect(tidy(g)).toMatchObject({ header: ['品名', '數量'], part: 0, parts: ['品名、數量', '姓名、到職日'] })
+  expect(told(tidy(g))).toContain('2024/1/2')
+  expect(tidy(g, { part: 1 })).toMatchObject({ header: ['姓名', '到職日'], rows: [['王', '2024/1/2']] })
+})
+
+test('日和月的順序整欄一起看；看不出來時要說', () => {
+  expect(tidyValues({ header: ['日期'], rows: [['01/05/2024'], ['14/05/2024']] }).rows).toEqual([['2024-05-01'], ['2024-05-14']])
+  const unclear = tidyValues({ header: ['日期'], rows: [['01/05/2024']] })
+  expect(unclear.rows).toEqual([['2024-01-05']])
+  expect(unclear.notes[0]!.text).toContain('看不出日和月')
+})
+
+test('說出不留下的單位、當成空白的記號，與差一點就是日期的欄位', () => {
+  const text = (name: string, cells: string[], kind: Parameters<typeof explainColumn>[2]) => explainColumn(name, cells, kind).map((n) => n.text).join('')
+  expect(text('數量', ['2 台', '3 台'], 'number')).toContain('「台」')
+  expect(text('到期日', ['113/1/2', '-'], 'date')).toMatch(/當成空白.*113\/1\/2 讀成 2024-01-02/)
+  expect(text('到期日', ['113/1/2', '113/1/3', '113/1/4', '待確認'], 'text')).toContain('待確認')
+  expect(text('數量', ['1', '2,000'], 'number')).toBe('')
+})

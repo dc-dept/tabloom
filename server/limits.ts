@@ -25,7 +25,8 @@ class Literals extends Params {
   }
 }
 
-function condition(cat: Catalog, table: Table, { match, filters }: RowLimit, email: string) {
+/** 用來判斷看不看得到的 SQL；表格在裡面用自己的名稱。 */
+export function conditionOf(cat: Catalog, table: Table, { match, filters }: RowLimit, email: string) {
   const parts = filters.map((f) => {
     const field = cat.field(table, f.field)
     if (isBorrowed(field) || field.via) throw new UserError(`「${f.field}」的內容存在別張表，不能用來限制看得到的資料。`)
@@ -40,7 +41,7 @@ function condition(cat: Catalog, table: Table, { match, filters }: RowLimit, ema
 /** 還沒儲存前先看會剩下幾筆。 */
 export async function previewLimit(db: Db, cat: Catalog, table: Table, limit: RowLimit, email: string) {
   const { rows: [r] } = await db.query<{ total: string; visible: string }>(
-    `select count(*) as total, count(*) filter (where ${limit.filters.length ? condition(cat, table, limit, email) : 'true'}) as visible from ${cat.ref(table)}`)
+    `select count(*) as total, count(*) filter (where ${limit.filters.length ? conditionOf(cat, table, limit, email) : 'true'}) as visible from ${cat.ref(table)}`)
   return { total: Number(r!.total), visible: Number(r!.visible) }
 }
 
@@ -65,21 +66,34 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
     }
     return
   }
-  if (!now!.readable) await tx.query(`grant ${PRIVILEGES[member.access].join(', ')} on ${ref} to ${role}`)
+  if (!now!.readable) {
+    await tx.query(`grant ${PRIVILEGES[member.access].join(', ')} on ${ref} to ${role}`)
+    if (member.access !== 'view') for (const sequence of await sequencesOf(tx, ref)) await tx.query(`grant usage on sequence ${sequence} to ${role}`)
+  }
   if (!limit.filters.length) {
     await tidy(tx, [ref])
     return limitPairings(tx, cat, table, member)
   }
 
   if (!now!.on) await openToEveryone(tx, ref)
-  await tx.query(`create policy ${policy} on ${ref} as restrictive to ${role} using (${condition(cat, table, limit, member.email)})`)
+  await tx.query(`create policy ${policy} on ${ref} as restrictive to ${role} using (${conditionOf(cat, table, limit, member.email)})`)
   await limitPairings(tx, cat, table, member)
   await tryAs(tx, role, ref, table.name)
+}
+
+/** 這張表用來產生編號的序列。 */
+async function sequencesOf(tx: Db, ref: string) {
+  const { rows } = await tx.query<{ name: string }>(
+    `select format('%I.%I', n.nspname, c.relname) as name from pg_depend d join pg_class c on c.oid = d.objid and c.relkind = 'S' join pg_namespace n on n.oid = c.relnamespace
+      where d.classid = 'pg_class'::regclass and d.refclassid = 'pg_class'::regclass and d.refobjid = $1::regclass and d.deptype in ('a', 'i')`, [ref])
+  return rows.map((r) => r.name)
 }
 
 /** 收回整張表的權限。別的帳號或 PUBLIC 給的收不回來，這時不能說已經藏起來了。 */
 async function hide(tx: Db, ref: string, name: string, username: string) {
   await tx.query(`revoke all on ${ref} from ${quote(username)}`)
+  // 從編號的序列也看得出有幾筆。
+  for (const sequence of await sequencesOf(tx, ref)) await tx.query(`revoke all on sequence ${sequence} from ${quote(username)}`)
   const { rows: [r] } = await tx.query<{ left: boolean }>(`select has_any_column_privilege($1::name, $2::regclass, 'select, insert, update') as left`, [username, ref])
   if (r!.left) throw new UserError(`資料庫另外開放了讀取「${name}」的權限，沒辦法藏起來。請資料庫管理者調整。`, 409)
 }

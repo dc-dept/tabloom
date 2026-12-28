@@ -71,7 +71,9 @@ export async function grant(tx: Db, schema: string, role: string, access: Access
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = $1 and c.relkind in ('r', 'p', 'S') and not c.relispartition
         and (c.relkind = 'S' or has_any_column_privilege(c.oid, 'select'))
-        and c.relname <> all($3) and not (c.relname = any($4) and exists (
+        and c.relname <> all($3)
+        and not (c.relkind = 'S' and exists (select from pg_depend d join pg_class t on t.oid = d.refobjid where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype in ('a', 'i') and t.relname = any($3)))
+        and not (c.relname = any($4) and exists (
               select from pg_constraint k join pg_class t on t.oid = k.confrelid where k.conrelid = c.oid and k.contype = 'f' and t.relname = any($3)))
       order by c.relname`, [schema, wanted, hidden, pairings])
 
