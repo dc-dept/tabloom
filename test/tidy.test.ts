@@ -71,6 +71,8 @@ test('欄位名稱在最左邊時轉過來；一般的表格不轉，也可以�
   expect(tidy(compare, { keep: ['turn'] }).header).toEqual(['廠商', '甲', '乙'])
   const months = grid('科目|1月|2月\n水費|100|200\n電費|300|400\n郵資|50|60')
   expect(tidy(months).header).toEqual(['科目', '1月', '2月'])
+  const meters = grid('戶別|上期|本期|備註\n2F-1|1200|1250|\n2F-2|1300|1360|\n3F-1|900度|950|\n3F-2|800|870|\n合計|4200|4430|')
+  expect(tidy(meters).header).toEqual(['戶別', '上期', '本期', '備註'])
 })
 
 test('兩欄的清單不會當成卡片', () => {
