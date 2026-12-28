@@ -159,6 +159,10 @@ const ODD = { id: 55_555, values: { 品名: 'Granite 顯微鏡', 類別: '顯微
 
 const denies = /沒有|找不到|查不到|查無|不存在|無此/
 
+/** 桌面上的檔案，開始任務時依當時的資料產生。 */
+const ROSTER: Record<string, string> = { '員工名冊新版.csv': '' }
+let moved = 0
+
 export const BIG: Task[] = [
   { id: '大量：未接來電', big: true, as: 'view', limit: 5, goal: '手機上有一通未接來電，號碼是 0912-345-678。你記得公司的資料裡記過這個人，但不記得在哪裡。查出他是哪家公司的、找我們談什麼事，把答案寫在 done 後面。', check: answer('啟航物流', '冷藏') },
   { id: '大量：撿到門禁卡', big: true, as: 'view', limit: 7, goal: '你撿到一張門禁卡，上面印著 88417。查出是誰的、他的分機幾號，把姓名和分機寫在 done 後面。', check: answer('范姜宜靜', '26613') },
@@ -205,6 +209,33 @@ export const BIG: Task[] = [
     check: async (pool, s) => {
       const { rows: [r] } = await pool.query<{ v: string }>('select 分機 as v from public."員工名冊" where id = 842')
       return first(unless(r?.v === String(10000 + 841 * 7), `分機是 ${r?.v}，沒有改回原本的`), unless(/\bme\b|me@/.test(s.answer), '沒說出是誰改的'))
+    },
+  },
+  {
+    id: '維護：新版名冊', big: true, as: 'edit', limit: 14, files: ROSTER,
+    goal: '你負責維護員工名冊。人資寄來新版的整份名冊「員工名冊新版.csv」（在桌面上），請讓表格變成最新的。人資另外交代：工號 A01500 那一位的分機寫錯了，不要改到。做完把「換部門的有幾位、新來的有幾位」寫在 done 後面，要回報給主管。',
+    before: async (_, pool) => {
+      const { rows } = await pool.query<{ 工號: string; 姓名: string; 部門: string; 分機: string; 座位: string }>('select 工號, 姓名, 部門, 分機, 座位 from public."員工名冊" order by id')
+      const next = rows.map((r, i) => ({ ...r, ...(i % 211 === 7 && { 部門: r.部門 === '品保部' ? '採購部' : '品保部' }), ...(i % 97 === 11 && { 分機: String(70000 + i) }), ...(r.工號 === 'A01500' && { 分機: '1' }) }))
+      for (const [i, 姓名] of ['簡又青', '柯以樂', '杜若安'].entries()) next.push({ 工號: `A9000${i + 1}`, 姓名, 部門: '人資部', 分機: `7900${i}`, 座位: '1F-A01' })
+      moved = next.filter((r, i) => rows[i] && r.部門 !== rows[i]!.部門).length
+      ROSTER['員工名冊新版.csv'] = '\ufeff' + ['工號,姓名,部門,分機,座位', ...next.map((r) => [r.工號, r.姓名, r.部門, r.分機, r.座位].join(','))].join('\r\n')
+      await pool.query('create schema if not exists ux_check; create table ux_check.roster (工號 text, 部門 text, 分機 text)')
+      await pool.query('insert into ux_check.roster select * from unnest($1::text[], $2::text[], $3::text[])', [next.map((r) => r.工號), next.map((r) => r.部門), next.map((r) => (r.工號 === 'A01500' ? rows.find((x) => x.工號 === 'A01500')!.分機 : r.分機))])
+    },
+    check: async (pool, s) => {
+      const { rows: [r] } = await pool.query<{ n: number; wrong: number }>('select (select count(*)::int from public."員工名冊") as n, count(*)::int as wrong from ux_check.roster f where (select count(*) from public."員工名冊" e where e.工號 = f.工號 and e.部門 = f.部門 and e.分機 = f.分機) <> 1')
+      const { rows: [f] } = await pool.query<{ n: number }>('select count(*)::int as n from ux_check.roster')
+      return first(unless(!r!.wrong && r!.n === f!.n, `${r!.wrong} 位和應有的不一樣，共 ${r!.n} 位`), unless(new RegExp(`(?<!\\d)${moved}(?!\\d)`).test(s.answer) && /3|三/.test(s.answer), `沒說對換部門 ${moved} 位、新來 3 位`))
+    },
+  },
+  {
+    id: '查詢：每天要看的', big: true, as: 'view', limit: 16,
+    goal: '你每天早上都要看三樣東西的狀態：設備 EQ-012345、設備 EQ-067890、合約 CT-0321。今天先各看一次，並讓明天一進來不用再打編號就能找到它們。做完把設備 EQ-067890 的地點寫在 done 後面。',
+    check: async (pool, s) => {
+      const { rows: [e] } = await pool.query<{ v: string }>('select 地點 as v from public."設備清冊" where 編號 = $1', ['EQ-067890'])
+      const { rows: [n] } = await pool.query<{ n: number }>('select count(*)::int as n from tabloom.pins')
+      return first(unless(s.answer.includes(e!.v), `地點是 ${e!.v}`), unless(n!.n >= 3, `只留下 ${n!.n} 筆`))
     },
   },
 ]
