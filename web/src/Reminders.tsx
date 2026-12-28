@@ -17,7 +17,7 @@ export function Reminders({ contents, current, onOpen }: { contents: DatabaseCon
     let live = true, timer: ReturnType<typeof setTimeout>
     // 算不出來時保留上一次的結果，不打斷手上的工作。
     const load = () => {
-      if (asking) api.myAsks().then((r) => { if (live) setAsked(r) }, () => {})
+      if (asking) api.myAsks().then((r) => { if (live) setAsked(r.filter((a) => a.rows.length)) }, () => {})
       if (wanted) api.reminders().then((r) => { if (live) setList(r) }, () => {})
     }
     const soon = () => { clearTimeout(timer); timer = setTimeout(load, 300) }

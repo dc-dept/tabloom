@@ -1,4 +1,4 @@
-import { canBeAsked, type Ask, type AskProgress, type AskedOf, type Table } from '../shared/types.ts'
+import { canBeAsked, type AskProgress, type AskedOf, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -59,10 +59,12 @@ export class Asks {
       const field = table.ask && table.fields.find((f) => f.name === table.ask!.field)
       if (!table.ask || !field || !table.primaryKey || !canBeAsked(field)) continue
       const { rows } = await listRows(this.#target, cat, table, { match: 'all', filters: [{ field: field.name, op: field.kind === 'person' ? 'isMe' : 'contains', value: email }], sorts: [], search: '', offset: 0, limit: LIMIT }, { email })
-      const done = new Set((await this.#answers(table.ask.id)).map((a) => a.row))
+      const answers = await this.#answers(table.ask.id)
+      const done = new Set(answers.map((a) => a.row))
+      const sent = answers.filter((a) => !a.ok && a.email === email).map((a) => a.note)
       // 「包含」會找到更長的 email，這裡再比對一次。
       const left = rows.filter((r) => String(r.values[field.name] ?? '').trim().toLowerCase() === email && !done.has(r.id!))
-      if (left.length) found.push({ table: table.name, rows: left })
+      if (left.length || sent.length) found.push({ table: table.name, rows: left, sent })
     }
     return found
   }
@@ -79,9 +81,10 @@ export class Asks {
     if (table.ask) await this.#db.query('update tabloom.answers set ok = true where ask_id = $1 and row_id = $2', [table.ask.id, row])
   }
 
-  async progress(cat: Catalog, table: Table, ask: Ask, members: string[]): Promise<AskProgress> {
+  /** ask 還沒開始時沒有編號，用來先看會請到誰。 */
+  async progress(cat: Catalog, table: Table, ask: { id: string | null; field: string }, members: string[]): Promise<AskProgress> {
     const rows = await this.#rows(cat, table, ask.field)
-    const answers = new Map((await this.#answers(ask.id)).map((a) => [a.row, a]))
+    const answers = new Map((ask.id === null ? [] : await this.#answers(ask.id)).map((a) => [a.row, a]))
     const known = new Set(members)
     const people = new Map<string, { email: string; label: string; member: boolean; left: number }>()
     for (const r of rows) {

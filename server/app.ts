@@ -926,8 +926,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
   app.put<{ Params: TableParams; Body: { field: string; message: string } }>(askUrl, { schema: { body: object({ field: name, message: { type: 'string', maxLength: 500 } }, ['field', 'message']) } },
     async (req) => { const { cat, asks, table } = await keeperOf(req); await asks.start(cat, table, req.body.field, req.body.message.trim(), req.me!.id); return {} })
-  app.get<{ Params: TableParams }>(askUrl, async (req) => {
+  app.get<{ Params: TableParams; Querystring: { field?: string } }>(askUrl, { schema: { querystring: object({ field: name }) } }, async (req) => {
     const { cat, asks, table } = await keeperOf(req)
+    if (req.query.field !== undefined) return asks.progress(cat, table, { id: null, field: req.query.field }, await cat.meta.people())
     if (!table.ask) throw new UserError('這次確認已經結束了。', 404)
     return asks.progress(cat, table, table.ask, await cat.meta.people())
   })

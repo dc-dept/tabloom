@@ -248,7 +248,8 @@ export interface RowLimit extends Condition {
 
 /** 請每個人確認自己那一筆；field 是用來找到本人的欄位，by 是發起的人。 */
 export interface Ask { id: string; field: string; message: string; by: string | null }
-export interface AskedOf { table: string; rows: Row[] }
+/** sent 是已經回報、對方還沒改好的。 */
+export interface AskedOf { table: string; rows: Row[]; sent: string[] }
 export interface AskProgress {
   /** 有幾位要確認。 */
   total: number

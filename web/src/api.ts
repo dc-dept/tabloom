@@ -158,7 +158,8 @@ export const databaseApi = (db: string) => {
     removeCheck: (table: string) => request<object>('DELETE', at('tables', table, 'check')),
     myAsks: () => request<AskedOf[]>('GET', at('asks')),
     startAsk: (table: string, ask: { field: string; message: string }) => request<object>('PUT', at('tables', table, 'ask'), ask),
-    askProgress: (table: string) => request<AskProgress>('GET', at('tables', table, 'ask')),
+    /** 給欄位時，看會請到哪些人。 */
+    askProgress: (table: string, field?: string) => request<AskProgress>('GET', at('tables', table, 'ask') + (field === undefined ? '' : `?field=${encodeURIComponent(field)}`)),
     stopAsk: (table: string) => request<object>('DELETE', at('tables', table, 'ask')),
     answerAsk: (table: string, answer: { row: string; ok: boolean; note: string }) => changed(request<object>('POST', at('tables', table, 'ask', 'answers'), answer)),
     settleAsk: (table: string, row: string) => request<object>('POST', at('tables', table, 'ask', 'settle'), { row }),

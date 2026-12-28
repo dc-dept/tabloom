@@ -17,7 +17,13 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow }: { tabl
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const load = () => api.askProgress(table.name).then(setProgress, (e: Error) => setError(e.message))
-  useEffect(() => { if (table.ask) void load() }, [api, table.name, table.ask?.id])
+  useEffect(() => {
+    setProgress(null)
+    if (table.ask) void load()
+    else if (field) api.askProgress(table.name, field).then(setProgress, (e: Error) => setError(e.message))
+  }, [api, table.name, table.ask?.id, field])
+  const waiting = progress?.waiting ?? []
+  const strangers = waiting.filter((p) => !p.member)
   const start = useAction(async () => { await api.startAsk(table.name, { field, message }); await onChanged() }, () => {})
   const stop = useAction(async () => { await api.stopAsk(table.name); await onChanged('已經結束，不會再請大家確認') }, onClose)
 
@@ -29,9 +35,15 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow }: { tabl
             <p className="hint">每個人只會看到自己的那幾筆，按「都對」或說哪裡要改。你不用一個一個問，也看得到誰還沒回覆。</p>
             <label>用哪個欄位找到本人<select value={field} onChange={(e) => setField(e.target.value)}>{fields.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
             <label>想對大家說什麼<textarea rows={2} maxLength={500} value={message} onChange={(e) => setMessage(e.target.value)} /></label>
-            <p className="hint">對方要有 tabloom 的帳號，而且能使用這個資料庫。</p>
+            {progress && (
+              <div className="teams-preview">
+                <strong>{progress.total === 0 ? `「${field}」都還沒填，不知道要請誰。` : `會請 ${progress.total} 位確認${progress.unknown ? `，有 ${progress.unknown} 筆沒有填是誰` : ''}。`}</strong>
+                {strangers.length > 0 && <p>{strangers.length === progress.total ? '他們' : `其中 ${strangers.slice(0, 5).map((p) => p.label).join('、')}${strangers.length > 5 ? `等 ${strangers.length} 位` : ''}`}都還不能使用這個資料庫，打不開連結。可以現在開始，再到左邊的「邀請同事、設定權限」邀請他們。</p>}
+              </div>
+            )}
+            {error && <p className="error" role="alert">{error}</p>}
             {start.error && <p className="error" role="alert">{start.error}</p>}
-            <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={start.busy}>開始請大家確認</button></div>
+            <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={start.busy || progress?.total === 0}>開始請大家確認</button></div>
           </form>
         ) : (
           <>
@@ -42,8 +54,7 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow }: { tabl
       </Dialog>
     )
   }
-  const { waiting, fixes, total, unknown } = progress ?? { waiting: [], fixes: [], total: 0, unknown: 0 }
-  const strangers = waiting.filter((p) => !p.member)
+  const { fixes, total, unknown } = progress ?? { fixes: [], total: 0, unknown: 0 }
   return (
     <Dialog title="大家確認得怎麼樣了" onClose={onClose}>
       {error && <p className="error" role="alert">{error}</p>}
@@ -86,7 +97,7 @@ export function MyRowsDialog({ table, rows, onClose, onAnswered, onEdit }: { tab
     await api.answerAsk(table.name, { row: row.id!, ok: !wrong, note: wrong ? note : '' })
     setWrong(false); setNote('')
     if (left.length > 1) setLeft(left.slice(1))
-    else { onAnswered(wrong ? '謝謝，已經告訴維護的人' : '謝謝，你的資料確認好了'); onClose() }
+    else { onAnswered(wrong ? `謝謝，已經告訴 ${table.ask?.by ? short(table.ask.by) : '維護的人'}` : '謝謝，你的資料確認好了'); onClose() }
   }, () => {})
   return (
     <Dialog use="answer" title={`你在「${table.name}」裡的資料還對嗎？`} onClose={onClose}>

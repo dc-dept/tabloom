@@ -2087,6 +2087,7 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   expect(await mine()).toEqual([])
   expect((await send('PUT', at, { field: 'email', message: '' }, an)).status).toBe(403)
   expect((await send('PUT', at, { field: '分機', message: '' })).status).toBe(400)
+  expect(await ok('GET', `${at}?field=email`)).toMatchObject({ total: 2, unknown: 1 })
   await ok('PUT', at, { field: 'email', message: '請看一下' })
   expect(await ok('GET', at)).toEqual({ total: 2, unknown: 1, fixes: [],
     waiting: [{ email: 'asked@example.com', label: '小安', member: true, left: 1 }, { email: 'not-asked@example.com', label: '小安的代理人', member: false, left: 1 }] })
@@ -2099,7 +2100,7 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   expect((await answer(rows[0].id, false)).status).toBe(400)
   expect((await answer(rows[0].id, false, '分機改成 109')).status).toBe(200)
   expect((await answer(rows[0].id, true)).status).toBe(409)
-  expect(await mine()).toEqual([])
+  expect(await mine()).toEqual([{ table: '名冊', rows: [], sent: ['分機改成 109'] }])
   expect((await ok('GET', at)).fixes).toEqual([{ row: rows[0].id, label: '小安', note: '分機改成 109', email: 'asked@example.com' }])
   expect((await send('POST', `${at}/settle`, { row: rows[0].id }, an)).status).toBe(403)
   await ok('POST', `${at}/settle`, { row: rows[0].id })
