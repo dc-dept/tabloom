@@ -20,7 +20,7 @@ import { previewFormula, saveFormula } from './formulas.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
-import { applyLimit, previewLimit, type Managed } from './limits.ts'
+import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import { mcp, type RpcBody } from './mcp.ts'
@@ -800,8 +800,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
     { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES) }) } },
     async (req) => {
-      const { target, cat } = await load(req)
-      return applyChange(target, trash, history, cat, cat.table(req.params.table), req.body, owner(req))
+      const { target, cat, access } = await load(req)
+      const table = cat.table(req.params.table)
+      // 能完整復原的表格，連過來的資料他都看得到。
+      if (access && req.body.remove?.length && table.primaryKey && table.can.delete && !table.restorable) {
+        const { pool: manager, schema, user } = await databases.manager(req.params.db)
+        const all = await Catalog.load(manager, schema, new Meta(pool, req.params.db, user))
+        if (await touchesUnseen(manager, target, all, all.table(table.name), req.body.remove)) {
+          throw new UserError(`還有你看不到的資料連到${req.body.remove.length > 1 ? '其中幾筆' : '這一筆'}，刪除會動到它們，所以不能刪除。請管理者處理。`, 409)
+        }
+      }
+      return applyChange(target, trash, history, cat, table, req.body, owner(req))
     })
 
   app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',

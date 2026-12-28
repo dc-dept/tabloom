@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Condition, Database, DatabaseContents, Me } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
 import { Ask } from './Ask.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, pointAt, type HelpAction } from './Help.tsx'
-import { recordFor } from './history.ts'
+import { forgetAll, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { MyEmail } from './marks.ts'
@@ -25,7 +25,12 @@ import { Dialog, Logo, MenuItem, Popover } from './ui.tsx'
 export function App() {
   const place = usePlace()
   // undefined 表示還在確認登入狀態。
-  const [me, setMe] = useState<Me | null | undefined>(undefined)
+  const [me, setUser] = useState<Me | null | undefined>(undefined)
+  const last = useRef<string>(undefined)
+  const setMe = useCallback((user: Me | null) => {
+    if (user && user.id !== last.current) { last.current = user.id; forgetAll() }
+    setUser(user)
+  }, [])
   const [company, setCompany] = useState(false)
   const [error, setError] = useState('')
 
