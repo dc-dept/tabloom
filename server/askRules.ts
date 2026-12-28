@@ -462,7 +462,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   // 「下單日已經超過 30 天」「最近一次拜訪距今超過 90 天」：到今天為止過了多久。
   for (const f of dated.filter((d) => !planned.includes(d))) {
     const [h] = t.eat(new RegExp(`(?:${escape(nameOf(f))}|${escape(stemOf(f))}(?:日期?)?)(?:到現在|到今天|至今|距今|已經|已|都|也)*(超過|滿|至少|大於|有)\\s*(${NUM})\\s*(天|個?(?:週|周|星期|禮拜)|個月|年)(?:以上|了|以前|前)?`))
-      .concat(t.eat(new RegExp(`(?<=\\u0000)(?:到現在|到今天|至今|距今|已經|已|都|也)*(超過|滿|至少|大於|有)\\s*(${NUM})\\s*(天|個?(?:週|周|星期|禮拜)|個月|年)(?:以上|了)?`)).filter(() => stemHits.some((s) => s.f === f)))
+      .concat([...t.rest.matchAll(new RegExp(`(?<=\\u0000)(?:到現在|到今天|至今|距今|已經|已|都|也)*(超過|滿|至少|大於|有)\\s*(${NUM})\\s*(天|個?(?:週|周|星期|禮拜)|個月|年)(?:以上|了)?`, 'g'))].filter((m) => stemHits.some((x) => x.f === f && x.end === m.index)).map((m) => { t.use(m.index, m.index + m[0].length); return { from: m.index, to: m.index + m[0].length, m } }))
     if (!h) continue
     const n = parseNumber(h.m[2]!)!
     const [y, m, d] = today.split('-').map(Number) as [number, number, number]
