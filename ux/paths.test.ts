@@ -687,7 +687,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('共 20 筆').waitFor()
     await p.click(p.page.getByLabel('全選這一頁'))
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-bulk0.png` })
-    await p.click('改成一樣的內容')
+    await p.click('一起修改')
     await p.click(p.page.locator('dialog .field-choices').getByText('部門'))
     await p.type('資訊部')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-bulk.png` })
@@ -1976,6 +1976,79 @@ test('耗材庫存：從「耗材」新增欄位也能直接加總還沒連起�
     await page.locator('.panel').getByRole('button', { name: /^(儲存|新增)/ }).click()
     await page.locator('.sidebar').getByText('耗材', { exact: true }).click()
     await page.getByRole('gridcell', { name: '18', exact: true }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('一次調整一批：兩百多筆的單價一起漲、期限一起往後', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：明年的報價')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  const { rows: [at] } = await world.pool.query<{ oid: string }>(`select c.oid::regclass::text as oid from pg_class c where relname = '報價單' and relkind = 'r'`)
+  const one = async (n: string) => (await world.pool.query(`select "單價"::text as p, "有效期限"::text as d from ${at!.oid} where "品項" = $1`, [n])).rows[0]
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('報價單').click()
+    await page.getByLabel('搜尋這張表').fill('永昌五金')
+    await page.getByText('共 138 筆').waitFor()
+    await page.getByLabel('全選這一頁').check()
+    await page.getByRole('button', { name: '選取全部 138 筆' }).click()
+    await page.getByText('已選取 138 筆').waitFor()
+    await page.getByRole('button', { name: '一起修改' }).click()
+    await page.locator('dialog .field-choices').getByText('單價').click()
+    await page.getByRole('button', { name: '各自調高或調低' }).click()
+    await page.getByLabel('調整多少').fill('5')
+    await page.getByText('有 6 筆的「單價」是空白的，不會改。').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-adjust.png` })
+    await page.getByRole('button', { name: '改 132 筆' }).click()
+    await page.getByText('已改好 132 筆的「單價」').waitFor()
+    // 選取的還在，接著改日期。
+    await page.getByText('已選取 138 筆').waitFor()
+    await page.getByRole('button', { name: '一起修改' }).click()
+    await page.locator('dialog .field-choices').getByText('有效期限').click()
+    await page.getByRole('button', { name: '各自往後或往前移' }).click()
+    await page.getByLabel('調整多少').fill('1')
+    await page.getByRole('button', { name: '改 138 筆' }).click()
+    await page.getByText('已改好 138 筆的「有效期限」').waitFor()
+    expect((await one('接頭-1003')).d).toBe('2027-12-31')
+    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await expect.poll(async () => (await one('接頭-1003')).d).toBe('2026-12-31')
+    // 18 × 1.05 是 18.9；另一家的不動。
+    expect((await one('螺絲-1001')).p).toBe('19')
+    expect((await one('墊片-1002')).p).toBe('55')
+    await page.keyboard.press('Control+z')
+    await expect.poll(async () => (await one('螺絲-1001')).p).toBe('18')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('複製成新的：今年的例行工作一次排好明年的，原本的不變', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：明年的例行工作')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('年度工作').click()
+    await page.getByLabel('全選這一頁').check()
+    await page.getByRole('button', { name: '複製成新的' }).click()
+    await page.getByLabel('名稱裡的年份也換').waitFor()
+    await page.getByLabel('狀態', { exact: true }).selectOption('都填一樣的')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-copy.png` })
+    await page.locator('dialog .copy-fields').getByRole('combobox').last().waitFor()
+    await page.keyboard.type('未完成'); await page.keyboard.press('Enter')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-copy2.png` })
+    await page.getByRole('button', { name: '新增 36 筆' }).click()
+    await page.getByText('已新增 36 筆，原本的沒有變').waitFor()
+    if (process.env.SHOT) { await page.waitForTimeout(500); await page.screenshot({ path: `${process.env.SHOT}-copy3.png` }) }
+    // 換負責人的那幾筆另外改；其他的都對了。
+    expect(await task.check(world.pool, { answer: '9', downloads: [] } as never)).toMatch(/明年的 12 筆不對/)
+    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await page.getByText('共 36 筆').waitFor()
   } finally {
     await page.context().close()
     await world.close()

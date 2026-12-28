@@ -50,7 +50,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       title: '新增或修改一筆', point: table.can.insert ? guide('add') : '.grid, .cards',
       steps: cards ? [table.can.update && '點一下那張卡片，改好後按「儲存」。', table.can.insert && '要多一筆，按下面的「＋ 新增一筆」。'].filter(Boolean) : [table.can.update && '點一下格子直接打字，按 Enter 就存好了，不必另外存檔。', table.can.insert && '要多一筆，按上面的「＋ 新增一筆」，或在最下面空白的那一列打字。'].filter(Boolean),
     },
-    table.can.update && table.can.delete && !cards && { title: '一次改好幾筆', steps: ['在最左邊勾選要改的那幾筆，可以先用搜尋或篩選找出來。', '按下面的「改成一樣的內容」，挑一個欄位，填上新的內容。'] },
+    table.can.update && table.can.delete && !cards && { title: '一次改好幾筆', steps: ['在最左邊勾選要改的那幾筆，可以先用搜尋或篩選找出來；超過一頁時，全選之後可以按「選取全部」。', '按下面的「一起修改」，挑一個欄位，填上新的內容。數字可以一起調高幾成，日期可以一起往後移。'] },
     {
       title: '改錯了、刪錯了', point: guide('undo'),
       steps: ['按「復原」，或按 Ctrl+Z，可以一步一步退回。',

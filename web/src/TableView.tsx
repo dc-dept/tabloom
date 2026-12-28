@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
+import { MAX_CHANGES, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined } from './Advice.tsx'
 import { CHANGED, useApi } from './api.ts'
 import { clean } from './config.ts'
@@ -8,6 +8,7 @@ import { FieldDialog } from './FieldDialog.tsx'
 import { sortLabel, conditionText, display, rowTitle } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
+import { CopyDialog } from './CopyDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { closeGains, gainsClosed, gainsOf, type Gain, type GainAction } from './gains.ts'
 import { Grid } from './Grid.tsx'
@@ -65,7 +66,7 @@ type Next = { text: string; href: string } | { text: string; run: () => Promise<
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
+type Modal = { type: 'copy'; rows: Row[] } | { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
 export function TableView({ me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -83,6 +84,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string } | null>(null)
   const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
+  const [far, setFar] = useState<Row[]>([])
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const next = doneText(table)
   const history = useHistory(db, table.name)
@@ -330,6 +332,20 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     return history.apply({ remove: rows.map((r) => r.id!) }).then(({ undo }) => {
       setPanel(null); setChecked(new Set()); say(`已刪除${label}`, undo !== null); refresh()
     })
+  }
+  const copyable = table.can.insert && !!table.fields.find((f) => f.primaryKey)?.readonly
+  /** 勾選的那幾筆；選了全部時，不在這一頁的也算。 */
+  const chosen = () => [...new Map([...far, ...(page?.rows ?? [])].flatMap((r) => (r.id && checked.has(r.id) ? [[r.id, r] as const] : []))).values()]
+  /** 這一頁選滿了，篩選出來的還有別頁：全部一起選。 */
+  const chooseAll = async () => {
+    const all: Row[] = []
+    for (let p: RowPage | null = null; all.length < (p?.total ?? 1);) {
+      p = await api.query(table.name, { match, filters, sorts, search, offset: all.length, limit: 500 })
+      if (!p.rows.length) break
+      all.push(...p.rows)
+    }
+    setFar(all)
+    setChecked(new Set(all.flatMap((r) => r.id ?? [])))
   }
   // 救得回來就直接刪，救不回來才要先確認。
   const askRemove = (rows: Row[]) => { if (table.restorable) remove(rows).catch(fail); else setConfirming(rows) }
@@ -699,10 +715,12 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       </div>
       {!isForm && !layout?.page && <footer className="status">
         {checked.size > 0 ? (
-          <span className="selected-rows" role="status">已選取 {checked.size} 筆
-            {next && <button className="primary" data-use="next" onClick={() => setModal({ type: 'next', rows: page!.rows.filter((r) => r.id && checked.has(r.id)) })}>{next}</button>}
-            {table.can.update && <button className={next ? undefined : 'primary'} onClick={() => setModal({ type: 'bulk', rows: page!.rows.filter((r) => r.id && checked.has(r.id)) })}>改成一樣的內容</button>}
-            <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>{table.restorable && <span className="hint">刪除後可以復原</span>}
+          <span className="selected-rows" role="status">已選取 {checked.size.toLocaleString()} 筆
+            {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button className="link" onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
+            {next && <button className="primary" data-use="next" onClick={() => setModal({ type: 'next', rows: chosen() })}>{next}</button>}
+            {table.can.update && <button className={next ? undefined : 'primary'} onClick={() => setModal({ type: 'bulk', rows: chosen() })}>一起修改</button>}
+            {copyable && checked.size <= 1000 && <button onClick={() => setModal({ type: 'copy', rows: chosen() })}>複製成新的</button>}
+            <button className="danger" onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆</button>{table.restorable && <span className="hint">刪除後可以復原</span>}
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
         {cards && !layout && table.can.insert && (
@@ -736,13 +754,29 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         setNotice({ text, undo: true, review: update.length > 1 })
         refresh()
       }} />}
+      {modal?.type === 'copy' && <CopyDialog table={table} rows={modal.rows} onClose={() => setModal(null)} onSave={async (names, rows) => {
+        const { undo, rejected, samples } = await api.paste(table.name, names, [], rows)
+        history.record(undo)
+        setChecked(new Set())
+        setFresh(undo?.remove?.[0] ?? null)
+        // 沒有排序時新的在最後面，帶過去看。
+        if (!layout && !sorts.length && !group && !search.trim() && !filters.length) setOffset(Math.floor(items / PAGE) * PAGE)
+        say(`已新增 ${rows.length} 筆，原本的沒有變`)
+        if (rejected) setError(`有 ${rejected} 格沒有帶過去，先留白，例如${samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
+        refresh()
+      }} />}
       {modal?.type === 'bulk' && <BulkDialog table={table} rows={modal.rows} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
-        onSave={async (field, value) => {
-          await history.apply({ update: modal.rows.map((r) => ({ id: r.id!, values: { [field.name]: value } })) })
-          setChecked(new Set())
-          // 改掉的內容多半就是剛才搜尋的，留著會變成一張空表。
-          setSearch('')
-          say(`已改好 ${modal.rows.length} 筆的「${field.name}」`)
+        onSave={async (field, update, kept) => {
+          await history.apply({ update })
+          if (kept) {
+            const to = new Map(update.map((u) => [u.id, u.values]))
+            setFar(far.map((r) => ({ ...r, values: { ...r.values, ...to.get(r.id!) } })))
+          } else {
+            setChecked(new Set())
+            // 改掉的內容多半就是剛才搜尋的，留著會變成一張空表。
+            setSearch('')
+          }
+          say(`已改好 ${update.length} 筆的「${field.name}」`)
           refresh()
         }} />}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}

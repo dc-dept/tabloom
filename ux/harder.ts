@@ -64,6 +64,15 @@ const moves = [...items.map((x, i) => [day(1, 2), x[0]!, String(start0[i]), ''])
 const leftOf = (n: string) => moves.filter((m) => m[1] === n).reduce((a, m) => a + Number(m[2]), 0) - (n === '電池' ? 6 : 0)
 const short = items.filter((x) => leftOf(x[0]!) < Number(x[2])).map((x) => x[0]!)
 
+// ---- 11. 明年的報價 ----
+const quotes = Array.from({ length: 276 }, (_, i) => [`${['螺絲', '墊片', '接頭', '軟管', '束帶', '濾網'][i % 6]}-${String(1001 + i)}`, ['永昌五金', '佳美清潔'][i % 2]!, i % 46 === 8 ? '' : String(18 + (i * 37) % 460), i % 3 ? '2026-12-31' : '2027-01-31'])
+const dearer = (p: string) => (p ? String(Math.floor((Number(p) * 105 + 50) / 100)) : '')
+const asked = quotes[172]!
+
+// ---- 12. 明年的例行工作 ----
+const chores = Array.from({ length: 36 }, (_, i) => { const m = 1 + i % 12; return [`2026 ${['消防申報', '電梯年檢', '水塔清洗', '保險續保', '冷氣保養', '資安教育'][i % 6]} ${String(i + 1).padStart(2, '0')}`, ['王志明', '林雅婷', '黃怡君'][(i + Math.floor(i / 12)) % 3]!, day(m, 3 + (i * 5) % 24), m > 11 ? '' : day(m, 4 + (i * 5) % 24), m > 11 ? '未完成' : '已完成', String(2000 + (i * 700) % 9000)] })
+const spring = chores.filter((c) => c[2]! < '2026/04' || c[2]! < '2026-04').length
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -225,5 +234,33 @@ export const HARDER: Task[] = [
         unless(short.every((n) => s.answer.includes(n)) && !items.some((x) => !short.includes(x[0]!) && s.answer.includes(x[0]!)), `低於安全存量的是：${short.join('、')}`))
     },
   },
+  {
+    id: '難題：明年的報價',
+    goal: `你管「報價單」，裡面有兩家廠商、兩百多個品項。(1) 永昌五金通知明年起全部漲 5%，把這家所有品項的單價改成新的價格，四捨五入到整數；還沒有報價的空白先不動。(2) 永昌五金的有效期限也都往後延一年。(3) 佳美清潔的一筆都不能動到。(4) 主管要看永昌五金漲價後的清單，下載一份給他。做完在 done 後面寫：「${asked[0]}」漲價後是多少錢。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '報價單', fields: ['品項', '廠商', '單價', '有效期限'], kinds: ['text', 'select', 'number', 'date'], rows: quotes }) },
+    limit: 32,
+    check: async (db, s) => {
+      const t = await find(db, '品項', '單價')
+      const wrong = quotes.filter((q) => {
+        const r = t?.rows.find((x) => x['品項'] === q[0]), ours = q[1] === '永昌五金'
+        return !r || Number(r['單價'] || 0) !== Number((ours ? dearer(q[2]!) : q[2]) || 0) || (r['單價'] || '') === '0' || !r['有效期限']?.startsWith(ours ? q[3]!.replace('2027', '2028').replace('2026', '2027') : q[3]!)
+      })
+      return first(unless(!wrong.length, `有 ${wrong.length} 筆不對，例如 ${wrong.slice(0, 3).map((q) => q[0]).join('、')}`), unless(s.downloads.length, '沒有下載'), unless(says(s.answer, Number(dearer(asked[2]!))), `漲價後是 ${dearer(asked[2]!)}`))
+    },
+  },
+  {
+    id: '難題：明年的例行工作',
+    goal: `你管「年度工作」，今年（2026）的 36 項每年都要再做一次。(1) 在同一張表裡排好明年的 36 項：項目名稱開頭的 2026 改成 2027，預定日期都晚一年，負責人和預算照舊。(2) 新的 36 項都還沒做，狀態是「未完成」，完成日期是空的。(3) 今年的紀錄要留著，一筆都不能變。(4) 王志明明年調走，明年原本由他負責的都改成「陳冠宇」。做完在 done 後面寫：明年 1 到 3 月有幾項。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '年度工作', fields: ['項目', '負責人', '預定日期', '完成日期', '狀態', '預算'], kinds: ['text', 'select', 'date', 'date', 'select', 'number'], rows: chores }) },
+    limit: 36,
+    check: async (db, s) => {
+      const t = await find(db, '項目', '預定日期')
+      const same = (want: string[]) => t?.rows.some((r) => r['項目'] === want[0] && r['負責人'] === want[1] && r['預定日期']?.startsWith(iso(want[2]!)) && (r['完成日期'] ?? '').slice(0, 10) === iso(want[3]!) && r['狀態'] === want[4] && Number(r['預算']) === Number(want[5]))
+      const old = chores.filter((c) => !same(c))
+      const made = chores.map((c) => [c[0]!.replace('2026', '2027'), c[1] === '王志明' ? '陳冠宇' : c[1]!, c[2]!.replace('2026', '2027'), '', '未完成', c[5]!])
+      const wrong = made.filter((c) => !same(c))
+      return first(unless(!old.length, `今年的 ${old.length} 筆變了，例如 ${old[0]?.[0]}`), unless(!wrong.length, `明年的 ${wrong.length} 筆不對，例如 ${wrong.slice(0, 3).map((c) => c[0]).join('、')}`), unless(t?.rows.length === 72, `一共 ${t?.rows.length} 筆，應該是 72 筆`), unless(says(s.answer, spring), `1 到 3 月有 ${spring} 項`))
+    },
+  },
 ]
-export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
