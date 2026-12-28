@@ -1,4 +1,4 @@
-import type { Field } from '../../shared/types.ts'
+import type { Field, Rollup, Table } from '../../shared/types.ts'
 
 // 從欄位名稱猜用途，只用來先選好預設值與給建議，猜錯了使用者可以改。
 export const STARTS = /開始|起|借出|到職|進場|start|from/i
@@ -14,5 +14,51 @@ export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已�
 export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪/.test(f.name))
 /** 還沒發生、拿來和實際比的數字，例如「預算」。 */
 export const PLANNED = /預算|預估|預計|目標|計[畫劃]|原[定訂本]|去年|上期/
+const AHEAD = /截止|到期|期限|預計|歸還|下次|下一次|下回|有效|續約/, BEHIND = /購|買|建立|到職|生日|上次|開始|借出|進場|收文|登記|完成|結束|實際|已|製造|出廠|啟用/
+/** 要提醒的是還沒到的日期；購入、到職這類過去的排在後面，不然每一筆都會說要處理。 */
+export const usualDue = (dates: Field[]) => dates.find((f) => AHEAD.test(f.name) && !/實際|已/.test(f.name)) ?? dates.find((f) => !BEHIND.test(f.name)) ?? dates[0]
 /** 事情發生的那一天；預定、到期與生日說不出資料是哪一段期間。 */
-export const happened = (fields: Field[]) => fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !ENDS.test(f.name) && !/下次|下一次|下回|有效|續約|上次|生日|到職|建立|確認/.test(f.name))
+export const happened = (fields: Field[]) => fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !ENDS.test(f.name) && !/下次|下一次|下回|有效|續約|上次|生日|到職|建立|確認|購入/.test(f.name))
+
+/** 不夠就要補的那條線，和現在有多少。 */
+export const FLOOR = /安全|最低|最少|下限|補貨|警戒/
+const LEVEL = /剩|庫存|存量|現有|數量|目前/
+/** 有寫安全存量的表，低於它就該補了。 */
+export function lowOf(fields: Field[]): { level: Field[]; floor: Field[] } | null {
+  const numbers = fields.filter((f) => f.kind === 'number' && !f.primaryKey)
+  const floor = numbers.filter((f) => FLOOR.test(f.name)), rest = numbers.filter((f) => !floor.includes(f))
+  const rank = (f: Field) => (f.rollup ? 0 : 2) + (LEVEL.test(f.name) ? 0 : 1)
+  return floor.length && rest.length ? { floor, level: rest.toSorted((a, b) => rank(a) - rank(b)) } : null
+}
+
+/** 從 from 連過來的資料，最可能想知道的是什麼：有寫安全存量的，是還剩多少；其他的是有幾筆。 */
+export function usualRollup(target: Pick<Table, 'fields'>, from: Table, link: string, money = false): { name: string; rollup: Rollup } {
+  const amount = target.fields.some((f) => FLOOR.test(f.name)) ? from.fields.find((f) => f.kind === 'number' && !f.rollup && /數量|個數|進出|異動/.test(f.name)) : money ? moneyIn(from) : undefined
+  const rollup = { table: from.name, link, ...(amount && { total: { op: 'sum' as const, field: amount.name } }) }
+  return { name: rollupName(target, from, rollup), rollup }
+}
+/** 每一筆自己的金額，加起來才有意思。 */
+export const moneyIn = (from: Table) => from.fields.find((f) => f.kind === 'number' && !f.rollup && isTotal(f))
+
+/** 統計欄位的名稱，看名稱就知道算的是什麼。 */
+export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, total, during }: Rollup): string {
+  const date = from.fields.find((f) => f.name === total?.field)?.kind !== 'number'
+  if (total?.op === 'sum' && !during && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
+  const when = during?.value ?? ''
+  return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}`
+}
+
+/** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */
+export const stockOf = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => {
+  for (const t of tables) {
+    const left = t.fields.find((x) => x.rollup?.table === table.name && !x.rollup.during && x.rollup.total?.op === 'sum' && x.rollup.total.field === f.name)
+    if (left && t.fields.some((x) => FLOOR.test(x.name))) return { table: t, left, link: left.rollup!.link, unit: t.fields.find((x) => /單位$/.test(x.name)) }
+  }
+  return null
+}
+/** 別張表用這一欄加出「還剩多少」時，領用的要填負的；填成正的，剩下的反而變多。 */
+export const isInOut = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => f.kind === 'number' && !f.readonly
+  && stockOf(table, f, tables) !== null
+
+/** 「上次點檢」這類欄位記的是哪件事；看不出來就是空的。 */
+export const routineOf = (name: string) => /^(?:上次|上一次|前次)(?!的?日期|的?時間)(.+?)(?:的?日期|的?時間|日)?$/.exec(name)?.[1] ?? ''

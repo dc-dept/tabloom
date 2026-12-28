@@ -32,7 +32,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
   useEffect(() => { if (entries) box.current!.scrollIntoView({ block: 'start' }) }, [entries])
   return (
     <details ref={box} open={open} className="history" onToggle={(e) => { if (e.currentTarget.open) read() }}>
-      <summary>誰改過這筆資料、改回原本的內容</summary>
+      <summary>誰改過這筆資料{table.can.update && '、改回原本的內容'}</summary>
       {error && <p className="error" role="alert">{error}</p>}
       {onRecent && table.can.update && !!entries?.some((e) => e.changes.length) && <p className="hint">好幾筆都改錯了？<button type="button" className="link" onClick={onRecent}>看整張表最近改了什麼，一次改回</button></p>}
       <ol>

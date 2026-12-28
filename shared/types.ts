@@ -69,7 +69,15 @@ export interface Cell { table: string; link: string; by: string; at: string; val
 /** link 是這張表的連結欄位，field 是對方的欄位。 */
 export interface Lookup { link: string; field: string }
 /** 從 table 用 link 連過來的資料；沒有 total 就是算筆數。 */
-export interface Rollup { table: string; link: string; total?: { op: RollupOp; field: string } }
+export interface Rollup {
+  table: string
+  link: string
+  total?: { op: RollupOp; field: string }
+  /** 只算這段時間的，例如今年；時區決定今天是哪一天。 */
+  during?: { field: string; value: string; timeZone: string }
+}
+/** 統計時可以只算哪一段。 */
+export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
 export const rollupOps = (f: Field): RollupOp[] => (isBorrowed(f) || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
@@ -132,12 +140,14 @@ export type FilterOp =
   | 'within'
   /** 在這段時間裡，value 是 PERIODS 的其中一個。 */
   | 'during'
+  /** 不在這段時間裡，還沒填的也算，例如這個月還沒點檢的。 */
+  | 'notDuring'
   /** 今天以前，不包含今天。 */
   | 'past'
   /** 人員欄位是正在看的這個人。 */
   | 'isMe'
 
-export interface Filter { field: string; op: FilterOp; value?: string }
+export interface Filter { field: string; op: FilterOp; value?: string; /** 不和固定的內容比，而是和同一筆的另一個欄位比，例如剩下的數量小於安全存量。 */ than?: { field: string } }
 export interface Sort { field: string; desc: boolean }
 
 /** 欄位下方可以顯示的合計。 */
@@ -554,6 +564,8 @@ export interface Change {
   restore?: string[]
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
   revive?: boolean
+  /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
+  others?: { table: string; update: NonNullable<Change['update']> }[]
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
 }
@@ -770,8 +782,8 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   longtext: text,
   number: ordered,
   // 最常問的是「從哪天起」，包含當天。
-  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'within', 'past'],
-  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'within', 'past'],
+  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'notDuring', 'within', 'past'],
+  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'during', 'notDuring', 'within', 'past'],
   checkbox: ['isTrue', 'isFalse'],
   select: ['is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
@@ -782,6 +794,13 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
 }
 
+/** 可以拿來和這個條件比的其他欄位：同樣是數字或同樣是日期。 */
+export const comparable = <T extends Pick<Field, 'name' | 'kind'>>(fields: T[], { field, op }: Filter): T[] => {
+  const kind = fields.find((f) => f.name === field)?.kind
+  return ['is', 'isNot', 'gt', 'gte', 'lt', 'lte'].includes(op) && ['number', 'date', 'datetime'].includes(kind!) ? fields.filter((f) => f.kind === kind && f.name !== field) : []
+}
+/** 條件填完了沒有。 */
+export const isComplete = (f: Filter) => !opNeedsValue(f.op) || !!f.value || f.than !== undefined
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)
 
 /** 可以互相轉換的欄位類型。改成連結要對應到另一張表，見 canConnect。 */
@@ -790,13 +809,23 @@ export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox
 type PeriodUnit = 'day' | 'week' | 'month' | 'quarter' | 'year'
 const PERIOD_OF: Record<string, [PeriodUnit, number]> = {
   今天: ['day', 0], 這個星期: ['week', 0], 上個星期: ['week', -1], 下個星期: ['week', 1], 這個月: ['month', 0], 上個月: ['month', -1], 下個月: ['month', 1],
-  這一季: ['quarter', 0], 上一季: ['quarter', -1], 今年: ['year', 0], 去年: ['year', -1],
+  這一季: ['quarter', 0], 上一季: ['quarter', -1], 下一季: ['quarter', 1], 今年: ['year', 0], 去年: ['year', -1], 明年: ['year', 1],
 }
 /** 每天打開都會跟著今天改變的時間範圍。 */
 export const PERIODS = Object.keys(PERIOD_OF)
 
+/** 固定的某一季，例如「2027 年第 1 季」。 */
+const QUARTER = /^(\d{4}) 年第 ([1-4]) 季$/
+/** 今年和明年的每一季。 */
+export const quartersOf = (today: string) => [0, 1].flatMap((n) => [1, 2, 3, 4].map((q) => `${Number(today.slice(0, 4)) + n} 年第 ${q} 季`))
+
 /** 這段時間從哪天開始、到哪天之前（不含）；shift 是再往前或往後幾段，例如 -1 是前一個月。星期從星期一開始。 */
 export function periodRange(period: string, today: string, shift = 0): { from: string; to: string } | null {
+  const quarter = QUARTER.exec(period)
+  if (quarter) {
+    const at = (n: number) => new Date(Date.UTC(Number(quarter[1]), (Number(quarter[2]) - 1 + n) * 3, 1)).toISOString().slice(0, 10)
+    return { from: at(shift), to: at(shift + 1) }
+  }
   const found = Object.hasOwn(PERIOD_OF, period) ? PERIOD_OF[period] : undefined
   if (!found) return null
   const [unit, offset] = found, [y, m, d] = today.split('-').map(Number) as [number, number, number]

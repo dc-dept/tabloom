@@ -9,7 +9,7 @@ export function clean(config: ViewConfig, table: Table): ViewConfig {
   const also = total ? chart!.also?.filter((n) => n !== total.field && table.fields.some((f) => f.name === n && canChartTotal(f))) : undefined
   return {
     match: config.match,
-    filters: config.filters.filter((f) => known(f.field)).map(({ field, op, value }) => ({ field, op, value })),
+    filters: config.filters.filter((f) => known(f.field) && (f.than === undefined || known(f.than.field))).map(({ field, op, value, than }) => ({ field, op, value, ...(than !== undefined && { than }) })),
     sorts: config.sorts.filter((s) => known(s.field)).map(({ field, desc }) => ({ field, desc })),
     hidden: config.hidden.filter(known),
     ...(config.by && known(config.by) && { by: config.by }),

@@ -1,12 +1,13 @@
 import type pg from 'pg'
 import { normalizeCell, splitCell } from '../shared/csv.ts'
 import { canAddName, canMatch, MAX_CHANGES, sortIds, splitMulti, type AddedNames, type EditableKind, type Field, type ImportResult, type NewNames, type Table } from '../shared/types.ts'
+import { wholePercent } from '../shared/values.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
 import { quote } from './db.ts'
 import type { Entry } from './history.ts'
 import { UserError } from './errors.ts'
-import { labelOf, saveCells, valueExpr, getRows } from './rows.ts'
+import { labelOf, oddValue, valueExpr, saveCells, getRows } from './rows.ts'
 import { addField, createTable } from './schema.ts'
 
 export interface ImportRequest {
@@ -87,7 +88,7 @@ export async function addNewNames(tx: pg.PoolClient, cat: Catalog, fields: Field
 
 /** 回傳每一格的值；不符合欄位類型的是 undefined。 */
 export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: string[]): Promise<(string | null | undefined)[]> {
-  const values = cells.map((c) => normalizeCell(c, f.kind))
+  const values = cells.map((c) => (f.kind === 'number' && wholePercent(f, c)) || normalizeCell(c, f.kind))
   // 畫面上的人員只顯示 @ 前面，所以沒有同名的人時，只寫前面也認得。
   if (f.kind === 'person') {
     const short = (e: string) => e.split('@')[0]!.toLowerCase()
@@ -105,6 +106,7 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
   const { rows } = await tx.query<{ i: string }>(
     `select i from unnest($1::text[]) with ordinality as u(v, i) where v is not null and not pg_input_is_valid(v, $2)`, [values, f.pgType])
   const bad = new Set(rows.map((r) => Number(r.i) - 1))
+  values.forEach((v, i) => { if (v !== null && oddValue(f, v)) bad.add(i) })
   return values.map((v, i) => (bad.has(i) ? undefined : v))
 }
 

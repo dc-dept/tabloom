@@ -13,6 +13,8 @@ import { linkTo } from './place.ts'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
 interface Props {
+  /** 右邊開著一筆的內容，表格比較窄。 */
+  narrow?: boolean
   /** 這張表還能換到什麼；和欄位有關的列在那一欄的選單。 */
   gains: Gain[]
   onGain: (gain: Gain) => void
@@ -37,6 +39,8 @@ interface Props {
   canAppend: boolean
   checked: ReadonlySet<string>
   onCheck: (ids: ReadonlySet<string>) => void
+  /** 還有別頁時，全選是選到的每一筆，不只這一頁。 */
+  onCheckAll: (() => void) | null
   /** row 是 undefined 時新增一筆。 */
   onSave: (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => void
   onClear: (rows: Row[], fields: Field[]) => void
@@ -51,6 +55,8 @@ interface Props {
   /** 欄位名稱的選單。 */
   onSort: (field: Field, desc: boolean) => void
   onReplace: ((field: Field) => void) | null
+  /** 選到的每一筆，這一欄一起改。 */
+  onChangeAll: ((field: Field) => void) | null
   onFilter: (field: Field) => void
   onGroup: (field: Field) => void
   onHide: (field: Field) => void
@@ -86,7 +92,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -508,7 +514,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
           <tr>
             <th className="rownum">
               {table.can.delete && ids.length > 0 && (
-                <div><input type="checkbox" aria-label="全選這一頁" checked={ids.every((id) => checked.has(id))} onChange={(e) => onCheck(new Set(e.target.checked ? ids : []))} /></div>
+                <div><input type="checkbox" aria-label="全選" checked={ids.every((id) => checked.has(id))} onChange={(e) => { onCheck(new Set(e.target.checked ? ids : [])); if (e.target.checked) onCheckAll?.() }} /></div>
               )}
             </th>
             {fields.map((f, c) => (
@@ -536,7 +542,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
             ))}
-            <th className="add" data-loose={due.size > 0 || undefined}>{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
+            <th className="add" data-loose={due.size > 0 || narrow || undefined}>{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
           </tr>
         </thead>
         <tbody>
@@ -560,10 +566,11 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
             {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
-            {onReplace && canReplace(f) && item('把某個內容換成另一個', onReplace)}
+            {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(['number', 'date'].includes(f.kind) ? '這一欄一起修改、加減' : '這一欄一起修改', onChangeAll)}
+            {onReplace && canReplace(f) && item('尋找與取代', onReplace)}
             {gains.filter((g) => g.field === f.name && g.action.type !== 'group' && g.action.type !== 'rules').map((g) => <Fragment key={g.text}>{item(g.text, () => onGain(g))}</Fragment>)}
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
-            {onMark && item('依條件上色', onMark)}
+            {onMark && item('上色', onMark)}
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.formula || f.rollup || f.lookup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onNote && !isBorrowed(f) && !f.primaryKey && item(f.note ? '修改說明' : '寫說明', onNote)}
@@ -579,7 +586,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
       {menu && (
         <RowMenu x={menu.x} y={menu.y} onClose={closeMenu}>
           <button onClick={() => { closeMenu(); onOpen(menu.row) }}>打開這筆</button>
-          <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>誰改過、改回</button>
+          <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {table.can.insert && <button onClick={() => { closeMenu(); onDuplicate(menu.row) }}>再製一筆相同的</button>}
           {table.can.delete && <button className="danger-text" onClick={() => { closeMenu(); onDelete(menuRows) }}>{menuRows.length > 1 ? `刪除選取的 ${menuRows.length} 筆` : '刪除這筆'}</button>}
         </RowMenu>

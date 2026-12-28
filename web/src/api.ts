@@ -3,6 +3,7 @@ import type {
   Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
+import { Unreachable } from './unsaved.ts'
 import type { UsageReport } from '../../shared/usage.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -35,14 +36,15 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     })
   } catch (e) {
     if (signal?.aborted) throw e
-    throw new Error('連不上伺服器，請確認 tabloom 還在執行。')
+    throw new Unreachable()
   }
   if (res.ok && res.headers.get('content-type')?.startsWith('text/csv')) return await res.blob() as T
   const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
   signal?.throwIfAborted()
-  if (!res.ok || data === undefined) throw new Error(data?.error ?? '連不上伺服器，請確認 tabloom 還在執行。')
+  // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。
+  if (!res.ok || data === undefined) throw data?.error ? new Error(data.error) : new Unreachable()
   return data as T
 }
 
@@ -166,6 +168,7 @@ export const databaseApi = (db: string) => {
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
     insert: (table: string, values: Values) => changed(request<Row>('POST', at('tables', table, 'rows'), { values })),
+    mergeRows: (table: string, data: { keep: string; remove: string[]; values: Record<string, CellValue> }) => changed(request<ChangeResult>('POST', at('tables', table, 'merge'), data)),
     change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),
     paste: (table: string, fields: string[], ids: string[], rows: string[][]) =>
       changed(request<PasteResult>('POST', at('tables', table, 'paste'), { fields, ids, rows, timeZone: clock().timeZone })),

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type Condition, sortIds, splitMulti, type CellValue, type Field, type Table } from '../../shared/types.ts'
+import { readDate, readNumber, wholePercent } from '../../shared/values.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
@@ -34,13 +35,11 @@ export function ValueInput({ id, field, value, label, autoFocus, fresh, self, on
     case 'longtext':
       return <textarea id={id} autoFocus={autoFocus} rows={4} value={text} onChange={(e) => onChange(e.target.value)} />
     case 'number':
-      return <input id={id} autoFocus={autoFocus} inputMode="decimal" className="num" value={text}
-        // 改數字多半是整個換掉；接在後面打會變成另一個數字。
-        onFocus={(e) => e.target.select()} onChange={(e) => onChange(e.target.value)} />
+      return <NumberInput id={id} field={field} value={text} autoFocus={autoFocus} onChange={onChange} />
     case 'checkbox':
       return <input id={id} autoFocus={autoFocus} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
     case 'date':
-      return <DateInput id={id} autoFocus={autoFocus} value={text} onChange={(v) => onChange(v || null)} />
+      return <DateInput id={id} past={LAST.test(field.name)} autoFocus={autoFocus} value={text} onChange={(v) => onChange(v || null)} />
     case 'datetime':
       return <DateInput time id={id} autoFocus={autoFocus} value={toLocalInput(value)} onChange={(v) => onChange(fromLocalInput(v) || v || null)} />
     case 'select':
@@ -57,7 +56,7 @@ export function ValueInput({ id, field, value, label, autoFocus, fresh, self, on
   }
 }
 
-/** 接受 2026/12/1、12/1、今天等寫法；看不懂的原樣送出，由伺服器說明。 */
+/** 接受 2026/12/1、114/3/1、12/1、今天等寫法；看不懂的原樣送出，由伺服器說明。五位數是還沒打完，不是 Excel 的天數。 */
 function parseDate(text: string): string {
   const t = text.trim()
   const pad = (n: number | string) => String(n).padStart(2, '0')
@@ -70,7 +69,7 @@ function parseDate(text: string): string {
   if (t === '今天') return day(0)
   if (t === '明天') return day(1)
   const m = /^(?:(\d{4})\s*[-/.年]\s*)?(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?$/.exec(t) ?? /^(\d{4})(\d{2})(\d{2})$/.exec(t)
-  return m ? `${m[1] ?? new Date().getFullYear()}-${pad(m[2]!)}-${pad(m[3]!)}` : t
+  return m ? `${m[1] ?? new Date().getFullYear()}-${pad(m[2]!)}-${pad(m[3]!)}` : /^\d{1,5}$/.test(t) ? t : readDate(t, { sure: true })?.slice(0, 10) ?? t
 }
 
 /** 日期後面接時間，例如 2026/12/1 15:00、12/1 下午3點；一律用 24 小時制顯示。沒寫時間是 0 點。 */
@@ -87,11 +86,32 @@ function parseDateTime(text: string, day0 = ''): string {
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
-function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
+/** 看得懂 12,000、NT$1,200、3 萬；外幣與看不懂的照原樣送出，由資料庫擋下來。 */
+export function typedNumber(text: string, field?: Field): string {
+  const t = text.trim()
+  if (!t || /^-?\d+(\.\d+)?$/.test(t)) return t
+  const read = readNumber(t, true)
+  if (!read || read.money) return t
+  return (field && wholePercent(field, t)) ?? read.value
+}
+
+function NumberInput({ id, field, value, autoFocus, onChange }: { id?: string; field: Field; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
+  const [text, setText] = useState(value)
+  return <input id={id} autoFocus={autoFocus} inputMode="decimal" className="num" value={typedNumber(text, field) === value ? text : value}
+    // 改數字多半是整個換掉；接在後面打會變成另一個數字。
+    onFocus={(e) => e.target.select()} onChange={(e) => { setText(e.target.value); onChange(typedNumber(e.target.value, field)) }} />
+}
+
+/** 記錄上一次什麼時候做的；改的時候多半是今天剛做完。 */
+export const LAST = /^(上次|上一次|最近|最後|前次)/
+
+function DateInput({ id, value, past, time = false, autoFocus, onChange }: { time?: boolean; past?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
   const shown = (v: string) => v.replaceAll('-', '/').replace('T', ' ')
   const [day0] = useState(value.slice(0, 10))
   const parse = (t: string) => (time ? parseDateTime(t, day0) : parseDate(t))
-  const [text, setText] = useState(shown(value))
+  const [typing, setText] = useState(shown(value))
+  // 不是在這一格打的（例如按了「照剛才那筆填」），也要跟著換。
+  const text = time || (typing.trim() && parse(typing)) === value ? typing : shown(value)
   const picker = useRef<HTMLInputElement>(null)
   return (
     <div className="date-input">
@@ -99,7 +119,7 @@ function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: bo
         // 整格先選起來，直接打字就是換掉，不會接在舊的後面；從表格直接打字進來的除外。
         onFocus={(e) => { if (/^\d{4}\/\d\d\/\d\d/.test(e.target.value)) e.target.select() }} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() && parse(e.target.value)) }} />
       {/* 表格裡的格子太窄，只在表單上顯示。 */}
-      {id && !time && !text && <button type="button" className="link today" tabIndex={-1} onClick={() => { const day = today(); setText(shown(day)); onChange(day) }}>今天</button>}
+      {id && !time && (!text || (past && /^\d{4}-/.test(value) && value < today())) && <button type="button" className="link today" tabIndex={-1} onClick={() => { const day = today(); setText(shown(day)); onChange(day) }}>今天</button>}
       <button type="button" className="icon" aria-label="從日曆挑選" tabIndex={-1} onClick={() => picker.current!.showPicker()}>▾</button>
       <input ref={picker} type={time ? 'datetime-local' : 'date'} tabIndex={-1} aria-hidden max={time ? '9999-12-31T23:59' : '9999-12-31'} value={/^\d{4}-\d{2}-\d{2}/.test(parse(text)) ? parse(text) : ''}
         onChange={(e) => { setText(shown(e.target.value)); onChange(e.target.value) }} />
@@ -250,7 +270,7 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
       {open && (
         <ul ref={list} style={fixedAt} className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
           {error && <li className="hint error">{error}</li>}
-          {items.map((c, i) => <li key={c.id} aria-selected={i === at} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}
+          {items.map((c, i) => <li key={c.id} aria-selected={i === at} onPointerMove={() => { if (i !== at) setActive(i) }} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}
           {create && <li aria-selected={at === items.length} className="create" onClick={add}>{create.label}</li>}
           {hint && !search && items.length > 0 && <li className="hint">{hint}</li>}
           {/* 放在最後面：打開選單就按，不會不小心清成空白。 */}

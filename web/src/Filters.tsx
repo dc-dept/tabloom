@@ -1,13 +1,20 @@
-import { useState } from 'react'
-import { OPS, opNeedsValue, PERIODS, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
+import { createContext, useContext, useState } from 'react'
+import { comparable, isComplete, OPS, opNeedsValue, PERIODS, quartersOf, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
+import { clock } from './api.ts'
 import { fieldIcon, opLabel } from './format.ts'
-import { ValueInput } from './ValueInput.tsx'
+import { LAST, ValueInput } from './ValueInput.tsx'
 
 export const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS[field.kind][0]! })
 
 /** 天數和日期不能互用，換條件時重新開始。 */
+/** 同一個日期或數字已經有開頭了，再加一個多半是要填結尾。 */
+const nextFilter = (filters: Filter[], f: Field): Filter => (filters.some((x) => x.field === f.name && ['gt', 'gte'].includes(x.op)) ? { field: f.name, op: 'lte' } : newFilter(f))
+
+/** 比的是一段時間，例如這個月。 */
+const spans = (op: FilterOp) => op === 'during' || op === 'notDuring'
 const changeOp = (f: Filter, op: FilterOp): Filter =>
-  op === 'within' ? { ...f, op, value: '7' } : op === 'during' ? { ...f, op, value: '這個月' } : f.op === 'within' || f.op === 'during' || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
+  f.than !== undefined && !['is', 'isNot', 'gt', 'gte', 'lt', 'lte'].includes(op) ? { field: f.field, op }
+    : op === 'within' ? { ...f, op, value: '7' } : spans(op) ? { ...f, op, value: spans(f.op) ? f.value : '這個月' } : f.op === 'within' || spans(f.op) || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
 
 /** 一組條件。who 有值時是替別人設定範圍：「是我自己」指的是他，也不能用每天會變的條件。 */
 export function Filters({ text, fields, value: { match, filters }, who, onChange }: {
@@ -18,7 +25,9 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
   const set = (filters: Filter[]) => onChange({ match, filters })
   if (!filters.length) return <FieldChoices text={text} fields={fields} onPick={(f) => set([newFilter(f)])} />
   const last = filters.at(-1)!
-  const blank = opNeedsValue(last.op) && !last.value && OPS[byName(last.field).kind].includes('empty')
+  // 填了從哪天起，接著多半要填到哪天。
+  const from = isComplete(last) && !last.than && ['gt', 'gte'].includes(last.op) && ['date', 'datetime'].includes(byName(last.field).kind)
+  const blank = !isComplete(last) && OPS[byName(last.field).kind].includes('empty')
   return (
     <>
       {filters.length > 1 && (
@@ -39,35 +48,61 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
       })}
       {blank && !who && OPS[byName(last.field).kind].includes('during') && (
         <div className="ideas" role="group" aria-label="常用的時間">
-          {['這個星期', '上個星期', '這個月', '上個月', '今年', '去年'].map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p}</button>)}
+          {LAST.test(last.field) && <button type="button" onClick={() => set(filters.with(-1, { field: last.field, op: 'notDuring', value: '這個月' }))}>這個月還沒有的</button>}
+          {['這個星期', '上個星期', '這個月', '上個月', '下個月', '今年', '去年', '明年'].map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p}</button>)}
         </div>
       )}
       {blank && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
+      {from && <button type="button" className="link" onClick={() => set([...filters, { field: last.field, op: 'lte' }])}>＋ 到哪一天為止</button>}
       <button type="button" className="link" onClick={() => setMore(!more)}>＋ 再加一個條件</button>
-      {more && <FieldChoices text="再看哪個欄位？" fields={fields} onPick={(f) => { setMore(false); set([...filters, newFilter(f)]) }} />}
+      {more && <FieldChoices text="再看哪個欄位？" fields={fields} onPick={(f) => { setMore(false); set([...filters, nextFilter(filters, f)]) }} />}
     </>
   )
 }
+
+/** 貼了一整份名單來篩選的人，多半想知道的是誰不在；打開核對的畫面。 */
+export const CheckAgainst = createContext<((text: string) => void) | null>(null)
 
 /** 一個條件：哪個欄位、怎麼比、比什麼。 */
 export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: { fields: Field[]; value: Filter; who?: string; onChange: (value: Filter) => void }) {
   const byName = (name: string) => fields.find((x) => x.name === name)!
   const field = byName(f.field)
+  // 每個人看得到哪些資料的條件只能比固定的內容。
+  const others = who ? [] : comparable(fields, f)
+  const check = useContext(CheckAgainst), many = f.op === 'oneOf' && !who ? (f.value ?? '').split('、').filter((v) => v.trim()) : []
   return (
     <>
       <select aria-label="欄位" value={f.field} onChange={(e) => setFilter(newFilter(byName(e.target.value)))}>
         {fields.map((x) => <option key={x.name}>{x.name}</option>)}
       </select>
       <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
-        {OPS[field.kind].filter((op) => !who || !['within', 'past', 'during'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
+        {OPS[field.kind].filter((op) => !who || !['within', 'past', 'during', 'notDuring'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
-      {f.op === 'during' ? (
-        <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>{PERIODS.map((p) => <option key={p}>{p}</option>)}</select>
+      {spans(f.op) ? (
+        <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>
+          {PERIODS.map((p) => <option key={p}>{p}</option>)}
+          <optgroup label="固定的某一季">{[...new Set([...quartersOf(clock().today), ...(f.value && !PERIODS.includes(f.value) ? [f.value] : [])])].map((p) => <option key={p}>{p}</option>)}</optgroup>
+        </select>
+      ) : f.than !== undefined ? (
+        <div className="against">
+          <select autoFocus aria-label="和哪一欄比" value={f.than.field} onChange={(e) => setFilter({ ...f, than: { field: e.target.value } })}>{others.map((x) => <option key={x.name} value={x.name}>「{x.name}」那一欄</option>)}</select>
+          <button type="button" className="link" onClick={() => setFilter({ field: f.field, op: f.op })}>改成自己填</button>
+        </div>
       ) : opNeedsValue(f.op) ? (
-        // 連結是用名稱篩選，所以輸入文字就好。
-        <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
-          autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
-          value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />
+        <div className="against" onPasteCapture={!OPS[field.kind].includes('oneOf') || !['oneOf', 'is', 'contains'].includes(f.op) ? undefined : (e) => {
+          // 從 Excel 貼上一整欄時，每一行是一個；直接貼進輸入框會黏成一串，什麼都找不到。
+          const lines = e.clipboardData.getData('text').split(/[\r\n\t]+/).map((l) => l.trim()).filter(Boolean)
+          if (lines.length < 2) return
+          e.preventDefault()
+          setFilter({ field: f.field, op: 'oneOf', value: [...new Set([...(f.op === 'oneOf' ? f.value ?? '' : '').split('、').map((v) => v.trim()).filter(Boolean), ...lines])].join('、') })
+        }}>
+          {/* 連結是用名稱篩選，所以輸入文字就好。 */}
+          <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
+            autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
+            value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />
+          {check && many.length >= 5 && <button type="button" className="link" onClick={() => check(many.join('\n'))}>看這 {many.length} 個裡面誰沒找到</button>}
+          {!f.value && others.length > 0 && <button type="button" className="link" onClick={() => setFilter({ field: f.field, op: f.op, than: { field: others[0]!.name } })}>和另一欄比</button>}
+        </div>
       ) : null}
     </>
   )

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { searchTerms, splitMulti, type Field, type FindResult, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { aboutPeople, finished, HandOver, holds, placesOf } from './HandOver.tsx'
 import { display, linkedNames, personName, rowTitle } from './format.ts'
 import { linkTo } from './place.ts'
 import { usePhone } from './phone.ts'
@@ -18,6 +19,9 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
   const [near, setNear] = useState(false)
   const [found, setFound] = useState<{ text: string; near: boolean; result: FindResult } | null>(null)
   const [error, setError] = useState('')
+  /** 改完之後重新找一次。 */
+  const [version, setVersion] = useState(0)
+  const [done, setDone] = useState<{ text: string; undo: (() => Promise<void>) | null } | null>(null)
   const input = useRef<HTMLInputElement>(null)
   // 再打開時選取上次的字，直接打就換掉。
   useEffect(() => { input.current!.select() }, [])
@@ -30,7 +34,7 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
       api.find(typed, near, abort.signal).then((result) => { setFound({ text: typed, near, result }); setError('') }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     }, found ? 250 : 0)
     return () => { clearTimeout(timer); abort.abort() }
-  }, [api, typed, near])
+  }, [api, typed, near, version])
   const busy = !!typed && !error && (found?.text !== typed || found.near !== near)
 
   return (
@@ -42,17 +46,19 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
       </header>
       <div className="find-body" aria-live="polite" aria-busy={busy}>
         {error && <p className="error" role="alert">{error}</p>}
+        {done && <p className="notice" role="status">{done.text}。{done.undo && <button className="link" onClick={() => { const { undo } = done; setDone(null); undo!().then(() => { setDone({ text: '已復原', undo: null }); setVersion((n) => n + 1) }, (e: Error) => setError(e.message)) }}>復原</button>}</p>}
         {busy && <p className="find-busy" role="status">正在找「{typed}」…</p>}
-        {typed && found && <Results key={found.text} db={db} tables={tables} manager={manager} {...found} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
+        {typed && found && <Results key={found.text} onChanged={(text, undo) => { setDone({ text, undo }); setVersion((n) => n + 1) }} db={db} tables={tables} manager={manager} {...found} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
         {(!typed || typed === start.trim() && found) && <Shelf db={db} tables={tables} />}
       </div>
     </section>
   )
 }
 
-function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNear, onOnly }: {
+function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNear, onOnly, onChanged }: {
   db: string; tables: Table[]; manager: string | null; text: string; near: boolean; result: FindResult
   onShow: (table: string, search: string) => void; onAsk: (question: string) => void; onNear: () => void; onOnly: (text: string) => void
+  onChanged: (text: string, undo: (() => Promise<void>) | null) => void
 }) {
   const { how, named, fewer, maybe, unfinished } = result
   const all = result.tables.flatMap((t) => { const table = tables.find((x) => x.name === t.table); return table ? [{ ...t, table }] : [] })
@@ -63,6 +69,11 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
   const typed = [...new Set(searchTerms(text))]
   const short = fewer.map((f) => ({ word: typed[f.without]!, rest: typed.toSpliced(f.without, 1).join(' '), total: f.total }))
   const terms = how === 'exact' ? searchTerms(text) : how === 'fewer' ? searchTerms(short[0]!.rest) : []
+  // 打的正好是某幾欄的內容時，可以一次換掉；只是備註裡提到的不算。
+  const places = how === 'exact' && all.length ? placesOf(all.map((t) => t.table), text).filter(({ table, field }) => all.some((t) => t.table === table && (t.rows.some((r) => holds(field, r, text)) || (t.total > t.rows.length && field.options?.length)))) : []
+  /** 只剩已經結束的，就不用再催他換。 */
+  const over = places.length > 0 && places.every(({ table, field }) => all.every((t) => t.table !== table || t.rows.every((r) => !holds(field, r, text) || finished(r, table)) && t.total <= t.rows.length))
+  const [handing, setHanding] = useState(false)
   const total = main.reduce((n, t) => n + t.total, 0)
   const late = unfinished.length > 0 && <p className="notice warn" role="status">「{unfinished.join('」「')}」的資料很多，這次沒有找完。可以直接打開那張表再搜尋。</p>
   const ask = <button onClick={() => onAsk(text)}>用一句話問「{text}」</button>
@@ -89,6 +100,8 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
         </div>
       )}
       {how !== 'near' && total > 0 && <p className="hint" role="status">{own.length ? `找到 ${total.toLocaleString()} 筆` : `有 ${all.length} 張表提到`}，最像的在前面。</p>}
+      {places.length > 0 && <p className="find-hand">「{text}」填在{[...new Set(places.map((p) => `「${p.table.name}」的「${p.field.name}」`))].slice(0, 4).join('、')}。{over && '看起來都已經結束，多半不用換。'}<button className={over ? 'link' : undefined} onClick={() => setHanding(true)}>{aboutPeople(places) ? '全部交給別人' : '全部換成別的'}</button></p>}
+      {handing && <HandOver name={text} tables={tables} places={places} onClose={() => setHanding(false)} onDone={onChanged} />}
       {main.map((t) => <Section key={t.table.name} db={db} tables={tables} {...t} terms={terms} onShow={onShow} />)}
       {others.length > 0 && (
         <div className="find-others"><h2>也提到「{terms.join(' ') || text}」的紀錄</h2>
@@ -107,7 +120,7 @@ function Section({ db, tables, table, total, rows, search, terms, onShow }: {
   const twin = titles.find((t, i) => titles.indexOf(t) !== i && (search === null || searchTerms(search).some((x) => x.toLowerCase() === t.toLowerCase()) || t.toLowerCase() === search.toLowerCase()))
   return (
     <section className="find-table">
-      <h2>{table.name} <span className="hint">{total.toLocaleString()} 筆</span>
+      <h2>{search !== null ? <button className="link" title={`打開「${table.name}」，只看這 ${total.toLocaleString()} 筆`} onClick={() => onShow(table.name, search)}>{table.name}</button> : table.name} <span className="hint">{total.toLocaleString()} 筆</span>
         {twin && <span className="find-twin">有好幾筆都叫「{twin}」，看清楚是哪一筆</span>}</h2>
       <ul>{rows.map((row, i) => <Item key={row.id ?? i} db={db} tables={tables} table={table} row={row} rows={rows} terms={terms} />)}</ul>
       {total > rows.length && (search !== null
