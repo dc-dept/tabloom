@@ -935,7 +935,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const bodyLimit = 40 * 1024 * 1024
 
   app.post<{ Params: TableParams; Body: ImportRequest & ImportBody }>('/api/databases/:db/tables/:table/import',
-    { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' } }, ['fields', 'rows', 'check', 'timeZone']) } },
+    { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' }, skip: { type: 'array', maxItems: 1000, items: { type: 'integer', minimum: 0 } } }, ['fields', 'rows', 'check', 'timeZone']) } },
     (req) => dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log) => {
       await useTimeZone(tx, req.body.timeZone)
       return done(await importRows(tx, cat, table, req.body, log))

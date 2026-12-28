@@ -999,3 +999,17 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .todo-done button { color: var(--text); }
 .todo-done .icon { margin-left: auto; color: inherit; }
 .none-found:has(~ .panel) { right: 380px; }
+
+/* 匯入新版檔案時，和表格不一樣的那幾筆。 */
+.merge-list { display: grid; gap: 12px; }
+.merge-list h3 { margin: 0 0 6px; font-size: 15px; }
+.merge-list h3 small { font-weight: normal; color: var(--muted); }
+.merge-list ul { list-style: none; margin: 6px 0; padding: 0; max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.merge-list li + li { border-top: 1px solid var(--line); }
+.merge-list li label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px; margin: 0; cursor: pointer; }
+.merge-list li input { width: auto; margin-top: 3px; }
+.merge-list li[data-off=true] span { opacity: .55; }
+.merge-list .edit { margin-left: 14px; }
+.merge-list del, .merge-list small { color: var(--muted); }
+.merge-list .pick { padding: 2px 10px; border-radius: 99px; font-size: 13px; }
+.merge-list .pick[aria-pressed=true] { border-color: transparent; background: var(--accent-soft); color: var(--accent); }

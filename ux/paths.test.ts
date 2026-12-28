@@ -888,6 +888,12 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-merge1.png` })
     await p.click('更新原有的資料')
     await p.page.getByText('更新 1 筆，新增 1 筆').waitFor()
+    // 只列出不一樣的，看得到原本的內容；不要的可以拿掉。
+    const changed = p.page.getByRole('region', { name: '會更新的' })
+    expect(await changed.locator('del').allInnerTexts()).toEqual(['102'])
+    await p.page.getByRole('region', { name: '會新增的' }).getByRole('checkbox').uncheck()
+    await p.page.getByRole('button', { name: '更新表格，跳過 1 筆' }).waitFor()
+    await p.page.getByRole('region', { name: '會新增的' }).getByRole('checkbox').check()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-merge2.png` })
     await p.click('更新表格')
     await p.page.getByRole('heading', { name: '分機表', exact: true }).waitFor()

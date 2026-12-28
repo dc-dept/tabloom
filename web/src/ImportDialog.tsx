@@ -9,6 +9,7 @@ import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
+import { MergeList } from './MergeList.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { Dialog } from './ui.tsx'
 
@@ -48,6 +49,8 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const [checked, setChecked] = useState<ImportResult | null>(null)
   // 用哪個欄位找出已經在表格裡的同一筆；空字串表示全部當成新的。
   const [match, setMatch] = useState('')
+  // 看過之後決定不要放進去的列。
+  const [skip, setSkip] = useState<number[]>([])
 
   const writableIn = (t: Table | null) => t?.fields.filter((f) => !f.readonly) ?? []
   const writable = writableIn(table)
@@ -88,10 +91,10 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
     const rows = file!.rows.map((r) => kept.map((i) => r[i]!))
     const shared = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
-      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...shared })
+      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...shared })
       : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...shared })
   }
-  const check = useAction(async (by: string, names: boolean = addNames) => { setMatch(by); setChecked(null); setChecked(await send(true, by, names)) }, () => {})
+  const check = useAction(async (by: string, names: boolean = addNames) => { setMatch(by); setChecked(null); setSkip([]); setChecked(await send(true, by, names)) }, () => {})
   const commit = useAction(async () => onDone(await send(false)), onClose)
   const error = open.error || turn.error || check.error || commit.error
   const busy = turn.busy || check.busy || commit.busy
@@ -200,6 +203,10 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                 </ul>
               </div>
             )}
+            {checked?.merge && table && (
+              <MergeList table={table} merge={checked.merge} skip={skip} onSkip={setSkip}
+                cell={(at, field) => file!.rows[at]?.[targets.indexOf(field)] ?? ''} />
+            )}
             {checked?.newNames && <NewNamesNote list={checked.newNames} add={addNames} onAdd={(add) => { setAddNames(add); check.run(match, add) }} />}
             {checked && (checked.blanked > 0 ? (
               <div className="notice warn" role="status">
@@ -214,8 +221,8 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
           <button type="button" onClick={onClose}>取消</button>
           {!file ? null
             : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin}>{check.busy ? '檢查中…' : '檢查'}</button>
-              : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && !checked.merge.updated && !checked.merge.added)}>
-                {commit.busy ? '匯入中…' : checked.merge ? '更新表格' : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
+              : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && checked.merge.updated + checked.merge.added <= skip.length)}>
+                {commit.busy ? '匯入中…' : checked.merge ? (skip.length ? `更新表格，跳過 ${skip.length.toLocaleString()} 筆` : '更新表格') : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
               </button>}
         </div>
       </form>
