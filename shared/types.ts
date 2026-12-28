@@ -228,7 +228,7 @@ export interface FormConfig { intro: string; fields: string[]; required: string[
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
 /** 現在送出的話，頻道裡會看到的內容。 */
 export interface TeamsPreview { title: string; lines: string[] }
@@ -278,10 +278,13 @@ export interface AskProgress {
   total: number
   waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; left: number }[]
   /** 本人說哪裡不對，還沒改好的。 */
-  fixes: { row: string; label: string; note: string; email: string }[]
+  fixes: { row: string; label: string; note: string; email: string; /** 他直接填好的新內容。 */ changes: { field: string; before: CellValue; after: CellValue }[] }[]
   /** 不知道是誰的有幾筆。 */
   unknown: number
 }
+/** 本人可以直接填新內容的欄位；連到別張表的要由維護的人挑。只能看的人每一欄都是 readonly，所以不看它。 */
+export const canPropose = (f: Field) => !f.primaryKey && !f.formula && !isBorrowed(f) && !f.linkTable
+export interface Proposal { field: string; value: CellValue }
 export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' || (f.kind === 'text' && /e-?mail|信箱|電子郵件/i.test(f.name)))
 
 /** 每隔幾天確認一次。 */
@@ -410,16 +413,73 @@ export interface Group { path: GroupPath; label: string | null; open: boolean; c
  */
 export interface RowPage { rows: Row[]; total: number; totals: Totals; groups: Group[]; items: number; first: number }
 
+/** 「問問看」的條件比篩選多幾種，都只用來查詢，不能存成檢視。 */
+export interface AskFilter extends Filter {
+  /** field 是用這個連結欄位連到的那張表的欄位。 */
+  link?: string
+  /** 從 field 到這個日期欄位相差幾天。 */
+  to?: string
+  /** 和同一筆的另一個欄位比，例如「訂的數量比庫存多」「業務和客戶的業務不同」；有 link 時是連結對象的欄位。 */
+  than?: { field: string; link?: string }
+  /** 有沒有（isTrue、isFalse）別張表的資料連過來；field 是那張表的名稱。 */
+  from?: string
+}
+/** 沒有 field 就是算筆數；to 是算兩個日期相差幾天。 */
+export interface AskCalc {
+  /** distinct 是有幾種不同的內容，spread 是最大與最小相差多少。 */
+  op: 'count' | 'distinct' | 'spread' | RollupOp
+  field?: string
+  to?: string
+  /** 到今天過了幾天（since）或離今天還有幾天（until）；只有一筆符合時才有意義。 */
+  days?: 'since' | 'until'
+  /** 乘上這個數，例如「買 3 台要多少錢」。 */
+  copies?: number
+  /** 合計再除以這個欄位的合計，例如「平均一台多少錢」。 */
+  per?: string
+  /** 先乘上這個欄位再算，例如「庫存 × 售價」；有 link 時是連結對象的欄位。 */
+  times?: { field: string; link?: string }
+  /** 符合這些條件的占全部的百分之幾；op 只能是 count 或 sum。 */
+  share?: AskFilter[]
+  /** 每一種各多少。 */
+  by?: { field: string; link?: string; every?: Every | 'quarter' }
+  /** 只要最多或最少的幾組。 */
+  top?: { desc: boolean; n: number }
+}
+export interface AskSide { label: string; filters: AskFilter[] }
+/** 一句話被理解成的查詢。 */
+export interface AskPlan {
+  match: 'all' | 'any'
+  filters: AskFilter[]
+  /** 有 to 時，依兩個日期相差幾天排列。 */
+  sorts: (Sort & { to?: string; /** 先乘上這個欄位再排。 */ times?: string })[]
+  /** 依 sorts 只取前幾筆；同樣大小的一起列出。 */
+  take: number | null
+  calc: AskCalc | null
+  /** 拿這幾邊的 calc 互相比較；desc 是在問哪一邊比較大。 */
+  versus: { sides: AskSide[]; desc: boolean } | null
+}
+
 /** 用一句話問資料的結果。filters 是問題被理解成的條件，提問的人可以拿掉。 */
-export interface Answer extends Condition {
+export interface Answer extends AskPlan {
   /** 看不出在問哪張表時是 null。 */
   table: string | null
   /** 問題裡沒有用到的內容。 */
   unsure: string[]
+  /** 說明前因後果、不像條件，所以沒有拿來查的話。 */
+  aside?: string[]
+  /** 好幾張表都說得通，先問要查哪一張；這時沒有列出資料。 */
+  which?: string[]
+  /** 模型與內建的規則讀出不同的結果時，另一種讀法。 */
+  other?: AskPlan & { table: string; unsure: string[] }
   /** fallback 是模型暫時不能用，改用內建的規則。 */
   by: 'ai' | 'rules' | 'fallback'
   rows: Row[]
   total: number
+  /** calc 的結果；分組或比較時是 null。 */
+  value: string | null
+  groups: { label: string | null; value: string | null; count: number }[] | null
+  /** diff 是兩邊相差多少；一樣時沒有 winner。 */
+  sides: { items: { label: string; value: string | null; count: number }[]; diff: string | null; winner: string | null } | null
   /** 一筆都沒有時，拿掉第幾個條件就會有幾筆。 */
   near: { without: number; count: number }[]
   /** 沒用到的內容可能是在說這個勾選欄位。 */
@@ -437,6 +497,8 @@ export interface Change {
   remove?: string[]
   /** 最近刪除的資料的編號。 */
   restore?: string[]
+  /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
+  revive?: boolean
 }
 
 export interface ChangeResult {
@@ -447,7 +509,15 @@ export interface ChangeResult {
   skipped: number
 }
 
-export interface PasteResult extends ChangeResult { linked: AddedNames[]; rejected: number; samples: { field: string; value: string }[] }
+export interface PasteResult extends ChangeResult {
+  linked: AddedNames[]
+  /** 名單裡還沒有的名稱；那幾格沒有貼上。 */
+  newNames: NewNames[]
+  /** rejected 裡面，把名稱加進名單就能用的是哪幾格。 */
+  missing: { row: number; field: string }[]
+  /** 貼上的每一列是哪一筆；整列都空白或貼不上時沒有新增，是 null。 */
+  ids: (string | null)[]
+  rejected: number; samples: { field: string; value: string }[] }
 
 /** 貼上的內容適合放進哪些表；依適合的程度排列。 */
 export interface TableMatch {
@@ -579,12 +649,23 @@ export interface ConnectSuggestion { field: string; to: string; values: number; 
 /** 這張表最值得整理的一件事。count 是同樣的內容最多抄了幾次，example 是哪一個。 */
 export type Advice = { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
 
+const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
+const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
+
 /** 欄位取的名稱正好是哪張表裡的東西，例如「客戶」或「客戶名稱」對應到「客戶名單」。 */
 export function tableNamed(field: string, tables: Table[]) {
-  const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
-  const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
   const name = thing(field)
   return name ? tables.find((t) => t.primaryKey && t.labelField && [t.name.trim().toLowerCase(), list(t.name)].includes(name)) : undefined
+}
+
+/** 名稱只有後半段相同，例如「承辦廠商」和「廠商」、「客戶」和「往來客戶」。不一定是同一件事，所以只用來問，不先選好。 */
+export function tableLike(field: string, tables: Table[]) {
+  const name = thing(field)
+  const like = tables.filter((t) => {
+    const other = list(t.name)
+    return t.primaryKey && t.labelField && Math.min(name.length, other.length) >= 2 && (name.endsWith(other) || other.endsWith(name))
+  })
+  return like.length === 1 ? like[0] : undefined
 }
 
 /** 寫法不同時，由使用者指出這個內容就是對方的哪一筆。 */
@@ -607,7 +688,7 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
   person: ['isMe', 'is', 'isNot', 'empty', 'notEmpty'],
   // 用對方的名稱比對，不是編號。
-  link: ['contains', 'notContains', 'is', 'isNot', 'empty', 'notEmpty'],
+  link: ['contains', 'notContains', 'is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   links: ['contains', 'notContains', 'empty', 'notEmpty'],
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
 }

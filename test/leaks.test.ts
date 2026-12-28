@@ -107,6 +107,8 @@ async function build() {
   // 時間軸與報告也會提到薪資的欄位與表格。
   at.report = (await ok('POST', url('tables', '訂單', 'views'), { kind: 'overview', name: '報告', config: { ...config, timeline: { end: '日期', lane: '薪等' }, tiles: [
     { table: '薪資' }, { table: '訂單', list: true, fields: ['名稱', '薪等'] }, { table: '訂單', total: { op: 'sum', field: '薪等的金額' } }, { table: '訂單', view: at.view }] } })).id
+  // 管理者只給自己看的畫面，名稱與條件都不能讓別人看到。
+  at.mine = (await ok('POST', url('tables', '訂單', 'views'), { name: '密畫面', config, mine: true })).id
   await ok('PUT', url('tables', '訂單', 'marks'), { marks: [{ field: '薪等', op: 'is', value: '密P5', color: 1, row: true }, { field: '部門', op: 'is', value: '業務', color: 2, row: false }] })
   await ok('PUT', url('tables', '訂單', 'fields', '薪等', 'look'), { colors: { 密P5: 1 } })
 
@@ -144,6 +146,25 @@ beforeAll(async () => {
 afterAll(async () => { await drop(); await app.close(); await pool.end() })
 
 // ---- 每個 API 怎麼試 ----
+
+/** 「問問看」調整過的查詢，每個能寫欄位名稱的地方都試一次看不到的欄位與表格。 */
+const plan = { match: 'all', filters: [], sorts: [], take: null, calc: null, versus: null }
+const PLANS = [
+  { filters: [{ field: '金額', link: '薪等', op: 'gt', value: '1' }] }, { filters: [{ field: '職稱', link: '薪級', op: 'contains', value: '密' }] },
+  { filters: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] }, { filters: [{ field: '客戶', op: 'contains', value: '密' }] },
+  { filters: [{ field: '薪資', from: '活動', op: 'isTrue' }] }, { filters: [{ field: '訂單', from: '薪等', op: 'isFalse' }] }, { filters: [{ field: '訂單', from: '客戶', op: 'isTrue' }] },
+  { filters: [{ field: '金額', op: 'gt', than: { field: '金額', link: '薪等' } }] }, { filters: [{ field: '薪等的金額', op: 'gt', than: { field: '成本' } }] },
+  { filters: [{ field: '日期', to: '薪等', op: 'gt', value: '0' }] }, { filters: [{ field: '金額', op: 'constructor', than: { field: '成本' } }] },
+  { sorts: [{ field: '薪等', desc: true }], take: 1 }, { sorts: [{ field: '日期', to: '薪等', desc: true }], take: 1 }, { sorts: [{ field: '金額', times: '薪等的金額', desc: true }], take: 1 },
+  ...['薪等', '薪等的金額', '薪合計'].flatMap((field) => ['sum', 'min', 'max', 'distinct', 'spread'].map((op) => ({ calc: { op, field } }))),
+  { calc: { op: 'sum', field: '金額', times: { field: '金額', link: '薪等' } } }, { calc: { op: 'sum', field: '金額', per: '薪等的金額' } }, { calc: { op: 'max', field: '日期', to: '薪等' } },
+  { filters: [{ field: '名稱', op: 'isNot', than: { field: '電話', link: '客戶' } }] }, { filters: [{ field: '名稱', op: 'is', than: { field: '職稱', link: '薪等' } }] }, { filters: [{ field: '薪等', op: 'isNot', than: { field: '名稱' } }] },
+  { calc: { op: 'count', share: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] } }, { calc: { op: 'sum', field: '薪等的金額', share: [{ field: '薪等', op: 'contains', value: '密' }] } },
+  { calc: { op: 'max', field: '客戶' } }, { calc: { op: 'distinct', field: '客戶' } },
+  { calc: { op: 'count', by: { field: '薪等' } } }, { calc: { op: 'count', by: { field: '職稱', link: '薪等' } } }, { calc: { op: 'count', by: { field: '電話', link: '客戶' } } }, { calc: { op: 'count', by: { field: '客戶' }, top: { desc: true, n: 5 } } },
+  { calc: { op: 'sum', field: '金額', by: { field: '名稱' } } },
+  { calc: { op: 'count' }, versus: { sides: [{ label: '1', filters: [{ field: '薪等', op: 'contains', value: '密' }] }, { label: '2', filters: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] }], desc: true } },
+]
 
 const TABLES = ['訂單', '客戶', '薪資', '活動', '訂單的參與', '訂單的薪級']
 const FIELDS = ['名稱', '部門', '客戶', '參與', '薪等', '薪級', '金額', '職稱', '備註', '薪合計']
@@ -223,20 +244,20 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/tables/:table/rows/:id/history': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
   'GET /api/databases/:db/tables/:table/rows/:id/backlinks': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
   'GET /api/databases/:db/tables/:table/choices': () => each(TABLES, (t) => [[[t]], [[t, `?search=${encodeURIComponent('密')}`]]]),
-  'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, condition: { match: 'any', filters: [f] } }]])])],
+  'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, match: 'any', filters: [f] } }]]), ...each(PLANS, (p): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, ...p } }]])])],
   'POST /api/databases/:db/reminders': () => [[[], clock]],
   'POST /api/databases/:db/tables/:table/views': () => each(TABLES, (t) => [[[t], { name: 'x', config: { ...config, filters: [{ field: '薪等', op: 'contains', value: '密' }], remind: true } }]]),
   'PUT /api/databases/:db/tables/:table/layout': () => each(TABLES, (t) => [[[t], { order: ['名稱'], widths: { 名稱: 99 }, totals: {} }]]),
   'PUT /api/databases/:db/tables/:table/fields/:field/look': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f], { decimals: 1 }]])),
   'PUT /api/databases/:db/tables/:table/marks': () => each(TABLES, (t) => [[[t], { marks: [] }], [[t], { marks: [{ field: '薪等', op: 'is', value: 'x', color: 1, row: false }] }]]),
-  'PATCH /api/databases/:db/views/:id': () => each([at.view!, at.board!, at.report!], (v) => [[[v], { name: '改' }], [[v], { config: { ...config, ...(v === at.board && { chart: { shape: 'pie' } }), ...(v === at.report && { timeline: { end: '日期' }, tiles: [{ table: '訂單', list: true, fields: ['名稱'] }, { table: '訂單', view: at.view }] }) } }]]),
+  'PATCH /api/databases/:db/views/:id': () => each([at.view!, at.board!, at.report!, at.mine!], (v) => [[[v], { name: '改' }], [[v], { mine: false }], [[v], { config: { ...config, ...(v === at.board && { chart: { shape: 'pie' } }), ...(v === at.report && { timeline: { end: '日期' }, tiles: [{ table: '訂單', list: true, fields: ['名稱'] }, { table: '訂單', view: at.view }] }) } }]]),
   'GET /api/databases/:db/tables/:table/check/people': () => each(TABLES, (t) => [[[t]]]),
   'PUT /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t], { every: 30, who: 'ledit@example.com' }], [[t], { every: 30, who: 'owner@example.com' }]]),
   'POST /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t]]]),
   'DELETE /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t]]]),
   'GET /api/databases/:db/asks': () => [[[]]],
   'GET /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]], ...each(['負責人', '名稱', '薪等'], (f): Attempt[] => [[[t, `?field=${encodeURIComponent(f)}`]]])]),
-  'POST /api/databases/:db/tables/:table/ask/answers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, ok: false, note: '不是我的' }]])),
+  'POST /api/databases/:db/tables/:table/ask/answers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, ok: false, note: '不是我的' }], [[t], { row, ok: false, note: '', changes: [{ field: '薪等', value: 'x' }] }], [[t], { row, ok: false, note: '', changes: [{ field: '名稱', value: 'x' }] }]])),
   'POST /api/databases/:db/tables/:table/ask/settle': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row }]])),
   'PUT /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => each(['負責人', '名稱', '薪等'], (field) => [[[t], { field, message: 'x' }]])),
   'DELETE /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]]]),
@@ -292,7 +313,7 @@ async function sweep(who: string, secret: RegExp | null, only = (_route: string)
       const path = pattern.replace(':db', db).replace(/:\w+/g, () => encodeURIComponent(params[i++]!)) + query
       const { status, text: raw } = await send(method, path, body, cookie[who])
       // 時間的小數每次不同，可能剛好含有要找的數字，例如 15:21:51.777745。
-      const text = raw.replace(/(\d\dT\d\d:\d\d:\d\d)\.\d+/g, '$1')
+      const text = raw.replace(/(\d\d[T ]\d\d:\d\d:\d\d)\.\d+/g, '$1')
       const what = `${who} ${method} ${decodeURIComponent(path).replace(`/api/databases/${db}`, '')} ${JSON.stringify(body) ?? ''}`
       if (status === 200) allowed.push(route)
       if (status >= 500) found.add(`${what} → ${status} ${text}`)
@@ -339,7 +360,7 @@ async function guarded(who: string) {
     // 共用的檢視裡，和看不到的欄位有關的部分。
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪")') as marks,
       jsonb_path_query_array(config, '$.order[*] ? (@ like_regex "薪")') as "order", config -> 'widths' -> '薪等' as widths, config -> 'totals' -> '薪等' as totals, config -> 'looks' -> '薪等' as looks,
-      config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total, config #> '{timeline,lane}' as lane, jsonb_path_query_array(config, '$.tiles[*] ? (@.table like_regex "薪" || @.total.field like_regex "薪" || exists (@.fields[*] ? (@ like_regex "薪")))') as tiles from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board, at.report]]),
+      config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total, config #> '{timeline,lane}' as lane, jsonb_path_query_array(config, '$.tiles[*] ? (@.table like_regex "薪" || @.total.field like_regex "薪" || exists (@.fields[*] ? (@ like_regex "薪")))') as tiles, owner, case when owner is not null then name end as private from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board, at.report, at.mine]]),
     trash: await all(`select id, user_id from tabloom.trash where database_id = $1 and user_id <> $2 order by 1`, [db, ids[who]]),
   }
 }
@@ -532,7 +553,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   let read = 0
   const look = async (what: string, { status, text }: { status: number; text: string }, said: string[]) => {
     if (status === 200) read++
-    // 負責人是訂單自己的內容；錯誤訊息會重複要求裡的名稱。
+    // 負責人是訂單自己的內容；錯誤訊息與 summary 會重複要求裡的內容。
     const rest = [...said, 'ledit@example.com'].toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), text)
     if (status >= 500 || status === 429 || secret.test(rest)) found.push(`${what} → ${status} ${rest.slice(0, 300)}`)
   }
@@ -547,8 +568,8 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
       const res = await ask('POST', `/api/v1/tables/${t}/query`, q)
       if (res.status === 200) for (const kind of ['groupBy', 'totals']) if (kind in q) worked.add(kind)
       if (res.status === 200 && across.some((f) => JSON.stringify(q).includes(f))) found.push(`${t} ${JSON.stringify(q)} 查得到`)
-      await look(`${t} ${JSON.stringify(q)}`, res, [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
-      await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
+      await look(`${t} ${JSON.stringify(q)}`, res, [t, ...names.filter((n) => JSON.stringify(q).includes(n)), ...('search' in q ? [`找得到「${q.search}」`] : [])])
+      await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), [t, ...names.filter((n) => JSON.stringify(q).includes(n)), ...('search' in q ? [`找得到「${q.search}」`] : [])])
     }
     for (const id of ['1', '2', '3']) {
       await look(`${t} ${id}`, await ask('GET', `/api/v1/tables/${t}/rows/${id}`), [t])

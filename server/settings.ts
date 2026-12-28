@@ -69,6 +69,8 @@ export async function ensureSettings(db: Db) {
     -- 「全部資料」的排版也存在這裡，kind 是 base，每張表一筆。
     create unique index if not exists views_base on tabloom.views (database_id, table_name) where kind = 'base';
     create index if not exists views_table on tabloom.views (database_id, table_name);
+    -- 有值的只有那個人看得到；空白的大家都看得到。
+    alter table tabloom.views add column if not exists owner bigint references tabloom.users on delete cascade;
     create table if not exists tabloom.trash (
       id bigint generated always as identity primary key,
       database_id bigint not null references tabloom.databases on delete cascade,
@@ -189,6 +191,8 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       primary key (ask_id, row_id)
     );
+    -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
+    alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

@@ -41,6 +41,22 @@ const open = fixes.filter((f) => f[2] === '處理中').length
 const spots = Array.from({ length: 30 }, (_, i) => [`滅火器 ${String(i + 1).padStart(2, '0')}`, `${1 + (i % 5)} 樓${['東側', '西側', '電梯旁'][i % 3]}`, i % 4 === 1 ? '還沒檢查' : '正常', i % 4 === 1 ? '' : iso(day(12, 1 + i % 20))])
 const unseen = spots.filter((s) => s[2] === '還沒檢查')
 
+// ---- 7. 校驗與續約 ----
+const gear = Array.from({ length: 26 }, (_, i) => [`${['卡尺', '壓力表', '電子秤', '溫度計'][i % 4]}-${String(i + 1).padStart(2, '0')}`, ['王志明', '林雅婷', '陳冠宇'][i % 3]!, ['每年', '每半年'][i % 2]!, ...(i < 6 ? [i % 2 ? `2026-07-0${1 + i}` : `2026-01-0${2 + i}`, i % 2 ? `2027-01-0${1 + i}` : `2027-01-0${2 + i}`] : [i % 2 ? `2026-10-${10 + (i % 15)}` : `2026-06-${10 + (i % 15)}`, i % 2 ? `2027-04-${10 + (i % 15)}` : `2027-06-${10 + (i % 15)}`])])
+const deals = [['影印機租賃', '快印影像', '2027-01-10'], ['清潔服務', '佳美清潔', '2027-08-31'], ['冷氣保養', '清涼空調', '2027-05-20'], ['保全服務', '安心保全', '2027-10-15'], ['飲水機租賃', '好水生活', '2027-03-31']]
+
+// ---- 8. 常來查的人 ----
+const shops = Array.from({ length: 48 }, (_, i) => [`${['永昌', '大同', '佳美', '宏遠', '晨光', '安心'][i % 6]}${['工程', '企業', '商行', '實業'][Math.floor(i / 6) % 4]}${i >= 24 ? '二廠' : ''}`, ['北區', '中區', '南區'][(i * 2 + Math.floor(i / 5)) % 3]!, ['維修', '耗材', '清潔', '運輸'][(i + Math.floor(i / 7)) % 4]!, `${family[(i * 3) % 10]}${['先生', '小姐'][i % 2]}`, `0${2 + i % 3}-2${String(3100000 + i * 23457)}`])
+const matched = shops.filter((s) => s[1] === '北區' && s[2] === '維修').length
+
+// ---- 9. 接手前人的清單 ----
+const kinds = { 筆電: ['筆電', '筆記型電腦', 'NB'], 桌機: ['桌機', '桌上型電腦'], 螢幕: ['螢幕', '顯示器'] }
+const kindOf = (i: number) => (['筆電', '螢幕', '筆電', '桌機'] as const)[i % 4]!
+const single = Array.from({ length: 44 }, (_, i) => [`PC-${String(101 + i)}`, kinds[kindOf(i)][Math.floor(i / 4) % kinds[kindOf(i)].length]!, ['王志明', '林雅婷', '陳冠宇', '黃怡君', '張家豪'][(i * 2 + Math.floor(i / 5)) % 5]!, `${2 + (i % 4)} 樓`, day(1 + (i * 5) % 12, 1 + (i * 7) % 27, 2022 + (i % 4))])
+const again = [7, 18, 33]
+const assets = [...single, ...again.map((i) => [single[i]![0]!, single[i]![1]!, '', '', single[i]![4]!])]
+const laptops = single.filter((_, i) => kindOf(i) === '筆電').length
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -78,10 +94,11 @@ export const HARDER: Task[] = [
     before: async (call, db) => {
       await call('POST', '/import', { ...zone, name: '通訊錄', fields: ['姓名', 'email', '分機', '座位'], kinds: ['text', 'text', 'text', 'text'], rows: book })
       await call('PUT', '/tables/通訊錄/ask', { field: 'email', message: '' })
-      for (const [name, ok, note] of [[book[1]![0], false, '分機換成 3999 了'], [book[4]![0], false, '座位搬到 5 樓 C9'], [book[0]![0], true, ''], [book[2]![0], true, ''], [book[7]![0], true, '']] as const) {
+      // 一位直接填好新的內容，一位只寫了文字。
+      for (const [name, ok, note] of [[book[1]![0], false, ''], [book[4]![0], false, '座位搬到 5 樓 C9'], [book[0]![0], true, ''], [book[2]![0], true, ''], [book[7]![0], true, '']] as const) {
         await db.query(`insert into tabloom.users (email, password_hash) values ($1, 'x') on conflict do nothing`, [book.find((b) => b[0] === name)![1]])
-        await db.query(`insert into tabloom.answers (ask_id, row_id, user_id, ok, note) select a.id, r.id::text, u.id, $3, $4 from tabloom.asks a, public."通訊錄" r, tabloom.users u where r."姓名" = $1 and u.email = $2`,
-          [name, book.find((b) => b[0] === name)![1], ok, note])
+        await db.query(`insert into tabloom.answers (ask_id, row_id, user_id, ok, note, changes) select a.id, r.id::text, u.id, $3, $4, $5 from tabloom.asks a, public."通訊錄" r, tabloom.users u where r."姓名" = $1 and u.email = $2`,
+          [name, book.find((b) => b[0] === name)![1], ok, note, JSON.stringify(ok || note ? [] : [{ field: '分機', value: '3999' }])])
       }
     },
     limit: 24,
@@ -138,5 +155,51 @@ export const HARDER: Task[] = [
         unless(at('滅火器 31')?.['位置'] === '地下室' && at('滅火器 31')?.['狀態'] === '正常' && today(at('滅火器 31')), '「滅火器 31」不對'), unless(says(s.answer, unseen.length - 2), `還有 ${unseen.length - 2} 支`))
     },
   },
+  {
+    id: '難題：校驗完排下一次',
+    goal: `你保管「儀器校驗」和「合約」兩份清單。(1) 以後打開這個工具，30 天內要校驗的儀器就會提醒你。(2) 今天廠商把現在快到期的那幾台全部校驗好了：記下今天校驗過，並依每一台自己的週期排好下一次。(3) 「合約」裡的「影印機租賃」談好續約一年，日子接著原本的到期日，更新它。(4) 你發現「${gear[2]![0]}」其實沒有校驗，要重來，把它改回原本的日期。做完在 done 後面寫下：「${gear[1]![0]}」下次校驗是哪一天。`,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '儀器校驗', fields: ['儀器', '保管人', '校驗週期', '上次校驗日', '下次校驗日'], kinds: ['text', 'select', 'select', 'date', 'date'], rows: gear })
+      await call('POST', '/import', { ...zone, name: '合約', fields: ['合約', '廠商', '到期日'], kinds: ['text', 'text', 'date'], rows: deals })
+    },
+    limit: 34,
+    check: async (db, s) => {
+      const t = await find(db, '儀器', '下次校驗日'), c = await find(db, '合約', '到期日')
+      const at = (n: string) => t?.rows.find((r) => r['儀器'] === n)
+      const wrong = gear.slice(0, 6).filter((g, i) => i !== 2 && !(at(g[0]!)?.['上次校驗日']?.startsWith(now) && at(g[0]!)?.['下次校驗日']?.startsWith(i % 2 ? '2027-06-28' : '2027-12-28')))
+      const touched = gear.filter((g, i) => (i === 2 || i >= 6) && !(at(g[0]!)?.['上次校驗日']?.startsWith(g[3]!) && at(g[0]!)?.['下次校驗日']?.startsWith(g[4]!)))
+      return first(unless((await views(db)).some((v) => v.config.remind && v.config.filters?.some((f: { op: string; value?: string }) => f.op === 'within' && f.value === '30')), '沒有設定 30 天前提醒'), unless(!wrong.length, `這幾台不對：${wrong.map((g) => g[0]).join('、')}`),
+        unless(!touched.length, `這幾台不該變：${touched.map((g) => g[0]).join('、')}`), unless(c?.rows.find((r) => r['合約'] === '影印機租賃')?.['到期日']?.startsWith('2028-01-10'), '合約的到期日應該是 2028/1/10'),
+        unless(/2027.?0?6.?28|0?6.28/.test(s.answer), '答案應該是 2027/6/28'))
+    },
+  },
+  {
+    id: '難題：常來查的同事',
+    goal: `你只能看、不能改這個工具裡的資料。你每週都要查「廠商窗口」裡「北區」而且類別是「維修」的廠商。(1) 找出這些廠商。(2) 讓下次打開時，按一下就看到這些，不用重新設定；這只是你自己要用的，不要讓同事看到。(3) 下載這份名單，要帶去開會。(4) 查一下「${shops[17]![0]}」的電話。做完在 done 後面寫下：符合的有幾家，以及那支電話。`,
+    as: 'view',
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '廠商窗口', fields: ['廠商', '區域', '類別', '窗口', '電話'], kinds: ['text', 'select', 'select', 'text', 'text'], rows: shops }) },
+    limit: 24,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ owner: string | null; config: { filters: { field: string }[] } }>(`select owner, config from tabloom.views where kind = 'grid' and table_name = '廠商窗口'`)
+      const saved = rows.find((r) => ['區域', '類別'].every((f) => r.config.filters.some((x) => x.field === f)))
+      return first(unless(saved, '沒有存下區域與類別的條件'), unless(saved?.owner, '同事也看得到'), unless(s.downloads.length, '沒有下載'),
+        unless(says(s.answer, matched), `符合的有 ${matched} 家`), unless(s.answer.replaceAll('-', '').includes(shops[17]![4]!.replaceAll('-', '')), `電話是 ${shops[17]![4]}`))
+    },
+  },
+  {
+    id: '難題：接手前人的清單',
+    goal: `你剛接手前一位同事留下的「電腦清單」，裡面有點亂。(1)「類型」有好幾種寫法，整理成只剩「筆電」「桌機」「螢幕」三種（NB 就是筆電，顯示器就是螢幕）。(2) 有 3 台的財產編號登記了兩次，多出來的那筆沒有保管人，把多的刪掉。(3) 讓同一個財產編號以後不能再登記第二次。(4)「王志明」離職了，他保管的全部改由「陳冠宇」保管。做完在 done 後面寫：筆電現在一共幾台。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '電腦清單', fields: ['財產編號', '類型', '保管人', '位置', '購買日'], kinds: ['text', 'select', 'select', 'text', 'date'], rows: assets }) },
+    limit: 36,
+    check: async (db, s) => {
+      const t = await find(db, '財產編號', '類型')
+      const at = (n: string) => t?.rows.filter((r) => r['財產編號'] === n) ?? []
+      const wrong = single.filter((x, i) => at(x[0]!)[0]?.['類型'] !== kindOf(i))
+      const kept = single.filter((x) => at(x[0]!).length !== 1 || at(x[0]!)[0]?.['保管人'] !== (x[2] === '王志明' ? '陳冠宇' : x[2]))
+      const { rowCount } = await db.query(`select from pg_index i join pg_class c on c.oid = i.indrelid where c.relname = '電腦清單' and i.indisunique and not i.indisprimary`)
+      return first(unless(!wrong.length, `類型不對：${wrong.slice(0, 5).map((x) => x[0]).join('、')}`), unless(!kept.length, `筆數或保管人不對：${kept.slice(0, 5).map((x) => x[0]).join('、')}`),
+        unless(rowCount, '同一個編號還是可以登記兩次'), unless(says(s.answer, laptops), `筆電有 ${laptops} 台`))
+    },
+  },
 ]
-export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, zero: zeroed.map((i) => goods[i]![0]) }

@@ -23,9 +23,13 @@ interface Props {
   onClose: () => void
   onSave: (values: Record<string, CellValue>) => Promise<unknown>
   onDelete: () => void
+  /** 這次做好了，把日期排到下一次；沒有會重複的日期就是 null。 */
+  done?: { text: string; run: () => void } | null
   /** 一開始就打開修改紀錄。 */
   showHistory?: boolean
   onRevert: (values: Record<string, CellValue>, done: string) => void
+  /** 好幾筆都改錯時，改看整張表最近改了什麼。 */
+  onRecent?: () => void
   /** 從這一筆新增了別張表的資料，統計的數字要重算。 */
   onRelated?: (text: string) => void
   /** 正在處理誰的回覆；改的時候要看得到他說了什麼。 */
@@ -37,7 +41,7 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, showHistory, link, onRevert, onRelated, reply }: Props) {
+export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>(preset ?? {})
   const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
@@ -95,7 +99,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
           {OPS[table.fields.find((f) => f.name === table.primaryKey)!.kind].includes('is') && (
             <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
           )}
-          <button className="link" onClick={() => setHistory(true)}>誰改過</button>
+          <button className="link" onClick={() => setHistory(true)}>誰改過、改回</button>
           {backlinks.map((b, i) => <button className="link" key={`${b.table}/${b.field}`} onClick={() => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })}>↓ {b.table}（{b.total}）</button>)}
         </p>
       )}
@@ -143,7 +147,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
             )}
           </div>
         ))}
-        {row?.id && table.primaryKey && <RowHistory table={table} id={row.id} open={history} onRevert={onRevert} />}
+        {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form>
       {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}內容要更正時，請找管理者（{manager}）。</footer>}
       {(canEdit || (row && table.can.delete)) && (
@@ -151,6 +155,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
           {error && <p className="error" role="alert">{error}</p>}
           <div className="actions">
             {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆</button>}
+            {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
             {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{row ? '儲存' : '新增'}</button>}
           </div>
         </footer>

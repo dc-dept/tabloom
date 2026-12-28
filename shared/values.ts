@@ -52,7 +52,7 @@ function readDay(text: string, { dayFirst, sure }: DateOptions): string | null {
   // 沒有套用日期格式時，Excel 只留下從 1900 年起算的天數。
   if (/^[2-7]\d{4}$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Number(s) * 86400000).toISOString().slice(0, 10)
   if ((m = /^((?:19|20)\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]), Number(m[2]), Number(m[3]))
-  if ((m = /^(0\d\d|[4-9]\d|1\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]) + 1911, Number(m[2]), Number(m[3]))
+  if ((m = /^(0\d\d|[1-9]\d|1\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]) + 1911, Number(m[2]), Number(m[3]))
   return null
 }
 
@@ -90,7 +90,7 @@ export const yearLast = (v: string) => YEAR_LAST.test(plain(v).split(' ')[0]!)
 // ---- 數字 ----
 
 /** 只收數量的單位；3 樓、5 號這類是名稱，不是數字。 */
-const UNIT = /^(台|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人|位|名|次|筆|天|日|小時|分鐘|分|秒|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|碼|斤|台斤|兩|尺|吋|大卡|毫克|堂|節|間|戶|棟|座|株|趟|場|杯|碗|桌|串|卷|捲|包裝|kcal|cc|mg\/dl|g\/dl|mmhg|bpm|ppm|rpm|hz|kwh|gb|mb|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
+const UNIT = /^(台|頂|下|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人次|人|位|名|次|筆|天|日|小時|分鐘|分|秒|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|碼|斤|台斤|兩|尺|吋|大卡|毫克|堂|節|間|戶|棟|座|株|趟|場|杯|碗|桌|串|卷|捲|包裝|kcal|cc|mg\/dl|g\/dl|mmhg|bpm|ppm|rpm|hz|kwh|gb|mb|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
 /** 沒看過的單位（48件/箱、2.1kg/cm²）；3 樓、5 號、2 年級這類是名稱。整欄都用同一個單位時才採用。 */
 const ANY_UNIT = /^(?![^/／]*(樓|車|號|級|班|鄰|里|巷|弄|段|期|月|日|年|點|時|區|室|排|代|版|折|星|等|街|路|村|廠|館|店|科|課|線|字)$)(?:[\u4e00-\u9fff]|[a-z]{2,5}|[^\d\s()（）:：,，/／]{1,4}[/／][^\d\s()（）:：,，]{1,6})$/i
 export const TIMES: Record<string, number> = { 萬: 4, 萬元: 4, 千元: 3, 億: 8, 億元: 8 }
@@ -134,7 +134,7 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
 
 // ---- 勾選 ----
 
-const PAIRS = [['true', 'false'], ['yes', 'no'], ['y', 'n'], ['是', '否'], ['✓✔√☑vˇ★', '✗✘✕xㄨ☐'], ['○◯〇●o', '×╳✗✕xㄨ'], ['■☑☒', '□☐']] as const
+const PAIRS = [['true', 'false'], ['yes', 'no'], ['y', 'n'], ['是', '否'], ['✓✔√☑vˇ★', '✗✘✕×╳xㄨ☐'], ['○◯〇●o', '×╳✗✕xㄨ'], ['■☑☒', '□☐']] as const
 const has = (set: string, v: string) => (set.length > 1 && /[^a-z]/.test(set) && set.length !== 1 ? [...set].includes(v) : set === v)
 const mark = (v: string) => plain(v).toLowerCase()
 

@@ -41,6 +41,7 @@ services:
       AI_URL: ${AI_URL:-}
       AI_MODEL: ${AI_MODEL:-}
       AI_KEY: ${AI_KEY:-}
+      AI_TIMEOUT: ${AI_TIMEOUT:-}
       # 和 VM 信任一樣的憑證機構，包含另外安裝的公司根憑證。
       NODE_EXTRA_CA_CERTS: /host-certs/ca-certificates.crt
     volumes:
