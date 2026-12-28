@@ -855,13 +855,13 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   else if (stockAsked && !(amount && !stock)) target = stock
   else if (asked) target = asked
   // 「庫存 5 台以下的型號有幾個」數的是型號。
-  const goods = counted && !(counted[1] === '個' && /(?:型號|產品|商品|機型|機種|品項|設備)(?:的)?(?:總共|一共)?(?:有)?$/.test(t.all.slice(0, counted.index))) && !(counted[1] === '件' && /急件|案件/.test(t.all)) && new RegExp(`^(?:${GOODS})$`).test(counted[1]!)
+  const goods = counted && !(counted[1] === '個' && /(?:型號|產品|商品|機型|機種|品項|設備)(?:的)?(?:總共|一共)?(?:有)?$/.test(t.all.slice(0, counted.index))) && !(counted[1] === '件' && /急件|案件|案子|單子/.test(t.all)) && new RegExp(`^(?:${GOODS})$`).test(counted[1]!)
   if (goods && !target && amount) target = amount
   if (goods && target === price && amount && !/多少錢|金額|多少元/.test(t.all)) target = amount
   // 「幾張單」問的是筆數；接著的名詞如果是別張表的東西，就不是在算這張表。
   // 「每位業務負責的客戶數」問的是客戶那張表。
   // 「還有幾台可以出」問的是庫存，在產品那張表。
-  if (!stock && far.some((x) => x.concept === CONCEPTS.stock) && /還有(?:多少|幾)[台個件]|庫存|存貨|還剩/.test(t.all)) score -= 4
+  if (!stock && far.some((x) => x.concept === CONCEPTS.stock) && /還有(?:多少|幾)[台個件]|庫存|存貨|還剩|剩(?:不到|下)|還有貨|有貨但/.test(t.all)) score -= 4
   // 「有幾種螢幕」數的是產品，不是訂單。
   if (counted && /[種款]/.test(counted[1]!) && !by && linked.length && /單|借/.test(table.name) && !/單|訂|買|借/.test(t.all)) score -= 4
   // 「有下過單的客戶，每家訂單金額各多少」：金額在另一張表。
@@ -1188,6 +1188,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   for (const w of whens) {
     const f = dateFor(w)
     if (!f) { extra.push(w.label); continue }
+    // 「今年一張單都沒有的產品」：說的是別張表的日期，不是這張表的上市日。
+    if (guessed.has(w) && filters.some((x) => x.from !== undefined) && !stems(f).some((s) => new RegExp(s).test(t.all))) { extra.push(w.label); continue }
     const parts = between(f, w)
     if (guessed.has(w)) unsaid.push({ w, parts })
     filters.push(...parts); score += stemHits.some((s) => s.f === f) || stems(f).some((s) => new RegExp(s).test(t.all)) ? 3 : 1.5
@@ -1307,18 +1309,29 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   }
   // 「備註寫付款較慢的客戶有哪些訂單」：已經用那個欄位查了。
   unsure.splice(0, unsure.length, ...unsure.filter((u) => !filters.some((f) => f.link !== undefined && f.field === u)))
+  // 「青田國小算大戶還是散戶」：問的是哪一種，不是條件。
+  const whichKind = /(?:算是?|是|屬於)[^,，]{1,6}還是[^,，]{1,6}$/.test(t.all.replace(/[?？\s]+$/, '')) && hits.find((h) => h.label && h.single && !h.source.link)
+  if (whichKind) filters.splice(0, filters.length, toFilter(whichKind))
+  // 「那幾家客戶下過哪些訂單」「想順路多跑幾家」：問的是哪些，不是有幾個。
+  if (plan.calc && !plan.calc.by && !plan.versus && ['count', 'distinct'].includes(plan.calc.op) && /哪些|有哪[幾一]/.test(t.all) && !/多少|(?<![那哪這]|[多再][^,，。]?)幾|總共|一共|筆數|數量/.test(t.all)) plan.calc = null
+  // 「各類產品賣出的數量」：賣了幾台，不是幾張單。
+  if (plan.calc?.op === 'count' && plan.calc.by && amount && !stock && /(?:賣出?|賣掉|銷售|出貨?|訂購?)(?:了|去)?的?(?:總)?(?:數量|台數)/.test(t.all) && !/單數|幾[張筆]|筆數/.test(t.all)) plan.calc = { ...plan.calc, op: 'sum', field: amount.f.name }
+  // 「分別列一下」：要看每一筆，不是加起來。
+  if (plan.calc && !plan.calc.by && !plan.versus && /(?:分別|一[台筆個張]一[台筆個張]|逐[筆項])(?:幫我)?列/.test(t.all) && !/總共|合計|加起來/.test(t.all)) plan.calc = null
   // 不像條件的前因後果另外說明，不和「沒有用到的條件」混在一起。
   const aside: string[] = []
   for (const u of [...unsure]) {
     const at = t.all.indexOf(u)
     const clause = clauses.find((c) => at >= c.from && at < c.to)
     // 「客人想要白色的 VM-330，有嗎」：和用到的條件在同一句，就不是背景。
-    if (at < 0 || !inStory(at) || stories.length === clauses.length || (clause && /的$/.test(t.all.slice(at + u.length, at + u.length + 1)) && hits.some((h) => h.from >= at + u.length && h.from <= at + u.length + 2 && h.to <= clause.to))) continue
+    if (at < 0 || /(?:而且|並且|還|也)(?:是|有|要)?$/.test(t.all.slice(0, at)) || !inStory(at) || stories.length === clauses.length || (clause && /的$/.test(t.all.slice(at + u.length, at + u.length + 1)) && hits.some((h) => h.from >= at + u.length && h.from <= at + u.length + 2 && h.to <= clause.to))) continue
     unsure.splice(unsure.indexOf(u), 1); aside.push(u)
   }
   // 最後再檢查一次：說了「平均」「每」「最」或數字，查詢裡卻沒有對應的部分，就要說出來。
   if (!absentPlan(plan) || filters.length) {
     if (/平均/.test(t.all) && plan.calc?.op !== 'avg') unsure.push('平均')
+    const arrive = /(?:什麼時候|何時|哪天|幾號)[^,，。]{0,4}(?:到貨|補貨|進貨|補進來|有貨)/.exec(t.all)
+    if (arrive && !planned.some((f) => /貨/.test(f.name)) && !unsure.some((u) => arrive[0].includes(u) || u.includes(arrive[0]))) unsure.push(arrive[0])
     if (/最(?!近|新|後)[^,，。]/.test(t.all) && plan.take === null && !plan.calc?.top && !['max', 'min', 'spread'].includes(plan.calc?.op ?? '') && !/加起來最|最好|最多不|最少要|最低要/.test(t.all) && !(by && plan.calc?.by)) unsure.push(/最[^,，。\s]{0,2}/.exec(t.all.replace(/最(?:近|新|後)/g, ''))?.[0] ?? '最')
     const each = /每一?(?:個|位|家|種|類|區)[^,，。\s]{0,4}|各(?:有|自|是|賣|借|管|接|下|買)?(?:多少|幾)[^,，。\s]{0,2}/.exec(t.all)
     if (each && !(/^各[賣要]/.test(each[0]) && price && price.concept !== TOTAL) && !plan.calc?.by && !plan.versus && !record.length) unsure.push(each[0])
