@@ -13,12 +13,12 @@ let screen = ''
 export const currentScreen = () => screen
 let active = 0
 
-function send() {
+export async function send() {
   if (!waiting.size) return
   const items = [...waiting.values()]
   waiting.clear()
   // 統計失敗不能影響使用。離開頁面時也要送得出去。
-  void fetch('/api/usage', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }) }).catch(() => {})
+  await fetch('/api/usage', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }) }).catch(() => {})
 }
 
 const TICK = 5
@@ -29,10 +29,10 @@ function start() {
     const key = button?.dataset.use ?? button?.dataset.guide
     if (key && Object.hasOwn(CLICKS, key)) used(`click.${key}`)
   }
-  const hide = () => { if (document.hidden) send() }
+  const hide = () => { if (document.hidden) void send() }
   // 放著不動超過一分鐘就不算停留。
   const tick = setInterval(() => { if (screen && !document.hidden && performance.now() - active < 60_000) add(`screen.${screen}`, 0, TICK) }, TICK * 1000)
-  const flush = setInterval(send, 30_000)
+  const flush = setInterval(() => void send(), 30_000)
   for (const type of ['pointerdown', 'keydown', 'wheel', 'pointermove'] as const) addEventListener(type, touch, { capture: true, passive: true })
   document.addEventListener('click', click, true)
   document.addEventListener('visibilitychange', hide)

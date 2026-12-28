@@ -3,7 +3,7 @@ import { CLICKS, SCREENS, TASKS, WHO, type UsageReport, type UsageRow, type Who 
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog } from './ui.tsx'
-import { currentScreen } from './usage.ts'
+import { currentScreen, send } from './usage.ts'
 
 /** 任何人都能寫；管理員在「使用狀況」看到。 */
 export function FeedbackDialog({ onClose }: { onClose: () => void }) {
@@ -42,7 +42,8 @@ export function UsageDialog({ onClose }: { onClose: () => void }) {
   const [report, setReport] = useState<UsageReport | null>(null)
   const [error, setError] = useState('')
   const [who, setWho] = useState<Who | ''>('')
-  const load = () => account.usage().then(setReport, (e: Error) => setError(e.message))
+  // 先送出自己剛才的操作，數字才對得起來。
+  const load = () => send().then(account.usage).then(setReport, (e: Error) => setError(e.message))
   useEffect(() => { void load() }, [])
   const rows = (report?.rows ?? []).filter((r) => !who || r.who === who)
   const sum = (event: string, key: 'n' | 'seconds' | 'week' | 'before' = 'n') => rows.filter((r: UsageRow) => r.event === event).reduce((n, r) => n + r[key], 0)
@@ -52,7 +53,7 @@ export function UsageDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog wide title="使用狀況" onClose={onClose}>
-      <p className="hint">最近 30 天。只統計功能用了幾次、停留多久，不記是誰、也不記資料內容。</p>
+      <p className="hint">最近 30 天。只統計功能用了幾次、停留多久，不記是誰、也不記資料內容。人很少時，仍然可能猜得出是誰。</p>
       {error && <p className="error" role="alert">{error}</p>}
       {report && (
         <div className="usage">
@@ -66,7 +67,7 @@ export function UsageDialog({ onClose }: { onClose: () => void }) {
               ))}</ul>
             ) : <p className="hint">還沒有。每個人都能從左下角的「給意見」寫下來。</p>}
           </section>
-          <label>看誰的使用狀況
+          <label>哪一類使用者
             <select value={who} onChange={(e) => setWho(e.target.value as Who | '')}>
               <option value="">所有人</option>{Object.entries(WHO).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select></label>
@@ -83,7 +84,7 @@ export function UsageDialog({ onClose }: { onClose: () => void }) {
             </tbody></table>
           </section>}
           {screens.length > 0 && <section>
-            <h3>停留時間</h3>
+            <h3>每個畫面停留多久</h3>
             <table><thead><tr><th /><th>打開幾次</th><th>總共</th><th>平均一次</th></tr></thead><tbody>
               {screens.map((s) => <tr key={s.label}><th>{s.label}</th><td>{s.n}</td><td>{minutes(s.seconds)}</td><td>{minutes(Math.round(s.seconds / s.n))}</td></tr>)}
             </tbody></table>

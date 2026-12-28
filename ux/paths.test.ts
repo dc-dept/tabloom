@@ -597,7 +597,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 第一次進來(p) {
     const shot = async (name: string) => { if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
-    await p.page.getByRole('heading', { name: /把手上那份清單貼進來/ }).waitFor()
+    await p.page.getByRole('heading', { name: /把手上的清單貼進來/ }).waitFor()
     await shot('welcome')
     await p.click('先用範例試一次'); await p.click(p.page.getByRole('button', { name: /^建立/ }).last())
     await p.page.getByText('這張表還能幫你').waitFor()
