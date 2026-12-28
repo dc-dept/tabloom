@@ -15,6 +15,7 @@ export interface ImportRequest {
   rows: string[][]
   /** 依這個欄位找出同一筆並更新；沒有的話全部新增。 */
   match?: string
+  check?: boolean
 }
 
 export interface NewTableImport extends ImportRequest { name: string; kinds: EditableKind[] }
@@ -48,7 +49,7 @@ export const sameKey = (f: Field, column: string, cell: string) =>
 
 type Cells = (string | null | undefined)[][]
 
-export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows, match }: ImportRequest, log: Entry[] = []): Promise<ImportResult> {
+export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows, match, check }: ImportRequest, log: Entry[] = []): Promise<ImportResult> {
   if (!names.length || !rows.length) throw new UserError('沒有可以匯入的資料。')
   if (new Set(names).size !== names.length) throw new UserError('同一個欄位只能對應一次。')
   if (rows.some((r) => r.length !== names.length)) throw new UserError('每一列的欄數必須相同。')
@@ -72,6 +73,8 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   if (match === undefined) {
     const all = rows.map((_, i) => i)
     const existing = await findExisting(tx, cat, table, fields, columns)
+    // 只是檢查時先提醒可以更新；已經設定不能重複的話，真的新增只會失敗。
+    if (check && existing) return { ...result, blanked: bad(all), existing }
     const added = await insertAll(tx, cat, table, fields, columns, all)
     return { ...result, blanked: bad(all), ...(existing && { existing }), undo: added && { remove: added } }
   }
@@ -150,7 +153,8 @@ export const KEY_NAME = /編號|代號|工號|料號|統編|帳號|email|信箱/
 /** 半數以上已經在表格裡時，多半是同一份檔案的新版本。 */
 async function findExisting(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells) {
   const usable = fields.filter(canMatch)
-  const f = usable.find((x) => KEY_NAME.test(x.name)) ?? usable.find((x) => x.name === table.labelField)
+  const unique = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length === 1 ? r.fields : []))
+  const f = usable.find((x) => unique.includes(x.name)) ?? usable.find((x) => KEY_NAME.test(x.name)) ?? usable.find((x) => x.name === table.labelField)
   if (!f || !table.primaryKey || !table.can.update) return null
   const cells = columns[fields.indexOf(f)]!.map((v) => v ?? '')
   const { rows: [r] } = await tx.query<{ n: string }>(

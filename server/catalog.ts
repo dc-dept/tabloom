@@ -1,4 +1,4 @@
-import type { Field, FieldKind, Table, View } from '../shared/types.ts'
+import { ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import type { Meta, SavedKind } from './meta.ts'
@@ -69,6 +69,49 @@ const COLUMNS = `
      and (has_table_privilege(c.oid, 'select') or has_any_column_privilege(c.oid, 'select'))
    order by c.relname, a.attnum`
 
+interface RuleRow {
+  table_name: string
+  name: string
+  overlap: boolean
+  plain: boolean
+  key_fields: string[]
+  used_fields: string[]
+  first_key: string
+}
+
+/** tabloom 建立的規則用名稱辨認，才不必在資料庫裡另外留記號。 */
+export const RULE_PREFIX = 'tabloom_rule_'
+
+const RULES = `
+  select c.relname as table_name, i.relname as name,
+         x.indisexclusion as overlap,
+         x.indexprs is null and x.indpred is null as plain,
+         array(select a.attname::text from unnest(x.indkey) with ordinality as k(n, i) join pg_attribute a on a.attrelid = c.oid and a.attnum = k.n
+                where k.i <= x.indnkeyatts order by k.i) as key_fields,
+         array(select a.attname::text from pg_attribute a where a.attrelid = c.oid and a.attnum > 0 and exists (
+                 select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = i.oid
+                    and d.refclassid = 'pg_class'::regclass and d.refobjid = c.oid and d.refobjsubid = a.attnum)
+                order by a.attnum) as used_fields,
+         pg_get_indexdef(i.oid, 1, false) as first_key
+    from pg_index x
+    join pg_class i on i.oid = x.indexrelid
+    join pg_class c on c.oid = x.indrelid
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = $1 and (x.indisunique or x.indisexclusion) and not x.indisprimary and x.indisvalid
+   order by i.oid`
+
+/** 認不得的限制回傳 null：照樣有效，只是不列出來。 */
+function readRule(r: RuleRow): Rule | null {
+  const own = r.name.startsWith(RULE_PREFIX)
+  if (!r.overlap) return own || r.plain ? { name: r.name, own, kind: 'unique', fields: r.plain ? r.key_fields : r.used_fields } : null
+  const name = '("(?:[^"]|"")+"|[^\\s,()"]+)'
+  const [, start, end] = (own && new RegExp(`^(?:tstz|date)range\\(${name}, ${name}[,)]`).exec(r.first_key)) || []
+  if (!start || !end) return null
+  const plain = (s: string) => (s.startsWith('"') ? s.slice(1, -1).replaceAll('""', '"') : s)
+  const period = [plain(start), plain(end)] as const
+  return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], resource: r.used_fields.find((f) => !period.includes(f)) ?? null }
+}
+
 function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): FieldKind {
   if (linkable) return 'link'
   if (c.enum_options) return 'select'
@@ -94,7 +137,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
   for (const c of rows) {
     let table = tables.get(c.table_name)
     if (!table) {
-      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], layout: {}, can: {
+      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], rules: [], layout: {}, can: {
         insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter,
       }, restorable: c.restorable }
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
@@ -121,6 +164,13 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     if (kind === 'link') field.linkTable = c.link_table!
     table.fields.push(field)
     if (!table.labelField && (kind === 'text' || kind === 'longtext')) table.labelField = field.name
+  }
+  const { rows: rules } = await db.query<RuleRow>(RULES, [schema])
+  for (const r of rules) {
+    const table = tables.get(r.table_name)
+    const rule = table && readRule(r)
+    // 用到看不見的欄位時不列出來。
+    if (rule && ruleFields(rule).every((name) => table.fields.some((f) => f.name === name))) table.rules.push(rule)
   }
   for (const { table_name, ...view } of views) {
     const table = tables.get(table_name)

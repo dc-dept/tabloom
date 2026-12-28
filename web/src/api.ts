@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, HistoryEntry, ImportResult, Me, Members, PasteResult, Reminder, Row, RowPage, Shared, SslMode, User, View, ViewConfig, ViewKind,
+  Access, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, HistoryEntry, ImportResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -16,7 +16,9 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     res = await fetch('/api' + path, {
       method,
       signal,
-      ...(body !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      // 錯誤訊息裡的時間要用使用者的時區。
+      headers: { 'x-time-zone': Intl.DateTimeFormat().resolvedOptions().timeZone, ...(body !== undefined && { 'content-type': 'application/json' }) },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
     })
   } catch (e) {
     if (signal?.aborted) throw e
@@ -95,6 +97,10 @@ export const databaseApi = (db: string) => {
     deleteField: (table: string, field: string) => request('DELETE', at('tables', table, 'fields', field)),
     previewConversion: (table: string, field: string, to: EditableKind) =>
       request<ConvertPreview>('GET', `${at('tables', table, 'fields', field, 'conversion')}?to=${to}`),
+
+    checkRule: (table: string, rule: NewRule, signal?: AbortSignal) => request<RuleCheck>('POST', at('tables', table, 'rules', 'check'), rule, signal),
+    addRule: (table: string, rule: NewRule) => request('POST', at('tables', table, 'rules'), rule),
+    deleteRule: (table: string, name: string) => request('DELETE', at('tables', table, 'rules', name)),
 
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),

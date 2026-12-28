@@ -1,4 +1,4 @@
-import { CONVERTIBLE, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../shared/types.ts'
+import { CONVERTIBLE, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -82,7 +82,9 @@ export async function dropField(db: Db, cat: Catalog, table: Table, field: Field
   await cat.meta.rewriteViews(table.name, field.name, null)
 }
 
-function checkConversion(field: Field, to: FieldKind) {
+function checkConversion(table: Table, field: Field, to: FieldKind) {
+  const rule = table.rules.find((r) => r.own && ruleFields(r).includes(field.name))
+  if (rule) throw new UserError(`這個欄位有一條規則：${ruleText(rule)}。請先到「避免重複或撞期」移除，再換類型。`, 409)
   if (field.primaryKey || field.readonly || field.fixedOptions || !CONVERTIBLE.includes(field.kind) || !CONVERTIBLE.includes(to)) {
     throw new UserError(`「${field.name}」不能轉換成這個類型。`)
   }
@@ -93,7 +95,7 @@ const asText = (field: Field) => (field.kind === 'multi' ? `nullif(array_to_stri
 
 /** 轉換前先算出有幾筆會失敗，讓使用者決定要不要繼續。 */
 export async function previewConversion(db: Db, cat: Catalog, table: Table, field: Field, to: EditableKind): Promise<ConvertPreview> {
-  checkConversion(field, to)
+  checkConversion(table, field, to)
   const text = asText(field)
   const { rows } = await db.query<{ total: string; failing: string; samples: string[] | null }>(
     `with bad as (
@@ -122,7 +124,7 @@ export async function changeField(db: Db, cat: Catalog, table: Table, field: Fie
   const kind = change.kind ?? field.kind
 
   if (kind !== field.kind) {
-    checkConversion(field, kind)
+    checkConversion(table, field, kind)
     const to = kind as Exclude<EditableKind, 'link'>
     // 先鎖表再預檢，確保檢查過的資料就是要轉換的資料。
     await db.query(`lock table ${ref} in access exclusive mode`)

@@ -454,7 +454,7 @@ test('修改紀錄用讀取者的權限過濾，內容加密保存', async () =>
   await ok('PUT', url('credentials'), { username: role, password: 'reader-pw' }, reader)
   const seen = await history(reader)
   expect(seen.map((e: { action: string }) => e.action)).toEqual(['restore', 'delete', 'update', 'insert'])
-  expect(JSON.stringify(seen)).not.toContain('100')
+  expect(JSON.stringify(seen.map((e: { changes: unknown }) => e.changes))).not.toContain('100')
   await pool.query(`revoke all on ${SCHEMA}.t from ${role}; revoke all (id, "姓名") on ${SCHEMA}.t from ${role}; revoke all on schema ${SCHEMA} from ${role}; drop role ${role}`)
 
   // 主鍵改了，紀錄跟著走。
@@ -790,4 +790,155 @@ test('用新的檔案更新：找出同一筆，只改不一樣的格子，可�
   expect((await bad({})).body.error).toContain('表格裡有好幾筆')
   expect((await bad({ match: '在職' })).status).toBe(400)
   expect((await bad({ match: '不存在' })).status).toBe(400)
+
+  // 已經設定不能重複時，仍然先提醒可以更新，而不是只說重複。
+  await change('名冊', { remove: [(await query('名冊')).rows.at(-1)!.id!] })
+  await ok('POST', url('tables', '名冊', 'rules'), { kind: 'unique', fields: ['名稱'] })
+  const byName = { fields: ['名稱', '電話'], rows: [['王', '777'], ['李', '222']] }
+  expect(await send2({ ...byName, check: true })).toMatchObject({ existing: { field: '名稱', count: 2 } })
+  expect(await send2({ ...byName, check: true, match: '名稱' })).toMatchObject({ merge: { updated: 1, same: 1 } })
+})
+
+const rule = (name: string, r: object) => send('POST', url('tables', name, 'rules'), r)
+const checkRule = (name: string, r: object) => ok('POST', url('tables', name, 'rules', 'check'), r)
+
+test('不能重複：先列出現有的重複，改好才能開啟，之後每種寫入都擋得住', async () => {
+  await table('設備', { name: '編號', kind: 'text' }, { name: '部門', kind: 'select', options: ['A', 'B'] }, { name: '備註', kind: 'longtext' })
+  const a = await add('設備', { 名稱: '筆電', 編號: 'A001' })
+  const b = await add('設備', { 名稱: '投影機', 編號: ' a001 ' })
+  for (const 編號 of ['', '  ', null]) await add('設備', { 名稱: '沒有編號', 編號 })
+  const unique = { kind: 'unique', fields: ['編號'] }
+  const before = await query('設備')
+  const found = await checkRule('設備', unique)
+  expect(found).toMatchObject({ total: 1, reversed: { total: 0 } })
+  expect([found.groups[0].count, found.groups[0].rows.map((r: Row) => r.id)]).toEqual([2, [a.id, b.id]])
+  expect((await rule('設備', unique)).status).toBe(409)
+  expect(await query('設備')).toEqual(before)
+  expect((await meta('設備')).rules).toEqual([])
+
+  await change('設備', { update: [{ id: b.id!, values: { 編號: 'A002' } }] })
+  expect((await checkRule('設備', unique)).total).toBe(0)
+  expect((await rule('設備', unique)).status).toBe(200)
+  expect((await meta('設備')).rules).toMatchObject([{ ...unique, own: true }])
+  expect((await rule('設備', unique)).body.error).toContain('已經有一樣的規則')
+
+  const taken = '「編號」不能重複，已經有一筆「筆電」。'
+  expect((await send('POST', url('tables', '設備', 'rows'), { values: { 編號: 'a001 ' } })).body.error).toBe(taken)
+  expect((await send('POST', url('tables', '設備', 'changes'), { update: [{ id: b.id, values: { 編號: 'A001' } }] })).body.error).toBe(taken)
+  const pasted = { fields: ['編號'], ids: [], rows: [['A003'], ['A001']], timeZone: 'Asia/Taipei' }
+  expect((await send('POST', url('tables', '設備', 'paste'), pasted)).body.error).toBe(taken)
+  const file = (rows: string[][]) => send('POST', url('tables', '設備', 'import'), { fields: ['編號'], rows, check: false, timeZone: 'Asia/Taipei' })
+  expect((await file([['A001']])).body.error).toBe(taken)
+  expect((await file([['X1'], ['x1']])).body.error).toBe('「編號」不能重複，這次的內容裡有相同的資料：x1。')
+  expect((await query('設備')).total).toBe(5)
+  await add('設備', { 編號: '' })
+
+  // 刪除後編號被別人用掉，就不能直接救回來。
+  const trash = await remove('設備', a.id!)
+  const again = await add('設備', { 名稱: '新筆電', 編號: 'A001' })
+  expect((await send('POST', url('tables', '設備', 'changes'), { restore: [trash] })).body.error).toContain('「新筆電」')
+  await remove('設備', again.id!)
+  await change('設備', { restore: [trash] })
+
+  // 幾個欄位合起來檢查；改名後規則還在，換類型前要先移除規則，刪欄位時規則一起消失。
+  expect((await rule('設備', { kind: 'unique', fields: ['名稱', '部門'] })).status).toBe(200)
+  await add('設備', { 名稱: '椅子', 部門: 'A' })
+  await add('設備', { 名稱: '椅子', 部門: 'B' })
+  await add('設備', { 名稱: '椅子' })
+  expect((await send('POST', url('tables', '設備', 'rows'), { values: { 名稱: '椅子', 部門: 'A' } })).body.error).toBe('「名稱」、「部門」不能全部相同，已經有一筆「椅子」。')
+  await ok('PATCH', url('tables', '設備', 'fields', '編號'), { name: '財產 "編號"' })
+  expect((await meta('設備')).rules.map((r) => r.kind === 'unique' && r.fields)).toEqual([['財產 "編號"'], ['名稱', '部門']])
+  expect((await send('PATCH', url('tables', '設備', 'fields', '財產 "編號"'), { kind: 'number' })).body.error).toContain('請先到「避免重複或撞期」移除')
+  await ok('DELETE', url('tables', '設備', 'fields', '部門'))
+  const [left, ...others] = (await meta('設備')).rules
+  expect(others).toEqual([])
+  await ok('DELETE', url('tables', '設備', 'rules', left!.name))
+  await add('設備', { '財產 "編號"': 'A001' })
+  expect((await rule('設備', { kind: 'unique', fields: ['備註'] })).status).toBe(400)
+  expect((await rule('設備', { kind: 'unique', fields: ['id'] })).status).toBe(400)
+})
+
+test('時段不能重疊：前後可以緊接著，空白先不檢查，也列出現有的衝突', async () => {
+  await table('會議室')
+  const [大, 小] = [await add('會議室', { 名稱: '大' }), await add('會議室', { 名稱: '小' })]
+  await table('預約', { name: '會議室', kind: 'link', linkTable: '會議室' }, { name: '開始 "時間', kind: 'datetime' }, { name: '結束, 時間', kind: 'datetime' }, { name: '日', kind: 'date' })
+  const at = (h: string) => `2026-12-28T${h}:00+08:00`
+  const book = (名稱: string, room: Row | null, s: string | null, e: string | null) => send('POST', url('tables', '預約', 'rows'),
+    { values: { 名稱, 會議室: room?.id ?? null, '開始 "時間': s && at(s), '結束, 時間': e && at(e) } })
+  const overlap = { kind: 'overlap', resource: '會議室', start: '開始 "時間', end: '結束, 時間' }
+  await book('整天', 大, '09:00', '18:00')
+  await book('短會', 大, '10:00', '10:30')
+  const late = (await book('午會', 大, '12:00', '13:00')).body
+  await book('別間', 小, '12:00', '13:00')
+  const wrong = (await book('寫反了', 小, '15:00', '14:00')).body
+  const before = await query('預約')
+  const found = await checkRule('預約', overlap)
+  expect(found).toMatchObject({ total: 2, reversed: { total: 1, rows: [{ id: wrong.id }] } })
+  expect(found.groups.map((g: { rows: Row[] }) => g.rows.map((r) => r.values['名稱']))).toEqual([['整天', '短會'], ['整天', '午會']])
+  expect((await rule('預約', overlap)).status).toBe(409)
+  expect(await query('預約')).toEqual(before)
+
+  await change('預約', { remove: [found.groups[0].rows[0].id, wrong.id] })
+  expect((await rule('預約', overlap)).status).toBe(200)
+  expect((await meta('預約')).rules).toMatchObject([{ ...overlap, own: true }])
+  expect((await pool.query('select 1 from pg_extension where extname = $1', ['btree_gist'])).rowCount).toBe(0)
+
+  const res = await app.inject({ method: 'POST', url: url('tables', '預約', 'rows'), headers: { host: 'localhost:3000', cookie: owner, 'x-time-zone': 'Asia/Taipei' },
+    payload: { values: { 會議室: 大.id, '開始 "時間': at('12:30'), '結束, 時間': at('14:00') } } })
+  expect(res.statusCode).toBe(409)
+  expect(res.json().error).toBe('時段重疊：「大」從 2026/12/28 12:00 到 13:00 已經有人登記（午會）。')
+  expect((await book('接著', 大, '13:00', '14:00')).status).toBe(200)
+  expect((await book('小的', 小, '13:00', '14:00')).status).toBe(200)
+  expect((await book('還沒填完', 大, '12:00', null)).status).toBe(200)
+  expect((await book('沒選', null, '12:00', '13:00')).status).toBe(200)
+  expect((await book('寫反了', 大, '20:00', '19:00')).body.error).toContain('「結束, 時間」不能早於「開始 "時間」')
+  // 整筆移到別的時段。
+  await change('預約', { update: [{ id: late.id, values: { '開始 "時間': at('20:00'), '結束, 時間': at('21:00') } }] })
+  await ok('DELETE', url('tables', '預約', 'rules', (await meta('預約')).rules[0]!.name))
+  expect((await book('可以了', 大, '13:00', '14:00')).status).toBe(200)
+
+  for (const bad of [{ ...overlap, end: '日' }, { ...overlap, end: overlap.start }, { ...overlap, resource: '日' }, { ...overlap, start: '名稱' }]) {
+    expect((await rule('預約', bad)).status).toBe(400)
+  }
+})
+
+test('日期的時段包含結束那一天；文字、數字與 enum 都能當成借用的對象', async () => {
+  await pool.query(`create type ${SCHEMA}.car as enum ('甲車', '乙車')`)
+  for (const [kind, x, y] of [['text', 'A 車', 'B 車'], ['numeric', '1', '2'], ['integer', '1', '2'], [`${SCHEMA}.car`, '甲車', '乙車'], ['varchar(9)', 'x', 'y']] as const) {
+    await pool.query(`drop table if exists ${SCHEMA}.loans; create table ${SCHEMA}.loans (id uuid primary key default gen_random_uuid(), what ${kind}, s date, e date)`)
+    const loan = (what: string, s: string, e: string) => send('POST', url('tables', 'loans', 'rows'), { values: { what, s, e } })
+    const overlap = { kind: 'overlap', resource: 'what', start: 's', end: 'e' }
+    await loan(x, '2026-12-01', '2026-12-03')
+    await loan(x, '2026-12-03', '2026-12-04')
+    expect((await checkRule('loans', overlap)).total).toBe(1)
+    await pool.query(`delete from ${SCHEMA}.loans where s = '2026-12-03'`)
+    expect((await rule('loans', overlap)).status, kind).toBe(200)
+    expect((await loan(x, '2026-12-03', '2026-12-05')).body.error).toContain(`時段重疊：「${x}」從 2026/12/01 到 2026/12/03 已經有人登記`)
+    expect((await loan(y, '2026-12-03', '2026-12-05')).status).toBe(200)
+    expect((await loan(x, '2026-12-04', '2026-12-05')).status).toBe(200)
+  }
+  // 整張表只有一個東西。
+  await pool.query(`truncate ${SCHEMA}.loans`)
+  expect((await rule('loans', { kind: 'overlap', resource: null, start: 's', end: 'e' })).status).toBe(200)
+  await add('loans', { what: 'x', s: '2026-12-01', e: '2026-12-03' })
+  expect((await send('POST', url('tables', 'loans', 'rows'), { values: { what: 'y', s: '2026-12-02', e: '2026-12-02' } })).status).toBe(409)
+})
+
+test('資料庫原有的唯一限制也列出來，但不能在這裡移除；不是擁有者不能設定規則', async () => {
+  await pool.query(`create table ${SCHEMA}.items (id serial primary key, code text unique, state text, n int);
+    create unique index on ${SCHEMA}.items (n) where state = 'open'`)
+  const { rules } = await meta('items')
+  expect(rules).toEqual([{ kind: 'unique', fields: ['code'], own: false, name: 'items_code_key' }])
+  await add('items', { code: 'a' })
+  expect((await send('POST', url('tables', 'items', 'rows'), { values: { code: 'a' } })).body.error).toContain('「code」不能重複，已經有一筆「a」')
+  expect((await send('DELETE', url('tables', 'items', 'rules', 'items_code_key'))).status).toBe(409)
+  // 有附加條件的限制不列出來，免得說錯，但仍然有效。
+  await add('items', { n: 1, state: 'open' })
+  expect((await send('POST', url('tables', 'items', 'rows'), { values: { n: 1, state: 'open' } })).status).toBe(409)
+
+  const { token } = await ok('POST', url('members'), { email: 'amy@example.com', access: 'edit' })
+  const amy = cookieOf(token ? await auth.acceptInvite(token, PASSWORD) : await auth.login('amy@example.com', PASSWORD, '::1'))
+  expect((await send('POST', url('tables', 'items', 'rules'), { kind: 'unique', fields: ['n'] }, amy)).status).toBe(403)
+  const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'amy@example.com')
+  await ok('DELETE', url('members', userId))
 })

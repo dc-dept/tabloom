@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { Person } from './person.ts'
+import { Person, typeText } from './person.ts'
 import { TASKS } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
@@ -246,6 +246,48 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByRole('gridcell', { name: '102', exact: true }).waitFor()
     await p.page.getByRole('button', { name: '↷ 重做' }).click()
     await p.page.getByText('共 5 筆').waitFor()
+  },
+  async 擋重複(p) {
+    await p.click(p.page.getByRole('columnheader', { name: '名稱' }).getByRole('button')); await p.click('避免重複或撞期…')
+    await p.page.getByText('有 1 組資料重複').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-unique.png` })
+    await p.click('到表格上看這 2 筆')
+    await p.page.getByText('共 2 筆').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-unique2.png` })
+    await p.click(p.page.getByLabel('選取「日日選物」').nth(1)); await p.click('刪除 1 筆')
+    await p.page.getByText('共 1 筆').waitFor()
+    await p.click(p.page.getByRole('columnheader', { name: '名稱' }).getByRole('button')); await p.click('避免重複或撞期…')
+    await p.click('開始擋下')
+    await p.page.getByText('已開始檢查：「名稱」不能重複').waitFor()
+    // 再登記一次會說明原因；再製時先留白。
+    await p.page.getByRole('button', { name: '還原', exact: true }).click()
+    await p.page.locator('[data-cell="4-0"]').click(); await typeText(p.page, '山海精機'); await p.page.keyboard.press('Enter')
+    await p.page.getByText('「名稱」不能重複，已經有一筆「山海精機」').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-unique3.png` })
+    await p.page.getByText('共 4 筆').waitFor()
+  },
+  async 擋撞期(p) {
+    await p.click(p.page.locator('.sidebar').getByText('會議室預約'))
+    const open = async () => { await p.click(p.page.getByLabel('表格選項')); await p.click('避免重複或撞期'); await p.click(p.page.getByLabel(/^重疊的時段/)) }
+    await open()
+    await p.page.getByText('有 1 筆和別人的時段重疊').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-overlap.png` })
+    await p.click('到表格上看這 2 筆')
+    await p.page.getByText('共 2 筆').waitFor()
+    await p.click(p.page.getByLabel('打開「面試」'))
+    await p.fill(p.page.locator('.panel').getByLabel(/開始時間/), '2026-12-29T16:00'); await p.fill(p.page.locator('.panel').getByLabel(/結束時間/), '2026-12-29T17:00')
+    await p.click('儲存')
+    await p.page.locator('.panel').waitFor({ state: 'detached' })
+    await open()
+    await p.click('開始擋下')
+    await p.page.getByText('已開始檢查').waitFor()
+    await p.page.getByRole('gridcell', { name: '2026/12/29 17:00' }).waitFor()
+    // 打開一筆改成撞期的時間，會說和誰衝突。
+    await p.page.getByLabel('打開「面試」').click()
+    await p.page.locator('.panel').getByLabel(/開始時間/).fill('2026-12-29T15:00')
+    await p.page.getByRole('button', { name: '儲存', exact: true }).click()
+    await p.page.getByText('時段重疊：「101」從 2026/12/29 14:00 到 15:30 已經有人登記（客戶拜訪）').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-overlap2.png` })
   },
 }
 
