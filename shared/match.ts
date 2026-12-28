@@ -3,6 +3,7 @@ import { CODE_NAME, guessKind, normalizeCell, parseCsv } from './csv.ts'
 import { toGrid } from './book.ts'
 import { readText } from './plain.ts'
 import { FIELD, labelLike, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
+import { meaning, sameMeaning } from './meaning.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
 /** 讀出一列一列的內容；headed 是確定第一列就是欄位名稱，text 是看不出格子的一段文字。 */
@@ -85,7 +86,7 @@ const ALIKE = [
   ['開始', '開始日', '開始日期', '開始時間', 'start'],
   ['結束', '結束日', '結束日期', '結束時間', 'end'],
   ['數量', '件數', 'qty', 'quantity'],
-  ['金額', '價格', '費用', '單價', 'amount', 'price'],
+  ['金額', '價格', '費用', 'amount', 'price'],
   ['狀態', '進度', 'status'],
   ['編號', '代號', '序號', 'id', 'no', 'code'],
   ['說明', '備註', '描述', '註記', 'note', 'notes', 'remark', 'description'],
@@ -100,7 +101,7 @@ export function sameName(head: string, field: string, table: Pick<Table, 'name' 
   // 「客戶」這一欄，就是「客戶」表裡每一筆的名稱。
   if (field === table.labelField && h === plain(table.name)) return 2.5
   if (ALIKE.some((g) => g.has(h) && g.has(f))) return 2
-  return Math.min(h.length, f.length) >= 2 && (h.includes(f) || f.includes(h)) ? 1.5 : 0
+  return sameMeaning(head, field, table.name, field === table.labelField)
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -116,45 +117,99 @@ function lookAt(cells: string[]) {
   return look
 }
 
-/** seen 是貼上的每一欄，有多少比例的內容已經出現在表格的這個欄位。 */
-interface TableHints { table: Table; seen: (column: number, field: string) => number }
+/** seen 是貼上的每一欄，有多少比例的內容已經出現在表格的這個欄位；samples 是這個欄位現在的內容。 */
+interface TableHints { table: Table; seen: (column: number, field: string) => number; samples?: (field: string) => string[] }
 
-export function matchFields(head: string[] | null, columns: string[][], { table, seen }: TableHints): (string | null)[] {
+const TYPED = ['number', 'date', 'datetime', 'checkbox']
+/** 「A-0012」和「B-7」的樣子不同，「0900-000-123」和名字更不同。 */
+const shape = (v: string) => (EMAIL.test(v) ? '@' : /^\(?09[\d-]{8,10}$/.test(v) ? '手機' : /^\(?0\d[\d() -]{6,}(#\d+)?$/.test(v) ? '市話' : v.trim().replace(/\d+/g, '9').replace(/[A-Za-z]+/g, 'A').replace(/[^\x00-\x7f]+/g, (s) => (s.length < 4 ? '名' : '字')).replace(/\s+/g, ''))
+/** 每一格的樣子，有多少比例在這個欄位出現過；不知道時是 null。 */
+function alike(filled: string[], samples: string[]) {
+  const shapes = new Set(samples.filter(Boolean).map(shape))
+  return shapes.size && filled.length ? filled.filter((v) => shapes.has(shape(v))).length / filled.length : null
+}
+/** 兩個名稱有多少字一樣，分數相同時用來分高下。 */
+const overlap = (a: string, b: string) => { const x = new Set(plain(a)), y = new Set(plain(b)); return [...x].filter((c) => y.has(c)).length / Math.max(x.size, y.size, 1) }
+
+export function matchFields(head: string[] | null, columns: string[][], { table, seen, samples = () => [] }: TableHints): (string | null)[] {
+  const fields = table.fields.filter((x) => !x.readonly)
+  const fitting = (i: number, f: Field) => {
+    const { filled, guess } = lookAt(columns[i]!)
+    // 「3/5」單獨看不一定是日期，放進日期欄位就是。
+    return !TYPED.includes(f.kind) || guess === f.kind || f.kind !== 'number' && guess !== 'number' && filled.filter((v) => normalizeCell(v, f.kind) !== null).length >= filled.length * 0.8
+  }
   const pairs: { score: number; i: number; name: string }[] = []
   for (const [i, cells] of columns.entries()) {
     const { filled, guess, emails } = lookAt(cells)
-    for (const f of table.fields.filter((x) => !x.readonly)) {
+    const found: typeof pairs = []
+    for (const f of fields) {
       const name = head ? sameName(head[i]!, f.name, table) : 0
-      let score = name
+      let score = name && name + overlap(head![i]!, f.name) / 10
       if (filled.length) {
-        const typed = ['number', 'date', 'datetime', 'checkbox'].includes(f.kind)
-        const fits = !typed || guess === f.kind || (f.kind === 'datetime' && guess === 'date')
+        const typed = TYPED.includes(f.kind), fits = fitting(i, f)
         // 內容明顯不合時，只有名稱一模一樣才對上，讓人看到哪幾格要改。
         if (!fits && name < 3) continue
-        if (typed && fits) score += 1
-        score += 3 * seen(i, f.name)
+        const same = seen(i, f.name)
+        // 數量、日期碰巧相同很常見，不能只憑內容；有名稱卻不像時，要幾乎都出現過。
+        if (typed) {
+          if (!name && (head || same < 0.5)) continue
+          score += 1 + 3 * same
+        } else if (!head || name || same >= 0.6) score += 3 * same
         if (f.options?.length && f.kind !== 'person') score += 3 * filled.filter((v) => normalizeCell(v, f.kind)?.split('\n').every((o) => f.options!.includes(o))).length / filled.length
         if (emails && (f.kind === 'person' || sameName('email', f.name, table) >= 1.5)) score += 2
+        // 沒有名稱時，看起來像編號、電話的要真的像。
+        if (!head && !typed && score < 3 && guess !== 'text') score = 0
       }
-      // 有欄位名稱卻都不像時，只憑類型相同不夠。
-      if (score >= (head ? 1.5 : 1)) pairs.push({ score, i, name: f.name })
+      if (score >= 1.5) found.push({ score, i, name: f.name })
     }
+    found.sort((a, b) => b.score - a.score)
+    // 只憑內容時，兩個欄位都說得通就不猜。
+    if (!head && found[1] && found[0]!.score - found[1].score < 0.3) continue
+    pairs.push(...head ? found : found.slice(0, 1))
   }
   pairs.sort((a, b) => b.score - a.score)
   const map: (string | null)[] = columns.map(() => null)
   for (const p of pairs) if (map[p.i] === null && !map.includes(p.name)) map[p.i] = p.name
-  // 沒有欄位名稱時，有一欄從內容認得出來，兩旁的多半也照表格的順序。
-  if (!head) {
-    const order = table.fields.filter((f) => !f.readonly)
-    const sure = pairs.filter((p) => p.score >= 1.5 && map[p.i] === p.name)
-    for (const p of sure) {
-      const at = order.findIndex((f) => f.name === p.name)
-      for (const i of map.keys()) {
-        const f = order[at + i - p.i]
-        if (map[i] !== null || !f || map.includes(f.name)) continue
-        const { guess } = lookAt(columns[i]!)
-        if (['text', 'longtext'].includes(f.kind) ? guess === 'text' || CODE_NAME.test(f.name) : guess === f.kind) map[i] = f.name
-      }
+  if (head) {
+    // 「品項」「名稱」就是代表每一筆的那個欄位，像「食材」。
+    const label = fields.find((f) => f.name === table.labelField)
+    const i = head.findIndex((h, i) => map[i] === null && ['貨', '名', '貨 名'].includes([...meaning(h)].join(' ')))
+    if (label && i >= 0 && !map.includes(label.name) && !TYPED.includes(label.kind) && !['人', '編號'].some((a) => meaning(label.name).has(a)) && lookAt(columns[i]!).guess === 'text') map[i] = label.name
+    return map
+  }
+
+  // 沒有欄位名稱時，有一欄從內容認得出來，兩旁的多半也照表格的順序；樣子不同的不硬湊。
+  const natural = (i: number, f: Field) => {
+    const { filled, guess } = lookAt(columns[i]!)
+    if (!filled.length || !fitting(i, f)) return false
+    if (TYPED.includes(f.kind)) return true
+    if (f.options?.length) return false
+    const near = alike(filled, samples(f.name))
+    if (guess === 'checkbox') return false
+    if (near !== null) return near >= 0.6
+    return guess === 'text' || guess === 'number' && CODE_NAME.test(f.name)
+  }
+  const sure = pairs.filter((p) => map[p.i] === p.name)
+  // 每一欄都照順序，才用順序來猜數字和日期。
+  const starts = new Set(sure.map((p) => fields.findIndex((f) => f.name === p.name) - p.i))
+  if (starts.size === 1) {
+    const [at] = starts
+    const line = columns.map((_, i) => fields[at! + i])
+    const whole = line.every((f, i) => f && (map[i] === f.name || natural(i, f)))
+    for (const [i, f] of line.entries()) if (map[i] === null && f && !map.includes(f.name) && (whole && sure.length * 2 >= line.length || !TYPED.includes(f.kind) && natural(i, f))) map[i] = f.name
+  }
+  // 只剩一個欄位說得通，而且那個欄位也只適合這一欄。
+  for (let again = true; again;) {
+    again = false
+    const open = [...map.keys()].filter((i) => map[i] === null && lookAt(columns[i]!).filled.length)
+    const left = fields.filter((f) => !map.includes(f.name))
+    for (const i of open) {
+      const fit = left.filter((f) => natural(i, f)), f = fit[0]
+      // 新的數字可能是任何一種數量。
+      if (fit.length !== 1 || !f || !map.some(Boolean) && lookAt(columns[i]!).filled.every((v) => ['名', '字'].includes(shape(v))) || f.kind === 'number' || open.some((j) => j !== i && natural(j, f)) || TYPED.includes(f.kind) && fields.filter((x) => x.kind === f.kind).length > 1) continue
+      map[i] = f.name
+      again = true
+      break
     }
   }
   return map
