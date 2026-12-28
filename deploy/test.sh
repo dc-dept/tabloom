@@ -31,6 +31,13 @@ docker tag tabloom "$IMAGE:main"; docker tag postgres:17 "$IMAGE:postgres-17"; d
 for tag in main postgres-17 caddy-2; do docker push -q "$IMAGE:$tag"; done
 
 step '安裝'
+# GitHub 的機器有時已經有程式聽 127.0.0.2:443，正式站的 0.0.0.0:443 就會衝突；測試只用 127.0.0.1。
+mkdir -p "$dir"
+cat > "$dir/compose.override.yaml" <<'YAML'
+services:
+  caddy:
+    ports: !override ["127.0.0.1:443:443"]
+YAML
 "$here/install.sh" <<< $'tabloom.example.com\nadmin@example.com\n' | tee "$work/install"
 token=$(grep -o '#invite/.*' "$work/install" | cut -d/ -f2)
 curl_opts=(-k)
