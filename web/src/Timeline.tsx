@@ -126,8 +126,9 @@ export function Timeline(props: LayoutProps) {
     const hit = after.filter((o) => o.start <= until)
     if (!hit.length) return
     const later = (f: Field, d: string, row: Row) => ({ [f.name]: onDay(f, dayKey(plusDays(parseDay(d), days)), row.values[f.name]) })
+    const names = after.map((o) => `${rowTitle(table.labelField, o.row)}`), who = after.length <= 3 ? `「${names.join('、')}」` : `「${names[0]}」和後面共 ${after.length} 件`
     return {
-      why: `現在和後面的「${rowTitle(table.labelField, hit[0]!.row)}」時間重疊`, text: `後面 ${after.length} 件也延 ${days} 天`, done: `後面 ${after.length} 件都延後 ${days} 天了`,
+      why: `現在和後面的「${rowTitle(table.labelField, hit[0]!.row)}」時間重疊`, text: `${who}也延 ${days} 天`, done: `已把${who}延後 ${days} 天`,
       update: after.map((o) => ({ id: o.row.id!, values: { ...later(by, o.start, o.row), ...(end && !end.readonly && o.row.values[end.name] !== null && later(end, o.end, o.row)) } })),
     }
   }

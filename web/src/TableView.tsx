@@ -111,7 +111,7 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
     save.then(reload).then(() => setArranged((now) => (now === next ? null : now)), (e: Error) => setError(`沒有儲存排版：${e.message}`))
   }
   /** 報告的內容調整後直接存，和欄寬一樣。連續調整時依順序存，後面的包含前面的，才不會互相蓋掉。 */
-  const storing = useRef({ patch: {} as Partial<ViewConfig>, count: 0, last: Promise.resolve() })
+  const storing = useRef({ patch: {} as Partial<ViewConfig>, count: 0, last: Promise.resolve(true) })
   const saveTiles = (patch: Partial<ViewConfig>) => {
     const s = storing.current
     s.patch = { ...(s.count ? s.patch : {}), ...patch }
@@ -119,8 +119,13 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
     const next = { ...saved, ...s.patch }
     setDraft(next)
     s.last = s.last.then(() => api.updateView(view!.id, { config: next })).then(() => (s.count === 1 ? reload() : undefined))
-      .then(() => { if (s.count === 1) setDraft(null) }, (e: Error) => setError(`沒有存好：${e.message}`)).finally(() => { s.count-- })
+      .then(() => { if (s.count === 1) setDraft(null); return true }, (e: Error) => { setError(`沒有存好：${e.message}`); return false }).finally(() => { s.count-- })
     return s.last
+  }
+  /** 調整報告時說清楚大家都會看到，並能退回。 */
+  const editPage = (patch: Partial<ViewConfig>) => {
+    const before = config.tiles
+    void saveTiles(patch).then((ok) => { if (ok && patch.tiles) say('已經改好，大家看到的都是這樣', () => saveTiles({ tiles: before })) })
   }
   const refresh = () => setVersion((v) => v + 1)
   const { match, filters, sorts, group, subgroup, folded } = config
@@ -462,7 +467,7 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
         {paper && <><style>{`@page { size: A4 ${layout!.paper}; margin: 12mm; }`}</style><div className="report-head"><h1>{table.name}：{view!.name}</h1><p>{[new Date().toLocaleDateString('zh-TW'), narrowed].filter(Boolean).join('　')}</p></div></>}
         {layout && (layout.free !== undefined || by && layout.kinds.includes(by.kind) ? (
           <AddOption value={table.can.alter ? addOption : null}>
-            <layout.component onConfig={(patch) => (layout.page ? saveTiles(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} onVisit={(name, v) => go(db, name, v)}
+            <layout.component onConfig={(patch) => (layout.page ? editPage(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} onVisit={(name, v) => go(db, name, v)}
               onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
               onOpen={(row) => setPanel({ row })} onAdd={(preset) => setPanel({ row: null, preset })}
               onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, next }); refresh() }, fail)} />

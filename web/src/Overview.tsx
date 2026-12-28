@@ -66,6 +66,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
     const timer = setTimeout(() => setFresh(null), 2500)
     return () => clearTimeout(timer)
   }, [fresh])
+  const seen = useRef<Record<number, string[]>>({})
   const [choosing, setChoosing] = useState<number | null>(null)
   const chosen = tiles.find((x) => x.i === choosing)
   const [printing, print] = usePrinting(true, () => !!document.querySelector('.overview [data-loading]'))
@@ -87,7 +88,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
         n < group.length - 1 && { text: '往後移', run: () => move(i, group[n + 1]!.i) },
         { text: '從這一頁拿掉', hint: '原本的資料與圖都還在', run: () => save(saved.toSpliced(i, 1)) },
       ]} />}
-      {view?.kind === 'chart' ? <ChartTile table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile table={t} view={view} picked={tile.fields} limit={printing ? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile table={t} view={view} total={tile.total} during={tile.during} whole={!view && saved.some((x) => x.table === tile.table && x.during)} onVisit={onVisit} />}
+      {view?.kind === 'chart' ? <ChartTile table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile table={t} view={view} picked={tile.fields} seen={(names) => { seen.current[i] = names }} limit={printing ? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile table={t} view={view} total={tile.total} during={tile.during} whole={!view && saved.some((x) => x.table === tile.table && x.during)} onVisit={onVisit} />}
     </section>
   )
 
@@ -108,7 +109,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
       {blocks.length > 0 && <div className="tiles">{blocks.map(block)}</div>}
       {!blocks.length && editable && <button className="tile tile-empty" onClick={onNewChart}>＋ 畫第一張圖</button>}
     </div>
-    {chosen && <FieldsDialog table={chosen.t} view={chosen.view} picked={chosen.tile.fields} onClose={() => setChoosing(null)} onSave={(fields) => save(saved.with(chosen.i, { ...chosen.tile, fields }))} />}
+    {chosen && <FieldsDialog table={chosen.t} view={chosen.view} picked={chosen.tile.fields ?? seen.current[chosen.i]} onClose={() => setChoosing(null)} onSave={(fields) => save(saved.with(chosen.i, { ...chosen.tile, fields }))} />}
     {editable && adding && (
       <aside className="tile-picker" aria-label="放進數字、圖或清單">
         <header><h2>要放什麼？</h2><button onClick={() => setAdding(false)}>放好了</button></header>
@@ -175,13 +176,14 @@ function FieldsDialog({ table, view, picked, onClose, onSave }: { table: Table; 
   )
 }
 
-function ListTile({ table, view, picked, limit, onVisit }: { table: Table; view?: View; picked?: string[]; limit: number; onVisit: LayoutProps['onVisit'] }) {
+function ListTile({ table, view, picked, seen, limit, onVisit }: { table: Table; view?: View; picked?: string[]; /** 實際列出來的欄位，挑欄位時才會和看到的一樣。 */ seen: (names: string[]) => void; limit: number; onVisit: LayoutProps['onVisit'] }) {
   const config = view ? clean(view.config, table) : emptyConfig()
   const { page, error } = useRows(table, { config, search: '', version: 0 }, [], limit)
   const paintRow = usePaint(table)
   const fields = listFields(table, view, picked)
   // 沒有特別挑的時候，列出來的每一筆都沒填的欄位只是空白，不列。
   const shown = page && !picked ? fields.filter((f) => f.name === table.labelField || page.rows.some((r) => ![null, undefined, ''].includes(r.values[f.name] as null))) : fields
+  useEffect(() => seen(shown.map((f) => f.name)))
   const open = () => onVisit(table.name, view?.id)
   const loading = !page || page.rows.length < Math.min(page.total, limit)
   return (
