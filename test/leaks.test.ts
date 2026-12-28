@@ -104,6 +104,9 @@ async function build() {
     sorts: [{ field: '薪等', desc: true }], hidden: ['薪級'], group: '薪等', subgroup: '部門', remind: true } })
   at.view = shared.id
   at.board = (await ok('POST', url('tables', '訂單', 'views'), { kind: 'kanban', name: '看板', config: { ...config, by: '薪等', form: { intro: '', fields: ['名稱', '薪等'], required: ['薪等'] }, chart: { shape: 'bar', split: '薪等', total: { op: 'sum', field: '薪級' } } } })).id
+  // 時間軸與報告也會提到薪資的欄位與表格。
+  at.report = (await ok('POST', url('tables', '訂單', 'views'), { kind: 'overview', name: '報告', config: { ...config, timeline: { end: '日期', lane: '薪等' }, tiles: [
+    { table: '薪資' }, { table: '訂單', list: true, fields: ['名稱', '薪等'] }, { table: '訂單', total: { op: 'sum', field: '薪等的金額' } }, { table: '訂單', view: at.view }] } })).id
   await ok('PUT', url('tables', '訂單', 'marks'), { marks: [{ field: '薪等', op: 'is', value: '密P5', color: 1, row: true }, { field: '部門', op: 'is', value: '業務', color: 2, row: false }] })
   await ok('PUT', url('tables', '訂單', 'fields', '薪等', 'look'), { colors: { 密P5: 1 } })
 
@@ -198,8 +201,9 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/chart': () => each(TABLES, (t) => each(['客戶', '薪等', '部門', '電話', '日期', '參與'], (by) => [[[t], { match: 'all', filters: [], search: '', by, chart: {} }],
     [[t], { match: 'all', filters: [], search: '', by, chart: { total: { op: 'max', field: '金額' }, split: '薪等' } }], [[t], { match: 'all', filters: [], search: '', by, chart: { total: { op: 'sum', field: '金額' }, split: '客戶', every: 'month' } }]])),
   'POST /api/databases/:db/tables/:table/rows': () => each(TABLES, (t) => [[[t], { values: { 名稱: '新', 部門: '研發' } }], [[t], { values: { 名稱: '新', 客戶: at.密客! } }], [[t], { values: { 名稱: '新', 參與: at.密客! } }], [[t], { values: { 名稱: '新', 薪等: at.薪資! } }], [[t], { values: { 名稱: '新' } }]]),
+  // 各表的編號會重複。訂單 A 是他看得到、也可以刪的，它自己的配對會跟著消失，所以不刪它。
   'POST /api/databases/:db/tables/:table/changes': () => each(TABLES, (t) => [...each(rowsOf(), (id): Attempt[] => [[[t], { update: [{ id, values: { 名稱: 'x' } }] }], [[t], { update: [{ id, values: { 部門: '研發' } }] }], [[t], { update: [{ id, values: { 薪等: null } }] }], [[t], { update: [{ id, values: { 參與: at.密客! } }] }],
-    [[t], { update: [{ id, values: { 客戶: at.密客! } }] }], [[t], { restore: [id] }]]), ...each([at.密C!, at.密客!, at.B!].filter((id) => t !== '客戶' || id === at.密客), (id): Attempt[] => [[[t], { remove: [id] }]])]),
+    [[t], { update: [{ id, values: { 客戶: at.密客! } }] }], [[t], { restore: [id] }]]), ...each([at.密C!, at.密客!, at.乙!, at.B!, at.甲!, at.活動!].filter((id) => t !== '訂單' || id !== at.A), (id): Attempt[] => [[[t], { remove: [id] }]])]),
   'POST /api/databases/:db/tables/:table/paste': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t], { fields: ['名稱'], ids: [id], rows: [['貼上']], ...zone }]]).concat([[[t], { fields: ['名稱', '客戶'], ids: [], rows: [['貼上', '密客']], ...zone }], [[t], { fields: ['薪等'], ids: [at.A!], rows: [['密P6']], ...zone }]])),
   'POST /api/databases/:db/match': () => [[[], { rows: [['密客', '密P5'], ['甲', '密C']] }]],
   'POST /api/databases/:db/tables/:table/compare': () => each(TABLES, (t) => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5'], ['密 P']], ...zone }], [[t], { fields: ['名稱', '客戶', '薪等'], rows: [['A', '密客', '密P5']], key: ['名稱'], ...zone }]]),
@@ -216,7 +220,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/tables/:table/layout': () => each(TABLES, (t) => [[[t], { order: ['名稱'], widths: { 名稱: 99 }, totals: {} }]]),
   'PUT /api/databases/:db/tables/:table/fields/:field/look': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f], { decimals: 1 }]])),
   'PUT /api/databases/:db/tables/:table/marks': () => each(TABLES, (t) => [[[t], { marks: [] }], [[t], { marks: [{ field: '薪等', op: 'is', value: 'x', color: 1, row: false }] }]]),
-  'PATCH /api/databases/:db/views/:id': () => each([at.view!, at.board!], (v) => [[[v], { name: '改' }], [[v], { config: { ...config, ...(v === at.board && { chart: { shape: 'pie' } }) } }]]),
+  'PATCH /api/databases/:db/views/:id': () => each([at.view!, at.board!, at.report!], (v) => [[[v], { name: '改' }], [[v], { config: { ...config, ...(v === at.board && { chart: { shape: 'pie' } }), ...(v === at.report && { timeline: { end: '日期' }, tiles: [{ table: '訂單', list: true, fields: ['名稱'] }, { table: '訂單', view: at.view }] }) } }]]),
   // 會讓後面的試不下去，放在最後。
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
 }
@@ -264,7 +268,9 @@ async function sweep(who: string, secret: RegExp | null, only = (_route: string)
       const query = params.at(-1)?.startsWith('?') ? params.at(-1)! : ''
       let i = 0
       const path = pattern.replace(':db', db).replace(/:\w+/g, () => encodeURIComponent(params[i++]!)) + query
-      const { status, text } = await send(method, path, body, cookie[who])
+      const { status, text: raw } = await send(method, path, body, cookie[who])
+      // 時間的小數每次不同，可能剛好含有要找的數字，例如 15:21:51.777745。
+      const text = raw.replace(/(\d\dT\d\d:\d\d:\d\d)\.\d+/g, '$1')
       const what = `${who} ${method} ${decodeURIComponent(path).replace(`/api/databases/${db}`, '')} ${JSON.stringify(body) ?? ''}`
       if (status === 200) allowed.push(route)
       if (status >= 500) found.add(`${what} → ${status} ${text}`)
@@ -309,7 +315,7 @@ async function guarded(who: string) {
     // 共用的檢視裡，和看不到的欄位有關的部分。
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪")') as marks,
       jsonb_path_query_array(config, '$.order[*] ? (@ like_regex "薪")') as "order", config -> 'widths' -> '薪等' as widths, config -> 'totals' -> '薪等' as totals, config -> 'looks' -> '薪等' as looks,
-      config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board]]),
+      config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total, config #> '{timeline,lane}' as lane, jsonb_path_query_array(config, '$.tiles[*] ? (@.table like_regex "薪" || @.total.field like_regex "薪" || exists (@.fields[*] ? (@ like_regex "薪")))') as tiles from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board, at.report]]),
     trash: await all(`select id, user_id from tabloom.trash where database_id = $1 and user_id <> $2 order by 1`, [db, ids[who]]),
   }
 }
@@ -446,4 +452,36 @@ test('決定自己看得到什麼的名稱，自己不能改；看不到的那�
   const link = (id: string, 客戶: string) => send('POST', url('tables', '訂單', 'changes'), { update: [{ id, values: { 客戶 } }] }, cookie.ledit)
   expect(await link(at.A!, at.密客!)).toEqual(await link(at.A!, '99999'))
   expect((await link(at.B!, at.密客!)).status).toBe(200)
+}, 60_000)
+
+test('刪除會動到看不到的資料時先擋下，其他的照常刪除', async () => {
+  await build()
+  const remove = (name: string, id: string, who = 'ledit') => send('POST', url('tables', name, 'changes'), { remove: [id] }, cookie[who])
+  // 甲還有研發的訂單連著，活動有藏起來的薪資連著。
+  for (const [name, id] of [['客戶', at.甲!], ['活動', at.活動!]] as const) {
+    const refused = await remove(name, id)
+    expect([refused.status, refused.text]).toEqual([409, expect.stringContaining('你看不到的資料連到這一筆')])
+  }
+  // 沒有別的資料連著，或連著的都看得到；自己連出去的（A 連到看不到的薪資）不影響。
+  expect((await remove('客戶', at.乙!)).status).toBe(200)
+  const c = await add('客戶', { 名稱: '丙', 等級: '一般' })
+  await add('訂單', { 名稱: 'D', 部門: '業務', 客戶: c })
+  expect((await remove('客戶', c)).status).toBe(200)
+  expect((await remove('訂單', at.A!)).status).toBe(200)
+  // 看得到全部的人照常刪除。
+  expect((await remove('客戶', at.甲!, 'fedit')).status).toBe(200)
+}, 60_000)
+
+test('改回自己打字時，帶出來的欄位不會把藏起來的表格內容寫成文字', async () => {
+  await build()
+  await ok('POST', url('tables'), { name: '場地', fields: [{ name: '名稱', kind: 'text' }, { name: '用在', kind: 'link', linkTable: '活動' }] }, cookie.lcreate)
+  await add('場地', { 名稱: '一樓', 用在: at.活動 }, cookie.lcreate)
+  // 管理者帶出來的「薪等」是薪資的名稱，lcreate 看不到。
+  await ok('PUT', url('tables', '場地', 'fields', '用在', 'lookups'), { fields: ['薪等', '日期'] })
+  const back = await send('POST', url('tables', '場地', 'fields', '用在', 'disconnect'), undefined, cookie.lcreate)
+  const rows = await ok('POST', url('tables', '場地', 'query'), everything, cookie.lcreate)
+  expect(JSON.stringify([back.text, rows])).not.toMatch(/密|薪/)
+  expect(back.status).toBe(409)
+  await ok('PUT', url('tables', '場地', 'fields', '用在', 'lookups'), { fields: ['日期'] })
+  await ok('POST', url('tables', '場地', 'fields', '用在', 'disconnect'), undefined, cookie.lcreate)
 }, 60_000)

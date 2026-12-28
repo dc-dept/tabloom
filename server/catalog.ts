@@ -245,7 +245,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
   for (const { table_name, config: whole, ...rest } of views) {
     const table = tables.get(table_name)
     if (!table) continue
-    const view = { ...rest, config: seenOnly(table, whole) }
+    const view = { ...rest, config: seenOnly(table, whole, [...tables.values()]) }
     if (view.kind !== 'base') table.views.push(view as View)
     else {
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
