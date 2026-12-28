@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import { mergeText } from './MergeList.tsx'
 import { type Advice, type Split, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type Totals, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, canChartTotal } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined } from './Advice.tsx'
-import { CHANGED, useApi } from './api.ts'
+import { CHANGED, saving, useApi } from './api.ts'
 import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
@@ -168,6 +168,13 @@ export function TableView({ onFind, me, onInvite, canCreate, start, db, manager,
     void saveTiles(patch).then((ok) => { if (ok && patch.tiles) say('已經改好，大家看到的都是這樣', () => saveTiles({ tiles: before })) })
   }
   const refresh = () => setVersion((v) => v + 1)
+  // 在別張表剛按下儲存就換過來時，先查到的筆數可能還沒算進那一筆。
+  useEffect(() => {
+    if (!saving.size) return
+    let live = true
+    void Promise.allSettled([...saving]).then(() => { if (live) refresh() })
+    return () => { live = false }
+  }, [])
   const { match, filters, sorts, group, subgroup, folded } = config
   // 個別收合或展開的組只影響自己的畫面；換了分組方式就重新開始。
   const grouping = JSON.stringify([table.name, group, subgroup, folded])
