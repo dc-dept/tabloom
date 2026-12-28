@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Backlink, CellValue, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { display, KIND_ICON, rowTitle } from './format.ts'
+import { OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 interface Props {
@@ -51,6 +52,7 @@ export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave,
             <div className="record-field" key={f.name}>
               <label htmlFor={id}>
                 <span className="kind" data-kind={f.kind} aria-hidden>{KIND_ICON[f.kind]}</span>{f.name}
+                <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />
                 {f.required && <span className="required">必填</span>}
               </label>
               {f.readonly || !canEdit

@@ -220,4 +220,16 @@ export const TASKS: Task[] = [
       return unless(order.indexOf('截止日') === order.indexOf('名稱') + 1 && order.length, '截止日不在名稱右邊') ?? unless((v?.width ?? 0) > 240, '說明沒有變寬')
     },
   },
+  {
+    id: '一人多專長',
+    goal: '在「客戶」記下每個客戶在意什麼，用挑選的，一個客戶可以有好幾項：價格、品質、交期。「山海精機」在意品質和交期，「日日選物」在意價格。',
+    limit: 24,
+    async check(db) {
+      const field = await one<{ field_name: string }>(db, `select field_name from tabloom.fields where table_name = '客戶' and kind = 'multi'`)
+      if (!field) return '沒有可以挑好幾項的欄位'
+      const { rows } = await db.query<{ n: string; v: string[] | null }>(`select "名稱" as n, ${pgName(field.field_name)} as v from public."客戶" order by id`)
+      const got = rows.map((r) => `${r.n}:${(r.v ?? []).toSorted().join()}`).slice(0, 2)
+      return unless(got[0] === `山海精機:${['品質', '交期'].toSorted().join()}` && got[1] === '日日選物:價格', `內容不對：${got.join(' ')}`)
+    },
+  },
 ]

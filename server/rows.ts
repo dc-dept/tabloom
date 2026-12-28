@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { OPS, opNeedsValue, totalsFor, type Backlink, type CellValue, type Field, type Filter, type Group, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { OPS, opNeedsValue, splitMulti, totalsFor, type Backlink, type CellValue, type Field, type Filter, type Group, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -23,6 +23,7 @@ export function labelOf(target: Table, alias: string) {
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
 function textExpr(cat: Catalog, f: Field) {
   const col = `r.${quote(f.name)}`
+  if (f.kind === 'multi') return `array_to_string(${col}, '、')`
   if (f.kind !== 'link') return `${col}::text`
   const target = cat.table(f.linkTable!)
   return `(select ${labelOf(target, 'l')} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${col})`
@@ -39,6 +40,16 @@ function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params): 
   const cast = { number: 'numeric', date: 'date', datetime: 'timestamptz' }[f.kind as string]
   const typedCol = cast ? col : `${col}::text`
   const param = () => params.add(value) + (cast ? `::${cast}` : '')
+
+  if (f.kind === 'multi') {
+    const has = () => `coalesce(${params.add(value)} = any(${col}), false)`
+    switch (filter.op) {
+      case 'contains': return has()
+      case 'notContains': return `not ${has()}`
+      case 'empty': return `coalesce(cardinality(${col}), 0) = 0`
+      default: return `cardinality(${col}) > 0`
+    }
+  }
 
   switch (filter.op) {
     case 'contains': return `${textExpr(cat, f)} ilike ${params.add(likePattern(value))}`
@@ -57,7 +68,7 @@ function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params): 
 }
 
 function sortExpr(cat: Catalog, f: Field, params: Params) {
-  return f.kind === 'link' || f.kind === 'other' ? textExpr(cat, f)
+  return ['link', 'multi', 'other'].includes(f.kind) ? textExpr(cat, f)
     : f.kind === 'select' && !f.fixedOptions ? `array_position(${params.add(f.options)}::text[], r.${quote(f.name)}::text)`
     : `r.${quote(f.name)}`
 }
@@ -78,7 +89,7 @@ function groupOrder(cat: Catalog, f: Field, desc: boolean | undefined, params: P
 }
 
 function totalSql(f: Field, total: Total) {
-  const col = `r.${quote(f.name)}`
+  const col = f.kind === 'multi' ? `array_to_string(r.${quote(f.name)}, ',')` : `r.${quote(f.name)}`
   switch (total) {
     case 'sum': return `sum(${col})::text`
     case 'avg': return `trim_scale(round(avg(${col})::numeric, 2))::text`
@@ -95,6 +106,7 @@ function selectList(cat: Catalog, table: Table) {
     table.primaryKey ? `r.${quote(table.primaryKey)}::text` : 'null',
     ...table.fields.map((f) => {
       const col = `r.${quote(f.name)}`
+      if (f.kind === 'multi') return `nullif(array_to_string(${col}, E'\\n'), '')`
       if (f.kind === 'datetime') return `to_json(${col}) #>> '{}'`
       return f.kind === 'other' || f.kind === 'link' ? `${col}::text` : col
     }),
@@ -226,7 +238,11 @@ function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) 
     if (f.kind === 'select' && value !== null && !f.options!.includes(String(value))) {
       throw new UserError(`「${value}」不在「${name}」的選項裡。`)
     }
-    return { column: quote(name), value }
+    if (f.kind === 'multi') {
+      const unknown = splitMulti(value).find((o) => !f.options!.includes(o))
+      if (unknown !== undefined) throw new UserError(`「${unknown}」不在「${name}」的選項裡。`)
+    }
+    return { column: quote(name), value, param: (n: number) => (f.kind === 'multi' ? `string_to_array($${n}, E'\\n')` : `$${n}`) }
   })
 }
 
@@ -234,7 +250,7 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
   const pk = writable(table)
   const cells = prepare(cat, table, values)
   const body = cells.length
-    ? `(${cells.map((c) => c.column).join(', ')}) values (${cells.map((_, i) => `$${i + 1}`).join(', ')})`
+    ? `(${cells.map((c) => c.column).join(', ')}) values (${cells.map((c, i) => c.param(i + 1)).join(', ')})`
     : 'default values'
   const { rows } = await db.query<{ id: string }>(
     `insert into ${cat.ref(table)} ${body} returning ${quote(pk)}::text as id`, cells.map((c) => c.value))
@@ -246,7 +262,7 @@ export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, 
   const cells = prepare(cat, table, values)
   if (!cells.length) return getRow(db, cat, table, id)
   const { rows } = await db.query<{ id: string }>(
-    `update ${cat.ref(table)} set ${cells.map((c, i) => `${c.column} = $${i + 2}`).join(', ')}
+    `update ${cat.ref(table)} set ${cells.map((c, i) => `${c.column} = ${c.param(i + 2)}`).join(', ')}
       where ${quote(pk)} = $1 returning ${quote(pk)}::text as id`,
     [id, ...cells.map((c) => c.value)])
   if (!rows[0]) throw new UserError('這筆資料已經被刪除。', 404)

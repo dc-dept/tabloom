@@ -70,7 +70,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
                   </select>
                   {opNeedsValue(f.op) ? (
                     // 連結是用名稱篩選，所以輸入文字就好。
-                    <ValueInput field={field.kind === 'link' || field.kind === 'longtext' ? { ...field, kind: 'text' } : field}
+                    <ValueInput field={field.kind === 'link' || field.kind === 'longtext' ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
                       value={f.value ?? ''} onChange={(v) => setFilter(i, { ...f, value: v === null ? '' : String(v) })} />
                   ) : <span />}
                   <button className="icon" aria-label="移除條件" onClick={() => set({ filters: filters.toSpliced(i, 1) })}>✕</button>

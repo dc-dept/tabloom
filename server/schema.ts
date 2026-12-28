@@ -4,7 +4,7 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 
 const PG_TYPE: Record<Exclude<EditableKind, 'link'>, string> = {
-  text: 'text', longtext: 'text', select: 'text',
+  text: 'text', longtext: 'text', select: 'text', multi: 'text[]',
   number: 'numeric', checkbox: 'boolean', date: 'date', datetime: 'timestamptz',
 }
 
@@ -88,14 +88,17 @@ function checkConversion(field: Field, to: FieldKind) {
   }
 }
 
+/** 轉換時用的文字。複選轉成其他類型時，選項用頓號隔開。 */
+const asText = (field: Field) => (field.kind === 'multi' ? `nullif(array_to_string(${quote(field.name)}, '、'), '')` : `${quote(field.name)}::text`)
+
 /** 轉換前先算出有幾筆會失敗，讓使用者決定要不要繼續。 */
 export async function previewConversion(db: Db, cat: Catalog, table: Table, field: Field, to: EditableKind): Promise<ConvertPreview> {
   checkConversion(field, to)
-  const col = quote(field.name)
+  const text = asText(field)
   const { rows } = await db.query<{ total: string; failing: string; samples: string[] | null }>(
     `with bad as (
-       select ${col}::text as v, not pg_input_is_valid(${col}::text, $1) as failed
-         from ${cat.ref(table)} where coalesce(${col}::text, '') <> ''
+       select ${text} as v, not ($1 = 'text[]' or pg_input_is_valid(${text}, $1)) as failed
+         from ${cat.ref(table)} where coalesce(${text}, '') <> ''
      )
      select count(*) as total, count(*) filter (where failed) as failing,
             (select array_agg(v) from (select distinct left(v, 40) as v from bad where failed limit 5) s) as samples
@@ -129,13 +132,17 @@ export async function changeField(db: Db, cat: Catalog, table: Table, field: Fie
     }
     if (PG_TYPE[to] !== PG_TYPE[field.kind as typeof to] || field.pgType !== PG_TYPE[to]) {
       await db.query(`alter table ${ref} alter column ${col} drop default`)
-      await db.query(`alter table ${ref} alter column ${col} type ${PG_TYPE[to]}
-        using case when pg_input_is_valid(${col}::text, '${PG_TYPE[to]}') then ${col}::text::${PG_TYPE[to]} end`)
+      const text = asText(field)
+      // 單選的一個選項就是一個；其他文字依頓號、逗號等拆開。
+      const value = to !== 'multi' ? `case when pg_input_is_valid(${text}, '${PG_TYPE[to]}') then ${text}::${PG_TYPE[to]} end`
+        : field.kind === 'select' ? `case when ${col} <> '' then array[${col}] end`
+        : `nullif(array_remove(regexp_split_to_array(btrim(${text}), '\\s*[、,，;；\\n]\\s*'), ''), '{}')`
+      await db.query(`alter table ${ref} alter column ${col} type ${PG_TYPE[to]} using ${value}`)
     }
   }
 
   let options = field.options ?? []
-  if (kind === 'select') {
+  if (kind === 'select' || kind === 'multi') {
     if (change.options) {
       if (field.fixedOptions) throw new UserError('這些選項由資料庫的 enum 型別定義，不能在這裡修改。')
       options = checkOptions(change.options.map((o) => o.name))
@@ -143,12 +150,18 @@ export async function changeField(db: Db, cat: Catalog, table: Table, field: Fie
       if (renames.length) {
         // 一次更新，讓兩個選項互換名稱也正確。
         const cases = renames.map((_, i) => `when $${i * 2 + 1} then $${i * 2 + 2}`).join(' ')
-        await db.query(`update ${ref} set ${col} = case ${col} ${cases} else ${col} end
-          where ${col} = any($${renames.length * 2 + 1}::text[])`,
+        const was = `$${renames.length * 2 + 1}::text[]`
+        await db.query(kind === 'multi'
+          ? `update ${ref} set ${col} = array(select case o ${cases} else o end from unnest(${col}) with ordinality as u(o, i) order by i) where ${col} && ${was}`
+          : `update ${ref} set ${col} = case ${col} ${cases} else ${col} end where ${col} = any(${was})`,
           [...renames.flatMap((o) => [o.was, o.name.trim()]), renames.map((o) => o.was)])
       }
     }
-    if (field.kind !== 'select') {
+    if (kind === 'multi' && field.kind !== 'multi') {
+      const { rows } = await db.query<{ v: string }>(`select distinct unnest(${col}) as v from ${ref} order by 1 limit ${MAX_OPTIONS + 1}`)
+      options = checkOptions([...new Set([...options, ...rows.map((r) => r.v)])])
+    }
+    if (kind === 'select' && field.kind !== 'select') {
       // 由其他類型轉來：把現有的值都收進選項。
       const { rows } = await db.query<{ v: string }>(
         `select distinct ${col} as v from ${ref} where coalesce(${col}, '') <> '' order by 1 limit ${MAX_OPTIONS + 1}`)

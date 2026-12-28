@@ -10,13 +10,14 @@ export function kindFromName(name: string): EditableKind {
   if (/^(是否|已|有無)|完成$|嗎$/.test(name)) return 'checkbox'
   if (/(數量|金額|價格|單價|費用|預算|成本|總計|小計|人數|次數|工時|分數|庫存|年齡)$/.test(name)) return 'number'
   if (/(備註|說明|描述|內容|地址)$/.test(name)) return 'longtext'
+  if (/(標籤|專長|興趣)$/.test(name)) return 'multi'
   if (/(狀態|類別|分類|類型|等級|優先順序|部門)$/.test(name)) return 'select'
   return 'text'
 }
 
 export interface Option { name: string; was?: string }
 
-/** 單選的選項；按 Enter 接著輸入下一個。 */
+/** 單選與複選的選項；按 Enter 接著輸入下一個。 */
 export function OptionsEditor({ options, onChange }: { options: Option[]; onChange: (options: Option[]) => void }) {
   const box = useRef<HTMLFieldSetElement>(null)
   const add = (at: number) => {

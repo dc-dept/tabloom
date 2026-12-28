@@ -32,7 +32,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone }: Props) {
   const kinds = !field ? KINDS : canConvert ? KINDS.filter((k) => CONVERTIBLE.includes(k)) : [field.kind]
   const converting = field !== null && kind !== field.kind
   // 文字轉單選時選項由現有資料產生，不需要先輸入。
-  const showOptions = kind === 'select' && !field?.fixedOptions && !converting
+  const showOptions = (kind === 'select' || kind === 'multi') && !field?.fixedOptions && !converting
 
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
@@ -51,7 +51,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone }: Props) {
     if (!field) {
       return api.addField(table.name, {
         name, kind: kind as EditableKind,
-        ...(kind === 'select' && { options: options.map((o) => o.name) }),
+        ...((kind === 'select' || kind === 'multi') && { options: options.map((o) => o.name) }),
         ...(kind === 'link' && { linkTable }),
       })
     }

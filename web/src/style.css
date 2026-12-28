@@ -309,3 +309,11 @@ legend { padding: 0 0 5px; color: var(--muted); }
   .grid tbody tr:not(.group, .checked, :hover) > :nth-child(2):not(.in-range) { background: var(--bg); }
   .grid :is(thead, tfoot) tr > :nth-child(2) { z-index: 4; }
 }
+.open-link { margin-right: 6px; text-decoration: none; font-weight: 600; }
+.chips { display: flex; gap: 4px; overflow: hidden; }
+.chips .chip { flex: none; }
+.choices.multi li { display: flex; align-items: center; gap: 8px; }
+.choices.multi .check { flex: none; margin: 0; }
+.choices .finish { position: sticky; bottom: -4px; justify-content: flex-end; padding: 6px 4px; background: var(--bg) !important; cursor: default; }
+/* 編輯中的選單要蓋過固定的標題、第一欄與合計。 */
+.grid tbody tr > td.editing { z-index: 6; }

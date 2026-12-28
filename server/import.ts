@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { normalizeCell } from '../shared/csv.ts'
-import type { EditableKind, Field, ImportResult, Table } from '../shared/types.ts'
+import { splitMulti, type EditableKind, type Field, type ImportResult, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote } from './db.ts'
 import { UserError } from './errors.ts'
@@ -28,6 +28,7 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
     return values.map((v) => (v === null ? null : ids.get(v)))
   }
   if (f.kind === 'select' && !f.fixedOptions) return values.map((v) => (v === null || f.options!.includes(v) ? v : undefined))
+  if (f.kind === 'multi') return values.map((v) => (splitMulti(v).every((o) => f.options!.includes(o)) ? v : undefined))
   const { rows } = await tx.query<{ i: string }>(
     `select i from unnest($1::text[]) with ordinality as u(v, i) where v is not null and not pg_input_is_valid(v, $2)`, [values, f.pgType])
   const bad = new Set(rows.map((r) => Number(r.i) - 1))
@@ -60,7 +61,7 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   // 一句寫入全部，任何一筆不符合限制就全部不寫。
   await tx.query(
     `insert into ${cat.ref(table)} (${fields.map((f) => quote(f.name)).join(', ')})
-     select ${fields.map((f, i) => `u.c${i}::${f.pgType}`).join(', ')}
+     select ${fields.map((f, i) => (f.kind === 'multi' ? `string_to_array(u.c${i}, E'\\n')` : `u.c${i}::${f.pgType}`)).join(', ')}
        from unnest(${fields.map((_, i) => `$${i + 1}::text[]`).join(', ')}) with ordinality as u(${fields.map((_, i) => `c${i}`).join(', ')}, n)
       order by u.n`, columns)
   return result
@@ -74,8 +75,9 @@ export async function importTable(tx: pg.PoolClient, cat: Catalog, spec: NewTabl
   for (const [i, field] of spec.fields.entries()) {
     const kind = spec.kinds[i]!
     if (kind === 'link') throw new UserError('連結欄位請在匯入後另外建立。')
-    // 單選的選項取自檔案裡的值。
-    const options = kind === 'select' ? [...new Set(spec.rows.flatMap((r) => normalizeCell(r[i] ?? '', kind) ?? []))] : undefined
+    // 選項取自檔案裡的值。
+    const options = kind === 'select' || kind === 'multi'
+      ? [...new Set(spec.rows.flatMap((r) => { const v = normalizeCell(r[i] ?? '', kind); return kind === 'multi' ? splitMulti(v) : v ?? [] }))] : undefined
     await addField(tx, current, current.table(name), { name: field, kind, options })
   }
   current = await reload()

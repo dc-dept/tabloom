@@ -2,14 +2,14 @@ import type { CellValue, EditableKind, Field, FieldKind, FilterOp, Row, Total } 
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
-  datetime: '日期時間', select: '單選（從選項挑一個）', link: '連結（從另一張表挑選）', other: '其他（唯讀）',
+  datetime: '日期時間', select: '單選（從選項挑一個）', multi: '複選（可以挑好幾個選項）', link: '連結（從另一張表挑選）', other: '其他（唯讀）',
 }
 
 export const KIND_ICON: Record<FieldKind, string> = {
-  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', link: '⇄', other: '…',
+  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', link: '⇄', other: '…',
 }
 
-export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'checkbox', 'date', 'datetime', 'link']
+export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'checkbox', 'date', 'datetime', 'link']
 
 const TEXT_OPS: Record<FilterOp, string> = {
   contains: '包含', notContains: '不包含', is: '是', isNot: '不是',
@@ -48,6 +48,7 @@ export function display(field: Field, row: Row): string {
       const d = new Date(String(v))
       return Number.isNaN(d.getTime()) ? String(v) : dateTime.format(d)
     }
+    case 'multi': return String(v).replaceAll('\n', '、')
     default: return String(v)
   }
 }
@@ -67,6 +68,14 @@ export function toLocalInput(v: CellValue): string {
 export const fromLocalInput = (s: string) => {
   const d = new Date(s)
   return s && !Number.isNaN(d.getTime()) ? d.toISOString() : ''
+}
+
+/** 整格是網址或 Email 時，回傳可以打開的連結。 */
+export function linkOf(field: Field, v: CellValue | undefined): string | null {
+  if (field.kind !== 'text' && field.kind !== 'longtext' || typeof v !== 'string') return null
+  const t = v.trim()
+  if (/^(https?:\/\/|www\.)[^\s]+$/i.test(t)) return /^www\./i.test(t) ? `https://${t}` : t
+  return /^[^\s@:/?]+@[^\s@:/?]+\.[^\s@:/?]+$/.test(t) ? `mailto:${t}` : null
 }
 
 export const optionHue = (field: Field, value: string) => {

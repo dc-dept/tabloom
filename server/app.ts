@@ -26,7 +26,7 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
   ({ type: 'object', properties, required, additionalProperties: false }) as const
 const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxItems }) as const
 
-const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'link'] }
+const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'link'] }
 const filters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
 const access = { type: 'string', enum: ['view', 'edit'] }

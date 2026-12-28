@@ -1,7 +1,7 @@
 // 前後端共用的型別與欄位規則。
 
 export type FieldKind =
-  | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'link'
+  | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'link'
   /** 認不得的 PostgreSQL 型別（json、陣列…）：以文字顯示，不能編輯。 */
   | 'other'
 
@@ -23,7 +23,9 @@ export interface Field {
   linkTable?: string
 }
 
+/** 複選是用換行隔開的選項；選項名稱不會有換行。 */
 export type CellValue = string | number | boolean | null
+export const splitMulti = (v: CellValue | undefined) => (v ? String(v).split('\n') : [])
 
 export type FilterOp =
   | 'contains' | 'notContains' | 'is' | 'isNot'
@@ -41,7 +43,7 @@ export const totalsFor = (kind: FieldKind): Total[] => [
 ]
 
 /** 可以用來分組的欄位；多行文字和精確的時間幾乎每筆都不同。 */
-export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'other'].includes(kind)
+export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'other'].includes(kind)
 
 /** 表格的排版。調整後直接存起來，不必按儲存。 */
 export interface Arrangement {
@@ -180,6 +182,7 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   datetime: ['gt', 'gte', 'lt', 'lte', 'empty', 'notEmpty'],
   checkbox: ['isTrue', 'isFalse'],
   select: ['is', 'isNot', 'empty', 'notEmpty'],
+  multi: ['contains', 'notContains', 'empty', 'notEmpty'],
   link: ['contains', 'notContains', 'empty', 'notEmpty'],
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
 }
@@ -187,4 +190,4 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty'].includes(op)
 
 /** 可以互相轉換的欄位類型。連結要另外建立，不能由轉換得到。 */
-export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select']
+export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi']

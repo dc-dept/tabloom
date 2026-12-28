@@ -25,7 +25,7 @@ export function NewTableDialog({ tables, onClose, onCreate }: {
   const kindOf = (f: Draft) => f.kind ?? kindFromName(f.name.trim())
   const { error, busy, run } = useAction(() => onCreate(name, named.map((f) => {
     const kind = kindOf(f)
-    return { name: f.name, kind, ...(kind === 'select' && { options: f.options.map((o) => o.name) }), ...(kind === 'link' && { linkTable: f.linkTable }) }
+    return { name: f.name, kind, ...((kind === 'select' || kind === 'multi') && { options: f.options.map((o) => o.name) }), ...(kind === 'link' && { linkTable: f.linkTable }) }
   })), onClose)
   const set = (i: number, patch: Partial<Draft>) => setFields(fields.with(i, { ...fields[i]!, ...patch }))
   const focus = (i: number) => {
@@ -53,7 +53,7 @@ export function NewTableDialog({ tables, onClose, onCreate }: {
                 </select>
                 <button type="button" className="icon" aria-label={`移除欄位 ${i + 1}`} onClick={() => setFields(fields.toSpliced(i, 1))}>✕</button>
               </div>
-              {kindOf(f) === 'select' && <OptionsEditor options={f.options} onChange={(options) => set(i, { options })} />}
+              {['select', 'multi'].includes(kindOf(f)) && <OptionsEditor options={f.options} onChange={(options) => set(i, { options })} />}
               {kindOf(f) === 'link' && (
                 <label>從哪張表挑選
                   <select value={f.linkTable} onChange={(e) => set(i, { linkTable: e.target.value })}>{linkable.map((t) => <option key={t.name}>{t.name}</option>)}</select>

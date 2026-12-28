@@ -141,6 +141,23 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     // 重新整理後還在。
     await expect.poll(async () => { await p.page.reload(); return (await head('說明').boundingBox())?.width }).toBeGreaterThan(300)
   },
+  async 一人多專長(p) {
+    await p.click('＋ 新增欄位'); await p.type('在意'); await p.choose('類型', '複選（可以挑好幾個選項）')
+    await p.click(p.page.getByLabel('選項 1')); await p.type('價格'); await p.press('Enter'); await p.type('品質'); await p.press('Enter'); await p.type('交期')
+    await p.click(p.page.getByRole('button', { name: '新增', exact: true }))
+    const option = (name: string) => p.page.locator('.choices li', { hasText: name })
+    await p.doubleClick(p.cell(0, 4)); await p.click(option('品質'))
+    // 挑了以後選項不能移動位置，否則下一下會點錯。
+    const box = await option('交期').boundingBox()
+    await p.click(option('交期')); expect(await option('交期').boundingBox()).toEqual(box)
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-multi.png` })
+    await p.click(p.page.locator('.choices').getByText('完成'))
+    await p.doubleClick(p.cell(1, 4)); await p.click(option('價格')); await p.click(p.page.locator('.choices').getByText('完成'))
+    // 網址旁邊有打開的按鈕，不必另外設定欄位類型。
+    await p.page.locator('[data-cell="2-2"]').click(); await p.page.keyboard.type('www.example.com'); await p.page.keyboard.press('Enter')
+    expect(await p.page.locator('[data-cell="2-2"] a').getAttribute('href')).toBe('https://www.example.com')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-multi2.png` })
+  },
 }
 
 let browser: Browser
