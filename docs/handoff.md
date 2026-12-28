@@ -4,14 +4,11 @@
 
 ## 已完成
 
-- 登入、邀請、多個資料庫、成員各自用自己的 PostgreSQL 帳號。
-- 建立與修改表格、10 種欄位、連結、篩選、排序、檢視。
-- 直接匯入 Excel（`shared/xlsx.ts`，自己解析，沒有相依套件）與 CSV，匯出 CSV；刪除後 7 天內可以復原。
-- 像試算表一樣操作：貼上多列、範圍選取與複製、復原與重做、勾選多筆刪除、直接在最後一列打字新增。
-- 看板、日曆；檢視類型的共用底層。
-- 表單（`FormView.tsx`）：選擇要問的欄位與必填，用連結請同事填寫。只給已登入的成員；開放給沒有帳號的人之前，先問使用者。
-- 邀請同事時選可以看或可以改，自動建立 PostgreSQL 角色。
-- 欄寬、欄位順序、分組與合計（`Grid.tsx`、`rows.ts`）。排版調整後直接存；「全部資料」的排版存在 `tabloom.views` 的 `base`。
+使用者看得到的功能見[功能清單](roadmap.md)，這裡只寫接手時需要知道的做法。
+
+- 匯入：Excel 由 `shared/xlsx.ts` 自己解析，沒有相依套件。
+- 表單（`FormView.tsx`）只給已登入的成員；開放給沒有帳號的人之前，先問使用者。
+- 排版（欄寬、順序、合計）調整後直接存；「全部資料」的排版存在 `tabloom.views` 的 `base`。
 - 修改紀錄（`server/history.ts`）：每筆資料一年內的修改，加密保存，用讀取者的權限過濾。
 - 人員欄位（`person`，PostgreSQL 裡是 Email 文字，選項取自成員）與提醒（檢視設定的 `remind`，`countReminders`、`Reminders.tsx`）。篩選多了「幾天內到期」與「是我自己」，今天是哪一天由瀏覽器告訴伺服器。
 - 公司帳號登入（`server/oidc.ts`，OpenID Connect，用 `openid-client`）：設定 `OIDC_*` 才啟用，說明在 README。已用 Keycloak 26 跑過完整流程；`test/oidc.test.ts` 用最小的登入服務測試偽造與異常的回應；`ux/sign-in.test.ts` 在自動檢查裡用拋棄式的 Keycloak 與假帳號走完整流程。
@@ -25,19 +22,14 @@
 - 自動計算（`server/formulas.ts`、`FormulaEditor.tsx`）：PostgreSQL 的產生欄位，算式另外存在 `tabloom.fields`（kind 是 `formula`）才能顯示與修改。由前往後逐步計算。算出來的欄位不能再拿來算；PostgreSQL 16 不能直接改算式，所以修改時會重新建立欄位，沒有自訂過欄位順序時會移到最後。
 - 帶出連結對象的內容（`lookup`）：只存在設定資料庫，查詢時由 `rows.ts` 的 `valueExpr` 現查對方，所以看不看得到由對方表格的權限決定。寫 SQL 時不要直接用 `r.欄位`，要用 `valueExpr`。同名的檢查在 `checkFree`，因為 PostgreSQL 不知道有這個欄位。
 - 統計連過來的資料（`rollup`，`schema.ts` 的 `saveRollup`）：也只存在設定資料庫，用 `valueExpr` 現查，只算得到讀的人看得到的資料。內容在別張表的欄位（帶出、統計）用 `isBorrowed` 辨認，兩種不能互相疊用。
-- 開發閉環：`ux/` 的新手任務、最短路徑測試與盲測工具。
 
 ## 進行中
 
-- 階段檢查：刪掉沒必要的程式與文件。分支 `claude/project-thread-nvfa9m`。完成後做「接下來」。
+- 連到多筆：分支 `claude/project-thread-nvfa9m`。主要會改 `catalog.ts` 與 `rows.ts`，不適合和其他功能同時進行。
 
 ## 接下來
 
-依 [roadmap.md](roadmap.md) 的順序。能不能同時進行：
-
-| 功能 | 主要會改的地方 | 先決條件 | 可以平行 |
-| --- | --- | --- | --- |
-| 進階連結 | `catalog.ts`、`rows.ts` | 無 | 不平行 |
+依 [roadmap.md](roadmap.md) 的順序。
 
 ## 重要決定
 

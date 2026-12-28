@@ -1,9 +1,9 @@
 // 貼上資料時的解讀：分成一格一格、欄位要對到哪裡、哪幾筆是同一筆。都不需要 AI。
 import { guessKind, normalizeCell, parseCsv } from './csv.ts'
-import type { CellValue, CompareRow, Field, Table } from './types.ts'
+import type { CompareRow, Field, Table } from './types.ts'
 
 /** 讀出一列一列的內容；headed 是確定第一列就是欄位名稱，text 是看不出格子的一段文字。 */
-export type Pasted = { rows: string[][]; headed?: true } | { text: true } | null
+type Pasted = { rows: string[][]; headed?: true } | { text: true } | null
 
 export function readPasted(text: string): Pasted {
   const rows = (cells: string[][]) => {
@@ -71,7 +71,7 @@ export function sameName(head: string, field: string, table: Pick<Table, 'name' 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /** seen 是貼上的每一欄，有多少比例的內容已經出現在表格的這個欄位。 */
-export interface TableHints { table: Table; seen: (column: number, field: string) => number }
+interface TableHints { table: Table; seen: (column: number, field: string) => number }
 
 export function matchFields(head: string[] | null, columns: string[][], { table, seen }: TableHints): (string | null)[] {
   const pairs: { score: number; i: number; name: string }[] = []

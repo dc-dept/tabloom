@@ -33,6 +33,9 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
   ({ type: 'object', properties, required, additionalProperties: false }) as const
 const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxItems }) as const
 
+/** 一列一列的文字，來自貼上或匯入的內容。 */
+const cells = (max: number) => list({ type: 'array', maxItems: 200, items: { type: 'string' } }, max)
+
 const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'link'] }
 const filters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
@@ -437,7 +440,6 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.put<{ Params: FieldParams; Body: { fields: string[] } }>('/api/databases/:db/tables/:table/fields/:field/lookups', { schema: { body: object({ fields: list(name, 50) }, ['fields']) } },
     (req) => change(req, async (_tx, cat) => {
       const table = cat.table(req.params.table)
-      if (!table.can.alter) throw new UserError('只有建立這張表的人可以調整欄位。', 403)
       await schemaOps.setLookups(cat, table, cat.field(table, req.params.field), req.body.fields)
       return {}
     }))
@@ -447,7 +449,6 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: object({ name, was: name, rollup }, ['name', 'rollup']) } },
     (req) => change(req, async (_tx, cat) => {
       const table = cat.table(req.params.table)
-      if (!table.can.alter) throw new UserError('只有建立這張表的人可以調整欄位。', 403)
       const { was } = req.body
       return { name: await schemaOps.saveRollup(cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.rollup) }
     }))
@@ -517,7 +518,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
     { bodyLimit: 10 * 1024 * 1024, schema: { body: object({
-      fields: list(name, 200), ids, rows: list({ type: 'array', maxItems: 200, items: { type: 'string' } }, 1000), expect: list(values, 1000), timeZone: name,
+      fields: list(name, 200), ids, rows: cells(1000), expect: list(values, 1000), timeZone: name,
     }, ['fields', 'ids', 'rows', 'timeZone']) } },
     (req) => writeLogged(req, async (tx, cat, table, log) => {
       await useTimeZone(tx, req.body.timeZone)
@@ -526,16 +527,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 貼上前的比對，不修改資料 ----
 
-  const pastedRows = list({ type: 'array', maxItems: 200, items: { type: 'string' } }, 1000)
   app.post<Params & { Body: { rows: string[][]; headed?: boolean } }>('/api/databases/:db/match',
-    { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ rows: pastedRows, headed: { type: 'boolean' } }, ['rows']) } },
+    { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ rows: cells(1000), headed: { type: 'boolean' } }, ['rows']) } },
     async (req) => {
       const { target, cat } = await load(req)
       return matchTables(target, cat, req.body.rows, req.body.headed)
     })
 
   app.post<{ Params: TableParams; Body: CompareRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/compare',
-    { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ fields: list(name, 200), rows: pastedRows, key: list(name, 10), timeZone: name }, ['fields', 'rows', 'timeZone']) } },
+    { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ fields: list(name, 200), rows: cells(1000), key: list(name, 10), timeZone: name }, ['fields', 'rows', 'timeZone']) } },
     (req) => write(req, async (tx, cat) => {
       await useTimeZone(tx, req.body.timeZone)
       return compareRows(tx, cat, cat.table(req.params.table), req.body)
@@ -606,7 +606,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   }
   const importBody = {
-    fields: list(name, 200), rows: list({ type: 'array', maxItems: 200, items: { type: 'string' } }, 50_000),
+    fields: list(name, 200), rows: cells(50_000),
     check: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 }, timeZone: name,
   }
   const bodyLimit = 40 * 1024 * 1024

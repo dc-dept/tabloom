@@ -5,7 +5,7 @@ export const KIND_LABEL: Record<FieldKind, string> = {
   datetime: '日期時間', select: '單選（從選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（從同事裡挑選）', link: '連結（從另一張表挑選）', other: '其他（唯讀）',
 }
 
-export const KIND_ICON: Record<FieldKind, string> = {
+const KIND_ICON: Record<FieldKind, string> = {
   text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', link: '⇄', other: '…',
 }
 
@@ -13,7 +13,7 @@ export const KIND_ICON: Record<FieldKind, string> = {
 export const fieldIcon = (f: Field) => (f.formula ? '＝' : f.lookup ? '↗' : f.rollup ? 'Σ' : KIND_ICON[f.kind])
 export const fieldText = (f: Field) => (f.formula ? `自動計算：${formulaText(f.formula)}`
   : f.lookup ? `從「${f.lookup.link}」帶出來的「${f.lookup.field}」` : f.rollup ? rollupText(f.rollup, f.kind) : KIND_LABEL[f.kind])
-export const rollupText = ({ table, total }: Rollup, kind: FieldKind) => (total ? `「${table}」裡「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡有幾筆`)
+const rollupText = ({ table, total }: Rollup, kind: FieldKind) => (total ? `「${table}」裡「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡有幾筆`)
 
 export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link']
 

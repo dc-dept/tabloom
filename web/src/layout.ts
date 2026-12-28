@@ -17,7 +17,7 @@ export interface LayoutProps {
   onChange: (row: Row, values: Record<string, CellValue>, done: string) => Promise<void>
 }
 
-export interface LayoutQuery { config: ViewConfig; search: string; version: number }
+interface LayoutQuery { config: ViewConfig; search: string; version: number }
 
 export interface Layout {
   label: string

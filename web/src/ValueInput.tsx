@@ -44,7 +44,7 @@ export function ValueInput({ id, field, value, label, autoFocus, onChange }: Pro
 }
 
 /** 接受 2026/12/1、12/1、今天等寫法；看不懂的原樣送出，由伺服器說明。 */
-export function parseDate(text: string): string {
+function parseDate(text: string): string {
   const t = text.trim()
   const pad = (n: number | string) => String(n).padStart(2, '0')
   const day = (offset: number) => {
