@@ -1,0 +1,138 @@
+import type { Browser, Page } from 'playwright-core'
+import type { newWorld } from './world.ts'
+
+/** 在電腦與手機寬度檢查的畫面。內容刻意放滿：很多個檢視、比較長的金額，因為擠壓只在功能合在一起時才出現。 */
+type World = Awaited<ReturnType<typeof newWorld>>
+
+/** 可以直接打開的檢視；名稱同時是截圖的檔名。 */
+const VIEWS = ['看板', '日曆', '時間軸', '圖庫', '每月預算', '交叉表', '月報', '登記表單'] as const
+
+export async function fill({ call }: World) {
+  const at = '/tables/專案'
+  await call('POST', `${at}/fields`, { name: '開始日', kind: 'date' })
+  await call('POST', `${at}/fields`, { name: '照片', kind: 'text' })
+  await call('PUT', `${at}/fields/預算/look`, { prefix: 'NT$' })
+  // 一件跨月、一件跨年，還有一張照片打不開、一筆沒有照片。
+  for (const [i, 開始日] of ['2026-12-01', '2027-01-05', '2026-12-15'].entries()) {
+    await call('POST', `${at}/rows`, { values: { 名稱: `展場佈置 ${i + 1}`, 狀態: '進行中', 預算: 1_200_000 + i, 開始日, 截止日: ['2026-12-20', '2027-03-04', '2027-01-08'][i], ...(i < 2 && { 照片: ['https://photos.tabloom.example/1.jpg', 'https://missing.tabloom.example/2.jpg'][i] }) } })
+  }
+  const view = (kind: string, name: string, config: object): Promise<{ id: string }> => call('POST', `${at}/views`, { kind, name, config: { match: 'all', filters: [], sorts: [], hidden: [], ...config } })
+  await view('kanban', '看板', { by: '狀態' })
+  await view('calendar', '日曆', { by: '開始日', timeline: { end: '截止日', color: '狀態' } })
+  await view('timeline', '時間軸', { by: '開始日', timeline: { end: '截止日', color: '狀態' } })
+  await view('gallery', '圖庫', { by: '照片' })
+  const chart = await view('chart', '每月預算', { by: '截止日', chart: { shape: 'column', every: 'month', total: { op: 'sum', field: '預算' } } })
+  await view('chart', '交叉表', { by: '狀態', chart: { shape: 'table', split: '客戶' } })
+  await view('overview', '月報', { tiles: [{ table: '專案', total: { op: 'sum', field: '預算' } }, { table: '專案', total: { op: 'max', field: '預算' } }, { table: '專案', view: chart.id }, { table: '專案', list: true }] })
+  // 成員清單有人時，權限的選單與「移除」才會出現。
+  await call('POST', '/members', { email: 'reader@example.com', access: 'view' })
+  const members: { userId: string; email: string }[] = (await call('GET', '/members')).members
+  const limits = `/members/${members.find((m) => m.email === 'reader@example.com')!.userId}/limits`
+  await call('PUT', `${limits}/工作`, { match: 'all', filters: [], hidden: true })
+  await call('PUT', `${limits}/專案`, { match: 'all', filters: [{ field: '狀態', op: 'is', value: '進行中' }] })
+  await view('form', '登記表單', { form: { intro: '', fields: ['名稱', '開始日', '狀態'], required: ['名稱'] } })
+}
+
+/** 找出使用者看得到的版面問題；每一行說明是哪個東西怎麼了。 */
+export const problems = (page: Page) => page.evaluate(() => {
+  const found = new Set<string>(), wide = document.documentElement.clientWidth, high = window.innerHeight
+  const open = [...document.querySelectorAll('dialog[open]')].at(-1), root = open ?? document.body
+  const name = (e: Element) => `「${(e.getAttribute('aria-label') || (e instanceof HTMLSelectElement ? e.selectedOptions[0]?.text : (e as HTMLElement).innerText) || e.getAttribute('placeholder') || e.className || e.tagName).trim().split('\n')[0]!.slice(0, 24)}」`
+  const seen = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 1
+  /** 本來就設計成左右滑動的地方；其他地方要滑才看得到，就是被切掉了。新增這種地方時加在這裡。 */
+  const slides = (e: Element) => !e.closest('.month > header') && !!e.closest('.grid, .kanban, .calendar, .time-box, .cross-box, .gains')
+
+  if (document.documentElement.scrollWidth > wide + 1) found.add('整頁可以往右滑動')
+  const controls = [...root.querySelectorAll('button, select, input, textarea, a[href]')].filter(seen)
+  for (const e of controls) {
+    const r = e.getBoundingClientRect()
+    if ((r.right > wide + 1 || r.left < -1) && !slides(e)) found.add(`${name(e)}超出畫面`)
+    if (e.matches('input:not([type=checkbox], [type=radio], [type=color]), textarea') && r.width < 80) found.add(`${name(e)}的輸入格太窄`)
+  }
+  // 位置不夠時，一段字被擠成一欄，每行只剩一兩個字，旁邊也跟著空一大片。
+  for (const e of root.querySelectorAll('p, span, h2, h3, label, .hint')) {
+    const size = parseFloat(getComputedStyle(e).fontSize), r = e.getBoundingClientRect()
+    if (seen(e) && (e as HTMLElement).innerText.trim().length > 4 && r.width < size * 2.5 && r.height > size * 4) found.add(`${name(e)}被擠成直的一排`)
+  }
+  // 方塊裡的字超出方塊的邊界。
+  for (const box of root.querySelectorAll('*')) {
+    if (!seen(box)) continue
+    const s = getComputedStyle(box)
+    if (s.borderRightWidth === '0px' || /auto|scroll|hidden|clip/.test(s.overflowX)) continue
+    const edge = box.getBoundingClientRect().right
+    const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+    for (let t = texts.nextNode(); t; t = texts.nextNode()) {
+      if (!t.textContent!.trim() || !seen(t.parentElement!) || slides(t.parentElement!)) continue
+      const range = document.createRange(); range.selectNodeContents(t)
+      // 被省略號截短的字，範圍仍是全文，要以截短它的那一層為準。
+      let right = range.getBoundingClientRect().right
+      for (let p: Element | null = t.parentElement; p && p !== box; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') right = Math.min(right, p.getBoundingClientRect().right)
+      if (right > edge + 1) found.add(`「${t.textContent!.trim().slice(0, 24)}」超出方塊`)
+    }
+  }
+  for (const m of root.querySelectorAll('.menu, [role=menu]')) {
+    if (seen(m) && m.scrollHeight > m.clientHeight + 4 && m.getBoundingClientRect().bottom < high - 60) found.add('選單還有空間卻沒有全部列出來')
+  }
+  // 對話框的主要按鈕不用捲動就看得到。
+  const main = open && [...open.querySelectorAll('button.primary')].filter(seen).at(-1)
+  if (main && main.getBoundingClientRect().bottom > high + 1) found.add(`${name(main)}要捲動才看得到`)
+  return [...found]
+})
+
+/** 印在紙上時不該出現的選單與輸入格。圖上的長條與日曆上的事情也是按鈕，所以不看按鈕。 */
+async function onPaper(page: Page) {
+  await page.keyboard.press('Control+p')
+  await page.locator('html[data-print]').waitFor({ state: 'attached' })
+  await page.emulateMedia({ media: 'print' })
+  const found = await page.evaluate(() => [...document.querySelectorAll('select, input:not([type=checkbox])')]
+    .filter((e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width > 1)
+    .map((e) => `印出了${e instanceof HTMLSelectElement ? `選單「${e.selectedOptions[0]?.text}」` : '輸入格'}`))
+  await page.emulateMedia({ media: 'screen' })
+  await page.evaluate(() => { delete document.documentElement.dataset.print; dispatchEvent(new Event('afterprint')) })
+  return found
+}
+
+/** 走過每個畫面。each 收到畫面名稱與找到的問題，這時畫面還停在那裡，可以截圖。 */
+export async function walk(world: World, browser: Browser, phone: boolean, each: (name: string, found: string[], page: Page) => Promise<void>) {
+  const page = await world.open(browser, { phone })
+  page.setDefaultTimeout(5000)
+  // 一般筆電的高度；太高的對話框在這裡才看得出來。
+  if (!phone) await page.setViewportSize({ width: 1366, height: 768 })
+  const look = async (name: string) => {
+    await page.evaluate(() => document.fonts.ready)
+    // 等到連續兩次看起來一樣，例如時間軸捲到今天、選單打開的動畫結束。
+    for (let last = '', i = 0; i < 20; i++) {
+      await page.waitForTimeout(120)
+      const now = await page.evaluate(() => [...document.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return `${r.x | 0},${r.y | 0},${r.width | 0},${r.height | 0}` }).join())
+      if (now === last) break
+      last = now
+    }
+    await each(name, await problems(page), page)
+  }
+  const side = async (text: string) => {
+    if (phone && !await page.locator('.sidebar[data-open=true]').count()) await page.getByRole('button', { name: '所有表格' }).click()
+    await page.locator('.sidebar').getByText(text, { exact: true }).first().click()
+  }
+  const close = async () => { await page.keyboard.press('Escape'); await page.locator('dialog[open]').waitFor({ state: 'detached' }).catch(() => {}) }
+
+  await side('專案')
+  await page.locator('main').getByText('展場佈置 1').first().waitFor()
+  await look('表格')
+  await page.locator('main').getByText('更多 ⋯', { exact: true }).click()
+  await look('更多選單')
+  await page.keyboard.press('Escape')
+  for (const view of VIEWS) {
+    await page.locator('main').getByText(view, { exact: true }).first().click()
+    await page.waitForLoadState('networkidle')
+    await look(view)
+    if (!phone && !['看板', '登記表單'].includes(view)) await each(`${view}（列印）`, await onPaper(page), page)
+  }
+  for (const text of ['＋ 新增表格', '＋ 匯入 Excel 或 CSV', '＋ 邀請同事、設定權限', '怎麼用']) {
+    if (text === '怎麼用') {
+      if (phone) await page.getByRole('button', { name: '關閉清單' }).click()
+      await page.getByRole('button', { name: text, exact: true }).filter({ visible: true }).first().click()
+    } else await side(text)
+    await look(text.replace('＋ ', ''))
+    await close()
+  }
+}
