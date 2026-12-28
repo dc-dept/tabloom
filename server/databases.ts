@@ -164,13 +164,16 @@ export class Databases {
 
   #pool(row: MemberRow, userId: string) {
     if (row.username === null || !row.password_encrypted) throw new UserError('請先設定你在這個資料庫的帳號與密碼。', 409)
-    const key = `${row.id}/${userId}`
+    return this.#connect(`${row.id}/${userId}`, row, () => ({ username: row.username!, password: this.#decrypt(row.password_encrypted!, row.id, userId) }))
+  }
+
+  /** 沿用或建立一組連線；同一台伺服器的連線合計有上限。 */
+  #connect(key: string, target: Target, credentials: () => Credentials) {
     let entry = this.#pools.get(key)
     if (!entry) {
-      const password = this.#decrypt(row.password_encrypted, row.id, userId)
-      const server = `${row.host}:${row.port}`
+      const server = `${target.host}:${target.port}`
       if (!this.#budgets.has(server)) this.#budgets.set(server, new Budget(MAX_CONNECTIONS))
-      entry = { pool: this.#open(row, { username: row.username, password }, this.#budgets.get(server)), usedAt: 0 }
+      entry = { pool: this.#open(target, credentials(), this.#budgets.get(server)), usedAt: 0 }
       this.#pools.set(key, entry)
     }
     entry.usedAt = Date.now()
@@ -390,14 +393,8 @@ export class Databases {
          from tabloom.keys k join tabloom.databases d on d.id = k.database_id where k.token_hash = $1`, [hashToken(token)])
     if (!k) return null
     if (k.stale) await this.#db.query('update tabloom.keys set used_at = now() where id = $1', [k.key])
-    const name = `${k.id}/${k.username}`
-    let entry = this.#pools.get(name)
-    if (!entry) {
-      entry = { pool: this.#open(k, { username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }), usedAt: 0 }
-      this.#pools.set(name, entry)
-    }
-    entry.usedAt = Date.now()
-    return { key: k.key, database: k.id, pool: entry.pool, schema: k.schema }
+    const pool = this.#connect(`${k.id}/${k.username}`, k, () => ({ username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }))
+    return { key: k.key, database: k.id, pool, schema: k.schema }
   }
 
   async #account(id: string, accountId: string) {
