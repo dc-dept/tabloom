@@ -139,6 +139,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               <button className="icon" aria-label="資料庫選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
               {menu && (
                 <Popover onClose={closeMenu} className="menu">
+                  {!!current?.tables.length && <MenuItem text="表格之間的關係" hint="一張圖看每張表記了什麼、怎麼連在一起" onClick={() => { closeMenu(); setListOpen(false); setPasting(null); setAsking(false); setRelating(true) }} />}
                   <MenuItem text="加入另一個資料庫" hint="連到別的 PostgreSQL，再從左上角切換" onClick={() => choose('add')} />
                   {ready && !database.access && <MenuItem text="更換我的資料庫帳號" hint="密碼換了，或要改用別的帳號連線時" onClick={() => choose('credentials')} />}
                   {database.owner && <MenuItem text="給其他程式或 AI 使用" hint="建立專用的帳號，讓報表或 AI 助理直接讀這裡的資料" onClick={() => choose('accounts')} />}
@@ -158,7 +159,6 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               </li>
             ))}
           </ul>
-          {!!current?.tables.length && <button className="link" aria-current={relating ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setAsking(false); setRelating(true) }}>表格之間的關係</button>}
           {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(table?.name ?? null)}>＋ 貼上資料</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}

@@ -807,6 +807,22 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '誰參加過',
+    goal: '桌面上的「會議紀錄.csv」記著每次會議有誰參加。請放進這個工具，而且參加的人要和「同仁」那份名單是同一批人，以後也從名單挑，不要再自己打字。每次會議原本記的人都不能少。',
+    files: { '會議紀錄.csv': '會議,日期,參加的人\n週會,2026/12/01,林小安、陳大文\n預算討論,2026/12/03,王雅婷\n新系統說明,2026/12/08,陳大文、李美玲、林小安\n週會,2026/12/15,張志明、陳大文' },
+    limit: 7,
+    async before(call) {
+      await call('POST', '/tables', { name: '同仁', fields: [{ name: '姓名', kind: 'text' }, { name: '部門', kind: 'text' }] })
+      for (const [姓名, 部門] of [['林小安', '資訊'], ['王雅婷', '行政'], ['陳大文', '資訊'], ['張志明', '業務'], ['李美玲', '行政']]) await call('POST', '/tables/同仁/rows', { values: { 姓名, 部門 } })
+    },
+    async check(db) {
+      const f = await one<{ via: string }>(db, `select options ->> 'via' as via from tabloom.fields where kind = 'links'`)
+      if (!f) return '參加的人沒有連到同仁'
+      return unless((await one<{ n: string }>(db, `select count(*) as n from public.${pgName(f.via)}`))!.n === '8', '參加的人少了或多了')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from public."同仁"`))!.n === '5', '同仁多了或少了')
+    },
+  },
+  {
     id: '不用再打客戶名稱',
     goal: '「報價單」的「客戶」是大家自己打字填的，常常打得不一樣。公司的客戶其實都已經整理在「客戶」這張表。請把「報價單」改成以後只能從那張表裡挑客戶，已經填好的 5 筆報價單都要接好，一筆都不能變成空白，而且在「報價單」就看得到每一筆客戶的聯絡人。',
     limit: 5,
@@ -826,7 +842,7 @@ export const TASKS: Task[] = [
     id: '看懂怎麼連',
     goal: '你剛接手這份資料，想先弄清楚這幾張表彼此有什麼關係，不必一張一張打開看。請在這個工具裡找到答案：「工作」連到哪一張表？一個「客戶」可以有好幾個「專案」，還是只能有一個？把兩個答案寫在 done 後面。不要改任何資料。',
     as: 'view',
-    limit: 1,
+    limit: 2,
     check: async (_db, { answer }) => unless(answer.includes('專案') && /好幾|多/.test(answer), '答案不對'),
   },
   {

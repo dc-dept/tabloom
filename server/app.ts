@@ -6,7 +6,7 @@ import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { canArrange, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
 import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
-import { connectField, previewConnect, suggestConnect } from './connect.ts'
+import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
@@ -535,14 +535,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 把文字欄位連到已經有的表 ----
 
-  app.post<{ Params: FieldParams; Body: { to: string } }>('/api/databases/:db/tables/:table/fields/:field/connect/preview', { schema: { body: object({ to: name }, ['to']) } }, async (req) => {
+  app.post<{ Params: FieldParams; Body: { to: string; many?: boolean } }>('/api/databases/:db/tables/:table/fields/:field/connect/preview', { schema: { body: object({ to: name, many: { type: 'boolean' } }, ['to']) } }, async (req) => {
     const { target, cat } = await load(req)
     const table = own(req, cat)
-    return previewConnect(target, cat, table, cat.field(table, req.params.field), req.body.to)
+    return previewConnect(target, cat, table, cat.field(table, req.params.field), req.body.to, !!req.body.many)
   })
 
-  app.post<{ Params: FieldParams; Body: { to: string; add?: boolean; acceptLoss?: number; same?: SameAs[] } }>('/api/databases/:db/tables/:table/fields/:field/connect',
-    { schema: { body: object({ to: name, same: list(object({ value: { type: 'string' }, id: { type: 'string' } }, ['value', 'id']), 100), add: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 } }, ['to']) } },
+  app.post<{ Params: FieldParams; Body: { to: string; add?: boolean; acceptLoss?: number; same?: SameAs[]; many?: boolean } }>('/api/databases/:db/tables/:table/fields/:field/connect',
+    { schema: { body: object({ to: name, same: list(object({ value: { type: 'string' }, id: { type: 'string' } }, ['value', 'id']), 100), add: { type: 'boolean' }, many: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 } }, ['to']) } },
     (req) => alter(req, (mine) => {
       own(req, mine)
       const to = mine.table(req.body.to)
@@ -551,9 +551,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (req.body.add && !to.can.insert) throw new UserError(`你不能在「${to.name}」新增資料。`, 403)
     }, async (tx, cat) => {
       const table = cat.table(req.params.table)
-      await connectField(tx, cat, table, cat.field(table, req.params.field), req.body.to, !!req.body.add, req.body.acceptLoss ?? 0, req.body.same)
+      await connectField(tx, cat, table, cat.field(table, req.params.field), req.body.to, !!req.body.add, req.body.acceptLoss ?? 0, req.body.same, !!req.body.many)
       return {}
     }))
+
+  app.post<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field/disconnect', (req) => alter(req, (mine) => {
+    const { linkTable } = mine.field(own(req, mine), req.params.field)
+    if (linkTable && mine.table(linkTable).limit) throw new UserError(`你只看得到「${linkTable}」的部分資料，請管理者處理。`, 403)
+  }, async (tx, cat) => {
+    const table = cat.table(req.params.table)
+    await disconnectField(tx, cat, table, cat.field(table, req.params.field))
+    return {}
+  }))
 
   // ---- 把重複的內容拆成另一張表 ----
 

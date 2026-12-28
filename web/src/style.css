@@ -696,3 +696,5 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 760px) { .picture { display: grid; } }
 .split-adjust summary { cursor: pointer; color: var(--accent); }
 .split-adjust > div { display: grid; gap: 12px; padding-top: 10px; }
+.cells-after p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; }
+.cells-after .linked { background: var(--bg); }

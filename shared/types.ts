@@ -493,13 +493,17 @@ export interface ConnectPreview {
   missing: { rows: number; values: number; samples: { value: string; rows: number }[] }
   /** 對方有好幾筆同名，不知道是哪一筆。 */
   ambiguous: { rows: number; samples: string[] }
+  /** 目前填的內容，用來畫改完的樣子。 */
+  cells: string[]
+  /** 對不到的裡面，有幾筆像是一格寫了好幾個。 */
+  several: number
   /** 能不能把沒有的直接加到對方那張表。 */
   canAdd: boolean
   /** 對方現有而且不重複的名稱，用來指出寫法不同的其實是哪一筆；太多時是空的。 */
   names: { id: string; name: string }[]
 }
 /** 這一欄打的內容，大多已經在另一張表裡；values 是不同的內容有幾個。 */
-export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string }
+export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string; /** 一格裡寫了好幾個。 */ many?: boolean }
 /** 這張表最值得整理的一件事。count 是同樣的內容最多抄了幾次，example 是哪一個。 */
 export type Advice = { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
 

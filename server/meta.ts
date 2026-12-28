@@ -183,8 +183,8 @@ export class Meta {
   }
 
   /** 文字改成連結之後，名稱的比對仍然適用，只移除連結沒有的條件。 */
-  async keepLinkFilters(table: string, field: string) {
-    await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS.link.includes(f.op))))
+  async keepLinkFilters(table: string, field: string, kind: 'link' | 'links' | 'text') {
+    await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS[kind].includes(f.op))))
   }
 
   async #eachView(table: string, change: (config: ViewConfig) => ViewConfig) {

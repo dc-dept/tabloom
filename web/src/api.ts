@@ -111,9 +111,10 @@ export const databaseApi = (db: string) => {
     previewConversion: (table: string, field: string, to: EditableKind) =>
       request<ConvertPreview>('GET', `${at('tables', table, 'fields', field, 'conversion')}?to=${to}`),
 
-    previewConnect: (table: string, field: string, to: string, signal?: AbortSignal) =>
-      request<ConnectPreview>('POST', at('tables', table, 'fields', field, 'connect', 'preview'), { to }, signal),
-    connect: (table: string, field: string, body: { to: string; add: boolean; acceptLoss: number; same: SameAs[] }) => request('POST', at('tables', table, 'fields', field, 'connect'), body),
+    previewConnect: (table: string, field: string, to: string, many: boolean, signal?: AbortSignal) =>
+      request<ConnectPreview>('POST', at('tables', table, 'fields', field, 'connect', 'preview'), { to, many }, signal),
+    connect: (table: string, field: string, body: { to: string; add: boolean; acceptLoss: number; same: SameAs[]; many: boolean }) => request('POST', at('tables', table, 'fields', field, 'connect'), body),
+    disconnect: (table: string, field: string) => request('POST', at('tables', table, 'fields', field, 'disconnect')),
     advice: (table: string) => request<Advice[]>('GET', at('tables', table, 'advice')),
     splits: () => request<SplitSuggestion[]>('GET', at('splits')),
     previewSplit: (table: string, split: Split, signal?: AbortSignal) => request<SplitPreview>('POST', at('tables', table, 'split', 'preview'), split, signal),

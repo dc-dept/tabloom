@@ -95,7 +95,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.getByRole('gridcell', { name: '五樓機房' }).count()).toBe(3)
     expect(await p.page.getByRole('button', { name: '↶ 復原' }).isDisabled()).toBe(true)
     // 接著在關係圖上再連起兩張表。
-    await p.page.getByRole('button', { name: '表格之間的關係' }).click()
+    await p.page.getByRole('button', { name: '資料庫選項' }).click(); await p.page.getByRole('button', { name: /^表格之間的關係/ }).click()
     await p.page.getByText('每一筆「借用紀錄」挑一筆「設備」').waitFor()
     await p.page.getByRole('button', { name: '＋ 連起兩張表' }).click()
     await p.page.getByLabel(/哪一張表的每一筆/).selectOption('設備'); await p.page.getByLabel(/從哪一張表/).selectOption('客戶')
@@ -133,6 +133,17 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('td .linked').getByText('新月書店').waitFor()
     await p.press('ArrowRight'); await p.type('今天'); await p.press('Tab'); await p.type('書架報價'); await p.press('Enter')
   },
+  async 誰參加過(p) {
+    await p.click('＋ 匯入 Excel 或 CSV'); await p.upload('會議紀錄.csv', TASKS.find((t) => t.id === '誰參加過')!.files!['會議紀錄.csv']!)
+    await p.click(p.page.locator('dialog .primary')); await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByText('有些一格寫了好幾個').waitFor()
+    await p.click('看看會變怎樣')
+    expect(await p.page.getByLabel('可能好幾個').isChecked()).toBe(true)
+    await p.page.getByText('8 處全部對到，沒有遺漏').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-several.png` })
+    await p.click('改成用挑的')
+    await expect.poll(() => p.page.locator('td .linked').getByText('陳大文').count()).toBe(3)
+  },
   async 不用再打客戶名稱(p) {
     await p.click(p.page.locator('.sidebar').getByText('報價單', { exact: true }))
     await p.click(p.page.getByRole('columnheader', { name: '客戶' }).getByRole('button', { name: '客戶' })); await p.click('改成從另一張表挑選')
@@ -141,7 +152,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('「新月書店」').waitFor()
     // 寫法不同時，可以直接指出是哪一筆。
     const which = p.page.getByLabel('「新月書店」是哪一筆')
-    await which.selectOption('安和診所'); await p.page.getByText('5 筆已經對到').waitFor()
+    await which.selectOption('安和診所'); await p.page.getByText('5 筆全部對到').waitFor()
     await which.selectOption('')
     await p.click(p.page.locator('dialog').getByText('聯絡人', { exact: true }))
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-connect.png` })
@@ -151,7 +162,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-connected.png` })
   },
   async 看懂怎麼連(p) {
-    await p.click('表格之間的關係')
+    await p.click(p.page.getByRole('button', { name: '資料庫選項' })); await p.click(p.page.getByRole('button', { name: /^表格之間的關係/ }))
     await p.page.getByText('每一筆「工作」挑一筆「專案」').waitFor()
     await p.page.getByText('一筆「客戶」可以有好幾筆「專案」').waitFor()
     p.answer = '工作連到專案；一個客戶可以有好幾個專案'
@@ -566,12 +577,10 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 再加一位(p) {
     await p.click(p.page.locator('.sidebar').getByText('活動', { exact: true }))
     // 先試著在原本的格子多挑一位的人，會看到要怎麼做。
-    await p.page.locator('tr', { hasText: '年度健檢' }).locator('td[data-kind=link]').dblclick()
-    await p.page.locator('.choices').getByText('想挑好幾筆？').waitFor()
+    await p.doubleClick(p.page.locator('tr', { hasText: '年度健檢' }).locator('td[data-kind=link]'))
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many0.png` })
-    await p.page.keyboard.press('Escape')
-    await p.click(p.page.getByRole('columnheader', { name: '負責人' }).getByRole('button')); await p.click('改名稱、類型或選項')
-    await p.choose('類型', 'links')
+    await p.click(p.page.locator('.choices').getByText('還有別的？改成可以挑好幾個'))
+    await p.page.getByText('原本挑好的都會保留').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many.png` })
     await p.click(p.page.locator('dialog .primary'))
     await p.page.locator('dialog').waitFor({ state: 'detached' })
@@ -939,6 +948,25 @@ test('上色只標一格時換標籤的顏色，按錯可以復原；建好圖�
     await page.locator('.layouts').getByText('圖表', { exact: true }).click()
     await page.getByRole('button', { name: '建立圖表' }).click()
     await page.getByText(/已經存好，大家都看得到/).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('從另一張表挑的欄位可以改回自己打字，內容與帶出來的欄位都留著', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, {})
+  try {
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    await page.getByRole('columnheader', { name: '客戶' }).getByRole('button', { name: '客戶' }).click(); await page.getByText('改名稱、類型或選項').click()
+    await page.getByLabel('類型').selectOption('text')
+    await page.getByText('內容都會留著').waitFor()
+    await page.getByRole('button', { name: '儲存' }).click()
+    await page.getByText('「客戶」改回自己打字了').waitFor()
+    await expect.poll(() => page.locator('td[data-kind=text]').getByText('山海精機').count()).toBe(2)
+    // 馬上又會問要不要從客戶挑，可以再改回去。
+    await page.getByText('「客戶」要不要改成用挑的？').waitFor()
   } finally {
     await page.context().close()
     await world.close()

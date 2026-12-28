@@ -14,7 +14,7 @@ export function AdviceBar({ advice, onLook, onDecline }: { advice: Advice; onLoo
   return (
     <section className="advice" aria-label="可以整理的地方">
       <p>{'connect' in advice
-        ? <><strong>「{advice.connect.field}」要不要改成用挑的？</strong>這一欄打的 {advice.connect.values.toLocaleString()} 種內容，有 {advice.connect.found.toLocaleString()} 種已經在「{advice.connect.to}」裡，例如「{advice.connect.example}」。</>
+        ? <><strong>「{advice.connect.field}」要不要改成用挑的？</strong>這一欄打的 {advice.connect.values.toLocaleString()} 個名稱{advice.connect.many && '（有些一格寫了好幾個）'}，{advice.connect.found === advice.connect.values ? '都' : `有 ${advice.connect.found.toLocaleString()} 個`}已經在「{advice.connect.to}」裡，例如「{advice.connect.example}」。</>
         : <><strong>{quoted(advice.split.fields)}要不要只記一次？</strong>「{advice.split.example}」出現了 {advice.split.count.toLocaleString()} 次，每次都重抄一遍{quoted(advice.split.fields)}。</>}</p>
       <button className="primary" onClick={onLook}>看看會變怎樣</button>
       <button className="link" onClick={onDecline}>先不要</button>
@@ -37,13 +37,27 @@ export function SplitPicture({ table, to, sample }: { table: string; to: string;
   )
 }
 
-/** 欄位名稱正好是某張表裡的東西時，問要怎麼填。 */
-export function FillChoice({ field, to, pick, onPick }: { field: string; to: string; pick: boolean; onPick: (pick: boolean) => void }) {
+/** 欄位名稱正好是某張表裡的東西時，問要怎麼填；table 是正在建立或修改的表。 */
+export function FillChoice({ table, field, to, kind, onPick }: { table: string; field: string; to: string; kind: 'text' | 'link' | 'links'; onPick: (kind: 'text' | 'link' | 'links') => void }) {
+  return (
+    <>
+      <fieldset className="fill-choice">
+        <legend>「{field}」要怎麼填？</legend>
+        <label className="toggle"><input type="radio" checked={kind !== 'text'} onChange={() => onPick('link')} /><span>從「{to}」挑選<span className="hint">不會打錯；那邊還沒有的，打字就能加進去</span></span></label>
+        <label className="toggle"><input type="radio" checked={kind === 'text'} onChange={() => onPick('text')} />自己打字</label>
+      </fieldset>
+      {kind !== 'text' && <HowMany table={table} to={field} many={kind === 'links'} onPick={(many) => onPick(many ? 'links' : 'link')} />}
+    </>
+  )
+}
+
+/** 用一筆資料會遇到的情形問，不提一對多。 */
+export function HowMany({ table, to, many, onPick }: { table: string; to: string; many: boolean; onPick: (many: boolean) => void }) {
   return (
     <fieldset className="fill-choice">
-      <legend>「{field}」要怎麼填？</legend>
-      <label className="toggle"><input type="radio" checked={pick} onChange={() => onPick(true)} /><span>從「{to}」挑選<span className="hint">不會打錯；那邊還沒有的，打字就能加進去</span></span></label>
-      <label className="toggle"><input type="radio" checked={!pick} onChange={() => onPick(false)} />自己打字</label>
+      <legend>一筆「{table || '資料'}」會有幾個「{to}」？</legend>
+      <label className="toggle"><input type="radio" checked={!many} onChange={() => onPick(false)} /><span>只有一個<span className="hint">之後可以再改成好幾個</span></span></label>
+      <label className="toggle"><input type="radio" checked={many} onChange={() => onPick(true)} />可能好幾個</label>
     </fieldset>
   )
 }
