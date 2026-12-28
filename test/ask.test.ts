@@ -100,6 +100,7 @@ test('兩個數字一起問：都要回答，而且只算兩個都有填的', as
   for (const q of ['哪個部門超出預算最多', '哪個部門超出預算最多？超出多少', '超支最多的是哪個部門', '哪個部門超支最多']) expect(await over(q), q).toEqual({ groups: [['資訊部', 100]], unsure: [] })
   // 每個部門有好幾筆，要加起來比，不是最大的那一筆。
   for (const q of ['哪個部門實際支出最多', '實際支出最多的部門']) expect(await over(q), q).toEqual({ groups: [['資訊部', 700]], unsure: [] })
+  for (const q of ['哪個部門還剩最多預算', '哪個部門預算剩最多']) expect(await over(q), q).toEqual({ groups: [['總務部', 5]], unsure: [] })
   expect(await over('哪個月超出預算最多')).toEqual({ groups: [['2026-09', 60]], unsure: [] })
   expect(await over('10 月哪個部門超出預算最多')).toEqual({ groups: [['資訊部', 40]], unsure: [] })
   expect(await over('哪些部門超出預算')).toEqual({ groups: [['資訊部', 100], ['業務部', 10]], unsure: [] })
@@ -171,6 +172,23 @@ test('沒有完全符合時，說出拿掉哪個條件就有；拿掉後重新�
   expect(a.near.map((n) => [a.filters[n.without]!.field, n.count])).toEqual(expect.arrayContaining([['面板', 3], ['應用', 1]]))
   const b = await ask('OLED 的醫療螢幕', { table: PRODUCTS, plan: { match: 'all', filters: a.filters.filter((f) => f.field === '面板'), sorts: [], take: null, calc: null, versus: null } })
   expect(found(b)).toEqual(['DEMO-2702'])
+})
+
+test('表格不叫客戶、也沒有記狀態時，一樣看得懂買過與庫存', async () => {
+  const table = (name: string, fields: object[]) => call(rules, 'POST', `/databases/${db}/tables`, { name, fields })
+  const add = async (name: string, values: object) => (await call(rules, 'POST', `/databases/${db}/tables/${name}/rows`, { values })).id as string
+  await table('買家', [{ name: '名稱', kind: 'text' }]); await table('貨品', [{ name: '名稱', kind: 'text' }, { name: '庫存', kind: 'number' }, { name: '重量（公斤）', kind: 'number' }])
+  await table('訂單', [{ name: '名稱', kind: 'text' }, { name: '買家', kind: 'link', linkTable: '買家' }, { name: '貨品', kind: 'link', linkTable: '貨品' }, { name: '數量', kind: 'number' }, { name: '下單日', kind: 'date' }])
+  const buyers: string[] = [], goods: string[] = []
+  for (const n of ['大同', '永昌', '宏達', '新光']) buyers.push(await add('買家', { 名稱: n }))
+  for (const [n, s, g] of [['K100', '50', '1.25'], ['K200', '5', '0.3']]) goods.push(await add('貨品', { 名稱: n, 庫存: s, '重量（公斤）': g }))
+  for (const [i, [b, g, n]] of ([[0, 0, '10'], [0, 1, '2'], [1, 0, '5'], [2, 0, '3'], [2, 1, '4']] as const).entries()) await add('訂單', { 名稱: `o${i}`, 買家: buyers[b], 貨品: goods[g], 數量: n, 下單日: '2026-11-01' })
+  const get = async (q: string) => { const a = await ask(q); return [a.table, a.value === null ? a.rows.map((r) => r.values['名稱']).sort().join() : Number(a.value), ...a.unsure] }
+  expect(await get('買過 K100 也買過 K200 的買家')).toEqual(['買家', '大同,宏達'])
+  expect(await get('買過 K100 沒買過 K200 的買家')).toEqual(['買家', '永昌'])
+  expect(await get('K100 的庫存扣掉已下單還剩多少')).toEqual(['貨品', 32])
+  expect(await get('K100 多重，用公克')).toEqual(['貨品', 1250])
+  for (const name of ['訂單', '貨品', '買家']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`, undefined)
 })
 
 test('兩個都不要、範圍與沒有對應欄位的數字', async () => {
