@@ -8,9 +8,13 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [16, 17, 18]
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_USER: tabloom
           POSTGRES_PASSWORD: tabloom
@@ -36,9 +40,9 @@ jobs:
             -e TABLOOM_SECRET="$(openssl rand -hex 32)" tabloom
           curl --fail --silent --show-error --output /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://localhost:3100/ \
             || { docker logs tabloom; exit 1; }
-      - if: github.event_name == 'push'
+      - if: github.event_name == 'push' && matrix.postgres == 18
         run: docker save tabloom | gzip > tabloom.tar.gz
-      - if: github.event_name == 'push'
+      - if: github.event_name == 'push' && matrix.postgres == 18
         uses: actions/upload-artifact@v4
         with:
           name: image
