@@ -410,16 +410,73 @@ export interface Group { path: GroupPath; label: string | null; open: boolean; c
  */
 export interface RowPage { rows: Row[]; total: number; totals: Totals; groups: Group[]; items: number; first: number }
 
+/** 「問問看」的條件比篩選多幾種，都只用來查詢，不能存成檢視。 */
+export interface AskFilter extends Filter {
+  /** field 是用這個連結欄位連到的那張表的欄位。 */
+  link?: string
+  /** 從 field 到這個日期欄位相差幾天。 */
+  to?: string
+  /** 和同一筆的另一個欄位比，例如「訂的數量比庫存多」「業務和客戶的業務不同」；有 link 時是連結對象的欄位。 */
+  than?: { field: string; link?: string }
+  /** 有沒有（isTrue、isFalse）別張表的資料連過來；field 是那張表的名稱。 */
+  from?: string
+}
+/** 沒有 field 就是算筆數；to 是算兩個日期相差幾天。 */
+export interface AskCalc {
+  /** distinct 是有幾種不同的內容，spread 是最大與最小相差多少。 */
+  op: 'count' | 'distinct' | 'spread' | RollupOp
+  field?: string
+  to?: string
+  /** 到今天過了幾天（since）或離今天還有幾天（until）；只有一筆符合時才有意義。 */
+  days?: 'since' | 'until'
+  /** 乘上這個數，例如「買 3 台要多少錢」。 */
+  copies?: number
+  /** 合計再除以這個欄位的合計，例如「平均一台多少錢」。 */
+  per?: string
+  /** 先乘上這個欄位再算，例如「庫存 × 售價」；有 link 時是連結對象的欄位。 */
+  times?: { field: string; link?: string }
+  /** 符合這些條件的占全部的百分之幾；op 只能是 count 或 sum。 */
+  share?: AskFilter[]
+  /** 每一種各多少。 */
+  by?: { field: string; link?: string; every?: Every | 'quarter' }
+  /** 只要最多或最少的幾組。 */
+  top?: { desc: boolean; n: number }
+}
+export interface AskSide { label: string; filters: AskFilter[] }
+/** 一句話被理解成的查詢。 */
+export interface AskPlan {
+  match: 'all' | 'any'
+  filters: AskFilter[]
+  /** 有 to 時，依兩個日期相差幾天排列。 */
+  sorts: (Sort & { to?: string; /** 先乘上這個欄位再排。 */ times?: string })[]
+  /** 依 sorts 只取前幾筆；同樣大小的一起列出。 */
+  take: number | null
+  calc: AskCalc | null
+  /** 拿這幾邊的 calc 互相比較；desc 是在問哪一邊比較大。 */
+  versus: { sides: AskSide[]; desc: boolean } | null
+}
+
 /** 用一句話問資料的結果。filters 是問題被理解成的條件，提問的人可以拿掉。 */
-export interface Answer extends Condition {
+export interface Answer extends AskPlan {
   /** 看不出在問哪張表時是 null。 */
   table: string | null
   /** 問題裡沒有用到的內容。 */
   unsure: string[]
+  /** 說明前因後果、不像條件，所以沒有拿來查的話。 */
+  aside?: string[]
+  /** 好幾張表都說得通，先問要查哪一張；這時沒有列出資料。 */
+  which?: string[]
+  /** 模型與內建的規則讀出不同的結果時，另一種讀法。 */
+  other?: AskPlan & { table: string; unsure: string[] }
   /** fallback 是模型暫時不能用，改用內建的規則。 */
   by: 'ai' | 'rules' | 'fallback'
   rows: Row[]
   total: number
+  /** calc 的結果；分組或比較時是 null。 */
+  value: string | null
+  groups: { label: string | null; value: string | null; count: number }[] | null
+  /** diff 是兩邊相差多少；一樣時沒有 winner。 */
+  sides: { items: { label: string; value: string | null; count: number }[]; diff: string | null; winner: string | null } | null
   /** 一筆都沒有時，拿掉第幾個條件就會有幾筆。 */
   near: { without: number; count: number }[]
   /** 沒用到的內容可能是在說這個勾選欄位。 */
@@ -607,7 +664,7 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],
   person: ['isMe', 'is', 'isNot', 'empty', 'notEmpty'],
   // 用對方的名稱比對，不是編號。
-  link: ['contains', 'notContains', 'is', 'isNot', 'empty', 'notEmpty'],
+  link: ['contains', 'notContains', 'is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   links: ['contains', 'notContains', 'empty', 'notEmpty'],
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
 }
