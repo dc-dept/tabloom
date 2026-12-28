@@ -5,7 +5,7 @@ import type { Catalog } from './catalog.ts'
 import { transaction } from './db.ts'
 import { UserError } from './errors.ts'
 import { addNewNames, convert } from './import.ts'
-import { getRow, getRows, insertRow, writeRow } from './rows.ts'
+import { getRows, insertRows, writeRows } from './rows.ts'
 import type { Entry, RowHistory } from './history.ts'
 import type { Owner, Trash } from './trash.ts'
 
@@ -13,7 +13,7 @@ const pick = (row: Row, names: string[]) => Object.fromEntries(names.map((n) => 
 
 interface Updated { rows: Row[]; undo: NonNullable<Change['update']>; skipped: number }
 
-/** 一次讀完全部的前後內容，只有寫入是逐筆的，幾千筆才不會讓別人等太久。 */
+/** 讀取與寫入都是整批的，幾千筆才不會讓別人等太久。 */
 export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, items: NonNullable<Change['update']>, log: Entry[]): Promise<Updated> {
   // 同一筆出現好幾次時，後面的要看到前面改過的內容。
   if (new Set(items.map((i) => i.id)).size !== items.length) {
@@ -37,8 +37,7 @@ export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   }
   const before = await read(items.map((i) => i.id), true)
   const wanted = items.flatMap((item, i) => (Object.entries(item.expect ?? {}).some(([n, v]) => before[i]!.values[n] !== v) ? [] : [{ ...item, before: before[i]! }]))
-  const ids: string[] = []
-  for (const { id, values } of wanted) ids.push(await writeRow(tx, cat, table, id, values))
+  const ids = await writeRows(tx, cat, table, wanted)
   const rows = await read(ids, false)
   const undo = wanted.map(({ values, before }, i) => {
     const names = Object.keys(values)
@@ -59,7 +58,7 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       const log: Entry[] = []
       const { rows, undo, skipped } = await updateRows(tx, cat, table, change.update ?? [], log)
       const restored = change.restore?.length ? await trash.restore(tx, cat, table, change.restore, owner) : []
-      for (const id of restored) rows.push(await getRow(tx, cat, table, id))
+      rows.push(...await getRows(tx, cat, table, restored))
       const remove = [...new Set(change.remove)]
       if (remove.length) kept = await trash.remove(tx, cat, table, remove, owner)
       log.push(...restored.map((id) => ({ id, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const })))
@@ -107,10 +106,8 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
     }
   }
   const updated = await updateRows(tx, cat, table, ids.slice(0, rows.length).map((id, i) => ({ id, values: values[i]!, expect: expect?.[i] })), log)
-  const added: Row[] = []
-  for (const v of values.slice(ids.length)) {
-    if (Object.values(v).some((x) => x !== null && x !== false)) added.push(await insertRow(tx, cat, table, v))
-  }
+  const fresh = values.slice(ids.length).filter((v) => Object.values(v).some((x) => x !== null && x !== false))
+  const added = await getRows(tx, cat, table, await insertRows(tx, cat, table, fresh))
   log.push(...added.map((r) => ({ id: r.id!, action: 'insert' as const })))
   return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: updated.skipped, linked, rejected, samples }
 }
