@@ -17,6 +17,22 @@ test('讀出試算表、逐行欄位、CSV 與單欄清單', () => {
   expect(readPasted(' \n')).toBeNull()
 })
 
+test('讀出 LINE、信件、PDF、Markdown 與舊系統的文字', () => {
+  const read = (text: string) => { const p = readPasted(text); return p && 'rows' in p ? p : null }
+  // 前後的招呼不是資料，但要說。
+  const lunch = read('大家早安～便當統計如下\n林小姐 雞腿飯 1 95\n陳大哥 排骨飯 2 170\n小安 雞腿飯 1 95\n11點前沒說的就不訂囉，謝謝！')!
+  expect(lunch.rows).toEqual([['林小姐', '雞腿飯', '1', '95'], ['陳大哥', '排骨飯', '2', '170'], ['小安', '雞腿飯', '1', '95']])
+  expect(lunch.notes!.flatMap((n) => n.cells ?? [])).toEqual(['大家早安～便當統計如下', '11點前沒說的就不訂囉，謝謝！'])
+  expect(readPasted('林小姐 雞腿飯 1\n陳大哥 排骨飯 2\n小安 雞腿飯 1', { keep: ['split'] })).toEqual({ rows: [['林小姐 雞腿飯 1'], ['陳大哥 排骨飯 2'], ['小安 雞腿飯 1']], notes: [] })
+  expect(read('出遊名單\n1. 林大姐、2大1小、自行開車\n2. 趙老師、1大、搭遊覽車\n3. 阿國、2大、搭遊覽車')).toMatchObject({ title: '出遊名單', rows: [['林大姐', '2大1小', '自行開車'], ['趙老師', '1大', '搭遊覽車'], ['阿國', '2大', '搭遊覽車']] })
+  expect(read('更新聯絡資料：\n姓名：小安，電話：0900-444-021，地址：和平街12號\n姓名：大方，電話：0900-444-022，地址：民生路3段6號\n感謝')).toMatchObject({ headed: true, rows: [['姓名', '電話', '地址'], ['小安', '0900-444-021', '和平街12號'], ['大方', '0900-444-022', '民生路3段6號']] })
+  expect(read('合約清單：\n\n| 編號 | 對象 |\n| --- | --- |\n| K-1 | 向陽清潔 |\n| K-2 | 安穩保全 |')).toMatchObject({ headed: true, rows: [['編號', '對象'], ['K-1', '向陽清潔'], ['K-2', '安穩保全']] })
+  expect(read('月租名單\n車號        起租日        車主      月租費\nBKA-1023    2026/01/01    林先生    2,500\nBKA-3308    2026/02/15    陳小姐    2,500\nAXN-0917    2026/03/01    王先生    3,000\n第 1 頁，共 1 頁')!.rows).toEqual([['車號', '起租日', '車主', '月租費'], ['BKA-1023', '2026/01/01', '林先生', '2,500'], ['BKA-3308', '2026/02/15', '陳小姐', '2,500'], ['AXN-0917', '2026/03/01', '王先生', '3,000']])
+  // 一般的文字、英文姓名不硬分。
+  expect(readPasted('昨天開會，大家覺得不錯，下週再談。\n王經理說要等，我也同意，先這樣。\n細節我再補，麻煩你了，謝謝。')).toEqual({ text: true })
+  expect(readPasted('Amy Wang\nKevin Lin\nJohn Doe')).toEqual({ rows: [['Amy Wang'], ['Kevin Lin'], ['John Doe']] })
+})
+
 test('欄位名稱不同也對得上，意思無關的不硬湊', () => {
   expect(matchFields(['業務項目', '承辦人', '分機號碼', '信箱', '衣服尺寸'], [['x'], ['y'], ['123'], ['a@example.com'], ['L']], { table: contacts, seen: none }))
     .toEqual(['負責事項', '窗口', '分機', 'Email', null])
@@ -49,4 +65,10 @@ test('沒有欄位名稱時，從一欄認得出來的內容推出兩旁的欄�
   const seen = (i: number, f: string) => (i === 1 && f === '部門' ? 1 : 0)
   expect(matchFields(null, [['新的事項'], ['總務'], ['周小姐'], ['2305']], { table: contacts, seen })).toEqual(['負責事項', '部門', '窗口', '分機'])
   expect(matchFields(null, [['新的事項'], ['周小姐']], { table: contacts, seen: none })).toEqual([null, null])
+})
+
+test('第一列和下面一樣是資料時，不當成欄位名稱', () => {
+  expect(looksHeaded([['F01', '珍珠奶茶', '$55'], ['F02', '四季春茶', '$30'], ['F03', '檸檬紅茶', '$45']], [], false)).toBe(false)
+  expect(looksHeaded([['小安', '資訊部', '葷'], ['大方', '業務部', '葷'], ['小美', '業務部', '素']], [], false)).toBe(false)
+  expect(looksHeaded([['姓名', '部門', '葷素'], ['大方', '業務部', '葷'], ['小美', '業務部', '素']], [], false)).toBe(true)
 })

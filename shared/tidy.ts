@@ -22,7 +22,7 @@ export interface Grid {
 }
 
 /** 可以改回來的判斷。 */
-export type Guess = 'repeats' | 'totals' | 'foot' | 'sections' | 'fill' | 'stack' | 'turn'
+export type Guess = 'repeats' | 'totals' | 'foot' | 'sections' | 'fill' | 'stack' | 'turn' | 'split'
 export interface Note { text: string; /** 沒有放進資料的內容。 */ cells?: string[]; /** 可以改回來的判斷，與按鈕上的字。 */ guess?: Guess; undo?: string }
 export interface TidyOptions {
   /** 使用者指定欄位名稱在哪一列；null 是沒有欄位名稱。 */
@@ -48,7 +48,8 @@ const CJK = '\\u2e80-\\u9fff\\uf900-\\ufaff\\uff00-\\uffef'
 
 /** 欄位名稱裡為了排版加的換行與空格。 */
 export function cleanName(name: string) {
-  let s = clean(name)
+  // 網頁上按了可以排序的箭頭。
+  let s = clean(clean(name).replace(/(?<=\S)\s*[▲▼△▽⇅⇵↕↑↓]+$/, ''))
   // 「姓　名」是為了對齊，每個字中間都有空格。
   if (new RegExp(`^[${CJK}](\\s+[${CJK}])+$`).test(s)) s = s.replace(/\s+/g, '')
   return s.replace(new RegExp(`(?<=[${CJK}])\\s*[\\r\\n]+\\s*(?=[(\\[${CJK}])`, 'g'), '').replace(/\s*[\r\n]+\s*(?=[/／、])|(?<=[/／、])\s*[\r\n]+\s*/g, '').replace(/\s+/g, ' ')
@@ -66,7 +67,7 @@ function shapeOf(v: string): Shape {
 }
 const YEAR = /^((民國|西元)?\s*\d{2,4}\s*年度?|19\d\d|20\d\d)$/
 /** 像不像欄位名稱：短的詞，不是資料，也不是一句話。 */
-function labelLike(v: string) {
+export function labelLike(v: string) {
   if (v.length > 40 || /[。；;！!？?]/.test(v) || /[：:]\s*\S/.test(v)) return false
   if (YEAR.test(v)) return true
   const shape = shapeOf(v)
@@ -75,6 +76,8 @@ function labelLike(v: string) {
 
 const filledOf = (row: string[]) => row.flatMap((c, i) => (c ? [i] : []))
 const TOTAL = /^.{0,20}?(小計|合計|總計|總和|共計|總額|總(?:經費|費用|支出|收入|人數|件數|工時|時數|金額|分|產量|價)|累計|加總|總數|平均|平均值|subtotal|grandtotal|total|sum|average)(\(.*\))?(新[臺台]幣|nt\$)?[:：]?$/i
+/** 網頁的表格裡按得下去的字。 */
+const BUTTONS = /^((編輯|修改|刪除|檢視|查看|檢閱|詳情|詳細|明細|更多|下載|列印|複製|選擇|選取|加入購物車|購買|訂購|報名|取消|審核|edit|delete|view|more|download|details?)[\s|｜/／、]*)+$/i
 /** 印出來的頁碼。 */
 const PAGE = /^[-–—\s]*(P\.?\s*\d+|頁\s*\d+|第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s*頁?|頁次.*|[（(]?(續[上前]|接[上下前])頁[)）]?|[-–—]\s*\d+\s*[-–—])[-–—\s]*$/i
 /** 合計列裡的「共 4 攤」「21 CTNS」。 */
@@ -84,7 +87,7 @@ const SUMMARY = /(^共幾\S?|^共|^全部|^本[箱組班頁車批店區]|^合計
 /** 「產線：A線」；08:40 是時間。 */
 const LABELLED = /^\s*([^：:]{1,12}?)\s*(?:(?<!\d)[：:]|[：:](?!\d\d))\s*(.+)$/
 /** 用符號畫的分隔線。 */
-const RULE = /^(?=.*[-=_─━═－＝*~]{3}|\s*(\S\s+){3,})[-=_─━═－＝*~+|✂\s]{3,}$/
+export const RULE = /^(?=.*[-=_─━═－＝*~]{3}|\s*(\S\s+){3,})[-=_─━═－＝*~+|✂\s]{3,}$/
 /** 旁邊的說明：「D＝白班」「D：08-16」「1. 自備餐具」「一、請於七日前申請」。 */
 const LEGEND = /[＝=]|^\d+[.、：:]|^[A-Z\u4e00-\u9fff]{1,2}[：:]\s*\S|^[一二三四五六七八九十]+、/i
 const DITTO = /^(〃|″|"|''|同上)$/
@@ -358,6 +361,7 @@ class Reader {
       if (lettered) { bottom++; break }
       // 日期 1、2、3 底下的一列是星期。
       const names = this.cells(bottom, part)
+      if (filled.length > 2 && !next[0] && filled.every((i) => /^\d{1,2}[/.月]\d{1,2}日?$/.test(next[i]!) && /^(星期|週|周|禮拜)?[（(]?[一二三四五六日][)）]?$/.test(names[i]!))) { bottom++; break }
       if (filled.length > 4 && filled.every((i) => /^[（(]?[一二三四五六日][)）]?$/.test(next[i]!) && /^\d{1,2}$|\d日?$/.test(names[i]!))) { bottom++; break }
       if (!numbered && !coded && !filled.every((i) => labelLike(next[i]!) || /^[（(]\s*\d+\s*[^\d\s,.)）]+[)）]$/.test(next[i]!))) break
       const above = this.names(part, top, bottom, false)
@@ -438,7 +442,7 @@ const CHINESE = new RegExp(`[${CJK}]`)
 
 /** 每一列從第二格起都是同一種內容，而且每一列不一樣：欄位名稱在最左邊。 */
 /** 常常拿來當欄位名稱的字。 */
-const FIELD = /(姓名|名稱|組長|隊長|組員|隊員|成員|題目|主題|科別|日期|時間|時段|地點|地址|教室|電話|手機|分機|單價|售價|金額|費用|租金|數量|人數|備註|負責人|聯絡人|老師|講師|店長)\s*\d*[:：]?$/
+export const FIELD = /(姓名|名稱|組長|隊長|組員|隊員|成員|題目|主題|科別|日期|時間|時段|地點|地址|教室|電話|手機|分機|單價|售價|金額|費用|租金|數量|人數|備註|負責人|聯絡人|老師|講師|店長)\s*\d*[:：]?$/
 
 function sideways(lines: string[][], folded = false) {
   if (lines.length < 4 || lines[0]!.length < 3 || lines.length > 60) return false
@@ -1666,6 +1670,12 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   if (foot.length) notes.push({ text: '表格下面或中間的說明文字沒有放進資料', cells: foot.toReversed().flatMap((i) => body[i]!.cells.filter(Boolean)), guess: 'foot', undo: '當成資料' })
 
   let columns = header.map((h, i) => ({ name: h, i })).filter(({ name, i }) => (name && !(i && name === header[i - 1] && !nameRows.some((n) => n[i]))) || out.some((b) => b.cells[i]))
+  // 網頁上每一列都有的「編輯」「刪除」「加入購物車」。
+  const buttons = columns.filter(({ name, i }) => /^(操作|功能|動作|管理|action)?s?$/i.test(name) && out.length > 1 && out.some((b) => b.cells[i]) && out.every((b) => !b.cells[i] || BUTTONS.test(b.cells[i]!)))
+  if (buttons.length && buttons.length < columns.length) {
+    columns = columns.filter((c) => !buttons.includes(c))
+    notes.push({ text: '網頁上的按鈕沒有放進資料', cells: [...new Set(buttons.flatMap(({ name, i }) => [name, ...out.map((b) => b.cells[i]!)]).filter(Boolean))] })
+  }
   if (!columns.length) columns = header.map((h, i) => ({ name: h, i }))
   let names = columns.map(({ name, i }) => name || `欄位 ${i + 1}`)
   let rows = out.map((b) => columns.map(({ i }) => b.cells[i] ?? ''))
@@ -1739,13 +1749,13 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     rows = rows.map((r, i) => [values[i]!, ...r])
     notes.push({ text: `單獨一列的組名（${[...new Set(values)].slice(0, 3).join('、')}${new Set(values).size > 3 ? '…' : ''}）放進新的一欄「${names[0]}」。`, guess: 'sections', undo: '當成資料' })
   }
-  return { header: names, rows, notes, head: headed ? at : null, sure: picked !== undefined || guess.sure || !guess.found, parts: parts.map(titleOf), part: which }
+  return { header: names, rows, notes, head: headed ? at : null, sure: picked !== undefined || guess.sure || !guess.found || bottom > top, parts: parts.map(titleOf), part: which }
 }
 
 // ---- 每一欄的內容 ----
 
 const UNNAMED = /^(欄位 \d+)?$/
-const REAL_ZERO = /手機|電話|聯絡|mobile|cell|phone|tel/i
+const REAL_ZERO = /手機|門號|電話|聯絡|mobile|cell|phone|tel/i
 /** Excel 把 0912345678 當成數字，開頭的 0 就不見了。 */
 export function restoreZeros(name: string, cells: string[]) {
   const filled = cells.filter(Boolean)

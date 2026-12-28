@@ -1,6 +1,7 @@
 // 貼上資料時的解讀：分成一格一格、欄位要對到哪裡、哪幾筆是同一筆。都不需要 AI。
 import { CODE_NAME, guessKind, normalizeCell, parseCsv } from './csv.ts'
 import { toGrid } from './book.ts'
+import { readText } from './plain.ts'
 import { tidy, tidyValues, type Note, type TidyOptions } from './tidy.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
@@ -12,9 +13,9 @@ const isTitle = (s: string) => s.length > 1 && new TextEncoder().encode(s).lengt
 
 export function readPasted(text: string, options: TidyOptions = {}): Pasted {
   /** 整理成一份清單；只有文字、看不出有沒有欄位名稱時，把第一列一起交出去再判斷。 */
-  const rows = (all: string[][]): Pasted => {
+  const rows = (all: string[][], head = options.head): Pasted => {
     const grid = toGrid(all)
-    const found = tidy(grid, options)
+    const found = tidy(grid, { ...options, head })
     const { rows: body, notes } = tidyValues(found)
     // 貼上時沒有選單可以改選。
     const told = [...found.notes, ...notes].map((n) => ({ ...n, text: n.text.replace('可以從上面的選單改選那一份。', '要用那一份的話，請只複製那一塊再貼一次。') }))
@@ -26,18 +27,19 @@ export function readPasted(text: string, options: TidyOptions = {}): Pasted {
   if (!text.trim()) return null
   if (text.includes('\t')) return rows(parseCsv(text, '\t'))
 
-  // 每行寫成「姓名：王小明」，空一行換下一筆。
-  const blocks = text.trim().split(/\r?\n\s*\n/).map((b) => b.split('\n').filter((l) => l.trim()).map((l) => /^\s*([^：:]{1,20}?)\s*[：:]\s*(.*?)\s*$/.exec(l)))
-  if (blocks.some((b) => b.length > 1) && blocks.every((b) => b.every((m) => m && !/^https?$/i.test(m[1]!)))) {
-    const records = blocks.map((b) => new Map(b.map((m) => [m![1]!, m![2]!])))
-    const head = [...new Set(records.flatMap((r) => [...r.keys()]))]
-    return { rows: [head, ...records.map((r) => head.map((h) => r.get(h) ?? ''))], headed: true }
+  // 不要分欄時，一行就是一格。
+  const csv = parseCsv(text), even = csv.length > 1 && csv[0]!.length > 1 && csv.every((r) => r.length === csv[0]!.length)
+  if (even && text.includes('"')) return rows(csv)
+  const plain = options.keep?.includes('split') ? null : readText(text)
+  if (plain) {
+    const read = plain.headed ? rows(plain.rows, 0) : rows(plain.rows)
+    if (!read || !('rows' in read) || !read.rows.length || !read.rows[0]!.length) return { text: true }
+    const notes = [...plain.notes, ...read.notes ?? []]
+    return { ...read, notes: notes.length ? notes : undefined, ...plain.title && { title: plain.title } }
   }
-
-  const csv = parseCsv(text)
-  if (csv.length > 1 && csv[0]!.length > 1 && csv.every((r) => r.length === csv[0]!.length)) return rows(csv)
+  if (even && !options.keep?.includes('split')) return rows(csv)
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-  if (lines.length > 1 && lines.every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.map((l) => [l]) }
+  if (lines.length > 1 && lines.every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.map((l) => [l]), ...options.keep?.includes('split') && { notes: [] } }
   return { text: true }
 }
 
@@ -155,6 +157,8 @@ export function looksHeaded(rows: string[][], tables: Table[], seen: boolean) {
   const known = filled.filter((h) => tables.some((t) => t.fields.some((f) => sameName(h, f.name, t) >= 2))).length
   if (known >= filled.length / 2) return true
   if (seen || filled.length < first.length || guessKind(filled) !== 'text' || filled.some((c) => /\d{3}|@/.test(c))) return false
+  // 第一列和下面一樣是數字、日期，或同樣的內容下面又出現，就是一筆資料。
+  if (first.some((h, i) => { const below = rest.map((r) => r[i]!).filter(Boolean); return h && below.length > 0 && (below.includes(h) || guessKind([h]) !== 'text' && guessKind([h]) === guessKind(below)) })) return false
   // 下面整欄是數字或日期，或同樣的內容一再出現，第一列卻不同。
   return first.some((h, i) => {
     const below = rest.map((r) => r[i]!).filter(Boolean)
