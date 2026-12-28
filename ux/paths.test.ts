@@ -1288,7 +1288,8 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
     await p.page.getByLabel('說明', { exact: true }).fill('八月換了冷氣')
     await p.click(picker.getByText('＋ 用「維修紀錄」畫一張新的圖')); await p.click('建立圖表')
     await expect.poll(() => tiles.count()).toBe(8)
-    await expect.poll(async () => (await tiles.count()) === 8 && p.page.locator('.tile .chart').count()).toBe(1)
+    // 建好就有的「各地點」，加上剛畫的這一張。
+    await expect.poll(() => p.page.locator('.tile .chart').count()).toBe(2)
     await p.page.waitForTimeout(500)
     await p.page.reload()
     await expect.poll(() => tiles.count()).toBe(8)
