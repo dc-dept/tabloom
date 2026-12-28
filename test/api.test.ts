@@ -2013,7 +2013,7 @@ test('把打字的欄位改成從已經有的表挑選：先說明對不到哪�
   expect((await query('訂單')).rows.map((r) => r.labels['客戶'] ?? null)).toEqual(['山海', '山海', '日日', '新的A', '新的A', null, null, null])
   expect((await query('客戶')).rows.map((r) => r.values['名稱'])).toEqual(['山海', '日日', '同名', '同名', '新的A'])
   // 用名稱篩選的檢視照樣能用。
-  expect(t.views[0]!.config).toMatchObject({ filters: [{ field: '客戶', op: 'is', value: '山海' }], sorts: [{ field: '客戶' }] })
+  expect(t.views[0]!.config).toMatchObject({ filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶' }] })
   expect((await query('訂單', { filters: t.views[0]!.config.filters })).total).toBe(2)
   await ok('PUT', url('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話'] })
   expect((await query('訂單')).rows[0]!.values['電話']).toBe('02-1')

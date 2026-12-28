@@ -40,7 +40,7 @@ const linkNames = (cat: Catalog, table: Table, f: Field, row: string, separator:
   linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => `coalesce(nullif(replace(${labelOf(cat.table(f.linkTable!), 'l')}, E'\\n', ' '), ''), '#' || ${id})`, separator)
 
 /** source 的資料（在 SQL 裡叫 alias）有沒有用這個欄位連到 id。 */
-const linksTo = (cat: Catalog, source: Table, link: Field, alias: string, id: string) => (link.via
+export const linksTo = (cat: Catalog, source: Table, link: Field, alias: string, id: string) => (link.via
   ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${id})`
   : `${alias}.${quote(link.name)} = ${id}`)
 
@@ -161,7 +161,10 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
     case 'contains': return textMatches(cat, table, f, row, (sql) => hasText(sql, value, params))
     case 'notContains': return `not coalesce(${textMatches(cat, table, f, row, (sql) => hasText(sql, value, params))}, false)`
     case 'is': return f.kind === 'link' ? textMatches(cat, table, f, row, (sql) => `${sql} = ${param()}`) : `${typedCol} = ${param()}`
-    case 'oneOf': return `${col}::text = any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*'))`
+    case 'oneOf': {
+      const listed = () => `any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*'))`
+      return f.kind === 'link' ? textMatches(cat, table, f, row, (sql) => `${sql} = ${listed()}`) : `${col}::text = ${listed()}`
+    }
     case 'isNot': return f.kind === 'link' ? `not coalesce(${textMatches(cat, table, f, row, (sql) => `${sql} = ${param()}`)}, false)` : `${typedCol} is distinct from ${param()}`
     case 'gt': return `${col} > ${param()}`
     case 'gte': return `${col} >= ${param()}`
@@ -183,7 +186,7 @@ function sortExpr(cat: Catalog, table: Table, f: Field, params: Params) {
 const direction = (desc = false) => `${desc ? 'desc' : 'asc'} nulls last`
 
 /** 分組的依據。沒勾選和沒填、空字串和沒填，看起來一樣就算同一組。 */
-function groupKey(cat: Catalog, table: Table, f: Field) {
+export function groupKey(cat: Catalog, table: Table, f: Field) {
   const col = valueExpr(cat, table, f)
   return f.kind === 'checkbox' ? `coalesce(${col}, false)::text` : `nullif(${col}::text, '')`
 }
@@ -245,6 +248,8 @@ export interface RowQuery {
   within?: Filter[]
   /** 圖上某一塊的資料。 */
   picks?: ChartPick[]
+  /** 其他模組組好的條件，例如「問問看」跨表的條件；資料在 SQL 裡叫 r。 */
+  also?: (params: Params) => string[]
   group?: string
   subgroup?: string
   folded?: boolean
@@ -263,6 +268,7 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   const conditions = q.filters.map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   const where = (q.within ?? []).map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   for (const p of q.picks ?? []) where.push(`${chartKey(cat, table, cat.field(table, p.field), p.every, params, viewer)} is not distinct from ${params.add(p.key)}`)
+  where.push(...(q.also?.(params) ?? []))
   if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
   const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
   for (const term of searchTerms(q.search)) {
@@ -396,14 +402,14 @@ async function listGroups(db: Db, cat: Catalog, table: Table, q: RowQuery, viewe
 }
 
 /** 圖表分組的依據；日期換成那一段時間的第一天。 */
-function chartKey(cat: Catalog, table: Table, f: Field, every: Every | undefined, params: Params, viewer: Viewer) {
+export function chartKey(cat: Catalog, table: Table, f: Field, every: Every | 'quarter' | undefined, params: Params, viewer: Viewer) {
   if (!canChart(f.kind)) throw new UserError(`「${f.name}」不能用來分組。`)
   if (f.kind !== 'date' && f.kind !== 'datetime') return groupKey(cat, table, f)
   const col = valueExpr(cat, table, f)
   const day = f.kind === 'date' ? `${col}::timestamp` : `${col} at time zone ${params.add(viewer.clock?.timeZone ?? 'UTC')}`
   return `date_trunc('${every && EVERY.has(every) ? every : 'day'}', ${day})::date::text`
 }
-const EVERY = new Set<Every>(['day', 'week', 'month', 'year'])
+const EVERY = new Set<Every | 'quarter'>(['day', 'week', 'month', 'quarter', 'year'])
 /** 一張圖最多幾組；再多也看不清楚。 */
 const MAX_KEYS = 200
 

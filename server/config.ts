@@ -15,13 +15,15 @@ function oidcFromEnv(): OidcOptions | null {
 }
 
 function aiFromEnv(): AiOptions | null {
-  const { AI_URL: url, AI_MODEL: model, AI_KEY: key } = process.env
+  const { AI_URL: url, AI_MODEL: model, AI_KEY: key, AI_TIMEOUT: seconds } = process.env
   if (!url && !model) return null
   if (!url || !model || !URL.canParse(url)) {
     console.error('「問問看」要使用 AI 模型時，AI_URL（完整的網址）與 AI_MODEL 都要設定。')
     process.exit(1)
   }
-  return { url, model, key }
+  const timeout = Number(seconds || 20) * 1000
+  if (!(timeout >= 1000 && timeout <= 120_000)) { console.error('AI_TIMEOUT 要寫 1 到 120 秒。'); process.exit(1) }
+  return { url, model, key, timeout }
 }
 
 /** 依環境變數啟動 tabloom；伺服器與示範資料共用。 */

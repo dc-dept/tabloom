@@ -1265,6 +1265,13 @@ export const TASKS: Task[] = [
     check: async (_db, { answer }) => unless(['2701', '3202'].every((n) => answer.includes(n)) && !/2401|2402|2702|3201|5501/.test(answer), '型號不對或沒有找全'),
   },
   {
+    id: '用問的要數字',
+    goal: '主管在會議上問：「我們每個客戶的專案，預算加起來各是多少？哪一個客戶最多？」資料都在這個工具裡。請盡快找出來，把每個客戶的數字寫在 done 後面。',
+    as: 'view',
+    limit: 4,
+    check: async (_db, { answer }) => unless(['690000', '650000', '500000', '150000'].every((n) => answer.replaceAll(',', '').includes(n)), '數字不對或沒有寫全'),
+  },
+  {
     id: '問了沒有的條件',
     goal: '你是業務。客戶要 OLED 面板、支援觸控的螢幕。請在這個工具的「螢幕選型表」裡找有沒有合適的，並把你會怎麼回覆客戶寫在 done 後面。',
     as: 'view',

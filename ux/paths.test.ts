@@ -1018,6 +1018,11 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByRole('heading', { name: '找到 2 筆' }).waitFor()
     p.answer = await p.page.locator('.ask-body ul').innerText()
   },
+  async 用問的要數字(p) {
+    await p.click('問問看'); await p.type('每個客戶的專案預算加起來各是多少'); await p.press('Enter')
+    await p.page.getByRole('heading', { name: '每個客戶的預算合計' }).waitFor()
+    p.answer = await p.page.locator('.ask-figure').innerText()
+  },
   async 問了沒有的條件(p) {
     await p.click('問問看'); await p.type('OLED 面板、支援觸控的螢幕'); await p.press('Enter')
     await p.page.getByRole('heading', { name: '符合其他條件的有 1 筆' }).waitFor()
@@ -1233,6 +1238,27 @@ for (const as of ['view', 'edit', undefined] as const) {
     })
   }
 }
+
+test('問問看：比較兩邊、看是哪幾筆算出來的、一個數字、說明沒有拿來查的話', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '問問看' }).click()
+    const ask = async (text: string) => { await page.getByLabel('想問什麼').fill(text); await page.keyboard.press('Enter') }
+    await ask('產線看板和會員系統更新哪個預算比較高，差多少')
+    await page.getByRole('heading', { name: '「產線看板」比較高，差 160,000' }).waitFor()
+    await ask('主管在催，還沒完成的工作總共多少工時')
+    await page.getByRole('heading', { name: '93', exact: true }).waitFor()
+    await page.getByText('看是哪 6 筆算出來的').click()
+    await page.getByRole('heading', { name: '串接機台資料' }).waitFor()
+    await ask('哪個專案的工時最多')
+    await page.getByRole('heading', { name: '工時合計最多的專案' }).waitFor()
+    await page.getByRole('row', { name: '產線看板 62 3' }).waitFor()
+    // 手機上不能左右捲動。
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  } finally { await page.context().close(); await world.close() }
+})
 
 test('上色只標一格時換標籤的顏色，按錯可以復原；建好圖會說已經存好', { timeout: 30_000 }, async () => {
   const world = await newWorld()
