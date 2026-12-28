@@ -41,6 +41,8 @@ import { CheckAgainst, newFilter } from './Filters.tsx'
 import { isOccupied, useFresh } from './fresh.ts'
 import { go, linkTo, tableHref } from './place.ts'
 import { PrintDialog, PrintSheet, type PrintChoice } from './PrintSheet.tsx'
+import { canPart, PartDialog } from './PartDialog.tsx'
+import { looksJoined } from './parts.ts'
 import { canReplace, ReplaceDialog } from './ReplaceDialog.tsx'
 import { RulesDialog } from './RulesDialog.tsx'
 import { RecordPanel } from './RecordPanel.tsx'
@@ -88,7 +90,7 @@ type Next = { text: string; href: string } | { text: string; run: () => Promise<
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
+type Modal = { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
 export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
@@ -770,7 +772,11 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     addEventListener(CHANGED, load)
     return () => { live = false; removeEventListener(CHANGED, load) }
   }, [api, table.name, asked])
-  const gains = gainsOf(table, onInvite !== null, tables).filter(({ action: a }) => a.type !== 'only' || !config.filters.some((f) => f.field === a.field))
+  const joined = useMemo(() => (table.can.alter && table.can.update && table.primaryKey ? table.fields.filter(canPart) : []).flatMap((field): Gain[] => {
+    const parts = looksJoined(page?.rows.map((r) => String(r.values[field.name] ?? '')) ?? [])
+    return parts ? [{ text: `把「${field.name}」拆成「${parts[0]}」和「${parts[1]}」兩欄`, why: '一格寫了兩件事，拆開以後才能各自查、排序和對照別的名單。', field: field.name, action: { type: 'part', field } }] : []
+  }), [table, page])
+  const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].filter(({ action: a }) => a.type !== 'only' || !config.filters.some((f) => f.field === a.field))
   const gainsKey = `${db}/${table.name}`
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
   /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */
@@ -782,7 +788,8 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   }
   const gain = (action: GainAction) => {
     setNotice(null)
-    if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
+    if (action.type === 'part') setModal({ type: 'part', field: action.field })
+    else if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
     else if (action.type === 'group') { setSearch(''); change({ ...config, group: action.field, subgroup: undefined, folded: true }); setTool('group') }
     else if (action.type === 'only') { setSearch(''); change({ ...config, filters: [{ field: action.field, op: 'empty' }], sorts: [{ field: action.by, desc: false }] }); setLasting(true) }
@@ -1045,6 +1052,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
               gains={gains} onGain={(g) => gain(g.action)}
               onChangeAll={table.can.update && table.primaryKey && total > 0 && total <= MAX_CHANGES ? (field) => { everyRow().then((rows) => setModal({ type: 'bulk', rows, field })).catch(fail) } : null}
+              onPart={!only && table.can.update && table.can.alter && table.primaryKey ? (field) => setModal({ type: 'part', field }) : null}
               onReplace={!only && table.can.update && table.primaryKey ? (field) => setModal({ type: 'replace', field }) : null}
               onFilter={(f) => { change({ ...config, filters: [...config.filters.filter((x) => x.field !== f.name), newFilter(f)] }); setTool('filter') }}
               onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); setTool('group') }}
@@ -1211,6 +1219,17 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
         }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
       {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
+      {modal?.type === 'part' && <PartDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (rows, parts) => {
+        const from = modal.field.name, added = parts.filter((p) => p.name !== from)
+        for (const p of added) await api.addField(table.name, { name: p.name, kind: p.kind })
+        await history.apply({ update: rows.map((r, i) => ({ id: r.id!, values: Object.fromEntries(parts.map((p) => [p.name, p.values[i] ?? null])), expect: { [from]: r.values[from] ?? null } })) })
+        const names = ordered.map((f) => f.name)
+        await reload()
+        // 新的欄位放在原本那一欄旁邊，才看得出是從哪裡拆出來的。
+        arrange({ order: names.toSpliced(names.indexOf(from) + 1, 0, ...added.map((p) => p.name)) })
+        say(`「${from}」拆好了${added.length ? `，新的內容放在${added.map((p) => `「${p.name}」`).join('、')}` : ''}`)
+        refresh()
+      }} />}
       {modal?.type === 'replace' && <ReplaceDialog table={table} field={modal.field} dropped={modal.dropped} onClose={() => setModal(null)} onSave={async (field, rows, value, text, unused) => {
         await history.apply({ update: rows.map((r) => ({ id: r.id!, values: { [field.name]: value }, expect: { [field.name]: r.values[field.name] ?? null } })), ...(unused.length && { same: field.name }) })
         if (unused.length) {

@@ -165,7 +165,41 @@ const out = [3, 7, 8]
 const loans = [...Array.from({ length: 30 }, (_, i) => [rooms[(i * 3) % 10]!, crew[i]![1]!, day(9 + Math.floor(i / 10), 1 + (i % 10) * 2), day(9 + Math.floor(i / 10), 2 + (i % 10) * 2)]),
   ...out.map((r, n) => [rooms[r]!, turn[n]!, day(12, [3, 18, 24][n]!), ''])]
 
+/** 一格寫了姓名和工號，另一份名單只有工號。 */
+const joinedStaff = Array.from({ length: 32 }, (_, i) => { const name = `${'周郭許鄭謝洪邱曾'[i % 8]}${'明德佳玲承恩'[(i * 5) % 6]}${'華芳宏儀'[Math.floor(i / 8)]}`, code = `P${String(1101 + i * 3)}`; return { name, code, cell: i === 11 ? name : i % 5 === 3 ? `${name}(${code})` : i % 7 === 2 ? `${name} （${code}）` : `${name}（${code}）`, unit: units[(i * 3) % 5]! } })
+const shoes = [1, 4, 7, 11, 13, 19, 22, 26, 30]
+/** 合約續約：下個月到期的續一年，金額照規定調 3%。 */
+const pacts = Array.from({ length: 24 }, (_, i) => [`${['影印機租賃', '清潔服務', '網路專線', '保全服務', '軟體授權', '飲水機保養'][i % 6]}合約 ${i + 1}`, ours[i % 16]![1]!, day(1 + (i * 5) % 6, 5 + i, 2027), String(12000 + (i * 7300) % 90000)])
+const renewing = pacts.filter((d) => d[2]!.startsWith('2027/01'))
+
 export const HARDER: Task[] = [
+  {
+    id: '難題：姓名和工號寫在一起',
+    goal: `「領用名單」是前手留下來的，「人員」那一欄把姓名和工號寫在同一格，例如「${joinedStaff[0]!.cell}」。(1) 把姓名和工號分成兩欄，原本那一欄只留姓名。有一個人原本就沒寫工號，他的工號是 ${joinedStaff[11]!.code}，補上去。(2) 倉管給你一份已經領安全鞋的工號，已經複製好了（只有工號，一行一個），把這些人的「安全鞋」改成「已領」，其他人不要動。(3) 工號不能重複，以後重複要擋下來。做完在 done 後面寫：還有幾個人沒領安全鞋。`,
+    clipboard: shoes.map((i) => joinedStaff[i]!.code).join('\n'),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '領用名單', fields: ['人員', '單位', '安全鞋'], kinds: ['text', 'text', 'select'], rows: joinedStaff.map((p) => [p.cell, p.unit, '未領']) }) },
+    limit: 44,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select * from public."領用名單"`)
+      const wrong = joinedStaff.filter((p, i) => { const r = rows.find((x) => x['人員'] === p.name); return !r || !Object.values(r).includes(p.code) || r['安全鞋'] !== (shoes.includes(i) ? '已領' : '未領') })
+      const { rows: [u] } = await db.query<{ n: number }>(`select count(*)::int as n from pg_index x join pg_class c on c.oid = x.indrelid where c.relname = '領用名單' and x.indisunique and not x.indisprimary`)
+      return first(unless(rows.length === 32, `名單變成 ${rows.length} 筆`), unless(!wrong.length, `有 ${wrong.length} 人不對，例如 ${wrong.slice(0, 3).map((p) => p.name).join('、')}`), unless(u?.n, '工號重複還是擋不下來'), unless(says(s.answer, 32 - shoes.length), `還有 ${32 - shoes.length} 個人沒領`))
+    },
+  },
+  {
+    id: '難題：合約續約',
+    goal: `「合約清冊」有 ${pacts.length} 份合約。下個月（2027 年 1 月）到期的都談好要續約一年，金額一律調漲 3%。(1) 這幾份的到期日往後延一年、金額乘上 1.03，其他合約不要動。(2) 讓人看得出哪幾份是這次續約的。(3) 主管要一份這次續約的清單，下載成 Excel。(4) 以後合約到期前 60 天要提醒你。做完在 done 後面寫：續約了幾份，續約後的金額一共多少。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '合約清冊', fields: ['合約名稱', '廠商', '到期日', '金額'], kinds: ['text', 'text', 'date', 'number'], rows: pacts }) },
+    limit: 44,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string>>(`select *, "到期日"::text as due from public."合約清冊"`)
+      const wrong = pacts.filter((d) => { const r = rows.find((x) => x['合約名稱'] === d[0]), up = renewing.includes(d); return !r || r['due'] !== iso(up ? d[2]!.replace('2027', '2028') : d[2]!) || Math.abs(Number(r['金額']) - Number(d[3]) * (up ? 1.03 : 1)) > 1 })
+      const all = renewing.reduce((n, d) => n + Number(d[3]) * 1.03, 0)
+      const marked = rows.length > 0 && Object.keys(rows[0]!).filter((k) => !['id', 'due', '合約名稱', '廠商', '到期日', '金額'].includes(k)).some((k) => rows.filter((r) => r[k] !== null && (r[k] as unknown) !== false && r[k] !== '').length === renewing.length)
+      return first(unless(rows.length === pacts.length, `合約變成 ${rows.length} 份`), unless(!wrong.length, `有 ${wrong.length} 份不對，例如 ${wrong.slice(0, 3).map((d) => d[0]).join('、')}`), unless(marked, '看不出哪幾份是這次續約的'), unless(s.downloads.length, '沒有下載'), unless((await views(db)).some((v) => v.config.remind), '沒有設定提醒'),
+        unless(says(s.answer, renewing.length) && [Math.floor(all), Math.round(all), Math.ceil(all)].some((n) => says(s.answer, n)), `續約 ${renewing.length} 份，一共 ${all}`))
+    },
+  },
   {
     id: '難題：組織調整',
     goal: `公司組織調整，人事給你一份調整名單（姓名、新部門），已經複製好了，其他人不動。(1) 把「同仁名冊」的部門改成最新的。(2) 「設備清冊」也寫了每件設備保管人的部門，那是以前手打的，有幾筆本來就不對。讓設備清冊上的部門都和名冊一樣，而且以後名冊改了，這裡要自己跟著變，不用改兩次。(3) 存一個畫面，看得出每個部門各有幾件設備。做完在 done 後面寫：採購部和總務部現在各有幾件設備。`,
@@ -592,4 +626,4 @@ export const HARDER: Task[] = [
     },
   },
 ]
-export const HARDER_FACTS = { kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }

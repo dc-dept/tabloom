@@ -4005,3 +4005,27 @@ test('改成用挑的時，自己填的同名欄位可以一次換成帶出來�
     await world.close()
   }
 })
+
+test('一格寫了姓名和工號，拆成兩欄；拆不開的先列出來，也能復原', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '領用', fields: ['人員', '單位'], kinds: ['text', 'text'], rows: [['王小明（A101）', '總務'], ['李小華(A102)', '業務'], ['陳小美 （A103）', '業務'], ['林大同', '總務'], ['張三（A105）', '總務'], ['吳四（A106）', '總務']] })
+  const page = await world.open(browser)
+  const cells = async () => (await world.pool.query(`select * from public."領用" order by id`)).rows
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('領用', { exact: true }).click()
+    await page.getByRole('button', { name: '把「人員」拆成「王小明」和「A101」兩欄' }).click()
+    await page.getByText('有 1 筆拆不開，會整個留在第一段：「林大同」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-part.png` })
+    await page.getByRole('button', { name: '拆開 5 筆' }).click()
+    await page.getByText('「人員」拆好了，新的內容放在「工號」').waitFor()
+    expect((await cells()).map((r) => [r.人員, r.工號])).toEqual([['王小明', 'A101'], ['李小華', 'A102'], ['陳小美', 'A103'], ['林大同', null], ['張三', 'A105'], ['吳四', 'A106']])
+    await expect.poll(async () => (await page.getByRole('columnheader').allInnerTexts()).map((t) => t.replace(/[^一-龥]/g, '')).filter(Boolean).slice(0, 3)).toEqual(['人員', '工號', '單位'])
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-parted.png` })
+    await page.locator('.toast').getByText('復原').click()
+    await expect.poll(async () => (await cells())[0].人員).toBe('王小明（A101）')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

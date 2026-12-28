@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
-import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table } from '../../shared/types.ts'
+import { emptyConfig, canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
 import { clock, useApi } from './api.ts'
+import { saveSheet } from './files.ts'
+import { parseCsv } from '../../shared/csv.ts'
 import { nextColumns, periodOf, placeIn, spreadsOf } from '../../shared/spread.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver } from './amount.ts'
@@ -248,6 +250,10 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
     return (
       <Dialog title={`刪除欄位「${field!.name}」？`} onClose={onClose}>
         <p>{field!.cell ? `只是不再顯示這一欄，填好的內容仍然在「${field!.cell.table}」。` : field!.formula || field!.rollup ? '這個欄位是算出來的，刪除後可以再建立一個。' : '這個欄位裡的所有資料會一起刪除，無法復原。'}{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
+        {!isBorrowed(field!) && !field!.formula && <p><button type="button" className="link" onClick={() => {
+          const kept = [...new Set([table.primaryKey, table.labelField, field!.name].filter((n) => n !== null))].map((n) => table.fields.find((f) => f.name === n)!)
+          api.exportCsv(table.name, emptyConfig(), '', kept.map((f) => f.name)).then(async (csv) => { saveSheet(`${table.name} - ${field!.name}（刪除前）`, kept.map((f) => f.kind), parseCsv(await csv.text())) }, (e: Error) => setError(e.message))
+        }}>先下載這一欄的內容留著</button></p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button onClick={() => (remove ? onClose() : setDeleting(false))}>取消</button>

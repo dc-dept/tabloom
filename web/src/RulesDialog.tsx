@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { canBePeriod, canBeResource, canBeUnique, OPS, ruleText, type Field, type NewRule, type Row, type RuleCheck, type Table } from '../../shared/types.ts'
+import { emptyConfig, canBePeriod, canBeResource, canBeUnique, OPS, ruleText, type Field, type NewRule, type Row, type RuleCheck, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
@@ -57,7 +57,14 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
   const checked = check?.key === key ? check : null
   const wrong = checked?.result ? checked.result.total + checked.result.reversed.total : 0
 
-  const { error, busy, run } = useAction(async (action: () => Promise<unknown>, message: string) => { await action(); await onDone(message) }, onClose)
+  const { error, busy, run } = useAction(async (action: () => Promise<unknown>, message: string, more?: () => Promise<string>) => { await action(); await onDone(message + (more ? await more().catch(() => '') : '')) }, onClose)
+
+  /** 用他自己的一筆說明現在會擋下什麼，不必試著登記一次。 */
+  const example = async (r: NewRule) => {
+    if (r.kind !== 'overlap' || !r.open || !r.resource) return ''
+    const { rows } = await api.query(table.name, { ...emptyConfig(), filters: [{ field: r.end, op: 'empty' }, { field: r.resource, op: 'notEmpty' }, { field: r.start, op: 'notEmpty' }], sorts: [{ field: r.start, desc: true }], search: '', limit: 1, offset: 0 })
+    return rows[0] ? `。例如「${display(table.fields.find((f) => f.name === r.resource)!, rows[0])}」還沒填「${r.end}」，現在就不能再登記` : ''
+  }
 
   return (
     <Dialog use="rule" title="避免重複或撞期" onClose={onClose}>
@@ -72,7 +79,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
           ))}
         </ul>
       )}
-      <form onSubmit={(e) => { e.preventDefault(); if (rule) run(() => api.addRule(table.name, rule), `已開始檢查：${ruleText(rule)}，以後這樣登記會被擋下`) }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (rule) run(() => api.addRule(table.name, rule), `已開始檢查：${ruleText(rule)}，以後這樣登記會被擋下`, () => example(rule)) }}>
         <fieldset className="rule-kinds">
           <legend>{table.rules.length ? '再加一條，要擋下什麼？' : '要擋下什麼？'}</legend>
           <label className="toggle"><input type="radio" name="kind" checked={kind === 'unique'} onChange={() => setKind('unique')} />
