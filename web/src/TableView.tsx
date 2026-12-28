@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { fillYears } from '../../shared/match.ts'
+import { fillIn } from '../../shared/match.ts'
 import { MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined, UNIT_WORD } from './Advice.tsx'
 import { ViewTabs } from './ViewTabs.tsx'
@@ -7,6 +7,7 @@ import { CHANGED, clock, useApi, saving, account } from './api.ts'
 import { findGone, goneText, type Gone } from './gone.ts'
 import { useAiChanged, waitingText } from './ai.ts'
 import { mergeText } from './MergeList.tsx'
+import { columnOf } from './samples.ts'
 import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
@@ -534,7 +535,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     if (!columns.length || !rows.length) return setError('這裡不能貼上，請選擇可以修改的欄位。')
     if (rows.length > 1000) return setError(`一次最多貼上 1,000 列，這裡有 ${rows.length.toLocaleString()} 列。請改用「匯入 Excel 或 CSV」。`)
     const ids = page!.rows.slice(r, r + rows.length).map((x) => x.id!)
-    const { rows: written, notes: dated } = fillYears(rows.map((x) => columns.map(({ i }) => x[i] ?? '')), columns.map(({ f }) => f))
+    const { rows: written, notes: dated } = fillIn(rows.map((x) => columns.map(({ i }) => x[i] ?? '')), columns.map(({ f }) => ({ name: f.name, kind: f.kind, old: columnOf(page!.rows, f.name) })))
     api.paste(table.name, columns.map(({ f }) => f.name), ids, written).then((result) => {
       history.record(result.undo)
       const added = result.undo?.remove?.length ?? 0

@@ -1,0 +1,51 @@
+import { expect, test } from 'vitest'
+import { addZeros, unlike } from '../shared/identity.ts'
+import { fillIn, planRow, similarFinder } from '../shared/match.ts'
+import type { CompareRow, Field } from '../shared/types.ts'
+
+const field = (name: string, kind = 'text') => ({ name, kind }) as Field
+const check = (names: string[], key: string, label: string, old: (string | null)[], now: (string | null)[]) =>
+  unlike(names.map((n) => field(n)), [key], label, (f) => old[names.indexOf(f)], (i) => now[i])
+
+test('同名但其他都不同，可能是另一個人；只改一項是更新', () => {
+  const people = ['姓名', '手機', 'Email', '部門']
+  const ming = ['王小明', '0912-345-678', 'ming@example.com', '總務']
+  expect(check(people, '姓名', '姓名', ming, ['王小明', '0933 111 222', 'wang@example.com', '人資'])).toEqual(['手機', 'Email'])
+  expect(check(people, '姓名', '姓名', ming, ['王小明', '0933111222', 'MING@example.com', '人資'])).toEqual([])
+  expect(check(people, '姓名', '姓名', ming, ['王小明', '+886 912 345 678', 'wang@example.com', ''])).toEqual([])
+  expect(check(people, '姓名', '姓名', ming, ['王小明', '0933111222', '', '人資'])).toEqual([])
+  expect(check(['姓名', '生日'], '姓名', '姓名', ['王小明', '1990-01-05'], ['王小明', '1985-03-02'])).toEqual(['生日'])
+  expect(check(['姓名', '生日', '手機', 'Email'], '姓名', '姓名', ['王小明', '1990-01-05', '0912345678', 'a@x.tw'], ['王小明', '1990-01-05', '0933111222', 'b@x.tw'])).toEqual([])
+})
+
+test('編號一樣、名稱連一個字都不同，先問', () => {
+  const things = ['編號', '名稱', '電話']
+  expect(check(things, '編號', '名稱', ['001', '王小明', '1'], ['001', '李大華', '2'])).toEqual(['名稱'])
+  expect(check(things, '編號', '名稱', ['001', '王小明', '1'], ['001', '王曉明', '2'])).toEqual([])
+  expect(check(things, '編號', '名稱', ['001', '王小明', '1'], ['001', 'Ming Wang', '2'])).toEqual([])
+  expect(check(things, '編號', '名稱', ['001', '王小明', '1'], ['001', '', '2'])).toEqual([])
+})
+
+test('要先問的那一筆，選了才會更新', () => {
+  const fields = [field('編號'), field('名稱')]
+  const row = (name: string): CompareRow => ({ values: ['001', name], bad: [], fresh: [], exact: true, repeats: null, matches: [{ id: '7', values: { 編號: '001', 名稱: '王小明' }, labels: {} }] })
+  const plan = (name: string, choice?: Parameters<typeof planRow>[3]) => planRow(row(name), fields, ['編號'], choice, () => false, '名稱')
+  expect(plan('李大華')).toMatchObject({ state: 'ask', target: null, unlike: ['名稱'] })
+  expect(plan('李大華', { update: '7' })).toMatchObject({ state: 'update', changes: [1] })
+  expect(plan('王大明')).toMatchObject({ state: 'update', changes: [1] })
+})
+
+test('Excel 去掉的 0 照表裡的長度補回來', () => {
+  const old = ['00123', '00456', '10789']
+  expect(addZeros(['123', '10789', ''], old)).toEqual({ cells: ['00123', '10789', ''], count: 1, example: ['123', '00123'] })
+  // 沒有少、長短本來就不同、混著別的編號，都不動。
+  expect(addZeros(['00123'], old)).toBeNull()
+  expect(addZeros(['123'], ['123', '4567', '012'])).toBeNull()
+  expect(addZeros(['123', 'A12'], old)).toBeNull()
+  expect(addZeros(['123', '123456'], old)).toBeNull()
+  expect(addZeros(['123'], ['12345', '45678', '78901'])).toBeNull()
+  const { rows, notes } = fillIn([['123', '5']], [{ name: '工號', kind: 'text', old }, { name: '數量', kind: 'number', old }])
+  expect(rows).toEqual([['00123', '5']])
+  expect(notes[0]!.text).toContain('「工號」有 1 格少了前面的 0')
+  expect(similarFinder([{ text: 'A-001', item: 1 }])('A1')).toEqual([1])
+})

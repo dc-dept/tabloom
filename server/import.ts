@@ -1,10 +1,12 @@
 import type pg from 'pg'
+import { unlike } from '../shared/identity.ts'
+import { similarFinder } from '../shared/match.ts'
 import { normalizeCell, splitCell } from '../shared/csv.ts'
 import { canAddName, canMatch, MAX_CHANGES, sortIds, splitMulti, type AddedNames, type EditableKind, type Field, type ImportResult, type NewNames, type Table } from '../shared/types.ts'
 import { wholePercent } from '../shared/values.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
-import { quote } from './db.ts'
+import { quote, type Db } from './db.ts'
 import type { Entry } from './history.ts'
 import { UserError } from './errors.ts'
 import { labelOf, oddValue, valueExpr, saveCells, getRows } from './rows.ts'
@@ -162,8 +164,14 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const changed = [...found].filter(([, m]) => m.changed.some(Boolean))
   if (changed.length > MAX_CHANGES) throw new UserError(`有 ${changed.length.toLocaleString()} 筆要更新，一次最多 ${MAX_CHANGES.toLocaleString()} 筆，請把檔案分成幾份。`)
   // 先讀原本的內容，讓人在更新前看到哪裡不一樣。
-  const shown = check ? changed.slice(0, MAX_SHOWN) : []
-  const before = new Map((shown.length ? await getRows(tx, cat, table, shown.map(([, m]) => m.id)) : []).map((r) => [r.id, r]))
+  const before = new Map((check && changed.length ? await getRows(tx, cat, table, changed.map(([, m]) => m.id)) : []).map((r) => [r.id, r]))
+  const doubts = changed.flatMap(([at, m]) => {
+    const row = before.get(m.id)
+    const apart = row ? unlike(fields, [match], table.labelField, (f) => row.values[f], (c) => columns[c]![at]) : []
+    return apart.length ? [{ at, fields: apart }] : []
+  })
+  const doubted = new Set(doubts.map((d) => d.at))
+  const shown = check ? changed.toSorted(([a], [b]) => Number(doubted.has(b)) - Number(doubted.has(a))).slice(0, MAX_SHOWN) : []
   const changes = shown.flatMap(([at, m]) => (before.has(m.id) ? { at, row: before.get(m.id)!, fields: names.filter((_, c) => m.changed[c]) } : []))
   const touched = names.flatMap((field, c) => { const count = changed.filter(([, m]) => m.changed[c]).length; return count ? { field, count } : [] })
   const updated = await updateRows(tx, cat, table, changed.map(([i, m]) => ({
@@ -173,12 +181,51 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
       return m.changed[c] ? [[f.name, f.kind === 'checkbox' ? v === 'true' : v]] : []
     })),
   })), log)
+  const alike = check ? await findAlike(tx, cat, table, fields[names.indexOf(match)]!, fresh.map((at) => ({ at, text: columns[names.indexOf(match)]![at] ?? '' })), columns[names.indexOf(match)]!) : []
+  const label = names.indexOf(table.labelField ?? '')
+  if (check && label >= 0 && names[label] !== match) {
+    const known = new Set(alike.map((a) => a.at))
+    alike.push(...await findNamed(tx, cat, table, fresh.filter((at) => !known.has(at)).map((at) => ({ at, text: columns[label]![at] ?? '' })), [...found.values()].map((m) => m.id), 1))
+  }
   const added = await insertAll(tx, cat, table, fields, columns, fresh)
   return {
     ...result, blanked: bad(fresh),
-    merge: { added: fresh.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others, touched, ...(check && { changes, fresh: fresh.slice(0, MAX_SHOWN) }) },
+    merge: { added: fresh.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others, touched, ...(check && { changes, fresh: [...new Set([...alike.map((a) => a.at), ...fresh])].slice(0, MAX_SHOWN), ...(doubts.length && { doubts }), ...(alike.length && { alike }) }) },
     undo: added && { update: updated.undo, remove: added },
   }
+}
+
+/** 找很像的名稱要讀出整欄，太大的表就不找。 */
+export const SIMILAR_LIMIT = 20_000
+
+/** 這一欄幾乎每筆都不同；訂單裡的客戶就不是。 */
+export async function isDistinct(tx: Db, cat: Catalog, table: Table, f: Field, least = 0.9) {
+  const { rows: [t] } = await tx.query<{ n: number; d: number }>(
+    `select count(v)::int as n, count(distinct v)::int as d from (select nullif(lower(btrim(${quote(f.name)}::text)), '') as v from ${cat.ref(table)} limit ${SIMILAR_LIMIT}) x`)
+  return t!.n > 0 && t!.d >= t!.n * least
+}
+
+/** 編號對不到，但表裡有同名的：多半是換了編號的同一筆，或同名的另一筆。 */
+export async function findNamed(tx: Db, cat: Catalog, table: Table, given: { at: number; text: string }[], taken: string[], most: number): Promise<{ at: number; ids: string[]; name: string }[]> {
+  const f = table.fields.find((x) => x.name === table.labelField)
+  if (f?.kind !== 'text' || !table.primaryKey || !given.length || !await isDistinct(tx, cat, table, f)) return []
+  const { rows } = await tx.query<{ at: number; ids: string[]; name: string }>(
+    `select u.at, (array_agg(r.${quote(table.primaryKey)}::text order by r.${quote(table.primaryKey)}))[1:${most}] as ids, min(r.${quote(f.name)}) as name
+       from unnest($1::int[], $2::text[]) as u(at, k) join ${cat.ref(table)} r on btrim(u.k) <> '' and ${sameKey(f, `r.${quote(f.name)}`, 'u.k')}
+      where r.${quote(table.primaryKey)}::text <> all($3) group by u.at order by u.at`,
+    [given.map((g) => g.at), given.map((g) => g.text), taken])
+  return rows
+}
+
+/** 要新增的裡面，寫法和表裡的只差一點的：A-001 和 A001、多一個「公司」。 */
+async function findAlike(tx: pg.PoolClient, cat: Catalog, table: Table, f: Field, given: { at: number; text: string }[], all: Cells[number]) {
+  if (f.kind !== 'text' || !given.length) return []
+  const { rows } = await tx.query<{ text: string }>(`select ${quote(f.name)} as text from ${cat.ref(table)} where ${quote(f.name)} <> '' limit ${SIMILAR_LIMIT + 1}`)
+  if (rows.length > SIMILAR_LIMIT) return []
+  // 檔案裡自己有寫的那幾筆，已經各自對到了。
+  const own = new Set(all.flatMap((v) => (v ? [v.trim().toLowerCase()] : [])))
+  const similar = similarFinder(rows.filter(({ text }) => !own.has(text.trim().toLowerCase())).map(({ text }) => ({ text, item: text })))
+  return given.flatMap(({ at, text }) => similar(text).slice(0, 1).map((name) => ({ at, name })))
 }
 
 /** 一句寫入全部，任何一筆不符合限制就全部不寫。回傳新增的編號；太多而不能一次復原時是 null。 */
@@ -247,7 +294,7 @@ async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fields: F
 /** 通常不會重複、可以代表一筆資料的欄位名稱。 */
 export const KEY_NAME = /編號|代號|工號|料號|統編|帳號|email|信箱/i
 
-/** 半數以上已經在表格裡時，多半是同一份檔案的新版本。 */
+/** 已經在表格裡的有幾筆。半數以上時，多半是同一份檔案的新版本。 */
 async function findExisting(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells) {
   const usable = fields.filter(canMatch)
   const unique = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length === 1 ? r.fields : []))
@@ -257,7 +304,11 @@ async function findExisting(tx: pg.PoolClient, cat: Catalog, table: Table, field
   const { rows: [r] } = await tx.query<{ n: string }>(
     `select count(*) as n from unnest($1::text[]) as u(k) where k <> '' and exists (select from ${cat.ref(table)} r where ${sameKey(f, `r.${quote(f.name)}`, 'u.k')})`, [cells])
   const count = Number(r!.n)
-  return count * 2 >= cells.length ? { field: f.name, count } : null
+  if (count * 2 >= cells.length) return { field: f.name, count }
+  // 只有幾筆重複時，要這一欄本來就幾乎不重複才算：訂單裡的客戶本來就會一再出現。
+  const keys = cells.map((v) => v.trim().toLowerCase()).filter(Boolean)
+  if (!count || new Set(keys).size < keys.length) return null
+  return await isDistinct(tx, cat, table, f) ? { field: f.name, count } : null
 }
 
 /** reload 重新讀取交易裡剛建立的表格。 */

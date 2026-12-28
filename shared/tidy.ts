@@ -1,6 +1,6 @@
 // 從雜亂的工作表裡找出那一份清單：欄位名稱在哪裡、哪些列不是資料、合併的格子怎麼補。
 // 原則：放不進清單的內容，一定寫進 notes 讓人看到；猜的事情都可以改回來（keep）。
-import { addYears, DATED, yearIn, yearNote } from './years.ts'
+import { addYears, DATED, yearIn, yearNote, isPast } from './years.ts'
 import { CODE_NAME, guessKind, normalizeCell } from './csv.ts'
 import type { EditableKind } from './types.ts'
 import { dayComesFirst, isNothing, readDate, readNumber, yearLast } from './values.ts'
@@ -1879,7 +1879,7 @@ export function tidyValues({ header, rows }: Pick<Tidy, 'header' | 'rows'>, { ke
     if (settled.note) notes.push(settled.note)
     const fixed = restoreZeros(h, settled.cells)
     if (fixed !== settled.cells) notes.push({ text: `「${h}」開頭的 0 在 Excel 裡不見了，已經補回來。` })
-    const dated = keep.includes('year') ? null : addYears(fixed, { today, year: yearIn(about), others })
+    const dated = keep.includes('year') ? null : addYears(fixed, { today, year: yearIn(about), others, past: isPast(h) })
     if (!dated || !(DATED.test(h) || /^(欄位 \d+)?$/.test(h) && (dated.weekdays || fixed.some((c) => c.includes('月'))))) return fixed
     notes.push({ text: yearNote(h || `第 ${i + 1} 欄`, dated), guess: 'year', undo: '不要加年份' })
     return dated.cells

@@ -3,7 +3,7 @@ import { isBorrowed, type CellValue, type CompareResult, type CompareRow, type F
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { convert, findNewNames, isText, KEY_NAME, sameKey } from './import.ts'
+import { convert, findNamed, findNewNames, isText, KEY_NAME, sameKey, SIMILAR_LIMIT } from './import.ts'
 import { getRows, textExpr } from './rows.ts'
 import type pg from 'pg'
 
@@ -11,8 +11,6 @@ import type pg from 'pg'
 const SAMPLE = 5000
 /** 看內容的樣子，幾十筆就夠。 */
 const LOOK = 40
-/** 找很像的名稱要讀出整欄，太大的表只找完全相同的。 */
-const SIMILAR_LIMIT = 20_000
 const MATCHES = 5
 
 const fold = (s: string) => s.trim().toLowerCase()
@@ -152,6 +150,16 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
         const like = similar(String(raw[at[0]!]![i])).slice(0, MATCHES)
         if (like.length) { ids.set(i, like); rows[i]!.exact = false }
       }
+    }
+  }
+
+  // 用 Email 或編號對不到，表裡卻有同名的，也要問；直接新增會變成兩個王小明。
+  const label = req.fields.indexOf(table.labelField ?? '')
+  if (label >= 0 && !at.includes(label)) {
+    const left = rows.flatMap((r, i) => (!ids.has(i) && r.repeats === null ? [{ at: i, text: raw[label]![i] ?? '' }] : []))
+    for (const { at: i, ids: list } of await findNamed(tx, cat, table, left, [...ids.values()].flat(), MATCHES)) {
+      ids.set(i, list)
+      Object.assign(rows[i]!, { exact: false, named: true })
     }
   }
 
