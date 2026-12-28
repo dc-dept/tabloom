@@ -79,15 +79,35 @@ const DATE = /^\d{4}[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])$/
 const DATE_TIME = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?$/
 const BOOLEAN = /^(true|false|yes|no|是|否)$/i
 
+/** Excel 算不出來的公式；判斷類型時不看，匯入前的檢查會列出來。 */
+const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!)$/
+
 /** 所有值都符合才採用；0912 這類開頭是 0 的編號保留為文字。 */
 export function guessKind(values: string[]): EditableKind {
-  const filled = values.map((v) => v.trim()).filter(Boolean)
+  const filled = values.map((v) => v.trim()).filter((v) => v && !FORMULA_ERROR.test(v))
   const all = (pattern: RegExp) => filled.length > 0 && filled.every((v) => pattern.test(v))
   if (all(NUMBER)) return 'number'
   if (all(DATE)) return 'date'
-  if (all(DATE_TIME)) return 'datetime'
+  if (filled.length > 0 && filled.every((v) => DATE_TIME.test(v) || DATE.test(v))) return 'datetime'
   if (all(BOOLEAN)) return 'checkbox'
   return filled.some((v) => v.includes('\n') || v.length > 100) ? 'longtext' : 'text'
+}
+
+const filledCells = (row: string[]) => row.filter((c) => c.trim() !== '').length
+
+/** 欄位名稱在第幾列：略過上面的標題與說明，它們通常只填了一兩格。 */
+export function guessHeader(rows: string[][]) {
+  const top = rows.slice(0, 10).map(filledCells)
+  return Math.max(0, top.findIndex((n) => n > Math.max(...top) / 2))
+}
+
+/** 分成欄位名稱與資料；每一列補到一樣長，去掉整欄空白的欄位。 */
+export function splitHeader(all: string[][], at: number) {
+  const [header = [], ...rows] = all.slice(at)
+  const used = new Set<number>()
+  for (const r of [header, ...rows]) r.forEach((c, i) => { if (c.trim() !== '') used.add(i) })
+  const columns = [...used].sort((a, b) => a - b)
+  return { header: columns.map((c, i) => header[c]?.trim() || `欄位 ${i + 1}`), rows: rows.map((r) => columns.map((c) => r[c] ?? '')) }
 }
 
 /** 補上空白的欄位名稱，並避開重複與系統使用的 id。 */

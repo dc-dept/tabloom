@@ -101,7 +101,7 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
             ))}
           </ul>
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
-          {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 從 CSV 建立</button>}
+          {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
           <div className="account">
             <span className="ellipsis hint" title={me.email}>{me.email}</span>
             {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
@@ -131,7 +131,7 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
                   <h1>建立第一張表格</h1>
                   <p>每張表格都是 PostgreSQL 裡真正的資料表，其他工具也能直接使用。</p>
                   <button className="primary" onClick={() => setModal('newTable')}>新增表格</button>
-                  <button className="link" onClick={() => setModal('import')}>或從 CSV 檔案建立</button>
+                  <button className="link" onClick={() => setModal('import')}>或匯入 Excel、CSV 檔</button>
                 </>
               ) : (
                 <>

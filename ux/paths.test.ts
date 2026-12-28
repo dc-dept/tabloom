@@ -19,12 +19,19 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.press('Space')
   },
   async 匯入檔案(p) {
-    await p.click('＋ 從 CSV 建立')
+    await p.click('＋ 匯入 Excel 或 CSV')
     await p.upload('通訊錄.csv', TASKS.find((t) => t.id === '匯入檔案')!.files!['通訊錄.csv']!)
-    await p.click('下一步')
     await p.click('檢查')
     await p.click('匯入 5 筆')
     await p.page.getByRole('heading', { name: '通訊錄' }).waitFor()
+  },
+  async '匯入 Excel'(p) {
+    await p.click('＋ 匯入 Excel 或 CSV')
+    await p.upload('設備管理.xlsx', TASKS.find((t) => t.id === '匯入 Excel')!.files!['設備管理.xlsx']!)
+    await p.choose('這個檔案有 3 張工作表', '借用紀錄')
+    await p.click('檢查')
+    await p.click('匯入 4 筆')
+    await p.page.getByRole('heading', { name: '借用紀錄' }).waitFor()
   },
   async 固定清單(p) {
     await p.click(p.page.locator('.sidebar').getByText('工作', { exact: true }))
