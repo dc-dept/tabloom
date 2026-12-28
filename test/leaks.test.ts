@@ -231,6 +231,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/ai-changes': () => [[[]], [['?after=0']]],
   'GET /api/databases/:db/ai-changes/:id': () => [[[at.waiting!]]],
   'POST /api/databases/:db/ai-changes/:id/accept': () => [[[at.waiting!]]],
+  'POST /api/databases/:db/ai-changes/:id/retarget': () => ['1', '2', '3', '4', '5'].map((to): Attempt => [[at.waiting!], { row: 0, to }]),
   'POST /api/databases/:db/ai-changes/:id/refuse': () => [[[at.waiting!]]],
   'POST /api/databases/:db/ai-changes/:id/undo': () => [[[at.waiting!]]],
   'POST /api/databases/:db/members/:user/limits/:table/preview': () => each(people(), (p) => each(TABLES, (t) => [[[p, t], limitBody]])),

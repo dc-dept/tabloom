@@ -320,12 +320,21 @@ test('抄下原文時，數字與日期對不上就請 AI 改正或說明；本�
 })
 
 test('原文說的是別筆時請本人看', async () => {
-  await ok('POST', at('import'), { name: '料件', fields: ['料號', '品名', '單價'], kinds: ['text', 'text', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [['R-101', '墊片', '45'], ['R-102', '墊片', '45']] })
+  await ok('POST', at('import'), { name: '料件', fields: ['料號', '品名', '單價'], kinds: ['text', 'text', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [['R-101', '墊片', '45'], ['R-102', '墊片', '45'], ['R-103', '把手', '60']] })
   const token = await newKey('owner', { tables: ['料件'] })
   const rows = await all('料件')
   const send = async (code: string) => (await v1(token, 'PATCH', '/tables/料件/rows', { rows: [{ id: rows.find((r) => r.values.料號 === code)!.id, ...row({ 單價: '48' }), source: 'R-101 墊片，單價調為 48 元' }] })).body
   expect((await send('R-101')).state).toBe('done')
   expect((await ok<KeyPreview>('GET', at('ai-changes', new URL((await send('R-102')).link).hash.split('ai=')[1]!))).rows).toMatchObject([{ code: 'R-102', check: '原文說的是 R-101，這一筆是 R-102' }])
+  // 本人換成對的那一筆，內容跟著改到那一筆。
+  const [waiting] = (await mine('owner')).changes, id = (code: string) => rows.find((r) => r.values.料號 === code)!.id!
+  const swap = async (to: string, who = 'owner') => (await as(who, 'POST', at('ai-changes', waiting!.id, 'retarget'), { row: 0, to })).status
+  expect([await swap('999999'), await swap('x'), await swap(id('R-101'), 'editor')]).toEqual([404, expect.any(Number), 404])
+  expect(await swap(id('R-103'))).toBe(200)
+  expect((await ok<KeyPreview>('GET', at('ai-changes', waiting!.id))).rows).toMatchObject([{ code: 'R-103', stale: false, edits: [{ field: '單價', before: '60', after: '48' }] }])
+  await ok('POST', at('ai-changes', waiting!.id, 'accept'), {})
+  expect((await all('料件')).map((r) => r.values.單價)).toEqual(['48', '45', '48'])
+  expect(await swap(id('R-102'))).toBe(409)
 })
 
 test('確認時列出改前改後；送來之後別人改過的會跳過，沒做成的可以再試', async () => {

@@ -209,6 +209,13 @@ export class MemberKeys {
     if (!rowCount) throw new UserError('這次的修改已經處理過了。', 409)
   }
 
+  /** 還沒決定時換掉內容；已經同意或退回的不能再改。 */
+  async revise({ database, user }: Owner, id: string, items: Item[]) {
+    const { rowCount } = await this.#db.query(`update tabloom.key_changes set payload = $4 where id = $3 and database_id = $1 and user_id = $2 and state = 'waiting'`,
+      [database, user, id, this.#seal({ items }, { database, user })])
+    if (!rowCount) throw new UserError('這次的修改已經處理過了。', 409)
+  }
+
   /** 沒有做成時放回原本的狀態與內容。 */
   async putBack(owner: Owner, id: string, state: 'waiting' | 'done', payload: Payload) {
     await this.#db.query(`update tabloom.key_changes set state = $2, confirmed = confirmed and $2 = 'done', payload = $3 where id = $1`, [id, state, this.#seal(payload, owner)])

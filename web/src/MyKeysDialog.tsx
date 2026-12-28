@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
-import { FREE_ROWS, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type Database, type KeyChange, type KeyPreview, type KeySettings, type MemberKey, type Table } from '../../shared/types.ts'
+import { FREE_ROWS, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, isBorrowed, type Row, type Database, type KeyChange, type KeyPreview, type KeySettings, type MemberKey, type Table } from '../../shared/types.ts'
 import { TablePicker, Token } from './AccountsDialog.tsx'
 import { account, useApi } from './api.ts'
 import { RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { textOf } from './RowHistory.tsx'
+import { CODE_NAME } from '../../shared/csv.ts'
 import { Dialog, isComposing } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -148,6 +149,30 @@ function Editable({ field, edit, typed, onType }: { field: Field; edit: FieldEdi
   )
 }
 
+/** 換成表裡的另一筆；同名的很多，所以連代號一起列出來。 */
+function OtherRow({ table, onPick, onCancel }: { table: Table; onPick: (id: string) => void; onCancel: () => void }) {
+  const api = useApi()
+  const [search, setSearch] = useState('')
+  const [found, setFound] = useState<Row[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const abort = new AbortController()
+    const timer = setTimeout(() => api.query(table.name, { match: 'all', filters: [], sorts: [], search: search.trim(), limit: 6, offset: 0 }, abort.signal).then((p) => { setFound(p.rows); setError('') }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) }), search ? 150 : 0)
+    return () => { clearTimeout(timer); abort.abort() }
+  }, [api, table.name, search])
+  const code = table.fields.find((f) => f.name !== table.labelField && f.kind === 'text' && !isBorrowed(f) && CODE_NAME.test(f.name))
+  const label = table.fields.find((f) => f.name === table.labelField)
+  return (
+    <div className="other-row" onKeyDown={(e) => { if (!isComposing(e) && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel() } }}>
+      <input autoFocus type="search" aria-label="搜尋要換成哪一筆" placeholder={`搜尋${[code?.name, label?.name].filter(Boolean).join('或') || '內容'}`} value={search} onChange={(e) => setSearch(e.target.value)} />
+      {error && <p className="error" role="alert">{error}</p>}
+      {found?.map((r) => <button type="button" key={r.id} className="link" onClick={() => onPick(r.id!)}>{(label && (r.labels[label.name] ?? r.values[label.name])) || `#${r.id}`} {code && <span className="code">{r.values[code.name]}</span>}</button>)}
+      {found && !found.length && <p className="hint">找不到，換個字試試。</p>}
+      <button type="button" className="link" onClick={onCancel}>不換了</button>
+    </div>
+  )
+}
+
 /** 在原文裡標出 AI 用了哪個數字或日期，抄錯時一眼就看得到。 */
 function Quote({ text, edits, fields }: { text: string; edits: FieldEdit[]; fields: Field[] }) {
   const used = new Set(edits.flatMap(({ field, after }) => {
@@ -171,6 +196,17 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
   // 有疑問的先不勾，一筆一筆看過才寫入。
   useEffect(() => { api.aiChange(id).then((p) => { setShown(p); setPicked(new Set(p.rows.flatMap((r, i) => (r.stale || reasons(r).length ? [] : [i])))) }, (e: Error) => setError(e.message)) }, [api, id])
   const table = tables.find((t) => t.name === shown?.change.table)
+  const [swapping, setSwapping] = useState<number | null>(null)
+  /** 換好之後不再是「要你決定」，但留在原來的位置。 */
+  const [first, setFirst] = useState<ReadonlySet<number>>(new Set())
+  const swap = async (row: number, to: string) => {
+    setError('')
+    try {
+      await api.retargetAiChange(id, row, to)
+      setFirst((now) => new Set(now).add(row))
+      setShown(await api.aiChange(id)); setPicked((now) => new Set(now).add(row)); setSwapping(null)
+    } catch (e) { setError((e as Error).message) }
+  }
   const accept = useAction(async () => {
     const skip = shown!.rows.flatMap((r, i) => (picked.has(i) || r.stale ? [] : [i]))
     const edit = Object.entries(typed).filter(([i]) => picked.has(Number(i))).map(([i, cells]) => ({ row: Number(i), values: Object.fromEntries(Object.entries(cells).map(([n, t]) => [n, t.value])) }))
@@ -185,14 +221,14 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
   const stale = rows.filter((r) => r.stale).length, open = rows.map((_, i) => i).filter((i) => !rows[i]!.stale)
   const asked = open.filter((i) => reasons(rows[i]!).length)
   // 要決定的排在最前面，不必往下找。
-  const order = [...asked, ...rows.map((_, i) => i).filter((i) => !asked.includes(i))]
+  const top = (i: number) => asked.includes(i) || first.has(i), order = [...rows.keys()].sort((a, b) => Number(top(b)) - Number(top(a)))
   const cols = fields.map((n) => table.fields.find((f) => f.name === n)!).filter(Boolean)
   const toggle = (i: number) => { const next = new Set(picked); if (!next.delete(i)) next.add(i); setPicked(next) }
   const verb = adding ? '新增' : '修改'
   return (
     <Dialog title={`「${change.key}」想在「${table.name}」${verb} ${rows.length} 筆`} onClose={onClose} wide>
       <p className="hint">{when.format(new Date(change.at))} 送來的，還沒有寫入。只有勾起來的會{verb}，{adding ? '' : '劃掉的是現在的內容，'}點一下內容就能改。{rows.some((r) => r.source) ? '每一筆都請和下面的原文對一次，AI 用到的數字有標出來。' : asked.length < open.length && '沒有特別標出來的也請看過，它可能抄錯。'}{rows.length > 5 && `往下捲可以看到全部 ${rows.length} 筆。`}</p>
-      {asked.length > 0 && <p className="notice warn"><strong>有 {asked.length} 筆要你決定</strong>，排在最上面，先沒有勾。對的勾起來，內容不對的點一下就能改，整筆都不對就不要勾。</p>}
+      {asked.length > 0 && <p className="notice warn"><strong>有 {asked.length} 筆要你決定</strong>，排在最上面，先沒有勾。對的勾起來，內容不對的點一下就能改，認錯了就按「換一筆」，不要的就不要勾。</p>}
       {stale > 0 && <p className="notice">有 {stale} 筆在它送來之後又被改過，會跳過。</p>}
       <div className="ai-rows">
         <table>
@@ -202,18 +238,20 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
           </tr></thead>
           <tbody>
             {order.map((i) => {
-              const r = rows[i]!, why = r.stale ? [] : reasons(r), name = r.name ?? `第 ${i + 1} 筆`
+              const r = rows[i]!, why = r.stale ? [] : reasons(r), name = r.name ?? `第 ${i + 1} 筆`, below = why.length > 0 || !!r.source
+              const swapper = !adding && !r.stale && (swapping === i ? <OtherRow table={table} onPick={(to) => swap(i, to)} onCancel={() => setSwapping(null)} />
+                : <button type="button" className="link swap" title="AI 認錯了，換成對的那一筆" aria-label={`「${name}」換一筆`} onClick={() => setSwapping(i)}>換一筆</button>)
               return (
                 <Fragment key={i}>
-                  <tr data-more={why.length > 0 || !!r.source || undefined} data-stale={r.stale || undefined} data-asked={why.length > 0 || undefined}>
+                  <tr data-more={below || undefined} data-stale={r.stale || undefined} data-asked={why.length > 0 || undefined}>
                     <td className="choose"><input type="checkbox" aria-label={`${verb}${name}`} disabled={r.stale} checked={picked.has(i)} onChange={() => toggle(i)} /></td>
-                    {!adding && <th scope="row">{r.name} {r.code && <span className="code">{r.code}</span>}{r.stale && <span className="hint">會跳過</span>}</th>}
+                    {!adding && <th scope="row">{r.name} {r.code && <span className="code">{r.code}</span>}{!below && swapper}{r.stale && <span className="hint">會跳過</span>}</th>}
                     {cols.map((f) => {
                       const e = r.edits.find((x) => x.field === f.name)
                       return <td key={f.name}>{e && <>{!adding && <><del>{textOf(f, e.before, e)}</del> </>}{r.stale ? textOf(f, e.after, e) : <Editable field={f} edit={e} typed={typed[i]?.[f.name]} onType={(t) => { setTyped((now) => ({ ...now, [i]: { ...now[i], [f.name]: t } })); setPicked((now) => new Set(now).add(i)) }} />}</>}</td>
                     })}
                   </tr>
-                  {(why.length > 0 || r.source) && <tr className="why" data-asked={why.length > 0 || undefined}><td className="choose" /><td colSpan={cols.length + (adding ? 0 : 1)}>{why.map((w) => <span key={w}>{w}</span>)}{r.source && <span className="quote">原文：<Quote text={r.source} edits={r.edits} fields={table!.fields} /></span>}</td></tr>}
+                  {below && <tr className="why" data-asked={why.length > 0 || undefined}><td className="choose" /><td colSpan={cols.length + (adding ? 0 : 1)}>{why.map((w) => <span key={w}>{w}</span>)}{r.source && <span className="quote">原文：<Quote text={r.source} edits={r.edits} fields={table.fields} /></span>}{swapper}</td></tr>}
                 </Fragment>
               )
             })}

@@ -1133,6 +1133,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       throw isPgError(e) && CONFLICTS.includes(e.code) ? await explainViolation(target, cat, table, e, String(req.headers['x-time-zone'] ?? 'UTC')).catch(() => null) ?? e : e
     }
   })
+  /** AI 認錯筆時，本人換成對的那一筆；要改的內容不變，改之前的內容換成那一筆現在的。 */
+  app.post<KeyRequest & { Body: { row: number; to: string } }>('/api/databases/:db/ai-changes/:id/retarget', { schema: { ...accountParams.schema, body: object({ row: { type: 'integer', minimum: 0 }, to: name }, ['row', 'to']) } }, async (req) => {
+    const { cat, target, change, table, payload } = await proposal(req)
+    const { row, to } = req.body, items = payload && 'items' in payload ? payload.items : [], item = items[row]
+    if (change.state !== 'waiting' || !item || item.id === undefined) throw new UserError('這次的修改已經處理過了。', 409)
+    if (items.some((x, i) => i !== row && x.id === to)) throw new UserError('這次的修改裡已經有那一筆了，請直接改那一筆的內容。', 409)
+    const [now] = await rows.getRows(target, cat, table, [to])
+    if (!now) throw new UserError(`「${table.name}」裡沒有這一筆，可能已經刪除。`, 404)
+    const { doubt: _, ...rest } = item
+    await memberKeys.revise(owner(req), change.id, items.with(row, { ...rest, id: to, expect: Object.fromEntries(Object.keys(item.values).map((n) => [n, now.values[n] ?? null])) }))
+    return {}
+  })
   app.post<KeyRequest>('/api/databases/:db/ai-changes/:id/refuse', accountParams, async (req) => {
     await load(req)
     await memberKeys.move(owner(req), req.params.id, 'waiting', 'refused')
