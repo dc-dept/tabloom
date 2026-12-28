@@ -1705,7 +1705,7 @@ test('圖表寫得出資料是哪一段期間；有日期的報告叫做月報',
     await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
     await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
     await page.getByRole('menuitem', { name: /圖表/ }).or(page.getByRole('button', { name: /^圖表/ })).first().click()
-    await page.getByRole('button', { name: '各地點費用' }).click()
+    await page.getByRole('button', { name: '各地點費用', exact: true }).click()
     await page.getByRole('button', { name: /^(建立|新增)/ }).last().click()
     await page.getByText(`（${span.a} 到 ${span.b}）`).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-period.png` })
