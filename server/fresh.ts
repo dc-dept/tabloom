@@ -54,7 +54,7 @@ export class Fresh {
     }
     for (const [k, v] of this.#related) if (v.at <= now - KEEP) this.#related.delete(k)
     const tables = load().then((cat) => new Map(cat.tables.map((t) =>
-      [t.name, [...new Set([t.name, ...t.fields.flatMap((f) => [f.linkTable, f.rollup?.table].filter((x) => x !== undefined && x !== null))])]])))
+      [t.name, [...new Set([t.name, ...t.fields.flatMap((f) => [f.linkTable, f.rollup?.table, f.cell?.table].filter((x) => x !== undefined && x !== null))])]])))
     this.#related.set(key, { at: now, tables })
     tables.catch(() => { if (this.#related.get(key)?.tables === tables) this.#related.delete(key) })
     return tables

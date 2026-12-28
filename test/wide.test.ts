@@ -422,3 +422,16 @@ test('給 AI 與其他系統的金鑰讀得到整張寬表', async () => {
   await ok('POST', url('tables', D, 'fields'), { name: '備註', kind: 'text' })
   expect(await seen()).toEqual(['id', '部門', '月份', '金額'])
 })
+
+test('別人直接改明細時，開著寬表的人會知道', async () => {
+  await wide()
+  await spread()
+  // 有合計時本來就會看明細；沒有合計的也要看。
+  await ok('DELETE', url('tables', T, 'fields', '合計'))
+  const mark = async () => (await ok('GET', `${url('fresh')}?table=${encodeURIComponent(T)}`)).data
+  const before = await mark()
+  expect(await mark()).toBe(before)
+  const [row] = (await query(D)).rows
+  await change(D, { update: [{ id: row!.id, values: { 金額: '101' } }] })
+  expect(await mark()).not.toBe(before)
+})
