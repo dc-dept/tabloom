@@ -57,10 +57,14 @@ function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc
   return via ? `(select l.${quote(f.name)} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(via.name)})` : valueExpr(cat, table, f)
 }
 
-function amount(cat: Catalog, table: Table, { op, field, to, times }: AskCalc) {
+function amount(cat: Catalog, table: Table, { op, field, to, times, days: from }: AskCalc, today: string) {
   if (op === 'count') return 'count(*)::text'
   const f = cat.field(table, field!)
   const dated = f.kind === 'date' || f.kind === 'datetime'
+  if (from) {
+    if (!dated) throw new UserError(`「${f.name}」不是日期。`)
+    return `${op}((${today} - ${valueExpr(cat, table, f)}::date)${from === 'since' ? '' : ' * -1'})::text`
+  }
   if (to === undefined && f.kind !== 'number' && !(dated && (op === 'min' || op === 'max'))) throw new UserError(`「${f.name}」不能這樣計算。`)
   if (times && f.kind !== 'number') throw new UserError(`「${f.name}」不能用來相乘。`)
   const value = to !== undefined ? days(cat, table, f.name, to) : times ? `(${valueExpr(cat, table, f)} * ${factor(cat, table, times)})` : valueExpr(cat, table, f)
@@ -71,7 +75,7 @@ function amount(cat: Catalog, table: Table, { op, field, to, times }: AskCalc) {
 async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc: AskCalc, viewer: Viewer) {
   const params = new Params()
   const [where] = whereOf(cat, table, plan, viewer)(params)
-  const value = amount(cat, table, calc)
+  const value = amount(cat, table, calc, calc.days ? `${params.add(viewer.clock?.today ?? new Date().toISOString().slice(0, 10))}::date` : '')
   const { by, top } = calc
   if (!by) {
     const { rows: [r] } = await db.query<{ value: string | null; count: number }>(`select ${value} as value, count(*)::int as count from ${cat.ref(table)} r where ${where}`, params.values)

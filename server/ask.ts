@@ -55,7 +55,11 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   if (!table || (!plan.filters.length && !plan.versus && unsure.length)) {
     return { ...emptyPlan(), table: table?.name ?? null, unsure, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe }
   }
-  return { ...plan, table: table.name, unsure, by, maybe, ...await runPlan(db, cat, table, plan, Math.min(q.limit ?? SHOWN, 500), viewer) }
+  const run = (p: AskPlan) => runPlan(db, cat, table, p, Math.min(q.limit ?? SHOWN, 500), viewer)
+  let result = await run(plan)
+  // 「幾天沒確認」只有一筆時才算得出一個數字，不然就列出是哪幾筆。
+  if (plan.calc?.days && result.total !== 1) { plan.calc = null; result = await run(plan) }
+  return { ...plan, table: table.name, unsure, by, maybe, ...result }
 }
 
 /** 沒看懂的話和某個勾選欄位有相同的字時，可能是換了說法，例如「掛在牆上」與「可壁掛」。只拿來問，不自己當成條件。 */
