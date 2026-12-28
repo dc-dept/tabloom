@@ -42,7 +42,7 @@ const ON_SCREEN = 8, ON_PAPER = 200
 export const starterTiles = (table: Table, sum?: Tile['total'], day?: Field): Tile[] => [
   ...(sum && day ? [{ table: table.name, total: sum, during: { field: day.name, value: '這個月' } }] : []),
   ...(sum && day ? [] : [{ table: table.name }]),
-  ...(sum ? [{ table: table.name, total: sum }] : []),
+  ...(sum ? [{ table: table.name, total: sum, ...(day && { during: { field: day.name, value: '今年' } }) }] : []),
   ...table.views.filter((v) => v.config.remind).map((v) => ({ table: table.name, view: v.id })),
   ...table.views.filter((v) => v.kind === 'chart').map((v) => ({ table: table.name, view: v.id })),
   ...table.views.filter((v) => v.kind === 'grid').toSorted((a, b) => Number(!!b.config.remind) - Number(!!a.config.remind)).slice(0, 1).map((v) => ({ table: table.name, view: v.id, list: true })),
@@ -136,7 +136,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
         <div className="chart-tools">
           {editable && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
           <button onClick={() => { setAdding(false); print() }}>列印或存成 PDF</button>
-          {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">整份看哪段時間 <span className="hint">（只換你看到的）</span>
+          {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">整份改看別段時間 <span className="hint">（同事看到的不變）</span>
             <select value={when} onChange={(e) => setWhen(e.target.value)}>
               <option value="">照原本的設定</option>
               <optgroup label="常用">{Object.keys(LASTING).map((p) => <option key={p} value={p}>{spelled(p)}</option>)}</optgroup>
@@ -307,7 +307,7 @@ function ListTile({ during, span, day, title, table, view, picked, seen, limit, 
       )}
       {own && !span && <Kept text={`只列${own.text}。`} />}
       {span && !day && <Kept text="這張表沒有日期，所以仍然是全部。" />}
-      {page && page.total > limit && <p className="hint">只列出前 {limit} 筆{limit === ON_SCREEN ? '，印出來時會列更多' : ''}。</p>}
+      {page && page.total > limit && <p className="hint">只列出前 {limit} 筆{limit === ON_SCREEN ? page.total <= ON_PAPER ? '，印出來時會全部列出' : `，印出來時會列 ${ON_PAPER} 筆` : ''}。</p>}
     </div>
   )
 }

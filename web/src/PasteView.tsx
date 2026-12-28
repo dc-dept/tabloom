@@ -9,6 +9,7 @@ import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
 import { arrive, recordFor } from './history.ts'
+import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { copyToClipboard } from './ui.tsx'
 import { used } from './usage.ts'
@@ -187,6 +188,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
   const [name, setName] = useState(initial)
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
   const [kinds, setKinds] = useState<EditableKind[]>(() => kindsForNew(names, data.rows))
+  const { rows, note } = useDoubts(names, kinds, data.rows)
   // 有一欄打的都是另一張表裡的名稱：先說建好後會接起來，不然會以為只能各記各的。
   const known = data.tables.flatMap((m) => {
     const t = tables.find((x) => x.name === m.table), at = m.map.findIndex((f) => f !== null && f === t?.labelField)
@@ -194,7 +196,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
     return t && at >= 0 && more && m.known * 2 >= data.rows.length && m.map.filter(Boolean).length === 1 ? [{ field: names[at]!, table: t.name, more }] : []
   })[0]
   const { error, busy, run } = useAction(async () => {
-    const made = await api.importTable({ name, fields: names, kinds, rows: data.rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    const made = await api.importTable({ name, fields: names, kinds, rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
     await onDone(made.table)
   }, () => {})
   return (
@@ -204,6 +206,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
         <Audience db={db} manager={manager} hidden={hidden} onChange={onHide} />
         {known && <p className="notice" role="note">「{known.field}」裡的名稱都在「{known.table}」這張表。建好後可以把兩張表接起來，直接看到{known.more}，不用重抄。</p>}
         <ReadNotes {...about} notes={[...about.notes, ...names.flatMap((n, i) => explainColumn(n, data.rows.map((r) => r[i]!), kinds[i]!))]} />
+        {note}
         <div className="paste-table">
           <table>
             <thead><tr>{names.map((n, i) => (
@@ -214,13 +217,13 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
                 </select>
               </th>
             ))}</tr></thead>
-            <tbody>{data.rows.slice(0, SHOWN).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+            <tbody>{rows.slice(0, SHOWN).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
           </table>
         </div>
         {error && <p className="error" role="alert">{error}</p>}
       </div>
       <Foot onClose={onClose} message={name.trim() ? '' : '請先輸入新表的名稱。'}>
-        <button className="primary" disabled={busy || !name.trim() || names.some((n) => !n.trim())} onClick={run}>建立並放入 {data.rows.length.toLocaleString()} 筆</button>
+        <button className="primary" disabled={busy || !name.trim() || names.some((n) => !n.trim())} onClick={run}>建立並放入 {rows.length.toLocaleString()} 筆</button>
       </Foot>
     </>
   )

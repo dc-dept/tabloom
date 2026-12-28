@@ -5,6 +5,7 @@ import { openXlsx } from '../shared/xlsx.ts'
 import { emptyConfig } from '../shared/types.ts'
 import { Person, typeText } from './person.ts'
 import { HARDER } from './harder.ts'
+import { MESSY } from './messy.ts'
 import { TASKS } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
@@ -360,7 +361,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 補交上上個月月報(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('維修月報')
-    await p.choose('整份看哪段時間', '2026 年 10 月')
+    await p.choose('整份改看別段時間', '2026 年 10 月')
     const money = p.page.locator('.tile-number').first()
     await expect.poll(() => money.innerText()).toMatch(/2026 年 10 月[^]*32,010[^]*比 9 月多/)
     // 圖也只算那個月，三個地方加起來和上面的數字一樣。
@@ -1676,6 +1677,32 @@ test('報告的數字也和去年同月比，圖可以附數字、選時間；�
     await page.locator('.views').getByRole('button', { name: '地點比例' }).waitFor()
     await page.locator('.chart').waitFor()
     expect((await world.pool.query(`select kind, config->'chart'->>'shape' as shape from tabloom.views where name = '地點比例'`)).rows).toEqual([{ kind: 'chart', shape: 'pie' }])
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('貼上很亂的清單時，主動問同一個地點的兩種寫法與貼了兩次的資料', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(8000)
+    await page.evaluate((t) => navigator.clipboard.writeText(t), MESSY[0]!.clipboard!)
+    await page.locator('.sidebar').getByText('＋ 貼上資料').click()
+    await page.keyboard.press('Control+v')
+    const asked = page.getByRole('region', { name: '看起來重複的內容' })
+    await asked.getByText('都寫成「三樓」').waitFor()
+    await asked.getByText(/有 4 筆貼了兩次/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-doubts.png` })
+    await page.getByRole('button', { name: '建立並放入 900 筆' }).waitFor()
+    await asked.getByText(/有 4 筆貼了兩次/).click()
+    await page.getByRole('button', { name: '建立並放入 904 筆' }).waitFor()
+    await asked.getByText(/有 4 筆貼了兩次/).click()
+    await page.getByLabel('新表的名稱').fill('報修單')
+    await page.getByRole('button', { name: '建立並放入 900 筆' }).click()
+    await page.getByRole('heading', { name: '報修單' }).waitFor()
+    expect((await world.pool.query(`select count(*)::int as n, count(*) filter (where "地點" = '3樓')::int as old from public."報修單"`)).rows).toEqual([{ n: 900, old: 0 }])
   } finally {
     await page.context().close()
     await world.close()
