@@ -144,6 +144,23 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     for (const h of t.eat(re).slice(0, 1)) hit(h, w.source, w.value, w.op)
   }
 
+  // 「雲頂跟白鷺汽車差幾個」：其中一個只說了簡稱，而且只對得到一個名稱。
+  for (const h of hits.filter((x) => x.label && !x.no)) {
+    const front = /([\u4e00-\u9fff]{2,6})\s*[跟和與]\s*$/.exec(t.rest.slice(0, h.from))
+    const behind = /^\s*[跟和與]\s*([\u4e00-\u9fff]{2,6})/.exec(t.rest.slice(h.to))
+    for (const [m, from] of [[front, h.from - (front?.[0].length ?? 0)], [behind, h.to + (behind ? behind[0].length - behind[1]!.length : 0)]] as const) {
+      if (!m) continue
+      const v = textExpr(cat, h.source.owner, h.source.f)
+      const { rows } = await db.query<{ v: string; k: string }>(`select distinct ${v} as v, k from ${cat.ref(h.source.owner)} r, unnest($1::text[]) k where starts_with(${v}, k)`, [Array.from({ length: m[1]!.length - 1 }, (_, i) => (m === front ? m[1]!.slice(i) : m[1]!.slice(0, m[1]!.length - i)))])
+      const k = rows.map((x) => x.k).sort((a, b) => b.length - a.length)[0]
+      const found = rows.filter((x) => x.k === k)
+      if (!k || found.length !== 1 || hits.some((x) => x.value === found[0]!.v)) continue
+      const start = from + (m === front ? m[1]!.length - k.length : 0)
+      t.use(start, start + k.length)
+      hits.push({ ...h, from: start, to: start + k.length, value: found[0]!.v })
+    }
+  }
+
   // 「平板 01、02、03」「投影機01跟02」：後面的沿用前面的名稱。
   for (const h of [...hits]) {
     const series = h.label && /^(.*?)(\d+|[a-z])$/i.exec(h.value)
@@ -350,12 +367,14 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
       if (a) { span = a; no = false } else if (b) { span = b; no = true }
     }
     if (short) {
-      const [un] = t.eat(/^還$/.test(short) ? /(?:還)?沒(?:有)?(?:拿|收|送)回來?/ : new RegExp(`(?:還沒有?|沒有?)(?:跟我們|跟咱們)?${escape(short)}(?:好|了|下來?)?(?:${escape(core.slice(1))}|(?<=下來?))`)).concat(t.eat(new RegExp(`(?:都|也|卻|但|但是|結果)?(?:還沒有?|尚未|沒有?|未)(?:被|有人)?${escape(short)}(?:回來|回去|了|的)?`)))
+      const [un] = t.eat(/^還$/.test(short) ? /(?:還)?沒(?:有)?(?:拿|收|送)回來?/ : new RegExp(`(?:還沒有?|沒有?)(?:跟我們|跟咱們)?${escape(short)}(?:好|了|下來?)?(?:${escape(core.slice(1))}|(?<=下來?))`)).concat(t.eat(new RegExp(`(?:都|也|卻|但|但是|結果)?(?:還沒有?|尚未|沒有?|未)(?:被|有人)?${escape(short)}(?![收名到])(?:回來|回去|了|的)?`)))
       // 「都還了嗎，沒還的列給我」：先問一句，再說要看哪些。
       if (un) { span ??= un; no = true; picked = /的$/.test(t.all.slice(un.from, un.to)) } else {
+        const asks = /還$/.test(short) && hits.some((h) => h.label && !h.source.link) ? new RegExp(`${escape(short)}(?:回來)?了嗎(?=[?？,，\\s]|$)`).exec(t.all) : null
+        if (asks) { t.use(asks.index, asks.index + asks[0].length); span ??= { from: asks.index, to: asks.index + asks[0].length }; pending = true }
         const [yes] = t.eat(new RegExp(`(?:已經|已|都)?${escape(short)}(?:好|了|過)${escape(core.slice(1) || '回來')}|(?:已經|已|都)?${escape(short)}(?:回來|了)(?!沒|時)|(?:已經|已)${escape(short)}(?![收名到])|(?<=[又的])${escape(short)}約?的`))
         if (yes && !span) span = yes
-        const [ask] = t.eat(new RegExp(`${escape(short)}了沒`))
+        const [ask] = t.eat(new RegExp(`${escape(short)}了(?:沒|嗎(?=[?？,，\\s]|$))`))
         if (ask) { span ??= ask; pending = true }
       }
       if (/還$/.test(short)) {
@@ -377,7 +396,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const lapse = (f: Field, word: Span) => { filters.push({ field: f.name, op: 'lt', value: today }); score += 2; void word }
   if (planned.length) {
     const f = planned.find(isPast) ?? planned[0]!
-    const [late] = t.eat(/(?:已經|已)?(?:逾期|過期|超期|遲還|延遲)(?:了)?|(?:已經|已)?(?:超過|過了)(?=\u0000)|(?<=\u0000)\s*(?:已經|已|都)?過了(?!多)|(?<=\u0000)\s*(?:都)?已過(?!\d)/)
+    const [late] = t.eat(/(?:已經|已)?(?:逾期|過期|超期|遲還|延遲)(?:了)?|(?:已經|已)?(?:超過|過了|過掉)(?=\u0000)|(?<=\u0000)\s*(?:已經|已|都)?過[了掉](?:了)?(?!多)|(?<=\u0000)\s*(?:都)?已過(?!\d)/)
     if (late && !/\d/.test(t.all.slice(late.to, late.to + 3))) {
       lapse(f, late)
       // 逾期的意思是還沒完成。
@@ -522,7 +541,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     const [absentIn] = never ? [] : t.eat(new RegExp(`(?:從來|完全)?(?:沒有?|未|不曾)(?:出現|列|寫|放)(?:過)?在(?:任何|哪張)?${escape(source.name)}(?:裡|中|上)?(?:面)?(?:過)?|(?:在)?${escape(source.name)}(?:裡|中)?(?:面)?(?:連)?(?:一[筆張次]|半[筆張次])?(?:都|也)沒有?(?:出現)?(?:過)?`))
     if (never || absentIn) { filters.push({ field: source.name, op: 'isFalse', from: link.name }); score += 4; break }
     const [ever] = t.eat(new RegExp(`有(?:過)?(?:下過單|訂過(?:東西|貨)?|買過(?:東西)?|${escape(source.name)})|(?:下過單|買過東西)`))
-    if (ever) { filters.push({ field: source.name, op: 'isTrue', from: link.name }); score += 3; break }
+    // 「還沒上市的型號就已經有訂單了，找出這些單」：要看的是單。
+    if (ever) { filters.push({ field: source.name, op: 'isTrue', from: link.name }); score += /單/.test(source.name) && /(?:這|那|哪)(?:些|幾張)(?:訂)?單/.test(t.all) ? -6 : 3; break }
   }
 
   // ---- 數字欄位：問法 ----
@@ -1097,7 +1117,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
 
   // 「平板 01 預計哪天會還」：問的是還沒還的那一次。
   const back = checks.find((c) => nameOf(c).startsWith('已') && planned.some((f) => stemOf(f).endsWith(checkName(c.name).slice(-1))))
-  if (back && record.length && !plan.calc && !filters.some((x) => x.field === back.name) && new RegExp(`(?:預計|什麼時候|何時|哪天|幾號)[^,，]{0,6}(?:會|要|可以|能)?${escape(checkName(back.name).slice(-1))}(?!了)`).test(t.all)) filters.push({ field: back.name, op: 'isFalse' })
+  if (back && hits.some((h) => h.label && !h.source.link) && !plan.calc && !filters.some((x) => x.field === back.name) && new RegExp(`(?:預計|什麼時候|何時|哪天|幾號)[^,，]{0,6}(?:會|要|可以|能)?${escape(checkName(back.name).slice(-1))}(?!了)`).test(t.all)) filters.push({ field: back.name, op: 'isFalse' })
   // 「我的」「我負責的」
   const mine = own.find((f) => f.kind === 'person' && new RegExp(`我(?:${escape(nameOf(f).replace(/[人者]$/, ''))}|的)`).test(question))
   if (mine) { filters.push({ field: mine.name, op: 'isMe' }); score += 1 }
@@ -1130,7 +1150,9 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   t.eat(/沒有?寫(?=\u0000)|[以含照依](?=\u0000)/)
   if (whens.length) t.eat(/(?<!重)新(?:進來|進|下|增|接|開|簽)?(?:了)?(?=的|\u0000|單)/)
   t.eat(/連(?=\u0000)|(?<=\u0000)人(?=負責|管|顧)|壓了?(?=\u0000)/)
-  if (/借/.test(table.name)) t.eat(/欠/)
+  if (/借/.test(table.name) || [...filters, ...plan.sorts].some((f) => planned.some((d) => d.name === f.field))) t.eat(/欠|拖(?:著|了)?/)
+  t.eat(/總(?=\u0000)|(?<=\u0000|了)沒(?=\s*[?？]?$)/)
+  if (amounts.length) t.eat(/填到?(?=\s*\u0000)/)
   if (!linked.some((l) => /客/.test(l.target.name)) && !/客/.test(table.name)) t.eat(/^\s*客戶(?=(?:要|想|說|在)?(?:放|用|擺)?(?:在)?\u0000)/)
   t.eat(/(?<=\u0000)日(?=還|沒|[,，。?？\s]|$|\u0000)/)
   t.eat(/(?:可以|能|要|適合|想)?(?:放|擺|帶|拿|用)(?:在|到|去)?(?=\u0000)|(?<=\u0000)(?:業)(?=\s*[或和跟、與])/)

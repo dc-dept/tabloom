@@ -11,7 +11,11 @@ async function matches(q: Question, a: Answer, sql: Sql) {
   const expected = await sql(q.sql!)
   const nums = (g: readonly { label: string | null; value: string | null }[]) => g.filter((x) => Number(x.value)).map((x) => `${x.label ?? ''}=${text(x.value)}`).sort().join()
   // 兩邊各自的數字列在一起，也是「每一種各多少」。
-  if (q.type === 'groups' && a.sides) return nums(a.sides.items) === nums(expected.map(([label, value]) => ({ label: text(label), value })))
+  // 兩邊的名稱照提問的說法顯示，「今年上半年」與「上半年」是同一邊。
+  if (q.type === 'groups' && a.sides) {
+    const items = a.sides.items
+    return items.length === expected.length && expected.every(([label, value]) => items.some((x) => (x.label.includes(text(label)!) || text(label)!.includes(x.label)) && text(x.value) === text(value)))
+  }
   if (q.type === 'groups') return !!a.groups && nums(a.groups) === nums(expected.map(([label, value]) => ({ label: text(label), value })))
   if (q.type === 'value') {
     const want = text(expected[0]?.[0])
