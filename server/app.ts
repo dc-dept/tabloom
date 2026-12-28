@@ -970,13 +970,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return raw.trim()
   }
 
-  app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
+  app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig; mine?: boolean } }>('/api/databases/:db/tables/:table/views',
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form'] }, name, config: viewConfig, mine: { type: 'boolean' } }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
-      checkArrange(table)
-      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config)
+      // 只給自己看的不影響別人，看得到這張表就能存；表單是要給別人填的。
+      const mine = !!req.body.mine && req.body.kind !== 'form'
+      if (!mine) checkArrange(table)
+      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config, mine)
       return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
@@ -1087,23 +1089,24 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const view = await cat.meta.view((req.params as { id: string }).id)
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個檢視已經被刪除。', 404)
-    checkArrange(table)
-    return { meta: cat.meta, cat, table, saved: view!.config }
+    if (!view!.mine) checkArrange(table)
+    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine }
   }
 
   type ViewParams = DatabaseParams & { id: string }
   const viewParams = object({ db: name, id }, ['db', 'id'])
 
-  app.patch<{ Params: ViewParams; Body: { name?: string; config?: ViewConfig } }>('/api/databases/:db/views/:id',
-    { schema: { params: viewParams, body: object({ name, config: viewConfig }) } },
+  app.patch<{ Params: ViewParams; Body: { name?: string; config?: ViewConfig; mine?: false } }>('/api/databases/:db/views/:id',
+    { schema: { params: viewParams, body: object({ name, config: viewConfig, mine: { type: 'boolean', const: false } }) } },
     async (req) => {
       const { name, config } = req.body
-      const { meta, cat, table, saved } = await viewMeta(req)
+      const { meta, cat, table, saved, mine } = await viewMeta(req)
+      if (mine && req.body.mine === false) { checkArrange(table); await meta.shareView(req.params.id) }
       // 頻道裡會出現哪些資料由管理者決定，不能靠改條件把別的資料送出去。
       const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
       if (config && await teams.read(req.params.id) && shown(keepUnseen(table, saved, config, cat.tables)) !== shown(saved)) await databases.requireOwner(req.params.db, req.me!.id)
       const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) })
-      return view && { ...view, config: seenOnly(table, view.config, cat.tables) }
+      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), config: seenOnly(table, view.config, cat.tables) }
     })
 
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {

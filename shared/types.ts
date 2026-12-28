@@ -224,7 +224,7 @@ export interface FormConfig { intro: string; fields: string[]; required: string[
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
 /** 現在送出的話，頻道裡會看到的內容。 */
 export interface TeamsPreview { title: string; lines: string[] }

@@ -160,7 +160,7 @@ export const databaseApi = (db: string) => {
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
 
-    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig) => request<View>('POST', at('tables', table, 'views'), { kind, name, config }),
+    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false) => request<View>('POST', at('tables', table, 'views'), { kind, name, config, ...(mine && { mine }) }),
     checkers: (table: string) => request<{ people: string[] }>('GET', at('tables', table, 'check', 'people')).then((r) => r.people),
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
@@ -175,7 +175,7 @@ export const databaseApi = (db: string) => {
     teams: (view: string) => request<{ notice: TeamsNotice | null; preview: TeamsPreview }>('GET', at('views', view, 'teams')),
     saveTeams: (view: string, notice: { url?: string; hour: number }) => request<object>('PUT', at('views', view, 'teams'), { ...notice, timeZone: clock().timeZone }),
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),
-    updateView: (id: string, patch: { name?: string; config?: ViewConfig }) => request<View>('PATCH', at('views', id), patch),
+    updateView: (id: string, patch: { name?: string; config?: ViewConfig; mine?: false }) => request<View>('PATCH', at('views', id), patch),
     saveLayout: (table: string, layout: Arrangement) => request('PUT', at('tables', table, 'layout'), layout),
     chart: (table: string, { match, filters }: Condition, search: string, by: string, chart: Omit<ChartConfig, 'shape'>, signal?: AbortSignal) =>
       request<ChartData>('POST', at('tables', table, 'chart'), { match, filters, search, by, chart, clock: clock() }, signal),

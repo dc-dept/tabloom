@@ -3,7 +3,7 @@ import { type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfi
 import { AdviceBar, decline, declineAgain, wasDeclined } from './Advice.tsx'
 import { CHANGED, useApi } from './api.ts'
 import { clean } from './config.ts'
-import { ConfirmDialog, NameDialog } from './dialogs.tsx'
+import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
 import { sortLabel, conditionText, display, rowTitle } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
@@ -106,6 +106,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const closeAdding = useCallback(() => setAdding(false), [])
   const layout = LAYOUTS[view?.kind ?? 'grid']
   const shared = canArrange(table), keeper = canKeep(table)
+  /** 能不能更動正在看的這個畫面：大家的要有權限，自己存的都可以。 */
+  const own = view?.mine || shared
   const editable = table.can.insert || table.can.update || table.can.delete
   const isForm = view?.kind === 'form'
   const splittable = canCreate && table.can.alter && !!table.primaryKey
@@ -131,7 +133,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const arrange = (patch: Arrangement) => {
     const next = { ...arrangement, ...patch }
     setArranged(next)
-    if (!shared) return
+    if (!own) return
     const save = view ? api.updateView(view.id, { config: { ...saved, ...next } }) : api.saveLayout(table.name, next)
     // 存好後改用重新讀到的設定；這段時間又調整過的話，保留比較新的。
     save.then(reload).then(() => setArranged((now) => (now === next ? null : now)), (e: Error) => setError(`沒有儲存排版：${e.message}`))
@@ -504,7 +506,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         <div className="title">
           <h1 className="ellipsis" title={table.note}>{table.name}</h1>
           <div className="anchor">
-            {(editable || shared) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>}
+            {(editable || own) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>}
             {menu && (
               <Popover onClose={closeMenu} className="menu">
                 {table.can.alter && <MenuItem text="新增欄位" hint="每一筆多記一項內容，也可以自動計算" onClick={() => { setMenu(false); setModal({ type: 'field', field: null }) }} />}
@@ -519,8 +521,9 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
                 {splittable && table.fields.some(canSplitBy) && <MenuItem text="拆成另一張表" hint="同樣的內容一直重複時，搬出去只記一次" onClick={() => { setMenu(false); setModal({ type: 'split' }) }} />}
                 {table.can.alter && <MenuItem text="寫說明" hint="每一欄是什麼意思，讓同事與 AI 助理看得懂" onClick={() => { setMenu(false); setModal({ type: 'notes' }) }} />}
                 {table.can.alter && <MenuItem text="重新命名表格" onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }} />}
-                {view && shared && <MenuItem text="這個畫面改名" onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }} />}
-                {view && shared && <MenuItem text="刪除這個畫面" hint="只刪除這個畫面，資料都還在" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
+                {view?.mine && shared && <MenuItem text="讓大家也看得到這個畫面" hint="現在只有你看得到" onClick={() => { setMenu(false); api.updateView(view.id, { mine: false }).then(reload).then(() => say(`大家都看得到「${view.name}」了`, false), fail) }} />}
+                {view && own && <MenuItem text="這個畫面改名" onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }} />}
+                {view && own && <MenuItem text="刪除這個畫面" hint="只刪除這個畫面，資料都還在" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
                 {table.can.alter && <MenuItem danger text="刪除表格" hint="連同裡面的資料一起刪除，無法復原" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }} />}
               </Popover>
             )}
@@ -530,7 +533,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         <div className="views" role="navigation" aria-label="存好的畫面">
           <button aria-current={!view ? 'page' : undefined} onClick={() => go(db, table.name)}>全部資料</button>
           {table.views.map((v) => (
-            <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}><ViewIcon kind={v.kind} />{v.name}</button>
+            <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}><ViewIcon kind={v.kind} />{v.name}{v.mine && <span className="hint only-me" title="只有你看得到">只有我</span>}</button>
           ))}
           {shared && <div className="anchor">
             <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }}>＋ 圖表、報告、日曆、更多</button>
@@ -547,9 +550,9 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           </div>}
           {dirty && !layout?.page && (
             <span className="draft">
-              {shared && '這樣的畫面要常用嗎？'}
-              {shared && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」，大家看到的都是這個樣子`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」，大家都會看到</button>}
-              {shared && <button onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '把這個畫面存起來'}</button>}
+              這樣的畫面要常用嗎？
+              {own && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」${view.mine ? '' : '，大家看到的都是這個樣子'}`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」{!view.mine && '，大家都會看到'}</button>}
+              <button onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '把這個畫面存起來'}</button>
               <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>放棄這些調整</button>
             </span>
           )}
@@ -789,12 +792,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       )}
       {modal?.type === 'layout' && (
         <NewViewDialog table={table} kind={modal.kind} by={modal.by} config={{ ...config, remind: undefined, chart: undefined, timeline: undefined, tiles: undefined, note: undefined }} onClose={() => setModal(null)}
-          onCreated={async (id, name) => {
+          into={modal.into ? view?.mine ? 'mine' : 'shared' : undefined}
+          onCreated={async (id, name, mine) => {
             if (modal.into) {
               await saveTiles((now) => ({ tiles: withChart(now.tiles ?? [], { table: table.name, view: id }) }))
               return say(`「${name}」已經存好，也放進這一頁了`, false)
             }
-            arrive(db, table.name, null, `「${name}」已經存好，大家都看得到`); await reload(); go(db, table.name, id) }} />
+            arrive(db, table.name, null, `「${name}」已經存好，${mine ? '只有你看得到' : '大家都看得到'}`); await reload(); go(db, table.name, id) }} />
       )}
       {modal?.type === 'askPeople' && <AskDialog note={modal.note} onInvite={onInvite && ((emails) => { setModal(null); onInvite({ emails, only: table.name }) })} table={table} link={`${location.origin}${location.pathname}#${[db, table.name].map(encodeURIComponent).join('/')}`} onClose={() => setModal(null)}
         onChanged={async (text) => { await reload(); if (text) say(text, false) }} onApply={async (fixes) => {
@@ -814,8 +818,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       {modal?.type === 'editForm' && <FormDialog table={table} view={view} onClose={() => setModal(null)} onSaved={reload} />}
       {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} />}
       {modal?.type === 'newView' && (
-        <NameDialog title="把這個畫面存起來" action="儲存" hint="存好後會出現在表格名稱下面，之後點一下就能看到，內容永遠是最新的。其他成員也看得到。" onClose={() => setModal(null)}
-          onSubmit={async (name) => { const v = await api.createView(table.name, 'grid', name, { ...config, ...arrangement, remind: undefined }); await reload(); go(db, table.name, v.id) }} />
+        <SaveViewDialog shared={shared} onClose={() => setModal(null)}
+          onSubmit={async (name, mine) => { const v = await api.createView(table.name, 'grid', name, { ...config, ...arrangement, remind: undefined }, mine); await reload(); go(db, table.name, v.id) }} />
       )}
       {modal?.type === 'renameView' && (
         <NameDialog title="這個畫面改名" action="儲存" initial={view!.name} onClose={() => setModal(null)}

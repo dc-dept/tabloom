@@ -108,7 +108,10 @@ export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, 
   } else {
     // 時段放前面：同一個對象常有很多筆，先依時段分開，索引才會快。
     const parts = [periodRange(period.start, period.end), ...(period.resource ? [resourceRange(period.resource)] : [])]
-    await tx.query(`alter table ${cat.ref(table)} add constraint ${name} exclude using gist (${parts.map((p) => `${p} with &&`).join(', ')}) ${where}`)
+    await tx.query(`alter table ${cat.ref(table)} add constraint ${name} exclude using gist (${parts.map((p) => `${p} with &&`).join(', ')}) ${where}`).catch((e: PgError) => {
+      // 剛改掉或刪掉的內容，在別人查詢結束前還留在資料庫裡，建立索引時會再讀到一次。
+      throw e.code === '22000' ? new UserError('剛才改掉的內容還沒清理完。請過一分鐘再試一次。', 409) : e
+    })
   }
 }
 

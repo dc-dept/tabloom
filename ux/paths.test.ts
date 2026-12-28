@@ -1697,3 +1697,57 @@ test('座位改成和別人一樣時說一聲；本來就會重複的欄位不�
     await world.close()
   }
 })
+
+test('畫面可以先只給自己看，之後再給大家；只能看的同事也能存自己常用的', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：處理大家的回報')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('通訊錄', { exact: true }).click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
+    await page.getByRole('button', { name: /^圖表/ }).click()
+    await page.getByLabel(/先只給我自己看/).check()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mine0.png` })
+    await page.getByRole('button', { name: '建立圖表' }).click()
+    await page.getByText(/只有你看得到/).first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mine.png` })
+    expect((await world.pool.query(`select from tabloom.views where kind = 'chart' and owner is not null`)).rowCount).toBe(1)
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText('讓大家也看得到這個畫面').click()
+    await page.getByText(/^大家都看得到/).waitFor()
+    expect((await world.pool.query(`select from tabloom.views where kind = 'chart' and owner is null`)).rowCount).toBe(1)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('只能看的同事把常用的條件存給自己，別人看不到', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await TASKS.find((t) => t.id === '用問的找型號')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { as: 'view' })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('螢幕選型表', { exact: true }).click()
+    await page.getByLabel('搜尋這張表').waitFor()
+    await page.locator('[data-guide=sort]').click()
+    await page.locator('.field-choices button').first().click()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '把這個畫面存起來' }).click()
+    await page.getByText('只有你看得到。').waitFor()
+    expect(await page.getByLabel(/先只給我自己看/).count()).toBe(0)
+    await page.getByLabel('名稱').fill('我常看的')
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await page.locator('.views').getByRole('button', { name: /我常看的/ }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-reader.png` })
+    expect((await world.pool.query(`select from tabloom.views where name = '我常看的' and owner is not null`)).rowCount).toBe(1)
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText('刪除這個畫面', { exact: true }).click()
+    await page.locator('dialog').getByRole('button', { name: '刪除這個畫面' }).click()
+    await expect.poll(() => world.pool.query(`select from tabloom.views where name = '我常看的'`).then((r) => r.rowCount)).toBe(0)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

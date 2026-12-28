@@ -325,6 +325,23 @@ test('邀請同事時自動建立資料庫帳號，並限制成可以看或可�
   expect((await send('POST', url('tables', '客戶', 'views'), { name: 'x', config }, amy)).status).toBe(403)
   expect((await send('PATCH', url('views', id), { name: 'x' }, amy)).status).toBe(403)
   expect((await send('DELETE', url('views', id), undefined, amy)).status).toBe(403)
+  // 只給自己看的不影響別人：只能看的人也能存、改、刪，但不能給大家看；別人看不到，也動不了。
+  const viewsOf = async (who?: string) => ((await send('GET', url('tables'), undefined, ...(who ? [who] : []))).body.tables as Table[]).find((t) => t.name === '客戶')!.views
+  const mine = (await send('POST', url('tables', '客戶', 'views'), { name: '我的', config, mine: true }, amy)).body
+  expect(mine).toMatchObject({ name: '我的', mine: true })
+  expect((await send('PATCH', url('views', mine.id), { name: '我常看的' }, amy)).body).toMatchObject({ name: '我常看的', mine: true })
+  expect((await send('PATCH', url('views', mine.id), { mine: false }, amy)).status).toBe(403)
+  expect((await viewsOf(amy)).map((v) => v.name)).toEqual(['共用', '我常看的'])
+  expect((await viewsOf()).map((v) => v.name)).toEqual(['共用'])
+  for (const [method, body] of [['PATCH', { name: 'x' }], ['PATCH', { mine: false }], ['DELETE', undefined]] as const) expect((await send(method, url('views', mine.id), body)).status).toBe(404)
+  expect((await send('DELETE', url('views', mine.id), undefined, amy)).status).toBe(200)
+  expect((await send('POST', url('tables', '客戶', 'views'), { kind: 'form', name: 'x', config, mine: true }, amy)).status).toBe(403)
+  // 給大家看時，報告裡的圖也一起。
+  const chart = await ok('POST', url('tables', '客戶', 'views'), { kind: 'chart', name: '圖', config, mine: true })
+  const page = await ok('POST', url('tables', '客戶', 'views'), { kind: 'overview', name: '頁', config: { ...config, tiles: [{ table: '客戶', view: chart.id }] }, mine: true })
+  expect((await viewsOf(amy)).map((v) => v.name)).toEqual(['共用'])
+  expect((await ok('PATCH', url('views', page.id), { mine: false })).mine).toBeUndefined()
+  expect((await viewsOf(amy)).map((v) => v.name)).toEqual(['共用', '圖', '頁'])
   expect(await ok('DELETE', url('members', userId))).toEqual({ leftover: [] })
   expect((await send('GET', url('tables'), undefined, amy)).status).toBe(404)
   expect(await roles()).toEqual([])
