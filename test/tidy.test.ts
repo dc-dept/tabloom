@@ -84,3 +84,9 @@ test('通訊地址寫「同上」時不補上別人的地址', () => {
   const people = grid('姓名|戶籍地址|通訊地址|組別\n王|中正路1號|中山路5號|甲\n李|中正路2號|同上|同上')
   expect(tidy(people).rows[1]).toEqual(['李', '中正路2號', '同上', '甲'])
 })
+
+test('部門一直重複的普通清單，不當成左邊是名稱、右邊是內容的卡片', () => {
+  const units = ['總務部', '品保部', '業務部', '財務部', '研發部'], people = ['林雅婷', '王志明', '張家豪', '陳冠宇', '黃怡君'], goods = ['影印紙', '膠帶', '便利貼', '剪刀']
+  const rows = Array.from({ length: 20 }, (_, i) => [units[i % 5]!, people[i % 5]!, goods[i % 4]!, String(1 + i % 6)])
+  expect(tidy({ rows: [['單位', '姓名', '品項', '數量'], ...rows] })).toMatchObject({ header: ['單位', '姓名', '品項', '數量'], rows, notes: [] })
+})

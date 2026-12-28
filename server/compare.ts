@@ -72,7 +72,8 @@ async function guessKey(tx: Db, cat: Catalog, table: Table, fields: Field[]): Pr
   for (const f of texts) {
     const { rows: [r] } = await tx.query<{ n: number; d: number }>(
       `select count(v)::int as n, count(distinct v)::int as d from (select nullif(lower(btrim(${quote(f.name)})), '') as v from ${cat.ref(table)} limit ${SIMILAR_LIMIT}) x`)
-    if (r!.n ? r!.d >= r!.n * 0.9 : f.name === table.labelField) return [f.name]
+    // 編號偶爾有兩筆一樣，或只貼了這一欄時，也用它判斷；重複的那幾筆再讓人挑。
+    if (r!.n ? r!.d >= r!.n * (KEY_NAME.test(f.name) || fields.length === 1 ? 0.5 : 0.9) : f.name === table.labelField) return [f.name]
   }
   return []
 }

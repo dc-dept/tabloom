@@ -1,6 +1,6 @@
 import pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
 import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
@@ -63,7 +63,7 @@ function rollupTotal(cat: Catalog, table: Table, { total, table: from }: Rollup)
   if (!total) return 'count(*)::numeric'
   const source = cat.table(from), inner = valueExpr(cat, source, cat.field(source, total.field), 'k')
   // 一筆都沒有時，合計是 0，不是不知道；照寬表填的那幾格都空白時，合計也空白。
-  if (total.op === 'sum') return blankTotal(table, from) ? `sum(${inner})` : `coalesce(sum(${inner}), 0)`
+  if (total.op === 'sum') return blankTotal(table, from) ? `sum(${inner})` : `trim_scale(coalesce(sum(${inner}), 0)::numeric)`
   return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
 }
 
@@ -884,6 +884,20 @@ export async function linkChoices(db: Db, cat: Catalog, table: Table, search: st
       where $1 = '' or ${label} ilike $2 order by lower(btrim(${label})) = lower($1) desc nulls last, ${label} nulls last, l.${quote(pk)} limit 50`,
     [search.trim(), likePattern(search.trim())])
   return rows
+}
+
+/** 有幾筆連到這幾筆；同一筆用兩個欄位連過來，或同時連到其中兩筆，都只算一次。 */
+export async function linkCounts(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<LinkCounts> {
+  const each = ids.map(() => 0), tables: LinkCounts['tables'] = []
+  const links = cat.incomingLinks(table.name).filter(({ table: source, field }) => source.primaryKey && !cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name))
+  for (const source of new Set(links.map((l) => l.table))) {
+    const hits = ids.map((_, i) => links.filter((l) => l.table === source).map((l) => linksTo(cat, source, l.field, 'l', `$${i + 1}`)).join(' or '))
+    const { rows: [n] } = await db.query<Record<string, string>>(
+      `select ${hits.map((h, i) => `count(*) filter (where ${h}) as n${i}`).join(', ')}, count(*) filter (where ${hits.join(' or ')}) as total from ${cat.ref(source)} l`, ids)
+    ids.forEach((_, i) => { each[i]! += Number(n![`n${i}`]) })
+    if (Number(n!['total'])) tables.push({ table: source.name, total: Number(n!['total']) })
+  }
+  return { each, tables }
 }
 
 /** 哪些資料連到這一筆。 */

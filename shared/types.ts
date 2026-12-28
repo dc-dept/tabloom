@@ -551,6 +551,9 @@ export interface Narrowing {
 
 export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
 
+/** 好幾筆各有幾筆連過來，和每張表一共幾筆（不重複算）。 */
+export interface LinkCounts { each: number[]; tables: { table: string; total: number }[] }
+
 export interface DeletedRow { id: string; label: string | null; deletedAt: string }
 
 /** 一次可以復原的修改。套用後會得到另一個 Change，用來還原。 */
@@ -564,6 +567,8 @@ export interface Change {
   revive?: boolean
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
   others?: { table: string; update: NonNullable<Change['update']> }[]
+  /** 這一欄填的是接著編的號碼；有人先用掉時，從最後一號接著編。 */
+  number?: { field: string; prefix: string; width: number }
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
 }

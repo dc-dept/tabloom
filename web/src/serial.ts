@@ -42,6 +42,9 @@ export function serialOf(values: string[], today: string): Serial | null {
   return { prefix, width: first.digits.length, next: prefix === first.prefix ? max + 1 : 1 }
 }
 
+/** 交給伺服器，號碼剛被用掉時從最後一號接著編。 */
+export const numberingOf = ({ field, code: { prefix, width } }: { field: string; code: Serial }) => ({ field, prefix, width })
+
 export const codeAt = ({ prefix, width, next }: Serial, i = 0) => prefix + String(next + i).padStart(width, '0')
 
 /** 名稱看起來是接著編的號碼。 */

@@ -1,11 +1,12 @@
 import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
+import { amountOf, type Amount } from './amount.ts'
 import { ENDS, isMoney, lowOf, PICTURES, STARTS, WHO } from './names.ts'
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
   | { type: 'remind'; date?: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string }
-  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' }
+  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'amount'; amount: Amount }
 
 /** 維護這份資料之後能得到的一件事。 */
 export interface Gain {
@@ -38,7 +39,7 @@ const DUE = /截止|到期|期限|下次|預計|歸還/
 const pick = (fields: Field[], name: RegExp) => fields.find((f) => name.test(f.name)) ?? fields[0]
 
 /** 這張表已經有的內容還能換到什麼；用過的不再列出來，最有感的排前面。 */
-export function gainsOf(table: Table, owner: boolean): Gain[] {
+export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gain[] {
   if (!canArrange(table)) return []
   const { fields, views, can } = table
   const has = (kind: ViewKind) => views.some((v) => v.kind === kind)
@@ -55,7 +56,9 @@ export function gainsOf(table: Table, owner: boolean): Gain[] {
   const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && (CODE_NAME.test(f.name) || /^e-?mail$|信箱/i.test(f.name)) && !/電話|手機|分機/.test(f.name)
     && !table.rules.some((r) => r.kind === 'unique' && r.fields.includes(f.name)))
   const low = lowOf(fields)
+  const amount = amountOf(table, tables)
   return ([
+    amount && { text: `算出金額（${amount.by} × ${amount.price}）`, why: amount.from ? `把「${amount.from.table}」的「${amount.from.field}」帶過來一起算；以後那裡改了價格，這裡的金額會跟著變。` : '每一筆自動算好，數量或單價改了就跟著變。', field: amount.by, action: { type: 'amount', amount } },
     canKeep(table) && !table.check && LOOKED_UP.test(table.name) && { text: '讓大家看得出內容是最新的', why: '約定多久確認一次，來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」', action: { type: 'check' } },
     low && !views.some((v) => v.config.remind) && { text: `低於「${low.floor[0]!.name}」時提醒我`, why: '設定一次，之後打開 tabloom 就看到哪些該補了，不用自己一個一個比。', field: low.floor[0]!.name, action: { type: 'remind' } },
     due && !views.some((v) => v.config.remind) && { text: `「${due.name}」快到時提醒我`, why: '設定一次，之後打開 tabloom 就看到有幾筆快到了，不用自己記。', field: due.name, action: { type: 'remind', date: due.name } },

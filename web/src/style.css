@@ -126,6 +126,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .fix { display: block; }
 .my-fix { display: grid; gap: 10px; max-height: 50vh; padding: 2px; overflow-y: auto; }
 .my-fix p { margin: 0; }
+.my-fix .date-input { height: auto; }
 .teams-preview { display: grid; gap: 4px; padding: 8px 12px; border-left: 3px solid var(--line); }
 .teams-preview p, .teams-preview ul { margin: 0; padding: 0; list-style: none; }
 .checked-on { align-self: center; color: var(--muted); font-size: 13px; }

@@ -576,7 +576,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
             {onMark && item('上色', onMark)}
             {item('隱藏這一欄', onHide)}
-            {table.can.alter && item(f.formula || f.rollup || f.lookup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
+            {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onNote && !isBorrowed(f) && !f.primaryKey && item(f.note ? '修改說明' : '寫說明', onNote)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}

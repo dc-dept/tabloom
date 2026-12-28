@@ -2324,9 +2324,12 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   const propose = (changes: object[]) => send('POST', `${at}/answers`, { row: rows[0].id, ok: false, note: '', changes }, an)
   expect((await propose([{ field: 'id', value: '9' }])).status).toBe(400)
   expect((await propose([{ field: '沒有這欄', value: '9' }])).status).toBe(400)
-  expect((await propose([{ field: '分機', value: '109' }])).status).toBe(200)
-  expect((await mine() as any)[0].sent).toEqual(['分機改成 109'])
-  expect((await ok('GET', at)).fixes).toMatchObject([{ row: rows[0].id, note: '', changes: [{ field: '分機', before: '101', after: '109' }] }])
+  // 看不懂的日期當場說，不要等維護的人照著改才發現；民國日期換成表格的寫法。
+  await ok('POST', url('tables', '名冊', 'fields'), { name: '到職', kind: 'date' })
+  expect((await propose([{ field: '分機', value: '109' }, { field: '到職', value: '109/2/30' }])).body.error).toContain('「到職」寫的「109/2/30」不是看得懂的日期')
+  expect((await propose([{ field: '分機', value: '109' }, { field: '到職', value: '109/2/28' }])).status).toBe(200)
+  expect((await mine() as any)[0].sent).toEqual(['分機改成 109；到職改成 2020-02-28'])
+  expect((await ok('GET', at)).fixes).toMatchObject([{ row: rows[0].id, note: '', changes: [{ field: '分機', before: '101', after: '109' }, { field: '到職', before: null, after: '2020-02-28' }] }])
   expect((await query('名冊')).rows.map((r) => r.values['分機'])).toContain('101')
 
   // 欄位改名照舊；刪掉後就結束。

@@ -25,6 +25,7 @@ import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
+import { assignNumbers, type Numbering } from './serial.ts'
 import { mergeChange, type MergeRequest } from './merge.ts'
 import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
@@ -89,7 +90,7 @@ const tiles = list(object({ table: name, view: id, total: chartParts.total, duri
 const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
-const rowValues = object({ values }, ['values'])
+const numbering = object({ field: name, prefix: { type: 'string', maxLength: 100 }, width: { type: 'integer', minimum: 1, maximum: 15 } }, ['field', 'prefix', 'width'])
 const newField = object({ name, kind, options: list(name, 200), linkTable: name }, ['name', 'kind'])
 
 const newRule = { oneOf: [
@@ -856,8 +857,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return rows.chart(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
     })
 
-  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/tables/:table/rows', { schema: { body: rowValues } },
+  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue>; number?: Numbering } }>('/api/databases/:db/tables/:table/rows', { schema: { body: object({ values, number: numbering }, ['values']) } },
     (req) => writeLogged(req, async (tx, cat, table, log) => {
+      if (req.body.number) await assignNumbers(tx, cat, table, req.body.number, [req.body.values])
       const row = await rows.insertRow(tx, cat, table, req.body.values)
       log.push({ id: row.id!, action: 'insert' })
       return row
@@ -1118,7 +1120,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   }
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name,
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name, number: numbering,
       others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200) }) } },
     async (req) => {
       const { target, cat, access } = await load(req)
@@ -1140,7 +1142,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }))
 
   app.post<{ Params: TableParams; Body: MergeRequest }>('/api/databases/:db/tables/:table/merge',
-    { schema: { body: object({ keep: name, remove: list(name, 20), values }, ['keep', 'remove', 'values']) } },
+    { schema: { body: object({ keep: name, remove: list(name, 20), values, seen: { type: 'object', additionalProperties: values, maxProperties: 21 } }, ['keep', 'remove', 'values']) } },
     async (req) => {
       const { target, cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -1148,6 +1150,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const done = await applyChange(target, trash, history, cat, table, await mergeChange(target, cat, table, req.body), owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries), others)
       return { ...done, ...await followAll(req, cat, [{ table, log }, ...others]) }
     })
+
+  /** 合併之前先看有幾筆連到其中任何一筆；同一筆用兩個欄位連過來只算一次。 */
+  app.post<{ Params: TableParams; Body: { ids: string[] } }>('/api/databases/:db/tables/:table/links', { schema: { body: object({ ids: list(name, 21) }, ['ids']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return rows.linkCounts(target, cat, cat.table(req.params.table), req.body.ids)
+  })
 
   // ---- 貼上前的比對，不修改資料 ----
 
