@@ -124,7 +124,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-split.png` })
     await p.click('就這樣整理')
     await p.page.getByText('整理好了，多了「廠商」').waitFor()
-    expect(await p.page.locator('.advice').count()).toBe(0)
+    await expect.poll(() => p.page.locator('.advice').count()).toBe(0)
     await p.click(p.page.locator('.sidebar').getByText('廠商', { exact: true }))
     await p.click(p.page.getByRole('grid', { name: '廠商', exact: true }).getByRole('gridcell', { name: '02-2111-2222' })); await p.type('02-9999-0000'); await p.press('Enter')
   },
