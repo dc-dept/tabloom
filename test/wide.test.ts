@@ -114,6 +114,20 @@ test('打字、貼上、清空、復原、匯入都寫進明細，修改紀錄�
   expect((await send('POST', url('tables', D, 'rows'), { values: { 部門: ids[0], 月份: '2026-01-01', 金額: 1 } })).body.error).toContain('已經有一筆')
 })
 
+test('一次改很多筆、貼上很多筆新的，每一格都到明細', async () => {
+  await wide(); await spread()
+  const rows = (await query(T)).rows
+  // 只改月份、和別的欄位一起改，兩種都要對。
+  await change(T, { update: rows.map((r, i) => ({ id: r.id!, values: { '1月': 10 + i, '3月': null } })) })
+  expect(await cells(T, ['1月', '3月', '合計'])).toMatchObject({ [String(rows[0]!.values['部門'])]: ['10', null, expect.anything()] })
+  const { undo } = await change(T, { update: rows.map((r, i) => ({ id: r.id!, values: { 部門: `新${i}`, '2月': 20 + i } })) })
+  expect(await cells(T, ['1月', '2月'])).toEqual(Object.fromEntries(rows.map((_, i) => [`新${i}`, [String(10 + i), String(20 + i)]])))
+  await change(T, undo!)
+  expect(Object.keys(await cells(T, ['1月']))).toEqual(rows.map((r) => r.values['部門']))
+  await ok('POST', url('tables', T, 'paste'), { fields: ['部門', '1月'], ids: [], rows: [['甲', '1'], ['乙', '2'], ['丙', '']], timeZone: 'Asia/Taipei' })
+  expect(await cells(T, ['1月', '合計'])).toMatchObject({ 甲: ['1', '1'], 乙: ['2', '2'], 丙: [null, null] })
+})
+
 test('多一個月不必改表格；明細裡另外寫的備註不會因為清空而消失', async () => {
   await wide(); await spread()
   const id = (await query(T)).rows[0]!.id

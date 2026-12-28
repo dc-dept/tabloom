@@ -4,7 +4,7 @@ import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, periodRange, sear
 import { groupBy } from '../shared/spread.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
-import { UserError } from './errors.ts'
+import { isPgError, UserError } from './errors.ts'
 
 // SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
 export class Params {
@@ -683,7 +683,8 @@ function checkDeciding(cat: Catalog, table: Table, values: Record<string, CellVa
   if (by) throw new UserError(`「${table.labelField}」決定你看得到「${by.name}」的哪些資料，所以你不能修改。請管理者處理。`, 403)
 }
 
-export async function insertRow(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>): Promise<Row> {
+/** 新增一筆，回傳編號。 */
+async function addRow(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>): Promise<string> {
   const pk = writable(table)
   // 沒有權限時每一欄都不能改，要先說明原因，不能說成是自動產生的。
   if (!table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
@@ -696,11 +697,15 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
     `insert into ${cat.ref(table)} ${body} returning ${quote(pk)}::text as id`, cells.map((c) => c.value))
   await saveLinks(db, cat, table, rows[0]!.id, values)
   await saveCells(db, cat, table, [{ id: rows[0]!.id, values }])
-  return getRow(db, cat, table, rows[0]!.id)
+  return rows[0]!.id
+}
+
+export async function insertRow(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>): Promise<Row> {
+  return getRow(db, cat, table, await addRow(db, cat, table, values))
 }
 
 /** 寫入一筆，回傳寫入後的編號。 */
-export async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<string> {
+async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<string> {
   const pk = writable(table)
   const cells = prepare(cat, table, values)
   checkDeciding(cat, table, values)
@@ -723,6 +728,113 @@ export async function writeRow(db: Db, cat: Catalog, table: Table, id: string, v
 
 export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<Row> {
   return getRow(db, cat, table, await writeRow(db, cat, table, id, values))
+}
+
+// ---- 很多筆一起寫 ----
+// 資料庫在另一台機器時，每問一次都要等網路來回，幾千筆逐筆寫要十幾秒，這段時間別人也不能改。
+
+type Values = Record<string, CellValue>
+
+/** 要另外查對方，或會換掉編號的欄位，不能和別筆一起寫。 */
+const needsOwnTurn = (cat: Catalog, table: Table, names: string[]) => names.some((n) => {
+  const f = cat.field(table, n)
+  return f.primaryKey || f.via || (f.kind === 'link' && cat.table(f.linkTable!).limit)
+})
+
+/** 不含長度的型別：轉成有長度的型別會默默截短，寫進欄位時才會說太長。 */
+function wideType(f: Field) {
+  const type = f.pgType.replace(/\(\d+(,-?\d+)?\)/, '')
+  return type === 'character' ? 'bpchar' : type
+}
+
+/** 內容就在這張表裡的欄位；攤開的欄位存在明細表，由 saveCells 寫。 */
+const ownNames = (cat: Catalog, table: Table, values: Values) => Object.keys(values).filter((n) => !cat.field(table, n).cell)
+
+/** 把很多筆排成 u 這張表，欄位都相同；id 是每一筆的編號。 */
+function asTable(cat: Catalog, table: Table, items: Values[], ids: string[]) {
+  const names = ownNames(cat, table, items[0]!)
+  const cells = items.map((v) => prepare(cat, table, v))
+  return {
+    columns: names.map(quote),
+    from: `unnest(${['$1::text[]', ...names.map((_, i) => `$${i + 2}::text[]`)].join(', ')}) with ordinality as u(${['id', ...names.map((_, i) => `c${i}`), 'n'].join(', ')})`,
+    values: names.map((name, i) => {
+      const f = cat.field(table, name)
+      return f.kind === 'multi' ? `string_to_array(u.c${i}, E'\\n')` : `u.c${i}::${wideType(f)}`
+    }),
+    params: [ids, ...names.map((_, i) => cells.map((row) => { const v = row[i]!.value; return v === null ? null : String(v) }))],
+  }
+}
+
+/** 寫入很多筆，每筆只能出現一次。回傳寫入後的編號，順序相同。 */
+export async function writeRows(tx: pg.PoolClient, cat: Catalog, table: Table, items: { id: string; values: Values }[]): Promise<string[]> {
+  const pk = writable(table)
+  const saved = new Map<string, string>()
+  const groups = new Map<string, typeof items>()
+  for (const item of items) {
+    const key = JSON.stringify(Object.keys(item.values))
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(item)
+  }
+  for (const group of groups.values()) {
+    const oneByOne = async () => { for (const { id, values } of group) saved.set(id, await writeRow(tx, cat, table, id, values)) }
+    const names = Object.keys(group[0]!.values)
+    if (group.length === 1 || !names.length || needsOwnTurn(cat, table, names)) {
+      await oneByOne()
+      continue
+    }
+    checkDeciding(cat, table, group[0]!.values)
+    if (!ownNames(cat, table, group[0]!.values).length) {
+      if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
+      for (const { values } of group) prepare(cat, table, values)
+      await saveCells(tx, cat, table, group)
+      for (const { id } of group) saved.set(id, id)
+      continue
+    }
+    const u = asTable(cat, table, group.map((g) => g.values), group.map((g) => g.id))
+    await tx.query('savepoint many')
+    try {
+      const { rowCount } = await tx.query(
+        `update ${cat.ref(table)} r set ${u.columns.map((c, i) => `${c} = ${u.values[i]}`).join(', ')} from ${u.from}
+          where r.${quote(pk)} = u.id::${cat.field(table, pk).pgType}`, u.params)
+      if (rowCount !== group.length) throw new UserError('這筆資料已經被刪除。', 404)
+      await saveCells(tx, cat, table, group)
+      await tx.query('release savepoint many')
+      for (const { id } of group) saved.set(id, id)
+    } catch (e) {
+      // 例如編號依序往後移：一起寫會暫時重複，照順序一筆一筆寫就可能可以。
+      if (!isPgError(e) || !['23505', '23P01'].includes(e.code)) throw e
+      await tx.query('rollback to savepoint many')
+      await oneByOne()
+    }
+  }
+  return items.map((i) => saved.get(i.id)!)
+}
+
+/** 依序新增很多筆，回傳編號。 */
+export async function insertRows(tx: pg.PoolClient, cat: Catalog, table: Table, list: Values[]): Promise<string[]> {
+  const pk = writable(table)
+  const runs: { key: string; items: Values[] }[] = []
+  for (const values of list) {
+    const all = { ...values, ...withinLimit(table, values) }
+    const key = JSON.stringify(Object.keys(all))
+    const last = runs.at(-1)
+    if (last?.key === key) last.items.push(all)
+    else runs.push({ key, items: [all] })
+  }
+  const ids: string[] = []
+  for (const { items } of runs) {
+    const names = Object.keys(items[0]!)
+    if (items.length === 1 || !ownNames(cat, table, items[0]!).length || !table.can.insert || needsOwnTurn(cat, table, names)) {
+      for (const values of items) ids.push(await addRow(tx, cat, table, values))
+      continue
+    }
+    const u = asTable(cat, table, items, items.map(() => ''))
+    const { rows } = await tx.query<{ id: string }>(
+      `insert into ${cat.ref(table)} (${u.columns.join(', ')}) select ${u.values.join(', ')} from ${u.from} order by u.n returning ${quote(pk)}::text as id`, u.params)
+    await saveCells(tx, cat, table, items.map((values, i) => ({ id: rows[i]!.id, values })))
+    ids.push(...rows.map((r) => r.id))
+  }
+  return ids
 }
 
 /** 連結欄位的候選資料。 */

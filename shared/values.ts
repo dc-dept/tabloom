@@ -64,7 +64,8 @@ export function readDate(value: string, options: DateOptions = {}): string | nul
   const day = readDay(s, options)
   if (day) return day
   const m = TIME.exec(s)
-  const date = m && readDay(m[1]!.trim(), options)
+  // 後面有時間時，20241104 一定是日期。
+  const date = m && readDay(m[1]!.trim(), /^(19|20)\d{6}$/.test(m[1]!.trim()) ? { ...options, sure: true } : options)
   if (!m || !date) return null
   let hour = Number(m[3])
   const [minute, second] = [Number(m[4] ?? 0), Number(m[5] ?? 0)]
@@ -114,7 +115,7 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
   let minus = false
   const wrapped = /^\((.+)\)$/.exec(s)
   if (wrapped) { s = wrapped[1]!.trim(); minus = true }
-  const m = /^([-△▲+]?)\s*(nt\$|ntd|twd|us\$|usd|rmb|cny|jpy|eur|hk\$|[$¥€£])?\s*([-△▲]?)\s*(\d+|\d{1,3}(?:,\d{3})+)(\.\d+)?\s*(\.?-)?\s*(%|[^\d\s%.,-][^\d%]*)?$/i.exec(s)
+  const m = /^([-△▲+]?)\s*(新[台臺]幣|台幣|nt\$|ntd|twd|us\$|usd|rmb|cny|jpy|eur|hk\$|[$¥€£])?\s*([-△▲]?)\s*(\d+|\d{1,3}(?:,\d{3})+)(\.\d+)?\s*(\.?-)?\s*(%|[^\d\s%.,-][^\d%]*)?$/i.exec(s)
   if (!m) return null
   const [, before, money = '', after, whole, part = '', tail, unit = ''] = m
   // 元/月、次/分：每一段都是單位。
@@ -129,7 +130,7 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
   if (digits.replace('.', '').length > 30) return null
   const by = unit === '%' ? -2 : TIMES[unit] ?? 0
   if (by) digits = move(digits, by)
-  return { value: (minus && Number(digits) !== 0 ? '-' : '') + digits, unit, money: /^(nt\$|ntd|twd|\$)?$/i.test(money) ? '' : money.toUpperCase() }
+  return { value: (minus && Number(digits) !== 0 ? '-' : '') + digits, unit, money: /^(新[台臺]幣|台幣|nt\$|ntd|twd|\$)?$/i.test(money) ? '' : money.toUpperCase() }
 }
 
 // ---- 勾選 ----
