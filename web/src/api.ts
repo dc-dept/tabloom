@@ -58,7 +58,8 @@ export interface NewDatabase {
 export const account = {
   me: () => request<{ me: Me | null; companySignIn: boolean }>('GET', '/me'),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
-  logout: () => request('POST', '/logout', {}),
+  /** 用公司帳號登入時，回傳接著要前往的登出網址。 */
+  logout: () => request<{ next: string | null }>('POST', '/logout', {}).then((r) => r.next),
   inviteEmail: (token: string) => request<{ email: string }>('POST', '/invite/check', { token }).then((r) => r.email),
   acceptInvite: (token: string, password: string) =>
     request<{ me: Me | null }>('POST', '/invite/accept', { token, password }).then((r) => r.me),

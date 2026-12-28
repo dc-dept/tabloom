@@ -71,6 +71,9 @@ interface RowParams extends TableParams { id: string }
 
 const COOKIE = 'tabloom_session'
 const FLOW_COOKIE = 'tabloom_oidc'
+// 有這個 cookie 表示是用公司帳號登入，登出時交給登入服務。
+const COMPANY_COOKIE = 'tabloom_company'
+const LOGOUT = '/api/logout'
 
 declare module 'fastify' {
   interface FastifyRequest { me: Me | null }
@@ -147,6 +150,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const open = { public: true }
   const signIn = (reply: FastifyReply, session: { token: string; maxAge: number }) => {
+    // 改用密碼登入後，登出時不必再經過登入服務。
+    if (oidc) setCookie(reply, '', 0, COMPANY_COOKIE, LOGOUT)
     setCookie(reply, session.token, session.maxAge)
     return auth.user(session.token)
   }
@@ -158,10 +163,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { config: open, schema: { body: object({ email: name, password: secretText }, ['email', 'password']) } },
     async (req, reply) => ({ me: await signIn(reply, await auth.login(req.body.email, req.body.password, req.ip)) }))
 
-  app.post('/api/logout', async (req, reply) => {
+  app.post(LOGOUT, async (req, reply) => {
     await auth.logout(sessionToken(req)!)
     setCookie(reply, '', 0)
-    return {}
+    return { next: oidc && readCookie(req, COMPANY_COOKIE) ? `${LOGOUT}/company` : null }
   })
 
   if (oidc) {
@@ -187,10 +192,24 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         }
       })
 
-    app.get(CALLBACK, { config: open }, async (req, reply) => {
+    app.get(`${LOGOUT}/company`, { config: open }, async (req, reply) => {
+      const idToken = readCookie(req, COMPANY_COOKIE)
+      setCookie(reply, '', 0, COMPANY_COOKIE, LOGOUT)
+      try {
+        return reply.redirect(await oidc.end(idToken === 'large' ? undefined : idToken) ?? home(''))
+      } catch (e) {
+        return failed(reply, e)
+      }
+    })
+
+    app.get<{ Querystring: { code?: string; error?: string } }>(CALLBACK, { config: open }, async (req, reply) => {
+      // 從登入服務登出後也會回到這裡。
+      if (!req.query.code && !req.query.error) return reply.redirect(home(''))
       flowCookie(reply, '', 0)
       try {
-        const { identity, to } = await oidc.finish(new URL(req.url, url).search, readCookie(req, FLOW_COOKIE))
+        const { identity, to, idToken } = await oidc.finish(new URL(req.url, url).search, readCookie(req, FLOW_COOKIE))
+        // 瀏覽器不接受超過 4 KB 的 cookie；太大時只記住是公司帳號。被拒絕登入的人也要能換帳號。
+        setCookie(reply, idToken.length < 3500 ? idToken : 'large', 86_400, COMPANY_COOKIE, LOGOUT)
         const session = await auth.loginWith(identity)
         setCookie(reply, session.token, session.maxAge)
         return reply.redirect(home(to))

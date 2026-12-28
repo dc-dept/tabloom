@@ -87,7 +87,7 @@ export class Oidc {
   }
 
   /** 從登入服務回來：確認是同一個瀏覽器開始的登入，再換取身分。 */
-  async finish(search: string, cookie: string | undefined): Promise<{ identity: Identity; to: string }> {
+  async finish(search: string, cookie: string | undefined): Promise<{ identity: Identity; to: string; idToken: string }> {
     const flow = this.#read(cookie)
     if (!flow || flow.until < Date.now()) throw new SignInError('expired')
     const config = await this.connect()
@@ -102,10 +102,20 @@ export class Oidc {
       const { email, email_verified: verified } = claims.email === undefined && config.serverMetadata().userinfo_endpoint
         ? await client.fetchUserInfo(config, tokens.access_token, claims.sub) : claims
       const usable = typeof email === 'string' && (verified === true || this.#options.trustEmail)
-      return { identity: { issuer: claims.iss, subject: claims.sub, email: usable ? email as string : null }, to: flow.to }
+      return { identity: { issuer: claims.iss, subject: claims.sub, email: usable ? email as string : null }, to: flow.to, idToken: tokens.id_token! }
     } catch (e) {
       throw new SignInError(e instanceof client.AuthorizationResponseError && e.error === 'access_denied' ? 'cancelled' : 'failed', e)
     }
+  }
+
+  /**
+   * 登出登入服務的網址；不支援時是 null。只登出 tabloom 的話，下次會直接用同一個公司帳號登入，沒辦法換人。
+   * 登出後回到同一個回呼網址，登入服務就不必另外登記。沒有 idToken 時，登入服務會先請使用者確認。
+   */
+  async end(idToken: string | undefined): Promise<string | null> {
+    const config = await this.connect()
+    if (!config.serverMetadata().end_session_endpoint) return null
+    return client.buildEndSessionUrl(config, { post_logout_redirect_uri: this.#redirect.href, ...(idToken && { id_token_hint: idToken }) }).href
   }
 
   #read(cookie: string | undefined): Flow | null {

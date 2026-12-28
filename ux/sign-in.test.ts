@@ -44,7 +44,7 @@ beforeAll(async () => {
       clientId: 'tabloom', secret: 'made-up-secret', publicClient: false, standardFlowEnabled: true, directAccessGrantsEnabled: false,
       redirectUris: [`http://localhost:${port}/api/auth/oidc/callback`],
     }],
-    users: [person('amy', true), person('bob', false)],
+    users: [person('amy', true), person('bob', false), person('carol', true)],
   })
   browser = await launch()
   world = await newWorld({ port, oidc: { issuer: `${KEYCLOAK}/realms/${REALM}`, clientId: 'tabloom', clientSecret: 'made-up-secret' } })
@@ -52,15 +52,15 @@ beforeAll(async () => {
 afterAll(async () => { await world?.close(); await browser?.close() })
 
 const newPage = async () => (await browser.newContext({ locale: 'zh-TW' })).newPage()
-async function signIn(page: Page, username: string) {
-  await page.goto(world.origin)
+async function signIn(page: Page, username: string, from = world.origin) {
+  await page.goto(from)
   await page.getByText('用公司帳號登入').click()
   await page.locator('#username').fill(username)
   await page.locator('#password').fill(PASSWORD)
   await page.locator('#kc-login').click()
 }
 
-test.skipIf(!KEYCLOAK)('公司帳號：第一次登入看不到資料，受邀後看得到，再次登入回到同一處', async () => {
+test.skipIf(!KEYCLOAK)('公司帳號：第一次登入看不到資料，受邀後看得到，從連結登入會回到同一處，登出後可以換人', async () => {
   const page = await newPage()
   await signIn(page, 'amy')
   await page.getByText('還沒有人和你分享資料').waitFor()
@@ -73,14 +73,24 @@ test.skipIf(!KEYCLOAK)('公司帳號：第一次登入看不到資料，受邀�
   const place = page.url()
 
   await page.getByText('登出', { exact: true }).click()
-  await page.getByText('用公司帳號登入').click()
-  await page.getByRole('heading', { name: '工作' }).waitFor()
-  expect(page.url()).toBe(place)
+  await page.getByText('用公司帳號登入').waitFor()
+  await signIn(page, 'carol')
+  await page.locator('.account').getByText('carol@example.com').waitFor()
+
+  // 同事傳來的連結，登入後直接打開。
+  const other = await newPage()
+  await signIn(other, 'amy', place)
+  await other.getByRole('heading', { name: '工作' }).waitFor()
+  expect(other.url()).toBe(place)
 }, 60_000)
 
-test.skipIf(!KEYCLOAK)('公司帳號：email 沒有驗證過的人不能登入', async () => {
+test.skipIf(!KEYCLOAK)('公司帳號：email 沒有驗證過的人不能登入，可以換另一個帳號', async () => {
   const page = await newPage()
   await signIn(page, 'bob')
   await page.getByText('沒有可以確認的 email').waitFor()
   expect((await world.pool.query(`select from tabloom.users where email = 'bob@example.com'`)).rowCount).toBe(0)
+  await page.getByText('換另一個公司帳號').click()
+  await page.getByText('用公司帳號登入').waitFor()
+  await signIn(page, 'carol')
+  await page.locator('.account').getByText('carol@example.com').waitFor()
 }, 60_000)
