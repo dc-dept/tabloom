@@ -1,0 +1,14 @@
+# 只提供開發用的 PostgreSQL；帳號密碼僅供本機使用。
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: tabloom
+      POSTGRES_PASSWORD: tabloom
+      POSTGRES_DB: tabloom
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db:/var/lib/postgresql/data
+volumes:
+  db:

@@ -1,0 +1,79 @@
+// 建立示範資料：客戶、專案、工作三張互相連結的表。
+import type { Catalog } from './catalog.ts'
+import { createApp } from './app.ts'
+import { createPool } from './db.ts'
+
+const pool = createPool(process.env.DATABASE_URL ?? '')
+const app = await createApp({ pool, schema: process.env.TABLOOM_SCHEMA ?? 'public' })
+
+async function call<T>(method: 'GET' | 'POST', path: string, payload?: object): Promise<T> {
+  const res = await app.inject({ method, url: `/api${path}`, payload })
+  if (res.statusCode >= 400) throw new Error(`${path}: ${res.json().error}`)
+  return res.json()
+}
+
+const existing = await call<Catalog['tables']>('GET', '/tables')
+if (existing.length) {
+  console.log('資料庫裡已經有表格，不加入示範資料。')
+  process.exit(0)
+}
+
+const table = async (name: string, fields: object[]) => {
+  await call('POST', '/tables', { name })
+  for (const f of fields) await call('POST', `/tables/${encodeURIComponent(name)}/fields`, f)
+}
+const insert = async (name: string, values: object) =>
+  (await call<{ id: string }>('POST', `/tables/${encodeURIComponent(name)}/rows`, { values })).id
+
+await table('客戶', [
+  { name: '產業', kind: 'select', options: ['製造', '零售', '醫療', '教育'] },
+  { name: '聯絡人', kind: 'text' },
+  { name: '合作中', kind: 'checkbox' },
+])
+await table('專案', [
+  { name: '客戶', kind: 'link', linkTable: '客戶' },
+  { name: '狀態', kind: 'select', options: ['規劃中', '進行中', '已完成', '暫停'] },
+  { name: '預算', kind: 'number' },
+  { name: '截止日', kind: 'date' },
+  { name: '說明', kind: 'longtext' },
+])
+await table('工作', [
+  { name: '專案', kind: 'link', linkTable: '專案' },
+  { name: '完成', kind: 'checkbox' },
+  { name: '工時', kind: 'number' },
+  { name: '提醒時間', kind: 'datetime' },
+])
+
+const customers = [
+  ['山海精機', '製造', '示範聯絡人 A', true], ['日日選物', '零售', '示範聯絡人 B', true],
+  ['安和診所', '醫療', '示範聯絡人 C', false], ['青田學苑', '教育', '示範聯絡人 D', true],
+] as const
+const customerIds: string[] = []
+for (const [名稱, 產業, 聯絡人, 合作中] of customers) customerIds.push(await insert('客戶', { 名稱, 產業, 聯絡人, 合作中 }))
+
+const projects = [
+  ['產線看板', 0, '進行中', 480000, '2027-03-31', '把每條產線的即時產量放到同一個畫面。'],
+  ['會員系統更新', 1, '規劃中', 320000, '2027-05-15', ''],
+  ['預約流程改善', 2, '暫停', 150000, '2027-02-28', '等待院方確認掛號規則。'],
+  ['線上課程平台', 3, '進行中', 650000, '2027-06-30', ''],
+  ['設備保養紀錄', 0, '已完成', 210000, '2026-11-20', '已交付，進入保固期。'],
+  ['門市庫存盤點', 1, '進行中', 180000, '2027-01-31', ''],
+] as const
+const projectIds: string[] = []
+for (const [名稱, c, 狀態, 預算, 截止日, 說明] of projects) {
+  projectIds.push(await insert('專案', { 名稱, 客戶: customerIds[c]!, 狀態, 預算, 截止日, 說明 }))
+}
+
+const tasks = [
+  ['訪談產線主管', 0, true, 6], ['設計看板版面', 0, false, 16], ['串接機台資料', 0, false, 40],
+  ['整理會員欄位', 1, false, 8], ['確認掛號規則', 2, false, 4], ['錄製示範課程', 3, true, 12],
+  ['設定付款流程', 3, false, 20], ['撰寫保養手冊', 4, true, 10], ['盤點條碼格式', 5, false, 5],
+] as const
+for (const [名稱, p, 完成, 工時] of tasks) await insert('工作', { 名稱, 專案: projectIds[p]!, 完成, 工時 })
+
+await call('POST', `/tables/${encodeURIComponent('專案')}/views`, {
+  name: '進行中，依截止日',
+  config: { match: 'all', filters: [{ field: '狀態', op: 'is', value: '進行中' }], sorts: [{ field: '截止日', desc: false }], hidden: ['說明'] },
+})
+console.log('已建立示範資料。')
+await pool.end()

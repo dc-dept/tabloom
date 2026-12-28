@@ -1,0 +1,36 @@
+import pg from 'pg'
+
+// 日期與時間保留 PostgreSQL 給的文字，避免被轉成執行環境的時區。
+const keepText = new Set<number>([pg.types.builtins.DATE, pg.types.builtins.TIMESTAMP, pg.types.builtins.TIMESTAMPTZ])
+
+export function createPool(connectionString: string) {
+  return new pg.Pool({
+    connectionString,
+    max: 10,
+    statement_timeout: 30_000,
+    types: {
+      getTypeParser: (oid: number, format?: 'text' | 'binary') =>
+        keepText.has(oid) ? (v: string) => v : pg.types.getTypeParser(oid, format as 'text'),
+    } as pg.CustomTypesConfig,
+  })
+}
+
+export type Db = pg.Pool | pg.PoolClient
+
+export const quote = pg.escapeIdentifier
+
+export async function transaction<T>(pool: pg.Pool, run: (tx: pg.PoolClient) => Promise<T>): Promise<T> {
+  const tx = await pool.connect()
+  let broken: Error | undefined
+  try {
+    await tx.query('begin')
+    const result = await run(tx)
+    await tx.query('commit')
+    return result
+  } catch (e) {
+    await tx.query('rollback').catch((err: Error) => { broken = err })
+    throw e
+  } finally {
+    tx.release(broken)
+  }
+}

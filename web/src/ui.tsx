@@ -1,0 +1,39 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import type { Field } from '../../shared/types.ts'
+import { optionHue } from './format.ts'
+
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { if (!ref.current!.open) ref.current!.showModal() }, [])
+  return (
+    <dialog ref={ref} className="dialog" onCancel={(e) => { e.preventDefault(); onClose() }}
+      onPointerDown={(e) => { if (e.target === ref.current) onClose() }}>
+      <div className="dialog-body">
+        <h2>{title}</h2>
+        {children}
+      </div>
+    </dialog>
+  )
+}
+
+/** 點擊外部或按 Esc 會關閉的浮動面板。 */
+export function Popover({ onClose, className = '', children }: { onClose: () => void; className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const down = (e: PointerEvent) => { if (!ref.current?.parentElement?.contains(e.target as Node)) onClose() }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener('pointerdown', down)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', down)
+      document.removeEventListener('keydown', key)
+    }
+  }, [onClose])
+  return <div ref={ref} className={`popover ${className}`}>{children}</div>
+}
+
+export const Chip = ({ field, value }: { field: Field; value: string }) =>
+  <span className="chip" data-hue={optionHue(field, value)}>{value}</span>
+
+/** 中文輸入法選字時按的 Enter 不算送出。 */
+export const isComposing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229

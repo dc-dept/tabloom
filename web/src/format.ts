@@ -1,0 +1,65 @@
+import type { CellValue, EditableKind, Field, FieldKind, FilterOp, Row } from '../../shared/types.ts'
+
+export const KIND_LABEL: Record<FieldKind, string> = {
+  text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '核取方塊', date: '日期',
+  datetime: '日期時間', select: '單選', link: '連結到其他表格', other: '其他（唯讀）',
+}
+
+export const KIND_ICON: Record<FieldKind, string> = {
+  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', link: '⇄', other: '…',
+}
+
+export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'checkbox', 'date', 'datetime', 'link']
+
+const TEXT_OPS: Record<FilterOp, string> = {
+  contains: '包含', notContains: '不包含', is: '是', isNot: '不是',
+  gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於',
+  isTrue: '已勾選', isFalse: '未勾選', empty: '是空白', notEmpty: '不是空白',
+}
+const DATE_OPS: Partial<Record<FilterOp, string>> = { gt: '晚於', gte: '不早於', lt: '早於', lte: '不晚於' }
+
+export const opLabel = (op: FilterOp, kind: FieldKind) =>
+  (kind === 'date' || kind === 'datetime' ? DATE_OPS[op] : undefined) ?? TEXT_OPS[op]
+
+/** 只加千分位，不轉成浮點數，大數字與小數位數才不會失真。 */
+function groupDigits(s: string) {
+  const m = /^(-?)(\d+)(\.\d+)?$/.exec(s)
+  return m ? m[1] + m[2]!.replace(/\B(?=(\d{3})+$)/g, ',') + (m[3] ?? '') : s
+}
+
+const dateTime = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
+
+export function display(field: Field, row: Row): string {
+  const v = row.values[field.name]
+  if (v === null || v === undefined) return ''
+  switch (field.kind) {
+    case 'link': return row.labels[field.name] || `#${v}`
+    case 'number': return groupDigits(String(v))
+    case 'date': return String(v).replaceAll('-', '/')
+    case 'datetime': {
+      const d = new Date(String(v))
+      return Number.isNaN(d.getTime()) ? String(v) : dateTime.format(d)
+    }
+    default: return String(v)
+  }
+}
+
+/** timestamptz 轉成 <input type="datetime-local"> 要的本地時間。 */
+export function toLocalInput(v: CellValue): string {
+  const d = new Date(String(v ?? ''))
+  if (v === null || Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+export const fromLocalInput = (s: string) => {
+  const d = new Date(s)
+  return s && !Number.isNaN(d.getTime()) ? d.toISOString() : ''
+}
+
+export const optionHue = (field: Field, value: string) => {
+  const i = field.options?.indexOf(value) ?? -1
+  return i < 0 ? 'none' : String(i % 8)
+}
+
+export const rowTitle = (labelField: string | null, row: Row) =>
+  (labelField && row.values[labelField] ? String(row.values[labelField]) : '') || '未命名'

@@ -1,0 +1,204 @@
+import { OPS, opNeedsValue, type Backlink, type CellValue, type Field, type Filter, type Row, type RowPage, type Sort, type Table } from '../shared/types.ts'
+import type { Catalog } from './catalog.ts'
+import { quote, type Db } from './db.ts'
+import { UserError } from './errors.ts'
+
+// SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
+class Params {
+  readonly values: unknown[] = []
+  add(value: unknown) {
+    this.values.push(value)
+    return `$${this.values.length}`
+  }
+}
+
+const likePattern = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`
+
+function labelOf(target: Table, alias: string) {
+  return `${alias}.${quote(target.labelField ?? target.primaryKey!)}::text`
+}
+
+/** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
+function textExpr(cat: Catalog, f: Field) {
+  const col = `r.${quote(f.name)}`
+  if (f.kind !== 'link') return `${col}::text`
+  const target = cat.table(f.linkTable!)
+  return `(select ${labelOf(target, 'l')} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${col})`
+}
+
+function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params): string | null {
+  const f = cat.field(table, filter.field)
+  if (!OPS[f.kind].includes(filter.op)) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
+  const value = filter.value ?? ''
+  // 還沒填完的條件不影響結果。
+  if (opNeedsValue(filter.op) && value === '') return null
+
+  const col = `r.${quote(f.name)}`
+  const cast = { number: 'numeric', date: 'date', datetime: 'timestamptz' }[f.kind as string]
+  const typedCol = cast ? col : `${col}::text`
+  const param = () => params.add(value) + (cast ? `::${cast}` : '')
+
+  switch (filter.op) {
+    case 'contains': return `${textExpr(cat, f)} ilike ${params.add(likePattern(value))}`
+    case 'notContains': return `coalesce(${textExpr(cat, f)}, '') not ilike ${params.add(likePattern(value))}`
+    case 'is': return `${typedCol} = ${param()}`
+    case 'isNot': return `${typedCol} is distinct from ${param()}`
+    case 'gt': return `${col} > ${param()}`
+    case 'gte': return `${col} >= ${param()}`
+    case 'lt': return `${col} < ${param()}`
+    case 'lte': return `${col} <= ${param()}`
+    case 'isTrue': return `${col} is true`
+    case 'isFalse': return `${col} is not true`
+    case 'empty': return `coalesce(${col}::text, '') = ''`
+    case 'notEmpty': return `coalesce(${col}::text, '') <> ''`
+  }
+}
+
+function sortSql(cat: Catalog, table: Table, sort: Sort, params: Params) {
+  const f = cat.field(table, sort.field)
+  const expr =
+    f.kind === 'link' || f.kind === 'other' ? textExpr(cat, f)
+    : f.kind === 'select' && !f.fixedOptions ? `array_position(${params.add(f.options)}::text[], r.${quote(f.name)}::text)`
+    : `r.${quote(f.name)}`
+  return `${expr} ${sort.desc ? 'desc' : 'asc'} nulls last`
+}
+
+function selectList(cat: Catalog, table: Table) {
+  const links = table.fields.filter((f) => f.kind === 'link')
+  const columns = [
+    table.primaryKey ? `r.${quote(table.primaryKey)}::text` : 'null',
+    ...table.fields.map((f) => {
+      const col = `r.${quote(f.name)}`
+      if (f.kind === 'datetime') return `to_json(${col}) #>> '{}'`
+      return f.kind === 'other' || f.kind === 'link' ? `${col}::text` : col
+    }),
+    ...links.map((f) => textExpr(cat, f)),
+  ]
+  const toRow = (cells: any[]): Row => {
+    const values: Row['values'] = Object.create(null)
+    const labels: Row['labels'] = Object.create(null)
+    table.fields.forEach((f, i) => { values[f.name] = cells[i + 1] })
+    links.forEach((f, i) => { labels[f.name] = cells[1 + table.fields.length + i] })
+    return { id: cells[0], values, labels }
+  }
+  return { sql: columns.join(', '), toRow }
+}
+
+export interface RowQuery {
+  match: 'all' | 'any'
+  filters: Filter[]
+  sorts: Sort[]
+  search: string
+  limit: number
+  offset: number
+}
+
+export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery): Promise<RowPage> {
+  const params = new Params()
+  const conditions = q.filters.map((f) => filterSql(cat, table, f, params)).filter((c) => c !== null)
+  const where: string[] = []
+  if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
+  if (q.search) {
+    const pattern = params.add(likePattern(q.search))
+    const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
+    where.push(searchable.length ? `(${searchable.map((f) => `${textExpr(cat, f)} ilike ${pattern}`).join(' or ')})` : 'false')
+  }
+  const from = `from ${cat.ref(table)} r ${where.length ? `where ${where.join(' and ')}` : ''}`
+  const count = await db.query<{ n: string }>(`select count(*) as n ${from}`, params.values)
+
+  const order = q.sorts.map((s) => sortSql(cat, table, s, params))
+  if (table.primaryKey) order.push(`r.${quote(table.primaryKey)}`)
+  const list = selectList(cat, table)
+  const { rows } = await db.query({
+    text: `select ${list.sql} ${from} ${order.length ? `order by ${order.join(', ')}` : ''}
+           limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
+    values: params.values,
+    rowMode: 'array',
+  })
+  return { rows: rows.map(list.toRow), total: Number(count.rows[0]!.n) }
+}
+
+function writable(table: Table): string {
+  if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，只能檢視。`, 409)
+  return table.primaryKey
+}
+
+export async function getRow(db: Db, cat: Catalog, table: Table, id: string): Promise<Row> {
+  const pk = writable(table)
+  const list = selectList(cat, table)
+  const { rows } = await db.query({
+    text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = $1`, values: [id], rowMode: 'array',
+  })
+  if (!rows[0]) throw new UserError('這筆資料已經不存在。', 404)
+  return list.toRow(rows[0])
+}
+
+/** 檢查並整理要寫入的值；型別本身交給 PostgreSQL 檢查。 */
+function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) {
+  return Object.entries(values).map(([name, raw]) => {
+    const f = cat.field(table, name)
+    if (f.readonly) throw new UserError(`「${name}」由資料庫自動產生，不能修改。`)
+    const isText = f.kind === 'text' || f.kind === 'longtext'
+    const value = raw === '' && !isText ? null : raw
+    if (f.kind === 'select' && value !== null && !f.options!.includes(String(value))) {
+      throw new UserError(`「${value}」不在「${name}」的選項裡。`)
+    }
+    return { column: quote(name), value }
+  })
+}
+
+export async function insertRow(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>): Promise<Row> {
+  const pk = writable(table)
+  const cells = prepare(cat, table, values)
+  const body = cells.length
+    ? `(${cells.map((c) => c.column).join(', ')}) values (${cells.map((_, i) => `$${i + 1}`).join(', ')})`
+    : 'default values'
+  const { rows } = await db.query<{ id: string }>(
+    `insert into ${cat.ref(table)} ${body} returning ${quote(pk)}::text as id`, cells.map((c) => c.value))
+  return getRow(db, cat, table, rows[0]!.id)
+}
+
+export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<Row> {
+  const pk = writable(table)
+  const cells = prepare(cat, table, values)
+  if (!cells.length) return getRow(db, cat, table, id)
+  const { rows } = await db.query<{ id: string }>(
+    `update ${cat.ref(table)} set ${cells.map((c, i) => `${c.column} = $${i + 2}`).join(', ')}
+      where ${quote(pk)} = $1 returning ${quote(pk)}::text as id`,
+    [id, ...cells.map((c) => c.value)])
+  if (!rows[0]) throw new UserError('這筆資料已經被刪除。', 404)
+  return getRow(db, cat, table, rows[0].id)
+}
+
+export async function deleteRow(db: Db, cat: Catalog, table: Table, id: string) {
+  const pk = writable(table)
+  const { rowCount } = await db.query(`delete from ${cat.ref(table)} where ${quote(pk)} = $1`, [id])
+  if (!rowCount) throw new UserError('這筆資料已經被刪除。', 404)
+}
+
+/** 連結欄位的候選資料。 */
+export async function linkChoices(db: Db, cat: Catalog, table: Table, search: string) {
+  const pk = writable(table)
+  const label = labelOf(table, 'l')
+  const { rows } = await db.query<{ id: string; label: string | null }>(
+    `select l.${quote(pk)}::text as id, ${label} as label from ${cat.ref(table)} l
+      where $1 = '' or ${label} ilike $2 order by ${label} nulls last, l.${quote(pk)} limit 50`,
+    [search, likePattern(search)])
+  return rows
+}
+
+/** 哪些資料連到這一筆。 */
+export async function backlinks(db: Db, cat: Catalog, table: Table, id: string): Promise<Backlink[]> {
+  const result: Backlink[] = []
+  for (const { table: source, field } of cat.incomingLinks(table.name)) {
+    if (!source.primaryKey) continue
+    const { rows } = await db.query<{ id: string; label: string | null; total: string }>(
+      `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total
+         from ${cat.ref(source)} l where l.${quote(field.name)} = $1 order by l.${quote(source.primaryKey)} limit 20`, [id])
+    result.push({
+      table: source.name, field: field.name, total: Number(rows[0]?.total ?? 0),
+      rows: rows.map((r) => ({ id: r.id, label: r.label })),
+    })
+  }
+  return result
+}
