@@ -528,6 +528,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   const { tables } = JSON.parse((await ask('GET', '/api/v1/tables')).text) as { tables: { name: string; fields: { name: string }[] }[] }
   expect(tables.map((t) => t.name).toSorted()).toEqual(['活動', '訂單'])
   const found: string[] = []
+  const worked = new Set<string>()
   let read = 0
   const look = async (what: string, { status, text }: { status: number; text: string }, said: string[]) => {
     if (status === 200) read++
@@ -536,11 +537,17 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
     if (status >= 500 || status === 429 || secret.test(rest)) found.push(`${what} → ${status} ${rest.slice(0, 300)}`)
   }
   await look('列出表格', await ask('GET', '/api/v1/tables'), [])
-  const names = [...new Set([...FIELDS, ...tables.flatMap((t) => t.fields.map((f) => f.name))])]
+  // 「連結欄位.對方的欄位」：連過去的客戶與薪資都沒有開放。
+  const across = ['客戶.名稱', '客戶.電話', '參與.電話', '薪等.名稱', '薪等.金額', '薪等.職稱', '薪級.金額']
+  const names = [...new Set([...across, ...FIELDS, ...tables.flatMap((t) => t.fields.map((f) => f.name))])]
   for (const t of [...TABLES, '訂單的參與', '訂單的薪級', 'pg_authid', `${SCHEMA}.薪資`]) {
-    const queries: object[] = [{}, { search: '密P' }, { search: '甲' }, ...names.flatMap((f) => [{ filters: [{ field: f, op: 'notEmpty' }] }, { filters: [{ field: f, op: 'contains', value: '密' }] }, { sorts: [{ field: f }] }, { fields: [f] }, { totals: { [f]: 'filled' } }, { totals: { [f]: 'max' } }])]
+    const queries: object[] = [{}, { search: '密P' }, { search: '甲' }, ...names.flatMap((f) => [{ filters: [{ field: f, op: 'notEmpty' }] }, { filters: [{ field: f, op: 'contains', value: '密' }] }, { sorts: [{ field: f }] }, { fields: [f] }, { filters: [{ field: f, op: 'is', value: '密 P5' }] }, { filters: [{ field: f, op: 'is', value: '密  客' }] },
+      { totals: [{ field: f, op: 'filled' }, { field: f, op: 'empty' }] }, { totals: [{ field: f, op: 'max' }] }, { groupBy: { field: f } }, { groupBy: { field: f, every: 'month' }, totals: [{ field: '金額', op: 'max' }] }, { groupBy: { field: '部門' }, totals: [{ field: f, op: 'max' }] }])]
     for (const q of queries) {
-      await look(`${t} ${JSON.stringify(q)}`, await ask('POST', `/api/v1/tables/${t}/query`, q), [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
+      const res = await ask('POST', `/api/v1/tables/${t}/query`, q)
+      if (res.status === 200) for (const kind of ['groupBy', 'totals']) if (kind in q) worked.add(kind)
+      if (res.status === 200 && across.some((f) => JSON.stringify(q).includes(f))) found.push(`${t} ${JSON.stringify(q)} 查得到`)
+      await look(`${t} ${JSON.stringify(q)}`, res, [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
       await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
     }
     for (const id of ['1', '2', '3']) {
@@ -550,6 +557,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   }
   expect(found).toEqual([])
   expect(read).toBeGreaterThan(50)
+  expect([...worked].toSorted()).toEqual(['groupBy', 'totals'])
   // 找不到看不到的內容，筆數也不會透露。
   expect(JSON.parse((await ask('POST', '/api/v1/tables/訂單/query', { search: '密P5' })).text).total).toBe(0)
   // 畫面用的 API 一律不認金鑰。
