@@ -239,8 +239,11 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 <button type="button" className="link" title={`替「${rowTitle(table.labelField, row!)}」新增一筆「${b.table}」`} onClick={() => setAdding(b)}>＋ 新增一筆</button>
               )}</h3>
             {b.total === 0 ? <p className="hint">還沒有資料。</p> : (
-              <ul className="backlinks">
-                {b.rows.map((r) => <li key={r.id}><a href={linkTo(db, b.table, r.id)} {...jump}>{r.label || `#${r.id}`}</a></li>)}
+              <ul className={b.sums ? 'backlinks sums' : 'backlinks'}>
+                {b.rows.map((r) => {
+                  const cell = (name: string | undefined) => { const f = tables.find((t) => t.name === b.table)?.fields.find((x) => x.name === name); return f ? display(f, { id: r.id, values: r.values ?? {}, labels: {} }) : '' }
+                  return <li key={r.id}>{b.sums?.day && <span className="hint">{cell(b.sums.day)}</span>}<a href={linkTo(db, b.table, r.id)} {...jump}>{r.label || `#${r.id}`}</a>{b.sums && <span className="num">{cell(b.sums.amount) || '—'}</span>}</li>
+                })}
                 {b.total > b.rows.length && <li className="hint">還有 {(b.total - b.rows.length).toLocaleString()} 筆{!dirty && onShow && table.labelField && row!.values[table.labelField] && (
                   <button type="button" className="link" onClick={() => onShow(b.table, { match: 'all', filters: [{ field: b.field, op: 'is', value: String(row!.values[table.labelField!]) }] })}>看全部</button>)}</li>}
               </ul>

@@ -537,6 +537,9 @@ function readCards(reader: Reader): Tidy | null {
   const start = again < 0 ? opening.findIndex(Boolean) : again
   if (start < 0) return null
   const first = label(pairs[start]![0]![0])
+  // 上面有一列寫滿不同的欄位名稱、底下也幾乎格格都有內容，就是普通的清單，只是第一欄（部門）一直重複。
+  const top0 = reader.rows.find((r) => r.some(Boolean))!, below = reader.rows.slice(start).filter((r) => r.some(Boolean))
+  if (!inside && wide > 2 && reader.rows.indexOf(top0) < start && top0.every((v) => v && labelLike(v)) && new Set(top0.map(compact)).size === wide && below.filter((r) => r.every(Boolean)).length >= below.length * 0.8) return null
   // 第一個名稱在同一列又出現，就是左右並排好幾張。
   const places = pairs[start]!.flatMap(([l], i) => (l && label(l) === first ? [i] : []))
   const size = places[1] ?? pairs[start]!.length
