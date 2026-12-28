@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -87,7 +87,9 @@ function textMatches(cat: Catalog, table: Table, f: Field, row: string, test: (s
 }
 
 /** 搜尋的一段字在不在這個欄位；null 表示不可能在。 */
-function searchSql(cat: Catalog, table: Table, f: Field, term: string, params: Params) {
+function searchSql(cat: Catalog, table: Table, f: Field, typed: string, params: Params) {
+  // 畫面上的日期寫成 2026/11/04，資料庫裡是 2026-11-04；2026/1 也要找得到一月。
+  const term = f.kind === 'date' || f.kind === 'datetime' ? typed.replace(/^(\d{4})[/-](\d{1,2})([/-]\d{1,2})?$/, (_, y: string, m: string, d?: string) => `${y}-${m.padStart(2, '0')}${d ? `-${d.slice(1).padStart(2, '0')}` : ''}`).replaceAll('/', '-') : typed
   if (['number', 'date', 'datetime'].includes(f.kind) && !NUMERIC.test(term)) return null
   return textMatches(cat, table, f, 'r', (sql) => hasText(sql, term, params))
 }
@@ -112,6 +114,13 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
     const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }
     const after = `(${params.add(today)}::date + ${params.add(value)}::int + 1)`
     return f.kind === 'date' ? `${col} < ${after}` : `${col} < ${after}::timestamp at time zone ${params.add(timeZone)}`
+  }
+  if (filter.op === 'during') {
+    const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }
+    const range = periodRange(value, today)
+    if (!range) throw new UserError(`看不懂「${value}」這段時間。`)
+    const at = (day: string) => `${params.add(day)}::date${f.kind === 'date' ? '' : `::timestamp at time zone ${params.add(timeZone)}`}`
+    return `(${col} >= ${at(range.from)} and ${col} < ${at(range.to)})`
   }
   if (filter.op === 'past') {
     const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }

@@ -60,7 +60,8 @@ const look = object({
   style: { type: 'string', enum: ['plain', 'percent', 'ratio', 'bar', 'stars', 'weekday', 'roc'] }, decimals: { type: 'integer', minimum: 0, maximum: 6 },
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie'] }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: name }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie'] }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const rowValues = object({ values }, ['values'])
@@ -954,13 +955,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'chart', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
       checkArrange(table)
       const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config)
-      return { ...view, config: seenOnly(table, view.config) }
+      return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
   app.put<{ Params: TableParams; Body: Arrangement }>('/api/databases/:db/tables/:table/layout', { schema: { body: object(arrangement) } },
@@ -1003,7 +1004,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個檢視已經被刪除。', 404)
     checkArrange(table)
-    return { meta: cat.meta, table, saved: view!.config }
+    return { meta: cat.meta, cat, table, saved: view!.config }
   }
 
   type ViewParams = DatabaseParams & { id: string }
@@ -1013,9 +1014,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { params: viewParams, body: object({ name, config: viewConfig }) } },
     async (req) => {
       const { name, config } = req.body
-      const { meta, table, saved } = await viewMeta(req)
-      const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config) })
-      return view && { ...view, config: seenOnly(table, view.config) }
+      const { meta, cat, table, saved } = await viewMeta(req)
+      const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) })
+      return view && { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {

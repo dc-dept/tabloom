@@ -1,4 +1,4 @@
-import { OPS, opNeedsValue, type Answer, type Clock, type Condition, type Field, type Filter, type FilterOp, type Table } from '../shared/types.ts'
+import { OPS, opNeedsValue, PERIODS, type Answer, type Clock, type Condition, type Field, type Filter, type FilterOp, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -327,7 +327,7 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 {"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [{"field": 欄位名稱, "op": 條件, "value": 文字}], "unsure": [問題裡沒有轉成條件的要求]}
 規則：
 - table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD。
-- 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，oneOf 的 value 用頓號隔開。
+- 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，during 的 value 只能是${PERIODS.join('、')}，oneOf 的 value 用頓號隔開。
 - 問題裡的要求找不到對應的欄位時，原文放進 unsure，不要猜，也不要忽略。
 - 不要回答問題本身。沒有適合的表格時 table 是 null。`
 
@@ -370,6 +370,7 @@ function checkModel(raw: { table?: unknown; match?: unknown; filters?: unknown; 
 function fits(field: Field, op: FilterOp, value: string) {
   if (!value) return false
   if (op === 'within') return /^\d{1,4}$/.test(value)
+  if (op === 'during') return PERIODS.includes(value)
   if (field.kind === 'number') return /^-?\d{1,15}(\.\d{1,10})?$/.test(value)
   if (field.kind === 'date' || field.kind === 'datetime') return /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00Z`).toJSON()?.startsWith(value) === true
   return field.kind === 'select' || field.kind === 'multi' ? (op === 'oneOf' ? value.split('、') : [value]).every((v) => field.options!.includes(v)) : true

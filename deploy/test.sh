@@ -47,9 +47,18 @@ token=$(grep -o '#invite/.*' "$work/install" | cut -d/ -f2)
 curl_opts=(-k)
 # api 身分 方法 路徑 [內容]
 api() {
-  local body=(); [ -z "${4:-}" ] || body=(-H 'content-type: application/json' -d "$4")
-  curl -sS --max-time 60 --fail-with-body --noproxy tabloom.example.com --resolve tabloom.example.com:443:127.0.0.1 "${curl_opts[@]}" -b "$work/$1" -c "$work/$1" -X "$2" "${body[@]}" "https://tabloom.example.com/api$3" > "$work/response" || { cat "$work/response" >&2; return 1; }
+  # Caddy 剛重新啟動時還沒備妥憑證（35）或還沒接受連線（7），請求都還沒送出，等一下再試不會重複執行。
+  local code try
+  for try in {1..15}; do
+    code=0; ask "$@" || code=$?
+    case $code in 7|35) sleep 1;; *) break;; esac
+  done
+  [ $code = 0 ] || { cat "$work/response" >&2; return 1; }
   cat "$work/response"
+}
+ask() {
+  local body=(); [ -z "${4:-}" ] || body=(-H 'content-type: application/json' -d "$4")
+  curl -sS --max-time 60 --fail-with-body --noproxy tabloom.example.com --resolve tabloom.example.com:443:127.0.0.1 "${curl_opts[@]}" -b "$work/$1" -c "$work/$1" -X "$2" "${body[@]}" "https://tabloom.example.com/api$3" > "$work/response"
 }
 api admin POST /invite/accept "{\"token\":\"$token\",\"password\":\"correct horse battery\"}" >/dev/null
 password=$(tabloom connection | sed 's/.*tabloom_admin:\(.*\)@db.*/\1/')

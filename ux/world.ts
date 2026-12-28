@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net'
-import type { Browser, Page } from 'playwright-core'
+import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { chromium, devices } from 'playwright-core'
 import { createApp, type AppOptions } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -52,22 +52,33 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     return (await auth.acceptInvite(res.json().token, 'ux-password-2')).token
   }
 
+  const contexts: BrowserContext[] = []
   const open = async (browser: Browser, { as, phone, first }: { as?: 'view' | 'edit'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
     const session = as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
       ...(phone ? { ...devices['iPhone 13'], defaultBrowserType: undefined } : { viewport: { width: 1200, height: 760 } }),
     })
+    contexts.push(context)
     await context.addCookies([{ name: 'tabloom_session', value: session, url: origin }])
     // 示範資料的日期是固定的，所以「今天」也固定，結果才不會隨執行的日子改變。
     await context.clock.setFixedTime('2026-12-28T10:00:00+08:00')
     // 測試用的瀏覽器沒有列印視窗，記下來由試用者或測試處理。
     await context.addInitScript(() => { window.print = () => { document.documentElement.dataset.print = '1' } })
+    // 圖庫要看得到照片，但測試時不連到外面。
+    await context.route('https://photos.tabloom.example/**', (route) => {
+      const n = Number(/\d+/.exec(route.request().url())?.[0] ?? 0)
+      return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect width="40" height="30" fill="hsl(${n * 67} 35% 72%)"/><rect x="${8 + n % 3 * 2}" y="8" width="${24 - n % 4 * 3}" height="14" rx="2" fill="#fff"/><circle cx="20" cy="15" r="${3 + n % 3}" fill="hsl(${n * 67} 40% 45%)"/></svg>` })
+    })
     if (!first) await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
     const page = await context.newPage()
     await page.goto(origin)
     await page.locator('.grid, .cards, .welcome').waitFor()
     return page
   }
-  return { pool, origin, call, open, close: async () => { await dropMembers(); await app.close(); await pool.end() } }
+  return { pool, origin, call, open, close: async () => {
+    // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
+    for (const c of contexts) await c.close().catch(() => {})
+    await dropMembers(); await app.close(); await pool.end()
+  } }
 }
