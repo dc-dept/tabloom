@@ -14,7 +14,7 @@ import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { getRecord, listTables, openApi, queryTable, queryInput, type DataQuery, type Reader } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
-import { transaction } from './db.ts'
+import { restructure, transaction } from './db.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { RowHistory, type Entry } from './history.ts'
@@ -93,6 +93,8 @@ interface RowParams extends TableParams { id: string }
 
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
+/** 下載時對方多久沒有繼續收就中斷。 */
+const STALLED = 60_000
 
 const explainError = (e: unknown) => (e instanceof UserError ? e : explainConnectError(e) ?? explainPgError(e))
 
@@ -150,7 +152,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const secure = protocol === 'https:'
 
   // 不自動轉型，否則空字串或數字會在驗證時被悄悄改成別的值。
-  const app = Fastify({ logger, trustProxy, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
+  // 重新啟動時，把已經收到的要求做完；之後的由 Caddy 等新的一份啟動（deploy/Caddyfile）。
+  const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
   app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); await usage.flush().catch(() => {}); await databases.close() })
@@ -444,7 +447,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const change = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
     const { db } = req.params as DatabaseParams
     const { pool: target, schema } = await databases.connect(db, req.me!.id)
-    return transaction(pool, (settings) => transaction(target, async (tx) =>
+    return transaction(pool, (settings) => restructure(target, async (tx) =>
       run(tx, await Catalog.load(tx, schema, new Meta(settings, db, req.me!.id)))))
   }
 
@@ -461,7 +464,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     check(mine)
     let all: Catalog | undefined
     try {
-      return await transaction(pool, (settings) => transaction(manager.pool, async (tx) => {
+      return await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
         all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
         return run(tx, all)
       }))
@@ -870,8 +873,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         try {
           await tx.query('begin read only')
           await useTimeZone(tx, req.body.timeZone)
+          // 裡面會提早提交，網路慢的人下載時才不會擋住別人調整表格。
           yield* rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined))
-          await tx.query('commit')
           finished = true
         } finally {
           // 中途失敗或使用者取消時，直接關閉這條連線。
@@ -883,8 +886,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const first = await stream.next()
       return reply.type('text/csv; charset=utf-8').send(Readable.from((async function* () {
         try {
-          if (!first.done) yield first.value
-          yield* stream
+          for (let part = first; !part.done; part = await stream.next()) {
+            // 對方停住不收時中斷，不要一直占著連線。
+            const stalled = setTimeout(() => reply.raw.destroy(), STALLED)
+            try { yield part.value } finally { clearTimeout(stalled) }
+          }
         } finally {
           await stream.return(undefined)
         }

@@ -38,18 +38,18 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
   const head = hasHead ? rows[0]! : null
   const body = hasHead ? rows.slice(1) : rows
   const columns = Array.from({ length: width }, (_, i) => body.map((r) => r[i]!))
+  const folded = columns.map((c) => c.filter(Boolean).map(fold))
 
   const tables = cat.tables.filter((t) => t.primaryKey).map((table) => {
     const seen = (i: number, field: string) => {
-      const filled = columns[i]!.filter(Boolean)
       const set = found.get(table.name)?.get(field)
-      return set && filled.length ? filled.filter((v) => set.has(fold(v))).length / filled.length : 0
+      return set?.size && folded[i]!.length ? folded[i]!.filter((v) => set.has(v)).length / folded[i]!.length : 0
     }
     const map = matchFields(head, columns, { table, seen })
     const label = map.indexOf(table.labelField)
-    const n = table.labelField && label >= 0 ? body.filter((r) => found.get(table.name)?.get(table.labelField!)?.has(fold(r[label]!))).length : 0
+    const n = table.labelField && label >= 0 ? folded[label]!.filter((v) => found.get(table.name)?.get(table.labelField!)?.has(v)).length : 0
     // 同一個客戶出現好幾次，貼的就是往來紀錄，不是客戶名單。
-    const named = label >= 0 ? columns[label]!.filter(Boolean).map(fold) : []
+    const named = label >= 0 ? folded[label]! : []
     const repeats = named.length > 3 && new Set(named).size < named.length * 0.7
     // 一筆都沒見過，欄位名稱又大多不同，只是剛好長得像。
     const stranger = !!head && !n && head.filter((h, i) => map[i] && sameName(h, map[i]!, table) === 3).length < width / 2

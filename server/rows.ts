@@ -421,28 +421,34 @@ export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, v
   const dated = by.kind === 'date' || by.kind === 'datetime'
   const key = chartKey(cat, table, by, every, params, viewer)
   const part = (name: string, f: Field, sql: string) =>
-    `${sql} as ${name}, ${f.kind === 'link' ? valueExpr(cat, table, f) : 'null::text'} as ${name}_id, ${dated && f === by || f.kind === 'link' ? 'null::text' : ownOrder(cat, table, f, params)} as ${name}_order`
+    `${sql} as ${name}, any_value(${f.kind === 'link' ? valueExpr(cat, table, f) : 'null::text'}) as ${name}_id, any_value(${dated && f === by || f.kind === 'link' ? 'null::text' : ownOrder(cat, table, f, params)}) as ${name}_order`
   const named = (name: string, f: Field | null) => (f?.kind === 'link' ? linkedName(cat, f, `any_value(${name}_id)`) : 'null::text')
   const placed = (name: string, f: Field | null) => (f?.kind === 'link' ? named(name, f) : `any_value(${name}_order)`)
-  const amount = measured ? `trim_scale(${total.op === 'avg' ? 'round(avg(v), 2)' : `${total.op}(v)`})::text` : 'null'
+  const op = total?.op === 'avg' ? 'sum' : total?.op
+  /** 把幾格合起來的數字；平均要用總和除以筆數，不能再平均一次。 */
+  const merged = total?.op === 'avg' ? 'sum(v) / nullif(sum(filled), 0)' : `${op}(v)`
+  const amount = measured ? `trim_scale(${total.op === 'avg' ? 'round(v / nullif(filled, 0), 2)' : 'v'})::text` : 'null'
+  const number = measured && `(${valueExpr(cat, table, measured)})::numeric`
   // 有自己順序的欄位照順序排，其他的由大到小；空白的放最後。
   const ordered = dated || ['select', 'number', 'checkbox'].includes(by.kind)
   const { rows } = await db.query<any[]>({
     text: `
       with found as materialized (
+        -- 讀的時候就合計成一格一格，後面只需要處理幾十列。
         select ${part('k', by, key)}, ${split ? part('s', split, groupKey(cat, table, split)) : 'null::text as s, null::text as s_id, null::text as s_order'},
-               ${measured ? `(${valueExpr(cat, table, measured)})::numeric` : 'null::numeric'} as v ${from}
+               count(*) as n, ${measured ? `${op}(${number}) as v, count(${number}) as filled` : 'null::numeric as v, 0 as filled'} ${from} group by 1, 4
       ), keys as (
-        select k, ${named('k', by)} as label, ${placed('k', by)} as o, count(*) as n, ${measured ? `${total.op}(v)` : 'count(*)'} as size from found group by k
+        select k, ${named('k', by)} as label, ${placed('k', by)} as o, sum(n) as n, ${measured ? merged : 'sum(n)'} as size from found group by k
       ), top as (
         select *, row_number() over (order by k is null, ${ordered ? 'o nulls last, ' : 'size desc nulls last, '}k ${dated ? 'desc' : ''}) as i, count(*) over () as groups, sum(n) over () as total from keys
       ), splits as (
         select s, ${named('s', split)} as label, row_number() over (order by s is null, ${placed('s', split)} nulls last, s) as i from found group by s
       ), cells as (
-        select k, s, count(*)::int as n, ${amount} as amount from found group by k, s
+        select k, s, n::int, ${amount} as amount from found
       )
       select t.i::int, t.k, t.label, t.groups::int, t.total::int, s.i::int, s.s, s.label, c.n, c.amount
-        from cells c join top t on t.k is not distinct from c.k join splits s on s.s is not distinct from c.s
+        -- 分組的依據不會是空字串，所以用它代表沒填；is not distinct from 不能用雜湊比對，種類多時很慢。
+        from cells c join top t on coalesce(t.k, '') = coalesce(c.k, '') join splits s on coalesce(s.s, '') = coalesce(c.s, '')
        where t.i <= ${MAX_KEYS} order by t.i, s.i`,
     values: params.values, rowMode: 'array',
   })
@@ -514,7 +520,7 @@ export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Prom
   return result
 }
 
-/** 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行。 */
+/** 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行；內容由資料庫存好後就提交，不會一直占著表格。 */
 export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }, viewer: Viewer) {
   const fields = q.fields.map((name) => cat.field(table, name))
   if (!fields.length) throw new UserError('請至少顯示一個欄位再匯出。')
@@ -523,7 +529,8 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
     if (f.kind === 'datetime') return `to_char(${valueExpr(cat, table, f)}, 'YYYY-MM-DD HH24:MI:SS')`
     return f.kind === 'checkbox' ? `upper(${valueExpr(cat, table, f)}::text)` : textExpr(cat, table, f)
   })
-  await tx.query(`declare export no scroll cursor for select ${columns.join(', ')} ${from} ${orderBy()}`, params.values)
+  await tx.query(`declare export no scroll cursor with hold for select ${columns.join(', ')} ${from} ${orderBy()}`, params.values)
+  await tx.query('commit')
   const isText = fields.map((f) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))
   // BOM 讓 Excel 正確辨認中文。
   let chunk = '\uFEFF' + csvLine(fields.map((f) => f.name), fields.map(() => true))
@@ -531,9 +538,10 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
     const { rows } = await tx.query<(string | null)[]>({ text: 'fetch 1000 from export', rowMode: 'array' })
     for (const row of rows) chunk += csvLine(row, isText)
     yield chunk
-    if (rows.length < 1000) return
+    if (rows.length < 1000) break
     chunk = ''
   }
+  await tx.query('close export')
 }
 
 function writable(table: Table): string {
@@ -552,11 +560,11 @@ export async function getRow(db: Db, cat: Catalog, table: Table, id: string, loc
 }
 
 /** 依編號讀取多筆，順序和 ids 相同。 */
-export async function getRows(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<Row[]> {
+export async function getRows(db: Db, cat: Catalog, table: Table, ids: string[], lock = false): Promise<Row[]> {
   const pk = writable(table)
   const list = selectList(cat, table)
   const { rows } = await db.query({
-    text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = any($1::text[]::${cat.field(table, pk).pgType}[])`, values: [ids], rowMode: 'array',
+    text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = any($1::text[]::${cat.field(table, pk).pgType}[]) ${lock ? `order by r.${quote(pk)} for update of r` : ''}`, values: [ids], rowMode: 'array',
   })
   const found = new Map(rows.map(list.toRow).map((r) => [r.id, r]))
   return ids.flatMap((id) => found.get(id) ?? [])
@@ -647,7 +655,8 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
   return getRow(db, cat, table, rows[0]!.id)
 }
 
-export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<Row> {
+/** 寫入一筆，回傳寫入後的編號。 */
+export async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<string> {
   const pk = writable(table)
   const cells = prepare(cat, table, values)
   checkDeciding(cat, table, values)
@@ -655,7 +664,7 @@ export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, 
   if (!cells.length) {
     if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
     await saveLinks(db, cat, table, id, values)
-    return getRow(db, cat, table, id)
+    return id
   }
   const { rows } = await db.query<{ id: string }>(
     `update ${cat.ref(table)} set ${cells.map((c, i) => `${c.column} = ${c.param(i + 2)}`).join(', ')}
@@ -663,7 +672,11 @@ export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, 
     [id, ...cells.map((c) => c.value)])
   if (!rows[0]) throw new UserError('這筆資料已經被刪除。', 404)
   await saveLinks(db, cat, table, rows[0].id, values)
-  return getRow(db, cat, table, rows[0].id)
+  return rows[0].id
+}
+
+export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<Row> {
+  return getRow(db, cat, table, await writeRow(db, cat, table, id, values))
 }
 
 /** 連結欄位的候選資料。 */

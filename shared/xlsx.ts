@@ -261,6 +261,8 @@ function readSheet(xml: string, strings: string[], styles: Style[], date1904: bo
           : type === 'b' ? (value === '' ? '' : value === '1' || value === 'true' ? 'TRUE' : 'FALSE')
             : type === 'd' ? value.replace('T', ' ').replace(/Z$/, '').replace(/ 00:00(:00(\.0+)?)?$/, '')
               : type === 'e' ? value : formatNumber(value, look?.format ?? null, date1904)
+      // 「灰底＝缺貨」常常塗在空白的格子上。
+      if (look?.colored && shown === '') aside.push({ row, column, kind: 'color', text: '' })
       if (shown === '') return
       cells[column] = shown
       if (look?.colored) aside.push({ row, column, kind: 'color', text: shown })

@@ -33,6 +33,7 @@ export function explainPgError(e: unknown): UserError | null {
     case '42501': return e.routine === 'ExecWithCheckOptions'
       ? new UserError('這筆資料會超出管理者開放給你的範圍，所以不能存。', 403)
       : new UserError('目前的資料庫帳號沒有權限執行這個動作。', 403)
+    case '55P03': return new UserError('有人正在大量修改或讀取這張表格，現在不能調整。請過一會兒再試。', 409)
     case '57014': return new UserError('查詢花太久時間，已經停止。請縮小篩選範圍再試。', 503)
     default: return null
   }
