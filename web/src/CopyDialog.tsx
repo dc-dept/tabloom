@@ -93,7 +93,7 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
               {once.has(f.name) && plan[f.name] === 'clear' && <span className="hint">不能重複，先留白</span>}
             </div>
           ))}
-          {kept.length > 0 && <div className="kept"><span className="hint">照原本帶過去，要改的按一下</span>
+          {kept.length > 0 && <div className="kept"><span className="hint">照原本帶過去；要換人或改內容，按那一欄</span>
             <span className="ideas">{kept.map((f) => <button type="button" key={f.name} aria-label={`改「${f.name}」`} onClick={() => setPlan({ ...plan, [f.name]: canSwap(f) ? 'swap' : 'set' })}>{f.name}</button>)}</span></div>}
         </fieldset>
         <p className="hint">複製好的樣子</p>

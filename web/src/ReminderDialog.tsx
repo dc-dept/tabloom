@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { emptyConfig, OPS, type Field, type Filter, type Table, type View, type ViewConfig } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
-import { lowOf } from './names.ts'
+import { lowOf, usualDue } from './names.ts'
 import { Dialog } from './ui.tsx'
 
 /** 猜出怎樣算是做完了，做完的不必再提醒。 */
@@ -34,7 +34,7 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
   const [type, setType] = useState<'due' | 'missing' | 'low'>(low && !wanted ? 'low' : dates.length ? 'due' : 'missing')
   // 「截止日」「到期日」比「建立日期」更可能是要提醒的。
   const current = view?.config.remind ? view.config.filters.find((f) => f.op === 'within')?.field : undefined
-  const [date, setDate] = useState(wanted ?? current ?? (dates.find((f) => /截止|到期|期限|預計|歸還/.test(f.name)) ?? dates[0])?.name ?? '')
+  const [date, setDate] = useState(wanted ?? current ?? usualDue(dates)?.name ?? '')
   // 同一個日期已經有提醒時，多半是想改天數，不是要兩個。
   const [another, setAnother] = useState(false)
   const same = type === 'due' && !another ? [view, ...table.views].find((v) => v?.config.remind && daysOf(v, date) !== undefined) : undefined

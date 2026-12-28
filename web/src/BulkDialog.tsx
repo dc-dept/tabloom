@@ -11,6 +11,11 @@ const MOVES: [Adjust['by'], string][] = [['day', '天'], ['week', '週'], ['mont
 const SIZES: [Adjust['by'], string][] = [['percent', '%'], ['amount', '（固定的數）']]
 const DIGITS: [number, string][] = [[0, '整數'], [1, '小數 1 位'], [2, '小數 2 位'], [-1, '十位'], [-2, '百位']]
 
+const start = (field: Field, rows: Row[]): Adjust => (field.kind === 'date' ? { by: 'year', amount: '', down: false } : { by: 'percent', amount: '', down: false, digits: digitsOf(rows.map((r) => r.values[field.name])) })
+/** 原本就各不相同的數字與日期，多半是要一起加減；預設成都改一樣，很容易把整欄蓋掉。 */
+const usual = (field: Field, rows: Row[]) =>
+  (['number', 'date'].includes(field.kind) && new Set(rows.map((r) => r.values[field.name]).filter((v) => v !== null && v !== undefined && v !== '')).size > rows.length / 2 ? start(field, rows) : null)
+
 /** 把選取的每一筆，同一個欄位改成一樣的內容，或照各自原本的數字與日期加減。 */
 export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
   table: Table; fields: Field[]; rows: Row[]; /** 從欄位的選單打開時，已經知道要改哪一欄。 */ first?: Field; onClose: () => void; /** kept 是各自調整：選取的那幾筆多半還要改別的欄位。 */
@@ -19,14 +24,13 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
   const [field, setField] = useState<Field | null>(first ?? null)
   const [value, setValue] = useState<CellValue>(first?.kind === 'checkbox' ? true : null)
   const [label, setLabel] = useState<string | null>(null)
-  const [how, setHow] = useState<Adjust | null>(null)
+  const [how, setHow] = useState<Adjust | null>(first ? usual(first, rows) : null)
   const changes = field && how ? rows.flatMap((r) => { const to = adjusted(r.values[field.name], how); return to === null || to === r.values[field.name] ? [] : [{ row: r, to }] }) : []
   const { error, busy, run } = useAction(() => onSave(field!, how
     ? changes.map(({ row, to }) => ({ id: row.id!, values: { [field!.name]: to }, expect: { [field!.name]: row.values[field!.name]! } }))
     : rows.map((r) => ({ id: r.id!, values: { [field!.name]: value } })), !!how), onClose)
-  const pick = (f: Field) => { setField(f); setValue(f.kind === 'checkbox' ? true : null); setLabel(null); setHow(null) }
+  const pick = (f: Field) => { setField(f); setValue(f.kind === 'checkbox' ? true : null); setLabel(null); setHow(usual(f, rows)) }
   const canAdjust = field?.kind === 'number' || field?.kind === 'date'
-  const start = (): Adjust => (field!.kind === 'date' ? { by: 'year', amount: '', down: false } : { by: 'percent', amount: '', down: false, digits: digitsOf(rows.map((r) => r.values[field!.name])) })
   const blank = field && how && amountOf(how.amount) ? rows.filter((r) => { const v = r.values[field.name]; return v === null || v === undefined || v === '' }).length : 0
   const [up, down] = field?.kind === 'date' ? ['往後移', '往前移'] : ['調高', '調低']
   const empty = value === null || value === ''
@@ -44,7 +48,7 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
             {canAdjust && (
               <div className="ideas" role="group" aria-label="怎麼改">
                 <button type="button" aria-pressed={!how} onClick={() => setHow(null)}>都改成一樣</button>
-                <button type="button" aria-pressed={!!how} onClick={() => setHow(how ?? start())}>{field.kind === 'date' ? '各自往後或往前移' : '各自調高或調低'}</button>
+                <button type="button" aria-pressed={!!how} onClick={() => setHow(how ?? start(field, rows))}>{field.kind === 'date' ? '各自往後或往前移' : '各自調高或調低'}</button>
               </div>
             )}
             {how ? (

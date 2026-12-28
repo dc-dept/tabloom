@@ -2104,7 +2104,7 @@ test('耗材庫存：從「耗材」新增欄位也能直接加總還沒連起�
     await page.locator('.panel').getByLabel(/品項/).click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-out.png` })
     await page.locator('.panel .choices').getByText('電池', { exact: true }).click()
-    await page.locator('.panel').getByRole('button', { name: /^(儲存|新增)/ }).click()
+    await page.locator('.panel').getByRole('button', { name: /^(儲存|新增)$/ }).click()
     await page.locator('.sidebar').getByText('耗材', { exact: true }).click()
     await page.getByRole('gridcell', { name: '18', exact: true }).waitFor()
   } finally {
@@ -2256,8 +2256,9 @@ test('手機上新增表格、邀請同事與畫面標籤都放得下；電腦�
     await page.keyboard.press('Escape')
     await page.locator('.sidebar').getByText('專案', { exact: true }).click()
     await page.locator('.views').getByText('還沒開始的').click()
+    await page.locator('.views').waitFor()
     await shot('m-views')
-    expect((await page.locator('.views').boundingBox())!.height).toBeLessThan(60)
+    await expect.poll(async () => (await page.locator('.views').boundingBox())?.height ?? 999).toBeLessThan(60)
   } finally { await page.context().close() }
   const wide = await world.open(browser)
   try {

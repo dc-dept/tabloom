@@ -546,7 +546,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       setError((e as Error).message)
     }
   }
-  const replaceable = table.can.update && !!table.primaryKey && !isForm && table.fields.some(canReplace)
+  // 取代會改整張表，只看新增的那幾筆時不提供，免得動到原本的。
+  const replaceable = !only && table.can.update && !!table.primaryKey && !isForm && table.fields.some(canReplace)
   // 用慣 Excel 的人會先按 Ctrl+H。
   useEffect(() => {
     if (!replaceable) return
@@ -786,7 +787,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
               gains={gains} onGain={(g) => gain(g.action)}
               onChangeAll={table.can.update && table.primaryKey && total > 0 && total <= MAX_CHANGES ? (field) => { everyRow().then((rows) => setModal({ type: 'bulk', rows, field })).catch(fail) } : null}
-              onReplace={table.can.update && table.primaryKey ? (field) => setModal({ type: 'replace', field }) : null}
+              onReplace={!only && table.can.update && table.primaryKey ? (field) => setModal({ type: 'replace', field }) : null}
               onFilter={(f) => { change({ ...config, filters: [...config.filters.filter((x) => x.field !== f.name), newFilter(f)] }); setTool('filter') }}
               onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); sumUp(); setTool('group') }}
               onConnect={table.can.alter && tables.some((t) => t !== table && t.primaryKey && t.labelField) ? (field) => setModal({ type: 'field', field, connect: { to: '' } }) : null}
@@ -939,7 +940,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           }
           // 篩著舊的內容，改完會變成一張空表；自己臨時加的條件就拿掉，存好的畫面不動。
           const old = kept ? [] : config.filters.filter((f) => f.field === field.name && !saved.filters.some((s) => JSON.stringify(s) === JSON.stringify(f)))
-          if (old.length) change({ ...config, filters: config.filters.filter((f) => !old.includes(f)) })
+          if (old.length) { change({ ...config, filters: config.filters.filter((f) => !old.includes(f)) }); if (old.length === config.filters.length) setTool(null) }
           say(`已改好 ${update.length} 筆的「${field.name}」${old.length ? `，也拿掉了「${field.name}」的篩選` : config.filters.some((f) => f.field === field.name) ? '。不再符合篩選的，已經不在這個畫面上' : ''}`)
           refresh()
         }} /></AddOption>}

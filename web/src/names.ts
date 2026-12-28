@@ -12,8 +12,11 @@ export const isTotal = (f: Field) => /金額|費|總|小計|合計|支出|收入
 /** 狀態裡代表「不用再管」的那一種。 */
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
 export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪/.test(f.name))
+const AHEAD = /截止|到期|期限|預計|歸還|下次|下一次|下回|有效|續約/, BEHIND = /購|買|建立|到職|生日|上次|開始|借出|進場|收文|登記|完成|結束|實際|已|製造|出廠|啟用/
+/** 要提醒的是還沒到的日期；購入、到職這類過去的排在後面，不然每一筆都會說要處理。 */
+export const usualDue = (dates: Field[]) => dates.find((f) => AHEAD.test(f.name) && !/實際|已/.test(f.name)) ?? dates.find((f) => !BEHIND.test(f.name)) ?? dates[0]
 /** 事情發生的那一天；預定、到期與生日說不出資料是哪一段期間。 */
-export const happened = (fields: Field[]) => fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !ENDS.test(f.name) && !/下次|下一次|下回|有效|續約|上次|生日|到職|建立|確認/.test(f.name))
+export const happened = (fields: Field[]) => fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !ENDS.test(f.name) && !/下次|下一次|下回|有效|續約|上次|生日|到職|建立|確認|購入/.test(f.name))
 
 /** 不夠就要補的那條線，和現在有多少。 */
 export const FLOOR = /安全|最低|最少|下限|補貨|警戒/
