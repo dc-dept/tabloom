@@ -771,7 +771,7 @@ test('用新的檔案更新：找出同一筆，只改不一樣的格子，可�
   const newer = [[' a01', '王', '111', '5.0', 'TRUE', '甲,乙'], ['A02', '', '999', '很多', '', ''], ['A04', '陳', '444', 'x', '', '']]
   expect(await send2({ rows: newer, check: true, acceptLoss: 0 })).toMatchObject({ existing: { field: '編號', count: 2 } })
   const preview = await send2({ rows: newer, match: '編號', check: true })
-  expect(preview).toMatchObject({ rows: 3, blanked: 1, merge: { added: 1, updated: 1, same: 0 + 1, kept: 1, untouched: 1 }, undo: null })
+  expect(preview).toMatchObject({ rows: 3, blanked: 1, merge: { added: 1, updated: 1, same: 0 + 1, kept: 1, untouched: 1, untouchedNames: ['張'] }, undo: null })
   expect((await query('名冊')).rows).toEqual(before)
   const done = await send2({ rows: newer, match: '編號', acceptLoss: 1 })
   const after = (await query('名冊')).rows

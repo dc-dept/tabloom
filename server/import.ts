@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { normalizeCell } from '../shared/csv.ts'
-import { MAX_CHANGES, splitMulti, type EditableKind, type Field, type ImportResult, type Table } from '../shared/types.ts'
+import { canMatch, MAX_CHANGES, splitMulti, type EditableKind, type Field, type ImportResult, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
 import { quote } from './db.ts'
@@ -39,12 +39,11 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
   return values.map((v, i) => (bad.has(i) ? undefined : v))
 }
 
-/** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
-const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
 const isText = (f: Field) => ['text', 'longtext', 'select', 'person'].includes(f.kind)
 /** 把檔案裡的文字轉成欄位的型別。 */
 const cast = (f: Field, sql: string) => (f.kind === 'multi' ? `string_to_array(${sql}, E'\\n')` : `${sql}::${f.pgType}`)
-const sameKey = (f: Field, column: string, cell: string) =>
+/** 只差大小寫或前後空白，算是同一筆。 */
+export const sameKey = (f: Field, column: string, cell: string) =>
   (isText(f) ? `lower(btrim(${column}::text)) = lower(btrim(${cell}))` : `${column} = ${cast(f, cell)}`)
 
 type Cells = (string | null | undefined)[][]
@@ -77,7 +76,7 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
     return { ...result, blanked: bad(all), ...(existing && { existing }), undo: added && { remove: added } }
   }
 
-  const { found, untouched } = await findSame(tx, cat, table, fields, columns, names.indexOf(match))
+  const { found, ...others } = await findSame(tx, cat, table, fields, columns, names.indexOf(match))
   const fresh = rows.flatMap((_, i) => (found.has(i) ? [] : [i]))
   const changed = [...found].filter(([, m]) => m.changed.some(Boolean))
   if (changed.length > MAX_CHANGES) throw new UserError(`有 ${changed.length.toLocaleString()} 筆要更新，一次最多 ${MAX_CHANGES.toLocaleString()} 筆，請把檔案分成幾份。`)
@@ -91,7 +90,7 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const added = await insertAll(tx, cat, table, fields, columns, fresh)
   return {
     ...result, blanked: bad(fresh),
-    merge: { added: fresh.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), untouched },
+    merge: { added: fresh.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others },
     undo: added && { update: updated.undo, remove: added },
   }
 }
@@ -139,14 +138,19 @@ export async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fi
     if (found.has(i)) throw new UserError(`表格裡有好幾筆的「${keyField.name}」都是「${columns[key]![i]!.slice(0, 40)}」，分不出要更新哪一筆。請先整理表格，或改用不會重複的欄位。`)
     found.set(i, r)
   }
-  const { rows: [count] } = await tx.query<{ n: string }>(`select count(*) as n from ${cat.ref(table)}`)
-  return { found, untouched: Number(count!.n) - found.size }
+  const { rows: rest } = await tx.query<{ label: string | null; n: string }>(
+    `select left(${labelOf(table, 'r')}, 40) as label, count(*) over () as n from ${cat.ref(table)} r
+      where r.${quote(table.primaryKey)}::text <> all($1) order by r.${quote(table.primaryKey)} limit 5`, [rows.map((r) => r.id)])
+  return { found, untouched: Number(rest[0]?.n ?? 0), untouchedNames: rest.map((r) => r.label || '未命名') }
 }
+
+/** 通常不會重複、可以代表一筆資料的欄位名稱。 */
+export const KEY_NAME = /編號|代號|工號|料號|統編|帳號|email|信箱/i
 
 /** 半數以上已經在表格裡時，多半是同一份檔案的新版本。 */
 async function findExisting(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells) {
   const usable = fields.filter(canMatch)
-  const f = usable.find((x) => /編號|代號|工號|料號|統編|帳號|email|信箱/i.test(x.name)) ?? usable.find((x) => x.name === table.labelField)
+  const f = usable.find((x) => KEY_NAME.test(x.name)) ?? usable.find((x) => x.name === table.labelField)
   if (!f || !table.primaryKey || !table.can.update) return null
   const cells = columns[fields.indexOf(f)]!.map((v) => v ?? '')
   const { rows: [r] } = await tx.query<{ n: string }>(

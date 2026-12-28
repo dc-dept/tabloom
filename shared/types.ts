@@ -186,6 +186,9 @@ export interface ChangeResult {
 
 export interface PasteResult extends ChangeResult { rejected: number; samples: { field: string; value: string }[] }
 
+/** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
+export const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
+
 /** 匯入前檢查與匯入完成後的結果。 */
 export interface ImportResult {
   table: string
@@ -202,6 +205,8 @@ export interface ImportResult {
     kept: number
     /** 表格裡有、檔案裡沒有的筆數；不會動到。 */
     untouched: number
+    /** 其中幾筆的名稱，讓人知道是誰。 */
+    untouchedNames: string[]
   }
   /** 筆數太多時不能一次復原，就沒有這個欄位。 */
   undo?: Change | null

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { fieldNames, guessHeader, guessKind, parseCsv, splitHeader } from '../../shared/csv.ts'
-import type { EditableKind, ImportResult, Table } from '../../shared/types.ts'
+import { canMatch, type EditableKind, type ImportResult, type Table } from '../../shared/types.ts'
 import { isOldExcel, isZip, openXlsx, type Sheet, type SheetData } from '../../shared/xlsx.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
@@ -51,9 +51,10 @@ async function firstSheet(sheets: Sheet[]) {
 
 const SKIP = ''
 
-/** table 是 null 時建立新表格，否則加到既有的表格。 */
-export function ImportDialog({ table, onClose, onDone }: { table: Table | null; onClose: () => void; onDone: (name: string) => Promise<void> }) {
+/** into 是 null 時建立新表格，否則加到既有的表格。tables 用來發現其實已經有同名的表格。 */
+export function ImportDialog({ into, tables = [], onClose, onDone }: { into: Table | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
   const api = useApi()
+  const [table, setTable] = useState(into)
   const [source, setSource] = useState<Source | null>(null)
   const [sheet, setSheet] = useState<{ index: number; data: SheetData } | null>(null)
   const [headerAt, setHeaderAt] = useState(0)
@@ -62,14 +63,20 @@ export function ImportDialog({ table, onClose, onDone }: { table: Table | null; 
   // 每一欄的去處：新表格是欄位類型，既有表格是欄位名稱；空字串表示不匯入。
   const [targets, setTargets] = useState<string[]>([])
   const [checked, setChecked] = useState<ImportResult | null>(null)
-  const writable = table?.fields.filter((f) => !f.readonly) ?? []
+  // 用哪個欄位找出已經在表格裡的同一筆；空字串表示全部當成新的。
+  const [match, setMatch] = useState('')
 
-  const pickHeader = (rows: string[][], at: number) => {
+  const writableIn = (t: Table | null) => t?.fields.filter((f) => !f.readonly) ?? []
+  const writable = writableIn(table)
+  const twin = table ? undefined : tables.find((t) => t.name === name.trim() && t.can.insert)
+
+  const pickHeader = (rows: string[][], at: number, to = table) => {
     const { header, rows: data } = splitHeader(rows, at)
     setHeaderAt(at)
     setChecked(null)
-    setTargets(table
-      ? header.map((h, i) => (writable.some((w) => w.name === h) && header.indexOf(h) === i ? h : SKIP))
+    setMatch('')
+    setTargets(to
+      ? header.map((h, i) => (writableIn(to).some((w) => w.name === h) && header.indexOf(h) === i ? h : SKIP))
       : header.map((_, i) => guessKind(data.map((r) => r[i]!))))
   }
   const show = ({ name: fileName, sheets }: Source, index: number, data: SheetData) => {
@@ -89,16 +96,16 @@ export function ImportDialog({ table, onClose, onDone }: { table: Table | null; 
   }, () => {})
   const turn = useAction(async (index: number) => show(source!, index, await source!.sheets[index]!.read()), () => {})
 
-  const send = (check: boolean) => {
+  const send = (check: boolean, by = match) => {
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
     const rows = file!.rows.map((r) => kept.map((i) => r[i]!))
     const options = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
-      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...options })
+      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), ...options })
       : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, ...options })
   }
-  const check = useAction(async () => setChecked(await send(true)), () => {})
-  const commit = useAction(async () => onDone((await send(false)).table), onClose)
+  const check = useAction(async (by: string) => { setMatch(by); setChecked(null); setChecked(await send(true, by)) }, () => {})
+  const commit = useAction(async () => onDone(await send(false)), onClose)
   const error = open.error || turn.error || check.error || commit.error
   const busy = turn.busy || check.busy || commit.busy
   const duplicate = table && targets.some((t, i) => t !== SKIP && targets.indexOf(t) !== i)
@@ -106,7 +113,7 @@ export function ImportDialog({ table, onClose, onDone }: { table: Table | null; 
 
   return (
     <Dialog title={table ? `匯入檔案到「${table.name}」` : '從 Excel 或 CSV 檔建立表格'} onClose={onClose} wide>
-      <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run() }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
         {!file ? (
           <label>{open.busy ? '讀取中…' : '選擇 Excel（.xlsx）或 CSV 檔，最大 10 MB'}
             <input type="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy}
@@ -124,6 +131,12 @@ export function ImportDialog({ table, onClose, onDone }: { table: Table | null; 
               </label>
             )}
             {!table && <label>表格名稱<input value={name} required onChange={(e) => { setName(e.target.value); setChecked(null) }} /></label>}
+            {twin && (
+              <div className="notice warn" role="status">
+                <strong>已經有「{twin.name}」這張表格。</strong>要把檔案的內容放進去，或更新裡面的資料嗎？不要的話，請換一個名稱。
+                <div className="inline"><button type="button" className="primary" onClick={() => { setTable(twin); pickHeader(sheet!.data.rows, headerAt, twin) }}>放進「{twin.name}」</button></div>
+              </div>
+            )}
             <label>哪一列是欄位名稱
               <select value={headerAt} disabled={busy} onChange={(e) => pickHeader(sheet!.data.rows, Number(e.target.value))}>
                 {sheet!.data.rows.slice(0, Math.min(10, sheet!.data.rows.length - 1)).map((r, i) => (
@@ -141,7 +154,7 @@ export function ImportDialog({ table, onClose, onDone }: { table: Table | null; 
                       <td className="hint">{file.rows.slice(0, 20).map((r) => r[i]!).filter(Boolean).slice(0, 2).join('、')}</td>
                       <td>
                         <select aria-label={`「${h}」${table ? '匯入到' : '的類型'}`} value={targets[i]}
-                          onChange={(e) => { setTargets(targets.with(i, e.target.value)); setChecked(null) }}>
+                          onChange={(e) => { setTargets(targets.with(i, e.target.value)); setChecked(null); setMatch('') }}>
                           <option value={SKIP}>不匯入</option>
                           {table
                             ? writable.map((f) => <option key={f.name}>{f.name}</option>)
@@ -159,21 +172,45 @@ export function ImportDialog({ table, onClose, onDone }: { table: Table | null; 
               </div>
             )}
             {duplicate && <p className="error" role="alert">有兩欄匯入到同一個欄位，請只保留一欄。</p>}
+            {checked?.existing && (
+              <div className="notice warn" role="status">
+                <strong>檔案裡有 {checked.existing.count.toLocaleString()} 筆的「{checked.existing.field}」已經在表格裡。</strong>直接匯入會變成兩份。
+                <div className="inline"><button type="button" className="primary" disabled={busy} onClick={() => check.run(checked.existing!.field)}>更新原有的資料</button></div>
+              </div>
+            )}
+            {match && table && (
+              <label>用哪個欄位找出同一筆
+                <select value={match} disabled={busy} onChange={(e) => check.run(e.target.value)}>
+                  {writable.filter((f) => targets.includes(f.name) && canMatch(f)).map((f) => <option key={f.name}>{f.name}</option>)}
+                  <option value="">不更新，全部新增</option>
+                </select>
+              </label>
+            )}
+            {checked?.merge && (
+              <div className="notice" role="status">
+                <strong>更新 {checked.merge.updated.toLocaleString()} 筆，新增 {checked.merge.added.toLocaleString()} 筆</strong>，{checked.merge.same.toLocaleString()} 筆內容相同。
+                <ul>
+                  {checked.merge.untouched > 0 && <li>表格裡另外 {checked.merge.untouched.toLocaleString()} 筆不在檔案裡，會保留不動：{checked.merge.untouchedNames.join('、')}{checked.merge.untouched > checked.merge.untouchedNames.length && '…'}</li>}
+                  <li>檔案裡空白的格子，會保留表格原本的內容。</li>
+                  {checked.merge.kept > 0 && <li>有 {checked.merge.kept.toLocaleString()} 格不符合欄位類型，也會保留原本的內容。</li>}
+                </ul>
+              </div>
+            )}
             {checked && (checked.blanked > 0 ? (
               <div className="notice warn" role="status">
                 <strong>有 {checked.blanked.toLocaleString()} 格不符合欄位類型</strong>，匯入後會變成空白，例如：
                 <ul>{checked.samples.map((s, i) => <li key={i}>第 {s.row} 筆的「{s.field}」：{s.value}</li>)}</ul>
               </div>
-            ) : <div className="notice" role="status">檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。</div>)}
+            ) : !checked.merge && !checked.existing && <div className="notice" role="status">檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。</div>)}
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
           {!file ? null
-            : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate}>{check.busy ? '檢查中…' : '檢查'}</button>
-              : <button className={checked.blanked ? 'danger' : 'primary'} disabled={busy}>
-                {commit.busy ? '匯入中…' : `匯入 ${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
+            : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin}>{check.busy ? '檢查中…' : '檢查'}</button>
+              : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && !checked.merge.updated && !checked.merge.added)}>
+                {commit.busy ? '匯入中…' : checked.merge ? '更新表格' : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
               </button>}
         </div>
       </form>

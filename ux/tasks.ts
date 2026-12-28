@@ -304,4 +304,17 @@ export const TASKS: Task[] = [
     before: addVendors,
     check: async (_db, { answer }) => unless(answer.replace(/\D/g, '').includes('0229991234'), '電話不對') ?? unless(answer.includes('機身') || answer.includes('序號'), '沒有說出注意事項'),
   },
+  {
+    id: '更新名冊',
+    goal: '你負責維護公司的「分機表」。人事剛寄來新版的 Excel「分機表.xlsx」（在你的桌面上）：有人換了分機，也多了新同事。讓這個工具裡的「分機表」變成最新的，每個人只能出現一次，也不要弄丟原本記的座位。',
+    files: { '分機表.xlsx': xlsx([{ name: '分機表', rows: line('工號', '姓名', '分機') + line('E001', '陳一', '101') + line('E002', '林二', '888') + line('E003', '張三', '103') + line('E005', '吳五', '105') }]) },
+    limit: 7,
+    before: (call) => call('POST', '/import', { name: '分機表', fields: ['工號', '姓名', '分機', '座位'], kinds: ['text', 'text', 'text', 'text'], check: false, timeZone: 'Asia/Taipei',
+      rows: [['E001', '陳一', '101', '3 樓 A1'], ['E002', '林二', '102', '3 樓 A2'], ['E003', '張三', '103', '4 樓 B1'], ['E004', '黃四', '104', '4 樓 B2']] }),
+    async check(db) {
+      const { rows } = await db.query<{ v: string }>(`select concat_ws(' ', "工號", "分機", "座位") as v from public."分機表" order by "工號"`)
+      const got = rows.map((r) => r.v).join('|')
+      return unless(got === 'E001 101 3 樓 A1|E002 888 3 樓 A2|E003 103 4 樓 B1|E004 104 4 樓 B2|E005 105', `內容不對：${got}`)
+    },
+  },
 ]

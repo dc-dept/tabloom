@@ -373,7 +373,12 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)} onDone={reload} />}
-      {modal?.type === 'import' && <ImportDialog table={table} onClose={() => setModal(null)} onDone={async () => refresh()} />}
+      {modal?.type === 'import' && <ImportDialog into={table} onClose={() => setModal(null)} onDone={async (r) => {
+        history.record(r.undo ?? null)
+        const { merge } = r
+        say(merge ? `已更新 ${merge.updated.toLocaleString()} 筆，新增 ${merge.added.toLocaleString()} 筆` : `已匯入 ${r.rows.toLocaleString()} 筆`, !!r.undo)
+        refresh()
+      }} />}
       {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (id) => { await history.apply({ restore: [id] }); refresh() }} />}
       {confirming && (
         <ConfirmDialog title={confirming.length === 1 ? `刪除「${rowTitle(table.labelField, confirming[0]!)}」？` : `刪除 ${confirming.length} 筆資料？`}
