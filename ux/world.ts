@@ -57,9 +57,9 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
   await app.listen({ port, host: '127.0.0.1' })
   const origin = `http://${HOST}:${(app.server.address() as AddressInfo).port}`
 
-  const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object) => {
+  const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, /** 用金鑰從外面呼叫，像 AI 助理一樣。 */ key?: string) => {
     const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
-    const res = await app.inject({ method, url: encodeURI(`/api/databases/${d!.id}${path}`), payload, headers: { host: `${HOST}:3000`, cookie: `tabloom_session=${token}` } })
+    const res = await app.inject({ method, url: encodeURI(key ? `/api/v1${path}` : `/api/databases/${d!.id}${path}`), payload, headers: { host: `${HOST}:3000`, ...(key ? { authorization: `Bearer ${key}` } : { cookie: `tabloom_session=${token}` }) } })
     if (res.statusCode >= 400) throw new Error(res.body)
     return res.json()
   }
