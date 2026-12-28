@@ -18,6 +18,14 @@ export interface NewTableImport extends ImportRequest { name: string; kinds: Edi
 /** 回傳每一格的值；不符合欄位類型的是 undefined。 */
 export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: string[]): Promise<(string | null | undefined)[]> {
   const values = cells.map((c) => normalizeCell(c, f.kind))
+  // 畫面上的人員只顯示 @ 前面，所以沒有同名的人時，只寫前面也認得。
+  if (f.kind === 'person') {
+    const short = (e: string) => e.split('@')[0]!.toLowerCase()
+    values.forEach((v, i) => {
+      const same = v === null || f.options!.includes(v) ? [] : f.options!.filter((o) => short(o) === v)
+      if (same.length === 1) values[i] = same[0]!
+    })
+  }
   if (f.kind === 'link') {
     const target = cat.table(f.linkTable!)
     const label = labelOf(target, 'l')

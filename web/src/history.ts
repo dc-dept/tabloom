@@ -7,13 +7,30 @@ interface Stacks { undo: Change[]; redo: Change[] }
 // 放在元件之外，切換檢視或表格再回來仍然可以復原。
 const stacks = new Map<string, Stacks>()
 
+const stackOf = (db: string, table: string) => {
+  const key = JSON.stringify([db, table])
+  if (!stacks.has(key)) stacks.set(key, { undo: [], redo: [] })
+  return stacks.get(key)!
+}
+
+/** 在別的畫面改了這張表：先記下來，打開表格時顯示訊息，並且可以復原。 */
+let arrival: { place: string; text: string; undo: boolean } | null = null
+export function arrive(db: string, table: string, undo: Change | null, text: string) {
+  if (undo) {
+    const s = stackOf(db, table)
+    s.redo.length = 0
+    s.undo.push(undo)
+  }
+  arrival = { place: JSON.stringify([db, table]), text, undo: undo !== null }
+}
+export const arrivalAt = (db: string, table: string) => (arrival?.place === JSON.stringify([db, table]) ? arrival : null)
+export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, table)) arrival = null }
+
 /** 某張表的修改紀錄。所有會改動資料的操作都經過這裡，才能復原。 */
 export function useHistory(db: string, table: string) {
   const api = useApi()
-  const key = JSON.stringify([db, table])
   const [, render] = useState(0)
-  if (!stacks.has(key)) stacks.set(key, { undo: [], redo: [] })
-  const s = stacks.get(key)!
+  const s = stackOf(db, table)
 
   const push = (to: Change[], undo: Change | null) => {
     if (undo && Object.values(undo).some((v) => v.length)) to.push(undo)

@@ -900,3 +900,51 @@ test('資料庫原有的唯一限制也列出來，但不能在這裡移除；�
   const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'amy@example.com')
   await ok('DELETE', url('members', userId))
 })
+
+test('貼上前的比對：建議表格，分出新的、要改的、一樣的與很像的', async () => {
+  await table('窗口', { name: '部門', kind: 'select', options: ['總務', '人資'] }, { name: '分機', kind: 'text' }, { name: '到職', kind: 'date' }, { name: '人數', kind: 'number' })
+  await table('廠商', { name: '電話', kind: 'text' })
+  await add('廠商', { 名稱: '海岸印刷', 電話: '02-5550-0142' })
+  await add('窗口', { 名稱: '影印機維修', 部門: '總務', 分機: '10', 到職: '2026-01-05', 人數: '3' })
+  await add('窗口', { 名稱: 'Visitor', 部門: '人資', 分機: '20' })
+
+  const match = await ok('POST', url('match'), { rows: [['海岸印刷', '02-5550-0142'], ['遠山清潔', '02-5550-0163']] })
+  expect(match).toMatchObject({ headed: false, tables: [{ table: '廠商', map: ['名稱', '電話'], known: 1 }, {}] })
+
+  const fields = ['名稱', '部門', '分機', '到職', '人數']
+  const compare = (rows: string[][], key?: string[]) => ok('POST', url('tables', '窗口', 'compare'), { fields, rows, key, timeZone: 'Asia/Taipei' })
+  const { key, rows } = await compare([
+    ['影印機維修', '總務', '', '2026/1/5', '3'], [' visitor ', '人資', '21', '', ''], ['影印機報修', '總務', '10', '', ''], ['停車', '法務', '30', '明天', ''], ['停車', '', '31', '', ''],
+  ])
+  expect(key).toEqual(['名稱'])
+  // 日期與數字換成和表格裡一樣的寫法，才看得出沒有不同。
+  expect(rows[0]).toMatchObject({ exact: true, values: ['影印機維修', '總務', null, '2026-01-05', '3'], matches: [{ values: { 到職: '2026-01-05', 人數: '3' } }] })
+  expect(rows[1]).toMatchObject({ exact: true, matches: [{ values: { 名稱: 'Visitor' } }] })
+  expect(rows[2]).toMatchObject({ exact: false, matches: [{ values: { 名稱: '影印機維修' } }] })
+  expect(rows[3]).toMatchObject({ matches: [], bad: [1, 3], repeats: null })
+  expect(rows[4]).toMatchObject({ matches: [], repeats: 3 })
+  expect((await compare([['影印機維修', '', '', '', '']], [])).rows[0].matches).toEqual([])
+})
+
+test('設定了不能重複的欄位時，用它判斷是同一筆', async () => {
+  await table('設備', { name: '地點', kind: 'text' }, { name: '櫃號', kind: 'number' })
+  await add('設備', { 名稱: '筆電', 地點: 'A', 櫃號: '1' })
+  await ok('POST', url('tables', '設備', 'rules'), { kind: 'unique', fields: ['地點', '櫃號'] })
+  const { key, rows } = await ok('POST', url('tables', '設備', 'compare'), { fields: ['名稱', '地點', '櫃號'], rows: [['相機', 'a', '1.0'], ['相機', 'a', '2'], ['相機', '', '1']], timeZone: 'UTC' })
+  expect(key).toEqual(['地點', '櫃號'])
+  expect(rows.map((r: { matches: Row[] }) => r.matches.length)).toEqual([1, 0, 0])
+})
+
+test('比對後寫入：空白不清掉內容，剛被別人改過的跳過，可以整批復原', async () => {
+  await table('窗口', { name: '分機', kind: 'text' })
+  const a = await add('窗口', { 名稱: '甲', 分機: '1' })
+  const b = await add('窗口', { 名稱: '乙', 分機: '2' })
+  const result = await ok('POST', url('tables', '窗口', 'paste'), {
+    fields: ['名稱', '分機'], ids: [a.id, b.id], expect: [{ 分機: '1' }, { 分機: '舊的' }], rows: [['', '9'], ['', '8'], ['丙', '3']], timeZone: 'UTC',
+  })
+  expect(result.skipped).toBe(1)
+  const now = async () => (await query('窗口')).rows.map((r) => [r.values['名稱'], r.values['分機']])
+  expect(await now()).toEqual([['甲', '9'], ['乙', '2'], ['丙', '3']])
+  await change('窗口', result.undo)
+  expect(await now()).toEqual([['甲', '1'], ['乙', '2']])
+})

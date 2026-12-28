@@ -1,0 +1,183 @@
+// 貼上資料時的解讀：分成一格一格、欄位要對到哪裡、哪幾筆是同一筆。都不需要 AI。
+import { guessKind, normalizeCell, parseCsv } from './csv.ts'
+import type { CellValue, CompareRow, Field, Table } from './types.ts'
+
+/** 讀出一列一列的內容；headed 是確定第一列就是欄位名稱，text 是看不出格子的一段文字。 */
+export type Pasted = { rows: string[][]; headed?: true } | { text: true } | null
+
+export function readPasted(text: string): Pasted {
+  const rows = (cells: string[][]) => {
+    const kept = cells.map((r) => r.map((c) => c.trim())).filter((r) => r.some(Boolean))
+    const used = Array.from({ length: Math.max(0, ...kept.map((r) => r.length)) }, (_, i) => i).filter((i) => kept.some((r) => r[i]))
+    return kept.map((r) => used.map((i) => r[i] ?? ''))
+  }
+  if (!text.trim()) return null
+  if (text.includes('\t')) return { rows: rows(parseCsv(text, '\t')) }
+
+  // 每行寫成「姓名：王小明」，空一行換下一筆。
+  const blocks = text.trim().split(/\r?\n\s*\n/).map((b) => b.split('\n').filter((l) => l.trim()).map((l) => /^\s*([^：:]{1,20}?)\s*[：:]\s*(.*?)\s*$/.exec(l)))
+  if (blocks.some((b) => b.length > 1) && blocks.every((b) => b.every((m) => m && !/^https?$/i.test(m[1]!)))) {
+    const records = blocks.map((b) => new Map(b.map((m) => [m![1]!, m![2]!])))
+    const head = [...new Set(records.flatMap((r) => [...r.keys()]))]
+    return { rows: [head, ...records.map((r) => head.map((h) => r.get(h) ?? ''))], headed: true }
+  }
+
+  const csv = parseCsv(text)
+  if (csv.length > 1 && csv[0]!.length > 1 && csv.every((r) => r.length === csv[0]!.length)) return { rows: rows(csv) }
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  if (lines.length > 1 && lines.every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.map((l) => [l]) }
+  return { text: true }
+}
+
+const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s*＊_\-./／()（）「」:：]+/g, '').replaceAll('臺', '台')
+
+/** 意思相近的欄位名稱。同一個詞可以在好幾組裡。 */
+const ALIKE = [
+  ['名稱', '品名', '項目', '事項', '標題', '主旨', 'name', 'title', 'item'],
+  ['姓名', '名字', '人員', '員工', '同仁', 'name'],
+  ['負責人', '承辦人', '承辦', '窗口', '聯絡人', '聯絡窗口', '經辦', '保管人', 'owner', 'contact', 'pic'],
+  ['負責事項', '業務', '業務項目', '工作內容', '職責'],
+  ['電話', '聯絡電話', '電話號碼', '手機', '行動電話', 'tel', 'phone', 'mobile'],
+  ['分機', '分機號碼', '內線', 'ext', 'extension'],
+  ['email', '信箱', '電子郵件', '電子信箱', '郵件', 'mail'],
+  ['公司', '廠商', '供應商', '客戶', '公司名稱', 'company', 'vendor', 'customer'],
+  ['部門', '單位', '處室', '組別', 'department', 'dept'],
+  ['類別', '分類', '種類', '類型', 'category', 'type'],
+  ['地點', '位置', '放置地點', '場地', 'location'],
+  ['地址', '住址', 'address'],
+  ['日期', 'date'],
+  ['截止日', '到期日', '期限', '截止日期', 'deadline', 'duedate'],
+  ['開始', '開始日', '開始日期', '開始時間', 'start'],
+  ['結束', '結束日', '結束日期', '結束時間', 'end'],
+  ['數量', '件數', 'qty', 'quantity'],
+  ['金額', '價格', '費用', '單價', 'amount', 'price'],
+  ['狀態', '進度', 'status'],
+  ['編號', '代號', '序號', 'id', 'no', 'code'],
+  ['說明', '備註', '描述', '註記', 'note', 'notes', 'remark', 'description'],
+].map((g) => new Set(g.map(plain)))
+
+/** 欄位名稱有多像：3 是一樣，0 是無關。 */
+export function sameName(head: string, field: string, table: Pick<Table, 'name' | 'labelField'>) {
+  const h = plain(head)
+  const f = plain(field)
+  if (!h || !f) return 0
+  if (h === f || h === plain(table.name) + f) return 3
+  // 「客戶」這一欄，就是「客戶」表裡每一筆的名稱。
+  if (field === table.labelField && h === plain(table.name)) return 2.5
+  if (ALIKE.some((g) => g.has(h) && g.has(f))) return 2
+  return Math.min(h.length, f.length) >= 2 && (h.includes(f) || f.includes(h)) ? 1.5 : 0
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/** seen 是貼上的每一欄，有多少比例的內容已經出現在表格的這個欄位。 */
+export interface TableHints { table: Table; seen: (column: number, field: string) => number }
+
+export function matchFields(head: string[] | null, columns: string[][], { table, seen }: TableHints): (string | null)[] {
+  const pairs: { score: number; i: number; name: string }[] = []
+  for (const [i, cells] of columns.entries()) {
+    const filled = cells.filter(Boolean)
+    const guess = guessKind(filled)
+    for (const f of table.fields.filter((x) => !x.readonly)) {
+      const name = head ? sameName(head[i]!, f.name, table) : 0
+      let score = name
+      if (filled.length) {
+        const typed = ['number', 'date', 'datetime', 'checkbox'].includes(f.kind)
+        const fits = !typed || guess === f.kind || (f.kind === 'datetime' && guess === 'date')
+        // 內容明顯不合時，只有名稱一模一樣才對上，讓人看到哪幾格要改。
+        if (!fits && name < 3) continue
+        if (typed && fits) score += 1
+        score += 3 * seen(i, f.name)
+        if (f.options?.length && f.kind !== 'person') score += 3 * filled.filter((v) => normalizeCell(v, f.kind)?.split('\n').every((o) => f.options!.includes(o))).length / filled.length
+        if (filled.every((v) => EMAIL.test(v)) && (f.kind === 'person' || sameName('email', f.name, table) >= 1.5)) score += 2
+      }
+      // 有欄位名稱卻都不像時，只憑類型相同不夠。
+      if (score >= (head ? 1.5 : 1)) pairs.push({ score, i, name: f.name })
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score)
+  const map: (string | null)[] = columns.map(() => null)
+  for (const p of pairs) if (map[p.i] === null && !map.includes(p.name)) map[p.i] = p.name
+  return map
+}
+
+/** 第一列像不像欄位名稱。seen 表示第一列的內容已經是某張表裡的資料。 */
+export function looksHeaded(rows: string[][], tables: Table[], seen: boolean) {
+  const [first, ...rest] = rows
+  if (!first || !rest.length) return false
+  const filled = first.filter(Boolean)
+  const known = filled.filter((h) => tables.some((t) => t.fields.some((f) => sameName(h, f.name, t) >= 2))).length
+  if (known >= filled.length / 2) return true
+  if (seen || filled.length < first.length || guessKind(filled) !== 'text' || filled.some((c) => /\d{3}|@/.test(c))) return false
+  // 下面整欄是數字或日期，或同樣的內容一再出現，第一列卻不同。
+  return first.some((h, i) => {
+    const below = rest.map((r) => r[i]!).filter(Boolean)
+    return below.length > 0 && !below.includes(h) && (guessKind(below) !== 'text' || below.every((v) => EMAIL.test(v)) || new Set(below).size < below.length)
+  })
+}
+
+/** 有多適合放進這張表，0 到 1。 */
+export const fitness = (map: (string | null)[], known: number, rows: number, table: Table) =>
+  0.55 * map.filter(Boolean).length / map.length + 0.35 * known / rows + (table.labelField && map.includes(table.labelField) ? 0.1 : 0)
+/** 低於這個分數，建立新表比較合適。 */
+export const GOOD_FIT = 0.45
+
+// ---- 找出很像的 ----
+
+const core = (s: string) => plain(s).replace(/(股份)?有限公司$|公司$|(co)?,?ltd$|inc$/, '')
+
+/** 去掉任一個字以後相同，表示只差一個字。 */
+const shorter = (s: string) => Array.from(s, (_, i) => s.slice(0, i) + '\0' + s.slice(i + 1))
+/** 編號、Email 差一個字就是不同的東西；短的名稱也是。 */
+const typable = (s: string) => !/[\d@]/.test(s) && s.length >= (/^[\x20-\x7e]*$/.test(s) ? 6 : 4)
+
+/** 從已有的名稱裡找出很像、但不完全相同的。 */
+export function similarFinder<T>(existing: { text: string; item: T }[]) {
+  const index = new Map<string, Set<T>>()
+  const put = (key: string, item: T) => { if (!index.has(key)) index.set(key, new Set()); index.get(key)!.add(item) }
+  const keys = (text: string) => {
+    const c = core(text)
+    // 差一個字：換掉（同一個位置）或多一個（去掉後相同）。
+    return c ? [`=${c}`, ...(typable(c) ? [...shorter(c).map((k) => `~${k}`), ...shorter(c).map((k) => `-${k.replace('\0', '')}`)] : [])] : []
+  }
+  for (const { text, item } of existing) for (const k of keys(text)) put(k, item)
+  return (text: string): T[] => {
+    const c = core(text)
+    if (!c) return []
+    const found = new Set<T>(index.get(`=${c}`))
+    if (typable(c)) for (const k of [...shorter(c).map((s) => `~${s}`), `-${c}`, ...shorter(c).map((s) => `=${s.replace('\0', '')}`)]) index.get(k)?.forEach((x) => found.add(x))
+    return [...found]
+  }
+}
+
+// ---- 每一筆要怎麼處理 ----
+
+/** 使用者的決定：更新哪一筆、另外新增，或不寫入。 */
+export type Choice = { update: string } | 'add' | 'skip'
+export type RowState = 'add' | 'update' | 'same' | 'ask' | 'repeat' | 'skip'
+
+export interface Plan {
+  state: RowState
+  /** 對到的那一筆。 */
+  target: CompareRow['matches'][number] | null
+  /** 會改變的格子，是欄位的位置。 */
+  changes: number[]
+}
+
+/** accepts 表示這格雖然不符，但會先加進選項，所以照樣寫入。 */
+export function planRow(row: CompareRow, fields: Field[], key: string[], choice: Choice | undefined, accepts: (column: number) => boolean): Plan {
+  const given = fields.flatMap((_, i) => ((row.bad.includes(i) ? accepts(i) : row.values[i] !== null) ? [i] : []))
+  const picked = typeof choice === 'object' ? row.matches.find((m) => m.id === choice.update) : undefined
+  const target = picked ?? (choice === undefined && row.exact && row.matches.length === 1 && row.repeats === null ? row.matches[0]! : null)
+  // 很像的那一筆保留原本的名稱，只更新其他欄位。
+  const changes = target
+    ? given.filter((i) => (row.bad.includes(i) || row.values[i] !== target.values[fields[i]!.name]) && !(key.includes(fields[i]!.name)))
+    : given
+  if (choice === 'skip') return { state: 'skip', target: null, changes: [] }
+  if (target) return { state: changes.length ? 'update' : 'same', target, changes }
+  if (choice === 'add') return { state: 'add', target, changes }
+  if (row.repeats !== null) return { state: 'repeat', target, changes: [] }
+  if (row.matches.length) return { state: 'ask', target, changes: [] }
+  // 沒有任何可以寫入的內容。
+  return given.length ? { state: 'add', target, changes } : { state: 'skip', target, changes: [] }
+}

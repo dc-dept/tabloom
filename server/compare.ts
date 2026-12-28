@@ -1,0 +1,146 @@
+import { fitness, looksHeaded, matchFields, similarFinder } from '../shared/match.ts'
+import type { CellValue, CompareResult, CompareRow, Field, MatchResult, Row, Table } from '../shared/types.ts'
+import type { Catalog } from './catalog.ts'
+import { quote, type Db } from './db.ts'
+import { UserError } from './errors.ts'
+import { convert } from './import.ts'
+import { getRows, textExpr } from './rows.ts'
+import type pg from 'pg'
+
+/** 猜測適合哪張表時，每張表看最新的幾筆就夠。 */
+const SAMPLE = 5000
+/** 找很像的名稱要讀出整欄，太大的表只找完全相同的。 */
+const SIMILAR_LIMIT = 20_000
+const MATCHES = 5
+
+const fold = (s: string) => s.trim().toLowerCase()
+
+/** 貼上的內容適合放進哪張表。headed 是使用者說第一列是不是欄位名稱。 */
+export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed?: boolean): Promise<MatchResult> {
+  const width = rows[0]?.length ?? 0
+  if (!width || rows.some((r) => r.length !== width)) throw new UserError('每一列的欄數必須相同。')
+  const values = [...new Set(rows.flat().map(fold).filter(Boolean))]
+
+  const found = new Map<string, Map<string, Set<string>>>()
+  for (const table of cat.tables) {
+    const fields = table.fields.filter((f) => !['checkbox', 'longtext', 'other', 'multi'].includes(f.kind))
+    if (!fields.length) continue
+    const { rows: hits } = await db.query<{ n: number; v: string }>(
+      `select distinct u.n, u.v from (select * from ${cat.ref(table)} ${table.primaryKey ? `order by ${quote(table.primaryKey)} desc` : ''} limit ${SAMPLE}) r
+        cross join lateral (values ${fields.map((f, n) => `(${n}, lower(btrim(${textExpr(cat, f)})))`).join(', ')}) u(n, v) where u.v = any($1::text[])`, [values])
+    const byField = new Map<string, Set<string>>(fields.map((f) => [f.name, new Set()]))
+    for (const h of hits) byField.get(fields[h.n]!.name)!.add(h.v)
+    found.set(table.name, byField)
+  }
+
+  const known = (cell: string) => [...found.values()].some((t) => [...t.values()].some((s) => s.has(fold(cell))))
+  const hasHead = headed ?? looksHeaded(rows, cat.tables, rows[0]!.some((c) => c && known(c)))
+  const head = hasHead ? rows[0]! : null
+  const body = hasHead ? rows.slice(1) : rows
+  const columns = Array.from({ length: width }, (_, i) => body.map((r) => r[i]!))
+
+  const tables = cat.tables.filter((t) => t.primaryKey).map((table) => {
+    const seen = (i: number, field: string) => {
+      const filled = columns[i]!.filter(Boolean)
+      const set = found.get(table.name)?.get(field)
+      return set && filled.length ? filled.filter((v) => set.has(fold(v))).length / filled.length : 0
+    }
+    const map = matchFields(head, columns, { table, seen })
+    const label = map.indexOf(table.labelField)
+    const n = table.labelField && label >= 0 ? body.filter((r) => found.get(table.name)?.get(table.labelField!)?.has(fold(r[label]!))).length : 0
+    return { table: table.name, map, known: n, score: fitness(map, n, Math.max(1, body.length), table) }
+  }).sort((a, b) => b.score - a.score)
+  return { headed: hasHead, tables }
+}
+
+export interface CompareRequest { fields: string[]; rows: string[][]; key?: string[] }
+
+const isText = (f: Field) => f.kind === 'text'
+/** 是不是同一筆，文字不分大小寫也不看前後空白，和「不能重複」的規則一樣。 */
+const same = (f: Field, value: string) => {
+  const col = `r.${quote(f.name)}`
+  return isText(f) ? `lower(btrim(${col})) = lower(btrim(${value}))` : `${col} = ${value}::${f.pgType}`
+}
+
+/** 哪些欄位可以判斷是不是同一筆：先用資料庫的規則，再用幾乎每筆都不同的名稱。 */
+async function guessKey(tx: Db, cat: Catalog, table: Table, fields: Field[]): Promise<string[]> {
+  const rule = table.rules.find((r) => r.kind === 'unique' && r.fields.every((n) => fields.some((f) => f.name === n)))
+  if (rule?.kind === 'unique') return rule.fields
+  // 編號與 Email 最能代表一筆資料，其次是名稱。
+  const rank = (f: Field) => (/編號|代號|工號|料號|統編|帳號|email|信箱/i.test(f.name) ? 0 : f.name === table.labelField ? 1 : 2)
+  const texts = fields.filter((f) => f.kind === 'text').sort((a, b) => rank(a) - rank(b))
+  for (const f of texts) {
+    const { rows: [r] } = await tx.query<{ n: number; d: number }>(
+      `select count(v)::int as n, count(distinct v)::int as d from (select nullif(lower(btrim(${quote(f.name)})), '') as v from ${cat.ref(table)} limit ${SIMILAR_LIMIT}) x`)
+    if (r!.n ? r!.d >= r!.n * 0.9 : f.name === table.labelField) return [f.name]
+  }
+  return []
+}
+
+/** 換成和讀取資料時一樣的寫法，才能直接比較，例如 2026/1/5 和 2026-01-05。 */
+async function canonical(tx: Db, f: Field, values: (string | null)[]): Promise<CellValue[]> {
+  if (!['number', 'date', 'datetime', 'checkbox'].includes(f.kind)) return values
+  const v = `u.v::${f.pgType}`
+  const { rows } = await tx.query<{ v: CellValue }>(
+    `select ${f.kind === 'datetime' ? `to_json(${v}) #>> '{}'` : v} as v from unnest($1::text[]) with ordinality u(v, i) order by i`, [values])
+  return rows.map((r) => r.v)
+}
+
+/** 每一筆和表格裡的哪一筆相同或很像。只讀取，不修改。 */
+export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table, req: CompareRequest): Promise<CompareResult> {
+  if (new Set(req.fields).size !== req.fields.length) throw new UserError('同一個欄位只能對應一次。')
+  if (!req.fields.length || req.rows.some((r) => r.length !== req.fields.length)) throw new UserError('貼上的內容和欄位對不起來。')
+  const fields = req.fields.map((n) => cat.field(table, n))
+  const key = req.key?.filter((n) => req.fields.includes(n)) ?? await guessKey(tx, cat, table, fields)
+  const at = key.map((n) => req.fields.indexOf(n))
+
+  const raw: (string | null | undefined)[][] = []
+  const values: CellValue[][] = []
+  for (const [c, f] of fields.entries()) {
+    const column = await convert(tx, cat, f, req.rows.map((r) => r[c]!))
+    raw.push(column)
+    values.push(await canonical(tx, f, column.map((v) => v ?? null)))
+  }
+  const rows: CompareRow[] = req.rows.map((_, i) => ({
+    values: values.map((v) => v[i]!), bad: raw.flatMap((v, c) => (v[i] === undefined ? [c] : [])), exact: true, matches: [], repeats: null,
+  }))
+  if (!at.length) return { key, rows, exactOnly: false }
+
+  // 判斷的欄位有空白或看不懂的內容，就無從比對。
+  const usable = rows.flatMap((_, i) => (at.every((c) => (raw[c]![i] ?? '').trim() !== '') ? [i] : []))
+  const { rows: hits } = await tx.query<{ i: number; id: string }>(
+    `select x.i, x.id from (
+       select u.i::int as i, r.${quote(table.primaryKey!)}::text as id, row_number() over (partition by u.i order by r.${quote(table.primaryKey!)}) as n
+         from unnest(${at.map((_, k) => `$${k + 1}::text[]`).join(', ')}, $${at.length + 1}::int[]) as u(${at.map((_, k) => `k${k}`).join(', ')}, i)
+         join ${cat.ref(table)} r on ${at.map((c, k) => same(fields[c]!, `u.k${k}`)).join(' and ')}
+     ) x where x.n <= ${MATCHES} order by x.i, x.n`,
+    [...at.map((c) => usable.map((i) => raw[c]![i])), usable])
+  const ids = new Map<number, string[]>()
+  for (const h of hits) ids.set(h.i, [...ids.get(h.i) ?? [], h.id])
+
+  const first = new Map<string, number>()
+  for (const i of usable) {
+    const k = JSON.stringify(at.map((c) => (isText(fields[c]!) ? fold(String(values[c]![i])) : values[c]![i])))
+    if (first.has(k)) rows[i]!.repeats = first.get(k)!
+    else first.set(k, i)
+  }
+
+  let exactOnly = false
+  const alone = usable.filter((i) => !ids.has(i) && rows[i]!.repeats === null)
+  if (at.length === 1 && isText(fields[at[0]!]!) && alone.length) {
+    const { rows: existing } = await tx.query<{ item: string; text: string }>(
+      `select ${quote(table.primaryKey!)}::text as item, ${quote(key[0]!)} as text from ${cat.ref(table)} where ${quote(key[0]!)} <> '' limit ${SIMILAR_LIMIT + 1}`)
+    exactOnly = existing.length > SIMILAR_LIMIT
+    if (!exactOnly) {
+      const similar = similarFinder(existing)
+      for (const i of alone) {
+        const like = similar(String(raw[at[0]!]![i])).slice(0, MATCHES)
+        if (like.length) { ids.set(i, like); rows[i]!.exact = false }
+      }
+    }
+  }
+
+  const loaded = new Map((await getRows(tx, cat, table, [...new Set([...ids.values()].flat())])).map((r) => [r.id, r]))
+  for (const [i, list] of ids) rows[i]!.matches = list.flatMap((id): Row[] => { const r = loaded.get(id); return r ? [r] : [] })
+  return { key, rows, exactOnly }
+}

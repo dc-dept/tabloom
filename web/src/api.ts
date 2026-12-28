@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, HistoryEntry, ImportResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
+  Access, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -108,6 +108,11 @@ export const databaseApi = (db: string) => {
     change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),
     paste: (table: string, fields: string[], ids: string[], rows: string[][]) =>
       changed(request<PasteResult>('POST', at('tables', table, 'paste'), { fields, ids, rows, timeZone: clock().timeZone })),
+    match: (rows: string[][], headed: boolean | undefined, signal: AbortSignal) => request<MatchResult>('POST', at('match'), { rows, headed }, signal),
+    compare: (table: string, fields: string[], rows: string[][], key: string[] | undefined, signal: AbortSignal) =>
+      request<CompareResult>('POST', at('tables', table, 'compare'), { fields, rows, key, timeZone: clock().timeZone }, signal),
+    merge: (table: string, data: { fields: string[]; ids: string[]; expect: Values[]; rows: string[][] }) =>
+      changed(request<PasteResult>('POST', at('tables', table, 'paste'), { ...data, timeZone: clock().timeZone })),
     trash: (table: string) => request<DeletedRow[]>('GET', at('tables', table, 'trash')),
     exportCsv: (table: string, { match, filters, sorts, group }: ViewConfig, search: string, fields: string[]) =>
       request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, search, fields, ...clock() }),
