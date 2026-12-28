@@ -54,11 +54,16 @@
 - 問問看（`server/ask.ts`、`Ask.tsx`）：問題只會轉成一般的篩選條件（`Condition`），再走 `listRows`，所以權限、資料列限制都和平常的查詢相同，答案也不會是編的。轉換的方法有兩種，結果的形狀相同：內建的規則（`readQuestion`），以及設定 `AI_*` 時的模型（`askModel`，只送名稱、不送資料，回覆要經過 `checkModel`）。沒有用到的內容一定要放進 `unsure` 讓人看到，新增規則時不能悄悄略過。模擬的情境與業務會問的問題在 `ux/products.ts`，改規則時先在那裡加問題。條件 `oneOf`（是其中一個）的值用頓號隔開。
 
 - 圖表（`Chart.tsx`，伺服器是 `rows.ts` 的 `chart()`）：自己畫 SVG，沒有圖表套件。伺服器只回傳每一格的筆數與數字；點圖上的一塊時用 `picks` 查那些資料，條件由伺服器組成，所以時區與空白都和畫圖時一致。日期的每一格用使用者的時區切。
+- 報告（`Overview.tsx`，種類是 `overview`）：內容存在檢視設定的 `tiles`，每一塊只記表格、檢視的編號與要算什麼，打開時才讀資料，所以每個人看到的都受自己的權限限制。存檔時由 `app.ts` 的 `keepUnseen` 留住這個人看不到的那幾塊。表格或欄位改名、刪除時由 `meta.ts` 的 `#eachTile` 一起改。列印要等每一塊都讀完（`data-printing`、`data-print`）。
+- 時間範圍（條件 `during`，`shared/types.ts` 的 `PERIODS` 與 `periodRange`）：「這個月」「上個星期」這類條件，今天是哪一天由瀏覽器告訴伺服器。報告的數字用 `during` 只算一段時間，再用前一段的日期查一次來比較。問問看內建的規則還沒用到它。
+- 印出畫面（`printing.ts`）：先換成紙的寬度、等圖片與清單讀完再列印。`layouts.ts` 有寫 `paper` 的檢視才有列印按鈕。
+- 時間軸（`Timeline.tsx`）與圖庫（`Gallery.tsx`）：和看板、日曆一樣登記在 `layouts.ts`。拖曳的共用程式在 `track.ts`。圖庫的圖片由瀏覽器直接向網址讀取，伺服器不經手。
 - 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
 - 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 
 - 權限的測試（`test/leaks.test.ts`）：用每一種成員的身分把每個 API 都試一遍，再用他的資料庫帳號直接連線。看不到的內容都含「密」、看不到的名稱都含「薪」，回應裡出現就是外洩。新增 API 時要在 `ATTEMPTS` 加上怎麼試，否則測試會失敗。
 - 共用的設定給出去之前先經過 `meta.ts` 的 `seenOnly`，拿掉讀的人看不到的欄位；存回來時用 `keepUnseen`、`keepUnseenLayout` 補回。調整結構一律由 `app.ts` 的 `alter` 先檢查 `own`，因為有些調整只改設定資料庫，PostgreSQL 不會擋；用管理者帳號執行時，錯誤說明裡若有他看不到的名稱會換掉。
+- 刪除資料前，`limits.ts` 的 `touchesUnseen` 分別用管理者與對方的身分數「連過來的資料」，數字不同就擋下，因為那些看不到的資料會被清空連結或跟著刪除。只在 API 擋；直接連線的帳號仍受 PostgreSQL 外鍵的規則影響。
 - 正式站（`deploy/`，說明在 [deploy.md](deploy.md)）：一台 VM，用 `tabloom` 指令管理。備份是整個資料庫伺服器的檔案（`pg_basebackup`），不是匯出 SQL：修改紀錄、救回資料與 `tabloom.managers` 都用 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。所以搬到外部的 `move` 要另外換編號，新增用到編號的設定時也要改那裡。`deploy/test.sh` 在自動檢查裡實際走過全部流程，還沒在公司的 VM 上安裝過。
 
 - 速度（`load/`）：`load/setup.ts` 經由 API 建立 10 萬筆的設備表與 50 位同事，`npm run load` 模擬大家同時使用並核對改過的內容，`load/one.ts` 看單一操作要多久。標準是 95% 的操作在 1 秒內、沒有錯誤。只能對用完即丟的環境執行。比對文字用 `rows.ts` 的 `hasText`，不要直接用 `ilike`（10 萬筆時慢 7 倍以上）；連結的名稱用 `textMatches` 先找出對方是哪幾筆，不要每一筆各查一次。

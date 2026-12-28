@@ -1,0 +1,10 @@
+import type { Field } from '../../shared/types.ts'
+
+// 從欄位名稱猜用途，只用來先選好預設值與給建議，猜錯了使用者可以改。
+export const STARTS = /開始|起|借出|到職|進場|start|from/i
+export const ENDS = /結束|完成|完工|歸還|截止|到期|預計|迄|離場|end|due|until/i
+export const PICTURES = /圖片|圖檔|^圖$|照片|相片|封面|image|photo|picture/i
+/** 同一個人、同一間會議室的事，時間才會撞在一起。 */
+export const WHO = /負責|承辦|擔當|執行|人員|窗口|同事|師傅|廠商|借用人|會議室|場地|設備|車/
+/** 加起來有意思的數字；評分、年份加起來沒有意思。 */
+export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪/.test(f.name))

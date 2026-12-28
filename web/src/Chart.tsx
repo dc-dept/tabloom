@@ -88,7 +88,8 @@ function arrange(data: ChartData, by: Field, split: Field | undefined, { total, 
 const hueOf = (f: Field, key: string | null, n: number) => (key === null ? undefined : f.options && f.kind !== 'person' && optionHue(f, key) !== 'none' ? Number(optionHue(f, key)) : n)
 
 /** 依一個欄位分類，畫出每一類有幾筆或合計多少。按一下圖上的某一塊，就列出那些資料。 */
-export function Chart(props: LayoutProps) {
+/** onSmall 有值時是「報告」裡的一格：只畫圖，按下去就打開原本的那張圖。 */
+export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const { table, by, query, onConfig, onOpen } = props
   const api = useApi()
   const saved = query.config.chart ?? defaultChart(by)
@@ -124,14 +125,27 @@ export function Chart(props: LayoutProps) {
   // 資料還沒回來之前，不要用新的設定畫舊的資料。
   const current = data?.key === key ? data.data : null
   const { series, slots } = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
-  const shown = all || chart.shape !== 'bar' ? slots : slots.slice(0, FIRST)
+  const shown = all || chart.shape !== 'bar' ? slots : slots.slice(0, props.onSmall ? 8 : FIRST)
   const pick = (slot: Slot, s?: Series) => {
+    if (props.onSmall) return props.onSmall()
     if (s && s.key === undefined) return
     setPicked({ name: [slot.name, s?.name].filter(Boolean).join('、'), picks: [{ field: by.name, ...(dated && { every }), key: slot.key }, ...(s ? [{ field: chart.split!, key: s.key! }] : [])] })
   }
   const plot = { series, slots: shown, text, onPick: pick, picked: picked?.picks[0]?.key, hasPick: !!picked }
   const box = useRef<HTMLDivElement>(null)
 
+  const drawing = current && (chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />)
+  const legend = series.length > 1 && <div className="legend" aria-label="顏色的意思">{series.map((s) => <span key={s.name}><span className="dot" data-hue={s.hue} /> {s.name}</span>)}</div>
+  if (props.onSmall) {
+    return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <p className="hint">沒有符合的資料。</p> : (
+      <div className="chart">
+        <p className="hint">{title}</p>
+        {legend}
+        {drawing}
+        {slots.length > shown.length && <p className="hint">只畫前 {shown.length} 組，打開看全部。</p>}
+      </div>
+    ))
+  }
   return (
     <>
       <div className="chart-page">
@@ -157,8 +171,8 @@ export function Chart(props: LayoutProps) {
           <>
             <div className="chart" ref={box}>
               <h2>{title}</h2>
-              {series.length > 1 && <div className="legend" aria-label="顏色的意思">{series.map((s) => <span key={s.name}><span className="dot" data-hue={s.hue} /> {s.name}</span>)}</div>}
-              {chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />}
+              {legend}
+              {drawing}
             </div>
             {shown.length < slots.length && <p><button className="link" onClick={() => setAll(true)}>再顯示 {slots.length - shown.length} 組</button></p>}
             {current.groups > current.keys.length && <p className="notice warn">共有 {current.groups.toLocaleString()} 組，只畫出{dated ? '最近的' : '前面'} {current.keys.length} 組。用篩選縮小範圍，或換一個欄位分類。</p>}
@@ -321,11 +335,16 @@ function Upright(props: PlotProps & { line: boolean }) {
   const y = (v: number) => top + (1 - (v - low) / (high - low)) * (height - top - bottom)
   const thick = Math.min(24, band * 0.7)
   const widest = Math.max(...slots.map((s) => widthOf(s.name)))
-  const every = Math.max(1, Math.ceil(Math.min(widest + 10, 110) / band))
+  // 窄的時候（例如印在紙上）月份只在第一格和一月寫年份，才放得下每個月。
+  const monthly = widest + 10 > band && slots.every((s) => /^\d{4}\/\d\d$/.test(s.name))
+  const brief = (s: Slot, n: number) => (!monthly ? s.name : n === 0 || s.name.endsWith('/01') ? s.name : `${Number(s.name.slice(5))}月`)
+  const every = monthly && band >= 46 ? 1 : Math.max(1, Math.ceil(Math.min(widest + 10, 110) / band))
   // 每一根上面的數字放得下才寫。
   // 放不下時至少寫出最高的那一根，那通常就是要找的答案。
   const top1 = slots.reduce((a, b) => ((b.total ?? 0) > (a.total ?? 0) ? b : a), slots[0]!)
-  const capped = !line && band > Math.max(...slots.map((s) => widthOf(text(s.total)))) + 6
+  const roomy = (all: string[]) => !line && band > Math.max(...all.map(widthOf)) * 0.92 + 3
+  const full = roomy(slots.map((s) => text(s.total))), capped = full || roomy(slots.map((s) => tick(s.total ?? 0)))
+  const cap = (s: Slot) => (full || !capped ? text(s.total) : tick(s.total ?? 0))
   return (
     <div ref={ref}>
       <div style={{ overflowX: inner > width ? 'auto' : undefined }}>
@@ -345,8 +364,8 @@ function Upright(props: PlotProps & { line: boolean }) {
                       return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                         d={blockPath(x(n) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), p.i === last.up && p.to > p.from ? 'top' : p.i === last.down && p.to < p.from ? 'bottom' : null)} />
                     })}
-                  {(capped || (!line && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(text(s.total)) / 2), inner - widthOf(text(s.total)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{text(s.total)}</text>}
-                  {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
+                  {(capped || (!line && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
+                  {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
                 </g>
               )
             })}
