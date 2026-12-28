@@ -1,12 +1,12 @@
 import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { amountOf, leftOver, type Amount } from './amount.ts'
-import { ENDS, isMoney, lowOf, PICTURES, STARTS, WHO } from './names.ts'
+import { ENDS, isMoney, lowOf, moneyIn, PICTURES, STARTS, WHO } from './names.ts'
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
   | { type: 'remind'; date?: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string }
-  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'amount'; amount: Amount }
+  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'amount'; amount: Amount } | { type: 'sum'; from: string; link: string }
 
 /** 維護這份資料之後能得到的一件事。 */
 export interface Gain {
@@ -57,7 +57,10 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
     && !table.rules.some((r) => r.kind === 'unique' && r.fields.includes(f.name)))
   const low = lowOf(fields)
   const amount = amountOf(table, tables), rest = leftOver(table)
+  // 別張表的明細已經連過來，卻還沒有把金額加起來。
+  const paid = !can.alter ? undefined : tables.flatMap((t) => { const money = moneyIn(t); return !money || t === table ? [] : t.fields.flatMap((f) => (f.kind === 'link' && !f.lookup && f.linkTable === table.name && !fields.some((x) => x.rollup?.table === t.name && x.rollup.link === f.name) ? [{ from: t.name, link: f.name, money: money.name }] : [])) })[0]
   return ([
+    paid && { text: `看每一筆的合計${paid.money}`, why: `把「${paid.from}」裡屬於它的「${paid.money}」加起來，之後新增也會自動更新。`, action: { type: 'sum', from: paid.from, link: paid.link } },
     rest && { text: `算出還剩多少（${rest.by} − ${rest.price}）`, why: '每一筆自動算好，新增一筆支出就跟著變少；之後可以只看快用完的。', field: rest.by, action: { type: 'amount', amount: rest } },
     amount && { text: `算出金額（${amount.by} × ${amount.price}）`, why: amount.from ? `把「${amount.from.table}」的「${amount.from.field}」帶過來一起算；以後那裡改了價格，這裡的金額會跟著變。` : '每一筆自動算好，數量或單價改了就跟著變。', field: amount.by, action: { type: 'amount', amount } },
     canKeep(table) && !table.check && LOOKED_UP.test(table.name) && { text: '讓大家看得出內容是最新的', why: '約定多久確認一次，來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」', action: { type: 'check' } },

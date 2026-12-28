@@ -265,7 +265,14 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   // 剛改了欄位對應、還沒比對完時，先不畫舊的結果。
   const ready = found && found.rows.length === picked.length && found.rows.every((r) => r.values.length === fields.length) ? found : null
   const takes = (i: number, c: number) => accepts(c) || (addNames && ready!.rows[i]!.fresh.includes(c))
-  const plans: Plan[] = ready ? ready.rows.map((r, i) => planRow(r, fields, ready.key, choices[i], (c) => takes(i, c))) : []
+  const asGiven: Plan[] = ready ? ready.rows.map((r, i) => planRow(r, fields, ready.key, choices[i], (c) => takes(i, c))) : []
+  /** 兩邊不一樣時留原本的那幾欄；原本空白的照樣補上。 */
+  const [held, setHeld] = useState<ReadonlySet<string>>(new Set())
+  const covers = (p: Plan, c: number) => { const was = p.target?.values[fields[c]!.name]; return p.state === 'update' && was !== null && was !== undefined && was !== '' && was !== false }
+  const plans = asGiven.map((p): Plan => {
+    const changes = p.changes.filter((c) => !(held.has(fields[c]!.name) && covers(p, c)))
+    return changes.length === p.changes.length ? p : { ...p, changes, state: changes.length ? p.state : 'same' }
+  })
   const count = (s: RowState) => plans.filter((p) => p.state === s).length
   const used = (i: number) => plans[i]!.state === 'add' || plans[i]!.state === 'update'
 
@@ -296,7 +303,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     for (const l of result.linked) recordFor(db, l.table, { remove: l.ids })
     const removed = drop && gone.length ? await api.change(table.name, { remove: gone.map((r) => r.id!) }) : null
     const undo = removed?.undo ? { ...result.undo, restore: removed.undo.restore } : result.undo
-    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('、')}）` : ''}`,
+    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${[...edited, ...(changed <= 5 ? [updates.map((i) => rowTitle(table.labelField, plans[i]!.target!)).join('、')] : [])].join('；')}）` : ''}`,
       removed && `刪除了 ${gone.length.toLocaleString()} 筆`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`,
       ...result.linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].filter(Boolean).join('，'), made)
     await onDone(table.name, false)
@@ -355,7 +362,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const touching = (c: number) => plans.filter((p) => p.state === 'update' && p.changes.includes(c))
   const edited = fields.flatMap((f, c) => { const n = touching(c).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
   /** 最怕的是原本的內容被蓋掉，所以和補上空白的分開說。 */
-  const [over, filling] = [true, false].map((covers) => fields.flatMap((f, c) => { const n = touching(c).filter((p) => { const was = p.target!.values[f.name]; return (was !== null && was !== undefined && was !== '' && was !== false) === covers }).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })) as [string[], string[]]
+  const over = fields.flatMap((f, c) => { const rows = asGiven.filter((p) => p.changes.includes(c) && covers(p, c)); return rows.length ? [{ name: f.name, rows }] : [] })
+  const filling = fields.flatMap((f, c) => { const n = touching(c).filter((p) => !covers(p, c)).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
   const same = plans.filter((p) => p.state === 'same').length
   const moving = only ?? (plans.length > 10 && same * 2 > plans.length && same < plans.length)
   const visible = plans.flatMap((p, i) => (moving && p.state === 'same' ? [] : [i]))
@@ -427,7 +435,17 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
           <label className="notice toggle"><input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} />
             <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{gone.slice(0, 8).map((r) => rowTitle(table.labelField, r) + (ready!.key[0] && ready!.key[0] !== table.labelField ? `（${display(table.fields.find((f) => f.name === ready!.key[0])!, r)}）` : '')).join('、')}{gone.length > 8 && ' 等'}。勾選就一起刪除，刪除後可以復原。</span></label>
         )}
-        {edited.length > 0 && <p className="hint">{over.length ? <>會換掉原本的內容：<strong>{over.join('、')}</strong>。</> : '原本填好的內容都不會被換掉。'}{filling.length > 0 && `補上原本空白的：${filling.join('、')}。`}</p>}
+        {over.length > 0 && (
+          <div className="sides" role="group" aria-label="兩邊不一樣的">
+            {over.map(({ name, rows }) => (
+              <label key={name}><span>「{name}」有 <strong>{rows.length.toLocaleString()} 筆</strong>和原本的不一樣</span>
+                <select aria-label={`「${name}」不一樣時`} value={held.has(name) ? 'mine' : 'theirs'} onChange={(e) => { const next = new Set(held); if (e.target.value === 'mine') next.add(name); else next.delete(name); setHeld(next) }}>
+                  <option value="theirs">換成貼上的</option><option value="mine">保留原本的</option>
+                </select></label>
+            ))}
+          </div>
+        )}
+        {(edited.length > 0 || over.length > 0) && <p className="hint">{over.length ? '其他原本填好的內容都不會動。' : '原本填好的內容都不會被換掉。'}{filling.length > 0 && `補上原本空白的：${filling.join('、')}。`}</p>}
         {ready && plans.length > 10 && same > 0 && same < plans.length && <label className="toggle"><input type="checkbox" checked={moving} onChange={(e) => setMoving(e.target.checked)} />只看有變動的（{(plans.length - same).toLocaleString()} 筆）</label>}
         {ready && (
           <div className="paste-table">

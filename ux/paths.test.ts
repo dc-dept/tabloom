@@ -1808,7 +1808,7 @@ test('貼上整份新名單時，列出名單上沒有的人，勾選就一起�
     await page.getByText('2 筆不在這份名單上').click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-absent.png` })
     await page.getByRole('button', { name: '新增 3 筆、修改 4 筆、刪除 2 筆' }).click()
-    await page.getByText('新增了 3 筆，修改了 4 筆（「部門」4 筆），刪除了 2 筆').waitFor()
+    await page.getByText(/新增了 3 筆，修改了 4 筆（「部門」4 筆；.+），刪除了 2 筆/).waitFor()
     expect(await count()).toBe(41)
     await page.locator('.toast').getByText('復原').click()
     await expect.poll(count).toBe(40)
@@ -3680,6 +3680,29 @@ test('預算：花掉的一筆一筆記在另一張，一按就算出還剩多�
     const list = page.locator('.panel .backlinks.sums li')
     await expect.poll(() => list.allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, ' ')))).toEqual(['2026/05/02 型錄 30,000', '2026/03/01 名片 1,200'])
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sums.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('兩份名單併成一份：每一欄可以選用哪一邊的，原本空白的照樣補上', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '廠商名冊', fields: ['代號', '名稱', '電話', '聯絡人'], kinds: ['text', 'text', 'text', 'text'], rows: [['V1', '永昌', '02-1', '周'], ['V2', '大同', '02-2', '郭'], ['V3', '長青', '02-3', '']] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('廠商名冊', { exact: true }).click()
+    await page.getByText('更多 ⋯').first().click()
+    await page.getByText('貼上資料', { exact: true }).click()
+    await page.getByLabel('你貼的內容').fill('代號\t名稱\t電話\t聯絡人\nV1\t永昌\t04-1\t許\nV2\t大同\t02-2\t林\nV3\t長青\t02-3\t洪')
+    await page.getByText('「聯絡人」有 2 筆和原本的不一樣').waitFor()
+    await page.getByLabel('「聯絡人」不一樣時').selectOption('保留原本的')
+    await page.getByText('補上原本空白的：「聯絡人」1 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sides.png` })
+    await page.getByRole('button', { name: '修改 2 筆' }).click()
+    await page.getByText('永昌、長青').waitFor()
+    expect((await world.pool.query(`select "電話" || "聯絡人" as v from public."廠商名冊" order by id`)).rows.map((r) => r.v)).toEqual(['04-1周', '02-2郭', '02-3洪'])
   } finally {
     await page.context().close()
     await world.close()

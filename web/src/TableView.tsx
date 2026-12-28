@@ -754,6 +754,9 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
         await reload()
         say(`已經加上「${action.amount.name}」，每一筆都算好了${action.amount.from ? `。「${action.amount.from.table}」的「${action.amount.from.field}」改了，這裡會跟著變` : ''}`, false)
       }, fail)
+    } else if (action.type === 'sum') {
+      const { name, rollup } = usualRollup(table, tables.find((t) => t.name === action.from)!, action.link, true)
+      api.saveRollup(table.name, table.fields.some((f) => f.name === name) ? `${name} 2` : name, rollup).then(async () => { await reload(); say(`已經加上「${name}」，「${action.from}」新增或修改時會自動更新`, false) }, fail)
     } else onInvite?.()
   }
   // 新增欄位後，等讀到新的結構才知道多了什麼。
