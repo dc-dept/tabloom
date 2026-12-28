@@ -78,7 +78,9 @@ const PAGE = /^[-–—\s]*(第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s
 /** 合計列裡的「共 4 攤」「21 CTNS」。 */
 const COUNTED = /^共?\s*[\d,]+\s*[^\d\s]{1,6}$/
 const DITTO = /^(〃|″|"|''|同上)$/
-const COUNT = /^(共|合計|總計|總共|計)\s*[\d,]+\s*\S{1,3}$/
+/** 帳冊每一頁頭尾轉過去的金額。 */
+const CARRIED = /^(過次頁|承前頁|轉次頁|接次頁|承上頁|接下頁|轉下頁|本頁小計)$/
+const COUNT = /^(共|合計|總計|小計|總共|計)\s*[\d,]+\s*\S{1,3}$/
 /** 「承辦人　組長　學務長」：只有職稱的簽核欄。 */
 const SIGNER = /^\S{0,6}(人|長|主管|主任|會計|出納|經理|幹事|秘書|簽章|簽名|核章|董事|監事)[:：]?$/
 const REMARK = /^((合計|總計|共計).*(大寫|新[臺台]幣)|註|備註|附註|說明|注意|※|＊|\*|製表|覆核|複核|核准|審核|主管|承辦|簽核|簽名|資料來源|單位[:：]|以上|以下空白|note|remark|source|prepared|approved)/i
@@ -131,6 +133,9 @@ class Reader {
   /** 「保管人：｜江佩雯」這種寫在上面的資訊，不是欄位名稱。 */
   isMeta(r: number, part: Part) {
     const cells = this.cells(r, part).filter(Boolean)
+    // 「巡檢店數｜12｜平均得分｜87.5」：一個名稱接一個數字，而且只有這一列。
+    const pairs = (q: number) => { const list = this.cells(q, part).filter(Boolean); return list.length >= 4 && list.length % 2 === 0 && list.every((v, i) => (i % 2 ? !!readNumber(v) : labelLike(v) && !YEAR.test(v))) }
+    if (r < part.to && pairs(r) && !pairs(r + 1)) return true
     return cells.length > 0 && cells.filter((v) => /[：:](\s*$|\s*\S)/.test(v)).length * 2 >= cells.length
   }
   /** 和下面每一欄的內容比，這一列有幾格像名稱、幾格像資料。 */
@@ -360,8 +365,9 @@ function sideways(lines: string[][]) {
 
 /** 一張一張往下排的小卡片：左邊是欄位名稱，右邊是內容，每一張都從同一個名稱開始。 */
 function readCards(reader: Reader): Tidy | null {
-  if (reader.columns.length !== 2 || reader.merges.some((m) => m.bottom > m.top)) return null
-  const rows = reader.rows.filter((r) => r.some(Boolean))
+  const wide = reader.columns.length
+  if (wide > 6 || wide % 2 || reader.merges.some((m) => m.bottom > m.top)) return null
+  const rows = reader.rows.filter((r) => r.some(Boolean)).flatMap((r) => Array.from({ length: wide / 2 }, (_, i) => r.slice(i * 2, i * 2 + 2)).filter((r, i) => !i || r.some(Boolean)))
   const label = (r: string[]) => r[0]!.replace(/[:：]$/, '')
   const start = rows.findIndex((r) => r[0] && r[1])
   if (start < 0) return null
@@ -460,7 +466,7 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   const isTotal = (cells: string[], r: number) => {
     const filled = filledOf(cells)
     if (filled.length === 1 && COUNT.test(cells[filled[0]!]!)) return true
-    const label = filled.find((i) => TOTAL.test(compact(cells[i]!)) || /\S\s+計$/.test(cells[i]!))
+    const label = filled.find((i) => TOTAL.test(compact(cells[i]!)) || CARRIED.test(compact(cells[i]!)) || /\S\s+計$/.test(cells[i]!))
     if (label === undefined) return false
     // 每一格都有內容時，數字真的是上面的總和才算。
     if (filled.length === width && width > 2 && !(label === 0 && addsUp(cells, r))) return false
