@@ -48,13 +48,13 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
   const chart = kind === 'chart' && byField && { ...defaultChart(byField), ...(total && { total }), ...(split && split !== by && { split }) }
   // 圖表常常不只一張，名稱直接寫出畫的是什麼。
   const chartName = (f: Field, t: ChartConfig['total']) => `${defaultChart(f).every ? '每月' : `各${f.name}`}${t ? `${t.field}${t.op === 'sum' ? '' : totalLabel(t.op, 'number')}` : '筆數'}`
-  const name = typed ?? (chart ? `${chartName(byField!, total)}${chart.split ? `（依${chart.split}）` : ''}` : kind === 'overview' ? `${table.name}報告` : layout.label)
+  const monthly = kind === 'overview' && sum && table.fields.find((f) => ['date', 'datetime'].includes(f.kind))
+  const name = typed ?? (chart ? `${chartName(byField!, total)}${chart.split ? `（依${chart.split}）` : ''}` : kind === 'overview' ? monthly ? `${table.name.replace(/(紀錄|記錄)$/, '')}月報` : `${table.name}報告` : layout.label)
   const splits = table.fields.filter((f) => f.name !== by && canGroup(f.kind) && !f.primaryKey && f.name !== table.labelField && !['number', 'date', 'datetime'].includes(f.kind))
   // 最常畫的幾種直接列出來，不必自己想出「每月」就是選日期。
   const ideas = kind !== 'chart' ? [] : ([...(sum ? [dated, ...sorts].map((f) => [f, sum] as const) : []), ...[dated, ...sorts].map((f) => [f, undefined] as const)] satisfies (readonly [Field | undefined, ChartConfig['total']])[])
     .flatMap(([f, t]) => (f ? [{ by: f.name, total: t, text: chartName(f, t) }] : [])).slice(0, 6)
   // 還沒有圖的報告，順便畫一張最常要的。
-  const monthly = kind === 'overview' && sum && table.fields.find((f) => ['date', 'datetime'].includes(f.kind))
   const first = monthly && !table.views.some((v) => v.kind === 'chart') ? { by: monthly, name: chartName(monthly, sum) } : null
   const [draw, setDraw] = useState(true)
   // 主管接著會問「花在哪裡」。

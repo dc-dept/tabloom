@@ -504,7 +504,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
             ))}
-            <th className="add">{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
+            <th className="add" data-loose={due.size > 0 || undefined}>{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
           </tr>
         </thead>
         <tbody>
@@ -544,7 +544,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
       {menu && (
         <RowMenu x={menu.x} y={menu.y} onClose={closeMenu}>
           <button onClick={() => { closeMenu(); onOpen(menu.row) }}>打開這筆</button>
-          <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>誰改過這筆</button>
+          <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>誰改過、改回</button>
           {table.can.insert && <button onClick={() => { closeMenu(); onDuplicate(menu.row) }}>再製一筆相同的</button>}
           {table.can.delete && <button className="danger-text" onClick={() => { closeMenu(); onDelete(menuRows) }}>{menuRows.length > 1 ? `刪除選取的 ${menuRows.length} 筆` : '刪除這筆'}</button>}
         </RowMenu>

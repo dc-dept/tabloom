@@ -55,7 +55,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       title: '改錯了、刪錯了', point: guide('undo'),
       steps: ['按「復原」，或按 Ctrl+Z，可以一步一步退回。',
         table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按表格名稱旁的「⋯」，選「最近刪除的資料」。別人刪除的，要由對方自己救回。',
-        `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的「打開」'}，打開最下面的「誰改過這筆資料」。`].filter(Boolean),
+        `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的「打開」'}，按上面的「誰改過、改回」。`].filter(Boolean),
     },
     shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },
     shared && !!table?.primaryKey && { title: '請每個人確認自己的資料', point: '[aria-label=表格選項]', steps: ['表格裡要有「人員」欄位，或名稱是 email 的欄位，才知道每一筆是誰的。', '按表格名稱旁的「⋯」，選「請每個人確認自己的資料」，再把連結貼到群組。', '每個人只看到自己那幾筆，按「都對」或寫下哪裡要改；你在同一個地方看得到誰還沒回覆。'] },

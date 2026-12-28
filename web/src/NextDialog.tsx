@@ -76,7 +76,7 @@ export function NextDialog({ table, rows, place, onClose, onSave }: {
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={busy || !valid}>記下來，排好下一次</button>
+          <button className="primary" disabled={busy || !valid}>{renew ? '改好日期' : '記下來，排好下一次'}</button>
         </div>
       </form>
     </Dialog>

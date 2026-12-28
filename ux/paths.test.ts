@@ -465,7 +465,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 誰改了預算(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
-    await p.click(p.page.getByLabel('打開「產線看板」')); await p.click('誰改過這筆資料')
+    await p.click(p.page.getByLabel('打開「產線看板」')); await p.click('誰改過這筆資料、改回原本的內容')
     await p.page.getByText('me@example.com').first().waitFor()
     // 打開後要直接看得到，不必自己往下捲。
     await expect.poll(async () => { const b = await p.page.getByLabel('把「預算」改回 480,000').boundingBox(); return b !== null && b.y < 640 }).toBe(true)
@@ -1554,7 +1554,7 @@ test('校驗完按「做好了」，照每一台自己的週期排下一次；�
     await page.getByRole('button', { name: '記下來，排好下一次' }).click()
     await page.getByText('現在沒有要處理的').waitFor()
     await page.getByText('已排好 6 筆').waitFor()
-    await page.getByRole('button', { name: '看改了哪些' }).click()
+    await page.getByRole('button', { name: '只改回其中幾筆' }).click()
     await page.getByRole('heading', { name: /最近改了什麼/ }).waitFor()
     await shot('review')
     await page.keyboard.press('Escape')
@@ -1562,7 +1562,7 @@ test('校驗完按「做好了」，照每一台自己的週期排下一次；�
     await page.locator('.sidebar').getByText('儀器校驗', { exact: true }).click()
     await page.getByText('共 26 筆').waitFor()
     await page.getByLabel('打開「電子秤-03」').click()
-    await page.getByRole('button', { name: '誰改過', exact: true }).click()
+    await page.getByRole('button', { name: '誰改過、改回', exact: true }).click()
     await page.getByRole('button', { name: '這 2 項一起改回' }).click()
     await page.getByText('改回原本的內容').waitFor()
     await expect.poll(() => page.locator('.history li').count()).toBe(2)
@@ -1575,13 +1575,37 @@ test('校驗完按「做好了」，照每一台自己的週期排下一次；�
     expect(await page.getByLabel(/原本的「到期日」/).isChecked()).toBe(true)
     await page.getByText('2028/01/10').waitFor()
     await shot('one')
-    await page.getByRole('button', { name: '記下來，排好下一次' }).click()
+    await page.getByRole('button', { name: '改好日期' }).click()
     await page.getByText(/排到 2028\/01\/10/).waitFor()
     const { rows } = await world.pool.query(`select "儀器" n, "上次校驗日"::text l, "下次校驗日"::text d from public."儀器校驗" order by id limit 6`)
     expect(rows.map((r) => [r.l, r.d])).toEqual([0, 1, 2, 3, 4, 5].map((i) => ['2026-12-28', i % 2 ? '2027-06-28' : '2027-12-28']))
     await page.locator('.sidebar').getByText('儀器校驗', { exact: true }).click()
     await page.locator('[data-guide=undo]').click()
     await expect.poll(() => world.pool.query(`select "下次校驗日"::text d from public."儀器校驗" order by id limit 2`).then((r) => r.rows.map((x) => x.d))).toEqual(['2027-01-02', '2027-01-02'])
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('圖表寫得出資料是哪一段期間；有日期的報告叫做月報', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：交維修月報')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const { rows: [span] } = await world.pool.query(`select to_char(min("報修日"), 'YYYY/MM/DD') a, to_char(max("報修日"), 'YYYY/MM/DD') b from public."維修紀錄"`)
+    await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
+    await page.getByRole('menuitem', { name: /圖表/ }).or(page.getByRole('button', { name: /^圖表/ })).first().click()
+    await page.getByRole('button', { name: '各地點費用' }).click()
+    await page.getByRole('button', { name: /^(建立|新增)/ }).last().click()
+    await page.getByText(`（${span.a} 到 ${span.b}）`).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-period.png` })
+    await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
+    await page.getByRole('menuitem', { name: /報告/ }).or(page.getByRole('button', { name: /^報告/ })).first().click()
+    await page.locator('dialog input[value="維修月報"]').waitFor()
   } finally {
     await page.context().close()
     await world.close()

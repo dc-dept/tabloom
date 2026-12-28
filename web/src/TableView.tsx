@@ -658,7 +658,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         <p className="toast" role="status">{notice.text}{typeof notice.undo === 'function'
           ? <button className="link" onClick={() => { const back = notice.undo as () => Promise<unknown>; setNotice(null); back().then(reload).catch((e: Error) => setError(e.message)) }}>復原</button>
           : notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
-          {notice.review && <button className="link" onClick={() => { setNotice(null); setModal({ type: 'recent' }) }}>看改了哪些</button>}
+          {notice.review && <button className="link" onClick={() => { setNotice(null); setModal({ type: 'recent' }) }}>只改回其中幾筆</button>}
           {notice.also && <button className="link" onClick={() => { const { update, done } = notice.also!; setNotice(null); history.apply({ update }).then(() => { say(done); refresh() }, fail) }}>{notice.also.text}</button>}
           {notice.next && <a className="link" href={notice.next.href}>{notice.next.text}</a>}
           {notice.gain && <button className="link" data-use="gain" title={notice.gain.why} onClick={() => gain(notice.gain!.action)}>{notice.gain.text}</button>}

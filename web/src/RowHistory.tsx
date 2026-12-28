@@ -28,7 +28,7 @@ export function RowHistory({ table, row, open, onRevert }: {
   useEffect(() => { if (entries) box.current!.scrollIntoView({ block: 'start' }) }, [entries])
   return (
     <details ref={box} open={open} className="history" onToggle={(e) => { if (e.currentTarget.open) read() }}>
-      <summary>誰改過這筆資料</summary>
+      <summary>誰改過這筆資料、改回原本的內容</summary>
       {error && <p className="error" role="alert">{error}</p>}
       <ol>
         {entries?.map((e) => {

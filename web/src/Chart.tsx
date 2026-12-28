@@ -3,8 +3,9 @@ import { canChartTotal, canGroup, type ChartConfig, type ChartData, type ChartKe
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
 import { useApi } from './api.ts'
-import { display, groupText, noStars, optionHue, rowTitle, totalLabel } from './format.ts'
+import { display, groupText, noStars, optionHue, rowTitle, toLocalInput, totalLabel } from './format.ts'
 import { useRows, type LayoutProps } from './layout.ts'
+import { happened } from './names.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 
 const SHAPES: [ChartShape, string][] = [['bar', '橫條'], ['column', '直條'], ['line', '折線'], ['pie', '圓餅']]
@@ -129,9 +130,18 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   // 資料還沒回來之前，不要用新的設定畫舊的資料。
   const current = data?.key === key ? data.data : null
   const { series, slots } = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
-  // 交出去的圖要看得出是哪段時間。
+  // 交出去的圖要看得出是哪段時間；不是依日期畫的，看資料裡最早與最晚的一天。
+  const when = dated || match === 'any' ? undefined : happened(table.fields)
+  const [period, setPeriod] = useState<{ key: string; text: string } | null>(null)
+  useEffect(() => {
+    if (!when) return
+    const abort = new AbortController(), q = JSON.parse(key)
+    const edge = (desc: boolean) => api.query(table.name, { match, filters: [...q.condition.filters, { field: when.name, op: 'notEmpty' }], sorts: [{ field: when.name, desc }], search: q.search, offset: 0, limit: 1 }, abort.signal).then(({ rows: [r] }) => r?.values[when.name])
+    Promise.all([edge(false), edge(true)]).then(([a, b]) => setPeriod(typeof a === 'string' && typeof b === 'string' ? { key, text: `（${[a, b].map((d) => dateText(when.kind === 'date' ? d : toLocalInput(d).slice(0, 10))).join(' 到 ')}）` } : null), () => {})
+    return () => abort.abort()
+  }, [api, table, key, query.version])
   const spans = dated ? slots.filter((s) => s.key !== null) : []
-  const range = spans.length > 1 ? `（${spans[0]!.name} 到 ${spans.at(-1)!.name}）` : ''
+  const range = spans.length > 1 ? `（${spans[0]!.name} 到 ${spans.at(-1)!.name}）` : period?.key === key ? period.text : ''
   const shown = all || chart.shape !== 'bar' ? slots : slots.slice(0, props.onSmall ? 8 : FIRST)
   const pick = (slot: Slot, s?: Series) => {
     if (props.onSmall) return props.onSmall()
@@ -177,7 +187,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
         {current && (current.total === 0 ? <p className="hint">沒有符合的資料，畫不出圖。</p> : (
           <>
             <div className="chart" ref={box}>
-              <h2>{title}</h2>
+              <h2>{title}{range && <span className="hint">{range}</span>}</h2>
               {legend}
               {drawing}
             </div>
@@ -186,7 +196,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
             <div className="chart-tools">
               <span className="hint">共 {current.total.toLocaleString()} 筆。按一下圖上的某一塊，看是哪些資料。</span>
               <button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
-              <button className="link" onClick={() => { void savePicture(box.current!, title, `${table.name} - ${title}`) }}>下載圖片</button>
+              <button className="link" onClick={() => { void savePicture(box.current!, `${title}${range}`, `${table.name} - ${title}`) }}>下載圖片</button>
             </div>
             {numbers && (
               <table className="numbers">

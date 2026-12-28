@@ -145,9 +145,9 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .grid th button:hover { background: var(--line); }
 /* 欄位再多，「新增欄位」也一直看得到；整欄一起固定，才不會只蓋住右邊欄位的名稱。 */
 @media (min-width: 700px) {
-  .grid:has(th.add button) .add { position: sticky; right: 0; z-index: 2; box-shadow: -1px 0 var(--line); }
-  .grid:has(th.add button) tbody tr > td.add { background: var(--bg); }
-  .grid:has(th.add button) :is(thead, tfoot) .add { z-index: 4; }
+  .grid:has(th.add:not([data-loose]) button) .add { position: sticky; right: 0; z-index: 2; box-shadow: -1px 0 var(--line); }
+  .grid:has(th.add:not([data-loose]) button) tbody tr > td.add { background: var(--bg); }
+  .grid:has(th.add:not([data-loose]) button) :is(thead, tfoot) .add { z-index: 4; }
 }
 .grid th[data-field] { scroll-margin-right: 86px; }
 .grid th .passed { position: absolute; z-index: 2; right: 3px; top: 5px; width: auto; height: 25px; padding: 0 7px; border: 1px solid var(--accent); border-radius: 13px; background: var(--bg); color: var(--accent); font-size: 12px; font-weight: 500; white-space: nowrap; }
