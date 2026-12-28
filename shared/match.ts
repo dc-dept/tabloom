@@ -5,16 +5,23 @@ import { tidy, tidyValues, type Note, type TidyOptions } from './tidy.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
 /** 讀出一列一列的內容；headed 是確定第一列就是欄位名稱，text 是看不出格子的一段文字。 */
-type Pasted = { rows: string[][]; headed?: true; /** 怎麼整理的、略過了什麼。 */ notes?: Note[] } | { text: true } | null
+type Pasted = { rows: string[][]; headed?: true; /** 怎麼整理的、略過了什麼。 */ notes?: Note[]; /** 寫在最上面的標題。 */ title?: string } | { text: true } | null
+
+/** 可以當成表格名稱：不太長，也不是「製表日期：…」這種說明。 */
+const isTitle = (s: string) => s.length > 1 && new TextEncoder().encode(s).length <= 63 && !/[：:。\n]|^[（(※*]/.test(s)
 
 export function readPasted(text: string, options: TidyOptions = {}): Pasted {
   /** 整理成一份清單；只有文字、看不出有沒有欄位名稱時，把第一列一起交出去再判斷。 */
   const rows = (all: string[][]): Pasted => {
-    const found = tidy(toGrid(all), options)
+    const grid = toGrid(all)
+    const found = tidy(grid, options)
     const { rows: body, notes } = tidyValues(found)
-    const told = [...found.notes, ...notes]
-    if (found.sure && found.head !== null) return { rows: [found.header, ...body], headed: true, notes: told }
-    return { rows: found.head === null ? body : [found.header, ...body], notes: told }
+    // 貼上時沒有選單可以改選。
+    const told = [...found.notes, ...notes].map((n) => ({ ...n, text: n.text.replace('可以從上面的選單改選那一份。', '要用那一份的話，請只複製那一塊再貼一次。') }))
+    const first = grid.rows[0]?.filter((c) => c.trim()) ?? []
+    const title = grid.rows.length > 2 && grid.rows[0]!.length > 1 && first.length === 1 && isTitle(first[0]!.trim()) && !found.header.includes(first[0]!.trim()) && found.head !== 0 ? first[0]!.trim() : undefined
+    if (found.sure && found.head !== null) return { rows: [found.header, ...body], headed: true, notes: told, title }
+    return { rows: found.head === null ? body : [found.header, ...body], notes: told, title }
   }
   if (!text.trim()) return null
   if (text.includes('\t')) return rows(parseCsv(text, '\t'))
