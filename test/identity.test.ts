@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { normalizeCell } from '../shared/csv.ts'
 import { addZeros, unlike } from '../shared/identity.ts'
 import { fillIn, planRow, similarFinder } from '../shared/match.ts'
 import type { CompareRow, Field } from '../shared/types.ts'
@@ -55,4 +56,12 @@ test('Excel 去掉的 0 照表裡的長度補回來', () => {
   expect(rows).toEqual([['00123', '5']])
   expect(notes[0]!.text).toContain('「工號」有 1 格少了前面的 0')
   expect(similarFinder([{ text: 'A-001', item: 1 }])('A1')).toEqual([1])
+})
+
+test('放進數字欄位時，不會存進去的單位要說；「1.2千」是 1200', () => {
+  const { rows, notes } = fillIn([['3箱', 'NT$1,200'], ['2 打', '1.2千'], ['5', 'US$3']], [{ name: '數量', kind: 'number' }, { name: '單價', kind: 'number' }])
+  expect(rows[0]).toEqual(['3箱', 'NT$1,200'])
+  expect(notes.map((n) => n.text)).toEqual(['「數量」只放數字，單位「箱」（1 格）、「打」（1 格）不會存進去。單位不只一種，請看看能不能直接比較。', '「單價」只放數字，單位「US$」（1 格）不會存進去。'])
+  expect(fillIn([['3箱']], [{ name: '數量（箱）', kind: 'number' }]).notes).toEqual([])
+  expect(['1.2千', '5百', '12百萬', '8成', '30多'].map((v) => normalizeCell(v, 'number'))).toEqual(['1200', '500', '12000000', '8成', '30多'])
 })
