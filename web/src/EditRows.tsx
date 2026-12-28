@@ -64,7 +64,11 @@ export function EditCell({ table, field, row, mark, open, onEdit }: { table: Tab
 /** 圖上一塊底下的每一筆，直接在旁邊改；圖留在原地跟著更新。first 是最可能要改的欄位。 */
 export function EditRows({ table, query, picks, name, first, onEdit, onClose }: { table: Table; query: LayoutProps['query']; picks?: ChartPick[]; name: string; first: (string | undefined)[]; onEdit: Edit; onClose: () => void }) {
   const [limit, setLimit] = useState(STEP)
-  const { page, error } = useRows(table, query, query.within ?? NONE, limit, picks)
+  const [find, setFind] = useState('')
+  const { page, error } = useRows(table, { ...query, search: `${query.search} ${find}`.trim() }, query.within ?? NONE, limit, picks)
+  /** 沒有搜尋時共有幾筆；好幾筆才需要搜尋。 */
+  const all = useRef(0)
+  if (page && !find) all.current = page.total
   const wanted = [...new Set(first)].flatMap((n) => table.fields.find((f) => f.name === n && f.name !== table.labelField) ?? [])
   const fields = [...wanted, ...table.fields.filter((f) => !wanted.includes(f) && !f.primaryKey && !f.readonly && f.name !== table.labelField && f.kind !== 'longtext')].slice(0, 5)
   const label = table.fields.find((f) => f.name === table.labelField && !f.primaryKey)
@@ -73,10 +77,11 @@ export function EditRows({ table, query, picks, name, first, onEdit, onClose }: 
       <header><h2>{name}</h2><button className="icon" aria-label="關閉" onClick={onClose}>✕</button></header>
       {error && <p className="error" role="alert">{error}</p>}
       <p className="hint">{page ? `「${table.name}」裡的 ${page.total.toLocaleString()} 筆。點一下內容就能改，改完圖會跟著變。` : '讀取中…'}</p>
+      {(all.current > 5 || find) && <input type="search" aria-label="找其中一筆" placeholder="找其中一筆" value={find} onChange={(e) => setFind(e.target.value)} />}
       <ul>{page?.rows.map((row) => (
         <li key={row.id} className="card">
           {label && <strong><EditCell table={table} field={label} row={row} onEdit={onEdit} /></strong>}
-          {fields.map((f) => <div key={f.name} className="edit-line"><span className="hint">{f.name}</span><EditCell table={table} field={f} row={row} open={page.total === 1 && f.kind === 'number' && f === wanted[0]} onEdit={onEdit} /></div>)}
+          {fields.map((f) => <div key={f.name} className="edit-line"><span className="hint">{f.name}</span><EditCell table={table} field={f} row={row} open={!find && all.current === 1 && f.kind === 'number' && f === wanted[0]} onEdit={onEdit} /></div>)}
         </li>
       ))}</ul>
       {page && page.total > page.rows.length && limit < 500 && <button className="link" onClick={() => setLimit(Math.min(500, limit + STEP))}>再顯示 {Math.min(STEP, page.total - page.rows.length)} 筆</button>}

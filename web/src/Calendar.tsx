@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CellValue, Field, Row, Sort, Table } from '../../shared/types.ts'
 import { useApi, type DatabaseApi } from './api.ts'
+import { usePhone } from './phone.ts'
 import { display, optionHue, personName, rowTitle } from './format.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { useRows, type LayoutProps } from './layout.ts'
@@ -169,6 +170,8 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
       ({ keys, cells }) => setCounts({ of: counting, days: new Map(cells.map((c) => [keys[c.key]!.key ?? '', c.count])) }), () => { /* 只是少了筆數，讀到的照樣列出來。 */ })
     return () => abort.abort()
   }, [api, table.name, counting, query.search, by.name, query.version])
+  // 手機的格子很窄，「還有 135 筆」會蓋到隔壁那一天。
+  const phone = usePhone()
   const loaded = new Map<string | null, number>()
   for (const row of page?.rows ?? []) { const day = rowDay(by, row); loaded.set(day, (loaded.get(day) ?? 0) + 1) }
   const missing = (day: string) => (capped && counts?.of === counting ? Math.max(0, (counts.days.get(day) ?? 0) - (loaded.get(day) ?? 0)) : 0)
@@ -212,7 +215,7 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
       {title && <h2>{month.getFullYear()} 年 {month.getMonth() + 1} 月</h2>}
       {alone && page?.total === 0 && (!end || earlier?.total === 0) && <Nearest {...props} opening={opening} from={from} to={to} onGo={onGo} />}
       {page && last && page.total > page.rows.length && (
-        <p className="notice warn">這個月有 {page.total.toLocaleString()} 筆，{counts?.of === counting ? <>一次列不完。按每一天的「還有幾筆」，就會列出那一天的。{end && '跨好幾天的，後面的日子可能沒有畫出來，請用搜尋或篩選縮小範圍。'}</> : <>先列出到 {slashed(rowDay(by, last)!)} 為止的前 {MAX} 筆。</>}</p>
+        <p className="notice warn">這個月有 {page.total.toLocaleString()} 筆，{counts?.of === counting ? <>一次列不完。按每一天的「{phone ? '＋' : '還有幾筆'}」，就會列出那一天的。{end && '跨好幾天的，後面的日子可能沒有畫出來，請用搜尋或篩選縮小範圍。'}</> : <>先列出到 {slashed(rowDay(by, last)!)} 為止的前 {MAX} 筆。</>}</p>
       )}
       <div className="weekdays" aria-hidden>{WEEKDAYS.map((d) => <span key={d}>{d}</span>)}</div>
       <ol className="days" data-dense={[...byDay.values()].some((r) => r.length > 2) || undefined}>
@@ -226,6 +229,7 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
           const used = lines.findLastIndex((b) => b) + 1, all = open === day
           const long = lines.slice(0, all ? used : Math.min(used, most)), shown = all ? rows : rows.slice(0, Math.max(0, most - used))
           const total = rows.length + lines.filter((b) => b).length + unread, hidden = total - shown.length - long.filter((b) => b).length
+          const more = `${total > hidden ? '還有' : '有'} ${hidden.toLocaleString()} 筆`
           return (
             <li key={day} aria-label={slashed(day)} aria-current={day === today ? 'date' : undefined}
               data-outside={outside} data-over={over === day && dragged !== null}
@@ -241,7 +245,7 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
               {long.map((b, n) => (b ? <Span key={b.row.id} {...props} color={color} bar={b} day={day} at={i} onDrag={onDrag} /> : <div key={`:${n}`} className="span-gap" />))}
               {shown.map((row) => <Entry key={row.id} {...props} color={color} row={row} onDrag={onDrag} />)}
               {(hidden > 0 || all && total > most) && (
-                <>{open === day && unread > 0 && <span className="hint">{whole && extra.length ? `這一天只列得出前 ${MAX} 筆` : '讀取中…'}</span>}<button className="link" onClick={() => setOpen(open === day ? null : day)}>{open === day ? '收合' : `${total > hidden ? '還有' : '有'} ${hidden.toLocaleString()} 筆`}</button></>
+                <>{open === day && unread > 0 && <span className="hint">{whole && extra.length ? `這一天只列得出前 ${MAX} 筆` : '讀取中…'}</span>}<button className="link" aria-label={phone && open !== day ? more : undefined} onClick={() => setOpen(open === day ? null : day)}>{open === day ? '收合' : phone ? `＋${hidden.toLocaleString()}` : more}</button></>
               )}
             </li>
           )
@@ -306,7 +310,7 @@ function Span({ table, by, fields, color, bar, day, at, onOpen, onDrag }: Layout
       tabIndex={at === bar.left ? 0 : -1} aria-label={at === bar.left ? `${title}，${span}` : undefined} aria-hidden={at !== bar.left || undefined} title={[title, span, ...more.map((f) => `${f.name}：${display(f, row)}`)].join('\n')}
       onClick={() => onOpen(row)} onDragEnd={() => onDrag?.(null)}
       onDragStart={(e) => { e.dataTransfer.setData('text/plain', title); e.dataTransfer.effectAllowed = 'move'; onDrag!({ row, from: day }) }}>
-      {at === bar.left && <span className="ellipsis">{more[0] ? `${title}・${display(more[0], row)}` : title}</span>}
+      {at === bar.left && <span className="ellipsis" style={{ width: `${(bar.right - bar.left + 1) * 100}%` }}>{more[0] ? `${title}・${display(more[0], row)}` : title}</span>}
     </button>
   )
 }

@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { canChartTotal, canGroup, emptyConfig, type ChartConfig, type Field, type Table, type ViewConfig, type ViewKind } from '../../shared/types.ts'
+import { canChartTotal, canGroup, isBorrowed, emptyConfig, type ChartConfig, type Field, type Table, type ViewConfig, type ViewKind } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { OnlyMe, useAction } from './dialogs.tsx'
 import { defaultChart, MeasureSelect } from './Chart.tsx'
 import { totalLabel } from './format.ts'
 import { starterTiles, withChart } from './Overview.tsx'
-import { DONE, ENDS, isMoney, isTotal, PICTURES, STARTS, WHO } from './names.ts'
+import { DONE, ENDS, happened, isMoney, isTotal, PICTURES, STARTS, WHO } from './names.ts'
 import { LAYOUTS } from './layouts.ts'
 import { Dialog } from './ui.tsx'
 
@@ -54,7 +54,9 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   // 圖表常常不只一張，名稱直接寫出畫的是什麼。
   const chartName = (f: Field, t: ChartConfig['total']) => `${defaultChart(f).every ? '每月' : `各${f.name}`}${t ? `${t.field}${t.op === 'sum' ? '' : totalLabel(t.op, 'number')}` : '筆數'}`
   const crossName = (f: Field, s: string, t: ChartConfig['total']) => `${defaultChart(f).every ? '每月' : `各${f.name}`}各${s}${t ? t.field : '筆數'}`
-  const monthly = kind === 'overview' && sum && table.fields.find((f) => ['date', 'datetime'].includes(f.kind))
+  // 設備清冊的購入日期、名冊的到職日這類，看「這個月」多半是空的，改看全部的加總。
+  const days = table.fields.filter((f) => ['date', 'datetime'].includes(f.kind) && !isBorrowed(f) && !/購入|購買|到職|生日|建立|上次/.test(f.name))
+  const monthly = kind === 'overview' && sum && (happened(days) ?? days[0])
   const name = typed ?? (chart ? chart.split && cross ? crossName(byField!, chart.split, total) : `${chartName(byField!, total)}${chart.split ? `（依${chart.split}）` : ''}` : kind === 'overview' ? monthly ? `${table.name.replace(/(紀錄|記錄)$/, '')}月報` : `${table.name}報告` : layout.label)
   const splits = table.fields.filter((f) => f.name !== by && canGroup(f.kind) && !f.primaryKey && f.name !== table.labelField && !['number', 'date', 'datetime'].includes(f.kind))
   // 最常畫的幾種直接列出來，不必自己想出「每月」就是選日期。
