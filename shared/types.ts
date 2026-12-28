@@ -641,8 +641,9 @@ export interface ImportResult {
     untouched: number
     /** 其中幾筆的名稱，讓人知道是誰。 */
     untouchedNames: string[]
-    /** 只有檢查時有：每個欄位改到幾筆、哪幾筆不一樣（row 是原本的內容）、哪幾列是新的；at 是檔案裡的第幾列，從 0 開始。 */
-    touched?: { field: string; count: number }[]
+    /** 每個欄位改到幾筆。 */
+    touched: { field: string; count: number }[]
+    /** 只有檢查時有：哪幾筆不一樣（row 是原本的內容）、哪幾列是新的；at 是檔案裡的第幾列，從 0 開始。 */
     changes?: { at: number; row: Row; fields: string[] }[]
     fresh?: number[]
   }

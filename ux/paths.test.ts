@@ -917,6 +917,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-merge2.png` })
     await p.click('更新表格')
     await p.page.getByRole('heading', { name: '分機表', exact: true }).waitFor()
+    await p.page.getByText('已更新 1 筆（改了分機 1），新增 1 筆').waitFor()
     // 整批可以復原，再重做回來。
     await p.page.getByRole('button', { name: '↶ 復原' }).click()
     await p.page.getByText('共 4 筆').waitFor()

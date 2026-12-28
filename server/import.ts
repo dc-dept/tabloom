@@ -174,7 +174,7 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const added = await insertAll(tx, cat, table, fields, columns, fresh)
   return {
     ...result, blanked: bad(fresh),
-    merge: { added: fresh.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others, ...(check && { touched, changes, fresh: fresh.slice(0, MAX_SHOWN) }) },
+    merge: { added: fresh.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others, touched, ...(check && { changes, fresh: fresh.slice(0, MAX_SHOWN) }) },
     undo: added && { update: updated.undo, remove: added },
   }
 }

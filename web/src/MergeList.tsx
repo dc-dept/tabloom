@@ -14,12 +14,16 @@ export function odd(old: string, now: string) {
   return Number(a) > 0 && Number(b) > 0 && !/^0/.test(a) && Math.max(Number(a) / Number(b), Number(b) / Number(a)) >= 10
 }
 
+/** 更新完的一句話，可以直接轉給主管。 */
+export const mergeText = ({ updated, added, touched }: Merge) =>
+  `已更新 ${updated.toLocaleString()} 筆${touched.length ? `（改了${touched.slice(0, 4).map((t) => `${t.field} ${t.count.toLocaleString()}`).join('、')}${touched.length > 4 ? '等' : ''}）` : ''}，新增 ${added.toLocaleString()} 筆`
+
 /** 新版檔案和表格不一樣的地方：只列出要更新與新增的，每一筆都可以不要。 */
 export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: Table; /** 用來找出同一筆的欄位。 */ match: string; merge: Merge; cell: (at: number, field: string) => string; skip: number[]; onSkip: (skip: number[]) => void }) {
   const [only, setOnly] = useState<string | null>(null)
   const [all, setAll] = useState(false)
   const [text, setText] = useState('')
-  const { changes = [], fresh = [], touched = [] } = merge
+  const { changes = [], fresh = [], touched } = merge
   if (!changes.length && !fresh.length) return null
 
   const field = (name: string) => table.fields.find((x) => x.name === name)!
