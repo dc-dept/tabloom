@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { usePhone } from './phone.ts'
-import { isBorrowed, OPS, type Backlink, type CellValue, type Row, type Table } from '../../shared/types.ts'
+import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { display, fieldIcon, fieldText, linkOf, rowTitle } from './format.ts'
+import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './format.ts'
+import { recordFor } from './history.ts'
+import { linkTo } from './place.ts'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink } from './ui.tsx'
-import { ValueInput } from './ValueInput.tsx'
+import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
 interface Props {
   /** 不能修改的人要找誰；自己就是管理者時是 null。 */
@@ -24,14 +26,23 @@ interface Props {
   /** 一開始就打開修改紀錄。 */
   showHistory?: boolean
   onRevert: (values: Record<string, CellValue>, done: string) => void
+  /** 從這一筆新增了別張表的資料，統計的數字要重算。 */
+  onRelated?: (text: string) => void
 }
 
+/** 挑好的每一筆的編號與名稱。 */
+const linkedOf = (f: Field, row: Row): [string, string][] =>
+  f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
+
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, showHistory, link, onRevert }: Props) {
+export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, showHistory, link, onRevert, onRelated }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>(preset ?? {})
   const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
+  /** 正在替這一筆新增哪張表的資料。 */
+  const [adding, setAdding] = useState<Backlink | null>(null)
+  const { db, tables, onShow } = useContext(LinkedTables)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -42,14 +53,32 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
   const phone = usePhone()
   const first = row || phone ? undefined : table.fields.find((f) => !f.readonly)
 
+  const [version, setVersion] = useState(0)
   useEffect(() => {
     if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then(setBacklinks, (e: Error) => setError(e.message))
-  }, [api, table.name, row?.id])
+  }, [api, table.name, row?.id, version])
 
   const save = () => {
     setBusy(true)
     setError('')
     onSave(draft).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
+  }
+
+  // 還沒儲存時另外開一頁，免得填到一半的內容不見。
+  const jump = dirty ? { target: '_blank', rel: 'noopener noreferrer' } : {}
+
+  const source = adding && tables.find((t) => t.name === adding.table)
+  if (row?.id && source) {
+    return (
+      <RecordPanel key={`${adding.table}/${adding.field}`} manager={manager} table={source} row={null} preset={{ [adding.field]: row.id }} presetLabels={{ [adding.field]: rowTitle(table.labelField, row) }}
+        link={link} onDelete={() => {}} onRevert={() => {}} onClose={() => setAdding(null)}
+        onSave={async (values) => {
+          const created = await api.insert(source.name, values)
+          recordFor(db, source.name, { remove: [created.id!] })
+          setVersion(version + 1)
+          onRelated?.(`已新增「${rowTitle(source.labelField, created)}」到「${source.name}」`)
+        }} />
+    )
   }
 
   return (
@@ -64,6 +93,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
             <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
           )}
           <button className="link" onClick={() => setHistory(true)}>誰改過</button>
+          {backlinks.map((b, i) => <button className="link" key={`${b.table}/${b.field}`} onClick={() => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })}>↓ {b.table}（{b.total}）</button>)}
         </p>
       )}
       <form id="record" onSubmit={(e) => { e.preventDefault(); save() }}>
@@ -88,16 +118,23 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
                       setDraft({ ...draft, [f.name]: v })
                       if (f.linkTable) setLabels({ ...labels, [f.name]: label ?? null })
                     }} />}
+              {f.linkTable && !isBorrowed(f) && row && !(f.name in draft) && row.values[f.name] && tables.some((t) => t.name === f.linkTable && t.primaryKey) && (
+                <span className="jump">打開{linkedOf(f, row).map(([to, name]) => <a key={to} href={linkTo(db, f.linkTable!, to)} {...jump}>「{name}」</a>)}</span>
+              )}
             </div>
           )
         })}
-        {backlinks.map((b) => (
-          <div className="record-field" key={`${b.table}/${b.field}`}>
-            <h3>相關的「{b.table}」{backlinks.some((x) => x !== b && x.table === b.table) && `，依「${b.field}」`}（{b.total}）</h3>
+        {backlinks.map((b, i) => (
+          <div className="record-field" id={`related-${i}`} key={`${b.table}/${b.field}`}>
+            <h3>相關的「{b.table}」{backlinks.some((x) => x !== b && x.table === b.table) && `，依「${b.field}」`}（{b.total}）
+              {tables.some((t) => t.name === b.table && t.can.insert && t.fields.some((f) => f.name === b.field && !f.readonly)) && (
+                <button type="button" className="link" title={`替「${rowTitle(table.labelField, row!)}」新增一筆「${b.table}」`} onClick={() => setAdding(b)}>＋ 新增一筆</button>
+              )}</h3>
             {b.total === 0 ? <p className="hint">還沒有資料。</p> : (
               <ul className="backlinks">
-                {b.rows.map((r) => <li key={r.id}>{r.label || `#${r.id}`}</li>)}
-                {b.total > b.rows.length && <li className="hint">還有 {b.total - b.rows.length} 筆</li>}
+                {b.rows.map((r) => <li key={r.id}><a href={linkTo(db, b.table, r.id)} {...jump}>{r.label || `#${r.id}`}</a></li>)}
+                {b.total > b.rows.length && <li className="hint">還有 {(b.total - b.rows.length).toLocaleString()} 筆{!dirty && onShow && table.labelField && row!.values[table.labelField] && (
+                  <button type="button" className="link" onClick={() => onShow(b.table, { match: 'all', filters: [{ field: b.field, op: 'is', value: String(row!.values[table.labelField!]) }] })}>看全部</button>)}</li>}
               </ul>
             )}
           </div>

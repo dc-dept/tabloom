@@ -173,8 +173,10 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/tables/:table/fields/:field/lookups': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f], { fields: ['名稱'] }], [[t, f], { fields: [] }]])),
   'PUT /api/databases/:db/tables/:table/rollups': () => each(TABLES, (t) => each(rollupBodies, (r) => [[[t], { name: '偷統計', rollup: r }], [[t], { name: '薪合計', was: '薪合計', rollup: { table: '新的4', link: 'x' } }]])),
   'DELETE /api/databases/:db/tables/:table/fields/:field': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f]]])),
-  'POST /api/databases/:db/tables/:table/fields/:field/connect/preview': () => each(TABLES, (t) => each([...FIELDS, '客戶名'], (f) => each(['客戶', '薪資'], (to) => [[[t, f], { to }]]))),
-  'POST /api/databases/:db/tables/:table/fields/:field/connect': () => each(TABLES, (t) => each([...FIELDS, '客戶名'], (f) => each(['客戶', '薪資'], (to) => [[[t, f], { to, add: true, acceptLoss: 0 }]]))),
+  'POST /api/databases/:db/tables/:table/fields/:field/connect/preview': () => each(TABLES, (t) => each([...FIELDS, '客戶名'], (f) => each(['客戶', '薪資'], (to) => [[[t, f], { to }], [[t, f], { to, many: true }]]))),
+  'POST /api/databases/:db/tables/:table/fields/:field/connect': () => each(TABLES, (t) => each([...FIELDS, '客戶名'], (f) => each(['客戶', '薪資'], (to) => [[[t, f], { to, add: true, acceptLoss: 0 }], [[t, f], { to, many: true, add: true, acceptLoss: 0 }]]))),
+  'POST /api/databases/:db/tables/:table/fields/:field/disconnect': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f]]])),
+  'GET /api/databases/:db/tables/:table/advice': () => each(TABLES, (t) => [[[t]]]),
   'GET /api/databases/:db/splits': () => [[[]]],
   'POST /api/databases/:db/tables/:table/split/preview': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'] }]])),
   'POST /api/databases/:db/tables/:table/split': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'], name: `拆${by}`, acceptLoss: 99 }]])),
@@ -446,4 +448,18 @@ test('刪除會動到看不到的資料時先擋下，其他的照常刪除', as
   expect((await remove('訂單', at.A!)).status).toBe(200)
   // 看得到全部的人照常刪除。
   expect((await remove('客戶', at.甲!, 'fedit')).status).toBe(200)
+}, 60_000)
+
+test('改回自己打字時，帶出來的欄位不會把藏起來的表格內容寫成文字', async () => {
+  await build()
+  await ok('POST', url('tables'), { name: '場地', fields: [{ name: '名稱', kind: 'text' }, { name: '用在', kind: 'link', linkTable: '活動' }] }, cookie.lcreate)
+  await add('場地', { 名稱: '一樓', 用在: at.活動 }, cookie.lcreate)
+  // 管理者帶出來的「薪等」是薪資的名稱，lcreate 看不到。
+  await ok('PUT', url('tables', '場地', 'fields', '用在', 'lookups'), { fields: ['薪等', '日期'] })
+  const back = await send('POST', url('tables', '場地', 'fields', '用在', 'disconnect'), undefined, cookie.lcreate)
+  const rows = await ok('POST', url('tables', '場地', 'query'), everything, cookie.lcreate)
+  expect(JSON.stringify([back.text, rows])).not.toMatch(/密|薪/)
+  expect(back.status).toBe(409)
+  await ok('PUT', url('tables', '場地', 'fields', '用在', 'lookups'), { fields: ['日期'] })
+  await ok('POST', url('tables', '場地', 'fields', '用在', 'disconnect'), undefined, cookie.lcreate)
 }, 60_000)

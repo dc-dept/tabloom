@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { SplitSuggestion, Table } from '../../shared/types.ts'
+import { HowMany } from './Advice.tsx'
 import { useApi } from './api.ts'
 import { arrange, BOX, routeAll, type Edge } from './diagram.ts'
 import { useAction } from './dialogs.tsx'
@@ -144,11 +145,7 @@ function ConnectDialog({ tables, onClose, onDone }: { tables: Table[]; onClose: 
         <label>從哪一張表裡挑？
           <select value={to} onChange={(e) => setTo(e.target.value)}>{!to && <option value="" disabled>請選擇，例如設備</option>}{targets.map((t) => <option key={t.name}>{t.name}</option>)}</select>
         </label>
-        <fieldset>
-          <legend>一次可以挑幾筆？</legend>
-          <label className="toggle"><input type="radio" name="many" checked={!many} onChange={() => setMany(false)} />只挑一筆</label>
-          <label className="toggle"><input type="radio" name="many" checked={many} onChange={() => setMany(true)} />可以挑好幾筆</label>
-        </fieldset>
+        {from && to && <HowMany table={from} to={to} many={many} onPick={setMany} />}
         {from && to && (
           <>
             <label>「{from}」會多一欄，叫什麼？<input value={title} onChange={(e) => setName(e.target.value)} /></label>
