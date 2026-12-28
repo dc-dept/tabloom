@@ -148,6 +148,16 @@ function Editable({ field, edit, typed, onType }: { field: Field; edit: FieldEdi
   )
 }
 
+/** 在原文裡標出 AI 用了哪個數字或日期，抄錯時一眼就看得到。 */
+function Quote({ text, edits, fields }: { text: string; edits: FieldEdit[]; fields: Field[] }) {
+  const used = new Set(edits.flatMap(({ field, after }) => {
+    const kind = fields.find((f) => f.name === field)?.kind
+    return after === null ? [] : kind === 'date' ? [String(after).split('-').slice(1).map(Number).join('/')] : kind === 'number' ? [String(Number(after))] : []
+  }))
+  const plain = (s: string) => s.split(/[/月.-]/).map(Number).join('/')
+  return text.split(/((?<![\w-])\d{1,2}[/月-]\d{1,2}(?!\d)|(?<![\w.-])\d[\d,]*(?:\.\d+)?)/).map((s, i) => (i % 2 && used.has(/[/月-]/.test(s) ? plain(s) : String(Number(s.replaceAll(',', '')))) ? <mark key={i}>{s}</mark> : s))
+}
+
 /** 要本人決定的理由；AI 說的和 tabloom 發現的分開寫，才知道是誰說的。 */
 const reasons = (r: KeyPreview['rows'][number]) => [r.doubt && `AI 不確定：${r.doubt}`, r.check && `請留意：${r.check}`, r.repeat && '表裡已經有一樣的，可能是重複送出'].filter(Boolean) as string[]
 
@@ -181,7 +191,7 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
   const verb = adding ? '新增' : '修改'
   return (
     <Dialog title={`「${change.key}」想在「${table.name}」${verb} ${rows.length} 筆`} onClose={onClose} wide>
-      <p className="hint">{when.format(new Date(change.at))} 送來的，還沒有寫入。只有勾起來的會{verb}，{adding ? '' : '劃掉的是現在的內容，'}點一下內容就能改。{asked.length < open.length && '沒有特別標出來的也請看過，它可能抄錯。'}{rows.length > 5 && `往下捲可以看到全部 ${rows.length} 筆。`}</p>
+      <p className="hint">{when.format(new Date(change.at))} 送來的，還沒有寫入。只有勾起來的會{verb}，{adding ? '' : '劃掉的是現在的內容，'}點一下內容就能改。{rows.some((r) => r.source) ? '每一筆都請和下面的原文對一次，AI 用到的數字有標出來。' : asked.length < open.length && '沒有特別標出來的也請看過，它可能抄錯。'}{rows.length > 5 && `往下捲可以看到全部 ${rows.length} 筆。`}</p>
       {asked.length > 0 && <p className="notice warn"><strong>有 {asked.length} 筆要你決定</strong>，排在最上面，先沒有勾。對的勾起來，內容不對的點一下就能改，整筆都不對就不要勾。</p>}
       {stale > 0 && <p className="notice">有 {stale} 筆在它送來之後又被改過，會跳過。</p>}
       <div className="ai-rows">
@@ -203,7 +213,7 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
                       return <td key={f.name}>{e && <>{!adding && <><del>{textOf(f, e.before, e)}</del> </>}{r.stale ? textOf(f, e.after, e) : <Editable field={f} edit={e} typed={typed[i]?.[f.name]} onType={(t) => { setTyped((now) => ({ ...now, [i]: { ...now[i], [f.name]: t } })); setPicked((now) => new Set(now).add(i)) }} />}</>}</td>
                     })}
                   </tr>
-                  {(why.length > 0 || r.source) && <tr className="why" data-asked={why.length > 0 || undefined}><td className="choose" /><td colSpan={cols.length + (adding ? 0 : 1)}>{why.map((w) => <span key={w}>{w}</span>)}{r.source && <span className="quote">原文：{r.source}</span>}</td></tr>}
+                  {(why.length > 0 || r.source) && <tr className="why" data-asked={why.length > 0 || undefined}><td className="choose" /><td colSpan={cols.length + (adding ? 0 : 1)}>{why.map((w) => <span key={w}>{w}</span>)}{r.source && <span className="quote">原文：<Quote text={r.source} edits={r.edits} fields={table!.fields} /></span>}</td></tr>}
                 </Fragment>
               )
             })}
