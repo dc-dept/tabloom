@@ -2,7 +2,7 @@
 import { CODE_NAME, guessKind, normalizeCell, parseCsv } from './csv.ts'
 import { toGrid } from './book.ts'
 import { readText } from './plain.ts'
-import { FIELD, labelLike, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
+import { FIELD, labelLike, settleDates, settleYears, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
 import { readMark, readNumber, TIMES } from './values.ts'
 import { addYears, yearNote, isPast } from './years.ts'
 import { addZeros, unlike } from './identity.ts'
@@ -282,6 +282,12 @@ export function fillIn(rows: string[][], columns: { name: string; kind?: string;
       for (const r of rows) { const n = readNumber(r[i] ?? '', true); const unit = n && (n.money || n.unit); if (unit && unit !== '%' && !/^(元整?|圓|塊)$/.test(unit) && !(unit in TIMES) && !plainName(name).includes(plainName(unit))) units.set(unit, (units.get(unit) ?? 0) + 1) }
       const said = [...units].sort((a, b) => b[1] - a[1])
       if (said.length) notes.push({ text: `「${name}」只放數字，單位${said.slice(0, 5).map(([u, n]) => `「${u}」（${n.toLocaleString()} 格）`).join('、')}不會存進去${said.length > 1 ? '。單位不只一種，請看看能不能直接比較' : ''}。` })
+    }
+    if (kind === 'date' || kind === 'datetime') {
+      // 直接貼在表格上的還沒整欄看過：13/04 看得出日在前面，04/03 也要跟著。已經讀過的不會再變。
+      const given = rows.map((r) => r[i] ?? ''), settled = settleDates(name, settleYears(name, given))
+      if (settled.note) notes.push(settled.note)
+      if (settled.cells.some((c, n) => c !== given[n])) return settled.cells
     }
     const dated = kind === 'date' || kind === 'datetime' ? addYears(rows.map((r) => r[i] ?? ''), { others, past: isPast(name) }) : null
     if (dated) notes.push({ text: yearNote(name, dated) })

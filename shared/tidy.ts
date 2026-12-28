@@ -1849,14 +1849,14 @@ export function restoreZeros(name: string, cells: string[]) {
 }
 
 /** 27/2/11 單看像 2027 年；生日，或同一欄還有 99/5/1、101/3/2 時，是民國 27 年。 */
-function settleYears(name: string, cells: string[]) {
+export function settleYears(name: string, cells: string[]) {
   const early = /^\s*\d{1,2}(?:([-/.])\d{1,2}\1\d{1,2}|年\s*\d{1,2}月\s*\d{1,2}日)\s*$/
   const roc = /生日|出生/.test(name) || cells.some((c) => /^\s*([4-9]\d|1\d\d)[-/.]\d{1,2}[-/.]\d{1,2}\s*$/.test(c))
   return roc && cells.some((c) => early.test(c)) ? cells.map((c) => (early.test(c) && Number.parseInt(c, 10) < 40 ? readDate(`民國${c.trim()}`) ?? c : c)) : cells
 }
 
 /** 14/05/2024 要整欄一起看，才知道日和月哪個在前面；先改寫成 2024-05-14，之後一格一格讀才會一致。 */
-function settleDates(name: string, cells: string[]): { cells: string[]; note?: Note } {
+export function settleDates(name: string, cells: string[]): { cells: string[]; note?: Note } {
   const filled = cells.filter((c) => c && !isNothing(c))
   if (!filled.some(yearLast) || !filled.every((c) => readDate(c, { dayFirst: true }) || readDate(c))) return { cells }
   const order = dayComesFirst(filled)

@@ -65,3 +65,11 @@ test('放進數字欄位時，不會存進去的單位要說；「1.2千」是 1
   expect(fillIn([['3箱']], [{ name: '數量（箱）', kind: 'number' }]).notes).toEqual([])
   expect(['1.2千', '5百', '12百萬', '8成', '30多'].map((v) => normalizeCell(v, 'number'))).toEqual(['1200', '500', '12000000', '8成', '30多'])
 })
+
+test('直接貼在日期欄位上，日和月也要整欄一起看', () => {
+  const { rows, notes } = fillIn([['04/03/2026'], ['13/03/2026'], ['']], [{ name: '日期', kind: 'date' }])
+  expect(rows).toEqual([['2026-03-04'], ['2026-03-13'], ['']])
+  expect(notes[0]!.text).toContain('日在前面')
+  expect(fillIn([['04/03/2026']], [{ name: '日期', kind: 'date' }]).notes[0]!.text).toContain('請確認一下')
+  expect(fillIn([['04/03/2026']], [{ name: '備註', kind: 'text' }])).toEqual({ rows: [['04/03/2026']], notes: [] })
+})
