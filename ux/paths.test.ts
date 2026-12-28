@@ -68,6 +68,13 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('⤓ 下載 Excel 檔')
     await download
   },
+  async 看進度(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.click('＋ 看板與其他檢視'); await p.click(p.page.locator('.layouts').getByText('看板', { exact: true }))
+    await p.click('建立看板')
+    await p.drag(p.page.getByRole('button', { name: '會員系統更新' }), p.page.getByRole('region', { name: '進行中' }))
+    await p.page.getByText('已把「會員系統更新」移到「進行中」').waitFor()
+  },
 }
 
 let browser: Browser

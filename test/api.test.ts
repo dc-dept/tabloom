@@ -464,3 +464,19 @@ test('建立表格時一起建立欄位；有一個欄位不對就整張不建�
   expect((await send('POST', url('tables'), { name: '壞的', fields: [...fields, fields[0]] })).status).toBe(409)
   expect((await tables()).map((t) => t.name)).toEqual(['設備'])
 })
+
+test('看板：依欄位取資料，欄位改名或刪除後設定跟著更新', async () => {
+  await table('t', { name: '狀態', kind: 'select', options: ['待處理', '完成'] }, { name: '金額', kind: 'number' })
+  for (const [名稱, 狀態, 金額] of [['A', '待處理', 1], ['B', '完成', 2], ['C', null, 3], ['D', '待處理', 9]]) await add('t', { 名稱, 狀態, 金額 })
+  const within = [{ field: '狀態', op: 'is', value: '待處理' }]
+  // 使用者的「任一條件」不會讓別欄的資料混進來。
+  const filters = [{ field: '金額', op: 'is', value: '1' }, { field: '金額', op: 'is', value: '2' }]
+  expect(names(await query('t', { match: 'any', filters, within }))).toEqual(['A'])
+  expect(names(await query('t', { within: [{ field: '狀態', op: 'empty' }] }))).toEqual(['C'])
+  const config = { match: 'all', filters: [], sorts: [], hidden: [], by: '狀態' }
+  expect(await ok('POST', url('tables', 't', 'views'), { kind: 'kanban', name: '看板', config })).toMatchObject({ kind: 'kanban', config })
+  await ok('PATCH', url('tables', 't', 'fields', '狀態'), { name: '進度' })
+  expect((await meta('t')).views[0]).toMatchObject({ kind: 'kanban', config: { by: '進度' } })
+  await ok('DELETE', url('tables', 't', 'fields', '進度'))
+  expect((await meta('t')).views[0]!.config.by).toBeUndefined()
+})

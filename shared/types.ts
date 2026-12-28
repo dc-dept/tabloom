@@ -38,9 +38,13 @@ export interface ViewConfig {
   filters: Filter[]
   sorts: Sort[]
   hidden: string[]
+  /** 版面依據的欄位，例如看板的狀態。表格檢視不使用。 */
+  by?: string
 }
 
-export interface View { id: string; name: string; config: ViewConfig }
+export type ViewKind = 'grid' | 'kanban'
+
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
 
 export interface Table {
   name: string

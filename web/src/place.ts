@@ -16,6 +16,14 @@ export const go = (...parts: (string | undefined)[]) => {
   location.hash = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
 }
 
+const lastKey = (db: string, table: string) => `tabloom:view:${JSON.stringify([db, table])}`
+/** 每張表記住上次看的檢視，從側欄回來時停在同一個地方。 */
+export const lastView = (db: string, table: string) => localStorage.getItem(lastKey(db, table)) ?? undefined
+export function rememberView(db: string, table: string, view: string | undefined) {
+  if (view) localStorage.setItem(lastKey(db, table), view)
+  else localStorage.removeItem(lastKey(db, table))
+}
+
 export function usePlace() {
   const [place, setPlace] = useState(read)
   useEffect(() => {

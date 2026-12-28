@@ -119,7 +119,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     table.fields.push(field)
     if (!table.labelField && (kind === 'text' || kind === 'longtext')) table.labelField = field.name
   }
-  for (const { table_name, id, name, config } of views) tables.get(table_name)?.views.push({ id, name, config })
+  for (const { table_name, ...view } of views) tables.get(table_name)?.views.push(view)
   return [...tables.values()]
 }
 
