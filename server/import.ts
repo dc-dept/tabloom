@@ -48,11 +48,7 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
   return values.map((v, i) => (bad.has(i) ? undefined : v))
 }
 
-<<<<<<< HEAD
 export const isText = (f: Field) => ['text', 'longtext', 'select', 'person'].includes(f.kind)
-=======
-const isText = (f: Field) => ['text', 'longtext', 'select', 'person'].includes(f.kind)
->>>>>>> origin/main
 /** 把檔案裡的文字轉成欄位的型別。 */
 const cast = (f: Field, sql: string) => (f.kind === 'multi' ? `string_to_array(${sql}, E'\\n')` : `${sql}::${f.pgType}`)
 /** 只差大小寫或前後空白，算是同一筆。 */
