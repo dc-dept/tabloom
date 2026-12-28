@@ -6,10 +6,10 @@ import { ValueInput } from './ValueInput.tsx'
 /** 時間軸上按一條，或剛拖出一條：就在旁邊改最常改的幾項。row 是 null 時是新增。 */
 export function BarCard({ table, fields, row, preset, labels, at, part, onShift, onSave, onOpen, onClose }: {
   table: Table; fields: Field[]; row: Row | null; preset: Record<string, CellValue>; labels?: Record<string, string | null>; at: { x: number; y: number }; /** 記屬於哪個大項的欄位。 */ part?: { name: string; first: { id: string; label: string | null }[] }; /** 大項的日期照小項算，要改就整組延後或提前。 */ onShift?: () => void
-  onSave: (values: Record<string, CellValue>) => Promise<boolean>; /** 打開完整的一筆；新增時帶著已經填好的內容。 */ onOpen: (values: Record<string, CellValue>) => void; onClose: () => void
+  /** 沒有存成時回傳原因，或 false（原因已經在別處說了）。 */ onSave: (values: Record<string, CellValue>) => Promise<boolean | string>; /** 打開完整的一筆；新增時帶著已經填好的內容。 */ onOpen: (values: Record<string, CellValue>) => void; onClose: () => void
 }) {
   const [values, setValues] = useState<Record<string, CellValue>>(preset), [names, setNames] = useState<Record<string, string | null>>(labels ?? {})
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
   /** 有還沒存的內容時按關閉，先問一聲。 */
   const [asking, setAsking] = useState(false)
   const box = useRef<HTMLFormElement>(null), [place, setPlace] = useState({ left: at.x, top: at.y })
@@ -34,13 +34,14 @@ export function BarCard({ table, fields, row, preset, labels, at, part, onShift,
   const missing = !row && label && !label.primaryKey && !String(values[label.name] ?? '').trim()
   return (
     <form className="bar-card" ref={box} style={place} aria-label={row ? `改「${rowTitle(table.labelField, row)}」` : '新增一件事'} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}
-      onSubmit={(e) => { e.preventDefault(); if (busy || missing) return; if (row && !changed.current) return onClose(); setBusy(true); void onSave(edits).then((ok) => { setBusy(false); if (ok) onClose() }) }}>
+      onSubmit={(e) => { e.preventDefault(); if (busy || missing) return; if (row && !changed.current) return onClose(); setBusy(true); setError(''); void onSave(edits).then((ok) => { setBusy(false); if (ok === true) onClose(); else if (ok) setError(ok) }) }}>
       <header><strong>{row ? '改這件事' : '新增一件事'}</strong><button type="button" className="icon" aria-label="關閉" onClick={close}>✕</button></header>
       {fields.map((f, i) => (
         <div className="bar-line" key={f.name}><label htmlFor={`bar-${f.name}`}>{f.name}</label>
           <ValueInput fresh={f.name === part?.name ? { name: '大項', first: part.first, not: row?.id ?? undefined } : undefined} onFinish={row && !missing ? () => box.current!.requestSubmit() : undefined} self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && !row} onChange={(v, l) => { setValues((now) => ({ ...now, [f.name]: v })); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
       ))}
       {onShift && <p className="hint">日期跟著底下的小項。<button type="button" className="link" onClick={onShift}>整組延後或提前幾天</button></p>}
+      {error && <p className="error" role="alert">{error}</p>}
       {asking ? <div className="actions" role="alert"><span>還沒儲存。</span><button type="button" onClick={onClose}>不要了</button><button type="button" onClick={() => setAsking(false)}>繼續填</button><button className="primary" disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>
       : <div className="actions"><button type="button" className="link" onClick={() => onOpen(values)}>{row ? '看完整內容' : '填更多內容'}</button><button className="primary" disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>}
     </form>

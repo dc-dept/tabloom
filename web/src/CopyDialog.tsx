@@ -78,7 +78,7 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
                 <option value="keep">照原本的</option>
                 {f.kind === 'date' && <option value="move">日期往後移</option>}
                 <option value="clear">留白</option>
-                <option value="set">都填一樣的</option>
+                <option value="set">{f.kind === 'date' ? '自己填日期' : '自己填'}{rows.length > 1 ? '，每筆都一樣' : ''}</option>
                 {canSwap(f) && <option value="swap">換掉其中一種</option>}
               </select>
               {plan[f.name] === 'swap' && (

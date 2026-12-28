@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { toGrid } from '../shared/book.ts'
+import { openBook, toGrid } from '../shared/book.ts'
 import { explainColumn, tidy, tidyValues } from '../shared/tidy.ts'
 import { cases } from '../ux/messy/cases.ts'
 import { read } from '../ux/messy/read.ts'
@@ -88,6 +88,18 @@ test('表格旁邊隔了幾列才寫的字、底下沒有資料的組名，都�
   const groups = grid('單號|客戶|件數\n區域：北區\nS-1|大發|4\nS-2|立新|21\n區域：東區\n區域：南區\nS-3|永昌|18\nS-4|和泰|13'.split('\n').map((l) => (l.includes('|') ? l : `${l}||`)).join('\n'))
   expect(tidy(groups).rows.map((r) => r[0])).toEqual(['北區', '北區', '南區', '南區'])
   expect(told(tidy(groups))).toContain('東區')
+})
+
+test('CSV 有幾列多一格或少一格：放回像的欄位並說出來，引號沒關也不會整份變成一格', async () => {
+  const open = async (text: string) => { const [sheet] = await openBook(new TextEncoder().encode(text), '清單.csv'); return tidy(await sheet!.read()) }
+  const goods = await open('編號,品名,數量,金額\nA1,筆電,2,64000\nA2,螢幕,3,18,000\nA3,滑鼠,3500\nA4,鍵盤,5,2500\nA5,椅子,4,5200')
+  expect(goods.rows).toEqual([['A1', '筆電', '2', '64000'], ['A2', '螢幕', '3', '18,000'], ['A3', '滑鼠', '', '3500'], ['A4', '鍵盤', '5', '2500'], ['A5', '椅子', '4', '5200']])
+  expect(told(goods)).toMatch(/多出一格.*A2[\s\S]*少一格.*A3/)
+  const people = await open('姓名,地址,電話\n王大明,中正路1號,0900-000-001\n李小安,中山路5號,3樓,0900-000-002\n陳美,民生路3號,0900-000-003\n林文,民權路3號,0900-000-004')
+  expect(people.rows[1]).toEqual(['李小安', '中山路5號,3樓', '0900-000-002'])
+  expect((await open('編號,品名,數量\nA1,筆電,2\nA2,"螢幕,3\nA3,滑鼠,10')).rows).toEqual([['A1', '筆電', '2'], ['A2', '螢幕', '3'], ['A3', '滑鼠', '10']])
+  // 每一列都一樣多格的，不動也不多說。
+  expect((await open('編號,品名,數量\nA1,筆電,\nA2,,3\nA3,滑鼠,10')).notes).toEqual([])
 })
 
 test('通訊地址寫「同上」時不補上別人的地址', () => {

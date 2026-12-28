@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import { guessKind, normalizeCell, parseCsvLines } from '../shared/csv.ts'
 import { readDate, readMark, readNumber } from '../shared/values.ts'
+import { tidyValues } from '../shared/tidy.ts'
+import { addYears, yearIn } from '../shared/years.ts'
 
 test('日期：民國、中文、英文、星期與上午下午', () => {
   for (const v of ['113/5/1', '113.05.01', '民國113年5月1日', '113年5月1日', '２０２４／５／１', '2024.5.1', '2024年5月1日', '2024/5/1 (三)', '2024/5/1 星期三', 'May 1, 2024', '1-May-2024', '5/1/2024', 'R.O.C. 113.5.1']) expect(readDate(v), v).toBe('2024-05-01')
@@ -50,4 +52,23 @@ test('沒看過的單位，整欄都一樣才拿掉；名稱不動', () => {
   expect(guessKind(['48件/箱', '36件/箱'], '箱入數')).toBe('number')
   expect(normalizeCell('2.1kg/cm²', 'number')).toBe('2.1')
   for (const names of [['1樓飲水機', '2樓飲水機'], ['98無鉛', '95無鉛'], ['111年度', '112年度'], ['1車', '2車'], ['3樓', '4樓'], ['3A', '4A']]) expect(guessKind(names, '項目')).toBe('text')
+})
+
+test('沒寫年份的日期：星期幾、標題寫的年份、離今天最近的，依序決定', () => {
+  const today = new Date('2026-12-28')
+  const years = (cells: string[], year?: number) => addYears(cells, { today, year })
+  expect(years(['8/5', '', '12/20'])).toMatchObject({ cells: ['2026/8/5', '', '2026/12/20'], years: [2026], sure: false })
+  // 同一份資料裡的日期放在一起看。
+  expect(addYears(['3/1', '3/2'], { today, others: ['3/5', '3/6'] })!.years).toEqual(addYears(['3/5', '3/6'], { today, others: ['3/1', '3/2'] })!.years)
+  expect(addYears(['3/1'], { today: new Date('2026-06-10') })!.years).toEqual([2026])
+  expect(addYears(['12/20'], { today: new Date('2027-02-10') })!.years).toEqual([2026])
+  expect(years(['12/30', '1/5'])).toMatchObject({ cells: ['2026/12/30', '2027/1/5'], years: [2026, 2027] })
+  expect(years(['9/6(六)', '9月7日（日）'])).toMatchObject({ cells: ['2025/9/6(六)', '2025年9月7日（日）'], sure: true })
+  expect(years(['5/4', '5/5'], yearIn(['113 年 5 月班表'])!)!.cells).toEqual(['2024/5/4', '2024/5/5'])
+  // 分數、第幾箱、有年份的都不動。
+  for (const other of [['3/54', '1/50'], ['1/12', '13/12'], ['2026/3/5'], ['3/5', '待定']]) expect(years(other)).toBeNull()
+  expect(yearIn(['115 學年度'])).toBeNull()
+  // 名稱不是某一天時不補；生日也不補。
+  const tidied = (name: string) => tidyValues({ header: [name], rows: [['3/5'], ['3/6']] }, { today }).rows[0]![0]
+  expect([tidied('借出日'), tidied('回覆交期'), tidied('生日'), tidied('進度')]).toEqual(['2027/3/5', '2027/3/5', '3/5', '3/5'])
 })
