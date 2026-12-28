@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
-import { canBeUnique, canGroup, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
+import { canBeUnique, canSplitBy, canGroup, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
 import { copyText, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -46,6 +46,8 @@ interface Props {
   fresh: string | null
   /** 不能設定規則時是 null。 */
   onRules: ((field: Field) => void) | null
+  /** 用這一欄拆成另一張表；不能拆時是 null。 */
+  onSplit: ((field: Field) => void) | null
 }
 
 type Pos = { r: number; c: number }
@@ -60,7 +62,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, fresh }: Props) {
+export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, onSplit, fresh }: Props) {
   const { rows } = page
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
@@ -512,6 +514,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.formula || f.rollup || f.lookup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
+            {onSplit && canSplitBy(f) && item('內容一直重複，拆成另一張表', onSplit)}
           </RowMenu>
         )
       })(headMenu)}
