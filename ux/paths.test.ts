@@ -265,6 +265,24 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.cell(1, 1)); await p.type('12'); await p.press('Enter')
     await p.page.getByRole('gridcell', { name: '5,400' }).waitFor()
   },
+  async 帶出設備資訊(p) {
+    await p.click(p.page.locator('.sidebar').getByText('借用紀錄', { exact: true }))
+    await p.click('＋ 新增欄位'); await p.choose('類型', '帶出「設備」的內容（存放地點、保管人、購買日期）')
+    await p.click(p.page.locator('dialog').getByRole('checkbox', { name: '存放地點' })); await p.click(p.page.locator('dialog').getByRole('checkbox', { name: '保管人' }))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-lookup.png` })
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByRole('gridcell', { name: '資訊室' }).waitFor()
+    // 從原本的「設備」欄位也能調整；名稱打成對方的欄位時會自動判斷。
+    await p.page.getByRole('columnheader', { name: '設備' }).getByRole('button').click()
+    await p.page.locator('dialog').getByRole('checkbox', { name: '保管人' }).uncheck()
+    await p.page.getByRole('button', { name: '儲存' }).click()
+    await expect.poll(() => p.page.getByRole('columnheader', { name: '保管人' }).count()).toBe(0)
+    await p.page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    await p.page.getByLabel('名稱', { exact: true }).fill('保管人')
+    expect(await p.page.locator('dialog').getByRole('checkbox', { name: '保管人' }).isChecked()).toBe(true)
+    await p.page.locator('dialog .primary').click()
+    await p.page.getByRole('columnheader', { name: '保管人' }).waitFor()
+  },
   async 查窗口(p) {
     await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
     await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()

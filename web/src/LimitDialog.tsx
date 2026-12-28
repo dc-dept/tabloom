@@ -16,7 +16,7 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
   const saved = member.limits.find((l) => l.table === name)
   const [draft, setDraft] = useState<RowLimit | null>(null)
   const [count, setCount] = useState<{ total: number; visible: number } | string | null>(null)
-  const fields = table?.fields.filter((f) => !(f.primaryKey && f.readonly)) ?? []
+  const fields = table?.fields.filter((f) => !(f.primaryKey && f.readonly) && !f.lookup) ?? []
   // 在 tabloom 之外刪掉的欄位不再列出來。
   const from: RowLimit = saved ? { match: saved.match, filters: saved.filters.filter((f) => fields.some((x) => x.name === f.field)) } : NONE
   const limit = draft ?? from

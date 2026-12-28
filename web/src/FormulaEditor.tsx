@@ -7,7 +7,10 @@ const OP_LABEL: Record<FormulaOp, string> = { '+': '＋ 加上', '-': '－ 減�
 const opText = (op: FormulaOp, kind: FieldKind) => (kind === 'datetime' ? '到什麼時候，相差幾小時' : kind === 'date' && op !== 'to' ? `${OP_LABEL[op]}天數` : OP_LABEL[op])
 
 /** 可以拿來計算的欄位；算出來的欄位不能再拿來算。 */
-export const usable = (table: Table) => table.fields.filter((f) => formulaOps(f.kind).length > 0 && !f.formula && !(f.primaryKey && f.readonly))
+export const usable = (table: Table) => {
+  const fields = table.fields.filter((f) => formulaOps(f.kind).length > 0 && !f.formula && !f.lookup && !(f.primaryKey && f.readonly))
+  return fields.filter((f) => f.kind !== 'datetime' || fields.some((x) => x !== f && x.kind === 'datetime'))
+}
 
 /** 最可能想算的：兩個數字相乘，或兩個日期相差幾天。 */
 export function guessFormula(fields: Field[]): Formula {
@@ -16,12 +19,14 @@ export function guessFormula(fields: Field[]): Formula {
   const [from, to] = fields.filter((f) => f.kind === 'date')
   if (from && to) return { first: from.name, steps: [{ op: 'to', field: to.name }] }
   const first = a ?? from ?? fields[0]!
-  return { first: first.name, steps: [nextStep(fields, first.kind)] }
+  return { first: first.name, steps: [nextStep(fields, first)] }
 }
 
-function nextStep(fields: Field[], kind: FieldKind, op: FormulaOp = formulaOps(kind)[0]!): FormulaStep {
-  if (op !== 'to') return { op, number: '' }
-  return { op, field: fields.filter((f) => f.kind === kind).at(-1)!.name }
+/** 接在 from 後面的第一步；只有一個日期時不能算相差幾天。 */
+function nextStep(fields: Field[], from: Field, op?: FormulaOp): FormulaStep {
+  const other = fields.findLast((f) => f.kind === from.kind && f !== from)
+  const next = op ?? formulaOps(from.kind).find((o) => o !== 'to' || other)!
+  return next === 'to' ? { op: next, field: other!.name } : { op: next, number: '' }
 }
 
 /** 用挑選的方式組出算式，不必背函數。 */
@@ -30,6 +35,7 @@ export function FormulaEditor({ table, value, onChange }: { table: Table; value:
   const fields = usable(table)
   const [samples, setSamples] = useState<FormulaSample[] | string>([])
   const { first, steps } = value
+  const start = fields.find((f) => f.name === first) ?? fields[0]!
   const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? 'number'
   const complete = formulaKind(table.fields, value) !== null
   const key = JSON.stringify(value)
@@ -42,7 +48,7 @@ export function FormulaEditor({ table, value, onChange }: { table: Table; value:
   }, [api, table.name, key, complete])
 
   const setStep = (i: number, step: FormulaStep) => onChange({ first, steps: steps.with(i, step) })
-  const setFirst = (name: string) => onChange({ first: name, steps: kindOf(name) === kindOf(first) ? steps : [nextStep(fields, kindOf(name))] })
+  const setFirst = (name: string) => onChange({ first: name, steps: kindOf(name) === kindOf(first) && !steps.some((s) => s.field === name) ? steps : [nextStep(fields, fields.find((f) => f.name === name)!)] })
   // 算到每一步之前是哪一種類型。
   const kinds = steps.map((_, i) => (steps.slice(0, i).some((s) => s.op === 'to') ? 'number' : kindOf(first)))
   const last = steps.some((s) => s.op === 'to') ? 'number' : kindOf(first)
@@ -58,14 +64,14 @@ export function FormulaEditor({ table, value, onChange }: { table: Table; value:
       </select>
       {steps.map((s, i) => {
         const kind = kinds[i]!
-        const choices = fields.filter((f) => f.kind === (s.op === 'to' ? kind : 'number'))
+        const choices = fields.filter((f) => (s.op === 'to' ? f.kind === kind && f !== start : f.kind === 'number'))
         return (
           <div className="formula-step" key={i}>
             <select aria-label={`第 ${i + 1} 步怎麼算`} value={s.op} onChange={(e) => {
               const op = e.target.value as FormulaOp
               // 換成日期相差或天數時，後面的步驟不一定還適用。
               if ((op === 'to') === (s.op === 'to')) setStep(i, { ...s, op })
-              else onChange({ first, steps: [...steps.slice(0, i), nextStep(fields, kind, op)] })
+              else onChange({ first, steps: [...steps.slice(0, i), nextStep(fields, start, op)] })
             }}>
               {formulaOps(kind).filter((op) => op !== 'to' || fields.filter((f) => f.kind === kind).length > 1).map((op) => <option key={op} value={op}>{opText(op, kind)}</option>)}
             </select>
@@ -76,7 +82,7 @@ export function FormulaEditor({ table, value, onChange }: { table: Table; value:
             {s.number !== undefined && <input aria-label="固定的數字" inputMode="decimal" placeholder={kind === 'date' ? '幾天' : '例如 0.95'} value={s.number} onChange={(e) => setStep(i, { op: s.op, number: e.target.value.trim() })} />}
             {steps.length > 1 && <button type="button" className="icon" aria-label={`移除第 ${i + 1} 步`} onClick={() => {
               const rest = steps.toSpliced(i, 1)
-              onChange({ first, steps: s.op === 'to' ? [nextStep(fields, kindOf(first))] : rest })
+              onChange({ first, steps: s.op === 'to' ? [nextStep(fields, start)] : rest })
             }}>✕</button>}
           </div>
         )

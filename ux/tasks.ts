@@ -410,6 +410,27 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '帶出設備資訊',
+    goal: '「借用紀錄」只寫了借了哪一台設備。常有人問那台設備放在哪裡、由誰保管，每次都要再去翻「設備」那張表。請讓借用紀錄上直接看得到每台設備的存放地點和保管人，而且以後設備換地方時不用兩邊都改。',
+    limit: 7,
+    async before(call) {
+      await call('POST', '/tables', { name: '設備', fields: [{ name: '設備名稱', kind: 'text' }, { name: '存放地點', kind: 'text' }, { name: '保管人', kind: 'text' }, { name: '購買日期', kind: 'date' }] })
+      const ids: string[] = []
+      for (const [設備名稱, 存放地點, 保管人] of [['投影機 A', '3 樓櫃子', '林小姐'], ['筆電 07', '資訊室', '陳先生'], ['相機', '1 樓總務', '黃小姐']] as const) {
+        ids.push((await call('POST', '/tables/設備/rows', { values: { 設備名稱, 存放地點, 保管人, 購買日期: '2025-03-01' } })).id)
+      }
+      await call('POST', '/tables', { name: '借用紀錄', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備' }, { name: '借出日期', kind: 'date' }] })
+      for (const [借用人, i, day] of [['張先生', 0, '01'], ['吳小姐', 1, '03'], ['劉先生', 2, '08'], ['蔡小姐', 0, '15']] as const) {
+        await call('POST', '/tables/借用紀錄/rows', { values: { 借用人, 設備: ids[i], 借出日期: `2026-12-${day}` } })
+      }
+    },
+    async check(db) {
+      const { rows } = await db.query<{ f: string }>(`select options ->> 'field' as f from tabloom.fields where table_name = '借用紀錄' and kind = 'lookup'`)
+      const got = rows.map((r) => r.f)
+      return unless(got.includes('存放地點') && got.includes('保管人'), `借用紀錄上帶出來的是：${got.join('、') || '沒有'}`)
+    },
+  },
+  {
     id: '擋重複',
     goal: '「客戶」裡有人把同一家公司登記了兩次。以後同樣名稱的客戶不能再登記第二次，請讓這個工具自己擋下來。原本重複的那兩筆，留下有寫聯絡人的，另一筆不要了。',
     limit: 9,

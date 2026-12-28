@@ -157,7 +157,7 @@ async function explainOverlap(db: Db, cat: Catalog, table: Table, rule: Rule & {
   if (resource) { where.unshift(filled(resource)); where.push(`${resourceRange(resource)} = $2::numrange`); values.push(ranges[1]) }
   const iso = (f: Field) => (f.kind === 'date' ? `r.${quote(f.name)}::text` : `to_json(r.${quote(f.name)}) #>> '{}'`)
   const { rows: [r] } = await db.query<{ label: string | null; what: string; s: string; e: string }>(
-    `select ${labelOf(table, 'r')} as label, ${resource ? textExpr(cat, resource) : 'null'} as what, ${iso(start)} as s, ${iso(end)} as e
+    `select ${labelOf(table, 'r')} as label, ${resource ? textExpr(cat, table, resource) : 'null'} as what, ${iso(start)} as s, ${iso(end)} as e
        from ${cat.ref(table)} r where ${where.join(' and ')} limit 1`, values)
   if (!r) return new UserError(`${ruleText(rule)}，這次的內容裡有兩筆互相重疊。`, 409)
   const show = (v: string) => (start.kind === 'date' ? v.replaceAll('-', '/')
