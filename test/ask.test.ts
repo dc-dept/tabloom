@@ -217,7 +217,7 @@ test('先講一段原因再問時，只看最後一句；原因裡說到某一�
   const plain = await ask('IPS 的有哪些')
   const a = await ask('我才來兩週，想了解一下公司的規模，IPS 的有哪些')
   expect([a.total, a.filters, a.unsure]).toEqual([plain.total, plain.filters, []])
-  const b = await ask(`等等要跟客戶談 ${name}，IPS 的有哪些`)
+  const b = await ask(`老闆在問 ${name}，IPS 的有哪些`)
   expect(JSON.stringify([b.filters, b.unsure])).toContain(name)
 })
 

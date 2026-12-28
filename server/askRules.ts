@@ -1386,6 +1386,11 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     for (const text of [share[0], share[0].replace(/^(?:佔|占)/, ''), '百分之', '佔', '占']) { const i = unsure.findIndex((u) => text.includes(u) || u === text); if (i >= 0) unsure.splice(i, 1) }
   }
   if (share && !plan.calc?.share && !unsure.some((u) => share[0].includes(u))) unsure.push(share[0])
+  // 「辦公室、學校、展場，每種場合各有幾款」「大戶散戶這些等級各有幾家」：列出來的就是要分的那幾種。
+  if (plan.calc?.by && /這些|那些|每一?種|每一?類/.test(t.all)) {
+    const group = plan.calc.by, listed = filters.filter((f) => f.field === group.field && f.link === group.link && (f.op === 'is' || f.op === 'contains' || f.op === 'oneOf'))
+    if (listed.length) filters.splice(0, filters.length, ...filters.filter((f) => !listed.includes(f)))
+  }
   // 「分別列一下」：要看每一筆，不是加起來。
   if (plan.calc && !plan.calc.by && !plan.versus && /(?:分別|一[台筆個張]一[台筆個張]|逐[筆項])(?:幫我)?列/.test(t.all) && !/總共|合計|加起來/.test(t.all)) plan.calc = null
   // 不像條件的前因後果另外說明，不和「沒有用到的條件」混在一起。
@@ -1615,6 +1620,32 @@ export function translate(question: string, table: Table, all: Table[]) {
 }
 
 export async function readQuestion(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
+  const found = await readSentence(db, cat, tables, question, clock)
+  // 「從借出日到預計歸還日來看，哪一筆借最久」：目前不會比兩個日期差幾天。
+  const span = /從[^,，。]{1,6}日到[^,，。]{1,10}日/.exec(question)
+  if (span && found.take !== null) return { ...found, unsure: [...found.unsure, span[0]] }
+  const cut = question.replace(/[\s,，。?？!！]+$/, '').search(/[,，。!！][^,，。!！]*$/)
+  if (!found.table || found.which || cut < 0) return found
+  const [before, last] = [question.slice(0, cut), question.slice(cut + 1)]
+  if (!/哪|多少/.test(last) || /其他|別的/.test(last)) return found
+  // 「會議室要換螢幕，適合辦公室的最大是哪台」：前面說的選項沒有用到時，放回最後一句再讀一次。
+  if (found.aside?.length) for (const table of tables) for (const f of table.fields) for (const o of f.options ?? []) {
+    if (o.length < 2 || !translate(before, table, cat.tables).includes(o) || JSON.stringify(found).includes(JSON.stringify(f.name)) || !found.aside.some((a) => before.includes(a))) continue
+    const again = await readWhole(db, cat, tables, `${o} ${last.trim()}`, clock)
+    if (again.table && !again.which && !again.unsure.length && again.filters.some((x) => x.value === o)) return { ...again, aside: [before] }
+    return { ...found, unsure: [...found.unsure, o] }
+  }
+  // 「老闆在問 VM-775，防水的有哪些」：最後一句自己是一份清單，前面那一筆的名稱不能把它蓋掉。
+  const only = found.filters.length === 1 && found.filters[0]!.op === 'is' && absentPlan(found) ? found.filters[0]! : null
+  const label = tables.find((x) => x.name === found.table)?.labelField
+  if (only?.value && only.field === label && !only.link && !last.includes(only.value) && /的(?:有|是)?哪[些幾]/.test(last.replace(/有哪/, '哪'))) {
+    const list = await readWhole(db, cat, tables, last, clock)
+    if (list.table === found.table && list.filters.length && !list.unsure.length) return { ...list, unsure: [before.trim()] }
+  }
+  return found
+}
+
+async function readSentence(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
   const whole = await readWhole(db, cat, tables, question, clock)
   // 「我才來兩週，想了解公司的規模，我們總共有幾家客戶」：先講了一大段原因，最後一句就問得很完整。
   const cut = question.replace(/[\s,，。?？!！]+$/, '').search(/[,，。!！][^,，。!！]*$/)
@@ -1665,6 +1696,8 @@ async function readWhole(db: Db, cat: Catalog, tables: Table[], question: string
   // 「超過半年（180 天）」：括號裡講的才是準的。
   question = question.replace(/(?:半|[一兩二三\d]+)\s*(?:年|個月)\s*[(（]\s*(\d+\s*天)\s*[)）]/g, '$1')
   question = question.replace(/^(?:欸|喂|那個)?\s*(?:我)?(?:現在|人)*(?:在|到)(?:客戶|客人)(?:這邊|那邊|這裡|公司|家)(?:了)?/, '')
+  question = question.replace(/(?<!每|哪|這|那)[兩二三四五六七八九十]+類(?=[^,，。]*各)/g, '每一類').replace(/^([^哪列每各最,，]*(?:下單|成交|出貨)的)金額(?=[,，\s]*(?:全部|所有|各種|不分)?狀態(?:都算|不分)?$|$)/, '$1總金額')
+    .replace(/(?:要|該)去哪一?[間家]\S*?做/g, '哪裡做')
   question = question.replace(/剛好(?:是|有)?\s*(?=\d+\s*[台個件支])/g, '是 ').replace(/(?:有)?上([百千萬])(?=[台個件支元塊])/g, (_, x: string) => `${{ 百: 100, 千: 1000, 萬: 10000 }[x]} 以上`)
     .replace(/(?:的)?(?:比例|比重|占比|佔比)(?:是|有)?(?:多少|幾)(?:趴|\s*[%％])?|(?:的)?幾\s*[%％]/g, '百分之幾').replace(/佔全(?:公司|部門?)(?:的)?/g, '佔全部')
   question = question.replace(/有下單(?=[^,，]{0,3}沒)/g, '已下單')
@@ -1684,7 +1717,10 @@ async function readWhole(db: Db, cat: Catalog, tables: Table[], question: string
     // 沒看懂的越多，越不像在問這張表。
     const about = HINTS.filter(([name, words]) => words.test(question) && tables.some((x) => name.test(x.name)))
     const elsewhere = about.length > 0 && !found.filters.some((f) => f.from !== undefined) && !about.some(([name]) => name.test(table.name))
-    const worth = found.score - 1.5 * found.unsure.join('').length - (elsewhere ? 5 : 0) - (found.unsure.length && !found.filters.length && !found.calc && !found.versus && found.take === null ? 3 : 0)
+    // 「…，是哪幾個型號」：問的就是這張表的名稱。
+    const label = table.labelField ? nameParts(table.labelField).base : ''
+    const listing = label.length > 1 && new RegExp(`是哪[些幾一]*[個款支台家]?${escape(label)}[?？\\s]*$`).test(question) ? 5 : 0
+    const worth = listing + found.score - 1.5 * found.unsure.join('').length - (elsewhere ? 5 : 0) - (found.unsure.length && !found.filters.length && !found.calc && !found.versus && found.take === null ? 3 : 0)
     readings.push({ name: table.name, worth })
     if (!best || worth > best.worth) best = { ...found, worth }
   }
