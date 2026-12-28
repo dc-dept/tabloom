@@ -6,6 +6,8 @@ import { seenOnly, type Meta, type SavedKind } from './meta.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
 
+/** 每個人看得到哪幾筆的規則，後面接他的角色。 */
+export const ROWS_PREFIX = 'tabloom_rows_'
 /** 看不到那一筆的人，也看不到它的明細。 */
 export const CELLS_PREFIX = 'tabloom_cells_'
 

@@ -11,6 +11,7 @@ import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { isMemberToken, MemberKeys, preview, repeated, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './assistant.ts'
 import { Auth } from './auth.ts'
+import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type DataQuery, type TableInput } from './data.ts'
@@ -435,14 +436,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const alter = async <T>(req: DbRequest & { body?: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
     const { db } = req.params as DatabaseParams
     const manager = await databases.asManager(db, req.me!.id)
-    if (!manager) return change(req, (tx, cat) => { check(cat); return run(tx, cat) })
+    if (!manager) return change(req, (tx, cat) => { check(cat); return keepDeciding(tx, cat, () => run(tx, cat)) })
     const mine = (await load(req)).cat
     check(mine)
     let all: Catalog | undefined
     try {
       return await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
-        all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
-        return run(tx, all)
+        const cat = all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
+        return keepDeciding(tx, cat, () => run(tx, cat))
       }))
     } catch (e) {
       throw all && e instanceof UserError && mentionsUnseen(e.message, mine, all, req) ? new UserError(UNSEEN, 409) : e
