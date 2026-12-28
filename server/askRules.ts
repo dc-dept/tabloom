@@ -68,7 +68,10 @@ const GOODS = '台|件|支|組|箱|包|個'
 const TOTAL: Concept = { ...CONCEPTS.price, ask: /多少錢|多少元|價錢|金額|總額|營業額|業績|(?:賣|值|花|買)了?多少(?=錢|元|$|[,，。?？\s])|(?:做|收)了多少(?=錢|元|$|[,，。?？\s])|幾塊錢?|多少塊/ }
 const MONEY = /金額|費用|總額|總價|營收|業績/
 
-export async function readTable(db: Db, cat: Catalog, table: Table, question: string, today: string, clock?: Clock): Promise<Reading> {
+/** 問題裡出現的內容；listed 表示有些格子不只這一項，n 是有幾筆。 */
+interface Said { v: string; listed: boolean; n: number }
+
+export async function readTable(db: Db, cat: Catalog, table: Table, question: string, today: string, clock?: Clock, seen: Map<string, Said[]> = new Map()): Promise<Reading> {
   const t = new Text(question)
   const plan = emptyPlan()
   const { filters } = plan
@@ -115,11 +118,19 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   if (textual.length) {
     const plain = plainFor(question)
     const inside = (v: string) => `strpos(${plain('$1')}, nullif(${plain(v)}, '')) > 0`
+    const wanted = (v: string) => `(${inside(v)} or ${v} ~ '[、,，;；]')`
     // 一格裡用頓號列出好幾項時（從 Excel 匯入的常是這樣），每一項分開比；listed 表示有些格子不只這一項。
-    const { rows } = await db.query<{ i: number; v: string; listed: boolean; n: number }>(textual.map(({ f, owner }, i) =>
+    // 好幾張表連到同一張表時，那張表只查一次。
+    const keys = textual.map(({ f, owner }) => JSON.stringify([question, owner.name, f.name]))
+    const missing = textual.map((s, i) => ({ ...s, i })).filter(({ i }) => !seen.has(keys[i]!))
+    if (missing.length) {
+      const { rows } = await db.query<{ i: number; v: string; listed: boolean; n: number }>(missing.map(({ f, owner, i }) =>
       `(select ${i} as i, v, bool_or(v <> cell) as listed, max(n)::int as n
-          from (select ${textExpr(cat, owner, f)} as cell, count(*) as n from ${cat.ref(owner)} r where ${inside(textExpr(cat, owner, f))} or ${textExpr(cat, owner, f)} ~ '[、,，;；]' group by 1) x, unnest(case when cell ~ '[、,，;；]' then array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*') else array[cell] end) v
+          from (${f.lookup ? `select v as cell, 0 as n from (${distinctText(cat, owner, f, wanted)}) d` : `select ${textExpr(cat, owner, f)} as cell, count(*) as n from ${cat.ref(owner)} r where ${wanted(textExpr(cat, owner, f))} group by 1`}) x, unnest(case when cell ~ '[、,，;；]' then array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*') else array[cell] end) v
          where length(v) between 2 and 200 and ${inside('v')} group by v order by length(v) desc limit 20)`).join(' union all '), [question])
+      for (const { i } of missing) seen.set(keys[i]!, rows.filter((r) => r.i === i))
+    }
+    const rows = keys.flatMap((k, i) => seen.get(k)!.map((r) => ({ ...r, i })))
     for (const { i, v, listed, n } of rows) words.push({ single: n === 1, text: v.normalize('NFKC'), value: v, source: textual[i]!, op: textual[i]!.f.kind === 'text' && !listed ? 'is' : 'contains' })
   }
   // 只叫名字：「怡君姐手上有哪些客戶」。
@@ -1518,7 +1529,10 @@ async function phrase(db: Db, cat: Catalog, table: Table, fields: Field[], part:
   const chunks = [...new Set([...part].flatMap((_, i) => Array.from({ length: Math.max(0, Math.min(12, part.length - i - 2)) }, (_, k) => (cuts(i) || cuts(i + k + 3) ? '' : part.slice(i, i + k + 3)))))].filter((c) => c && c.trim() === c && !/^\d+$/.test(c) && c.replace(FILLER, '') !== '').slice(0, 200)
   if (!fields.length || !chunks.length) return null
   const plain = plainFor(part)
-  const { rows: [r] } = await db.query<{ i: number; c: string }>(`select i, c from (${fields.map((f, i) => `select ${i} as i, c from unnest($1::text[]) c where exists (select from ${cat.ref(table)} r where strpos(${plain(textExpr(cat, table, f))}, ${plain('c')}) > 0)`).join(' union all ')}) x order by length(c) desc, i limit 1`, [chunks])
+  // 先一次找出含有任何一段開頭的內容，再逐段比；每一段各看一次整張表的話，資料多時會很慢。
+  const starts = [...new Set(chunks.map((c) => c.toLowerCase().replace(/[\s.\-_/]/g, '').slice(0, 3)))].filter(Boolean).map(escape).join('|')
+  if (!starts) return null
+  const { rows: [r] } = await db.query<{ i: number; c: string }>(`select i, c from (${fields.map((f, i) => `(select ${i} as i, v from (${distinctText(cat, table, f, (v) => `${plain(v)} ~ $2`)}) d limit 5000)`).join(' union all ')}) x, unnest($1::text[]) c where strpos(${plain('v')}, ${plain('c')}) > 0 order by length(c) desc, i limit 1`, [chunks, starts])
   return r ? { field: fields[r.i]!, text: r.c } : null
 }
 
@@ -1597,8 +1611,9 @@ export async function readQuestion(db: Db, cat: Catalog, tables: Table[], questi
   if (exact && /(?:半|[一兩\d]+)\s*(?:年|個月)/.test(question.replace(exact[0], ''))) question = question.replace(exact[0], '').replace(/(?:半|[一兩\d]+)\s*(?:年|個月)/, `${exact[1]}天`)
   let best: (Reading & { worth: number }) | null = null
   const readings: { name: string; worth: number }[] = []
+  const seen = new Map<string, Said[]>()
   for (const table of tables) {
-    const found = await readTable(db, cat, table, translate(question, table, cat.tables), today, clock)
+    const found = await readTable(db, cat, table, translate(question, table, cat.tables), today, clock, seen)
     // 沒看懂的越多，越不像在問這張表。
     const about = HINTS.filter(([name, words]) => words.test(question) && tables.some((x) => name.test(x.name)))
     const elsewhere = about.length > 0 && !found.filters.some((f) => f.from !== undefined) && !about.some(([name]) => name.test(table.name))
