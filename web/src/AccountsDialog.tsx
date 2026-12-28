@@ -30,7 +30,7 @@ export function AccountsDialog({ database, onClose }: { database: Database; onCl
     <Dialog title={`讓其他程式或 AI 使用「${database.name}」`} onClose={onClose} wide>
       {data && !data.canCreateAccounts
         ? <p className="hint">你的資料庫帳號不能建立其他帳號。請資料庫管理者開放 CREATEROLE，或直接向他申請一個帳號。</p>
-        : (
+        : !shown && (
           <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
             <p className="hint">建立一組專用的帳號，報表工具、其他系統或 AI 助理就能直接連線，用的是同一份資料。包含所有表格，以及之後新增的表格。</p>
             <label>給誰用<input autoFocus required placeholder="例如：每月報表" value={name} onChange={(e) => setName(e.target.value)} /></label>
@@ -61,7 +61,7 @@ export function AccountsDialog({ database, onClose }: { database: Database; onCl
           </li>
         ))}
       </ul>
-      <div className="actions"><button onClick={onClose}>關閉</button></div>
+      <div className="actions">{shown && <button onClick={() => setShown(null)}>再建立一個</button>}<button onClick={onClose}>關閉</button></div>
     </Dialog>
   )
 }
@@ -75,11 +75,12 @@ function Connection({ name, host, port, database, schema, ssl, username, passwor
     `主機：${host}`, `連接埠：${port}`, `資料庫：${database}`, ...(schema === 'public' ? [] : [`Schema：${schema}`]), `帳號：${username}`, `密碼：${password}`,
     `連線字串：postgresql://${username}:${password}@${inUrl(host)}:${port}/${encodeURIComponent(database)}?sslmode=${mode}`,
   ].join('\n')
-  const local = ['localhost', '127.0.0.1', '::1'].includes(host)
+  // 沒有網域的名稱（例如 localhost、db）只有同一台主機或同一個內部網路找得到。
+  const local = !/[.:]/.test(host) || ['127.0.0.1', '::1'].includes(host)
   return (
     <div className="notice" role="status">
       <strong>「{name}」的連線資料。密碼只顯示這一次</strong>，請現在複製，貼到那個程式的 PostgreSQL 連線設定。
-      {local && <p className="error">主機是「{host}」，只有同一台電腦上的程式連得到。要給其他電腦用，請先向資料庫管理者問主機名稱，再把「{host}」換掉。</p>}
+      {local && <p className="error">主機「{host}」是內部的名稱，其他電腦上的程式多半連不到。請問架設 tabloom 的人：「從別台電腦連資料庫，主機名稱是什麼？」再換掉下面的「{host}」。</p>}
       <textarea ref={box} readOnly aria-label="連線資料" rows={text.split('\n').length + 2} value={text} onFocus={(e) => e.target.select()} />
       <div className="inline"><button type="button" className="primary" onClick={() => {
         box.current!.select()

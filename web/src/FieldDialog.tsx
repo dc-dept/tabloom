@@ -1,10 +1,15 @@
 import { useState } from 'react'
-import { canBeUnique, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
+import { canBeUnique, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { Dialog } from './ui.tsx'
+
+/** 類型很多，依「怎麼填」分開比較好找。 */
+const KIND_GROUPS: [string, FieldKind[]][] = [
+  ['自己填', ['text', 'longtext', 'number', 'date', 'datetime', 'checkbox', 'other']], ['用挑的，不會打錯', ['select', 'multi', 'person', 'link', 'links']],
+]
 
 interface Props {
   table: Table
@@ -124,7 +129,9 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         {(kind !== 'lookup' || !via) && <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
         <label>類型
           <select value={kind === 'rollup' ? `rollup:${incoming.findIndex((i) => i.table === rollup!.table && i.link === rollup!.link)}` : kind === 'lookup' ? `lookup:${source!.link.name}` : kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value)}>
-            {!field?.rollup && kinds.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KIND_LABEL[k]}</option>)}
+            {!field?.rollup && KIND_GROUPS.map(([label, list]) => [label, kinds.filter((k) => list.includes(k))] as const).filter(([, list]) => list.length).map(([label, list]) => (
+              <optgroup key={label} label={label}>{list.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KIND_LABEL[k]}</option>)}</optgroup>
+            ))}
             {(!field || field.rollup) && incoming.map((from, i) => <option key={i} value={`rollup:${i}`}>統計「{from.table}」（{incoming.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」連過來的，` : ''}有幾筆、合計多少）</option>)}
             {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}
             {(field?.formula || (!field && formula)) && <option value="formula">自動計算（從其他欄位算出來）</option>}

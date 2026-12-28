@@ -1,9 +1,9 @@
 import { CODE_NAME } from '../../shared/csv.ts'
-import { formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Rollup, type Row, type Total } from '../../shared/types.ts'
+import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Rollup, type Row, type Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
-  datetime: '日期時間', select: '單選（從選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（從有 tabloom 帳號的同事挑選）', link: '從另一張表挑一筆', links: '從另一張表挑好幾筆', other: '其他（唯讀）',
+  datetime: '日期時間', select: '單選（從自己列的選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（只能挑有 tabloom 帳號的同事）', link: '從另一張表挑一筆', links: '從另一張表挑好幾筆', other: '其他（唯讀）',
 }
 
 const KIND_ICON: Record<FieldKind, string> = {
@@ -17,6 +17,8 @@ export const fieldText = (f: Field) => (f.formula ? `自動計算：${formulaTex
 const rollupText = ({ table, total }: Rollup, kind: FieldKind) => (total ? `「${table}」裡「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡有幾筆`)
 
 export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link', 'links']
+
+export const sortLabel = (kind: FieldKind, desc: boolean) => (kind === 'date' || kind === 'datetime' ? desc ? '從晚到早' : '從早到晚' : desc ? '由大到小' : '由小到大')
 
 const TEXT_OPS: Record<FilterOp, string> = {
   contains: '包含', notContains: '不包含', is: '是', isNot: '不是',
@@ -123,3 +125,9 @@ export const rowTitle = (labelField: string | null, row: Row) =>
 export const groupText = (field: Field, key: string | null, label: string | null) =>
   field.kind === 'checkbox' ? (key === 'true' ? '已勾選' : '未勾選') : key === null ? '（空白）'
     : display(field, { id: null, values: { [field.name]: key }, labels: { [field.name]: label } })
+
+/** 篩選或限制的條件，用一句話說明。 */
+export const conditionText = ({ match, filters }: Condition, fields: Field[]) => filters.map((f) => {
+  const field = fields.find((x) => x.name === f.field)
+  return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
+}).join(match === 'any' ? '，或 ' : '，而且 ')

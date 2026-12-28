@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { canSplit, canSplitBy, type Split, type SplitPreview, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
@@ -13,19 +13,23 @@ function nameFor(by: string, tables: Table[]) {
 }
 
 /** 把一直重複的內容搬到新的表，原本的表改成用挑的。 */
-export function SplitDialog({ table, tables, start, onClose, onDone }: {
+export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
   table: Table; tables: Table[]
   /** 已經找到的建議；沒有就打開後再找。 */
   start?: Split
+  /** 從某個欄位打開時，先選好那個欄位。 */
+  field?: string
   onClose: () => void
   onDone: (created: string, moved: string[]) => Promise<void>
 }) {
   const api = useApi()
   const choices = table.fields.filter(canSplitBy)
-  const [by, setBy] = useState(start?.by ?? '')
+  const [by, setBy] = useState(start?.by ?? field ?? '')
   // null 表示還沒選過，等看過內容再替他勾。
   const [chosen, setChosen] = useState<string[] | null>(start?.fields ?? null)
   const [name, setName] = useState<string | null>(null)
+  // 自己選過之後，晚到的建議不能把它換掉。
+  const touched = useRef(false)
   const [searched, setSearched] = useState(!!start)
   useEffect(() => {
     if (start) return
@@ -33,11 +37,11 @@ export function SplitDialog({ table, tables, start, onClose, onDone }: {
     api.splits().then((found) => {
       const here = found.find((s) => s.table === table.name)
       if (!current) return
-      if (here) { setBy((b) => b || here.by); setChosen((c) => c ?? here.fields) }
+      if (here && !touched.current && (!field || field === here.by)) { setBy(here.by); setChosen(here.fields) }
       setSearched(true)
     }, () => { if (current) setSearched(true) })
     return () => { current = false }
-  }, [api, table.name, start])
+  }, [api, table.name, start, field])
 
   const others = table.fields.filter((f) => canSplit(f) && f.name !== by)
   const key = JSON.stringify({ by, fields: chosen ?? [] })
@@ -70,7 +74,7 @@ export function SplitDialog({ table, tables, start, onClose, onDone }: {
       <form onSubmit={(e) => { e.preventDefault(); if (ready) run() }}>
         <p>同樣的內容每一筆都抄一次時，可以搬到新的表只記一次。「{table.name}」看起來和現在一樣，但以後只要改一個地方。</p>
         <label>哪一欄的內容一直重複？
-          <select autoFocus value={by} onChange={(e) => { setBy(e.target.value); setChosen(null) }}>
+          <select autoFocus value={by} onChange={(e) => { touched.current = true; setBy(e.target.value); setChosen(null) }}>
             {!by && <option value="" disabled>{searched ? '請選擇，例如客戶名稱' : '正在找…'}</option>}
             {choices.map((f) => <option key={f.name}>{f.name}</option>)}
           </select>
@@ -82,7 +86,7 @@ export function SplitDialog({ table, tables, start, onClose, onDone }: {
               const n = preview?.differing[f.name]
               return (
                 <label className="toggle" key={f.name}>
-                  <input type="checkbox" checked={fields.includes(f.name)} onChange={(e) => setChosen(e.target.checked ? [...fields, f.name] : fields.filter((x) => x !== f.name))} />
+                  <input type="checkbox" checked={fields.includes(f.name)} onChange={(e) => { touched.current = true; setChosen(e.target.checked ? [...fields, f.name] : fields.filter((x) => x !== f.name)) }} />
                   <span>{f.name}{n !== undefined && <span className="hint">{n ? `有 ${n.toLocaleString()} 個「${by}」前後寫得不一樣` : '目前都一樣'}</span>}</span>
                 </label>
               )

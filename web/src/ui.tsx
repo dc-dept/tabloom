@@ -34,12 +34,12 @@ export function copyToClipboard(text: string) {
 }
 
 /** 點擊外部或按 Esc 會關閉的浮動面板。 */
-export function Popover({ onClose, className = '', children }: { onClose: () => void; className?: string; children: ReactNode }) {
+export function Popover({ onClose, className = '', stay = false, children }: { onClose: () => void; className?: string; /** 不蓋住內容的，點旁邊時留著。 */ stay?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const down = (e: PointerEvent) => {
       const at = e.target as Element
-      if (ref.current?.parentElement?.contains(at)) return
+      if (stay || ref.current?.parentElement?.contains(at)) return
       onClose()
       // 只是想關掉選單時，不要順便打開底下的那一筆。
       if (!at.closest('.grid tbody, .cards')) return
@@ -54,8 +54,8 @@ export function Popover({ onClose, className = '', children }: { onClose: () => 
       document.removeEventListener('pointerdown', down)
       document.removeEventListener('keydown', key)
     }
-  }, [onClose])
-  return <div ref={ref} className={`popover ${className}`}>{children}</div>
+  }, [onClose, stay])
+  return <div ref={ref} className={`popover ${className}`}>{children}{stay && <button type="button" className="link close" onClick={onClose}>收起</button>}</div>
 }
 
 /** 選單裡的一項：名稱說不清楚的，下面用一行說明會發生什麼事。 */

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { usePhone } from './phone.ts'
 import { isBorrowed, OPS, type Backlink, type CellValue, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { display, fieldIcon, fieldText, linkOf, rowTitle } from './format.ts'
@@ -37,6 +38,9 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
   const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
   const dirty = Object.keys(draft).length > 0
+  // 新增時游標先停在第一格；手機不要，免得鍵盤一開就蓋住畫面。
+  const phone = usePhone()
+  const first = row || phone ? undefined : table.fields.find((f) => !f.readonly)
 
   useEffect(() => {
     if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then(setBacklinks, (e: Error) => setError(e.message))
@@ -78,7 +82,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
               </label>
               {f.readonly || !canEdit
                 ? <output id={id}>{row && (href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
-                : <ValueInput id={id} field={f} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
+                : <ValueInput id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
                       setDraft({ ...draft, [f.name]: v })

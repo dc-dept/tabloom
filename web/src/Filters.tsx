@@ -1,9 +1,8 @@
-import { useRef } from 'react'
 import { OPS, opNeedsValue, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { fieldIcon, opLabel } from './format.ts'
 import { ValueInput } from './ValueInput.tsx'
 
-const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS[field.kind][0]! })
+export const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS[field.kind][0]! })
 
 /** 天數和日期不能互用，換條件時重新開始。 */
 const changeOp = (f: Filter, op: FilterOp): Filter =>
@@ -13,11 +12,11 @@ const changeOp = (f: Filter, op: FilterOp): Filter =>
 export function Filters({ text, fields, value: { match, filters }, who, onChange }: {
   text: string; fields: Field[]; value: Condition; who?: string; onChange: (value: Condition) => void
 }) {
-  // 剛挑好欄位，接著就是填內容，游標直接放過去。
-  const picked = useRef(false)
   const byName = (name: string) => fields.find((f) => f.name === name)!
   const set = (filters: Filter[]) => onChange({ match, filters })
-  if (!filters.length) return <FieldChoices text={text} fields={fields} onPick={(f) => { picked.current = true; set([newFilter(f)]) }} />
+  if (!filters.length) return <FieldChoices text={text} fields={fields} onPick={(f) => set([newFilter(f)])} />
+  const last = filters.at(-1)!
+  const blank = opNeedsValue(last.op) && !last.value && OPS[byName(last.field).kind].includes('empty')
   return (
     <>
       {filters.length > 1 && (
@@ -41,13 +40,15 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
             </select>
             {opNeedsValue(f.op) ? (
               // 連結是用名稱篩選，所以輸入文字就好。
-              <ValueInput autoFocus={picked.current && i === 0} field={f.op === 'within' ? { ...field, kind: 'number' } : ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
+              <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
+                autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
                 value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />
             ) : <span />}
             <button type="button" className="icon" aria-label="移除條件" onClick={() => set(filters.toSpliced(i, 1))}>✕</button>
           </div>
         )
       })}
+      {blank && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
       <button type="button" className="link" onClick={() => set([...filters, newFilter(fields[0]!)])}>＋ 再加一個條件</button>
     </>
   )

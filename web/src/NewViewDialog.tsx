@@ -19,10 +19,11 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
   let starterName = layout.starter.name
   for (let n = 2; table.fields.some((f) => f.name === starterName); n++) starterName = `${layout.starter.name} ${n}`
   // 新的畫面多半要看全部；默默沿用篩選會以為資料不見了。
-  const [filtered, setFiltered] = useState(false)
+  const [kept, setKept] = useState(false)
+  const now = [config.filters.length && `篩選（${[...new Set(config.filters.map((f) => f.field))].join('、')}）`, config.sorts.length && '排序', config.hidden.length && '隱藏的欄位'].filter(Boolean)
   const { error, busy, run } = useAction(async () => {
     const field = by === NEW ? (await api.addField(table.name, { ...layout.starter, name: starterName })).name : by
-    await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!filtered && { filters: [] }), by: field })).id)
+    await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field })).id)
   }, onClose)
   const { starter } = layout
 
@@ -41,8 +42,8 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
             </select>
           </label>
         ) : <p className="error">這張表沒有可以使用的欄位，請有權限的人先新增。</p>}
-        {config.filters.length > 0 && (
-          <label className="toggle"><input type="checkbox" checked={filtered} onChange={(e) => setFiltered(e.target.checked)} />只放符合目前篩選的資料（{[...new Set(config.filters.map((f) => f.field))].join('、')}）</label>
+        {now.length > 0 && (
+          <label className="toggle"><input type="checkbox" checked={kept} onChange={(e) => setKept(e.target.checked)} />沿用現在的{now.join('、')}</label>
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">

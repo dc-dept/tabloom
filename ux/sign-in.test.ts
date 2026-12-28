@@ -1,7 +1,7 @@
 import { createServer, type AddressInfo } from 'node:net'
 import type { Browser, Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { launch, newWorld } from './world.ts'
+import { HOST, launch, newWorld } from './world.ts'
 
 // 用拋棄式的 Keycloak 走過完整的公司帳號登入。只有假帳號，不要指向真正在用的 Keycloak。
 const KEYCLOAK = process.env.KEYCLOAK_URL
@@ -42,7 +42,7 @@ beforeAll(async () => {
     realm: REALM, enabled: true,
     clients: [{
       clientId: 'tabloom', secret: 'made-up-secret', publicClient: false, standardFlowEnabled: true, directAccessGrantsEnabled: false,
-      redirectUris: [`http://localhost:${port}/api/auth/oidc/callback`],
+      redirectUris: [`http://${HOST}:${port}/api/auth/oidc/callback`],
     }],
     users: [person('amy', true), person('bob', false), person('carol', true)],
   })

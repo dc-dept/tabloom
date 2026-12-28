@@ -7,6 +7,7 @@ import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
 import { arrive } from './history.ts'
+import { copyToClipboard } from './ui.tsx'
 
 const MAX_ROWS = 1000
 /** 先畫出這麼多筆；要決定的一定會列出來。 */
@@ -26,15 +27,16 @@ const EXAMPLE = `設備\t類別\t存放地點\t保管人\t下次保養日
 標籤機\t文具\t2 樓櫃子\t吳先生\t2027/05/05`
 
 /** 貼上任何內容：建議放進哪張表、比對已有的資料，確認後才寫入。 */
-export function PasteView({ db, manager, contents, from, example = false, onClose, onDone, reload }: {
-  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; example?: boolean; onClose: () => void
+export function PasteView({ db, manager, contents, from, example = false, initial = '', onClose, onDone, reload }: {
+  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; example?: boolean; /** 在表格上直接按 Ctrl+V 帶過來的內容。 */ initial?: string; onClose: () => void
   onDone: (table: string, created: boolean) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
-  const [text, setText] = useState(example ? EXAMPLE : '')
+  const [text, setText] = useState(example ? EXAMPLE : initial)
   const [headed, setHeaded] = useState<boolean | undefined>()
   const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
   // null 是建立新表。
   const [target, setTarget] = useState<string | null>(null)
   // 改了貼上的內容，選好的人也要留著。
@@ -93,9 +95,10 @@ export function PasteView({ db, manager, contents, from, example = false, onClos
                       <div className="notice warn" role="status">
                         <strong>這份資料需要一張新表，但你不能建立新表。</strong>
                         {manager ? `請把這份內容傳給管理者（${manager}），請對方按「＋ 貼上資料」建立新表。建好後你就看得到。常常需要的話，也可以請對方把你的權限改成「可以改，也能建立新表」。` : '你的資料庫帳號沒有建立表格的權限，請資料庫管理者開放。'}
+                        <p><button onClick={() => { if (copyToClipboard(`想請你幫忙：請在 tabloom 按「＋ 貼上資料」，貼上下面的內容，建立一張新表。\n\n${text}`)) setCopied(true) }}>{copied ? '已複製，貼給管理者就好' : '複製要傳給管理者的內容'}</button></p>
                       </div>
                     </div>
-                    <Foot onClose={onClose} message="也可以在上面改選現有的表。" />
+                    <Foot onClose={onClose} message={data.tables.some((t) => writable(contents.tables.find((x) => x.name === t.table)!)) ? '其實有合適的表時，也可以按上面的「放進別的表」。' : ''} />
                   </>
                 )}
           </div>
@@ -136,7 +139,8 @@ function Destination({ data, contents, target, onPick }: { data: Data; contents:
   const locked = (name: string) => !writable(contents.tables.find((t) => t.name === name)!)
   return (
     <section className="destination">
-      <h2>{!good.length ? (contents.canCreateTables ? '現有的表都不太適合，建議建立新表' : '現有的表都不太適合')
+      <h2>{target !== null && !good.some((t) => t.table === target) ? `放進「${target}」`
+        : !good.length ? (contents.canCreateTables ? '現有的表都不太適合，建議建立新表' : '現有的表都不太適合')
         : close.length > 1 ? '有幾張表都適合，要放進哪一張？' : `建議放進「${good[0]!.table}」`}</h2>
       <div className="destinations">
         {listed.map((t) => {

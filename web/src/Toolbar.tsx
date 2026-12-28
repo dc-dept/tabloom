@@ -1,12 +1,17 @@
-import { useState } from 'react'
-import { canGroup, type ChangeResult, type Field, type ViewConfig } from '../../shared/types.ts'
+import { canGroup, type Arrangement, type ChangeResult, type Field, type ViewConfig } from '../../shared/types.ts'
+import { CODE_NAME } from '../../shared/csv.ts'
 import { FieldChoices, Filters } from './Filters.tsx'
+import { sortLabel } from './format.ts'
 import type { History } from './history.ts'
 import type { Layout } from './layout.ts'
 import { usePhone } from './phone.ts'
 import { Popover } from './ui.tsx'
 
+export type Tool = 'filter' | 'sort' | 'group' | 'hide'
+
 interface Props {
+  open: Tool | null
+  onOpen: (tool: Tool | null) => void
   fields: Field[]
   config: ViewConfig
   search: string
@@ -22,11 +27,14 @@ interface Props {
   onRemind: (() => void) | null
   /** 只能看的人沒有東西可以復原。 */
   editable: boolean
+  /** 不能新增，或畫面上已經有別的入口時是 null。 */
+  onAdd: (() => void) | null
+  arrangement: Arrangement
+  onArrange: (patch: Arrangement) => void
   onStep: (step: () => Promise<ChangeResult | null>) => void
 }
 
-export function Toolbar({ fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, onPrint, onRemind, editable }: Props) {
-  const [open, setOpen] = useState<'filter' | 'sort' | 'group' | 'hide' | null>(null)
+export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, onPrint, onRemind, editable }: Props) {
   const phone = usePhone()
   const close = () => setOpen(null)
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
@@ -35,9 +43,11 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
   const { filters, sorts, hidden } = config
   const byName = (name: string) => fields.find((f) => f.name === name)!
   const set = (patch: Partial<ViewConfig>) => onConfig({ ...config, ...patch })
+  // 可以加總的欄位；分機、年份這類代號加起來沒有意義。
+  const summable = listed.filter((f) => f.kind === 'number' && !CODE_NAME.test(f.name) && !hidden.includes(f.name))
   const unsorted = listed.filter((f) => !sorts.some((s) => s.field === f.name))
 
-  const button = (key: 'filter' | 'sort' | 'group' | 'hide', text: string, n: number) => (
+  const button = (key: Tool, text: string, n: number) => (
     <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
       {text}{n > 0 && <span className="count">{n}</span>}
     </button>
@@ -45,6 +55,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
 
   return (
     <div className="toolbar">
+      {onAdd && <button className="tool primary" data-guide="add" onClick={onAdd}>＋ 新增一筆</button>}
       {layout && (
         <select className="layout-by" aria-label={layout.by} title={layout.by} value={config.by ?? ''} onChange={(e) => set({ by: e.target.value })}>
           {!config.by && <option value="">{layout.by}</option>}
@@ -54,7 +65,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
       <div className="anchor">
         {button('filter', '篩選', filters.length)}
         {open === 'filter' && (
-          <Popover onClose={close} className="wide">
+          <Popover stay onClose={close} className="wide">
             <Filters text="只看符合條件的資料。依哪個欄位？" fields={listed} value={config} onChange={({ match, filters }) => set({ match, filters })} />
           </Popover>
         )}
@@ -62,7 +73,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
       <div className="anchor">
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (
-          <Popover onClose={close}>
+          <Popover stay onClose={close}>
             {sorts.length === 0 && <FieldChoices text="目前依建立順序排列。改依哪個欄位？" fields={listed} onPick={(f) => set({ sorts: [{ field: f.name, desc: false }] })} />}
             {sorts.map((s, i) => (
               <div className="condition sort" key={s.field}>
@@ -70,8 +81,8 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
                   {[byName(s.field), ...unsorted].map((x) => <option key={x.name}>{x.name}</option>)}
                 </select>
                 <select aria-label="方向" value={String(s.desc)} onChange={(e) => set({ sorts: sorts.with(i, { ...s, desc: e.target.value === 'true' }) })}>
-                  <option value="false">由小到大</option>
-                  <option value="true">由大到小</option>
+                  <option value="false">{sortLabel(byName(s.field).kind, false)}</option>
+                  <option value="true">{sortLabel(byName(s.field).kind, true)}</option>
                 </select>
                 <button className="icon" aria-label="移除排序" onClick={() => set({ sorts: sorts.toSpliced(i, 1) })}>✕</button>
               </div>
@@ -84,7 +95,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
         <div className="anchor">
           {button('group', '分組', (config.group ? 1 : 0) + (config.subgroup ? 1 : 0))}
           {open === 'group' && (
-            <Popover onClose={close}>
+            <Popover stay onClose={close}>
               {config.group ? (
                 <>
                   <label>先依
@@ -99,6 +110,12 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
                     </select>
                   </label>
                   <label className="toggle"><input type="checkbox" checked={!!config.folded} onChange={(e) => set({ folded: e.target.checked || undefined })} />只看每組的筆數與合計</label>
+                  {summable.map((f) => (
+                    <label className="toggle" key={f.name}><input type="checkbox" checked={arrangement.totals?.[f.name] === 'sum'} onChange={(e) => {
+                      const { [f.name]: _, ...rest } = arrangement.totals ?? {}
+                      onArrange({ totals: e.target.checked ? { ...rest, [f.name]: 'sum' } : rest })
+                    }} />加總「{f.name}」</label>
+                  ))}
                   <button className="link" onClick={() => { set({ group: undefined, subgroup: undefined, folded: undefined }); close() }}>取消分組</button>
                 </>
               ) : <FieldChoices text="把相同內容的資料排在一起，看每組幾筆、合計多少。依哪個欄位？" fields={groupable} onPick={(f) => set({ group: f.name })} />}
@@ -109,7 +126,8 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
       <div className="anchor">
         {button('hide', '隱藏欄位', hidden.length)}
         {open === 'hide' && (
-          <Popover onClose={close}>
+          <Popover stay onClose={close}>
+            <p className="hint">取消勾選就會隱藏，資料都還在。</p>
             {listed.map((f) => (
               <label className="toggle" key={f.name}>
                 <input type="checkbox" checked={!hidden.includes(f.name)}
@@ -123,7 +141,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
       {onRemind && <div className="anchor"><button className="tool" data-guide="remind" onClick={onRemind}>提醒</button></div>}
       <div className="steps">
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>
-        <button className="tool" disabled={!history.redo} title="Ctrl+Shift+Z" onClick={() => onStep(history.redo!)}>↷ 重做</button></>}
+        <button className="tool" disabled={!history.redo} title="重做（Ctrl+Shift+Z）" aria-label="重做" onClick={() => onStep(history.redo!)}>↷</button></>}
         <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ 下載 Excel 檔</button>
         {onPrint && <button className="tool" data-guide="print" title="只印表格，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
       </div>

@@ -56,11 +56,11 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   useEffect(() => { if (place.table) setListOpen(false) }, [place])
   const close = () => setModal(null)
   /** 正在貼上資料；from 是從哪張表打開的。 */
-  const [pasting, setPasting] = useState<{ from: string | null; example?: boolean } | null>(null)
+  const [pasting, setPasting] = useState<{ from: string | null; example?: boolean; text?: string } | null>(null)
   /** 正在看表格之間的關係。 */
   const [relating, setRelating] = useState(false)
   useEffect(() => { setPasting(null); setRelating(false) }, [place])
-  const startPaste = (from: string | null) => { setListOpen(false); setRelating(false); setPasting({ from }) }
+  const startPaste = (from: string | null, text?: string) => { setListOpen(false); setRelating(false); setPasting({ from, text }) }
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
   useEffect(() => { void reloadDatabases() }, [reloadDatabases])
@@ -146,7 +146,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             ))}
           </ul>
           {!!current?.tables.length && <button className="link" aria-current={relating ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(true) }}>表格之間的關係</button>}
-          {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(null)}>＋ 貼上資料</button>}
+          {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(table?.name ?? null)}>＋ 貼上資料</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
           {ready && database?.owner && <button className="link" onClick={() => setModal('members')}>＋ 邀請同事、設定權限</button>}
@@ -182,12 +182,12 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             </div>
           )}
           {current && pasting && (
-            <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} key={String(pasting.example)} onClose={() => setPasting(null)}
+            <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} initial={pasting.text} key={String(pasting.example)} onClose={() => setPasting(null)}
               onDone={async (name, created) => { if (created) await reload(); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
           {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
             onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, name)) }} />}
-          {table && !pasting && !relating && <TableView canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={() => startPaste(table.name)} />}
+          {table && !pasting && !relating && <TableView canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
           {current?.tables.length === 0 && !pasting && (
             <div className="empty">
               {current.canCreateTables ? (
@@ -209,7 +209,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         {help && current && <Help database={database!} table={table} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
-        {modal === 'members' && <MembersDialog tables={current?.tables ?? []} database={database!} me={me} company={company} onClose={close} />}
+        {modal === 'members' && <MembersDialog tables={current?.tables ?? []} database={database!} me={me} company={company} onAccounts={() => setModal('accounts')} onClose={close} />}
         {modal === 'accounts' && <AccountsDialog database={database!} onClose={close} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>
@@ -227,7 +227,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         )}
         {modal === 'import' && <ImportDialog into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo }) => { recordFor(id!, name, undo ?? null); await reload(); go(id, name) }} />}
         {modal === 'newTable' && (
-          <NewTableDialog db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close}
+          <NewTableDialog db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close} onExample={() => { close(); setPasting({ from: null, example: true }) }}
             onCreate={async (name, fields, hiddenFrom) => { const t = await api!.createTable(name, fields, hiddenFrom); await reload(); go(id, t.name) }} />
         )}
       </div>
