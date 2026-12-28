@@ -124,7 +124,7 @@ export function MembersDialog({ database, tables, me, company, onAccounts, onClo
 
   if (limiting) return <LimitDialog database={database.id} member={limiting} tables={tables} onDone={load} onClose={() => setLimiting(null)} />
   return (
-    <Dialog wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
+    <Dialog use="invite" wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
         <label>同事的 email<input type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         {data && !data.canCreateAccounts

@@ -5,16 +5,14 @@ import { useAction } from './dialogs.tsx'
 import { defaultChart, MeasureSelect } from './Chart.tsx'
 import { totalLabel } from './format.ts'
 import { starterTiles, withChart } from './Overview.tsx'
+import { ENDS, isMoney, PICTURES, STARTS, WHO } from './names.ts'
 import { LAYOUTS } from './layouts.ts'
 import { Dialog } from './ui.tsx'
 
 const NEW = '\0new'
-const STARTS = /開始|起|借出|到職|進場|start|from/i, ENDS = /結束|完成|完工|歸還|截止|到期|預計|迄|離場|end|due|until/i, WHO = /負責|承辦|擔當|執行|人員|窗口|同事|師傅|廠商|借用人|會議室|場地|設備|車/, PICTURES = /圖|照片|相片|封面|image|photo|picture/i
-/** 加起來有意思的數字；評分、年份加起來沒有意思。 */
-const isMoney = (f: Field) => !!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪/.test(f.name)
 
-export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
-  table: Table; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string) => Promise<void>
+export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCreated }: {
+  table: Table; /** 先選好的欄位。 */ by?: string; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string) => Promise<void>
 }) {
   const api = useApi()
   const layout = LAYOUTS[kind]!
@@ -26,7 +24,7 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
   const money = table.fields.filter((f) => canChartTotal(f) && f.kind === 'number' && !f.primaryKey).toSorted((a, b) => Number(isMoney(b)) - Number(isMoney(a)))[0]
   const sum: ChartConfig['total'] = money && isMoney(money) ? { op: 'sum', field: money.name } : undefined
   const guess = kind === 'timeline' ? named(usable, STARTS) ?? usable.find((f) => !ENDS.test(f.name)) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : (sum && dated) || usable[0]
-  const [by, setBy] = useState(guess?.name ?? (layout.free !== undefined ? '' : table.can.alter && layout.starter ? NEW : ''))
+  const [by, setBy] = useState(wanted ?? guess?.name ?? (layout.free !== undefined ? '' : table.can.alter && layout.starter ? NEW : ''))
   const ends = kind === 'timeline' ? usable.filter((f) => f.name !== by) : []
   const [endPicked, setEnd] = useState<string | null>(null)
   const end = endPicked ?? (by === NEW ? NEW : (named(ends, ENDS) ?? ends[0])?.name ?? '')
@@ -66,7 +64,7 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
   }, onClose)
 
   return (
-    <Dialog title={`新增${layout.label}`} onClose={onClose}>
+    <Dialog use="view" title={`新增${layout.label}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">{layout.hint}。{layout.page ? '會先放進這張表已經有的內容，之後也能放別張表的' : `資料和原本的表格是同一份，${layout.summary ? '資料改了，圖也跟著變' : '兩邊都能修改'}`}。</p>
         {ideas.length > 1 && (

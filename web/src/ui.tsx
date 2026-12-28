@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
 import { linkOf, optionHue, personName } from './format.ts'
+import { used } from './usage.ts'
 
-export function Dialog({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
+export function Dialog({ title, onClose, wide, use, children }: { title: string; onClose: () => void; wide?: boolean; /** 統計打開後有沒有做完。 */ use?: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { if (use) used(`open.${use}`) }, [])
   useEffect(() => { if (!ref.current!.open) ref.current!.showModal() }, [])
   return (
     <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''}`} onCancel={(e) => {

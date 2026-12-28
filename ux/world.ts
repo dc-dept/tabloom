@@ -52,7 +52,7 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     return (await auth.acceptInvite(res.json().token, 'ux-password-2')).token
   }
 
-  const open = async (browser: Browser, { as, phone }: { as?: 'view' | 'edit'; phone?: boolean } = {}): Promise<Page> => {
+  const open = async (browser: Browser, { as, phone, first }: { as?: 'view' | 'edit'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
     const session = as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
@@ -68,9 +68,10 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
       const n = Number(/\d+/.exec(route.request().url())?.[0] ?? 0)
       return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect width="40" height="30" fill="hsl(${n * 67} 35% 72%)"/><rect x="${8 + n % 3 * 2}" y="8" width="${24 - n % 4 * 3}" height="14" rx="2" fill="#fff"/><circle cx="20" cy="15" r="${3 + n % 3}" fill="hsl(${n * 67} 40% 45%)"/></svg>` })
     })
+    if (!first) await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
     const page = await context.newPage()
     await page.goto(origin)
-    await page.locator('.grid, .cards').waitFor()
+    await page.locator('.grid, .cards, .welcome').waitFor()
     return page
   }
   return { pool, origin, call, open, close: async () => { await dropMembers(); await app.close(); await pool.end() } }
