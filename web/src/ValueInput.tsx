@@ -4,6 +4,7 @@ import { readDate, readNumber, wholePercent } from '../../shared/values.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
+import { usePhone } from './phone.ts'
 import { isComposing } from './ui.tsx'
 
 /** 直接在格子裡新增選項；沒有權限時是 null。 */
@@ -113,9 +114,11 @@ function DateInput({ id, value, past, time = false, autoFocus, onChange }: { tim
   // 不是在這一格打的（例如按了「照剛才那筆填」），也要跟著換。
   const text = time || (typing.trim() && parse(typing)) === value ? typing : shown(value)
   const picker = useRef<HTMLInputElement>(null)
+  // 手機上點一下就跳出系統的日期選單，不必在小鍵盤上打；太舊的手機沒有，照樣可以打字。
+  const tap = usePhone() && 'showPicker' in HTMLInputElement.prototype
   return (
     <div className="date-input">
-      <input id={id} autoFocus={autoFocus} placeholder={time ? '年/月/日 時:分' : '年/月/日'} value={text}
+      <input id={id} autoFocus={autoFocus} inputMode={tap ? 'none' : undefined} onClick={tap ? () => picker.current!.showPicker() : undefined} placeholder={time ? '年/月/日 時:分' : '年/月/日'} value={text}
         // 整格先選起來，直接打字就是換掉，不會接在舊的後面；從表格直接打字進來的除外。
         onFocus={(e) => { if (/^\d{4}\/\d\d\/\d\d/.test(e.target.value)) e.target.select() }} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() && parse(e.target.value)) }} />
       {/* 表格裡的格子太窄，只在表單上顯示。 */}
