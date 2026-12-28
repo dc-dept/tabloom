@@ -196,7 +196,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 回覆之前就記下來，改完馬上問的人才會知道。
   app.addHook('onSend', async (req, reply) => {
     const { db, table } = (req.params ?? {}) as Partial<TableParams>
-    if (db && table && reply.statusCode === 200 && /\/(rows|changes|paste|import|merge)$/.test(req.routeOptions.url ?? '')) fresh.touch(db, table)
+    if (db && table && reply.statusCode === 200 && /\/(rows|changes|paste|import|merge)$/.test(req.routeOptions.url ?? '')) fresh.touch(db)
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>
