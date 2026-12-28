@@ -382,8 +382,10 @@ function Picker({ table, tables, tiles, onToggle, onNewChart, onNewList }: { onN
   const chosen = tables.find((t) => t.name === of) ?? table
   const at = (t: Table, v: View | undefined, list = false) => tiles.findIndex((x) => x.table === t.name && x.view === v?.id && !x.total && (!x.during || list || v?.kind === 'chart') && !!x.list === list)
   const sorted = [table, ...tables.filter((t) => t !== table)]
+  /** 同一頁的其他圖只算今年時，新放進來的也一樣，數字才對得起來。 */
+  const thisYear = (t: Table) => tiles.find((x) => x.table === t.name && x.view && !x.list && x.during?.value === '今年')?.during
   const box = (t: Table, v: View | undefined, list = false) => (
-    <label className="toggle" key={v?.id ?? `:${t.name}`}><input type="checkbox" checked={at(t, v, list) >= 0} onChange={(e) => { const tile = { table: t.name, ...(v && { view: v.id }), ...(list && { list }) }; onToggle(!e.target.checked ? tiles.toSpliced(at(t, v, list), 1) : v?.kind === 'chart' ? withChart(tiles, tile) : [...tiles, tile]) }} />
+    <label className="toggle" key={v?.id ?? `:${t.name}`}><input type="checkbox" checked={at(t, v, list) >= 0} onChange={(e) => { const tile = { table: t.name, ...(v && { view: v.id }), ...(list && { list }), ...(v?.kind === 'chart' && !v.config.chart?.years && thisYear(t) && { during: thisYear(t) }) }; onToggle(!e.target.checked ? tiles.toSpliced(at(t, v, list), 1) : v?.kind === 'chart' ? withChart(tiles, tile) : [...tiles, tile]) }} />
       {v ? `${v.name}${v.kind === 'grid' && !list ? '：總共幾筆' : ''}` : `${t.name}的全部資料`}{v && t !== table && <span className="hint">{t.name}</span>}</label>
   )
   const views = (kind: string) => sorted.flatMap((t) => t.views.filter((v) => v.kind === kind).map((v) => [t, v] as const))

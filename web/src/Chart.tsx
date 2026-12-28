@@ -191,6 +191,8 @@ export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡
     saveSheet(`${table.name} - ${props.name}`, table_[0]!.map((_, i) => (i ? 'number' as const : 'text' as const)), table_)
   }
   const plot = { series, slots: shown, text, onPick: pick, picked: years ? picked?.picks[0]?.key?.slice(5, 7) : picked?.picks[0]?.key, side: years, hasPick: !!picked }
+  // 沒有按日期篩選時寫明是全部時間；報告裡的同一張圖可能只算今年，數字會不同。
+  const days = table.fields.filter((f) => isDated(f)), whenever = !dated && days.length > 0 && !filters.some((f) => days.some((d) => d.name === f.field))
   const box = useRef<HTMLDivElement>(null)
 
   const drawing = current && (cross ? <Cross {...plot} by={by.name} split={chart.split} flip={saved.flip} adds={stackable} part={picked?.picks[1]} measure={measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'} /> : chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />)
@@ -245,7 +247,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡
         {current && (current.total === 0 ? <p className="hint">沒有符合的資料，畫不出圖。</p> : (
           <>
             <div className="chart" ref={box}>
-              <h2>{title}</h2>
+              <h2>{title}{range}{whenever && '（全部時間）'}</h2>
               {compared}
               {legend}
               {drawing}
