@@ -97,8 +97,18 @@ async function settle(db: Db, cat: Catalog, table: Table, found: Understanding, 
     return runPlan(db, cat, target?.labelField ? target : table, { ...emptyPlan(), filters: [target?.labelField ? { ...f, field: target.labelField } : f] }, 20, viewer)
   }
   const spellings = (v: string) => [...new Set([v, v.toUpperCase(), v.toUpperCase().replace(/([A-Z])[\s-]*(\d)/g, '$1-$2'), v.replace(/([\u4e00-\u9fff])(?=[a-z0-9])/gi, '$1 '), v.replace(/\s+/g, ''), v.replace(/(?:公司|客戶|業|類|區|部|級|的)$/, '')])].filter(Boolean)
-  const fix = async (f: AskFilter): Promise<AskFilter> => {
+  const fix = async (f: AskFilter): Promise<AskFilter | null> => {
     const owner = f.link === undefined ? table : cat.table(cat.field(table, f.link).linkTable!)
+    const compared = f.from === undefined && f.to === undefined && !f.than ? cat.field(owner, f.field) : undefined
+    if (compared && f.value && comparesTo(compared, f.op, f.value)) {
+      for (const value of owner.labelField ? spellings(f.value) : []) {
+        const { total, rows } = await runPlan(db, cat, owner, { ...emptyPlan(), filters: [{ field: owner.labelField!, op: 'is', value }] }, 2, viewer)
+        const seen = rows[0]?.values[f.field]
+        if (total === 1 && seen !== null && seen !== undefined) return { ...f, value: String(seen) }
+      }
+      found.unsure.push(`${f.field} ${f.value}`)
+      return null
+    }
     if (f.from !== undefined || f.to !== undefined || f.than || !['contains', 'is', 'oneOf'].includes(f.op) || !['text', 'longtext', 'link', 'links'].includes(cat.field(owner, f.field).kind)) return f
     const names: string[] = []
     for (const part of f.op === 'oneOf' ? f.value!.split('、').map((p) => p.trim()).filter(Boolean) : [f.value!]) {
@@ -119,7 +129,11 @@ async function settle(db: Db, cat: Catalog, table: Table, found: Understanding, 
     return { ...f, value: names.join('、') }
   }
   // 直接改 found 裡的條件，呼叫的人手上是同一份。
-  for (const filters of [found.filters, ...(found.versus?.sides.map((s) => s.filters) ?? [])]) for (const [i, f] of filters.entries()) filters[i] = await fix(f)
+  for (const filters of [found.filters, ...(found.versus?.sides.map((s) => s.filters) ?? [])]) {
+    const fixed: AskFilter[] = []
+    for (const f of filters) { const x = await fix(f); if (x) fixed.push(x) }
+    filters.splice(0, filters.length, ...fixed)
+  }
 }
 
 /** 沒看懂的話和某個勾選欄位有相同的字時，可能是換了說法，例如「掛在牆上」與「可壁掛」。只拿來問，不自己當成條件。 */
@@ -142,6 +156,7 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 - 名稱、人名這類文字用 contains，value 只寫問題裡的名稱本身。說了兩個以上的名稱、任何一個都可以時用 oneOf。
 - 條件是連結對象的欄位時（例如訂單的客戶在哪一區），link 寫連結欄位的名稱，field 寫對方表格的欄位；其他時候不要寫 link。對方的名稱直接用連結欄位本身，不必寫 link。
 - 同一筆的兩個數字互相比較時（例如數量比庫存多），op 用 gt、gte、lt、lte 其中一個，寫 than，不寫 value。兩個欄位的內容是不是一樣也用 than，op 用 is 或 isNot（例如訂單的業務和客戶的業務不同人）。
+- 和某一筆的數字或日期比時（例如「比 VM-225 便宜」），op 用 gt、gte、lt、lte 其中一個，value 直接寫那一筆的名稱（{"field": 價格欄位, "op": "lt", "value": "VM-225"}），數字會自動查出來；也比別的欄位時一個欄位寫一個條件。
 - 同一筆的兩個日期相差幾天時（例如下單到出貨超過 30 天），field 寫較早的日期欄位，to 寫較晚的，op 用 gt、gte、lt、lte 其中一個，value 是天數。
 - 要求可能寫在備註這類文字欄位時，用 contains，value 只寫最短、最關鍵的詞。
 - 問某一筆的狀況時（例如某個型號還有沒有貨），條件只寫它的名稱，讓人看到那一筆的內容，不要把要問的事也當成條件。但「現在是誰借走的」說的是還沒歸還的那筆，要加上這個條件。
@@ -223,6 +238,9 @@ const opsFor = (f: Field) => (f.kind === 'person' ? OPS.person.filter((op) => !o
 
 type Raw = Record<string, unknown>
 const list = (v: unknown) => (Array.isArray(v) ? v : []) as Raw[]
+const comparesTo = (field: Field, op: string, value: string) =>
+  (field.kind === 'number' || field.kind === 'date') && ['gt', 'gte', 'lt', 'lte'].includes(op) && /[a-z\u4e00-\u9fff]/i.test(value) && value.length <= 100
+
 /** 模型可能編出不存在的欄位或選項；不能用的條件一律放進 unsure 讓人看到。 */
 function checkModel(raw: Raw, tables: Table[]): Understanding {
   const unsure = list(raw.unsure).filter((u): u is Raw & string => typeof u === 'string' && !!(u as string).trim()).slice(0, 20) as string[]
@@ -261,6 +279,8 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     const op = field && opsFor(field).find((o) => o === f.op)
     const value = typeof f?.value === 'string' || typeof f?.value === 'number' ? String(f.value) : ''
     if (field && op && (!opNeedsValue(op) || fits(field, op, value))) return [{ field: field.name, op, ...(opNeedsValue(op) && { value }), ...(ownerOf(f.link) !== table && { link: String(f.link) }) }]
+    // 「比 VM-225 便宜」：value 是某一筆的名稱，數字在 settle 用提問者的權限查。
+    if (field && op && comparesTo(field, op, value)) return [{ field: field.name, op, value, ...(ownerOf(f.link) !== table && { link: String(f.link) }) }]
     unsure.push([f?.field, value].filter(Boolean).join(' ') || '一項條件')
     return []
   })

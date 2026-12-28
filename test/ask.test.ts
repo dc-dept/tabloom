@@ -195,6 +195,12 @@ test('模型讀不到資料，名稱寫法不同時換成表格裡有的；找�
   expect(a.other).toBeUndefined()
   reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '型號', op: 'is', value: 'ZZ-1' }] }) }
   expect(await ask('ZZ-1 多大', {}, smart)).toMatchObject({ total: 0, unsure: ['ZZ-1'] })
+  // 和某一筆比：數字由程式查，模型看不到。
+  const compare = (value: string) => { reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '尺寸（吋）', op: 'gt', value }] }) } }
+  compare('demo2701')
+  expect((await ask('比 demo2701 大的', {}, smart)).filters).toEqual([{ field: '尺寸（吋）', op: 'gt', value: '27' }])
+  compare('ZZ-1')
+  expect(await ask('比 ZZ-1 大的', {}, smart)).toMatchObject({ filters: [], unsure: ['尺寸（吋） ZZ-1'] })
 })
 
 test('模型和內建的規則讀得不一樣時，列出另一種讀法', async () => {

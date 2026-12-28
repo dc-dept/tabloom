@@ -1622,6 +1622,11 @@ export function translate(question: string, table: Table, all: Table[]) {
 export async function readQuestion(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
   const found = await readSentence(db, cat, tables, question, clock)
   // 「從借出日到預計歸還日來看，哪一筆借最久」：目前不會比兩個日期差幾天。
+  // 「預算 100 萬最多可以買幾台」「5 台 A 加 2 台 B 要多少」：目前不會這樣算，不能拿別的數字當答案。
+  const budget = /最多(?:可以|能)買幾|\d+\s*[台個]\s*[a-z]{2,}-?\d+[^,，。]*?[加和跟]\s*\d+\s*[台個]/i.exec(question)
+  if (budget && !found.unsure.length) return { ...found, unsure: [budget[0]] }
+  // 「五款印表機各被訂了幾台」：沒有分開算時要說出來。
+  if (found.calc && !found.calc.by && !found.versus && /各(?:自|別)?(?:被|有|是|賣|訂|借|出|多少|幾)/.test(question) && !found.unsure.length) return { ...found, unsure: ['各'] }
   const span = /從[^,，。]{1,6}日到[^,，。]{1,10}日/.exec(question)
   if (span && found.take !== null) return { ...found, unsure: [...found.unsure, span[0]] }
   const cut = question.replace(/[\s,，。?？!！]+$/, '').search(/[,，。!！][^,，。!！]*$/)
@@ -1698,6 +1703,9 @@ async function readWhole(db: Db, cat: Catalog, tables: Table[], question: string
   question = question.replace(/^(?:欸|喂|那個)?\s*(?:我)?(?:現在|人)*(?:在|到)(?:客戶|客人)(?:這邊|那邊|這裡|公司|家)(?:了)?/, '')
   question = question.replace(/(?<!每|哪|這|那)[兩二三四五六七八九十]+類(?=[^,，。]*各)/g, '每一類').replace(/^([^哪列每各最,，]*(?:下單|成交|出貨)的)金額(?=[,，\s]*(?:全部|所有|各種|不分)?狀態(?:都算|不分)?$|$)/, '$1總金額')
     .replace(/(?:要|該)去哪一?[間家]\S*?做/g, '哪裡做')
+  // 「A、B、C 三台哪台最輕」的「三台」只是再說一次有幾個。
+  question = question.replace(/(?<=[a-z0-9]\s*)[兩二三四五六](?:台|款|個|支)(?=(?:裡面?|當中)?哪)/gi, ' ').replace(/[(（]?就是(?:兩個|二者|兩者)都(?:沒有|不要|不用|要|有)[)）]?/g, '')
+    .replace(/[,，]\s*(?=跟(?:那個|這個)?客戶)/g, '').replace(/不是同一個?人/g, '不同人').replace(/(?<!哪|這|那|第)(?:[兩二三四五六七八九十]|每一?)款(?=[^,，。\s]{1,6}各)/g, '每款')
   question = question.replace(/剛好(?:是|有)?\s*(?=\d+\s*[台個件支])/g, '是 ').replace(/(?:有)?上([百千萬])(?=[台個件支元塊])/g, (_, x: string) => `${{ 百: 100, 千: 1000, 萬: 10000 }[x]} 以上`)
     .replace(/(?:的)?(?:比例|比重|占比|佔比)(?:是|有)?(?:多少|幾)(?:趴|\s*[%％])?|(?:的)?幾\s*[%％]/g, '百分之幾').replace(/佔全(?:公司|部門?)(?:的)?/g, '佔全部')
   question = question.replace(/有下單(?=[^,，]{0,3}沒)/g, '已下單')
