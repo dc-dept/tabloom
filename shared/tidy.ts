@@ -708,7 +708,8 @@ function withoutStrays(grid: Grid, notes: Note[]): Grid {
   const drop = columns.map((at, c) => {
     if (!c && letter) return true
     const cells = grid.rows.flatMap((r) => (r[c] ? [clean(r[c]!)] : []))
-    if (!cells.length || cells.every((v) => PAGE.test(v))) return true
+    // 好幾格的 5/4、5/6 是日期，不是第幾頁。
+    if (!cells.length || cells.every((v) => PAGE.test(v)) && !(cells.length > 2 && cells.every((v) => /^\d{1,2}\/\d{1,2}$/.test(v)) && new Set(cells.map((v) => v.split('/')[1])).size > 1)) return true
     // 左右並排的兩份中間隔著的一欄，只有標題或人數剛好寫在那裡。
     if (cells.length === 1 && c > 1 && columns.length === c * 2 + 1 && grid.rows.some((r) => !r[c] && r.every((v, i) => i === c || v && (i > c || compact(v) === compact(r[i + c + 1]!))))) return true
     // 最左邊隔了一欄：「填寫說明」和底下的幾句話。
@@ -1754,7 +1755,7 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
 
 // ---- 每一欄的內容 ----
 
-const UNNAMED = /^(欄位 \d+)?$/
+export const UNNAMED = /^(欄位 \d+)?$/
 const REAL_ZERO = /手機|門號|電話|聯絡|mobile|cell|phone|tel/i
 /** Excel 把 0912345678 當成數字，開頭的 0 就不見了。 */
 export function restoreZeros(name: string, cells: string[]) {

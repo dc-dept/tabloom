@@ -2,7 +2,7 @@
 import { CODE_NAME, guessKind, normalizeCell, parseCsv } from './csv.ts'
 import { toGrid } from './book.ts'
 import { readText } from './plain.ts'
-import { tidy, tidyValues, type Note, type TidyOptions } from './tidy.ts'
+import { FIELD, labelLike, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
 /** 讀出一列一列的內容；headed 是確定第一列就是欄位名稱，text 是看不出格子的一段文字。 */
@@ -22,7 +22,12 @@ export function readPasted(text: string, options: TidyOptions = {}): Pasted {
     const first = grid.rows[0]?.filter((c) => c.trim()) ?? []
     const title = grid.rows.length > 2 && grid.rows[0]!.length > 1 && first.length === 1 && isTitle(first[0]!.trim()) && !found.header.includes(first[0]!.trim()) && found.head !== 0 ? first[0]!.trim() : undefined
     if (found.sure && found.head !== null) return { rows: [found.header, ...body], headed: true, notes: told, title }
-    return { rows: found.head === null ? body : [found.header, ...body], notes: told, title }
+    // 組名自成一欄時，其他欄位也要有名稱。
+    if (found.head === null && found.header.some((h) => h && !UNNAMED.test(h))) return { rows: [found.header.map((h, i) => (UNNAMED.test(h) ? `欄位 ${i + 1}` : h)), ...body], headed: true, notes: told, title }
+    if (found.head === null) return { rows: body, notes: told, title }
+    const whole = [found.header, ...body]
+    // 第一列也是資料時，手機掉了的 0 等，要當成沒有欄位名稱再看一次。
+    return { rows: looksHeaded(whole, [], false) ? whole : tidyValues({ header: found.header.map(() => ''), rows: [found.header, ...found.rows] }).rows, notes: told, title }
   }
   if (!text.trim()) return null
   if (text.includes('\t')) return rows(parseCsv(text, '\t'))
@@ -32,14 +37,16 @@ export function readPasted(text: string, options: TidyOptions = {}): Pasted {
   if (even && text.includes('"')) return rows(csv)
   const plain = options.keep?.includes('split') ? null : readText(text)
   if (plain) {
-    const read = plain.headed ? rows(plain.rows, 0) : rows(plain.rows)
+    const read = plain.headed === undefined ? rows(plain.rows) : rows(plain.rows, plain.headed ? 0 : null)
     if (!read || !('rows' in read) || !read.rows.length || !read.rows[0]!.length) return { text: true }
     const notes = [...plain.notes, ...read.notes ?? []]
     return { ...read, notes: notes.length ? notes : undefined, ...plain.title && { title: plain.title } }
   }
   if (even && !options.keep?.includes('split')) return rows(csv)
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-  if (lines.length > 1 && lines.every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.map((l) => [l]), ...options.keep?.includes('split') && { notes: [] } }
+  // 一段一段的短句是文章，不是清單。
+  const verses = /\S[^\n]*\n\S[^\n]*\n\s*\n\s*\S/.test(text.replaceAll('\r', ''))
+  if (lines.length > 1 && !verses && lines.every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.map((l) => [l]), ...options.keep?.includes('split') && { notes: [] } }
   return { text: true }
 }
 
@@ -157,8 +164,9 @@ export function looksHeaded(rows: string[][], tables: Table[], seen: boolean) {
   const known = filled.filter((h) => tables.some((t) => t.fields.some((f) => sameName(h, f.name, t) >= 2))).length
   if (known >= filled.length / 2) return true
   if (seen || filled.length < first.length || guessKind(filled) !== 'text' || filled.some((c) => /\d{3}|@/.test(c))) return false
+  if (filled.length > 1 && filled.every(labelLike) && filled.filter((h) => FIELD.test(h)).length * 2 > filled.length) return true
   // 第一列和下面一樣是數字、日期，或同樣的內容下面又出現，就是一筆資料。
-  if (first.some((h, i) => { const below = rest.map((r) => r[i]!).filter(Boolean); return h && below.length > 0 && (below.includes(h) || guessKind([h]) !== 'text' && guessKind([h]) === guessKind(below)) })) return false
+  if (first.some((h, i) => { const below = rest.map((r) => r[i]!).filter(Boolean); return h && below.length > 0 && (below.includes(h) || guessKind([h]) !== 'text' && guessKind([h]) === guessKind(below) || /\d/.test(h) && below.every((v) => /\d/.test(v))) })) return false
   // 下面整欄是數字或日期，或同樣的內容一再出現，第一列卻不同。
   return first.some((h, i) => {
     const below = rest.map((r) => r[i]!).filter(Boolean)
