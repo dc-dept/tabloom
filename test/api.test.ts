@@ -718,6 +718,12 @@ test('把一張表對某位同事完全藏起來，連直接連線也看不到',
   expect(await seen()).toEqual([['同仁', 'id', '名稱']])
   expect(await readable()).toEqual(['同仁'])
   expect((await send('POST', url('tables', '薪資', 'query'), all, gil)).status).toBe(404)
+  // 下載也一樣，指名要看不到的欄位也拿不到。
+  const download = (name: string, fields: string[]) => app.inject({ method: 'POST', url: url('tables', name, 'export'), headers: { host: 'localhost:3000', cookie: gil },
+    payload: { match: 'all', filters: [], sorts: [], search: '', fields, timeZone: 'UTC' } })
+  expect((await download('薪資', ['名稱'])).statusCode).toBe(404)
+  expect((await download('同仁', ['名稱'])).body).toContain('Amy')
+  for (const name of ['薪等', '曾任', '級別']) expect((await download('同仁', ['名稱', name])).statusCode).toBe(404)
   expect((await limit('同仁', { filters: [{ field: '薪等', op: 'contains', value: 'P' }] })).body.error).toContain('對方看不到的表')
 
   // 對方仍然可以修改同仁，看不到的欄位不受影響，紀錄裡也沒有。

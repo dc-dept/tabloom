@@ -53,7 +53,7 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
         {table && table.can.alter && (
           <>
             <label className="toggle"><input type="checkbox" checked={!!limit.hidden} onChange={(e) => setDraft(e.target.checked ? HIDDEN : saved?.hidden ? NONE : null)} />完全不給看這張表</label>
-            {limit.hidden ? <p className="notice" role="status">對方不會看到「{name}」，其他表格裡連到它的欄位也不會出現。用其他工具也讀不到。</p> : <>
+            {limit.hidden ? <p className="notice" role="status">對方不會看到「{name}」，其他表格裡連到它的欄位也不會出現。用其他工具連線也讀不到它的內容，最多只看得到連結的編號。</p> : <>
             <Filters text="現在看得到全部。只想開放一部分的話，依哪個欄位決定？" fields={fields} value={limit} who={member.email} onChange={setDraft} />
             {typeof count === 'string' ? <p className="error" role="alert">{count}</p>
               : count && <p className="notice" role="status">對方看得到 <strong>{count.visible.toLocaleString()} 筆</strong>，全部有 {count.total.toLocaleString()} 筆。</p>}
