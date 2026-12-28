@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
+import { canSpread, nextColumns } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
 import { track } from './track.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
@@ -72,6 +73,11 @@ interface Props {
   /** 從另一張表挑的欄位改回自己打字；不能調整欄位時是 null。 */
   onRelease: ((field: Field) => void) | null
   onSplit: ((field: Field) => void) | null
+  /** 和別的欄位一起改成一格存一筆；不能調整時是 null。 */
+  onSpread: ((field: Field) => void) | null
+  /** 攤開的欄位再加一欄；next 是接下來的那個月，看不出來時沒有。 */
+  onNextCell: ((field: Field, next?: { name: string; at: string }) => void) | null
+  onUnspread: ((field: Field) => void) | null
 }
 
 type Pos = { r: number; c: number }
@@ -86,7 +92,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
+export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -145,6 +151,9 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     const added = was.table === table.name && fields.length > was.names.length ? fields.filter((f) => !was.names.includes(f.name)).at(-1) : undefined
     const head = added && grid.current?.querySelector<HTMLElement>(`th[data-field="${CSS.escape(added.name)}"]`)
     if (!head) return
+    // 加了下個月，最想看的是旁邊的合計有沒有跟著變，一起捲進來。
+    const after = added.cell && fields[fields.indexOf(added) + 1]
+    if (after) grid.current!.querySelector(`th[data-field="${CSS.escape(after.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     head.setAttribute('data-pointed', '')
     setTimeout(() => head.removeAttribute('data-pointed'), 4000)
@@ -553,6 +562,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
         return (
           <RowMenu x={headMenu.x} y={headMenu.y} onClose={closeMenu}>
             {f.note && <p className="hint note">{f.note}</p>}
+            {onNextCell && f.cell && (() => { const next = nextColumns(table, f.cell.table).find((n) => n.value === f.cell!.value); return item(next ? `加上「${next.name}」` : '再加一欄', () => onNextCell(f, next)) })()}
             {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
@@ -567,7 +577,9 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}
             {onRelease && (f.kind === 'link' || f.kind === 'links') && !f.readonly && !f.lookup && !f.primaryKey && item('改回自己打字', onRelease)}
-            {onSplit && canSplitBy(f) && item('內容一直重複，拆成另一張表', onSplit)}
+            {onUnspread && f.cell && item('改回原本的樣子', onUnspread)}
+            {onSpread && canSpread(f) && f.kind === 'number' && item('和別的欄位一起，改成一格存一筆', onSpread)}
+            {onSplit && canSplitBy(f) && item('同樣的內容只記一次（另開一張表）', onSplit)}
           </RowMenu>
         )
       })(headMenu)}

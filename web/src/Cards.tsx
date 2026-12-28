@@ -6,7 +6,7 @@ import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { Found } from './ui.tsx'
 
-/** 一張卡片最多先列出幾項；搜尋找到的一定列出來。 */
+/** 一張卡片最多先列出幾項；搜尋找到的與電話一定列出來。 */
 const SHOWN = 5
 
 interface Props {
@@ -38,7 +38,8 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, c
   const card = (row: Row, i: number) => {
     const painted = paintRow(row)
     const filled = fields.filter((f) => f !== title && row.values[f.name] !== false && display(f, row))
-    const shown = filled.filter((f, n) => n < SHOWN || found(display(f, row)))
+    // 在手機上多半是要打電話，所以能撥的一定列出來。
+    const shown = filled.filter((f, n) => n < SHOWN || found(display(f, row)) || linkOf(f, row.values[f.name])?.startsWith('tel:'))
     // 內容都很短時排成一行，一個畫面多看幾筆。
     const brief = shown.length <= 4 && shown.every((f) => f.name.length + display(f, row).length <= 14)
     // 照安全存量看得出不夠的，不用自己比。

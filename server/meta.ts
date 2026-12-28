@@ -1,4 +1,4 @@
-import { emptyConfig, type Arrangement, type Ask, type FieldKind, type Filter, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type Ask, type FieldKind, type Filter, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, type Cell } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
@@ -112,12 +112,13 @@ export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next
 }
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
-export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'longtext' | 'select' | 'multi' | 'person'
+export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'cell' | 'longtext' | 'select' | 'multi' | 'person'
 
-export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup' | 'rollup' | 'links'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup } | { kind: 'rollup'; options: Rollup }
+export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup' | 'rollup' | 'links' | 'cell'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup } | { kind: 'rollup'; options: Rollup }
   /** via 是存放配對的表格。 */
   /** was 是原本只能挑一筆時那一欄的編號。 */
   | { kind: 'links'; options: { via: string; was?: number } }
+  | { kind: 'cell'; options: Cell }
 
 /**
  * 某個資料庫在 tabloom 裡的額外設定：欄位的顯示方式與檢視。
@@ -164,8 +165,8 @@ export class Meta {
   }
 
   async limitsOf(user: string) {
-    const { rows } = await this.#db.query<{ name: string; filters: RowLimit['filters'] }>(
-      `select table_name as name, config -> 'filters' as filters from tabloom.limits where database_id = $1 and user_id = $2`, [this.#database, user])
+    const { rows } = await this.#db.query<{ name: string; filters: RowLimit['filters']; hidden: boolean }>(
+      `select table_name as name, config -> 'filters' as filters, coalesce(config ->> 'hidden' = 'true', false) as hidden from tabloom.limits where database_id = $1 and user_id = $2`, [this.#database, user])
     return rows
   }
 
@@ -272,6 +273,16 @@ export class Meta {
     await this.#db.query(`insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, $4, $5)
                           on conflict (database_id, table_name, field_name) do update set kind = excluded.kind, options = excluded.options`,
       [this.#database, table, field, saved.kind, JSON.stringify(saved.options)])
+  }
+
+  /** 明細表或它的欄位改名後，攤開的欄位要找得到新的名稱。 */
+  async renameCells(change: (cell: Cell) => Cell) {
+    for (const [table, fields] of await this.fields()) {
+      for (const [name, f] of fields) {
+        const next = f.kind === 'cell' && change(f.options)
+        if (next && next !== f.options) await this.saveComputed(table, name, { kind: 'cell', options: next })
+      }
+    }
   }
 
   async forgetTable(table: string) {

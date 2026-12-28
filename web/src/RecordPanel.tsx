@@ -7,6 +7,7 @@ import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
 import { isInOut, stockOf } from './names.ts'
 import { linkTo } from './place.ts'
+import { PinButton } from './Shelf.tsx'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -138,6 +139,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   // 還沒儲存時另外開一頁，免得填到一半的內容不見。
   const jump = dirty ? { target: '_blank', rel: 'noopener noreferrer' } : {}
 
+  const related = backlinks.filter((b) => b.total > 0).length
+  const scrollTo = (i: number) => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })
+
   const source = adding && tables.find((t) => t.name === adding.table)
   if (row?.id && source) {
     return (
@@ -164,8 +168,11 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           {OPS[table.fields.find((f) => f.name === table.primaryKey)!.kind].includes('is') && (
             <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
           )}
+          <PinButton db={db} table={table.name} row={row.id} />
           <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
-          {backlinks.map((b, i) => <button className="link" key={`${b.table}/${b.field}`} onClick={() => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })}>↓ {b.table}（{b.total}）</button>)}
+          {related > 3 // 連到它的表很多時只留一個入口，免得把這一筆的內容擠到下面。
+            ? <button className="link" onClick={() => scrollTo(backlinks.findIndex((b) => b.total > 0))}>↓ 相關的紀錄（{backlinks.reduce((n, b) => n + b.total, 0).toLocaleString()}）</button>
+            : backlinks.map((b, i) => (b.total > 0 || backlinks.length <= 3) && <button className="link" key={`${b.table}/${b.field}`} onClick={() => scrollTo(i)}>↓ {b.table}（{b.total}）</button>)}
         </p>
       )}
       {kept && typed.length > 0 && (
@@ -189,7 +196,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             <div className="record-field" key={f.name}>
               <label htmlFor={id}>
                 <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>{f.name}
-                {(f.formula || isBorrowed(f)) && <span className="hint">{fieldText(f)}</span>}
+                {(f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
               </label>

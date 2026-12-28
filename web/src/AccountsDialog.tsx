@@ -128,6 +128,7 @@ export function AccountsDialog({ database, tables, onClose }: { database: Databa
 function TablePicker({ legend, tables, picked, onChange }: { legend: string; tables: Table[]; picked: string[]; onChange: (picked: string[]) => void }) {
   // 連到沒有選的表格時，那個欄位不會出現，要先說。
   const missing = tables.filter((t) => picked.includes(t.name)).flatMap((t) => t.fields.filter((f) => f.linkTable && !f.lookup && !picked.includes(f.linkTable)).map((f) => ({ table: t.name, field: f.name, to: f.linkTable! })))
+  const hiddenDetails = [...new Set(tables.filter((t) => picked.includes(t.name)).flatMap((t) => t.fields.flatMap((f) => f.cell?.table ?? [])))].filter((d) => !picked.includes(d))
   return (
     <fieldset className="audience">
       <legend>{legend}</legend>
@@ -137,6 +138,7 @@ function TablePicker({ legend, tables, picked, onChange }: { legend: string; tab
             <span className="ellipsis">{t.name}</span></label>
         ))}
       </div>
+      {hiddenDetails.length > 0 && <p className="notice">{hiddenDetails.map((d) => `「${d}」`).join('、')}存的是寬表的每一格，那幾欄的內容也會一起開放；裡面另外加的欄位不會。</p>}
       {missing.length > 0 && <p className="notice">{missing.map((m) => `「${m.table}」的「${m.field}」`).join('、')}要一起勾選{[...new Set(missing.map((m) => `「${m.to}」`))].join('、')}才看得到。</p>}
       {picked.length > 0 && <p className="hint">拿到金鑰的程式看得到這{picked.length > 1 ? `${picked.length} 張` : '張'}表的全部內容，包含你對某些同事藏起來的。之後新增的表格不會自動開放。</p>}
     </fieldset>

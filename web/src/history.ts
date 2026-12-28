@@ -24,6 +24,12 @@ export function recordFor(db: string, table: string, undo: Change | null) {
   push(s.undo, undo)
 }
 
+/** 已經在別的畫面改回去的那一步，不必再留著。 */
+export function forgetChange(db: string, table: string, undo: Change) {
+  const s = stacksOf(db, table)
+  s.undo = s.undo.filter((c) => c !== undo)
+}
+
 /** 結構大改之後，之前的修改接不回來，照著復原反而會寫錯。 */
 export const forgetFor = (db: string, table: string) => { stacks.delete(JSON.stringify([db, table])) }
 
