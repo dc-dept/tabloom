@@ -7,7 +7,7 @@ const OP_LABEL: Record<FormulaOp, string> = { '+': '＋ 加上', '-': '－ 減�
 const opText = (op: FormulaOp, kind: FieldKind) => (kind === 'datetime' ? '到什麼時候，相差幾小時' : kind === 'date' && op !== 'to' ? `${OP_LABEL[op]}天數` : OP_LABEL[op])
 
 /** 可以拿來計算的欄位；算出來的欄位不能再拿來算。 */
-export const usable = (table: Table) => table.fields.filter((f) => formulaOps(f.kind).length > 0 && !f.formula && !(f.primaryKey && f.readonly))
+export const usable = (table: Table) => table.fields.filter((f) => formulaOps(f.kind).length > 0 && !f.formula && !f.lookup && !(f.primaryKey && f.readonly))
 
 /** 最可能想算的：兩個數字相乘，或兩個日期相差幾天。 */
 export function guessFormula(fields: Field[]): Formula {

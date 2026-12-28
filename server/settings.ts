@@ -57,7 +57,7 @@ export async function ensureSettings(db: Db) {
       name text not null,
       config jsonb not null
     );
-    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula'));
+    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup'));
     -- 公司帳號的身分。登入服務保證 subject 不會改變，email 則可能換人使用。
     alter table tabloom.users add column if not exists oidc_issuer text, add column if not exists oidc_subject text;
     create unique index if not exists users_oidc on tabloom.users (oidc_issuer, oidc_subject);

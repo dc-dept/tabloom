@@ -434,6 +434,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return { name: await schemaOps.changeField(tx, cat, table, cat.field(table, req.params.field), req.body) }
     }))
 
+  app.put<{ Params: FieldParams; Body: { fields: string[] } }>('/api/databases/:db/tables/:table/fields/:field/lookups', { schema: { body: object({ fields: list(name, 50) }, ['fields']) } },
+    (req) => change(req, async (_tx, cat) => {
+      const table = cat.table(req.params.table)
+      if (!table.can.alter) throw new UserError('只有建立這張表的人可以調整欄位。', 403)
+      await schemaOps.setLookups(cat, table, cat.field(table, req.params.field), req.body.fields)
+      return {}
+    }))
+
   app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field',
     (req) => change(req, async (tx, cat) => {
       const table = cat.table(req.params.table)

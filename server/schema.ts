@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { CONVERTIBLE, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../shared/types.ts'
+import { canLookUp, CONVERTIBLE, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -27,6 +27,48 @@ function checkOptions(raw: string[]) {
   if (new Set(options).size !== options.length) throw new UserError('選項名稱不能重複。')
   if (options.length > MAX_OPTIONS) throw new UserError(`選項最多 ${MAX_OPTIONS} 個。`)
   return options
+}
+
+/** 帶出來的欄位不在資料庫裡，所以同名時 PostgreSQL 不會擋。 */
+export function checkFree(table: Table, name: string) {
+  if (table.fields.some((f) => f.name === name)) throw new UserError(`這張表已經有「${name}」這個欄位。`, 409)
+}
+
+export async function renameField(db: Db, cat: Catalog, table: Table, field: Field, name: string) {
+  checkFree(table, name)
+  await db.query(`alter table ${cat.ref(table)} rename column ${quote(field.name)} to ${quote(name)}`)
+  await cat.meta.saveField(table.name, field.name, 'text')
+  await cat.meta.rewriteViews(table.name, field.name, name)
+  for (const { table: source, field: shown } of lookupsOf(cat, table, field)) {
+    await cat.meta.saveComputed(source.name, shown.name, { kind: 'lookup', options: { ...shown.lookup!, field: name } })
+  }
+}
+
+/** 從別張表帶出這個欄位的地方。 */
+const lookupsOf = (cat: Catalog, table: Table, field: Field) => cat.incomingLinks(table.name).flatMap(({ table: source, field: link }) =>
+  source.fields.filter((f) => f.lookup?.link === link.name && f.lookup.field === field.name).map((f) => ({ table: source, field: f })))
+
+async function forgetLookup(cat: Catalog, table: Table, field: Field) {
+  await cat.meta.saveField(table.name, field.name, 'text')
+  await cat.meta.rewriteViews(table.name, field.name, null)
+}
+
+/** 選擇要從連結對象帶出哪些欄位；沒選的就移除。 */
+export async function setLookups(cat: Catalog, table: Table, link: Field, fields: string[]) {
+  if (link.kind !== 'link') throw new UserError(`「${link.name}」不是連結欄位。`)
+  const target = cat.table(link.linkTable!)
+  const shown = table.fields.filter((f) => f.lookup?.link === link.name)
+  for (const f of shown) if (!fields.includes(f.lookup!.field)) await forgetLookup(cat, table, f)
+  const taken = new Set(table.fields.filter((f) => !shown.includes(f) || fields.includes(f.lookup!.field)).map((f) => f.name))
+  for (const field of new Set(fields)) {
+    if (shown.some((f) => f.lookup!.field === field)) continue
+    if (!canLookUp(cat.field(target, field))) throw new UserError(`「${field}」不能帶出來。`)
+    // 名稱已經有人用時，加上是從哪個連結來的。
+    let name = [field, `${link.name}的${field}`].find((n) => !taken.has(n) && Buffer.byteLength(n) <= 63)
+    for (let i = 2; !name; i++) if (!taken.has(`${link.name.slice(0, 15)} ${i}`)) name = `${link.name.slice(0, 15)} ${i}`
+    taken.add(name)
+    await cat.meta.saveComputed(table.name, name, { kind: 'lookup', options: { link: link.name, field } })
+  }
 }
 
 /** starter 表示附上一個「名稱」欄位，讓新表格可以馬上填寫。 */
@@ -63,6 +105,7 @@ export interface NewField { name: string; kind: EditableKind; options?: string[]
 
 export async function addField(db: Db, cat: Catalog, table: Table, spec: NewField) {
   const name = checkName(spec.name, '欄位')
+  checkFree(table, name)
   if (spec.kind === 'link') {
     const target = cat.table(spec.linkTable ?? '')
     if (!target.primaryKey) throw new UserError(`「${target.name}」沒有單一欄位的主鍵，不能建立連結。`)
@@ -80,11 +123,14 @@ export async function addField(db: Db, cat: Catalog, table: Table, spec: NewFiel
 
 export async function dropField(db: Db, cat: Catalog, table: Table, field: Field) {
   if (field.primaryKey) throw new UserError('主鍵用來辨識每一筆資料，不能刪除。')
+  if (field.lookup) return forgetLookup(cat, table, field)
   checkUnused(table, field.name)
   await checkUnlimited(cat, table, field.name)
   await db.query(`alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
   await cat.meta.saveField(table.name, field.name, 'text')
   await cat.meta.rewriteViews(table.name, field.name, null)
+  for (const f of table.fields.filter((f) => f.lookup?.link === field.name)) await forgetLookup(cat, table, f)
+  for (const l of lookupsOf(cat, table, field)) await forgetLookup(cat, l.table, l.field)
 }
 
 function checkConversion(table: Table, field: Field, to: FieldKind) {
@@ -125,6 +171,7 @@ export interface FieldChange {
 
 export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table, field: Field, change: FieldChange) {
   if (field.formula) throw new UserError('這個欄位是算出來的，請改它的算式。')
+  if (field.lookup) throw new UserError('這個欄位是從別張表帶出來的，請到那張表修改。')
   const col = quote(field.name)
   const ref = cat.ref(table)
   const kind = change.kind ?? field.kind
@@ -184,9 +231,7 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
   let name = field.name
   if (change.name !== undefined && change.name.trim() !== field.name) {
     name = checkName(change.name, '欄位')
-    await db.query(`alter table ${ref} rename column ${col} to ${quote(name)}`)
-    await cat.meta.saveField(table.name, field.name, 'text')
-    await cat.meta.rewriteViews(table.name, field.name, name)
+    await renameField(db, cat, table, field, name)
   }
   if (!field.fixedOptions) await cat.meta.saveField(table.name, name, kind, kind === 'person' ? [] : options)
   if (kind !== field.kind) await cat.meta.dropFilters(table.name, name)

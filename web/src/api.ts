@@ -101,6 +101,7 @@ export const databaseApi = (db: string) => {
 
     addField: (table: string, field: NewField) =>
       request<{ name: string }>('POST', at('tables', table, 'fields'), field),
+    setLookups: (table: string, link: string, fields: string[]) => request('PUT', at('tables', table, 'fields', link, 'lookups'), { fields }),
     previewFormula: (table: string, formula: Formula) => request<FormulaSample[]>('POST', at('tables', table, 'formulas', 'preview'), formula),
     saveFormula: (table: string, name: string, formula: Formula, was?: string) => request<{ name: string }>('PUT', at('tables', table, 'formulas'), { name, was, formula }),
     changeField: (table: string, field: string, patch: FieldPatch) =>

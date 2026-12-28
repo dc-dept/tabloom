@@ -57,7 +57,8 @@ export function RecordPanel({ table, row, preset, presetLabels, onClose, onSave,
           return (
             <div className="record-field" key={f.name}>
               <label htmlFor={id}>
-                <span className="kind" data-kind={f.kind} aria-hidden>{f.formula ? '＝' : KIND_ICON[f.kind]}</span>{f.name}
+                <span className="kind" data-kind={f.kind} aria-hidden>{f.formula ? '＝' : f.lookup ? '↗' : KIND_ICON[f.kind]}</span>{f.name}
+                {f.lookup && <span className="hint">從「{f.lookup.link}」帶出來</span>}
                 {f.formula && <span className="hint">＝ {formulaText(f.formula)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}

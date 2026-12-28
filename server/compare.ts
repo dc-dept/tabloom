@@ -23,11 +23,11 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
 
   const found = new Map<string, Map<string, Set<string>>>()
   for (const table of cat.tables) {
-    const fields = table.fields.filter((f) => !['checkbox', 'longtext', 'other', 'multi'].includes(f.kind))
+    const fields = table.fields.filter((f) => !f.lookup && !['checkbox', 'longtext', 'other', 'multi'].includes(f.kind))
     if (!fields.length) continue
     const { rows: hits } = await db.query<{ n: number; v: string }>(
       `select distinct u.n, u.v from (select * from ${cat.ref(table)} ${table.primaryKey ? `order by ${quote(table.primaryKey)} desc` : ''} limit ${SAMPLE}) r
-        cross join lateral (values ${fields.map((f, n) => `(${n}, lower(btrim(${textExpr(cat, f)})))`).join(', ')}) u(n, v) where u.v = any($1::text[])`, [values])
+        cross join lateral (values ${fields.map((f, n) => `(${n}, lower(btrim(${textExpr(cat, table, f)})))`).join(', ')}) u(n, v) where u.v = any($1::text[])`, [values])
     const byField = new Map<string, Set<string>>(fields.map((f) => [f.name, new Set()]))
     for (const h of hits) byField.get(fields[h.n]!.name)!.add(h.v)
     found.set(table.name, byField)

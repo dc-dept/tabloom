@@ -265,6 +265,15 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.cell(1, 1)); await p.type('12'); await p.press('Enter')
     await p.page.getByRole('gridcell', { name: '5,400' }).waitFor()
   },
+  async 帶出設備資訊(p) {
+    await p.click(p.page.locator('.sidebar').getByText('借用紀錄', { exact: true }))
+    await p.click(p.page.getByRole('columnheader', { name: '設備' }).getByRole('button'))
+    await p.click(p.page.locator('dialog').getByLabel('存放地點')); await p.click(p.page.locator('dialog').getByLabel('保管人'))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-lookup.png` })
+    await p.click('儲存')
+    await p.page.getByRole('gridcell', { name: '資訊室' }).waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-lookup2.png` })
+  },
   async 查窗口(p) {
     await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
     await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()

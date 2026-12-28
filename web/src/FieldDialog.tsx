@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { canBeUnique, CONVERTIBLE, ruleFields, formulaKind, ruleText, type Formula, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
+import { canBeUnique, canLookUp, CONVERTIBLE, ruleFields, formulaKind, ruleText, type Formula, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
@@ -29,6 +29,10 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
   const linkable = tables.filter((t) => t.primaryKey)
   const [linkTable, setLinkTable] = useState(field?.linkTable ?? linkable[0]?.name ?? '')
+  const [shown, setShown] = useState<string[]>(() => table.fields.flatMap((f) => (field && f.lookup?.link === field.name ? [f.lookup.field] : [])))
+  const target = kind === 'link' ? tables.find((t) => t.name === linkTable) : undefined
+  // 連結本身已經顯示對方的名稱。
+  const showable = target?.fields.filter((f) => canLookUp(f) && f.name !== target.labelField) ?? []
   const [preview, setPreview] = useState<ConvertPreview | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState('')
@@ -53,20 +57,22 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
     if (field && next !== 'formula' && next !== field.kind) api.previewConversion(table.name, field.name, next).then(setPreview, (e: Error) => setError(e.message))
   }
 
-  const submit = () => run(() => {
+  const submit = () => run(async () => {
     if (kind === 'formula') return api.saveFormula(table.name, name, formula!, field?.name)
     if (!field) {
-      return api.addField(table.name, {
+      await api.addField(table.name, {
         name, kind: kind as EditableKind,
         ...((kind === 'select' || kind === 'multi') && { options: options.map((o) => o.name) }),
         ...(kind === 'link' && { linkTable }),
       })
+      return kind === 'link' && shown.length ? api.setLookups(table.name, name.trim(), shown) : undefined
     }
-    return api.changeField(table.name, field.name, {
+    const saved = await api.changeField(table.name, field.name, {
       name,
       ...(converting && { kind: kind as EditableKind, acceptLoss: preview!.failing }),
       ...(showOptions && { options }),
     })
+    return kind === 'link' ? api.setLookups(table.name, saved.name, shown) : undefined
   })
 
   if (deleting) {
@@ -95,10 +101,21 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         {kind === 'formula' && formula && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
         {kind === 'link' && (
           <label>從哪張表挑選
-            <select value={linkTable} disabled={!!field} onChange={(e) => setLinkTable(e.target.value)}>
+            <select value={linkTable} disabled={!!field} onChange={(e) => { setLinkTable(e.target.value); setShown([]) }}>
               {linkable.map((t) => <option key={t.name}>{t.name}</option>)}
             </select>
           </label>
+        )}
+        {showable.length > 0 && (
+          <fieldset className="show-fields">
+            <legend>同時顯示「{linkTable}」的哪些內容</legend>
+            {showable.map((f) => (
+              <label className="toggle" key={f.name}>
+                <input type="checkbox" checked={shown.includes(f.name)} onChange={(e) => setShown(e.target.checked ? [...shown, f.name] : shown.filter((n) => n !== f.name))} />{f.name}
+              </label>
+            ))}
+            <p className="hint">選好對象後會自動帶出來。內容仍然在「{linkTable}」，要修改請到那張表。</p>
+          </fieldset>
         )}
         {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
         {showOptions && <OptionsEditor options={options} onChange={setOptions} />}

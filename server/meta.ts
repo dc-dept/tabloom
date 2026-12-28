@@ -1,4 +1,4 @@
-import { emptyConfig, type Arrangement, type FieldKind, type Formula, type RowLimit, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Lookup, type RowLimit, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
@@ -6,9 +6,9 @@ const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig 
   ({ ...c, filters, ...(filters.length < c.filters.length && { remind: undefined }) })
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
-export type SavedKind = 'formula' | 'longtext' | 'select' | 'multi' | 'person'
+export type SavedKind = 'formula' | 'lookup' | 'longtext' | 'select' | 'multi' | 'person'
 
-export type SavedField = { kind: Exclude<SavedKind, 'formula'>; options: string[] } | { kind: 'formula'; options: Formula }
+export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup }
 
 /**
  * 某個資料庫在 tabloom 裡的額外設定：欄位的顯示方式與檢視。
@@ -79,10 +79,10 @@ export class Meta {
     }
   }
 
-  async saveFormula(table: string, field: string, formula: Formula) {
+  async saveComputed(table: string, field: string, saved: Exclude<SavedField, { options: string[] }>) {
     await this.saveField(table, field, 'text')
-    await this.#db.query(`insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, 'formula', $4)`,
-      [this.#database, table, field, JSON.stringify(formula)])
+    await this.#db.query(`insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, $4, $5)`,
+      [this.#database, table, field, saved.kind, JSON.stringify(saved.options)])
   }
 
   async forgetTable(table: string) {
@@ -119,9 +119,10 @@ export class Meta {
     }))
     // 算式用到的欄位要先改掉算式才能刪除，所以這裡只會是改名。
     for (const [field, saved] of to === null ? [] : (await this.fields()).get(table) ?? []) {
+      if (saved.kind === 'lookup' && saved.options.link === from) await this.saveComputed(table, field, { kind: 'lookup', options: { ...saved.options, link: to! } })
       if (saved.kind !== 'formula') continue
       const { first, steps } = saved.options
-      await this.saveFormula(table, field, { first: first === from ? to! : first, steps: steps.map((s) => (s.field === from ? { ...s, field: to! } : s)) })
+      await this.saveComputed(table, field, { kind: 'formula', options: { first: first === from ? to! : first, steps: steps.map((s) => (s.field === from ? { ...s, field: to! } : s)) } })
     }
     // 用到這個欄位的限制要先移除才能刪除欄位，所以這裡只會是改名。
     for (const { user, limit } of to === null ? [] : await this.limits(table)) await this.saveLimit(table, user, { ...limit, filters: swap(limit.filters) })

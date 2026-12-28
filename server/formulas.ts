@@ -5,7 +5,7 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnlimited } from './limits.ts'
 import { getRow } from './rows.ts'
-import { checkName } from './schema.ts'
+import { checkFree, checkName, renameField } from './schema.ts'
 
 // 自動計算是 PostgreSQL 的產生欄位（generated column），其他程式讀到的也是算好的結果。
 
@@ -62,6 +62,7 @@ export async function saveFormula(tx: pg.PoolClient, cat: Catalog, table: Table,
   const ref = cat.ref(table)
   const generated = `generated always as (${toSql(cat, table, formula)}) stored`
   if (!field) {
+    checkFree(table, name)
     await tx.query(`alter table ${ref} add column ${quote(name)} ${TYPE[kind]} ${generated}`)
   } else {
     if (!field.formula) throw new UserError(`「${field.name}」不是自動計算的欄位。`)
@@ -72,12 +73,10 @@ export async function saveFormula(tx: pg.PoolClient, cat: Catalog, table: Table,
       if (field.kind !== kind) await cat.meta.dropFilters(table.name, field.name)
     }
     if (name !== field.name) {
-      await tx.query(`alter table ${ref} rename column ${quote(field.name)} to ${quote(name)}`)
-      await cat.meta.saveField(table.name, field.name, 'text')
-      await cat.meta.rewriteViews(table.name, field.name, name)
+      await renameField(tx, cat, table, field, name)
     }
   }
-  await cat.meta.saveFormula(table.name, name, formula)
+  await cat.meta.saveComputed(table.name, name, { kind: 'formula', options: formula })
   return name
 }
 

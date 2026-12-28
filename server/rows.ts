@@ -20,9 +20,18 @@ export function labelOf(target: Table, alias: string) {
   return `${alias}.${quote(target.labelField ?? target.primaryKey!)}::text`
 }
 
+/** 欄位的內容；帶出來的欄位現查對方的資料，所以看不看得到由對方表格的權限決定。 */
+function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
+  if (!f.lookup) return `${row}.${quote(f.name)}`
+  const target = cat.table(cat.field(table, f.lookup.link).linkTable!)
+  const field = cat.field(target, f.lookup.field)
+  const value = field.kind === 'link' ? textExpr(cat, target, field, 'k') : `k.${quote(field.name)}`
+  return `(select ${value} from ${cat.ref(target)} k where k.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
+}
+
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
-export function textExpr(cat: Catalog, f: Field, row = 'r') {
-  const col = `${row}.${quote(f.name)}`
+export function textExpr(cat: Catalog, table: Table, f: Field, row = 'r') {
+  const col = valueExpr(cat, table, f, row)
   if (f.kind === 'multi') return `array_to_string(${col}, '、')`
   if (f.kind !== 'link') return `${col}::text`
   const target = cat.table(f.linkTable!)
@@ -40,7 +49,7 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   // 還沒填完的條件不影響結果。
   if (opNeedsValue(filter.op) && value === '') return null
 
-  const col = `${row}.${quote(f.name)}`
+  const col = valueExpr(cat, table, f, row)
   const cast = { number: 'numeric', date: 'date', datetime: 'timestamptz' }[f.kind as string]
   const typedCol = cast ? col : `${col}::text`
   if (filter.op === 'isMe') return `lower(${col}) = ${params.add(viewer.email)}`
@@ -53,7 +62,7 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   const param = () => params.add(value) + (cast ? `::${cast}` : '')
 
   if (f.kind === 'multi') {
-    const has = () => `coalesce(${params.add(value)} = any(${col}), false)`
+    const has = () => `coalesce(${params.add(value)} = any(${col}::text[]), false)`
     switch (filter.op) {
       case 'contains': return has()
       case 'notContains': return `not ${has()}`
@@ -63,8 +72,8 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   }
 
   switch (filter.op) {
-    case 'contains': return `${textExpr(cat, f, row)} ilike ${params.add(likePattern(value))}`
-    case 'notContains': return `coalesce(${textExpr(cat, f, row)}, '') not ilike ${params.add(likePattern(value))}`
+    case 'contains': return `${textExpr(cat, table, f, row)} ilike ${params.add(likePattern(value))}`
+    case 'notContains': return `coalesce(${textExpr(cat, table, f, row)}, '') not ilike ${params.add(likePattern(value))}`
     case 'is': return `${typedCol} = ${param()}`
     case 'isNot': return `${typedCol} is distinct from ${param()}`
     case 'gt': return `${col} > ${param()}`
@@ -78,32 +87,32 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   }
 }
 
-function sortExpr(cat: Catalog, f: Field, params: Params) {
-  return ['link', 'multi', 'other'].includes(f.kind) ? textExpr(cat, f)
-    : f.kind === 'select' && !f.fixedOptions ? `array_position(${params.add(f.options)}::text[], r.${quote(f.name)}::text)`
-    : `r.${quote(f.name)}`
+function sortExpr(cat: Catalog, table: Table, f: Field, params: Params) {
+  return ['link', 'multi', 'other'].includes(f.kind) ? textExpr(cat, table, f)
+    : f.kind === 'select' && !f.fixedOptions ? `array_position(${params.add(f.options)}::text[], ${valueExpr(cat, table, f)}::text)`
+    : valueExpr(cat, table, f)
 }
 
 const direction = (desc = false) => `${desc ? 'desc' : 'asc'} nulls last`
 
 /** 分組的依據。沒勾選和沒填、空字串和沒填，看起來一樣就算同一組。 */
-function groupKey(f: Field) {
-  const col = `r.${quote(f.name)}`
+function groupKey(cat: Catalog, table: Table, f: Field) {
+  const col = valueExpr(cat, table, f)
   return f.kind === 'checkbox' ? `coalesce(${col}, false)::text` : `nullif(${col}::text, '')`
 }
 
 /** 組的先後：先依欄位自己的順序；名稱相同的連結、已經不在選項裡的值，再依內容各自排在一起。 */
-const ownOrder = (cat: Catalog, f: Field, params: Params) => (['text', 'longtext', 'checkbox'].includes(f.kind) ? 'null::text' : sortExpr(cat, f, params))
+const ownOrder = (cat: Catalog, table: Table, f: Field, params: Params) => (['text', 'longtext', 'checkbox'].includes(f.kind) ? 'null::text' : sortExpr(cat, table, f, params))
 
 /** 由外到內的分組欄位。 */
 const levelsOf = (cat: Catalog, table: Table, q: Pick<RowQuery, 'group' | 'subgroup' | 'sorts'>) =>
   (q.group === undefined ? [] : [q.group, ...(q.subgroup === undefined || q.subgroup === q.group ? [] : [q.subgroup])]).map((name) => {
     const field = cat.field(table, name)
-    return { field, key: groupKey(field), desc: q.sorts.find((s) => s.field === name)?.desc }
+    return { field, key: groupKey(cat, table, field), desc: q.sorts.find((s) => s.field === name)?.desc }
   })
 
-function totalSql(f: Field, total: Total) {
-  const col = f.kind === 'multi' ? `array_to_string(r.${quote(f.name)}, ',')` : `r.${quote(f.name)}`
+function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
+  const col = f.kind === 'multi' ? `array_to_string(${valueExpr(cat, table, f)}, ',')` : valueExpr(cat, table, f)
   switch (total) {
     case 'sum': return `sum(${col})::text`
     case 'avg': return `trim_scale(round(avg(${col})::numeric, 2))::text`
@@ -119,12 +128,12 @@ function selectList(cat: Catalog, table: Table) {
   const columns = [
     table.primaryKey ? `r.${quote(table.primaryKey)}::text` : 'null',
     ...table.fields.map((f) => {
-      const col = `r.${quote(f.name)}`
+      const col = valueExpr(cat, table, f)
       if (f.kind === 'multi') return `nullif(array_to_string(${col}, E'\\n'), '')`
       if (f.kind === 'datetime') return `to_json(${col}) #>> '{}'`
       return f.kind === 'other' || f.kind === 'link' ? `${col}::text` : col
     }),
-    ...links.map((f) => textExpr(cat, f)),
+    ...links.map((f) => textExpr(cat, table, f)),
   ]
   const toRow = (cells: any[]): Row => {
     const values: Row['values'] = Object.create(null)
@@ -164,12 +173,12 @@ function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
   for (const term of searchTerms(q.search)) {
     const pattern = params.add(likePattern(term))
-    where.push(searchable.length ? `(${searchable.map((f) => `${textExpr(cat, f)} ilike ${pattern}`).join(' or ')})` : 'false')
+    where.push(searchable.length ? `(${searchable.map((f) => `${textExpr(cat, table, f)} ilike ${pattern}`).join(' or ')})` : 'false')
   }
   const from = `from ${cat.ref(table)} r where ${where.join(' and ') || 'true'}`
   const orderBy = () => {
-    const group = levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [`${ownOrder(cat, field, params)} ${direction(desc)}`, `${key} ${direction(desc)}`])
-    const order = [...group, ...q.sorts.map((s) => `${sortExpr(cat, cat.field(table, s.field), params)} ${direction(s.desc)}`)]
+    const group = levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [`${ownOrder(cat, table, field, params)} ${direction(desc)}`, `${key} ${direction(desc)}`])
+    const order = [...group, ...q.sorts.map((s) => `${sortExpr(cat, table, cat.field(table, s.field), params)} ${direction(s.desc)}`)]
     if (table.primaryKey) order.push(`r.${quote(table.primaryKey)}`)
     return order.length ? `order by ${order.join(', ')}` : ''
   }
@@ -181,7 +190,7 @@ export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery, 
   // 換過類型的欄位可能留著不適用的合計，略過就好。
   const wanted = Object.entries(q.totals ?? {}).flatMap(([name, total]) => {
     const f = table.fields.find((x) => x.name === name)
-    return f && totalsFor(f.kind).includes(total) ? [{ name, sql: totalSql(f, total) }] : []
+    return f && totalsFor(f.kind).includes(total) ? [{ name, sql: totalSql(cat, table, f, total) }] : []
   })
   const aggregates = ['count(*)', ...wanted.map((w) => w.sql)].join(', ')
   const read = (cells: (string | null)[]) => ({
@@ -228,8 +237,8 @@ async function listGroups(db: Db, cat: Catalog, table: Table, q: RowQuery, viewe
   const { rows } = await db.query<any[]>({
     text: `
       with found as (
-        select ${levels.map((l, i) => `${l.key} as k${i}, any_value(${ownOrder(cat, l.field, params)}) as o${i},
-               ${l.field.kind === 'link' ? `any_value(${textExpr(cat, l.field)})` : 'null'} as l${i}`).join(', ')},
+        select ${levels.map((l, i) => `${l.key} as k${i}, any_value(${ownOrder(cat, table, l.field, params)}) as o${i},
+               ${l.field.kind === 'link' ? `any_value(${textExpr(cat, table, l.field)})` : 'null'} as l${i}`).join(', ')},
                ${two ? `grouping(${keys[1]}) = 1` : 'false'} as outer_level, count(*) as n, array[${aggregates.replace('count(*)', 'count(*)::text')}] as cells
           ${from} group by ${two ? `grouping sets ((${keys.join(', ')}), (${keys[0]}))` : keys[0]}
       ), marked as (
@@ -283,8 +292,8 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
   if (!fields.length) throw new UserError('請至少顯示一個欄位再匯出。')
   const { params, from, orderBy } = selection(cat, table, q, viewer)
   const columns = fields.map((f) => {
-    if (f.kind === 'datetime') return `to_char(r.${quote(f.name)}, 'YYYY-MM-DD HH24:MI:SS')`
-    return f.kind === 'checkbox' ? `upper(r.${quote(f.name)}::text)` : textExpr(cat, f)
+    if (f.kind === 'datetime') return `to_char(${valueExpr(cat, table, f)}, 'YYYY-MM-DD HH24:MI:SS')`
+    return f.kind === 'checkbox' ? `upper(${valueExpr(cat, table, f)}::text)` : textExpr(cat, table, f)
   })
   await tx.query(`declare export no scroll cursor for select ${columns.join(', ')} ${from} ${orderBy()}`, params.values)
   const isText = fields.map((f) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))

@@ -521,6 +521,55 @@ test('自動計算由 PostgreSQL 產生，欄位改名後仍然有效', async ()
   await ok('DELETE', url('tables', '採購', 'fields', '價格'))
 })
 
+test('從連結對象帶出內容，能搜尋、篩選、分組與匯出，改名後仍然有效', async () => {
+  await table('同事', { name: '分機', kind: 'text' })
+  const lin = await add('同事', { 名稱: '林小姐', 分機: '12' })
+  await table('設備', { name: '地點', kind: 'select', options: ['三樓', '一樓'] }, { name: '保管人', kind: 'link', linkTable: '同事' }, { name: '價格', kind: 'number' },
+    { name: '可借', kind: 'checkbox' }, { name: '購買日', kind: 'date' }, { name: '標籤', kind: 'multi', options: ['a', 'b'] }, { name: '更新', kind: 'datetime' })
+  const pc = await add('設備', { 名稱: '筆電', 地點: '一樓', 保管人: lin.id, 價格: '100', 可借: true, 購買日: '2026-01-02', 標籤: 'a\nb', 更新: '2026-01-02T00:00Z' })
+  const tv = await add('設備', { 名稱: '投影機', 地點: '三樓', 價格: '50' })
+  await table('借用', { name: '設備', kind: 'link', linkTable: '設備' }, { name: '地點', kind: 'text' })
+  const a = await add('借用', { 名稱: 'a', 設備: pc.id })
+  for (const [名稱, 設備] of [['b', tv.id], ['c', pc.id], ['d', null]] as const) await add('借用', { 名稱, 設備 })
+  const choose = (...fields: string[]) => ok('PUT', url('tables', '借用', 'fields', '設備', 'lookups'), { fields })
+  await choose('地點', '保管人', '價格', '可借', '購買日', '標籤', '更新')
+  const shown = async () => (await meta('借用')).fields.filter((f) => f.lookup).map((f) => [f.name, f.kind, f.readonly])
+  // 名稱已經有人用時，加上從哪裡來。
+  expect(await shown()).toEqual([['設備的地點', 'select', true], ['保管人', 'text', true], ['價格', 'number', true], ['可借', 'checkbox', true], ['購買日', 'date', true], ['標籤', 'multi', true], ['更新', 'datetime', true]])
+  expect((await query('借用')).rows[0]!.values).toMatchObject({ 設備的地點: '一樓', 保管人: '林小姐', 價格: '100', 可借: true, 購買日: '2026-01-02', 標籤: 'a\nb', 更新: '2026-01-02T00:00:00+00:00' })
+  const found = async (q: object) => names(await query('借用', q))
+  expect(await found({ search: '林 一樓' })).toEqual(['a', 'c'])
+  expect(await found({ filters: [{ field: '價格', op: 'lt', value: '60' }] })).toEqual(['b'])
+  expect(await found({ filters: [{ field: '標籤', op: 'contains', value: 'b' }] })).toEqual(['a', 'c'])
+  expect(await found({ sorts: [{ field: '設備的地點', desc: false }] })).toEqual(['b', 'a', 'c', 'd'])
+  const grouped = await query('借用', { group: '設備的地點', subgroup: '保管人', totals: { 價格: 'sum', 購買日: 'max', 可借: 'checked' } })
+  expect(grouped.groups.map((g) => [...g.path, g.count, g.totals['價格']])).toEqual([['三樓', 1, '50'], ['三樓', null, 1, '50'], ['一樓', 2, '200'], ['一樓', '林小姐', 2, '200'], [null, 1, null], [null, null, 1, null]])
+  const csv = await app.inject({ method: 'POST', url: url('tables', '借用', 'export'), headers: { host: 'localhost:3000', cookie: owner }, payload: { match: 'all', filters: [], sorts: [], search: '', fields: ['名稱', '保管人', '可借', '更新'], timeZone: 'UTC' } })
+  expect(csv.body.split('\r\n')[1]).toBe('a,林小姐,TRUE,2026-01-02 00:00:00')
+
+  // 只是顯示：不能修改、計算或當成限制條件；換了設備，帶出來的內容馬上跟著變。
+  expect((await send('POST', url('tables', '借用', 'changes'), { update: [{ id: a.id!, values: { 價格: '1' } }] })).status).toBe(400)
+  expect((await send('PUT', url('tables', '借用', 'formulas'), { name: 'x', formula: { first: '價格', steps: [{ op: '*', number: '2' }] } })).status).toBe(400)
+  expect((await change('借用', { update: [{ id: a.id!, values: { 設備: tv.id! } }] })).rows[0]!.values['設備的地點']).toBe('三樓')
+  expect((await send('POST', url('tables', '借用', 'fields'), { name: '保管人', kind: 'text' })).status).toBe(409)
+  expect((await send('PATCH', url('tables', '借用', 'fields', '名稱'), { name: '保管人' })).status).toBe(409)
+
+  // 任何一邊改名都不影響；對方的欄位刪除後就不再顯示。
+  await ok('PATCH', url('tables', '設備', 'fields', '價格'), { name: '單價' })
+  await ok('PATCH', url('tables', '借用', 'fields', '設備'), { name: '品項' })
+  await ok('PATCH', url('tables', '設備'), { name: '資產' })
+  expect((await query('借用')).rows[1]!.values).toMatchObject({ 價格: '50', 設備的地點: '三樓' })
+  await ok('POST', url('tables', '借用', 'views'), { name: 'v', config: { match: 'all', filters: [], sorts: [{ field: '價格', desc: true }], hidden: [], group: '保管人' } })
+  await ok('DELETE', url('tables', '資產', 'fields', '單價'))
+  expect((await meta('借用')).views[0]!.config).toMatchObject({ sorts: [], group: '保管人' })
+  await ok('PUT', url('tables', '借用', 'fields', '品項', 'lookups'), { fields: ['購買日'] })
+  expect((await shown()).map((f) => f[0])).toEqual(['購買日'])
+  await ok('DELETE', url('tables', '借用', 'fields', '購買日'))
+  await ok('PUT', url('tables', '借用', 'fields', '品項', 'lookups'), { fields: ['購買日'] })
+  await ok('DELETE', url('tables', '借用', 'fields', '品項'))
+  expect(await shown()).toEqual([])
+})
+
 test('資料庫帳號不能建立角色時，說明原因並改用對方自己的帳號', async () => {
   await table('客戶')
   const role = 'tabloom_test_plain'
