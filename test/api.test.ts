@@ -549,7 +549,7 @@ test('從 CSV 建立新表格；只檢查時不留下任何東西', async () => 
     name: '匯入', fields: ['品名', '數量', '類別'], kinds: ['text', 'number', 'select'], timeZone: TZ,
     rows: [['a', '1', 'X'], ['b', '2', 'Y'], ['c', '', 'X']],
   }
-  expect(await ok('POST', url('import'), { ...body, check: true })).toEqual({ table: '匯入', rows: 3, blanked: 0, samples: [] })
+  expect(await ok('POST', url('import'), { ...body, check: true })).toEqual({ table: '匯入', rows: 3, blanked: 0, samples: [], undo: null })
   expect(await tables()).toEqual([])
   await ok('POST', url('import'), { ...body, check: false })
   expect((await meta('匯入')).fields.map((f) => [f.name, f.kind, f.options])).toEqual([
@@ -755,4 +755,39 @@ test('搜尋：用空格隔開的每一段都要找到，不必在同一個欄�
   expect(names(await query('t', { search: '林' }))).toEqual(['林經理', '林小姐'])
   expect(names(await query('t', { search: '%' }))).toEqual(['林經理'])
   expect((await query('t', { search: '  ' })).total).toBe(3)
+})
+
+test('用新的檔案更新：找出同一筆，只改不一樣的格子，可以整批復原', async () => {
+  await table('名冊', { name: '編號', kind: 'text' }, { name: '電話', kind: 'text' }, { name: '人數', kind: 'number' }, { name: '在職', kind: 'checkbox' }, { name: '標籤', kind: 'multi', options: ['甲', '乙'] })
+  const rows = [['A01', '王', '111', '5', 'TRUE', '甲、乙'], ['A02', '李', '222', '6', 'FALSE', ''], ['A03', '張', '333', '7', '', '']]
+  const fields = ['編號', '名稱', '電話', '人數', '在職', '標籤']
+  const send2 = (body: object) => ok('POST', url('tables', '名冊', 'import'), { fields, rows, timeZone: TZ, check: false, ...body })
+  const first = await send2({})
+  expect(first).toMatchObject({ rows: 3, blanked: 0 })
+  expect(first.existing).toBeUndefined()
+  const before = (await query('名冊')).rows
+
+  // 新版：A01 完全一樣（寫法不同），A02 換電話、人數打錯、名稱空白，A03 不在檔案裡，A04 是新的。
+  const newer = [[' a01', '王', '111', '5.0', 'TRUE', '甲,乙'], ['A02', '', '999', '很多', '', ''], ['A04', '陳', '444', 'x', '', '']]
+  expect(await send2({ rows: newer, check: true, acceptLoss: 0 })).toMatchObject({ existing: { field: '編號', count: 2 } })
+  const preview = await send2({ rows: newer, match: '編號', check: true })
+  expect(preview).toMatchObject({ rows: 3, blanked: 1, merge: { added: 1, updated: 1, same: 0 + 1, kept: 1, untouched: 1 }, undo: null })
+  expect((await query('名冊')).rows).toEqual(before)
+  const done = await send2({ rows: newer, match: '編號', acceptLoss: 1 })
+  const after = (await query('名冊')).rows
+  expect(after.slice(0, 1)).toEqual(before.slice(0, 1))
+  expect(after[1]!.values).toEqual({ ...before[1]!.values, 電話: '999' })
+  expect(after.map((r) => r.values['編號'])).toEqual(['A01', 'A02', 'A03', 'A04'])
+  const [entry] = await ok('GET', url('tables', '名冊', 'rows', before[1]!.id!, 'history'))
+  expect(entry).toMatchObject({ action: 'update', changes: [{ field: '電話', before: '222', after: '999' }] })
+  await change('名冊', done.undo)
+  expect((await query('名冊')).rows).toEqual(before)
+
+  // 分不出是哪一筆時不猜。
+  const bad = (body: object) => send('POST', url('tables', '名冊', 'import'), { fields, rows: newer, timeZone: TZ, check: true, match: '編號', ...body })
+  expect((await bad({ rows: [newer[1]!, ['a02 ', '', '', '', '', '']] })).body.error).toContain('檔案裡有好幾筆')
+  await add('名冊', { 編號: 'A02' })
+  expect((await bad({})).body.error).toContain('表格裡有好幾筆')
+  expect((await bad({ match: '在職' })).status).toBe(400)
+  expect((await bad({ match: '不存在' })).status).toBe(400)
 })

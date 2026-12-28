@@ -1,8 +1,10 @@
 import type pg from 'pg'
 import { normalizeCell } from '../shared/csv.ts'
-import { splitMulti, type EditableKind, type Field, type ImportResult, type Table } from '../shared/types.ts'
+import { MAX_CHANGES, splitMulti, type EditableKind, type Field, type ImportResult, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
+import { updateRows } from './changes.ts'
 import { quote } from './db.ts'
+import type { Entry } from './history.ts'
 import { UserError } from './errors.ts'
 import { labelOf } from './rows.ts'
 import { addField, createTable } from './schema.ts'
@@ -11,6 +13,8 @@ export interface ImportRequest {
   /** 每一欄要寫入的欄位名稱，和 rows 的每一列對應。 */
   fields: string[]
   rows: string[][]
+  /** 依這個欄位找出同一筆並更新；沒有的話全部新增。 */
+  match?: string
 }
 
 export interface NewTableImport extends ImportRequest { name: string; kinds: EditableKind[] }
@@ -35,7 +39,17 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
   return values.map((v, i) => (bad.has(i) ? undefined : v))
 }
 
-export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows }: ImportRequest): Promise<ImportResult> {
+/** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
+const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
+const isText = (f: Field) => ['text', 'longtext', 'select', 'person'].includes(f.kind)
+/** 把檔案裡的文字轉成欄位的型別。 */
+const cast = (f: Field, sql: string) => (f.kind === 'multi' ? `string_to_array(${sql}, E'\\n')` : `${sql}::${f.pgType}`)
+const sameKey = (f: Field, column: string, cell: string) =>
+  (isText(f) ? `lower(btrim(${column}::text)) = lower(btrim(${cell}))` : `${column} = ${cast(f, cell)}`)
+
+type Cells = (string | null | undefined)[][]
+
+export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows, match }: ImportRequest, log: Entry[] = []): Promise<ImportResult> {
   if (!names.length || !rows.length) throw new UserError('沒有可以匯入的資料。')
   if (new Set(names).size !== names.length) throw new UserError('同一個欄位只能對應一次。')
   if (rows.some((r) => r.length !== names.length)) throw new UserError('每一列的欄數必須相同。')
@@ -45,26 +59,100 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
     return f
   })
 
-  const columns: (string | null)[][] = []
-  const result: ImportResult = { table: table.name, rows: rows.length, blanked: 0, samples: [] }
+  const columns: Cells = []
+  const samples: ImportResult['samples'] = []
   for (const [c, f] of fields.entries()) {
     const cells = rows.map((r) => r[c]!)
     const values = await convert(tx, cat, f, cells)
-    values.forEach((v, i) => {
-      if (v !== undefined) return
-      result.blanked++
-      if (result.samples.length < 5) result.samples.push({ row: i + 1, field: f.name, value: cells[i]!.slice(0, 40) })
-    })
-    columns.push(values.map((v) => v ?? null))
+    values.forEach((v, i) => { if (v === undefined && samples.length < 5) samples.push({ row: i + 1, field: f.name, value: cells[i]!.slice(0, 40) }) })
+    columns.push(values)
+  }
+  const result = { table: table.name, rows: rows.length, samples }
+  const bad = (at: number[]) => columns.reduce((n, col) => n + at.filter((i) => col[i] === undefined).length, 0)
+
+  if (match === undefined) {
+    const all = rows.map((_, i) => i)
+    const existing = await findExisting(tx, cat, table, fields, columns)
+    const added = await insertAll(tx, cat, table, fields, columns, all)
+    return { ...result, blanked: bad(all), ...(existing && { existing }), undo: added && { remove: added } }
   }
 
-  // 一句寫入全部，任何一筆不符合限制就全部不寫。
-  await tx.query(
+  const { found, untouched } = await findSame(tx, cat, table, fields, columns, names.indexOf(match))
+  const fresh = rows.flatMap((_, i) => (found.has(i) ? [] : [i]))
+  const changed = [...found].filter(([, m]) => m.changed.some(Boolean))
+  if (changed.length > MAX_CHANGES) throw new UserError(`有 ${changed.length.toLocaleString()} 筆要更新，一次最多 ${MAX_CHANGES.toLocaleString()} 筆，請把檔案分成幾份。`)
+  const updated = await updateRows(tx, cat, table, changed.map(([i, m]) => ({
+    id: m.id,
+    values: Object.fromEntries(fields.flatMap((f, c) => {
+      const v = columns[c]![i] ?? null
+      return m.changed[c] ? [[f.name, f.kind === 'checkbox' ? v === 'true' : v]] : []
+    })),
+  })), log)
+  const added = await insertAll(tx, cat, table, fields, columns, fresh)
+  return {
+    ...result, blanked: bad(fresh),
+    merge: { added: fresh.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), untouched },
+    undo: added && { update: updated.undo, remove: added },
+  }
+}
+
+/** 一句寫入全部，任何一筆不符合限制就全部不寫。回傳新增的編號；太多而不能一次復原時是 null。 */
+async function insertAll(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells, at: number[]): Promise<string[] | null> {
+  if (!at.length) return []
+  const { rows } = await tx.query<{ id: string }>(
     `insert into ${cat.ref(table)} (${fields.map((f) => quote(f.name)).join(', ')})
-     select ${fields.map((f, i) => (f.kind === 'multi' ? `string_to_array(u.c${i}, E'\\n')` : `u.c${i}::${f.pgType}`)).join(', ')}
+     select ${fields.map((f, i) => cast(f, `u.c${i}`)).join(', ')}
        from unnest(${fields.map((_, i) => `$${i + 1}::text[]`).join(', ')}) with ordinality as u(${fields.map((_, i) => `c${i}`).join(', ')}, n)
-      order by u.n`, columns)
-  return result
+      order by u.n ${table.primaryKey && at.length <= MAX_CHANGES ? `returning ${quote(table.primaryKey)}::text as id` : ''}`,
+    columns.map((col) => at.map((i) => col[i] ?? null)))
+  return rows.length ? rows.map((r) => r.id) : null
+}
+
+/** 依 key 欄位找出檔案的每一列對應到哪一筆，以及哪幾格不一樣。空白或格式不符的格子保留原本的內容，不算不一樣。 */
+export async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells, key: number) {
+  const keyField = fields[key]
+  if (!table.primaryKey || !keyField || !canMatch(keyField)) throw new UserError('不能依這個欄位找出同一筆資料，請換一個。')
+  const seen = new Set<string>()
+  for (const v of columns[key]!) {
+    const k = v?.trim().toLowerCase()
+    if (k && seen.has(k)) throw new UserError(`檔案裡有好幾筆的「${keyField.name}」都是「${k.slice(0, 40)}」，分不出哪一筆才對。請修改檔案，或改用不會重複的欄位。`)
+    if (k) seen.add(k)
+  }
+  await tx.query(`lock table ${cat.ref(table)} in share row exclusive mode`)
+  const differs = fields.map((f, i) => {
+    // 只差大小寫或空白也算同一筆，不必為此更新。
+    if (i === key) return 'false'
+    const old = `r.${quote(f.name)}`, now = cast(f, `u.c${i}`)
+    const differ = isText(f) ? `coalesce(${old}::text, '') <> coalesce(u.c${i}, '')` : f.kind === 'checkbox' ? `coalesce(${old}, false) <> coalesce(${now}, false)` : `${old} is distinct from ${now}`
+    return `not u.b${i} and ${differ}`
+  })
+  const n = fields.length
+  const { rows } = await tx.query<{ id: string; n: string; changed: boolean[] }>(
+    `select r.${quote(table.primaryKey)}::text as id, u.n, array[${differs.join(', ')}] as changed
+       from unnest(${fields.map((_, i) => `$${i + 1}::text[]`).join(', ')}, ${fields.map((_, i) => `$${n + i + 1}::boolean[]`).join(', ')})
+            with ordinality as u(${fields.map((_, i) => `c${i}`).join(', ')}, ${fields.map((_, i) => `b${i}`).join(', ')}, n)
+       join ${cat.ref(table)} r on u.c${key} <> '' and ${sameKey(keyField, `r.${quote(keyField.name)}`, `u.c${key}`)}`,
+    [...columns.map((col) => col.map((v) => v ?? null)), ...columns.map((col) => col.map((v) => v === undefined || v === null || v === ''))])
+  const found = new Map<number, { id: string; changed: boolean[] }>()
+  for (const r of rows) {
+    const i = Number(r.n) - 1
+    if (found.has(i)) throw new UserError(`表格裡有好幾筆的「${keyField.name}」都是「${columns[key]![i]!.slice(0, 40)}」，分不出要更新哪一筆。請先整理表格，或改用不會重複的欄位。`)
+    found.set(i, r)
+  }
+  const { rows: [count] } = await tx.query<{ n: string }>(`select count(*) as n from ${cat.ref(table)}`)
+  return { found, untouched: Number(count!.n) - found.size }
+}
+
+/** 半數以上已經在表格裡時，多半是同一份檔案的新版本。 */
+async function findExisting(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells) {
+  const usable = fields.filter(canMatch)
+  const f = usable.find((x) => /編號|代號|工號|料號|統編|帳號|email|信箱/i.test(x.name)) ?? usable.find((x) => x.name === table.labelField)
+  if (!f || !table.primaryKey || !table.can.update) return null
+  const cells = columns[fields.indexOf(f)]!.map((v) => v ?? '')
+  const { rows: [r] } = await tx.query<{ n: string }>(
+    `select count(*) as n from unnest($1::text[]) as u(k) where k <> '' and exists (select from ${cat.ref(table)} r where ${sameKey(f, `r.${quote(f.name)}`, 'u.k')})`, [cells])
+  const count = Number(r!.n)
+  return count * 2 >= cells.length ? { field: f.name, count } : null
 }
 
 /** reload 重新讀取交易裡剛建立的表格。 */
