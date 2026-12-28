@@ -2,12 +2,12 @@
 
 /** 停留的畫面。 */
 export const SCREENS: Record<string, string> = {
-  welcome: '第一次進來的畫面', grid: '表格', kanban: '看板', calendar: '日曆', form: '表單', paste: '貼上資料', ask: '問問看', relations: '表格之間的關係',
+  welcome: '第一次進來的畫面', grid: '表格', kanban: '看板', calendar: '日曆', chart: '圖表', form: '表單', paste: '貼上資料', ask: '問問看', relations: '表格之間的關係',
 }
 
 /** 打開後要做完才算數的功能；沒做完的比例高，表示卡住了。 */
 export const TASKS: Record<string, string> = {
-  import: '放進清單（貼上、匯入）', table: '從頭建立表格', field: '新增欄位', view: '建立看板、日曆、表單', remind: '設定提醒', rule: '避免重複與撞期', invite: '邀請同事', ask: '問問看',
+  import: '放進清單（貼上、匯入）', table: '從頭建立表格', field: '新增欄位', view: '建立看板、日曆、圖表、表單', remind: '設定提醒', rule: '避免重複與撞期', invite: '邀請同事', ask: '問問看',
 }
 
 /** 按一下就完成的功能，值是按鈕上的 data-guide 或 data-use。 */

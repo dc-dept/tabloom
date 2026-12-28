@@ -8,6 +8,7 @@ import { Help, pointAt, type HelpAction } from './Help.tsx'
 import { recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
+import { MyEmail } from './marks.ts'
 import { go, lastView, linkTo, rememberView, usePlace } from './place.ts'
 import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
@@ -132,7 +133,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const helpButton = database && ready && <button className="link help-button" data-use="help" aria-expanded={help} onClick={() => { setHelp(!help); setSmall(false) }}>怎麼用</button>
 
   return (
-    <ApiContext value={api}>
+    <ApiContext value={api}><MyEmail value={me.email}>
       <div className="app" data-help={help}>
         <div className="topbar"><button onClick={() => setListOpen(true)}>☰ 所有表格</button>{helpButton}</div>
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen}>
@@ -248,6 +249,6 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onCreate={async (name, fields, hiddenFrom) => { const t = await api!.createTable(name, fields, hiddenFrom); await reload(); go(id, t.name) }} />
         )}
       </div>
-    </ApiContext>
+    </MyEmail></ApiContext>
   )
 }

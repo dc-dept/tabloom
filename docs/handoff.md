@@ -26,6 +26,7 @@
 
 - 連到多筆（kind 是 `links`，`schema.ts` 的 `addLinks`）：配對存在使用者資料庫裡標準的配對表格（兩個外鍵），名稱記在 `tabloom.fields`，`catalog.ts` 讀到後就不把它列成一般表格。編號與名稱在前後端之間用換行隔開，順序由 `sortIds` 固定，比對與復原才不會出錯。刪除時 `trash.ts` 會連配對一起保留。看不到的連結不會被別人的修改刪掉（`saveLinks`）。配對表格也有資料列權限，兩邊都看得到才看得到那一對（`limits.ts` 的 `limitPairing`），設定限制與新增欄位時都會更新。挑一筆改成挑好幾筆在 `linkToMany`，只能單向，因為改回去會丟資料；會換成新的欄位，原本那一欄的編號記在 `was`，之前刪除的資料與修改紀錄才接得回來。
 - 拆成另一張表（`server/split.ts`、`SplitDialog.tsx`）：新表是一般的表格，原本的表改成外鍵，搬走的欄位用 `lookup` 帶回來並沿用原名，所以檢視都還能用。連結放在新表的名稱欄位上（`labelFieldOf`），不一定是使用者選的那一欄。`checkMovable` 先擋下會壞掉的：算式、規則、看板、別張表的帶出與統計、資料庫的限制條件，以及有人只看得到部分資料（否則新表會露出其他列）。新表的權限由 `sameAccess` 照抄原本的表，所以不必放 `Audience`。拆開後清掉瀏覽器裡的復原紀錄（`forgetFor`）。
+- 把打字的欄位改成連結（`server/connect.ts`、`FieldDialog.tsx` 的 `Matched`）：用對方的名稱欄位（`labelField`）對應，同名的不猜。換成新的一欄而不是原地改型別，否則以前的修改紀錄會把文字當成編號。同事調整自己的表時，由管理者的帳號執行，所以 `app.ts` 先確認他看得到對方全部的資料。
 - 關係圖（`Relations.tsx`、排列在 `diagram.ts`）：只用已經讀到的結構，看不到的表格與連結不會出現。建議來自 `suggestSplits`，每張表只看前一萬筆。
 - 連結欄位也能用「是」「不是」篩選，比對的是對方的名稱。
 - 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。
@@ -43,6 +44,10 @@
 - 站內說明（`Help.tsx`）：依權限只列做得到的事，步驟旁的按鈕用 `data-guide` 找到畫面上的位置並標出來。新增或改名功能時一起改這裡，`ux/paths.test.ts` 會用三種身分、電腦與手機檢查每一項都指得到。選單用 `MenuItem`，名稱說不清楚的加一行說明。範例是編好的一份清單（`PasteView.tsx` 的 `EXAMPLE`），走一般的貼上流程建立新表，沒有另外的伺服器程式。
 
 - 問問看（`server/ask.ts`、`Ask.tsx`）：問題只會轉成一般的篩選條件（`Condition`），再走 `listRows`，所以權限、資料列限制都和平常的查詢相同，答案也不會是編的。轉換的方法有兩種，結果的形狀相同：內建的規則（`readQuestion`），以及設定 `AI_*` 時的模型（`askModel`，只送名稱、不送資料，回覆要經過 `checkModel`）。沒有用到的內容一定要放進 `unsure` 讓人看到，新增規則時不能悄悄略過。模擬的情境與業務會問的問題在 `ux/products.ts`，改規則時先在那裡加問題。條件 `oneOf`（是其中一個）的值用頓號隔開。
+
+- 圖表（`Chart.tsx`，伺服器是 `rows.ts` 的 `chart()`）：自己畫 SVG，沒有圖表套件。伺服器只回傳每一格的筆數與數字；點圖上的一塊時用 `picks` 查那些資料，條件由伺服器組成，所以時區與空白都和畫圖時一致。日期的每一格用使用者的時區切。
+- 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
+- 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 
 - 正式站（`deploy/`，說明在 [deploy.md](deploy.md)）：一台 VM，用 `tabloom` 指令管理。備份是整個資料庫伺服器的檔案（`pg_basebackup`），不是匯出 SQL：修改紀錄、救回資料與 `tabloom.managers` 都用 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。所以搬到外部的 `move` 要另外換編號，新增用到編號的設定時也要改那裡。`deploy/test.sh` 在自動檢查裡實際走過全部流程，還沒在公司的 VM 上安裝過。
 

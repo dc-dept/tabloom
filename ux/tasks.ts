@@ -1,6 +1,7 @@
 import type pg from 'pg'
 import type { Person } from './person.ts'
 import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS } from './products.ts'
+import type { ViewConfig } from '../shared/types.ts'
 import { line, xlsx } from './xlsx.ts'
 
 export interface Task {
@@ -88,6 +89,21 @@ async function addRoster(call: Parameters<NonNullable<Task['before']>>[0]) {
   await call('POST', '/import', { name: '同仁名冊', fields: ['工號', '姓名', '部門', '分機', '手機', '到職日'], kinds: ['text', 'text', 'text', 'text', 'text', 'date'], rows, check: false, timeZone: 'Asia/Taipei' })
 }
 const person = (db: pg.Pool, name: string) => one<Record<string, string | null>>(db, 'select *, "到職日"::text as day from public."同仁名冊" where "姓名" = $1', [name])
+
+/** 總務手動登記的維修紀錄與儀器清單。 */
+async function addRepairs(call: Parameters<NonNullable<Task['before']>>[0]) {
+  const things = ['冷氣', '影印機', '門禁讀卡機', '飲水機', '電動窗簾', '投影機'], places = ['三樓辦公區', '一樓大廳', '實驗室', '倉庫']
+  const rows = Array.from({ length: 84 }, (_, i) => {
+    const month = 1 + (i * 7) % 12, place = places[[0, 0, 2, 0, 1, 2, 3][i % 7]!]!
+    return [`${things[(i * 5) % 6]}維修 ${String(i + 1).padStart(3, '0')}`, place, month === 12 ? ['待處理', '維修中'][Math.floor(i / 12) % 2]! : ['已完成', '已完成', '已完成', '已完成', '報廢'][i % 5]!,
+      String(month === 8 ? 18000 + i * 90 : 1200 + ((i * 1370) % 7300)), `2026-${String(month).padStart(2, '0')}-${String(1 + (i * 3) % 27).padStart(2, '0')}`, String(1 + (i * 3) % 5)]
+  })
+  await call('POST', '/import', { name: '維修紀錄', fields: ['項目', '地點', '狀態', '費用', '報修日', '滿意度'], kinds: ['text', 'select', 'select', 'number', 'date', 'number'], rows, check: false, timeZone: 'Asia/Taipei' })
+  const tools = Array.from({ length: 26 }, (_, i) => [`${['電子秤', '溫度計', '壓力表', '示波器', '卡尺'][i % 5]} ${String(i + 1).padStart(2, '0')}`, ['林小姐', '陳先生', '黃小姐'][i % 3]!,
+    i % 6 === 2 ? `2026-1${i % 3}-${10 + i % 15}` : `2027-0${1 + (i % 8)}-${10 + i % 15}`])
+  await call('POST', '/import', { name: '儀器清單', fields: ['儀器', '保管人', '下次校驗日'], kinds: ['text', 'select', 'date'], rows: tools, check: false, timeZone: 'Asia/Taipei' })
+}
+const lookOf = async (db: pg.Pool, table: string) => (await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'base' and table_name = $1`, [table]))?.config
 
 /** 設備與借用紀錄兩張表。 */
 async function addLoans(call: Parameters<NonNullable<Task['before']>>[0]) {
@@ -302,6 +318,8 @@ export const TASKS: Task[] = [
     goal: '主管問：「進行中」的專案預算加起來是多少？「規劃中」呢？在「專案」做出一個能一眼看到每種狀態各多少錢的畫面，並存起來讓大家都能看。',
     limit: 12,
     async check(db) {
+      // 畫成圖表也一樣看得到。
+      if (await one(db, `select from tabloom.views where kind = 'chart' and table_name = '專案' and config ->> 'by' = '狀態' and config -> 'chart' -> 'total' = '{"op": "sum", "field": "預算"}'`)) return null
       const v = await one<{ group: string; total: string }>(db, `select config ->> 'group' as "group", config -> 'totals' ->> '預算' as total from tabloom.views
         where kind = 'grid' and table_name = '專案' and config ->> 'group' is not null`)
       return unless(v, '沒有存下分組的畫面') ?? unless(v!.group === '狀態', '不是依狀態分組') ?? unless(v!.total === 'sum', '沒有加總預算')
@@ -607,6 +625,65 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '畫每月花費',
+    goal: '「維修紀錄」是總務自己登記的。主管開會要看今年每個月的維修「費用」各花了多少，希望是一張圖，一眼看出哪個月特別高。做出這張圖並存起來讓大家之後都能看，最後回答：哪個月花最多？',
+    limit: 6,
+    before: addRepairs,
+    async check(db, { answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'chart' and table_name = '維修紀錄' order by id desc limit 1`)
+      return unless(v, '沒有存下圖表') ?? unless(v!.config.by === '報修日' && v!.config.chart?.every === 'month', '不是依報修日的月份') ?? unless(v!.config.chart!.total?.op === 'sum' && v!.config.chart!.total.field === '費用', '存下的圖不是費用的加總') ?? unless(/8|八/.test(answer), '回答的月份不對')
+    },
+  },
+  {
+    id: '圖上找原因',
+    goal: '你只是來查資料的。想知道「維修紀錄」裡哪個「地點」報修最多次，以及那個地點還在「待處理」的有哪幾筆。用圖表看，回答地點和那幾筆的項目名稱。',
+    as: 'view',
+    limit: 6,
+    async before(call) {
+      await addRepairs(call)
+      await call('POST', '/tables/維修紀錄/views', { kind: 'chart', name: '各地點', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '地點', chart: { shape: 'bar', split: '狀態' } } })
+    },
+    async check(db, { answer }) {
+      const { rows } = await db.query<{ n: string }>(`select right("項目", 3) as n from public."維修紀錄" where "地點" = '三樓辦公區' and "狀態" = '待處理'`)
+      return unless(answer.includes('三樓'), '地點不對') ?? unless(rows.every((r) => answer.includes(r.n)), `還有沒回答到的：${rows.map((r) => r.n).join('、')}`)
+    },
+  },
+  {
+    id: '過期標紅',
+    goal: '「儀器清單」有些儀器的「下次校驗日」已經過了卻沒人發現。讓過期的那幾筆整列變成紅色，以後大家一打開就看得到，日期改了顏色也要自己跟著變。',
+    limit: 7,
+    before: addRepairs,
+    async check(db) {
+      const marks = (await lookOf(db, '儀器清單'))?.marks ?? []
+      return unless(marks.length === 1, `上色的條件有 ${marks.length} 個`) ?? unless(marks[0]!.field === '下次校驗日' && marks[0]!.op === 'past', '條件不是過了校驗日') ?? unless(marks[0]!.color === 7 && marks[0]!.row, '不是整列紅色')
+    },
+  },
+  {
+    id: '看起來像錢',
+    goal: '「維修紀錄」的「費用」只是一串數字，主管問這是幾塊錢。讓它看起來就是台幣金額，例如 NT$1,200。資料不要改壞，之後還要能加總。',
+    limit: 6,
+    before: addRepairs,
+    async check(db) {
+      const look = (await lookOf(db, '維修紀錄'))?.looks?.['費用']
+      const kind = await one<{ t: string }>(db, `select data_type as t from information_schema.columns where table_name = '維修紀錄' and column_name = '費用'`)
+      return unless(kind?.t === 'numeric', '費用不再是數字了') ?? unless(/NT\$/.test(look?.prefix ?? ''), '沒有顯示成台幣')
+    },
+  },
+  {
+    id: '報廢要醒目',
+    goal: '「維修紀錄」的「狀態」裡，「報廢」要一眼看得出來，請把「報廢」這個標籤改成紅色，其他的不要動。',
+    limit: 5,
+    before: addRepairs,
+    async check(db) {
+      const config = await lookOf(db, '維修紀錄')
+      const colors = config?.looks?.['狀態']?.colors ?? {}
+      // 從「上色」只標這一格，標籤一樣會變紅。
+      const [mark, ...more] = config?.marks ?? []
+      if (mark && !more.length && !Object.keys(colors).length && mark.field === '狀態' && mark.op === 'is' && mark.value === '報廢' && mark.color === 7 && !mark.row) return null
+      return unless(colors.報廢 === 7, '「報廢」不是紅色') ?? unless(Object.keys(colors).length === 1, '其他選項也被改了')
+    },
+  },
+  {
     id: '數借用次數',
     goal: '主管想知道每一台設備各被借過幾次，以後有新的借用也要自動算進去。請讓「設備」那張表直接看得到次數。',
     limit: 5,
@@ -698,6 +775,22 @@ export const TASKS: Task[] = [
       if (projector[0]!.row['存放地點'] !== '五樓機房') return '投影機的地點沒有改在設備那一筆'
       return unless(!(await columnNames(db, '借用紀錄')).includes('存放地點'), '借用紀錄裡還留著另一份存放地點')
         ?? unless((await one<{ n: string }>(db, 'select count(*) as n from public."借用紀錄"'))!.n === '7', '借用紀錄少了或多了')
+    },
+  },
+  {
+    id: '不用再打客戶名稱',
+    goal: '「報價單」的「客戶」是大家自己打字填的，常常打得不一樣。公司的客戶其實都已經整理在「客戶」這張表。請把「報價單」改成以後只能從那張表裡挑客戶，已經填好的 5 筆報價單都要接好，一筆都不能變成空白，而且在「報價單」就看得到每一筆客戶的聯絡人。',
+    limit: 5,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '報價單', fields: [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'text' }, { name: '金額', kind: 'number' }] })
+      for (const [單號, 客戶, 金額] of [['Q-01', '山海精機', 12000], ['Q-02', '日日選物 ', 8000], ['Q-03', '山海精機', 5000], ['Q-04', '新月書店', 3000], ['Q-05', ' 山海精機', 9000]]) await call('POST', '/tables/報價單/rows', { values: { 單號, 客戶, 金額 } })
+    },
+    async check(db) {
+      const linked = await one<{ n: string }>(db, `select count(*) as n from pg_constraint where conrelid = 'public."報價單"'::regclass and confrelid = 'public."客戶"'::regclass and contype = 'f'`)
+      if (linked!.n !== '1') return '報價單沒有連到客戶'
+      const r = await one<{ n: string; mountain: string }>(db, `select count(c.id) as n, count(*) filter (where c."名稱" = '山海精機') as mountain from public."報價單" q left join public."客戶" c on c.id = q."客戶"`)
+      if (r!.n !== '5' || r!.mountain !== '3') return '有報價單沒有接到客戶'
+      return unless(await one(db, `select 1 from tabloom.fields where table_name = '報價單' and kind = 'lookup' and options->>'field' = '聯絡人'`), '報價單看不到客戶的聯絡人')
     },
   },
   {

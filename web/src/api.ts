@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, Answer, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, CompareResult, Condition, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, Shared, Split, SplitPreview, SplitSuggestion, SslMode, User, View, ViewConfig, ViewKind,
+  Access, Answer, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 import type { UsageReport } from '../../shared/usage.ts'
@@ -34,7 +34,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
 }
 
 /** 「幾天內」要用使用者的今天來算，不是伺服器的。 */
-function clock(): Clock {
+export function clock(): Clock {
   const d = new Date(), pad = (n: number) => String(n).padStart(2, '0')
   return { today: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
 }
@@ -49,7 +49,7 @@ export interface FieldPatch {
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
 interface ImportData { fields: string[]; rows: string[][]; match?: string; check: boolean; acceptLoss: number; timeZone: string }
-export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind'> & { search: string; within?: Filter[]; toggled?: GroupPath[]; limit: number; offset: number }
+export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind' | 'chart' | 'looks' | 'marks'> & { search: string; within?: Filter[]; picks?: ChartPick[]; toggled?: GroupPath[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
 export interface NewDatabase {
@@ -117,6 +117,9 @@ export const databaseApi = (db: string) => {
     previewConversion: (table: string, field: string, to: EditableKind) =>
       request<ConvertPreview>('GET', `${at('tables', table, 'fields', field, 'conversion')}?to=${to}`),
 
+    previewConnect: (table: string, field: string, to: string, signal?: AbortSignal) =>
+      request<ConnectPreview>('POST', at('tables', table, 'fields', field, 'connect', 'preview'), { to }, signal),
+    connect: (table: string, field: string, body: { to: string; add: boolean; acceptLoss: number; same: SameAs[] }) => request('POST', at('tables', table, 'fields', field, 'connect'), body),
     splits: () => request<SplitSuggestion[]>('GET', at('splits')),
     previewSplit: (table: string, split: Split, signal?: AbortSignal) => request<SplitPreview>('POST', at('tables', table, 'split', 'preview'), split, signal),
     split: (table: string, split: Split & { name: string; acceptLoss: number }) => request<{ name: string }>('POST', at('tables', table, 'split'), split),
@@ -151,6 +154,10 @@ export const databaseApi = (db: string) => {
     createView: (table: string, kind: ViewKind, name: string, config: ViewConfig) => request<View>('POST', at('tables', table, 'views'), { kind, name, config }),
     updateView: (id: string, patch: { name?: string; config?: ViewConfig }) => request<View>('PATCH', at('views', id), patch),
     saveLayout: (table: string, layout: Arrangement) => request('PUT', at('tables', table, 'layout'), layout),
+    chart: (table: string, { match, filters }: Condition, search: string, by: string, chart: Omit<ChartConfig, 'shape'>, signal: AbortSignal) =>
+      request<ChartData>('POST', at('tables', table, 'chart'), { match, filters, search, by, chart, clock: clock() }, signal),
+    saveLook: (table: string, field: string, look: Look) => request('PUT', at('tables', table, 'fields', field, 'look'), look),
+    saveMarks: (table: string, marks: Mark[]) => request('PUT', at('tables', table, 'marks'), { marks }),
     deleteView: (id: string) => request('DELETE', at('views', id)),
   }
 }

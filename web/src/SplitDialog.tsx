@@ -6,9 +6,10 @@ import { Dialog } from './ui.tsx'
 
 const quoted = (names: string[]) => names.map((n) => `「${n}」`).join('、')
 
+const baseOf = (by: string) => by.replace(/(編號|代號|代碼|名稱|姓名|名字)$/, '') || by
 /** 「客戶編號」拆出來的是「客戶」；已經有同名的表就換一個。 */
 function nameFor(by: string, tables: Table[]) {
-  const base = by.replace(/(編號|代號|代碼|名稱|姓名|名字)$/, '') || by
+  const base = baseOf(by)
   return [base, `${base}資料`, `${base}清單`].find((n) => !tables.some((t) => t.name === n)) ?? ''
 }
 
@@ -61,6 +62,7 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
   const preview = shown?.preview
   const ready = shown?.key === key && preview ? preview : null
   const fields = chosen ?? []
+  const existing = by && tables.find((t) => t !== table && t.labelField && t.name === baseOf(by))?.name
   const title = name ?? nameFor(by, tables)
   const columns = [by, ...others.filter((f) => fields.includes(f.name)).map((f) => f.name)]
 
@@ -93,6 +95,7 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
             })}
           </fieldset>
         )}
+        {existing && <p className="notice">已經有「{existing}」這張表了。如果「{by}」就是裡面的名稱，不用拆開：在「{by}」的欄位設定裡，把類型改成「從另一張表挑一筆」。</p>}
         {by && <label>新的表叫什麼？<input value={title} onChange={(e) => setName(e.target.value)} /></label>}
         {preview && by && (
           <>

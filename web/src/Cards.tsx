@@ -2,6 +2,7 @@ import { Fragment } from 'react'
 import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
 import { display, groupText, linkOf, totalLabel, totalText } from './format.ts'
 import { Cell } from './Grid.tsx'
+import { cellPaint, tint, usePaint } from './marks.ts'
 import { Found } from './ui.tsx'
 
 /** 一張卡片最多先列出幾項；搜尋找到的一定列出來。 */
@@ -22,15 +23,17 @@ interface Props {
 
 /** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
 export function Cards({ table, fields, page, terms, groupBy, due, arrangement, onToggleGroup, onOpen, onAddField }: Props) {
+  const paintRow = usePaint(table)
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
   const found = (text: string) => terms.some((t) => text.toLowerCase().includes(t.toLowerCase()))
 
   const card = (row: Row, i: number) => {
+    const painted = paintRow(row)
     const filled = fields.filter((f) => f !== title && row.values[f.name] !== false && display(f, row))
     const shown = filled.filter((f, n) => n < SHOWN || found(display(f, row)))
     const name = title ? display(title, row) : ''
     return (
-      <li key={row.key ?? row.id ?? i} className="card" onClick={() => onOpen(row)}>
+      <li key={row.key ?? row.id ?? i} className="card" {...tint(painted.row ?? (title && painted.cells[title.name]))} onClick={() => onOpen(row)}>
         <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : '未命名'}</span></button>
         {shown.length > 0 && (
           <dl>{shown.map((f) => {
@@ -38,9 +41,9 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, o
             return (
               <Fragment key={f.name}>
                 <dt>{f.name}</dt>
-                <dd data-kind={f.kind}>{href
+                <dd data-kind={f.kind} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
-                  : f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} />}</dd>
+                  : f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
               </Fragment>
             )
           })}</dl>
