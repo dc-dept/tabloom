@@ -66,8 +66,16 @@ function rollupTotal(table: Table, { total, table: from }: Rollup) {
   return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
 }
 
+/** 相差幾天。兩邊都是日期時是整數；都有時間時算到小數兩位，才不必猜是哪個時區的哪一天。 */
+function daysBetween(cat: Catalog, table: Table, { from, to }: NonNullable<Field['days']>, row: string) {
+  const timed = [from, to].some((p) => 'field' in p && cat.field(table, p.field).kind === 'datetime')
+  const [a, b] = [from, to].map((p) => ('field' in p ? valueExpr(cat, table, cat.field(table, p.field), row) : `${pg.escapeLiteral(p.at)}::${timed ? 'timestamptz' : 'date'}`))
+  return timed ? `trim_scale(round((extract(epoch from (${b}) - (${a})) / 86400)::numeric, 2))` : `((${b}) - (${a}))::numeric`
+}
+
 /** 欄位的內容；帶出來的欄位現查對方的資料，所以看不看得到由對方表格的權限決定。 */
 export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
+  if (f.days) return daysBetween(cat, table, f.days, row)
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
     return `(select ${rollupTotal(table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
@@ -276,6 +284,8 @@ export interface RowQuery {
   picks?: ChartPick[]
   /** 其他模組組好的條件，例如「問問看」跨表的條件；資料在 SQL 裡叫 r。 */
   also?: (params: Params) => string[]
+  /** 一筆要算在好幾組時，把它展開成好幾列。 */
+  spread?: string
   group?: string
   subgroup?: string
   folded?: boolean
@@ -296,12 +306,12 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
   for (const p of q.picks ?? []) where.push(`${chartKey(cat, table, cat.field(table, p.field), p.every, params, viewer)} is not distinct from ${params.add(p.key)}`)
   where.push(...(q.also?.(params) ?? []))
   if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
-  const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
+  const searchable = table.fields.filter((f) => f.kind !== 'checkbox' && !f.temporary)
   for (const term of searchTerms(q.search)) {
     where.push(`(${searchable.map((f) => searchSql(cat, table, f, term, params)).filter((c) => c !== null).join(' or ') || 'false'})`)
   }
   const filter = where.join(' and ') || 'true'
-  const from = `from ${cat.ref(table)} r where ${filter}`
+  const from = `from ${cat.ref(table)} r ${q.spread ?? ''} where ${filter}`
   /** 搜尋時，名稱完全相同的排在最前面，才不會抄到名稱很像的那一筆；自己挑過排序或分組就照那個。 */
   const exact = () => {
     const label = !q.sorts.length && !q.group && q.search.trim() && table.fields.find((f) => f.name === table.labelField && f.kind === 'text' && !isBorrowed(f))
@@ -335,7 +345,7 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
       ...exact().map((sql) => ({ sql, desc: true })),
       ...(table.primaryKey ? [{ sql: `r.${quote(table.primaryKey)}`, desc: false }] : []),
     ].map((o, i) => ({ ...o, as: `"tabloom ${i}"`, way: direction(o.desc) }))
-    const columns = table.fields.filter((f) => !f.lookup && !f.rollup && !f.via && !f.cell).map((f) => `r.${quote(f.name)}`)
+    const columns = table.fields.filter((f) => !isBorrowed(f) && !f.via).map((f) => `r.${quote(f.name)}`)
     const by = (sql: (o: typeof order[number]) => string) => (order.length ? `order by ${order.map((o) => `${sql(o)} ${o.way}`).join(', ')}` : '')
     return `(select ${[...columns, ...order.map((o) => `${o.sql} as ${o.as}`)].join(', ')} from ${cat.ref(table)} r ${joins.join(' ')}
       where ${filter} ${more} ${by((o) => o.as)} limit ${params.add(limit)} offset ${params.add(offset)}) r ${by((o) => `r.${o.as}`)}`
@@ -514,34 +524,47 @@ export async function similarValues(db: Db, cat: Catalog, table: Table, name: st
   return rows.map((r) => r.v)
 }
 
+/** 一筆可以算在好幾組的欄位。 */
+export const canSpread = (f: Field) => f.kind === 'multi' || !!f.via
+/** 這一筆的每一項：id 用來分組，name 是顯示的名稱。連到的只算看得到的。 */
+function eachOf(cat: Catalog, table: Table, f: Field) {
+  if (!f.via) return `select distinct u as id, u as name from unnest(${valueExpr(cat, table, f)}::text[]) u where u <> ''`
+  const target = cat.table(f.linkTable!), id = `l.${quote(target.primaryKey!)}`
+  return `select ${id}::text as id, ${labelOf(target, 'l')} as name from ${cat.ref(f.via.table)} j join ${cat.ref(target)} l on ${id} = j.${quote(f.via.to)} where j.${quote(f.via.from)} = r.${quote(table.primaryKey!)}`
+}
+
 /**
  * 每一組有幾筆與各種合計，給 AI 助理與其他系統用；by 是 null 時全部算成一組。
  * 日期由早到晚，其他依第一個合計（沒有就是筆數）由大到小；空白的放最後。
  */
-export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }) {
+export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }): Promise<{ total: number; count: number; groups: { key: string | null; count: number; cells: (string | null)[] }[] }> {
   const viewer = { email: '' }
-  const { params, from } = selection(cat, table, q, viewer)
+  const by = q.by === null ? null : cat.field(table, q.by)
+  // 複選與連到好幾筆的，每一項各算一次；g 是其中一項。
+  const several = !!by && canSpread(by)
+  const { params, from } = selection(cat, table, several ? { ...q, spread: `left join lateral (${eachOf(cat, table, by)}) g on true` } : q, viewer)
   const measures = q.totals.map((t) => totalSql(cat, table, cat.field(table, t.field), t.op))
   const cells = measures.map((m) => `, ${m}`).join('')
-  if (q.by === null) {
+  if (!by) {
     const { rows: [all] } = await db.query<(string | null)[]>({ text: `select count(*)::text${cells} ${from}`, values: params.values, rowMode: 'array' })
     return { total: Number(all![0]), count: 1, groups: [{ key: null, count: Number(all![0]), cells: all!.slice(1) }] }
   }
-  const by = cat.field(table, q.by)
-  const key = chartKey(cat, table, by, q.every, params, viewer)
+  const key = several ? 'g.id' : chartKey(cat, table, by, q.every, params, viewer)
+  const named = by.kind === 'link' || several
   const [first] = q.totals
   // 合計轉成文字才不會失真，排序則要用原本的大小。
   const type = first && (['min', 'max'].includes(first.op) && cat.field(table, first.field).kind !== 'number' ? 'timestamptz' : 'numeric')
   const dated = by.kind === 'date' || by.kind === 'datetime'
   const { rows } = await db.query<(string | null)[]>({
     text: `with found as (
-        select ${by.kind === 'link' ? `any_value(${textExpr(cat, table, by)})` : 'null'} as label, ${key} as k, count(*) as n, ${first ? `(${measures[0]})::${type}` : 'count(*)'} as size, array[${measures.join(', ')}]::text[] as cells ${from} group by 2
+        select ${several ? 'any_value(g.name)' : by.kind === 'link' ? `any_value(${textExpr(cat, table, by)})` : 'null'} as label, ${key} as k, count(*) as n, ${first ? `(${measures[0]})::${type}` : 'count(*)'} as size, array[${measures.join(', ')}]::text[] as cells ${from} group by 2
       )
-      select ${by.kind === 'link' ? 'label' : 'k'}, n::text, (sum(n) over ())::text, (count(*) over ())::text, to_json(cells)::text from found
+      select ${named ? 'label' : 'k'}, n::text, (sum(n) over ())::text, (count(*) over ())::text, to_json(cells)::text from found
        order by k is null, ${dated ? '' : `size ${direction(!q.asc)}, `}k ${direction(dated && q.asc === false)} limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
     values: params.values, rowMode: 'array',
   })
-  return { total: Number(rows[0]?.[2] ?? 0), count: Number(rows[0]?.[3] ?? 0), groups: rows.map((r) => ({ key: r[0]!, count: Number(r[1]), cells: JSON.parse(r[4]!) as (string | null)[] })) }
+  const total = several ? (await groupTotals(db, cat, table, { ...q, by: null, totals: [] })).total : Number(rows[0]?.[2] ?? 0)
+  return { total, count: Number(rows[0]?.[3] ?? 0), groups: rows.map((r) => ({ key: r[0]!, count: Number(r[1]), cells: JSON.parse(r[4]!) as (string | null)[] })) }
 }
 
 /** 各個提醒目前有幾筆；讀不到的欄位或已經不適用的條件就略過那個提醒。 */

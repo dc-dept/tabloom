@@ -655,14 +655,18 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   const across = ['客戶.名稱', '客戶.電話', '參與.電話', '薪等.名稱', '薪等.金額', '薪等.職稱', '薪級.金額']
   const names = [...new Set([...across, ...FIELDS, ...tables.flatMap((t) => t.fields.map((f) => f.name))])]
   for (const t of [...TABLES, '訂單的參與', '訂單的薪級', 'pg_authid', `${SCHEMA}.薪資`]) {
+    // 回覆裡可以重複對方自己打的名稱。
+    const typed = (q: object) => [t, ...[...names, ...TABLES].filter((n) => JSON.stringify(q).includes(n)), ...('search' in q ? [`找得到「${q.search}」`] : [])]
     const queries: object[] = [{}, { search: '密P' }, { search: '甲' }, ...names.flatMap((f) => [{ filters: [{ field: f, op: 'notEmpty' }] }, { filters: [{ field: f, op: 'contains', value: '密' }] }, { sorts: [{ field: f }] }, { fields: [f] }, { filters: [{ field: f, op: 'is', value: '密 P5' }] }, { filters: [{ field: f, op: 'is', value: '密  客' }] },
-      { totals: [{ field: f, op: 'filled' }, { field: f, op: 'empty' }] }, { totals: [{ field: f, op: 'max' }] }, { groupBy: { field: f } }, { groupBy: { field: f, every: 'month' }, totals: [{ field: '金額', op: 'max' }] }, { groupBy: { field: '部門' }, totals: [{ field: f, op: 'max' }] }])]
+      { totals: [{ field: f, op: 'filled' }, { field: f, op: 'empty' }] }, { totals: [{ field: f, op: 'max' }] }, { groupBy: { field: f } }, { groupBy: { field: f, every: 'month' }, totals: [{ field: '金額', op: 'max' }] }, { groupBy: { field: '部門' }, totals: [{ field: f, op: 'max' }] },
+      { days: [{ name: '天數', from: f, to: '2026-12-31' }] }, { related: [{ table: '訂單', has: true, filters: [{ field: f, op: 'contains', value: '密' }] }] }, { related: [{ table: '訂單', link: f, has: false }] }]),
+      ...TABLES.map((table) => ({ related: [{ table, has: false }] }))]
     for (const q of queries) {
       const res = await ask('POST', `/api/v1/tables/${t}/query`, q)
       if (res.status === 200) for (const kind of ['groupBy', 'totals']) if (kind in q) worked.add(kind)
       if (res.status === 200 && across.some((f) => JSON.stringify(q).includes(f))) found.push(`${t} ${JSON.stringify(q)} 查得到`)
-      await look(`${t} ${JSON.stringify(q)}`, res, [t, ...names.filter((n) => JSON.stringify(q).includes(n)), ...('search' in q ? [`找得到「${q.search}」`] : [])])
-      await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), [t, ...names.filter((n) => JSON.stringify(q).includes(n)), ...('search' in q ? [`找得到「${q.search}」`] : [])])
+      await look(`${t} ${JSON.stringify(q)}`, res, typed(q))
+      await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), typed(q))
     }
     for (const id of ['1', '2', '3']) {
       await look(`${t} ${id}`, await ask('GET', `/api/v1/tables/${t}/rows/${id}`), [t])
@@ -724,7 +728,8 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   // 先查完再寫：自己寫進去的「密客」之後查得到，不算外洩。
   for (const t of targets) {
     for (const f of columns) {
-      for (const q of [{ filters: [{ field: f, op: 'contains', value: '密' }] }, { totals: [{ field: f, op: 'max' }] }, { groupBy: { field: f } }, { fields: [f] }]) await both('query_table', 'POST', `/api/v1/tables/${t}/query`, t, q, [t, f, '含有「密」', '「密」'])
+      for (const q of [{ filters: [{ field: f, op: 'contains', value: '密' }] }, { totals: [{ field: f, op: 'max' }] }, { groupBy: { field: f } }, { fields: [f] },
+        { days: [{ name: '天數', from: f, to: '2026-12-31' }] }, { related: [{ table: '訂單', has: true, filters: [{ field: f, op: 'contains', value: '密' }] }] }, { related: [{ table: '訂單', link: f, has: false }] }]) await both('query_table', 'POST', `/api/v1/tables/${t}/query`, t, q, [t, f, '含有「密」', '「密」'])
     }
   }
   for (const t of targets) {
