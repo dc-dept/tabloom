@@ -55,7 +55,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
   const [draw, setDraw] = useState(true)
   const { error, busy, run } = useAction(async () => {
     const drawn = first && draw ? await api.createView(table.name, 'chart', first.name, { match: 'all', filters: [], sorts: [], hidden: [], by: first.by.name, chart: { ...defaultChart(first.by), total: sum } }) : null
-    const tiles = starterTiles(table, sum)
+    const tiles = starterTiles(table, sum, monthly || undefined)
     const field = by === NEW ? (await api.addField(table.name, { ...layout.starter!, name: starterName })).name : by || undefined
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined

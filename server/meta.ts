@@ -158,7 +158,10 @@ export class Meta {
       },
       form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
     }))
-    await this.#eachTile((t) => (t.table !== table || t.total?.field !== from ? t : to === null ? null : { ...t, total: { ...t.total, field: to } }))
+    await this.#eachTile((t) => {
+      if (t.table !== table || (t.total?.field !== from && t.during?.field !== from)) return t
+      return to === null ? null : { ...t, ...(t.total?.field === from && { total: { ...t.total, field: to } }), ...(t.during?.field === from && { during: { ...t.during, field: to } }) }
+    })
     // 算式用到的欄位要先改掉算式才能刪除，所以這裡只會是改名。
     for (const [field, saved] of to === null ? [] : (await this.fields()).get(table) ?? []) {
       if (saved.kind === 'lookup' && saved.options.link === from) await this.saveComputed(table, field, { kind: 'lookup', options: { ...saved.options, link: to! } })

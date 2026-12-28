@@ -1,4 +1,4 @@
-import { OPS, opNeedsValue, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
+import { OPS, opNeedsValue, PERIODS, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { fieldIcon, opLabel } from './format.ts'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -6,7 +6,7 @@ export const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS
 
 /** 天數和日期不能互用，換條件時重新開始。 */
 const changeOp = (f: Filter, op: FilterOp): Filter =>
-  op === 'within' ? { ...f, op, value: '7' } : f.op === 'within' || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
+  op === 'within' ? { ...f, op, value: '7' } : op === 'during' ? { ...f, op, value: '這個月' } : f.op === 'within' || f.op === 'during' || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
 
 /** 一組條件。who 有值時是替別人設定範圍：「是我自己」指的是他，也不能用每天會變的條件。 */
 export function Filters({ text, fields, value: { match, filters }, who, onChange }: {
@@ -51,9 +51,11 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
         {fields.map((x) => <option key={x.name}>{x.name}</option>)}
       </select>
       <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
-        {OPS[field.kind].filter((op) => !who || (op !== 'within' && op !== 'past')).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
+        {OPS[field.kind].filter((op) => !who || !['within', 'past', 'during'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
-      {opNeedsValue(f.op) ? (
+      {f.op === 'during' ? (
+        <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>{PERIODS.map((p) => <option key={p}>{p}</option>)}</select>
+      ) : opNeedsValue(f.op) ? (
         // 連結是用名稱篩選，所以輸入文字就好。
         <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
           autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}

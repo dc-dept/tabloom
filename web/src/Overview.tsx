@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { emptyConfig, type Table, type Tile, type View } from '../../shared/types.ts'
+import { emptyConfig, periodRange, PERIODS, type Arrangement, type Field, type Filter, type RowPage, type Table, type Tile, type View, type ViewConfig } from '../../shared/types.ts'
 import { noStars, totalLabel } from './format.ts'
 import { numberText } from '../../shared/look.ts'
 import { Chart, MeasureSelect } from './Chart.tsx'
@@ -7,13 +7,16 @@ import { clean } from './config.ts'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { useRows, type LayoutProps } from './layout.ts'
+import { dayKey, parseDay } from './Calendar.tsx'
+import { usePrinting } from './printing.ts'
 import { MenuItem, Popover } from './ui.tsx'
 
 /** 清單在畫面上先列幾筆；印出來時多列一些。 */
 const ON_SCREEN = 8, ON_PAPER = 200
 
 /** 這張表新增報告時先放什麼：有幾筆、需要注意的，以及已經畫好的圖。 */
-export const starterTiles = (table: Table, sum?: Tile['total']): Tile[] => [
+export const starterTiles = (table: Table, sum?: Tile['total'], day?: Field): Tile[] => [
+  ...(sum && day ? [{ table: table.name, total: sum, during: { field: day.name, value: '這個月' } }] : []),
   { table: table.name },
   ...(sum ? [{ table: table.name, total: sum }] : []),
   ...table.views.filter((v) => v.config.remind).map((v) => ({ table: table.name, view: v.id })),
@@ -51,7 +54,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   // 剛放進來的捲到看得到的地方，並標出來。
   const [fresh, setFresh] = useState<string | null>(null)
   const page = useRef<HTMLDivElement>(null)
-  const same = (t: Tile) => JSON.stringify([t.table, t.view, t.total, t.list])
+  const same = (t: Tile) => JSON.stringify([t.table, t.view, t.total, t.list, t.during])
   const add = (next: Tile[]) => {
     const old = new Set(saved.map(same))
     setFresh(next.map(same).find((t) => !old.has(t)) ?? null)
@@ -63,31 +66,12 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
     const timer = setTimeout(() => setFresh(null), 2500)
     return () => clearTimeout(timer)
   }, [fresh])
-  const [printing, setPrinting] = useState(false)
+  const [printing, print] = usePrinting(true, () => !!document.querySelector('.overview [data-loading]'))
   useEffect(() => {
-    const done = () => setPrinting(false)
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAdding(false)
-      if (e.key.toLowerCase() !== 'p' || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
-      e.preventDefault()
-      setPrinting(true)
-    }
-    addEventListener('afterprint', done)
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setAdding(false) }
     addEventListener('keydown', key)
-    return () => { removeEventListener('afterprint', done); removeEventListener('keydown', key) }
+    return () => removeEventListener('keydown', key)
   }, [])
-  // 先換成紙的寬度、把清單讀完，圖重畫好了再印。
-  useEffect(() => {
-    if (!printing) return
-    let waited = 0
-    const timer = setInterval(() => {
-      waited += 150
-      if (waited < 450 || (document.querySelector('.overview [data-loading]') && waited < 8000)) return
-      clearInterval(timer)
-      window.print()
-    }, 150)
-    return () => clearInterval(timer)
-  }, [printing])
 
   const block = ({ tile, i, t, view }: (typeof tiles)[number], n: number, group: typeof tiles) => (
     <section key={`${i} ${tile.table} ${tile.view}`} className={view?.kind === 'chart' ? 'tile' : tile.list ? 'tile tile-list' : 'tile tile-number'} data-wide={wide.has(i)} data-new={same(tile) === fresh || undefined} data-over={over === i && from !== i || undefined} aria-label={view?.name ?? tile.table}
@@ -100,7 +84,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
         n < group.length - 1 && { text: '往後移', run: () => move(i, group[n + 1]!.i) },
         { text: '從這一頁拿掉', hint: '原本的資料與圖都還在', run: () => save(saved.toSpliced(i, 1)) },
       ]} />}
-      {view?.kind === 'chart' ? <ChartTile table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile table={t} view={view} limit={printing ? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile table={t} view={view} total={tile.total} onVisit={onVisit} />}
+      {view?.kind === 'chart' ? <ChartTile table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile table={t} view={view} limit={printing ? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile table={t} view={view} total={tile.total} during={tile.during} onVisit={onVisit} />}
     </section>
   )
 
@@ -111,7 +95,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
       {(
         <div className="chart-tools">
           {editable && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
-          <button onClick={() => setPrinting(true)}>列印或存成 PDF</button>
+          <button onClick={print}>列印或存成 PDF</button>
           {editable && tiles.length > 1 && <span className="hint mouse-only">拖曳可以換位置。</span>}
         </div>
       )}
@@ -193,25 +177,42 @@ function ListTile({ table, view, limit, onVisit }: { table: Table; view?: View; 
   )
 }
 
-function NumberTile({ table, view, total, onVisit }: { table: Table; view?: View; total?: Tile['total']; onVisit: LayoutProps['onVisit'] }) {
+const dates = (table: Table) => table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime')
+/** 拿來比的前一段，叫法照一般人的說法。 */
+const BEFORE: Record<string, string> = { 今天: '昨天', 這個星期: '上個星期', 這個月: '上個月', 上個月: '再前一個月', 這一季: '上一季', 今年: '去年' }
+
+function NumberTile({ table, view, total, during, onVisit }: { table: Table; view?: View; total?: Tile['total']; during?: Tile['during']; onVisit: LayoutProps['onVisit'] }) {
   const field = total && table.fields.find((f) => f.name === total.field)
   const config = { ...(view ? clean(view.config, table) : emptyConfig()), sorts: [] }
-  const { page, error } = useRows(table, { config, search: '', version: 0 }, [], 1, undefined, total && field ? { [total.field]: total.op } : undefined)
-  const value = total && field ? page?.totals[total.field] : undefined
-  const text = !page ? '…' : field ? (value === null || value === undefined ? '－' : numberText(String(Number(Number(value).toFixed(2))), noStars(field.look))) : page.total.toLocaleString()
+  const totals = total && field ? { [total.field]: total.op } : undefined
+  const day = during && table.fields.find((f) => f.name === during.field)
+  const { page, error } = useRows(table, { config, search: '', version: 0 }, day ? [{ field: day.name, op: 'during', value: during.value }] : [], 1, undefined, totals)
+  const amount = (p: typeof page) => (!p ? null : field ? p.totals[total!.field] ?? null : p.total)
+  const written = (v: ReturnType<typeof amount>) => (v === null ? '－' : field ? numberText(String(Number(Number(v).toFixed(2))), noStars(field.look)) : Number(v).toLocaleString())
+  const before = day && BEFORE[during.value]
   return (
     <button onClick={() => onVisit(table.name, view?.id)} title="打開看是哪些資料">
-      <span className="hint">{view ? view.name : table.name}{field && `的${field.name}${totalLabel(total!.op, 'number')}`}</span>
-      <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : text}{!field && page && <small> 筆</small>}</strong>
+      <span className="hint">{day && `${during.value}　`}{view ? view.name : table.name}{field && `的${field.name}${totalLabel(total!.op, 'number')}`}</span>
+      <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : written(amount(page))}{!field && page && <small> 筆</small>}</strong>
+      {before && <Before {...{ table, config, totals, day, before }} period={during.value} text={(p) => written(amount(p))} />}
     </button>
   )
+}
+
+/** 前一段時間的數字，才看得出是多是少。 */
+function Before({ table, config, totals, day, before, period, text }: { table: Table; config: ViewConfig; totals?: Arrangement['totals']; day: Field; before: string; period: string; text: (page: RowPage) => string }) {
+  const range = periodRange(period, dayKey(new Date()), -1)!
+  const at = (d: string) => (day.kind === 'date' ? d : parseDay(d).toISOString())
+  const within: Filter[] = [{ field: day.name, op: 'gte', value: at(range.from) }, { field: day.name, op: 'lt', value: at(range.to) }]
+  const { page } = useRows(table, { config, search: '', version: 0 }, within, 1, undefined, totals)
+  return <span className="hint">{before} {page ? text(page) : '…'}</span>
 }
 
 function Picker({ table, tables, tiles, onToggle, onNewChart }: { table: Table; tables: Table[]; tiles: Tile[]; onToggle: (tiles: Tile[]) => void; onNewChart: () => void }) {
   const [of, setOf] = useState(table.name)
   const [total, setTotal] = useState<Tile['total']>()
   const chosen = tables.find((t) => t.name === of) ?? table
-  const at = (t: Table, v: View | undefined, list = false) => tiles.findIndex((x) => x.table === t.name && x.view === v?.id && !x.total && !!x.list === list)
+  const at = (t: Table, v: View | undefined, list = false) => tiles.findIndex((x) => x.table === t.name && x.view === v?.id && !x.total && !x.during && !!x.list === list)
   const sorted = [table, ...tables.filter((t) => t !== table)]
   const box = (t: Table, v: View | undefined, list = false) => (
     <label className="toggle" key={v?.id ?? `:${t.name}`}><input type="checkbox" checked={at(t, v, list) >= 0} onChange={(e) => { const tile = { table: t.name, ...(v && { view: v.id }), ...(list && { list }) }; onToggle(!e.target.checked ? tiles.toSpliced(at(t, v, list), 1) : v?.kind === 'chart' ? withChart(tiles, tile) : [...tiles, tile]) }} />
@@ -219,7 +220,12 @@ function Picker({ table, tables, tiles, onToggle, onNewChart }: { table: Table; 
   )
   const views = (kind: string) => sorted.flatMap((t) => t.views.filter((v) => v.kind === kind).map((v) => [t, v] as const))
   const charts = views('chart').map(([t, v]) => box(t, v)), saved = views('grid')
-  const there = tiles.some((x) => x.table === of && x.view === undefined && !x.list && JSON.stringify(x.total) === JSON.stringify(total))
+  const days = dates(chosen)
+  // 選項的值是「哪段時間:哪個日期欄位」。
+  const [when, setWhen] = useState('')
+  const [period, ...rest] = when.split(':')
+  const during = period ? { field: rest.join(':'), value: period } : undefined
+  const there = tiles.some((x) => x.table === of && x.view === undefined && !x.list && JSON.stringify([x.total, x.during]) === JSON.stringify([total, during]))
   return (
     <>
       <strong>圖表</strong>
@@ -227,9 +233,13 @@ function Picker({ table, tables, tiles, onToggle, onNewChart }: { table: Table; 
       <button className="link" onClick={onNewChart}>＋ 用「{table.name}」畫一張新的圖</button>
       <strong>一個數字</strong>
       <div className="tile-new">
-        <select aria-label="哪一張表" value={of} onChange={(e) => { setOf(e.target.value); setTotal(undefined) }}>{sorted.map((t) => <option key={t.name}>{t.name}</option>)}</select>
+        <select aria-label="哪一張表" value={of} onChange={(e) => { setOf(e.target.value); setTotal(undefined); setWhen('') }}>{sorted.map((t) => <option key={t.name}>{t.name}</option>)}</select>
         <MeasureSelect table={chosen} value={total} onChange={setTotal} />
-        <button disabled={there} onClick={() => onToggle([...tiles, { table: of, ...(total && { total }) }])}>{there ? '已經放了' : '放進來'}</button>
+        {days.length > 0 && <select aria-label="哪段時間" value={when} onChange={(e) => setWhen(e.target.value)}>
+          <option value="">全部時間</option>
+          {days.map((f) => <optgroup key={f.name} label={`依「${f.name}」`}>{PERIODS.map((p) => <option key={p} value={`${p}:${f.name}`}>{p}{days.length > 1 && `（${f.name}）`}</option>)}</optgroup>)}
+        </select>}
+        <button disabled={there} onClick={() => onToggle([...tiles, { table: of, ...(total && { total }), ...(during && { during }) }])}>{there ? '已經放了' : '放進來'}</button>
       </div>
       {saved.length > 0 && saved.map(([t, v]) => box(t, v))}
       <strong>一份清單</strong>

@@ -305,12 +305,17 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .tile-list td[data-mark] { background: var(--tint); padding-left: 8px; }
 .tile-list tbody tr { cursor: pointer; } .tile-list p { margin: 8px 0 0; }
 /* 印出來時剛好是一張 A4 的寬度。 */
+/* 橫著印的 A4 寬度。 */
+.content[data-paper] { flex: none; display: block; width: 703px; overflow: visible; } .content[data-paper=landscape] { width: 1031px; }
 .overview[data-printing] { flex: none; width: 703px; overflow: visible; padding: 0; }
 @media print {
   @page { size: A4 portrait; margin: 12mm; }
-  body:has([data-printing]) :is(.sidebar, .table-head, .help, .toast, .banner, .overview .chart-tools, .tile-menu, .tile-empty, .tile-picker) { display: none; }
+  body:has([data-printing]) :is(.sidebar, .table-head, .help, .toast, .banner, .gains, .chart-tools, .gallery > p, .month > header :is(button, .hint), .undated, .time-grip, .tile-menu, .tile-empty, .tile-picker) { display: none; }
   :is(html, body, body *):has([data-printing]) { display: block; height: auto; min-height: 0; overflow: visible; background: #fff; }
-  .content:has([data-printing]) { border: 0; }
+  .content:has([data-printing]), .content[data-printing] { border: 0; }
+  [data-printing] :is(.timeline, .gallery, .calendar, .time-box, .month) { display: block; padding: 0; overflow: visible; min-height: 0; height: auto; }
+  [data-printing] .report-head { margin-bottom: 4mm; } [data-printing] .month { zoom: .74; } [data-printing] .days > li { break-inside: avoid; }
+  [data-printing] :is(.gallery li, .time-row) { break-inside: avoid; } [data-printing] .gallery ul { grid-template-columns: repeat(4, 1fr); gap: 10px; }
   [data-printing] { color-scheme: light; }
   [data-printing] .report-head { display: block; } .report-head h1 { margin: 0; font-size: 18pt; } .report-head p { margin: 1mm 0 0; color: #555; }
   [data-printing] .report-note { padding: 0; background: none; border: 0; }

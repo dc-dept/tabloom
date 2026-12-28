@@ -20,14 +20,14 @@ export const LAYOUTS: Partial<Record<ViewKind, Layout>> = {
   },
   calendar: {
     label: '日曆', hint: '依日期放在月曆上，拖曳就能改日期', kinds: ['date', 'datetime'], by: '依哪個日期欄位排列',
-    starter: { name: '日期', kind: 'date' }, component: Calendar,
+    starter: { name: '日期', kind: 'date' }, paper: 'landscape', component: Calendar,
   },
   timeline: {
     label: '時間軸', hint: '從開始到結束畫成橫條（甘特圖），看進度、看誰的時間撞在一起', kinds: ['date', 'datetime'], by: '從哪天開始',
-    starter: { name: '開始日', kind: 'date' }, component: Timeline,
+    starter: { name: '開始日', kind: 'date' }, paper: 'landscape', component: Timeline,
   },
   gallery: {
     label: '圖庫', hint: '每筆一張卡片，可以顯示照片，適合設備、產品與樣品', kinds: ['text', 'longtext'], by: '圖片網址放在哪一欄',
-    free: '不放圖片', starter: { name: '圖片網址', kind: 'text' }, component: Gallery,
+    free: '不放圖片', starter: { name: '圖片網址', kind: 'text' }, paper: 'portrait', component: Gallery,
   },
 }

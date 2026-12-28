@@ -9,9 +9,9 @@ const SHOWN = 4
 
 /** 每筆一張卡片；by 是放圖片網址的欄位，可以沒有。 */
 export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'] }) {
-  const { table, by, fields, query, onOpen, onAdd } = props
+  const { table, by, fields, query, onOpen, onAdd, paper } = props
   const [limit, setLimit] = useState(STEP)
-  const { page, error } = useRows(table, query, [], limit)
+  const { page, error } = useRows(table, query, [], paper ? 500 : limit)
   const paintRow = usePaint(table)
   const details = fields.filter((f) => f.name !== table.labelField && !f.primaryKey)
   return (
@@ -25,7 +25,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
           return (
             <li key={row.id}>
               <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
-                {by && <Picture key={String(row.values[by.name])} url={linkOf(by, row.values[by.name])} title={title} />}
+                {by && <Picture key={String(row.values[by.name])} url={linkOf(by, row.values[by.name])} title={title} now={!!paper} />}
                 <strong>{title}</strong>
                 {shown.map((f) => (
                   <span key={f.name} className="detail"><span className="hint">{f.name}</span> {f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={[]} due={false} />}</span>
@@ -43,13 +43,13 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
   )
 }
 
-function Picture({ url, title }: { url: string | null; title: string }) {
+function Picture({ url, title, now }: { url: string | null; title: string; /** 列印時馬上讀，不等捲到。 */ now: boolean }) {
   const [failed, setFailed] = useState(false)
   const usable = url && /^https?:/.test(url)
   return (
     <span className="picture">
       {usable && !failed
-        ? <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+        ? <img src={url} alt="" loading={now ? 'eager' : 'lazy'} referrerPolicy="no-referrer" onError={() => setFailed(true)} />
         : <span className="no-picture" data-failed={failed || undefined}>{failed ? '圖片打不開' : [...title][0]}</span>}
     </span>
   )

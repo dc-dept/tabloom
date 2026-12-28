@@ -24,6 +24,8 @@ export interface LayoutProps {
   onVisit: (table: string, view?: string) => void
   /** 新增一張圖並放進這個報告；不能調整時是 null。 */
   onNewChart: (() => void) | null
+  /** 正要印在紙上：一次看到全部，圖片都要讀完。 */
+  paper?: boolean
 }
 
 interface LayoutQuery { config: ViewConfig; search: string; version: number }
@@ -33,6 +35,8 @@ export interface Layout {
   hint: string
   /** 只看數字、不列出每一筆，所以不需要排序與隱藏欄位。 */
   summary?: boolean
+  /** 可以印在紙上；值是紙的方向。報告自己處理列印。 */
+  paper?: 'portrait' | 'landscape'
   /** 可以不選欄位；文字是不選時的說明。 */
   free?: string
   /** 不是看這張表的資料，所以沒有篩選、搜尋與筆數。 */

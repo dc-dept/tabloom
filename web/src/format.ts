@@ -25,7 +25,7 @@ const TEXT_OPS: Record<FilterOp, string> = {
   contains: '包含', notContains: '不包含', is: '是', isNot: '不是', oneOf: '是其中一個（用、隔開）',
   gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於',
   isTrue: '已勾選', isFalse: '未勾選', empty: '是空白', notEmpty: '不是空白',
-  within: '幾天內到期（含已過期）', past: '已經過了（今天以前）', isMe: '是我自己',
+  during: '在這段時間裡', within: '幾天內到期（含已過期）', past: '已經過了（今天以前）', isMe: '是我自己',
 }
 const DATE_OPS: Partial<Record<FilterOp, string>> = { gt: '晚於', gte: '從這天起', lt: '早於', lte: '到這天為止' }
 
@@ -134,5 +134,6 @@ export const groupText = (field: Field, key: string | null, label: string | null
 /** 篩選或限制的條件，用一句話說明。 */
 export const conditionText = ({ match, filters }: Condition, fields: Field[]) => filters.map((f) => {
   const field = fields.find((x) => x.name === f.field)
+  if (f.op === 'during') return `${f.field}是「${f.value}」`
   return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
 }).join(match === 'any' ? '，或 ' : '，而且 ')

@@ -707,6 +707,33 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '這個月花多少',
+    goal: '主管每個月只問一句：「維修紀錄」這個月花了多少錢，和上個月比是多還是少？做一頁以後每個月打開就看得到答案的畫面，並回答現在這個月和上個月各是多少。',
+    limit: 9,
+    before: addRepairs,
+    async check(db, { answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and table_name = '維修紀錄'`)
+      return unless(v, '沒有存成一頁') ?? unless(v!.config.tiles?.some((t) => t.total?.field === '費用' && t.during?.value === '這個月'), '沒有這個月的費用')
+        ?? unless(/36,?590/.test(answer) && /33,?440/.test(answer), '回答的金額不對')
+    },
+  },
+  {
+    id: '印工程進度',
+    goal: '等一下要開會，大家想看「裝修工程」的「工程進度」這張圖。把它印出來帶去，紙上要看得到每一件事。',
+    as: 'edit',
+    limit: 6,
+    before: (call) => addWorks(call, true),
+    check: async (_db, { printed }) => unless(printed.length, '沒有印出來') ?? unless(['場地勘查', '油漆', '驗收'].every((n) => printed.at(-1)!.includes(n)) && !printed.at(-1)!.includes('下載 Excel'), '印出來的不是這張圖'),
+  },
+  {
+    id: '看上個月的紀錄',
+    goal: '查一下「維修紀錄」裡上個月報修的有哪幾筆，回答總共幾筆。',
+    as: 'view',
+    limit: 8,
+    before: addRepairs,
+    check: async (_db, { answer }) => unless(/(^|\D)7(\D|$)|七/.test(answer), '筆數不對'),
+  },
+  {
     id: '看時間有沒有撞',
     goal: '「裝修工程」記了每件事的負責人、開始日和完成日，可是看表格看不出先後。把它變成一張看得出每件事從哪天到哪天的圖，存起來讓大家看，並回答：有哪一位負責人的兩件事時間重疊了？是哪兩件？',
     limit: 7,
