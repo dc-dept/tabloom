@@ -165,6 +165,8 @@ export function looksHeaded(rows: string[][], tables: Table[], seen: boolean) {
   if (known >= filled.length / 2) return true
   if (seen || filled.length < first.length || guessKind(filled) !== 'text' || filled.some((c) => /\d{3}|@/.test(c))) return false
   if (filled.length > 1 && filled.every(labelLike) && filled.filter((h) => FIELD.test(h)).length * 2 > filled.length) return true
+  // 下面每一筆都有數字，只有第一列沒有：「時間」底下是 08:10-09:00。
+  if (filled.length > 1 && rest.length > 2 && filled.every((h) => labelLike(h) && !/\d/.test(h)) && first.some((h, i) => h && rest.every((r) => /\d/.test(r[i]!)))) return true
   // 第一列和下面一樣是數字、日期，或同樣的內容下面又出現，就是一筆資料。
   if (first.some((h, i) => { const below = rest.map((r) => r[i]!).filter(Boolean); return h && below.length > 0 && (below.includes(h) || guessKind([h]) !== 'text' && guessKind([h]) === guessKind(below) || /\d/.test(h) && below.every((v) => /\d/.test(v))) })) return false
   // 下面整欄是數字或日期，或同樣的內容一再出現，第一列卻不同。

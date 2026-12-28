@@ -752,7 +752,7 @@ function level(grid: Grid): Grid {
 }
 
 /** 舊系統的報表用空格對齊：每一列在同樣的位置都是空格，就是兩欄中間。中文字佔兩格。 */
-function byPosition(lines: string[]): string[][] | null {
+export function byPosition(lines: string[]): string[][] | null {
   const cells = lines.map((l) => [...l].flatMap((ch) => (/[\u1100-\u115f\u2e80-\u9fff\uf900-\ufaff\uff00-\uff60\uffe0-\uffe6]/.test(ch) ? [ch, ''] : [ch])))
   const table = cells.filter((c) => (c.join('').trim().match(/\s{2,}/g)?.length ?? 0) > 1 && !RULE.test(c.join('')))
   // 「滅火器壓力      V」「合計      5,300」：只有兩格，但正好對在同樣的位置。
@@ -768,6 +768,16 @@ function byPosition(lines: string[]): string[][] | null {
   return cells.map((c) => {
     const text = c.join('')
     const fits = weak.includes(c) && cuts.every((at) => !at || !c[at - 1]?.trim() && c[at - 1] !== '')
+    // 「第一季」「第二季」寫在最上面一層，和下面的欄位差一兩格。
+    if (!fits && weak.includes(c) && cells.indexOf(c) < cells.indexOf(table[0]!)) {
+      const placed = Array<string>(cuts.length).fill('')
+      let near = true
+      for (const m of text.matchAll(/\S+(\s\S+)*/g)) {
+        const from = c.findIndex((_, i) => c.slice(0, i).join('').length === m.index && c[i] !== ''), to = cuts.findIndex((at) => Math.abs(at - from) < 3)
+        if (to < 0 || placed[to]) near = false; else placed[to] = m[0]
+      }
+      if (near) return placed
+    }
     if (!table.includes(c) && !fits) return [text.trim(), ...Array<string>(cuts.length - 1).fill('')]
     return cuts.map((from, i) => c.slice(from, cuts[i + 1] ?? c.length).join('').trim())
   })
@@ -1250,6 +1260,8 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     if (!cells[0] && filled.length === 2 && /^[本當][日週月]\S{0,4}[數計]$/.test(cells[filled[0]!]!) && readNumber(cells[filled[1]!]!)) return true
     // 「廢票」「當日熱量」橫的合併了好幾欄，右邊只有數字；別的列都沒有這樣合併。
     if (filled.length > 1 && filled[0] === 0 && labelWide.has(r) && labelWide.size * 2 < part.to - bottom && !readNumber(cells[0]!) && filled.slice(1).every((i) => readNumber(cells[i]!))) return true
+    // 「全院｜300｜218」：最後一列，數字正好是上面的總和。
+    if (r === part.to && filled[0] === 0 && /^全(院|校|公司|廠|部|國|區|市|縣|班|年級|體)$/.test(compact(cells[0]!)) && addsUp(cells, r)) return true
     const label = filled.find((i) => TOTAL.test(compact(cells[i]!)) || CARRIED.test(compact(cells[i]!)) || /\S\s+計$/.test(cells[i]!))
     if (label === undefined) return false
     // 每一格都有內容時，數字真的是上面的總和才算。
