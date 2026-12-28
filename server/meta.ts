@@ -1,4 +1,4 @@
-import { emptyConfig, type Arrangement, type Ask, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type Ask, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
@@ -165,6 +165,7 @@ export class Meta {
     for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
+    await this.#eachTile((t) => (t.table === table ? null : t))
   }
 
   async renameTable(from: string, to: string) {
@@ -172,6 +173,7 @@ export class Meta {
     for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
+    await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
   }
 
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
@@ -195,12 +197,19 @@ export class Meta {
       totals: keys(c.totals),
       looks: keys(c.looks),
       marks: c.marks && swap(c.marks),
+      timeline: c.timeline && Object.fromEntries(Object.entries(c.timeline).flatMap(([k, f]) => (f !== from ? [[k, f]] : to === null ? [] : [[k, to]]))),
       chart: c.chart && {
         ...c.chart, split: c.chart.split === from ? to ?? undefined : c.chart.split,
         total: c.chart.total?.field !== from ? c.chart.total : to === null ? undefined : { ...c.chart.total, field: to },
       },
       form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
     }))
+    await this.#eachTile((t) => {
+      if (t.table !== table) return t
+      if (t.fields?.includes(from)) { const fields = names(t.fields); return { ...t, fields: fields.length ? fields : undefined } }
+      if (t.total?.field !== from && t.during?.field !== from) return t
+      return to === null ? null : { ...t, ...(t.total?.field === from && { total: { ...t.total, field: to } }), ...(t.during?.field === from && { during: { ...t.during, field: to } }) }
+    })
     // 算式用到的欄位要先改掉算式才能刪除，所以這裡只會是改名。
     for (const [field, saved] of to === null ? [] : (await this.fields()).get(table) ?? []) {
       if (saved.kind === 'lookup' && saved.options.link === from) await this.saveComputed(table, field, { kind: 'lookup', options: { ...saved.options, link: to! } })
@@ -231,6 +240,15 @@ export class Meta {
   /** 文字改成連結之後，名稱的比對仍然適用，只移除連結沒有的條件。 */
   async keepLinkFilters(table: string, field: string) {
     await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS.link.includes(f.op))))
+  }
+
+  /** 「報告」放得下每張表的圖與數字，所以要找過全部的檢視；null 是拿掉。 */
+  async #eachTile(change: (tile: Tile) => Tile | null) {
+    for (const { id, config } of await this.views()) {
+      if (!config.tiles) continue
+      const tiles = config.tiles.flatMap((t) => change(t) ?? [])
+      if (JSON.stringify(tiles) !== JSON.stringify(config.tiles)) await this.updateView(id, { config: { ...config, tiles } })
+    }
   }
 
   async #eachView(table: string, change: (config: ViewConfig) => ViewConfig) {

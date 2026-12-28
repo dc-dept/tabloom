@@ -113,13 +113,20 @@ async function act(name: string, a: string[]): Promise<string> {
   }
   if (name !== 'scroll') person.steps++
   now.log.push([name, ...a].join(' '))
+  // 報告要先把清單讀完才會印。
+  if (await page.locator('[data-printing]').count()) await page.locator('html[data-print]').waitFor({ timeout: 9000 }).catch(() => {})
   let screen = await look()
   if (a[0]?.toLowerCase() === 'control+p' || await page.evaluate(() => { const p = document.documentElement.dataset.print; delete document.documentElement.dataset.print; return p })) {
     await person.print()
     const paper = join(shots, `${String(++shot).padStart(4, '0')}-print.png`)
-    await page.screenshot({ path: paper, fullPage: true, scale: 'css' })
+    // 只拍紙的範圍，旁邊的空白不是紙的一部分。
+    const width = await page.evaluate(() => document.querySelector('[data-printing]')?.getBoundingClientRect().width)
+    const height = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))
+    await page.screenshot({ path: paper, fullPage: true, scale: 'css', ...(width && { clip: { x: 0, y: 0, width: Math.ceil(width), height } }) })
     await page.emulateMedia({ media: null })
-    screen = `電腦跳出列印視窗，你按下「列印」，印出來的紙是：${paper}\n${screen}`
+    await page.evaluate(() => dispatchEvent(new Event('afterprint')))
+    // 印完畫面會恢復原狀，要重新看一次。
+    screen = `電腦跳出列印視窗，你按下「列印」，印出來的紙是：${paper}\n${await look()}`
   }
   if (now.chooser) note = `電腦跳出選擇檔案的視窗。桌面上有：${Object.keys(task.files ?? {}).join('、') || '沒有檔案'}。用 file <檔名> 選取。`
   if (person.downloads.length > seen) note += `瀏覽器下載了「${person.downloads.at(-1)!.name}」。`

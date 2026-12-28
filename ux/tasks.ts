@@ -99,12 +99,19 @@ async function addRepairs(call: Parameters<NonNullable<Task['before']>>[0]) {
   const rows = Array.from({ length: 84 }, (_, i) => {
     const month = 1 + (i * 7) % 12, place = places[[0, 0, 2, 0, 1, 2, 3][i % 7]!]!
     return [`${things[(i * 5) % 6]}維修 ${String(i + 1).padStart(3, '0')}`, place, month === 12 ? ['待處理', '維修中'][Math.floor(i / 12) % 2]! : ['已完成', '已完成', '已完成', '已完成', '報廢'][i % 5]!,
-      String(month === 8 ? 18000 + i * 90 : 1200 + ((i * 1370) % 7300)), `2026-${String(month).padStart(2, '0')}-${String(1 + (i * 3) % 27).padStart(2, '0')}`, String(1 + (i * 3) % 5)]
+      String(month === 8 ? 18000 + i * 90 : 1200 + ((i * 1370) % 7300)), `2026-${String(month).padStart(2, '0')}-${String(1 + (i * 3) % 27).padStart(2, '0')}`, month === 12 ? '' : String(1 + (i * 3) % 5)]
   })
   await call('POST', '/import', { name: '維修紀錄', fields: ['項目', '地點', '狀態', '費用', '報修日', '滿意度'], kinds: ['text', 'select', 'select', 'number', 'date', 'number'], rows, check: false, timeZone: 'Asia/Taipei' })
   const tools = Array.from({ length: 26 }, (_, i) => [`${['電子秤', '溫度計', '壓力表', '示波器', '卡尺'][i % 5]} ${String(i + 1).padStart(2, '0')}`, ['林小姐', '陳先生', '黃小姐'][i % 3]!,
     i % 6 === 2 ? `2026-1${i % 3}-${10 + i % 15}` : `2027-0${1 + (i % 8)}-${10 + i % 15}`])
   await call('POST', '/import', { name: '儀器清單', fields: ['儀器', '保管人', '下次校驗日'], kinds: ['text', 'select', 'date'], rows: tools, check: false, timeZone: 'Asia/Taipei' })
+}
+/** 有開始與結束的工作，油漆還沒開始；只有陳先生的兩件事撞在一起。 */
+async function addWorks(call: Parameters<NonNullable<Task['before']>>[0], view = false) {
+  const rows = [['場地勘查', '林小姐', '已完成', '2026-12-01', '2026-12-04'], ['水電配置', '陳先生', '已完成', '2026-12-05', '2026-12-14'], ['隔間施工', '陳先生', '進行中', '2026-12-12', '2026-12-30'], ['家具採購', '黃小姐', '進行中', '2026-12-15', '2027-01-08'],
+    ['網路布線', '林小姐', '進行中', '2026-12-28', '2027-01-06'], ['油漆', '陳先生', '未開始', '2027-01-04', '2027-01-08'], ['搬遷', '黃小姐', '未開始', '2027-01-11', '2027-01-13'], ['驗收', '林小姐', '未開始', '2027-01-14', '2027-01-14']]
+  await call('POST', '/import', { name: '裝修工程', fields: ['項目', '負責人', '進度', '開始日', '完成日'], kinds: ['text', 'select', 'select', 'date', 'date'], rows: rows.map((r) => r), check: false, timeZone: 'Asia/Taipei' })
+  if (view) await call('POST', '/tables/裝修工程/views', { kind: 'timeline', name: '工程進度', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '開始日', timeline: { end: '完成日', color: '進度' } } })
 }
 const lookOf = async (db: pg.Pool, table: string) => (await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'base' and table_name = $1`, [table]))?.config
 
@@ -704,6 +711,107 @@ export const TASKS: Task[] = [
       if (mark && !more.length && !Object.keys(colors).length && mark.field === '狀態' && mark.op === 'is' && mark.value === '報廢' && mark.color === 7 && !mark.row) return null
       return unless(colors.報廢 === 7, '「報廢」不是紅色') ?? unless(Object.keys(colors).length === 1, '其他選項也被改了')
     },
+  },
+  {
+    id: '做維修月報',
+    goal: '你負責維護「維修紀錄」，主管每個月都要看狀況，你以前都要自己貼到簡報裡。做一頁月報，上面要有：全部維修費用加起來多少、每個月費用的圖、「還沒修好」的清單。之後每個月打開就要是最新的。做好後把它印出來。',
+    limit: 13,
+    async before(call) {
+      await addRepairs(call)
+      await call('POST', '/tables/維修紀錄/views', { kind: 'grid', name: '還沒修好的', config: { match: 'any', filters: [{ field: '狀態', op: 'is', value: '待處理' }, { field: '狀態', op: 'is', value: '維修中' }], sorts: [], hidden: [] } })
+    },
+    async check(db, { printed }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and table_name = '維修紀錄' order by id desc`)
+      const tiles = v?.config.tiles ?? []
+      const chart = await one(db, `select from tabloom.views where kind = 'chart' and id::text = any($1) and config ->> 'by' = '報修日' and config -> 'chart' -> 'total' ->> 'field' = '費用'`, [tiles.map((t) => t.view ?? '')])
+      return unless(v, '沒有存成一頁') ?? unless(tiles.some((t) => t.total?.op === 'sum' && t.total.field === '費用'), '沒有費用總和') ?? unless(chart, '沒有每個月費用的圖')
+        ?? unless(tiles.some((t) => t.list && t.view), '沒有還沒修好的清單') ?? unless(printed.at(-1)?.includes('影印機維修 006'), '沒有印出來，或紙上沒有清單')
+    },
+  },
+  {
+    id: '這個月花多少',
+    goal: '主管每個月只問一句：「維修紀錄」這個月花了多少錢，和上個月比是多還是少？做一頁以後每個月打開就看得到答案的畫面，並回答現在這個月和上個月各是多少。',
+    limit: 9,
+    before: addRepairs,
+    async check(db, { answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and table_name = '維修紀錄'`)
+      return unless(v, '沒有存成一頁') ?? unless(v!.config.tiles?.some((t) => t.total?.field === '費用' && t.during?.value === '這個月'), '沒有這個月的費用')
+        ?? unless(/36,?590/.test(answer) && /33,?440/.test(answer), '回答的金額不對')
+    },
+  },
+  {
+    id: '後面跟著延',
+    goal: '你和同事一起維護「裝修工程」，大家都看「工程進度」這張圖。油漆的師傅要晚三天才能來，天數不變；油漆之後的搬遷和驗收也要跟著往後三天。請把這幾件都改好。',
+    as: 'edit',
+    limit: 8,
+    before: (call) => addWorks(call, true),
+    async check(db) {
+      const { rows } = await db.query<{ n: string; a: string; b: string }>(`select "項目" as n, "開始日"::text as a, "完成日"::text as b from public."裝修工程" where "開始日" >= '2027-01-01' order by "開始日"`)
+      const now = rows.map((r) => `${r.n} ${r.a} ${r.b}`).join('，')
+      return unless(now === '油漆 2027-01-07 2027-01-11，搬遷 2027-01-14 2027-01-16，驗收 2027-01-17 2027-01-17', `現在是 ${now}`)
+    },
+  },
+  {
+    id: '報告清單改欄位',
+    goal: '「維修紀錄」有一頁「維修月報」。主管說裡面「還沒修好的」清單太亂，只要看項目、地點和報修日就好，其他欄不要。改好後大家看到的都要是這樣。',
+    limit: 9,
+    async before(call) {
+      await addRepairs(call)
+      const v = await call('POST', '/tables/維修紀錄/views', { kind: 'grid', name: '還沒修好的', config: { match: 'any', filters: [{ field: '狀態', op: 'is', value: '待處理' }, { field: '狀態', op: 'is', value: '維修中' }], sorts: [], hidden: [] } })
+      await call('POST', '/tables/維修紀錄/views', { kind: 'overview', name: '維修月報', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '維修紀錄', total: { op: 'sum', field: '費用' }, during: { field: '報修日', value: '這個月' } }, { table: '維修紀錄', view: v.id, list: true }] } })
+    },
+    async check(db) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and name = '維修月報'`)
+      return unless(v?.config.tiles?.some((t) => t.list && t.fields?.toSorted().join() === ['地點', '報修日', '項目'].toSorted().join()), '清單的欄位不對')
+    },
+  },
+  {
+    id: '印工程進度',
+    goal: '等一下要開會，大家想看「裝修工程」的「工程進度」這張圖。把它印出來帶去，紙上要看得到每一件事。',
+    as: 'edit',
+    limit: 6,
+    before: (call) => addWorks(call, true),
+    check: async (_db, { printed }) => unless(printed.length, '沒有印出來') ?? unless(['場地勘查', '油漆', '驗收'].every((n) => printed.at(-1)!.includes(n)) && !printed.at(-1)!.includes('下載 Excel'), '印出來的不是這張圖'),
+  },
+  {
+    id: '看上個月的紀錄',
+    goal: '查一下「維修紀錄」裡上個月報修的有哪幾筆，回答總共幾筆。',
+    as: 'view',
+    limit: 8,
+    before: addRepairs,
+    check: async (_db, { answer }) => unless(/(^|\D)7(\D|$)|七/.test(answer), '筆數不對'),
+  },
+  {
+    id: '看時間有沒有撞',
+    goal: '「裝修工程」記了每件事的負責人、開始日和完成日，可是看表格看不出先後。把它變成一張看得出每件事從哪天到哪天的圖，存起來讓大家看，並回答：有哪一位負責人的兩件事時間重疊了？是哪兩件？',
+    limit: 7,
+    before: (call) => addWorks(call),
+    async check(db, { answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'timeline' and table_name = '裝修工程'`)
+      return unless(v, '沒有存下時間的圖') ?? unless(v!.config.by === '開始日' && v!.config.timeline?.end === '完成日', '開始或結束選錯欄位') ?? unless(answer.includes('陳') && answer.includes('水電') && answer.includes('隔間'), '重疊的那兩件不對')
+    },
+  },
+  {
+    id: '工期往後延',
+    goal: '你和同事一起維護「裝修工程」，大家都看「工程進度」這張圖。油漆的師傅說要晚三天才能來，天數不變：請把「油漆」從 1/4 到 1/8，改成 1/7 到 1/11。',
+    as: 'edit',
+    limit: 6,
+    before: (call) => addWorks(call, true),
+    async check(db) {
+      const r = await one<{ a: string; b: string }>(db, `select "開始日"::text as a, "完成日"::text as b from public."裝修工程" where "項目" = '油漆'`)
+      return unless(r?.a === '2027-01-07' && r.b === '2027-01-11', `現在是 ${r?.a} 到 ${r?.b}`)
+    },
+  },
+  {
+    id: '看照片找設備',
+    goal: '「可借設備」有十幾樣東西，同事常常叫不出名字，只認得樣子。做一個像型錄一樣、一眼看到每樣東西照片的畫面，存起來讓大家都能看。',
+    limit: 4,
+    async before(call) {
+      const names = ['投影機', '筆電', '相機', '示波器', '白板', '延長線', '麥克風', '腳架', '簡報筆', '擴音器', '計時器', '掃描器']
+      await call('POST', '/import', { name: '可借設備', fields: ['名稱', '存放地點', '照片', '數量'], kinds: ['text', 'select', 'text', 'number'], check: false, timeZone: 'Asia/Taipei',
+        rows: names.map((n, i) => [n, ['三樓櫃子', '資訊室', '總務'][i % 3]!, `https://photos.tabloom.example/item-${i + 1}.svg`, String(1 + i % 4)]) })
+    },
+    check: async (db) => unless(await one(db, `select from tabloom.views where kind = 'gallery' and table_name = '可借設備' and config ->> 'by' = '照片'`), '沒有存下看得到照片的畫面'),
   },
   {
     id: '數借用次數',
