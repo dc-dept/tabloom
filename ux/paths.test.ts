@@ -2005,8 +2005,9 @@ test('一次調整一批：兩百多筆的單價一起漲、期限一起往後',
     await page.getByText('已改好 132 筆的「單價」').waitFor()
     // 選取的還在，接著改日期。
     await page.getByText('已選取 138 筆').waitFor()
-    await page.getByRole('button', { name: '一起修改' }).click()
-    await page.locator('dialog .field-choices').getByText('有效期限').click()
+    // 從欄位的選單也找得到，兩頁都會改。
+    await page.locator('th[data-field="有效期限"] button').last().click()
+    await page.getByText('這一欄一起修改、加減').click()
     await page.getByRole('button', { name: '各自往後或往前移' }).click()
     await page.getByLabel('調整多少').fill('1')
     await page.getByRole('button', { name: '改 138 筆' }).click()
@@ -2049,7 +2050,21 @@ test('複製成新的：今年的例行工作一次排好明年的，原本的�
     await page.getByText('已新增 36 筆，原本的沒有變').waitFor()
     if (process.env.SHOT) { await page.waitForTimeout(500); await page.screenshot({ path: `${process.env.SHOT}-copy3.png` }) }
     expect(await task.check(world.pool, { answer: '9', downloads: [] } as never) || '').toBe('')
+    // 篩著的那一欄改掉以後，臨時的篩選跟著拿掉，不會剩一張空表。
+    await page.getByRole('button', { name: /^篩選/ }).click()
+    await page.locator('.field-choices').getByText('負責人').click()
+    await page.keyboard.type('陳冠宇'); await page.keyboard.press('Enter')
+    await page.getByText('共 12 筆').waitFor()
+    await page.getByLabel('全選').check()
+    await page.getByRole('button', { name: '一起修改' }).click()
+    await page.locator('dialog .field-choices').getByText('負責人').click()
+    await page.keyboard.type('林雅婷'); await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: '改 12 筆' }).click()
+    await page.getByText('也拿掉了「負責人」的篩選').waitFor()
+    await page.getByText('共 72 筆').waitFor()
     await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await page.getByText(/已復原：12 筆/).waitFor()
+    await page.keyboard.press('Control+z')
     await page.getByText('共 36 筆').waitFor()
   } finally {
     await page.context().close()

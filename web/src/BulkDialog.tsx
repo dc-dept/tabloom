@@ -12,12 +12,12 @@ const SIZES: [Adjust['by'], string][] = [['percent', '%'], ['amount', '（固定
 const DIGITS: [number, string][] = [[0, '整數'], [1, '小數 1 位'], [2, '小數 2 位'], [-1, '十位'], [-2, '百位']]
 
 /** 把選取的每一筆，同一個欄位改成一樣的內容，或照各自原本的數字與日期加減。 */
-export function BulkDialog({ table, fields, rows, onClose, onSave }: {
-  table: Table; fields: Field[]; rows: Row[]; onClose: () => void; /** kept 是各自調整：選取的那幾筆多半還要改別的欄位。 */
+export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
+  table: Table; fields: Field[]; rows: Row[]; /** 從欄位的選單打開時，已經知道要改哪一欄。 */ first?: Field; onClose: () => void; /** kept 是各自調整：選取的那幾筆多半還要改別的欄位。 */
   onSave: (field: Field, update: { id: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }[], kept: boolean) => Promise<void>
 }) {
-  const [field, setField] = useState<Field | null>(null)
-  const [value, setValue] = useState<CellValue>(null)
+  const [field, setField] = useState<Field | null>(first ?? null)
+  const [value, setValue] = useState<CellValue>(first?.kind === 'checkbox' ? true : null)
   const [label, setLabel] = useState<string | null>(null)
   const [how, setHow] = useState<Adjust | null>(null)
   const changes = field && how ? rows.flatMap((r) => { const to = adjusted(r.values[field.name], how); return to === null || to === r.values[field.name] ? [] : [{ row: r, to }] }) : []
@@ -31,7 +31,7 @@ export function BulkDialog({ table, fields, rows, onClose, onSave }: {
   const [up, down] = field?.kind === 'date' ? ['往後移', '往前移'] : ['調高', '調低']
   const empty = value === null || value === ''
   return (
-    <Dialog title={`一起修改選取的 ${rows.length} 筆`} onClose={onClose}>
+    <Dialog title={`一起修改${first ? '' : '選取的'} ${rows.length} 筆`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">{rows.slice(0, 5).map((r) => rowTitle(table.labelField, r)).join('、')}{rows.length > 5 && `，還有 ${rows.length - 5} 筆`}</p>
         {!field ? <FieldChoices text="要改哪一欄？" fields={fields} onPick={pick} /> : (

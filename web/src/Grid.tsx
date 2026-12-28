@@ -51,6 +51,8 @@ interface Props {
   /** 欄位名稱的選單。 */
   onSort: (field: Field, desc: boolean) => void
   onReplace: ((field: Field) => void) | null
+  /** 選到的每一筆，這一欄一起改。 */
+  onChangeAll: ((field: Field) => void) | null
   onFilter: (field: Field) => void
   onGroup: (field: Field) => void
   onHide: (field: Field) => void
@@ -81,7 +83,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
+export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
   const { rows } = page
   const paintRow = usePaint(table)
   const [sel, setSel] = useState<Pos | null>(null)
@@ -546,6 +548,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
             {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
+            {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(['number', 'date'].includes(f.kind) ? '這一欄一起修改、加減' : '這一欄一起修改', onChangeAll)}
             {onReplace && canReplace(f) && item('把某個內容換成另一個', onReplace)}
             {gains.filter((g) => g.field === f.name && g.action.type !== 'group' && g.action.type !== 'rules').map((g) => <Fragment key={g.text}>{item(g.text, () => onGain(g))}</Fragment>)}
             {onLook && canDress(f) && item(dressLabel(f), onLook)}

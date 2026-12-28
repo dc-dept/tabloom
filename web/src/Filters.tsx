@@ -22,6 +22,8 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
   const set = (filters: Filter[]) => onChange({ match, filters })
   if (!filters.length) return <FieldChoices text={text} fields={fields} onPick={(f) => set([newFilter(f)])} />
   const last = filters.at(-1)!
+  // 填了從哪天起，接著多半要填到哪天。
+  const from = isComplete(last) && !last.than && ['gt', 'gte'].includes(last.op) && ['date', 'datetime'].includes(byName(last.field).kind)
   const blank = !isComplete(last) && OPS[byName(last.field).kind].includes('empty')
   return (
     <>
@@ -47,6 +49,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
         </div>
       )}
       {blank && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
+      {from && <button type="button" className="link" onClick={() => set([...filters, { field: last.field, op: 'lte' }])}>＋ 到哪一天為止</button>}
       <button type="button" className="link" onClick={() => setMore(!more)}>＋ 再加一個條件</button>
       {more && <FieldChoices text="再看哪個欄位？" fields={fields} onPick={(f) => { setMore(false); set([...filters, nextFilter(filters, f)]) }} />}
     </>
