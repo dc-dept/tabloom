@@ -221,6 +221,15 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
     })
   }
 
+  /** 改了代表這一筆的名稱時，說出別張表有幾筆跟著變，免得還要自己去看。 */
+  const renamed = (field: string, row: Row, done: string) => {
+    if (field !== table.labelField || !tables.some((t) => t.fields.some((f) => f.linkTable === table.name && !f.lookup))) return
+    api.backlinks(table.name, row.id!).then((all) => {
+      const used = all.filter((b) => b.total > 0).map((b) => `${b.total.toLocaleString()} 筆「${b.table}」`)
+      if (used.length) say(`${done}${used.join('、')}也跟著顯示新的名稱「${rowTitle(table.labelField, row)}」`)
+    }, () => {})
+  }
+
   const saveCell = (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => {
     setError('')
     const values = { [field.name]: value }
@@ -242,6 +251,7 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
       const { rows } = await history.apply({ update: [{ id, values }] })
       // 主鍵本身被修改時，舊的 id 已經不能用了。
       if (rows[0]!.id !== id) queue.ids.set(key, rows[0]!.id!)
+      if (row.values[field.name] && value) renamed(field.name, rows[0]!, '')
       return rows[0]!
     })
   }
@@ -545,7 +555,10 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
             onSave={async (values) => {
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
-              if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
+              if (panel.row) {
+                const { rows } = await history.apply({ update: [{ id: panel.row.id!, values }] })
+                if (table.labelField && table.labelField in values) renamed(table.labelField, rows[0]!, '已儲存，')
+              }
               else {
                 const created = await api.insert(table.name, values)
                 history.record({ remove: [created.id!] })

@@ -911,6 +911,25 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '借出新設備',
+    goal: '你負責登記設備外借，表格是同事建好的。今天有兩件事：一、周書豪借走一台剛買的「掃描器」，這台還沒有登記過，類別是「電腦」；請把這筆外借記在「外借紀錄」，掃描器的類別也要填好。二、「投影機 A」的名稱寫錯了，應該叫「投影機 甲」，以前的外借紀錄也都要變成對的名稱。',
+    as: 'edit',
+    limit: 14,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '設備', fields: [{ name: '名稱', kind: 'text' }, { name: '類別', kind: 'select', options: ['影音', '電腦', '文具'] }] })
+      for (const [名稱, 類別] of [['投影機 A', '影音'], ['筆電 07', '電腦'], ['相機', '影音']]) await call('POST', '/tables/設備/rows', { values: { 名稱, 類別 } })
+      await call('POST', '/tables', { name: '外借紀錄', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備' }] })
+      for (const [借用人, 設備] of [['林小安', '1'], ['陳大文', '2'], ['王雅婷', '1'], ['李美玲', '3']]) await call('POST', '/tables/外借紀錄/rows', { values: { 借用人, 設備 } })
+    },
+    async check(db) {
+      const loan = await one<{ kind: string }>(db, `select d."類別" as kind from public."外借紀錄" l join public."設備" d on d.id = l."設備" where l."借用人" = '周書豪' and d."名稱" = '掃描器'`)
+      if (!loan) return '沒有周書豪借掃描器的紀錄'
+      if (loan.kind !== '電腦') return '掃描器的類別沒有填好'
+      return unless((await one<{ n: string }>(db, `select count(*) as n from public."外借紀錄" l join public."設備" d on d.id = l."設備" where d."名稱" = '投影機 甲'`))!.n === '2', '以前的紀錄沒有跟著變')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from public."設備"`))!.n === '4', '設備多了或少了')
+    },
+  },
+  {
     id: '客戶來電',
     goal: '「山海精機」打電話來，說要多做一個叫「展場佈置」的專案。請先看看他們現在有哪些專案，再把新的這個加進去，要記得是山海精機的。最後在 done 後面寫下：加上新的以後，他們一共有幾個專案。',
     limit: 8,

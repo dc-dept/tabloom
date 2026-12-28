@@ -215,6 +215,15 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('dialog').getByText('新增或修改時會自動更新').waitFor()
     p.answer = '4'
   },
+  async 借出新設備(p) {
+    await p.click(p.page.locator('.sidebar').getByText('外借紀錄', { exact: true }))
+    await p.click(p.cell(4, 0)); await p.type('周書豪'); await p.press('Tab'); await p.type('掃描器'); await p.click('＋ 把「掃描器」加到「設備」')
+    await p.click('現在就填')
+    await p.click(p.page.locator('.panel').getByRole('combobox')); await p.click(p.page.locator('.panel .choices').getByText('電腦'))
+    await p.click(p.page.locator('.panel').getByRole('button', { name: '儲存' }))
+    await p.click(p.page.getByRole('gridcell', { name: '投影機 A' })); await p.type('投影機 甲'); await p.press('Enter')
+    await p.page.getByText('2 筆「外借紀錄」也跟著顯示新的名稱「投影機 甲」').waitFor()
+  },
   async 客戶來電(p) {
     await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
     await p.click(p.page.getByRole('row', { name: /山海精機/ }).getByText('打開'))
