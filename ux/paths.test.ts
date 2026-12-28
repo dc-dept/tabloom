@@ -1141,6 +1141,23 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
   } finally { await world.close() }
 })
 
+test('點過或在橫條上按右鍵，就直接延後那一件', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await TASKS.find((t) => t.id === '工期往後延')!.before!(world.call)
+    const page = await world.open(browser)
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('裝修工程', { exact: true }).click()
+    await page.locator('.views').getByText('工程進度').click()
+    await page.getByRole('button', { name: /^搬遷，/ }).click({ button: 'right' })
+    await expect.poll(() => page.getByLabel('哪一件').locator('option:checked').textContent()).toContain('搬遷')
+    await page.keyboard.type('2'); await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: /^搬遷，2027\/01\/13 到 2027\/01\/15/ }).waitFor()
+    await page.getByRole('button', { name: /^油漆，/ }).click()
+    await page.getByRole('button', { name: '延後或提前「油漆」' }).waitFor()
+  } finally { await world.close() }
+})
+
 test('後面的工作可以一起延後，也能一步一步退回', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   try {
