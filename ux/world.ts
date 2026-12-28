@@ -9,26 +9,31 @@ import { dropRole } from '../server/roles.ts'
 // 每次都會清空這個資料庫，不要指向有資料的資料庫。
 const URL_ = process.env.UX_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_ux'
 
-export const launch = () => chromium.launch(
+// 用像正式站的網址，畫面才和同事實際看到的一樣；localhost 會多出只給試用環境看的提醒。
+export const HOST = 'data.tabloom.example'
+export const launch = () => chromium.launch({
   // CI 用系統的 Chrome；其他環境用 CHROME_PATH 指定。
-  process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' })
+  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
+  // 剪貼簿只有加密連線能用，測試時當作有加密。
+  args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=*.tabloom.example`],
+})
 
 /** 全新的 tabloom：一位剛登入的使用者與示範資料庫。 */
 export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppOptions, 'oidc'> = {}) {
   const pool = createPool({ connectionString: URL_ })
   await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
-  const url = `http://localhost:${port || 3000}`
+  const url = `http://${HOST}:${port || 3000}`
   const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url, oidc })
   const { app, auth } = tabloom
   const { token } = await auth.acceptInvite(await auth.invite('me@example.com', true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
   await addDemo(tabloom, url, URL_, me!.id)
   await app.listen({ port, host: '127.0.0.1' })
-  const origin = `http://localhost:${(app.server.address() as AddressInfo).port}`
+  const origin = `http://${HOST}:${(app.server.address() as AddressInfo).port}`
 
   const call = async (method: 'GET' | 'POST', path: string, payload?: object) => {
     const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
-    const res = await app.inject({ method, url: encodeURI(`/api/databases/${d!.id}${path}`), payload, headers: { host: 'localhost:3000', cookie: `tabloom_session=${token}` } })
+    const res = await app.inject({ method, url: encodeURI(`/api/databases/${d!.id}${path}`), payload, headers: { host: `${HOST}:3000`, cookie: `tabloom_session=${token}` } })
     if (res.statusCode >= 400) throw new Error(res.body)
     return res.json()
   }
@@ -42,7 +47,7 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
   /** 受邀的同事，用 tabloom 建立的帳號連線。 */
   const addMember = async (access: 'view' | 'edit') => {
     const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
-    const headers = { host: 'localhost:3000', cookie: `tabloom_session=${token}` }
+    const headers = { host: `${HOST}:3000`, cookie: `tabloom_session=${token}` }
     const res = await app.inject({ method: 'POST', url: `/api/databases/${d!.id}/members`, payload: { email: 'reader@example.com', access }, headers })
     return (await auth.acceptInvite(res.json().token, 'ux-password-2')).token
   }

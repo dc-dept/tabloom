@@ -1,5 +1,5 @@
 // 貼上資料時的解讀：分成一格一格、欄位要對到哪裡、哪幾筆是同一筆。都不需要 AI。
-import { guessKind, normalizeCell, parseCsv } from './csv.ts'
+import { CODE_NAME, guessKind, normalizeCell, parseCsv } from './csv.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
 /** 讀出一列一列的內容；headed 是確定第一列就是欄位名稱，text 是看不出格子的一段文字。 */
@@ -98,6 +98,20 @@ export function matchFields(head: string[] | null, columns: string[][], { table,
   pairs.sort((a, b) => b.score - a.score)
   const map: (string | null)[] = columns.map(() => null)
   for (const p of pairs) if (map[p.i] === null && !map.includes(p.name)) map[p.i] = p.name
+  // 沒有欄位名稱時，有一欄從內容認得出來，兩旁的多半也照表格的順序。
+  if (!head) {
+    const order = table.fields.filter((f) => !f.readonly)
+    const sure = pairs.filter((p) => p.score >= 1.5 && map[p.i] === p.name)
+    for (const p of sure) {
+      const at = order.findIndex((f) => f.name === p.name)
+      for (const i of map.keys()) {
+        const f = order[at + i - p.i]
+        if (map[i] !== null || !f || map.includes(f.name)) continue
+        const filled = columns[i]!.filter(Boolean)
+        if (['text', 'longtext'].includes(f.kind) ? guessKind(filled) === 'text' || CODE_NAME.test(f.name) : guessKind(filled) === f.kind) map[i] = f.name
+      }
+    }
+  }
   return map
 }
 

@@ -173,6 +173,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.slide(head('截止日'), head('客戶'), 10)
     await expect.poll(() => p.page.locator('th[data-field]').evaluateAll((x) => x.map((h) => h.getAttribute('data-field')).join())).toMatch(/^名稱,截止日,客戶/)
     await head('說明').locator('.resizer').scrollIntoViewIfNeeded()
+    // 停下來後會對齊欄位的邊緣。
+    await p.page.waitForTimeout(300)
     await p.slide(head('說明').locator('.resizer'), head('說明').locator('.resizer'), 90)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-layout.png` })
     // 重新整理後還在。
@@ -283,7 +285,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('對方看得到 107 筆').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-limit.png` })
     await p.click('儲存')
-    await p.page.getByText('看得到部分資料').waitFor()
+    await p.page.getByText('只看得到部分').waitFor()
   },
   async 藏起薪資(p) {
     await p.click('＋ 邀請同事、設定權限')
@@ -390,7 +392,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('dialog .primary'))
     await p.page.getByRole('gridcell', { name: '資訊室' }).waitFor()
     // 從原本的「設備」欄位也能調整；名稱打成對方的欄位時會自動判斷。
-    await p.page.getByRole('columnheader', { name: '設備' }).getByRole('button').click()
+    await p.page.getByRole('columnheader', { name: '設備' }).getByRole('button').click(); await p.page.getByText('改名稱、類型或選項').click()
     await p.page.locator('dialog').getByRole('checkbox', { name: '保管人' }).uncheck()
     await p.page.getByRole('button', { name: '儲存' }).click()
     await expect.poll(() => p.page.getByRole('columnheader', { name: '保管人' }).count()).toBe(0)
@@ -408,11 +410,11 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByRole('columnheader', { name: '借用紀錄筆數' }).waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-rollup2.png` })
     // 之後可以改成統計別的內容。
-    await p.page.getByRole('columnheader', { name: '借用紀錄筆數' }).getByRole('button').click()
+    await p.page.getByRole('columnheader', { name: '借用紀錄筆數' }).getByRole('button').click(); await p.page.getByText('修改怎麼算、名稱').click()
     await p.page.getByLabel('統計什麼').selectOption('借出日期：最晚')
     await p.page.getByRole('button', { name: '儲存' }).click()
     await p.page.getByRole('gridcell', { name: '2026/12/15' }).waitFor()
-    await p.page.getByRole('columnheader', { name: '借用紀錄筆數' }).getByRole('button').click()
+    await p.page.getByRole('columnheader', { name: '借用紀錄筆數' }).getByRole('button').click(); await p.page.getByText('修改怎麼算、名稱').click()
     await p.page.getByLabel('統計什麼').selectOption('有幾筆')
     await p.page.getByRole('button', { name: '儲存' }).click()
     await expect.poll(() => p.page.getByRole('gridcell', { name: '2026/12/15' }).count()).toBe(0)
@@ -445,7 +447,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('.choices').getByText('想挑好幾筆？').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many0.png` })
     await p.page.keyboard.press('Escape')
-    await p.click(p.page.getByRole('columnheader', { name: '負責人' }).getByRole('button'))
+    await p.click(p.page.getByRole('columnheader', { name: '負責人' }).getByRole('button')); await p.click('改名稱、類型或選項')
     await p.choose('類型', 'links')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many.png` })
     await p.click(p.page.locator('dialog .primary'))
@@ -510,11 +512,11 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByRole('button', { name: '↶ 復原' }).click()
     await p.page.getByText('共 4 筆').waitFor()
     await p.page.getByRole('gridcell', { name: '102', exact: true }).waitFor()
-    await p.page.getByRole('button', { name: '↷ 重做' }).click()
+    await p.page.getByRole('button', { name: '重做' }).click()
     await p.page.getByText('共 5 筆').waitFor()
   },
   async 擋重複(p) {
-    await p.click(p.page.getByRole('columnheader', { name: '名稱' }).getByRole('button')); await p.click('避免重複或撞期…')
+    await p.click(p.page.getByRole('columnheader', { name: '名稱' }).getByRole('button')); await p.click('避免重複或撞期')
     await p.page.getByText('有 1 組資料重複').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-unique.png` })
     await p.click('到表格上看這 2 筆')
@@ -522,7 +524,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-unique2.png` })
     await p.click(p.page.getByLabel('選取「日日選物」').nth(1)); await p.click('刪除 1 筆')
     await p.page.getByText('共 1 筆').waitFor()
-    await p.click(p.page.getByRole('columnheader', { name: '名稱' }).getByRole('button')); await p.click('避免重複或撞期…')
+    await p.click(p.page.getByRole('columnheader', { name: '名稱' }).getByRole('button')); await p.click('避免重複或撞期')
     await p.click('開始擋下')
     await p.page.getByText('已開始檢查：「名稱」不能重複').waitFor()
     // 再登記一次會說明原因；再製時先留白。
@@ -544,10 +546,10 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.fill(p.page.locator('.panel').getByLabel(/開始時間/), '2026-12-29T16:00'); await p.fill(p.page.locator('.panel').getByLabel(/結束時間/), '2026-12-29T17:00')
     await p.click('儲存')
     await p.page.locator('.panel').waitFor({ state: 'detached' })
-    await open()
+    await p.click('改好了，繼續設定')
     await p.click('開始擋下')
     await p.page.getByText('已開始檢查').waitFor()
-    await p.page.getByRole('gridcell', { name: '2026/12/29 17:00' }).waitFor()
+    await p.page.getByRole('gridcell', { name: '2026/12/29 17:00' }).first().waitFor()
     // 打開一筆改成撞期的時間，會說和誰衝突。
     await p.page.getByLabel('打開「面試」').click()
     await p.page.locator('.panel').getByLabel(/開始時間/).fill('2026-12-29T15:00')
@@ -674,6 +676,25 @@ test('像 Excel 一樣的快捷鍵：往下填滿、選到底、改數字時整�
     expect(await page.getByText('共 6 筆').count()).toBe(1)
     await page.keyboard.press('Control+z')
     await expect.poll(() => cell(5, column).innerText()).not.toBe('12')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('在表格上直接貼上沒有標題的清單：帶到比對畫面，並照順序對好每一欄', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.locator('.grid').waitFor()
+    await page.evaluate((t) => navigator.clipboard.writeText(t), '北風物流\t零售\t周小姐\n晨光牙醫\t醫療\t許先生')
+    await page.keyboard.press('Control+v')
+    await page.getByText('3 欄已對好').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-headless.png` })
+    await page.getByRole('button', { name: '新增 2 筆' }).click()
+    await page.getByRole('gridcell', { name: '周小姐' }).waitFor()
   } finally {
     await page.context().close()
     await world.close()

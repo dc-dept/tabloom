@@ -44,3 +44,9 @@ test('找出很像的名稱，編號與短名稱差一個字不算', () => {
   expect(find('harbor print')).toEqual(['Harbor Print Inc'])
   for (const other of ['陳怡如', 'A-0102', '設備 13 號保養', '門禁卡補發']) expect(find(other)).toEqual([])
 })
+
+test('沒有欄位名稱時，從一欄認得出來的內容推出兩旁的欄位，類型不合的不硬湊', () => {
+  const seen = (i: number, f: string) => (i === 1 && f === '部門' ? 1 : 0)
+  expect(matchFields(null, [['新的事項'], ['總務'], ['周小姐'], ['2305']], { table: contacts, seen })).toEqual(['負責事項', '部門', '窗口', '分機'])
+  expect(matchFields(null, [['新的事項'], ['周小姐']], { table: contacts, seen: none })).toEqual([null, null])
+})

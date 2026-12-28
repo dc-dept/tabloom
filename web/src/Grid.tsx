@@ -1,9 +1,9 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
-import { splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
-import { copyText, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, totalLabel, totalText } from './format.ts'
-import { Chip, Found, isComposing, OpenLink } from './ui.tsx'
+import { canBeUnique, canGroup, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
+import { copyText, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 interface Props {
@@ -37,6 +37,13 @@ interface Props {
   onDelete: (rows: Row[]) => void
   onAddField: () => void
   onEditField: (field: Field) => void
+  /** 欄位名稱的選單。 */
+  onSort: (field: Field, desc: boolean) => void
+  onFilter: (field: Field) => void
+  onGroup: (field: Field) => void
+  onHide: (field: Field) => void
+  /** 不能設定規則時是 null。 */
+  onRules: ((field: Field) => void) | null
 }
 
 type Pos = { r: number; c: number }
@@ -49,13 +56,14 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField }: Props) {
+export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules }: Props) {
   const { rows } = page
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
   const [anchor, setAnchor] = useState<Pos | null>(null)
   const [edit, setEdit] = useState<Edit | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null)
+  const [headMenu, setHeadMenu] = useState<{ x: number; y: number; field: Field } | null>(null)
   const grid = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   // finish() 移走焦點時會觸發輸入框的 blur，這時不能再存一次（按 Esc 時更不能存）。
@@ -70,6 +78,8 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
   const range = pos && from && { r1: Math.min(pos.r, from.r), r2: Math.max(pos.r, from.r), c1: Math.min(pos.c, from.c), c2: Math.max(pos.c, from.c) }
   const inRange = (r: number, c: number) => range !== null && r >= range.r1 && r <= range.r2 && c >= range.c1 && c <= range.c2
   const select = (p: Pos, extend = false) => { setSel(p); if (!extend) setAnchor(p) }
+  // 用 Tab 一路往右填，按 Enter 就回到開始的那一欄，接著填下一筆。
+  const tabFrom = useRef<number | null>(null)
 
   useLayoutEffect(() => {
     if (pos) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -86,10 +96,6 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
     const head = added && grid.current?.querySelector<HTMLElement>(`th[data-field="${CSS.escape(added.name)}"]`)
     if (!head) return
     head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    // 對齊欄位的邊緣，免得有一欄被固定的欄位蓋住一半，看起來像不見了。
-    const edge = grid.current!.querySelector('thead .frozen-last')?.getBoundingClientRect().right
-    const cut = edge && [...grid.current!.querySelectorAll('thead th[data-field]:not(.frozen)')].map((h) => h.getBoundingClientRect()).find((b) => b.left < edge - 1 && b.right > edge + 1)
-    if (cut) grid.current!.scrollLeft += cut.right - edge
     head.setAttribute('data-pointed', '')
     setTimeout(() => head.removeAttribute('data-pointed'), 4000)
   }, [table.name, fields])
@@ -100,7 +106,29 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
     addEventListener('pointerup', up)
     return () => removeEventListener('pointerup', up)
   }, [])
-  const closeMenu = useCallback(() => setMenu(null), [])
+  const closeMenu = useCallback(() => { setMenu(null); setHeadMenu(null) }, [])
+
+  // 往右捲停下來時對齊欄位的邊緣：被固定的欄位蓋住、只露出一條的欄位，看起來像不見了。
+  useEffect(() => {
+    const box = grid.current!
+    let left = box.scrollLeft
+    const align = () => {
+      if (Math.abs(box.scrollLeft - left) < 1) return
+      left = box.scrollLeft
+      const edge = box.querySelector('thead .frozen-last')?.getBoundingClientRect().right
+      const cut = edge && [...box.querySelectorAll('thead th[data-field]:not(.frozen)')].map((h) => h.getBoundingClientRect()).find((b) => b.left < edge - 1 && b.right > edge + 1)
+      if (!cut) return
+      const room = box.scrollWidth - box.clientWidth - box.scrollLeft
+      const right = cut.right - edge
+      // 已經捲到最右邊時，右邊補一點空白才推得過去；退回去會看不到最後一欄。
+      if (right > room && room < 2) box.style.setProperty('--spare', `${right + parseFloat(box.style.getPropertyValue('--spare') || '0')}px`)
+      left += room < 2 || (right < cut.width / 2 && right <= room) ? right : cut.left - edge
+      box.scrollLeft = left
+      left = box.scrollLeft
+    }
+    box.addEventListener('scrollend', align)
+    return () => box.removeEventListener('scrollend', align)
+  }, [])
 
   const save = (at: Pos, row: Row | undefined, value: CellValue, label?: string | null) => {
     const field = fields[at.c]
@@ -122,8 +150,11 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
     if (!e) return
     if (commit) save(e, e.row, e.value, e.label)
     setEdit(null)
+    if (dc) tabFrom.current ??= e.c
+    const c = dr && tabFrom.current !== null ? tabFrom.current : e.c + dc
+    if (!dc) tabFrom.current = null
     // 剛新增的那一筆還沒出現在 rows 裡，先不要限制範圍。
-    select({ r: e.r + dr, c: Math.max(0, Math.min(e.c + dc, fields.length - 1)) })
+    select({ r: e.r + dr, c: Math.max(0, Math.min(c, fields.length - 1)) })
     finishing.current = true
     grid.current?.focus({ preventScroll: true })
     finishing.current = false
@@ -133,6 +164,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
     if (edit || !pos || e.target !== grid.current) return
     const move = (dr: number, dc: number) => {
       e.preventDefault()
+      if (e.key !== 'Tab') tabFrom.current = null
       select(clamp({ r: pos.r + dr, c: pos.c + dc }), e.shiftKey && e.key !== 'Tab')
     }
     const field = fields[pos.c]!
@@ -282,7 +314,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
   /** 往右捲時留住第一欄；工號後面才是姓名的話，連姓名一起留住。 */
   const frozenTo = fields[1]?.name === table.labelField ? 1 : 0
   const frozen = (c: number) => (c <= frozenTo ? `frozen${c === frozenTo ? ' frozen-last' : ''}` : '')
-  const place = (c: number) => (c <= frozenTo ? { '--left': `${fields.slice(0, c).reduce((n, f) => n + widthOf(f), 96)}px` } as React.CSSProperties : undefined)
+  const place = (c: number) => (c <= frozenTo ? { '--left': `${fields.slice(0, c).reduce((n, f) => n + widthOf(f), 108)}px` } as React.CSSProperties : undefined)
   const groupHead = ({ path, label, open, count, totals }: Group) => {
     const depth = path.length - 1
     const field = groupBy[depth]
@@ -338,7 +370,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
           <div>
             {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table.labelField, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
             <span>{page.first + r + 1}</span>
-            <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table.labelField, row)}」`} title="打開這筆資料">⤢</button>
+            <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table.labelField, row)}」`} title="打開這筆資料">打開</button>
           </div>
         )}
       </td>
@@ -353,6 +385,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
             onPointerDown={(e) => {
               if (editing || e.button !== 0) return
               dragging.current = true
+              tabFrom.current = null
               select({ r, c }, e.shiftKey)
             }}
             onPointerEnter={() => { if (dragging.current && !edit) setSel({ r, c }) }}
@@ -384,7 +417,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
             ) : (
               <>
                 {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
-                {selected && editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
+                {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}
           </td>
@@ -400,7 +433,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
       onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
       <table>
         <colgroup>
-          <col style={{ width: 96 }} />
+          <col style={{ width: 108 }} />
           {fields.map((f) => <col key={f.name} style={{ width: widthOf(f) }} />)}
           <col style={{ width: 112 }} />
         </colgroup>
@@ -414,8 +447,12 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
             {fields.map((f, c) => (
               <th key={f.name} data-field={f.name} onPointerDown={(e) => startMove(e, c)} style={place(c)}
                 className={`${frozen(c)} ${moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}`}>
-                <button aria-disabled={!table.can.alter} title={`${fieldText(f)}。${table.can.alter ? '點一下可以改名稱或類型，' : ''}拖曳可以移動`}
-                  onClick={() => { if (table.can.alter && !moved.current) onEditField(f); moved.current = false }}
+                <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${fieldText(f)}。點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
+                  onClick={(e) => {
+                    const { left, bottom } = e.currentTarget.getBoundingClientRect()
+                    if (!moved.current) setHeadMenu({ x: left, y: bottom, field: f })
+                    moved.current = false
+                  }}
                   onKeyDown={(e) => {
                     const to = !e.altKey ? null : e.key === 'ArrowLeft' ? c - 1 : e.key === 'ArrowRight' ? c + 2 : null
                     if (to !== null && to >= 0 && to <= fields.length) { e.preventDefault(); onMoveField(f, fields[to]) }
@@ -441,6 +478,19 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
           </tr>
         </tfoot>
       </table>
+      {headMenu && (({ field: f }) => {
+        const item = (text: string, run: (f: Field) => void) => <MenuItem text={text} onClick={() => { closeMenu(); run(f) }} />
+        return (
+          <RowMenu x={headMenu.x} y={headMenu.y} onClose={closeMenu}>
+            {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
+            {item('篩選這一欄', onFilter)}
+            {canGroup(f.kind) && item('依這一欄分組', onGroup)}
+            {item('隱藏這一欄', onHide)}
+            {table.can.alter && item(f.formula || f.rollup || f.lookup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
+            {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
+          </RowMenu>
+        )
+      })(headMenu)}
       {menu && (
         <RowMenu x={menu.x} y={menu.y} onClose={closeMenu}>
           <button onClick={() => { closeMenu(); onOpen(menu.row) }}>打開這筆</button>
@@ -465,8 +515,11 @@ function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: (
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     addEventListener('pointerdown', down)
     addEventListener('keydown', key)
-    addEventListener('scroll', onClose, true)
-    return () => { removeEventListener('pointerdown', down); removeEventListener('keydown', key); removeEventListener('scroll', onClose, true) }
+    // 點下去的那一刻，表格可能還在對齊欄位。
+    const opened = performance.now()
+    const scroll = () => { if (performance.now() - opened > 400) onClose() }
+    addEventListener('scroll', scroll, true)
+    return () => { removeEventListener('pointerdown', down); removeEventListener('keydown', key); removeEventListener('scroll', scroll, true) }
   }, [onClose])
   return <div ref={box} className="popover menu at-pointer" style={at}>{children}</div>
 }

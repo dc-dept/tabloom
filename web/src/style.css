@@ -91,7 +91,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .tool { display: flex; align-items: center; gap: 6px; }
 .tool[data-active=true] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 .count { font-weight: 700; }
-.toolbar .search { width: 210px; margin-left: auto; }
+.toolbar .search { flex: 1 1 130px; max-width: 210px; margin-left: auto; }
 .banner { display: flex; align-items: center; gap: 10px; padding: 8px 18px; background: var(--warn-soft); }
 .banner.error { background: var(--danger-soft); }
 .banner .icon { margin-left: auto; }
@@ -103,14 +103,14 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .selected-rows { display: flex; align-items: center; gap: 14px; color: var(--text); }
 .content { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line); }
 .grid { flex: 1; min-width: 0; overflow: auto; outline: none; }
-.grid table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; }
+.grid table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; margin-right: var(--spare, 0); }
 .grid th, .grid td { height: 36px; padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .grid th { position: sticky; top: 0; z-index: 3; background: var(--panel); font-weight: 600; text-align: left; }
 .grid th button { display: flex; align-items: center; gap: 7px; width: 100%; height: 35px; padding: 0 10px; border: 0; border-radius: 0; background: none; }
 .grid th button:hover { background: var(--line); }
 /* 欄位再多，「新增欄位」也一直看得到。 */
 @media (min-width: 700px) { .grid th.add:has(button) { right: 0; z-index: 4; border-left: 1px solid var(--line); } }
-.grid th[data-field] { scroll-margin: 0 112px 0 300px; }
+.grid th[data-field] { scroll-margin-right: 112px; }
 .grid th.add button { justify-content: center; color: var(--muted); }
 .grid td { position: relative; padding: 0 10px; cursor: default; }
 .grid td > .ellipsis { display: block; }
@@ -125,10 +125,10 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .grid tbody tr:hover td { background: color-mix(in srgb, var(--panel) 55%, var(--bg)); }
 .grid .rownum { position: sticky; left: 0; z-index: 2; background: var(--bg); color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
 .grid th.rownum { z-index: 4; background: var(--panel); }
-.rownum > div { display: grid; grid-template-columns: 16px 1fr 26px; align-items: center; gap: 4px; padding: 0 4px 0 10px; }
+.rownum > div { display: grid; grid-template-columns: 16px 1fr 34px; align-items: center; gap: 4px; padding: 0 4px 0 10px; }
 .rownum input { opacity: .45; margin: 0; }
 tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1; }
-.rownum button { border: 0; padding: 2px 4px; background: none; color: var(--muted); }
+.rownum button { border: 0; padding: 2px 3px; font-size: 13px; background: none; color: var(--muted); }
 .rownum button:hover { color: var(--accent); }
 .grid td.in-range, .grid tr.checked td { background: var(--accent-soft); }
 .grid .new-row td { background: none; }
@@ -137,6 +137,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 :where(.grid .new-row td:has(.new-hint)) { position: relative; }
 .grid .new-row td:has(.new-hint) { z-index: 3; }
 .arrow { position: absolute; right: 0; top: 0; bottom: 0; display: grid; place-items: center; width: 26px; color: var(--accent); cursor: pointer; }
+.grid td:not(.selected, :hover) > .arrow { visibility: hidden; }
 .link-input > .arrow { pointer-events: none; }
 .link-input > input { padding-right: 26px !important; }
 .due { margin-left: 4px; color: var(--muted); font-size: 12px; }
@@ -217,6 +218,12 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .popover { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; display: grid; gap: 8px; min-width: 260px; max-height: 60dvh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); box-shadow: var(--shadow); }
 .popover.wide { width: min(560px, 80vw); }
 .popover .link { justify-self: start; }
+/* 篩選、排序與分組的設定接在工具列下面，不蓋住正要看的前幾筆。 */
+.toolbar .anchor { display: contents; }
+.toolbar .popover { position: static; order: 1; display: flex; flex-wrap: wrap; align-items: center; width: 100%; max-height: 34dvh; padding: 10px 12px; box-shadow: none; }
+.toolbar .popover > p { width: 100%; margin: 0; }
+.toolbar .popover .condition { width: min(560px, 100%); }
+.toolbar .popover > .close { margin-left: auto; }
 .popover.at-pointer { position: fixed; right: auto; }
 .popover.menu { width: 272px; padding: 5px; gap: 0; }
 .menu button { border: 0; text-align: left; }
@@ -296,12 +303,8 @@ legend { padding: 0 0 5px; color: var(--muted); }
   .sidebar .brand .icon { display: block; margin-left: auto; }
   .sidebar li button { padding: 11px 10px; }
   /* 手機上多半是來查資料的，搜尋放最前面。 */
-  .toolbar .search { order: -1; width: 100%; margin: 0; }
+  .toolbar .search { order: -1; flex-basis: 100%; max-width: none; margin: 0; }
   .steps { margin: 0; }
-  /* 選單貼齊工具列兩側，靠右的按鈕打開時才不會超出畫面。 */
-  .toolbar { position: relative; }
-  .toolbar .anchor { position: static; }
-  .toolbar .popover { right: 0; width: auto; }
   .condition { grid-template-columns: 1fr 1fr auto; }
   .condition:not(.sort) > :nth-child(3) { grid-row: 2; grid-column: 1 / 3; }
   .panel { position: fixed; inset: 0; z-index: 30; width: 100%; border: 0; }
@@ -331,10 +334,10 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .grid td.total:has(select:focus-visible) { box-shadow: inset 0 0 0 2px var(--accent); }
 .total .calc { visibility: hidden; }
 .total[data-kind=number] .calc, .total:hover .calc { visibility: visible; }
-.grid { scroll-padding: 36px 0 37px 96px; }
+.grid { scroll-padding: 36px 0 37px 108px; }
 /* 往右捲時留住第一欄（與姓名），才知道每一列是誰。窄螢幕放不下，就不固定。 */
 @media (min-width: 800px) {
-  .grid { scroll-padding-left: calc(96px + var(--first)); }
+  .grid { scroll-padding-left: calc(108px + var(--first)); }
   .grid tr > .frozen { position: sticky; left: var(--left); z-index: 2; }
   .grid tbody tr:not(.group, .checked, :hover) > .frozen:not(.in-range) { background: var(--bg); }
   .grid :is(thead, tfoot) tr > .frozen { z-index: 4; }

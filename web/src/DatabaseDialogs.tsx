@@ -86,7 +86,7 @@ const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改', c
 export const names = (list: string[]) => `「${list.join('」、「')}」`
 export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。同事已經無法從 tabloom 使用，但直接連線的程式在刪除前仍然連得進來。`
 
-export function MembersDialog({ database, tables, me, company, onClose }: { database: Database; tables: Table[]; me: Me; company: boolean; onClose: () => void }) {
+export function MembersDialog({ database, tables, me, company, onAccounts, onClose }: { database: Database; tables: Table[]; me: Me; company: boolean; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
   const [email, setEmail] = useState('')
   const [access, setAccess] = useState<Access>('view')
@@ -94,6 +94,7 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
   const [message, setMessage] = useState('')
   const [limiting, setLimiting] = useState<Member | null>(null)
+  const invited = data?.members.find((m) => m.email === link?.email)
   const own = ownAccount || !data?.canCreateAccounts
 
   const load = useCallback(() => account.members(database.id).then(setData), [database.id])
@@ -146,7 +147,11 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
         <div className="actions"><button className="primary" disabled={add.busy || !data}>{add.busy ? '邀請中…' : '邀請'}</button></div>
       </form>
-      {link && <InviteLink {...link} company={company} />}
+      {link && (
+        <InviteLink {...link} company={company}>
+          {invited?.access && !invited.limits.length && tables.length > 1 && <p>對方看得到全部 {tables.length} 張表格。<button type="button" className="link" onClick={() => setLimiting(invited)}>先藏起某些表格</button></p>}
+        </InviteLink>
+      )}
       {data?.superuser && <p className="hint">這個連線用的是資料庫的超級使用者帳號，權限比 tabloom 需要的大得多。建議請資料庫管理者另外準備一個一般帳號，做法在 README。</p>}
       {message && <p className="notice" role="status">{message}</p>}
       <ul className="people">
@@ -181,6 +186,7 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
           </li>
         ))}
       </ul>
+      <p className="hint">要給報表工具、其他系統或 AI 助理使用？<button className="link" onClick={onAccounts}>建立專用的帳號</button></p>
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )
@@ -188,11 +194,13 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
 
 function seesText({ limits }: Member) {
   const hidden = limits.filter((l) => l.hidden)
-  if (!hidden.length) return limits.length ? '看得到部分資料' : '看得到全部'
-  return hidden.length === 1 ? `看不到「${hidden[0]!.table}」` : `看不到 ${hidden.length} 張表`
+  const partial = limits.filter((l) => !l.hidden)
+  // 管理者要一眼看出誰看不到什麼，所以直接寫出表名。
+  const say = (text: string, list: Member['limits']) => (!list.length ? '' : list.length > 2 ? `${text} ${list.length} 張表` : `${text}${names(list.map((l) => l.table))}`)
+  return [say('看不到', hidden), say('只看得到部分', partial)].filter(Boolean).join('，') || '看得到全部'
 }
 
-function InviteLink({ email, url, company }: { email: string; url: string; company: boolean }) {
+function InviteLink({ email, url, company, children }: { email: string; url: string; company: boolean; children?: React.ReactNode }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => setCopied(false), [url])
   // 沒有加密連線的網站不能寫入剪貼簿，這時選取文字讓使用者自己複製。
@@ -204,7 +212,8 @@ function InviteLink({ email, url, company }: { email: string; url: string; compa
     <div className="notice" role="status">
       把這個連結傳給 {email}，對方設定密碼後就能使用。tabloom 不會自動寄信。連結 3 天內有效，只能用一次。
       {company && '對方也可以不用連結，直接用公司帳號登入。'}
-      {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && <p>這個連結現在只有這台電腦打得開，因為你是用 {location.hostname} 打開 tabloom 的。請改用同事也連得到的網址打開 tabloom，再重新產生連結。</p>}
+      {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && <p><strong>同事還打不開這個連結</strong>：你現在用的是只有這台電腦能用的試用網址。請向架設 tabloom 的人要正式的網址，從那裡登入後再邀請。</p>}
+      {children}
       <span className="inline">
         <input readOnly aria-label="設定連結" value={url} onFocus={(e) => e.target.select()} />
         <button type="button" onClick={(e) => copy(e.currentTarget.previousElementSibling as HTMLInputElement)}>{copied ? '已複製' : '複製'}</button>

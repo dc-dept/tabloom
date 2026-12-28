@@ -22,16 +22,16 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
   const find: (Guide | false)[] = !table ? [] : [
     {
       title: '找一筆資料', point: '.search',
-      steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」。', cards ? '點一下那張卡片，看完整的內容。' : editable ? '按那一列最左邊的 ⤢，看完整的內容。' : '點一下那一列，看完整的內容。'],
+      steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」。', cards ? '點一下那張卡片，看完整的內容。' : editable ? '按那一列最左邊的「打開」，看完整的內容。' : '點一下那一列，看完整的內容。'],
     },
     {
       title: '只看其中一部分', point: guide('filter'),
-      steps: ['按「篩選」，挑一個欄位和條件，例如狀態是「進行中」。', shared ? '這時只有你的畫面會變。常常要看的話，按「存成一個檢視」取個名字，之後大家都能一點就看到。' : '只有你的畫面會變，不會影響別人。'],
+      steps: ['按「篩選」（或按欄位的名稱），挑一個欄位和條件，例如狀態是「進行中」。', shared ? '這時只有你的畫面會變。常常要看的話，按「存成一個檢視」取個名字，之後大家都能一點就看到。' : '只有你的畫面會變，不會影響別人。'],
     },
     { title: '看每一類有幾筆', point: guide('group'), steps: ['按「分組」，挑一個欄位，例如部門。', '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
     { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', '按「下載 Excel 檔」，下載的就是畫面上看到的內容。'] },
     { title: '印在紙上', point: guide('print'), steps: ['用篩選留下要印的人，再用「隱藏欄位」拿掉不該印出來的內容，例如手機。', '按「列印」，只會印出表格，不會印出按鈕。'] },
-    { title: '傳一筆給同事', steps: [cards ? '點一下那張卡片打開它。' : editable ? '按那一列最左邊的 ⤢ 打開它。' : '點一下那一列打開它。', '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
+    { title: '傳一筆給同事', steps: [cards ? '點一下那張卡片打開它。' : editable ? '按那一列最左邊的「打開」。' : '點一下那一列打開它。', '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
     !editable && {
       title: '想修改內容',
       steps: [database.access === 'view' ? '你的權限是「可以看」，所以不能修改。' : '你現在用的資料庫帳號不能修改這張表。', <>要更正內容，或需要修改的權限，請找管理者：<b>{database.manager}</b></>],
@@ -39,15 +39,15 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
   ]
   const edit: (Guide | false)[] = !table || !editable ? [] : [
     {
-      title: '新增或修改一筆', point: table.can.insert ? `.new-row [data-cell], ${guide('add')}` : '.grid, .cards',
-      steps: cards ? [table.can.update && '點一下那張卡片，改好後按「儲存」。', table.can.insert && '要多一筆，按下面的「＋ 新增一筆」。'].filter(Boolean) : [table.can.update && '點一下格子直接打字，按 Enter 就存好了，不必另外存檔。', table.can.insert && '要多一筆，就在最下面空白的那一列打字；沒有空白列時，按下面的「＋ 新增一筆」。'].filter(Boolean),
+      title: '新增或修改一筆', point: table.can.insert ? guide('add') : '.grid, .cards',
+      steps: cards ? [table.can.update && '點一下那張卡片，改好後按「儲存」。', table.can.insert && '要多一筆，按下面的「＋ 新增一筆」。'].filter(Boolean) : [table.can.update && '點一下格子直接打字，按 Enter 就存好了，不必另外存檔。', table.can.insert && '要多一筆，按上面的「＋ 新增一筆」，或在最下面空白的那一列打字。'].filter(Boolean),
     },
     table.can.update && table.can.delete && !cards && { title: '一次改好幾筆', steps: ['在最左邊勾選要改的那幾筆，可以先用搜尋或篩選找出來。', '按下面的「改成一樣的內容」，挑一個欄位，填上新的內容。'] },
     {
       title: '改錯了、刪錯了', point: guide('undo'),
       steps: ['按「復原」，或按 Ctrl+Z，可以一步一步退回。',
         table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按表格名稱旁的「⋯」，選「最近刪除的資料」。別人刪除的，要由對方自己救回。',
-        `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的 ⤢'}，打開最下面的「誰改過這筆資料」。`].filter(Boolean),
+        `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的「打開」'}，打開最下面的「誰改過這筆資料」。`].filter(Boolean),
     },
     shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 看板、日曆、表單」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },
     shared && { title: '快到期時提醒我', point: guide('remind'), steps: ['按「提醒」，挑選日期欄位和幾天前要提醒。', '之後打開 tabloom，左上角就會寫著有幾筆快到期。'] },
@@ -65,7 +65,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     },
     !!table?.can.alter && {
       title: '多記一項內容', point: guide('add-field'),
-      steps: [`按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，取個名稱、選好類型。`, '類型選「單選」，之後就用挑的，不會打錯；也可以自動計算，或從另一張表挑選。', `之後要改，${cards ? '先按下面的「改看表格」，再' : ''}按欄位的名稱。`],
+      steps: [`按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，取個名稱、選好類型。`, '類型選「單選」，之後就用挑的，不會打錯；也可以自動計算，或從另一張表挑選。', `之後要改，${cards ? '先按下面的「改看表格」，再' : ''}按欄位的名稱，選「改名稱、類型或選項」。`],
     },
     database.owner && {
       title: '讓同事一起用', open: { action: 'members', label: '邀請同事' },
