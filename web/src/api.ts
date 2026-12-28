@@ -56,7 +56,7 @@ export interface NewDatabase {
 
 /** 帳號與資料庫連線。 */
 export const account = {
-  me: () => request<{ me: Me | null }>('GET', '/me').then((r) => r.me),
+  me: () => request<{ me: Me | null; companySignIn: boolean }>('GET', '/me'),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
   logout: () => request('POST', '/logout', {}),
   inviteEmail: (token: string) => request<{ email: string }>('POST', '/invite/check', { token }).then((r) => r.email),

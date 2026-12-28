@@ -1,9 +1,10 @@
 import type pg from 'pg'
 import type { createApp } from './app.ts'
 import { addDemo } from './demo.ts'
+import { CALLBACK } from './oidc.ts'
 
 /** 試用站：第一位管理員建立帳號後，自動加入示範資料庫。 */
-export async function setUpTrial(tabloom: Awaited<ReturnType<typeof createApp>>, pool: pg.Pool, url: string, connectionString: string) {
+export async function setUpTrial(tabloom: Pick<Awaited<ReturnType<typeof createApp>>, 'app' | 'auth'>, pool: pg.Pool, url: string, connectionString: string) {
   const ensureDemo = async () => {
     try {
       const { rows: [admin] } = await pool.query<{ id: string }>(
@@ -17,7 +18,8 @@ export async function setUpTrial(tabloom: Awaited<ReturnType<typeof createApp>>,
   }
   // 在回應送出前完成，第一次進入時就看得到資料。
   tabloom.app.addHook('onSend', async (req, reply) => {
-    if (req.routeOptions.url === '/api/invite/accept' && reply.statusCode === 200) await ensureDemo()
+    const accepted = req.routeOptions.url === '/api/invite/accept' && reply.statusCode === 200
+    if (accepted || req.routeOptions.url === CALLBACK) await ensureDemo()
   })
   await ensureDemo()
 }

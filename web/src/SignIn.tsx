@@ -14,12 +14,39 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-export function Login({ onSignedIn }: { onSignedIn: (me: Me | null) => void }) {
+const PROBLEMS: Record<string, string> = {
+  unavailable: '現在連不上公司帳號的登入服務，請稍後再試，或通知管理員。',
+  cancelled: '你取消了登入。',
+  expired: '登入花太久時間，請再試一次。',
+  failed: '公司帳號登入沒有成功，請再試一次；還是不行時請通知管理員。',
+  email: '你的公司帳號沒有可以確認的 email，請通知管理員。',
+  conflict: '這個 email 已經由另一個公司帳號使用，請通知管理員。',
+  inactive: '這個帳號已經停用，請聯絡管理員。',
+}
+
+/** 可以用公司帳號時，密碼登入收在下面，留給管理員在登入服務故障時使用。 */
+export function Login({ company, problem, onSignedIn }: { company: boolean; problem?: string; onSignedIn: (me: Me | null) => void }) {
+  if (!company) return <Card title="登入"><PasswordLogin onSignedIn={onSignedIn} /></Card>
+  // 登入後回到原本要看的地方，例如同事傳來的表單連結。
+  const to = problem === undefined ? location.hash.slice(1) : ''
+  return (
+    <Card title="登入">
+      {problem !== undefined && <p className="error" role="alert">{PROBLEMS[problem] ?? PROBLEMS.failed}</p>}
+      <a className="button primary" href={`/api/auth/oidc/login${to && to.length <= 1500 ? `?to=${encodeURIComponent(to)}` : ''}`}>用公司帳號登入</a>
+      <details>
+        <summary>用 tabloom 密碼登入</summary>
+        <PasswordLogin onSignedIn={onSignedIn} />
+      </details>
+    </Card>
+  )
+}
+
+function PasswordLogin({ onSignedIn }: { onSignedIn: (me: Me | null) => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const { error, busy, run } = useAction(async () => onSignedIn(await account.login(email, password)), () => {})
   return (
-    <Card title="登入">
+    <>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <label>Email<input type="email" autoComplete="username" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label>密碼<input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
@@ -27,7 +54,7 @@ export function Login({ onSignedIn }: { onSignedIn: (me: Me | null) => void }) {
         <button className="primary" disabled={busy}>登入</button>
       </form>
       <p className="hint">沒有帳號或忘記密碼時，請管理員給你一個設定連結。</p>
-    </Card>
+    </>
   )
 }
 
