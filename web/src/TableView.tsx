@@ -5,7 +5,7 @@ import { CHANGED, useApi } from './api.ts'
 import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
-import { conditionText, rowTitle } from './format.ts'
+import { sortLabel, conditionText, rowTitle } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
@@ -668,7 +668,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
           refresh()
         }} />}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
-      {modal?.type === 'print' && <PrintDialog fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
+      {modal?.type === 'print' && <PrintDialog order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
       {modal?.type === 'replace' && <ReplaceDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (field, rows, value, text) => {
         await history.apply({ update: rows.map((r) => ({ id: r.id!, values: { [field.name]: value }, expect: { [field.name]: r.values[field.name] ?? null } })) })
         say(text)
@@ -731,7 +731,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       {modal?.type === 'editForm' && <FormDialog table={table} view={view} onClose={() => setModal(null)} onSaved={reload} />}
       {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} />}
       {modal?.type === 'newView' && (
-        <NameDialog title="存成一個檢視" action="儲存" hint="存好後會出現在表格名稱下面，之後點一下就能看到。其他成員也看得到。" onClose={() => setModal(null)}
+        <NameDialog title="存成一個檢視" action="儲存" hint="存好後會出現在表格名稱下面，之後點一下就能看到，內容永遠是最新的。其他成員也看得到。" onClose={() => setModal(null)}
           onSubmit={async (name) => { const v = await api.createView(table.name, 'grid', name, { ...config, ...arrangement, remind: undefined }); await reload(); go(db, table.name, v.id) }} />
       )}
       {modal?.type === 'renameView' && (

@@ -121,9 +121,11 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .banner.error { background: var(--danger-soft); }
 .banner .icon { margin-left: auto; }
 
-.toast { position: absolute; z-index: 25; left: 50%; bottom: 3px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: calc(100% - 32px); padding: 2px 6px 2px 16px; border-radius: 9px; background: var(--text); color: var(--bg); box-shadow: var(--shadow); }
+.toast { position: absolute; z-index: 25; width: max-content; left: 50%; bottom: 3px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: calc(100% - 32px); padding: 2px 6px 2px 16px; border-radius: 9px; background: var(--text); color: var(--bg); box-shadow: var(--shadow); }
 /* 電腦上放在最下面那一列，不蓋住剛新增的資料；手機那裡有新增按鈕，所以往上放。 */
 @media (max-width: 699px) { .toast { bottom: 52px; } }
+/* 勾選資料時，下面那一排按鈕不能被蓋住。 */
+.status:has(.selected-rows) ~ .toast { bottom: 52px; }
 .toast .link { color: light-dark(#7fe0d5, #0f766e); font-weight: 600; }
 .toast .icon { color: inherit; opacity: .7; }
 .toast button:hover:not(:disabled) { background: none; opacity: 1; }
@@ -535,6 +537,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
   /* 手機上多半是來查資料的，搜尋放最前面。 */
   .toolbar .search { order: -1; flex-basis: 100%; max-width: none; margin: 0; }
   .steps { margin: 0; }
+  .app:not([data-help=true]) .toolbar[data-more=false] > :is(.steps, .anchor:not(:has([data-guide=filter], [data-active=true], [aria-expanded=true]))) { display: none; }
   .condition { grid-template-columns: 1fr 1fr auto; }
   .condition [data-alone] { grid-column: auto; }
   .condition:not(.sort) > :nth-child(3):not(.icon) { grid-row: 2; grid-column: 1 / 3; }

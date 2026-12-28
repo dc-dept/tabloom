@@ -74,8 +74,8 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onInvite
           )}
           {waiting.length > 0 && (
             <section><h3>還沒回覆的（{waiting.length}）</h3>
-              <p>{waiting.slice(0, 50).map((p) => `${p.label}${p.member ? '' : '（還沒邀請）'}`).join('、')}{waiting.length > 50 && `，還有 ${waiting.length - 50} 位`}</p>
-              {strangers.length > 0 && <p className="hint">還沒邀請的 {strangers.length} 位打不開連結。{onInvite ? '' : '請管理者先邀請他們。'}</p>}
+              <p>{waiting.slice(0, 50).map((p) => `${p.label}${p.member || strangers.length === waiting.length ? '' : '（還沒邀請）'}`).join('、')}{waiting.length > 50 && `，還有 ${waiting.length - 50} 位`}</p>
+              {strangers.length > 0 && <p className="hint">{strangers.length === waiting.length ? '他們' : `還沒邀請的 ${strangers.length} 位`}還不能使用這個資料庫，打不開連結。{onInvite ? '' : '請管理者先邀請他們。'}</p>}
               {strangers.length > 0 && onInvite && <button onClick={() => onInvite(strangers.map((p) => p.email))}>一次邀請這 {strangers.length} 位，只給看這張表</button>}</section>
           )}
           {unknown > 0 && <p className="hint">有 {unknown} 筆沒有填「{table.ask.field}」，不知道要問誰。</p>}

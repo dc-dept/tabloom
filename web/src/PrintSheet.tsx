@@ -8,7 +8,7 @@ import { display, groupText, totalLabel, totalText } from './format.ts'
 /** 怎麼印：依哪一欄分開、每一組是不是換一張紙、要不要留簽名的空格。 */
 export interface PrintChoice { by: string; each: boolean; sign: boolean }
 
-export function PrintDialog({ fields, items, by: now, onClose, onPrint }: { fields: Field[]; items: number; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
+export function PrintDialog({ order, fields, items, by: now, onClose, onPrint }: { /** 目前怎麼排序；沒有排序時是空的。 */ order: string; fields: Field[]; items: number; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
   const [by, setBy] = useState(now)
   const [each, setEach] = useState(false)
   const [sign, setSign] = useState(false)
@@ -25,6 +25,7 @@ export function PrintDialog({ fields, items, by: now, onClose, onPrint }: { fiel
           </select>
         </label>
         {by && <label className="toggle"><input type="checkbox" checked={each} onChange={(e) => setEach(e.target.checked)} />每個「{by}」印在新的一頁</label>}
+        {order && <p className="hint">順序和畫面上一樣，依{order}。</p>}
         <label className="toggle"><input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} />最後加一欄空白，讓人簽名</label>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

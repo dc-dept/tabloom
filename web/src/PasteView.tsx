@@ -15,6 +15,8 @@ import { used } from './usage.ts'
 const MAX_ROWS = 1000
 /** 先畫出這麼多筆；要決定的一定會列出來。 */
 const SHOWN = 200
+/** 表格更大時不逐筆核對名單上少了誰。 */
+const MOST = 5000
 const STATE: Record<RowState, string> = { add: '新增', update: '修改', same: '一樣，略過', ask: '要你決定', repeat: '重複，略過', skip: '不寫入' }
 
 const writable = (t: Table) => t.can.insert && t.can.update
@@ -275,10 +277,34 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
     const added = result.undo?.remove?.length ?? 0
     const changed = updates.length - result.skipped
     if (extra.some((l) => l.length)) await reload()
-    arrive(db, table.name, result.undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆`,
-      result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`].filter(Boolean).join('，'))
+    const removed = drop && gone.length ? await api.change(table.name, { remove: gone.map((r) => r.id!) }) : null
+    const undo = removed?.undo ? { ...result.undo, restore: removed.undo.restore } : result.undo
+    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆`,
+      removed && `刪除了 ${gone.length.toLocaleString()} 筆`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`].filter(Boolean).join('，'))
     await onDone(table.name, false)
   }, () => {})
+
+  // 名單上少了誰：整份名單才看得出來，只貼幾筆時不問。
+  const [current, setCurrent] = useState<Row[] | null>(null)
+  const [drop, setDrop] = useState(false)
+  const whole = !!ready?.key.length && table.can.delete && table.restorable && cells.length >= 5
+  useEffect(() => {
+    if (!whole || current) return
+    const abort = new AbortController()
+    void (async () => {
+      const rows: Row[] = []
+      for (;;) {
+        const page = await api.query(table.name, { match: 'all', filters: [], sorts: [], search: '', offset: rows.length, limit: 500 }, abort.signal)
+        rows.push(...page.rows)
+        if (page.total > MOST) return
+        if (rows.length >= page.total || !page.rows.length) return setCurrent(rows)
+      }
+    })().catch(() => {})
+    return () => abort.abort()
+  }, [api, table.name, whole, current])
+  const listed = new Set(ready?.rows.flatMap((r, i) => [plans[i]!.target?.id, ...r.matches.map((m) => m.id)]))
+  const absent = whole && current ? current.filter((r) => !listed.has(r.id)) : []
+  const gone = current && absent.length * 2 < current.length ? absent : []
 
   const setCell = (row: number, column: number, value: string) => {
     setChoices(({ [row]: _, ...rest }) => rest)
@@ -300,10 +326,11 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
   const rules = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length > 1 && r.fields.every((n) => map.includes(n)) ? [r.fields] : []))
   const keys = [...rules, ...fields.filter((f) => canMatch(f) && f.kind !== 'longtext').map((f) => [f.name])]
   const asking = count('ask')
-  const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`].filter(Boolean).join('、')
+  const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`, drop && gone.length > 0 && `刪除 ${gone.length.toLocaleString()} 筆`].filter(Boolean).join('、')
+  const edited = fields.flatMap((f, c) => { const n = plans.filter((p) => p.state === 'update' && p.changes.includes(c)).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
   const same = plans.filter((p) => p.state === 'same').length
-  const listed = plans.flatMap((p, i) => (moving && p.state === 'same' ? [] : [i]))
-  const shown = listed.filter((i, n) => all || n < SHOWN || plans[i]!.state === 'ask')
+  const visible = plans.flatMap((p, i) => (moving && p.state === 'same' ? [] : [i]))
+  const shown = visible.filter((i, n) => all || n < SHOWN || plans[i]!.state === 'ask')
 
   return (
     <>
@@ -350,6 +377,11 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
         )}
         {wrong > 0 && <p className="notice warn" role="status"><strong>有 {wrong.toLocaleString()} 格和欄位類型不符</strong>，不會寫入。可以直接在下面改。</p>}
         {(failed || error) && <p className="error" role="alert">{failed || error}</p>}
+        {gone.length > 0 && (
+          <label className="notice toggle"><input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} />
+            <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{gone.slice(0, 8).map((r) => rowTitle(table.labelField, r)).join('、')}{gone.length > 8 && ' 等'}。勾選就一起刪除，刪除後可以復原。</span></label>
+        )}
+        {edited.length > 0 && <p className="hint">修改的內容：{edited.join('、')}。</p>}
         {ready && plans.length > 10 && same > 0 && same < plans.length && <label className="toggle"><input type="checkbox" checked={moving} onChange={(e) => setMoving(e.target.checked)} />只看有變動的（{(plans.length - same).toLocaleString()} 筆）</label>}
         {ready && (
           <div className="paste-table">
@@ -364,7 +396,7 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
             </table>
           </div>
         )}
-        {shown.length < listed.length && <button className="link" onClick={() => setAll(true)}>再顯示其他 {(listed.length - shown.length).toLocaleString()} 筆</button>}
+        {shown.length < visible.length && <button className="link" onClick={() => setAll(true)}>再顯示其他 {(visible.length - shown.length).toLocaleString()} 筆</button>}
         {!ready && !failed && fields.length > 0 && <p className="hint">比對中…</p>}
       </div>
       <Foot onClose={onClose} message={!ready ? '' : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>

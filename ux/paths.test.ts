@@ -264,7 +264,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('報告', { exact: true })); await p.click('建立報告')
     // 建好就有費用加總、每月費用的圖和存好的清單，不必一個一個放。
-    await expect.poll(() => p.page.locator('.tile').count()).toBe(5)
+    await expect.poll(() => p.page.locator('.tile').count()).toBe(4)
     // 圖放在清單前面，旁邊沒有別的圖就佔滿整排。
     await p.page.locator('.tiles > [data-wide=true]:first-child .chart').waitFor()
     await p.click('列印或存成 PDF')
@@ -979,6 +979,7 @@ test('手機上的卡片能修改、新增、分組與多加欄位', { timeout: 
     await page.keyboard.type('備註')
     await page.locator('dialog .primary').click()
     await page.getByText('欄位已經加好').waitFor()
+    await page.getByRole('button', { name: '其他工具' }).click()
     await page.getByRole('button', { name: '分組', exact: true }).click()
     expect(await page.locator('.popover').evaluate((e) => e.getBoundingClientRect().right <= innerWidth)).toBe(true)
     await page.locator('.field-choices').getByText('產業').click()
@@ -1230,18 +1231,18 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
     await p.click('順便畫一張「每月費用」的圖'); await p.click('建立報告')
     await p.click('＋ 放進數字、圖或清單')
     const picker = p.page.locator('.tile-picker'), tiles = p.page.locator('.tile:not(.tile-empty)')
-    await expect.poll(() => tiles.count()).toBe(4)
+    await expect.poll(() => tiles.count()).toBe(3)
     // 連續按不會互相蓋掉。
     await picker.getByText('還沒修好的：總共幾筆').click()
     await picker.locator('.tile-lists').getByText('專案的全部資料').click()
     await p.choose(picker.locator('.tile-new select').first(), '專案'); await p.click('放進來')
     await p.page.getByLabel('說明', { exact: true }).fill('八月換了冷氣')
     await p.click(picker.getByText('＋ 用「維修紀錄」畫一張新的圖')); await p.click('建立圖表')
-    await expect.poll(() => tiles.count()).toBe(8)
-    await expect.poll(async () => (await tiles.count()) === 8 && p.page.locator('.tile .chart').count()).toBe(1)
+    await expect.poll(() => tiles.count()).toBe(7)
+    await expect.poll(async () => (await tiles.count()) === 7 && p.page.locator('.tile .chart').count()).toBe(1)
     await p.page.waitForTimeout(500)
     await p.page.reload()
-    await expect.poll(() => tiles.count()).toBe(8)
+    await expect.poll(() => tiles.count()).toBe(7)
     expect(await p.page.getByLabel('說明', { exact: true }).inputValue()).toBe('八月換了冷氣')
     const list = p.page.locator('.tile-list').filter({ hasText: '還沒修好的' })
     await list.getByRole('button', { name: '「還沒修好的」的選項' }).click(); await p.click('挑要列哪些欄位')
@@ -1250,7 +1251,7 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
     await p.click(p.page.locator('.toast').getByText('復原'))
     await expect.poll(() => list.locator('th').allTextContents()).toEqual(['項目', '地點', '狀態', '費用', '報修日'])
     await p.click(p.page.getByRole('button', { name: '「還沒修好的」的選項' }).first()); await p.click('從這一頁拿掉')
-    await expect.poll(() => tiles.count()).toBe(7)
+    await expect.poll(() => tiles.count()).toBe(6)
   } finally { await world.close() }
 })
 
@@ -1395,6 +1396,65 @@ test('處理大家的回覆：改好就結案，並回到名單', { timeout: 30_
     await page.getByText('要你修改的（1）').waitFor()
   } finally {
     await page.context().close()
+    await world.close()
+  }
+})
+
+test('貼上整份新名單時，列出名單上沒有的人，勾選就一起刪除，也能一次復原', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：每月更新名冊')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  const count = () => world.pool.query('select from 員工名冊').then((r) => r.rowCount)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('員工名冊', { exact: true }).click()
+    await page.locator('.grid').waitFor()
+    await page.evaluate((t) => navigator.clipboard.writeText(t), task.clipboard!)
+    await page.keyboard.press('Control+v')
+    await page.getByText('2 筆不在這份名單上').click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-absent.png` })
+    await page.getByRole('button', { name: '新增 3 筆、修改 4 筆、刪除 2 筆' }).click()
+    await page.getByText('新增了 3 筆，修改了 4 筆，刪除了 2 筆').waitFor()
+    expect(await count()).toBe(41)
+    await page.locator('.toast').getByText('復原').click()
+    await expect.poll(count).toBe(40)
+    expect((await world.pool.query(`select from 員工名冊 where 工號 = 'A109'`)).rowCount).toBe(1)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('手機上只先列出篩選，挑好就收起來；報告預設放一份還沒完成的清單', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：用手機巡檢')!.before!(world.call, world.pool)
+  await HARDER.find((t) => t.id === '難題：交維修月報')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  const wide = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000); wide.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('滅火器', { exact: true }).first().click()
+    await page.getByRole('button', { name: '篩選' }).click()
+    expect(await page.getByRole('button', { name: '排序' }).isVisible()).toBe(false)
+    await page.locator('.field-choices').getByRole('button', { name: '狀態' }).click()
+    await page.locator('.choices').getByText('還沒檢查', { exact: true }).click()
+    await page.locator('.toolbar .popover').waitFor({ state: 'detached' })
+    await page.getByText('共 8 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-small.png` })
+    await page.getByRole('button', { name: '其他工具' }).click()
+    await page.getByRole('button', { name: '排序' }).waitFor()
+
+    await wide.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
+    await wide.getByText('＋ 圖表、報告、日曆、更多').click()
+    await wide.locator('.layouts').getByText('報告', { exact: true }).click()
+    await wide.getByRole('button', { name: '建立報告' }).click()
+    await wide.locator('.tile-list').getByText('還沒完成的').waitFor()
+    await wide.locator('.tile-list').getByText('5 筆').waitFor()
+    if (process.env.SHOT) await wide.screenshot({ path: `${process.env.SHOT}-report.png`, fullPage: true })
+  } finally {
+    await page.context().close(); await wide.context().close()
     await world.close()
   }
 })

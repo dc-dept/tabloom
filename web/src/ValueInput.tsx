@@ -121,6 +121,7 @@ function SelectInput({ id, field, value, autoFocus, multi, onChange }: {
     <Picker id={id} autoFocus={autoFocus} placeholder={multi ? '可以挑好幾個' : '挑選'} text={multi ? picked.join('、') : value} picked={multi ? picked : undefined} search={search} onSearch={setSearch}
       choices={choices} empty={isNew ? null : field.kind === 'person' ? '沒有符合的同事' : field.options!.length || !addOption ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
       create={isNew ? { label: `＋ 新增選項「${search.trim()}」`, run: async () => { await addOption(field, search.trim()); choose(search.trim()) } } : null}
+      hint={addOption && field.kind !== 'person' && !field.fixedOptions ? '沒有想要的？直接打字就能新增' : undefined}
       onPick={(c) => (c ? choose(c.id) : onChange(''))} />
   )
 }
@@ -188,8 +189,8 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, onChange 
 }
 
 /** 可以打字搜尋的下拉選單。 */
-function Picker({ id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, onSearch, onOpen, onPick }: {
-  id?: string; autoFocus?: boolean; placeholder: string; text: string; search: string
+function Picker({ id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, onSearch, onOpen, onPick }: {
+  id?: string; autoFocus?: boolean; placeholder: string; text: string; search: string; hint?: string
   /** 複選時已經挑了哪些；挑選後選單保持打開。 */
   picked?: string[]
   choices: Choice[] | null; empty: string | null; clear: string | null; create: { label: string; run: () => Promise<void> } | null; note?: { text: string; run: () => void }
@@ -239,6 +240,7 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
           {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
           {items.map((c, i) => <li key={c.id} aria-selected={i === at} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}
           {create && <li aria-selected={at === items.length} className="create" onClick={add}>{create.label}</li>}
+          {hint && !search && items.length > 0 && <li className="hint">{hint}</li>}
           {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => (document.activeElement as HTMLElement).blur()}>完成</button></li>}
           {note && !search && <li className="note create" onClick={note.run}>{note.text}</li>}
           {choices && !items.length && empty && !create && <li className="hint">{empty}</li>}
