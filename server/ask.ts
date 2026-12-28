@@ -1,6 +1,6 @@
 import { OPS, opNeedsValue, PERIODS, type Answer, type AskFilter, type AskPlan, type Clock, type Field, type FilterOp, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
-import { checkName, emptyPlan, readQuestion, type Understanding } from './askRules.ts'
+import { checkName, emptyPlan, readQuestion, translate, type Understanding } from './askRules.ts'
 import { runPlan } from './askRun.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -15,6 +15,10 @@ export interface AiOptions {
   url: string
   model: string
   key?: string
+  /** 最多等幾毫秒，超過就改用內建的規則。 */
+  timeout?: number
+  /** 比較成績時要知道為什麼沒有回應。 */
+  onError?: (e: unknown) => void
 }
 
 export interface AskRequest {
@@ -44,6 +48,7 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
     } catch (e) {
       // 不記錄問題的內容，裡面可能有客戶名稱。
       console.error(`AI 服務沒有回應可用的內容：${(e as Error).message}`)
+      ai.onError?.(e)
       by = 'fallback'
     }
   }
@@ -75,30 +80,83 @@ const suggest = (table: Table, { filters, unsure }: Understanding) => table.fiel
 // ---- AI 模型：只送出問題，以及表格、欄位與選項的名稱，不送出任何一筆資料 ----
 
 const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSON 物件，不要有其他文字：
-{"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [{"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位}], "sort": {"field": 欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": {"op": "count"|"sum"|"avg"|"min"|"max", "field": 數字欄位, "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"year"}, "top": {"desc": true 或 false, "n": 幾組}} 或 null, "compare": {"sides": [{"label": 名稱, "filters": [...]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
-規則：
-- table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD。
+{"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [條件], "sort": {"field": 欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": 計算 或 null, "compare": {"sides": [{"label": 名稱, "filters": [條件]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
+條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位}, "from": 連結欄位}
+計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
+用不到的項目不要寫。
+條件的規則：
+- table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD，一段時間用 gte 與 lte 兩個條件。
 - 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，during 的 value 只能是${PERIODS.join('、')}，oneOf 的 value 用頓號隔開。
-- 條件是連結對象的欄位時（例如訂單的客戶在哪一區），link 寫連結欄位的名稱，field 寫對方表格的欄位；其他時候不要寫 link。
-- 問哪幾筆時 calc 是 null。問最大、最新的幾筆用 sort。問幾筆、總共、平均用 calc；每一種各多少加上 by；哪一種最多再加上 top。拿兩邊互相比較用 compare，兩邊各自的條件寫在 sides，要比的數字寫在 calc。
-- 問題裡的要求找不到對應的欄位時，原文放進 unsure，不要猜，也不要忽略。
-- 不要回答問題本身。沒有適合的表格時 table 是 null。`
+- 名稱、人名這類文字用 contains，value 只寫問題裡的名稱本身。說了兩個以上的名稱、任何一個都可以時用 oneOf。
+- 條件是連結對象的欄位時（例如訂單的客戶在哪一區），link 寫連結欄位的名稱，field 寫對方表格的欄位；其他時候不要寫 link。對方的名稱直接用連結欄位本身，不必寫 link。
+- 同一筆的兩個數字互相比較時（例如數量比庫存多），op 用 gt、gte、lt、lte 其中一個，寫 than，不寫 value。
+- 有沒有別張表的資料連過來時（例如沒有下過單的客戶），field 寫那張表的名稱，op 用 isTrue 或 isFalse，from 寫那張表的連結欄位。
+- 一週從星期一開始。「最近 N 天」是今天往前 N 天到今天。「超過 N 天沒有…」是日期早於今天減 N 天。逾期是預計的日期早於今天，而且還沒完成。
+計算的規則：
+- 問哪幾筆，或問某一筆的內容時，calc 是 null。問最大、最新的幾筆用 sort；sort 沒有先後以外的意思時不要寫。
+- 問幾筆、總共、平均、最大差距用 calc，distinct 是有幾種不同的內容，spread 是最大減最小；每一種各多少加上 by；哪一種最多再加上 top。
+- 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies；平均一個多少錢用 per。
+- 兩個日期相差幾天時 field 與 to 都寫日期欄位；到今天過了幾天用 days: "since"，離今天還有幾天用 "until"，op 用 max。
+- 拿兩邊互相比較用 compare，兩邊各自的條件寫在 sides，共同的條件寫在 filters，要比的數字寫在 calc。
+其他：
+- 問題裡有要求找不到對應的欄位時，把那段原文放進 unsure，不要猜，也不要忽略。招呼、前因後果不是要求，不必放。
+- 問的事和這些表格完全無關時，table 是 null，並把問的事放進 unsure。
+- 不要回答問題本身。`
+
+/** 回覆前面可能有思考的過程，裡面也可能有大括號；取最後一個看得懂、有 table 的物件。 */
+export function readReply(content: string): Raw | null {
+  const text = content.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '')
+  let found: Raw | null = null
+  for (let from = text.indexOf('{'), tries = 0; from >= 0 && tries < 200; tries++) {
+    let depth = 0, quoted = false, to = -1
+    for (let i = from; i < text.length && to < 0; i++) {
+      const c = text[i]
+      if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false }
+      else if (c === '"') quoted = true
+      else if (c === '{') depth++
+      else if (c === '}' && --depth === 0) to = i + 1
+    }
+    let read: unknown = null
+    if (to > 0) try { read = JSON.parse(text.slice(from, to)) } catch { /* 不是 JSON，往後找。 */ }
+    if (read && typeof read === 'object' && 'table' in read) found = read as Raw
+    from = text.indexOf('{', read ? to : from + 1)
+  }
+  return found
+}
 
 async function askModel(ai: AiOptions, question: string, tables: Table[], clock?: Clock): Promise<Understanding> {
   const schema = tables.map((t) => ({ table: t.name, fields: t.fields.filter((f) => !f.primaryKey).map((f) => ({
     name: f.name, kind: f.kind, ops: opsFor(f), ...(f.options && f.kind !== 'person' && { options: f.options }), ...(f.kind === 'link' && { linksTo: f.linkTable }) })) }))
-  const res = await fetch(`${ai.url.replace(/\/+$/, '')}/chat/completions`, {
-    method: 'POST', signal: AbortSignal.timeout(20_000), redirect: 'error',
+  const today = clock?.today ?? new Date().toISOString().slice(0, 10)
+  const messages = [
+    { role: 'system', content: `${PROMPT}\n今天是 ${today}，星期${'日一二三四五六'[new Date(`${today}T00:00:00Z`).getUTCDay()]}。\n表格：\n${JSON.stringify(schema)}` },
+    // 說明裡寫的別的說法先換成表格上的名稱，模型不必看到說明。
+    { role: 'user', content: tables[0] ? translate(question, tables[0], tables) : question }]
+  const signal = AbortSignal.timeout(ai.timeout ?? 20_000)
+  const send = (more: object) => fetch(`${ai.url.replace(/\/+$/, '')}/chat/completions`, {
+    method: 'POST', signal, redirect: 'error',
     headers: { 'content-type': 'application/json', ...(ai.key && { authorization: `Bearer ${ai.key}` }) },
-    body: JSON.stringify({ model: ai.model, temperature: 0, messages: [
-      { role: 'system', content: `${PROMPT}\n今天是 ${clock?.today ?? new Date().toISOString().slice(0, 10)}。\n表格：\n${JSON.stringify(schema)}` },
-      { role: 'user', content: question }] }),
+    body: JSON.stringify({ model: ai.model, ...more, messages }),
   })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const content: unknown = ((await res.json()) as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message?.content
-  const json = typeof content === 'string' ? /\{[\s\S]*\}/.exec(content)?.[0] : undefined
+  let res = await send({ temperature: 0 })
+  // 有些模型不接受 temperature。
+  if (res.status === 400) res = await send({})
+  if (!res.ok) throw new AiError(res.status, ((await res.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code, Number(res.headers.get('retry-after')) || undefined)
+  const content: unknown = ((await res.json().catch(() => null)) as { choices?: { message?: { content?: unknown } }[] } | null)?.choices?.[0]?.message?.content
+  const json = typeof content === 'string' ? readReply(content) : null
   if (!json) throw new Error('回覆裡沒有 JSON')
-  return checkModel(JSON.parse(json), tables)
+  return checkModel(json, tables)
+}
+
+/** 只留狀態與錯誤代碼；服務回的訊息可能把問題的內容也寫進去。 */
+export class AiError extends Error {
+  readonly status: number
+  readonly retryAfter: number | undefined
+  constructor(status: number, code: unknown, retryAfter?: number) {
+    super(`HTTP ${status}${typeof code === 'string' && /^[\w.-]{1,60}$/.test(code) ? ` ${code}` : ''}`)
+    this.status = status
+    this.retryAfter = retryAfter
+  }
 }
 
 /** 同事的 Email 不送給模型，所以模型只能問是不是自己、有沒有填。 */
@@ -113,7 +171,20 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
   const table = tables.find((t) => t.name === raw.table)
   if (!table) return { ...plan, table: null, unsure }
   const ownerOf = (link: unknown) => (typeof link === 'string' && link ? tables.find((t) => t.name === table.fields.find((x) => x.name === link && x.kind === 'link')?.linkTable) : table)
-  const readFilters = (v: unknown): AskFilter[] => list(v).flatMap((f) => {
+  const numberIn = (v: unknown) => { const x = v as Raw | null | undefined; const f = x && ownerOf(x.link)?.fields.find((y) => y.name === x.field && y.kind === 'number' && !y.primaryKey); return f && { field: f.name, ...(ownerOf(x.link) !== table && { link: String(x.link) }) } }
+  const readFilters = (v: unknown): AskFilter[] => list(v).flatMap((f): AskFilter[] => {
+    // 有沒有別張表的資料連過來。
+    if (typeof f?.from === 'string' && f.from) {
+      const source = tables.find((t) => t.name === f.field && t.fields.some((x) => x.name === f.from && x.kind === 'link' && x.linkTable === table.name))
+      if (source && table.primaryKey && (f.op === 'isTrue' || f.op === 'isFalse')) return [{ field: source.name, op: f.op, from: f.from }]
+      unsure.push(String(f.field)); return []
+    }
+    if (f?.than) {
+      const [mine, other] = [table.fields.find((x) => x.name === f.field && x.kind === 'number'), numberIn(f.than)]
+      const op = (['gt', 'gte', 'lt', 'lte'] as const).find((o) => o === f.op)
+      if (mine && other && op) return [{ field: mine.name, op, than: other }]
+      unsure.push(String(f.field)); return []
+    }
     const field = ownerOf(f?.link)?.fields.find((x) => x.name === f?.field)
     const op = field && opsFor(field).find((o) => o === f.op)
     const value = typeof f?.value === 'string' || typeof f?.value === 'number' ? String(f.value) : ''
@@ -131,15 +202,21 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
   }
   const calc = raw.calc as Raw | null | undefined
   if (calc) {
-    const op = (['count', 'sum', 'avg', 'min', 'max'] as const).find((o) => o === calc.op)
-    const field = table.fields.find((f) => f.name === calc.field && f.kind === 'number' && !f.primaryKey)
+    const op = (['count', 'distinct', 'spread', 'sum', 'avg', 'min', 'max'] as const).find((o) => o === calc.op)
+    const dated = (f: Field) => f.kind === 'date' || f.kind === 'datetime'
+    const field = table.fields.find((f) => f.name === calc.field && !f.primaryKey)
+    const to = table.fields.find((f) => f.name === calc.to && dated(f))
+    const days = (['since', 'until'] as const).find((d) => d === calc.days)
+    const [times, per] = [numberIn(calc.times), numberIn(calc.per ? { field: calc.per } : null)]
+    const copies = typeof calc.copies === 'number' && calc.copies > 0 && calc.copies <= 1_000_000 && calc.copies !== 1 ? calc.copies : undefined
     const by = calc.by as Raw | null | undefined
-    const group = by && ownerOf(by.link)?.fields.find((f) => f.name === by.field && !f.primaryKey && !['longtext', 'links', 'other', 'number'].includes(f.kind))
-    if (!op || (op !== 'count' && !field) || (by && !group)) unsure.push('要算的內容')
+    const group = by && ownerOf(by.link)?.fields.find((f) => f.name === by.field && !f.primaryKey && !['longtext', 'links', 'other'].includes(f.kind))
+    const usable = op === 'count' || (field && (op === 'distinct' ? !['longtext', 'links', 'other'].includes(field.kind) : to || days || op === 'min' || op === 'max' ? field.kind === 'number' || dated(field) : field.kind === 'number'))
+    if (!op || !usable || (by && !group) || ((to || days) && !dated(field!)) || (calc.times && !times) || (calc.per && !per) || (calc.to && !to)) unsure.push('要算的內容')
     else {
       const top = calc.top as Raw | null | undefined
       const every = (['day', 'week', 'month', 'quarter', 'year'] as const).find((e) => e === by?.every)
-      plan.calc = { op, ...(op !== 'count' && { field: field!.name }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && { top: { desc: top.desc !== false, n: count(top.n) } }) }
+      plan.calc = { op, ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }) }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && { top: { desc: top.desc !== false, n: count(top.n) } }) }
     }
   }
   const compared = raw.compare as Raw | null | undefined

@@ -95,6 +95,7 @@ OIDC_CLIENT_SECRET=…
 AI_URL=https://ai.example.com/v1    # 相容 OpenAI 格式的服務，會呼叫底下的 /chat/completions
 AI_MODEL=…
 AI_KEY=…                            # 服務不需要時留空
+AI_TIMEOUT=20                       # 最多等幾秒，超過就用內建的規則
 ```
 
 - 送給模型的只有問題本身，以及提問的人看得到的表格、欄位與選項的名稱，不會送出任何一筆資料。問題裡可能寫到客戶名稱，所以請用公司允許的服務。

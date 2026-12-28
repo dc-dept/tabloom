@@ -15,7 +15,7 @@ let rules: Created, smart: Created
 let owner: string, reader: string, db: string
 
 /** 假的模型：記下收到的內容，回覆 reply。 */
-let reply: { status?: number; content: string } = { content: '' }
+let reply: { status?: number; content: string; refuse?: string } = { content: '' }
 let received = ''
 const model = createServer((req, res) => {
   let body = ''
@@ -24,6 +24,8 @@ const model = createServer((req, res) => {
     received = body
     expect(req.url).toBe('/v1/chat/completions')
     expect(req.headers.authorization).toBe('Bearer test-key')
+    // 有些模型不接受某個設定，會回 400。
+    if (reply.refuse && reply.refuse in JSON.parse(body)) { res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"…","code":"unsupported"}}'); return }
     res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: reply.content } }] }))
   })
 })
@@ -151,4 +153,37 @@ test('模型不能用時改用內建的規則', async () => {
 test('要登入而且是成員才能問', async () => {
   await call(rules, 'POST', `/databases/${db}/ask`, { question: 'IPS' }, '', 401)
   await call(rules, 'POST', `/databases/${db}/ask`, { question: '  ' }, owner, 400)
+})
+
+test('模型的回覆前面有思考過程，或不接受 temperature 時一樣能用', async () => {
+  const plan = JSON.stringify({ table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'IPS' }] })
+  for (const content of [`<think>{"table": "猜的"} 使用者要 IPS</think>${plan}`, `先想一下 {尺寸} 與 {"a": 1}，所以是：\n${plan}\n以上。`, `${JSON.stringify({ table: '草稿', filters: [] })}\n改成 ${plan}`]) {
+    reply = { content }
+    expect(found(await ask('IPS 的有哪些', {}, smart))).toEqual(found(await ask('IPS 的有哪些')))
+  }
+  reply = { content: plan, refuse: 'temperature' }
+  expect(await ask('IPS 的有哪些', {}, smart)).toMatchObject({ by: 'ai', filters: [{ field: '面板', op: 'is', value: 'IPS' }] })
+})
+
+test('模型不能用時只記下狀態與錯誤代碼，不記問題的內容', async () => {
+  const logged: string[] = []
+  const log = console.error
+  console.error = (...args) => { logged.push(args.join(' ')) }
+  try {
+    reply = { status: 429, content: '示範客戶的電話' }
+    await ask('示範客戶的電話', {}, smart)
+  } finally { console.error = log }
+  expect(logged.join()).toContain('HTTP 429')
+  expect(logged.join()).not.toContain('示範客戶')
+})
+
+test('說明裡寫「也叫」的別的說法，問的時候一樣聽得懂，而且不會送出說明', async () => {
+  await call(rules, 'PUT', `/databases/${db}/tables/${PRODUCTS}/notes`, { fields: { 面板: '螢幕用的技術。IPS也叫：廣角屏、寬視屏' } })
+  expect(found(await ask('廣角屏的有哪些'))).toEqual(found(await ask('IPS 的有哪些')))
+  reply = { content: '{"table":null}' }
+  await ask('廣角屏的有哪些', {}, smart)
+  expect(received).toContain('IPS的有哪些')
+  expect(received).not.toContain('螢幕用的技術')
+  await call(rules, 'PUT', `/databases/${db}/tables/${PRODUCTS}/notes`, { fields: { 面板: '' } })
+  expect(await ask('廣角屏的有哪些')).toMatchObject({ rows: [] })
 })

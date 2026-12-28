@@ -39,8 +39,10 @@ export async function openBank(url: string, ai?: AiOptions) {
   await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
   const { app, auth } = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000', ...(ai && { ai }) })
   const { token } = await auth.acceptInvite(await auth.invite('me@example.com', true), 'correct horse battery')
-  const call = async <T = any>(path: string, payload: object, method: 'POST' | 'PUT' = 'POST'): Promise<T> => {
-    const res = await app.inject({ method, url: encodeURI(`/api/databases${path}`), payload, headers: { host: 'localhost:3000', cookie: `tabloom_session=${token}` } })
+  // 同一份資料，不用模型的答案；比較成績時用。
+  const plainApp = ai ? (await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })).app : app
+  const call = async <T = any>(path: string, payload: object, method: 'POST' | 'PUT' = 'POST', by = app): Promise<T> => {
+    const res = await by.inject({ method, url: encodeURI(`/api/databases${path}`), payload, headers: { host: 'localhost:3000', cookie: `tabloom_session=${token}` } })
     if (res.statusCode !== 200) throw new Error(`${path}：${res.body}`)
     return res.json()
   }
@@ -59,9 +61,12 @@ export async function openBank(url: string, ai?: AiOptions) {
       ids.set(`${name}/${row[fields[0]!.name]}`, saved.id)
     }
   }
+  const clock = { today: TODAY, timeZone: 'Asia/Taipei' }
   return {
-    ask: (question: string) => call<Answer>(`/${id}/ask`, { question, clock: { today: TODAY, timeZone: 'Asia/Taipei' } }),
+    ask: (question: string) => call<Answer>(`/${id}/ask`, { question, clock }),
+    /** 只用內建規則的答案。 */
+    plain: (question: string) => call<Answer>(`/${id}/ask`, { question, clock }, 'POST', plainApp),
     sql: async (text: string) => (await pool.query<any[]>({ text, rowMode: 'array' })).rows,
-    close: async () => { await app.close(); await pool.end() },
+    close: async () => { await app.close(); if (plainApp !== app) await plainApp.close(); await pool.end() },
   }
 }

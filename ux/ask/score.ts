@@ -47,7 +47,8 @@ export async function judge(q: Question, a: Answer, sql: Sql): Promise<Verdict> 
   return ok ? (a.unsure.length ? 'noted' : 'right') : a.unsure.length ? 'honest' : 'wrong'
 }
 
-const plan = (a: Answer) => JSON.stringify({ t: a.table, f: a.filters.map((f) => `${f.link ? `${f.link}.` : ''}${f.field} ${f.op} ${f.value ?? ''}`), s: a.sorts.map((s) => `${s.field}${s.desc ? '↓' : '↑'}`).join() || undefined, take: a.take, calc: a.calc, sides: a.sides, v: a.value ?? undefined, g: a.groups?.slice(0, 4).map((g) => `${g.label}=${g.value}`), n: a.total, unsure: a.unsure, which: a.which, aside: a.aside?.length ? a.aside : undefined })
+/** 一行寫出是怎麼理解的。 */
+export const brief = (a: Answer) => JSON.stringify({ t: a.table, f: a.filters.map((f) => `${f.link ? `${f.link}.` : ''}${f.field} ${f.op} ${f.value ?? ''}`), s: a.sorts.map((s) => `${s.field}${s.desc ? '↓' : '↑'}`).join() || undefined, take: a.take, calc: a.calc, sides: a.sides, v: a.value ?? undefined, g: a.groups?.slice(0, 4).map((g) => `${g.label}=${g.value}`), n: a.total, unsure: a.unsure, which: a.which, aside: a.aside?.length ? a.aside : undefined })
 
 if (process.argv[1]?.endsWith('score.ts')) {
   const [part = ''] = process.argv.slice(2).filter((x) => !x.startsWith('--'))
@@ -61,7 +62,7 @@ if (process.argv[1]?.endsWith('score.ts')) {
       const v = a.unsure[0]?.startsWith('出錯') ? 'honest' : await judge(q, a, bank.sql)
       count[v]++; sum[v]++
       if (v !== 'right' || process.argv.includes('--all')) {
-        console.log(`${{ right: '○', noted: '◇', asked: '？', honest: '△', wrong: '✕' }[v]} ${q.ask}${q.missing ? `〔沒有：${q.missing}〕` : ''}\n    ${plan(a)}${v === 'right' || !q.sql ? '' : `\n    應該是 ${JSON.stringify((await bank.sql(q.sql)).slice(0, 5))}`}`)
+        console.log(`${{ right: '○', noted: '◇', asked: '？', honest: '△', wrong: '✕' }[v]} ${q.ask}${q.missing ? `〔沒有：${q.missing}〕` : ''}\n    ${brief(a)}${v === 'right' || !q.sql ? '' : `\n    應該是 ${JSON.stringify((await bank.sql(q.sql)).slice(0, 5))}`}`)
       }
     }
     console.log(`${file}：${JSON.stringify(count)}`)
