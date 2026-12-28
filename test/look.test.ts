@@ -58,6 +58,13 @@ test('上色的條件和伺服器的篩選結果相同', async () => {
     text: ['pen', 'Pen', '100'], select: ['新', '新、完'], multi: ['急'], number: ['9', '0.25', '-5'], date: ['2026-12-28', '7'], datetime: [new Date('2026-12-28T00:00:00').toISOString(), '7'],
     person: ['owner@example.com'], link: ['ac', 'Acme'], links: ['acme', 'Acme、acme'],
   }
+  // 照畫面上的寫法搜尋日期也找得到。
+  const day = fields.find((f) => f.kind === 'date')!
+  const search = async (text: string) => (await ok<RowPage>('POST', '/tables/訂單/query', { match: 'all', filters: [], sorts: [], search: text, limit: 100, offset: 0, clock })).total
+  const some = rows.map((r) => r.values[day.name] as string | null).find(Boolean)!, [y, m, d] = some.split('-') as [string, string, string]
+  expect(await search(`${y}/${m}/${d}`)).toBeGreaterThan(0)
+  expect(await search(`${y}/${Number(m)}/${Number(d)}`)).toBe(await search(some))
+  expect(await search(`${y}/${Number(m)}`)).toBe(await search(`${y}-${m}`))
   let checked = 0
   for (const f of fields.filter((x) => !x.primaryKey)) {
     for (const op of OPS[f.kind]) {

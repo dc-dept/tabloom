@@ -197,7 +197,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 這個月花多少(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('報告', { exact: true })); await p.click('建立報告')
-    await expect.poll(() => p.page.locator('.tile-number').first().innerText()).toMatch(/這個月[^]*36,590[^]*上個月 33,440/)
+    await expect.poll(() => p.page.locator('.tile-number').first().innerText()).toMatch(/這個月（12 月）[^]*36,590[^]*比上個月多 3,150（上個月 33,440）/)
     p.answer = '這個月 36,590，上個月 33,440'
   },
   async 印工程進度(p) {
@@ -206,11 +206,15 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('html[data-print]').waitFor()
     await p.print()
     expect(p.printed[0]).toContain('裝修工程：工程進度')
+    expect(p.printed[0]).toContain('01/04 到 01/08')
+    // 工作要佔滿紙的寬度，不能擠成一小條。
+    const box = await p.page.locator('.time-grid').boundingBox()
+    expect(box!.width).toBeGreaterThan(950)
   },
   async 看上個月的紀錄(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('報修日'))
-    await p.choose('條件', '在這段時間裡'); await p.choose('哪段時間', '上個月')
+    await p.click(p.page.getByRole('group', { name: '常用的時間' }).getByText('上個月'))
     await p.page.getByText('7 筆').first().waitFor()
     p.answer = '7 筆'
   },

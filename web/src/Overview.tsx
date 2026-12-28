@@ -84,7 +84,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
         n < group.length - 1 && { text: '往後移', run: () => move(i, group[n + 1]!.i) },
         { text: '從這一頁拿掉', hint: '原本的資料與圖都還在', run: () => save(saved.toSpliced(i, 1)) },
       ]} />}
-      {view?.kind === 'chart' ? <ChartTile table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile table={t} view={view} limit={printing ? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile table={t} view={view} total={tile.total} during={tile.during} onVisit={onVisit} />}
+      {view?.kind === 'chart' ? <ChartTile table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile table={t} view={view} limit={printing ? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile table={t} view={view} total={tile.total} during={tile.during} whole={!view && saved.some((x) => x.table === tile.table && x.during)} onVisit={onVisit} />}
     </section>
   )
 
@@ -181,31 +181,45 @@ const dates = (table: Table) => table.fields.filter((f) => f.kind === 'date' || 
 /** 拿來比的前一段，叫法照一般人的說法。 */
 const BEFORE: Record<string, string> = { 今天: '昨天', 這個星期: '上個星期', 這個月: '上個月', 上個月: '再前一個月', 這一季: '上一季', 今年: '去年' }
 
-function NumberTile({ table, view, total, during, onVisit }: { table: Table; view?: View; total?: Tile['total']; during?: Tile['during']; onVisit: LayoutProps['onVisit'] }) {
+type Amount = string | number | null
+/** 「這個月」是幾月，印在紙上才看得懂。 */
+const spelled = (period: string) => {
+  const { from } = periodRange(period, dayKey(new Date()))!
+  return /月$/.test(period) ? `${period}（${Number(from.slice(5, 7))} 月）` : /年$/.test(period) ? `${period}（${from.slice(0, 4)}）` : period
+}
+
+function NumberTile({ table, view, total, during, whole, onVisit }: { /** 旁邊有只算一段時間的，這個要寫明是全部。 */ whole?: boolean; table: Table; view?: View; total?: Tile['total']; during?: Tile['during']; onVisit: LayoutProps['onVisit'] }) {
   const field = total && table.fields.find((f) => f.name === total.field)
   const config = { ...(view ? clean(view.config, table) : emptyConfig()), sorts: [] }
   const totals = total && field ? { [total.field]: total.op } : undefined
   const day = during && table.fields.find((f) => f.name === during.field)
   const { page, error } = useRows(table, { config, search: '', version: 0 }, day ? [{ field: day.name, op: 'during', value: during.value }] : [], 1, undefined, totals)
-  const amount = (p: typeof page) => (!p ? null : field ? p.totals[total!.field] ?? null : p.total)
-  const written = (v: ReturnType<typeof amount>) => (v === null ? '－' : field ? numberText(String(Number(Number(v).toFixed(2))), noStars(field.look)) : Number(v).toLocaleString())
+  const amount = (p: RowPage): Amount => (field ? p.totals[total!.field] ?? null : p.total) as Amount
+  const written = (v: Amount) => (v === null ? '－' : field ? numberText(String(Number(Number(v).toFixed(2))), noStars(field.look)) : Number(v).toLocaleString())
   const before = day && BEFORE[during.value]
   return (
     <button onClick={() => onVisit(table.name, view?.id)} title="打開看是哪些資料">
-      <span className="hint">{day && `${during.value}　`}{view ? view.name : table.name}{field && `的${field.name}${totalLabel(total!.op, 'number')}`}</span>
+      <span className="hint">{day ? `${spelled(during.value)}　` : whole && '全部　'}{view ? view.name : table.name}{field && `的${field.name}${totalLabel(total!.op, 'number')}`}</span>
       <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : written(amount(page))}{!field && page && <small> 筆</small>}</strong>
-      {before && <Before {...{ table, config, totals, day, before }} period={during.value} text={(p) => written(amount(p))} />}
+      {before && <Before {...{ table, config, totals, day, before }} period={during.value} now={page && amount(page)} amount={amount} text={written} />}
     </button>
   )
 }
 
-/** 前一段時間的數字，才看得出是多是少。 */
-function Before({ table, config, totals, day, before, period, text }: { table: Table; config: ViewConfig; totals?: Arrangement['totals']; day: Field; before: string; period: string; text: (page: RowPage) => string }) {
+/** 比前一段時間多還是少，直接寫出來，不必自己減。 */
+function Before({ table, config, totals, day, before, period, now, amount, text }: {
+  table: Table; config: ViewConfig; totals?: Arrangement['totals']; day: Field; before: string; period: string
+  now: Amount; amount: (page: RowPage) => Amount; text: (v: Amount) => string
+}) {
   const range = periodRange(period, dayKey(new Date()), -1)!
   const at = (d: string) => (day.kind === 'date' ? d : parseDay(d).toISOString())
   const within: Filter[] = [{ field: day.name, op: 'gte', value: at(range.from) }, { field: day.name, op: 'lt', value: at(range.to) }]
   const { page } = useRows(table, { config, search: '', version: 0 }, within, 1, undefined, totals)
-  return <span className="hint">{before} {page ? text(page) : '…'}</span>
+  const old = page && amount(page)
+  if (!page || now === null) return <span className="hint">{page ? `${before} ${text(old)}` : '…'}</span>
+  if (old === null) return <span className="hint">{before}沒有資料</span>
+  const diff = Number((Number(now) - Number(old)).toFixed(2))
+  return <span className="before">{diff === 0 ? `和${before}一樣` : `比${before}${diff > 0 ? '多' : '少'} ${text(Math.abs(diff))}`}{diff !== 0 && <span className="hint">（{before} {text(old)}）</span>}</span>
 }
 
 function Picker({ table, tables, tiles, onToggle, onNewChart }: { table: Table; tables: Table[]; tiles: Tile[]; onToggle: (tiles: Tile[]) => void; onNewChart: () => void }) {

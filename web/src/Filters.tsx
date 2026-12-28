@@ -35,6 +35,11 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
           </div>
         )
       })}
+      {blank && !who && OPS[byName(last.field).kind].includes('during') && (
+        <div className="ideas" role="group" aria-label="常用的時間">
+          {['這個星期', '上個星期', '這個月', '上個月', '今年', '去年'].map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p}</button>)}
+        </div>
+      )}
       {blank && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
       <button type="button" className="link" onClick={() => set([...filters, newFilter(fields[0]!)])}>＋ 再加一個條件</button>
     </>

@@ -87,7 +87,9 @@ function textMatches(cat: Catalog, table: Table, f: Field, row: string, test: (s
 }
 
 /** 搜尋的一段字在不在這個欄位；null 表示不可能在。 */
-function searchSql(cat: Catalog, table: Table, f: Field, term: string, params: Params) {
+function searchSql(cat: Catalog, table: Table, f: Field, typed: string, params: Params) {
+  // 畫面上的日期寫成 2026/11/04，資料庫裡是 2026-11-04；2026/1 也要找得到一月。
+  const term = f.kind === 'date' || f.kind === 'datetime' ? typed.replace(/^(\d{4})[/-](\d{1,2})([/-]\d{1,2})?$/, (_, y: string, m: string, d?: string) => `${y}-${m.padStart(2, '0')}${d ? `-${d.slice(1).padStart(2, '0')}` : ''}`).replaceAll('/', '-') : typed
   if (['number', 'date', 'datetime'].includes(f.kind) && !NUMERIC.test(term)) return null
   return textMatches(cat, table, f, 'r', (sql) => hasText(sql, term, params))
 }

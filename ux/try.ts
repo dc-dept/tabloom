@@ -116,7 +116,10 @@ async function act(name: string, a: string[]): Promise<string> {
   if (a[0]?.toLowerCase() === 'control+p' || await page.evaluate(() => { const p = document.documentElement.dataset.print; delete document.documentElement.dataset.print; return p })) {
     await person.print()
     const paper = join(shots, `${String(++shot).padStart(4, '0')}-print.png`)
-    await page.screenshot({ path: paper, fullPage: true, scale: 'css' })
+    // 只拍紙的範圍，旁邊的空白不是紙的一部分。
+    const width = await page.evaluate(() => document.querySelector('[data-printing]')?.getBoundingClientRect().width)
+    const height = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))
+    await page.screenshot({ path: paper, fullPage: true, scale: 'css', ...(width && { clip: { x: 0, y: 0, width: Math.ceil(width), height } }) })
     await page.emulateMedia({ media: null })
     await page.evaluate(() => dispatchEvent(new Event('afterprint')))
     // 印完畫面會恢復原狀，要重新看一次。
