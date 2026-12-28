@@ -7,6 +7,9 @@ import { useRows, type LayoutProps } from './layout.ts'
 /** 伺服器一次最多給的筆數。 */
 const MAX = 500
 const PER_DAY = 3
+/** 一次可以看幾個月。 */
+const SPANS = [1, 3, 6]
+const DAY = 86_400_000
 const STEP = 50
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
@@ -19,6 +22,8 @@ export const parseDay = (key: string) => {
 }
 export const slashed = (key: string) => key.replaceAll('-', '/')
 export const plusDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)
+/** 兩天相差幾天；用正午算，換日光節約時間也不會差一天。 */
+export const between = (a: string, b: string) => Math.round((parseDay(b).setHours(12) - parseDay(a).setHours(12)) / DAY)
 const plusMonths = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth() + n, 1)
 
 export function rowDay(by: Field, row: Row): string | null {
@@ -42,12 +47,16 @@ export function onDay(by: Field, day: string, was: CellValue = null): CellValue 
 /** 某一天開始的時刻，當作篩選的界線。 */
 const boundary = (by: Field, d: Date) => (by.kind === 'date' ? dayKey(d) : d.toISOString())
 
-interface Dragging { row: Row; from: string | null }
+interface Dragging { row: Row; /** 從哪一天抓起；跨日的可以抓中間。 */ from: string | null }
 interface DragProps { dragged: Dragging | null; onDrag: ((d: Dragging | null) => void) | null; onDrop: (to: string | null) => void }
 
 /** 依日期欄位把資料放在月曆上，拖曳就能改日期。 */
 export function Calendar(props: LayoutProps) {
-  const { table, by, onChange } = props
+  const { table, by, onChange, onConfig, query } = props
+  const saved = query.config.timeline ?? {}
+  const ends = table.fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && f !== by)
+  const end = ends.find((f) => f.name === saved.end)
+  const [count, setCount] = useState(1)
   const [month, setMonth] = useState(() => plusMonths(new Date(), 0))
   const [dragged, setDragged] = useState<Dragging | null>(null)
   // 剛打開時這個月沒有資料，就直接翻到最近有資料的月份。
@@ -58,7 +67,11 @@ export function Calendar(props: LayoutProps) {
     setDragged(null)
     if (!dragged || dragged.from === to) return
     const { row } = dragged
-    void onChange(row, { [by.name]: to && onDay(by, to, row.values[by.name]) },
+    // 跨日的整條一起移，天數不變。
+    const start = rowDay(by, row), last = end && rowDay(end, row), days = to && dragged.from ? between(dragged.from, to) : 0
+    const moved = (day: string) => dayKey(plusDays(parseDay(day), days))
+    if (to && start && days) to = moved(start)
+    void onChange(row, { [by.name]: to && onDay(by, to, row.values[by.name]), ...(days && end && last && !end.readonly && { [end.name]: onDay(end, moved(last), row.values[end.name]) }) },
       `已把「${rowTitle(table.labelField, row)}」${to ? `改到 ${slashed(to)}` : '移到「還沒有日期」'}`)
   }
   const drag: DragProps = { dragged, onDrag: table.can.update && !by.readonly ? setDragged : null, onDrop: drop }
@@ -70,9 +83,14 @@ export function Calendar(props: LayoutProps) {
           <h2 aria-live="polite">{month.getFullYear()} 年 {month.getMonth() + 1} 月</h2>
           <Turn label="下個月" text="›" dragging={dragged !== null} onTurn={() => turn(1)} />
           <button onClick={() => { opening.current = false; setMonth(plusMonths(new Date(), 0)) }}>今天</button>
+          <select aria-label="一次看幾個月" value={count} onChange={(e) => setCount(Number(e.target.value))}>{SPANS.map((n) => <option key={n} value={n}>一次看 {n} 個月</option>)}</select>
+          {ends.length > 0 && <select aria-label="到哪天結束" value={end?.name ?? ''} onChange={(e) => onConfig({ timeline: { ...saved, end: e.target.value || undefined } })}>
+            <option value="">只標一天</option>
+            {ends.map((f) => <option key={f.name} value={f.name}>畫到「{f.name}」</option>)}
+          </select>}
           {drag.onDrag && <span className="hint">拖曳資料就能改日期</span>}
         </header>
-        <Month key={`${by.name}/${dayKey(month)}`} {...props} {...drag} month={month} opening={opening} onGo={(day) => { opening.current = false; setMonth(plusMonths(parseDay(day), 0)) }} />
+        {Array.from({ length: count }, (_, i) => plusMonths(month, i)).map((m, i) => <Month key={`${by.name}/${dayKey(m)}`} {...props} {...drag} end={end} month={m} alone={count === 1} title={i > 0} opening={opening} onGo={(day) => { opening.current = false; setMonth(plusMonths(parseDay(day), 0)) }} />)}
       </div>
       <Undated {...props} {...drag} />
     </div>
@@ -94,7 +112,7 @@ function Turn({ label, text, dragging, onTurn }: { label: string; text: string; 
   )
 }
 
-function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: LayoutProps & DragProps & { month: Date; opening: React.RefObject<boolean>; onGo: (day: string) => void }) {
+function Month({ month, end, alone, title, opening, onGo, dragged, onDrag, onDrop, ...props }: LayoutProps & DragProps & { month: Date; end?: Field; /** 只看一個月時，前後幾天也列出來。 */ alone: boolean; title: boolean; opening: React.RefObject<boolean>; onGo: (day: string) => void }) {
   const { table, by, query, onAdd } = props
   const start = plusDays(month, -month.getDay())
   const weeks = Math.ceil((month.getDay() + new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()) / 7)
@@ -103,13 +121,28 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
   // 筆數超過上限時，先依日期排序，少掉的才會集中在最後幾天。
   const { page, error } = useRows(table, sortedBy(query, { field: by.name, desc: false }),
     [{ field: by.name, op: 'gte', value: from }, { field: by.name, op: 'lt', value: to }], MAX)
+  // 上個月開始、這個月還沒結束的。
+  const earlier = useRows(table, sortedBy(query, { field: by.name, desc: false }),
+    end ? [{ field: by.name, op: 'lt', value: from }, { field: end.name, op: 'gte', value: boundary(end, start) }] : null, MAX).page
   const [open, setOpen] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
   useEffect(() => { if (page?.total) opening.current = false }, [page])
   const byDay = new Map<string | null, Row[]>()
-  for (const row of page?.rows ?? []) {
-    const day = rowDay(by, row)
-    byDay.set(day, [...byDay.get(day) ?? [], row])
+  // 跨日的每一週各排一次，同一條在每一天都在同一行。
+  const bars = weeksOf(weeks)
+  const first = dayKey(start)
+  // 好幾個月排在一起時，只畫這個月的那幾天。
+  const edge = alone ? [0, weeks * 7 - 1] as const : [month.getDay(), month.getDay() + new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate() - 1] as const
+  for (const row of [...earlier?.rows ?? [], ...page?.rows ?? []]) {
+    const day = rowDay(by, row), last = end && rowDay(end, row)
+    if (!day || !last || last <= day) { byDay.set(day, [...byDay.get(day) ?? [], row]); continue }
+    const [a, b] = [Math.max(edge[0], between(first, day)), Math.min(edge[1], between(first, last))]
+    for (let w = Math.floor(a / 7); w <= Math.floor(b / 7); w++) {
+      const [left, right] = [Math.max(a, w * 7), Math.min(b, w * 7 + 6)], levels = bars[w]!
+      const free = levels.findIndex((l) => l.every((x) => x.right < left || x.left > right))
+      const bar = { row, left, right, start: day, last }
+      if (free < 0) levels.push([bar]); else levels[free]!.push(bar)
+    }
   }
   const today = dayKey(new Date())
   const last = page?.rows.at(-1)
@@ -117,19 +150,26 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
   return (
     <>
       {error && <p className="error" role="alert">{error}</p>}
-      {page?.total === 0 && <Nearest {...props} opening={opening} from={from} to={to} onGo={onGo} />}
+      {title && <h2>{month.getFullYear()} 年 {month.getMonth() + 1} 月</h2>}
+      {alone && page?.total === 0 && (!end || earlier?.total === 0) && <Nearest {...props} opening={opening} from={from} to={to} onGo={onGo} />}
       {page && last && page.total > page.rows.length && (
         <p className="notice warn">這個月有 {page.total.toLocaleString()} 筆，只顯示到 {slashed(rowDay(by, last)!)} 為止的前 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>
       )}
       <div className="weekdays" aria-hidden>{WEEKDAYS.map((d) => <span key={d}>{d}</span>)}</div>
       <ol className="days">
-        {days.map((date) => {
+        {days.map((date, i) => {
           const day = dayKey(date)
+          const outside = date.getMonth() !== month.getMonth()
+          // 好幾個月排在一起時，前後幾天會重複，留空就好。
+          if (outside && !alone) return <li key={day} data-outside aria-hidden />
           const rows = byDay.get(day) ?? []
-          const shown = open === day ? rows : rows.slice(0, PER_DAY)
+          const lines = bars[Math.floor(i / 7)]!.map((l) => l.find((b) => b.left <= i && i <= b.right))
+          const used = lines.findLastIndex((b) => b) + 1, all = open === day
+          const long = lines.slice(0, all ? used : Math.min(used, PER_DAY)), shown = all ? rows : rows.slice(0, Math.max(0, PER_DAY - used))
+          const total = rows.length + lines.filter((b) => b).length, hidden = total - shown.length - long.filter((b) => b).length
           return (
             <li key={day} aria-label={slashed(day)} aria-current={day === today ? 'date' : undefined}
-              data-outside={date.getMonth() !== month.getMonth()} data-over={over === day && dragged !== null}
+              data-outside={outside} data-over={over === day && dragged !== null}
               onDragOver={(e) => { if (dragged) { e.preventDefault(); setOver(day) } }}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null) }}
               onDrop={(e) => { e.preventDefault(); setOver(null); onDrop(day) }}>
@@ -139,9 +179,10 @@ function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: Layo
                   <button className="icon" aria-label={`新增到 ${slashed(day)}`} title="新增到這一天" onClick={() => onAdd({ [by.name]: onDay(by, day) })}>＋</button>
                 )}
               </div>
+              {long.map((b, n) => (b ? <Span key={b.row.id} {...props} bar={b} day={day} at={i} onDrag={onDrag} /> : <div key={`:${n}`} className="span-gap" />))}
               {shown.map((row) => <Entry key={row.id} {...props} row={row} onDrag={onDrag} />)}
-              {rows.length > PER_DAY && (
-                <button className="link" onClick={() => setOpen(open === day ? null : day)}>{open === day ? '收合' : `還有 ${rows.length - PER_DAY} 筆`}</button>
+              {(hidden > 0 || all && total > PER_DAY) && (
+                <button className="link" onClick={() => setOpen(open === day ? null : day)}>{open === day ? '收合' : `還有 ${hidden} 筆`}</button>
               )}
             </li>
           )
@@ -187,6 +228,22 @@ function Entry({ table, by, fields, row, onOpen, onDrag }: LayoutProps & { row: 
       onDragStart={(e) => { e.dataTransfer.setData('text/plain', title); e.dataTransfer.effectAllowed = 'move'; onDrag!({ row, from: rowDay(by, row) }) }}>
       <strong className="ellipsis">{title}</strong>
       {line && <span className="ellipsis hint">{line}</span>}
+    </button>
+  )
+}
+
+interface Span { row: Row; /** 這一週裡從第幾格到第幾格。 */ left: number; right: number; start: string; last: string }
+const weeksOf = (n: number): Span[][][] => Array.from({ length: n }, () => [])
+
+/** 跨日的事，每一天各畫一段，接起來是一條。 */
+function Span({ table, bar, day, at, onOpen, onDrag }: LayoutProps & { bar: Span; day: string; at: number; onDrag: DragProps['onDrag'] }) {
+  const { row, start, last } = bar, title = rowTitle(table.labelField, row), span = `${slashed(start)} 到 ${slashed(last)}`
+  return (
+    <button className="span" {...tint(cardColor(usePaint(table)(row)))} data-first={day === start || undefined} data-last={day === last || undefined} draggable={onDrag !== null}
+      tabIndex={at === bar.left ? 0 : -1} aria-label={at === bar.left ? `${title}，${span}` : undefined} aria-hidden={at !== bar.left || undefined} title={`${title}\n${span}`}
+      onClick={() => onOpen(row)} onDragEnd={() => onDrag?.(null)}
+      onDragStart={(e) => { e.dataTransfer.setData('text/plain', title); e.dataTransfer.effectAllowed = 'move'; onDrag!({ row, from: day }) }}>
+      {at === bar.left && <span className="ellipsis">{title}</span>}
     </button>
   )
 }

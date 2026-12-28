@@ -399,6 +399,17 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.drag(p.page.getByRole('button', { name: '門市庫存盤點' }), p.page.getByRole('listitem', { name: '2027/01/20' }))
     await p.page.getByText('已把「門市庫存盤點」改到 2027/01/20').waitFor()
   },
+  async 畫行事曆(p) {
+    await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('日曆', { exact: true })); await p.click('建立日曆')
+    await p.click(p.page.getByRole('button', { name: '下個月' }))
+    await p.drag(p.page.getByRole('button', { name: /^搬遷，/ }), p.page.getByRole('listitem', { name: '2027/01/13' }))
+    await p.page.getByRole('button', { name: '搬遷，2027/01/13 到 2027/01/15' }).waitFor()
+    // 三個月排在一起時，跨月的在兩個月都看得到。
+    await p.page.getByRole('button', { name: '上個月' }).click(); await p.page.getByLabel('一次看幾個月').selectOption('3')
+    await p.page.getByRole('heading', { name: '2027 年 2 月' }).waitFor()
+    await p.page.getByRole('button', { name: /^家具採購，2026\/12\/15 到 2027\/01\/08/ }).nth(3).waitFor()
+  },
   async 請同事填(p) {
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('表單', { exact: true }))
     await p.click(p.page.getByLabel('合作中', { exact: true })); await p.click(p.page.getByLabel('「聯絡人」必填'))

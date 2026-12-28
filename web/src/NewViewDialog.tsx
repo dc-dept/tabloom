@@ -23,7 +23,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
   const dated = usable.find((f) => ['date', 'datetime'].includes(f.kind)), sorted = usable.find((f) => f.kind === 'select')
   const money = table.fields.filter((f) => canChartTotal(f) && f.kind === 'number' && !f.primaryKey).toSorted((a, b) => Number(isMoney(b)) - Number(isMoney(a)))[0]
   const sum: ChartConfig['total'] = money && isMoney(money) ? { op: 'sum', field: money.name } : undefined
-  const guess = kind === 'timeline' ? named(usable, STARTS) ?? usable.find((f) => !ENDS.test(f.name)) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : (sum && dated) || usable[0]
+  const guess = kind === 'timeline' ? named(usable, STARTS) ?? usable.find((f) => !ENDS.test(f.name)) ?? usable[0] : kind === 'calendar' ? named(usable, STARTS) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : (sum && dated) || usable[0]
   const [by, setBy] = useState(wanted ?? guess?.name ?? (layout.free !== undefined ? '' : table.can.alter && layout.starter ? NEW : ''))
   const ends = kind === 'timeline' ? usable.filter((f) => f.name !== by) : []
   const [endPicked, setEnd] = useState<string | null>(null)
@@ -31,6 +31,8 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
   // 通常想看的是誰的時間撞在一起，有負責人就先依他排。
   const lanes = kind === 'timeline' ? table.fields.filter((f) => ['select', 'person', 'link'].includes(f.kind) && f.name !== table.labelField) : []
   const [lane, setLane] = useState((lanes.find((f) => f.kind === 'person') ?? named(lanes, WHO))?.name ?? '')
+  // 日曆從開始日排，又找得到結束日，就畫成跨好幾天的長條。
+  const until = kind === 'calendar' && STARTS.test(by) ? named(usable.filter((f) => f.name !== by), ENDS) : undefined
   let endName = '結束日'
   for (let n = 2; table.fields.some((f) => f.name === endName); n++) endName = `結束日 ${n}`
   // 名稱已經被別種欄位用掉時換一個，例如匯入後「日期」還是文字。
@@ -63,7 +65,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
     await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }),
-      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'overview' && { tiles: drawn ? withChart(tiles, { table: table.name, view: drawn.id }) : tiles }) })).id, name.trim())
+      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name } }), ...(kind === 'overview' && { tiles: drawn ? withChart(tiles, { table: table.name, view: drawn.id }) : tiles }) })).id, name.trim())
   }, onClose)
 
   return (
@@ -96,6 +98,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
             </select>
           </label>
         )}
+        {until && <p className="hint">從「{by}」畫到「{until.name}」，好幾天的事會是一條長條。</p>}
         {by && lanes.length > 0 && (
           <label>怎麼排
             <select value={lane} onChange={(e) => setLane(e.target.value)}>

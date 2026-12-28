@@ -311,6 +311,17 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '畫行事曆',
+    goal: '想把「裝修工程」畫成像牆上的行事曆：一格一天，每件事從開始日到完成日都畫出來，存起來讓大家看。做好後，在行事曆上把「搬遷」改成 2027 年 1 月 13 日開始，天數不變。',
+    limit: 9,
+    before: addWorks,
+    async check(db) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'calendar' and table_name = '裝修工程'`)
+      const row = await one<{ a: string; b: string }>(db, `select "開始日"::text as a, "完成日"::text as b from public."裝修工程" where "項目" = '搬遷'`)
+      return unless(v?.config.by === '開始日' && v.config.timeline?.end === '完成日', '行事曆沒有從開始日畫到完成日') ?? unless(row?.a === '2027-01-13' && row.b === '2027-01-15', `搬遷是 ${row?.a} 到 ${row?.b}`)
+    },
+  },
+  {
     id: '分享給同事',
     goal: '同事小美（mei@example.com）也需要看這些資料，但不希望她不小心改到。讓她可以使用，並拿到要傳給她的東西。',
     limit: 5,

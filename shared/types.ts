@@ -193,7 +193,7 @@ export interface ChartConfig {
   /** 交叉表的直欄與橫列對調。 */
   flip?: boolean
 }
-/** 時間軸從 by 開始；沒有 end 就只有一天。 */
+/** 時間軸與日曆從 by 開始；沒有 end 就只有一天。日曆只用到 end。 */
 export interface TimelineConfig {
   end?: string
   /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
