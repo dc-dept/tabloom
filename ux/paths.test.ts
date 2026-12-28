@@ -1029,6 +1029,37 @@ test('上色只標一格時換標籤的顏色，按錯可以復原；建好圖�
   }
 })
 
+test('同一個分頁換人登入後，不能復原前一個人的修改', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, { as: 'edit' })
+  try {
+    page.setDefaultTimeout(5000)
+    const phones = () => world.pool.query('select * from 客戶 order by id').then((r) => JSON.stringify(r.rows))
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    const before = await phones()
+    await page.locator('[data-cell="1-2"]').click()
+    await page.keyboard.press('Delete')
+    await page.getByText('已清除').waitFor()
+    await expect.poll(phones).not.toBe(before)
+    const after = await phones()
+    await page.getByRole('button', { name: '登出' }).click()
+    await page.getByLabel('Email').fill('me@example.com')
+    await page.getByLabel('密碼').fill('ux-password-1')
+    await page.getByRole('button', { name: '登入', exact: true }).click()
+    await page.locator('.account').getByText('me@example.com').waitFor()
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.locator('[data-cell="1-2"]').click()
+    await page.keyboard.press('Control+z')
+    // 復原會先送出要求，等畫面靜下來再看資料。
+    await page.waitForLoadState('networkidle')
+    await page.waitForTimeout(300)
+    expect(await phones()).toBe(after)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('從另一張表挑的欄位可以改回自己打字，內容與帶出來的欄位都留著', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   const page = await world.open(browser, {})

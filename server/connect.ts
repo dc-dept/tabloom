@@ -187,12 +187,15 @@ export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Ta
     const used = [...lookupsOf(cat, table, f).map((l) => l.table.name), ...rollupsOf(cat, table, f).map((r) => r.table)]
     if (used.length) throw new UserError(`「${used[0]}」正在顯示或統計這張表的「${f.name}」，請先移除那個欄位。`, 409)
   }
-  // 名稱會直接寫進這張表，看不到對方的人就會看到。
-  const { rows: [r] } = await tx.query<{ limited: boolean }>('select relrowsecurity as limited from pg_class where oid = $1::regclass', [cat.ref(target)])
-  if (r!.limited || (await cat.meta.limits(target.name)).length) throw new UserError(`有些人看不到「${target.name}」的全部資料，改回文字後會看到原本看不到的內容，所以不能改。`, 409)
-  const { rows: blind } = await tx.query('select from unnest($1::name[]) k where has_table_privilege(k, $2::regclass, \'select\') and not has_table_privilege(k, $3::regclass, \'select\')',
-    [await cat.meta.keyRoles(), ref, cat.ref(target)])
-  if (blind.length) throw new UserError(`有 AI 助理或其他系統看得到「${table.name}」但看不到「${target.name}」，改回文字後就會看到，所以不能改。請管理者先調整它看得到哪些表格。`, 409)
+  // 名稱會直接寫進這張表，看不到對方的人就會看到；帶出來的欄位也可能是更遠一張表的名稱。
+  const written = [target, ...brought.flatMap((f) => { const { linkTable } = cat.field(target, f.lookup!.field); return linkTable ? [cat.table(linkTable)] : [] })]
+  for (const t of written) {
+    const { rows: [r] } = await tx.query<{ limited: boolean }>('select relrowsecurity as limited from pg_class where oid = $1::regclass', [cat.ref(t)])
+    if (r!.limited || (await cat.meta.limits(t.name)).length) throw new UserError(`有些人看不到「${t.name}」的全部資料，改回文字後會看到原本看不到的內容，所以不能改。`, 409)
+    const { rows: blind } = await tx.query('select from unnest($1::name[]) k where has_table_privilege(k, $2::regclass, \'select\') and not has_table_privilege(k, $3::regclass, \'select\')',
+      [await cat.meta.keyRoles(), ref, cat.ref(t)])
+    if (blind.length) throw new UserError(`有 AI 助理或其他系統看得到「${table.name}」但看不到「${t.name}」，改回文字後就會看到，所以不能改。請管理者先調整它看得到哪些表格。`, 409)
+  }
 
   await tx.query(`lock table ${ref} in access exclusive mode`)
   let temporary = 'tabloom_text'

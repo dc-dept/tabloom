@@ -198,8 +198,9 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/chart': () => each(TABLES, (t) => each(['客戶', '薪等', '部門', '電話', '日期', '參與'], (by) => [[[t], { match: 'all', filters: [], search: '', by, chart: {} }],
     [[t], { match: 'all', filters: [], search: '', by, chart: { total: { op: 'max', field: '金額' }, split: '薪等' } }], [[t], { match: 'all', filters: [], search: '', by, chart: { total: { op: 'sum', field: '金額' }, split: '客戶', every: 'month' } }]])),
   'POST /api/databases/:db/tables/:table/rows': () => each(TABLES, (t) => [[[t], { values: { 名稱: '新', 部門: '研發' } }], [[t], { values: { 名稱: '新', 客戶: at.密客! } }], [[t], { values: { 名稱: '新', 參與: at.密客! } }], [[t], { values: { 名稱: '新', 薪等: at.薪資! } }], [[t], { values: { 名稱: '新' } }]]),
+  // 各表的編號會重複。訂單 A 是他看得到、也可以刪的，它自己的配對會跟著消失，所以不刪它。
   'POST /api/databases/:db/tables/:table/changes': () => each(TABLES, (t) => [...each(rowsOf(), (id): Attempt[] => [[[t], { update: [{ id, values: { 名稱: 'x' } }] }], [[t], { update: [{ id, values: { 部門: '研發' } }] }], [[t], { update: [{ id, values: { 薪等: null } }] }], [[t], { update: [{ id, values: { 參與: at.密客! } }] }],
-    [[t], { update: [{ id, values: { 客戶: at.密客! } }] }], [[t], { restore: [id] }]]), ...each([at.密C!, at.密客!, at.B!].filter((id) => t !== '客戶' || id === at.密客), (id): Attempt[] => [[[t], { remove: [id] }]])]),
+    [[t], { update: [{ id, values: { 客戶: at.密客! } }] }], [[t], { restore: [id] }]]), ...each([at.密C!, at.密客!, at.乙!, at.B!, at.甲!, at.活動!].filter((id) => t !== '訂單' || id !== at.A), (id): Attempt[] => [[[t], { remove: [id] }]])]),
   'POST /api/databases/:db/tables/:table/paste': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t], { fields: ['名稱'], ids: [id], rows: [['貼上']], ...zone }]]).concat([[[t], { fields: ['名稱', '客戶'], ids: [], rows: [['貼上', '密客']], ...zone }], [[t], { fields: ['薪等'], ids: [at.A!], rows: [['密P6']], ...zone }]])),
   'POST /api/databases/:db/match': () => [[[], { rows: [['密客', '密P5'], ['甲', '密C']] }]],
   'POST /api/databases/:db/tables/:table/compare': () => each(TABLES, (t) => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5'], ['密 P']], ...zone }], [[t], { fields: ['名稱', '客戶', '薪等'], rows: [['A', '密客', '密P5']], key: ['名稱'], ...zone }]]),
@@ -446,4 +447,36 @@ test('決定自己看得到什麼的名稱，自己不能改；看不到的那�
   const link = (id: string, 客戶: string) => send('POST', url('tables', '訂單', 'changes'), { update: [{ id, values: { 客戶 } }] }, cookie.ledit)
   expect(await link(at.A!, at.密客!)).toEqual(await link(at.A!, '99999'))
   expect((await link(at.B!, at.密客!)).status).toBe(200)
+}, 60_000)
+
+test('刪除會動到看不到的資料時先擋下，其他的照常刪除', async () => {
+  await build()
+  const remove = (name: string, id: string, who = 'ledit') => send('POST', url('tables', name, 'changes'), { remove: [id] }, cookie[who])
+  // 甲還有研發的訂單連著，活動有藏起來的薪資連著。
+  for (const [name, id] of [['客戶', at.甲!], ['活動', at.活動!]] as const) {
+    const refused = await remove(name, id)
+    expect([refused.status, refused.text]).toEqual([409, expect.stringContaining('你看不到的資料連到這一筆')])
+  }
+  // 沒有別的資料連著，或連著的都看得到；自己連出去的（A 連到看不到的薪資）不影響。
+  expect((await remove('客戶', at.乙!)).status).toBe(200)
+  const c = await add('客戶', { 名稱: '丙', 等級: '一般' })
+  await add('訂單', { 名稱: 'D', 部門: '業務', 客戶: c })
+  expect((await remove('客戶', c)).status).toBe(200)
+  expect((await remove('訂單', at.A!)).status).toBe(200)
+  // 看得到全部的人照常刪除。
+  expect((await remove('客戶', at.甲!, 'fedit')).status).toBe(200)
+}, 60_000)
+
+test('改回自己打字時，帶出來的欄位不會把藏起來的表格內容寫成文字', async () => {
+  await build()
+  await ok('POST', url('tables'), { name: '場地', fields: [{ name: '名稱', kind: 'text' }, { name: '用在', kind: 'link', linkTable: '活動' }] }, cookie.lcreate)
+  await add('場地', { 名稱: '一樓', 用在: at.活動 }, cookie.lcreate)
+  // 管理者帶出來的「薪等」是薪資的名稱，lcreate 看不到。
+  await ok('PUT', url('tables', '場地', 'fields', '用在', 'lookups'), { fields: ['薪等', '日期'] })
+  const back = await send('POST', url('tables', '場地', 'fields', '用在', 'disconnect'), undefined, cookie.lcreate)
+  const rows = await ok('POST', url('tables', '場地', 'query'), everything, cookie.lcreate)
+  expect(JSON.stringify([back.text, rows])).not.toMatch(/密|薪/)
+  expect(back.status).toBe(409)
+  await ok('PUT', url('tables', '場地', 'fields', '用在', 'lookups'), { fields: ['日期'] })
+  await ok('POST', url('tables', '場地', 'fields', '用在', 'disconnect'), undefined, cookie.lcreate)
 }, 60_000)

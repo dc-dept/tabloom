@@ -177,6 +177,17 @@ test('說明寫在資料庫的註解裡，改類型、搬動後仍然保留', as
   expect((await call('PUT', at('tables', '訂單', 'notes'), { fields: { 沒有: 'x' } }, { cookie })).status).toBe(404)
 })
 
+test('改回自己打字時，帶出來的欄位連到金鑰看不到的表格也要擋下', async () => {
+  const table = (name: string, linkTable?: string) => ok('POST', at('tables'), { name, fields: [{ name: '名稱', kind: 'text' }, ...(linkTable ? [{ name: `挑${linkTable}`, kind: 'link', linkTable }] : [])] })
+  await table('遠'); await table('中', '遠'); await table('近', '中')
+  await ok('PUT', at('tables', '近', 'fields', '挑中', 'lookups'), { fields: ['挑遠'] })
+  await newKey('近', '中')
+  const disconnect = () => call('POST', at('tables', '近', 'fields', '挑中', 'disconnect'), {}, { cookie })
+  expect((await disconnect()).body.error).toContain('看不到「遠」')
+  await ok('PUT', at('tables', '近', 'fields', '挑中', 'lookups'), { fields: [] })
+  expect((await disconnect()).status).toBe(200)
+})
+
 test('只有管理者能管理金鑰；更換或刪除後舊的馬上失效', async () => {
   const token = await newKey('客戶')
   const [key] = await ok<AccessKey[]>('GET', at('keys'))
