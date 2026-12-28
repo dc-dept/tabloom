@@ -2151,3 +2151,33 @@ test('在格子裡打民國日期、有逗號或幣別的金額，和貼上時�
     await world.close()
   }
 })
+
+test('合併成一筆：同一家廠商登記了兩次，採購都歸到留下的那一筆，可以復原', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：廠商登記了兩次')!
+  await task.before!(world.call, world.pool)
+  const state = async () => (await world.pool.query(`select c.id, v."廠商名稱" as v from public."採購" c join public."廠商" v on v.id = c."廠商" order by c.id`)).rows
+  const before = await state()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('廠商', { exact: true }).click()
+    await page.getByLabel('搜尋這張表').fill('大同')
+    await page.getByText('共 2 筆').waitFor()
+    await page.getByLabel('全選').check()
+    await page.getByRole('button', { name: '合併成一筆' }).click()
+    await page.getByRole('button', { name: '大同紙業有限公司', exact: true }).click()
+    await page.getByRole('button', { name: '02-86001234' }).click()
+    await page.getByText('連到這幾筆的 10 筆「採購」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-merge.png` })
+    await page.locator('dialog').getByRole('button', { name: '合併成一筆' }).click()
+    await page.getByText('已合併成「大同紙業有限公司」').waitFor()
+    expect(await task.check(world.pool, { answer: '10', downloads: [] } as never)).toBe('同樣的名稱還是可以登記兩次')
+    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await page.getByText('已復原：合併的 2 筆分開來').waitFor()
+    expect(await state()).toEqual(before)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

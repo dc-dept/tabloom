@@ -499,6 +499,8 @@ export interface Change {
   restore?: string[]
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
   revive?: boolean
+  /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
+  others?: { table: string; update: NonNullable<Change['update']> }[]
 }
 
 export interface ChangeResult {

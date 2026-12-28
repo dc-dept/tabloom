@@ -20,6 +20,7 @@ import { previewFormula, saveFormula } from './formulas.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
+import { mergeChange, type MergeRequest } from './merge.ts'
 import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
@@ -815,7 +816,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const ids = list(name, MAX_CHANGES)
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' } }) } },
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' },
+      others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200) }) } },
     async (req) => {
       const { target, cat, access } = await load(req)
       const table = cat.table(req.params.table)
@@ -839,6 +841,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       await useTimeZone(tx, req.body.timeZone)
       return paste(tx, cat, table, req.body, log)
     }))
+
+  app.post<{ Params: TableParams; Body: MergeRequest }>('/api/databases/:db/tables/:table/merge',
+    { schema: { body: object({ keep: name, remove: list(name, 20), values }, ['keep', 'remove', 'values']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      const table = cat.table(req.params.table)
+      return applyChange(target, trash, history, cat, table, await mergeChange(target, cat, table, req.body), owner(req))
+    })
 
   // ---- 貼上前的比對，不修改資料 ----
 

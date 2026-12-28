@@ -1416,6 +1416,37 @@ test('刪除後可以復原，連結也一起恢復，改名與刪欄位都不�
   expect((await send('POST', url('tables', '顧客', 'changes'), { restore: [trash] })).status).toBe(404)
 })
 
+test('合併重複的：單筆、多筆與同一張表的連結都歸過去，不能重複的內容能接手，復原與重做都完整', async () => {
+  await table('廠商', { name: '統編', kind: 'text' })
+  await ok('POST', url('tables', '廠商', 'fields'), { name: '母公司', kind: 'link', linkTable: '廠商' })
+  await ok('POST', url('tables', '廠商', 'rules'), { kind: 'unique', fields: ['統編'] })
+  await table('採購', { name: '廠商', kind: 'link', linkTable: '廠商' }, { name: '比價', kind: 'links', linkTable: '廠商' })
+  const [a, b, c] = [await add('廠商', { 名稱: '大同', 統編: '1' }), await add('廠商', { 名稱: '大同公司', 統編: '2' }), await add('廠商', { 名稱: '永昌', 統編: '3' })]
+  await ok('POST', url('tables', '廠商', 'changes'), { update: [{ id: c.id, values: { 母公司: b.id } }] })
+  await add('採購', { 名稱: 'P1', 廠商: a.id })
+  await add('採購', { 名稱: 'P2', 廠商: b.id, 比價: [a, b, c].map((r) => r.id).join('\n') })
+  const state = async () => [await query('廠商'), await query('採購')].map((p) => p.rows.map((r) => r.values))
+  const before = await state()
+
+  const { undo } = await ok<ChangeResult>('POST', url('tables', '廠商', 'merge'), { keep: a.id, remove: [b.id], values: { 名稱: '大同公司', 統編: '2' } })
+  const after = await state()
+  expect(after).toEqual([
+    [{ id: a.id, 名稱: '大同公司', 統編: '2', 母公司: null }, { id: c.id, 名稱: '永昌', 統編: '3', 母公司: a.id }],
+    [{ id: '1', 名稱: 'P1', 廠商: a.id, 比價: null }, { id: '2', 名稱: 'P2', 廠商: a.id, 比價: `${a.id}\n${c.id}` }],
+  ])
+  // 每一筆被改到的都留下紀錄，看得出是誰改的。
+  expect((await ok<unknown[]>('GET', url('tables', '採購', 'rows', '2', 'history'))).length).toBeGreaterThan(1)
+  const redo = await ok<ChangeResult>('POST', url('tables', '廠商', 'changes'), undo!)
+  expect(await state()).toEqual(before)
+  await ok('POST', url('tables', '廠商', 'changes'), redo.undo!)
+  expect(await state()).toEqual(after)
+
+  for (const body of [{ keep: a.id, remove: [a.id], values: {} }, { keep: a.id, remove: [], values: {} }, { keep: a.id, remove: ['999'], values: {} }]) expect((await send('POST', url('tables', '廠商', 'merge'), body)).status).toBeGreaterThanOrEqual(400)
+  // 內容不合規則時，一筆都不會動。
+  expect((await send('POST', url('tables', '廠商', 'merge'), { keep: a.id, remove: [c.id], values: { 統編: '3', 母公司: '999' } })).status).toBe(409)
+  expect(await state()).toEqual(after)
+})
+
 test('會連帶刪除其他資料的表格標示為無法復原；刪除失敗不留下紀錄', async () => {
   await pool.query(`create table ${SCHEMA}.a (id int primary key, v text); create table ${SCHEMA}.b (id int primary key, a int references ${SCHEMA}.a on delete cascade);
     create table ${SCHEMA}.c (id int primary key, v text); create table ${SCHEMA}.d (id int primary key, c int references ${SCHEMA}.c);

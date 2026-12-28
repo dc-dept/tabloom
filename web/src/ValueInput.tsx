@@ -49,7 +49,7 @@ export function ValueInput({ id, field, value, label, autoFocus, onChange }: Pro
   }
 }
 
-/** 接受 2026/12/1、12/1、今天等寫法；看不懂的原樣送出，由伺服器說明。 */
+/** 接受 2026/12/1、114/3/1、12/1、今天等寫法；看不懂的原樣送出，由伺服器說明。五位數是還沒打完，不是 Excel 的天數。 */
 function parseDate(text: string): string {
   const t = text.trim()
   const pad = (n: number | string) => String(n).padStart(2, '0')
@@ -62,7 +62,7 @@ function parseDate(text: string): string {
   if (t === '今天') return day(0)
   if (t === '明天') return day(1)
   const m = /^(?:(\d{4})\s*[-/.年]\s*)?(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?$/.exec(t) ?? /^(\d{4})(\d{2})(\d{2})$/.exec(t)
-  return m ? `${m[1] ?? new Date().getFullYear()}-${pad(m[2]!)}-${pad(m[3]!)}` : readDate(t, { sure: true })?.slice(0, 10) ?? t
+  return m ? `${m[1] ?? new Date().getFullYear()}-${pad(m[2]!)}-${pad(m[3]!)}` : /^\d{1,5}$/.test(t) ? t : readDate(t, { sure: true })?.slice(0, 10) ?? t
 }
 
 /** 日期後面接時間，例如 2026/12/1 15:00、12/1 下午3點；一律用 24 小時制顯示。沒寫時間是 0 點。 */

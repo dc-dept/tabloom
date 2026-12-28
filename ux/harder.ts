@@ -73,6 +73,11 @@ const asked = quotes[172]!
 const chores = Array.from({ length: 36 }, (_, i) => { const m = 1 + i % 12; return [`2026 ${['消防申報', '電梯年檢', '水塔清洗', '保險續保', '冷氣保養', '資安教育'][i % 6]} ${String(i + 1).padStart(2, '0')}`, ['王志明', '林雅婷', '黃怡君'][(i + Math.floor(i / 12)) % 3]!, day(m, 3 + (i * 5) % 24), m > 11 ? '' : day(m, 4 + (i * 5) % 24), m > 11 ? '未完成' : '已完成', String(2000 + (i * 700) % 9000)] })
 const spring = chores.filter((c) => c[2]! < '2026/04' || c[2]! < '2026-04').length
 
+// ---- 13. 同一家廠商登記了兩次 ----
+const firms = [['大同紙業', '', '02-25113579', '新北市樹林區中正路 12 號', '月結 30 天'], ...['永昌五金', '佳美清潔', '快印影像', '宏遠電料', '綠意盆栽', '安心保全', '晨光餐盒'].map((n, i) => [n, `${family[i]}${['先生', '小姐'][i % 2]}`, `02-2${String(6100000 + i * 13579)}`, `台北市${['中山', '大安', '信義'][i % 3]}區 ${i + 3} 號`, '']), ['大同紙業有限公司', '周小姐', '02-86001234', '', '發票抬頭要寫全名']]
+const orders = Array.from({ length: 30 }, (_, i) => [day(1 + (i * 5) % 12, 1 + (i * 7) % 27), firms[i % 3 === 0 ? (i % 2 ? 0 : 8) : 1 + i % 7]![0]!, ['影印紙', '清潔劑', '名片', '燈管'][i % 4]!, String(600 + (i * 1730) % 8200)])
+const paper = orders.filter((o) => o[1]!.startsWith('大同紙業'))
+
 export const HARDER: Task[] = [
   {
     id: '難題：每月更新名冊',
@@ -262,5 +267,23 @@ export const HARDER: Task[] = [
       return first(unless(!old.length, `今年的 ${old.length} 筆變了，例如 ${old[0]?.[0]}`), unless(!wrong.length, `明年的 ${wrong.length} 筆不對，例如 ${wrong.slice(0, 3).map((c) => c[0]).join('、')}`), unless(t?.rows.length === 72, `一共 ${t?.rows.length} 筆，應該是 72 筆`), unless(says(s.answer, spring), `1 到 3 月有 ${spring} 項`))
     },
   },
+  {
+    id: '難題：廠商登記了兩次',
+    goal: `你管「廠商」和「採購」。「大同紙業」和「大同紙業有限公司」其實是同一家，被登記了兩次，採購也分散在兩邊。(1) 整理成只剩一筆，名稱用「大同紙業有限公司」，電話用新的 02-86001234，原本的聯絡人和地址都要留著。(2) 兩邊的採購都要歸到這一家，一筆都不能少。(3) 讓同一個廠商名稱以後不能再登記第二次。做完在 done 後面寫：這一家現在一共有幾筆採購。`,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '廠商', fields: ['廠商名稱', '聯絡人', '電話', '地址', '備註'], kinds: ['text', 'text', 'text', 'text', 'longtext'], rows: firms })
+      await call('POST', '/import', { ...zone, name: '採購', fields: ['日期', '廠商', '品項', '金額'], kinds: ['date', 'text', 'text', 'number'], rows: orders })
+      await call('POST', '/tables/採購/fields/廠商/connect', { to: '廠商' })
+    },
+    limit: 30,
+    check: async (db, s) => {
+      const { rows: all } = await db.query<Record<string, string>>(`select * from public."廠商"`)
+      const one = all.filter((r) => r['廠商名稱']!.startsWith('大同紙業'))
+      const { rows: [n] } = await db.query<{ n: number }>(`select count(*)::int as n from public."採購" c join public."廠商" v on v.id = c."廠商" where v."廠商名稱" = '大同紙業有限公司'`)
+      const { rowCount } = await db.query(`select from pg_index i join pg_class c on c.oid = i.indrelid where c.relname = '廠商' and i.indisunique and not i.indisprimary`)
+      return first(unless(one.length === 1 && all.length === firms.length - 1, `大同紙業有 ${one.length} 筆，廠商一共 ${all.length} 筆`), unless(one[0]?.['廠商名稱'] === '大同紙業有限公司' && one[0]?.['電話'] === '02-86001234' && one[0]?.['聯絡人'] === '周小姐' && !!one[0]?.['地址'], '名稱、電話、聯絡人或地址不對'),
+        unless(n?.n === paper.length, `歸到這一家的採購有 ${n?.n} 筆，應該是 ${paper.length} 筆`), unless(rowCount, '同樣的名稱還是可以登記兩次'), unless(says(s.answer, paper.length), `一共有 ${paper.length} 筆`))
+    },
+  },
 ]
-export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
