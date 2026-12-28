@@ -228,7 +228,7 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
   return (
     <Dialog title={`「${change.key}」想在「${table.name}」${verb} ${rows.length} 筆`} onClose={onClose} wide>
       <p className="hint">{when.format(new Date(change.at))} 送來的，還沒有寫入。只有勾起來的會{verb}，{adding ? '' : '劃掉的是現在的內容，'}點一下內容就能改。{rows.some((r) => r.source) ? '每一筆都請和下面的原文對一次，AI 用到的數字有標出來。' : asked.length < open.length && '沒有特別標出來的也請看過，它可能抄錯。'}{rows.length > 5 && `往下捲可以看到全部 ${rows.length} 筆。`}</p>
-      {asked.length > 0 && <p className="notice warn"><strong>有 {asked.length} 筆要你決定</strong>，排在最上面，先沒有勾。對的勾起來，內容不對的點一下就能改，認錯了就按「換一筆」，不要的就不要勾。</p>}
+      {asked.length > 0 && <p className="notice warn">{asked.some((i) => !picked.has(i)) ? <><strong>有 {asked.filter((i) => !picked.has(i)).length} 筆要你決定</strong>，排在最上面，先沒有勾。對的勾起來，內容不對的點一下就能改，{!adding && '認錯了就按「換一筆」，'}不要的就不要勾。</> : '要你決定的都勾起來了。'}</p>}
       {stale > 0 && <p className="notice">有 {stale} 筆在它送來之後又被改過，會跳過。</p>}
       <div className="ai-rows">
         <table>
@@ -243,7 +243,7 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
                 : <button type="button" className="link swap" title="AI 認錯了，換成對的那一筆" aria-label={`「${name}」換一筆`} onClick={() => setSwapping(i)}>換一筆</button>)
               return (
                 <Fragment key={i}>
-                  <tr data-more={below || undefined} data-stale={r.stale || undefined} data-asked={why.length > 0 || undefined}>
+                  <tr data-more={below || undefined} data-stale={r.stale || undefined} data-asked={(why.length > 0 && !picked.has(i)) || undefined}>
                     <td className="choose"><input type="checkbox" aria-label={`${verb}${name}`} disabled={r.stale} checked={picked.has(i)} onChange={() => toggle(i)} /></td>
                     {!adding && <th scope="row">{r.name} {r.code && <span className="code">{r.code}</span>}{!below && swapper}{r.stale && <span className="hint">會跳過</span>}</th>}
                     {cols.map((f) => {
@@ -251,7 +251,7 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
                       return <td key={f.name}>{e && <>{!adding && <><del>{textOf(f, e.before, e)}</del> </>}{r.stale ? textOf(f, e.after, e) : <Editable field={f} edit={e} typed={typed[i]?.[f.name]} onType={(t) => { setTyped((now) => ({ ...now, [i]: { ...now[i], [f.name]: t } })); setPicked((now) => new Set(now).add(i)) }} />}</>}</td>
                     })}
                   </tr>
-                  {below && <tr className="why" data-asked={why.length > 0 || undefined}><td className="choose" /><td colSpan={cols.length + (adding ? 0 : 1)}>{why.map((w) => <span key={w}>{w}</span>)}{r.source && <span className="quote">原文：<Quote text={r.source} edits={r.edits} fields={table.fields} /></span>}{swapper}</td></tr>}
+                  {below && <tr className="why" data-asked={(why.length > 0 && !picked.has(i)) || undefined}><td className="choose" /><td colSpan={cols.length + (adding ? 0 : 1)}>{why.map((w) => <span key={w}>{w}</span>)}{r.source && <span className="quote">原文：<Quote text={r.source} edits={r.edits} fields={table.fields} /></span>}{swapper}</td></tr>}
                 </Fragment>
               )
             })}
