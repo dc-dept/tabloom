@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { splitMulti, type CellValue, type FieldEdit, type HistoryEntry, type Row, type Table, type TableEdit } from '../shared/types.ts'
+import { splitMulti, type CellValue, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableEdit } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { getRow, getRows, labelOf } from './rows.ts'
@@ -80,12 +80,12 @@ export class RowHistory {
   }
 
   /** 整張表最近改了什麼，最新的在前面。只列讀取者看得到、現在還在的資料。 */
-  async recent(target: Db, cat: Catalog, table: Table, database: string): Promise<TableEdit[]> {
+  async recent(target: Db, cat: Catalog, table: Table, database: string, news?: { not: string; since: string }): Promise<TableEdit[]> {
     const { rows } = await this.#db.query<{ id: string; row: string; at: string; by: string; payload: Buffer }>(
       `select h.id::text, h.row_id as row, to_json(h.at) #>> '{}' as at, u.email as by, h.payload
          from tabloom.history h join tabloom.users u on u.id = h.user_id
-        where h.database_id = $1 and h.table_oid = $2 and h.action = 'update' order by h.id desc limit 300`,
-      [database, await tableOid(target, cat, table)])
+        where h.database_id = $1 and h.table_oid = $2 and h.action = 'update' ${news ? 'and h.user_id <> $3 and h.at > $4' : ''} order by h.id desc limit 300`,
+      [database, await tableOid(target, cat, table), ...(news ? [news.not, news.since] : [])])
     const found = new Map((await getRows(target, cat, table, [...new Set(rows.map((r) => r.row))])).map((r) => [r.id, r]))
     const seen = rows.filter((r) => found.has(r.row))
     const read = await this.#read(target, cat, table, database, seen)
@@ -98,6 +98,28 @@ export class RowHistory {
         return { ...entry, ...c, latest, name: table.labelField ? row.labels[table.labelField] ?? (row.values[table.labelField] === null ? null : String(row.values[table.labelField])) : null }
       })
     })
+  }
+
+  /** 上次看過之後，別人在能修改的表格裡改了什麼。第一次來時看最近七天。 */
+  async news(target: Db, cat: Catalog, owner: Owner): Promise<News> {
+    const { rows: [when] } = await this.#db.query<{ since: string; at: string }>(
+      `select to_json(coalesce((select at from tabloom.seen where database_id = $1 and user_id = $2), now() - interval '7 days')) #>> '{}' as since, to_json(now()) #>> '{}' as at`, [owner.database, owner.user])
+    // 沒有人改過的表格不必逐張去查。
+    const { rows } = await this.#db.query<{ oid: string }>('select distinct table_oid::text as oid from tabloom.history where database_id = $1 and user_id <> $2 and at > $3', [owner.database, owner.user, when!.since])
+    const changed = new Set(rows.map((r) => Number(r.oid)))
+    const tables: News['tables'] = []
+    if (changed.size) for (const table of cat.tables) {
+      if (!table.can.update || !table.primaryKey || !changed.has(await tableOid(target, cat, table))) continue
+      const edits = await this.recent(target, cat, table, owner.database, { not: owner.user, since: when!.since })
+      if (edits.length) tables.push({ table: table.name, edits })
+    }
+    return { ...when!, tables }
+  }
+
+  async seen(owner: Owner, at: string) {
+    if (Number.isNaN(Date.parse(at))) return
+    await this.#db.query(`insert into tabloom.seen (database_id, user_id, at) values ($1, $2, least($3::timestamptz, now()))
+      on conflict (database_id, user_id) do update set at = greatest(tabloom.seen.at, excluded.at)`, [owner.database, owner.user, new Date(at).toISOString()])
   }
 
   /** 每一筆紀錄改了哪些欄位，順序和 rows 相同；用讀取者自己的權限過濾。 */

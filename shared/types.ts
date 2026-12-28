@@ -205,9 +205,18 @@ export interface TimelineConfig {
   /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
   lane?: string
   color?: string
+  /** 連到自己這張表的欄位：這一件要等哪幾件做完。 */
+  wait?: string
+  /** 連到自己這張表的欄位：屬於哪個大項。大項的日期由底下的小項決定。 */
+  part?: string
+  /** 勾選欄位：里程碑，畫成菱形。 */
+  mark?: string
+  /** 原定計畫的起訖，和現在的日期比。 */
+  planStart?: string
+  planEnd?: string
 }
 /** 報告裡的一塊：已經存好的圖（view 是圖表）、一個數字，或一份清單；沒有 view 就是整張表。 */
-export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[]; /** 自己取的標題；沒有取時用檢視或表格的名稱。 */ title?: string; /** 寫在數字後面。 */ unit?: string; goal?: Goal }
+export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 圖下面列出數字；沒有設定時，和去年比的圖會列。 */ numbers?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[]; /** 自己取的標題；沒有取時用檢視或表格的名稱。 */ title?: string; /** 寫在數字後面。 */ unit?: string; goal?: Goal }
 /** 至少要到（least），或不能超過（most）。 */
 export interface Goal { kind: 'least' | 'most'; value: number }
 export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey
@@ -490,6 +499,30 @@ export interface Answer extends AskPlan {
   maybe: { word: string; field: string }[]
 }
 
+/** 一次找遍看得到的每張表。 */
+export interface FindResult {
+  /** exact 是真的有這些字；near 是沒有一模一樣的，改列讀音或寫法很像的；fewer 是少看了一個詞（fewer 的第一項）。 */
+  how: 'exact' | 'near' | 'fewer'
+  /** 最像的在前面。search 是在那張表裡搜尋時要打的字，null 表示寫法很像、照原本的字找不到。 */
+  tables: { table: string; total: number; rows: Row[]; search: string | null; /** 這張表的資料只是連到它，不是它本身。 */ mentions: boolean }[]
+  /** 名稱裡有這些字的表格。 */
+  named: string[]
+  /** 幾個詞沒有同時出現時，少看第幾個詞（從 0 開始，重複的詞算一次）就有幾筆。 */
+  fewer: { without: number; total: number }[]
+  /** 沒用到的那個詞，可能是在說這些選項。 */
+  maybe: string[]
+  /** 時間不夠或出錯，沒有找完的表格；不能說成沒有。 */
+  unfinished: string[]
+}
+
+/** 結果太多時，挑哪個欄位的哪個內容最快縮小範圍。 */
+export interface Narrowing {
+  field: string
+  /** 總共有幾種內容；choices 只列最多的幾種。 */
+  kinds: number
+  choices: { text: string; count: number; filters: Filter[] }[]
+}
+
 export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
 
 export interface DeletedRow { id: string; label: string | null; deletedAt: string }
@@ -587,6 +620,10 @@ export interface SplitPreview {
   samples: (string | null)[][]
 }
 
+/** 哪一張表的哪一筆。 */
+export interface Pin { table: string; row: string }
+export interface ShelfItem { table: string; row: Row }
+
 /** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
 export const canMatch = (f: Field) => !f.cell && ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
 
@@ -617,6 +654,11 @@ export interface ImportResult {
     untouched: number
     /** 其中幾筆的名稱，讓人知道是誰。 */
     untouchedNames: string[]
+    /** 每個欄位改到幾筆。 */
+    touched: { field: string; count: number }[]
+    /** 只有檢查時有：哪幾筆不一樣（row 是原本的內容）、哪幾列是新的；at 是檔案裡的第幾列，從 0 開始。 */
+    changes?: { at: number; row: Row; fields: string[] }[]
+    fresh?: number[]
   }
   /** 筆數太多時不能一次復原，就沒有這個欄位。 */
   undo?: Change | null
@@ -743,3 +785,38 @@ export function periodRange(period: string, today: string, shift = 0): { from: s
   }
   return { from: start(offset + shift), to: start(offset + shift + 1) }
 }
+
+// ---- 可疑的資料 ----
+
+/**
+ * 和其他筆不一樣、可能打錯的資料，同一欄同一種問題放在一起。
+ * blank 平常都會填；number 差很多；date 年份不對；order 比 other 早；shape 樣子不同；spelling 同一個東西兩種寫法；repeat 可能登記了兩次。
+ */
+export interface Suspect {
+  kind: 'blank' | 'number' | 'date' | 'order' | 'shape' | 'spelling' | 'repeat'
+  field: string
+  /** order 是應該比較早的那一欄；number 是依哪一欄分開看。 */
+  other?: string
+  /** 平常的範圍，或平常的樣子。 */
+  usual?: [string, string]
+  /** shape：每一筆的長度都一樣，所以說得出少了幾個字。 */
+  fixed?: boolean
+  total: number
+  items: SuspectItem[]
+}
+export interface SuspectItem {
+  /** 標成「這是對的」時用的代號。 */
+  key: string
+  /** 先給看的幾筆；ids 是全部。 */
+  rows: Row[]
+  ids: string[]
+  usual?: [string, string]
+  /** 建議改成什麼；sure 是可以整批照改的。 */
+  fix?: { field: string; value: string; sure: boolean }
+  /** spelling：現在的寫法，以及建議的寫法有幾筆。 */
+  from?: string
+  count?: number
+}
+
+/** 別人在 since 之後改了什麼，每張表一項；at 是查的時間，看完後從這裡接著算。 */
+export interface News { since: string; at: string; tables: { table: string; edits: TableEdit[] }[] }

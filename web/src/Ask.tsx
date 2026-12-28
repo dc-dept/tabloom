@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import type { Answer, AskFilter, AskPlan, Condition, Field, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { calcText, canShow, filterText, groupText, readingText, takeText, valueText } from './askText.ts'
@@ -22,8 +22,8 @@ const examples = (tables: Table[]) => tables.map((t) => [t.name, t.fields.flatMa
 const planOf = ({ match, filters, sorts, take, calc, versus }: Answer): AskPlan => ({ match, filters, sorts, take, calc, versus })
 
 /** 用一句話問資料。列出來的都是表格裡真的有的，並說明是怎麼理解問題的。 */
-export function Ask({ hidden, tables, onClose, onOpen, onShow }: {
-  hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
+export function Ask({ start, hidden, tables, onClose, onOpen, onShow }: {
+  /** 從別的地方帶著問題過來。 */ start?: { text: string }; hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
 }) {
   const api = useApi()
   const [text, setText] = useState('')
@@ -55,6 +55,7 @@ export function Ask({ hidden, tables, onClose, onOpen, onShow }: {
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   const ask = (question: string, table?: string) => { setText(question); void run(question, table) }
+  useEffect(() => { if (start) ask(start.text) }, [start])
   const submit = (e: FormEvent) => { e.preventDefault(); if (text.trim() && !busy) ask(text.trim()) }
   const table = tables.find((t) => t.name === answer?.table)
 

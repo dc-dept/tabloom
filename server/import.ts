@@ -6,7 +6,7 @@ import { updateRows } from './changes.ts'
 import { quote } from './db.ts'
 import type { Entry } from './history.ts'
 import { UserError } from './errors.ts'
-import { labelOf, saveCells, valueExpr } from './rows.ts'
+import { labelOf, saveCells, valueExpr, getRows } from './rows.ts'
 import { addField, createTable } from './schema.ts'
 
 export interface ImportRequest {
@@ -18,6 +18,8 @@ export interface ImportRequest {
   /** 連結的欄位裡對方還沒有的名稱，一起加進去。 */
   addNames?: boolean
   check?: boolean
+  /** 不要放進去的列，從 0 開始。 */
+  skip?: number[]
 }
 
 export interface NewTableImport extends ImportRequest { name: string; kinds: EditableKind[] }
@@ -113,9 +115,14 @@ const cast = (f: Field, sql: string) => (f.kind === 'multi' ? `string_to_array($
 export const sameKey = (f: Field, column: string, cell: string) =>
   (isText(f) ? `lower(btrim(${column}::text)) = lower(btrim(${cell}))` : `${column} = ${cast(f, cell)}`)
 
+/** 更新前最多逐筆列出幾筆。 */
+const MAX_SHOWN = 300
+
 type Cells = (string | null | undefined)[][]
 
-export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows, match, check, addNames }: ImportRequest, log: Entry[] = []): Promise<ImportResult> {
+export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows: all, match, check, addNames, skip = [] }: ImportRequest, log: Entry[] = []): Promise<ImportResult> {
+  const without = new Set(skip)
+  const rows = without.size ? all.filter((_, i) => !without.has(i)) : all
   if (!names.length || !rows.length) throw new UserError('沒有可以匯入的資料。')
   if (new Set(names).size !== names.length) throw new UserError('同一個欄位只能對應一次。')
   if (rows.some((r) => r.length !== names.length)) throw new UserError('每一列的欄數必須相同。')
@@ -152,6 +159,11 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const fresh = rows.flatMap((_, i) => (found.has(i) ? [] : [i]))
   const changed = [...found].filter(([, m]) => m.changed.some(Boolean))
   if (changed.length > MAX_CHANGES) throw new UserError(`有 ${changed.length.toLocaleString()} 筆要更新，一次最多 ${MAX_CHANGES.toLocaleString()} 筆，請把檔案分成幾份。`)
+  // 先讀原本的內容，讓人在更新前看到哪裡不一樣。
+  const shown = check ? changed.slice(0, MAX_SHOWN) : []
+  const before = new Map((shown.length ? await getRows(tx, cat, table, shown.map(([, m]) => m.id)) : []).map((r) => [r.id, r]))
+  const changes = shown.flatMap(([at, m]) => (before.has(m.id) ? { at, row: before.get(m.id)!, fields: names.filter((_, c) => m.changed[c]) } : []))
+  const touched = names.flatMap((field, c) => { const count = changed.filter(([, m]) => m.changed[c]).length; return count ? { field, count } : [] })
   const updated = await updateRows(tx, cat, table, changed.map(([i, m]) => ({
     id: m.id,
     values: Object.fromEntries(fields.flatMap((f, c) => {
@@ -162,7 +174,7 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const added = await insertAll(tx, cat, table, fields, columns, fresh)
   return {
     ...result, blanked: bad(fresh),
-    merge: { added: fresh.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others },
+    merge: { added: fresh.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others, touched, ...(check && { changes, fresh: fresh.slice(0, MAX_SHOWN) }) },
     undo: added && { update: updated.undo, remove: added },
   }
 }

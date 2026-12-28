@@ -21,6 +21,8 @@ export interface Task {
   first?: boolean
   /** 用手機大小的畫面。 */
   phone?: boolean
+  /** 在二十張表、最多十萬筆的資料裡做，見 ux/big.ts。 */
+  big?: boolean
   /** 開始前先發生的事。 */
   before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>, db: pg.Pool) => Promise<void>
   /** 最短路徑的步數上限。 */

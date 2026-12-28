@@ -257,6 +257,15 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/tables/:table/rows/:id/backlinks': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
   'GET /api/databases/:db/tables/:table/choices': () => each(TABLES, (t) => [[[t]], [[t, `?search=${encodeURIComponent('密')}`]]]),
   'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, match: 'any', filters: [f] } }]]), ...each(PLANS, (p): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, ...p } }]])])],
+  'POST /api/databases/:db/find': () => ['密', '密客', '薪資', 'P5', '7777', '密P5 尾牙', '9876', '密刪', '迷客', '蜜背著', '密備駐', '甲 薪等', '活動 密'].flatMap((text): Attempt[] => [[[], { text }], [[], { text, near: true }]]),
+  'GET /api/databases/:db/pins': () => [[[]]],
+  'PUT /api/databases/:db/pins': () => each(TABLES, (table) => each(rowsOf(), (row): Attempt[] => [[[], { table, row, on: true }]])),
+  'POST /api/databases/:db/shelf': () => [[[], { recent: TABLES.flatMap((table) => rowsOf().map((row) => ({ table, row }))).slice(0, 20) }], ...each(TABLES, (table): Attempt[] => [[[], { recent: rowsOf().map((row) => ({ table, row })).slice(0, 20) }]])],
+  'POST /api/databases/:db/tables/:table/suspects': () => each(TABLES, (t) => [[[t]]]),
+  'POST /api/databases/:db/tables/:table/settle': () => each(TABLES, (t) => [[[t], { keys: ['a'.repeat(43)] }]]),
+  'GET /api/databases/:db/news': () => [[[]]],
+  'POST /api/databases/:db/news/seen': () => [[[], { at: '2026-12-28T00:00:00Z' }]],
+  'POST /api/databases/:db/tables/:table/narrow': () => each(TABLES, (t) => [[[t], { match: 'all', filters: [], search: '' }], [[t], { match: 'all', filters: [], search: '密' }], ...FILTERS.map((f): Attempt => [[t], { match: 'all', filters: [f], search: '' }])]),
   'POST /api/databases/:db/reminders': () => [[[], clock]],
   'POST /api/databases/:db/tables/:table/views': () => each(TABLES, (t) => [[[t], { name: 'x', config: { ...config, filters: [{ field: '薪等', op: 'contains', value: '密' }], remind: true } }]]),
   'PUT /api/databases/:db/tables/:table/layout': () => each(TABLES, (t) => [[[t], { order: ['名稱'], widths: { 名稱: 99 }, totals: {} }]]),
@@ -377,7 +386,8 @@ async function guarded(who: string) {
   }
 }
 
-const isRead = (r: string) => r.startsWith('GET') || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|export|ask|reminders)$/.test(r))
+// 釘選與看過了只改到自己的紀錄，不動資料，只能看的人也可以。
+const isRead = (r: string) => r.startsWith('GET') || r === 'PUT /api/databases/:db/pins' || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|export|ask|reminders|find|narrow|suspects|shelf|news\/seen)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
@@ -613,3 +623,26 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   vi.restoreAllMocks()
   expect(await guarded('stranger')).toEqual(before)
 }, 120_000)
+
+test('撞到看不到的那一筆時，只說撞到了，不說是哪一筆', async () => {
+  await build()
+  await ok('POST', url('tables'), { name: '會議', fields: [{ name: '名稱', kind: 'text' }, { name: '代號', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '研發'] }, { name: '房間', kind: 'text' }, { name: '開始', kind: 'date' }, { name: '結束', kind: 'date' }] })
+  await ok('POST', url('tables', '會議', 'rules'), { kind: 'unique', fields: ['代號'] })
+  await ok('POST', url('tables', '會議', 'rules'), { kind: 'overlap', resource: '房間', start: '開始', end: '結束' })
+  await add('會議', { 名稱: '密會', 代號: 'K1', 部門: '研發', 房間: '大', 開始: '2027-01-04', 結束: '2027-01-08' })
+  const mine = await add('會議', { 名稱: '週會', 代號: 'K2', 部門: '業務', 房間: '小', 開始: '2027-01-05', 結束: '2027-01-05' })
+  await ok('PUT', url('members', ids.ledit!, 'limits', '會議'), { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
+  const at = (path: string, body: object) => send('POST', url('tables', '會議', path), body, cookie.ledit)
+  const fields = ['名稱', '代號', '部門', '房間', '開始', '結束']
+  for (const values of [{ 代號: 'K1' }, { 代號: 'K9', 房間: '大', 開始: '2027-01-06', 結束: '2027-01-07' }]) {
+    const row = { 名稱: '新', 部門: '業務', 房間: '小', 開始: '2027-03-01', 結束: '2027-03-01', ...values }
+    const cells = [fields.map((f) => row[f as keyof typeof row])]
+    const answers = [await at('rows', { values: row }), await at('changes', { update: [{ id: mine, values }] }), await at('paste', { fields, ids: [], rows: cells, ...zone }),
+      await at('import', { fields, rows: cells, check: false, ...zone }), await at('import', { fields, rows: cells, check: true, ...zone }), await at('compare', { fields, rows: cells, ...zone })]
+    // 真的寫入的四種都要擋下；日期只能是對方自己寫的。
+    expect(answers.slice(0, 4).map((a) => a.status)).toEqual([409, 409, 409, 409])
+    expect(answers.map((a) => a.text).join('\n')).not.toMatch(/密|研發|01[-/]0?4|01[-/]0?8|1月4|1月8/)
+  }
+  // 管理者照常知道是哪一筆。
+  expect((await send('POST', url('tables', '會議', 'rows'), { values: { 名稱: '新', 房間: '大', 開始: '2027-01-06', 結束: '2027-01-07' } })).text).toContain('密會')
+}, 60_000)

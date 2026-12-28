@@ -100,7 +100,7 @@ async function checkMovable(tx: Db, cat: Catalog, table: Table, by: Field, link:
   const rule = table.rules.find((r) => ruleFields(r).some((f) => names.includes(f)))
   if (rule) throw new UserError(`這些欄位有一條規則：${ruleText(rule)}。請先到「避免重複或撞期」移除。`, 409)
   const board = table.views.find((v) => v.config.by === by.name || v.config.by === link.name)
-  if (board) throw new UserError(`「${board.name}」用「${board.config.by}」來排列，拆開後就不能用了。請先刪除那個檢視，或改用別的欄位。`, 409)
+  if (board) throw new UserError(`「${board.name}」用「${board.config.by}」來排列，拆開後就不能用了。請先刪除那個畫面，或改用別的欄位。`, 409)
 
   await checkOpenTo(tx, cat, table, names, '拆開')
 }

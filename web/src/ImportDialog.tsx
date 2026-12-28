@@ -9,6 +9,8 @@ import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
+import { MergeList } from './MergeList.tsx'
+import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { Dialog } from './ui.tsx'
 
@@ -30,7 +32,7 @@ function readSheet(data: SheetData, options: TidyOptions) {
   return { ...found, rows, notes: [...found.notes, ...notes] }
 }
 
-const SKIP = ''
+const SKIP = '', NONE: string[][] = []
 
 /** into 是 null 時建立新表格，否則加到既有的表格。tables 用來發現其實已經有同名的表格。 */
 export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }: { into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
@@ -48,6 +50,8 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const [checked, setChecked] = useState<ImportResult | null>(null)
   // 用哪個欄位找出已經在表格裡的同一筆；空字串表示全部當成新的。
   const [match, setMatch] = useState('')
+  // 看過之後決定不要放進去的列。
+  const [skip, setSkip] = useState<number[]>([])
 
   const writableIn = (t: Table | null) => t?.fields.filter((f) => !f.readonly) ?? []
   const writable = writableIn(table)
@@ -82,16 +86,18 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   }, () => {})
   const turn = useAction(async (index: number) => show(source!, index, await source!.sheets[index]!.read()), () => {})
 
+  // 只在建立新表時問；放進既有的表會逐筆比對。
+  const doubts = useDoubts(file?.header ?? [], targets as EditableKind[], table ? NONE : file?.rows ?? NONE)
   const [addNames, setAddNames] = useState(true)
   const send = (check: boolean, by = match, names = addNames) => {
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
-    const rows = file!.rows.map((r) => kept.map((i) => r[i]!))
+    const rows = (table ? file!.rows : doubts.rows).map((r) => kept.map((i) => r[i]!))
     const shared = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
-      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...shared })
+      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...shared })
       : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...shared })
   }
-  const check = useAction(async (by: string, names: boolean = addNames) => { setMatch(by); setChecked(null); setChecked(await send(true, by, names)) }, () => {})
+  const check = useAction(async (by: string, names: boolean = addNames) => { setMatch(by); setChecked(null); setSkip([]); setChecked(await send(true, by, names)) }, () => {})
   const commit = useAction(async () => onDone(await send(false)), onClose)
   const error = open.error || turn.error || check.error || commit.error
   const busy = turn.busy || check.busy || commit.busy
@@ -137,6 +143,9 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                 </select>
               </label>
             )}
+            {/* 開始比對之後，重點是哪裡不一樣；欄位怎麼對應先收起來。 */}
+            <details className="setup" open={!checked?.merge}>
+              <summary hidden={!checked?.merge}>檔案的哪一欄放到哪裡</summary>
             <label>哪一列是欄位名稱
               <select value={file.head ?? ''} disabled={busy} onChange={(e) => reread(sheet!.data, { ...options, head: e.target.value === '' ? null : Number(e.target.value) })}>
                 {sheet!.data.rows.map((r, i) => (i < 10 || i === file.head) && (
@@ -147,6 +156,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
             </label>
             <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind)))]}
               keep={options.keep} disabled={busy} onKeep={(keep) => reread(sheet!.data, { ...options, keep })} />
+            {!table && <fieldset className="plain" disabled={busy || !!checked}>{doubts.note}</fieldset>}
             <div className="mapping">
               <table>
                 <thead><tr><th>檔案裡的欄位</th><th>內容</th><th>{table ? '匯入到' : '類型'}</th></tr></thead>
@@ -169,6 +179,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                 </tbody>
               </table>
             </div>
+            </details>
             {!table && !twin && <Audience db={db} manager={manager} hidden={hiddenFrom} onChange={setHiddenFrom} />}
             {sheet!.data.uncalculated > 0 && (
               <div className="notice warn" role="status">
@@ -200,6 +211,10 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                 </ul>
               </div>
             )}
+            {checked?.merge && table && (
+              <MergeList table={table} match={match} merge={checked.merge} skip={skip} onSkip={setSkip}
+                cell={(at, field) => file!.rows[at]?.[targets.indexOf(field)] ?? ''} />
+            )}
             {checked?.newNames && <NewNamesNote list={checked.newNames} add={addNames} onAdd={(add) => { setAddNames(add); check.run(match, add) }} />}
             {checked && (checked.blanked > 0 ? (
               <div className="notice warn" role="status">
@@ -210,12 +225,12 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="actions">
+        <div className="actions stay">
           <button type="button" onClick={onClose}>取消</button>
           {!file ? null
             : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin}>{check.busy ? '檢查中…' : '檢查'}</button>
-              : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && !checked.merge.updated && !checked.merge.added)}>
-                {commit.busy ? '匯入中…' : checked.merge ? '更新表格' : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
+              : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && checked.merge.updated + checked.merge.added <= skip.length)}>
+                {commit.busy ? '匯入中…' : checked.merge ? (skip.length ? `更新表格，跳過 ${skip.length.toLocaleString()} 筆` : '更新表格') : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
               </button>}
         </div>
       </form>

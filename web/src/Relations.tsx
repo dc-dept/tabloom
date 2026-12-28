@@ -71,7 +71,7 @@ export function Relations({ db, tables, canCreate, reload, onOpen, onClose }: {
       )}
       {boxes.length > 0 ? (
         <>
-          <p className="hint legend">
+          <p className="hint diagram-legend">
             <svg width="66" height="14" aria-hidden><g className="edge"><path d="M2 7 H64" /><End x={2} y={7} side={1} many /><End x={64} y={7} side={-1} many={false} /></g></svg>
             叉開的那一端可以有很多筆。按表格名稱可以打開它。
           </p>
