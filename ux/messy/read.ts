@@ -1,7 +1,7 @@
 // 照畫面的做法讀一份檔案，不做任何調整。
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, guessKinds, normalizeCell } from '../../shared/csv.ts'
-import { readPasted } from '../../shared/match.ts'
+import { looksHeaded, readPasted } from '../../shared/match.ts'
 import { explainColumn, tidy, tidyValues, type Note } from '../../shared/tidy.ts'
 import type { Input, Got } from './score.ts'
 
@@ -14,7 +14,7 @@ export async function read(input: Input): Promise<Got> {
   if ('text' in input) {
     const pasted = readPasted(input.text)
     if (!pasted || !('rows' in pasted)) return { header: [], kinds: [], values: [], told: '' }
-    table = pasted.headed ? { header: pasted.rows[0]!, rows: pasted.rows.slice(1) } : { header: pasted.rows[0]!.map((_, i) => `欄位 ${i + 1}`), rows: pasted.rows }
+    table = pasted.headed || looksHeaded(pasted.rows, [], false) ? { header: pasted.rows[0]!, rows: pasted.rows.slice(1) } : { header: pasted.rows[0]!.map((_, i) => `欄位 ${i + 1}`), rows: pasted.rows }
     notes = pasted.notes ?? []
   } else {
     const sheets = await openBook(input.bytes, '檔案')

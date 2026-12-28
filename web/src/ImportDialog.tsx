@@ -35,6 +35,9 @@ function readSheet(data: SheetData, options: TidyOptions) {
 const SKIP = '', NONE: string[][] = []
 
 /** into 是 null 時建立新表格，否則加到既有的表格。tables 用來發現其實已經有同名的表格。 */
+/** 先給看幾筆。 */
+const FIRST_ROWS = 4
+
 export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }: { into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
   const api = useApi()
   const [table, setTable] = useState(into)
@@ -109,7 +112,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
       <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
         {!file ? (
           <label>{open.busy ? '讀取中…' : '選擇 Excel 或 CSV 檔，最大 10 MB'}
-            <input type="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy}
+            <input type="file" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy}
               // 修正後再選同一個檔案，也要重新讀取。
               onClick={(e) => { e.currentTarget.value = '' }}
               onChange={(e) => { const picked = e.target.files?.[0]; if (picked) open.run(picked) }} />
@@ -154,6 +157,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                 <option value="">沒有欄位名稱，第一列就是資料</option>
               </select>
             </label>
+            <Preview header={file.header} rows={file.rows} />
             <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind)))]}
               keep={options.keep} disabled={busy} onKeep={(keep) => reread(sheet!.data, { ...options, keep })} />
             {!table && <fieldset className="plain" disabled={busy || !!checked}>{doubts.note}</fieldset>}
@@ -235,5 +239,28 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
         </div>
       </form>
     </Dialog>
+  )
+}
+
+/** 讀出來的樣子：對照 Excel 看前幾筆與最後一筆，最容易發現讀錯。 */
+function Preview({ header, rows }: { header: string[]; rows: string[][] }) {
+  const [all, setAll] = useState(false)
+  if (!rows.length) return null
+  const few = rows.length <= FIRST_ROWS + 2, first = few || all ? rows.slice(0, 200) : rows.slice(0, FIRST_ROWS)
+  const line = (r: string[], i: number) => <tr key={i}><th scope="row">{(i + 1).toLocaleString()}</th>{r.map((v, c) => <td key={c}>{v.length > 40 ? `${v.slice(0, 40)}…` : v}</td>)}</tr>
+  return (
+    <section className="read-preview" aria-label="讀出來的樣子">
+      <strong>讀到 {rows.length.toLocaleString()} 筆、{header.length.toLocaleString()} 欄</strong>
+      <div className="paste-table" tabIndex={0}>
+        <table>
+          <thead><tr><th aria-label="第幾筆" />{header.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
+          <tbody>
+            {first.map(line)}
+            {!few && !all && <tr><td className="between" colSpan={header.length + 1}>⋯ <button type="button" className="link" onClick={() => setAll(true)}>看{rows.length > 200 ? '前 200' : `全部 ${rows.length.toLocaleString()}`} 筆</button></td></tr>}
+            {first.length < rows.length && line(rows.at(-1)!, rows.length - 1)}
+          </tbody>
+        </table>
+      </div>
+    </section>
   )
 }

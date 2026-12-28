@@ -107,7 +107,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
             {check ? null : trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
               : <Destination data={data} contents={contents} target={target} onPick={setTarget} />}
             {table ? <Compare check={check} key={`${table.name} ${text} ${keep} ${data.head !== null}`} db={db} table={table} data={data} about={about} onClose={onClose} onDone={onDone} reload={reload} />
-              : contents.canCreateTables ? <Create tables={contents.tables} key={`${text} ${keep} ${data.head !== null}`} db={db} manager={manager} hidden={hidden} onHide={setHidden} initial={trying ? freeName('範例：設備清單', contents) : ''} data={data} about={about} onClose={onClose} onDone={(name, count) => { arrive(db, name, null, `已建立「${name}」，放入 ${count.toLocaleString()} 筆${hidden.length ? `，${hidden.length > 3 ? `${hidden.length} 位同事` : hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
+              : contents.canCreateTables ? <Create tables={contents.tables} key={`${text} ${keep} ${data.head !== null}`} db={db} manager={manager} hidden={hidden} onHide={setHidden} initial={trying ? freeName('範例：設備清單', contents) : pasted && 'rows' in pasted && pasted.title ? freeName(pasted.title, contents) : ''} data={data} about={about} onClose={onClose} onDone={(name, count) => { arrive(db, name, null, `已建立「${name}」，放入 ${count.toLocaleString()} 筆${hidden.length ? `，${hidden.length > 3 ? `${hidden.length} 位同事` : hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
                 : (
                   <>
                     <div className="paste-scroll">
@@ -126,7 +126,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
             <div className="paste-scroll">
               {error ? <p className="error" role="alert">{error}</p>
                 : pasted && 'text' in pasted ? (
-                  <div className="notice warn" role="status"><strong>這是一段文字，看不出每一格是什麼。</strong>請從試算表或網頁的表格複製，或每行寫成「姓名：王小明」，空一行換下一筆。</div>
+                  <div className="notice warn" role="status"><strong>這是一段文字，看不出每一格是什麼。</strong>請從試算表、網頁或信件的清單複製，或一行寫一筆，每一格之間用逗號或空格隔開。</div>
                 ) : data ? <p className="hint">只有欄位名稱，沒有資料。</p>
                   : <p className="hint">{text.trim() ? '讀取中…' : '貼上後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</p>}
               {!text && contents.canCreateTables && <p>手邊沒有清單？<button className="link" onClick={() => setText(EXAMPLE)}>用範例試一次</button></p>}

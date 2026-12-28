@@ -23,7 +23,7 @@ function Item({ note: { text, cells, guess, undo }, disabled, onUndo }: { note: 
   const [all, setAll] = useState(false)
   return (
     <li>
-      {text}{cells && <>：{(all ? cells : cells.slice(0, FIRST)).join('、')}{cells.length > FIRST && !all && <>… <button type="button" className="link" onClick={() => setAll(true)}>看全部 {cells.length.toLocaleString()} 項</button></>}</>}
+      {cells ? text.replace(/。$/, '') : text}{cells && <>：{(all ? cells : cells.slice(0, FIRST)).join('、')}{cells.length > FIRST && !all && <>… <button type="button" className="link" onClick={() => setAll(true)}>看全部 {cells.length.toLocaleString()} 項</button></>}</>}
       {guess && <> <button type="button" className="link" disabled={disabled} onClick={onUndo}>{undo}</button></>}
     </li>
   )
