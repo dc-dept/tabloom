@@ -266,7 +266,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           )}
           {current && pasting && (
             <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} initial={pasting.text} key={String(pasting.example)} onClose={() => setPasting(null)}
-              onDone={async (name, created) => { if (created) await reload(); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
+              onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
           {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
             onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, name)) }} />}

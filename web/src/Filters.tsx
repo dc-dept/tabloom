@@ -85,7 +85,13 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
           <button type="button" className="link" onClick={() => setFilter({ field: f.field, op: f.op })}>改成自己填</button>
         </div>
       ) : opNeedsValue(f.op) ? (
-        <div className="against">
+        <div className="against" onPasteCapture={f.op !== 'oneOf' ? undefined : (e) => {
+          // 從 Excel 貼上一整欄時，每一行是一個；直接貼進輸入框會黏成一串，什麼都找不到。
+          const lines = e.clipboardData.getData('text').split(/[\r\n\t]+/).map((l) => l.trim()).filter(Boolean)
+          if (lines.length < 2) return
+          e.preventDefault()
+          setFilter({ ...f, value: [...new Set([...(f.value ?? '').split('、').map((v) => v.trim()).filter(Boolean), ...lines])].join('、') })
+        }}>
           {/* 連結是用名稱篩選，所以輸入文字就好。 */}
           <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
             autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}

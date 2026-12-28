@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { fieldNames, guessKind, kindsForNew, normalizeCell } from '../../shared/csv.ts'
 import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
-import { canMatch, splitMulti, type CompareResult, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
+import { canMatch, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
@@ -11,6 +11,7 @@ import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
 import { arrive, recordFor } from './history.ts'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
+import { canTally, useTally } from './Tally.tsx'
 import { copyToClipboard } from './ui.tsx'
 import { used } from './usage.ts'
 
@@ -39,7 +40,7 @@ const EXAMPLE = `設備\t類別\t存放地點\t保管人\t下次保養日
 /** 貼上任何內容：建議放進哪張表、比對已有的資料，確認後才寫入。 */
 export function PasteView({ db, manager, contents, from, example = false, initial = '', onClose, onDone, reload }: {
   db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; example?: boolean; /** 在表格上直接按 Ctrl+V 帶過來的內容。 */ initial?: string; onClose: () => void
-  onDone: (table: string, created: boolean) => Promise<void>; reload: () => Promise<void>
+  onDone: (table: string, created: boolean, /** 打開後只列出這些。 */ condition?: Condition) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
   const [text, setText] = useState(example ? EXAMPLE : initial)
@@ -230,7 +231,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
 }
 
 function Compare({ db, table, data, about, onClose, onDone, reload }: {
-  about: About; db: string; table: Table; data: Data; onClose: () => void; onDone: (table: string, created: boolean) => Promise<void>; reload: () => Promise<void>
+  about: About; db: string; table: Table; data: Data; onClose: () => void; onDone: (table: string, created: boolean, /** 打開後只列出這些。 */ condition?: Condition) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
   const [map, setMap] = useState(() => data.tables.find((t) => t.table === table.name)!.map)
@@ -303,7 +304,14 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
   // 名單上少了誰：整份名單才看得出來，只貼幾筆時不問。
   const [current, setCurrent] = useState<Row[] | null>(null)
   const [drop, setDrop] = useState(false)
-  const whole = !!ready?.key.length && table.can.delete && table.restorable && cells.length >= 5
+  const [big, setBig] = useState(false)
+  const removable = table.can.delete && table.restorable
+  // 盤點、點名：名單只寫了是哪幾筆，沒有別的內容可以更新。
+  const tallies = ready?.key.length === 1 && canTally(table, ready.key[0]!) && ready.rows.some((r) => r.exact && r.matches.length)
+  const matched = ready ? ready.rows.filter((r) => r.exact && r.matches.length).length : 0
+  const bare = tallies && fields.length === 1 && matched * 2 >= picked.length && picked.length >= 3
+  const whole = !!ready?.key.length && (bare || cells.length >= 5 && (removable || tallies))
+  const [mode, setMode] = useState<'tally' | 'write' | null>(null)
   useEffect(() => {
     if (!whole || current) return
     const abort = new AbortController()
@@ -312,14 +320,14 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
       for (;;) {
         const page = await api.query(table.name, { match: 'all', filters: [], sorts: [], search: '', offset: rows.length, limit: 500 }, abort.signal)
         rows.push(...page.rows)
-        if (page.total > MOST) return
+        if (page.total > MOST) return setBig(true)
         if (rows.length >= page.total || !page.rows.length) return setCurrent(rows)
       }
-    })().catch(() => {})
+    })().catch(() => { if (!abort.signal.aborted) setBig(true) })
     return () => abort.abort()
   }, [api, table.name, whole, current])
   const listed = new Set(ready?.rows.flatMap((r, i) => [plans[i]!.target?.id, ...r.matches.map((m) => m.id)]))
-  const absent = whole && current ? current.filter((r) => !listed.has(r.id)) : []
+  const absent = whole && removable && current ? current.filter((r) => !listed.has(r.id)) : []
   const gone = current && absent.length * 2 < current.length ? absent : []
 
   const setCell = (row: number, column: number, value: string) => {
@@ -348,9 +356,24 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
   const visible = plans.flatMap((p, i) => (moving && p.state === 'same' ? [] : [i]))
   const shown = visible.filter((i, n) => all || n < SHOWN || plans[i]!.state === 'ask')
 
+  const tallying = tallies && !big && (mode ?? (bare ? 'tally' : 'write')) === 'tally'
+  const modes = tallies && !big && whole && (
+    <section className="destination uses">
+      <h2>這份名單要怎麼用？</h2>
+      <div className="destinations">
+        <button aria-pressed={tallying} onClick={() => setMode('tally')}><strong>核對：記下誰在名單上、誰不在</strong><span className="hint">盤點、點名、收回條時用，不會多出新的一筆</span></button>
+        <button aria-pressed={!tallying} onClick={() => setMode('write')}><strong>新增或更新資料</strong><span className="hint">名單上有、表裡沒有的會新增</span></button>
+      </div>
+    </section>
+  )
+  if (tallying) return current
+    ? <Tallying modes={modes} db={db} table={table} rows={current} found={ready} texts={picked.map((r) => r[fields.findIndex((f) => f.name === ready.key[0])]!)} keyName={ready.key[0]!} onClose={onClose} onDone={(condition) => onDone(table.name, false, condition)} reload={reload} />
+    : <><div className="paste-scroll">{modes}<p className="hint">比對中…</p></div><Foot onClose={onClose} /></>
+
   return (
     <>
       <div className="paste-scroll">
+        {modes}
         <details className="paste-map" open={!fields.length || undefined}>
           <summary><span>{fields.length} 欄已對好</span> <span className="link">調整</span></summary>
           <div className="pairs">
@@ -396,7 +419,7 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
         {(failed || error) && <p className="error" role="alert">{failed || error}</p>}
         {gone.length > 0 && (
           <label className="notice toggle"><input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} />
-            <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{gone.slice(0, 8).map((r) => rowTitle(table.labelField, r)).join('、')}{gone.length > 8 && ' 等'}。勾選就一起刪除，刪除後可以復原。</span></label>
+            <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{gone.slice(0, 8).map((r) => rowTitle(table.labelField, r) + (ready!.key[0] && ready!.key[0] !== table.labelField ? `（${display(table.fields.find((f) => f.name === ready!.key[0])!, r)}）` : '')).join('、')}{gone.length > 8 && ' 等'}。勾選就一起刪除，刪除後可以復原。</span></label>
         )}
         {edited.length > 0 && <p className="hint">修改的內容：{edited.join('、')}。</p>}
         {ready && plans.length > 10 && same > 0 && same < plans.length && <label className="toggle"><input type="checkbox" checked={moving} onChange={(e) => setMoving(e.target.checked)} />只看有變動的（{(plans.length - same).toLocaleString()} 筆）</label>}
@@ -421,6 +444,11 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
       </Foot>
     </>
   )
+}
+
+function Tallying({ modes, onClose, ...tally }: Parameters<typeof useTally>[0] & { modes: React.ReactNode; onClose: () => void }) {
+  const { body, message, button } = useTally(tally)
+  return <><div className="paste-scroll">{modes}{body}</div><Foot onClose={onClose} message={message}>{button}</Foot></>
 }
 
 function PasteRow({ table, fields, cells, found, plan, chosen, accepts, onChoose, onCell }: {

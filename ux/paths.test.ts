@@ -3062,6 +3062,53 @@ test('手機卡片勾選好幾筆，一次改兩欄，再看還有哪些沒做',
   }
 })
 
+test('年底盤點：貼上掃到的編號，沒掃到的也一次標好，可以復原', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：年底盤點')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  const count = async (value: string, field = '盤點結果') => (await world.pool.query(`select count(*)::int as n from public."資產清冊" where "${field}" = $1`, [value])).rows[0].n
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '資產清冊' }).first().click()
+    await page.getByRole('button', { name: '貼上資料' }).first().click()
+    await page.getByLabel('你貼的內容').fill(task.clipboard!)
+    const tally = page.getByRole('region', { name: '對照名單' })
+    await tally.getByText('2 個不在這張表').waitFor()
+    await tally.getByText('FA-0977').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tally.png` })
+    // 只盤一層樓時，其他樓層不會被當成沒盤到。
+    await tally.getByLabel('這次核對的範圍').selectOption({ label: '只有「2 樓」' })
+    await tally.getByRole('heading', { name: '不在名單上的 1 筆' }).waitFor()
+    await tally.getByLabel('這次核對的範圍').selectOption('')
+    await page.getByRole('button', { name: '標記 64 筆' }).click()
+    await page.getByText('已在「盤點結果」標記 59 筆「已盤到」、5 筆「未盤到」').waitFor()
+    await page.getByText('FA-1007').first().waitFor()
+    expect(await page.getByText('FA-1001', { exact: true }).count()).toBe(0)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tallied.png` })
+    expect([await count('已盤到'), await count('未盤到')]).toEqual([59, 5])
+    // 再盤一次：寫在同一欄，先說會換掉上次的結果。
+    await page.getByRole('button', { name: '貼上資料' }).first().click()
+    await page.getByLabel('你貼的內容').fill('FA-1007\nFA-1020\nFA-1021')
+    await tally.getByText('已經有 64 筆填過').waitFor()
+    await tally.getByLabel('不在名單上的填什麼').selectOption('')
+    await page.getByRole('button', { name: '標記 3 筆' }).click()
+    await page.getByText('標記 3 筆「已盤到」').waitFor()
+    expect(await count('已盤到')).toBe(62)
+    await page.getByRole('button', { name: '復原' }).first().click()
+    await page.getByText('已復原').waitFor()
+    expect(await count('已盤到')).toBe(59)
+    // 也可以改成新增資料。
+    await page.getByRole('button', { name: '貼上資料' }).first().click()
+    await page.getByLabel('你貼的內容').fill('FA-1001\nFA-1002\nFA-9999')
+    await page.getByRole('button', { name: /新增或更新資料/ }).click()
+    await page.getByRole('button', { name: '新增 1 筆' }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('交接給別人：找一次名字，好幾張表一起換，結案的先不勾，可以復原', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   const task = HARDER.find((t) => t.id === '難題：交接給別人')!

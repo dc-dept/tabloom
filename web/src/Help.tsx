@@ -74,6 +74,10 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
         `tabloom 會建議放進哪張表，並標出哪些是新的、哪些會修改。${canCreate ? '沒有合適的表就建立新表。' : ''}按下寫入之前都不會改到資料。`,
         canCreate && database.owner && '建立新表時會列出誰看得到，不想給誰看就先取消勾選。'].filter(Boolean),
     },
+    editable && table.can.update && {
+      title: '盤點、點名：核對一份名單', open: { action: 'paste', label: '打開「貼上資料」' },
+      steps: ['把掃到的編號或簽到的名字複製起來，一行一個。', `${side}「＋ 貼上資料」貼上，選「核對」。`, 'tabloom 會列出誰在名單上、誰不在，按「標記」就一次寫好，並先只列出不在名單上的。'],
+    },
     canCreate && {
       title: '從頭建立一張表', open: { action: 'newTable', label: '新增表格' },
       steps: [`${side}「＋ 新增表格」，寫下每一筆要記錄哪些內容，例如品名、借用人、借出日期。`, '已經有 Excel 檔的話，改按「＋ 匯入 Excel 或 CSV」比較快。'],
