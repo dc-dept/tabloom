@@ -2,8 +2,8 @@ import { forgetRows, SidePins } from './Shelf.tsx'
 import { mergeText } from './MergeList.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Condition, Database, DatabaseContents, Me } from '../../shared/types.ts'
+import { account, ApiContext, databaseApi, SIGNED_OUT, FOLLOWED } from './api.ts'
 import { useAiChanged, useAiChanges } from './ai.ts'
-import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
 import { Ask } from './Ask.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
@@ -121,6 +121,11 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     }
   }, [id, api])
   useEffect(() => { setError(''); if (ready) void reload() }, [ready, reload])
+  useEffect(() => {
+    const again = () => void reload()
+    addEventListener(FOLLOWED, again)
+    return () => removeEventListener(FOLLOWED, again)
+  }, [reload])
   const waiting = useAiChanges(api)
   // AI 建了新表時，左邊的清單也要跟著出現。
   useAiChanged((all) => { if (all.some((c) => c.action === 'create')) void reload() })

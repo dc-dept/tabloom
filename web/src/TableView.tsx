@@ -1,8 +1,9 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { type Advice, type Split, type SpreadSuggestion, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type GroupPath, type KeyChange, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, canChartTotal, type Totals } from '../../shared/types.ts'
 import { AdviceBar, UNIT_WORD, decline, declineAgain, wasDeclined } from './Advice.tsx'
+import { CHANGED, useApi, saving, account } from './api.ts'
+import { findGone, goneText, type Gone } from './gone.ts'
 import { useAiChanged, waitingText } from './ai.ts'
-import { account, CHANGED, saving, useApi } from './api.ts'
 import { mergeText } from './MergeList.tsx'
 import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
@@ -450,6 +451,14 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     } catch (e) { fail(new Error(`沒有儲存：${(e as Error).message}`)); return false }
   }
   const change = (next: ViewConfig) => { setDraft(next); setOffset(0) }
+  const [gone, setGone] = useState<Gone[]>([])
+  const conditions = JSON.stringify(config.filters)
+  useEffect(() => {
+    const abort = new AbortController()
+    setGone([])
+    findGone(api, tables, table, config.filters, abort.signal).then((g) => { if (!abort.signal.aborted) setGone(g) }, () => {})
+    return () => abort.abort()
+  }, [api, tables, table, conditions])
   const rank = (f: Field) => { const i = order?.indexOf(f.name) ?? -1; return i < 0 ? Infinity : i }
   const ordered = table.fields.toSorted((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)))
   const fields = ordered.filter((f) => !config.hidden.includes(f.name) && !(f.primaryKey && f.readonly))
@@ -696,7 +705,10 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
         <AdviceBar advice={question} onDecline={() => { decline(db, table.name, question); setAdvice(advice.filter((a) => a !== question)) }}
           onLook={() => setModal('connect' in question ? { type: 'field', field: table.fields.find((f) => f.name === question.connect.field)!, connect: question.connect } : 'spread' in question ? { type: 'spread', start: question.spread } : { type: 'split', start: question.split })} />
       )}
-      {view?.config.remind && !dirty && page && total === 0 && !search && (
+      {gone.length > 0 && !tool && (
+        <p className="banner" role="status">{goneText(gone)}，所以這裡少了資料。可能是改了名稱，也可能是刪掉了。{!isForm && <button className="link" onClick={() => setTool('filter')}>改條件</button>}</p>
+      )}
+      {view?.config.remind && !dirty && page && total === 0 && !search && !gone.length && (
         <p className="banner" role="status">現在沒有要處理的。之後有的話會列在這裡，左邊的「提醒」也會寫著有幾筆。<button className="link" onClick={() => go(db, table.name)}>看全部資料</button></p>
       )}
       {view?.config.remind && !dirty && !tool && total > 0 && next && <p className="tip">處理完的{cards ? '點開來' : '在左邊勾起來'}，按「{next}」，日期就會往後排。</p>}
@@ -869,7 +881,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
       {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
       {modal?.type === 'replace' && <ReplaceDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (field, rows, value, text, unused) => {
-        await history.apply({ update: rows.map((r) => ({ id: r.id!, values: { [field.name]: value }, expect: { [field.name]: r.values[field.name] ?? null } })) })
+        await history.apply({ update: rows.map((r) => ({ id: r.id!, values: { [field.name]: value }, expect: { [field.name]: r.values[field.name] ?? null } })), ...(unused.length && { same: field.name }) })
         if (unused.length) {
           await api.changeField(table.name, field.name, { options: field.options!.filter((o) => !unused.includes(o)).map((o) => ({ name: o, was: o })) })
           await reload()

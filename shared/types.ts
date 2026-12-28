@@ -554,6 +554,8 @@ export interface Change {
   restore?: string[]
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
   revive?: boolean
+  /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
+  same?: string
 }
 
 export interface ChangeResult {
@@ -562,6 +564,8 @@ export interface ChangeResult {
   undo: Change | null
   /** 後來被別人改過，所以沒有套用的筆數。 */
   skipped: number
+  /** 改了名單上的名稱，用到它的條件也跟著改了。 */
+  followed?: boolean
 }
 
 export interface PasteResult extends ChangeResult {
