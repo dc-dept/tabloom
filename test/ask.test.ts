@@ -227,6 +227,30 @@ test('先講一段原因再問時，只看最後一句；原因裡說到某一�
   expect(JSON.stringify([b.filters, b.unsure])).toContain(name)
 })
 
+test('模型可以問：合計超過多少的那幾組、有沒有符合條件的資料連過來、和打折後的數字比', async () => {
+  const bank = [
+    ['建案', [{ name: '名稱', kind: 'text' }, { name: '牌價', kind: 'number' }], [['甲案', 100], ['乙案', 200], ['丙案', 300]]],
+    ['成交', [{ name: '編號', kind: 'text' }, { name: '建案', kind: 'link', linkTable: '建案' }, { name: '數量', kind: 'number' }, { name: '實收', kind: 'number' }, { name: '已付款', kind: 'checkbox' }],
+      [['S1', '1', 2, 200, true], ['S2', '1', 1, 80, false], ['S3', '2', 1, 150, false]]],
+  ] as const
+  for (const [name, fields, rows] of bank) {
+    await call(rules, 'POST', `/databases/${db}/tables`, { name, fields })
+    for (const row of rows) await call(rules, 'POST', `/databases/${db}/tables/${name}/rows`, { values: Object.fromEntries(fields.map((f, i) => [f.name, row[i]])) })
+  }
+  const say = async (plan: object) => { reply = { content: JSON.stringify(plan) }; return ask('x', {}, smart) }
+  const names = (a: Answer, field: string) => a.rows.map((r) => r.values[field]).sort()
+  const having = await say({ table: '成交', calc: { op: 'sum', field: '實收', by: { field: '建案' }, having: { op: 'gt', value: 200 } } })
+  expect(having.groups).toEqual([{ label: '甲案', value: '280', count: 2 }])
+  expect(names(await say({ table: '建案', filters: [{ field: '成交', op: 'isFalse', from: '建案', where: [{ field: '已付款', op: 'isTrue' }] }] }), '名稱')).toEqual(['丙案', '乙案'].sort())
+  const than = { field: '牌價', link: '建案', times: '數量' }
+  expect(names(await say({ table: '成交', filters: [{ field: '實收', op: 'is', than }] }), '編號')).toEqual(['S1'])
+  expect(names(await say({ table: '成交', filters: [{ field: '實收', op: 'lt', than: { ...than, rate: 0.8 } }] }), '編號')).toEqual(['S3'])
+  expect((await say({ table: '成交', calc: { op: 'sum', field: '數量', times: { field: '牌價', link: '建案' }, minus: '實收' } })).value).toBe('70')
+  // 寫錯欄位時說出來，不默默少一個條件。
+  expect((await say({ table: '建案', filters: [{ field: '成交', op: 'isFalse', from: '建案', where: [{ field: '沒有這欄', op: 'isTrue' }] }] })).unsure).toEqual(['成交'])
+  for (const name of ['成交', '建案']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`)
+})
+
 test('和某一個型號比：前面說了是哪個欄位，或同時比兩個欄位', async () => {
   const [a, b] = [await ask('尺寸比 DEMO-2701 小的有哪些'), await ask('比 DEMO-2701 大的有哪些')]
   expect(a.filters).toEqual([expect.objectContaining({ op: 'lt', value: '27' })])

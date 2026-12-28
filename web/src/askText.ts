@@ -19,8 +19,13 @@ function when(field: Field, value: string): string {
 }
 
 export function filterText(table: Table, tables: Table[], f: AskFilter): string {
-  if (f.from !== undefined) return `${f.op === 'isFalse' ? '沒有' : '有'}「${f.field}」的資料`
+  if (f.from !== undefined) {
+    const source = tables.find((t) => t.name === f.field)
+    return `${f.op === 'isFalse' ? '沒有' : '有'}${f.where?.length && source ? `${f.where.map((w) => filterText(source, tables, w)).join('、')} 的` : ''}「${f.field}」${f.where?.length ? '' : '的資料'}`
+  }
   if (f.to !== undefined) return `從${f.field}到${f.to} ${COMPARE[f.op] ?? ''} ${f.value} 天`
+  if (f.than?.times !== undefined || f.than?.rate !== undefined)
+    return `${f.field} ${THAN[f.op] ?? ''} ${f.than.link === undefined ? '' : `${f.than.link}的`}${f.than.field}${f.than.times === undefined ? '' : ` × ${f.than.times}`}${f.than.rate === undefined ? '' : ` × ${f.than.rate}`}`
   if (f.than !== undefined) return `${f.field} ${(f.op === 'is' ? '和' : f.op === 'isNot' ? '不同於' : THAN[f.op]) ?? ''} ${f.than.link === undefined ? '' : `${f.than.link}的`}${f.than.field}${f.op === 'is' ? ' 相同' : ''}`
   const name = f.link === undefined ? f.field : `${f.link}的${f.field}`
   const field = find(ownerOf(table, tables, f.link), f.field)
@@ -39,7 +44,7 @@ export function calcText(table: Table, calc: AskCalc, tables: Table[] = []): str
   if (op === 'distinct') return `有幾種不同的${field}`
   if (days) return days === 'since' ? `${field}到今天過了幾天` : `離${field}還有幾天`
   if (per !== undefined) return `平均每 1 ${per}的${field}`
-  const what = to !== undefined ? `從${field}到${to}的天數` : times ? `${field} × ${times.link === undefined ? '' : `${times.link}的`}${times.field}` : copies !== undefined ? `${field} × ${copies.toLocaleString()}` : field
+  const what = (to !== undefined ? `從${field}到${to}的天數` : times ? `${field} × ${times.link === undefined ? '' : `${times.link}的`}${times.field}` : copies !== undefined ? `${field} × ${copies.toLocaleString()}` : field) + (calc.minus === undefined ? '' : ` − ${calc.minus}`)
   const dated = isDate(find(table, field)) && to === undefined
   if (copies !== undefined) return what
   return { sum: `${what}合計`, avg: `平均${what}`, min: `最${dated ? '早' : '小'}的${what}`, max: `最${dated ? '晚' : '大'}的${what}`, spread: `${what}最大與最小的差距` }[op]
@@ -71,8 +76,11 @@ export function readingText(table: Table, tables: Table[], plan: AskPlan): strin
   const { filters, match, calc, versus } = plan
   const all = (fs: AskFilter[], or = false) => fs.map((f) => filterText(table, tables, f)).join(or ? '，或 ' : '、')
   return [`查「${table.name}」`, filters.length ? all(filters, match === 'any') : versus ? '' : '全部', versus && `比較${versus.sides.map((s) => s.label).join('和')}`, takeText(table, plan),
-    calc && `算${calc.by ? `每個${groupText(calc.by)}的` : ''}${calcText(table, calc, tables)}`].filter(Boolean).join('，')
+    calc && `算${calc.by ? `每個${groupText(calc.by)}的` : ''}${calcText(table, calc, tables)}${calc.having ? `，只看${havingText(calc)}的` : ''}`].filter(Boolean).join('，')
 }
+
+/** 只要符合的那幾組，例如「超過 1,000,000」。 */
+export const havingText = ({ having }: AskCalc) => (having ? `${COMPARE[having.op]} ${Number(having.value).toLocaleString('zh-TW')}` : '')
 
 /** 分組的名稱。 */
 export const groupText = (by: NonNullable<AskCalc['by']>) => (by.link === undefined ? by.field : `${by.link}的${by.field}`)

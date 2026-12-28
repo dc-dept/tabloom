@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import type { Answer, AskFilter, AskPlan, Condition, Field, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { calcText, canShow, filterText, groupText, readingText, takeText, valueText } from './askText.ts'
+import { calcText, canShow, filterText, groupText, havingText, readingText, takeText, valueText } from './askText.ts'
 import { daysLeft, display, personName, rowTitle } from './format.ts'
 import { Cell } from './Grid.tsx'
 
@@ -185,7 +185,8 @@ function Figure({ answer: { calc, value, groups, sides, unsure }, table, tables 
     const counted = calc.op === 'count'
     return (
       <div className="ask-figure" role="status">
-        <h2>{calc.top ? `${what}${calc.top.desc ? '最多' : '最少'}的${groupText(calc.by)}` : `每個${groupText(calc.by)}的${what}`}</h2>
+        <h2>{calc.top ? `${what}${calc.top.desc ? '最多' : '最少'}的${groupText(calc.by)}` : `每個${groupText(calc.by)}的${what}`}{calc.having && `（${havingText(calc)}）`}</h2>
+        {!groups.length && <p>沒有符合的。</p>}
         <table><thead><tr><th scope="col">{groupText(calc.by)}</th><th scope="col">{what}</th>{!counted && <th scope="col">筆數</th>}</tr></thead>
           <tbody>{groups.map((g) => <tr key={g.label ?? ''}><th scope="row">{g.label ?? '（沒有填）'}</th><td>{valueText(table, calc, g.value)}</td>{!counted && <td>{g.count.toLocaleString()}</td>}</tr>)}</tbody></table>
         {but}

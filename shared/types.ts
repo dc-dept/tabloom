@@ -417,9 +417,11 @@ export interface AskFilter extends Filter {
   /** 從 field 到這個日期欄位相差幾天。 */
   to?: string
   /** 和同一筆的另一個欄位比，例如「訂的數量比庫存多」「業務和客戶的業務不同」；有 link 時是連結對象的欄位。 */
-  than?: { field: string; link?: string }
+  than?: { field: string; link?: string; /** 先乘上這張表的這個數字欄位，例如「售價 × 數量」。 */ times?: string; /** 再乘上這個數，例如九五折是 0.95。 */ rate?: number }
   /** 有沒有（isTrue、isFalse）別張表的資料連過來；field 是那張表的名稱。 */
   from?: string
+  /** 有 from 時，那張表的資料還要符合這些條件，例如「沒有已出貨的單」。 */
+  where?: Filter[]
 }
 /** 沒有 field 就是算筆數；to 是算兩個日期相差幾天。 */
 export interface AskCalc {
@@ -437,10 +439,14 @@ export interface AskCalc {
   times?: { field: string; link?: string }
   /** 符合這些條件的占全部的百分之幾；op 只能是 count 或 sum。 */
   share?: AskFilter[]
+  /** 每一筆算完再減掉這個欄位，例如「售價 × 數量 − 金額」。 */
+  minus?: string
   /** 每一種各多少。 */
   by?: { field: string; link?: string; every?: Every | 'quarter' }
   /** 只要最多或最少的幾組。 */
   top?: { desc: boolean; n: number }
+  /** 只要算出來符合的那幾組，例如「超過 100 萬的客戶」。 */
+  having?: { op: 'is' | 'gt' | 'gte' | 'lt' | 'lte'; value: string }
 }
 export interface AskSide { label: string; filters: AskFilter[] }
 /** 一句話被理解成的查詢。 */

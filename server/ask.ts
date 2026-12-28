@@ -147,8 +147,8 @@ const suggest = (table: Table, { filters, unsure }: Understanding) => table.fiel
 
 const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSON 物件，不要有其他文字：
 {"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [條件], "sort": {"field": 欄位, "to": 日期欄位, "times": 數字欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": 計算 或 null, "compare": {"sides": [{"label": 名稱, "filters": [條件]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
-條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位}, "from": 連結欄位, "to": 日期欄位}
-計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "share": [條件], "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
+條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位, "times": 數字欄位, "rate": 倍數}, "from": 連結欄位, "where": [條件], "to": 日期欄位}
+計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "share": [條件], "minus": 數字欄位, "having": {"op": 條件, "value": 數字}, "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
 用不到的項目不要寫。
 條件的規則：
 - table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD，一段時間用 gte 與 lte 兩個條件。
@@ -160,13 +160,16 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 - 同一筆的兩個日期相差幾天時（例如下單到出貨超過 30 天），field 寫較早的日期欄位，to 寫較晚的，op 用 gt、gte、lt、lte 其中一個，value 是天數。
 - 要求可能寫在備註這類文字欄位時，用 contains，value 只寫最短、最關鍵的詞。
 - 問某一筆的狀況時（例如某個型號還有沒有貨），條件只寫它的名稱，讓人看到那一筆的內容，不要把要問的事也當成條件。但「現在是誰借走的」說的是還沒歸還的那筆，要加上這個條件。
-- 有沒有別張表的資料連過來時（例如沒有下過單的客戶），field 寫那張表的名稱，op 用 isTrue 或 isFalse，from 寫那張表的連結欄位。
+- 有沒有別張表的資料連過來時（例如沒有下過單的客戶），field 寫那張表的名稱，op 用 isTrue 或 isFalse，from 寫那張表的連結欄位。那些資料還要符合條件時寫在 where，裡面只能用那張表自己的欄位（例如最近 60 天沒有下單、沒有任何已出貨的單）。
+- 和「另一個數字 × 數量」或打折後的數字比時，than 加上 times（這張表的欄位）與 rate（九五折是 0.95）。例如金額低於牌價九折：金額 lt，than 是連結對象的售價，times 是數量，rate 是 0.9；完全沒打折是 op 用 is。
 - 一週從星期一開始。「最近 N 天」是今天往前 N 天到今天。「超過 N 天沒有…」是日期早於今天減 N 天。逾期是預計的日期早於今天，而且還沒完成。
 計算的規則：
 - 問哪幾筆，或問某一筆的內容時，calc 是 null。問最大、最新的幾筆用 sort；sort 沒有先後以外的意思時不要寫。
 - 要每一筆分別列出來時，calc 是 null。
 - 問幾筆、總共、平均、最大差距用 calc，distinct 是有幾種不同的內容，spread 是最大減最小；每一種各多少加上 by；哪一種最多再加上 top。
 - 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies，有打折就一起乘進去（10 台打 95 折是 9.5）；平均一個多少錢用 per。
+- 每一筆相減再加總用 minus（例如總共折讓多少：售價乘數量減金額）。
+- 分組後只要合計或次數超過多少的那幾組用 having，要和 by 一起寫（例如訂單合計超過 100 萬的客戶、借過三次以上的設備）。
 - 佔百分之幾用 share：全部的範圍寫在 filters，占的那一部分的條件寫在 share，op 用 count 或 sum。
 - 依兩個日期相差的天數排列時，sort 的 field 寫較早的日期，to 寫較晚的；依兩個數字相乘的結果排列時寫 times。並列的會自動一起列出。
 - 只能照欄位的單位回答；問的是別的單位時（例如欄位是公斤、問的是公克），把那個單位放進 unsure。
@@ -253,10 +256,15 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     // 有沒有別張表的資料連過來。
     if (typeof f?.from === 'string' && f.from) {
       const source = tables.find((t) => t.name === f.field && t.fields.some((x) => x.name === f.from && x.kind === 'link' && x.linkTable === table.name))
-      if (source && table.primaryKey && (f.op === 'isTrue' || f.op === 'isFalse')) return [{ field: source.name, op: f.op, from: f.from }]
+      const said = list(f.where), where = source ? said.flatMap((w) => {
+        const field = source.fields.find((x) => x.name === w?.field), op = field && opsFor(field).find((o) => o === w.op)
+        const value = typeof w?.value === 'string' || typeof w?.value === 'number' ? String(w.value) : ''
+        return field && op && (!opNeedsValue(op) || fits(field, op, value)) ? [{ field: field.name, op, ...(opNeedsValue(op) && { value }) }] : []
+      }) : []
+      if (source && table.primaryKey && where.length === said.length && (f.op === 'isTrue' || f.op === 'isFalse')) return [{ field: source.name, op: f.op, from: f.from, ...(where.length && { where }) }]
       unsure.push(String(f.field)); return []
     }
-    if (f?.than && (f.op === 'is' || f.op === 'isNot')) {
+    if (f?.than && (f.op === 'is' || f.op === 'isNot') && !(f.than as Raw).times && !(f.than as Raw).rate) {
       const { field, link } = f.than as Raw
       const comparable = (x: Field | undefined) => x && ['text', 'select', 'number', 'date', 'person', 'link'].includes(x.kind) && !x.primaryKey
       const [a, b] = [table.fields.find((x) => x.name === f.field), ownerOf(link)?.fields.find((x) => x.name === field)]
@@ -265,8 +273,11 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     }
     if (f?.than) {
       const [mine, other] = [table.fields.find((x) => x.name === f.field && x.kind === 'number'), numberIn(f.than)]
-      const op = (['gt', 'gte', 'lt', 'lte'] as const).find((o) => o === f.op)
-      if (mine && other && op) return [{ field: mine.name, op, than: other }]
+      const op = (['is', 'isNot', 'gt', 'gte', 'lt', 'lte'] as const).find((o) => o === f.op)
+      const { times: by, rate } = f.than as Raw, times = by ? numberIn({ field: by }) : undefined
+      const scaled = rate === undefined || rate === null || rate === 1 ? undefined : rate
+      if (mine && other && op && (!by || times) && (scaled === undefined || (typeof scaled === 'number' && scaled >= 0.01 && scaled <= 1000)))
+        return [{ field: mine.name, op, than: { ...other, ...(times && { times: times.field }), ...(scaled !== undefined && { rate: scaled as number }) } }]
       unsure.push(String(f.field)); return []
     }
     if (f?.to) {
@@ -301,16 +312,19 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     const to = table.fields.find((f) => f.name === calc.to && dated(f))
     const days = (['since', 'until'] as const).find((d) => d === calc.days)
     const [times, per] = [numberIn(calc.times), numberIn(calc.per ? { field: calc.per } : null)]
+    const minus = numberIn(calc.minus ? { field: calc.minus } : null)
+    const kept = calc.having as Raw | null | undefined, keep = kept && (['is', 'gt', 'gte', 'lt', 'lte'] as const).find((o) => o === kept.op)
+    const having = keep && /^-?\d{1,15}(\.\d{1,6})?$/.test(String(kept.value)) ? { op: keep, value: String(kept.value) } : undefined
     const copies = typeof calc.copies === 'number' && calc.copies > 0 && calc.copies <= 1_000_000 && calc.copies !== 1 ? calc.copies : undefined
     const by = calc.by as Raw | null | undefined
     const said = list(calc.share), share = readFilters(said)
     const group = by && ownerOf(by.link)?.fields.find((f) => f.name === by.field && !f.primaryKey && !['longtext', 'links', 'other'].includes(f.kind))
     const usable = op === 'count' || (field && (op === 'distinct' ? !['longtext', 'links', 'other'].includes(field.kind) : to || days || op === 'min' || op === 'max' ? field.kind === 'number' || dated(field) : field.kind === 'number'))
-    if (!op || !usable || (said.length && (share.length < said.length || (op !== 'count' && op !== 'sum'))) || (by && !group) || ((to || days) && !dated(field!)) || (calc.times && !times) || (calc.per && !per) || (calc.to && !to)) unsure.push('要算的內容')
+    if (!op || !usable || (said.length && (share.length < said.length || (op !== 'count' && op !== 'sum'))) || (by && !group) || ((to || days) && !dated(field!)) || (calc.times && !times) || (calc.per && !per) || (calc.to && !to) || (calc.minus && (!minus || to || days || per || copies)) || (kept && (!having || !group))) unsure.push('要算的內容')
     else {
       const top = calc.top as Raw | null | undefined
       const every = (['day', 'week', 'month', 'quarter', 'year'] as const).find((e) => e === by?.every)
-      plan.calc = { op, ...(share.length && { share }), ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }) }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && top.n !== undefined && { top: { desc: top.desc !== false, n: count(top.n) } }) }
+      plan.calc = { op, ...(share.length && { share }), ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }), ...(minus && { minus: minus.field }) }), ...(having && { having }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && top.n !== undefined && { top: { desc: top.desc !== false, n: count(top.n) } }) }
     }
   }
   const compared = raw.compare as Raw | null | undefined
