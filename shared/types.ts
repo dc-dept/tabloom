@@ -380,7 +380,7 @@ export interface AskFilter extends Filter {
   link?: string
   /** 從 field 到這個日期欄位相差幾天。 */
   to?: string
-  /** 和同一筆的另一個數字比，例如「訂的數量比庫存多」；有 link 時是連結對象的欄位。 */
+  /** 和同一筆的另一個欄位比，例如「訂的數量比庫存多」「業務和客戶的業務不同」；有 link 時是連結對象的欄位。 */
   than?: { field: string; link?: string }
   /** 有沒有（isTrue、isFalse）別張表的資料連過來；field 是那張表的名稱。 */
   from?: string
@@ -399,6 +399,8 @@ export interface AskCalc {
   per?: string
   /** 先乘上這個欄位再算，例如「庫存 × 售價」；有 link 時是連結對象的欄位。 */
   times?: { field: string; link?: string }
+  /** 符合這些條件的占全部的百分之幾；op 只能是 count 或 sum。 */
+  share?: AskFilter[]
   /** 每一種各多少。 */
   by?: { field: string; link?: string; every?: Every | 'quarter' }
   /** 只要最多或最少的幾組。 */

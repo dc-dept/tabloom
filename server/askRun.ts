@@ -29,6 +29,16 @@ function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, vie
   }
   if (f.than !== undefined) {
     const a = cat.field(table, f.field)
+    if (f.op === 'is' || f.op === 'isNot') {
+      const via = f.than.link === undefined ? null : cat.field(table, f.than.link)
+      if (via && (via.kind !== 'link' || via.lookup)) throw new UserError(`「${f.than.link}」不是連結欄位。`)
+      const owner = via ? cat.table(via.linkTable!) : table
+      const b = cat.field(owner, f.than.field)
+      if ([a, b].some((x) => !['text', 'select', 'number', 'date', 'person', 'link'].includes(x.kind)) || (via && (b.lookup || b.rollup))) throw new UserError(`「${f.field}」和「${f.than.field}」不能這樣比。`)
+      const other = via ? `(select ${textExpr(cat, owner, b, 'l')} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(via.name)})` : textExpr(cat, table, b)
+      // 有一邊沒有填時，看不出一不一樣。
+      return `coalesce(${textExpr(cat, table, a)} ${f.op === 'is' ? '=' : '<>'} ${other}, false)`
+    }
     if (!Object.hasOwn(COMPARE, f.op) || a.kind !== 'number') throw new UserError(`「${f.field}」不能這樣比。`)
     return `${valueExpr(cat, table, a)} ${COMPARE[f.op]} ${factor(cat, table, f.than)}`
   }
@@ -62,7 +72,13 @@ function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc
   return via ? `(select l.${quote(f.name)} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(via.name)})` : valueExpr(cat, table, f)
 }
 
-function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies, days: from }: AskCalc, today: string) {
+function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies, days: from }: AskCalc, today: string, share: string | null) {
+  if (share) {
+    const f = op === 'sum' ? cat.field(table, field!) : null
+    if (f ? f.kind !== 'number' : op !== 'count') throw new UserError('比例的算法不完整。')
+    const part = f ? `sum(${valueExpr(cat, table, f)})` : 'count(*)'
+    return `trim_scale(round(100 * coalesce(${part} filter (where ${share}), 0)::numeric / nullif(${part}, 0), 2))::text`
+  }
   if (op === 'count') return 'count(*)::text'
   const f = cat.field(table, field!)
   if (op === 'distinct') return `count(distinct ${f.kind === 'link' ? textExpr(cat, table, f) : `nullif(${valueExpr(cat, table, f)}::text, '')`})::text`
@@ -87,7 +103,8 @@ function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies,
 async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc: AskCalc, viewer: Viewer) {
   const params = new Params()
   const [where] = whereOf(cat, table, plan, viewer)(params)
-  const value = amount(cat, table, calc, calc.days ? `${params.add(viewer.clock?.today ?? new Date().toISOString().slice(0, 10))}::date` : '')
+  const value = amount(cat, table, calc, calc.days ? `${params.add(viewer.clock?.today ?? new Date().toISOString().slice(0, 10))}::date` : '',
+    calc.share ? whereOf(cat, table, { match: 'all', filters: calc.share, sorts: [], take: null }, viewer)(params)[0]! : null)
   const { by, top } = calc
   if (!by) {
     const { rows: [r] } = await db.query<{ value: string | null; count: number }>(`select ${value} as value, count(*)::int as count from ${cat.ref(table)} r where ${where}`, params.values)

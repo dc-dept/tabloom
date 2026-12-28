@@ -11,7 +11,7 @@ const THAN: Record<string, string> = { gt: '大於', gte: '大於或等於', lt:
 export function filterText(table: Table, tables: Table[], f: AskFilter): string {
   if (f.from !== undefined) return `${f.op === 'isFalse' ? '沒有' : '有'}「${f.field}」的資料`
   if (f.to !== undefined) return `從${f.field}到${f.to} ${COMPARE[f.op] ?? ''} ${f.value} 天`
-  if (f.than !== undefined) return `${f.field} ${THAN[f.op] ?? ''} ${f.than.link === undefined ? '' : `${f.than.link}的`}${f.than.field}`
+  if (f.than !== undefined) return `${f.field} ${(f.op === 'is' ? '和' : f.op === 'isNot' ? '不同於' : THAN[f.op]) ?? ''} ${f.than.link === undefined ? '' : `${f.than.link}的`}${f.than.field}${f.op === 'is' ? ' 相同' : ''}`
   const name = f.link === undefined ? f.field : `${f.link}的${f.field}`
   const field = find(ownerOf(table, tables, f.link), f.field)
   if (f.op === 'oneOf') return `${name} 是 ${f.value!.split('、').join(' 或 ')}`
@@ -22,8 +22,9 @@ export function filterText(table: Table, tables: Table[], f: AskFilter): string 
 const isDate = (f: Field | undefined) => f?.kind === 'date' || f?.kind === 'datetime'
 
 /** 這個數字算的是什麼，例如「金額的合計」。 */
-export function calcText(table: Table, calc: AskCalc): string {
+export function calcText(table: Table, calc: AskCalc, tables: Table[] = []): string {
   const { op, field = '', to, times, per, copies, days } = calc
+  if (calc.share) return `「${calc.share.map((f) => filterText(table, tables, f)).join('、')}」占${op === 'count' ? '筆數' : field}的比例`
   if (op === 'count') return '筆數'
   if (op === 'distinct') return `有幾種不同的${field}`
   if (days) return days === 'since' ? `${field}到今天過了幾天` : `離${field}還有幾天`
@@ -37,6 +38,7 @@ export function calcText(table: Table, calc: AskCalc): string {
 /** 算出來的數字。直接用欄位本身的值時，照欄位的顯示方式（例如 NT$）。 */
 export function valueText(table: Table, calc: AskCalc, value: string | null): string {
   if (value === null) return '－'
+  if (calc.share) return `${Number(value).toLocaleString('zh-TW')}%`
   const field = find(table, calc.field)
   if (field && calc.to === undefined && !calc.days && !calc.times && !['count', 'distinct'].includes(calc.op)) {
     return display({ ...field, look: field.look?.style === 'stars' || field.look?.style === 'bar' ? undefined : field.look }, { id: null, values: { [field.name]: value }, labels: {} })
@@ -59,7 +61,7 @@ export function readingText(table: Table, tables: Table[], plan: AskPlan): strin
   const { filters, match, calc, versus } = plan
   const all = (fs: AskFilter[], or = false) => fs.map((f) => filterText(table, tables, f)).join(or ? '，或 ' : '、')
   return [`查「${table.name}」`, filters.length ? all(filters, match === 'any') : versus ? '' : '全部', versus && `比較${versus.sides.map((s) => s.label).join('和')}`, takeText(table, plan),
-    calc && `算${calc.by ? `每個${groupText(calc.by)}的` : ''}${calcText(table, calc)}`].filter(Boolean).join('，')
+    calc && `算${calc.by ? `每個${groupText(calc.by)}的` : ''}${calcText(table, calc, tables)}`].filter(Boolean).join('，')
 }
 
 /** 分組的名稱。 */

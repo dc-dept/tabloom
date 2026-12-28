@@ -69,6 +69,11 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   if (plan.calc?.days && result.total !== 1) { plan.calc = null; result = await run(plan) }
   // 只有一筆又沒有要求合計時，直接列出那一筆就好。
   if (!q.plan && result.total === 1 && result.value !== null && plan.calc?.op === 'sum' && !plan.calc.times && !plan.calc.copies && !/合計|總|加|共/.test(question)) { plan.calc = null; result = await run(plan) }
+  // 欄位記的是公斤、問的是公克：數字沒有換算，要說出來。
+  const unit = /(?:多少|幾)個?(公克|公斤|公噸|公分|公尺|毫米|吋|美金|美元|歐元|日圓|人民幣)/.exec(question)?.[1]
+  const counted = plan.calc && table.fields.find((f) => f.name === plan.calc!.field)
+  const units: Record<string, RegExp> = { 公克: /公克|\(g\)/i, 公斤: /公斤|kg/i, 公噸: /公噸|噸/, 公分: /公分|cm/i, 公尺: /公尺|\(m\)/i, 毫米: /毫米|mm/i, 吋: /吋|英寸|inch/i }
+  if (unit && counted?.kind === 'number' && !(units[unit] ?? new RegExp(unit)).test(counted.name.normalize('NFKC')) && !unsure.includes(unit)) unsure.push(unit)
   const answer: Answer = { ...plan, table: table.name, unsure, aside, by, maybe, ...result }
   // 模型和規則讀出來不一樣時，很可能有一邊讀錯了，要讓人看到另一種讀法。
   if (by === 'ai' && rules?.table && !rules.which && (rules.filters.length || rules.versus || !rules.unsure.length)) {
@@ -122,16 +127,16 @@ const suggest = (table: Table, { filters, unsure }: Understanding) => table.fiel
 // ---- AI 模型：只送出問題，以及表格、欄位與選項的名稱，不送出任何一筆資料 ----
 
 const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSON 物件，不要有其他文字：
-{"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [條件], "sort": {"field": 欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": 計算 或 null, "compare": {"sides": [{"label": 名稱, "filters": [條件]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
+{"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [條件], "sort": {"field": 欄位, "to": 日期欄位, "times": 數字欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": 計算 或 null, "compare": {"sides": [{"label": 名稱, "filters": [條件]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
 條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位}, "from": 連結欄位, "to": 日期欄位}
-計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
+計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "share": [條件], "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
 用不到的項目不要寫。
 條件的規則：
 - table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD，一段時間用 gte 與 lte 兩個條件。
 - 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，during 的 value 只能是${PERIODS.join('、')}，oneOf 的 value 用頓號隔開。
 - 名稱、人名這類文字用 contains，value 只寫問題裡的名稱本身。說了兩個以上的名稱、任何一個都可以時用 oneOf。
 - 條件是連結對象的欄位時（例如訂單的客戶在哪一區），link 寫連結欄位的名稱，field 寫對方表格的欄位；其他時候不要寫 link。對方的名稱直接用連結欄位本身，不必寫 link。
-- 同一筆的兩個數字互相比較時（例如數量比庫存多），op 用 gt、gte、lt、lte 其中一個，寫 than，不寫 value。
+- 同一筆的兩個數字互相比較時（例如數量比庫存多），op 用 gt、gte、lt、lte 其中一個，寫 than，不寫 value。兩個欄位的內容是不是一樣也用 than，op 用 is 或 isNot（例如訂單的業務和客戶的業務不同人）。
 - 同一筆的兩個日期相差幾天時（例如下單到出貨超過 30 天），field 寫較早的日期欄位，to 寫較晚的，op 用 gt、gte、lt、lte 其中一個，value 是天數。
 - 要求可能寫在備註這類文字欄位時，用 contains，value 只寫最短、最關鍵的詞。
 - 問某一筆的狀況時（例如某個型號還有沒有貨），條件只寫它的名稱，讓人看到那一筆的內容，不要把要問的事也當成條件。但「現在是誰借走的」說的是還沒歸還的那筆，要加上這個條件。
@@ -142,6 +147,9 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 - 要每一筆分別列出來時，calc 是 null。
 - 問幾筆、總共、平均、最大差距用 calc，distinct 是有幾種不同的內容，spread 是最大減最小；每一種各多少加上 by；哪一種最多再加上 top。
 - 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies；平均一個多少錢用 per。
+- 佔百分之幾用 share：全部的範圍寫在 filters，占的那一部分的條件寫在 share，op 用 count 或 sum。
+- 依兩個日期相差的天數排列時，sort 的 field 寫較早的日期，to 寫較晚的；依兩個數字相乘的結果排列時寫 times。並列的會自動一起列出。
+- 只能照欄位的單位回答；問的是別的單位時（例如欄位是公斤、問的是公克），把那個單位放進 unsure。
 - 兩個日期相差幾天時 field 寫較早的日期欄位，to 寫較晚的；到今天過了幾天用 days: "since"，離今天還有幾天用 "until"，op 用 max。
 - 拿兩邊互相比較用 compare，兩邊各自的條件寫在 sides，共同的條件寫在 filters，要比的數字寫在 calc（通常是 sum 或 count）；差多少會自動算，不要用 spread。
 其他：
@@ -225,6 +233,13 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
       if (source && table.primaryKey && (f.op === 'isTrue' || f.op === 'isFalse')) return [{ field: source.name, op: f.op, from: f.from }]
       unsure.push(String(f.field)); return []
     }
+    if (f?.than && (f.op === 'is' || f.op === 'isNot')) {
+      const { field, link } = f.than as Raw
+      const comparable = (x: Field | undefined) => x && ['text', 'select', 'number', 'date', 'person', 'link'].includes(x.kind) && !x.primaryKey
+      const [a, b] = [table.fields.find((x) => x.name === f.field), ownerOf(link)?.fields.find((x) => x.name === field)]
+      if (comparable(a) && comparable(b)) return [{ field: a!.name, op: f.op, than: { field: b!.name, ...(ownerOf(link) !== table && { link: String(link) }) } }]
+      unsure.push(String(f.field)); return []
+    }
     if (f?.than) {
       const [mine, other] = [table.fields.find((x) => x.name === f.field && x.kind === 'number'), numberIn(f.than)]
       const op = (['gt', 'gte', 'lt', 'lte'] as const).find((o) => o === f.op)
@@ -250,7 +265,8 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
   const sort = raw.sort as Raw | null | undefined
   if (sort) {
     const field = table.fields.find((f) => f.name === sort.field && !f.primaryKey && ['number', 'date', 'datetime'].includes(f.kind))
-    if (field) { plan.sorts = [{ field: field.name, desc: sort.desc !== false }]; plan.take = count(sort.take) } else unsure.push(`依 ${String(sort.field)} 排列`)
+    const [to, times] = [table.fields.find((f) => f.name === sort.to && f.kind === 'date'), table.fields.find((f) => f.name === sort.times && f.kind === 'number')]
+    if (field && (!sort.to || (to && field.kind === 'date')) && (!sort.times || (times && field.kind === 'number'))) { plan.sorts = [{ field: field.name, desc: sort.desc !== false, ...(to && { to: to.name }), ...(times && !to && { times: times.name }) }]; plan.take = count(sort.take) } else unsure.push(`依 ${String(sort.field)} 排列`)
   }
   const calc = raw.calc as Raw | null | undefined
   if (calc) {
@@ -262,13 +278,14 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     const [times, per] = [numberIn(calc.times), numberIn(calc.per ? { field: calc.per } : null)]
     const copies = typeof calc.copies === 'number' && calc.copies > 0 && calc.copies <= 1_000_000 && calc.copies !== 1 ? calc.copies : undefined
     const by = calc.by as Raw | null | undefined
+    const said = list(calc.share), share = readFilters(said)
     const group = by && ownerOf(by.link)?.fields.find((f) => f.name === by.field && !f.primaryKey && !['longtext', 'links', 'other'].includes(f.kind))
     const usable = op === 'count' || (field && (op === 'distinct' ? !['longtext', 'links', 'other'].includes(field.kind) : to || days || op === 'min' || op === 'max' ? field.kind === 'number' || dated(field) : field.kind === 'number'))
-    if (!op || !usable || (by && !group) || ((to || days) && !dated(field!)) || (calc.times && !times) || (calc.per && !per) || (calc.to && !to)) unsure.push('要算的內容')
+    if (!op || !usable || (said.length && (share.length < said.length || (op !== 'count' && op !== 'sum'))) || (by && !group) || ((to || days) && !dated(field!)) || (calc.times && !times) || (calc.per && !per) || (calc.to && !to)) unsure.push('要算的內容')
     else {
       const top = calc.top as Raw | null | undefined
       const every = (['day', 'week', 'month', 'quarter', 'year'] as const).find((e) => e === by?.every)
-      plan.calc = { op, ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }) }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && { top: { desc: top.desc !== false, n: count(top.n) } }) }
+      plan.calc = { op, ...(share.length && { share }), ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }) }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && { top: { desc: top.desc !== false, n: count(top.n) } }) }
     }
   }
   const compared = raw.compare as Raw | null | undefined
