@@ -43,7 +43,7 @@ export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, 
   const date = from.fields.find((f) => f.name === total?.field)?.kind !== 'number'
   if (total?.op === 'sum' && !during && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
   const when = during?.value ?? ''
-  return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}`
+  return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}${total.op === 'sum' && !/(合計|總計|總額|小計)$/.test(total.field) ? '合計' : ''}`
 }
 
 /** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */

@@ -303,7 +303,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     for (const l of result.linked) recordFor(db, l.table, { remove: l.ids })
     const removed = drop && gone.length ? await api.change(table.name, { remove: gone.map((r) => r.id!) }) : null
     const undo = removed?.undo ? { ...result.undo, restore: removed.undo.restore } : result.undo
-    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${[...edited, ...(changed <= 5 ? [updates.map((i) => rowTitle(table.labelField, plans[i]!.target!)).join('、')] : [])].join('；')}）` : ''}`,
+    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('；')}）` : ''}`,
       removed && `刪除了 ${gone.length.toLocaleString()} 筆`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`,
       ...result.linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].filter(Boolean).join('，'), made)
     await onDone(table.name, false)
@@ -360,7 +360,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const asking = count('ask')
   const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`, drop && gone.length > 0 && `刪除 ${gone.length.toLocaleString()} 筆`].filter(Boolean).join('、')
   const touching = (c: number) => plans.filter((p) => p.state === 'update' && p.changes.includes(c))
-  const edited = fields.flatMap((f, c) => { const n = touching(c).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
+  const edited = fields.flatMap((f, c) => { const rows = touching(c); return rows.length ? [`「${f.name}」${rows.length.toLocaleString()} 筆${rows.length <= 5 ? `：${rows.map((p) => rowTitle(table.labelField, p.target!)).join('、')}` : ''}`] : [] })
   /** 最怕的是原本的內容被蓋掉，所以和補上空白的分開說。 */
   const over = fields.flatMap((f, c) => { const rows = asGiven.filter((p) => p.changes.includes(c) && covers(p, c)); return rows.length ? [{ name: f.name, rows }] : [] })
   const filling = fields.flatMap((f, c) => { const n = touching(c).filter((p) => !covers(p, c)).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
@@ -438,10 +438,10 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         {over.length > 0 && (
           <div className="sides" role="group" aria-label="兩邊不一樣的">
             {over.map(({ name, rows }) => (
-              <label key={name}><span>「{name}」有 <strong>{rows.length.toLocaleString()} 筆</strong>和原本的不一樣</span>
-                <select aria-label={`「${name}」不一樣時`} value={held.has(name) ? 'mine' : 'theirs'} onChange={(e) => { const next = new Set(held); if (e.target.value === 'mine') next.add(name); else next.delete(name); setHeld(next) }}>
-                  <option value="theirs">換成貼上的</option><option value="mine">保留原本的</option>
-                </select></label>
+              <div key={name} role="radiogroup" aria-label={`「${name}」不一樣時`}><span>「{name}」有 <strong>{rows.length.toLocaleString()} 筆</strong>和原本的不一樣</span>
+                {([['換成貼上的', false], ['保留原本的', true]] as const).map(([text, mine]) => (
+                  <label className="toggle" key={text}><input type="radio" checked={held.has(name) === mine} onChange={() => { const next = new Set(held); if (mine) next.add(name); else next.delete(name); setHeld(next) }} />{text}</label>
+                ))}</div>
             ))}
           </div>
         )}

@@ -152,7 +152,52 @@ const ours = Array.from({ length: 16 }, (_, i) => [`V${101 + i}`, `${['永昌', 
 const theirs = [...[1, 4, 6, 9, 12, 14].map((i) => { const v = ours[i]!; return [v[1]!, v[0]!, i === 4 || i === 9 ? `04-2${String(2000000 + i * 111)}` : v[2]!, i === 12 ? '林小姐' : i === 6 || i === 1 ? '吳小姐' : v[3]!, '月結 60 天'] }),
   ...['德記貿易', '合作金屬', '國豐紙器', '永續包材'].map((n, i) => [n, `V${201 + i}`, `07-3${String(3000000 + i * 777)}`, '陳經理', i % 2 ? '月結 30 天' : '貨到付款'])]
 
+/** 組織調整：人事給了調整名單，設備清冊上的部門是以前手打的，早就有幾筆不對。 */
+const office = Array.from({ length: 26 }, (_, i) => [`${'周郭許鄭謝洪邱'[i % 7]}${'明德佳玲承恩'[(i * 5) % 6]}${'華芳宏儀'[Math.floor(i / 7)]}`, units[(i * 3) % 5]!, String(4100 + i * 3)])
+const moves = [2, 5, 9, 13, 18, 21, 24].map((i, n) => [office[i]![0]!, ['研發一部', '研發二部', '採購部'][n % 3]!])
+const nowIn = (n: string) => moves.find((m) => m[0] === n)?.[1] ?? office.find((o) => o[0] === n)![1]!
+const kit = Array.from({ length: 34 }, (_, i) => { const o = office[(i * 7) % 26]!; return [`KT-${701 + i}`, ['筆電', '螢幕', '平板', '手機'][i % 4]!, o[0]!, i % 9 === 4 ? units[(units.indexOf(o[1]!) + 2) % 5]! : o[1]!] })
+const kitOf = (unit: string) => kit.filter((k) => nowIn(k[2]!) === unit).length
+
+/** 鑰匙借用：借出去一筆、還了再填歸還日。 */
+const rooms = ['會議室 A', '會議室 B', '倉庫', '機房', '教室一', '教室二', '頂樓', '電氣室', '檔案室', '茶水間']
+const out = [3, 7, 8]
+const loans = [...Array.from({ length: 30 }, (_, i) => [rooms[(i * 3) % 10]!, crew[i]![1]!, day(9 + Math.floor(i / 10), 1 + (i % 10) * 2), day(9 + Math.floor(i / 10), 2 + (i % 10) * 2)]),
+  ...out.map((r, n) => [rooms[r]!, turn[n]!, day(12, [3, 18, 24][n]!), ''])]
+
 export const HARDER: Task[] = [
+  {
+    id: '難題：組織調整',
+    goal: `公司組織調整，人事給你一份調整名單（姓名、新部門），已經複製好了，其他人不動。(1) 把「同仁名冊」的部門改成最新的。(2) 「設備清冊」也寫了每件設備保管人的部門，那是以前手打的，有幾筆本來就不對。讓設備清冊上的部門都和名冊一樣，而且以後名冊改了，這裡要自己跟著變，不用改兩次。(3) 存一個畫面，看得出每個部門各有幾件設備。做完在 done 後面寫：採購部和總務部現在各有幾件設備。`,
+    clipboard: tsv(['姓名', '新部門'], moves),
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '同仁名冊', fields: ['姓名', '部門', '分機'], kinds: ['text', 'text', 'text'], rows: office })
+      await call('POST', '/import', { ...zone, name: '設備清冊', fields: ['設備編號', '名稱', '保管人', '部門'], kinds: ['text', 'text', 'text', 'text'], rows: kit })
+    },
+    limit: 44,
+    check: async (db, s) => {
+      const book = (await db.query<Record<string, string>>(`select to_jsonb(t) as r from public."同仁名冊" t`)).rows.map((x) => x.r as unknown as Record<string, unknown>)
+      const wrong = office.filter((o) => { const r = book.find((x) => x['姓名'] === o[0]); return !r || !Object.values(r).includes(nowIn(o[0]!)) })
+      const { rows: brought } = await db.query(`select from tabloom.fields where table_name = '設備清冊' and kind = 'lookup'`)
+      const list = (await db.query<{ r: Record<string, unknown> }>(`select to_jsonb(t) as r from public."設備清冊" t`)).rows.map((x) => x.r)
+      const stale = list.filter((r) => { const k = kit.find((x) => x[0] === r['設備編號']); return k && typeof r['部門'] === 'string' && r['部門'] !== nowIn(k[2]!) })
+      return first(unless(!wrong.length && book.length === office.length, `名冊有 ${wrong.length} 人的部門不對，共 ${book.length} 人`), unless(brought.length, '設備清冊的部門不會自己跟著變'), unless(!stale.length && list.length === kit.length, `設備清冊有 ${stale.length} 件的部門是舊的`),
+        unless((await views(db)).some((v) => v.config.group || v.kind !== 'grid'), '沒有存下每個部門幾件'), unless(says(s.answer, kitOf('採購部')) && says(s.answer, kitOf('總務部')), `採購部 ${kitOf('採購部')} 件、總務部 ${kitOf('總務部')} 件`))
+    },
+  },
+  {
+    id: '難題：鑰匙借還',
+    goal: `你管鑰匙，借出和歸還都記在「鑰匙借用」，歸還日空白就是還沒還。(1) 今天（2026/12/28）${turn[0]}還了「${rooms[out[0]!]}」的鑰匙，${turn[3]}借走「倉庫」的鑰匙，登記好。(2) 之前有人把還沒還的鑰匙又登記借給別人，讓工具擋下來：同一支鑰匙還沒還之前，不能再登記借出。(3) 存一個畫面，只列出還沒還的，借最久的排最前面。做完在 done 後面寫：現在還有幾支沒還，借最久的是哪一支、誰借的。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '鑰匙借用', fields: ['鑰匙', '借用人', '借出日', '歸還日'], kinds: ['select', 'text', 'date', 'date'], rows: loans }) },
+    limit: 44,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select "鑰匙", "借用人", "借出日"::text, "歸還日"::text from public."鑰匙借用"`)
+      const has = (k: string, who: string, from: string, to: string | null) => rows.some((r) => r['鑰匙'] === k && r['借用人'] === who && r['借出日'] === from && r['歸還日'] === to)
+      const blocked = await db.query(`insert into public."鑰匙借用" ("鑰匙", "借用人", "借出日") values ('倉庫', '測試', '2026-12-29')`).then(() => false, () => true)
+      return first(unless(has(rooms[out[0]!]!, turn[0]!, '2026-12-03', now), '歸還沒有登記對'), unless(has('倉庫', turn[3]!, now, null), '倉庫借出沒有登記對'), unless(rows.length === loans.length + 1, `變成 ${rows.length} 筆`), unless(blocked, '還沒還的鑰匙還是可以再借出'),
+        unless((await views(db)).some((v) => v.config.filters?.some((f) => f.field === '歸還日')), '沒有存下還沒還的畫面'), unless(says(s.answer, 3) && s.answer.includes(rooms[out[1]!]!) && s.answer.includes(turn[1]!), `3 支沒還，最久的是${rooms[out[1]!]}，${turn[1]}借的`))
+    },
+  },
   {
     id: '難題：年度預算',
     goal: `「年度預算」有 ${budgets.length} 個科目今年各可以花多少。今年請款的紀錄你剛收齊，已經複製好了（日期、科目、說明、金額）。(1) 把請款紀錄放進工具。(2) 讓「年度預算」每個科目都看得到已經花了多少、還剩多少，以後新增請款會自動更新。(3) 存一個畫面，只列出剩下不到 1 萬元的科目，要拿去提醒各單位。做完在 done 後面寫：教育訓練還剩多少（超過的話寫超過多少），以及剩下不到 1 萬元的有哪幾個科目。`,
@@ -547,4 +592,4 @@ export const HARDER: Task[] = [
     },
   },
 ]
-export const HARDER_FACTS = { bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }

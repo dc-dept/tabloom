@@ -755,8 +755,12 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
         say(`已經加上「${action.amount.name}」，每一筆都算好了${action.amount.from ? `。「${action.amount.from.table}」的「${action.amount.from.field}」改了，這裡會跟著變` : ''}`, false)
       }, fail)
     } else if (action.type === 'sum') {
-      const { name, rollup } = usualRollup(table, tables.find((t) => t.name === action.from)!, action.link, true)
-      api.saveRollup(table.name, table.fields.some((f) => f.name === name) ? `${name} 2` : name, rollup).then(async () => { await reload(); say(`已經加上「${name}」，「${action.from}」新增或修改時會自動更新`, false) }, fail)
+      const to = tables.find((t) => t.name === action.to)!, usual = usualRollup(to, tables.find((t) => t.name === action.from)!, action.link, true)
+      const name = to.fields.some((f) => f.name === usual.name) ? `${usual.name} 2` : usual.name
+      api.saveRollup(to.name, name, usual.rollup).then(async () => {
+        await reload()
+        say(`「${to.name}」多了「${name}」，「${action.from}」新增或修改時會自動更新`, false, to.name === table.name ? undefined : { text: `打開「${to.name}」`, href: tableHref(db, to.name) })
+      }, fail)
     } else onInvite?.()
   }
   // 新增欄位後，等讀到新的結構才知道多了什麼。
@@ -936,7 +940,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       )}
       {source && !view && <p className="tip">這裡是「{source.name}」的每一格，在那裡一列一列填比較快，這裡會自動更新。<a href={tableHref(db, source.name)}>打開「{source.name}」</a></p>}
       {question && !gainsHidden && !view && !fixing && !dirty && !tool && (
-        <AdviceBar advice={question} onDecline={() => { decline(db, table.name, question); setAdvice(advice.filter((a) => a !== question)) }}
+        <AdviceBar advice={question} sums={moneyIn(table)?.name} onDecline={() => { decline(db, table.name, question); setAdvice(advice.filter((a) => a !== question)) }}
           onLook={() => setModal('connect' in question ? { type: 'field', field: table.fields.find((f) => f.name === question.connect.field)!, connect: question.connect } : 'spread' in question ? { type: 'spread', start: question.spread } : { type: 'split', start: question.split })} />
       )}
       {gone.length > 0 && !tool && (
