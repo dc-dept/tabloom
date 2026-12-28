@@ -26,6 +26,9 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const sum: ChartConfig['total'] = measure !== undefined ? { op: 'sum', field: measure } : money && isMoney(money) ? { op: 'sum', field: money.name } : undefined
   // 名稱那一欄每筆都不同，畫出來每條都是 1 筆。
   const sorts = [...new Set([usable.find((f) => f.name === config.group), sorted, usable.find((f) => WHO.test(f.name) && f.kind !== 'select'), usable.find((f) => f.kind === 'person')])].flatMap((f) => (f && f !== dated && f.name !== table.labelField ? [f] : []))
+  const amounts = table.fields.filter((f) => canChartTotal(f) && isMoney(f) && !/單價/.test(f.name)), plan = amounts.find((f) => PLANNED.test(f.name)), actual = amounts.find((f) => !PLANNED.test(f.name))
+  /** 沒有指定要畫什麼、又有日期時，先選好預算和實際的比較。 */
+  const pair = kind === 'chart' && !wanted && measure === undefined && !config.group && dated && plan && actual
   const guess = kind === 'chart' ? usable.find((f) => f.name === config.group) ?? (sum && dated) ?? sorts[0] ?? dated ?? usable.find((f) => f.name !== table.labelField) ?? usable[0] : kind === 'timeline' ? named(usable, STARTS) ?? usable.find((f) => !ENDS.test(f.name)) ?? usable[0] : kind === 'calendar' ? named(usable, STARTS) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : usable[0]
   const [by, setBy] = useState(wanted ?? guess?.name ?? (layout.free !== undefined ? '' : table.can.alter && layout.starter ? NEW : ''))
   const ends = kind === 'timeline' ? usable.filter((f) => f.name !== by) : []
@@ -46,10 +49,10 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const [kept, setKept] = useState(false)
   const now = [config.filters.length && `篩選（${[...new Set(config.filters.map((f) => f.field))].join('、')}）`, config.sorts.length && '排序', config.hidden.length && '隱藏的欄位'].filter(Boolean)
   const { starter } = layout
-  const [total, setTotal] = useState<ChartConfig['total']>(sum)
+  const [total, setTotal] = useState<ChartConfig['total']>(pair ? { op: 'sum', field: plan.name } : sum)
   const [split, setSplit] = useState('')
   /** 並排比較的其他數字。 */
-  const [also, setAlso] = useState<string[]>([])
+  const [also, setAlso] = useState<string[]>(pair ? [actual.name] : [])
   /** 細分的方式：一段一段疊起來，或排成交叉表。 */
   const [cross, setCross] = useState(false)
   const byField = table.fields.find((f) => f.name === by)
@@ -67,7 +70,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
     .flatMap(([f, t]) => (f ? [{ by: f.name, total: t, split: '', text: chartName(f, t) }] : [])).slice(0, 6)
     .concat(dated && sorts[0] && canGroup(sorts[0].kind) ? [{ by: dated.name, total: sum, split: sorts[0].name, text: `${crossName(dated, sorts[0].name, sum)}（交叉表）` }] : [])
   // 有預算又有實際的，最常要的就是兩個並排比。
-  const amounts = table.fields.filter((f) => canChartTotal(f) && isMoney(f) && !/單價/.test(f.name)), plan = amounts.find((f) => PLANNED.test(f.name)), actual = amounts.find((f) => !PLANNED.test(f.name)), versusBy = [dated, sorts.find((f) => !/狀態|進度|階段/.test(f.name))].flatMap((f) => f ?? [])
+  const versusBy = [dated, sorts.find((f) => !/狀態|進度|階段/.test(f.name))].flatMap((f) => f ?? [])
   if (kind === 'chart' && plan && actual) {
     const both = { op: 'sum' as const, field: plan.name }
     ideas.unshift(...versusBy.map((f) => ({ by: f.name, total: both, split: '', also: [actual.name], text: `${chartName(f, both)}和${actual.name}` })))
@@ -110,9 +113,9 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
         {/* 先畫出來給人看，不必存了才知道對不對；只想看一眼的，看完就能關掉。 */}
         {chart && (
           <div className="preview" role="group" aria-label="畫出來的樣子">
+            <p className="hint">先看看，還沒有存。只想看一眼的話，看完按「取消」就好。</p>
             <Chart name={name} table={table} by={byField!} fields={[]} query={{ config: { ...(kept ? config : emptyConfig()), by, chart }, search: '', version: 0 }} tables={[]} onVisit={() => {}} onNewChart={null}
               onOpen={() => {}} onAdd={() => {}} onChange={async () => {}} onShift={async () => {}} onConfig={() => {}} onSmall={() => {}} smallNumbers={false} />
-            <p className="hint">只想看一眼的話，看完按「取消」，不會留下任何東西。</p>
           </div>
         )}
         <label>名稱<input autoFocus={kind !== 'chart'} value={name} onChange={(e) => setName(e.target.value)} /></label>
