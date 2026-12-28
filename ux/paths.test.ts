@@ -102,6 +102,23 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByRole('button', { name: '連起來' }).click()
     await p.page.getByText('每一筆「設備」挑一筆「客戶」').first().waitFor()
   },
+  async 不用再打客戶名稱(p) {
+    await p.click(p.page.locator('.sidebar').getByText('報價單', { exact: true }))
+    await p.click(p.page.getByRole('columnheader', { name: '客戶' }).getByRole('button', { name: '客戶' })); await p.click('改成從另一張表挑選')
+    // 名稱一樣的表已經選好，也說出對不到的是哪一個。
+    await p.page.getByText('4 筆已經對到').waitFor()
+    await p.page.getByText('「新月書店」').waitFor()
+    // 寫法不同時，可以直接指出是哪一筆。
+    const which = p.page.getByLabel('「新月書店」是哪一筆')
+    await which.selectOption('安和診所'); await p.page.getByText('5 筆已經對到').waitFor()
+    await which.selectOption('')
+    await p.click(p.page.locator('dialog').getByText('聯絡人', { exact: true }))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-connect.png` })
+    await p.click('改成用挑的')
+    await p.page.getByText('以後這一欄從「客戶」挑選。新加了 1 筆到「客戶」，其他內容還沒填').waitFor()
+    await expect.poll(() => p.page.getByRole('gridcell', { name: '示範聯絡人 A' }).count()).toBe(3)
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-connected.png` })
+  },
   async 看懂怎麼連(p) {
     await p.click('表格之間的關係')
     await p.page.getByText('每一筆「工作」挑一筆「專案」').waitFor()

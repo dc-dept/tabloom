@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { canBeUnique, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../../shared/types.ts'
+import { useEffect, useState } from 'react'
+import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
@@ -17,16 +17,19 @@ interface Props {
   /** null 表示新增欄位。 */
   field: Field | null
   onClose: () => void
-  onDone: () => Promise<void>
+  /** 打開時就先選好從另一張表挑選。 */
+  connect?: boolean
+  /** connected 是改成從另一張表挑選之後的說明。 */
+  onDone: (connected?: string) => Promise<void>
   /** 設定這個欄位不能重複；不能設定時是 null。 */
   onRules: ((field: Field) => void) | null
 }
 
-export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: Props) {
+export function FieldDialog({ table, tables, field, connect, onClose, onDone, onRules }: Props) {
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
-  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : field?.kind ?? null)
+  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? 'link' : field?.kind ?? null)
   // 新增欄位時，也可以從已經連結的表格帶出內容。
   const links = field ? [] : table.fields.flatMap((f) => {
     const from = tables.find((t) => t.name === f.linkTable)
@@ -44,8 +47,10 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
   const kind = chosen ?? guessed
   const [formula, setFormula] = useState<Formula | null>(() => field?.formula ?? (operands.length ? guessFormula(operands) : null))
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
-  const linkable = tables.filter((t) => t.primaryKey)
-  const [linkTable, setLinkTable] = useState(field?.linkTable ?? linkable[0]?.name ?? '')
+  // 打字的欄位改成連結時，用名稱對應到已經有的表。
+  const connectable = field !== null && canConnect(field)
+  const linkable = tables.filter((t) => t.primaryKey && (!connectable || (t.labelField && t !== table)))
+  const [linkTable, setLinkTable] = useState(field?.linkTable ?? (connectable ? linkable.find((t) => field.name.includes(t.name) || t.name.includes(field.name))?.name : linkable[0]?.name) ?? '')
   const [untouched] = useState<string[]>(() => table.fields.flatMap((f) => (field && f.lookup?.link === field.name ? [f.lookup.field] : [])))
   const [shown, setShown] = useState(untouched)
   const target = kind === 'link' ? tables.find((t) => t.name === linkTable) : undefined
@@ -60,15 +65,34 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
 
   const toMany = field?.kind === 'link' && !field.readonly && !field.primaryKey
   const canConvert = !field || toMany || (!field.primaryKey && !field.readonly && !field.fixedOptions && CONVERTIBLE.includes(field.kind))
-  const kinds = !field ? KINDS : toMany ? KINDS.filter((k) => k === 'link' || k === 'links') : canConvert ? KINDS.filter((k) => CONVERTIBLE.includes(k)) : [field.kind]
+  const kinds = !field ? KINDS : toMany ? KINDS.filter((k) => k === 'link' || k === 'links') : canConvert ? KINDS.filter((k) => CONVERTIBLE.includes(k) || (k === 'link' && connectable && linkable.length > 0)) : [field.kind]
   const converting = field !== null && kind !== 'formula' && kind !== 'rollup' && kind !== field.kind
+  const connecting = connectable && kind === 'link'
+  const [match, setMatch] = useState<{ to: string; found: ConnectPreview } | null>(null)
+  // null 表示還沒選過：能加就加，才不會有內容消失。
+  const [adding, setAdding] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!connecting || !linkTable) return
+    const abort = new AbortController()
+    api.previewConnect(table.name, field.name, linkTable, abort.signal).then((found) => setMatch({ to: linkTable, found }), (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
+    return () => abort.abort()
+  }, [api, table.name, field?.name, connecting, linkTable])
+  /** 找不到的名稱其實是對方的哪一筆。 */
+  const [same, setSame] = useState<Record<string, string>>({})
+  const matched = match?.to === linkTable ? match.found : null
+  const left = matched?.missing.samples.filter((s) => !same[s.value]) ?? []
+  const joined = matched?.missing.samples.filter((s) => same[s.value]) ?? []
+  const joinedRows = joined.reduce((n, s) => n + s.rows, 0)
+  const found = matched && { ...matched, found: matched.found + joinedRows, missing: { rows: matched.missing.rows - joinedRows, values: matched.missing.values - joined.length, samples: left } }
+  const add = !!found?.canAdd && found.missing.rows > 0 && adding !== false
+  const lost = found ? found.ambiguous.rows + (add ? 0 : found.missing.rows) : 0
   // 文字轉單選時選項由現有資料產生，不需要先輸入。
   const showOptions = (kind === 'select' || kind === 'multi') && !field?.fixedOptions && !converting
 
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
     setError('')
-    action().then(onDone).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
+    action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : undefined)).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
   const chooseKind = (value: string) => {
@@ -84,10 +108,17 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
     if (next === 'lookup') { setVia(value.slice(7)); setShown([]); return }
     setPreview(null)
     setError('')
-    if (field && next !== 'formula' && next !== 'links' && next !== field.kind) api.previewConversion(table.name, field.name, next).then(setPreview, (e: Error) => setError(e.message))
+    if (field && next !== 'formula' && next !== 'links' && next !== 'link' && next !== field.kind) api.previewConversion(table.name, field.name, next).then(setPreview, (e: Error) => setError(e.message))
   }
 
   const submit = () => run(async () => {
+    if (connecting) {
+      // 最可能被擋下的先做，失敗時什麼都還沒改。
+      await api.connect(table.name, field.name, { to: linkTable, add, acceptLoss: lost, same: joined.map((s) => ({ value: s.value, id: same[s.value]! })) })
+      const saved = await api.changeField(table.name, field.name, { name })
+      if (shown.length) await api.setLookups(table.name, saved.name, shown)
+      return
+    }
     if (kind === 'lookup') {
       const now = table.fields.flatMap((f) => (f.lookup?.link === source!.link.name ? [f.lookup.field] : []))
       return api.setLookups(table.name, source!.link.name, [...now, ...picked])
@@ -141,11 +172,13 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         {kind === 'formula' && formula && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
         {(kind === 'link' || kind === 'links') && (
           <label>從哪張表挑選
-            <select value={linkTable} disabled={!!field} onChange={(e) => { setLinkTable(e.target.value); setShown([]) }}>
+            <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLinkTable(e.target.value); setShown([]); setAdding(null); setSame({}); setError('') }}>
+              {!linkTable && <option value="" disabled>請選擇</option>}
               {linkable.map((t) => <option key={t.name}>{t.name}</option>)}
             </select>
           </label>
         )}
+        {connecting && found && <Matched to={linkTable} found={found} all={matched!.missing.samples} same={same} onSame={(value, id) => setSame({ ...same, [value]: id })} add={add} onAdd={setAdding} />}
         {showable.length > 0 && <ShowFields from={linkTable} fields={showable} value={shown} onChange={setShown} />}
         {kind === 'lookup' && <ShowFields from={source!.link.linkTable!} fields={source!.fields} value={picked} onChange={setShown} />}
         {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
@@ -168,12 +201,52 @@ export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: 
         <div className="actions">
           {field && !field.primaryKey && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className={converting && preview?.failing ? 'danger' : 'primary'} disabled={busy || (kind === 'lookup' ? !picked.length : !name.trim()) || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (converting && !preview && kind !== 'links')}>
-            {!field ? '新增' : converting && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : '儲存'}
+          <button className={(connecting ? lost : converting && preview?.failing) ? 'danger' : 'primary'} disabled={busy || (kind === 'lookup' ? !picked.length : !name.trim()) || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (connecting ? !found : converting && !preview && kind !== 'links')}>
+            {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : '儲存'}
           </button>
         </div>
       </form>
     </Dialog>
+  )
+}
+
+/** 原本打的字對應到哪些，對不到的怎麼辦。 */
+function Matched({ to, found: { label, found, missing, ambiguous, canAdd, names }, all, same, onSame, add, onAdd }: {
+  to: string; found: ConnectPreview; add: boolean; onAdd: (add: boolean) => void
+  /** 一開始找不到的，包含已經指出是哪一筆的。 */
+  all: ConnectPreview['missing']['samples']; same: Record<string, string>; onSame: (value: string, id: string) => void
+}) {
+  return (
+    <>
+      <div className="notice" role="status">
+        {found + missing.rows + ambiguous.rows === 0 ? '這個欄位還沒有資料，之後直接從那張表挑選。' : `用「${to}」的「${label}」來對應：${found.toLocaleString()} 筆已經對到。大小寫與前後的空格不影響。`}
+      </div>
+      {all.length > 0 && (
+        <div className={missing.rows && !add ? 'notice warn' : 'notice'} role="status">
+          <strong>{missing.rows ? `「${to}」裡找不到這 ${missing.values.toLocaleString()} 個` : '寫法不同的都對好了'}</strong>
+          <ul className="same-as">{all.map(({ value, rows }) => (
+            <li key={value}><span>「{value}」<span className="hint">{rows.toLocaleString()} 筆</span></span>
+              {names.length > 0 && <select aria-label={`「${value}」是哪一筆`} value={same[value] ?? ''} onChange={(e) => onSame(value, e.target.value)}>
+                <option value="">{add ? `加到「${to}」` : '變成空白'}</option>
+                <optgroup label="寫法不同，其實就是">{names.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</optgroup>
+              </select>}</li>
+          ))}</ul>
+          {missing.values > missing.samples.length && <p>還有 {(missing.values - missing.samples.length).toLocaleString()} 個沒有列出來。</p>}
+          {missing.rows > 0 && (canAdd
+            ? <label className="toggle"><input type="checkbox" checked={add} onChange={(e) => onAdd(e.target.checked)} />把找不到的加到「{to}」（只有名稱，其他內容之後再補）</label>
+            : <p>沒有指出是哪一筆的，會變成空白。想保留的話，先到「{to}」新增。</p>)}
+        </div>
+      )}
+      {ambiguous.rows > 0 && (
+        <div className="notice warn" role="status">
+          <strong>有 {ambiguous.rows.toLocaleString()} 筆不知道是哪一筆，會變成空白：</strong>「{to}」裡有好幾筆都叫{ambiguous.samples.map((s) => `「${s}」`).join('、')}。
+        </div>
+      )}
+      <ul className="hint split-notes">
+        <li>改了以後不能按「復原」退回，這個欄位以前的修改紀錄也不再顯示。</li>
+        <li>沒有權限看「{to}」的同事，這一欄也會看不到內容。</li>
+      </ul>
+    </>
   )
 }
 

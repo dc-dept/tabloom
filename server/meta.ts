@@ -1,4 +1,4 @@
-import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Lookup, type Rollup, type RowLimit, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, OPS, type Arrangement, type FieldKind, type Formula, type Lookup, type Rollup, type RowLimit, type View, type ViewConfig, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
@@ -169,6 +169,11 @@ export class Meta {
   /** 換了類型之後，舊的篩選條件多半不再適用，直接移除。 */
   async dropFilters(table: string, field: string) {
     await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field)))
+  }
+
+  /** 文字改成連結之後，名稱的比對仍然適用，只移除連結沒有的條件。 */
+  async keepLinkFilters(table: string, field: string) {
+    await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS.link.includes(f.op))))
   }
 
   async #eachView(table: string, change: (config: ViewConfig) => ViewConfig) {
