@@ -1,9 +1,9 @@
 // 用題庫替「問問看」評分：node ux/ask/score.ts [檔名的一部分] [--all]
-// 四種結果：答對；結果對但多提醒（另外說了某句沒看懂，不算進達標的答對）；老實（結果不對，但說出哪裡沒用到，或沒有給答案）；自信地答錯（最嚴重，目標是 0）。
+// 五種結果：答對；反問要查哪張表；結果對但多提醒（另外說了某句沒看懂，不算進達標的答對）；老實（結果不對，但說出哪裡沒用到，或沒有給答案）；自信地答錯（最嚴重，目標是 0）。
 import type { Answer } from '../../shared/types.ts'
 import { batches, openBank, questions, type Question } from './bank.ts'
 
-export type Verdict = 'right' | 'noted' | 'honest' | 'wrong'
+export type Verdict = 'right' | 'noted' | 'asked' | 'honest' | 'wrong'
 type Sql = (text: string) => Promise<any[][]>
 const text = (v: unknown) => (v instanceof Date ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}` : v === null || v === undefined ? '' : typeof v === 'boolean' ? String(v) : Number.isFinite(Number(v)) && v !== '' ? String(Number(v)) : String(v))
 
@@ -36,6 +36,7 @@ async function matches(q: Question, a: Answer, sql: Sql) {
 
 export async function judge(q: Question, a: Answer, sql: Sql): Promise<Verdict> {
   const silent = !a.table || (!a.rows.length && !a.groups && a.value === null && !a.sides && a.unsure.length > 0)
+  if (a.which) return 'asked'
   if (q.type === 'none') return silent ? 'right' : a.unsure.length ? 'honest' : 'wrong'
   if (silent) return 'honest'
   const ok = await matches(q, a, sql)
@@ -46,26 +47,26 @@ export async function judge(q: Question, a: Answer, sql: Sql): Promise<Verdict> 
   return ok ? (a.unsure.length ? 'noted' : 'right') : a.unsure.length ? 'honest' : 'wrong'
 }
 
-const plan = (a: Answer) => JSON.stringify({ t: a.table, f: a.filters.map((f) => `${f.link ? `${f.link}.` : ''}${f.field} ${f.op} ${f.value ?? ''}`), s: a.sorts.map((s) => `${s.field}${s.desc ? '↓' : '↑'}`).join() || undefined, take: a.take, calc: a.calc, sides: a.sides, v: a.value ?? undefined, g: a.groups?.slice(0, 4).map((g) => `${g.label}=${g.value}`), n: a.total, unsure: a.unsure, aside: a.aside?.length ? a.aside : undefined })
+const plan = (a: Answer) => JSON.stringify({ t: a.table, f: a.filters.map((f) => `${f.link ? `${f.link}.` : ''}${f.field} ${f.op} ${f.value ?? ''}`), s: a.sorts.map((s) => `${s.field}${s.desc ? '↓' : '↑'}`).join() || undefined, take: a.take, calc: a.calc, sides: a.sides, v: a.value ?? undefined, g: a.groups?.slice(0, 4).map((g) => `${g.label}=${g.value}`), n: a.total, unsure: a.unsure, which: a.which, aside: a.aside?.length ? a.aside : undefined })
 
 if (process.argv[1]?.endsWith('score.ts')) {
   const [part = ''] = process.argv.slice(2).filter((x) => !x.startsWith('--'))
   const bank = await openBank(process.env.ASK_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_bank')
-  const sum = { right: 0, noted: 0, honest: 0, wrong: 0 }
+  const sum = { right: 0, noted: 0, asked: 0, honest: 0, wrong: 0 }
   for (const file of batches().filter((f) => f.includes(part))) {
-    const count = { right: 0, noted: 0, honest: 0, wrong: 0 }
+    const count = { right: 0, noted: 0, asked: 0, honest: 0, wrong: 0 }
     for (const q of questions(file)) {
       // 出錯時使用者看到的是錯誤訊息，不是答案，所以算老實，但一定是沒答對。
       const a = await bank.ask(q.ask).catch((e: Error): Answer => ({ table: null, match: 'all', filters: [], sorts: [], take: null, calc: null, versus: null, unsure: [`出錯：${e.message}`], by: 'rules', rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe: [] }))
       const v = a.unsure[0]?.startsWith('出錯') ? 'honest' : await judge(q, a, bank.sql)
       count[v]++; sum[v]++
       if (v !== 'right' || process.argv.includes('--all')) {
-        console.log(`${{ right: '○', noted: '◇', honest: '△', wrong: '✕' }[v]} ${q.ask}${q.missing ? `〔沒有：${q.missing}〕` : ''}\n    ${plan(a)}${v === 'right' || !q.sql ? '' : `\n    應該是 ${JSON.stringify((await bank.sql(q.sql)).slice(0, 5))}`}`)
+        console.log(`${{ right: '○', noted: '◇', asked: '？', honest: '△', wrong: '✕' }[v]} ${q.ask}${q.missing ? `〔沒有：${q.missing}〕` : ''}\n    ${plan(a)}${v === 'right' || !q.sql ? '' : `\n    應該是 ${JSON.stringify((await bank.sql(q.sql)).slice(0, 5))}`}`)
       }
     }
     console.log(`${file}：${JSON.stringify(count)}`)
   }
-  const n = sum.right + sum.noted + sum.honest + sum.wrong
-  console.log(`共 ${n} 題，答對 ${sum.right}（${(sum.right / n * 100).toFixed(1)}%，達標看這個），結果對但多說了沒看懂 ${sum.noted}（合計 ${((sum.right + sum.noted) / n * 100).toFixed(1)}%），老實說不知道 ${sum.honest}，自信地答錯 ${sum.wrong}`)
+  const n = sum.right + sum.noted + sum.asked + sum.honest + sum.wrong
+  console.log(`共 ${n} 題，答對 ${sum.right}（${(sum.right / n * 100).toFixed(1)}%，達標看這個），結果對但多說了沒看懂 ${sum.noted}（合計 ${((sum.right + sum.noted) / n * 100).toFixed(1)}%），反問 ${sum.asked}，老實說不知道 ${sum.honest}，自信地答錯 ${sum.wrong}`)
   await bank.close()
 }

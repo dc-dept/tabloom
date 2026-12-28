@@ -48,7 +48,8 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
     }
   }
   found ??= await readQuestion(db, cat, tables, question, q.clock)
-  const { table: name, unsure, aside = [], ...plan } = found
+  const { table: name, unsure, aside = [], which, ...plan } = found
+  if (which) return { ...emptyPlan(), table: null, unsure, aside, which, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe: [] }
   const table = cat.tables.find((t) => t.name === name)
   const maybe = table ? suggest(table, found) : []
   // 沒有任何條件，又有沒看懂的內容時，不能把整張表當成答案。

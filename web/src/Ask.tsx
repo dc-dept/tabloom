@@ -94,6 +94,12 @@ function Result({ answer, table, tables, onTable, onCondition, onMore, onOpen, o
   )
   const offline = by === 'fallback' && <p className="hint">AI 暫時連不上，這次用關鍵字理解你的問題。</p>
   const background = aside.length > 0 && <p className="hint ask-aside">這些看起來是說明，沒有拿來查：{aside.map((u) => `「${u}」`).join('')}</p>
+  if (answer.which) {
+    return (
+      <div className="notice ask-which" role="status"><strong>想查的是哪一種？</strong>這個問題好幾張表都說得通。
+        <div>{answer.which.map((name) => <button key={name} onClick={() => onTable(name)}>{name}</button>)}</div></div>
+    )
+  }
   const cannot = !table || (!filters.length && !versus && unsure.length > 0)
   if (cannot) {
     return (

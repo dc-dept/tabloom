@@ -426,6 +426,8 @@ export interface Answer extends AskPlan {
   unsure: string[]
   /** 說明前因後果、不像條件，所以沒有拿來查的話。 */
   aside?: string[]
+  /** 好幾張表都說得通，先問要查哪一張；這時沒有列出資料。 */
+  which?: string[]
   /** fallback 是模型暫時不能用，改用內建的規則。 */
   by: 'ai' | 'rules' | 'fallback'
   rows: Row[]
