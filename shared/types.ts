@@ -657,6 +657,8 @@ export interface CompareRow {
   fresh: number[]
   /** exact 時 matches 是同一筆，否則是很像的。 */
   exact: boolean
+  /** 判斷的欄位對不到，是用名稱找到的。 */
+  named?: true
   matches: Row[]
   /** 和貼上的前面第幾筆是同一筆。 */
   repeats: number | null
@@ -751,6 +753,10 @@ export interface ImportResult {
     /** 只有檢查時有：哪幾筆不一樣（row 是原本的內容）、哪幾列是新的；at 是檔案裡的第幾列，從 0 開始。 */
     changes?: { at: number; row: Row; fields: string[] }[]
     fresh?: number[]
+    /** 只有檢查時有：判斷的欄位一樣，這幾欄卻不像同一筆。畫面上先不更新，由人決定。 */
+    doubts?: { at: number; fields: string[] }[]
+    /** 只有檢查時有：要新增的裡面，表裡已經有很像的。 */
+    alike?: { at: number; name: string }[]
   }
   /** 筆數太多時不能一次復原，就沒有這個欄位。 */
   undo?: Change | null
