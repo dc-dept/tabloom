@@ -1,7 +1,7 @@
 import pg from 'pg'
 import { groupBy } from '../shared/spread.ts'
 import { isBorrowed, type Access, type Field, type Filter, type RowLimit, type Table } from '../shared/types.ts'
-import { CELLS_PREFIX, type Catalog } from './catalog.ts'
+import { CELLS_PREFIX, ROWS_PREFIX as PREFIX, type Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { isPgError, UserError } from './errors.ts'
 import { followFilters } from './meta.ts'
@@ -18,7 +18,6 @@ export const PRIVILEGES: Record<Access, string[]> = { view: ['select'], edit: ['
 export interface Managed { user: string; username: string; email: string; access: Access }
 
 const EVERYONE = 'tabloom_everyone'
-const PREFIX = 'tabloom_rows_'
 
 /** 規則裡不能用參數，改用跳脫過的文字。 */
 class Literals extends Params {

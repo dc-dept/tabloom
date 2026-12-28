@@ -88,7 +88,7 @@ function nameFits({ op, value = '' }: Filter, name: string, params: Params) {
  * 改名前後看到的要是同一批，否則不能改。要在存檔的交易裡、提交之前檢查。
  * all 是管理者看得到的結構；owner 是用管理者的帳號在改，這時條件和資料一起換，中間不會有看得到別的資料的時候。
  */
-export async function guardNames(tx: pg.PoolClient, db: Db, all: Catalog, table: Table, log: Entry[], owner: boolean) {
+export async function guardNames(tx: pg.PoolClient, db: Db, all: Catalog, table: Table, log: Entry[], owner: boolean, tell = owner) {
   const label = table.labelField
   if (!label) return
   const changes = log.filter((e) => e.action === 'update' && (e.before?.values[label] ?? null) !== (e.after?.values[label] ?? null))
@@ -111,8 +111,8 @@ export async function guardNames(tx: pg.PoolClient, db: Db, all: Catalog, table:
             `select coalesce(bool_or(${was} <> ${now} ${early}), false) as bad from unnest(${from}::text[], ${to}::text[]) as m(f, t)`, params.values)
           if (r!.bad) {
             // 一般同事不能從訊息知道誰受限制、條件是什麼。
-            throw new UserError(owner ? `${member.email} 看得到「${source.name}」的哪些資料，是用「${table.name}」的名稱決定的，這樣改會讓他看到的不一樣。請先到「邀請同事、設定權限」改掉條件。`
-              : `「${label}」的這個內容和權限的設定有關，你不能這樣改。請管理者處理。`, owner ? 409 : 403)
+            throw new UserError(tell ? `${member.email} 看得到「${source.name}」的哪些資料，是用「${table.name}」的名稱決定的，這樣改會讓他看到的不一樣。請先到「邀請同事、設定權限」改掉條件。`
+              : `「${label}」的這個內容和權限的設定有關，你不能這樣改。請管理者處理。`, tell ? 409 : 403)
           }
         }
         filters = followLimit(all, source, filters, link.name, renames)
