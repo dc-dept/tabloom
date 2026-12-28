@@ -726,6 +726,11 @@ test('把一張表對某位同事完全藏起來，連直接連線也看不到',
 
   expect(JSON.stringify(await ok('GET', url('tables', '同仁', 'rows', amy.id!, 'history'), undefined, gil))).not.toMatch(/薪等|曾任|P5/)
 
+  // 對方儲存共用的檢視時，用到看不到的欄位的條件照舊。
+  const view = await ok('POST', url('tables', '同仁', 'views'), { kind: 'grid', name: '高薪等', config: { match: 'all', filters: [{ field: '薪等', op: 'contains', value: 'P' }], sorts: [], hidden: [], group: '薪等' } })
+  await ok('PATCH', url('views', view.id), { config: { match: 'all', filters: [], sorts: [{ field: '名稱', desc: true }], hidden: [] } }, gil)
+  expect((await meta('同仁')).views[0]!.config).toMatchObject({ filters: [{ field: '薪等', value: 'P' }], sorts: [{ field: '名稱' }], group: '薪等' })
+
   // 換權限不會把藏起來的表格又打開；之後才加的配對也看不到，新的表格看得到。
   await ok('PATCH', url('members', userId), { access: 'view' })
   await ok('POST', url('tables', '同仁', 'fields'), { name: '期望', kind: 'links', linkTable: '薪資' })

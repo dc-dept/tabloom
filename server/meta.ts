@@ -175,8 +175,8 @@ export class Meta {
   }
 
   async view(id: string) {
-    const { rows } = await this.#db.query<{ table_name: string }>(
-      'select table_name from tabloom.views where id = $1 and database_id = $2', [id, this.#database])
+    const { rows } = await this.#db.query<{ table_name: string; config: ViewConfig }>(
+      'select table_name, config from tabloom.views where id = $1 and database_id = $2', [id, this.#database])
     return rows[0]
   }
 
