@@ -1,9 +1,10 @@
 import pg from 'pg'
 import { csvLine } from '../shared/csv.ts'
-import { canChart, canChartTotal, canGroup, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, isBorrowed } from '../shared/types.ts'
+import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
+import { decidingColumns } from './deciding.ts'
 import { isPgError, UserError } from './errors.ts'
 
 // SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
@@ -45,10 +46,23 @@ export const linksTo = (cat: Catalog, source: Table, link: Field, alias: string,
   ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${id})`
   : `${alias}.${quote(link.name)} = ${id}`)
 
+/** 只算某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
+function rollupPeriod(source: Table, { during }: Rollup) {
+  if (!during) return ''
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: during.timeZone, dateStyle: 'short' }).format(new Date())
+  const range = periodRange(during.value, today)!
+  const at = (day: string) => `'${day}'::date${source.fields.find((f) => f.name === during.field)!.kind === 'date' ? '' : `::timestamp at time zone ${pg.escapeLiteral(during.timeZone)}`}`
+  return `k.${quote(during.field)} >= ${at(range.from)} and k.${quote(during.field)} < ${at(range.to)}`
+}
+
+const blankTotal = (table: Table, from: string) => table.fields.some((f) => f.cell?.table === from)
+
 /** 統計的那個數字；連過來的資料在 SQL 裡叫 k。 */
-function rollupTotal({ total }: Rollup) {
+function rollupTotal(table: Table, { total, table: from }: Rollup) {
   if (!total) return 'count(*)::numeric'
   const inner = `k.${quote(total.field)}`
+  // 一筆都沒有時，合計是 0，不是不知道；照寬表填的那幾格都空白時，合計也空白。
+  if (total.op === 'sum') return blankTotal(table, from) ? `sum(${inner})` : `coalesce(sum(${inner}), 0)`
   return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
 }
 
@@ -56,7 +70,7 @@ function rollupTotal({ total }: Rollup) {
 export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
-    return `(select ${rollupTotal(f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)})`
+    return `(select ${rollupTotal(table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
   }
   if (f.cell) {
     const { table: detail, link, by, at, value } = f.cell
@@ -124,6 +138,12 @@ export interface Viewer { email: string; clock?: Clock }
 export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params, viewer: Viewer, row = 'r'): string | null {
   const f = cat.field(table, filter.field)
   if (!OPS[f.kind].includes(filter.op)) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
+  if (filter.than !== undefined) {
+    const other = cat.field(table, filter.than.field)
+    if (!comparable(table.fields, filter).includes(other)) throw new UserError(`「${f.name}」不能和「${other.name}」比。`)
+    const sign = { is: '=', isNot: 'is distinct from', gt: '>', gte: '>=', lt: '<', lte: '<=' }[filter.op as 'is']
+    return `${valueExpr(cat, table, f, row)} ${sign} ${valueExpr(cat, table, other, row)}`
+  }
   const value = filter.value ?? ''
   // 還沒填完的條件不影響結果。
   if (opNeedsValue(filter.op) && value === '') return null
@@ -138,12 +158,13 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
     const after = `(${params.add(today)}::date + ${params.add(value)}::int + 1)`
     return f.kind === 'date' ? `${col} < ${after}` : `${col} < ${after}::timestamp at time zone ${params.add(timeZone)}`
   }
-  if (filter.op === 'during') {
+  if (filter.op === 'during' || filter.op === 'notDuring') {
     const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }
     const range = periodRange(value, today)
     if (!range) throw new UserError(`看不懂「${value}」這段時間。`)
     const at = (day: string) => `${params.add(day)}::date${f.kind === 'date' ? '' : `::timestamp at time zone ${params.add(timeZone)}`}`
-    return `(${col} >= ${at(range.from)} and ${col} < ${at(range.to)})`
+    const inside = `(${col} >= ${at(range.from)} and ${col} < ${at(range.to)})`
+    return filter.op === 'during' ? inside : `${inside} is not true`
   }
   if (filter.op === 'past') {
     const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }
@@ -304,8 +325,8 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
     /** 統計的內容一次算好每一筆的，不必逐筆查。 */
     const byRollup = (f: Field) => {
       const source = cat.table(f.rollup!.table), link = cat.field(source, f.rollup!.link), as = `s${joins.length}`
-      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(f.rollup!)} as v from ${cat.ref(source)} k group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
-      return f.rollup!.total ? `${as}.v` : `coalesce(${as}.v, 0)`
+      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(table, f.rollup!)} as v from ${cat.ref(source)} k${f.rollup!.during ? ` where ${rollupPeriod(source, f.rollup!)}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
+      return f.rollup!.total && (f.rollup!.total.op !== 'sum' || blankTotal(table, source.name)) ? `${as}.v` : `coalesce(${as}.v, 0)`
     }
     const sortBy = (f: Field) => (f.kind === 'link' ? byName(f) : f.rollup && !cat.field(cat.table(f.rollup.table), f.rollup.link).via ? byRollup(f) : sortExpr(cat, table, f, params))
     const order = [
@@ -631,6 +652,13 @@ export async function saveCells(db: Db, cat: Catalog, table: Table, rows: { id: 
 }
 
 /** 檢查並整理要寫入的值；型別本身交給 PostgreSQL 檢查。 */
+/** PostgreSQL 收得下、但會讓合計與排序出錯的內容，多半是打錯或別的程式匯出的。 */
+export const oddValue = (f: Field, value: string) =>
+  (f.kind === 'number' ? /^\s*[-+]?(nan|inf(inity)?)\s*$/i : /^date/.test(f.kind) ? /^\s*(\d{5,}|[-+]?infinity)/i : /(?!)/).test(value)
+const EXAMPLE: Partial<Record<Field['kind'], [RegExp, string]>> = {
+  number: [/^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i, '數字，例如 1200'], date: [/^\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}([T ].*)?$/, '日期，例如 2025/3/1'], datetime: [/^\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}([T ].*)?$/, '日期和時間，例如 2025/3/1 14:30'],
+}
+
 function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) {
   return Object.entries(values).flatMap(([name, raw]) => {
     const f = cat.field(table, name)
@@ -641,6 +669,8 @@ function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) 
     if ((f.kind === 'select' || f.kind === 'person') && value !== null && !f.options!.includes(String(value))) {
       throw new UserError(`「${value}」不在「${name}」的選項裡。`)
     }
+    const [fits, example] = EXAMPLE[f.kind] ?? []
+    if (fits && value !== null && !fits.test(String(value))) throw new UserError(`「${name}」要填${example}。「${String(value).slice(0, 40)}」看不懂。`)
     if (f.kind === 'multi') {
       const unknown = splitMulti(value).find((o) => !f.options!.includes(o))
       if (unknown !== undefined) throw new UserError(`「${unknown}」不在「${name}」的選項裡。`)
@@ -677,10 +707,14 @@ async function checkLinks(db: Db, cat: Catalog, table: Table, values: Record<str
  * 「客戶是甲」這種限制用名稱判斷。能改客戶名稱的人，把乙改成甲就看得到乙的訂單，
  * 所以決定自己看得到什麼的名稱，自己不能改。
  */
-function checkDeciding(cat: Catalog, table: Table, values: Record<string, CellValue>) {
-  if (table.labelField === null || !(table.labelField in values)) return
+async function checkDeciding(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>) {
   const by = cat.tables.find((t) => t.limit?.filters.some((f) => t.fields.some((x) => x.name === f.field && x.linkTable === table.name)))
-  if (by) throw new UserError(`「${table.labelField}」決定你看得到「${by.name}」的哪些資料，所以你不能修改。請管理者處理。`, 403)
+  if (!by) return
+  // 代表名稱的欄位可能在 tabloom 之外換過，規則看的仍是原本那一欄。
+  const { rows: [me] } = await db.query<{ role: string }>('select current_user as role')
+  const used = (await decidingColumns(db, cat.schema, me!.role)).filter((d) => d.table === table.name && !d.own).flatMap((d) => d.fields)
+  const field = Object.keys(values).find((n) => n === table.labelField || (n !== table.primaryKey && used.includes(n)))
+  if (field) throw new UserError(`「${field}」決定你看得到「${by.name}」的哪些資料，所以你不能修改。請管理者處理。`, 403)
 }
 
 /** 新增一筆，回傳編號。 */
@@ -708,7 +742,7 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
 async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<string> {
   const pk = writable(table)
   const cells = prepare(cat, table, values)
-  checkDeciding(cat, table, values)
+  await checkDeciding(db, cat, table, values)
   await checkLinks(db, cat, table, values, id)
   if (!cells.length) {
     if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
@@ -738,7 +772,7 @@ type Values = Record<string, CellValue>
 /** 要另外查對方，或會換掉編號的欄位，不能和別筆一起寫。 */
 const needsOwnTurn = (cat: Catalog, table: Table, names: string[]) => names.some((n) => {
   const f = cat.field(table, n)
-  return f.primaryKey || f.via || (f.kind === 'link' && cat.table(f.linkTable!).limit)
+  return f.primaryKey || f.via || f.cell || (f.kind === 'link' && cat.table(f.linkTable!).limit)
 })
 
 /** 不含長度的型別：轉成有長度的型別會默默截短，寫進欄位時才會說太長。 */
@@ -782,7 +816,7 @@ export async function writeRows(tx: pg.PoolClient, cat: Catalog, table: Table, i
       await oneByOne()
       continue
     }
-    checkDeciding(cat, table, group[0]!.values)
+    await checkDeciding(tx, cat, table, group[0]!.values)
     if (!ownNames(cat, table, group[0]!.values).length) {
       if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
       for (const { values } of group) prepare(cat, table, values)

@@ -13,7 +13,7 @@ const stacksOf = (db: string, table: string) => {
   return stacks.get(key)!
 }
 function push(to: Change[], undo: Change | null) {
-  if (undo && Object.values(undo).some((v) => v.length)) to.push(undo)
+  if (undo && (undo.update?.length || undo.remove?.length || undo.restore?.length)) to.push(undo)
   if (to.length > LIMIT) to.shift()
 }
 
@@ -49,7 +49,8 @@ export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, t
 export interface Stepped extends ChangeResult { undone: string }
 
 /** 按下去會動到什麼；看得出是哪一步，才敢按。 */
-export function changeText({ update = [], remove = [], restore = [] }: Change): string {
+export function changeText({ update = [], remove = [], restore = [], others }: Change): string {
+  if (others && (restore.length || remove.length)) return restore.length ? `合併的 ${restore.length + 1} 筆分開來` : '再合併一次'
   const fields = [...new Set(update.flatMap((u) => Object.keys(u.values)))]
   const named = fields.slice(0, 3).map((f) => `「${f}」`).join('') + (fields.length > 3 ? `等 ${fields.length} 欄` : '')
   return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${remove.length.toLocaleString()} 筆`, restore.length && `救回刪除的 ${restore.length.toLocaleString()} 筆`].filter(Boolean).join('，')

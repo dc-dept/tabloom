@@ -159,7 +159,7 @@ export class Auth {
        on conflict (email) do update set password_hash = excluded.password_hash
        returning id::text`, [hashToken(token), hash])
     if (!user) throw new UserError('這個連結已經失效，請管理員重新產生。', 404)
-    await this.#db.query('delete from tabloom.sessions where user_id = $1', [user.id])
+    await this.#lockOut(user.id)
     return this.startSession(user.id)
   }
 
@@ -171,6 +171,12 @@ export class Auth {
   async setActive(id: string, active: boolean) {
     const { rowCount } = await this.#db.query('update tabloom.users set active = $2 where id = $1', [id, active])
     if (!rowCount) throw new UserError('找不到這位使用者。', 404)
-    if (!active) await this.#db.query('delete from tabloom.sessions where user_id = $1', [id])
+    if (!active) await this.#lockOut(id)
+  }
+
+  /** 重設密碼或停用時，之前的登入與個人金鑰全部失效；別人可能趁登入時開了金鑰。 */
+  async #lockOut(user: string) {
+    await this.#db.query(`with sessions as (delete from tabloom.sessions where user_id = $1), keys as (delete from tabloom.member_keys where user_id = $1)
+      delete from tabloom.key_changes where user_id = $1 and state = 'waiting'`, [user])
   }
 }

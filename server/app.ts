@@ -4,15 +4,18 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields, type Proposal } from '../shared/types.ts'
-import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, Spread, SameAs, ViewKind, News } from '../shared/types.ts'
+import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
+import { isMemberToken, MemberKeys, preview, repeated, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './assistant.ts'
 import { Auth } from './auth.ts'
+import { followNames, guardNames, isUsed, movedIn, viewsUse } from './follow.ts'
+import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
-import { getRecord, listTables, openApi, queryTable, queryInput, type DataQuery, type Reader } from './data.ts'
+import { getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type DataQuery, type TableInput } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { restructure, transaction } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
@@ -22,10 +25,11 @@ import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
+import { mergeChange, type MergeRequest } from './merge.ts'
 import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
-import { mcp, type RpcBody } from './mcp.ts'
+import { mcp, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
@@ -51,7 +55,10 @@ const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxIte
 const cells = (max: number) => list({ type: 'array', maxItems: 200, items: { type: 'string' } }, max)
 
 const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'link', 'links'] }
-const filters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
+/** 每個人看得到哪些資料的條件，要能寫成資料庫的規則，所以只比固定的內容。 */
+const fixedFilters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
+const than = object({ field: name }, ['field'])
+const filters = list(object({ field: name, op: name, value: str, than }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
 const access = { type: 'string', enum: ['view', 'edit', 'create'] }
 const match = { type: 'string', enum: ['all', 'any'] }
@@ -109,6 +116,8 @@ interface RowParams extends TableParams { id: string }
 
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
+/** 違反規則的錯誤，可以再查出是哪一條、和哪一筆衝突。 */
+const CONFLICTS = ['23505', '23P01', '22000']
 /** 下載時對方多久沒有繼續收就中斷。 */
 const STALLED = 60_000
 
@@ -160,7 +169,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [user])
     return { db: target, cat: await Catalog.load(target, schema, new Meta(pool, db, user)), email: u!.email }
   }, post)
-  const purgeAll = async () => { await trash.purge(); await history.purge(); await usage.purge() }
+  const memberKeys = new MemberKeys(pool, secret)
+  const purgeAll = async () => { await memberKeys.purge(); await trash.purge(); await history.purge(); await usage.purge() }
   await purgeAll()
   const purge = setInterval(() => { purgeAll().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
@@ -402,52 +412,6 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.delete<AccountRequest>('/api/databases/:db/keys/:id', accountParams,
     async (req) => databases.removeKey(req.params.db, req.me!.id, req.params.id))
 
-  // ---- 給 AI 助理與其他系統查詢，只能讀 ----
-
-  /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
-  const used = new Map<string, { minute: number; count: number }>()
-  const reader = async (req: FastifyRequest, reply: FastifyReply): Promise<Reader> => {
-    const [, token] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? []
-    const key = token ? await databases.useKey(token) : null
-    if (!key) {
-      reply.header('www-authenticate', 'Bearer')
-      throw new UserError('金鑰不正確或已經失效。請把金鑰放在 Authorization: Bearer 標頭。', 401)
-    }
-    const minute = Math.floor(Date.now() / 60_000)
-    const now = used.get(key.key)
-    const count = now?.minute === minute ? now.count + 1 : 1
-    used.set(key.key, { minute, count })
-    if (count > KEY_LIMIT) {
-      reply.header('retry-after', '60')
-      throw new UserError(`查詢太頻繁，每分鐘最多 ${KEY_LIMIT} 次，請稍後再試。`, 429)
-    }
-    // 金鑰不屬於任何人，所以沒有個人的設定。
-    return { db: key.pool, cat: await Catalog.load(key.pool, key.schema, new Meta(pool, key.database, '0')), link: (table, row) => {
-      const to = new URL(url)
-      to.pathname = '/'
-      to.hash = `${[key.database, table].map(encodeURIComponent).join('/')}${row === undefined ? '' : `?row=${encodeURIComponent(row)}`}`
-      return to.href
-    } }
-  }
-
-  app.get('/api/v1/openapi.json', { config: open }, async () => openApi(url))
-  app.get('/api/v1/tables', { config: open }, async (req, reply) => listTables(await reader(req, reply)))
-  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500, true) } },
-    async (req, reply) => queryTable(await reader(req, reply), req.params.table, req.body))
-  app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
-    async (req, reply) => getRecord(await reader(req, reply), req.params.table, req.params.id))
-
-  app.post<{ Body: RpcBody }>('/mcp', async (req, reply) => {
-    const data = await reader(req, reply)
-    const { status, body } = await mcp(req.body, req.headers, data, (schema, input) => {
-      const validate = req.compileValidationSchema(schema)
-      return validate(input) ? null : (validate.errors ?? []).map((e) => `${e.instancePath || '內容'} ${e.message}`).join('；')
-    }, (e) => explainError(e) ?? (console.error(e), null))
-    return reply.code(status).send(body)
-  })
-  // 沒有工作階段，也不會主動通知，所以只接受 POST。
-  app.route({ method: ['GET', 'DELETE'], url: '/mcp', handler: async (_req, reply) => reply.code(405).header('allow', 'POST').send({ error: '這個網址給 AI 助理用 MCP 連線，請用 POST。' }) })
-
   // ---- 表格 ----
 
   type DbRequest = { params: unknown; me: Me | null }
@@ -477,14 +441,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const alter = async <T>(req: DbRequest & { body?: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
     const { db } = req.params as DatabaseParams
     const manager = await databases.asManager(db, req.me!.id)
-    if (!manager) return change(req, (tx, cat) => { check(cat); return run(tx, cat) })
+    if (!manager) return change(req, (tx, cat) => { check(cat); return keepDeciding(tx, cat, () => run(tx, cat)) })
     const mine = (await load(req)).cat
     check(mine)
     let all: Catalog | undefined
     try {
       return await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
-        all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
-        return run(tx, all)
+        const cat = all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
+        return keepDeciding(tx, cat, () => run(tx, cat))
       }))
     } catch (e) {
       throw all && e instanceof UserError && mentionsUnseen(e.message, mine, all, req) ? new UserError(UNSEEN, 409) : e
@@ -546,17 +510,65 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const owner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
 
-  /** 修改資料並留下紀錄。 */
-  const writeLogged = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[]) => Promise<T>) => {
-    let logged: string[] = []
+  /**
+   * 名單上的名稱改了，或同一種內容換了寫法（same 是哪一欄），存好的條件跟著改。
+   * 用到它的可能是改的人看不到的表格，所以用管理者的帳號。資料已經存好了，這裡失敗也不能說沒存成。
+   */
+  const follow = async (req: DbRequest, cat: Catalog, table: Table, log: Entry[], same?: string): Promise<{ followed?: true }> => {
+    const { db } = req.params as DatabaseParams
+    const moved = [...new Set([table.labelField, same])].flatMap((f) => (f && log.length ? [[f, movedIn(f, log)] as const] : [])).filter(([, m]) => m.size)
+    if (!moved.length) return {}
     try {
-      return await write(req, async (tx, cat) => {
+      const names = new Set(moved.flatMap(([, m]) => [...m.values()].map((x) => x.from)))
+      if (!await isUsed(new Meta(pool, db, req.me!.id), names)) return {}
+      const manager = await databases.manager(db)
+      await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
+        const all = await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user))
+        for (const [field, m] of moved) await followNames(tx, all, all.table(table.name), field, m, field === same)
+      }))
+      // 只在他看得到的畫面用到時才說，免得透露看不到的條件。
+      return cat.tables.some((t) => viewsUse(t.views, names)) ? { followed: true } : {}
+    } catch (e) {
+      app.log.error(e, '條件沒有跟著改名')
+      return {}
+    }
+  }
+
+  /** 一次改到好幾張表時，每一張都要跟著看。 */
+  type Touched = { table: Table; log: Entry[]; same?: string }[]
+  const followAll = async (req: DbRequest, cat: Catalog, touched: Touched): Promise<{ followed?: true }> => {
+    let followed = {}
+    for (const t of touched) followed = { ...followed, ...await follow(req, cat, t.table, t.log, t.same) }
+    return followed
+  }
+
+  /** 改名會不會讓受限的同事看到不一樣的資料；多半沒有設定限制，不必往下查。 */
+  const guard = async (req: DbRequest, tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[], /** 說明會交給 AI，不能寫出是誰受限制。 */ outside = false) => {
+    const label = table.labelField
+    if (!label || !log.some((e) => e.action === 'update' && e.before?.values[label] !== e.after?.values[label])) return
+    if (!(await cat.meta.limitFilters()).some((f) => f.length)) return
+    const { db } = req.params as DatabaseParams
+    const manager = await databases.manager(db)
+    // 管理者自己改的，用同一個連線就看得到全部。
+    if (manager.user === req.me!.id) return guardNames(tx, tx, cat, table, log, true, !outside)
+    const all = await Catalog.load(manager.pool, manager.schema, new Meta(pool, db, manager.user))
+    await guardNames(tx, manager.pool, all, all.table(table.name), log, false)
+  }
+
+  /** 修改資料並留下紀錄。check 讓還沒提交就要知道結果的人先檢查。 */
+  const writeLogged = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[], check: () => Promise<void>) => Promise<T>, via: string | null = null) => {
+    let logged: string[] = []
+    const log: Entry[] = []
+    try {
+      const done = await write(req, async (tx, cat) => {
         const table = cat.table((req.params as TableParams).table)
-        const log: Entry[] = []
-        const result = await run(tx, cat, table, log)
-        logged = await history.save(tx, cat, table, log, owner(req))
-        return result
+        const check = () => guard(req, tx, cat, table, log, via !== null)
+        const result = await run(tx, cat, table, log, check)
+        await check()
+        logged = await history.save(tx, cat, table, log, owner(req), via)
+        return { result, table, cat }
       })
+      return { ...done.result, ...await follow(req, done.cat, done.table, log) }
     } catch (e) {
       await history.forget(logged)
       throw e
@@ -565,7 +577,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 每位同事看得到哪些資料 ----
 
-  const rowLimit = object({ match, filters, hidden: { type: 'boolean' } }, ['match', 'filters'])
+  const rowLimit = object({ match, filters: fixedFilters, hidden: { type: 'boolean' } }, ['match', 'filters'])
   type LimitRequest = { Params: TableParams & { user: string }; Body: RowLimit }
   app.post<LimitRequest>('/api/databases/:db/members/:user/limits/:table/preview', { schema: { body: rowLimit } }, async (req) => {
     const { email } = await databases.managedMember(req.params.db, req.me!.id, req.params.user)
@@ -585,14 +597,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
     const { target, cat, access } = await load(req)
-    if (access) return { tables: cat.tables, canCreateTables: access === 'create' }
-    const { rows: [r] } = await target.query<{ ok: boolean }>(`select has_schema_privilege($1, 'create') as ok`, [cat.schema])
-    return { tables: cat.tables, canCreateTables: r!.ok }
+    return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access) }
   })
+  /** 自己填帳號連線的人，看資料庫給他什麼權限。 */
+  const canCreate = async (target: pg.Pool, { schema }: Catalog, access: Access | null) => {
+    if (access) return access === 'create'
+    const { rows: [r] } = await target.query<{ ok: boolean }>(`select has_schema_privilege($1, 'create') as ok`, [schema])
+    return r!.ok
+  }
 
-  app.post<Params & { Body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[] } }>('/api/databases/:db/tables',
-    { schema: { body: object({ name, fields: list(newField), hiddenFrom: list(name) }, ['name']) } },
-    (req) => create(req, (mine) => { for (const f of req.body.fields ?? []) if (f.linkTable !== undefined) mine.table(f.linkTable) }, async (tx, cat) => {
+  const newTable = (req: DbRequest & { body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[] } }) =>
+    create(req, (mine) => { for (const f of req.body.fields ?? []) if (f.linkTable !== undefined) mine.table(f.linkTable) }, async (tx, cat) => {
       const { fields } = req.body
       const created = await schemaOps.createTable(tx, cat, req.body.name, !fields?.length)
       for (const field of fields ?? []) {
@@ -600,7 +615,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         await schemaOps.addField(tx, now, now.table(created), field)
       }
       return { result: { name: created }, name: created }
-    }))
+    })
+  app.post<Params & { Body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[] } }>('/api/databases/:db/tables',
+    { schema: { body: object({ name, fields: list(newField), hiddenFrom: list(name) }, ['name']) } }, newTable)
 
   app.patch<{ Params: TableParams; Body: { name: string } }>('/api/databases/:db/tables/:table', { schema: { body: object({ name }, ['name']) } },
     (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => ({ name: await schemaOps.renameTable(tx, cat, cat.table(req.params.table), req.body.name) })))
@@ -671,14 +688,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return {}
     }))
 
-  const rollup = object({ table: name, link: name, total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']) }, ['table', 'link'])
+  const rollup = object({ table: name, link: name, total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']), during: object({ field: name, value: name, timeZone: { type: 'string', maxLength: 64 } }, ['field', 'value', 'timeZone']) }, ['table', 'link'])
   app.put<{ Params: TableParams; Body: { name: string; was?: string; rollup: Rollup } }>('/api/databases/:db/tables/:table/rollups',
     { schema: { body: object({ name, was: name, rollup }, ['name', 'rollup']) } },
     (req) => alter(req, (mine) => {
-      const { table: from, link, total } = req.body.rollup
+      const { table: from, link, total, during } = req.body.rollup
       const table = own(req, mine)
       if (req.body.was !== undefined) mine.field(table, req.body.was)
-      for (const f of [link, ...(total ? [total.field] : [])]) mine.field(mine.table(from), f)
+      for (const f of [link, ...(total ? [total.field] : []), ...(during ? [during.field] : [])]) mine.field(mine.table(from), f)
     }, async (_tx, cat) => {
       const table = cat.table(req.params.table)
       const { was } = req.body
@@ -812,7 +829,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   /** 違反規則時，說出是哪條規則、和哪一筆衝突。查不出來就用一般的說明。 */
   const violation = async (req: FastifyRequest, error: Error) => {
     const { table } = (req.params ?? {}) as Partial<TableParams>
-    if (!table || !isPgError(error) || !['23505', '23P01', '22000'].includes(error.code)) return null
+    if (!table || !isPgError(error) || !CONFLICTS.includes(error.code)) return null
     try {
       const { target, cat } = await load(req)
       return await explainViolation(target, cat, cat.table(table), error, String(req.headers['x-time-zone'] ?? 'UTC'))
@@ -848,24 +865,271 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return row
     }))
 
+  // ---- 給 AI 助理與其他系統用 ----
+
+  /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
+  const used = new Map<string, { minute: number; count: number }>()
+  const linkTo = (db: string, table: string, query: Record<string, string> = {}) => {
+    const to = new URL(url)
+    to.pathname = '/'
+    const said = Object.entries(query).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
+    to.hash = [db, table].map(encodeURIComponent).join('/') + (said && `?${said}`)
+    return to.href
+  }
+  const rowLink = (db: string) => (table: string, row?: string) => linkTo(db, table, row === undefined ? {} : { row })
+
+  const refused = async (): Promise<never> => { throw new UserError(NOT_ALLOWED, 403) }
+  const caller = async (req: FastifyRequest, reply: FastifyReply): Promise<Caller> => {
+    const [, token = ''] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? []
+    const mine = isMemberToken(token) ? await memberKeys.use(token) : null
+    const shared = token && !mine ? await databases.useKey(token) : null
+    if (!mine && !shared) {
+      reply.header('www-authenticate', 'Bearer')
+      throw new UserError('金鑰不正確或已經失效。請把金鑰放在 Authorization: Bearer 標頭。', 401)
+    }
+    const id = mine ? `me/${mine.id}` : shared!.key
+    const minute = Math.floor(Date.now() / 60_000)
+    const now = used.get(id)
+    const count = now?.minute === minute ? now.count + 1 : 1
+    used.set(id, { minute, count })
+    if (count > KEY_LIMIT) {
+      reply.header('retry-after', '60')
+      throw new UserError(`查詢太頻繁，每分鐘最多 ${KEY_LIMIT} 次，請稍後再試。`, 429)
+    }
+    if (mine) return personal(mine)
+    // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
+    const { pool: target, schema, database } = shared!
+    return { can: { write: false, create: false }, personal: false, save: refused, create: refused,
+      read: async (run) => run({ db: target, cat: await Catalog.load(target, schema, new Meta(pool, database, '0')), link: rowLink(database) }) }
+  }
+
+  /** 用本人的資料庫帳號，所以權限變小時馬上跟著變；再減去沒有選的表格與沒有勾選的事。 */
+  const personal = (key: UsedKey): Caller => {
+    const { database, me } = key
+    const meta = new Meta(pool, database, me.id)
+    const read: Caller['read'] = async (run) => {
+      const { pool: target, schema } = await databases.connect(database, me.id)
+      return transaction(target, async (tx) => {
+        await tx.query('set transaction read only')
+        return run({ db: tx, cat: await Catalog.load(tx, schema, meta, key.tables), link: rowLink(database), write: key.write })
+      })
+    }
+    return { can: { write: key.write, create: key.create }, personal: true, read,
+      save: key.write ? (name, action, input) => saveFor(key, name, action, input) : refused,
+      create: key.create ? (input) => createFor(key, input) : refused }
+  }
+
+  const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[]) => {
+    const { database, me } = key
+    const { pool: target, schema } = await databases.connect(database, me.id)
+    const meta = new Meta(pool, database, me.id)
+    const { cat, table, oid, items, twins } = await transaction(target, async (tx) => {
+      await tx.query('set transaction read only')
+      const cat = await Catalog.load(tx, schema, meta, key.tables)
+      const table = cat.table(name)
+      const items = await readItems(tx, cat, table, action, input)
+      return { cat, table, oid: String(await tableOid(tx, cat, table.name)), items, twins: (await repeated(tx, cat, table, items)).size }
+    })
+    const link = rowLink(database)
+    if (!items.length) return { state: 'done', message: '內容已經是這樣，沒有要改的。', rows: [] }
+    const { id, state } = await memberKeys.reserve(key, oid, action, items)
+    const what = action === 'insert' ? '新增' : '修改'
+    // 先前送的已經寫入時，讓 AI 知道這次是重複的。
+    const again = twins ? `其中 ${twins} 筆和表裡原本就有的一樣，可能是重複送出，請告訴本人。` : ''
+    if (state === 'waiting') {
+      return { state, message: `還沒有寫入。這次要${what} ${items.length} 筆「${name}」，加上最近一小時的已經超過 ${FREE_ROWS} 筆，要請本人在 tabloom 打開 link 看過並確認。不需要再送一次。${again}`, link: linkTo(database, name, { ai: id }) }
+    }
+    try {
+      const { rows, skipped } = await perform(database, me, id, name, items, key.name)
+      const fields = table.fields.filter((f) => items.some((i) => f.name in i.values) || f.name === table.labelField)
+      return { state, message: `已經${what} ${rows.length} 筆。${skipped ? `另外 ${skipped} 筆剛好被別人改過，所以沒有動。` : ''}${again}本人可以在 tabloom 復原。`, link: link(name), rows: rows.map((r) => record(table, fields, r, link)) }
+    } catch (e) {
+      await memberKeys.forget(id)
+      throw await plain(e, target, cat, table, key, input)
+    }
+  }
+
+  /** 寫入時用本人看得到的全部結構，所以說明裡可能有金鑰沒選的表格，要換掉。 */
+  const plain = async (e: unknown, target: pg.Pool, cat: Catalog, table: Table, { database, me }: UsedKey, body: unknown) => {
+    const known = isPgError(e) && CONFLICTS.includes(e.code) ? await explainViolation(target, cat, table, e, 'UTC').catch(() => null) ?? explainError(e) : explainError(e)
+    if (!known) return e
+    const all = (await load({ params: { db: database }, me })).cat
+    return mentionsUnseen(known.message, cat, all, { params: { table: table.name }, me, body }) ? new UserError('和這把金鑰沒有開放的內容有關，所以不能這樣改。請本人在 tabloom 修改。', 409) : known
+  }
+
+  /** 寫入一次 AI 送來的內容，並留下怎麼復原。 */
+  const perform = async (db: string, me: Me, id: string, table: string, items: Item[], via: string) => {
+    const done = await writeLogged({ params: { db, table }, me }, (tx, cat, t, log) => writeItems(tx, cat, t, items, log), via)
+    // 已經寫入了，只差不能一次復原，所以不當作失敗。
+    await memberKeys.saveUndo(id, { database: db, user: me.id }, done.undo).catch((e: unknown) => console.error(e))
+    return done
+  }
+
+  const createFor = async (key: UsedKey, { name, fields }: TableInput) => {
+    const { database, me } = key
+    const { pool: target, schema } = await databases.connect(database, me.id)
+    const cat = await Catalog.load(target, schema, new Meta(pool, database, me.id), key.tables)
+    for (const f of fields) {
+      const links = f.kind === 'link' || f.kind === 'links'
+      if (links && !f.linkTable) throw new UserError(`「${f.name}」要寫 linkTable，說明連到哪一張表。`)
+      if (links) cat.table(f.linkTable!)
+    }
+    const id = await memberKeys.reserveTable(key)
+    try {
+      const made = await newTable({ params: { db: database }, me, body: { name, fields: fields.map(({ name, kind, options, linkTable }) => ({ name, kind: kind as EditableKind,
+        ...((kind === 'select' || kind === 'multi') && { options: options ?? [] }), ...((kind === 'link' || kind === 'links') && { linkTable }) })) } })
+      await memberKeys.created(key, id, String(await tableOid(target, cat, made.name)))
+      return { table: made.name, link: linkTo(database, made.name), message: `已經建立「${made.name}」。看得到這個資料庫的同事也會看到它，要刪除請本人在 tabloom 處理。` }
+    } catch (e) {
+      await memberKeys.forget(id)
+      const known = explainError(e)
+      if (!known) throw e
+      const all = (await load({ params: { db: database }, me })).cat
+      throw mentionsUnseen(known.message, cat, all, { params: {}, me, body: fields }) ? new UserError('不能這樣建立，請本人在 tabloom 處理。', 409) : known
+    }
+  }
+
+  app.get<{ Querystring: { can?: string } }>('/api/v1/openapi.json', { config: open, schema: { querystring: object({ can: { type: 'string', pattern: '^(write|create)(,(write|create))?$' } }) } },
+    async (req) => { const can = req.query.can?.split(',') ?? []; return openApi(url, { write: can.includes('write'), create: can.includes('create') }) })
+  app.get('/api/v1/tables', { config: open }, async (req, reply) => (await caller(req, reply)).read((r) => listTables(r)))
+  app.post<{ Body: TableInput }>('/api/v1/tables', { config: open, schema: { body: tableInput } }, async (req, reply) => (await caller(req, reply)).create(req.body))
+  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500, true) } },
+    async (req, reply) => (await caller(req, reply)).read((r) => queryTable(r, req.params.table, req.body)))
+  type RowsRequest = { Params: { table: string }; Body: { rows: RowInput[] } }
+  app.post<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('insert', true) } },
+    async (req, reply) => (await caller(req, reply)).save(req.params.table, 'insert', req.body.rows))
+  app.patch<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('update', true) } },
+    async (req, reply) => (await caller(req, reply)).save(req.params.table, 'update', req.body.rows))
+  app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
+    async (req, reply) => (await caller(req, reply)).read((r) => getRecord(r, req.params.table, req.params.id)))
+
+  app.post<{ Body: RpcBody }>('/mcp', async (req, reply) => {
+    const { status, body } = await mcp(req.body, req.headers, await caller(req, reply), (schema, input) => {
+      const validate = req.compileValidationSchema(schema)
+      return validate(input) ? null : (validate.errors ?? []).map((e) => `${e.instancePath || '內容'} ${e.message}`).join('；')
+    }, (e) => explainError(e) ?? (console.error(e), null))
+    return reply.code(status).send(body)
+  })
+  // 沒有工作階段，也不會主動通知，所以只接受 POST。
+  app.route({ method: ['GET', 'DELETE'], url: '/mcp', handler: async (_req, reply) => reply.code(405).header('allow', 'POST').send({ error: '這個網址給 AI 助理用 MCP 連線，請用 POST。' }) })
+
+  // ---- 個人金鑰：本人建立、確認與復原；都要登入，金鑰自己不能用 ----
+
+  type KeyRequest = { Params: DatabaseParams & { id: string } }
+  const settings = { name, tables: list(name, 1000), write: { type: 'boolean' }, create: { type: 'boolean' } }
+  const days = { type: 'integer', enum: KEY_DAYS }
+  /** 選的表格要是本人看得到的，要建表也要本人能建。 */
+  const chosen = async (req: DbRequest & { body: KeySettings }) => {
+    const { target, cat, access } = await load(req)
+    if (req.body.create && !await canCreate(target, cat, access)) throw new UserError('你不能建立新表，所以金鑰也不能。', 403)
+    const oids = new Map([...await tableNames(target, cat)].map(([oid, name]) => [name, oid]))
+    return [...new Set(req.body.tables)].map((name) => oids.get(cat.table(name).name)!)
+  }
+
+  app.get<Params>('/api/databases/:db/my-keys', async (req) => {
+    const { target, cat, access } = await load(req)
+    const names = await tableNames(target, cat)
+    return { keys: await memberKeys.list(req.params.db, req.me!.id, names), changes: (await memberKeys.changes(owner(req), names)).map(({ payload: _, ...c }) => c), canCreate: await canCreate(target, cat, access) }
+  })
+  app.post<Params & { Body: KeySettings & { days: number } }>('/api/databases/:db/my-keys', { schema: { body: object({ ...settings, days }, ['name', 'tables', 'write', 'create', 'days']) } },
+    async (req) => memberKeys.add(owner(req), req.body, await chosen(req), req.body.days))
+  app.put<KeyRequest & { Body: KeySettings }>('/api/databases/:db/my-keys/:id', { schema: { ...accountParams.schema, body: object(settings, ['name', 'tables', 'write', 'create']) } },
+    async (req) => { await memberKeys.change(owner(req), req.params.id, req.body, await chosen(req)); return {} })
+  app.post<KeyRequest & { Body: { days: number } }>('/api/databases/:db/my-keys/:id/token', { schema: { ...accountParams.schema, body: object({ days }, ['days']) } },
+    async (req) => { await load(req); return memberKeys.renew(owner(req), req.params.id, req.body.days) })
+  app.delete<KeyRequest>('/api/databases/:db/my-keys/:id', accountParams,
+    async (req) => { await load(req); await memberKeys.remove(req.params.db, req.me!.id, req.params.id); return {} })
+
+  app.get<Params>('/api/databases/:db/member-keys', async (req) => {
+    await databases.requireOwner(req.params.db, req.me!.id)
+    const { target, cat } = await load(req)
+    return memberKeys.list(req.params.db, null, await tableNames(target, cat))
+  })
+  app.delete<KeyRequest>('/api/databases/:db/member-keys/:id', accountParams, async (req) => {
+    await databases.requireOwner(req.params.db, req.me!.id)
+    await memberKeys.remove(req.params.db, null, req.params.id)
+    return {}
+  })
+
+  /** 只看得到、也只能處理自己的金鑰送來的。 */
+  const proposal = async (req: { params: unknown; me: Me | null }) => {
+    const { target, cat, access } = await load(req)
+    const { payload, ...change } = await memberKeys.one(owner(req), (req.params as { id: string }).id, await tableNames(target, cat))
+    if (change.table === null) throw new UserError('這張表已經刪除，或你看不到它了。', 404)
+    return { target, cat, access, change, table: cat.table(change.table), payload }
+  }
+  app.get<Params & { Querystring: { after?: string } }>('/api/databases/:db/ai-changes', { schema: { querystring: object({ after: { type: 'string', pattern: '^\\d{1,18}$' } }) } }, async (req): Promise<AiNews> => {
+    await databases.connect(req.params.db, req.me!.id)
+    const { active, waiting, latest } = await memberKeys.pulse(owner(req))
+    const after = BigInt(req.query.after ?? latest)
+    // 每個畫面都會定時來問，大多是沒有，就不必讀整個結構。
+    if (!waiting && BigInt(latest) <= after) return { active, latest, waiting: [], fresh: [] }
+    const { target, cat } = await load(req)
+    const all = (await memberKeys.changes(owner(req), await tableNames(target, cat))).map(({ payload: _, ...c }) => c).filter((c) => c.table)
+    return { active, latest, waiting: all.filter((c) => c.state === 'waiting'), fresh: all.filter((c) => c.state === 'done' && !c.confirmed && BigInt(c.id) > after && BigInt(c.id) <= BigInt(latest)) }
+  })
+  app.get<KeyRequest>('/api/databases/:db/ai-changes/:id', accountParams, async (req) => {
+    const { target, cat, change, table, payload } = await proposal(req)
+    if (change.state !== 'waiting' || !payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
+    return preview(target, cat, table, payload.items, change)
+  })
+  app.post<KeyRequest>('/api/databases/:db/ai-changes/:id/accept', accountParams, async (req) => {
+    const { cat, target, change, table, payload } = await proposal(req)
+    if (!payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
+    await memberKeys.move(owner(req), change.id, 'waiting', 'done')
+    try {
+      const { rows, skipped, undo, followed } = await perform(req.params.db, req.me!, change.id, table.name, payload.items, change.key)
+      return { done: rows.length, skipped, undo, ...(followed && { followed }) }
+    } catch (e) {
+      await memberKeys.putBack(owner(req), change.id, 'waiting', payload)
+      throw isPgError(e) && CONFLICTS.includes(e.code) ? await explainViolation(target, cat, table, e, String(req.headers['x-time-zone'] ?? 'UTC')).catch(() => null) ?? e : e
+    }
+  })
+  app.post<KeyRequest>('/api/databases/:db/ai-changes/:id/refuse', accountParams, async (req) => {
+    await load(req)
+    await memberKeys.move(owner(req), req.params.id, 'waiting', 'refused')
+    return {}
+  })
+  app.post<KeyRequest>('/api/databases/:db/ai-changes/:id/undo', accountParams, async (req) => {
+    const { target, cat, access, change, table, payload } = await proposal(req)
+    if (!payload || !('undo' in payload)) throw new UserError('這次的修改不能一次復原。', 409)
+    await memberKeys.move(owner(req), change.id, 'done', 'undone')
+    try {
+      await checkRemoval(req, target, access, table, payload.undo.remove ?? [])
+      const log: Entry[] = []
+      const { skipped } = await applyChange(target, trash, history, cat, table, payload.undo, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries))
+      return { skipped, ...await follow(req, cat, table, log, payload.undo.same) }
+    } catch (e) {
+      await memberKeys.putBack(owner(req), change.id, 'done', payload)
+      throw e
+    }
+  })
+
   // ---- 刪除與復原 ----
 
   const ids = list(name, MAX_CHANGES)
+  /** 刪除會動到他看不到的資料時擋下來。 */
+  const checkRemoval = async (req: DbRequest, target: pg.Pool, access: Access | null, table: Table, remove: string[]) => {
+    // 能完整復原的表格，連過來的資料他都看得到。
+    if (!access || !remove.length || !table.primaryKey || !table.can.delete || table.restorable) return
+    const { db } = req.params as DatabaseParams
+    const { pool: manager, schema, user } = await databases.manager(db)
+    const all = await Catalog.load(manager, schema, new Meta(pool, db, user))
+    if (await touchesUnseen(manager, target, all, all.table(table.name), remove)) {
+      throw new UserError(`還有你看不到的資料連到${remove.length > 1 ? '其中幾筆' : '這一筆'}，刪除會動到它們，所以不能刪除。請管理者處理。`, 409)
+    }
+  }
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' } }) } },
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name,
+      others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200) }) } },
     async (req) => {
       const { target, cat, access } = await load(req)
       const table = cat.table(req.params.table)
-      // 能完整復原的表格，連過來的資料他都看得到。
-      if (access && req.body.remove?.length && table.primaryKey && table.can.delete && !table.restorable) {
-        const { pool: manager, schema, user } = await databases.manager(req.params.db)
-        const all = await Catalog.load(manager, schema, new Meta(pool, req.params.db, user))
-        if (await touchesUnseen(manager, target, all, all.table(table.name), req.body.remove)) {
-          throw new UserError(`還有你看不到的資料連到${req.body.remove.length > 1 ? '其中幾筆' : '這一筆'}，刪除會動到它們，所以不能刪除。請管理者處理。`, 409)
-        }
-      }
+      await checkRemoval(req, target, access, table, req.body.remove ?? [])
       if (req.body.revive) await schemaOps.reviveOptions(cat, table, req.body.update?.map((u) => u.values) ?? [])
-      return applyChange(target, trash, history, cat, table, req.body, owner(req))
+      const log: Entry[] = [], others: Touched = []
+      const done = await applyChange(target, trash, history, cat, table, req.body, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries), others)
+      return { ...done, ...await followAll(req, cat, [{ table, log, same: req.body.same }, ...others]) }
     })
 
   app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
@@ -876,6 +1140,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       await useTimeZone(tx, req.body.timeZone)
       return paste(tx, cat, table, req.body, log)
     }))
+
+  app.post<{ Params: TableParams; Body: MergeRequest }>('/api/databases/:db/tables/:table/merge',
+    { schema: { body: object({ keep: name, remove: list(name, 20), values }, ['keep', 'remove', 'values']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      const table = cat.table(req.params.table)
+      const log: Entry[] = [], others: Touched = []
+      const done = await applyChange(target, trash, history, cat, table, await mergeChange(target, cat, table, req.body), owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries), others)
+      return { ...done, ...await followAll(req, cat, [{ table, log }, ...others]) }
+    })
 
   // ---- 貼上前的比對，不修改資料 ----
 
@@ -973,9 +1247,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Params: TableParams; Body: ImportRequest & ImportBody }>('/api/databases/:db/tables/:table/import',
     { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' }, skip: { type: 'array', maxItems: 1000, items: { type: 'integer', minimum: 0 } } }, ['fields', 'rows', 'check', 'timeZone']) } },
-    (req) => dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log) => {
+    (req) => dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log, check) => {
       await useTimeZone(tx, req.body.timeZone)
-      return done(await importRows(tx, cat, table, req.body, log))
+      const result = await importRows(tx, cat, table, req.body, log)
+      await check()
+      return done(result)
     })))
 
   app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
@@ -1123,7 +1399,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   app.put<{ Params: TableParams; Body: { marks: Mark[] } }>('/api/databases/:db/tables/:table/marks',
-    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
+    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -1131,7 +1407,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       for (const m of req.body.marks) {
         const f = cat.field(table, m.field)
         if (!OPS[f.kind].includes(m.op)) throw new UserError(`「${f.name}」不支援這種條件。`)
-        if (opNeedsValue(m.op) && !m.value) throw new UserError(`請填好「${f.name}」的條件。`)
+        if (m.than !== undefined && !comparable(table.fields, m).some((x) => x.name === m.than!.field)) throw new UserError(`「${f.name}」不能和「${m.than.field}」比。`)
+        if (!isComplete(m)) throw new UserError(`請填好「${f.name}」的條件。`)
       }
       await cat.meta.saveMarks(table.name, req.body.marks, (f) => table.fields.some((x) => x.name === f))
       return {}

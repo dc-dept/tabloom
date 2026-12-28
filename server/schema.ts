@@ -1,10 +1,11 @@
 import pg from 'pg'
-import { splitMulti, canLookUp, CONVERTIBLE, isBorrowed, rollupOps, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
+import { splitMulti, canLookUp, CONVERTIBLE, isBorrowed, rollupOps, ROLLUP_PERIODS, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { inJson, readTexts } from './convertible.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
+import { sameContent } from './follow.ts'
 import { checkUnlimited, limitPairing, limitsOn, renameLimitValues } from './limits.ts'
 import { sharePairing } from './roles.ts'
 import { columnNames } from './trash.ts'
@@ -83,9 +84,10 @@ export async function renameField(db: Db, cat: Catalog, table: Table, field: Fie
   for (const { table: source, field: shown } of lookupsOf(cat, table, field)) {
     await cat.meta.saveComputed(source.name, shown.name, { kind: 'lookup', options: { ...shown.lookup!, field: name } })
   }
-  for (const { table: owner, name: shown, options: { total, link } } of rollupsOf(cat, table, field)) {
+  for (const { table: owner, name: shown, options: { total, link, during } } of rollupsOf(cat, table, field)) {
     await cat.meta.saveComputed(owner, shown, { kind: 'rollup', options: {
-      table: table.name, link: link === field.name ? name : link, ...(total && { total: { ...total, field: total.field === field.name ? name : total.field } }) } })
+      table: table.name, link: link === field.name ? name : link, ...(total && { total: { ...total, field: total.field === field.name ? name : total.field } }),
+      ...(during && { during: { ...during, field: during.field === field.name ? name : during.field } }) } })
   }
 }
 
@@ -99,7 +101,9 @@ export function checkNoCells(cat: Catalog, table: Table, field?: Field) {
 
 /** 統計這張表（或其中一個欄位）的地方。 */
 export const rollupsOf = (cat: Catalog, table: Table, field?: Field) => cat.tables.flatMap((t) => t.fields.flatMap(({ name, rollup }) =>
-  (rollup?.table === table.name && (!field || rollup.link === field.name || rollup.total?.field === field.name) ? [{ table: t.name, name, options: rollup }] : [])))
+  (rollup?.table === table.name && (!field || rollup.link === field.name || rollup.total?.field === field.name || rollup.during?.field === field.name) ? [{ table: t.name, name, options: rollup }] : [])))
+
+const isTimeZone = (timeZone: string) => { try { new Intl.DateTimeFormat('sv', { timeZone }); return true } catch { return false } }
 
 /** was 是要修改的欄位；沒有就新增。 */
 export async function saveRollup(cat: Catalog, table: Table, was: Field | null, rawName: string, rollup: Rollup) {
@@ -108,6 +112,11 @@ export async function saveRollup(cat: Catalog, table: Table, was: Field | null, 
   const source = cat.table(rollup.table)
   if (!table.primaryKey || cat.field(source, rollup.link).linkTable !== table.name) throw new UserError(`「${source.name}」沒有用「${rollup.link}」連到這張表。`)
   if (rollup.total && !rollupOps(cat.field(source, rollup.total.field)).includes(rollup.total.op)) throw new UserError(`「${rollup.total.field}」不能這樣統計。`)
+  if (rollup.during) {
+    const { field: day, value, timeZone } = rollup.during
+    if (!['date', 'datetime'].includes(cat.field(source, day).kind) || isBorrowed(cat.field(source, day))) throw new UserError(`「${day}」不是日期，不能只算一段時間。`)
+    if (!ROLLUP_PERIODS.includes(value) || !isTimeZone(timeZone)) throw new UserError('看不懂要算哪一段時間。')
+  }
   if (was && !was.rollup) throw new UserError(`「${was.name}」不是統計的欄位。`)
   if (name !== was?.name) {
     checkFree(table, name)
@@ -421,14 +430,13 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
           ? `update ${ref} set ${col} = array(select case o ${cases} else o end from unnest(${col}) with ordinality as u(o, i) order by i) where ${col} && ${was}`
           : `update ${ref} set ${col} = case ${col} ${cases} else ${col} end where ${col} = any(${was})`,
           [...renames.flatMap((o) => [o.was, o.name.trim()]), renames.map((o) => o.was)])
-        await cat.meta.renameOptions(table.name, field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
-        // 寬表上那幾欄的顏色也用這些選項。
-        for (const c of cat.cellsIn(table.name)) if (c.cell.value === field.name) await cat.meta.renameOptions(c.table.name, c.field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
+        // 寬表上的那幾欄、連過來顯示的與帶出來的，用的也是這些選項。
+        for (const same of sameContent(cat, table, field.name)) await cat.meta.renameOptions(same.table.name, same.field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
         await cat.meta.renameCells((c) => {
           const o = c.table === table.name && c.by === field.name ? renames.find((o) => o.was === c.at) : undefined
           return o ? { ...c, at: o.name.trim() } : c
         })
-        await renameLimitValues(db, cat, table, field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
+        for (const same of sameContent(cat, table, field.name)) await renameLimitValues(db, cat, same.table, same.field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
       }
     }
     if (kind === 'multi' && field.kind !== 'multi') {

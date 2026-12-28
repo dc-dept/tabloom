@@ -643,7 +643,7 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
   const via = { table: '借用', link: '設備' }
   const save = (name: string, rollup: object, was?: string) => send('PUT', url('tables', '設備', 'rollups'), { name, was, rollup })
   const values = async (name: string) => (await query('設備')).rows.map((r) => r.values[name])
-  for (const [name, total, expected] of [['次數', undefined, ['2', '0']], ['總天數', { op: 'sum', field: '天數' }, ['7', null]], ['平均', { op: 'avg', field: '天數' }, ['3.5', null]], ['最近', { op: 'max', field: '借出' }, ['2026-02-01', null]]] as const) {
+  for (const [name, total, expected] of [['次數', undefined, ['2', '0']], ['總天數', { op: 'sum', field: '天數' }, ['7', '0']], ['平均', { op: 'avg', field: '天數' }, ['3.5', null]], ['最近', { op: 'max', field: '借出' }, ['2026-02-01', null]]] as const) {
     expect((await save(name, { ...via, ...(total && { total }) })).status).toBe(200)
     expect(await values(name)).toEqual(expected)
   }
@@ -653,7 +653,7 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
   expect(names(await query('設備', { filters: [{ field: '次數', op: 'gt', value: '0' }], sorts: [{ field: '最近', desc: true }] }))).toEqual(['筆電'])
   const sorted = async (field: string, desc: boolean, more = {}) => names(await query('設備', { sorts: [{ field, desc }], ...more }))
   expect([await sorted('次數', false), await sorted('次數', true), await sorted('總天數', false), await sorted('次數', false, { limit: 1, offset: 1 })])
-    .toEqual([['投影機', '筆電'], ['筆電', '投影機'], ['筆電', '投影機'], ['筆電']])
+    .toEqual([['投影機', '筆電'], ['筆電', '投影機'], ['投影機', '筆電'], ['筆電']])
   expect((await query('設備', { totals: { 次數: 'sum' } })).totals).toEqual({ 次數: '2' })
   await change('借用', { update: [{ id: a.id!, values: { 設備: tv.id! } }] })
   expect(await values('次數')).toEqual(['1', '1'])
@@ -1486,6 +1486,37 @@ test('刪除後可以復原，連結也一起恢復，改名與刪欄位都不�
   expect((await send('POST', url('tables', '顧客', 'changes'), { restore: [trash] })).status).toBe(404)
 })
 
+test('合併重複的：單筆、多筆與同一張表的連結都歸過去，不能重複的內容能接手，復原與重做都完整', async () => {
+  await table('廠商', { name: '統編', kind: 'text' })
+  await ok('POST', url('tables', '廠商', 'fields'), { name: '母公司', kind: 'link', linkTable: '廠商' })
+  await ok('POST', url('tables', '廠商', 'rules'), { kind: 'unique', fields: ['統編'] })
+  await table('採購', { name: '廠商', kind: 'link', linkTable: '廠商' }, { name: '比價', kind: 'links', linkTable: '廠商' })
+  const [a, b, c] = [await add('廠商', { 名稱: '大同', 統編: '1' }), await add('廠商', { 名稱: '大同公司', 統編: '2' }), await add('廠商', { 名稱: '永昌', 統編: '3' })]
+  await ok('POST', url('tables', '廠商', 'changes'), { update: [{ id: c.id, values: { 母公司: b.id } }] })
+  await add('採購', { 名稱: 'P1', 廠商: a.id })
+  await add('採購', { 名稱: 'P2', 廠商: b.id, 比價: [a, b, c].map((r) => r.id).join('\n') })
+  const state = async () => [await query('廠商'), await query('採購')].map((p) => p.rows.map((r) => r.values))
+  const before = await state()
+
+  const { undo } = await ok<ChangeResult>('POST', url('tables', '廠商', 'merge'), { keep: a.id, remove: [b.id], values: { 名稱: '大同公司', 統編: '2' } })
+  const after = await state()
+  expect(after).toEqual([
+    [{ id: a.id, 名稱: '大同公司', 統編: '2', 母公司: null }, { id: c.id, 名稱: '永昌', 統編: '3', 母公司: a.id }],
+    [{ id: '1', 名稱: 'P1', 廠商: a.id, 比價: null }, { id: '2', 名稱: 'P2', 廠商: a.id, 比價: `${a.id}\n${c.id}` }],
+  ])
+  // 每一筆被改到的都留下紀錄，看得出是誰改的。
+  expect((await ok<unknown[]>('GET', url('tables', '採購', 'rows', '2', 'history'))).length).toBeGreaterThan(1)
+  const redo = await ok<ChangeResult>('POST', url('tables', '廠商', 'changes'), undo!)
+  expect(await state()).toEqual(before)
+  await ok('POST', url('tables', '廠商', 'changes'), redo.undo!)
+  expect(await state()).toEqual(after)
+
+  for (const body of [{ keep: a.id, remove: [a.id], values: {} }, { keep: a.id, remove: [], values: {} }, { keep: a.id, remove: ['999'], values: {} }]) expect((await send('POST', url('tables', '廠商', 'merge'), body)).status).toBeGreaterThanOrEqual(400)
+  // 內容不合規則時，一筆都不會動。
+  expect((await send('POST', url('tables', '廠商', 'merge'), { keep: a.id, remove: [c.id], values: { 統編: '3', 母公司: '999' } })).status).toBe(409)
+  expect(await state()).toEqual(after)
+})
+
 test('會連帶刪除其他資料的表格標示為無法復原；刪除失敗不留下紀錄', async () => {
   await pool.query(`create table ${SCHEMA}.a (id int primary key, v text); create table ${SCHEMA}.b (id int primary key, a int references ${SCHEMA}.a on delete cascade);
     create table ${SCHEMA}.c (id int primary key, v text); create table ${SCHEMA}.d (id int primary key, c int references ${SCHEMA}.c);
@@ -1555,6 +1586,39 @@ test('貼上：覆蓋既有資料、多的新增，不符合類型的格子保�
     { 名稱: 'A2', 金額: '5', 客戶: c.id, 完成: true }, { 名稱: 'B', 金額: '1200', 客戶: null, 完成: false }])
   await change('t', result.undo)
   expect((await query('t')).rows.map((r) => r.values)).toEqual([a.values])
+})
+
+test('統計欄位只算今年的；一筆都沒有是 0；日期欄位改名、刪除都跟著', async () => {
+  await table('廠商')
+  await table('採購', { name: '廠商', kind: 'link', linkTable: '廠商' }, { name: '日期', kind: 'date' }, { name: '時間', kind: 'datetime' }, { name: '金額', kind: 'number' })
+  const [a, b] = [await add('廠商', { 名稱: '甲' }), await add('廠商', { 名稱: '乙' })]
+  const year = Number(new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short' }).format(new Date()).slice(0, 4))
+  await add('採購', { 廠商: a.id, 日期: `${year}-01-01`, 時間: `${year}-01-01T00:30:00+08:00`, 金額: 100 })
+  await add('採購', { 廠商: a.id, 日期: `${year - 1}-12-31`, 時間: `${year - 1}-12-31T23:30:00+08:00`, 金額: 50 })
+  const put = (name: string, during?: object, total = true) => send('PUT', url('tables', '廠商', 'rollups'), { name, rollup: { table: '採購', link: '廠商', ...(total && { total: { op: 'sum', field: '金額' } }), ...(during && { during }) } })
+  for (const [name, during, total] of [['全部', undefined, true], ['今年', { field: '日期', value: '今年', timeZone: TZ }, true], ['去年筆數', { field: '時間', value: '去年', timeZone: 'Asia/Taipei' }, false]] as const) expect((await put(name, during, total)).body.error).toBeUndefined()
+  expect((await put('壞', { field: '金額', value: '今年', timeZone: TZ })).body.error).toContain('不是日期')
+  for (const bad of [{ value: '永遠', timeZone: TZ }, { value: '今年', timeZone: "x'; drop" }]) expect((await put('壞', { field: '日期', ...bad })).body.error).toContain('看不懂')
+  const seen = async (sorts: object[] = []) => (await query('廠商', { sorts })).rows.map((r) => [r.values['名稱'], r.values['全部'], r.values['今年'], r.values['去年筆數']])
+  expect(await seen()).toEqual([['甲', '150', '100', '1'], ['乙', '0', '0', '0']])
+  expect((await seen([{ field: '今年', desc: false }]))[0]![0]).toBe('乙')
+  expect(names(await query('廠商', { filters: [{ field: '今年', op: 'is', value: '0' }] }))).toEqual(['乙'])
+  expect(b.id).toBeTruthy()
+  await ok('PATCH', url('tables', '採購', 'fields', '日期'), { name: '採購日' })
+  expect((await meta('廠商')).fields.find((f) => f.name === '今年')?.rollup?.during?.field).toBe('採購日')
+  await ok('DELETE', url('tables', '採購', 'fields', '採購日'))
+  expect((await meta('廠商')).fields.map((f) => f.name)).not.toContain('今年')
+})
+
+test('會讓合計出錯的數字與打錯的年份不收，並說明怎麼填；百分比貼上和打字一樣', async () => {
+  await table('t', { name: '金額', kind: 'number' }, { name: '日', kind: 'date' })
+  const a = await add('t', { 名稱: 'A', 金額: 5 })
+  const put = (values: object) => send('POST', url('tables', 't', 'changes'), { update: [{ id: a.id, values }] })
+  for (const value of ['NaN', 'Infinity', '很多']) expect((await put({ 金額: value })).body.error).toContain('「金額」要填數字，例如 1200')
+  for (const value of ['20255/3/1', '99999-01-01', 'infinity']) expect((await put({ 日: value })).body.error).toContain('「日」要填日期，例如 2025/3/1')
+  const pasted = await ok('POST', url('tables', 't', 'paste'), { fields: ['名稱', '金額', '日'], ids: [], timeZone: TZ, rows: [['B', 'NaN', '20255/3/1'], ['C', 'Infinity', '2025/3/1'], ['D', '50%', '']] })
+  expect(pasted.rejected).toBe(2)
+  expect((await query('t')).rows.map((r) => [r.values['金額'], r.values['日']])).toEqual([['5', null], [null, null], [null, '2025-03-01'], ['0.5', null]])
 })
 
 test('建立表格時一起建立欄位；有一個欄位不對就整張不建立', async () => {

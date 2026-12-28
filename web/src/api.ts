@@ -1,8 +1,9 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, AccessKey, Advice, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, Proposal, Pin, ShelfItem, FindResult, Narrowing, News, Suspect,
+  Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
+import { Unreachable } from './unsaved.ts'
 import type { UsageReport } from '../../shared/usage.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -10,11 +11,17 @@ export const SIGNED_OUT = 'tabloom:signed-out'
 
 /** 資料改變後發出，讓提醒重新計算。 */
 export const CHANGED = 'tabloom:changed'
+/** 存好的條件跟著改了名稱，要重新讀取。 */
+export const FOLLOWED = 'tabloom:followed'
 /** 還沒存完的修改。存檔途中就換到別張表時，那張表要等存完再查一次。 */
 export const saving = new Set<Promise<unknown>>()
 const changed = <T>(done: Promise<T>) => {
   saving.add(done)
-  return done.finally(() => saving.delete(done)).then((r) => { dispatchEvent(new Event(CHANGED)); return r })
+  return done.finally(() => saving.delete(done)).then((r) => {
+    dispatchEvent(new Event(CHANGED))
+    if ((r as { followed?: boolean } | null)?.followed) dispatchEvent(new Event(FOLLOWED))
+    return r
+  })
 }
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -29,14 +36,15 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     })
   } catch (e) {
     if (signal?.aborted) throw e
-    throw new Error('連不上伺服器，請確認 tabloom 還在執行。')
+    throw new Unreachable()
   }
   if (res.ok && res.headers.get('content-type')?.startsWith('text/csv')) return await res.blob() as T
   const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
   signal?.throwIfAborted()
-  if (!res.ok || data === undefined) throw new Error(data?.error ?? '連不上伺服器，請確認 tabloom 還在執行。')
+  // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。
+  if (!res.ok || data === undefined) throw data?.error ? new Error(data.error) : new Unreachable()
   return data as T
 }
 
@@ -107,6 +115,14 @@ export const account = {
   setKeyTables: (id: string, key: string, tables: string[]) => request('PUT', path('databases', id, 'keys', key), { tables }),
   renewKey: (id: string, key: string) => request<{ token: string }>('POST', path('databases', id, 'keys', key, 'token'), {}),
   removeKey: (id: string, key: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'keys', key)),
+  myKeys: (id: string) => request<{ keys: MemberKey[]; changes: KeyChange[]; canCreate: boolean }>('GET', path('databases', id, 'my-keys')),
+  addMyKey: (id: string, key: KeySettings, days: number) => changed(request<{ token: string }>('POST', path('databases', id, 'my-keys'), { ...key, days })),
+  changeMyKey: (id: string, key: string, to: KeySettings) => request('PUT', path('databases', id, 'my-keys', key), to),
+  renewMyKey: (id: string, key: string, days: number) => request<{ token: string }>('POST', path('databases', id, 'my-keys', key, 'token'), { days }),
+  removeMyKey: (id: string, key: string) => changed(request('DELETE', path('databases', id, 'my-keys', key))),
+  undoAiChange: (id: string, change: string) => changed(request<{ skipped: number }>('POST', path('databases', id, 'ai-changes', change, 'undo'))),
+  memberKeys: (id: string) => request<MemberKey[]>('GET', path('databases', id, 'member-keys')),
+  removeMemberKey: (id: string, key: string) => request('DELETE', path('databases', id, 'member-keys', key)),
   removeMember: (id: string, user: string) =>
     request<{ leftover: string[] }>('DELETE', path('databases', id, 'members', user)).then((r) => r.leftover),
 }
@@ -155,6 +171,7 @@ export const databaseApi = (db: string) => {
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
     insert: (table: string, values: Values) => changed(request<Row>('POST', at('tables', table, 'rows'), { values })),
+    mergeRows: (table: string, data: { keep: string; remove: string[]; values: Record<string, CellValue> }) => changed(request<ChangeResult>('POST', at('tables', table, 'merge'), data)),
     change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),
     paste: (table: string, fields: string[], ids: string[], rows: string[][]) =>
       changed(request<PasteResult>('POST', at('tables', table, 'paste'), { fields, ids, rows, timeZone: clock().timeZone })),
@@ -183,6 +200,11 @@ export const databaseApi = (db: string) => {
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
     removeCheck: (table: string) => request<object>('DELETE', at('tables', table, 'check')),
+    /** AI 送來、等本人確認的修改。 */
+    aiChanges: (after?: string) => request<AiNews>('GET', `${at('ai-changes')}${after ? `?after=${after}` : ''}`),
+    aiChange: (id: string) => request<KeyPreview>('GET', at('ai-changes', id)),
+    acceptAiChange: (id: string) => changed(request<{ done: number; skipped: number; undo: Change }>('POST', at('ai-changes', id, 'accept'))),
+    refuseAiChange: (id: string) => changed(request('POST', at('ai-changes', id, 'refuse'))),
     suspects: (table: string) => request<Suspect[]>('POST', at('tables', table, 'suspects')),
     pins: () => request<Pin[]>('GET', at('pins')),
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),

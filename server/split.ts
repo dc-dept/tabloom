@@ -198,7 +198,8 @@ export async function suggestSplits(db: Db, cat: Catalog, only = cat.tables): Pr
       rowMode: 'array',
     })
     const best = findSplit(fields, rows)
-    if (!best) continue
+    // 只有日期跟著一樣，多半是同一天處理的（例如上次點檢），不是重複登記。
+    if (!best || best.fields.every((n) => cat.field(table, n).kind === 'date')) continue
     const { rows: [most] } = await db.query<{ example: string; count: number }>(
       `select min(btrim(${quote(best.by)}::text) collate "C") as example, count(*)::int as count from ${cat.ref(table)} where ${filled(cat.field(table, best.by))} group by ${keyOf(cat.field(table, best.by))} order by 2 desc, 1 limit 1`)
     found.push({ table: table.name, ...best, ...most! })
