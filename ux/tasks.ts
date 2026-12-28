@@ -687,6 +687,19 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '每月各地點花費',
+    goal: '主管要一張表：每個月、每個地點各花了多少維修「費用」，還要有合計，就像 Excel 的樞紐分析表。用「維修紀錄」做出來，存好讓大家之後都能看，最後回答：8 月的「倉庫」花了多少？',
+    limit: 7,
+    before: addRepairs,
+    async check(db, { answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'chart' and table_name = '維修紀錄' order by id desc limit 1`)
+      const { rows: [r] } = await db.query<{ n: string }>(`select coalesce(sum("費用"), 0)::text as n from public."維修紀錄" where "地點" = '倉庫' and extract(month from "報修日") = 8`)
+      const c = v?.config, chart = c?.chart
+      return unless(chart?.shape === 'table' && chart.total?.field === '費用' && chart.total.op === 'sum' && [c!.by, chart.split].toSorted().join() === ['地點', '報修日'].toSorted().join(), `存下的是 ${JSON.stringify(c)}`)
+        ?? unless(answer.replaceAll(',', '').includes(String(Number(r!.n))), `應該是 ${r!.n}`)
+    },
+  },
+  {
     id: '圖上找原因',
     goal: '你只是來查資料的。想知道「維修紀錄」裡哪個「地點」報修最多次，以及那個地點還在「待處理」的有哪幾筆。用圖表看，回答地點和那幾筆的項目名稱。',
     as: 'view',

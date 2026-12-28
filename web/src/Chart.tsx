@@ -6,14 +6,17 @@ import { useApi } from './api.ts'
 import { display, groupText, noStars, optionHue, rowTitle, totalLabel } from './format.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
+import { copyToClipboard } from './ui.tsx'
 
-const SHAPES: [ChartShape, string][] = [['bar', '橫條'], ['column', '直條'], ['line', '折線'], ['pie', '圓餅']]
+const SHAPES: [ChartShape, string][] = [['bar', '橫條'], ['column', '直條'], ['line', '折線'], ['pie', '圓餅'], ['table', '交叉表']]
 const EVERY: [Every, string][] = [['day', '每天'], ['week', '每週'], ['month', '每月'], ['year', '每年']]
 /** 一次先畫幾條；再多要捲很久才看得完。 */
 const FIRST = 20
 /** 顏色分得清楚的上限，其他的合成「其他」。 */
 const MAX_SERIES = 7
 const MAX_SLICES = 6
+/** 交叉表一次最多幾欄。 */
+const MAX_COLUMNS = 24
 const STEP = 50
 
 const isDated = (f: Field) => f.kind === 'date' || f.kind === 'datetime'
@@ -59,24 +62,26 @@ function everyKey(from: string, to: string, every: Every): string[] {
 }
 
 /** 把伺服器給的結果整理成要畫的樣子。 */
-function arrange(data: ChartData, by: Field, split: Field | undefined, { total, every = 'day' }: ChartConfig): { series: Series[]; slots: Slot[] } {
+function arrange(data: ChartData, by: Field, split: Field | undefined, { shape, total, every = 'day' }: ChartConfig): { series: Series[]; slots: Slot[] } {
+  const most = shape === 'table' ? MAX_COLUMNS : MAX_SERIES, adds = !total || total.op === 'sum'
   const amount = (c: ChartData['cells'][number]) => (total ? (c.value === null ? null : Number(c.value)) : c.count)
   const sums = data.splits.map((_, i) => data.cells.filter((c) => c.split === i).reduce((n, c) => n + Math.abs(amount(c) ?? 0), 0))
-  const kept = data.splits.map((_, i) => i).toSorted((a, b) => sums[b]! - sums[a]!).slice(0, data.splits.length > MAX_SERIES + 1 ? MAX_SERIES : undefined).toSorted((a, b) => a - b)
+  const kept = data.splits.map((_, i) => i).toSorted((a, b) => sums[b]! - sums[a]!).slice(0, data.splits.length > most + 1 ? most : undefined).toSorted((a, b) => a - b)
   const nameOf = (f: Field, { key, label }: ChartKey) => (isDated(f) && key !== null ? everyText(key, every, by) : groupText(f, key, label))
   const series: Series[] = !split ? [{ name: '', hue: undefined }] : kept.map((i, n) => ({ name: nameOf(split, data.splits[i]!), key: data.splits[i]!.key, hue: hueOf(split, data.splits[i]!.key, n) }))
   // 顏色重複時就分不出來，改成依序上色。
   if (new Set(series.map((s) => s.hue)).size < series.length) series.forEach((s, i) => { if (s.key !== null) s.hue = i })
-  const others = split && kept.length < data.splits.length
+  // 平均不能再加起來，所以不合成「其他」。
+  const others = split && adds && kept.length < data.splits.length
   if (others) series.push({ name: '其他', hue: undefined })
   const place = new Map(kept.map((i, n) => [i, n]))
-  const empty = !total || total.op === 'sum' ? 0 : null
+  const empty = adds ? 0 : null
   const slot = (k: ChartKey): Slot => ({ name: nameOf(by, k), key: k.key, values: series.map(() => empty), total: empty, counts: 0 })
   const slots = data.keys.map(slot)
   for (const c of data.cells) {
-    const s = slots[c.key]!, at = place.get(c.split) ?? series.length - 1, v = amount(c)
+    const s = slots[c.key]!, at = place.get(c.split) ?? (others ? series.length - 1 : undefined), v = amount(c)
     s.counts += c.count
-    if (v === null) continue
+    if (v === null || at === undefined) continue
     s.values[at] = (s.values[at] ?? 0) + v
     s.total = (s.total ?? 0) + v
   }
@@ -98,7 +103,9 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const every = saved.every ?? 'month'
   // 平均、最小與最大不能一段一段疊起來。
   const stackable = !saved.total || saved.total.op === 'sum'
-  const chart: ChartConfig = { shape: saved.shape, total: saved.total, ...(split && stackable && saved.shape !== 'pie' && { split: split.name }), ...(dated && { every }) }
+  const chart: ChartConfig = { shape: saved.shape, total: saved.total, ...(split && (stackable && saved.shape !== 'pie' || saved.shape === 'table') && { split: split.name }), ...(dated && { every }) }
+  /** 交叉表橫的可以列什麼，類別少的排前面。 */
+  const crossable = table.fields.filter((f) => f !== by && ['select', 'person', 'link', 'checkbox'].includes(f.kind))
   const set = (patch: Partial<ChartConfig>) => onConfig({ chart: { ...saved, ...patch } })
   const [data, setData] = useState<{ key: string; by: Field; data: ChartData } | null>(null)
   const [error, setError] = useState('')
@@ -106,7 +113,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const [numbers, setNumbers] = useState(false)
   const [picked, setPicked] = useState<{ name: string; picks: ChartPick[] } | null>(null)
   const { match, filters } = query.config
-  const { shape: _, ...asked } = chart
+  const { shape: _, flip: __, ...asked } = chart
   const key = JSON.stringify({ condition: { match, filters }, search: query.search, by: by.name, chart: asked })
   useEffect(() => {
     const abort = new AbortController()
@@ -121,7 +128,8 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
 
   const measured = saved.total && table.fields.find((f) => f.name === saved.total!.field)
   const text = (n: number | null) => (n === null ? '－' : measured ? numberText(String(Number(n.toFixed(6))), noStars(measured.look)) : `${groupDigits(String(n))} 筆`)
-  const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的「${measured.name}」${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，依「${chart.split}」分段` : ''}`
+  const cross = chart.shape === 'table'
+  const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的「${measured.name}」${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，${cross ? `${saved.flip ? '直' : '橫'}的是每個` : '依'}「${chart.split}」${cross ? '' : '分段'}` : ''}`
   // 資料還沒回來之前，不要用新的設定畫舊的資料。
   const current = data?.key === key ? data.data : null
   const { series, slots } = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
@@ -134,8 +142,8 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const plot = { series, slots: shown, text, onPick: pick, picked: picked?.picks[0]?.key, hasPick: !!picked }
   const box = useRef<HTMLDivElement>(null)
 
-  const drawing = current && (chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />)
-  const legend = series.length > 1 && <div className="legend" aria-label="顏色的意思">{series.map((s) => <span key={s.name}><span className="dot" data-hue={s.hue} /> {s.name}</span>)}</div>
+  const drawing = current && (cross ? <Cross {...plot} by={by.name} split={chart.split} flip={saved.flip} adds={stackable} part={picked?.picks[1]} measure={measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'} /> : chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />)
+  const legend = !cross && series.length > 1 && <div className="legend" aria-label="顏色的意思">{series.map((s) => <span key={s.name}><span className="dot" data-hue={s.hue} /> {s.name}</span>)}</div>
   if (props.onSmall) {
     return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <p className="hint">沒有符合的資料。</p> : (
       <div className="chart">
@@ -151,20 +159,21 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
       <div className="chart-page">
         <div className="chart-tools">
           <span className="shapes" role="group" aria-label="圖的種類">
-            {SHAPES.map(([k, label]) => <button key={k} aria-pressed={chart.shape === k} onClick={() => set({ shape: k })}>{label}</button>)}
+            {SHAPES.map(([k, label]) => <button key={k} aria-pressed={chart.shape === k} onClick={() => set({ shape: k, ...(k === 'table' && !split && { split: crossable[0]?.name }) })}>{label}</button>)}
           </span>
           <label>算什麼
             <MeasureSelect table={table} value={saved.total} onChange={(total) => set({ total })} />
           </label>
           {dated && <label>多久一格<select value={every} onChange={(e) => set({ every: e.target.value as Every })}>{EVERY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>}
-          {chart.shape !== 'pie' && stackable && (
-            <label>再細分
+          {chart.shape !== 'pie' && (stackable || cross) && (
+            <label>{cross ? '橫的列什麼' : '再細分'}
               <select value={split?.name ?? ''} onChange={(e) => set({ split: e.target.value || undefined })}>
-                <option value="">不細分</option>
+                <option value="">{cross ? '不列' : '不細分'}</option>
                 {table.fields.filter((f) => f !== by && canGroup(f.kind) && !f.primaryKey && !['number', 'date'].includes(f.kind)).map((f) => <option key={f.name}>{f.name}</option>)}
               </select>
             </label>
           )}
+          {cross && chart.split && <button onClick={() => set({ flip: !saved.flip || undefined })}>直的橫的對調</button>}
         </div>
         {error && <p className="error" role="alert">{error}</p>}
         {current && (current.total === 0 ? <p className="hint">沒有符合的資料，畫不出圖。</p> : (
@@ -175,13 +184,14 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
               {drawing}
             </div>
             {shown.length < slots.length && <p><button className="link" onClick={() => setAll(true)}>再顯示 {slots.length - shown.length} 組</button></p>}
+            {cross && !stackable && current.splits.length > series.length && chart.split && <p className="notice warn">「{chart.split}」有 {current.splits.length} 種，只列出 {series.length} 種。用篩選縮小範圍。</p>}
             {current.groups > current.keys.length && <p className="notice warn">共有 {current.groups.toLocaleString()} 組，只畫出{dated ? '最近的' : '前面'} {current.keys.length} 組。用篩選縮小範圍，或換一個欄位分類。</p>}
             <div className="chart-tools">
-              <span className="hint">共 {current.total.toLocaleString()} 筆。按一下圖上的某一塊，看是哪些資料。</span>
-              <button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
-              <button className="link" onClick={() => { void savePicture(box.current!, title, `${table.name} - ${title}`) }}>下載圖片</button>
+              <span className="hint">共 {current.total.toLocaleString()} 筆。{cross ? '按一下數字' : '按一下圖上的某一塊'}，看是哪些資料。</span>
+              {cross ? <CopyTable box={box} /> : <><button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
+              <button className="link" onClick={() => { void savePicture(box.current!, title, `${table.name} - ${title}`) }}>下載圖片</button></>}
             </div>
-            {numbers && (
+            {numbers && !cross && (
               <table className="numbers">
                 <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
                 <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{text(s.total)}</td></tr>)}</tbody>
@@ -416,6 +426,57 @@ function Pie({ slots, text, onPick, picked, hasPick, whole }: PlotProps & { whol
       ))}</ul>
     </div>
   )
+}
+
+/** 交叉表，和試算表的樞紐分析一樣：直的一種分類、橫的一種分類，數字越大底色越深。 */
+function Cross({ slots, series, text, onPick, picked, hasPick, part, by, split, flip, adds, measure }: PlotProps & { by: string; split?: string; flip?: boolean; /** 能不能加出合計；平均不行。 */ adds: boolean; /** 選的是哪一欄；選合計時沒有。 */ part?: ChartPick; measure: string }) {
+  const high = Math.max(0, ...slots.flatMap((s) => s.values.map((v) => v ?? 0)))
+  const many = series.length > 1 || !!split
+  const cell = (slot: Slot, i: number) => {
+    const v = slot.values[i]!
+    return (
+      <td key={`${slot.key} ${i}`} data-picked={hasPick && picked === slot.key && (!many || part?.key === series[i]!.key && !!part) || undefined} style={many && high > 0 && v && v > 0 ? { background: `color-mix(in srgb, var(--accent) ${Math.round(4 + (v / high) * 26)}%, transparent)` } : undefined}>
+        {v === null || v === 0 ? <span className="hint">{adds ? '0' : '－'}</span> : <button disabled={series[i]!.key === undefined && many} onClick={() => onPick(slot, many ? series[i] : undefined)}>{bare(text(v))}</button>}
+      </td>
+    )
+  }
+  const sum = (list: (number | null)[]) => list.reduce<number>((n, v) => n + (v ?? 0), 0)
+  const bare = (s: string) => s.replace(/ 筆$/, '')
+  const whole = bare(text(sum(slots.map((s) => s.total))))
+  const total = (s: Slot) => <td key={`${s.key} total`} className="sum" data-picked={hasPick && picked === s.key && !part || undefined}><button onClick={() => onPick(s)}>{bare(text(s.total))}</button></td>
+  return (
+    <div className="cross-box">
+      <table className="cross">
+        {flip && many ? (
+          <>
+            <thead><tr><th>{split} ＼ {by}</th>{slots.map((s) => <th key={s.key}>{s.name}</th>)}{adds && <th>合計</th>}</tr></thead>
+            <tbody>
+              {series.map((c, i) => <tr key={c.name}><th scope="row">{c.name}</th>{slots.map((s) => cell(s, i))}{adds && <td className="sum">{bare(text(sum(slots.map((s) => s.values[i]!))))}</td>}</tr>)}
+              {adds && <tr className="sum"><th scope="row">合計</th>{slots.map(total)}<td>{whole}</td></tr>}
+            </tbody>
+          </>
+        ) : (
+          <>
+            <thead><tr><th>{by}{many && ` ＼ ${split}`}</th>{series.map((c) => <th key={c.name}>{many ? c.name : measure}</th>)}{adds && many && <th>合計</th>}</tr></thead>
+            <tbody>
+              {slots.map((s) => <tr key={s.key}><th scope="row">{s.name}</th>{series.map((_, i) => cell(s, i))}{adds && many && total(s)}</tr>)}
+              {adds && <tr className="sum"><th scope="row">合計</th>{many && series.map((c, i) => <td key={c.name}>{bare(text(sum(slots.map((s) => s.values[i]!))))}</td>)}<td>{whole}</td></tr>}
+            </tbody>
+          </>
+        )}
+      </table>
+    </div>
+  )
+}
+
+/** 複製後可以直接貼進試算表。 */
+function CopyTable({ box }: { box: React.RefObject<HTMLDivElement | null> }) {
+  const [done, setDone] = useState(false)
+  return <button className="link" onClick={() => {
+    const rows = [...box.current!.querySelectorAll('.cross tr')].map((tr) => [...tr.children].map((c) => c.textContent!.trim()).join('\t'))
+    setDone(copyToClipboard(rows.join('\n')))
+    setTimeout(() => setDone(false), 3000)
+  }}>{done ? '已複製，可以貼進 Excel' : '複製這張表'}</button>
 }
 
 /** 圖上某一塊的資料。 */

@@ -46,10 +46,12 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   const numbers = tiles.filter(isNumber), blocks = tiles.filter((x) => !isNumber(x))
   // 兩張圖並排；旁邊沒有東西的，沒特別設定就放大成整排，不留空白。
   const wide = new Set<number>()
+  // 清單與交叉表欄位多，預設就是整排。
+  const whole = ({ tile, view }: (typeof tiles)[number]) => tile.list || (tile.wide ?? view?.config.chart?.shape === 'table')
   for (let n = 0, half = false; n < blocks.length; n++) {
-    const { tile, i } = blocks[n]!, next = blocks[n + 1]?.tile
-    if (half && !tile.list && !tile.wide) half = false
-    else if (tile.list || tile.wide || tile.wide === undefined && (!next || next.list || next.wide)) { wide.add(i); half = false }
+    const { tile, i } = blocks[n]!, next = blocks[n + 1]
+    if (half && !whole(blocks[n]!)) half = false
+    else if (whole(blocks[n]!) || tile.wide === undefined && (!next || whole(next))) { wide.add(i); half = false }
     else half = true
   }
   // 剛放進來的捲到看得到的地方，並標出來。

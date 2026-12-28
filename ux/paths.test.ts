@@ -291,6 +291,14 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.locator('.tile-list th').allTextContents()).toEqual(['項目', '地點', '報修日'])
     await p.page.getByText('大家看到的都是這樣').waitFor()
   },
+  async 每月各地點花費(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('圖表', { exact: true }))
+    await p.click('每月各地點費用（交叉表）'); await p.click('建立圖表')
+    const head = p.page.locator('.cross thead th'), row = p.page.locator('.cross tbody tr').filter({ hasText: '2026/08' })
+    await row.waitFor()
+    p.answer = await row.locator('td').nth((await head.allTextContents()).indexOf('倉庫') - 1).innerText()
+  },
   async 報告設預算(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('維修月報')

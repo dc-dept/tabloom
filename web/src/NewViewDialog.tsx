@@ -41,14 +41,17 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
   const now = [config.filters.length && `篩選（${[...new Set(config.filters.map((f) => f.field))].join('、')}）`, config.sorts.length && '排序', config.hidden.length && '隱藏的欄位'].filter(Boolean)
   const { starter } = layout
   const [total, setTotal] = useState<ChartConfig['total']>(dated ? sum : undefined)
+  const [split, setSplit] = useState('')
   const byField = table.fields.find((f) => f.name === by)
-  const chart = kind === 'chart' && byField && { ...defaultChart(byField), ...(total && { total }) }
+  const chart = kind === 'chart' && byField && { ...defaultChart(byField), ...(total && { total }), ...(split && split !== by && { split, shape: 'table' as const }) }
   // 圖表常常不只一張，名稱直接寫出畫的是什麼。
   const chartName = (f: Field, t: ChartConfig['total']) => `${defaultChart(f).every ? '每月' : `各${f.name}`}${t ? `${t.field}${t.op === 'sum' ? '' : totalLabel(t.op, 'number')}` : '筆數'}`
-  const name = typed ?? (chart ? chartName(byField!, total) : kind === 'overview' ? `${table.name}報告` : layout.label)
+  const crossName = (f: Field, s: string, t: ChartConfig['total']) => `${defaultChart(f).every ? '每月' : `各${f.name}`}各${s}${t ? t.field : '筆數'}`
+  const name = typed ?? (chart ? chart.split ? crossName(byField!, chart.split, total) : chartName(byField!, total) : kind === 'overview' ? `${table.name}報告` : layout.label)
   // 最常畫的幾種直接列出來，不必自己想出「每月」就是選日期。
   const ideas = kind !== 'chart' ? [] : [...(sum ? [[dated, sum], [sorted, sum]] as const : []), [dated, undefined] as const, [sorted, undefined] as const]
-    .flatMap(([f, t]) => (f ? [{ by: f.name, total: t, text: chartName(f, t) }] : []))
+    .flatMap(([f, t]) => (f ? [{ by: f.name, total: t, split: '', text: chartName(f, t) }] : []))
+    .concat(dated && sorted ? [{ by: dated.name, total: sum, split: sorted.name, text: `${crossName(dated, sorted.name, sum)}（交叉表）` }] : [])
   // 還沒有圖的報告，順便畫一張最常要的。
   const monthly = kind === 'overview' && sum && table.fields.find((f) => ['date', 'datetime'].includes(f.kind))
   const first = monthly && !table.views.some((v) => v.kind === 'chart') ? { by: monthly, name: chartName(monthly, sum) } : null
@@ -69,13 +72,13 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
         <p className="hint">{layout.hint}。{layout.page ? '會先放進這張表已經有的內容，之後也能放別張表的' : `資料和原本的表格是同一份，${layout.summary ? '資料改了，圖也跟著變' : '兩邊都能修改'}`}。</p>
         {ideas.length > 1 && (
           <div className="ideas" role="group" aria-label="常用的圖">
-            {ideas.map((i) => <button type="button" key={i.text} aria-pressed={by === i.by && JSON.stringify(total) === JSON.stringify(i.total)} onClick={() => { setBy(i.by); setTotal(i.total) }}>{i.text}</button>)}
+            {ideas.map((i) => <button type="button" key={i.text} aria-pressed={by === i.by && split === i.split && JSON.stringify(total) === JSON.stringify(i.total)} onClick={() => { setBy(i.by); setTotal(i.total); setSplit(i.split) }}>{i.text}</button>)}
           </div>
         )}
         <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
         {layout.page ? null : by || layout.free !== undefined ? (
           <label>{layout.by}
-            <select value={by} onChange={(e) => setBy(e.target.value)}>
+            <select value={by} onChange={(e) => { setBy(e.target.value); setSplit('') }}>
               {layout.free !== undefined && <option value="">{layout.free}</option>}
               {usable.map((f) => <option key={f.name}>{f.name}</option>)}
               {table.can.alter && starter && (
@@ -102,7 +105,8 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
           </label>
         )}
         {kind === 'gallery' && by && by !== NEW && !PICTURES.test(by) && <p className="hint">這一欄要放圖片的網址，例如 https://…/a.jpg。不是網址的會顯示名稱的第一個字。</p>}
-        {chart && chart.every && <p className="hint">每個月一格。建好後可以改成每天、每週或每年。</p>}
+        {chart && chart.split && <p className="hint">排成一張表，直的是{chart.every ? '每個月' : `每個「${by}」`}，橫的是每個「{chart.split}」，和 Excel 的樞紐分析一樣。</p>}
+        {chart && chart.every && !chart.split && <p className="hint">每個月一格。建好後可以改成每天、每週或每年。</p>}
         {chart && <label>算什麼<MeasureSelect table={table} value={total} onChange={setTotal} /></label>}
         {first && <label className="toggle"><input type="checkbox" checked={draw} onChange={(e) => setDraw(e.target.checked)} />順便畫一張「{first.name}」的圖</label>}
         {now.length > 0 && !layout.page && (
