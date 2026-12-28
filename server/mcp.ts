@@ -6,7 +6,8 @@ import type { UserError } from './errors.ts'
 // 2026-07-28 版把版本寫在每個請求裡；更早的版本先用 initialize 打招呼。各家 AI 平台更新的速度不同，所以兩種都支援。
 
 const MODERN = ['2026-07-28']
-const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26']
+// 2024-11-05 的標準沒有這種連線方式，但不少用戶端用新的連線方式、報的仍是這個版本；回別的版本它們會直接斷線。
+const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const META = 'io.modelcontextprotocol/'
 
 export interface RpcBody {
@@ -67,14 +68,14 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, reader: R
       if (!modern) break
       return done({ supportedVersions: [...MODERN, ...LEGACY], capabilities, instructions: GUIDE }, cached)
     case 'tools/list':
-      return done({ tools: TOOLS.map(({ run: _, ...t }) => ({ ...t, annotations: { readOnlyHint: true, openWorldHint: false } })) }, cached)
+      return done({ tools: TOOLS.map(({ run: _, accepts: __, ...t }) => ({ ...t, annotations: { readOnlyHint: true, openWorldHint: false } })) }, cached)
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name)
       if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`)
       const args = params.arguments ?? {}
       // 寫錯時說明原因，AI 會自己改正再試一次。
       const refuse = (message: string) => done({ content: [{ type: 'text', text: message }], isError: true })
-      const wrong = check(tool.inputSchema, args)
+      const wrong = check(tool.accepts ?? tool.inputSchema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {
         const result = await tool.run(reader, args as never)
