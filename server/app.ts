@@ -959,15 +959,19 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await viewMeta(req)
     return { db, id }
   }
+  const knownZone = (timeZone: string) => { try { new Intl.DateTimeFormat('sv', { timeZone }); return timeZone } catch { throw new UserError('不認得這個時區。') } }
   const teamsUrl = '/api/databases/:db/views/:id/teams'
-  app.get<{ Params: ViewParams }>(teamsUrl, { schema: { params: viewParams } }, async (req) => ({ notice: await teams.read((await teamsView(req)).id) }))
+  app.get<{ Params: ViewParams }>(teamsUrl, { schema: { params: viewParams } }, async (req) => {
+    const { db, id } = await teamsView(req)
+    const timeZone = String(req.headers['x-time-zone'] ?? 'UTC')
+    return { notice: await teams.read(id), preview: await teams.preview(db, req.me!.id, id, knownZone(timeZone)) }
+  })
   app.put<{ Params: ViewParams; Body: { url?: string; hour: number; timeZone: string } }>(teamsUrl,
     { schema: { params: viewParams, body: object({ url: { type: 'string', minLength: 1, maxLength: 4000 }, hour: { type: 'integer', minimum: 0, maximum: 23 }, timeZone: name }, ['hour', 'timeZone']) } },
     async (req) => {
       const { db, id } = await teamsView(req)
       const { url: given, hour, timeZone } = req.body
-      try { new Intl.DateTimeFormat('sv', { timeZone }) } catch { throw new UserError('不認得這個時區。') }
-      await teams.save(db, req.me!.id, id, given, hour, timeZone)
+      await teams.save(db, req.me!.id, id, given, hour, knownZone(timeZone))
       return {}
     })
   app.delete<{ Params: ViewParams }>(teamsUrl, { schema: { params: viewParams } }, async (req) => { await teams.remove((await teamsView(req)).id); return {} })

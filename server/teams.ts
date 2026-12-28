@@ -1,4 +1,4 @@
-import type { TeamsNotice, Table, View } from '../shared/types.ts'
+import type { TeamsNotice, TeamsPreview, Table, View } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -28,7 +28,7 @@ export function localTime(now: Date, timeZone: string) {
 
 /** 內容都用不解讀格式的文字，資料裡的符號不會變成連結或粗體。 */
 const text = (t: string, more: object = {}) => ({ type: 'TextRun', text: t, ...more })
-const line = (...inlines: object[]) => ({ type: 'RichTextBlock', inlines })
+const line = (...inlines: { text: string }[]) => ({ type: 'RichTextBlock', inlines })
 
 export class Teams {
   readonly #db: Db
@@ -59,7 +59,14 @@ export class Teams {
     // 頻道是大家一起看的，所以不分是誰負責。
     const filters = view.config.filters.filter((f) => f.op !== 'isMe')
     const page = await listRows(db, cat, table, { match: view.config.match, filters, sorts: view.config.sorts, search: '', offset: 0, limit: LIMIT }, viewer)
-    return { count: page.total, body: JSON.stringify(card(table, view, page, `${this.#url}/#${database}/${encodeURIComponent(table.name)}`, today, zone)) }
+    return { count: page.total, body: card(table, view, page, `${this.#url}/#${database}/${encodeURIComponent(table.name)}`, today, zone) }
+  }
+
+  /** 送出前先看頻道裡會出現什麼。 */
+  async preview(database: string, owner: string, view: string, zone: string): Promise<TeamsPreview> {
+    const { body } = await this.#message(await this.#open(database, owner), database, view, zone, new Date())
+    const [title, ...lines] = body.attachments[0]!.content.body.map((b) => b.inlines.map((i) => i.text).join(''))
+    return { title: title!, lines }
   }
 
   /** 太忙或暫時連不上時再試；網址不對就不必再試。 */
@@ -81,7 +88,7 @@ export class Teams {
     const url = given === undefined ? await this.#saved(view) : check(given)
     const now = new Date()
     const { count, body } = await this.#message(await this.#open(database, owner), database, view, zone, now)
-    await this.#deliver(url, body, [])
+    await this.#deliver(url, JSON.stringify(body), [])
     // 剛剛已經送過今天的，明天才開始。
     await this.#db.query(
       `insert into tabloom.teams (view_id, url, hour, zone, sent_on, at, count) values ($1, $2, $3, $4, $5, now(), $6)
@@ -118,7 +125,7 @@ export class Teams {
       try {
         const m = await this.#message(await this.#open(r.database, r.owner), r.database, r.view, r.zone, now)
         count = m.count
-        if (count) await this.#deliver(this.#decrypt(r.url, r.view), m.body, pauses)
+        if (count) await this.#deliver(this.#decrypt(r.url, r.view), JSON.stringify(m.body), pauses)
       } catch (e) {
         error = e instanceof UserError ? e.message : '讀不到資料，沒有送出。'
         if (!(e instanceof UserError)) console.error(`提醒沒有送到 Teams：${(e as Error).message}`)

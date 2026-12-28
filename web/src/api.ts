@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, Answer, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, TableCheck, TeamsNotice, User, View, ViewConfig, ViewKind,
+  Access, Answer, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 import type { UsageReport } from '../../shared/usage.ts'
@@ -156,7 +156,7 @@ export const databaseApi = (db: string) => {
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
     removeCheck: (table: string) => request<object>('DELETE', at('tables', table, 'check')),
-    teams: (view: string) => request<{ notice: TeamsNotice | null }>('GET', at('views', view, 'teams')).then((r) => r.notice),
+    teams: (view: string) => request<{ notice: TeamsNotice | null; preview: TeamsPreview }>('GET', at('views', view, 'teams')),
     saveTeams: (view: string, notice: { url?: string; hour: number }) => request<object>('PUT', at('views', view, 'teams'), { ...notice, timeZone: clock().timeZone }),
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),
     updateView: (id: string, patch: { name?: string; config?: ViewConfig }) => request<View>('PATCH', at('views', id), patch),

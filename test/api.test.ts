@@ -1995,13 +1995,14 @@ test('提醒送到 Teams：只有管理者能設定，工作天送一次，頻�
     const save = { url: hook, hour: 8, timeZone: 'Asia/Taipei' }
     for (const bad of ['http://a.logic.azure.com/', 'https://localhost/', 'https://logic.azure.com.example.com/', 'https://a.webhook.office.com/x', '亂打']) expect((await call('PUT', at, { ...save, url: bad })).status).toBe(400)
     expect((await call('PUT', at, { hour: 8, timeZone: 'Asia/Taipei' })).body.error).toContain('請貼上')
+    expect((await call('GET', at)).body).toMatchObject({ notice: null, preview: { title: '快到期的設備：目前沒有要處理的' } })
     // Teams 不接受時不會存起來。
     status = 404
     expect((await call('PUT', at, save)).body.error).toContain('沒有接受')
     expect((await call('GET', at)).body.notice).toBeNull()
     status = 202
     expect((await call('PUT', at, save)).status).toBe(200)
-    expect((await meta('設備')).views[0]).toMatchObject({ teams: true })
+    expect((await meta('設備')).views[0]).toMatchObject({ teams: 8 })
     expect(JSON.stringify((await call('GET', at)).body)).not.toContain('sig')
 
     // 2030-01-04 是星期五；台北早上 8 點是 UTC 0 點。

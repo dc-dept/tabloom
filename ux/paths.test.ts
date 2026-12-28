@@ -670,9 +670,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 通知頻道(p) {
     await p.page.getByRole('region', { name: '提醒' }).getByRole('button').click()
-    await p.click('每天送到 Teams'); await p.click('Teams 給的網址'); await p.press('Control+V')
+    await p.click('自動送到 Teams'); await p.click('Teams 給的網址'); await p.press('Control+V')
     await p.choose('什麼時候送', '9'); if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-teams.png` })
-    await p.click('送一則看看，之後每天送')
+    await p.click('馬上送一則到頻道，之後工作天自動送')
     await p.page.getByText('已經送出第一則').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-teams2.png` })
   },

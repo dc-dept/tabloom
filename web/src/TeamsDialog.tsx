@@ -1,33 +1,34 @@
 import { useEffect, useState } from 'react'
-import type { TeamsNotice, View } from '../../shared/types.ts'
+import type { TeamsNotice, TeamsPreview, View } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 const HOURS = Array.from({ length: 14 }, (_, i) => i + 6)
-const clockText = (h: number) => (h < 12 ? `早上 ${h} 點` : h === 12 ? '中午 12 點' : `${h < 18 ? '下午' : '晚上'} ${h - 12} 點`)
+export const clockText = (h: number) => (h < 12 ? `早上 ${h} 點` : h === 12 ? '中午 12 點' : `${h < 18 ? '下午' : '晚上'} ${h - 12} 點`)
 
 /** 把一個提醒每天送到 Teams 的頻道。 */
 export function TeamsDialog({ view, onClose, onDone }: { view: View; onClose: () => void; onDone: (text: string) => Promise<void> }) {
   const api = useApi()
-  const [now, setNow] = useState<TeamsNotice | null | undefined>(view.teams ? undefined : null)
+  const [now, setNow] = useState<TeamsNotice | null | undefined>(typeof view.teams === 'number' ? undefined : null)
+  const [preview, setPreview] = useState<TeamsPreview | null>(null)
   const [url, setUrl] = useState('')
   const [hour, setHour] = useState(8)
   const [failed, setFailed] = useState('')
   useEffect(() => {
-    if (view.teams) api.teams(view.id).then((t) => { setNow(t); if (t) setHour(t.hour) }, (e: Error) => setFailed(e.message))
+    api.teams(view.id).then((t) => { setNow(t.notice); setPreview(t.preview); if (t.notice) setHour(t.notice.hour) }, (e: Error) => setFailed(e.message))
   }, [api, view])
   const save = useAction(async () => {
     await api.saveTeams(view.id, { ...(url.trim() && { url: url.trim() }), hour })
-    await onDone(`已經送出第一則，請到 Teams 看看。之後工作天${clockText(hour)}會再送`)
+    await onDone(`已經送出第一則，請到 Teams 看看。之後每個工作天${clockText(hour)}會再送`)
   }, onClose)
   const stop = useAction(async () => { await api.removeTeams(view.id); await onDone('不會再送到 Teams 了') }, onClose)
 
   return (
     <Dialog use="teams" title={`把「${view.name}」送到 Teams`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        <p className="hint">工作天固定時間送一次，沒有要處理的就不送。只會送出名稱、日期與負責人；頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。</p>
+        <p className="hint">每個工作天送一次，週末不送，沒有要處理的也不送。頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。</p>
         {now && <p className={now.error ? 'error' : 'hint'}>{now.error ? `上次沒有送成功：${now.error}` : `上次${now.count ? `送出 ${now.count} 筆` : '沒有要處理的，所以沒有送'}（${when.format(new Date(now.at))}）`}</p>}
         {!now && (
           <ol className="steps-list">
@@ -36,6 +37,14 @@ export function TeamsDialog({ view, onClose, onDone }: { view: View; onClose: ()
             <li>複製最後出現的網址，貼到下面。</li>
           </ol>
         )}
+        {preview && (
+          <div className="teams-preview" aria-label="頻道裡會看到的內容">
+            <p className="hint">現在送出的話，頻道裡會看到：</p>
+            <strong>{preview.title}</strong>
+            <ul>{preview.lines.slice(0, 4).map((l, i) => <li key={i} className="ellipsis">{l}</li>)}{preview.lines.length > 4 && <li className="hint">⋯⋯共 {preview.lines.length} 行</li>}</ul>
+            {preview.lines.length > 0 && <p className="hint">有不該出現的，先按「取消」，調整這個提醒的篩選。</p>}
+          </div>
+        )}
         <label>{now ? '換成另一個頻道的網址（不換就留空白）' : 'Teams 給的網址'}
           <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" autoComplete="off" /></label>
         <label>什麼時候送<select value={hour} onChange={(e) => setHour(Number(e.target.value))}>{HOURS.map((h) => <option key={h} value={h}>{clockText(h)}</option>)}</select></label>
@@ -43,7 +52,7 @@ export function TeamsDialog({ view, onClose, onDone }: { view: View; onClose: ()
         <div className="actions">
           {now && <button type="button" className="danger-text" disabled={stop.busy} onClick={stop.run}>不要再送了</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={save.busy || now === undefined || (!now && !url.trim())}>{save.busy ? '正在送出第一則…' : now ? '儲存，並送一則看看' : '送一則看看，之後每天送'}</button>
+          <button className="primary" disabled={save.busy || now === undefined || (!now && !url.trim())}>{save.busy ? '正在送出第一則…' : now ? '儲存，並馬上送一則到頻道' : '馬上送一則到頻道，之後工作天自動送'}</button>
         </div>
       </form>
     </Dialog>

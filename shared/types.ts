@@ -205,8 +205,10 @@ export interface FormConfig { intro: string; fields: string[]; required: string[
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'chart' | 'form'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 這個提醒也會送到 Teams。 */ teams?: boolean }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
+/** 現在送出的話，頻道裡會看到的內容。 */
+export interface TeamsPreview { title: string; lines: string[] }
 export interface TeamsNotice { hour: number; at: string; count: number | null; error: string | null }
 
 /** 由資料庫擋下的規則：內容不能重複，或同一個對象的時段不能重疊。 */

@@ -16,7 +16,7 @@ export function CheckedOn({ table }: { table: Table }) {
   if (!check) return null
   const stale = isStale(table)
   return (
-    <span className="checked-on" data-stale={stale}>
+    <span className="checked-on" data-stale={stale} title={`${CHECK_EVERY[check.every]}確認一次，由 ${check.who} 負責`}>
       {check.at ? `${stale ? '上次確認是 ' : '✓ '}${day.format(new Date(check.at))}${check.by ? `，${short(check.by)}` : ''}${stale ? '，可能不是最新的' : ' 確認過內容是對的'}` : `還沒確認過內容，由 ${short(check.who)} 負責`}
     </span>
   )
@@ -32,7 +32,7 @@ export function CheckDialog({ table, me, onClose, onDone }: { table: Table; me: 
   useEffect(() => { api.checkers(table.name).then(setPeople, () => {}) }, [api, table.name])
   const save = useAction(async () => {
     await api.saveCheck(table.name, { every, who })
-    await onDone(who === me ? '設定好了。到期時左邊的「提醒」會請你再看一次' : `設定好了，會請 ${short(who)} 確認`)
+    await onDone(who === me ? `設定好了。${day.format(new Date((check?.at ? Date.parse(check.at) : Date.now()) + every * 86_400_000))}左邊會出現「提醒」，請你再看一次` : `設定好了，會請 ${short(who)} 確認`)
   }, onClose)
   const stop = useAction(async () => { await api.removeCheck(table.name); await onDone('不再定期確認了') }, onClose)
   return (

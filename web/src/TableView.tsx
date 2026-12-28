@@ -24,7 +24,7 @@ import { RecordPanel } from './RecordPanel.tsx'
 import { ReminderDialog } from './ReminderDialog.tsx'
 import { SplitDialog } from './SplitDialog.tsx'
 import { CheckDialog, CheckedOn, isStale } from './CheckDialog.tsx'
-import { TeamsDialog } from './TeamsDialog.tsx'
+import { clockText, TeamsDialog } from './TeamsDialog.tsx'
 import { Toolbar, type Tool } from './Toolbar.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { showCards, useCards, usePhone } from './phone.ts'
@@ -462,9 +462,9 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       {view?.config.remind && !dirty && page && total === 0 && !search && (
         <p className="banner" role="status">現在沒有要處理的。之後有的話會列在這裡，左邊的「提醒」也會寫著有幾筆。<button className="link" onClick={() => go(db, table.name)}>看全部資料</button></p>
       )}
-      {view?.config.remind && !dirty && !tool && (view.teams || (!manager && shared)) && (
-        <p className="tip">{view.teams ? '工作天也會送到 Teams。' : '不想每天打開來看？'}
-          {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{view.teams ? '修改或停止' : '每天送到 Teams'}</button>}</p>
+      {view?.config.remind && !dirty && !tool && (typeof view.teams === 'number' || (!manager && shared)) && (
+        <p className="tip">{typeof view.teams === 'number' ? `每個工作天${clockText(view.teams)}也會送到 Teams。` : '不想自己打開來看？'}
+          {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{typeof view.teams === 'number' ? '修改或停止' : '自動送到 Teams'}</button>}</p>
       )}
       {!view && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && !dirty && !tool && total > 0 && gains.length > 0 && (
         <section className="gains" aria-label="這張表還能幫你">

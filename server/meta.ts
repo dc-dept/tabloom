@@ -129,7 +129,7 @@ export class Meta {
 
   async views(table?: string) {
     const { rows } = await this.#db.query<Omit<View, 'kind'> & { kind: ViewKind | 'base'; table_name: string }>(
-      `select id::text, table_name, kind, name, config, exists (select from tabloom.teams t where t.view_id = v.id) as teams from tabloom.views v
+      `select id::text, table_name, kind, name, config, (select t.hour from tabloom.teams t where t.view_id = v.id) as teams from tabloom.views v
         where database_id = $1 and ($2::text is null or table_name = $2) order by v.id`, [this.#database, table ?? null])
     return rows
   }
