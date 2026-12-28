@@ -72,6 +72,33 @@ export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'form'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
 
+/** 由資料庫擋下的規則：內容不能重複，或同一個對象的時段不能重疊。 */
+export type NewRule =
+  | { kind: 'unique'; fields: string[] }
+  /** resource 是不能同時使用的東西，例如會議室；null 表示整張表只有一個。 */
+  | { kind: 'overlap'; resource: string | null; start: string; end: string }
+/** own 是 tabloom 建立的；其他的是資料庫裡原本就有的，不在這裡移除。 */
+export type Rule = NewRule & { name: string; own: boolean }
+
+export const canBeUnique = (f: Field) => !f.primaryKey && ['text', 'select', 'number', 'date', 'datetime', 'link'].includes(f.kind)
+export const canBeResource = (f: Field) => canBeUnique(f) && f.kind !== 'date' && f.kind !== 'datetime'
+export const canBePeriod = (f: Field) => f.kind === 'date' || f.kind === 'datetime'
+
+export const ruleFields = (r: NewRule) => (r.kind === 'unique' ? r.fields : [r.resource, r.start, r.end].filter((f) => f !== null))
+
+const quoted = (names: string[]) => names.map((n) => `「${n}」`).join('、')
+export const ruleText = (r: NewRule) => (r.kind === 'overlap'
+  ? `${r.resource === null ? '' : `同一個「${r.resource}」，`}「${r.start}」到「${r.end}」的時段不能重疊`
+  : r.fields.length > 1 ? `${quoted(r.fields)}不能全部相同` : `${quoted(r.fields)}不能重複`)
+
+/** 現有的資料裡違反規則的部分。groups 只列出前幾組，每組的 count 可能比 rows 多。 */
+export interface RuleCheck {
+  total: number
+  groups: { count: number; rows: Row[] }[]
+  /** 結束早於開始的資料。 */
+  reversed: { total: number; rows: Row[] }
+}
+
 export interface Table {
   name: string
   /** 單一欄位的主鍵；沒有的話整張表唯讀。 */
@@ -80,6 +107,7 @@ export interface Table {
   labelField: string | null
   fields: Field[]
   views: View[]
+  rules: Rule[]
   /** 「全部資料」的排版。 */
   layout: Arrangement
   /** 目前的資料庫角色在這張表能做的事。 */

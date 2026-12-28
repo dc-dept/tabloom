@@ -12,6 +12,7 @@ import type { Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { go } from './place.ts'
+import { RulesDialog } from './RulesDialog.tsx'
 import { RecordPanel } from './RecordPanel.tsx'
 import { Toolbar } from './Toolbar.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
@@ -39,7 +40,7 @@ function clean(config: ViewConfig, table: Table): ViewConfig {
   }
 }
 
-type Modal = { type: 'field'; field: Field | null } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' }
+type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' }
 
 export function TableView({ db, table, view, tables, reload }: { db: string; table: Table; view?: View; tables: Table[]; reload: () => Promise<void> }) {
   const api = useApi()
@@ -91,18 +92,21 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   }
 
   const first = useRef(true)
+  const loadFailed = useRef(false)
   useEffect(() => {
     if (layout || isForm) return
     const abort = new AbortController()
     const timer = setTimeout(() => {
       api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE }, abort.signal).then(
         (p) => {
-          setError('')
+          // 只清掉讀取失敗的訊息；「沒有儲存」的原因要留著給人看。
+          if (loadFailed.current) setError('')
+          loadFailed.current = false
           // 最後一頁的資料刪光了就往前一頁。
           if (!p.rows.length && offset > 0) setOffset(Math.max(0, Math.floor((p.total - 1) / PAGE) * PAGE))
           else setPage({ ...p, rows: p.rows.map((r) => (queue.keys.has(r.id!) ? { ...r, key: queue.keys.get(r.id!) } : r)) })
         },
-        (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
+        (e: Error) => { if (!abort.signal.aborted) { loadFailed.current = true; setError(e.message) } })
     }, first.current ? 0 : 200)
     first.current = false
     return () => { clearTimeout(timer); abort.abort() }
@@ -110,7 +114,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   }, [api, table, layout, isForm, queryKey, version])
 
   const fail = (e: Error) => { setError(e.message); refresh() }
-  const say = (text: string, undo = true) => setNotice({ text, undo })
+  const say = (text: string, undo = true) => { setError(''); setNotice({ text, undo }) }
 
   // 畫面先更新，再依序存檔。剛新增的資料要等拿到編號，才能存後面填的欄位。
   const enqueue = (key: string, regroup: boolean, save: (id: string) => Promise<Row>) => {
@@ -189,8 +193,10 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
   const askRemove = (rows: Row[]) => { if (table.restorable) remove(rows).catch(fail); else setConfirming(rows) }
 
   const duplicate = (row: Row) => {
-    const copy = Object.fromEntries(table.fields.filter((f) => !f.readonly && !f.primaryKey).map((f) => [f.name, row.values[f.name] ?? null]))
-    api.insert(table.name, copy).then((created) => { history.record({ remove: [created.id!] }); say(`已再製「${rowTitle(table.labelField, row)}」，放在最後面`); refresh() }, fail)
+    // 不能重複的內容先留白，不然一定存不進去。
+    const blank = new Set(table.rules.flatMap((r) => (r.kind === 'unique' ? r.fields.slice(-1) : [r.start, r.end])))
+    const copy = Object.fromEntries(table.fields.filter((f) => !f.readonly && !f.primaryKey && !blank.has(f.name)).map((f) => [f.name, row.values[f.name] ?? null]))
+    api.insert(table.name, copy).then((created) => { history.record({ remove: [created.id!] }); say(`已再製「${rowTitle(table.labelField, row)}」，放在最後面${blank.size ? `；${[...blank].map((n) => `「${n}」`).join('、')}不能重複，先留白` : ''}`); refresh() }, fail)
   }
 
   const step = (run: () => Promise<ChangeResult | null>) => {
@@ -263,6 +269,7 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
               <Popover onClose={closeMenu} className="menu">
                 {table.can.insert && <button onClick={() => { setMenu(false); setModal({ type: 'import' }) }}>匯入 Excel 或 CSV</button>}
                 {table.can.delete && table.restorable && <button onClick={() => { setMenu(false); setModal({ type: 'trash' }) }}>最近刪除的資料</button>}
+                {table.can.alter && table.primaryKey && <button onClick={() => { setMenu(false); setModal({ type: 'rules' }) }}>避免重複或撞期</button>}
                 {table.can.alter && <button onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }}>重新命名表格</button>}
                 {view && <button onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }}>重新命名檢視</button>}
                 {view && <button onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }}>刪除檢視</button>}
@@ -360,7 +367,16 @@ export function TableView({ db, table, view, tables, reload }: { db: string; tab
         <p className="toast" role="status">{notice.text}{notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
-      {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)} onDone={reload} />}
+      {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)} onDone={reload}
+        onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} />}
+      {modal?.type === 'rules' && (
+        <RulesDialog table={table} field={modal.field} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }}
+          onShow={(rows, sortBy) => {
+            setModal(null); setSearch('')
+            change({ ...config, match: 'any', group: undefined, hidden: config.hidden.filter((n) => !sortBy.includes(n)),
+              filters: rows.map((r) => ({ field: table.primaryKey!, op: 'is', value: r.id! })), sorts: sortBy.map((field) => ({ field, desc: false })) })
+          }} />
+      )}
       {modal?.type === 'import' && <ImportDialog table={table} onClose={() => setModal(null)} onDone={async () => refresh()} />}
       {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (id) => { await history.apply({ restore: [id] }); refresh() }} />}
       {confirming && (

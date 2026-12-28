@@ -7,9 +7,9 @@ export class UserError extends Error {
   }
 }
 
-interface PgError { code: string; column?: string; detail?: string; message: string }
+export interface PgError { code: string; column?: string; constraint?: string; detail?: string; message: string }
 
-const isPgError = (e: unknown): e is PgError =>
+export const isPgError = (e: unknown): e is PgError =>
   e instanceof Error && 'code' in e && typeof e.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code)
 
 /** 把 PostgreSQL 的錯誤碼翻成使用者看得懂的話；不認得的回傳 null。 */
@@ -19,10 +19,12 @@ export function explainPgError(e: unknown): UserError | null {
     case '23502': return new UserError(`「${e.column}」是必填欄位。`)
     case '23503': return new UserError('這筆資料和其他表格的連結有衝突：連結的對象不存在，或還有資料連到它。', 409)
     case '23505': return new UserError('已經有相同的值，這個欄位不允許重複。', 409)
+    case '23P01': return new UserError('和另一筆資料衝突，資料庫不允許。', 409)
     case '23514': return new UserError('這個值不符合資料庫設定的限制條件。')
     case '22P02': case '22007': case '22008': return new UserError('值的格式不符合欄位類型。')
     case '22001': return new UserError('文字太長，超過欄位上限。')
     case '22003': return new UserError('數字超出欄位允許的範圍。')
+    case '54000': return new UserError('內容太長，無法檢查是否重複。請縮短，或移除這個欄位的「不能重複」規則。')
     case '42P07': return new UserError('已經有同名的表格。', 409)
     case '42701': return new UserError('這張表已經有同名的欄位。', 409)
     case '2BP01': return new UserError('資料庫裡還有其他物件依賴它，無法刪除。', 409)

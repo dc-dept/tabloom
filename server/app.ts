@@ -4,17 +4,18 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import type { Access, Arrangement, CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import type { Access, Arrangement, CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, NewRule, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { transaction } from './db.ts'
-import { explainConnectError, explainPgError, UserError } from './errors.ts'
+import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { Meta } from './meta.ts'
 import * as rows from './rows.ts'
+import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
 import { ensureSettings } from './settings.ts'
 import { Trash } from './trash.ts'
@@ -41,6 +42,11 @@ const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by:
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const rowValues = object({ values }, ['values'])
 const newField = object({ name, kind, options: list(name, 200), linkTable: name }, ['name', 'kind'])
+
+const newRule = { oneOf: [
+  object({ kind: { const: 'unique' }, fields: { ...list(name, 10), minItems: 1 } }, ['kind', 'fields']),
+  object({ kind: { const: 'overlap' }, resource: { ...name, type: ['string', 'null'] }, start: name, end: name }, ['kind', 'resource', 'start', 'end']),
+] }
 
 interface DatabaseParams { db: string }
 interface TableParams extends DatabaseParams { table: string }
@@ -105,8 +111,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (!req.me && !(req.routeOptions.config as { public?: boolean }).public) throw new UserError('請先登入。', 401)
   })
 
-  app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
-    const known = error instanceof UserError ? error : explainConnectError(error) ?? explainPgError(error)
+  app.setErrorHandler(async (error: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
+    const known = error instanceof UserError ? error : await violation(req, error) ?? explainConnectError(error) ?? explainPgError(error)
     if (known) return reply.code(known.status).send({ error: known.message })
     if (error.statusCode === 413) return reply.code(413).send({ error: '內容太多，請分成幾次進行。' })
     if (error.statusCode && error.statusCode < 500) return reply.code(error.statusCode).send({ error: `請求格式不正確：${error.message}` })
@@ -301,6 +307,32 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       await schemaOps.dropField(tx, cat, table, cat.field(table, req.params.field))
       return {}
     }))
+
+  // ---- 避免重複與撞期 ----
+
+  app.post<{ Params: TableParams; Body: NewRule }>('/api/databases/:db/tables/:table/rules/check', { schema: { body: newRule } },
+    async (req): Promise<RuleCheck> => {
+      const { target, cat } = await load(req)
+      return checkRule(target, cat, cat.table(req.params.table), req.body)
+    })
+
+  app.post<{ Params: TableParams; Body: NewRule }>('/api/databases/:db/tables/:table/rules', { schema: { body: newRule } },
+    (req) => write(req, async (tx, cat) => { await createRule(tx, cat, cat.table(req.params.table), req.body); return {} }))
+
+  app.delete<{ Params: TableParams & { rule: string } }>('/api/databases/:db/tables/:table/rules/:rule',
+    (req) => write(req, async (tx, cat) => { await dropRule(tx, cat, cat.table(req.params.table), req.params.rule); return {} }))
+
+  /** 違反規則時，說出是哪條規則、和哪一筆衝突。查不出來就用一般的說明。 */
+  const violation = async (req: FastifyRequest, error: Error) => {
+    const { table } = (req.params ?? {}) as Partial<TableParams>
+    if (!table || !isPgError(error) || !['23505', '23P01', '22000'].includes(error.code)) return null
+    try {
+      const { target, cat } = await load(req)
+      return await explainViolation(target, cat, cat.table(table), error, String(req.headers['x-time-zone'] ?? 'UTC'))
+    } catch {
+      return null
+    }
+  }
 
   // ---- 資料列 ----
 
