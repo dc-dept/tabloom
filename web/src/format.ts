@@ -51,6 +51,7 @@ const dateTime = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeSty
 
 /** 連到的每一筆的名稱，和編號的順序相同。 */
 export const linkedNames = (field: Field, row: Row) => {
+  if (row.labels[field.name] === undefined) return splitMulti(row.values[field.name])
   const names = splitMulti(row.labels[field.name])
   return splitMulti(row.values[field.name]).map((id, i) => names[i] || `#${id}`)
 }
@@ -59,7 +60,8 @@ export function display(field: Field, row: Row): string {
   const v = row.values[field.name]
   if (v === null || v === undefined) return ''
   switch (field.kind) {
-    case 'link': return row.labels[field.name] || `#${v}`
+    // 剛從打字改成用挑的、還沒重新讀取時，內容仍然是原本打的字。
+    case 'link': return row.labels[field.name] === undefined ? String(v) : row.labels[field.name] || `#${v}`
     case 'links': return linkedNames(field, row).join('、')
     case 'number': return !field.look && CODE_NAME.test(field.name) ? String(v) : numberText(String(v), field.look)
     case 'date': return dateText(String(v), field.look)

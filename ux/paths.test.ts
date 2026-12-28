@@ -205,6 +205,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) { await p.page.getByText('多了「外借紀錄筆數」').waitFor(); await p.page.screenshot({ path: `${process.env.SHOT}-count.png` }) }
     await p.click('＋ 新增一筆'); await p.type('何雅文')
     await p.click(p.page.locator('.panel').getByRole('combobox')); await p.click(p.page.locator('.panel .choices').getByText('投影機 A'))
+    await p.click(p.page.locator('.panel').getByRole('button', { name: '今天' }))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-today.png` })
     await p.click(p.page.locator('.panel').getByRole('button', { name: '新增', exact: true }))
     await p.click(p.page.locator('.sidebar').getByText('設備', { exact: true }))
     await p.page.getByRole('row', { name: /投影機 A/ }).getByText('4', { exact: true }).waitFor()
