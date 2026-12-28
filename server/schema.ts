@@ -157,8 +157,8 @@ async function addLinks(db: Db, cat: Catalog, table: Table, name: string, target
   await db.query(`create index on ${cat.ref(via)} (${quote(to)})`)
   await cat.meta.saveComputed(table.name, name, { kind: 'links', options: { via } })
   // 已經有同事只看得到部分資料時，配對也要跟著限制。
-  const limited = [...await cat.meta.limits(table.name), ...await cat.meta.limits(target.name)].map((l) => l.username)
-  for (const username of new Set(limited)) await limitPairing(db, cat, { table: via, from, to }, table, target, username)
+  const limited = [...await cat.meta.limits(table.name), ...await cat.meta.limits(target.name)]
+  for (const member of limited) await limitPairing(db, cat, { table: via, from, to }, table, target, member)
   return via
 }
 

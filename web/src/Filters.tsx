@@ -1,4 +1,4 @@
-import { OPS, opNeedsValue, type Field, type Filter, type FilterOp, type RowLimit } from '../../shared/types.ts'
+import { OPS, opNeedsValue, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { fieldIcon, opLabel } from './format.ts'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -10,7 +10,7 @@ const changeOp = (f: Filter, op: FilterOp): Filter =>
 
 /** 一組條件。who 有值時是替別人設定範圍：「是我自己」指的是他，也不能用每天會變的條件。 */
 export function Filters({ text, fields, value: { match, filters }, who, onChange }: {
-  text: string; fields: Field[]; value: RowLimit; who?: string; onChange: (value: RowLimit) => void
+  text: string; fields: Field[]; value: Condition; who?: string; onChange: (value: Condition) => void
 }) {
   const byName = (name: string) => fields.find((f) => f.name === name)!
   const set = (filters: Filter[]) => onChange({ match, filters })
@@ -19,7 +19,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
     <>
       {filters.length > 1 && (
         <label className="match">符合
-          <select value={match} onChange={(e) => onChange({ match: e.target.value as RowLimit['match'], filters })}>
+          <select value={match} onChange={(e) => onChange({ match: e.target.value as Condition['match'], filters })}>
             <option value="all">所有條件</option>
             <option value="any">任一條件</option>
           </select>

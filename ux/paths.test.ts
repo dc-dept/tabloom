@@ -257,6 +257,15 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('儲存')
     await p.page.getByText('看得到部分資料').waitFor()
   },
+  async 藏起薪資(p) {
+    await p.click('＋ 邀請同事、設定權限')
+    await p.click(p.page.getByLabel('mei@example.com 看得到哪些資料'))
+    await p.choose('哪一張表', '薪資')
+    await p.click('完全不給看這張表')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-hide.png` })
+    await p.click('儲存')
+    await p.page.getByText('看不到「薪資」').waitFor()
+  },
   async 算每筆金額(p) {
     await p.click(p.page.locator('.sidebar').getByText('採購清單', { exact: true }))
     await p.click('＋ 新增欄位'); await p.type('小計')

@@ -1,5 +1,5 @@
 import pg from 'pg'
-import { isBorrowed, type Field, type Filter, type RowLimit, type Table } from '../shared/types.ts'
+import { isBorrowed, type Access, type Field, type Filter, type RowLimit, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { isPgError, UserError } from './errors.ts'
@@ -7,6 +7,11 @@ import { filterSql, Params } from './rows.ts'
 
 // 每位同事看得到哪些資料，由 PostgreSQL 的資料列權限（RLS）執行，連直接連線也繞不過。
 // 每張表一條「其他人照常使用」，再替受限制的角色各加一條只會縮小範圍的規則。
+
+export const PRIVILEGES: Record<Access, string[]> = { view: ['select'], edit: ['select', 'insert', 'update', 'delete'] }
+
+/** 由 tabloom 建立帳號的同事。 */
+export interface Managed { user: string; username: string; email: string; access: Access }
 
 const EVERYONE = 'tabloom_everyone'
 const PREFIX = 'tabloom_rows_'
@@ -37,51 +42,82 @@ export async function previewLimit(db: Db, cat: Catalog, table: Table, limit: Ro
   return { total: Number(r!.total), visible: Number(r!.visible) }
 }
 
-/** 換上新的條件；沒有條件就是全部都看得到。要在交易裡執行。 */
-export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, limit: RowLimit, member: { username: string; email: string }) {
+/** 換上新的條件；沒有條件就是全部都看得到，hidden 是整張表都看不到。要在交易裡執行。 */
+export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, limit: RowLimit, member: Managed) {
   const ref = cat.ref(table)
   const role = quote(member.username)
   const policy = quote(PREFIX + member.username)
-  const { rows: [now] } = await tx.query<{ mine: boolean; on: boolean }>(
-    `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on from pg_class where oid = $1::regclass`, [ref])
+  const { rows: [now] } = await tx.query<{ mine: boolean; on: boolean; readable: boolean }>(
+    `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on, has_table_privilege($2::name, oid, 'select') as readable
+       from pg_class where oid = $1::regclass`, [ref, member.username])
   if (!now!.mine) throw new UserError(`「${table.name}」不是用你的資料庫帳號建立的，不能設定誰看得到哪些資料。請資料庫管理者處理。`, 403)
   await tx.query(`drop policy if exists ${policy} on ${ref}`)
+  if (limit.hidden) {
+    await tidy(tx, [ref])
+    await hide(tx, ref, table.name, member.username)
+    await limitPairings(tx, cat, table, member)
+    // 別張表的條件可能要查這張表，那樣對方會連那張表也打不開。
+    for (const { name, filters } of await cat.meta.limitsOf(member.user)) {
+      if (name !== table.name && filters.length && cat.tables.some((t) => t.name === name)) await tryAs(tx, role, cat.ref(name), name)
+    }
+    return
+  }
+  if (!now!.readable) await tx.query(`grant ${PRIVILEGES[member.access].join(', ')} on ${ref} to ${role}`)
   if (!limit.filters.length) {
     await tidy(tx, [ref])
-    return limitPairings(tx, cat, table, member.username)
+    return limitPairings(tx, cat, table, member)
   }
 
   if (!now!.on) await openToEveryone(tx, ref)
   await tx.query(`create policy ${policy} on ${ref} as restrictive to ${role} using (${condition(cat, table, limit, member.email)})`)
-  await limitPairings(tx, cat, table, member.username)
-  // 用對方的身分實際讀一次，確定條件能用。
+  await limitPairings(tx, cat, table, member)
+  await tryAs(tx, role, ref, table.name)
+}
+
+/** 收回整張表的權限。別的帳號或 PUBLIC 給的收不回來，這時不能說已經藏起來了。 */
+async function hide(tx: Db, ref: string, name: string, username: string) {
+  await tx.query(`revoke all on ${ref} from ${quote(username)}`)
+  const { rows: [r] } = await tx.query<{ left: boolean }>(`select has_any_column_privilege($1::name, $2::regclass, 'select, insert, update') as left`, [username, ref])
+  if (r!.left) throw new UserError(`資料庫另外開放了讀取「${name}」的權限，沒辦法藏起來。請資料庫管理者調整。`, 409)
+}
+
+/** 用對方的身分實際讀一次，確定條件能用。 */
+async function tryAs(tx: Db, role: string, ref: string, name: string) {
   try {
     await tx.query(`grant ${role} to current_user with inherit false, set true; set local role ${role}; select count(*) from ${ref}; reset role`)
   } catch (e) {
+    if (isPgError(e) && e.code === '42501') throw new UserError(`「${name}」的條件要用到一張對方看不到的表，這樣對方會打不開「${name}」。請先改掉其中一個設定。`, 409)
     if (isPgError(e) && e.code === '42P17') throw new UserError('兩張表的條件互相參照，沒辦法判斷。請改用這張表自己的欄位。', 409)
     throw e
   }
 }
 
 /** 和這張表有關的配對表格，都跟著調整。 */
-async function limitPairings(tx: pg.PoolClient, cat: Catalog, table: Table, username: string) {
+async function limitPairings(tx: Db, cat: Catalog, table: Table, member: Managed) {
   for (const source of cat.tables) {
     for (const { via, linkTable } of source.fields) {
-      if (via && (source === table || linkTable === table.name)) await limitPairing(tx, cat, via, source, cat.table(linkTable!), username)
+      if (via && (source === table || linkTable === table.name)) await limitPairing(tx, cat, via, source, cat.table(linkTable!), member)
     }
   }
 }
 
 /** 連到好幾筆的配對：兩邊都看得到，才看得到這一對。兩張表都沒有限制這個人時就不必加。 */
-export async function limitPairing(tx: Db, cat: Catalog, via: NonNullable<Field['via']>, source: Table, target: Table, username: string) {
+export async function limitPairing(tx: Db, cat: Catalog, via: NonNullable<Field['via']>, source: Table, target: Table, { username, access }: Pick<Managed, 'username' | 'access'>) {
   const ref = cat.ref(via.table)
   const name = PREFIX + username
-  const { rows: [now] } = await tx.query<{ mine: boolean; on: boolean; limited: boolean }>(
+  const { rows: [now] } = await tx.query<{ mine: boolean; on: boolean; limited: boolean; hidden: boolean; readable: boolean }>(
     `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on,
-            exists (select from pg_policy where polname = $2 and polrelid in ($3::regclass, $4::regclass)) as limited
-       from pg_class where oid = $1::regclass`, [ref, name, cat.ref(source), cat.ref(target)])
+            exists (select from pg_policy where polname = $5 and polrelid in ($3::regclass, $4::regclass)) as limited,
+            not has_table_privilege($2::name, $3::regclass, 'select') or not has_table_privilege($2::name, $4::regclass, 'select') as hidden,
+            has_table_privilege($2::name, oid, 'select') as readable
+       from pg_class where oid = $1::regclass`, [ref, username, cat.ref(source), cat.ref(target), name])
   if (!now!.mine) throw new UserError(`「${via.table}」不是用你的資料庫帳號建立的，不能設定誰看得到哪些資料。請資料庫管理者處理。`, 403)
   await tx.query(`drop policy if exists ${quote(name)} on ${ref}`)
+  if (now!.hidden) {
+    await tidy(tx, [ref])
+    return hide(tx, ref, via.table, username)
+  }
+  if (!now!.readable) await tx.query(`grant ${PRIVILEGES[access].join(', ')} on ${ref} to ${quote(username)}`)
   if (!now!.limited) return tidy(tx, [ref])
   if (!now!.on) await openToEveryone(tx, ref)
   // 這兩個查詢用對方的身分執行，所以會套用那兩張表的限制。
@@ -114,6 +150,14 @@ export async function limitedTables(db: Db, schema: string, role: string) {
   const { rows } = await db.query<{ name: string }>(
     `select c.relname as name from pg_policy p join pg_class c on c.oid = p.polrelid join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = $1 and p.polname = $2 and c.relrowsecurity`, [schema, PREFIX + role])
+  return new Set(rows.map((r) => r.name))
+}
+
+/** 這個角色讀不到的表格。 */
+export async function hiddenTables(db: Db, schema: string, role: string) {
+  const { rows } = await db.query<{ name: string }>(
+    `select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = $1 and c.relkind in ('r', 'p') and not has_any_column_privilege($2::name, c.oid, 'select')`, [schema, role])
   return new Set(rows.map((r) => r.name))
 }
 

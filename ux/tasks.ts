@@ -408,6 +408,20 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '藏起薪資',
+    goal: '小美（mei@example.com）已經可以使用這個工具，現在所有的表她都打得開，連「薪資」也是。薪資不可以讓她看到，其他的她還是要照常查。請設定好。',
+    limit: 6,
+    async before(call) {
+      await call('POST', '/import', { name: '薪資', fields: ['姓名', '月薪'], kinds: ['text', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [['林小安', '52000'], ['陳大文', '61000']] })
+      await call('POST', '/members', { email: 'mei@example.com', access: 'view' })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ t: string }>(`select c.relname as t from pg_class c, tabloom.members m where m.access is not null
+        and c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and has_table_privilege(m.username::name, c.oid, 'select')`)
+      return unless(!rows.some((r) => r.t === '薪資'), '小美還是看得到薪資') ?? unless(rows.some((r) => r.t === '客戶'), '其他表格也看不到了')
+    },
+  },
+  {
     id: '算每筆金額',
     goal: '「採購清單」裡每一筆要花多少錢，以前都是用計算機自己按。請讓清單自己顯示每一筆總共多少錢，之後改了數量或單價也要跟著變。做好後，把「無線滑鼠」的數量改成 12。',
     limit: 9,

@@ -59,6 +59,7 @@ const COLUMNS = `
                                  where o.conrelid = j.oid and o.contype = 'f' and o.oid <> r.oid and (select oid from pg_roles where rolname = current_user) = any(p.polroles)))
               and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
               -- 連過來的資料有些看不到，就沒辦法把連結接回去。
+              or r.confdeltype = 'n' and not has_table_privilege(r.conrelid, 'select')
               or exists (select from pg_policy p where p.polrelid = r.conrelid and not p.polpermissive
                           and (select oid from pg_roles where rolname = current_user) = any(p.polroles)))
          ) as restorable
@@ -145,6 +146,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
   const primaryKeys = new Map<string, string>()
   for (const c of rows) if (c.pk && c.pk_columns === 1) primaryKeys.set(c.table_name, c.field_name!)
 
+  const visible = new Set(rows.map((c) => c.table_name))
   const tables = new Map<string, Table>()
   for (const c of rows) {
     let table = tables.get(c.table_name)
@@ -157,6 +159,8 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
       tables.set(c.table_name, table)
     }
     if (c.field_name === null) continue
+    // 連到看不到的表格時，只有編號，沒有意義也不該透露。
+    if (c.link_table !== null && !c.pk && !visible.has(c.link_table)) continue
     const linkable = c.link_table !== null && primaryKeys.get(c.link_table) === c.link_column
     const extra = saved.get(c.table_name)?.get(c.field_name)
     const kind = kindOf(c, linkable, extra?.kind)

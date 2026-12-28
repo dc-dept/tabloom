@@ -130,8 +130,8 @@ export class Trash {
     const names = [...current.values()].filter((name) => payloads.some((p) => p.columns.some((c) => current.get(c.attnum) === name)))
     const pk = quote(table.primaryKey!)
     const values = names.map((name) => {
-      const f = cat.field(table, name)
-      if (f.kind !== 'link' || f.required) return `r.${quote(name)}`
+      const f = table.fields.find((x) => x.name === name)
+      if (f?.kind !== 'link' || f.required) return `r.${quote(name)}`
       // 原本連到的資料可能後來也被刪除了；這時留空白，不要因此整筆救不回來。
       const linked = cat.table(f.linkTable!)
       const exists = `exists (select from ${cat.ref(linked)} l where l.${quote(linked.primaryKey!)} = r.${quote(name)})`

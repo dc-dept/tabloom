@@ -2,7 +2,7 @@ import type pg from 'pg'
 import type { Access, AppAccount, AppConnection, Database, Member, MemberLimit, Members, SslMode } from '../shared/types.ts'
 import { createPool, type Db } from './db.ts'
 import { explainConnectError, UserError } from './errors.ts'
-import { limitedTables } from './limits.ts'
+import { hiddenTables, limitedTables, type Managed } from './limits.ts'
 import { canCreateRoles, changeAccess, changePassword, createRole, dropRole, useSchema } from './roles.ts'
 import { Secrets } from './secrets.ts'
 
@@ -130,9 +130,18 @@ export class Databases {
     const { pool, schema } = await this.connect(id, userId)
     const failed: string[] = []
     for (const m of await this.#managed(id)) {
-      await changeAccess(pool, schema, m.username, m.access).catch(() => failed.push(m.name))
+      await this.#changeAccess(id, pool, schema, m.username, m.access).catch(() => failed.push(m.name))
     }
     if (failed.length) throw new UserError(`帳號已經更換，但新帳號無法更新這些帳號的權限：${failed.join('、')}。`, 409)
+  }
+
+  /** 重新授權；對這個人藏起來的表格維持看不到。 */
+  async #changeAccess(id: string, pool: pg.Pool, schema: string, username: string, access: Access) {
+    const { rows: [keep] } = await this.#db.query<{ hidden: string[]; pairings: string[] }>(
+      `select array(select l.table_name from tabloom.limits l join tabloom.members m using (database_id, user_id)
+                     where database_id = $1 and m.username = $2 and l.config ->> 'hidden' = 'true') as hidden,
+              array(select options ->> 'via' from tabloom.fields where database_id = $1 and kind = 'links') as pairings`, [id, username])
+    return changeAccess(pool, schema, username, access, keep!.hidden, keep!.pairings)
   }
 
   /** tabloom 建立的所有帳號：成員的與給其他程式的。 */
@@ -249,8 +258,8 @@ export class Databases {
     try {
       const members: Member[] = []
       for (const { username, saved, ...m } of rows) {
-        const active = saved.length ? await limitedTables(pool, schema, username!) : null
-        members.push({ ...m, limits: saved.map((l) => ({ ...l, active: active!.has(l.table) })) })
+        const active = saved.length ? await { rows: await limitedTables(pool, schema, username!), tables: await hiddenTables(pool, schema, username!) } : null
+        members.push({ ...m, limits: saved.map((l) => ({ ...l, active: (l.hidden ? active!.tables : active!.rows).has(l.table) })) })
       }
       return { members, canCreateAccounts: await canCreateRoles(pool) }
     } catch (e) {
@@ -259,10 +268,10 @@ export class Databases {
   }
 
   /** tabloom 替他建立帳號的同事；使用自己帳號的人，權限不歸這裡管。 */
-  async managedMember(id: string, ownerId: string, memberId: string) {
+  async managedMember(id: string, ownerId: string, memberId: string): Promise<Managed> {
     await this.#owned(id, ownerId)
-    const { rows: [m] } = await this.#db.query<{ email: string; username: string }>(
-      `select u.email, m.username from tabloom.members m join tabloom.users u on u.id = m.user_id
+    const { rows: [m] } = await this.#db.query<Managed>(
+      `select u.id::text as user, u.email, m.username, m.access from tabloom.members m join tabloom.users u on u.id = m.user_id
         where m.database_id = $1 and u.id::text = $2 and m.access is not null and m.username is not null`, [id, memberId])
     if (!m) throw new UserError('只能設定由 tabloom 建立帳號的同事。使用自己帳號的人，請資料庫管理者設定。', 409)
     return m
@@ -281,7 +290,7 @@ export class Databases {
     }
     const { pool, schema } = await this.connect(id, ownerId)
     if (current?.access && current.username) {
-      const unshared = await changeAccess(pool, schema, current.username, access)
+      const unshared = await this.#changeAccess(id, pool, schema, current.username, access)
       await this.#db.query('update tabloom.members set access = $3 where database_id = $1 and user_id = $2', [id, member.id, access])
       return unshared
     }
