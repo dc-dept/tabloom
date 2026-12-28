@@ -524,7 +524,7 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
         )}
         {panel && (
           <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
-            onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(() => { setPanel(null); say(done); refresh() }, fail) }}
+            onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(() => { setPanel(null); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)

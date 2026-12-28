@@ -31,6 +31,7 @@
 - 改回自己打字（`disconnectField`）：把對方的名稱與帶出來的內容寫成真的欄位，對方那張表不動。有人看不到對方全部資料時不能改，否則會露出內容。拆成另一張表的反悔也走這裡。
 - 建表時的引導（`Advice.tsx`）：欄位名稱對應到哪張表由 `tableNamed` 決定；匯入後的問題來自 `GET /tables/:table/advice`（`suggestConnect`、`suggestSplits`），`TableView.tsx` 一次只問第一個還沒回答的。從問題打開 `SplitDialog` 時（`start`）先給看結果，設定收起來。
 - 當場新增（`ValueInput.tsx` 的 `LinkedTables`）：等這次打的字找完才出現，免得重複加；只看得到對方部分資料的人不能用。
+- 相關的資料（`RecordPanel.tsx`）：替這一筆新增別張表的資料時，在同一個位置打開另一個 `RecordPanel`，連結先填好；記在那張表的復原紀錄（`recordFor`）。有還沒存的修改時，連結開在新的分頁。
 - 關係圖（`Relations.tsx`、排列在 `diagram.ts`，從資料庫名稱旁的「⋯」打開）：只用已經讀到的結構，看不到的表格與連結不會出現。建議來自 `suggestSplits`，每張表只看前一萬筆。
 - 連結欄位也能用「是」「不是」篩選，比對的是對方的名稱。
 - 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。

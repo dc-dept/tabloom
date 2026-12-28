@@ -730,3 +730,6 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .usage li p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .usage small { display: flex; gap: 10px; align-items: center; }
 @media (max-width: 760px) { .welcome { padding: 20px 16px; } .welcome dl > div { grid-template-columns: 112px 1fr; } }
+.backlinks a { color: inherit; }
+.jump { font-size: 13px; color: var(--muted); }
+.record-field h3 .link { margin-left: 8px; font-size: 13px; }

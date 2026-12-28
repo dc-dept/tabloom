@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { sortIds, splitMulti, type CellValue, type Field, type Table } from '../../shared/types.ts'
+import { type Condition, sortIds, splitMulti, type CellValue, type Field, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
@@ -9,7 +9,7 @@ import { isComposing } from './ui.tsx'
 export const AddOption = createContext<((field: Field, option: string) => Promise<void>) | null>(null)
 
 /** 挑選時名單裡沒有，就當場加到那張表。db 用來記下可以復原的修改。 */
-export const LinkedTables = createContext<{ db: string; tables: Table[]; onAdded?: (table: string, name: string, id: string) => void; /** 想在只能挑一筆的欄位放好幾筆；不能調整欄位時沒有。 */ onWantMore?: (field: string) => void }>({ db: '', tables: [] })
+export const LinkedTables = createContext<{ db: string; tables: Table[]; onAdded?: (table: string, name: string, id: string) => void; /** 想在只能挑一筆的欄位放好幾筆；不能調整欄位時沒有。 */ onWantMore?: (field: string) => void; /** 到那張表只看符合條件的。 */ onShow?: (table: string, condition: Condition) => void }>({ db: '', tables: [] })
 
 interface Props {
   id?: string

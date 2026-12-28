@@ -858,6 +858,15 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '客戶來電',
+    goal: '「山海精機」打電話來，說要多做一個叫「展場佈置」的專案。請先看看他們現在有哪些專案，再把新的這個加進去，要記得是山海精機的。最後在 done 後面寫下：加上新的以後，他們一共有幾個專案。',
+    limit: 8,
+    async check(db, { answer }) {
+      const r = await one<{ n: string; added: string }>(db, `select count(*) as n, count(*) filter (where p."名稱" = '展場佈置') as added from public."專案" p join public."客戶" c on c.id = p."客戶" where c."名稱" = '山海精機'`)
+      return unless(r!.added === '1', '展場佈置沒有加到山海精機') ?? unless(answer.includes(r!.n), `應該是 ${r!.n} 個`)
+    },
+  },
+  {
     id: '看懂怎麼連',
     goal: '你剛接手這份資料，想先弄清楚這幾張表彼此有什麼關係，不必一張一張打開看。請在這個工具裡找到答案：「工作」連到哪一張表？一個「客戶」可以有好幾個「專案」，還是只能有一個？把兩個答案寫在 done 後面。不要改任何資料。',
     as: 'view',

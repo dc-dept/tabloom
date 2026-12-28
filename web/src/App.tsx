@@ -131,7 +131,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     else if (action === 'paste' || action === 'example') { setAsking(false); setPasting({ from: null, example: action === 'example' }) }
     else setModal(action)
   }
-  const linked = useMemo(() => ({ db: id ?? '', tables: current?.tables ?? [] }), [id, current])
+  const linked = useMemo(() => ({
+    db: id ?? '', tables: current?.tables ?? [],
+    onShow: (name: string, condition: Condition) => { setAsked({ table: name, condition }); go(id!, name) },
+  }), [id, current])
   const helpButton = database && ready && <button className="link help-button" data-use="help" aria-expanded={help} onClick={() => { setHelp(!help); setSmall(false) }}>怎麼用</button>
 
   return (

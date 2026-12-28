@@ -171,6 +171,22 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.getByRole('row', { name: /Q-03/ }).getByText('山海精機')); await p.type('路過的散客'); await p.press('Enter')
     await p.page.getByText('路過的散客').waitFor()
   },
+  async 客戶來電(p) {
+    await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
+    await p.click(p.page.getByRole('row', { name: /山海精機/ }).getByText('打開'))
+    const panel = p.page.getByRole('complementary', { name: '單筆資料' })
+    await panel.getByText('相關的「專案」').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-related.png` })
+    const before = await panel.locator('.backlinks li').count()
+    await p.click(panel.getByText('＋ 新增一筆'))
+    await p.type('展場佈置'); if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-related-new.png` })
+    await p.click(panel.getByRole('button', { name: '新增', exact: true }))
+    await panel.getByText(`相關的「專案」（${before + 1}）`).waitFor(); await p.page.getByText('已新增「展場佈置」到「專案」').waitFor()
+    // 從這裡走到新的那一筆，再走回來。
+    await panel.getByRole('link', { name: '展場佈置' }).click(); await panel.getByRole('heading', { name: '展場佈置' }).waitFor()
+    await panel.getByRole('link', { name: '「山海精機」' }).click(); await panel.getByRole('heading', { name: '山海精機' }).waitFor()
+    p.answer = String(before + 1)
+  },
   async 看懂怎麼連(p) {
     await p.click(p.page.getByRole('button', { name: '資料庫選項' })); await p.click(p.page.getByRole('button', { name: /^表格之間的關係/ }))
     await p.page.getByText('每一筆「工作」挑一筆「專案」').waitFor()

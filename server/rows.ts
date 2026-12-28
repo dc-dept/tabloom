@@ -520,7 +520,7 @@ export async function backlinks(db: Db, cat: Catalog, table: Table, id: string):
     if (!source.primaryKey) continue
     const { rows } = await db.query<{ id: string; label: string | null; total: string }>(
       `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total
-         from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} limit 20`, [id])
+         from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} desc limit 20`, [id])
     result.push({
       table: source.name, field: field.name, total: Number(rows[0]?.total ?? 0),
       rows: rows.map((r) => ({ id: r.id, label: r.label })),
