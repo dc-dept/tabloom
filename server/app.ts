@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { canArrange, MAX_CHANGES, ruleFields } from '../shared/types.ts'
-import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, Rollup, RowLimit, RuleCheck, SameAs, Shared, Split, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import { canArrange, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
+import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
 import { connectField, previewConnect, suggestConnect } from './connect.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { Auth } from './auth.ts'
@@ -49,7 +49,14 @@ const totals = { type: 'object', additionalProperties: { type: 'string', enum: [
 const arrangement = {
   widths: { type: 'object', additionalProperties: { type: 'integer', minimum: 40, maximum: 2000 } }, order: list(name, 2000), totals,
 }
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig }, ['match', 'filters', 'sorts', 'hidden'])
+const every = { type: 'string', enum: ['day', 'week', 'month', 'year'] }
+const chartParts = { total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']), split: name, every }
+const color = { type: 'integer', minimum: 0, maximum: COLORS.length - 1 }
+const look = object({
+  style: { type: 'string', enum: ['plain', 'percent', 'ratio', 'bar', 'stars', 'weekday', 'roc'] }, decimals: { type: 'integer', minimum: 0, maximum: 6 },
+  prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
+})
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie'] }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const rowValues = object({ values }, ['values'])
@@ -612,13 +619,20 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Params: TableParams; Body: rows.RowQuery & { clock?: Clock } }>('/api/databases/:db/tables/:table/query',
     { schema: { body: object({
-      match, filters, sorts, search: str, within: filters, group: name, subgroup: name, folded: { type: 'boolean' },
+      match, filters, sorts, search: str, within: filters, picks: list(object({ field: name, every, key: { ...str, type: ['string', 'null'] } }, ['field', 'key']), 2), group: name, subgroup: name, folded: { type: 'boolean' },
       toggled: list({ type: 'array', minItems: 1, maxItems: 2, items: { type: ['string', 'null'] } }, 5000), totals, clock,
       limit: { type: 'integer', minimum: 1, maximum: 500 }, offset: { type: 'integer', minimum: 0 },
     }, ['match', 'filters', 'sorts', 'search', 'limit', 'offset']) } },
     async (req) => {
       const { target, cat } = await load(req)
       return rows.listRows(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
+    })
+
+  app.post<{ Params: TableParams; Body: rows.ChartQuery & { clock?: Clock } }>('/api/databases/:db/tables/:table/chart',
+    { schema: { body: object({ match, filters, search: str, by: name, chart: object(chartParts), clock }, ['match', 'filters', 'search', 'by', 'chart']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return rows.chart(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
     })
 
   app.post<{ Params: TableParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/tables/:table/rows', { schema: { body: rowValues } },
@@ -791,7 +805,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'chart', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -805,6 +819,30 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const table = cat.table(req.params.table)
       checkArrange(table)
       await cat.meta.saveLayout(table.name, req.body)
+      return {}
+    })
+
+  app.put<{ Params: FieldParams; Body: Look }>('/api/databases/:db/tables/:table/fields/:field/look', { schema: { body: look } },
+    async (req) => {
+      const { cat } = await load(req)
+      const table = cat.table(req.params.table)
+      checkArrange(table)
+      await cat.meta.saveLook(table.name, cat.field(table, req.params.field).name, req.body)
+      return {}
+    })
+
+  app.put<{ Params: TableParams; Body: { marks: Mark[] } }>('/api/databases/:db/tables/:table/marks',
+    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
+    async (req) => {
+      const { cat } = await load(req)
+      const table = cat.table(req.params.table)
+      checkArrange(table)
+      for (const m of req.body.marks) {
+        const f = cat.field(table, m.field)
+        if (!OPS[f.kind].includes(m.op)) throw new UserError(`「${f.name}」不支援這種條件。`)
+        if (opNeedsValue(m.op) && !m.value) throw new UserError(`請填好「${f.name}」的條件。`)
+      }
+      await cat.meta.saveMarks(table.name, req.body.marks, (f) => table.fields.some((x) => x.name === f))
       return {}
     })
 
@@ -833,6 +871,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       ...(!next.by && unseen(saved.by) && { by: saved.by }),
       ...(!next.group && unseen(saved.group) && { group: saved.group, subgroup: saved.subgroup, folded: saved.folded }),
       ...(form && { form }),
+      ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart } }),
     }
   }
 

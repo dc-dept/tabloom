@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Condition, Database, DatabaseContents, Me } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
 import { Ask } from './Ask.tsx'
@@ -8,6 +8,7 @@ import { Help, pointAt, type HelpAction } from './Help.tsx'
 import { recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
+import { MyEmail } from './marks.ts'
 import { go, lastView, linkTo, rememberView, usePlace } from './place.ts'
 import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
@@ -125,7 +126,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const helpButton = database && ready && <button className="link help-button" aria-expanded={help} onClick={() => { setHelp(!help); setSmall(false) }}>怎麼用</button>
 
   return (
-    <ApiContext value={api}><LinkedTables value={linked}>
+    <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}>
       <div className="app" data-help={help}>
         <div className="topbar"><button onClick={() => setListOpen(true)}>☰ 所有表格</button>{helpButton}</div>
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen}>
@@ -246,6 +247,6 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onCreate={async (name, fields, hiddenFrom) => { const t = await api!.createTable(name, fields, hiddenFrom); await reload(); go(id, t.name) }} />
         )}
       </div>
-    </LinkedTables></ApiContext>
+    </LinkedTables></MyEmail></ApiContext>
   )
 }

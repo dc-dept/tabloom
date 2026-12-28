@@ -4,7 +4,7 @@ import { arrange, routeAll } from '../web/src/diagram.ts'
 
 const field = (name: string, linkTable?: string): Field => ({ name, kind: linkTable ? 'link' : 'text', pgType: 'text', primaryKey: false, readonly: false, required: false, linkTable })
 const table = (name: string, ...links: string[]): Table => ({
-  name, primaryKey: 'id', labelField: '名稱', fields: [field('名稱'), ...links.map((l, i) => field(`${l}${i}`, l))], views: [], rules: [], layout: {},
+  name, primaryKey: 'id', labelField: '名稱', fields: [field('名稱'), ...links.map((l, i) => field(`${l}${i}`, l))], views: [], rules: [], layout: {}, marks: [],
   can: { insert: true, update: true, delete: true, alter: true }, restorable: true,
 })
 

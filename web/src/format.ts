@@ -1,5 +1,6 @@
 import { CODE_NAME } from '../../shared/csv.ts'
-import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Rollup, type Row, type Total } from '../../shared/types.ts'
+import { dateText, groupDigits, numberText } from '../../shared/look.ts'
+import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Look, type Rollup, type Row, type Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
@@ -24,18 +25,19 @@ const TEXT_OPS: Record<FilterOp, string> = {
   contains: '包含', notContains: '不包含', is: '是', isNot: '不是', oneOf: '是其中一個（用、隔開）',
   gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於',
   isTrue: '已勾選', isFalse: '未勾選', empty: '是空白', notEmpty: '不是空白',
-  within: '幾天內到期（含已過期）', isMe: '是我自己',
+  within: '幾天內到期（含已過期）', past: '已經過了（今天以前）', isMe: '是我自己',
 }
 const DATE_OPS: Partial<Record<FilterOp, string>> = { gt: '晚於', gte: '從這天起', lt: '早於', lte: '到這天為止' }
 
 export const opLabel = (op: FilterOp, kind: FieldKind) =>
   (kind === 'date' || kind === 'datetime' ? DATE_OPS[op] : undefined) ?? TEXT_OPS[op]
 
-/** 只加千分位，不轉成浮點數，大數字與小數位數才不會失真。 */
-function groupDigits(s: string) {
-  const m = /^(-?)(\d+)(\.\d+)?$/.exec(s)
-  return m ? m[1] + m[2]!.replace(/\B(?=(\d{3})+$)/g, ',') + (m[3] ?? '') : s
-}
+/** 可以選顯示方式的欄位。 */
+export const canDress = (f: Field) => ['number', 'date', 'datetime', 'select', 'multi'].includes(f.kind) && !f.primaryKey
+export const dressLabel = (f: Field) => (f.options ? '標籤的顏色' : f.kind === 'number' ? '顯示成金額、百分比…' : '日期的寫法')
+
+/** 加總與平均不適合畫成星星。 */
+export const noStars = (look: Look | undefined) => (look?.style === 'stars' ? { ...look, style: undefined } : look)
 
 const TOTAL_LABEL: Record<Total, string> = { sum: '加總', avg: '平均', min: '最小', max: '最大', checked: '已勾選', filled: '有填的', empty: '空白的' }
 export const totalLabel = (total: Total, kind: FieldKind) =>
@@ -43,7 +45,7 @@ export const totalLabel = (total: Total, kind: FieldKind) =>
 
 export const totalText = (field: Field, total: Total, value: string | null | undefined) =>
   value === undefined ? '' : ['checked', 'filled', 'empty'].includes(total) ? `${groupDigits(value ?? '0')} 筆`
-    : display(field, { id: null, values: { [field.name]: value }, labels: {} }) || '－'
+    : display({ ...field, look: noStars(field.look) }, { id: null, values: { [field.name]: value }, labels: {} }) || '－'
 
 const dateTime = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 
@@ -59,11 +61,12 @@ export function display(field: Field, row: Row): string {
   switch (field.kind) {
     case 'link': return row.labels[field.name] || `#${v}`
     case 'links': return linkedNames(field, row).join('、')
-    case 'number': return CODE_NAME.test(field.name) ? String(v) : groupDigits(String(v))
-    case 'date': return String(v).replaceAll('-', '/')
+    case 'number': return !field.look && CODE_NAME.test(field.name) ? String(v) : numberText(String(v), field.look)
+    case 'date': return dateText(String(v), field.look)
     case 'datetime': {
       const d = new Date(String(v))
-      return Number.isNaN(d.getTime()) ? String(v) : dateTime.format(d)
+      if (Number.isNaN(d.getTime())) return String(v)
+      return field.look?.style ? `${dateText(toLocalInput(String(v)).slice(0, 10), field.look)} ${toLocalInput(String(v)).slice(11)}` : dateTime.format(d)
     }
     case 'multi': return String(v).replaceAll('\n', '、')
     default: return String(v)
@@ -80,10 +83,10 @@ export function daysLeft(field: Field, v: CellValue | undefined, now = new Date(
 }
 export const daysText = (days: number) => (days === 0 ? '今天' : days > 0 ? `剩 ${days} 天` : `過了 ${-days} 天`)
 
-/** 複製到試算表的內容：數字不加千分位，才能直接計算。 */
+/** 複製到試算表的內容：數字不加千分位，日期不加星期，才能直接計算。 */
 export const copyText = (field: Field, row: Row) =>
   field.kind === 'checkbox' ? (row.values[field.name] === true ? 'TRUE' : 'FALSE')
-    : field.kind === 'number' ? String(row.values[field.name] ?? '') : display(field, row)
+    : field.kind === 'number' ? String(row.values[field.name] ?? '') : display({ ...field, look: undefined }, row)
 
 /** timestamptz 轉成 <input type="datetime-local"> 要的本地時間。 */
 export function toLocalInput(v: CellValue): string {
@@ -108,6 +111,8 @@ export function linkOf(field: Field, v: CellValue | undefined): string | null {
 }
 
 export const optionHue = (field: Field, value: string) => {
+  const chosen = field.look?.colors?.[value]
+  if (chosen !== undefined) return String(chosen)
   const i = field.options?.indexOf(value) ?? -1
   return i < 0 ? 'none' : String(i % 8)
 }

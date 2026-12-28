@@ -9,7 +9,7 @@ import { isComposing } from './ui.tsx'
 export const AddOption = createContext<((field: Field, option: string) => Promise<void>) | null>(null)
 
 /** 挑選時名單裡沒有，就當場加到那張表。db 用來記下可以復原的修改。 */
-export const LinkedTables = createContext<{ db: string; tables: Table[] }>({ db: '', tables: [] })
+export const LinkedTables = createContext<{ db: string; tables: Table[]; onAdded?: (table: string, name: string, id: string) => void }>({ db: '', tables: [] })
 
 interface Props {
   id?: string
@@ -150,7 +150,7 @@ function LinkInput({ id, table, value, label, autoFocus, multi, onChange }: {
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, open, search, table])
 
-  const { db, tables } = useContext(LinkedTables)
+  const { db, tables, onAdded } = useContext(LinkedTables)
   const target = tables.find((t) => t.name === table)
   const typed = search.trim()
   // 等這次打的字找完才問，免得把已經有的再加一次；只看得到部分資料的人不知道是不是已經有了。
@@ -161,6 +161,7 @@ function LinkInput({ id, table, value, label, autoFocus, multi, onChange }: {
     const row = await api.insert(table, { [target!.labelField!]: typed })
     recordFor(db, table, { remove: [row.id!] })
     use({ id: row.id!, label: typed })
+    onAdded?.(table, typed, row.id!)
   } } : null)
   const none = error || (addable && others.length ? `「${table}」裡沒有。新增時還要填${others.join('、')}，請到那張表加` : `「${table}」裡沒有符合的`)
 

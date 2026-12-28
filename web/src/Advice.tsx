@@ -31,7 +31,7 @@ export function SplitPicture({ table, to, sample }: { table: string; to: string;
     <div className="picture" aria-hidden>
       <figure><figcaption>現在：每一筆「{table}」都抄一次</figcaption><Rows rows={[0, 1, 2].map(() => [by!, ...rest])} /></figure>
       <span>→</span>
-      <figure><figcaption>以後：只挑「{by}」，內容記在「{to}」一次</figcaption>
+      <figure><figcaption>以後：記在「{to}」一次</figcaption>
         <div className="picture-after"><ul>{[0, 1, 2].map((i) => <li key={i}><span className="linked">{by}</span></li>)}</ul><Rows rows={[[by!, ...rest]]} /></div></figure>
     </div>
   )
@@ -42,7 +42,7 @@ export function FillChoice({ field, to, pick, onPick }: { field: string; to: str
   return (
     <fieldset className="fill-choice">
       <legend>「{field}」要怎麼填？</legend>
-      <label className="toggle"><input type="radio" checked={pick} onChange={() => onPick(true)} /><span>從「{to}」挑選<span className="hint">不會打錯，也能帶出那邊已經有的內容</span></span></label>
+      <label className="toggle"><input type="radio" checked={pick} onChange={() => onPick(true)} /><span>從「{to}」挑選<span className="hint">不會打錯；那邊還沒有的，打字就能加進去</span></span></label>
       <label className="toggle"><input type="radio" checked={!pick} onChange={() => onPick(false)} />自己打字</label>
     </fieldset>
   )

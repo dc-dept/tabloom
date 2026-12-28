@@ -18,8 +18,8 @@ interface Props {
   /** null 表示新增欄位。 */
   field: Field | null
   onClose: () => void
-  /** 打開時就先選好從另一張表挑選。 */
-  connect?: boolean
+  /** 打開時就先選好從另一張表挑選；空字串表示還不知道是哪張表。 */
+  connect?: string
   /** connected 是改成從另一張表挑選之後的說明。 */
   onDone: (connected?: string) => Promise<void>
   /** 設定這個欄位不能重複；不能設定時是 null。 */
@@ -30,7 +30,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
-  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? 'link' : field?.kind ?? null)
+  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect !== undefined ? 'link' : field?.kind ?? null)
   // 新增欄位時，也可以從已經連結的表格帶出內容。
   const links = field ? [] : table.fields.flatMap((f) => {
     const from = tables.find((t) => t.name === f.linkTable)
@@ -53,7 +53,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   // 打字的欄位改成連結時，用名稱對應到已經有的表。
   const connectable = field !== null && canConnect(field)
   const linkable = tables.filter((t) => t.primaryKey && (!connectable || (t.labelField && t !== table)))
-  const [pickedTable, setLinkTable] = useState(field?.linkTable ?? (connectable ? linkable.find((t) => field.name.includes(t.name) || t.name.includes(field.name))?.name : linkable[0]?.name) ?? '')
+  const [pickedTable, setLinkTable] = useState(field?.linkTable ?? (connect || undefined) ?? (connectable ? linkable.find((t) => field.name.includes(t.name) || t.name.includes(field.name))?.name : linkable[0]?.name) ?? '')
   const linkTable = (chosen === null ? listed?.name : undefined) ?? pickedTable
   const [untouched] = useState<string[]>(() => table.fields.flatMap((f) => (field && f.lookup?.link === field.name ? [f.lookup.field] : [])))
   const [shown, setShown] = useState(untouched)
