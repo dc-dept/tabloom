@@ -321,6 +321,26 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => cell.locator('.linked').allTextContents()).toEqual(['林小安', '陳大文'])
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-links3.png` })
   },
+  async 再加一位(p) {
+    await p.click(p.page.locator('.sidebar').getByText('活動', { exact: true }))
+    // 先試著在原本的格子多挑一位的人，會看到要怎麼做。
+    await p.page.locator('tr', { hasText: '年度健檢' }).locator('td[data-kind=link]').dblclick()
+    await p.page.locator('.choices').getByText('想挑好幾筆？').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many0.png` })
+    await p.page.keyboard.press('Escape')
+    await p.click(p.page.getByRole('columnheader', { name: '負責人' }).getByRole('button'))
+    await p.choose('類型', 'links')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many.png` })
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.locator('dialog').waitFor({ state: 'detached' })
+    const cell = p.page.locator('tr', { hasText: '新人說明會' }).locator('td[data-kind=links]')
+    await p.click(cell); await p.click(cell.locator('.arrow'))
+    await p.click(p.page.locator('.choices').getByText('陳大文')); await p.click(p.page.locator('.choices').getByText('完成'))
+    await expect.poll(() => cell.locator('.linked').allTextContents()).toEqual(['林小安', '陳大文'])
+    // 欄位留在原本的位置。
+    expect(await p.page.locator('th[data-field]').evaluateAll((all) => all.map((th) => th.getAttribute('data-field')))).toEqual(['活動名稱', '負責人', '日期'])
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many2.png` })
+  },
   async 查窗口(p) {
     await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
     await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()
