@@ -293,7 +293,10 @@ legend { padding: 0 0 5px; color: var(--muted); }
   /* 手機上多半是來查資料的，搜尋放最前面。 */
   .toolbar .search { order: -1; width: 100%; margin: 0; }
   .steps { margin: 0; }
-  .popover.wide { width: calc(100vw - 36px); }
+  /* 選單貼齊工具列兩側，靠右的按鈕打開時才不會超出畫面。 */
+  .toolbar { position: relative; }
+  .toolbar .anchor { position: static; }
+  .toolbar .popover { right: 0; width: auto; }
   .condition { grid-template-columns: 1fr 1fr auto; }
   .condition:not(.sort) > :nth-child(3) { grid-row: 2; grid-column: 1 / 3; }
   .panel { position: fixed; inset: 0; z-index: 30; width: 100%; border: 0; }
@@ -365,10 +368,33 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .grid.lookup tbody td { cursor: pointer; }
 .grid.lookup td.readonly { color: inherit; }
 
+/* 手機上一筆一張卡片。 */
+.cards { height: 100%; width: 100%; overflow: auto; padding: 10px 12px 20px; background: var(--panel); }
+.cards ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.card { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); cursor: pointer; }
+.card-title { width: 100%; padding: 0; border: 0; background: none; text-align: left; font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
+/* 看得出點下去還有完整的內容。 */
+.card-title { display: flex; justify-content: space-between; gap: 8px; }
+.card-title::after { content: '›'; color: var(--muted); font-weight: 400; }
+.card dl { display: grid; grid-template-columns: minmax(0, 6em) minmax(0, 1fr); align-items: baseline; gap: 4px 10px; margin: 6px 0 0; }
+.card dt { color: var(--muted); overflow-wrap: anywhere; }
+.card dd { margin: 0; overflow-wrap: anywhere; }
+.card dd .ellipsis { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; white-space: normal; }
+.card dd a { display: inline-block; padding: 4px 0; }
+.card .chips { flex-wrap: wrap; }
+.card > .hint { margin: 6px 0 0; }
+.card-group { padding: 12px 2px 8px; }
+.card-group.inner { padding-left: 18px; }
+.card-group .group-label { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 0; border: 0; background: none; text-align: left; font-weight: 600; }
+.card-totals { margin: 4px 0 0; color: var(--muted); }
+.cards > .link { margin-top: 12px; }
+
 /* 怎麼用：放在旁邊，可以邊看邊做。 */
 .app[data-help=true] { grid-template-columns: 208px minmax(0, 1fr) 300px; }
 .help { overflow: auto; padding: 14px 16px 24px; border-left: 1px solid var(--line); background: var(--panel); }
 .help header { display: flex; align-items: center; justify-content: space-between; }
+/* 只有手機縮到下面時才需要。 */
+.help-more { display: none; margin-left: auto; }
 .help section { margin-top: 14px; }
 .help h3 { padding-bottom: 4px; }
 .help details { border-top: 1px solid var(--line); }
@@ -385,7 +411,15 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 @media (prefers-reduced-motion: reduce) { [data-pointed] { animation: none; } }
 @media (max-width: 760px) {
   .app[data-help=true] { grid-template-columns: 1fr; }
-  .help { position: fixed; inset: 0; z-index: 30; border: 0; }
+  .help[data-small=false] { position: fixed; inset: 0; z-index: 30; border: 0; }
+  /* 指給人看時留在下面，邊看步驟邊做。 */
+  .app[data-help=true] { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .help[data-small=true] { position: relative; max-height: 38vh; padding: 4px 16px 10px; border: 0; border-top: 2px solid var(--accent); }
+  .help[data-small=true] :is(h2, h3, details:not([open])) { display: none; }
+  .help[data-small=true] section { margin: 0; }
+  .help[data-small=true] details { padding: 0; border: 0; }
+  .help[data-small=true] details button { display: none; }
+  .help[data-small=true] .help-more { display: inline; }
   .sidebar .help-button + .icon { margin-left: 0; }
 }
 

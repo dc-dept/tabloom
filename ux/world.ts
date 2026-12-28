@@ -58,7 +58,7 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     await context.clock.setFixedTime('2026-12-28T10:00:00+08:00')
     const page = await context.newPage()
     await page.goto(origin)
-    await page.getByRole('grid').waitFor()
+    await page.locator('.grid, .cards').waitFor()
     return page
   }
   return { pool, origin, call, open, close: async () => { await dropMembers(); await app.close(); await pool.end() } }

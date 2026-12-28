@@ -117,3 +117,8 @@ export function personName(field: Field, email: string) {
 
 export const rowTitle = (labelField: string | null, row: Row) =>
   (labelField && row.values[labelField] ? String(row.values[labelField]) : '') || '未命名'
+
+/** 一組的名稱；label 是連結對象的名稱。 */
+export const groupText = (field: Field, key: string | null, label: string | null) =>
+  field.kind === 'checkbox' ? (key === 'true' ? '已勾選' : '未勾選') : key === null ? '（空白）'
+    : display(field, { id: null, values: { [field.name]: key }, labels: { [field.name]: label } })

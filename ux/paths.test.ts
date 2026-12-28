@@ -406,7 +406,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.fill('搜尋這張表', '林 影印機')
     await p.page.getByText('共 1 筆').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-phone1.png` })
-    await p.click(p.cell(0, 0))
+    // 不必打開就看得到電話，按了直接撥。
+    expect(await p.page.locator('.card a').getAttribute('href')).toBe('tel:0229991234')
+    await p.click('示範廠商 188')
     expect(await p.page.locator('.panel a').getAttribute('href')).toBe('tel:0229991234')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-phone2.png` })
     p.answer = await p.page.locator('.panel').innerText()
@@ -522,6 +524,51 @@ for (const task of TASKS) {
   })
 }
 
+test('手機上的卡片能修改、新增、分組與多加欄位', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    const card = (name: string) => page.locator('.card', { hasText: name })
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await card('山海精機').click()
+    await page.locator('.panel').getByLabel('聯絡人').fill('王小姐')
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await card('山海精機').getByText('王小姐').waitFor()
+    await page.getByRole('button', { name: '＋ 新增一筆' }).click()
+    await page.locator('.panel').getByLabel('名稱').fill('新的客戶')
+    await page.getByRole('button', { name: '新增', exact: true }).click()
+    await page.getByText('已新增一筆').waitFor()
+    await card('新的客戶').waitFor()
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    await page.keyboard.type('備註')
+    await page.locator('dialog .primary').click()
+    await page.getByText('欄位已經加好').waitFor()
+    await page.getByRole('button', { name: '分組', exact: true }).click()
+    expect(await page.locator('.popover').evaluate((e) => e.getBoundingClientRect().right <= innerWidth)).toBe(true)
+    await page.locator('.field-choices').getByText('產業').click()
+    await page.keyboard.press('Escape')
+    const group = page.locator('.card-group', { hasText: '製造' }).getByRole('button')
+    await group.waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-cards.png` })
+    await group.click()
+    await card('山海精機').waitFor({ state: 'detached' })
+    // 要調整欄位時可以改看表格，重新打開也記得。
+    await page.getByRole('button', { name: '改看表格' }).click()
+    await page.getByRole('grid').waitFor()
+    await page.reload()
+    await page.getByRole('grid').waitFor()
+    await page.getByRole('button', { name: '改看卡片' }).click()
+    await page.locator('.cards').waitFor()
+  } catch (e) {
+    await page.screenshot({ path: '/tmp/tabloom-ux-cards.png' })
+    throw e
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 // 說明寫了什麼，畫面上就要找得到；改了按鈕而忘了改說明時會在這裡失敗。
 for (const as of ['view', 'edit', undefined] as const) {
   for (const phone of [false, true]) {
@@ -530,7 +577,10 @@ for (const as of ['view', 'edit', undefined] as const) {
       const page = await world.open(browser, { as, phone })
       try {
         page.setDefaultTimeout(5000)
-        const show = async () => { if (!(await page.locator('.help').isVisible())) await page.locator('.help-button:visible').last().click() }
+        const show = async () => {
+          if (await page.locator('.help-more').isVisible()) await page.locator('.help-more').click()
+          else if (!(await page.locator('.help').isVisible())) await page.locator('.help-button:visible').last().click()
+        }
         await show()
         const guides = page.locator('.help details')
         const n = await guides.count()
@@ -549,6 +599,8 @@ for (const as of ['view', 'edit', undefined] as const) {
             const target = page.locator('[data-pointed]')
             await target.waitFor()
             await expect.poll(() => target.evaluate((t) => { const r = t.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.top >= 0 && r.left < innerWidth && r.bottom <= innerHeight + 1 }), { message: title! }).toBe(true)
+            // 指給人看之後，步驟還留在畫面上。
+            expect(await guide.locator('li').first().isVisible()).toBe(true)
             if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-point-${as ?? 'owner'}${phone ? '-phone' : ''}-${i}.png` })
           } else {
             const opened = page.locator('dialog[open], .paste')

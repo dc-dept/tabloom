@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { flushSync } from 'react-dom'
 import { parseCsv, toTsv } from '../../shared/csv.ts'
 import { splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
-import { copyText, daysLeft, daysText, display, fieldIcon, fieldText, linkedNames, rowTitle, totalLabel, totalText } from './format.ts'
+import { copyText, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, totalLabel, totalText } from './format.ts'
 import { Chip, Found, isComposing, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -245,9 +245,6 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
     })
   }
 
-  const groupText = (field: Field, key: string | null, label: string | null) =>
-    field.kind === 'checkbox' ? (key === 'true' ? '已勾選' : '未勾選') : key === null ? '（空白）'
-      : display(field, { id: null, values: { [field.name]: key }, labels: { [field.name]: label } })
   /** 合計的格子；整格都能點開選單。 */
   const totalCells = (totals: Totals | undefined, from = 0) => fields.slice(from).map((f) => {
     const total = arrangement.totals?.[f.name]
@@ -451,7 +448,7 @@ function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: (
   return <div ref={box} className="popover menu at-pointer" style={at}>{children}</div>
 }
 
-function Cell({ field, row, terms, due }: { field: Field; row: Row; terms: string[]; due: boolean }) {
+export function Cell({ field, row, terms, due }: { field: Field; row: Row; terms: string[]; due: boolean }) {
   const v = row.values[field.name]
   if (field.kind === 'checkbox') return <span className="check" data-on={v === true}>{v === true ? '✓' : ''}</span>
   const text = display(field, row)

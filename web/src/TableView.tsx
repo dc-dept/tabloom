@@ -5,6 +5,7 @@ import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
 import { opLabel, rowTitle } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
+import { Cards } from './Cards.tsx'
 import { Grid } from './Grid.tsx'
 import { arrivalAt, clearArrival, useHistory } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
@@ -17,6 +18,7 @@ import { RecordPanel } from './RecordPanel.tsx'
 import { ReminderDialog } from './ReminderDialog.tsx'
 import { Toolbar } from './Toolbar.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
+import { showCards, useCards, usePhone } from './phone.ts'
 import { MenuItem, Popover } from './ui.tsx'
 import { AddOption } from './ValueInput.tsx'
 
@@ -55,6 +57,8 @@ type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: F
 
 export function TableView({ db, manager, table, view, tables, reload, onPasteData }: { db: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: () => void }) {
   const api = useApi()
+  const phone = usePhone()
+  const cards = useCards()
   const saved = clean(view?.config ?? emptyConfig(), table)
   // 尚未儲存的篩選與排序只影響自己的畫面；按「儲存檢視」才會套用給所有人。
   const [draft, setDraft] = useState<ViewConfig | null>(null)
@@ -265,6 +269,8 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
   }
   const total = page?.total ?? 0
   const items = page?.items ?? 0
+  const groupBy = [group, subgroup].flatMap((name) => table.fields.find((f) => f.name === name) ?? [])
+  const due = new Set(config.filters.filter((f) => f.op === 'within').map((f) => f.field))
 
   /** 匯出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
   const exportCsv = () => {
@@ -356,13 +362,17 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
         )}
         {!layout && !isForm && page && (
           <AddOption value={table.can.alter ? addOption : null}>
-            <Grid table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset}
-              groupBy={[group, subgroup].flatMap((name) => table.fields.find((f) => f.name === name) ?? [])} onToggleGroup={toggleGroup}
-              due={new Set(config.filters.filter((f) => f.op === 'within').map((f) => f.field))}
+            {cards ? (
+              <Cards table={table} fields={fields} page={page} terms={searchTerms(search)} arrangement={arrangement}
+                groupBy={groupBy} onToggleGroup={toggleGroup} due={due}
+                onOpen={(row) => setPanel({ row })} onAddField={() => setModal({ type: 'field', field: null })} />
+            ) : <Grid table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset}
+              groupBy={groupBy} onToggleGroup={toggleGroup}
+              due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
-              onAddField={() => setModal({ type: 'field', field: null })} onEditField={(field) => setModal({ type: 'field', field: table.fields.find((f) => f.name === field.lookup?.link) ?? field })} />
+              onAddField={() => setModal({ type: 'field', field: null })} onEditField={(field) => setModal({ type: 'field', field: table.fields.find((f) => f.name === field.lookup?.link) ?? field })} />}
           </AddOption>
         )}
         {!layout && !isForm && page?.total === 0 && (search.trim() || config.filters.length > 0) && (
@@ -380,6 +390,8 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
               setNotice(null)
               if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
               else history.record({ remove: [(await api.insert(table.name, values)).id!] })
+              // 新的一筆可能排在很下面，看不到有沒有加進去。
+              if (cards && !panel.row) say('已新增一筆')
               refresh()
             }} />
         )}
@@ -390,9 +402,10 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
             <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
-        {!layout && table.can.insert && (needsForm || !lastPage) && (
-          <button className="link" data-guide="add" onClick={() => (needsForm ? setPanel({ row: null }) : setOffset(Math.floor(items / PAGE) * PAGE))}>＋ 新增一筆</button>
+        {!layout && table.can.insert && (cards || needsForm || !lastPage) && (
+          <button className="link" data-guide="add" onClick={() => (cards || needsForm ? setPanel({ row: null }) : setOffset(Math.floor(items / PAGE) * PAGE))}>＋ 新增一筆</button>
         )}
+        {!layout && phone && <button className="link" onClick={() => showCards(!cards)}>{cards ? '改看表格' : '改看卡片'}</button>}
         {items > PAGE && (
           <span className="pager">
             <button disabled={offset === 0} onClick={() => setOffset(offset - PAGE)}>上一頁</button>
@@ -411,7 +424,9 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
         say(merge ? `已更新 ${merge.updated.toLocaleString()} 筆，新增 ${merge.added.toLocaleString()} 筆` : `已匯入 ${r.rows.toLocaleString()} 筆`, !!r.undo)
         refresh()
       }} />}
-      {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)} onDone={reload}
+      {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)}
+        // 卡片不列出空白的欄位，要另外說已經加好了。
+        onDone={async () => { await reload(); if (cards && !modal.field) say('欄位已經加好，打開任何一筆就能填寫', false) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} />}
       {modal?.type === 'rules' && (
         <RulesDialog table={table} field={modal.field} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }}

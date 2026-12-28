@@ -404,6 +404,8 @@ function withinLimit(table: Table, values: Record<string, CellValue>) {
 
 export async function insertRow(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>): Promise<Row> {
   const pk = writable(table)
+  // 沒有權限時每一欄都不能改，要先說明原因，不能說成是自動產生的。
+  if (!table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
   const cells = prepare(cat, table, { ...values, ...withinLimit(table, values) })
   const body = cells.length
     ? `(${cells.map((c) => c.column).join(', ')}) values (${cells.map((c, i) => c.param(i + 1)).join(', ')})`
