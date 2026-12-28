@@ -27,6 +27,7 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
   latest.current = onChange
   const key = JSON.stringify([...new Set(tables)].slice(0, 60))
   useEffect(() => {
+    if (key === '[]') return
     let known: Freshness | null = null, asking = false, stopped = false
     const ask = async () => {
       if (asking || document.hidden) return

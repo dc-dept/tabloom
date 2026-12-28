@@ -100,3 +100,25 @@ test('日曆、圖表與報告開著時，也會跟著更新', { timeout: 60_000
     await world.close()
   }
 })
+
+test('同事加了一筆，左邊提醒的筆數也跟著變', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const colleague = await page.context().newPage()
+    await colleague.goto(page.url())
+    await send(colleague, 'views', { kind: 'grid', name: '待辦', config: { match: 'all', filters: [{ field: '名稱', op: 'contains', value: '要處理' }], sorts: [], hidden: [], remind: true } })
+    await page.bringToFront()
+    await page.reload()
+    const badge = page.locator('.reminders .badge')
+    await expect.poll(() => badge.innerText()).toBe('0')
+    await page.waitForTimeout(800)
+    // 用不會觸發「切回視窗就重算」的方式改，才測得到定期看的那一段。
+    await send(colleague, 'rows', { values: { 名稱: '要處理的' } })
+    await expect.poll(() => badge.innerText(), { timeout: 15_000 }).toBe('1')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
