@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import type { Arrangement, CellValue, ChartPick, Field, FieldKind, Filter, Row, RowPage, Table, ViewConfig } from '../../shared/types.ts'
 import { useApi, type NewField } from './api.ts'
 
@@ -56,11 +56,15 @@ export interface Layout {
   component: (props: LayoutProps) => React.ReactNode
 }
 
+/** 有人改過資料時加一，報告裡的每一塊都重新讀。 */
+export const Again = createContext(0)
+
 /** 讀取符合目前篩選的資料；within 是版面自己的條件，例如看板的某一欄，null 表示不必讀。 */
 export function useRows(table: Table, { config, search, version }: LayoutQuery, within: Filter[] | null, limit: number, picks?: ChartPick[], totals?: Arrangement['totals']) {
   const api = useApi()
   const [page, setPage] = useState<RowPage | null>(null)
   const [error, setError] = useState('')
+  const again = useContext(Again)
   const { match, filters, sorts } = config
   const key = JSON.stringify({ match, filters, sorts, search, within, picks, totals, limit, offset: 0 })
   useEffect(() => {
@@ -70,6 +74,6 @@ export function useRows(table: Table, { config, search, version }: LayoutQuery, 
       (p) => { setPage(p); setError('') },
       (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
-  }, [api, table, key, version])
+  }, [api, table, key, version, again])
   return { page, setPage, error }
 }

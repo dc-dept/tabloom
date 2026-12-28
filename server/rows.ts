@@ -328,21 +328,30 @@ export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery, 
   const read = (cells: (string | null)[]) => ({
     count: Number(cells[0]), totals: Object.fromEntries(wanted.map((w, i) => [w.name, cells[i + 1]!])) as Totals,
   })
-  const { rows: [sums] } = await db.query<(string | null)[]>({ text: `select ${aggregates} ${from}`, values: [...params.values], rowMode: 'array' })
-  const { count: total, totals } = read(sums!)
   const list = selectList(cat, table)
   const levels = levelsOf(cat, table, q)
+  const readPage = async (shown: string, size: number, first: number) => (await db.query({
+    text: `select ${[list.sql, ...levels.map((l) => l.key)].join(', ')} from ${page(shown, size, first)}`, values: params.values, rowMode: 'array',
+  })).rows
+  // 讀一頁時會再加入別的參數，所以先把目前的留一份。
+  const counting = { text: `select ${aggregates} ${from}`, values: [...params.values], rowMode: 'array' as const }
+  const count = async () => read((await db.query<(string | null)[]>(counting)).rows[0]!)
+
+  if (!levels.length && !wanted.length) {
+    const rows = await readPage('', q.limit, q.offset)
+    // 沒有滿一頁就是最後一頁，不必為了筆數把整張表再讀一次；搜尋與篩選多半是這樣。
+    const total = rows.length < q.limit && (rows.length || !q.offset) ? q.offset + rows.length : (await count()).count
+    return { rows: rows.map((r) => list.toRow(r)), total, totals: {}, groups: [], items: total, first: q.offset }
+  }
+
+  const { count: total, totals } = await count()
   const { groups, items, first, count: size, isOpen } = levels.length
     ? await listGroups(db, cat, table, q, viewer, levels, aggregates, read)
     : { groups: [], items: total, first: q.offset, count: q.limit, isOpen: null }
   if (!size) return { rows: [], total, totals, groups, items, first }
 
   const shown = isOpen ? `and ${isOpen(params)}` : ''
-  const { rows } = await db.query({
-    text: `select ${[list.sql, ...levels.map((l) => l.key)].join(', ')} from ${page(shown, size, first)}`,
-    values: params.values,
-    rowMode: 'array',
-  })
+  const rows = await readPage(shown, size, first)
   return {
     rows: rows.map((r) => ({ ...list.toRow(r), ...(levels.length && { group: r.slice(-levels.length) }) })),
     total, totals, groups, items, first,

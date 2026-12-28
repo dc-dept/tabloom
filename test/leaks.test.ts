@@ -215,6 +215,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/fields/:field/connect': () => each(TABLES, (t) => each([...FIELDS, '客戶名'], (f) => each(['客戶', '薪資'], (to) => [[[t, f], { to, add: true, acceptLoss: 0 }], [[t, f], { to, many: true, add: true, acceptLoss: 0 }]]))),
   'POST /api/databases/:db/tables/:table/fields/:field/disconnect': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f]]])),
   'GET /api/databases/:db/tables/:table/advice': () => each(TABLES, (t) => [[[t]]]),
+  'GET /api/databases/:db/fresh': () => [[['?table=薪資']], [['?table=訂單&table=薪資']]],
   'GET /api/databases/:db/splits': () => [[[]]],
   'POST /api/databases/:db/tables/:table/split/preview': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'] }]])),
   'POST /api/databases/:db/tables/:table/split': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'], name: `拆${by}`, acceptLoss: 99 }]])),

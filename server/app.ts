@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
+import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, PERIODS, ruleFields } from '../shared/types.ts'
 import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -20,6 +20,7 @@ import { previewFormula, saveFormula } from './formulas.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
+import { Fresh } from './fresh.ts'
 import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
@@ -73,7 +74,7 @@ const look = object({
   style: { type: 'string', enum: ['plain', 'percent', 'ratio', 'bar', 'stars', 'weekday', 'roc'] }, decimals: { type: 'integer', minimum: 0, maximum: 6 },
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
-const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: name }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
+const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: { type: 'string', enum: PERIODS } }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
 const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
@@ -147,6 +148,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const databases = new Databases(pool, secret, databaseHosts)
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
+  const fresh = new Fresh()
   const usage = new Usage(pool)
   const teams = new Teams(pool, secret, url, async (db, user) => {
     const { pool: target, schema } = await databases.connect(db, user)
@@ -171,6 +173,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.addHook('onResponse', async (req, reply) => {
     // 只算畫面送出的；加入示範資料時也會呼叫這些 API。
     if (req.me && req.headers['x-time-zone']) usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode)
+  })
+
+  // 回覆之前就記下來，改完馬上問的人才會知道。
+  app.addHook('onSend', async (req, reply) => {
+    const { db, table } = (req.params ?? {}) as Partial<TableParams>
+    if (db && table && reply.statusCode === 200 && /\/(rows|changes|paste|import)$/.test(req.routeOptions.url ?? '')) fresh.touch(db, table)
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>
@@ -731,6 +739,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const connect = await suggestConnect(target, cat, table)
     const [split] = access === 'view' || access === 'edit' ? [] : await suggestSplits(target, cat, [table])
     return [...(connect ? [{ connect }] : []), ...(split ? [{ split }] : [])]
+  })
+
+  // 畫面開著時會一直問，所以盡量不碰資料庫；但每次都確認他還是成員。
+  app.get<Params & { Querystring: { table: string | string[] } }>('/api/databases/:db/fresh', { schema: { querystring: object({ table: { anyOf: [name, list(name, 60)] } }, ['table']) } }, async (req) => {
+    const { db } = req.params
+    await databases.connect(db, req.me!.id)
+    return fresh.read(db, req.me!.id, [req.query.table].flat(), async () => (await load(req)).cat, () => databases.manager(db))
   })
 
   app.get<Params>('/api/databases/:db/splits', async (req) => {

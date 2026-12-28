@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LOOK_AGAIN } from './fresh.ts'
 
 interface Place { db: string; table: string; view: string; /** 直接打開的那一筆。 */ row?: string }
 
@@ -14,7 +15,9 @@ function read(): Place {
 }
 
 export const go = (...parts: (string | undefined)[]) => {
-  location.hash = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
+  const to = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
+  if (location.hash === `#${to}`) dispatchEvent(new Event(LOOK_AGAIN))
+  else location.hash = to
 }
 
 /** 畫面上的連結，打開那張表。 */

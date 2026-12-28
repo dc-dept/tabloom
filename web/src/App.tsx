@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Condition, Database, DatabaseContents, Me } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
 import { Ask } from './Ask.tsx'
+import { Boundary } from './Boundary.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, pointAt, type HelpAction } from './Help.tsx'
@@ -194,6 +195,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         </nav>
         <main>
           {error && <p className="banner error" role="alert">{error} <button className="link" onClick={() => void (databases ? reload() : reloadDatabases())}>重試</button></p>}
+          <Boundary at={JSON.stringify([place, !!pasting, relating, asking])}>
           {databases?.length === 0 && (
             <div className="empty">
               {me.admin ? (
@@ -235,6 +237,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               <p>{database!.access ? `管理者（${database!.manager}）還沒有開放任何表格給你，請對方設定。` : `帳號「${database!.username}」還沒有讀取任何表格的權限，請資料庫的管理者開放。`}</p>
             </div>
           )}
+          </Boundary>
         </main>
         {help && current && <Help database={database!} table={table} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}

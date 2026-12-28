@@ -70,6 +70,19 @@ const report = setInterval(() => {
   minute = new Times()
 }, 60_000)
 
+// 畫面開著時每 10 秒問一次有沒有改過，有的話重新讀一頁。
+const marks = new Map<Person, string>()
+const looking = setInterval(() => {
+  for (const p of people) {
+    setTimeout(() => void measure('看有沒有新內容', false, async () => {
+      const { data } = await p.browser.send('GET', `/databases/${p.db}/fresh?table=${encodeURIComponent('設備')}`)
+      const was = marks.get(p)
+      marks.set(p, data)
+      if (was && was !== data) await measure('同事改了就更新', false, () => p.browser.send('POST', `/databases/${p.db}/tables/${encodeURIComponent('設備')}/query`, { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 }))
+    }), Math.random() * 10_000)
+  }
+}, 10_000)
+
 await Promise.all(people.map(async (p) => {
   const actions = Object.entries(ACTIONS).filter(([, a]) => p.editor || !a.edits)
   const weights = actions.reduce((n, [, a]) => n + a.weight, 0)
@@ -82,6 +95,7 @@ await Promise.all(people.map(async (p) => {
   }
 }))
 clearInterval(report)
+clearInterval(looking)
 
 console.log('操作　　　　　　　次數   中位數   95%   最久（ms）')
 for (const [name, t] of [...each].sort((a, b) => b[1].at(0.95) - a[1].at(0.95))) {

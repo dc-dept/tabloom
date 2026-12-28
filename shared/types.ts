@@ -407,6 +407,9 @@ export type Totals = Record<string, string | null>
 export type GroupPath = (string | null)[]
 /** label 是連結對象的名稱。 */
 export interface Group { path: GroupPath; label: string | null; open: boolean; count: number; totals: Totals }
+/** 內容或結構改過時，對應的記號就會不同；記號本身沒有意思。 */
+export interface Freshness { data: string; shape: string }
+
 /**
  * total、totals 與每一組的數字包含所有頁，不只這一頁；groups 只有這一頁看得到的組。
  * 收合的組在分頁時算一列，所以 items 是要分頁的列數，first 是這一頁之前有幾筆展開的資料。

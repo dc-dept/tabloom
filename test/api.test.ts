@@ -97,6 +97,39 @@ test('太長的名稱會被拒絕，不會被截斷', async () => {
   expect((await send('POST', url('tables'), { name: '  ' })).status).toBe(400)
 })
 
+test('每一頁說的總筆數都一樣，包含剛好滿一頁與超過最後一頁', async () => {
+  await table('t')
+  for (const n of ['一', '二', '三', '四']) await add('t', { 名稱: n })
+  for (const limit of [1, 2, 3, 4, 5]) for (const offset of [0, 2, 3, 4, 9]) {
+    const page = await query('t', { limit, offset })
+    expect([limit, offset, page.total, page.items, page.rows.length]).toEqual([limit, offset, 4, 4, Math.max(0, Math.min(limit, 4 - offset))])
+  }
+  expect(await query('t', { search: '五' })).toMatchObject({ total: 0, items: 0, rows: [] })
+})
+
+test('改過的表格，記號才會變；連到的那張表改了也算', { timeout: 40_000 }, async () => {
+  await table('部門'); await table('員工', { name: '單位', kind: 'link', linkTable: '部門' }); await table('別的')
+  const marks = async (...names: string[]) => ok('GET', `${url('fresh')}?${names.map((n) => `table=${encodeURIComponent(n)}`).join('&')}`)
+  const { id } = await add('部門', { 名稱: '研發' })
+  const before = await marks('員工'), other = await marks('別的')
+  expect(await marks('員工')).toEqual(before)
+  await ok('POST', url('tables', '部門', 'changes'), { update: [{ id, values: { 名稱: '研發處' } }] })
+  const after = await marks('員工')
+  expect([after.data === before.data, after.shape === before.shape]).toEqual([false, true])
+  expect(await marks('別的')).toEqual(other)
+  // 其他程式直接改的，由 PostgreSQL 自己數。
+  await pool.query(`insert into ${SCHEMA}."別的" ("名稱") values ('外面來的')`)
+  await expect.poll(async () => (await marks('別的')).data, { timeout: 20_000, interval: 500 }).not.toBe(other.data)
+  await ok('POST', url('tables', '員工', 'fields'), { name: '分機', kind: 'text' })
+  await expect.poll(async () => (await marks('員工')).shape, { timeout: 10_000, interval: 500 }).not.toBe(before.shape)
+})
+
+test('網址裡有特別意思的名稱不能用，不然之後打不開', async () => {
+  for (const name of ['.', ' .. ']) expect((await send('POST', url('tables'), { name })).body.error).toBe(`表格名稱不能是「${name.trim()}」。`)
+  await ok('POST', url('tables'), { name: '...' })
+  await ok('POST', url('tables', '...', 'query'), all)
+})
+
 test('篩選、排序、搜尋與分頁', async () => {
   await table('t', { name: '分數', kind: 'number' }, { name: '級別', kind: 'select', options: ['高', '低'] }, { name: '日', kind: 'date' })
   await add('t', { 名稱: '50%折', 分數: 9, 級別: '低', 日: '2026-01-02' })
