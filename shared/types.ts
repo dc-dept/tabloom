@@ -229,7 +229,8 @@ export interface Database {
 }
 
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
-export type Access = 'view' | 'edit'
+/** create 是可以改，也能建立新表。 */
+export type Access = 'view' | 'edit' | 'create'
 
 export interface Member {
   userId: string
@@ -243,7 +244,7 @@ export interface Member {
   limits: MemberLimit[]
 }
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
-export interface AppAccount { id: string; name: string; username: string; access: Access }
+export interface AppAccount { id: string; name: string; username: string; access: Exclude<Access, 'create'> }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
 

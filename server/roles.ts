@@ -21,7 +21,11 @@ export async function canCreateRoles(pool: pg.Pool) {
   return rows[0]!.ok
 }
 
-export async function createRole(pool: pg.Pool, schema: string, owner: string, access: Access) {
+/** tabloom 建立的角色。 */
+export interface Managed { username: string; access: Access }
+
+/** others 是同一個資料庫裡 tabloom 建立的其他角色。 */
+export async function createRole(pool: pg.Pool, schema: string, owner: string, access: Access, others: Managed[]) {
   const label = owner.split('@')[0]!.replace(/[^a-z0-9]+/g, '_').slice(0, 30)
   const username = `tabloom_${label}_${randomBytes(4).toString('hex')}`
   const password = randomBytes(24).toString('hex')
@@ -30,7 +34,7 @@ export async function createRole(pool: pg.Pool, schema: string, owner: string, a
       if (e.code === '42501') throw new UserError('你的資料庫帳號不能替別人建立帳號。請資料庫管理者開放 CREATEROLE，或讓對方使用自己的帳號。', 403)
       throw e
     })
-    return grant(tx, schema, username, access)
+    return grant(tx, schema, username, access, others)
   })
   return { username, password, unshared }
 }
@@ -51,17 +55,27 @@ export async function changePassword(pool: pg.Pool, role: string) {
 export const useSchema = (pool: pg.Pool, role: string, schema: string) => pool.query(`alter role ${quote(role)} set search_path to ${quote(schema)}`)
 
 /** hidden 是對這個人藏起來的表格，pairings 是存放配對的表格；藏起來的以及和它有關的配對都不重新授權。 */
-export const changeAccess = (pool: pg.Pool, schema: string, role: string, access: Access, hidden: string[], pairings: string[]) =>
-  transaction(pool, (tx) => grant(tx, schema, role, access, hidden, pairings))
+export const changeAccess = (pool: pg.Pool, schema: string, role: string, access: Access, others: Managed[], hidden: string[], pairings: string[]) =>
+  transaction(pool, (tx) => grant(tx, schema, role, access, others, hidden, pairings))
 
 /** 授權目前與之後建立的表格；回傳自己沒有資格分享的表格。 */
-async function grant(tx: pg.PoolClient, schema: string, role: string, access: Access, hidden: string[] = [], pairings: string[] = []): Promise<string[]> {
+async function grant(tx: pg.PoolClient, schema: string, role: string, access: Access, others: Managed[], hidden: string[] = [], pairings: string[] = []): Promise<string[]> {
   const to = quote(role)
   const inSchema = quote(schema)
   const wanted = PRIVILEGES[access]
-  const { rows: [can] } = await tx.query<{ database: string; connect: boolean; usage: boolean }>(
+  const { rows: [can] } = await tx.query<{ database: string; connect: boolean; usage: boolean; create: boolean; owns: boolean }>(
     `select current_database() as database, has_database_privilege(current_database(), 'connect with grant option') as connect,
-            has_schema_privilege($1, 'usage with grant option') as usage`, [schema])
+            has_schema_privilege($1, 'usage with grant option') as usage, has_schema_privilege($1, 'create with grant option') as create,
+            exists (select from pg_class where relowner = (select oid from pg_roles where rolname = $2)) as owns`, [schema, role])
+  if (access === 'create') {
+    if (!can!.create) throw new UserError('你的資料庫帳號不能讓別人建立表格。請資料庫管理者開放這個 schema 的 CREATE 權限。', 409)
+    // 建立的人擁有自己的表；加入這個角色，管理者才能一起管。
+    await tx.query(`grant ${to} to current_user with inherit true, set true; grant create on schema ${inSchema} to ${to}`)
+  } else if (can!.owns) {
+    // 不再能建立表格時，原本建立的轉給管理者，否則他仍然能任意修改。
+    await tx.query(`grant ${to} to current_user with inherit true, set true; reassign owned by ${to} to current_user`)
+  }
+  if (access !== 'create' && can!.create) await tx.query(`revoke create on schema ${inSchema} from ${to}`)
   const { rows: tables } = await tx.query<{ name: string; sequence: boolean; grantable: string[] }>(
     `select c.relname as name, c.relkind = 'S' as sequence, array(
               select p from unnest(case when c.relkind = 'S' then '{usage}' else $2::text[] end) p
@@ -70,9 +84,9 @@ async function grant(tx: pg.PoolClient, schema: string, role: string, access: Ac
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = $1 and c.relkind in ('r', 'p', 'S') and not c.relispartition
         and (c.relkind = 'S' or has_any_column_privilege(c.oid, 'select'))
-        and c.relname <> all($3) and not (c.relname = any($4) and exists (
+        and pg_get_userbyid(c.relowner) <> $5 and c.relname <> all($3) and not (c.relname = any($4) and exists (
               select from pg_constraint k join pg_class t on t.oid = k.confrelid where k.conrelid = c.oid and k.contype = 'f' and t.relname = any($3)))
-      order by c.relname`, [schema, wanted, hidden, pairings])
+      order by c.relname`, [schema, wanted, hidden, pairings, role])
 
   const statements = [
     can!.connect && `grant connect on database ${quote(can!.database)} to ${to}`,
@@ -82,13 +96,20 @@ async function grant(tx: pg.PoolClient, schema: string, role: string, access: Ac
     if (!t.grantable.length) continue
     const on = `${t.sequence ? 'sequence' : 'table'} ${inSchema}.${quote(t.name)}`
     statements.push(`revoke all on ${on} from ${to}`)
-    if (!t.sequence || access === 'edit') statements.push(`grant ${t.grantable.join(', ')} on ${on} to ${to}`)
+    if (!t.sequence || access !== 'view') statements.push(`grant ${t.grantable.join(', ')} on ${on} to ${to}`)
   }
-  // 之後用這個帳號建立的表格也一樣。
-  const defaults = `alter default privileges in schema ${inSchema}`
-  statements.push(
-    `${defaults} revoke all on tables from ${to}`, `${defaults} grant ${wanted.join(', ')} on tables to ${to}`,
-    `${defaults} revoke all on sequences from ${to}`, access === 'edit' && `${defaults} grant usage on sequences to ${to}`)
+  // 之後建立的表格也一樣，不論是用這個帳號，還是其他能建立表格的人建立的。
+  const share = (creator: string | null, to: string, access: Access) => {
+    const defaults = `alter default privileges${creator === null ? '' : ` for role ${quote(creator)}`} in schema ${inSchema}`
+    statements.push(
+      `${defaults} revoke all on tables from ${quote(to)}`, `${defaults} grant ${PRIVILEGES[access].join(', ')} on tables to ${quote(to)}`,
+      `${defaults} revoke all on sequences from ${quote(to)}`, access !== 'view' && `${defaults} grant usage on sequences to ${quote(to)}`)
+  }
+  share(null, role, access)
+  for (const other of others) {
+    if (other.access === 'create') share(other.username, role, access)
+    if (access === 'create') share(role, other.username, other.access)
+  }
   await tx.query(statements.filter(Boolean).join(';\n'))
 
   if (access === 'view') {

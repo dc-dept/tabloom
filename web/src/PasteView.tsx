@@ -78,7 +78,7 @@ export function PasteView({ db, manager, contents, from, onClose, onDone, reload
                     <div className="paste-scroll">
                       <div className="notice warn" role="status">
                         <strong>這份資料需要一張新表，但你不能建立新表。</strong>
-                        {manager ? `請把這份內容傳給管理者（${manager}），請對方按「＋ 貼上資料」建立新表。建好後你就看得到。` : '你的資料庫帳號沒有建立表格的權限，請資料庫管理者開放。'}
+                        {manager ? `請把這份內容傳給管理者（${manager}），請對方按「＋ 貼上資料」建立新表。建好後你就看得到。常常需要的話，也可以請對方把你的權限改成「可以改，也能建立新表」。` : '你的資料庫帳號沒有建立表格的權限，請資料庫管理者開放。'}
                       </div>
                     </div>
                     <Foot onClose={onClose} message="也可以在上面改選現有的表。" />

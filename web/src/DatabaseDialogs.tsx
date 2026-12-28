@@ -82,7 +82,7 @@ export function CredentialsForm({ database, onSaved }: { database: Database; onS
   )
 }
 
-const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改' }
+const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改', create: '可以改，也能建立新表' }
 export const names = (list: string[]) => `「${list.join('」、「')}」`
 export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。同事已經無法從 tabloom 使用，但直接連線的程式在刪除前仍然連得進來。`
 
@@ -109,9 +109,10 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
     setOwnAccount(false)
     await load()
   }, () => {})
-  const change = async (user: string, to: Access) => {
+  const change = async (m: Member, to: Access) => {
     try {
-      setMessage(unshared((await account.setAccess(database.id, user, to)).unshared))
+      const r = await account.setAccess(database.id, m.userId, to)
+      setMessage(`已把 ${m.email} 改成「${ACCESS[to]}」。${m.access === 'create' ? '對方建立的表轉給你了。' : ''}${unshared(r.unshared)}`)
     } catch (e) {
       setMessage((e as Error).message)
     }
@@ -132,6 +133,7 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
               <select value={access} disabled={own} onChange={(e) => setAccess(e.target.value as Access)}>
                 <option value="view">可以看：能查資料，不能修改</option>
                 <option value="edit">可以改：和你一起新增、修改和刪除資料</option>
+                <option value="create">可以改，也能建立新表：建立的表由對方和你一起管理</option>
               </select>
               <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個，之後隨時能換。' : ''}包含這個資料庫裡的所有表格，以及之後新增的表格。邀請後可以在下面藏起某些表格，或限制對方看得到哪些資料。`}</span>
             </label>
@@ -165,7 +167,7 @@ export function MembersDialog({ database, tables, me, company, onClose }: { data
                   title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : '部分資料'}）`).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
                   {m.limits.some((l) => !l.active) ? '限制已失效，重新設定' : `${seesText(m)}（更改）`}
                 </button>
-                <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => void change(m.userId, e.target.value as Access)}>
+                <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => void change(m, e.target.value as Access)}>
                   {Object.entries(ACCESS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                 </select>
                 </>

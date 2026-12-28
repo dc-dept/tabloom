@@ -5,7 +5,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { canArrange, MAX_CHANGES } from '../shared/types.ts'
-import type { Access, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
@@ -39,7 +39,7 @@ const cells = (max: number) => list({ type: 'array', maxItems: 200, items: { typ
 const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'link', 'links'] }
 const filters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
-const access = { type: 'string', enum: ['view', 'edit'] }
+const access = { type: 'string', enum: ['view', 'edit', 'create'] }
 const match = { type: 'string', enum: ['all', 'any'] }
 const formConfig = object({ intro: str, fields: list(name, 2000), required: list(name, 2000) }, ['intro', 'fields', 'required'])
 const totals = { type: 'object', additionalProperties: { type: 'string', enum: ['sum', 'avg', 'min', 'max', 'checked', 'filled', 'empty'] } }
@@ -293,8 +293,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get<Params>('/api/databases/:db/accounts', async (req) => databases.accounts(req.params.db, req.me!.id))
 
-  app.post<Params & { Body: { name: string; access: Access } }>('/api/databases/:db/accounts',
-    { schema: { body: object({ name, access }, ['name', 'access']) } },
+  app.post<Params & { Body: { name: string; access: AppAccount['access'] } }>('/api/databases/:db/accounts',
+    { schema: { body: object({ name, access: { type: 'string', enum: ['view', 'edit'] } }, ['name', 'access']) } },
     async (req) => databases.addAccount(req.params.db, req.me!.id, req.body.name, req.body.access))
 
   type AccountRequest = { Params: DatabaseParams & { id: string } }
