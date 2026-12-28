@@ -178,7 +178,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} key={String(pasting.example)} onClose={() => setPasting(null)}
               onDone={async (name, created) => { if (created) await reload(); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
-          {table && !pasting && <TableView key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} tables={current!.tables} reload={reload} onPasteData={() => startPaste(table.name)} />}
+          {table && !pasting && <TableView key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={() => startPaste(table.name)} />}
           {current?.tables.length === 0 && !pasting && (
             <div className="empty">
               {current.canCreateTables ? (

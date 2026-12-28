@@ -28,13 +28,17 @@
 - 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。
 - 建立新表時選誰看得到（`Audience.tsx`，API 的 `hiddenFrom`）：在 `app.ts` 的 `create` 裡和建表同一個交易，所以不會有短暫露出。只有管理者能選，預設都看得到。新增其他建立表格的入口時也要放上 `Audience`。
 - 代號（`shared/csv.ts` 的 `CODE_NAME`）：分機、工號這類欄位匯入時是文字，已經是數字的也不加千分位。代表一筆資料的欄位由 `catalog.ts` 的 `labelFieldOf` 決定，姓名、名稱優先於排在前面的代號。
+- 列印（`PrintSheet.tsx`）：另外畫一張只有表格的紙，列印時用 `@media print` 藏起其他部分，最多 2,000 筆。
+- 下載（`shared/writeXlsx.ts`）：伺服器給 CSV，瀏覽器轉成 Excel 檔；超過 30 MB 時留成 CSV。
+- 某一筆的連結（`place.ts` 的 `linkTo`）：`#資料庫/表格?row=主鍵`，看不看得到由對方的權限決定。
+- 固定的欄位（`Grid.tsx` 的 `frozenTo`）：第二欄是代表名稱時，連同第一欄一起留住。
 - 站內說明（`Help.tsx`）：依權限只列做得到的事，步驟旁的按鈕用 `data-guide` 找到畫面上的位置並標出來。新增或改名功能時一起改這裡，`ux/paths.test.ts` 會用三種身分、電腦與手機檢查每一項都指得到。選單用 `MenuItem`，名稱說不清楚的加一行說明。範例是編好的一份清單（`PasteView.tsx` 的 `EXAMPLE`），走一般的貼上流程建立新表，沒有另外的伺服器程式。
 
 - 正式站（`deploy/`，說明在 [deploy.md](deploy.md)）：一台 VM，用 `tabloom` 指令管理。備份是整個資料庫伺服器的檔案（`pg_basebackup`），不是匯出 SQL：修改紀錄、救回資料與 `tabloom.managers` 都用 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。所以搬到外部的 `move` 要另外換編號，新增用到編號的設定時也要改那裡。`deploy/test.sh` 在自動檢查裡實際走過全部流程，還沒在公司的 VM 上安裝過。
 
 ## 進行中
 
-目前沒有。
+依照 [loop.md 的好用的指標](loop.md#好用的指標)反覆測試與修正，達標前持續，每三輪檢討一次。第一輪的問題修正後，接著是第二輪：換新的試用者，任務相同。
 
 ## 接下來
 

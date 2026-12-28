@@ -21,11 +21,32 @@ export function Dialog({ title, onClose, wide, children }: { title: string; onCl
   )
 }
 
+/** 放進剪貼簿。內網沒有加密連線時，瀏覽器不提供新的寫法，改用舊的。 */
+export function copyToClipboard(text: string) {
+  if (navigator.clipboard) { void navigator.clipboard.writeText(text); return true }
+  const box = document.createElement('textarea')
+  box.value = text
+  document.body.append(box)
+  box.select()
+  const done = document.execCommand('copy')
+  box.remove()
+  return done
+}
+
 /** 點擊外部或按 Esc 會關閉的浮動面板。 */
 export function Popover({ onClose, className = '', children }: { onClose: () => void; className?: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const down = (e: PointerEvent) => { if (!ref.current?.parentElement?.contains(e.target as Node)) onClose() }
+    const down = (e: PointerEvent) => {
+      const at = e.target as Element
+      if (ref.current?.parentElement?.contains(at)) return
+      onClose()
+      // 只是想關掉選單時，不要順便打開底下的那一筆。
+      if (!at.closest('.grid tbody, .cards')) return
+      const stop = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault() }
+      document.addEventListener('click', stop, { capture: true })
+      document.addEventListener('pointerup', () => setTimeout(() => document.removeEventListener('click', stop, { capture: true })), { once: true })
+    }
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('pointerdown', down)
     document.addEventListener('keydown', key)

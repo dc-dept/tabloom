@@ -380,8 +380,9 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   text,
   longtext: text,
   number: ordered,
-  date: [...ordered, 'within'],
-  datetime: ['gt', 'gte', 'lt', 'lte', 'empty', 'notEmpty', 'within'],
+  // 最常問的是「從哪天起」，包含當天。
+  date: ['gte', 'lte', 'is', 'isNot', 'gt', 'lt', 'empty', 'notEmpty', 'within'],
+  datetime: ['gte', 'lte', 'gt', 'lt', 'empty', 'notEmpty', 'within'],
   checkbox: ['isTrue', 'isFalse'],
   select: ['is', 'isNot', 'empty', 'notEmpty'],
   multi: ['contains', 'notContains', 'empty', 'notEmpty'],

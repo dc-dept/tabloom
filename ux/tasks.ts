@@ -1,4 +1,5 @@
 import type pg from 'pg'
+import type { Person } from './person.ts'
 import { line, xlsx } from './xlsx.ts'
 
 export interface Task {
@@ -18,7 +19,7 @@ export interface Task {
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
-  check: (db: pg.Pool, session: { downloads: { name: string; text: string }[]; answer: string }) => Promise<string | null>
+  check: (db: pg.Pool, session: Pick<Person, 'downloads' | 'answer' | 'printed' | 'page'>) => Promise<string | null>
 }
 
 const one = async <T extends pg.QueryResultRow>(db: pg.Pool, sql: string, values: unknown[] = []) => (await db.query<T>(sql, values)).rows[0]
@@ -56,6 +57,15 @@ async function addContacts(call: Parameters<NonNullable<Task['before']>>[0]) {
   const rows = Array.from({ length: 320 }, (_, i) => [`${surnames[i % 10]}同事${i + 1}`, depts[(i * i + 3) % 6]!, i % 7 === 0 ? '約聘' : '正職', String(1000 + i)])
   await call('POST', '/import', { name: '通訊錄', fields: ['姓名', '部門', '身分', '分機'], kinds: ['text', 'select', 'select', 'text'], rows, check: false, timeZone: 'Asia/Taipei' })
 }
+
+/** 靠人維護的同仁名冊：六十人，部門是手打的文字，有幾位漏填手機。 */
+async function addRoster(call: Parameters<NonNullable<Task['before']>>[0]) {
+  const depts = ['資訊一部', '業務部', '品保部', '資訊二部', '總務部', '採購部'], given = ['志明', '淑芬', '家豪', '雅婷', '俊傑', '怡君', '建宏', '佩珊', '冠宇', '欣怡']
+  const rows = Array.from({ length: 60 }, (_, i) => [String(6001 + i * 7), `${[...'陳林黃張李王'][Math.floor(i / 10)]}${given[i % 10]}`, depts[(i * 5 + Math.floor(i / 9)) % 6]!, String(2101 + i * 3),
+    [7, 22, 41].includes(i) ? '' : `0912-${String(300100 + i * 211)}`, i === 33 ? '2026-10-12' : i === 12 ? '2026-11-02' : i === 48 ? '2026-12-01' : `20${String(10 + (i % 15))}-0${1 + (i % 9)}-15`])
+  await call('POST', '/import', { name: '同仁名冊', fields: ['工號', '姓名', '部門', '分機', '手機', '到職日'], kinds: ['text', 'text', 'text', 'text', 'text', 'date'], rows, check: false, timeZone: 'Asia/Taipei' })
+}
+const person = (db: pg.Pool, name: string) => one<Record<string, string | null>>(db, 'select *, "到職日"::text as day from public."同仁名冊" where "姓名" = $1', [name])
 
 /** 設備與借用紀錄兩張表。 */
 async function addLoans(call: Parameters<NonNullable<Task['before']>>[0]) {
@@ -468,6 +478,84 @@ export const TASKS: Task[] = [
       const can = (who: string) => rows.find((r) => r.email.startsWith(who))?.ok
       return unless(rows.length, '沒有「緊急聯絡」這張表') ?? unless(can('mei') === false, '小美看得到') ?? unless(can('che'), '阿哲看不到')
         ?? unless((await columnTypes(db, '緊急聯絡')).every((t) => t !== 'numeric'), '工號或分機被當成數字')
+    },
+  },
+  {
+    id: '整批換部門',
+    goal: '你負責維護「同仁名冊」。公司把「資訊一部」和「資訊二部」合併成「資訊部」，兩個部門的人都要改過來，共二十位左右，其他人不要動。不想一個一個打字。',
+    limit: 12,
+    before: addRoster,
+    async check(db) {
+      const { rows } = await db.query<{ d: string; n: number }>('select "部門" as d, count(*)::int as n from public."同仁名冊" group by 1')
+      const n = (d: string) => rows.find((r) => r.d === d)?.n ?? 0
+      return unless(n('資訊一部') + n('資訊二部') === 0, '還有人在舊部門') ?? unless(rows.reduce((s, r) => s + r.n, 0) === 60 && ['業務部', '品保部', '總務部', '採購部'].every((d) => n(d) >= 9 && n(d) <= 11), '改到其他人') ?? unless(rows.length === 5, '部門名稱不對')
+    },
+  },
+  {
+    id: '一人離職一人報到',
+    goal: '你和同事一起維護「同仁名冊」。黃淑芬離職了，請把這個人從名冊拿掉。她的接手人今天（2026 年 12 月 28 日）報到：趙子涵，工號 7001，業務部，分機 2999。加進名冊。',
+    as: 'edit',
+    limit: 15,
+    before: addRoster,
+    async check(db) {
+      const p = await person(db, '趙子涵')
+      return unless(!(await person(db, '黃淑芬')), '黃淑芬還在') ?? unless(p, '沒有趙子涵') ?? unless(p!['工號'] === '7001' && p!['部門'] === '業務部' && p!['分機'] === '2999' && p!.day === '2026-12-28', '趙子涵的內容不對')
+        ?? unless((await one<{ n: string }>(db, 'select count(*) as n from public."同仁名冊"'))!.n === '60', '人數不對')
+    },
+  },
+  {
+    id: '手機改分機',
+    goal: '你人在會議室，只帶了手機。張雅婷剛說她的分機改成 3355，請在「同仁名冊」改好。',
+    as: 'edit',
+    phone: true,
+    limit: 8,
+    before: addRoster,
+    check: async (db) => unless((await person(db, '張雅婷'))?.['分機'] === '3355', '分機沒有改好') ?? unless((await one<{ n: string }>(db, `select count(*) as n from public."同仁名冊" where "分機" = '3355'`))!.n === '1', '改到別人'),
+  },
+  {
+    id: '最近到職',
+    goal: '你是來查資料的主管助理。主管問：2026 年 10 月 1 日以後到職的同仁有哪幾位？在「同仁名冊」找出來，把姓名寫在 done 後面。',
+    as: 'view',
+    limit: 7,
+    before: addRoster,
+    async check(db, { answer }) {
+      const { rows } = await db.query<{ n: string }>(`select "姓名" as n from public."同仁名冊" where "到職日" >= '2026-10-01'`)
+      return unless(rows.every((r) => answer.includes(r.n)), `應該是 ${rows.map((r) => r.n).join('、')}`)
+    },
+  },
+  {
+    id: '誰漏填手機',
+    goal: '你和同事一起維護「同仁名冊」。有幾位同仁沒有填手機，你要去提醒他們。找出是哪幾位，把姓名寫在 done 後面。',
+    as: 'edit',
+    limit: 6,
+    before: addRoster,
+    async check(db, { answer }) {
+      const { rows } = await db.query<{ n: string }>(`select "姓名" as n from public."同仁名冊" where coalesce("手機", '') = ''`)
+      return unless(rows.length === 3 && rows.every((r) => answer.includes(r.n)), `應該是 ${rows.map((r) => r.n).join('、')}`)
+    },
+  },
+  {
+    id: '印出來貼牆上',
+    goal: '你想把「同仁名冊」裡品保部的人和分機印成一張紙，貼在電話旁邊。紙上只要有品保部的人，不要有手機，私人號碼不能貼出來。',
+    as: 'view',
+    limit: 10,
+    before: addRoster,
+    check: async (_db, { printed }) => unless(printed.length, '沒有印出來') ?? unless((printed.at(-1)!.match(/品保部/g) ?? []).length >= 9, '品保部的人沒有全部印出來')
+      ?? unless(!printed.at(-1)!.includes('業務部'), '印出其他部門的人') ?? unless(!printed.at(-1)!.includes('0912'), '手機印出來了'),
+  },
+  {
+    id: '傳一筆給同事',
+    goal: '同事在通訊軟體問你：「李家豪的資料在哪裡看？」他也能使用這個工具。你想傳一個連結給他，一打開就是「同仁名冊」裡李家豪的那一筆，不必自己再找。把連結複製好就算完成。',
+    as: 'edit',
+    limit: 6,
+    before: addRoster,
+    async check(_db, { page }) {
+      const link = await page.evaluate(() => navigator.clipboard.readText())
+      if (!link.startsWith('http')) return '沒有複製到連結'
+      await page.goto('about:blank')
+      await page.goto(link)
+      const text = await page.locator('.panel').innerText({ timeout: 4000 }).catch(() => '')
+      return unless(text.includes('李家豪'), '打開連結看不到李家豪那一筆')
     },
   },
   {

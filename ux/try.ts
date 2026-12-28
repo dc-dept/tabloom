@@ -1,8 +1,10 @@
 // 盲測：試用者只看得到截圖，用這個指令操作瀏覽器。
 //   node ux/try.ts serve <成績檔.jsonl>     在背景執行
 //   node ux/try.ts start <任務>             開始，印出目標
-//   node ux/try.ts click <x> <y>            另有 doubleclick、drag、type、key、scroll、choose、file、look
+//   node ux/try.ts click <x> <y>            另有 doubleclick、rightclick、drag、type、key、scroll、choose、file、look
 //   node ux/try.ts done [感想] ／ giveup [原因]
+//   node ux/try.ts rate <好不好用 1-5> <走錯幾次> [看不懂的字句或卡住的地方]
+// 同時進行好幾位試用者時，用 UX_TRY_PORT 與 UX_DATABASE_URL 分開。成績用 ux/score.ts 統計。
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -12,7 +14,7 @@ import { Person, typeText } from './person.ts'
 import { TASKS, type Task } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
-const PORT = 4555
+const PORT = Number(process.env.UX_TRY_PORT ?? 4555)
 const [command = '', ...args] = process.argv.slice(2)
 
 if (command !== 'serve') {
@@ -21,7 +23,7 @@ if (command !== 'serve') {
   process.exit(res?.ok ? 0 : 1)
 }
 
-const shots = join(tmpdir(), 'tabloom-ux')
+const shots = join(tmpdir(), 'tabloom-ux', String(PORT))
 mkdirSync(shots, { recursive: true })
 const browser: Browser = await launch()
 process.on('SIGTERM', () => process.exit())
@@ -82,13 +84,20 @@ async function act(name: string, a: string[]): Promise<string> {
     }
     case 'type': await typeText(page, a.join(' ')); break
     case 'key': await page.keyboard.press(a[0]!); break
-    case 'scroll': await page.mouse.move(x, y); await page.mouse.wheel(0, Number(a[2])); break
+    case 'scroll': await page.mouse.move(x, y); await page.mouse.wheel(Number(a[3] ?? 0), Number(a[2])); break
+    case 'rightclick': await page.mouse.click(x, y, { button: 'right' }); break
     case 'file': {
       const content = task.files?.[a[0]!]
       if (!now.chooser || content === undefined) return '現在沒有開著選擇檔案的視窗，或桌面上沒有這個檔案。'
       await now.chooser.setFiles({ name: a[0]!, mimeType: 'text/csv', buffer: Buffer.from(content) })
       now.chooser = null
       break
+    }
+    case 'rate': {
+      const [ease, wrong] = a.map(Number)
+      if (!(ease! >= 1 && ease! <= 5) || !(wrong! >= 0)) return '寫法：rate <好不好用，1 很難到 5 很簡單> <走錯幾次> <卡住的地方>'
+      appendFileSync(args[0]!, JSON.stringify({ task: task.id, 好用: ease, 走錯: wrong, 卡住: a.slice(2).join(' ') }) + '\n')
+      return '已記錄。'
     }
     case 'done': case 'giveup': {
       person.answer = a.join(' ')
@@ -101,7 +110,14 @@ async function act(name: string, a: string[]): Promise<string> {
   }
   if (name !== 'scroll') person.steps++
   now.log.push([name, ...a].join(' '))
-  const screen = await look()
+  let screen = await look()
+  if (a[0]?.toLowerCase() === 'control+p' || await page.evaluate(() => { const p = document.documentElement.dataset.print; delete document.documentElement.dataset.print; return p })) {
+    await person.print()
+    const paper = join(shots, `${String(++shot).padStart(4, '0')}-print.png`)
+    await page.screenshot({ path: paper, fullPage: true, scale: 'css' })
+    await page.emulateMedia({ media: null })
+    screen = `電腦跳出列印視窗，你按下「列印」，印出來的紙是：${paper}\n${screen}`
+  }
   if (now.chooser) note = `電腦跳出選擇檔案的視窗。桌面上有：${Object.keys(task.files ?? {}).join('、') || '沒有檔案'}。用 file <檔名> 選取。`
   if (person.downloads.length > seen) note += `瀏覽器下載了「${person.downloads.at(-1)!.name}」。`
   return [note, screen].filter(Boolean).join('\n')

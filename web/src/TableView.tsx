@@ -5,6 +5,7 @@ import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
 import { opLabel, rowTitle } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
+import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { Grid } from './Grid.tsx'
 import { arrivalAt, clearArrival, useHistory } from './history.ts'
@@ -12,7 +13,8 @@ import { ImportDialog } from './ImportDialog.tsx'
 import type { Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
-import { go } from './place.ts'
+import { go, linkTo } from './place.ts'
+import { PrintSheet } from './PrintSheet.tsx'
 import { RulesDialog } from './RulesDialog.tsx'
 import { RecordPanel } from './RecordPanel.tsx'
 import { ReminderDialog } from './ReminderDialog.tsx'
@@ -21,6 +23,12 @@ import { TrashDialog } from './TrashDialog.tsx'
 import { showCards, useCards, usePhone } from './phone.ts'
 import { MenuItem, Popover } from './ui.tsx'
 import { AddOption } from './ValueInput.tsx'
+
+import { parseCsv, unescapeFormula } from '../../shared/csv.ts'
+import { writeXlsx } from '../../shared/writeXlsx.ts'
+
+/** 匯出時加了單引號避免被當成公式的欄位。 */
+const isPlain = (f: Field) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind)
 
 const PAGE = 100
 
@@ -53,9 +61,9 @@ const limitText = ({ limit, fields }: Table) => limit!.filters.map((f) => {
   return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
 }).join(limit!.match === 'any' ? '，或 ' : '，而且 ')
 
-type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field } | { type: 'layout'; kind: ViewKind } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
+type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field } | { type: 'layout'; kind: ViewKind } | { type: 'bulk'; rows: Row[] } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
-export function TableView({ db, manager, table, view, tables, reload, onPasteData }: { db: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: () => void }) {
+export function TableView({ db, manager, table, view, openId, tables, reload, onPasteData }: { db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: () => void }) {
   const api = useApi()
   const phone = usePhone()
   const cards = useCards()
@@ -73,6 +81,17 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirming, setConfirming] = useState<Row[] | null>(null)
   const history = useHistory(db, table.name)
+  const [printing, setPrinting] = useState<{ page: RowPage; title: string; note: string } | null>(null)
+  // 從同事給的連結進來，直接打開那一筆。
+  useEffect(() => {
+    if (openId === undefined || !table.primaryKey) return
+    let current = true
+    api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey, op: 'is', value: openId }], sorts: [], search: '', offset: 0, limit: 1 }).then(
+      ({ rows: [row] }) => { if (!current) return; if (row) setPanel({ row }); else setError('連結裡的那一筆已經不在了，或是你沒有權限看。') },
+      (e: Error) => { if (current) setError(e.message) })
+    return () => { current = false }
+  }, [api, table.name, openId])
+  const closePanel = () => { setPanel(null); if (openId !== undefined) go(db, table.name, view?.id) }
   const [version, setVersion] = useState(0)
   const [adding, setAdding] = useState(false)
   const closeAdding = useCallback(() => setAdding(false), [])
@@ -272,14 +291,44 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
   const groupBy = [group, subgroup].flatMap((name) => table.fields.find((f) => f.name === name) ?? [])
   const due = new Set(config.filters.filter((f) => f.op === 'within').map((f) => f.field))
 
+  /** 印出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
+  const printAll = async () => {
+    try {
+      if (items > 2000) return setError(`一次最多列印 2,000 筆，這裡有 ${items.toLocaleString()} 筆。先用搜尋或篩選縮小範圍，或改成下載 Excel 檔。`)
+      const first = await api.query(table.name, { ...JSON.parse(queryKey), offset: 0, limit: 500 })
+      const pages = [first]
+      for (let at = 500; at < first.items; at += 500) pages.push(await api.query(table.name, { ...JSON.parse(queryKey), offset: at, limit: 500 }))
+      // 一組跨頁時，每一頁都會列出它，只留一次。
+      const groups = new Map(pages.flatMap((p) => p.groups).map((g) => [JSON.stringify(g.path), g]))
+      setPrinting({ page: { ...first, rows: pages.flatMap((p) => p.rows), groups: [...groups.values()] }, title: view ? `${table.name}：${view.name}` : table.name,
+        note: [new Date().toLocaleDateString('zh-TW'), `共 ${first.total.toLocaleString()} 筆`, search.trim() && `搜尋「${search.trim()}」`].filter(Boolean).join('　') })
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+  // 瀏覽器的列印會印出整個畫面，所以 Ctrl+P 也改成只印表格。
+  useEffect(() => {
+    if (layout || isForm) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'p' || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      void printAll()
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
+
   /** 匯出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
   const exportCsv = () => {
-    api.exportCsv(table.name, layout ? { ...config, group: undefined } : config, search, fields.map((f) => f.name)).then((blob) => {
+    api.exportCsv(table.name, layout ? { ...config, group: undefined } : config, search, fields.map((f) => f.name)).then(async (csv) => {
+      // 做成真正的 Excel 檔，工號開頭的 0 與日期打開時才不會變掉；很大的檔案留成 CSV，免得瀏覽器記憶體不夠。
+      const cells = csv.size < 30_000_000 ? parseCsv(await csv.text()) : null
+      const blob = cells && cells.length <= 1_000_000 ? writeXlsx(cells[0]!, fields.map((f) => f.kind), cells.slice(1).map((r) => r.map((c, i) => (isPlain(fields[i]!) ? unescapeFormula(c) : c)))) : csv
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = `${table.name}${view ? ` - ${view.name}` : ''}.csv`
+      a.download = `${table.name}${view ? ` - ${view.name}` : ''}.${blob === csv ? 'csv' : 'xlsx'}`
       a.click()
-      say(`已下載「${a.download}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}，可以用 Excel 打開`, false)
+      say(`已下載「${a.download}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}`, false)
       setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
     }, (e: Error) => setError(e.message))
   }
@@ -332,7 +381,7 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
           {dirty && (
             <span className="draft">
               {shared && '這樣的畫面要常用嗎？'}
-              {shared && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => setDraft(null), (e: Error) => setError(e.message))}>儲存檢視</button>}
+              {shared && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」，大家看到的都是這個樣子`, false) }, (e: Error) => setError(e.message))}>儲存檢視</button>}
               {shared && <button className="link" onClick={() => setModal({ type: 'newView' })}>存成一個檢視</button>}
               <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>放棄這些調整</button>
             </span>
@@ -343,7 +392,7 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
-        ) : <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+        ) : <Toolbar fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} onPrint={layout ? null : printAll} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
@@ -383,15 +432,14 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
           </div>
         )}
         {panel && (
-          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} onClose={() => setPanel(null)} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
             onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }] }).then(() => { setPanel(null); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
               if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
               else history.record({ remove: [(await api.insert(table.name, values)).id!] })
-              // 新的一筆可能排在很下面，看不到有沒有加進去。
-              if (cards && !panel.row) say('已新增一筆')
+              say(panel.row ? '已儲存' : '已新增一筆')
               refresh()
             }} />
         )}
@@ -399,7 +447,8 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
       {!isForm && <footer className="status">
         {checked.size > 0 ? (
           <span className="selected-rows" role="status">已選取 {checked.size} 筆
-            <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>
+            {table.can.update && <button className="primary" onClick={() => setModal({ type: 'bulk', rows: page!.rows.filter((r) => r.id && checked.has(r.id)) })}>改成一樣的內容</button>}
+            <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>{table.restorable && <span className="hint">刪除後可以復原</span>}
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
         {!layout && table.can.insert && (cards || needsForm || !lastPage) && (
@@ -418,6 +467,14 @@ export function TableView({ db, manager, table, view, tables, reload, onPasteDat
         <p className="toast" role="status">{notice.text}{notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
+      {modal?.type === 'bulk' && <BulkDialog table={table} rows={modal.rows} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
+        onSave={async (field, value) => {
+          await history.apply({ update: modal.rows.map((r) => ({ id: r.id!, values: { [field.name]: value } })) })
+          setChecked(new Set())
+          say(`已改好 ${modal.rows.length} 筆的「${field.name}」`)
+          refresh()
+        }} />}
+      {printing && <PrintSheet {...printing} fields={fields} groupBy={groupBy} arrangement={arrangement} onDone={() => setPrinting(null)} />}
       {modal?.type === 'import' && <ImportDialog into={table} db={db} manager={manager} onClose={() => setModal(null)} onDone={async (r) => {
         history.record(r.undo ?? null)
         const { merge } = r

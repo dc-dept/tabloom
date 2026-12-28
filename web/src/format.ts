@@ -24,7 +24,7 @@ const TEXT_OPS: Record<FilterOp, string> = {
   isTrue: '已勾選', isFalse: '未勾選', empty: '是空白', notEmpty: '不是空白',
   within: '幾天內到期（含已過期）', isMe: '是我自己',
 }
-const DATE_OPS: Partial<Record<FilterOp, string>> = { gt: '晚於', gte: '不早於', lt: '早於', lte: '不晚於' }
+const DATE_OPS: Partial<Record<FilterOp, string>> = { gt: '晚於', gte: '從這天起', lt: '早於', lte: '到這天為止' }
 
 export const opLabel = (op: FilterOp, kind: FieldKind) =>
   (kind === 'date' || kind === 'datetime' ? DATE_OPS[op] : undefined) ?? TEXT_OPS[op]
