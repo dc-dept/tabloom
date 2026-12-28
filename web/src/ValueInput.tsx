@@ -32,6 +32,7 @@ export function ValueInput({ id, field, value, label, autoFocus, onChange }: Pro
       return <input id={id} autoFocus={autoFocus} type="datetime-local" max="9999-12-31T23:59" value={toLocalInput(value)}
         onChange={(e) => onChange(fromLocalInput(e.target.value) || null)} />
     case 'select':
+    case 'person':
       return <SelectInput id={id} field={field} value={text} autoFocus={autoFocus} onChange={(v) => onChange(v || null)} />
     case 'multi':
       return <SelectInput id={id} field={field} value={text} autoFocus={autoFocus} multi onChange={(v) => onChange(v || null)} />
@@ -88,10 +89,10 @@ function SelectInput({ id, field, value, autoFocus, multi, onChange }: {
     onChange(next.toSorted((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b))).join('\n'))
   }
   const choose = (o: string) => (multi ? toggle(o) : onChange(o))
-  const isNew = q !== '' && addOption !== null && !field.fixedOptions && !field.options!.some((o) => o.toLowerCase() === q)
+  const isNew = q !== '' && addOption !== null && field.kind !== 'person' && !field.fixedOptions && !field.options!.some((o) => o.toLowerCase() === q)
   return (
     <Picker id={id} autoFocus={autoFocus} placeholder={multi ? '可以挑好幾個' : '挑選'} text={multi ? picked.join('、') : value} picked={multi ? picked : undefined} search={search} onSearch={setSearch}
-      choices={choices} empty={isNew ? null : field.options!.length || !addOption ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
+      choices={choices} empty={isNew ? null : field.kind === 'person' ? '沒有符合的同事' : field.options!.length || !addOption ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
       create={isNew ? { label: `＋ 新增選項「${search.trim()}」`, run: async () => { await addOption(field, search.trim()); choose(search.trim()) } } : null}
       onPick={(c) => (c ? choose(c.id) : onChange(''))} />
   )

@@ -249,4 +249,25 @@ export const TASKS: Task[] = [
       return unless(row?.n === '480000', `預算是 ${row?.n}`) ?? unless(row?.note.includes('下週驗收'), '說明也被改掉了')
     },
   },
+  {
+    id: '指定負責人',
+    goal: '每個「專案」都要有一位同事負責，而且要用挑選的，直接從這個工具裡已經有的同事帳號挑，不要自己打名字。設定好之後，「會員系統更新」由你自己負責（你的帳號是 me@example.com）。',
+    limit: 9,
+    async check(db) {
+      const field = await one<{ field_name: string }>(db, `select field_name from tabloom.fields where table_name = '專案' and kind = 'person'`)
+      if (!field) return '沒有從同事帳號挑選的欄位'
+      const row = await one<{ v: string | null }>(db, `select ${pgName(field.field_name)} as v from public."專案" where "名稱" = '會員系統更新'`)
+      return unless(row?.v === 'me@example.com', `會員系統更新的負責人是 ${row?.v}`)
+    },
+  },
+  {
+    id: '快截止提醒',
+    goal: '你常常忘記「專案」快截止了。設定一次，之後每次打開這個工具，不管在看哪張表，都能注意到有幾個還沒完成的專案會在 60 天內截止。設定好後，看看現在是哪幾個。',
+    limit: 6,
+    async check(db) {
+      const v = await one<{ config: { filters: { field: string; op: string; value?: string }[] } }>(db, `select config from tabloom.views where table_name = '專案' and config ->> 'remind' = 'true'`)
+      return unless(v, '沒有設定提醒') ?? unless(v!.config.filters.some((f) => f.field === '截止日' && f.op === 'within' && f.value === '60'), '不是 60 天內截止')
+        ?? unless(v!.config.filters.some((f) => f.field === '狀態' && f.value === '已完成'), '已完成的也會提醒')
+    },
+  },
 ]

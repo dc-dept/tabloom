@@ -2,19 +2,20 @@ import type { CellValue, EditableKind, Field, FieldKind, FilterOp, Row, Total } 
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
-  datetime: '日期時間', select: '單選（從選項挑一個）', multi: '複選（可以挑好幾個選項）', link: '連結（從另一張表挑選）', other: '其他（唯讀）',
+  datetime: '日期時間', select: '單選（從選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（從同事裡挑選）', link: '連結（從另一張表挑選）', other: '其他（唯讀）',
 }
 
 export const KIND_ICON: Record<FieldKind, string> = {
-  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', link: '⇄', other: '…',
+  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', link: '⇄', other: '…',
 }
 
-export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'checkbox', 'date', 'datetime', 'link']
+export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link']
 
 const TEXT_OPS: Record<FilterOp, string> = {
   contains: '包含', notContains: '不包含', is: '是', isNot: '不是',
   gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於',
   isTrue: '已勾選', isFalse: '未勾選', empty: '是空白', notEmpty: '不是空白',
+  within: '幾天內到期（含已過期）', isMe: '是我自己',
 }
 const DATE_OPS: Partial<Record<FilterOp, string>> = { gt: '晚於', gte: '不早於', lt: '早於', lte: '不晚於' }
 
@@ -81,6 +82,12 @@ export function linkOf(field: Field, v: CellValue | undefined): string | null {
 export const optionHue = (field: Field, value: string) => {
   const i = field.options?.indexOf(value) ?? -1
   return i < 0 ? 'none' : String(i % 8)
+}
+
+/** Email 只顯示 @ 前面；有人同名時才顯示全部。 */
+export function personName(field: Field, email: string) {
+  const short = (e: string) => e.split('@')[0]!
+  return field.options!.some((o) => o !== email && short(o) === short(email)) ? email : short(email)
 }
 
 export const rowTitle = (labelField: string | null, row: Row) =>

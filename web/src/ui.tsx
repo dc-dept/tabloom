@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import type { CellValue, Field } from '../../shared/types.ts'
-import { linkOf, optionHue } from './format.ts'
+import { linkOf, optionHue, personName } from './format.ts'
 
 export function Dialog({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -38,7 +38,7 @@ export function Popover({ onClose, className = '', children }: { onClose: () => 
 }
 
 export const Chip = ({ field, value }: { field: Field; value: string }) =>
-  <span className="chip" data-hue={optionHue(field, value)}>{value}</span>
+  <span className="chip" data-hue={optionHue(field, value)} title={value}>{field.kind === 'person' ? personName(field, value) : value}</span>
 
 /** 網址與 Email 旁邊的按鈕；沒有可以打開的內容時不顯示。 */
 export function OpenLink({ field, value }: { field: Field; value: CellValue | undefined }) {

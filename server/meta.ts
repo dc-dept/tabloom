@@ -2,7 +2,11 @@ import { emptyConfig, type Arrangement, type FieldKind, type View, type ViewConf
 import type { Db } from './db.ts'
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
-export type SavedKind = 'longtext' | 'select' | 'multi'
+/** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
+const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
+  ({ ...c, filters, ...(filters.length < c.filters.length && { remind: undefined }) })
+
+export type SavedKind = 'longtext' | 'select' | 'multi' | 'person'
 
 /**
  * 某個資料庫在 tabloom 裡的額外設定：欄位的顯示方式與檢視。
@@ -27,16 +31,24 @@ export class Meta {
     return tables
   }
 
+  /** 可以挑選的人：這個資料庫的成員。 */
+  async people() {
+    const { rows } = await this.#db.query<{ email: string }>(
+      `select u.email from tabloom.members m join tabloom.users u on u.id = m.user_id
+        where m.database_id = $1 and u.active order by u.email`, [this.#database])
+    return rows.map((r) => r.email)
+  }
+
   async views(table?: string) {
     const { rows } = await this.#db.query<Omit<View, 'kind'> & { kind: ViewKind | 'base'; table_name: string }>(
-      `select id::text, table_name, kind, name, config from tabloom.views
-        where database_id = $1 and ($2::text is null or table_name = $2) order by id`, [this.#database, table ?? null])
+      `select id::text, table_name, kind, name, config from tabloom.views v
+        where database_id = $1 and ($2::text is null or table_name = $2) order by v.id`, [this.#database, table ?? null])
     return rows
   }
 
   async saveField(table: string, field: string, kind: FieldKind, options: string[] = []) {
     await this.#db.query('delete from tabloom.fields where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, field])
-    if (kind === 'longtext' || kind === 'select' || kind === 'multi') {
+    if (kind === 'longtext' || kind === 'select' || kind === 'multi' || kind === 'person') {
       await this.#db.query('insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, $4, $5)',
         [this.#database, table, field, kind, JSON.stringify(options)])
     }
@@ -63,7 +75,7 @@ export class Meta {
     const keys = <T>(items?: Record<string, T>) => items && Object.fromEntries(
       Object.entries(items).flatMap(([f, v]) => (f !== from ? [[f, v]] : to === null ? [] : [[to, v]])))
     await this.#eachView(table, (c) => ({
-      ...c, filters: swap(c.filters), sorts: swap(c.sorts),
+      ...withFilters(c, swap(c.filters)), sorts: swap(c.sorts),
       hidden: names(c.hidden),
       by: c.by === from ? to ?? undefined : c.by,
       group: c.group === from ? to ?? undefined : c.group,
@@ -76,7 +88,7 @@ export class Meta {
 
   /** 換了類型之後，舊的篩選條件多半不再適用，直接移除。 */
   async dropFilters(table: string, field: string) {
-    await this.#eachView(table, (c) => ({ ...c, filters: c.filters.filter((f) => f.field !== field) }))
+    await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field)))
   }
 
   async #eachView(table: string, change: (config: ViewConfig) => ViewConfig) {

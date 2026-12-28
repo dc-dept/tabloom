@@ -91,6 +91,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone }: Props) {
             </select>
           </label>
         )}
+        {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
         {showOptions && <OptionsEditor options={options} onChange={setOptions} />}
         {converting && preview && (preview.failing > 0 ? (
           <div className="notice warn" role="status">

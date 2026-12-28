@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import type { Access, Arrangement, CellValue, Change, DatabaseContents, EditableKind, ImportResult, Me, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
+import type { Access, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, ImportResult, Me, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
@@ -27,7 +27,7 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
   ({ type: 'object', properties, required, additionalProperties: false }) as const
 const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxItems }) as const
 
-const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'link'] }
+const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'link'] }
 const filters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
 const access = { type: 'string', enum: ['view', 'edit'] }
@@ -37,10 +37,23 @@ const totals = { type: 'object', additionalProperties: { type: 'string', enum: [
 const arrangement = {
   widths: { type: 'object', additionalProperties: { type: 'integer', minimum: 40, maximum: 2000 } }, order: list(name, 2000), totals,
 }
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, ...arrangement, form: formConfig }, ['match', 'filters', 'sorts', 'hidden'])
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, remind: { type: 'boolean' }, ...arrangement, form: formConfig }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
+const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const rowValues = object({ values }, ['values'])
 const newField = object({ name, kind, options: list(name, 200), linkTable: name }, ['name', 'kind'])
+
+function checkZone(timeZone: string) {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone })
+  } catch {
+    throw new UserError('不認得這個時區。')
+  }
+}
+function checkClock({ today, timeZone }: Clock) {
+  checkZone(timeZone)
+  if (Number.isNaN(Date.parse(today))) throw new UserError('日期不正確。')
+}
 
 interface DatabaseParams { db: string }
 interface TableParams extends DatabaseParams { table: string }
@@ -231,6 +244,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return transaction(target, async (tx) => run(tx, await Catalog.load(tx, schema, new Meta(pool, db))))
   }
 
+  const viewer = (req: DbRequest, clock?: Clock): rows.Viewer => {
+    if (clock) checkClock(clock)
+    return { email: req.me!.email, clock }
+  }
+
   const owner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
 
   /** 修改資料並留下紀錄。 */
@@ -304,14 +322,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 資料列 ----
 
-  app.post<{ Params: TableParams; Body: rows.RowQuery }>('/api/databases/:db/tables/:table/query',
+  app.post<{ Params: TableParams; Body: rows.RowQuery & { clock?: Clock } }>('/api/databases/:db/tables/:table/query',
     { schema: { body: object({
-      match, filters, sorts, search: str, within: filters, group: name, totals,
+      match, filters, sorts, search: str, within: filters, group: name, totals, clock,
       limit: { type: 'integer', minimum: 1, maximum: 500 }, offset: { type: 'integer', minimum: 0 },
     }, ['match', 'filters', 'sorts', 'search', 'limit', 'offset']) } },
     async (req) => {
       const { target, cat } = await load(req)
-      return rows.listRows(target, cat, cat.table(req.params.table), req.body)
+      return rows.listRows(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
     })
 
   app.post<{ Params: TableParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/tables/:table/rows', { schema: { body: rowValues } },
@@ -349,17 +367,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // 沒有標明時區的時間，用使用者瀏覽器的時區解讀與輸出。
   const useTimeZone = async (tx: pg.PoolClient, timeZone: string) => {
-    try {
-      new Intl.DateTimeFormat('en', { timeZone })
-    } catch {
-      throw new UserError('不認得這個時區。')
-    }
+    checkZone(timeZone)
     await tx.query(`select set_config('timezone', $1, true)`, [timeZone])
   }
 
-  app.post<{ Params: TableParams; Body: Omit<rows.RowQuery, 'limit' | 'offset'> & { fields: string[]; timeZone: string } }>(
+  app.post<{ Params: TableParams; Body: Omit<rows.RowQuery, 'limit' | 'offset'> & { fields: string[]; timeZone: string; today?: string } }>(
     '/api/databases/:db/tables/:table/export',
-    { schema: { body: object({ match, filters, sorts, group: name, search: str, fields: list(name, 2000), timeZone: name },
+    { schema: { body: object({ match, filters, sorts, group: name, search: str, fields: list(name, 2000), ...clock.properties },
       ['match', 'filters', 'sorts', 'search', 'fields', 'timeZone']) } },
     async (req, reply) => {
       const { target, cat } = await load(req)
@@ -370,7 +384,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         try {
           await tx.query('begin read only')
           await useTimeZone(tx, req.body.timeZone)
-          yield* rows.exportCsv(tx, cat, table, req.body)
+          yield* rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined))
           await tx.query('commit')
           finished = true
         } finally {
@@ -438,6 +452,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const { target, cat } = await load(req)
       return rows.linkChoices(target, cat, cat.table(req.params.table), req.query.search ?? '')
     })
+
+  app.post<Params & { Body: Clock }>('/api/databases/:db/reminders', { schema: { body: clock } }, async (req) => {
+    const { target, cat } = await load(req)
+    return rows.countReminders(target, cat, viewer(req, req.body))
+  })
 
   // ---- 檢視 ----
 
