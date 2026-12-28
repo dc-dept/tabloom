@@ -86,8 +86,9 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       </ul></>, '把產生的連結傳給對方。之後隨時能換權限，也能藏起某些表。'],
     },
     database.owner && {
-      title: '讓其他系統或 AI 讀資料', open: { action: 'accounts', label: '建立帳號' },
-      steps: ['替那個程式建立一組專用的帳號，通常選「只能讀」。', '把連線資料貼到那個程式的 PostgreSQL 連線設定。它讀到的就是這裡的資料，不必另外匯出。'],
+      title: '讓其他系統或 AI 讀資料', open: { action: 'accounts', label: '建立金鑰' },
+      steps: ['選「AI 助理或其他系統」，勾選它看得到哪些表格。', '把金鑰交給管理那個 AI 助理或系統的人。它只能查，讀到的就是這裡最新的資料，不必另外匯出。',
+        '名稱看不出意思的欄位，按那一欄的名稱，選「寫說明」，AI 才不會猜錯。'],
     },
     admin && { title: '同事忘記密碼', open: { action: 'users', label: '打開「使用者」' }, steps: ['在「使用者」輸入對方的 email，按「產生連結」。', '把連結傳給對方，重新設定密碼。'] },
   ]

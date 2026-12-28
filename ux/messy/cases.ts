@@ -62,7 +62,7 @@ add('中英對照的兩列', 'vehicles', {}, [m.custom((s) => {
   s.want.header = s.want.header.map((h, i) => `${h} ${en[i]}`)
   s.top++
 })])
-add('欄位名稱裡有換行', 'equipment', {}, [m.head({ 存放地點: '存放\n地點', 購入日期: '購入\n日期', 單價: ['單價\n(含稅)', '單價 (含稅)'] })])
+add('欄位名稱裡有換行', 'equipment', {}, [m.head({ 存放地點: '存放\n地點', 購入日期: '購入\n日期', 單價: ['單價\n(含稅)', '單價(含稅)'] })])
 add('欄位名稱用空格對齊', 'contacts', {}, [m.head({ 部門: '部　門', 姓名: '姓　名', 分機: '分  機' })])
 
 // ---- 分組的列 ----
@@ -165,3 +165,36 @@ add('貼上：重複的欄位名稱', 'contacts', {}, [m.repeatHead(3)], 'paste'
 // ---- 沒有欄位名稱 ----
 add('沒有欄位名稱', 'expenses', {}, [m.custom((s) => { s.rows.shift(); s.top = 0; s.want.header = s.want.header.map((_, i) => `欄位 ${i + 1}`) })])
 add('沒有欄位名稱，有標題', 'contacts', {}, [m.custom((s) => { s.rows.shift(); s.top = 0; s.want.header = s.want.header.map((_, i) => `欄位 ${i + 1}`); s.want.kinds[2] = 'number'; s.rows.unshift(['業務與總務名單']); s.extras.push('業務與總務名單') })])
+
+// ---- 沒看過程式的人寫的檔案裡，第一輪讀錯的亂法 ----
+const before = (...rows: Sheet['rows']): Mess => (s) => { s.rows.unshift(...rows); s.top += rows.length; s.extras.push(...rows.flat().filter((c) => c !== null).map(String)) }
+const after = (row: number, ...cells: (string | number | null)[]): Mess => (s) => { s.rows.splice(s.top + row, 0, cells); s.extras.push(...cells.filter((c) => c !== null).map(String)) }
+add('上面一列是「名稱：內容」', 'expenses', {}, [before(['保管人：', '黃詩涵', null, '撥補額度：', 20000])])
+add('上面兩列資訊，填得比欄位名稱少', 'stock', {}, [m.twoRowHead({ 存量: ['庫存量', '安全存量'] }), before(['品項：', '零件'], ['期初庫存', 100])])
+add('上面有資訊又空一列', 'issues', {}, [before(['會議日期：2026/8/20', '紀錄：', '黃詩涵'], [])])
+add('CSV 前面有參數列', 'training', {}, [before(['報表名稱', '課程清單'], ['機台', 'W-03'], [])], 'csv')
+add('日期與星期兩列欄位名稱', 'budget', {}, [m.custom((s) => {
+  s.rows[0] = ['科目', '負責單位', 1, 2, 3, 4, 5, 6]; s.rows.splice(1, 0, [null, null, '一', '二', '三', '四', '五', '六']); s.top++
+  s.merges.push('A1:A2', 'B1:B2'); s.want.header = ['科目', '負責單位', '1 一', '2 二', '3 三', '4 四', '5 五', '6 六']
+})])
+add('最後有平均與最高', 'budget', {}, [m.foot([null, '平均', 6750, 10800, 7800, 15550, 7175, 10500], [null, '最高', 15800, 20000, 17600, 35000, 18050, 14900])])
+add('小計寫成「總務部 計」', 'contacts', {}, [m.custom((s) => s.rows.push(['總務部 計', null, 5]))])
+add('每頁有頁碼與欄位名稱', 'contacts', {}, [m.repeatHead(3), after(3, null, null, '第 1 頁'), m.foot([null, null, '第 2 頁'])])
+add('中間插了一句說明', 'expenses', { 日期: 'roc' }, [after(3, '以下為二月以後補登')])
+add('最後一句說明，沒有空一列', 'equipment', {}, [m.foot(['★為重點設備'])])
+add('間隔欄加上簽章', 'vehicles', {}, [m.spacer('里程'), m.foot(['以上車輛點交無誤'], ['簽章：'])])
+add('日期帶著 00:00:00', 'expenses', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { s.rows[s.top + i]![0] = `${r[0]} 00:00:00` }) })], 'csv')
+add('日期有幾格是序號數字', 'equipment', { 購入日期: ['date', 'serial', 'roc'] }, [])
+
+// ---- 第二輪讀錯的亂法 ----
+add('標題右邊寫了圖例，沒有合併', 'stock', {}, [before(['零件庫存盤點', null, null, '黃底＝需叫貨'])])
+add('標題右邊寫了年份，沒有合併', 'issues', {}, [before(['問題登記簿', null, null, null, '115年'])])
+add('後面幾筆還沒填', 'issues', {}, [m.put('回報人', 3, null, null), m.put('回報人', 4, null, null), m.put('回報人', 5, null, null)])
+add('每頁都印標題與頁次', 'contacts', {}, [m.repeatHead(4), after(4, '公司通訊錄'), after(4, '頁次：1/2'), m.title('公司通訊錄', false)], 'csv')
+add('民國三十年以前的生日', 'donors', { 生日: 'roc' }, [m.put('生日', 3, '27/2/11', '1938-02-11'), m.put('生日', 1, '19/12/2', '1930-12-02')])
+add('出勤表有打勾也有請假', 'budget', {}, [m.custom((s) => {
+  const marks = [['✓', '✓', '✓', '✓', '特', '✓'], ['✓', '✓', '△', '✓', '✓', '✓'], ['✓', '✓', '✓', '✓', '✓', '✓'], ['✓', '✓', '✓', '特', '✓', '✓']]
+  marks.forEach((r, i) => r.forEach((v, c) => { s.rows[i + 1]![c + 2] = v; s.want.rows[i]![c + 2] = v }))
+  for (let c = 1; c <= 6; c++) { s.rows[0]![c + 1] = `${c}日`; s.want.header[c + 1] = `${c}日`; s.want.kinds[c + 1] = 'text' }
+})])
+add('盤盈寫成 +20', 'stock', {}, [m.put('庫存量', 1, '+860', '860')])
