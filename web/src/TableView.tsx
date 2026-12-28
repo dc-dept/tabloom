@@ -24,7 +24,7 @@ import { ReminderDialog } from './ReminderDialog.tsx'
 import { Toolbar, type Tool } from './Toolbar.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
 import { showCards, useCards, usePhone } from './phone.ts'
-import { MenuItem, Popover } from './ui.tsx'
+import { MenuItem, Popover, ViewIcon } from './ui.tsx'
 import { AddOption } from './ValueInput.tsx'
 
 import { parseCsv, unescapeFormula } from '../../shared/csv.ts'
@@ -385,7 +385,7 @@ export function TableView({ start, db, manager, table, view, openId, tables, rel
         <div className="views" role="navigation" aria-label="檢視">
           <button aria-current={!view ? 'page' : undefined} onClick={() => go(db, table.name)}>全部資料</button>
           {table.views.map((v) => (
-            <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}>{v.name}</button>
+            <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}><ViewIcon kind={v.kind} />{v.name}</button>
           ))}
           {shared && <div className="anchor">
             <button className="link" data-guide="views" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 看板、日曆、圖表、表單</button>
@@ -393,10 +393,10 @@ export function TableView({ start, db, manager, table, view, openId, tables, rel
               <Popover onClose={closeAdding} className="layouts">
                 <p className="hint">同一份資料，換個方式看或填寫。</p>
                 {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).map(([kind, l]) => (
-                  <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong>{l.label}</strong><span className="hint">{l.hint}</span></button>
+                  <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong><ViewIcon kind={kind} />{l.label}</strong><span className="hint">{l.hint}</span></button>
                 ))}
-                {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong>表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
-                <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong>表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
+                {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong><ViewIcon kind="form" />表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
+                <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong><ViewIcon kind="grid" />表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
               </Popover>
             )}
           </div>}

@@ -612,7 +612,7 @@ export const TASKS: Task[] = [
   {
     id: '畫每月花費',
     goal: '「維修紀錄」是總務自己登記的。主管開會要看今年每個月的維修「費用」各花了多少，希望是一張圖，一眼看出哪個月特別高。做出這張圖並存起來讓大家之後都能看，最後回答：哪個月花最多？',
-    limit: 8,
+    limit: 6,
     before: addRepairs,
     async check(db, { answer }) {
       const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'chart' and table_name = '維修紀錄' order by id desc limit 1`)

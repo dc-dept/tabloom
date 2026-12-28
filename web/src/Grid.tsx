@@ -301,7 +301,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
   const fit = (f: Field, c: number) => {
     const texts = grid.current!.querySelectorAll(`tbody tr:not(.new-row) [data-cell$="-${c}"] > :first-child, thead th:nth-child(${c + 2}) .ellipsis`)
     const measure = document.createRange()
-    setWidth(f, 28 + Math.max(...[...texts].map((el) => { measure.selectNodeContents(el); return measure.getBoundingClientRect().width + (el.closest('th') ? 26 : 12) })))
+    setWidth(f, 28 + Math.max(...[...texts].map((el) => { measure.selectNodeContents(el); return measure.getBoundingClientRect().width + (el.closest('th') ? 43 : 12) })))
   }
   const startMove = (e: React.PointerEvent<HTMLElement>, from: number) => {
     if (e.button !== 0 || e.pointerType === 'touch') return
@@ -489,6 +489,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
                   }}>
                   <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>
                   <span className="ellipsis">{f.name}</span>
+                  <span className="caret" aria-hidden>▾</span>
                 </button>
                 {c === frozenTo && passed.length > 0 && (
                   <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })}>◂ 左邊還有 {passed.length} 欄</button>

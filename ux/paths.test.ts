@@ -122,7 +122,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 畫每月花費(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('＋ 看板、日曆、圖表、表單'); await p.click(p.page.locator('.layouts').getByText('圖表', { exact: true }))
-    await p.choose('依哪個欄位分類', '報修日'); await p.choose('算什麼', 'sum:費用')
+    await p.click('每月費用')
     await p.click('建立圖表')
     await p.page.getByRole('button', { name: '2026/08' }).waitFor()
     p.answer = '8 月'
