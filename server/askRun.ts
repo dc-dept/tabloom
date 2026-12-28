@@ -78,7 +78,7 @@ function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies,
     return `trim_scale(round(sum(${valueExpr(cat, table, f)})::numeric / nullif(sum(${valueExpr(cat, table, by)}), 0), 2))::text`
   }
   if (times && f.kind !== 'number') throw new UserError(`「${f.name}」不能用來相乘。`)
-  if (copies !== undefined) return `trim_scale((${op}(${valueExpr(cat, table, f)}) * ${Math.trunc(copies)})::numeric)::text`
+  if (copies !== undefined) return `trim_scale((${op}(${valueExpr(cat, table, f)}) * ${Number(copies)})::numeric)::text`
   const value = to !== undefined ? days(cat, table, f.name, to) : times ? `(${valueExpr(cat, table, f)} * ${factor(cat, table, times)})` : valueExpr(cat, table, f)
   if (op === 'spread') return `trim_scale((max(${value}) - min(${value}))::numeric)::text`
   return op === 'avg' ? `trim_scale(round(avg(${value})::numeric, 2))::text` : dated && to === undefined ? `${op}(${value})::text` : `trim_scale(${op}(${value})::numeric)::text`
