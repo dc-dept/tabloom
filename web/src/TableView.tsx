@@ -10,7 +10,7 @@ import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { closeGains, gainsClosed, gainsOf, type Gain, type GainAction } from './gains.ts'
 import { Grid } from './Grid.tsx'
-import { arrivalAt, arrive, clearArrival, forgetFor, useHistory } from './history.ts'
+import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
@@ -18,7 +18,7 @@ import type { Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { newFilter } from './Filters.tsx'
-import { go, linkTo } from './place.ts'
+import { go, linkTo, tableHref } from './place.ts'
 import { PrintSheet } from './PrintSheet.tsx'
 import { RulesDialog } from './RulesDialog.tsx'
 import { RecordPanel } from './RecordPanel.tsx'
@@ -579,8 +579,10 @@ export function TableView({ onInvite, canCreate, start, db, manager, table, view
       {printing && <PrintSheet {...printing} table={table} fields={fields} groupBy={groupBy} arrangement={arrangement} onDone={() => setPrinting(null)} />}
       {modal?.type === 'import' && <ImportDialog into={table} db={db} manager={manager} onClose={() => setModal(null)} onDone={async (r) => {
         history.record(r.undo ?? null)
-        const { merge } = r
-        say(merge ? `已更新 ${merge.updated.toLocaleString()} 筆，新增 ${merge.added.toLocaleString()} 筆` : `已匯入 ${r.rows.toLocaleString()} 筆`, !!r.undo)
+        const { merge, linked = [] } = r
+        for (const l of linked) recordFor(db, l.table, { remove: l.ids })
+        const also = linked.map((l) => `，也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`).join('')
+        say(merge ? `已更新 ${merge.updated.toLocaleString()} 筆，新增 ${merge.added.toLocaleString()} 筆${also}` : `已匯入 ${r.rows.toLocaleString()} 筆${also}`, !!r.undo, linked[0] && { text: `打開「${linked[0].table}」`, href: tableHref(db, linked[0].table) })
         refresh()
       }} />}
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} connect={modal.connect} onClose={() => setModal(null)}

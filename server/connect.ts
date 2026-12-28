@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { canConnect, ruleFields, ruleText, type ConnectPreview, type Field, type ConnectSuggestion, type SameAs, type Table } from '../shared/types.ts'
+import { canAddName, canConnect, ruleFields, ruleText, type ConnectPreview, type Field, type ConnectSuggestion, type SameAs, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -60,7 +60,7 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
     missing: { rows: Number(r!.missing), values: Number(r!.values), samples: r!.missingSamples ?? [] },
     ambiguous: { rows: Number(r!.ambiguous), samples: r!.ambiguousSamples ?? [] },
     // 其他欄位一定要填時，只有名稱加不進去。
-    canAdd: target.can.insert && !target.limit && !target.fields.some((f) => f.required && f.name !== label),
+    canAdd: canAddName(target),
   }
 }
 

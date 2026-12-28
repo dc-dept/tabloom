@@ -181,6 +181,18 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.getByRole('row', { name: /Q-03/ }).getByText('山海精機')); await p.type('路過的散客'); await p.press('Enter')
     await p.page.getByText('路過的散客').waitFor()
   },
+  async 這個月的報價(p) {
+    // 從左邊匯入也會問要不要放進欄位相同的表。
+    await p.click('＋ 匯入 Excel 或 CSV')
+    await p.upload('十二月報價.csv', TASKS.find((t) => t.id === '這個月的報價')!.files!['十二月報價.csv']!)
+    await p.click('放進「報價單」')
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByText('「客戶」名單裡還沒有這 2 個：「晨光牙醫」、「遠山旅行社」').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-names.png` })
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByText('已匯入 5 筆，也在「客戶」加了 2 筆').waitFor()
+    await expect.poll(() => p.page.locator('td .linked').getByText('晨光牙醫').count()).toBe(2)
+  },
   async 客戶來電(p) {
     await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
     await p.click(p.page.getByRole('row', { name: /山海精機/ }).getByText('打開'))

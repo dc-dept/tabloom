@@ -878,6 +878,22 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '這個月的報價',
+    goal: '桌面上的「十二月報價.csv」是這個月的報價，請全部放進「報價單」這張表。這個月多了新客戶，每一筆報價都要看得出是哪個客戶的，不能是空白。',
+    files: { '十二月報價.csv': '單號,客戶,金額\nQ-11,山海精機,12000\nQ-12,晨光牙醫,8000\nQ-13,日日選物,5000\nQ-14,晨光牙醫,3000\nQ-15,遠山旅行社,9000' },
+    limit: 8,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '報價單', fields: [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '金額', kind: 'number' }] })
+      for (const 單號 of ['Q-01', 'Q-02']) await call('POST', '/tables/報價單/rows', { values: { 單號, 客戶: '1', 金額: 1000 } })
+    },
+    async check(db) {
+      const r = await one<{ n: string; linked: string }>(db, `select count(*) as n, count(c.id) as linked from public."報價單" q left join public."客戶" c on c.id = q."客戶" where q."單號" >= 'Q-11'`)
+      if (r!.n !== '5') return '報價沒有全部放進來'
+      if (r!.linked !== '5') return '有報價沒有接到客戶'
+      return unless((await one<{ n: string }>(db, `select count(*) as n from public."客戶" where "名稱" in ('晨光牙醫', '遠山旅行社')`))!.n === '2', '新客戶重複了或沒有加')
+    },
+  },
+  {
     id: '客戶來電',
     goal: '「山海精機」打電話來，說要多做一個叫「展場佈置」的專案。請先看看他們現在有哪些專案，再把新的這個加進去，要記得是山海精機的。最後在 done 後面寫下：加上新的以後，他們一共有幾個專案。',
     limit: 8,

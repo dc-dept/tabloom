@@ -3,7 +3,7 @@ import { isBorrowed, type CellValue, type CompareResult, type CompareRow, type F
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { convert, isText, KEY_NAME, sameKey } from './import.ts'
+import { convert, findNewNames, isText, KEY_NAME, sameKey } from './import.ts'
 import { getRows, textExpr } from './rows.ts'
 import type pg from 'pg'
 
@@ -94,10 +94,12 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
     raw.push(column)
     values.push(await canonical(tx, f, column.map((v) => v ?? null)))
   }
+  const { list, fresh } = await findNewNames(tx, cat, fields, fields.map((_, c) => req.rows.map((r) => r[c]!)))
+  const newNames = list.map(({ all: _, ...n }) => n)
   const rows: CompareRow[] = req.rows.map((_, i) => ({
-    values: values.map((v) => v[i]!), bad: raw.flatMap((v, c) => (v[i] === undefined ? [c] : [])), exact: true, matches: [], repeats: null,
+    values: values.map((v) => v[i]!), bad: raw.flatMap((v, c) => (v[i] === undefined ? [c] : [])), fresh: fresh.flatMap((set, c) => (set.has(i) ? [c] : [])), exact: true, matches: [], repeats: null,
   }))
-  if (!at.length) return { key, rows, exactOnly: false }
+  if (!at.length) return { key, rows, newNames, exactOnly: false }
 
   // 判斷的欄位有空白或看不懂的內容，就無從比對。
   const usable = rows.flatMap((_, i) => (at.every((c) => (raw[c]![i] ?? '').trim() !== '') ? [i] : []))
@@ -135,5 +137,5 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
 
   const loaded = new Map((await getRows(tx, cat, table, [...new Set([...ids.values()].flat())])).map((r) => [r.id, r]))
   for (const [i, list] of ids) rows[i]!.matches = list.flatMap((id): Row[] => { const r = loaded.get(id); return r ? [r] : [] })
-  return { key, rows, exactOnly }
+  return { key, rows, newNames, exactOnly }
 }

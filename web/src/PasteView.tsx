@@ -4,10 +4,11 @@ import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } 
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
 import { canMatch, splitMulti, type CompareResult, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
-import { arrive } from './history.ts'
+import { arrive, recordFor } from './history.ts'
 import { ReadNotes } from './ReadNotes.tsx'
 import { copyToClipboard } from './ui.tsx'
 import { used } from './usage.ts'
@@ -223,6 +224,7 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
   const [found, setFound] = useState<CompareResult | null>(null)
   const [choices, setChoices] = useState<Record<number, Choice | undefined>>({})
   const [addOptions, setAddOptions] = useState(true)
+  const [addNames, setAddNames] = useState(true)
   const [all, setAll] = useState(false)
   const [failed, setFailed] = useState('')
 
@@ -243,13 +245,14 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
   const accepts = (c: number) => addOptions && !!fields[c] && extendable(fields[c])
   // 剛改了欄位對應、還沒比對完時，先不畫舊的結果。
   const ready = found && found.rows.length === picked.length && found.rows.every((r) => r.values.length === fields.length) ? found : null
-  const plans: Plan[] = ready ? ready.rows.map((r, i) => planRow(r, fields, ready.key, choices[i], accepts)) : []
+  const takes = (i: number, c: number) => accepts(c) || (addNames && ready!.rows[i]!.fresh.includes(c))
+  const plans: Plan[] = ready ? ready.rows.map((r, i) => planRow(r, fields, ready.key, choices[i], (c) => takes(i, c))) : []
   const count = (s: RowState) => plans.filter((p) => p.state === s).length
   const used = (i: number) => plans[i]!.state === 'add' || plans[i]!.state === 'update'
 
   const newOptions = fields.map((f, c) => (!ready || !extendable(f) ? [] : [...new Set(ready.rows.flatMap((r, i) => (r.bad.includes(c) && plans[i]!.state !== 'skip'
     ? splitMulti(normalizeCell(picked[i]![c]!, f.kind)).filter((o) => !f.options!.includes(o)) : [])))]))
-  const wrong = ready ? ready.rows.flatMap((r, i) => (used(i) ? r.bad.filter((c) => !accepts(c)) : [])).length : 0
+  const wrong = ready ? ready.rows.flatMap((r, i) => (used(i) ? r.bad.filter((c) => !takes(i, c) && !(r.fresh.includes(c))) : [])).length : 0
 
   const { error, busy, run } = useAction(async () => {
     const extra = addOptions ? newOptions.map((_, c) => [...new Set(ready!.rows.flatMap((r, i) => (used(i) && plans[i]!.changes.includes(c) && r.bad.includes(c)
@@ -264,14 +267,16 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
       fields: fields.map((f) => f.name),
       ids: updates.map((i) => plans[i]!.target!.id!),
       expect: updates.map((i) => Object.fromEntries(plans[i]!.changes.map((c) => [fields[c]!.name, plans[i]!.target!.values[fields[c]!.name] ?? null]))),
+      addNames,
       // 沒有要改的，和看不懂的格子都送空白，伺服器不會動到。
       rows: order.map((i) => picked[i]!.map((v, c) => (plans[i]!.changes.includes(c) ? v : ''))),
     })
     const added = result.undo?.remove?.length ?? 0
     const changed = updates.length - result.skipped
     if (extra.some((l) => l.length)) await reload()
+    for (const l of result.linked) recordFor(db, l.table, { remove: l.ids })
     arrive(db, table.name, result.undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆`,
-      result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`].filter(Boolean).join('，'))
+      result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`, ...result.linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].filter(Boolean).join('，'))
     await onDone(table.name, false)
   }, () => {})
 
@@ -341,6 +346,7 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
           <label className="notice warn toggle"><input type="checkbox" checked={addOptions} onChange={(e) => setAddOptions(e.target.checked)} />
             <span>{newOptions.flatMap((l, c) => (l.length ? [`把${l.map((o) => `「${o}」`).join('、')}加進「${fields[c]!.name}」的選項`] : [])).join('，')}。不勾選就留空白。</span></label>
         )}
+        {ready && ready.newNames.length > 0 && <NewNamesNote list={ready.newNames} add={addNames} onAdd={setAddNames} />}
         {wrong > 0 && <p className="notice warn" role="status"><strong>有 {wrong.toLocaleString()} 格和欄位類型不符</strong>，不會寫入。可以直接在下面改。</p>}
         {(failed || error) && <p className="error" role="alert">{failed || error}</p>}
         {ready && (
@@ -349,7 +355,7 @@ function Compare({ db, table, data, about, onClose, onDone, reload }: {
               <thead><tr><th>會怎麼處理</th>{fields.map((f) => <th key={f.name}>{f.name}</th>)}</tr></thead>
               <tbody>
                 {shown.map((i) => (
-                  <PasteRow key={i} table={table} fields={fields} cells={picked[i]!} found={ready.rows[i]!} plan={plans[i]!} chosen={choices[i] !== undefined} accepts={accepts}
+                  <PasteRow key={i} table={table} fields={fields} cells={picked[i]!} found={ready.rows[i]!} plan={plans[i]!} chosen={choices[i] !== undefined} accepts={(c) => takes(i, c)}
                     onChoose={(c) => choose(i, c)} onCell={(c, v) => setCell(i, columns[c]!, v)} />
                 ))}
               </tbody>
