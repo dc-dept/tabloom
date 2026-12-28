@@ -7,9 +7,11 @@ import { display, rowTitle } from './format.ts'
 import { Dialog } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
-type Do = 'keep' | 'move' | 'clear' | 'set'
+type Do = 'keep' | 'move' | 'clear' | 'set' | 'swap'
 /** 上一輪做出來的結果，新的一輪還沒有。 */
 const RESULT = /實際|完成|結案|歸還|上次|結果|簽到|簽收|已|狀態|進度|status|done/i
+/** 新的一輪開始時的狀態；看得出來就先填好，不必留白。 */
+const fresh = (f: Field) => (f.kind === 'select' ? f.options?.find((o) => /^(未|待|尚未|還沒|新|排定|規劃)/.test(o)) : undefined)
 const YEAR = /(?<!\d)(?:19|20)\d\d(?!\d)/g
 
 /** 貼上時看得懂的寫法；日期不加星期，數字不加單位。 */
@@ -22,8 +24,11 @@ const plain = (field: Field, row: Row) => {
 export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; rows: Row[]; onClose: () => void; onSave: (fields: string[], rows: string[][]) => Promise<void> }) {
   const once = new Set(table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length === 1 ? r.fields : [])))
   const fields = table.fields.filter((f) => !f.readonly && !f.primaryKey && f.kind !== 'other' && rows.some((r) => ![null, undefined, '', false].includes(r.values[f.name] as null)))
-  const [plan, setPlan] = useState<Record<string, Do>>(() => Object.fromEntries(fields.map((f) => [f.name, once.has(f.name) || (f.name !== table.labelField && RESULT.test(f.name)) ? 'clear' : f.kind === 'date' ? 'move' : 'keep'])))
-  const [set, setSet] = useState<Record<string, { value: CellValue; label: string | null }>>({})
+  const over = (f: Field) => f.name !== table.labelField && RESULT.test(f.name)
+  const [plan, setPlan] = useState<Record<string, Do>>(() => Object.fromEntries(fields.map((f) => [f.name, once.has(f.name) ? 'clear' : over(f) ? (fresh(f) ? 'set' : 'clear') : f.kind === 'date' ? 'move' : 'keep'])))
+  const [set, setSet] = useState<Record<string, { value: CellValue; label: string | null }>>(() => Object.fromEntries(fields.flatMap((f) => (over(f) && fresh(f) ? [[f.name, { value: fresh(f)!, label: null }]] : []))))
+  const [from, setFrom] = useState<Record<string, string>>({})
+  const typed = (f: Field) => { const s = set[f.name]; return !s ? '' : f.linkTable ? s.label ?? '' : s.value === true ? '是' : String(s.value ?? '') }
   const [how, setHow] = useState<Adjust>({ by: 'year', amount: '1', down: false })
   const [rename, setRename] = useState(true)
   const moving = fields.some((f) => plan[f.name] === 'move')
@@ -36,14 +41,17 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
   const made = rows.map((r) => fields.map((f) => {
     const to = plan[f.name]
     if (to === 'clear') return ''
-    if (to === 'set') { const s = set[f.name]; return !s ? '' : f.linkTable ? s.label ?? '' : s.value === true ? '是' : String(s.value ?? '') }
+    if (to === 'set') return typed(f)
+    if (to === 'swap') return plain(f, r) === from[f.name] ? typed(f) || plain(f, r) : plain(f, r)
     if (to === 'move') return adjusted(r.values[f.name], how) ?? ''
     return worded(f) && rename ? nextYear(plain(f, r)) : plain(f, r)
   }))
   const label = fields.findIndex((f) => f.name === table.labelField)
   const dates = fields.flatMap((f, i) => (f.kind === 'date' && plan[f.name] !== 'clear' ? [i] : []))
+  // 和原本不同的欄位也列出來，按下去之前就看得到狀態會是什麼。
+  const told = fields.flatMap((f, i) => (f.kind !== 'date' && ['clear', 'set', 'swap'].includes(plan[f.name]!) ? [i] : [])).slice(0, 3)
   const { error, busy, run } = useAction(() => onSave(fields.map((f) => f.name), made), onClose)
-  const ready = !moving || rows.some((r) => fields.some((f) => plan[f.name] === 'move' && adjusted(r.values[f.name], how)))
+  const ready = fields.every((f) => plan[f.name] !== 'swap' || (from[f.name] && typed(f))) && (!moving || rows.some((r) => fields.some((f) => plan[f.name] === 'move' && adjusted(r.values[f.name], how))))
 
   return (
     <Dialog title={`用選取的 ${rows.length} 筆，複製成新的 ${rows.length} 筆`} onClose={onClose}>
@@ -64,21 +72,31 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
           {fields.map((f) => (
             <div key={f.name}>
               <label htmlFor={`copy-${f.name}`} className="ellipsis">{f.name}</label>
-              <select id={`copy-${f.name}`} value={plan[f.name]} onChange={(e) => setPlan({ ...plan, [f.name]: e.target.value as Do })}>
+              <select id={`copy-${f.name}`} value={plan[f.name]} onChange={(e) => { setPlan({ ...plan, [f.name]: e.target.value as Do }); if (e.target.value === 'swap') setSet({ ...set, [f.name]: { value: null, label: null } }) }}>
                 <option value="keep">照原本的</option>
                 {f.kind === 'date' && <option value="move">日期往後移</option>}
                 <option value="clear">留白</option>
                 <option value="set">都填一樣的</option>
+                {['select', 'person', 'link'].includes(f.kind) && <option value="swap">換掉其中一種</option>}
               </select>
-              {plan[f.name] === 'set' && <ValueInput field={f} value={set[f.name]?.value ?? null} label={set[f.name]?.label} autoFocus onChange={(value, l) => setSet({ ...set, [f.name]: { value, label: l ?? null } })} />}
+              {plan[f.name] === 'swap' && (
+                <span className="swap">把
+                  <select aria-label="要換掉的" value={from[f.name] ?? ''} onChange={(e) => setFrom({ ...from, [f.name]: e.target.value })}>
+                    <option value="" disabled>挑一種</option>
+                    {[...new Set(rows.map((r) => plain(f, r)).filter(Boolean))].map((v) => <option key={v}>{v}</option>)}
+                  </select>換成
+                </span>
+              )}
+              {(plan[f.name] === 'set' || plan[f.name] === 'swap') && <ValueInput field={f} value={set[f.name]?.value ?? null} label={set[f.name]?.label} onChange={(value, l) => setSet({ ...set, [f.name]: { value, label: l ?? null } })} />}
               {once.has(f.name) && plan[f.name] === 'clear' && <span className="hint">不能重複，先留白</span>}
             </div>
           ))}
         </fieldset>
+        <p className="hint">複製好的樣子</p>
         <ul className="next-list" aria-label="複製好的樣子">
           {made.slice(0, 4).map((m, i) => (
             <li key={rows[i]!.id}><span className="ellipsis">{(label >= 0 && m[label]) || rowTitle(table.labelField, rows[i]!)}</span>
-              <span>{dates.slice(0, 2).map((d) => m[d] && dateText(m[d], fields[d]!.look)).filter(Boolean).join('、')}</span></li>
+              <span>{[...dates.slice(0, 2).map((d) => m[d] && dateText(m[d], fields[d]!.look)), ...told.map((x) => m[x] || `${fields[x]!.name}留白`)].filter(Boolean).join('、')}</span></li>
           ))}
           {made.length > 4 && <li className="hint">還有 {made.length - 4} 筆</li>}
         </ul>

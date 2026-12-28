@@ -6,6 +6,9 @@ import { ValueInput } from './ValueInput.tsx'
 export const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS[field.kind][0]! })
 
 /** 天數和日期不能互用，換條件時重新開始。 */
+/** 同一個日期或數字已經有開頭了，再加一個多半是要填結尾。 */
+const nextFilter = (filters: Filter[], f: Field): Filter => (filters.some((x) => x.field === f.name && ['gt', 'gte'].includes(x.op)) ? { field: f.name, op: 'lte' } : newFilter(f))
+
 const changeOp = (f: Filter, op: FilterOp): Filter =>
   f.than !== undefined && !['is', 'isNot', 'gt', 'gte', 'lt', 'lte'].includes(op) ? { field: f.field, op }
     : op === 'within' ? { ...f, op, value: '7' } : op === 'during' ? { ...f, op, value: '這個月' } : f.op === 'within' || f.op === 'during' || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
@@ -45,7 +48,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
       )}
       {blank && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
       <button type="button" className="link" onClick={() => setMore(!more)}>＋ 再加一個條件</button>
-      {more && <FieldChoices text="再看哪個欄位？" fields={fields} onPick={(f) => { setMore(false); set([...filters, newFilter(f)]) }} />}
+      {more && <FieldChoices text="再看哪個欄位？" fields={fields} onPick={(f) => { setMore(false); set([...filters, nextFilter(filters, f)]) }} />}
     </>
   )
 }

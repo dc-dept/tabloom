@@ -2037,16 +2037,19 @@ test('複製成新的：今年的例行工作一次排好明年的，原本的�
     await page.getByLabel('全選這一頁').check()
     await page.getByRole('button', { name: '複製成新的' }).click()
     await page.getByLabel('名稱裡的年份也換').waitFor()
-    await page.getByLabel('狀態', { exact: true }).selectOption('都填一樣的')
-    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-copy.png` })
-    await page.locator('dialog .copy-fields').getByRole('combobox').last().waitFor()
-    await page.keyboard.type('未完成'); await page.keyboard.press('Enter')
+    // 上一輪的狀態不帶過去，看得出「未完成」是一開始的樣子就先填好。
+    expect(await page.getByLabel('狀態', { exact: true }).inputValue()).toBe('set')
+    // 名單裡還沒有的人當場新增。
+    await page.getByLabel('負責人', { exact: true }).selectOption('換掉其中一種')
+    await page.getByLabel('要換掉的').selectOption('王志明')
+    await page.locator('dialog .swap + *').click()
+    await page.keyboard.type('陳冠宇')
+    await page.getByText('＋ 新增選項「陳冠宇」').click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-copy2.png` })
     await page.getByRole('button', { name: '新增 36 筆' }).click()
     await page.getByText('已新增 36 筆，原本的沒有變').waitFor()
     if (process.env.SHOT) { await page.waitForTimeout(500); await page.screenshot({ path: `${process.env.SHOT}-copy3.png` }) }
-    // 換負責人的那幾筆另外改；其他的都對了。
-    expect(await task.check(world.pool, { answer: '9', downloads: [] } as never)).toMatch(/明年的 12 筆不對/)
+    expect(await task.check(world.pool, { answer: '9', downloads: [] } as never) || '').toBe('')
     await page.locator('.toast').getByRole('button', { name: '復原' }).click()
     await page.getByText('共 36 筆').waitFor()
   } finally {

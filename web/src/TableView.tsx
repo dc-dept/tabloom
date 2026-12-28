@@ -175,6 +175,9 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     setToggles({ grouping, paths: rest.length < toggled.length ? rest : [...toggled, path] })
   }
   const queryKey = JSON.stringify({ match, filters, sorts, group, subgroup, folded, ...(toggled.length && { toggled }), totals, search, offset })
+  // 換了搜尋或篩選就重新選，才不會改到已經看不見的資料。
+  const looking = JSON.stringify({ match, filters, search })
+  useEffect(() => { setChecked(new Set()); setFar([]) }, [looking])
 
   const queue = useRef({ last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
 
@@ -334,8 +337,10 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     })
   }
   const copyable = table.can.insert && !!table.fields.find((f) => f.primaryKey)?.readonly
-  /** 勾選的那幾筆；選了全部時，不在這一頁的也算。 */
-  const chosen = () => [...new Map([...far, ...(page?.rows ?? [])].flatMap((r) => (r.id && checked.has(r.id) ? [[r.id, r] as const] : []))).values()]
+  /** 看過的每一筆，同一筆用最新的內容。 */
+  const known = () => [...new Map([...far, ...(page?.rows ?? [])].flatMap((r) => (r.id ? [[r.id, r] as const] : []))).values()]
+  /** 勾選的那幾筆；在別頁勾的也算。 */
+  const chosen = () => known().filter((r) => checked.has(r.id!))
   /** 這一頁選滿了，篩選出來的還有別頁：全部一起選。 */
   const chooseAll = async () => {
     const all: Row[] = []
@@ -650,7 +655,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
-              checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
+              checked={checked} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onClear={clear} onPaste={paste}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
@@ -716,11 +721,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       {!isForm && !layout?.page && <footer className="status">
         {checked.size > 0 ? (
           <span className="selected-rows" role="status">已選取 {checked.size.toLocaleString()} 筆
-            {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button className="link" onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
-            {next && <button className="primary" data-use="next" onClick={() => setModal({ type: 'next', rows: chosen() })}>{next}</button>}
-            {table.can.update && <button className={next ? undefined : 'primary'} onClick={() => setModal({ type: 'bulk', rows: chosen() })}>一起修改</button>}
+            {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
+            {table.can.update && <button className="primary" onClick={() => setModal({ type: 'bulk', rows: chosen() })}>一起修改</button>}
             {copyable && checked.size <= 1000 && <button onClick={() => setModal({ type: 'copy', rows: chosen() })}>複製成新的</button>}
-            <button className="danger" onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆</button>{table.restorable && <span className="hint">刪除後可以復原</span>}
+            {next && <button data-use="next" onClick={() => setModal({ type: 'next', rows: chosen() })}>{next}</button>}
+            <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆</button>
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
         {cards && !layout && table.can.insert && (
@@ -754,7 +759,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         setNotice({ text, undo: true, review: update.length > 1 })
         refresh()
       }} />}
-      {modal?.type === 'copy' && <CopyDialog table={table} rows={modal.rows} onClose={() => setModal(null)} onSave={async (names, rows) => {
+      {modal?.type === 'copy' && <AddOption value={table.can.alter ? addOption : null}><CopyDialog table={table} rows={modal.rows} onClose={() => setModal(null)} onSave={async (names, rows) => {
         const { undo, rejected, samples } = await api.paste(table.name, names, [], rows)
         history.record(undo)
         setChecked(new Set())
@@ -764,8 +769,8 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         say(`已新增 ${rows.length} 筆，原本的沒有變`)
         if (rejected) setError(`有 ${rejected} 格沒有帶過去，先留白，例如${samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
         refresh()
-      }} />}
-      {modal?.type === 'bulk' && <BulkDialog table={table} rows={modal.rows} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
+      }} /></AddOption>}
+      {modal?.type === 'bulk' && <AddOption value={table.can.alter ? addOption : null}><BulkDialog table={table} rows={modal.rows} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
         onSave={async (field, update, kept) => {
           await history.apply({ update })
           if (kept) {
@@ -773,12 +778,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
             setFar(far.map((r) => ({ ...r, values: { ...r.values, ...to.get(r.id!) } })))
           } else {
             setChecked(new Set())
-            // 改掉的內容多半就是剛才搜尋的，留著會變成一張空表。
-            setSearch('')
+            // 改掉的內容就是剛才搜尋的，留著會變成一張空表；搜尋別欄的就留著，才看得到改好的樣子。
+            const words = searchTerms(search).map((w) => w.toLowerCase())
+            if (modal.rows.some((r) => { const was = display(field, r).toLowerCase(); return words.some((w) => was.includes(w)) })) setSearch('')
           }
           say(`已改好 ${update.length} 筆的「${field.name}」`)
           refresh()
-        }} />}
+        }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
       {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
       {modal?.type === 'replace' && <ReplaceDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (field, rows, value, text, unused) => {
