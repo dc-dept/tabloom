@@ -33,16 +33,17 @@ export function lowOf(fields: Field[]): { level: Field[]; floor: Field[] } | nul
 export function usualRollup(target: Pick<Table, 'fields'>, from: Table, link: string, money = false): { name: string; rollup: Rollup } {
   const amount = target.fields.some((f) => FLOOR.test(f.name)) ? from.fields.find((f) => f.kind === 'number' && !f.rollup && /數量|個數|進出|異動/.test(f.name)) : money ? moneyIn(from) : undefined
   const rollup = { table: from.name, link, ...(amount && { total: { op: 'sum' as const, field: amount.name } }) }
-  return { name: rollupName(target, rollup), rollup }
+  return { name: rollupName(target, from, rollup), rollup }
 }
 /** 每一筆自己的金額，加起來才有意思。 */
 export const moneyIn = (from: Table) => from.fields.find((f) => f.kind === 'number' && !f.rollup && isTotal(f))
 
 /** 統計欄位的名稱，看名稱就知道算的是什麼。 */
-export function rollupName(target: Pick<Table, 'fields'>, { table, total, during }: Rollup): string {
+export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, total, during }: Rollup): string {
+  const date = from.fields.find((f) => f.name === total?.field)?.kind !== 'number'
   if (total?.op === 'sum' && !during && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
   const when = during?.value ?? ''
-  return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: '最小', max: '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}`
+  return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最近的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}`
 }
 
 /** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */

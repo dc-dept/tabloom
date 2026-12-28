@@ -235,7 +235,8 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         {!field && !asked && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
         {kind === 'rollup' && <RollupEditor stock={table.fields.some((f) => FLOOR.test(f.name))} from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={(next) => {
           // 名稱是自動取的才跟著改，自己打的不動。
-          if (!name.trim() || name === rollupName(table, rollup!)) setName(rollupName(table, next))
+          const from = tables.find((t) => t.name === next.table)!
+          if (!name.trim() || name === rollupName(table, from, rollup!)) setName(rollupName(table, from, next))
           setRollup(next)
         }} />}
         {joining && kind === 'rollup' && <p className={`notice ${blocked ? 'warn' : ''}`} role="status">{!join ? '正在比對…' : blocked ? `「${joining.table}」的「${joining.link}」有 ${(join.missing.rows + join.ambiguous.rows).toLocaleString()} 筆對不到這裡的資料。請先打開「${joining.table}」，把「${joining.link}」改成從「${table.name}」挑選。`

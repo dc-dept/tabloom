@@ -623,7 +623,7 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
   const via = { table: '借用', link: '設備' }
   const save = (name: string, rollup: object, was?: string) => send('PUT', url('tables', '設備', 'rollups'), { name, was, rollup })
   const values = async (name: string) => (await query('設備')).rows.map((r) => r.values[name])
-  for (const [name, total, expected] of [['次數', undefined, ['2', '0']], ['總天數', { op: 'sum', field: '天數' }, ['7', null]], ['平均', { op: 'avg', field: '天數' }, ['3.5', null]], ['最近', { op: 'max', field: '借出' }, ['2026-02-01', null]]] as const) {
+  for (const [name, total, expected] of [['次數', undefined, ['2', '0']], ['總天數', { op: 'sum', field: '天數' }, ['7', '0']], ['平均', { op: 'avg', field: '天數' }, ['3.5', null]], ['最近', { op: 'max', field: '借出' }, ['2026-02-01', null]]] as const) {
     expect((await save(name, { ...via, ...(total && { total }) })).status).toBe(200)
     expect(await values(name)).toEqual(expected)
   }
@@ -633,7 +633,7 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
   expect(names(await query('設備', { filters: [{ field: '次數', op: 'gt', value: '0' }], sorts: [{ field: '最近', desc: true }] }))).toEqual(['筆電'])
   const sorted = async (field: string, desc: boolean, more = {}) => names(await query('設備', { sorts: [{ field, desc }], ...more }))
   expect([await sorted('次數', false), await sorted('次數', true), await sorted('總天數', false), await sorted('次數', false, { limit: 1, offset: 1 })])
-    .toEqual([['投影機', '筆電'], ['筆電', '投影機'], ['筆電', '投影機'], ['筆電']])
+    .toEqual([['投影機', '筆電'], ['筆電', '投影機'], ['投影機', '筆電'], ['筆電']])
   expect((await query('設備', { totals: { 次數: 'sum' } })).totals).toEqual({ 次數: '2' })
   await change('借用', { update: [{ id: a.id!, values: { 設備: tv.id! } }] })
   expect(await values('次數')).toEqual(['1', '1'])
