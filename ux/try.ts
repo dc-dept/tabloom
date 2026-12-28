@@ -11,8 +11,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Browser, FileChooser, Page } from 'playwright-core'
 import { Person, typeText } from './person.ts'
-import { TASKS, type Task } from './tasks.ts'
+import { SCENARIOS } from './scenarios.ts'
+import { TASKS as SHORT, type Task } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
+
+const TASKS = [...SHORT, ...SCENARIOS]
 
 const PORT = Number(process.env.UX_TRY_PORT ?? 4555)
 const [command = '', ...args] = process.argv.slice(2)
