@@ -24,7 +24,9 @@ export interface Task {
   /** 在二十張表、最多十萬筆的資料裡做，見 ux/big.ts。 */
   big?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>, db: pg.Pool) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, key?: string) => Promise<any>, db: pg.Pool) => Promise<void>
+  /** 試用者另外用的 AI 助理：收到一句話，用貼給它的設定去做，回傳它說的話。 */
+  assistant?: (message: string, call: Parameters<NonNullable<Task['before']>>[0]) => Promise<string>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
@@ -497,6 +499,32 @@ export const TASKS: Task[] = [
       const seen = (await db.query<{ name: string }>(`select relname as name from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and has_table_privilege($1::name, oid, 'select') order by 1`, [rows[0]!.username])).rows.map((r) => r.name)
       const others = (await one<{ n: number }>(db, 'select count(*)::int as n from tabloom.accounts'))!.n
       return unless(!others, '多給了看得到全部表格的帳號') ?? unless(seen.join() === '客戶', `看得到的表格是：${seen.join('、')}`) ?? unless(/tabloom_[\w-]{43}/.test(answer), '沒有說出金鑰')
+    },
+  },
+  {
+    id: '讓 AI 幫忙改',
+    goal: '你自己用的 AI 助理，想讓它幫你在「客戶」這張表加資料、改聯絡人。專案和工作的內容不要讓它碰到，也不需要它建新的表。先試用一個月。準備好，把要交給 AI 助理的內容複製起來。做完時把複製到的內容寫在 done 後面。',
+    limit: 9,
+    async check(db, { answer }) {
+      const { rows } = await db.query<{ tables: string[]; can_write: boolean; can_create: boolean; days: number }>(`select array(select relname::text from pg_class where oid::bigint = any(k.tables)) as tables, can_write, can_create, round(extract(epoch from expires_at - created_at) / 86400)::int as days from tabloom.member_keys k`)
+      if (rows.length !== 1) return `開了 ${rows.length} 把個人金鑰`
+      const [k] = rows
+      return unless(k!.tables.join() === '客戶', `可以用的表格是：${k!.tables.join('、')}`) ?? unless(k!.can_write, '不能修改') ?? unless(!k!.can_create, '可以建表') ?? unless(k!.days === 30, `可以用 ${k!.days} 天`) ?? unless(/tabloom_me_[\w-]{43}/.test(answer), '沒有說出金鑰')
+    },
+  },
+  {
+    id: '同意 AI 的修改',
+    goal: '你請 AI 助理把 21 家新客戶加進「客戶」。它說已經送出，但要你同意才會寫進去。你只請它加客戶，其他的都不要讓它寫。請處理好。',
+    async before(call) {
+      const { token } = await call('POST', '/my-keys', { name: '我的助理', tables: ['客戶', '專案', '工作'], write: true, create: false, days: 30 })
+      const add = (table: string, name: string, field: string, value: string) => call('POST', `/tables/${table}/rows`, { rows: Array.from({ length: 21 }, (_, i) => ({ values: [{ field: '名稱', value: `${name} ${i + 1}` }, { field, value }] })) }, token)
+      await add('客戶', '新客戶', '產業', '零售')
+      await add('工作', '拜訪新客戶', '工時', '2')
+    },
+    limit: 5,
+    async check(db) {
+      const r = await one<{ customers: number; jobs: number; waiting: number }>(db, `select (select count(*)::int from "客戶" where "名稱" like '新客戶 %') as customers, (select count(*)::int from "工作" where "名稱" like '拜訪新客戶 %') as jobs, (select count(*)::int from tabloom.key_changes where state = 'waiting') as waiting`)
+      return unless(r!.customers === 21, `加進了 ${r!.customers} 家客戶`) ?? unless(!r!.jobs, '讓它寫了別的') ?? unless(!r!.waiting, '還有沒處理的')
     },
   },
   {
