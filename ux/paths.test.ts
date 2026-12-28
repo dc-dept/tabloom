@@ -50,7 +50,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.choose('條件', 'isFalse')
     await p.click('排序'); await p.click(p.page.locator('.field-choices').getByText('工時'))
     await p.choose('方向', 'true')
-    await p.click('存成一個檢視'); await p.fill('名稱', '未完成'); await p.click('儲存')
+    await p.click('把這個畫面存起來'); await p.fill('名稱', '未完成'); await p.click('儲存')
     await p.page.locator('.views').getByText('未完成').waitFor()
   },
   async 從名單挑選(p) {
@@ -452,7 +452,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('tr.group.inner').first().waitFor()
     await expect.poll(() => p.page.locator('tbody tr:not(.group)').count()).toBe(0)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-fold.png` })
-    await p.click('存成一個檢視'); await p.type('各部門人數'); await p.press('Enter')
+    await p.click('把這個畫面存起來'); await p.type('各部門人數'); await p.press('Enter')
     await p.page.locator('.views').getByText('各部門人數').waitFor()
     // 點一組就看到裡面的人，再點一次收回去；不會改到大家共用的畫面。
     const inner = p.page.locator('tr.group.inner button[aria-expanded]').first()
@@ -474,7 +474,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.keyboard.press('ControlOrMeta+a'); await p.page.keyboard.type('480001'); await p.page.keyboard.press('Enter')
     await p.page.locator('tr.group', { hasText: '進行中' }).getByText('1,310,001').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-group.png` })
-    await p.click('存成一個檢視'); await p.type('各狀態預算'); await p.press('Enter')
+    await p.click('把這個畫面存起來'); await p.type('各狀態預算'); await p.press('Enter')
   },
   async 調整版面(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
