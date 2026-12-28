@@ -1804,7 +1804,8 @@ test('手機上在看板卡片下方選要移到哪一欄，也能復原', { tim
     await page.getByText('維修紀錄', { exact: true }).first().click()
     await page.getByRole('button', { name: '看板' }).click()
     const was = await open()
-    await page.getByLabel(/^把「.+」移到$/).first().selectOption({ label: '處理中' })
+    // 各欄分別載入，先出現的可能就是「處理中」那一欄的卡片，那裡沒有這個選項。
+    await page.locator('select.move-to', { has: page.locator('option', { hasText: '處理中' }) }).first().selectOption({ label: '處理中' })
     await expect.poll(open).toBe(was + 1)
     await page.getByRole('button', { name: '復原' }).click()
     await expect.poll(open).toBe(was)
