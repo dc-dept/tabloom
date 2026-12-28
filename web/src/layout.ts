@@ -35,7 +35,7 @@ export interface LayoutProps {
   paper?: boolean
 }
 
-interface LayoutQuery { config: ViewConfig; search: string; version: number }
+interface LayoutQuery { config: ViewConfig; search: string; version: number; /** 圖表另外一定要符合的條件，例如報告只看某個月。 */ within?: Filter[] }
 
 export interface Layout {
   label: string
@@ -56,20 +56,20 @@ export interface Layout {
   component: (props: LayoutProps) => React.ReactNode
 }
 
-/** 讀取符合目前篩選的資料；within 是版面自己的條件，例如看板的某一欄。 */
-export function useRows(table: Table, { config, search, version }: LayoutQuery, within: Filter[], limit: number, picks?: ChartPick[], totals?: Arrangement['totals'], /** 用不到時不讀。 */ skip = false) {
+/** 讀取符合目前篩選的資料；within 是版面自己的條件，例如看板的某一欄，null 表示不必讀。 */
+export function useRows(table: Table, { config, search, version }: LayoutQuery, within: Filter[] | null, limit: number, picks?: ChartPick[], totals?: Arrangement['totals']) {
   const api = useApi()
   const [page, setPage] = useState<RowPage | null>(null)
   const [error, setError] = useState('')
   const { match, filters, sorts } = config
   const key = JSON.stringify({ match, filters, sorts, search, within, picks, totals, limit, offset: 0 })
   useEffect(() => {
-    if (skip) return
+    if (!within) return setPage(null)
     const abort = new AbortController()
     api.query(table.name, JSON.parse(key), abort.signal).then(
       (p) => { setPage(p); setError('') },
       (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
-  }, [api, table, key, version, skip])
+  }, [api, table, key, version])
   return { page, setPage, error }
 }
