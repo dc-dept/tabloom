@@ -21,7 +21,7 @@ export const isOldExcel = (b: Uint8Array) => b[0] === 0xd0 && b[1] === 0xcf && b
 // ---- 壓縮檔 ----
 
 /** 回傳依路徑讀取文字的函式；沒有這個檔案時是 null。 */
-function openZip(bytes: Uint8Array<ArrayBuffer>) {
+export function openZip(bytes: Uint8Array<ArrayBuffer>) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let end = bytes.length - 22
   while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--
@@ -71,8 +71,8 @@ type Attribute = (name: RegExp) => string | undefined
 export const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904', 'hidden', 'min', 'max', 'fillId', 'fontId', 'patternType', 'rgb', 'theme', 'tint', 'indexed', 'val', 'location', 'display']
   .map((n) => [n, new RegExp(`\\s(?:\\w+:)?${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)])) as Record<string, RegExp>
 
-/** 依序走過每個標籤；忽略命名空間的前綴。text 是最後一個標籤之後的文字。 */
-export function walk(xml: string, open: (tag: string, attr: Attribute) => void, close: (tag: string, text: string) => void) {
+/** 依序走過每個標籤；忽略命名空間的前綴。text 與 before() 是前一個標籤之後的文字。 */
+export function walk(xml: string, open: (tag: string, attr: Attribute, before: () => string) => void, close: (tag: string, text: string) => void) {
   const tags = /<(\/?)(?:[\w.-]+:)?([\w.-]+)((?:[^>"']|"[^"]*"|'[^']*')*)>/g
   let from = 0
   for (let m = tags.exec(xml); m; m = tags.exec(xml)) {
@@ -82,7 +82,7 @@ export function walk(xml: string, open: (tag: string, attr: Attribute) => void, 
       open(tag, (name) => {
         const found = name.exec(attrs)
         return found ? unescapeXml(found[1] ?? found[2]!) : undefined
-      })
+      }, () => unescapeXml(xml.slice(from, m.index)))
       if (attrs.endsWith('/')) close(tag, '')
     }
     from = tags.lastIndex
@@ -320,6 +320,15 @@ export function arrange({ rows, merges, aside, hiddenRows, hiddenColumns, uncalc
   }
 }
 
+/** 讀到檔案外面或解壓縮失敗，都是檔案不完整。 */
+export async function safely<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (e) {
+    throw e instanceof RangeError || e instanceof TypeError ? new Error(DAMAGED) : e
+  }
+}
+
 /** 列出工作表；內容在 read 時才讀取。 */
 export async function openXlsx(bytes: Uint8Array<ArrayBuffer>): Promise<Sheet[]> {
   /** 讀取某個檔案指向的其他檔案。 */
@@ -334,14 +343,6 @@ export async function openXlsx(bytes: Uint8Array<ArrayBuffer>): Promise<Sheet[]>
       found.set(attr(ATTR.Id!)!, { type, url, path: type === 'hyperlink' ? '' : decodeURIComponent(new URL(url, `http://x/${folder}`).pathname.slice(1)) })
     }, () => {})
     return found
-  }
-  const safely = async <T>(work: () => Promise<T>) => {
-    try {
-      return await work()
-    } catch (e) {
-      // 讀到檔案外面或解壓縮失敗，都是檔案不完整。
-      throw e instanceof RangeError || e instanceof TypeError ? new Error(DAMAGED) : e
-    }
   }
   let zip: ReturnType<typeof openZip>
   return safely(async () => {

@@ -3,10 +3,11 @@ import { expect, test } from 'vitest'
 import { openBook } from '../shared/book.ts'
 
 const bytes = (text: string) => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>
-const old = async () => new Uint8Array(await readFile(new URL('./fixtures/old.xls', import.meta.url)))
+const fixture = async (name: string) => new Uint8Array(await readFile(new URL(`./fixtures/${name}`, import.meta.url)))
+const old = () => fixture('old.xls')
 
-test('舊版 .xls：文字、數字、日期、公式、合併、附註、連結、顏色與隱藏', async () => {
-  const sheets = await openBook(await old(), 'old')
+test.each(['old.xls', 'old.ods'])('%s：文字、數字、日期、公式、合併、附註、連結、顏色與隱藏', async (name) => {
+  const sheets = await openBook(await fixture(name), 'old')
   expect(sheets.map(({ name, hidden }) => ({ name, hidden }))).toEqual([{ name: '零件清單', hidden: false }, { name: '舊資料', hidden: true }])
   const { rows, merges, aside, hiddenRows } = await sheets[0]!.read()
   expect(rows).toEqual([
@@ -20,10 +21,21 @@ test('舊版 .xls：文字、數字、日期、公式、合併、附註、連結
   expect(aside).toEqual(expect.arrayContaining([
     { row: 1, column: 1, kind: 'note', text: '缺貨中' },
     { row: 3, column: 7, kind: 'link', text: 'https://example.com/a?b=1' },
-    { row: 3, column: 1, kind: 'color', text: '墊片' },
+    expect.objectContaining({ row: 3, column: 1, kind: 'color', text: '墊片' }),
     { row: 4, column: 1, kind: 'strike', text: '鉚釘' },
   ]))
   expect(hiddenRows).toEqual([4])
+})
+
+test('.ods：重複的列與欄、換行與連續空白、藏起來的欄，以及設了密碼的檔案', async () => {
+  const body = `<office:document-content><office:automatic-styles/><office:body><office:spreadsheet><table:table table:name="名單"><table:table-column table:number-columns-repeated="2"/><table:table-column table:visibility="collapse"/>
+    <table:table-row><table:table-cell office:value-type="string"><text:p>姓名</text:p></table:table-cell><table:table-cell><text:p>地址</text:p></table:table-cell><table:table-cell><text:p>備註</text:p></table:table-cell><table:table-cell table:number-columns-repeated="16381"/></table:table-row>
+    <table:table-row table:number-rows-repeated="2"><table:table-cell><text:p>林<text:span>小</text:span>安</text:p></table:table-cell><table:table-cell><text:p>第一行<text:line-break/>第<text:s text:c="2"/>二行</text:p><text:p>第三行</text:p></table:table-cell><table:table-cell office:value-type="percentage" office:value="0.25"><text:p>25%</text:p></table:table-cell></table:table-row>
+    <table:table-row table:number-rows-repeated="1048573"><table:table-cell table:number-columns-repeated="16384"/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`
+  const { rows, hiddenColumns } = await (await openBook(zipped({ 'content.xml': body }), 'x'))[0]!.read()
+  expect(rows).toEqual([['姓名', '地址', '備註'], ...Array.from({ length: 2 }, () => ['林小安', '第一行\n第  二行\n第三行', '0.25'])])
+  expect(hiddenColumns).toEqual([2])
+  await expect(openBook(zipped({ 'content.xml': '亂碼', 'META-INF/manifest.xml': '<manifest:encryption-data/>' }), 'x')).rejects.toThrow('設了密碼')
 })
 
 test('壞掉的 .xls 說得出原因，不會卡住', async () => {
@@ -64,3 +76,19 @@ test('Excel 2003 的 XML：跳號、合併、日期、藏起來的工作表', as
   expect(rows).toEqual([['品名', '日期', '數量'], ['螺絲 & 墊片', '2024-05-01', '12.5']])
   expect(aside).toEqual([{ row: 1, column: 0, kind: 'note', text: '缺貨' }])
 })
+
+/** 沒有壓縮的 zip。 */
+function zipped(files: Record<string, string>) {
+  const encode = (s: string) => Buffer.from(s, 'utf8'), parts: Buffer[] = [], list: Buffer[] = []
+  let at = 0
+  for (const [name, text] of Object.entries(files)) {
+    const [path, data] = [encode(name), encode(text)], local = Buffer.alloc(30), entry = Buffer.alloc(46)
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(path.length, 26)
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt32LE(data.length, 20); entry.writeUInt32LE(data.length, 24); entry.writeUInt16LE(path.length, 28); entry.writeUInt32LE(at, 42)
+    parts.push(local, path, data); list.push(entry, path)
+    at += 30 + path.length + data.length
+  }
+  const end = Buffer.alloc(22), size = list.reduce((n, b) => n + b.length, 0)
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(list.length / 2, 8); end.writeUInt16LE(list.length / 2, 10); end.writeUInt32LE(size, 12); end.writeUInt32LE(at, 16)
+  return new Uint8Array(Buffer.concat([...parts, ...list, end]))
+}
