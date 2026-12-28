@@ -450,12 +450,33 @@ export const TASKS: Task[] = [
   {
     id: '接上報表',
     goal: '同事有一個做報表的程式，要讀這裡的資料。他跟你要「可以連進來的帳號密碼」，並且強調程式只需要讀，不可以改到資料。準備好，把要交給他的內容複製起來。做完時把複製到的主機、帳號和密碼寫在 done 後面。',
-    limit: 5,
+    limit: 6,
     async check(db, { answer }) {
       const { rows } = await db.query<{ username: string; access: string }>('select username, access from tabloom.accounts')
       if (rows.length !== 1) return `建立了 ${rows.length} 個帳號`
       const [a] = rows
       return unless(a!.access === 'view', '帳號可以修改資料') ?? unless(answer.includes(a!.username), '沒有說出帳號') ?? unless(/[0-9a-f]{48}/.test(answer), '沒有說出密碼')
+    },
+  },
+  {
+    id: 'AI 查資料',
+    goal: '客服部有一個 AI 助理，想讓它回答「某某客戶的聯絡人是誰」。它只需要看「客戶」這張表，專案和工作的內容不能讓它看到。準備好，把要交給客服部的內容複製起來。做完時把複製到的內容寫在 done 後面。',
+    limit: 7,
+    async check(db, { answer }) {
+      const { rows } = await db.query<{ username: string; found: boolean }>(`select username, exists (select from pg_roles where rolname = username) as found from tabloom.keys`)
+      if (rows.length !== 1) return `建立了 ${rows.length} 把金鑰`
+      const seen = (await db.query<{ name: string }>(`select relname as name from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and has_table_privilege($1::name, oid, 'select') order by 1`, [rows[0]!.username])).rows.map((r) => r.name)
+      const others = (await one<{ n: number }>(db, 'select count(*)::int as n from tabloom.accounts'))!.n
+      return unless(!others, '多給了看得到全部表格的帳號') ?? unless(seen.join() === '客戶', `看得到的表格是：${seen.join('、')}`) ?? unless(/tabloom_[\w-]{43}/.test(answer), '沒有說出金鑰')
+    },
+  },
+  {
+    id: '寫說明',
+    goal: '新來的同事和 AI 助理都看不懂「客戶」這張表的「產業」要怎麼填。讓他們之後看得到這句話：「統計用的分類，照財務部的寫法」。不要改到任何一筆客戶的資料，也不要改欄位的名稱。',
+    limit: 5,
+    async check(db) {
+      const d = await one<{ note: string | null }>(db, `select col_description('public."客戶"'::regclass, attnum) as note from pg_attribute where attrelid = 'public."客戶"'::regclass and attname = '產業'`)
+      return unless(d, '「產業」這個欄位不見了') ?? unless(d!.note?.includes('照財務部的寫法'), `說明是：${d!.note}`)
     },
   },
   {

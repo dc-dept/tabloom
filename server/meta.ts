@@ -131,6 +131,12 @@ export class Meta {
     return rows
   }
 
+  /** 給 AI 與其他系統的金鑰用的角色。 */
+  async keyRoles() {
+    const { rows } = await this.#db.query<{ username: string }>('select username from tabloom.keys where database_id = $1', [this.#database])
+    return rows.map((r) => r.username)
+  }
+
   /** 目前這個人可以調整的表格與它的編號。 */
   async managed() {
     const { rows } = await this.#db.query<{ name: string; oid: string }>(

@@ -11,6 +11,7 @@ import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
+import { getRecord, listTables, openApi, queryTable, queryInput, type DataQuery, type Reader } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { transaction } from './db.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
@@ -21,6 +22,7 @@ import { importRows, importTable, type ImportRequest, type NewTableImport } from
 import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
+import { mcp, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
@@ -85,6 +87,11 @@ interface DatabaseParams { db: string }
 interface TableParams extends DatabaseParams { table: string }
 interface FieldParams extends TableParams { field: string }
 interface RowParams extends TableParams { id: string }
+
+/** 每把金鑰每分鐘最多查詢幾次。 */
+const KEY_LIMIT = 300
+
+const explainError = (e: unknown) => (e instanceof UserError ? e : explainConnectError(e) ?? explainPgError(e))
 
 const COOKIE = 'tabloom_session'
 const FLOW_COOKIE = 'tabloom_oidc'
@@ -162,7 +169,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
 
   app.setErrorHandler(async (error: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
-    const known = error instanceof UserError ? error : await violation(req, error) ?? explainConnectError(error) ?? explainPgError(error)
+    const known = error instanceof UserError ? error : await violation(req, error) ?? explainError(error)
     if (known) return reply.code(known.status).send({ error: known.message })
     if (error.statusCode === 413) return reply.code(413).send({ error: '內容太多，請分成幾次進行。' })
     if (error.statusCode && error.statusCode < 500) return reply.code(error.statusCode).send({ error: `請求格式不正確：${error.message}` })
@@ -345,6 +352,69 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.delete<AccountRequest>('/api/databases/:db/accounts/:id', accountParams,
     async (req) => { await databases.removeAccount(req.params.db, req.me!.id, req.params.id); return {} })
 
+  app.get<Params>('/api/databases/:db/keys', async (req) => databases.keys(req.params.db, req.me!.id))
+
+  const keyTables = list(name, 1000)
+  app.post<Params & { Body: { name: string; tables: string[] } }>('/api/databases/:db/keys',
+    { schema: { body: object({ name, tables: keyTables }, ['name', 'tables']) } },
+    async (req) => databases.addKey(req.params.db, req.me!.id, req.body.name, req.body.tables))
+
+  app.put<AccountRequest & { Body: { tables: string[] } }>('/api/databases/:db/keys/:id',
+    { schema: { ...accountParams.schema, body: object({ tables: keyTables }, ['tables']) } },
+    async (req) => { await databases.setKeyTables(req.params.db, req.me!.id, req.params.id, req.body.tables); return {} })
+
+  app.post<AccountRequest>('/api/databases/:db/keys/:id/token', accountParams,
+    async (req) => databases.renewKey(req.params.db, req.me!.id, req.params.id))
+
+  app.delete<AccountRequest>('/api/databases/:db/keys/:id', accountParams,
+    async (req) => databases.removeKey(req.params.db, req.me!.id, req.params.id))
+
+  // ---- 給 AI 助理與其他系統查詢，只能讀 ----
+
+  /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
+  const used = new Map<string, { minute: number; count: number }>()
+  const reader = async (req: FastifyRequest, reply: FastifyReply): Promise<Reader> => {
+    const [, token] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? []
+    const key = token ? await databases.useKey(token) : null
+    if (!key) {
+      reply.header('www-authenticate', 'Bearer')
+      throw new UserError('金鑰不正確或已經失效。請把金鑰放在 Authorization: Bearer 標頭。', 401)
+    }
+    const minute = Math.floor(Date.now() / 60_000)
+    const now = used.get(key.key)
+    const count = now?.minute === minute ? now.count + 1 : 1
+    used.set(key.key, { minute, count })
+    if (count > KEY_LIMIT) {
+      reply.header('retry-after', '60')
+      throw new UserError(`查詢太頻繁，每分鐘最多 ${KEY_LIMIT} 次，請稍後再試。`, 429)
+    }
+    // 金鑰不屬於任何人，所以沒有個人的設定。
+    return { db: key.pool, cat: await Catalog.load(key.pool, key.schema, new Meta(pool, key.database, '0')), link: (table, row) => {
+      const to = new URL(url)
+      to.pathname = '/'
+      to.hash = `${[key.database, table].map(encodeURIComponent).join('/')}${row === undefined ? '' : `?row=${encodeURIComponent(row)}`}`
+      return to.href
+    } }
+  }
+
+  app.get('/api/v1/openapi.json', { config: open }, async () => openApi(url))
+  app.get('/api/v1/tables', { config: open }, async (req, reply) => listTables(await reader(req, reply)))
+  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500) } },
+    async (req, reply) => queryTable(await reader(req, reply), req.params.table, req.body))
+  app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
+    async (req, reply) => getRecord(await reader(req, reply), req.params.table, req.params.id))
+
+  app.post<{ Body: RpcBody }>('/mcp', async (req, reply) => {
+    const data = await reader(req, reply)
+    const { status, body } = await mcp(req.body, req.headers, data, (schema, input) => {
+      const validate = req.compileValidationSchema(schema)
+      return validate(input) ? null : (validate.errors ?? []).map((e) => `${e.instancePath || '內容'} ${e.message}`).join('；')
+    }, (e) => explainError(e) ?? (console.error(e), null))
+    return reply.code(status).send(body)
+  })
+  // 沒有工作階段，也不會主動通知，所以只接受 POST。
+  app.route({ method: ['GET', 'DELETE'], url: '/mcp', handler: async (_req, reply) => reply.code(405).header('allow', 'POST').send({ error: '這個網址給 AI 助理用 MCP 連線，請用 POST。' }) })
+
   // ---- 表格 ----
 
   type DbRequest = { params: unknown; me: Me | null }
@@ -512,6 +582,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         return {}
       })
     })
+
+  app.put<{ Params: TableParams; Body: { table?: string; fields?: Record<string, string> } }>('/api/databases/:db/tables/:table/notes',
+    { schema: { body: object({ table: { type: 'string', maxLength: 1000 }, fields: { type: 'object', additionalProperties: { type: 'string', maxLength: 1000 } } }) } },
+    (req) => alter(req, (mine) => { const table = own(req, mine); for (const f of Object.keys(req.body.fields ?? {})) mine.field(table, f) }, async (tx, cat) => {
+      await schemaOps.saveNotes(tx, cat, cat.table(req.params.table), req.body)
+      return {}
+    }))
 
   // ---- 欄位 ----
 
