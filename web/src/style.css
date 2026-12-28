@@ -644,6 +644,11 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .card-title { display: flex; justify-content: space-between; gap: 8px; }
 .card-title::after { content: '›'; color: var(--muted); font-weight: 400; }
 .card dl { display: grid; grid-template-columns: minmax(0, 6em) minmax(0, 1fr); align-items: baseline; gap: 4px 10px; margin: 6px 0 0; }
+/* 一項接一項排，欄位名稱與內容不分開。 */
+.card dl.brief { display: flex; flex-wrap: wrap; gap: 2px 0; }
+.card dl.brief dt { flex: none; margin-right: 6px; }
+.card dl.brief dd { margin-right: 16px; }
+.mark-low { margin-left: 8px; padding: 1px 7px; border-radius: 9px; background: var(--danger-soft, #fdecea); color: var(--danger); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .card dt { color: var(--muted); overflow-wrap: anywhere; }
 .card dd { margin: 0; overflow-wrap: anywhere; }
 .card dd .ellipsis { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; white-space: normal; }

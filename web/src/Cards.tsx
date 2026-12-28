@@ -1,5 +1,6 @@
 import { Fragment } from 'react'
 import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
+import { lowOf } from './names.ts'
 import { display, groupText, linkOf, rowTitle, totalLabel, totalText } from './format.ts'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
@@ -24,6 +25,7 @@ interface Props {
 /** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
 export function Cards({ table, fields, page, terms, groupBy, due, arrangement, onToggleGroup, onOpen, onAddField }: Props) {
   const paintRow = usePaint(table)
+  const low = table.fields.some((f) => f.rollup) ? lowOf(table.fields) : null
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
   const found = (text: string) => terms.some((t) => text.toLowerCase().includes(t.toLowerCase()))
 
@@ -31,12 +33,16 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, o
     const painted = paintRow(row)
     const filled = fields.filter((f) => f !== title && row.values[f.name] !== false && display(f, row))
     const shown = filled.filter((f, n) => n < SHOWN || found(display(f, row)))
+    // 內容都很短時排成一行，一個畫面多看幾筆。
+    const brief = shown.length <= 4 && shown.every((f) => f.name.length + display(f, row).length <= 14)
+    // 照安全存量看得出不夠的，不用自己比。
+    const short = low && Number(row.values[low.level[0]!.name] ?? 0) < Number(row.values[low.floor[0]!.name] ?? 0)
     const name = title ? display(title, row) : ''
     return (
       <li key={row.key ?? row.id ?? i} className="card" {...tint(painted.row ?? (title && painted.cells[title.name]))} onClick={() => onOpen(row)}>
-        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(null, row)}</span></button>
+        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(null, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}</span></button>
         {shown.length > 0 && (
-          <dl>{shown.map((f) => {
+          <dl className={brief ? 'brief' : undefined}>{shown.map((f) => {
             const href = linkOf(f, row.values[f.name])
             return (
               <Fragment key={f.name}>

@@ -35,7 +35,6 @@ export function usualRollup(target: Pick<Table, 'fields'>, from: Table, link: st
   return { name: amount ? '剩下的數量' : `${from.name}筆數`, rollup: { table: from.name, link, ...(amount && { total: { op: 'sum' as const, field: amount.name } }) } }
 }
 
-/** 別張表用這一欄加出「還剩多少」時，領用的要填負的；填成正的，剩下的反而變多。 */
 /** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */
 export const stockOf = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => {
   for (const t of tables) {
@@ -44,5 +43,6 @@ export const stockOf = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) =
   }
   return null
 }
+/** 別張表用這一欄加出「還剩多少」時，領用的要填負的；填成正的，剩下的反而變多。 */
 export const isInOut = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => f.kind === 'number' && !f.readonly
   && stockOf(table, f, tables) !== null

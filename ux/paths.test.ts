@@ -2507,6 +2507,11 @@ test('手機登記領用：看得到剩多少，改數量還是領用，新的�
     await panel.getByText('口罩現在剩 2 包，存好後剩 1 包').waitFor()
     await panel.getByRole('button', { name: '儲存' }).click()
     await expect.poll(async () => (await world.pool.query(`select "數量"::text as n from public."進出紀錄" order by id desc limit 1`)).rows[0].n).toBe('-5')
+    // 一個畫面看得完各剩多少，不夠的標出來。
+    await page.getByRole('button', { name: /所有表格/ }).click()
+    await page.locator('.sidebar').getByText('耗材', { exact: true }).click()
+    await page.locator('.card', { hasText: '口罩' }).getByText('低於安全存量').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-brief.png` })
   } finally {
     await page.context().close()
     await world.close()
