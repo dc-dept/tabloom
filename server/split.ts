@@ -72,7 +72,7 @@ export async function previewSplit(db: Db, cat: Catalog, table: Table, split: Sp
     orphans = Number(r!.n)
   }
   const { rows: merged } = await db.query<{ names: string }>(
-    `select string_agg(distinct ${valueOf(by)}::text, '、') as names from ${ref} where ${filled(by)}
+    `select string_agg(distinct ${valueOf(by)}::text collate "C", '、') as names from ${ref} where ${filled(by)}
       group by ${keyOf(by)} having count(distinct ${valueOf(by)}) > 1 order by min(${pk}) limit ${SAMPLES}`)
   const { rows: samples } = await db.query<(string | null)[]>({
     text: `select ${[by, ...moved].map((f) => textOf(f, pick(valueOf(f)))).join(', ')} from ${ref} where ${filled(by)} group by ${keyOf(by)} order by min(${pk}) limit ${SAMPLES}`,
@@ -214,14 +214,15 @@ export function findSplit(fields: Pick<Field, 'name' | 'kind' | 'pgType' | 'prim
       let agree = 0, seen = 0
       const values = new Set<string>()
       for (const g of repeated) {
-        const v = g.map((r) => r[c]!).filter((x) => x !== null)
-        if (v.length < 2) continue
+        const v = new Set(g.map((r) => r[c]).filter((x) => x !== null))
+        if (g.filter((r) => r[c] !== null).length < 2) continue
         seen++
-        for (const x of v) values.add(x)
-        if (new Set(v).size === 1) agree++
+        if (v.size > 1) continue
+        agree++
+        for (const x of v) values.add(x!)
       }
-      // 整欄都一樣的內容看不出和誰有關；偶爾打錯的仍然算。
-      return seen > 1 && values.size > 1 && agree / seen >= 0.75
+      // 每一組都是同一個內容時，看不出和誰有關。偶爾寫錯的仍然算，那正是要整理的地方。
+      return agree > 1 && values.size > 1 && seen - agree <= Math.max(1, seen / 4)
     })
     // 帶動最多欄位的優先；一樣多時取排在前面的，名冊通常先寫名稱。
     if (follow.length > (best?.fields.length ?? 0)) best = { by: by.name, fields: follow.map((f) => f.name) }

@@ -9,6 +9,7 @@ import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { go, lastView, rememberView, usePlace } from './place.ts'
 import { PasteView } from './PasteView.tsx'
+import { Relations } from './Relations.tsx'
 import { Reminders } from './Reminders.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
@@ -56,8 +57,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const close = () => setModal(null)
   /** 正在貼上資料；from 是從哪張表打開的。 */
   const [pasting, setPasting] = useState<{ from: string | null; example?: boolean } | null>(null)
-  useEffect(() => setPasting(null), [place])
-  const startPaste = (from: string | null) => { setListOpen(false); setPasting({ from }) }
+  /** 正在看表格之間的關係。 */
+  const [relating, setRelating] = useState(false)
+  useEffect(() => { setPasting(null); setRelating(false) }, [place])
+  const startPaste = (from: string | null) => { setListOpen(false); setRelating(false); setPasting({ from }) }
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
   useEffect(() => { void reloadDatabases() }, [reloadDatabases])
@@ -96,13 +99,16 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const point = (selector: string) => {
     leaveHelp()
     setPasting(null)
+    setRelating(false)
     // 表單、看板沒有這些按鈕，回到表格再指。
     if (table && view && view.kind !== 'grid') go(id, table.name)
     pointAt(selector)
   }
   const openFromHelp = (action: HelpAction) => {
     leaveHelp()
-    if (action === 'paste' || action === 'example') setPasting({ from: null, example: action === 'example' })
+    setRelating(action === 'relations')
+    if (action === 'relations') setPasting(null)
+    else if (action === 'paste' || action === 'example') setPasting({ from: null, example: action === 'example' })
     else setModal(action)
   }
   const helpButton = database && ready && <button className="link help-button" aria-expanded={help} onClick={() => { setHelp(!help); setSmall(false) }}>怎麼用</button>
@@ -135,10 +141,11 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table && !pasting ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table && !pasting && !relating ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
               </li>
             ))}
           </ul>
+          {!!current?.tables.length && <button className="link" aria-current={relating ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(true) }}>表格之間的關係</button>}
           {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(null)}>＋ 貼上資料</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
@@ -178,7 +185,9 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} key={String(pasting.example)} onClose={() => setPasting(null)}
               onDone={async (name, created) => { if (created) await reload(); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
-          {table && !pasting && <TableView key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={() => startPaste(table.name)} />}
+          {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
+            onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, name)) }} />}
+          {table && !pasting && !relating && <TableView canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={() => startPaste(table.name)} />}
           {current?.tables.length === 0 && !pasting && (
             <div className="empty">
               {current.canCreateTables ? (

@@ -1769,7 +1769,7 @@ test('拆成另一張表：自動找出重複的內容，先說明會消失什�
 
   const preview = await ok('POST', url('tables', '訂單', 'split', 'preview'), byCode)
   expect(preview).toEqual({
-    rows: 6, groups: 2, link: '客戶名稱', orphans: 1, lost: 2, filled: 1, merged: ['c01、C01'],
+    rows: 6, groups: 2, link: '客戶名稱', orphans: 1, lost: 2, filled: 1, merged: ['C01、c01'],
     differing: { 名稱: 2, 客戶名稱: 0, 電話: 1, 等級: 0, 金額: 2 },
     conflicts: [{ by: 'C01', field: '電話', choices: [{ value: '02-1', count: 2 }, { value: '02-9', count: 1 }] }],
     samples: [['C01', '山海', '02-1', '重要'], ['C02', '日日', '02-2', '一般']],
@@ -1783,9 +1783,8 @@ test('拆成另一張表：自動找出重複的內容，先說明會消失什�
   const customers = await query('客戶')
   expect(customers.rows.map((r) => [r.values['客戶編號'], r.values['客戶名稱'], r.values['電話'], r.values['等級']])).toEqual([['C01', '山海', '02-1', '重要'], ['C02', '日日', '02-2', '一般']])
   const t = await meta('訂單')
-  expect(t.fields.map((f) => [f.name, f.kind, !!f.lookup])).toEqual([
-    ['id', 'number', false], ['名稱', 'text', false], ['金額', 'number', false], ['客戶名稱', 'link', false],
-    ['客戶編號', 'text', true], ['電話', 'text', true], ['等級', 'select', true]])
+  expect(Object.fromEntries(t.fields.map((f) => [f.name, `${f.kind}${f.lookup ? ' 帶出' : ''}`]))).toEqual({
+    id: 'number', 名稱: 'text', 金額: 'number', 客戶名稱: 'link', 客戶編號: 'text 帶出', 電話: 'text 帶出', 等級: 'select 帶出' })
   expect(t.layout.order).toEqual(['id', '名稱', '客戶編號', '客戶名稱', '電話', '等級', '金額'])
   const after = await query('訂單')
   const shown = (p: RowPage) => p.rows.map((r) => [r.values['客戶編號'], r.labels['客戶名稱'] ?? r.values['客戶名稱'], r.values['電話'], r.values['等級'], r.values['金額']])
