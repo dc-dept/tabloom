@@ -1,5 +1,6 @@
 import { opNeedsValue, type Answer, type AskCalc, type AskFilter, type AskPlan, type Field, type Table } from '../../shared/types.ts'
-import { display, opLabel, personName } from './format.ts'
+import { dateText } from '../../shared/look.ts'
+import { display, opLabel, toLocalInput, personName } from './format.ts'
 
 // 把「問問看」理解成的查詢寫成看得懂的話，讓提問的人確認沒有會錯意。
 
@@ -7,6 +8,15 @@ const find = (table: Table, name: string | undefined) => table.fields.find((f) =
 const ownerOf = (table: Table, tables: Table[], link: string | undefined) => (link === undefined ? table : tables.find((t) => t.name === find(table, link)?.linkTable) ?? table)
 const COMPARE: Record<string, string> = { gt: '超過', gte: '至少', lt: '不到', lte: '最多', is: '剛好', isNot: '不是' }
 const THAN: Record<string, string> = { gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於', is: '等於', isNot: '不等於' }
+
+/** 條件裡的日期，寫法和表格裡一樣；日期時間剛好是一天的開始時只寫日期。 */
+function when(field: Field, value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(value)) return value
+  if (field.kind === 'date') return dateText(value.slice(0, 10))
+  if (field.kind !== 'datetime' || Number.isNaN(new Date(value).getTime())) return value
+  const local = value.length > 10 ? toLocalInput(value) : value
+  return `${dateText(local.slice(0, 10))}${local.length > 10 && local.slice(11, 16) !== '00:00' ? ` ${local.slice(11, 16)}` : ''}`
+}
 
 export function filterText(table: Table, tables: Table[], f: AskFilter): string {
   if (f.from !== undefined) return `${f.op === 'isFalse' ? '沒有' : '有'}「${f.field}」的資料`
@@ -16,7 +26,7 @@ export function filterText(table: Table, tables: Table[], f: AskFilter): string 
   const field = find(ownerOf(table, tables, f.link), f.field)
   if (f.op === 'oneOf') return `${name} 是 ${f.value!.split('、').join(' 或 ')}`
   if (f.op === 'isTrue' || f.op === 'isFalse') return `${name}：${f.op === 'isTrue' ? '是' : '否'}`
-  return field ? `${name} ${opLabel(f.op, field.kind)}${opNeedsValue(f.op) ? ` ${field.kind === 'person' ? personName(field, f.value!) : f.value}` : ''}` : name
+  return field ? `${name} ${opLabel(f.op, field.kind)}${opNeedsValue(f.op) ? ` ${field.kind === 'person' ? personName(field, f.value!) : when(field, f.value!)}` : ''}` : name
 }
 
 const isDate = (f: Field | undefined) => f?.kind === 'date' || f?.kind === 'datetime'

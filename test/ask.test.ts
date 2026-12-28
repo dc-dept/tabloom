@@ -227,6 +227,12 @@ test('先講一段原因再問時，只看最後一句；原因裡說到某一�
   expect(JSON.stringify([b.filters, b.unsure])).toContain(name)
 })
 
+test('和某一個型號比：前面說了是哪個欄位，或同時比兩個欄位', async () => {
+  const [a, b] = [await ask('尺寸比 DEMO-2701 小的有哪些'), await ask('比 DEMO-2701 大的有哪些')]
+  expect(a.filters).toEqual([expect.objectContaining({ op: 'lt', value: '27' })])
+  expect(b.filters).toEqual([expect.objectContaining({ op: 'gt', value: '27' })])
+})
+
 test('佔百分之幾、同一筆的兩個欄位一不一樣', async () => {
   const share = await ask('IPS 的產品佔百分之幾')
   const [ips, all] = [(await ask('IPS 的有哪些')).total, PRODUCT_ROWS.length]

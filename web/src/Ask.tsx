@@ -16,6 +16,8 @@ const keeperOf = (table: Table, row: Row) =>
 /** 用表格真的有的選項組成問題，不必自己想怎麼開口；能問越多條件的表排越前面。 */
 const examples = (tables: Table[]) => tables.map((t) => [t.name, t.fields.flatMap((f) =>
   (f.kind === 'checkbox' ? [f.name] : f.kind === 'select' || f.kind === 'multi' ? f.options!.filter((o) => o.length > 1).slice(0, 1) : []))] as const)
+  // 「已驗收、待驗收的有哪些」：說的是同一件事的兩種答案，不能放在同一句。
+  .map(([name, words]) => [name, words.filter((w, i) => i === 0 || !words.slice(0, i).some((x) => [...w].some((_, k) => k > 0 && x.includes(w.slice(k - 1, k + 1)))))] as const)
   .filter(([, words]) => words.length).toSorted((a, b) => b[1].length - a[1].length)
   .slice(0, 3).map(([name, words]) => `${name}裡，${words.slice(0, 2).join('、')}的有哪些？`)
 

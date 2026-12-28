@@ -156,7 +156,7 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 - 名稱、人名這類文字用 contains，value 只寫問題裡的名稱本身。說了兩個以上的名稱、任何一個都可以時用 oneOf。
 - 條件是連結對象的欄位時（例如訂單的客戶在哪一區），link 寫連結欄位的名稱，field 寫對方表格的欄位；其他時候不要寫 link。對方的名稱直接用連結欄位本身，不必寫 link。
 - 同一筆的兩個數字互相比較時（例如數量比庫存多），op 用 gt、gte、lt、lte 其中一個，寫 than，不寫 value。兩個欄位的內容是不是一樣也用 than，op 用 is 或 isNot（例如訂單的業務和客戶的業務不同人）。
-- 和某一筆的數字或日期比時（例如「比 VM-225 便宜」），op 用 gt、gte、lt、lte 其中一個，value 直接寫那一筆的名稱（{"field": 價格欄位, "op": "lt", "value": "VM-225"}），數字會自動查出來；也比別的欄位時一個欄位寫一個條件。
+- 和某一筆的數字或日期比時（例如「比 VM-225 便宜」），op 用 gt、gte、lt、lte、is 其中一個，value 直接寫那一筆的名稱（{"field": 價格欄位, "op": "lt", "value": "VM-225"}），數字會自動查出來；也比別的欄位時一個欄位寫一個條件。
 - 同一筆的兩個日期相差幾天時（例如下單到出貨超過 30 天），field 寫較早的日期欄位，to 寫較晚的，op 用 gt、gte、lt、lte 其中一個，value 是天數。
 - 要求可能寫在備註這類文字欄位時，用 contains，value 只寫最短、最關鍵的詞。
 - 問某一筆的狀況時（例如某個型號還有沒有貨），條件只寫它的名稱，讓人看到那一筆的內容，不要把要問的事也當成條件。但「現在是誰借走的」說的是還沒歸還的那筆，要加上這個條件。
@@ -239,7 +239,7 @@ const opsFor = (f: Field) => (f.kind === 'person' ? OPS.person.filter((op) => !o
 type Raw = Record<string, unknown>
 const list = (v: unknown) => (Array.isArray(v) ? v : []) as Raw[]
 const comparesTo = (field: Field, op: string, value: string) =>
-  (field.kind === 'number' || field.kind === 'date') && ['gt', 'gte', 'lt', 'lte'].includes(op) && /[a-z\u4e00-\u9fff]/i.test(value) && value.length <= 100
+  (field.kind === 'number' || field.kind === 'date') && ['is', 'gt', 'gte', 'lt', 'lte'].includes(op) && /[a-z\u4e00-\u9fff]/i.test(value) && value.length <= 100
 
 /** 模型可能編出不存在的欄位或選項；不能用的條件一律放進 unsure 讓人看到。 */
 function checkModel(raw: Raw, tables: Table[]): Understanding {
@@ -310,7 +310,7 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     else {
       const top = calc.top as Raw | null | undefined
       const every = (['day', 'week', 'month', 'quarter', 'year'] as const).find((e) => e === by?.every)
-      plan.calc = { op, ...(share.length && { share }), ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }) }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && { top: { desc: top.desc !== false, n: count(top.n) } }) }
+      plan.calc = { op, ...(share.length && { share }), ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }) }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && top.n !== undefined && { top: { desc: top.desc !== false, n: count(top.n) } }) }
     }
   }
   const compared = raw.compare as Raw | null | undefined
