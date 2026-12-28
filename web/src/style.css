@@ -291,7 +291,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .tile-number { padding: 0; min-width: 170px; }
 .tile-number > button { display: grid; gap: 2px; width: 100%; padding: 12px 40px 12px 16px; border: 0; border-radius: 10px; background: none; text-align: left; }
 .tile-number strong { font-size: 26px; font-weight: 650; line-height: 1.25; } .tile-number small { font-size: 13px; font-weight: 400; color: var(--muted); }
-.tile-number .before { font-size: 13px; color: var(--text); }
+.tile-number .before { font-size: 14px; font-weight: 600; color: var(--text); }
 .tile-number strong[data-warn] { color: light-dark(#b52a2a, #f08a8a); }
 .tile-menu { position: absolute; top: 7px; right: 7px; z-index: 2; }
 .tile-menu .popover { right: 0; left: auto; }
