@@ -162,6 +162,11 @@ export interface Member {
   /** 還有沒用過的設定連結，通常是還沒設定密碼。 */
   pending: boolean
 }
+/** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
+export interface AppAccount { id: string; name: string; username: string; access: Access }
+/** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
+export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
+
 export interface Members { members: Member[]; canCreateAccounts: boolean }
 /** unshared 是目前的帳號沒有資格分享的表格。 */
 export interface Shared { token: string | null; unshared: string[] }

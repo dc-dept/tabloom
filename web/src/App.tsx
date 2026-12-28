@@ -8,6 +8,7 @@ import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { go, lastView, rememberView, usePlace } from './place.ts'
 import { Reminders } from './Reminders.tsx'
+import { AccountsDialog } from './AccountsDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { TableView } from './TableView.tsx'
 import { Dialog, Logo, Popover } from './ui.tsx'
@@ -38,7 +39,7 @@ export function App() {
   return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'add' | 'members' | 'credentials' | 'rename' | 'remove' | 'users' | 'newTable' | 'import'
+type Modal = 'add' | 'members' | 'credentials' | 'accounts' | 'rename' | 'remove' | 'users' | 'newTable' | 'import'
 
 function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -99,6 +100,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
                   <button onClick={() => choose('add')}>加入另一個資料庫</button>
                   {ready && !database.access && <button onClick={() => choose('credentials')}>更換我的資料庫帳號</button>}
                   {database.owner && <button onClick={() => choose('members')}>邀請與管理同事</button>}
+                  {database.owner && <button onClick={() => choose('accounts')}>給其他程式或 AI 使用</button>}
                   {database.owner && <button onClick={() => choose('rename')}>重新命名</button>}
                   <button className="danger-text" onClick={() => choose('remove')}>{database.owner ? '移除連線' : '離開這個資料庫'}</button>
                 </Popover>
@@ -169,6 +171,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
         {modal === 'members' && <MembersDialog database={database!} me={me} company={company} onClose={close} />}
+        {modal === 'accounts' && <AccountsDialog database={database!} onClose={close} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>
             <CredentialsForm database={database!} onSaved={async () => { close(); await reloadDatabases(); await reload() }} />

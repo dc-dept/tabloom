@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, HistoryEntry, ImportResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
+  Access, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, Clock, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, HistoryEntry, ImportResult, Me, Members, NewRule, PasteResult, Reminder, Row, RowPage, RuleCheck, Shared, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -77,6 +77,11 @@ export const account = {
   addMember: (id: string, email: string, access: Access | null) =>
     request<Shared>('POST', path('databases', id, 'members'), { email, ...(access && { access }) }),
   setAccess: (id: string, user: string, access: Access) => request<Shared>('PATCH', path('databases', id, 'members', user), { access }),
+  accounts: (id: string) => request<{ accounts: AppAccount[]; canCreateAccounts: boolean }>('GET', path('databases', id, 'accounts')),
+  addAccount: (id: string, name: string, access: Access) =>
+    request<{ connection: AppConnection; unshared: string[] }>('POST', path('databases', id, 'accounts'), { name, access }),
+  resetAccount: (id: string, account: string) => request<AppConnection>('POST', path('databases', id, 'accounts', account, 'password'), {}),
+  removeAccount: (id: string, account: string) => request('DELETE', path('databases', id, 'accounts', account)),
   removeMember: (id: string, user: string) =>
     request<{ leftover: string[] }>('DELETE', path('databases', id, 'members', user)).then((r) => r.leftover),
 }

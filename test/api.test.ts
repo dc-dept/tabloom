@@ -324,6 +324,61 @@ test('邀請同事時自動建立資料庫帳號，並限制成可以看或可�
   expect(await roles()).toEqual([])
 })
 
+test('給其他程式的帳號直接連線，只能讀或也能修改，密碼可以更換', async () => {
+  await table('名冊')
+  await add('名冊', { 名稱: 'A' })
+  const { connection, unshared } = await ok('POST', url('accounts'), { name: ' 每月報表 ', access: 'view' })
+  expect(unshared).toEqual([])
+  expect(connection).toMatchObject({ name: '每月報表', host: target.host, port: target.port, database: target.database, schema: SCHEMA })
+  const open = (c: typeof connection) => createPool({ host: c.host, port: c.port, database: c.database, user: c.username, password: c.password, max: 1 })
+
+  // 不寫 schema 也查得到；之後建立的表格也一樣。
+  const report = open(connection)
+  expect((await report.query('select "名稱" as n from "名冊"')).rows).toEqual([{ n: 'A' }])
+  await table('新名冊')
+  expect((await report.query('select * from "新名冊"')).rows).toEqual([])
+  await expect(report.query(`insert into "名冊" ("名稱") values ('B')`)).rejects.toMatchObject({ code: '42501' })
+
+  const writer = await ok('POST', url('accounts'), { name: '同步', access: 'edit' })
+  const sync = open(writer.connection)
+  await sync.query(`insert into "名冊" ("名稱") values ('B')`)
+  await sync.query(`update "名冊" set "名稱" = 'C' where "名稱" = 'B'`)
+  await expect(sync.query('drop table "名冊"')).rejects.toMatchObject({ code: '42501' })
+  await sync.end()
+
+  const { accounts } = await ok('GET', url('accounts'))
+  expect(accounts.map((a: { name: string; access: string }) => [a.name, a.access])).toEqual([['每月報表', 'view'], ['同步', 'edit']])
+  expect(JSON.stringify(accounts)).not.toContain(connection.password)
+
+  // 換密碼後，舊的密碼與已經連著的連線都不能再用。
+  const renewed = await ok('POST', url('accounts', accounts[0].id, 'password'), {})
+  await expect(report.query('select 1')).rejects.toThrow()
+  await expect(report.query('select 1')).rejects.toMatchObject({ code: '28P01' })
+  await report.end()
+  const again = open(renewed)
+  expect((await again.query('select count(*)::int as n from "名冊"')).rows[0].n).toBe(2)
+  await again.end()
+
+  // 只有管理者能建立、查看與刪除。
+  const other = await signUp('dora@example.com')
+  await ok('POST', url('members'), { email: 'dora@example.com', access: 'edit' })
+  expect((await send('GET', url('accounts'), undefined, other)).status).toBe(403)
+  expect((await send('POST', url('accounts'), { name: 'x', access: 'view' }, other)).status).toBe(403)
+  expect((await send('POST', url('accounts', accounts[0].id, 'password'), {}, other)).status).toBe(403)
+  expect((await send('DELETE', url('accounts', accounts[0].id), undefined, other)).status).toBe(403)
+
+  const left = async () => (await pool.query(`select from pg_roles where rolname like 'tabloom\\_app\\_%'`)).rowCount
+  expect(await left()).toBe(2)
+  for (const a of accounts) await ok('DELETE', url('accounts', a.id))
+  expect(await left()).toBe(0)
+  // 移除整個連線時，帳號也一起刪除。
+  const second = await ok<Database>('POST', '/api/databases', target)
+  await ok('POST', `/api/databases/${second.id}/accounts`, { name: '同步', access: 'edit' })
+  expect(await left()).toBe(1)
+  expect(await ok('DELETE', `/api/databases/${second.id}`)).toEqual({ leftover: [] })
+  expect(await left()).toBe(0)
+})
+
 test('資料庫帳號不能建立角色時，說明原因並改用對方自己的帳號', async () => {
   await table('客戶')
   const role = 'tabloom_test_plain'

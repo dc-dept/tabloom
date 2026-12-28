@@ -194,6 +194,16 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByLabel('打開「門市庫存盤點」').click(); await p.page.getByRole('button', { name: '刪除這筆' }).click()
     await expect.poll(() => badge.textContent()).toBe('0')
   },
+  async 接上報表(p) {
+    await p.click(p.page.getByLabel('資料庫選項'))
+    await p.click('給其他程式或 AI 使用')
+    await p.type('每月報表')
+    await p.click('建立帳號')
+    await p.click('複製')
+    await p.page.getByRole('button', { name: '已複製' }).waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-app.png` })
+    p.answer = await p.page.evaluate(() => navigator.clipboard.readText())
+  },
   async 查窗口(p) {
     await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
     await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()
