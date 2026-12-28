@@ -3,6 +3,7 @@ import type { DeletedRow, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
+import { conditionOf } from './limits.ts'
 import { Secrets } from './secrets.ts'
 
 const DAYS = 7
@@ -105,15 +106,24 @@ export class Trash {
     }
   }
 
-  async list(target: Db, cat: Catalog, table: Table, owner: Owner): Promise<DeletedRow[]> {
+  async list(target: Db, cat: Catalog, table: Table, owner: Owner, email: string): Promise<DeletedRow[]> {
     const { rows } = await this.#db.query<{ id: string; payload: Buffer; deleted_at: string }>(
       `select id::text, payload, to_json(deleted_at) #>> '{}' as deleted_at from tabloom.trash
         where database_id = $1 and user_id = $2 and table_oid = $3 and expires_at > now() order by id desc limit 100`,
       [owner.database, owner.user, await tableOid(target, cat, table)])
-    return rows.flatMap((r) => {
+    const kept = rows.flatMap((r) => {
       const payload = this.#open(r.payload, owner)
-      return payload ? [{ id: r.id, label: payload.label, deletedAt: r.deleted_at }] : []
+      return payload ? [{ payload, row: { id: r.id, label: payload.label, deletedAt: r.deleted_at } }] : []
     })
+    if (!kept.length || !table.limit?.filters.length) return kept.map((k) => k.row)
+    // 刪除之後才受到限制的人，只列出現在還看得到的。
+    const maps = nameMaps(kept.map((k) => k.payload), await columnNames(target, cat.ref(table)))
+    const [u, r] = [table.name === 'u' ? 'v' : 'u', quote(table.name)]
+    const { rows: seen } = await target.query<{ n: string }>(
+      `select ${u}.n from unnest($1::text[], $2::text[]) with ordinality as ${u}(old, map, n), lateral ${populate(cat, table, u)} as ${r} where ${conditionOf(cat, table, table.limit, email)}`,
+      [kept.map((k) => k.payload.row), maps])
+    const visible = new Set(seen.map((x) => Number(x.n) - 1))
+    return kept.flatMap((k, i) => (visible.has(i) ? [k.row] : []))
   }
 
   /** 復原資料並回傳主鍵；交易完成後要用 forget 清掉保留的那一份。 */
@@ -126,7 +136,7 @@ export class Trash {
     if (payloads.length !== trash.length) throw new UserError('這筆資料已經復原，或超過保留期限。', 404)
 
     const current = await columnNames(tx, cat.ref(table))
-    const renamed = payloads.map((p) => JSON.stringify(p.columns.flatMap((c) => (current.has(c.attnum) ? [{ was: c.name, now: current.get(c.attnum) }] : []))))
+    const renamed = nameMaps(payloads, current)
     const names = [...current.values()].filter((name) => payloads.some((p) => p.columns.some((c) => current.get(c.attnum) === name)))
     const pk = quote(table.primaryKey!)
     const values = names.map((name) => {
@@ -140,8 +150,7 @@ export class Trash {
     // 一句寫入全部，同時刪除又互相連結的資料才能一起回來。
     const { rows: restored } = await tx.query<{ id: string }>(
       `with r as materialized (
-         select p.* from unnest($1::text[], $2::text[]) as t(old, map), lateral jsonb_populate_record(null::${cat.ref(table)},
-           (select jsonb_object_agg(n.now, t.old::jsonb -> n.was) from jsonb_to_recordset(t.map::jsonb) as n(was text, now text))) as p
+         select p.* from unnest($1::text[], $2::text[]) as t(old, map), lateral ${populate(cat, table, 't')} as p
        )
        insert into ${cat.ref(table)} (${names.map(quote).join(', ')}) overriding system value
        select ${values.join(', ')} from r returning ${pk}::text as id`, [payloads.map((p) => p.row), renamed])
@@ -190,6 +199,13 @@ export class Trash {
     return restored.map((r) => r.id)
   }
 }
+
+/** 刪除當時的名稱對應到現在的哪一欄。 */
+const nameMaps = (payloads: Payload[], current: ReadonlyMap<number, string>) =>
+  payloads.map((p) => JSON.stringify(p.columns.flatMap((c) => (current.has(c.attnum) ? [{ was: c.name, now: current.get(c.attnum) }] : []))))
+/** 把保留的內容 from.old 依 from.map 換回現在的一筆資料。 */
+const populate = (cat: Catalog, table: Table, from: string) => `jsonb_populate_record(null::${cat.ref(table)},
+  (select jsonb_object_agg(n.now, ${from}.old::jsonb -> n.was) from jsonb_to_recordset(${from}.map::jsonb) as n(was text, now text)))`
 
 /** 和這張表有關的配對表格；連到自己的欄位，兩邊各算一次。 */
 const pairings = (cat: Catalog, table: Table) => cat.tables.flatMap((source) => source.fields.flatMap(({ via, linkTable, readonly }) => {
