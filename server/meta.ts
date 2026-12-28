@@ -63,7 +63,7 @@ export function seenOnly(table: Pick<Table, 'fields'>, config: ViewConfig, table
     ...(order && { order: order.filter(seen) }), ...(widths && { widths: pickKeys(widths, seen) }), ...(totals && { totals: pickKeys(totals, seen) }),
     ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !uses(m, unseen)) }),
     ...(form && { form: { ...form, fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
-    ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined } }),
+    ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
     ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
     ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
       const left = tileFields(tables, { ...t, fields }, 'seen')
@@ -89,7 +89,8 @@ function keepUnseenTiles(tables: Seen, saved: Tile[], next: Tile[]) {
 function mergeOrder(saved: string[] | undefined, next: string[] | undefined, unseen: (name: string) => boolean) {
   if (!saved?.some(unseen)) return next
   const merged = next?.filter((f) => !unseen(f)) ?? saved.filter((f) => !unseen(f))
-  for (const [i, name] of saved.entries()) if (unseen(name)) merged.splice(i ? merged.indexOf(saved[i - 1]!) + 1 : 0, 0, name)
+  // 前一欄不在新的順序裡時，往前找還在的，看不到的欄位之間才不會換位置。
+  for (const [i, name] of saved.entries()) if (unseen(name)) merged.splice(merged.indexOf(saved.slice(0, i).findLast((f) => merged.includes(f)) ?? '') + 1, 0, name)
   return merged
 }
 
@@ -125,7 +126,7 @@ export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next
     ...(unseen(saved.group) && (!next.group || next.group === saved.subgroup) ? { group: saved.group, subgroup: saved.subgroup, folded: next.folded ?? saved.folded }
       : next.group && next.group === saved.group && !next.subgroup && unseen(saved.subgroup) && { subgroup: saved.subgroup }),
     ...(form && { form }),
-    ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart } }),
+    ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
     ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
     ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
   }
@@ -349,7 +350,7 @@ export class Meta {
       marks: c.marks && swap(c.marks),
       timeline: c.timeline && Object.fromEntries(Object.entries(c.timeline).flatMap(([k, f]) => (f !== from ? [[k, f]] : to === null ? [] : [[k, to]]))),
       chart: c.chart && {
-        ...c.chart, split: c.chart.split === from ? to ?? undefined : c.chart.split,
+        ...c.chart, also: c.chart.also && names(c.chart.also), split: c.chart.split === from ? to ?? undefined : c.chart.split,
         total: c.chart.total?.field !== from ? c.chart.total : to === null ? undefined : { ...c.chart.total, field: to },
       },
       form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
@@ -383,7 +384,7 @@ export class Meta {
       ...withFilters(c, c.filters.filter((f) => !uses(f, (x) => x === field))),
       looks: c.looks && Object.fromEntries(Object.entries(c.looks).filter(([f]) => f !== field)),
       marks: c.marks?.filter((m) => !uses(m, (x) => x === field)),
-      chart: c.chart?.total?.field === field ? { ...c.chart, total: undefined } : c.chart,
+      chart: c.chart && { ...c.chart, ...(c.chart.total?.field === field && { total: undefined }), ...(c.chart.also && { also: c.chart.also.filter((f) => f !== field) }) },
     }))
   }
 
@@ -484,9 +485,10 @@ export class Meta {
     return rows[0]
   }
 
+  /** 每張表自己的設定（base）也存在一起，但不是檢視，不能當成檢視修改或刪除。 */
   async view(id: string) {
     const { rows } = await this.#db.query<{ table_name: string; config: ViewConfig; mine: boolean }>(
-      'select table_name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and (owner is null or owner = $3)', [id, this.#database, this.#user])
+      'select table_name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and kind <> \'base\' and (owner is null or owner = $3)', [id, this.#database, this.#user])
     return rows[0]
   }
 

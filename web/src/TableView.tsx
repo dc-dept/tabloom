@@ -22,7 +22,7 @@ import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
 import { isInOut, isTotal, moneyIn, routineOf, usualRollup } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
-import type { Edit, FollowUp, Layout } from './layout.ts'
+import { Again, type Edit, type FollowUp, type Layout } from './layout.ts'
 import { PlanDialog } from './PlanDialog.tsx'
 import { LAYOUTS } from './layouts.ts'
 import { usePrinting } from './printing.ts'
@@ -34,6 +34,7 @@ import { untilSaved, useUnsaved } from './unsaved.ts'
 import { codeAt, isSerialName, serialOf, type Serial } from './serial.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { CheckAgainst, newFilter } from './Filters.tsx'
+import { isOccupied, useFresh } from './fresh.ts'
 import { go, linkTo, tableHref } from './place.ts'
 import { PrintDialog, PrintSheet, type PrintChoice } from './PrintSheet.tsx'
 import { canReplace, ReplaceDialog } from './ReplaceDialog.tsx'
@@ -314,6 +315,39 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     // table 物件在每次重新載入結構後都會更新，藉此重新取得資料。
   }, [api, table, layout, isForm, queryKey, version])
 
+  /** 同事改了內容，但正在操作，等他自己按才重新排列。 */
+  const [news, setNews] = useState(false)
+  useEffect(() => setNews(false), [queryKey, version, table])
+  const occupied = () => !!(panel || modal || confirming || checked.size || adding || printing) || isOccupied()
+  // 等待伺服器時畫面可能又變了，要看最新的。
+  const now = useRef({ page, queryKey, occupied })
+  now.current = { page, queryKey, occupied }
+  const catchUp = async () => {
+    // 自己的修改還沒存完時，讀到的可能是舊的。
+    do await queue.last; while (queue.waiting)
+    const p = await api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE })
+    if (queue.waiting) return catchUp()
+    const { page: seen, queryKey: asked } = now.current
+    if (!seen || asked !== queryKey) return
+    if (!table.primaryKey) return now.current.occupied() ? setNews(JSON.stringify(p) !== JSON.stringify(seen)) : setPage(p)
+    const rows = new Map(p.rows.map((r) => [r.id, r]))
+    setPanel((open) => (open?.row && rows.has(open.row.id) ? { ...open, row: rows.get(open.row.id)! } : open))
+    const stays = p.rows.length === seen.rows.length && p.rows.every((r, i) => r.id === seen.rows[i]!.id && JSON.stringify(r.group) === JSON.stringify(seen.rows[i]!.group))
+      && JSON.stringify(p.groups.map((g) => g.path)) === JSON.stringify(seen.groups.map((g) => g.path))
+    const keyed = (r: Row) => (queue.keys.has(r.id!) ? { ...r, key: queue.keys.get(r.id!) } : r)
+    if (stays || !now.current.occupied()) return setPage({ ...p, rows: p.rows.map(keyed) })
+    // 位置先不動，只換內容。
+    setPage((q) => q && { ...q, totals: p.totals, rows: q.rows.map((r) => (rows.has(r.id) ? { ...keyed(rows.get(r.id)!), group: r.group } : r)) })
+    const known = new Set(seen.rows.map((r) => r.id))
+    setNews(p.total !== seen.total || p.rows.some((r) => !known.has(r.id)))
+  }
+  useFresh([table.name, ...(layout?.page ? (config.tiles ?? []).map((t) => t.table) : [])], (what) => {
+    if (isForm) return what === 'shape' && !occupied() ? void reload() : undefined
+    if (what === 'shape' || layout) return occupied() ? setNews(true) : void (what === 'shape' ? reload() : refresh())
+    // 沒讀到就等下一次有人改，不打擾正在做的事。
+    catchUp().catch(() => {})
+  })
+
   // 沒讀到的內容，連上後再讀一次。
   useEffect(() => {
     const again = () => { if (loadFailed.current) refresh() }
@@ -559,8 +593,11 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   useEffect(() => {
     if (!notice || (notice.next && 'stay' in notice.next)) return
     const timer = setTimeout(() => setNotice(null), 12_000)
-    return () => clearTimeout(timer)
-  }, [notice])
+    // 手機畫面小，訊息會蓋住剛改完要看的地方；看過以後繼續做別的事就收起來。
+    const since = Date.now(), done = (e: PointerEvent) => { if (Date.now() - since > 2500 && !(e.target as Element).closest?.('.toast')) setNotice(null) }
+    if (phone) addEventListener('pointerdown', done)
+    return () => { clearTimeout(timer); removeEventListener('pointerdown', done) }
+  }, [notice, phone])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const typing = (e.target as Element).closest?.('input:not([type=checkbox]), textarea, select, dialog')
@@ -770,7 +807,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
                 {table.can.insert && table.can.update && <MenuItem text="貼上資料" hint="先看哪些是新的、哪些會修改，再寫入" onClick={() => { setMenu(false); onPasteData() }} />}
                 {!isForm && checkable && <MenuItem text="拿一份名單來核對" hint="盤點、點名、收回條：標出誰在名單上、誰不在" onClick={() => { setMenu(false); onPasteData(undefined, true) }} />}
                 {replaceable && <MenuItem text="尋找與取代" hint="例如把離職同事的名字全部換成接手的人（Ctrl+H）" onClick={() => { setMenu(false); setModal({ type: 'replace' }) }} />}
-                {table.primaryKey && <MenuItem text="最近改了什麼" hint="誰把什麼改成什麼；改錯的可以一次改回去" onClick={() => { setMenu(false); setModal({ type: 'recent' }) }} />}
+                {table.primaryKey && <MenuItem text="最近改了什麼" hint="誰新增、改了什麼；改錯的可以一次改回去" onClick={() => { setMenu(false); setModal({ type: 'recent' }) }} />}
                 {table.can.delete && table.restorable && <MenuItem text="最近刪除的資料" hint="你刪除的資料，7 天內都能救回來" onClick={() => { setMenu(false); setModal({ type: 'trash' }) }} />}
                 {table.can.alter && table.primaryKey && <MenuItem text="避免重複或撞期" hint="先列出現在重複的，之後也不能再登記兩次" onClick={() => { setMenu(false); setModal({ type: 'rules' }) }} />}
                 {keeper && table.primaryKey && <MenuItem text="請每個人確認自己的資料" hint={table.ask ? '看誰回覆了、哪些要改' : '每個人先看到自己那一筆，按一下就回覆'} onClick={() => { setMenu(false); setModal({ type: 'askPeople' }) }} />}
@@ -900,6 +937,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
         {paper && <><style>{`@page { size: A4 ${layout!.paper}; margin: 12mm; }`}</style><div className="report-head"><h1>{table.name}：{view!.name}</h1><p>{[new Date().toLocaleDateString('zh-TW'), narrowed].filter(Boolean).join('　')}</p></div></>}
         {layout && (layout.free !== undefined || by && layout.kinds.includes(by.kind) ? (
           <AddOption value={table.can.alter ? addOption : null}>
+            <Again value={version}>
             <layout.component onConfig={(patch) => (layout.page ? editPage(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} onVisit={(name, v) => go(db, name, v)}
               onShare={(patch) => { if (!view || !own || dirty) return change({ ...config, ...patch }); return api.updateView(view.id, { config: { ...saved, ...arrangement, ...patch } }).then(reload).then(() => say(`已存到「${view.name}」${view.mine ? '' : '，大家看到的都是這樣'}`, false), fail) }}
               onNewField={table.can.alter ? async (field) => { try { const { name } = await api.addField(table.name, field); await reload(); return name } catch (e) { fail(e as Error); return null } } : null}
@@ -912,6 +950,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
                 say('放進來了，也存在表格名稱下面，之後點得到', false)
               }}
               onShift={(update, done) => history.apply({ update }).then(() => { say(done); refresh() }, fail)} />
+            </Again>
           </AddOption>
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位已經不能用了</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
         {isForm && (
@@ -1030,6 +1069,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
             <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆</button>
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
+        {news && <button className="link news" onClick={() => { setNews(false); void reload(); refresh() }}>有新的內容，按這裡更新</button>}
         {cards && !layout && table.can.insert && (
           <button className="link" data-guide="add" onClick={() => setPanel({ row: null })}>＋ 新增一筆</button>
         )}
@@ -1168,7 +1208,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
         say(`改好了，照原本的方式填就好。每一格也會自動存進「${detail}」`, () => api.unspread(table.name, detail), { text: '畫一張圖', run: async () => setModal({ type: 'layout', kind: 'chart' }) })
       }} />}
       {modal?.type === 'unspread' && <UnspreadDialog table={table} detail={modal.field.cell!.table} onClose={() => setModal(null)} onDone={async () => { await reload(); say('改回原本的樣子了，內容都還在', false) }} />}
-      {modal?.type === 'recent' && <RecentDialog table={table} onClose={() => setModal(null)} onRevert={async (update, count) => { await history.apply({ update, revive: true }); say(`已把 ${count} 筆改回原本的內容`); refresh() }} />}
+      {modal?.type === 'recent' && <RecentDialog db={db} table={table} onClose={() => setModal(null)} onRevert={async (update, count) => { await history.apply({ update, revive: true }); say(`已把 ${count} 筆改回原本的內容`); refresh() }} />}
       {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (restore) => { await history.apply({ restore }); setNotice(null); refresh() }} />}
       {confirming && (
         <ConfirmDialog title={confirming.length === 1 ? `刪除「${rowTitle(table.labelField, confirming[0]!)}」？` : `刪除 ${confirming.length} 筆資料？`}

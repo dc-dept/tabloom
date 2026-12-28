@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
 import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -25,6 +25,7 @@ import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
+import { Fresh } from './fresh.ts'
 import { mergeChange, type MergeRequest } from './merge.ts'
 import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
@@ -86,8 +87,8 @@ const look = object({
   style: { type: 'string', enum: ['plain', 'percent', 'ratio', 'bar', 'stars', 'weekday', 'roc'] }, decimals: { type: 'integer', minimum: 0, maximum: 6 },
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
-const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: name }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, numbers: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: { type: 'string', enum: PERIODS } }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, numbers: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const rowValues = object({ values }, ['values'])
@@ -162,6 +163,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const databases = new Databases(pool, secret, databaseHosts)
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
+  const fresh = new Fresh()
   const suspects = new Suspects(pool, secret)
   const pins = new Pins(pool)
   const usage = new Usage(pool)
@@ -189,6 +191,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.addHook('onResponse', async (req, reply) => {
     // 只算畫面送出的；加入示範資料時也會呼叫這些 API。
     if (req.me && req.headers['x-time-zone']) usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode)
+  })
+
+  // 回覆之前就記下來，改完馬上問的人才會知道。
+  app.addHook('onSend', async (req, reply) => {
+    const { db, table } = (req.params ?? {}) as Partial<TableParams>
+    if (db && table && reply.statusCode === 200 && /\/(rows|changes|paste|import|merge)$/.test(req.routeOptions.url ?? '')) fresh.touch(db, table)
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>
@@ -670,10 +678,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return schemaOps.previewConversion(target, cat, table, cat.field(table, req.params.field), req.query.to)
     })
 
-  app.patch<{ Params: FieldParams; Body: schemaOps.FieldChange }>('/api/databases/:db/tables/:table/fields/:field',
-    { schema: { body: object({ name, kind, options: list(object({ name, was: name }, ['name']), 200), acceptLoss: { type: 'integer', minimum: 0 } }) } },
+  app.patch<{ Params: FieldParams; Body: schemaOps.FieldChange & { timeZone?: string } }>('/api/databases/:db/tables/:table/fields/:field',
+    { schema: { body: object({ name, kind, options: list(object({ name, was: name }, ['name']), 200), acceptLoss: { type: 'integer', minimum: 0 }, keepOriginal: { type: 'boolean' }, timeZone: name }) } },
     (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => {
       const table = cat.table(req.params.table)
+      // 「下午 3 點」說的是使用者那裡的時間。
+      if (req.body.timeZone) await useTimeZone(tx, req.body.timeZone)
       return { name: await schemaOps.changeField(tx, cat, table, cat.field(table, req.params.field), req.body) }
     }))
 
@@ -758,6 +768,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (spread) return [{ spread }]
     const [split] = access === 'view' || access === 'edit' ? [] : await suggestSplits(target, cat, [table])
     return [...(connect ? [{ connect }] : []), ...(split ? [{ split }] : [])]
+  })
+
+  // 畫面開著時會一直問，所以盡量不碰資料庫；但每次都確認他還是成員。
+  app.get<Params & { Querystring: { table: string | string[] } }>('/api/databases/:db/fresh', { schema: { querystring: object({ table: { anyOf: [name, list(name, 60)] } }, ['table']) } }, async (req) => {
+    const { db } = req.params
+    await databases.connect(db, req.me!.id)
+    return fresh.read(db, req.me!.id, [req.query.table].flat(), async () => (await load(req)).cat, () => databases.manager(db))
   })
 
   app.get<Params>('/api/databases/:db/splits', async (req) => {
@@ -1168,7 +1185,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/history', async (req) => {
     const { target, cat } = await load(req)
-    return history.recent(target, cat, cat.table(req.params.table), req.params.db)
+    const table = cat.table(req.params.table)
+    const [edits, added] = await Promise.all([history.recent(target, cat, table, req.params.db), history.added(target, cat, table, req.params.db)])
+    return { edits, added }
   })
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {
