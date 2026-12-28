@@ -299,6 +299,20 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await row.waitFor()
     p.answer = await row.locator('td').nth((await head.allTextContents()).indexOf('倉庫') - 1).innerText()
   },
+  async 補交上上個月月報(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('維修月報')
+    await p.choose('整份看哪段時間', '2026 年 10 月')
+    const money = p.page.locator('.tile-number').first()
+    await expect.poll(() => money.innerText()).toMatch(/2026 年 10 月[^]*32,010[^]*比 9 月多/)
+    // 圖也只算那個月，三個地方加起來和上面的數字一樣。
+    await expect.poll(async () => (await p.page.locator('.tiles .chart').innerText()).match(/[\d,]{5,}/g)?.reduce((s, n) => s + Number(n.replaceAll(',', '')), 0)).toBe(32010)
+    p.answer = (await money.innerText()).match(/32,010/)![0]
+    await p.click('列印或存成 PDF')
+    await p.page.locator('html[data-print]').waitFor()
+    await p.print()
+    expect(p.printed[0]).toContain('維修月報：2026 年 10 月')
+  },
   async 報告設預算(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('維修月報')

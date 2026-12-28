@@ -813,6 +813,22 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '補交上上個月月報',
+    goal: '主管臨時要 10 月份的「維修月報」：整頁的數字和圖都只算 10 月的，印出來給他。同事平常看的那一頁不要改到。最後回答：10 月維修花了多少？',
+    limit: 6,
+    async before(call) {
+      await addRepairs(call)
+      const v = await call('POST', '/tables/維修紀錄/views', { kind: 'chart', name: '各地點花費', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '地點', chart: { shape: 'bar', total: { op: 'sum', field: '費用' } } } })
+      await call('POST', '/tables/維修紀錄/views', { kind: 'overview', name: '維修月報', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '維修紀錄', total: { op: 'sum', field: '費用' }, during: { field: '報修日', value: '這個月' } }, { table: '維修紀錄' }, { table: '維修紀錄', view: v.id }] } })
+    },
+    async check(db, { printed, answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'overview' and name = '維修月報'`)
+      const { rows: [r] } = await db.query<{ n: string }>(`select sum("費用")::text as n from public."維修紀錄" where extract(month from "報修日") = 10`)
+      const digits = (s: string) => s.replaceAll(/[^0-9]/g, ''), paper = printed.at(-1) ?? ''
+      return unless(v?.config.tiles?.[0]?.during?.value === '這個月' && v.config.tiles.length === 3, '改到大家看的那一頁了') ?? unless(digits(paper).includes(digits(r!.n)), '印出來的不是 10 月') ?? unless(digits(answer).includes(digits(r!.n)), `應該是 ${r!.n}`)
+    },
+  },
+  {
     id: '報告設預算',
     goal: '「維修月報」這一頁最前面的數字是這個月的維修費。主管要看到標題寫「本月維修費」、數字後面有「元」，而且每個月的預算是 40000，希望一眼看出還剩多少。改好讓大家看到。',
     limit: 12,

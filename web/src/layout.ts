@@ -33,7 +33,7 @@ export interface LayoutProps {
   paper?: boolean
 }
 
-interface LayoutQuery { config: ViewConfig; search: string; version: number }
+interface LayoutQuery { config: ViewConfig; search: string; version: number; /** 圖表另外一定要符合的條件，例如報告只看某個月。 */ within?: Filter[] }
 
 export interface Layout {
   label: string
