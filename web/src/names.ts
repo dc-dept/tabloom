@@ -12,3 +12,5 @@ export const isTotal = (f: Field) => /金額|費|總|小計|合計|支出|收入
 /** 狀態裡代表「不用再管」的那一種。 */
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
 export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪/.test(f.name))
+/** 事情發生的那一天；預定、到期與生日說不出資料是哪一段期間。 */
+export const happened = (fields: Field[]) => fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !ENDS.test(f.name) && !/下次|下一次|下回|有效|續約|上次|生日|到職|建立|確認/.test(f.name))

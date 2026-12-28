@@ -1,5 +1,5 @@
 import pg from 'pg'
-import { canLookUp, CONVERTIBLE, isBorrowed, rollupOps, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
+import { splitMulti, canLookUp, CONVERTIBLE, isBorrowed, rollupOps, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -22,6 +22,19 @@ export function checkName(raw: string, what: string) {
   if (/[\u0000-\u001f\u007f]/.test(name)) throw new UserError(`${what}名稱不能包含控制字元。`)
   if (Buffer.byteLength(name) > 63) throw new UserError(`${what}名稱太長，最多約 21 個中文字或 63 個英文字母。`)
   return name
+}
+
+/** 要改回的內容用到已經拿掉的選項時，把選項加回來，才改得回去。 */
+export async function reviveOptions(cat: Catalog, table: Table, values: Record<string, CellValue>[]) {
+  if (!table.can.alter) return
+  for (const f of table.fields) {
+    if ((f.kind !== 'select' && f.kind !== 'multi') || f.fixedOptions || f.readonly) continue
+    const wanted = values.flatMap((v) => (f.kind === 'multi' ? splitMulti(v[f.name] ?? null) : v[f.name] ? [String(v[f.name])] : []))
+    const missing = [...new Set(wanted)].filter((o) => !f.options!.includes(o))
+    if (!missing.length) continue
+    f.options = checkOptions([...f.options!, ...missing])
+    await cat.meta.saveField(table.name, f.name, f.kind, f.options)
+  }
 }
 
 function checkOptions(raw: string[]) {
@@ -202,6 +215,35 @@ async function linkToMany(db: Db, cat: Catalog, table: Table, field: Field) {
   if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
 }
 
+/** 挑了好幾個的有哪些；samples 是那幾筆的名稱。 */
+async function severalLinked(db: Db, cat: Catalog, table: Table, field: Field): Promise<ConvertPreview> {
+  const { via } = field
+  const name = table.labelField ? `coalesce(nullif(btrim(r.${quote(table.labelField)}::text), ''), '#' || k.id::text)` : `'#' || k.id::text`
+  const { rows: [r] } = await db.query<{ total: string; failing: string; samples: string[] | null }>(
+    `with k as (select ${quote(via!.from)} as id, count(*) as n from ${cat.ref(via!.table)} group by 1)
+     select (select count(*) from k) as total, (select count(*) from k where n > 1) as failing,
+            (select array_agg(left(name, 40)) from (select ${name} as name from k join ${cat.ref(table)} r on r.${quote(table.primaryKey!)} = k.id where n > 1 order by k.id limit 8) s) as samples`)
+  return { total: Number(r!.total), failing: Number(r!.failing), samples: r!.samples ?? [] }
+}
+
+/** 改回只挑一筆。還有挑了好幾筆的就不改，不替使用者決定留哪一個。 */
+async function linkToOne(db: Db, cat: Catalog, table: Table, field: Field) {
+  await checkUnlimited(cat, table, field.name)
+  const ref = cat.ref(table), via = cat.ref(field.via!.table), target = cat.table(field.linkTable!)
+  await db.query(`lock table ${ref}, ${via} in access exclusive mode`)
+  const { failing } = await severalLinked(db, cat, table, field)
+  if (failing) throw new UserError(`有 ${failing} 筆挑了好幾個。請先改成只剩一個，再改回只挑一個。`, 409)
+  const { pgType } = cat.field(target, target.primaryKey!)
+  await db.query(`alter table ${ref} add column ${quote(field.name)} ${pgType} references ${cat.ref(target)} (${quote(target.primaryKey!)}) on delete set null`)
+  await db.query(`update ${ref} r set ${quote(field.name)} = v.${quote(field.via!.to)} from ${via} v where v.${quote(field.via!.from)} = r.${quote(table.primaryKey!)}`)
+  await db.query(`drop table ${via}`)
+  await db.query(`create index on ${ref} (${quote(field.name)})`)
+  await cat.meta.saveField(table.name, field.name, 'link')
+  if (field.note) await setNote(db, cat, table.name, { name: field.name }, field.note)
+  await cat.meta.keepLinkFilters(table.name, field.name, 'link')
+  if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
+}
+
 export async function addField(db: Db, cat: Catalog, table: Table, spec: NewField) {
   const name = checkName(spec.name, '欄位')
   checkFree(table, name)
@@ -253,6 +295,7 @@ const asText = (field: Field) => (field.kind === 'multi' ? `nullif(array_to_stri
 
 /** 轉換前先算出有幾筆會失敗，讓使用者決定要不要繼續。 */
 export async function previewConversion(db: Db, cat: Catalog, table: Table, field: Field, to: EditableKind): Promise<ConvertPreview> {
+  if (field.via && !field.lookup && to === 'link') return severalLinked(db, cat, table, field)
   checkConversion(table, field, to)
   const text = asText(field)
   const { rows } = await db.query<{ total: string; failing: string; samples: string[] | null }>(
@@ -281,9 +324,11 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
   if (isBorrowed(field)) throw new UserError('這個欄位的內容來自別張表，請到那張表修改。')
   if (field.via) {
     checkCanAlter(table)
-    if (change.kind && change.kind !== 'links') checkConversion(table, field, change.kind)
+    if (change.kind && change.kind !== 'links' && change.kind !== 'link') checkConversion(table, field, change.kind)
     const name = checkName(change.name ?? field.name, '欄位')
-    if (name !== field.name) await renameField(db, cat, table, field, name)
+    const one = change.kind === 'link'
+    if (one) await linkToOne(db, cat, table, field)
+    if (name !== field.name) await renameField(db, cat, table, one ? { ...field, kind: 'link', via: undefined } : field, name)
     return name
   }
   if (field.kind === 'link' && change.kind === 'links') {

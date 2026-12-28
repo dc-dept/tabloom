@@ -39,8 +39,27 @@ jobs:
             quay.io/keycloak/keycloak:26.8 start-dev --http-host 127.0.0.1 --http-port 8180
           curl --fail --silent --show-error --output /dev/null --retry 60 --retry-delay 2 --retry-all-errors http://localhost:8180/realms/master \
             || { docker logs keycloak; exit 1; }
-          KEYCLOAK_URL=http://localhost:8180 npm run ux
+          LOOKS_DIR=/tmp/looks/after KEYCLOAK_URL=http://localhost:8180 npm run ux
           docker rm -f keycloak
+      # 和 main 比同一組畫面，列出哪些不一樣。只供參考，不擋合併：改了畫面本來就會不同。
+      - if: matrix.postgres == 18 && github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          UX_DATABASE_URL: postgres://tabloom:tabloom@localhost:5432/tabloom_ux
+        run: |
+          git fetch --depth 1 origin "$BASE"
+          git worktree add --detach /tmp/base "$BASE"
+          cp ux/looks.ts ux/looks.test.ts /tmp/base/ux/
+          (cd /tmp/base && npm ci && npm run build && LOOKS_DIR=/tmp/looks/before npx vitest run --dir ux looks) || echo "main 有些畫面走不完，只比走得到的。"
+          node ux/compare-looks.ts /tmp/looks/before /tmp/looks/after /tmp/looks/changed
+      - if: matrix.postgres == 18 && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: looks
+          path: /tmp/looks/changed
+          if-no-files-found: ignore
+          retention-days: 7
       # 用打包好的映像檔實際啟動一次，確認它啟動得了。
       - run: docker build -t tabloom .
       - name: Start the image

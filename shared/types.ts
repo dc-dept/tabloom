@@ -228,7 +228,7 @@ export interface FormConfig { intro: string; fields: string[]; required: string[
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
 /** 現在送出的話，頻道裡會看到的內容。 */
 export interface TeamsPreview { title: string; lines: string[] }
@@ -278,10 +278,13 @@ export interface AskProgress {
   total: number
   waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; left: number }[]
   /** 本人說哪裡不對，還沒改好的。 */
-  fixes: { row: string; label: string; note: string; email: string }[]
+  fixes: { row: string; label: string; note: string; email: string; /** 他直接填好的新內容。 */ changes: { field: string; before: CellValue; after: CellValue }[] }[]
   /** 不知道是誰的有幾筆。 */
   unknown: number
 }
+/** 本人可以直接填新內容的欄位；連到別張表的要由維護的人挑。只能看的人每一欄都是 readonly，所以不看它。 */
+export const canPropose = (f: Field) => !f.primaryKey && !f.formula && !isBorrowed(f) && !f.linkTable
+export interface Proposal { field: string; value: CellValue }
 export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' || (f.kind === 'text' && /e-?mail|信箱|電子郵件/i.test(f.name)))
 
 /** 每隔幾天確認一次。 */
@@ -502,6 +505,8 @@ export interface Change {
   remove?: string[]
   /** 最近刪除的資料的編號。 */
   restore?: string[]
+  /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
+  revive?: boolean
 }
 
 export interface ChangeResult {
@@ -512,7 +517,15 @@ export interface ChangeResult {
   skipped: number
 }
 
-export interface PasteResult extends ChangeResult { linked: AddedNames[]; rejected: number; samples: { field: string; value: string }[] }
+export interface PasteResult extends ChangeResult {
+  linked: AddedNames[]
+  /** 名單裡還沒有的名稱；那幾格沒有貼上。 */
+  newNames: NewNames[]
+  /** rejected 裡面，把名稱加進名單就能用的是哪幾格。 */
+  missing: { row: number; field: string }[]
+  /** 貼上的每一列是哪一筆；整列都空白或貼不上時沒有新增，是 null。 */
+  ids: (string | null)[]
+  rejected: number; samples: { field: string; value: string }[] }
 
 /** 貼上的內容適合放進哪些表；依適合的程度排列。 */
 export interface TableMatch {
@@ -644,12 +657,23 @@ export interface ConnectSuggestion { field: string; to: string; values: number; 
 /** 這張表最值得整理的一件事。count 是同樣的內容最多抄了幾次，example 是哪一個。 */
 export type Advice = { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
 
+const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
+const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
+
 /** 欄位取的名稱正好是哪張表裡的東西，例如「客戶」或「客戶名稱」對應到「客戶名單」。 */
 export function tableNamed(field: string, tables: Table[]) {
-  const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
-  const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
   const name = thing(field)
   return name ? tables.find((t) => t.primaryKey && t.labelField && [t.name.trim().toLowerCase(), list(t.name)].includes(name)) : undefined
+}
+
+/** 名稱只有後半段相同，例如「承辦廠商」和「廠商」、「客戶」和「往來客戶」。不一定是同一件事，所以只用來問，不先選好。 */
+export function tableLike(field: string, tables: Table[]) {
+  const name = thing(field)
+  const like = tables.filter((t) => {
+    const other = list(t.name)
+    return t.primaryKey && t.labelField && Math.min(name.length, other.length) >= 2 && (name.endsWith(other) || other.endsWith(name))
+  })
+  return like.length === 1 ? like[0] : undefined
 }
 
 /** 寫法不同時，由使用者指出這個內容就是對方的哪一筆。 */

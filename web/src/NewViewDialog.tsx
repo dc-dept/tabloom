@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { canChartTotal, canGroup, emptyConfig, type ChartConfig, type Field, type Table, type ViewConfig, type ViewKind } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { useAction } from './dialogs.tsx'
+import { OnlyMe, useAction } from './dialogs.tsx'
 import { defaultChart, MeasureSelect } from './Chart.tsx'
 import { totalLabel } from './format.ts'
 import { starterTiles, withChart } from './Overview.tsx'
@@ -11,8 +11,8 @@ import { Dialog } from './ui.tsx'
 
 const NEW = '\0new'
 
-export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCreated }: {
-  table: Table; /** 先選好的欄位。 */ by?: string; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string) => Promise<void>
+export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, onCreated }: {
+  /** 放進報告裡的，和那一頁給同樣的人看。 */ into?: 'shared' | 'mine'; table: Table; /** 先選好的欄位。 */ by?: string; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string, mine: boolean) => Promise<void>
 }) {
   const api = useApi()
   const layout = LAYOUTS[kind]!
@@ -54,14 +54,14 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
   // 圖表常常不只一張，名稱直接寫出畫的是什麼。
   const chartName = (f: Field, t: ChartConfig['total']) => `${defaultChart(f).every ? '每月' : `各${f.name}`}${t ? `${t.field}${t.op === 'sum' ? '' : totalLabel(t.op, 'number')}` : '筆數'}`
   const crossName = (f: Field, s: string, t: ChartConfig['total']) => `${defaultChart(f).every ? '每月' : `各${f.name}`}各${s}${t ? t.field : '筆數'}`
-  const name = typed ?? (chart ? chart.split && cross ? crossName(byField!, chart.split, total) : `${chartName(byField!, total)}${chart.split ? `（依${chart.split}）` : ''}` : kind === 'overview' ? `${table.name}報告` : layout.label)
+  const monthly = kind === 'overview' && sum && table.fields.find((f) => ['date', 'datetime'].includes(f.kind))
+  const name = typed ?? (chart ? chart.split && cross ? crossName(byField!, chart.split, total) : `${chartName(byField!, total)}${chart.split ? `（依${chart.split}）` : ''}` : kind === 'overview' ? monthly ? `${table.name.replace(/(紀錄|記錄)$/, '')}月報` : `${table.name}報告` : layout.label)
   const splits = table.fields.filter((f) => f.name !== by && canGroup(f.kind) && !f.primaryKey && f.name !== table.labelField && !['number', 'date', 'datetime'].includes(f.kind))
   // 最常畫的幾種直接列出來，不必自己想出「每月」就是選日期。
   const ideas = kind !== 'chart' ? [] : ([...(sum ? [dated, ...sorts].map((f) => [f, sum] as const) : []), ...[dated, ...sorts].map((f) => [f, undefined] as const)] satisfies (readonly [Field | undefined, ChartConfig['total']])[])
     .flatMap(([f, t]) => (f ? [{ by: f.name, total: t, split: '', text: chartName(f, t) }] : [])).slice(0, 6)
     .concat(dated && sorts[0] && canGroup(sorts[0].kind) ? [{ by: dated.name, total: sum, split: sorts[0].name, text: `${crossName(dated, sorts[0].name, sum)}（交叉表）` }] : [])
   // 還沒有圖的報告，順便畫一張最常要的。
-  const monthly = kind === 'overview' && sum && table.fields.find((f) => ['date', 'datetime'].includes(f.kind))
   const first = monthly && !table.views.some((v) => v.kind === 'chart') ? { by: monthly, name: chartName(monthly, sum) } : null
   const [draw, setDraw] = useState(true)
   // 主管接著會問「花在哪裡」。
@@ -71,16 +71,17 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
   const status = kind === 'overview' && !table.views.some((v) => v.kind === 'grid') ? table.fields.find((f) => f.kind === 'select' && f.options!.length > 1 && f.options!.some((o) => DONE.test(o))) : undefined
   const done = status?.options!.find((o) => DONE.test(o)), rest = done && `還沒${done.replace(/^已/, '')}的`
   const [list, setList] = useState(true)
+  const [mine, setMine] = useState(into === 'mine')
   const { error, busy, run } = useAction(async () => {
-    const drawn = first && draw ? await api.createView(table.name, 'chart', first.name, { match: 'all', filters: [], sorts: [], hidden: [], by: first.by.name, chart: { ...defaultChart(first.by), total: sum } }) : null
-    const second = where && drawBy ? await api.createView(table.name, 'chart', chartName(where, sum), { ...emptyConfig(), by: where.name, chart: { ...defaultChart(where), total: sum } }) : null
-    const open = status && list ? await api.createView(table.name, 'grid', rest!, { ...emptyConfig(), filters: [{ field: status.name, op: 'isNot', value: done! }] }) : null
+    const drawn = first && draw ? await api.createView(table.name, 'chart', first.name, { match: 'all', filters: [], sorts: [], hidden: [], by: first.by.name, chart: { ...defaultChart(first.by), total: sum } }, mine) : null
+    const second = where && drawBy ? await api.createView(table.name, 'chart', chartName(where, sum), { ...emptyConfig(), by: where.name, chart: { ...defaultChart(where), total: sum } }, mine) : null
+    const open = status && list ? await api.createView(table.name, 'grid', rest!, { ...emptyConfig(), filters: [{ field: status.name, op: 'isNot', value: done! }] }, mine) : null
     const tiles = [...starterTiles(table, sum, monthly || undefined), ...(open ? [{ table: table.name, view: open.id, list: true }] : [])]
     const field = by === NEW ? (await api.addField(table.name, { ...layout.starter!, name: starterName })).name : by || undefined
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
     await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }),
-      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: [drawn, second].reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id }) : all), tiles) }) })).id, name.trim())
+      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: [drawn, second].reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn && { wide: true }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
   }, onClose)
 
   return (
@@ -140,6 +141,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
         {now.length > 0 && !layout.page && (
           <label className="toggle"><input type="checkbox" checked={kept} onChange={(e) => setKept(e.target.checked)} />沿用現在的{now.join('、')}</label>
         )}
+        {!into && <OnlyMe checked={mine} onChange={setMine} />}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

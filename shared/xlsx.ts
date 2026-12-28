@@ -68,7 +68,7 @@ export const unescapeXml = (s: string) => (s.includes('&')
   : s)
 
 type Attribute = (name: RegExp) => string | undefined
-export const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904', 'hidden', 'min', 'max', 'fillId', 'fontId', 'patternType', 'rgb', 'theme', 'val', 'location', 'display']
+export const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904', 'hidden', 'min', 'max', 'fillId', 'fontId', 'patternType', 'rgb', 'theme', 'tint', 'indexed', 'val', 'location', 'display']
   .map((n) => [n, new RegExp(`\\s(?:\\w+:)?${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)])) as Record<string, RegExp>
 
 /** 依序走過每個標籤；忽略命名空間的前綴。text 是最後一個標籤之後的文字。 */
@@ -160,7 +160,7 @@ function readSharedStrings(xml: string) {
   return strings
 }
 
-interface Style { format: Format; colored: boolean; struck: boolean }
+interface Style { format: Format; colored: boolean; /** 底色，用來看出塗了幾種。 */ shade?: string; struck: boolean }
 
 /** 紅字常用來標出逾期或特別的項目。 */
 export const isRed = (rgb: string) => /^[c-f][\da-f][0-5][\da-f][0-5][\da-f]$/i.test(rgb)
@@ -169,13 +169,15 @@ export const isRed = (rgb: string) => /^[c-f][\da-f][0-5][\da-f][0-5][\da-f]$/i.
 function readStyles(xml: string) {
   const custom = new Map<string, Format>()
   const styles: Style[] = []
-  const fills: boolean[] = [], struck: boolean[] = [], red: boolean[] = []
+  const shades: string[] = [], fills: boolean[] = [], struck: boolean[] = [], red: boolean[] = []
   let inside = ''
   walk(xml, (tag, attr) => {
     if (['numFmts', 'cellXfs', 'fills', 'fonts'].includes(tag)) inside = tag
     else if (inside === 'fills') {
-      if (tag === 'fill') fills.push(false)
-      else if (tag === 'patternFill') fills[fills.length - 1] = !['none', 'gray125', undefined].includes(attr(ATTR.patternType!))
+      if (tag === 'fill') { fills.push(false); shades.push('') }
+      else if (tag === 'fgColor') shades[shades.length - 1] = [ATTR.rgb!, ATTR.theme!, ATTR.tint!, ATTR.indexed!].map((a) => attr(a) ?? '').join(' ')
+      if (tag === 'fill') return
+      if (tag === 'patternFill') fills[fills.length - 1] = !['none', 'gray125', undefined].includes(attr(ATTR.patternType!))
       // 白色看起來就是沒有顏色。
       else if (tag === 'fgColor' && (/^(FF|00)?FFFFFF$/i.test(attr(ATTR.rgb!) ?? '') || attr(ATTR.theme!) === '0')) fills[fills.length - 1] = false
     } else if (inside === 'fonts') {
@@ -186,7 +188,7 @@ function readStyles(xml: string) {
     else if (tag === 'numFmt' && inside === 'numFmts') custom.set(attr(ATTR.numFmtId!)!, readFormat(attr(ATTR.formatCode!) ?? ''))
     else if (tag === 'xf' && inside === 'cellXfs') {
       const id = attr(ATTR.numFmtId!) ?? '0'
-      styles.push({ format: custom.get(id) ?? (BUILT_IN[id] ? { kind: BUILT_IN[id] } : null), colored: (fills[Number(attr(ATTR.fillId!) ?? 0)] || red[Number(attr(ATTR.fontId!) ?? 0)]) ?? false, struck: struck[Number(attr(ATTR.fontId!) ?? 0)] ?? false })
+      styles.push({ shade: shades[Number(attr(ATTR.fillId!) ?? 0)] || undefined, format: custom.get(id) ?? (BUILT_IN[id] ? { kind: BUILT_IN[id] } : null), colored: (fills[Number(attr(ATTR.fillId!) ?? 0)] || red[Number(attr(ATTR.fontId!) ?? 0)]) ?? false, struck: struck[Number(attr(ATTR.fontId!) ?? 0)] ?? false })
     }
   }, (tag) => { if (tag === inside) inside = '' })
   return styles
@@ -262,10 +264,10 @@ function readSheet(xml: string, strings: string[], styles: Style[], date1904: bo
             : type === 'd' ? value.replace('T', ' ').replace(/Z$/, '').replace(/ 00:00(:00(\.0+)?)?$/, '')
               : type === 'e' ? value : formatNumber(value, look?.format ?? null, date1904)
       // 「灰底＝缺貨」常常塗在空白的格子上。
-      if (look?.colored && shown === '') aside.push({ row, column, kind: 'color', text: '' })
+      if (look?.colored && shown === '') aside.push({ row, column, kind: 'color', text: '', shade: look.shade })
       if (shown === '') return
       cells[column] = shown
-      if (look?.colored) aside.push({ row, column, kind: 'color', text: shown })
+      if (look?.colored) aside.push({ row, column, kind: 'color', text: shown, shade: look.shade })
       if (look?.struck) aside.push({ row, column, kind: 'strike', text: shown })
     }
   })
@@ -286,7 +288,7 @@ function readSheet(xml: string, strings: string[], styles: Style[], date1904: bo
 export interface RawSheet {
   rows: Map<number, string[]>
   merges: { top: number; left: number; bottom: number; right: number }[]
-  aside: { row: number; column: number; kind: 'link' | 'note' | 'color' | 'strike'; text: string }[]
+  aside: { row: number; column: number; kind: 'link' | 'note' | 'color' | 'strike'; text: string; shade?: string }[]
   hiddenRows: Set<number>
   hiddenColumns: [number, number][]
   uncalculated: number

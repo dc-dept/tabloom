@@ -4,7 +4,7 @@ import type { CellValue, Change, ChangeResult, PasteResult, Row, Table } from '.
 import type { Catalog } from './catalog.ts'
 import { transaction } from './db.ts'
 import { UserError } from './errors.ts'
-import { addNewNames, convert } from './import.ts'
+import { addNewNames, convert, findNewNames } from './import.ts'
 import { getRow, getRows, insertRow, writeRow } from './rows.ts'
 import type { Entry, RowHistory } from './history.ts'
 import type { Owner, Trash } from './trash.ts'
@@ -93,6 +93,9 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
   const samples: PasteResult['samples'] = []
   let rejected = 0
   const linked = addNames ? await addNewNames(tx, cat, names.map((n) => cat.field(table, n)), names.map((_, c) => rows.map((r) => unescapeFormula(r[c]!)))) : []
+  const lacking = addNames ? null : await findNewNames(tx, cat, names.map((n) => cat.field(table, n)), names.map((_, c) => rows.map((r) => unescapeFormula(r[c]!))))
+  const newNames = lacking?.list.map(({ all: _, ...n }) => n) ?? []
+  const missing = lacking?.fresh.flatMap((cells, c) => [...cells].map((row) => ({ row, field: names[c]! }))) ?? []
   const values: Record<string, CellValue>[] = rows.map(() => ({}))
   for (const [c, name] of names.entries()) {
     const f = cat.field(table, name)
@@ -102,15 +105,20 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
       if (v !== undefined) values[i]![name] = f.kind === 'checkbox' ? v === 'true' : v
       else {
         rejected++
-        if (samples.length < 3) samples.push({ field: name, value: cells[i]!.slice(0, 40) })
+        // 加了名稱就能用的另外說明。
+        if (samples.length < 3 && !lacking?.fresh[c]!.has(i)) samples.push({ field: name, value: cells[i]!.slice(0, 40) })
       }
     }
   }
   const updated = await updateRows(tx, cat, table, ids.slice(0, rows.length).map((id, i) => ({ id, values: values[i]!, expect: expect?.[i] })), log)
   const added: Row[] = []
+  const placed: (string | null)[] = ids.slice(0, rows.length)
+  if (!expect) updated.rows.forEach((r, i) => { placed[i] = r.id })
   for (const v of values.slice(ids.length)) {
-    if (Object.values(v).some((x) => x !== null && x !== false)) added.push(await insertRow(tx, cat, table, v))
+    const row = Object.values(v).some((x) => x !== null && x !== false) ? await insertRow(tx, cat, table, v) : null
+    if (row) added.push(row)
+    placed.push(row?.id ?? null)
   }
   log.push(...added.map((r) => ({ id: r.id!, action: 'insert' as const })))
-  return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: updated.skipped, linked, rejected, samples }
+  return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: updated.skipped, linked, newNames, missing, ids: placed, rejected, samples }
 }

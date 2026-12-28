@@ -64,7 +64,8 @@ export function readDate(value: string, options: DateOptions = {}): string | nul
   const day = readDay(s, options)
   if (day) return day
   const m = TIME.exec(s)
-  const date = m && readDay(m[1]!.trim(), options)
+  // 後面有時間時，20241104 一定是日期。
+  const date = m && readDay(m[1]!.trim(), /^(19|20)\d{6}$/.test(m[1]!.trim()) ? { ...options, sure: true } : options)
   if (!m || !date) return null
   let hour = Number(m[3])
   const [minute, second] = [Number(m[4] ?? 0), Number(m[5] ?? 0)]
@@ -90,7 +91,7 @@ export const yearLast = (v: string) => YEAR_LAST.test(plain(v).split(' ')[0]!)
 // ---- 數字 ----
 
 /** 只收數量的單位；3 樓、5 號這類是名稱，不是數字。 */
-const UNIT = /^(台|頂|下|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人|位|名|次|筆|天|日|小時|分鐘|分|秒|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|碼|斤|台斤|兩|尺|吋|大卡|毫克|堂|節|間|戶|棟|座|株|趟|場|杯|碗|桌|串|卷|捲|包裝|kcal|cc|mg\/dl|g\/dl|mmhg|bpm|ppm|rpm|hz|kwh|gb|mb|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
+const UNIT = /^(台|頂|下|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人次|人|位|名|次|筆|天|日|小時|分鐘|分|秒|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|碼|斤|台斤|兩|尺|吋|大卡|毫克|堂|節|間|戶|棟|座|株|趟|場|杯|碗|桌|串|卷|捲|包裝|kcal|cc|mg\/dl|g\/dl|mmhg|bpm|ppm|rpm|hz|kwh|gb|mb|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
 /** 沒看過的單位（48件/箱、2.1kg/cm²）；3 樓、5 號、2 年級這類是名稱。整欄都用同一個單位時才採用。 */
 const ANY_UNIT = /^(?![^/／]*(樓|車|號|級|班|鄰|里|巷|弄|段|期|月|日|年|點|時|區|室|排|代|版|折|星|等|街|路|村|廠|館|店|科|課|線|字)$)(?:[\u4e00-\u9fff]|[a-z]{2,5}|[^\d\s()（）:：,，/／]{1,4}[/／][^\d\s()（）:：,，]{1,6})$/i
 export const TIMES: Record<string, number> = { 萬: 4, 萬元: 4, 千元: 3, 億: 8, 億元: 8 }
@@ -114,7 +115,7 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
   let minus = false
   const wrapped = /^\((.+)\)$/.exec(s)
   if (wrapped) { s = wrapped[1]!.trim(); minus = true }
-  const m = /^([-△▲+]?)\s*(nt\$|ntd|twd|us\$|usd|rmb|cny|jpy|eur|hk\$|[$¥€£])?\s*([-△▲]?)\s*(\d+|\d{1,3}(?:,\d{3})+)(\.\d+)?\s*(\.?-)?\s*(%|[^\d\s%.,-][^\d%]*)?$/i.exec(s)
+  const m = /^([-△▲+]?)\s*(新[台臺]幣|台幣|nt\$|ntd|twd|us\$|usd|rmb|cny|jpy|eur|hk\$|[$¥€£])?\s*([-△▲]?)\s*(\d+|\d{1,3}(?:,\d{3})+)(\.\d+)?\s*(\.?-)?\s*(%|[^\d\s%.,-][^\d%]*)?$/i.exec(s)
   if (!m) return null
   const [, before, money = '', after, whole, part = '', tail, unit = ''] = m
   // 元/月、次/分：每一段都是單位。
@@ -129,12 +130,12 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
   if (digits.replace('.', '').length > 30) return null
   const by = unit === '%' ? -2 : TIMES[unit] ?? 0
   if (by) digits = move(digits, by)
-  return { value: (minus && Number(digits) !== 0 ? '-' : '') + digits, unit, money: /^(nt\$|ntd|twd|\$)?$/i.test(money) ? '' : money.toUpperCase() }
+  return { value: (minus && Number(digits) !== 0 ? '-' : '') + digits, unit, money: /^(新[台臺]幣|台幣|nt\$|ntd|twd|\$)?$/i.test(money) ? '' : money.toUpperCase() }
 }
 
 // ---- 勾選 ----
 
-const PAIRS = [['true', 'false'], ['yes', 'no'], ['y', 'n'], ['是', '否'], ['✓✔√☑vˇ★', '✗✘✕xㄨ☐'], ['○◯〇●o', '×╳✗✕xㄨ'], ['■☑☒', '□☐']] as const
+const PAIRS = [['true', 'false'], ['yes', 'no'], ['y', 'n'], ['是', '否'], ['✓✔√☑vˇ★', '✗✘✕×╳xㄨ☐'], ['○◯〇●o', '×╳✗✕xㄨ'], ['■☑☒', '□☐']] as const
 const has = (set: string, v: string) => (set.length > 1 && /[^a-z]/.test(set) && set.length !== 1 ? [...set].includes(v) : set === v)
 const mark = (v: string) => plain(v).toLowerCase()
 
