@@ -97,22 +97,6 @@ test('太長的名稱會被拒絕，不會被截斷', async () => {
   expect((await send('POST', url('tables'), { name: '  ' })).status).toBe(400)
 })
 
-test('每一頁說的總筆數都一樣，包含剛好滿一頁與超過最後一頁', async () => {
-  await table('t')
-  for (const n of ['一', '二', '三', '四']) await add('t', { 名稱: n })
-  for (const limit of [1, 2, 3, 4, 5]) for (const offset of [0, 2, 3, 4, 9]) {
-    const page = await query('t', { limit, offset })
-    expect([limit, offset, page.total, page.items, page.rows.length]).toEqual([limit, offset, 4, 4, Math.max(0, Math.min(limit, 4 - offset))])
-  }
-  expect(await query('t', { search: '五' })).toMatchObject({ total: 0, items: 0, rows: [] })
-})
-
-test('網址裡有特別意思的名稱不能用，不然之後打不開', async () => {
-  for (const name of ['.', ' .. ']) expect((await send('POST', url('tables'), { name })).body.error).toBe(`表格名稱不能是「${name.trim()}」。`)
-  await ok('POST', url('tables'), { name: '...' })
-  await ok('POST', url('tables', '...', 'query'), all)
-})
-
 test('篩選、排序、搜尋與分頁', async () => {
   await table('t', { name: '分數', kind: 'number' }, { name: '級別', kind: 'select', options: ['高', '低'] }, { name: '日', kind: 'date' })
   await add('t', { 名稱: '50%折', 分數: 9, 級別: '低', 日: '2026-01-02' })

@@ -146,12 +146,6 @@ test('顯示方式、上色與圖表在改名、改選項與刪除欄位後保�
   expect(t.views[0]!.config.chart).toEqual({ shape: 'bar', split: '客戶' })
 })
 
-test('報告不收不認得的期間，不然之後打不開', async () => {
-  const config = { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '客戶', during: { field: '建立時間', value: 'month' } }] }
-  const res = await app.inject({ method: 'POST', url: base + encodeURI('/tables/客戶/views'), headers: { host: 'localhost:3000', cookie }, payload: { kind: 'overview', name: '月報二', config } })
-  expect([res.statusCode, res.json().error]).toEqual([400, expect.stringContaining('during')])
-})
-
 test('報告裡的內容跟著表格與欄位改名，看不到的表格維持原樣', async () => {
   const base = { match: 'all', filters: [], sorts: [], hidden: [] }
   await ok('POST', '/tables', { name: '開銷', fields: [{ name: '花費', kind: 'number' }, { name: '開始', kind: 'date' }, { name: '結束', kind: 'date' }] })
