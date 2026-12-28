@@ -261,6 +261,12 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByRole('button', { name: '邀請', exact: true }).click()
     await p.page.getByText('尚未輸入帳號').waitFor()
   },
+  async 貼上沒地方放(p) {
+    await p.click('＋ 貼上資料'); await p.press('Control+v')
+    await p.page.getByText('你不能建立新表').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-stuck.png` })
+    p.answer = await p.page.locator('.paste .notice').innerText()
+  },
   async 只看業務部(p) {
     await p.click('＋ 邀請同事、設定權限')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-members.png` })

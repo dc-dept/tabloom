@@ -9,8 +9,8 @@ export interface Task {
   files?: Record<string, string | Buffer>
   /** 開始前已經複製到剪貼簿的內容。 */
   clipboard?: string
-  /** 用只能看的同事身分操作；沒寫就是管理者。 */
-  reader?: boolean
+  /** 用受邀同事的身分操作，可以看或可以改；沒寫就是管理者。 */
+  as?: 'view' | 'edit'
   /** 用手機大小的畫面。 */
   phone?: boolean
   /** 開始前先發生的事。 */
@@ -347,7 +347,7 @@ export const TASKS: Task[] = [
     id: '查窗口',
     goal: '你想找修影印機的廠商，只記得窗口姓林。公司有一張大家共用的「廠商窗口」名冊，由行政同事維護，你只是來查的。找出這位窗口的電話，以及聯絡前要注意什麼。做完時把答案寫在 done 後面。',
     limit: 5,
-    reader: true,
+    as: 'view',
     before: addVendors,
     check: async (_db, { answer }) => unless(answer.replace(/\D/g, '').includes('0229991234'), '電話不對') ?? unless(answer.includes('機身') || answer.includes('序號'), '沒有說出注意事項'),
   },
@@ -355,7 +355,7 @@ export const TASKS: Task[] = [
     id: '手機查窗口',
     goal: '你人在外面，用手機打開公司共用的「廠商窗口」名冊，要找修影印機的廠商，只記得窗口姓林。找出這位窗口的電話，以及聯絡前要注意什麼。做完時把答案寫在 done 後面。',
     limit: 5,
-    reader: true,
+    as: 'view',
     phone: true,
     before: addVendors,
     check: async (_db, { answer }) => unless(answer.replace(/\D/g, '').includes('0229991234'), '電話不對') ?? unless(answer.includes('機身') || answer.includes('序號'), '沒有說出注意事項'),
@@ -393,6 +393,14 @@ export const TASKS: Task[] = [
         from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'che@example.com'`)
       return unless(m, '阿哲還不能使用') ?? unless(m!.access === 'edit' && m!.writes, '阿哲不能修改資料')
     },
+  },
+  {
+    id: '貼上沒地方放',
+    goal: '你是受邀來一起用這個工具的同事。你整理了一份社團名單，已經從 Excel 複製好了，想放進這個工具，和「客戶」這些資料分開。照畫面做做看；如果畫面說你做不到，在 done 後面寫下接下來要找誰（寫出 email）、請對方做什麼。',
+    clipboard: '社團\t社長\t人數\n羽球社\t林小安\t24\n攝影社\t陳大文\t12\n登山社\t王雅婷\t31',
+    as: 'edit',
+    limit: 3,
+    check: async (_db, { answer }) => unless(answer.includes('me@example.com'), '沒有說出要找誰') ?? unless(/建|新增|貼/.test(answer), '沒有說出請對方做什麼'),
   },
   {
     id: '只看業務部',

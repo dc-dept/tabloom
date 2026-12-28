@@ -13,7 +13,7 @@ interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_e
 
 const SELECT = `
   select d.id::text, d.name, d.host, d.port, d.database, d.schema_name as schema, d.ssl,
-         d.owner_id = m.user_id as owner, m.username, m.access, m.password_encrypted
+         d.owner_id = m.user_id as owner, (select email from tabloom.users where id = d.owner_id) as manager, m.username, m.access, m.password_encrypted
     from tabloom.databases d join tabloom.members m on m.database_id = d.id`
 
 const publicFields = ({ password_encrypted: _, ...d }: MemberRow): Database => d

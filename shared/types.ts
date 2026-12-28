@@ -221,6 +221,8 @@ export interface Database {
   schema: string
   ssl: SslMode
   owner: boolean
+  /** 管理者的 email，需要別人幫忙時才知道要找誰。 */
+  manager: string
   /** 自己用來連線的 PostgreSQL 帳號；null 表示還沒設定。 */
   username: string | null
   access: Access | null
