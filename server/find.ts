@@ -24,7 +24,7 @@ const orAll = (parts: (string | null)[]) => parts.filter((p) => p !== null).join
 export async function findEverywhere(db: Db, cat: Catalog, typed: string, near: boolean, isGone: () => boolean = () => false): Promise<FindResult> {
   // 輸入法常打出全形的數字與空白。
   const text = typed.normalize('NFKC').trim()
-  const terms = searchTerms(text)
+  const terms = [...new Set(searchTerms(text))]
   const has = (name: string, term: string) => name.toLowerCase().includes(term.toLowerCase())
   const result: FindResult = { how: 'exact', tables: [], named: [], fewer: [], maybe: [], unfinished: [] }
   if (!terms.length) return result
@@ -74,17 +74,18 @@ export async function findEverywhere(db: Db, cat: Catalog, typed: string, near: 
     }
     if (!found.length && terms.length > 1) {
       // 少看一個詞就有的話，直接列出來，並說出沒用到哪個詞；不只一種可能時讓人自己選。
-      for (const term of [...new Set(terms)].slice(0, 5)) {
-        const rest = terms.filter((t) => t !== term)
+      for (const without of terms.slice(0, 5).keys()) {
+        const rest = terms.toSpliced(without, 1)
         if (!rest.length) break
         const total = (await each((table) => search(db, cat, table, rest, exact(table), true))).reduce((n, f) => n + f.total, 0)
-        if (total) result.fewer.push({ without: term, text: rest.join(' '), total })
+        if (total) result.fewer.push({ without, total })
       }
       if (result.fewer.length === 1) {
-        const [{ without, text: rest }] = result.fewer as [FindResult['fewer'][number]]
+        const { without } = result.fewer[0]!
+        const rest = terms.toSpliced(without, 1)
         result.how = 'fewer'
-        found = await each(async (table) => { const some = await search(db, cat, table, rest.split(' '), exact(table)); return some && { ...some, search: rest } })
-        result.maybe = meant(cat, without, found.map((f) => f.table))
+        found = await each(async (table) => { const some = await search(db, cat, table, rest, exact(table)); return some && { ...some, search: rest.join(' ') } })
+        result.maybe = meant(cat, terms[without]!, found.map((f) => f.table))
       }
     }
   }

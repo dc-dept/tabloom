@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { opNeedsValue, type Answer, type Condition, type Field, type Filter, type Row, type Table } from '../../shared/types.ts'
+import type { Answer, AskFilter, AskPlan, Condition, Field, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { daysLeft, display, opLabel, personName, rowTitle } from './format.ts'
+import { calcText, canShow, filterText, groupText, readingText, takeText, valueText } from './askText.ts'
+import { daysLeft, display, personName, rowTitle } from './format.ts'
 import { Cell } from './Grid.tsx'
 
 /** 超過這麼多天沒有確認，就提醒先問過負責的人。 */
@@ -18,6 +19,8 @@ const examples = (tables: Table[]) => tables.map((t) => [t.name, t.fields.flatMa
   .filter(([, words]) => words.length).toSorted((a, b) => b[1].length - a[1].length)
   .slice(0, 3).map(([name, words]) => `${name}裡，${words.slice(0, 2).join('、')}的有哪些？`)
 
+const planOf = ({ match, filters, sorts, take, calc, versus }: Answer): AskPlan => ({ match, filters, sorts, take, calc, versus })
+
 /** 用一句話問資料。列出來的都是表格裡真的有的，並說明是怎麼理解問題的。 */
 export function Ask({ start, hidden, tables, onClose, onOpen, onShow }: {
   /** 從別的地方帶著問題過來。 */ start?: { text: string }; hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
@@ -29,17 +32,27 @@ export function Ask({ start, hidden, tables, onClose, onOpen, onShow }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const run = async (question: string, table?: string, condition?: Condition, used?: string) => {
+  const run = async (question: string, table?: string, plan?: AskPlan, used?: string, limit?: number) => {
     setBusy(true); setError('')
     try {
-      const next = await api.ask(question, table, condition)
+      const next = await api.ask(question, table, plan, limit)
       // 拿掉條件後，原本沒看懂的內容仍然沒有用到。
-      setAnswer(condition && answer ? { ...next, unsure: answer.unsure.filter((u) => u !== used), maybe: answer.maybe.filter((m) => m.word !== used), by: answer.by } : next)
+      setAnswer(plan && answer ? { ...next, unsure: answer.unsure.filter((u) => u !== used), aside: answer.aside, maybe: answer.maybe.filter((m) => m.word !== used), by: answer.by } : next)
       setAsked(question)
     } catch (e) {
       setAnswer(null)
       setError((e as Error).message)
     } finally { setBusy(false) }
+  }
+  /** 換成另一種讀法，再按一次可以換回來。 */
+  const swap = async () => {
+    const other = answer?.other
+    if (!other || answer.table === null) return
+    setBusy(true); setError('')
+    try {
+      const { table: name, unsure, ...plan } = other
+      setAnswer({ ...await api.ask(asked, name, plan), unsure, by: answer.by, other: { ...planOf(answer), table: answer.table, unsure: answer.unsure } })
+    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   const ask = (question: string, table?: string) => { setText(question); void run(question, table) }
   useEffect(() => { if (start) ask(start.text) }, [start])
@@ -50,7 +63,7 @@ export function Ask({ start, hidden, tables, onClose, onOpen, onShow }: {
     <section className="ask" hidden={hidden} aria-label="問問看">
       <header className="table-head">
         <div className="title"><h1>問問看</h1><button className="icon ask-close" aria-label="關閉問問看" onClick={onClose}>✕</button></div>
-        <p className="hint">用一句話說出需求，只會列出表格裡真的有的資料。</p>
+        <p className="hint">用一句話說出需求，也可以問總共多少、每一種各多少、誰最多。答案都來自表格裡真的有的資料。</p>
         <form onSubmit={submit}>
           <input autoFocus aria-label="想問什麼" maxLength={500} value={text} placeholder="像問同事一樣，寫下要找什麼、有哪些條件" onChange={(e) => setText(e.target.value)} />
           <button className="primary" disabled={busy || !text.trim()}>{busy ? '找資料中…' : '問'}</button>
@@ -61,18 +74,18 @@ export function Ask({ start, hidden, tables, onClose, onOpen, onShow }: {
         {!answer && !error && examples(tables).length > 0 && (
           <div className="ask-examples"><p className="hint">可以這樣問：</p>{examples(tables).map((q) => <button key={q} onClick={() => ask(q)}>{q}</button>)}</div>
         )}
-        {answer && <Result answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)}
-          onCondition={(filters, used) => void run(asked, table!.name, { match: answer.match, filters }, used)} onOpen={onOpen} onShow={onShow} />}
+        {answer && <Result answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)} onOther={() => void swap()}
+          onCondition={(filters, used) => void run(asked, table!.name, { ...planOf(answer), filters }, used)} onMore={() => void run(asked, table!.name, planOf(answer), undefined, 500)} onOpen={onOpen} onShow={onShow} />}
       </div>
     </section>
   )
 }
 
-function Result({ answer, table, tables, onTable, onCondition, onOpen, onShow }: {
-  answer: Answer; table?: Table; tables: Table[]; onTable: (name: string) => void; /** used 是這次改成條件的那段話。 */ onCondition: (filters: Filter[], used?: string) => void
+function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, onOpen, onShow }: {
+  answer: Answer; table?: Table; tables: Table[]; onTable: (name: string) => void; onOther: () => void; /** used 是這次改成條件的那段話。 */ onCondition: (filters: AskFilter[], used?: string) => void; onMore: () => void
   onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
 }) {
-  const { filters, unsure, rows, total, near, match, by, maybe } = answer
+  const { filters, unsure, aside = [], rows, total, near, match, by, maybe, calc, versus } = answer
   const pick = (
     <label className="ask-table">查的是
       <select value={table?.name ?? ''} onChange={(e) => onTable(e.target.value)}>
@@ -91,26 +104,39 @@ function Result({ answer, table, tables, onTable, onCondition, onOpen, onShow }:
       {didYouMean}</div>
   )
   const offline = by === 'fallback' && <p className="hint">AI 暫時連不上，這次用關鍵字理解你的問題。</p>
-  const cannot = !table || (!filters.length && unsure.length > 0)
+  const background = aside.length > 0 && <p className="hint ask-aside">這些看起來是說明，沒有拿來查：{aside.map((u) => `「${u}」`).join('')}</p>
+  if (answer.which) {
+    return (
+      <div className="notice ask-which" role="status"><strong>想查的是哪一種？</strong>這個問題好幾張表都說得通。
+        <div>{answer.which.map((name) => <button key={name} onClick={() => onTable(name)}>{name}</button>)}</div></div>
+    )
+  }
+  const second = answer.other && tables.find((t) => t.name === answer.other!.table)
+  const other = second && answer.other && (
+    <div className="notice ask-other" role="status"><strong>這個問題有兩種讀法，結果不一樣。</strong>下面是其中一種，請看條件對不對。
+      <div><button onClick={onOther}>改成：{readingText(second, tables, answer.other)}</button></div></div>
+  )
+  const cannot = !table || (!filters.length && !versus && unsure.length > 0)
   if (cannot) {
     return (
       <>
         {offline}
+        {other}
         <div className="notice warn" role="status"><strong>看不懂這個問題，所以沒有列出資料。</strong>
           {table ? `「${table.name}」可以問的有：${table.fields.filter((f) => !f.primaryKey).map((f) => f.name).join('、')}。` : '請說出想找的東西有什麼特徵，或先選要查哪張表。'}{didYouMean}</div>
         {pick}
       </>
     )
   }
-  const textOf = (f: Filter) => {
-    const field = table.fields.find((x) => x.name === f.field)
-    if (f.op === 'oneOf') return `${f.field} 是 ${f.value!.split('、').join(' 或 ')}`
-    if (f.op === 'isTrue' || f.op === 'isFalse') return `${f.field}：${f.op === 'isTrue' ? '是' : '否'}`
-    return field ? `${f.field} ${opLabel(f.op, field.kind)}${opNeedsValue(f.op) ? ` ${field.kind === 'person' ? personName(field, f.value!) : f.value}` : ''}` : f.field
-  }
+  const textOf = (f: AskFilter) => filterText(table, tables, f)
+  const taken = takeText(table, answer)
+  const list = <ul>{rows.map((row, i) => <Found key={row.id ?? i} table={table} row={row} filters={filters} onOpen={onOpen} />)}</ul>
+  const more = canShow(answer) ? <button className="link" onClick={() => onShow(table.name, { match, filters })}>{total > rows.length ? `這裡先列出 ${rows.length} 筆，在表格裡看全部` : '在表格裡看'}</button>
+    : total > rows.length && rows.length < 500 && <button className="link" onClick={onMore}>這裡先列出 {rows.length} 筆，多列一些</button>
   return (
     <>
       {offline}
+      {other}
       <div className="ask-how">
         {pick}
         {filters.length > 0 && <span className="hint">{match === 'any' && filters.length > 1 ? '符合任何一項：' : '條件：'}</span>}
@@ -119,25 +145,57 @@ function Result({ answer, table, tables, onTable, onCondition, onOpen, onShow }:
         ))}
       </div>
       {ignored}
-      {total === 0 ? (
+      {background}
+      {total > 0 && calc && <Figure answer={answer} table={table} tables={tables} />}
+      {versus ? null : total === 0 ? (
         <div className="ask-none" role="status">
           <h2>沒有{filters.length > 1 ? '完全' : ''}符合的資料</h2>
           {near.length > 0 && <><p>少看一個條件的話：</p>
             {near.map((n) => <button key={n.without} onClick={() => onCondition(filters.toSpliced(n.without, 1))}>不管「{textOf(filters[n.without]!)}」：{n.count.toLocaleString()} 筆</button>)}</>}
         </div>
       ) : (
-        <>
-          <div className="ask-found"><h2>{unsure.length ? `符合其他條件的有 ${total.toLocaleString()} 筆` : `找到 ${total.toLocaleString()} 筆`}</h2>
-            <button className="link" onClick={() => onShow(table.name, { match, filters })}>{total > rows.length ? `這裡先列出 ${rows.length} 筆，在表格裡看全部` : '在表格裡看'}</button></div>
-          <ul>{rows.map((row, i) => <Found key={row.id ?? i} table={table} row={row} filters={filters} onOpen={onOpen} />)}</ul>
+        calc ? <details className="ask-from"><summary>看是哪 {total.toLocaleString()} 筆算出來的</summary><p>{more}</p>{list}</details>
+        : <>
+          <div className="ask-found"><h2>{unsure.length ? `符合其他條件的有 ${total.toLocaleString()} 筆` : `找到 ${total.toLocaleString()} 筆`}{taken && `：${taken}`}</h2>{more}</div>
+          {list}
         </>
       )}
     </>
   )
 }
 
-function Found({ table, row, filters, onOpen }: { table: Table; row: Row; filters: Filter[]; onOpen: (table: string, id: string) => void }) {
-  const asked = new Set(filters.map((f) => f.field))
+/** 算出來的答案：一個數字、每一組各多少，或兩邊的比較。 */
+function Figure({ answer: { calc, value, groups, sides, unsure }, table, tables }: { answer: Answer; table: Table; tables: Table[] }) {
+  if (!calc) return null
+  // 兩邊都只有一筆時（例如兩個型號比售價），不必說是合計。
+  const what = sides && calc.field !== undefined && sides.items.every((s) => s.count <= 1) ? calc.field : calcText(table, calc, tables)
+  const but = unsure.length > 0 && <p className="hint">只看得懂的條件算出來的，不一定是你要的。</p>
+  if (sides) {
+    return (
+      <div className="ask-figure" role="status">
+        <h2>{sides.winner ? `「${sides.winner}」比較${calc.op === 'count' ? '多' : '高'}` : '兩邊一樣，或有一邊沒有資料'}{sides.diff !== null && sides.diff !== '0' && `，差 ${valueText(table, calc, sides.diff)}`}</h2>
+        <table><thead><tr><th scope="col">比較</th><th scope="col">{what}</th></tr></thead>
+          <tbody>{sides.items.map((s) => <tr key={s.label}><th scope="row">{s.label}</th><td>{valueText(table, calc, s.value)}</td></tr>)}</tbody></table>
+        {but}
+      </div>
+    )
+  }
+  if (groups && calc.by) {
+    const counted = calc.op === 'count'
+    return (
+      <div className="ask-figure" role="status">
+        <h2>{calc.top ? `${what}${calc.top.desc ? '最多' : '最少'}的${groupText(calc.by)}` : `每個${groupText(calc.by)}的${what}`}</h2>
+        <table><thead><tr><th scope="col">{groupText(calc.by)}</th><th scope="col">{what}</th>{!counted && <th scope="col">筆數</th>}</tr></thead>
+          <tbody>{groups.map((g) => <tr key={g.label ?? ''}><th scope="row">{g.label ?? '（沒有填）'}</th><td>{valueText(table, calc, g.value)}</td>{!counted && <td>{g.count.toLocaleString()}</td>}</tr>)}</tbody></table>
+        {but}
+      </div>
+    )
+  }
+  return <div className="ask-figure" role="status"><p>{what}</p><h2 className="ask-number">{valueText(table, calc, value)}</h2>{but}</div>
+}
+
+function Found({ table, row, filters, onOpen }: { table: Table; row: Row; filters: AskFilter[]; onOpen: (table: string, id: string) => void }) {
+  const asked = new Set(filters.map((f) => f.link ?? f.field))
   // 問到的欄位排在前面，馬上看得出為什麼符合。
   const fields = table.fields.filter((f) => !f.primaryKey && f.name !== table.labelField && (f.kind === 'checkbox' || display(f, row)))
     .sort((a, b) => Number(asked.has(b.name)) - Number(asked.has(a.name)))

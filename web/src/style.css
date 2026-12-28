@@ -827,6 +827,13 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .ask-row dd { margin: 0; overflow-wrap: anywhere; }
 .ask-row dd .ellipsis { white-space: normal; }
 .ask-row [data-asked=true] dt { color: var(--accent); font-weight: 600; }
+.ask-figure { display: grid; justify-items: start; gap: 8px; }
+.ask-number { font-size: 28px; }
+.ask-figure table { border-collapse: collapse; }
+.ask-figure th, .ask-figure td { padding: 6px 14px; border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }
+.ask-figure thead th { color: var(--muted); font-weight: 400; }
+.ask-figure td, .ask-figure thead th + th { text-align: right; font-variant-numeric: tabular-nums; }
+.ask-from summary { cursor: pointer; padding: 4px 0; }
 .ask-old { margin-top: 8px; padding: 5px 10px; border-radius: 6px; background: var(--warn-soft); }
 @media (max-width: 699px) { .ask-row dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ask form input { font-size: 16px; } }
 .ask-button { padding: 7px 10px; border-color: transparent; background: var(--accent-soft); color: var(--accent); font-weight: 600; }

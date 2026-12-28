@@ -38,7 +38,7 @@ export function NarrowBar({ table, config: { match, filters }, search, total, na
             <button key={text} className="picked" title="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>{text} <span aria-hidden>✕</span></button>
           ))}</p>
       )}
-      {options.length > 0 && <p className="hint">{narrowed ? `還有 ${total.toLocaleString()} 筆。` : `共 ${total.toLocaleString()} 筆。`}知道下面哪一項，按一下就少很多：</p>}
+      {options.length > 0 && <p className="hint">{narrowed && `還有 ${total.toLocaleString()} 筆。`}知道下面哪一項，按一下就少很多：</p>}
       {options.map(({ field, kinds, choices }) => {
         const all = open === field
         const f = table.fields.find((x) => x.name === field)!

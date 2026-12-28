@@ -145,6 +145,25 @@ afterAll(async () => { await drop(); await app.close(); await pool.end() })
 
 // ---- 每個 API 怎麼試 ----
 
+/** 「問問看」調整過的查詢，每個能寫欄位名稱的地方都試一次看不到的欄位與表格。 */
+const plan = { match: 'all', filters: [], sorts: [], take: null, calc: null, versus: null }
+const PLANS = [
+  { filters: [{ field: '金額', link: '薪等', op: 'gt', value: '1' }] }, { filters: [{ field: '職稱', link: '薪級', op: 'contains', value: '密' }] },
+  { filters: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] }, { filters: [{ field: '客戶', op: 'contains', value: '密' }] },
+  { filters: [{ field: '薪資', from: '活動', op: 'isTrue' }] }, { filters: [{ field: '訂單', from: '薪等', op: 'isFalse' }] }, { filters: [{ field: '訂單', from: '客戶', op: 'isTrue' }] },
+  { filters: [{ field: '金額', op: 'gt', than: { field: '金額', link: '薪等' } }] }, { filters: [{ field: '薪等的金額', op: 'gt', than: { field: '成本' } }] },
+  { filters: [{ field: '日期', to: '薪等', op: 'gt', value: '0' }] }, { filters: [{ field: '金額', op: 'constructor', than: { field: '成本' } }] },
+  { sorts: [{ field: '薪等', desc: true }], take: 1 }, { sorts: [{ field: '日期', to: '薪等', desc: true }], take: 1 }, { sorts: [{ field: '金額', times: '薪等的金額', desc: true }], take: 1 },
+  ...['薪等', '薪等的金額', '薪合計'].flatMap((field) => ['sum', 'min', 'max', 'distinct', 'spread'].map((op) => ({ calc: { op, field } }))),
+  { calc: { op: 'sum', field: '金額', times: { field: '金額', link: '薪等' } } }, { calc: { op: 'sum', field: '金額', per: '薪等的金額' } }, { calc: { op: 'max', field: '日期', to: '薪等' } },
+  { filters: [{ field: '名稱', op: 'isNot', than: { field: '電話', link: '客戶' } }] }, { filters: [{ field: '名稱', op: 'is', than: { field: '職稱', link: '薪等' } }] }, { filters: [{ field: '薪等', op: 'isNot', than: { field: '名稱' } }] },
+  { calc: { op: 'count', share: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] } }, { calc: { op: 'sum', field: '薪等的金額', share: [{ field: '薪等', op: 'contains', value: '密' }] } },
+  { calc: { op: 'max', field: '客戶' } }, { calc: { op: 'distinct', field: '客戶' } },
+  { calc: { op: 'count', by: { field: '薪等' } } }, { calc: { op: 'count', by: { field: '職稱', link: '薪等' } } }, { calc: { op: 'count', by: { field: '電話', link: '客戶' } } }, { calc: { op: 'count', by: { field: '客戶' }, top: { desc: true, n: 5 } } },
+  { calc: { op: 'sum', field: '金額', by: { field: '名稱' } } },
+  { calc: { op: 'count' }, versus: { sides: [{ label: '1', filters: [{ field: '薪等', op: 'contains', value: '密' }] }, { label: '2', filters: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] }], desc: true } },
+]
+
 const TABLES = ['訂單', '客戶', '薪資', '活動', '訂單的參與', '訂單的薪級']
 const FIELDS = ['名稱', '部門', '客戶', '參與', '薪等', '薪級', '金額', '職稱', '備註', '薪合計']
 const FILTERS = [{ field: '名稱', op: 'contains', value: '密' }, { field: '客戶', op: 'contains', value: '密' }, { field: '薪等', op: 'contains', value: '密' }, { field: '電話', op: 'contains', value: '密' }, { field: '部門', op: 'is', value: '研發' }]
@@ -223,7 +242,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/tables/:table/rows/:id/history': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
   'GET /api/databases/:db/tables/:table/rows/:id/backlinks': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
   'GET /api/databases/:db/tables/:table/choices': () => each(TABLES, (t) => [[[t]], [[t, `?search=${encodeURIComponent('密')}`]]]),
-  'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, condition: { match: 'any', filters: [f] } }]])])],
+  'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, match: 'any', filters: [f] } }]]), ...each(PLANS, (p): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, ...p } }]])])],
   'POST /api/databases/:db/find': () => ['密', '密客', '薪資', 'P5', '7777', '密P5 尾牙', '9876', '密刪', '迷客', '蜜背著', '密備駐', '甲 薪等', '活動 密'].flatMap((text): Attempt[] => [[[], { text }], [[], { text, near: true }]]),
   'POST /api/databases/:db/tables/:table/narrow': () => each(TABLES, (t) => [[[t], { match: 'all', filters: [], search: '' }], [[t], { match: 'all', filters: [], search: '密' }], ...FILTERS.map((f): Attempt => [[t], { match: 'all', filters: [f], search: '' }])]),
   'POST /api/databases/:db/reminders': () => [[[], clock]],

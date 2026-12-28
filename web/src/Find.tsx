@@ -58,7 +58,9 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
   const own = all.filter((t) => !t.mentions)
   const main = own.length ? own : all.slice(0, 3)
   const others = all.filter((t) => !main.includes(t))
-  const terms = how === 'exact' ? searchTerms(text) : how === 'fewer' ? searchTerms(fewer[0]!.text) : []
+  const typed = [...new Set(searchTerms(text))]
+  const short = fewer.map((f) => ({ word: typed[f.without]!, rest: typed.toSpliced(f.without, 1).join(' '), total: f.total }))
+  const terms = how === 'exact' ? searchTerms(text) : how === 'fewer' ? searchTerms(short[0]!.rest) : []
   const total = main.reduce((n, t) => n + t.total, 0)
   const late = unfinished.length > 0 && <p className="notice warn" role="status">「{unfinished.join('」「')}」的資料很多，這次沒有找完。可以直接打開那張表再搜尋。</p>
   const ask = <button onClick={() => onAsk(text)}>用一句話問「{text}」</button>
@@ -70,14 +72,14 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
         <p className="notice warn" role="status"><strong>{near ? `讀音或寫法和「${text}」很像的：` : `你看得到的 ${tables.length} 張表裡都沒有「${text}」。`}</strong>{!near && '下面是讀音或寫法很像的，先確認是不是你要的。'}</p>
       )}
       {how === 'fewer' && (
-        <div className="notice warn" role="status"><strong>沒有一筆符合「{fewer[0]!.without}」。</strong>下面是不看這個詞找到的。
-          {maybe.length > 0 && <p className="find-tables">也許是指：{maybe.map((m) => <button key={m} onClick={() => onOnly(`${fewer[0]!.text} ${m}`)}>{m}</button>)}</p>}</div>
+        <div className="notice warn" role="status"><strong>沒有一筆符合「{short[0]!.word}」。</strong>下面是不看這個詞找到的。
+          {maybe.length > 0 && <p className="find-tables">也許是指：{maybe.map((m) => <button key={m} onClick={() => onOnly(`${short[0]!.rest} ${m}`)}>{m}</button>)}</p>}</div>
       )}
       {!all.length && !named.length && (
         <div className="find-none" role="status">
-          {fewer.length > 0 ? (
+          {short.length > 0 ? (
             <><h2>沒有一筆同時有{searchTerms(text).map((t) => `「${t}」`).join('和')}</h2><p>少看一個詞的話：</p>
-              {fewer.map((a) => <button key={a.without} onClick={() => onOnly(a.text)}>「{a.text}」有 {a.total.toLocaleString()} 筆</button>)}</>
+              {short.map((a) => <button key={a.word} onClick={() => onOnly(a.rest)}>「{a.rest}」有 {a.total.toLocaleString()} 筆</button>)}</>
           ) : (
             <><h2>{unfinished.length ? '找過的表格裡' : `你看得到的 ${tables.length} 張表裡都`}沒有「{text}」</h2><p>也沒有讀音或寫法很像的。{manager && `沒有開放給你的資料不會列在這裡，要確認的話請問管理者（${manager}）。`}</p>
               {near ? null : ask}</>

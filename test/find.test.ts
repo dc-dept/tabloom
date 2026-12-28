@@ -79,10 +79,10 @@ test('沒有一模一樣的，才列讀音或寫法很像的，而且說清楚',
 })
 
 test('幾個詞沒有同時出現時，說出各有幾筆', async () => {
-  expect(await find('陳小華 晨曦光學')).toMatchObject({ tables: [], fewer: [{ without: '陳小華', text: '晨曦光學', total: 1 }, { without: '晨曦光學', text: '陳小華', total: 20 }] })
+  expect(await find('陳小華 晨曦光學')).toMatchObject({ tables: [], fewer: [{ without: 0, total: 1 }, { without: 1, total: 20 }] })
   // 只有一種少看法時直接列出來，並猜是在說哪個選項。
   const r = await find('投影機 送修 王曉明')
-  expect(r).toMatchObject({ how: 'fewer', fewer: [{ without: '送修', total: 18 }], maybe: ['維修中'] })
+  expect(r).toMatchObject({ how: 'fewer', fewer: [{ without: 1, total: 18 }], maybe: ['維修中'] })
   expect(r.tables.map((t) => [t.table, t.search])).toEqual([['設備', '投影機 王曉明']])
 })
 
@@ -108,7 +108,7 @@ test('看不到的資料不出現，也不算進筆數', async () => {
   expect(r.tables.map((t) => [t.table, t.total])).toEqual([['員工', 2]])
   for (const text of ['廠商', '鈺圖精密', '玉圖精密', '陳小華', '陳曉樺', '陳小華 投影機']) {
     const seen = await find(text, false, reader)
-    expect([text, seen.named, seen.tables, seen.fewer]).toEqual([text, [], text.includes('投影機') ? expect.anything() : [], text.includes('投影機') ? [{ without: '陳小華', text: '投影機', total: 36 }] : []])
+    expect([text, seen.named, seen.tables, seen.fewer]).toEqual([text, [], text.includes('投影機') ? expect.anything() : [], text.includes('投影機') ? [{ without: expect.any(Number), total: 36 }] : []])
     expect(JSON.stringify(seen.tables)).not.toContain('陳小華')
   }
   expect(JSON.stringify(await narrow('設備', {}, reader))).not.toContain('陳小華')
