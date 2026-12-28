@@ -237,7 +237,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const full = versus && !saved.whole ? slots.filter((s) => s.even) : [], partly = full.length > 0 && slots.some((s) => !s.even && s.values.some((v) => v !== null))
   /** 每個數字都有，卻來自不同筆的那幾格。 */
   const loose = (s: Slot) => full.length > 0 && !s.even && s.values.every((v) => v !== null), mixed = slots.filter(loose), short = full.filter((s) => s.missing)
-  const lacking = (s: Slot) => (loose(s) ? '（還沒填齊）' : full.length && s.missing ? `（還有 ${s.missing} 筆沒填）` : ''), some = (list: Slot[]) => `${list.slice(0, 3).map((s) => `「${s.name}」`).join('、')}${list.length > 3 ? `等 ${list.length} 組` : ''}`
+  const lacking = (s: Slot) => (loose(s) ? '（還沒填齊）' : full.length && s.missing ? `（還有 ${s.missing} 筆沒填）` : '')
   const partlyText = `${full.length > 1 && dated && slots.indexOf(full.at(-1)!) - slots.indexOf(full[0]!) === full.length - 1 ? `${full[0]!.name} 到 ${full.at(-1)!.name}` : full.length === 1 ? full[0]!.name : `${full.length} 組`}`
   /** 下載畫出來的數字；和「下載 Excel 檔」的每一筆資料不同。 */
   const download = () => {
@@ -264,13 +264,14 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const pair = versus && others.length === 1 && stackable ? (a: number | null, b: number | null) => ({ gap: a === null || b === null ? '－' : `${b > a ? '+' : ''}${text(Number((b - a).toFixed(6)))}`, share: a && b !== null && a > 0 ? `${Math.round(b / a * 100)}%` : '－' }) : null
   const top = pair && full.length > 1 ? full.toSorted((a, b) => (b.values[1]! - b.values[0]!) - (a.values[1]! - a.values[0]!))[0]! : null, most_ = top && top.values[1]! > top.values[0]! ? top : null
   const sums = versus && stackable ? series.map((_, i) => add((full.length ? full : slots).map((s) => s.values[i]!))) : [], [one, two] = [series[0]?.name, series[1]?.name]
-  const each = series.map((s, i) => <span key={s.name}>{i > 0 && '，'}「{s.name}」合計 <strong>{s.text!(sums[i]!)}</strong></span>)
+  const each = versus && stackable && series.map((s, i) => <span key={s.name}>{i > 0 && '，'}「{s.name}」合計 <strong>{s.text!(sums[i]!)}</strong></span>)
   // 先說結論，再說怎麼算的，最後才是還不能比的。
   const weighed = versus && stackable && (
     <p className="compared">
       {pair ? <>{sums[0] === sums[1] ? `「${two}」和「${one}」一樣多` : <>「{two}」比「{one}」{sums[1]! > sums[0]! ? '多' : '少'} <strong>{text(Math.abs(Number((sums[1]! - sums[0]!).toFixed(6))))}</strong>{sums[0]! > 0 && `（是「${one}」的 ${pair(sums[0]!, sums[1]!).share}）`}</>}。{most_ && <>{PLANNED.test(one!) ? '超出' : '多'}最多的是<strong>{most_.name}</strong>，多 {text(Number((most_.values[1]! - most_.values[0]!).toFixed(6)))}。</>}</> : <>{each}。</>}
       {(pair || left > 0 || saved.whole) && <span className="short hint">{pair && each}{(left > 0 || saved.whole) && <>{pair && '，'}{saved.whole ? '還沒填齊的也算在內' : `只算都有填的 ${evenTotal.toLocaleString()} 筆${partly ? `（${partlyText}）` : ''}，另外 ${left.toLocaleString()} 筆還沒填齊`}</>}{(pair || left > 0 || saved.whole) && '。'}{(left > 0 || saved.whole) && !props.onSmall && !props.paper && <button className="link" onClick={() => set({ whole: saved.whole ? undefined : true })}>{saved.whole ? '只比都有填的' : '沒填齊的也算進去'}</button>}</span>}
-      {!saved.whole && mixed.length + short.length > 0 && <span className="short">{mixed.length > 0 && <><strong>{some(mixed)}還不能比</strong>，兩個數字不是同一筆的</>}{mixed.length > 0 && short.length > 0 && '；'}{short.length > 0 && `${some(short)}${short.length === 1 ? `還有 ${short[0]!.missing} 筆沒填` : '還有幾筆沒填'}`}。</span>}
+      {!saved.whole && [...mixed, ...short].slice(0, 3).map((s) => <GapLine key={s.key} table={table} query={query} fields={[measured!, ...others].map((f) => f.name)} picks={aim(s).picks} name={s.name} compared={!!s.even} />)}
+      {!saved.whole && mixed.length + short.length > 3 && <span className="short">另外還有 {mixed.length + short.length - 3} 組沒填齊。</span>}
     </p>
   )
   const versusFigures = () => (
@@ -724,6 +725,22 @@ function CopyTable({ box }: { box: React.RefObject<HTMLDivElement | null> }) {
 }
 
 /** 圖上某一塊的資料。 */
+/** 並排比時，哪一筆的哪一欄還沒填；只說「還沒填齊」的話，不知道要去找誰補。 */
+function GapLine({ table, query, fields, picks, name, compared }: { table: Table; query: LayoutProps['query']; fields: string[]; picks: ChartPick[]; name: string; /** 填齊的那幾筆有拿來比。 */ compared: boolean }) {
+  const api = useApi(), [gaps, setGaps] = useState<{ row: string; field: string }[] | null>(null)
+  const { match, filters } = query.config
+  const key = JSON.stringify(fields.map((field) => ({ match, filters, sorts: [], search: query.search, within: [...query.within ?? [], { field, op: 'empty' }], picks, limit: 3, offset: 0 })))
+  useEffect(() => {
+    const abort = new AbortController()
+    Promise.all((JSON.parse(key) as Parameters<typeof api.query>[1][]).map((q) => api.query(table.name, q, abort.signal)))
+      .then((pages) => setGaps(pages.flatMap((p, i) => p.rows.map((r) => ({ row: rowTitle(table.labelField, r), field: fields[i]! })))), () => {})
+    return () => abort.abort()
+  }, [api, table, key, query.version])
+  return (
+    <span className="short"><strong>「{name}」{compared ? '只比填齊的' : '還不能比'}</strong>{gaps?.length ? <>：{gaps.slice(0, 3).map((g) => `「${g.row}」沒填「${g.field}」`).join('，')}{gaps.length > 3 && '…'}</> : compared ? '，有的還沒填' : '，兩邊填的不是同一筆'}。</span>
+  )
+}
+
 function Picked({ table, by, fields, query, name, picks, onOpen, onClose }: LayoutProps & { name: string; picks: ChartPick[]; onClose: () => void }) {
   const [limit, setLimit] = useState(STEP)
   const { page, error } = useRows(table, query, query.within ?? [], limit, picks)
