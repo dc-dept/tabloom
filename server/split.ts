@@ -190,7 +190,7 @@ export async function suggestSplits(db: Db, cat: Catalog, only = cat.tables): Pr
     const best = findSplit(fields, rows)
     if (!best) continue
     const { rows: [most] } = await db.query<{ example: string; count: number }>(
-      `select min(btrim(${quote(best.by)}::text)) as example, count(*)::int as count from ${cat.ref(table)} where ${filled(cat.field(table, best.by))} group by ${keyOf(cat.field(table, best.by))} order by 2 desc, 1 limit 1`)
+      `select min(btrim(${quote(best.by)}::text) collate "C") as example, count(*)::int as count from ${cat.ref(table)} where ${filled(cat.field(table, best.by))} group by ${keyOf(cat.field(table, best.by))} order by 2 desc, 1 limit 1`)
     found.push({ table: table.name, ...best, ...most! })
   }
   return found
