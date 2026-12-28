@@ -54,7 +54,7 @@ export async function renameField(db: Db, cat: Catalog, table: Table, field: Fie
 }
 
 /** 統計這張表（或其中一個欄位）的地方。 */
-const rollupsOf = (cat: Catalog, table: Table, field?: Field) => cat.tables.flatMap((t) => t.fields.flatMap(({ name, rollup }) =>
+export const rollupsOf = (cat: Catalog, table: Table, field?: Field) => cat.tables.flatMap((t) => t.fields.flatMap(({ name, rollup }) =>
   (rollup?.table === table.name && (!field || rollup.link === field.name || rollup.total?.field === field.name) ? [{ table: t.name, name, options: rollup }] : [])))
 
 /** was 是要修改的欄位；沒有就新增。 */
@@ -76,7 +76,7 @@ export async function saveRollup(cat: Catalog, table: Table, was: Field | null, 
 }
 
 /** 從別張表帶出這個欄位的地方。 */
-const lookupsOf = (cat: Catalog, table: Table, field: Field) => cat.incomingLinks(table.name).flatMap(({ table: source, field: link }) =>
+export const lookupsOf = (cat: Catalog, table: Table, field: Field) => cat.incomingLinks(table.name).flatMap(({ table: source, field: link }) =>
   source.fields.filter((f) => f.lookup?.link === link.name && f.lookup.field === field.name).map((f) => ({ table: source, field: f })))
 
 async function forgetBorrowed(cat: Catalog, table: string, name: string) {

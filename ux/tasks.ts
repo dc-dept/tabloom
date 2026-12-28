@@ -36,7 +36,20 @@ async function tableWith(db: pg.Pool, texts: string[]) {
   }
   return null
 }
+/** 每筆都重抄設備資料的借用紀錄。 */
+const borrowing: Task['before'] = async (call) => {
+  const names = ['用途', '設備編號', '設備名稱', '存放地點', '保管人電話', '借用人', '借出日期']
+  await call('POST', '/tables', { name: '借用紀錄', fields: names.map((name) => ({ name, kind: name === '借出日期' ? 'date' : 'text' })) })
+  for (const row of [
+    ['開會', 'P-01', '投影機', '三樓倉庫', '分機 301', '小美', '2026-12-01'], ['拍照', 'C-02', '相機', '二樓櫃子', '分機 205', '阿德', '2026-12-02'],
+    ['教育訓練', 'P-01', '投影機', '三樓倉庫', '分機 301', '小林', '2026-12-05'], ['活動', 'C-02', '相機', '二樓櫃子', '分機 205', '小美', '2026-12-08'],
+    ['面試', 'P-01', '投影機', '四樓倉庫', '分機 301', '小陳', '2026-12-09'], ['盤點', 'S-03', '掃描器', '一樓櫃台', '分機 101', '小林', '2026-12-10'],
+    ['盤點收尾', 'S-03', '掃描器', '一樓櫃台', null, '阿德', '2026-12-11'],
+  ]) await call('POST', '/tables/借用紀錄/rows', { values: Object.fromEntries(names.map((n, i) => [n, row[i]])) })
+}
 const pgName = (s: string) => `"${s.replaceAll('"', '""')}"`
+const columnNames = async (db: pg.Pool, table: string) =>
+  (await db.query<{ name: string }>(`select column_name as name from information_schema.columns where table_schema = 'public' and table_name = $1`, [table])).rows.map((r) => r.name)
 const columnTypes = async (db: pg.Pool, table: string) =>
   (await db.query<{ type: string }>(`select data_type as type from information_schema.columns where table_schema = 'public' and table_name = $1`, [table])).rows.map((r) => r.type)
 
@@ -745,6 +758,29 @@ export const TASKS: Task[] = [
       const book = (room: string, s: string, e: string) => db.query(`insert into public."會議室預約" ("會議室", "開始時間", "結束時間") values ($1, $2, $3)`, [room, `2026-12-29 ${s}+08`, `2026-12-29 ${e}+08`]).then(() => true, () => false)
       return unless(!(await book('101', '09:30', '09:45')), '撞期還是可以登記') ?? unless(await book('102', '09:30', '09:45'), '不同會議室也被擋下') ?? unless(await book('101', '10:00', '11:00'), '前後緊接著也被擋下')
     },
+  },
+  {
+    id: '只改一個地方',
+    goal: '「借用紀錄」每借出一次，就要把設備放在哪裡、保管人的電話再抄一遍。投影機換過地方，抄的內容已經對不起來了。你希望每台設備的這些內容只記在一個地方，以後改一次，所有的借用紀錄都跟著對。請整理成這樣，再把投影機的存放地點改成「五樓機房」。借用紀錄一筆都不能少。',
+    limit: 8,
+    before: borrowing,
+    async check(db) {
+      const { rows: tables } = await db.query<{ name: string }>(`select c.relname as name from pg_constraint f join pg_class c on c.oid = f.confrelid where f.conrelid = 'public."借用紀錄"'::regclass and f.contype = 'f'`)
+      if (tables.length !== 1) return '借用紀錄沒有連到設備的表'
+      const { rows } = await db.query<{ row: Record<string, string> }>(`select to_jsonb(t) as row from public.${pgName(tables[0]!.name)} t`)
+      const projector = rows.filter((r) => Object.values(r.row).includes('投影機'))
+      if (rows.length !== 3 || projector.length !== 1) return '不是每台設備剛好一筆'
+      if (projector[0]!.row['存放地點'] !== '五樓機房') return '投影機的地點沒有改在設備那一筆'
+      return unless(!(await columnNames(db, '借用紀錄')).includes('存放地點'), '借用紀錄裡還留著另一份存放地點')
+        ?? unless((await one<{ n: string }>(db, 'select count(*) as n from public."借用紀錄"'))!.n === '7', '借用紀錄少了或多了')
+    },
+  },
+  {
+    id: '看懂怎麼連',
+    goal: '你剛接手這份資料，想先弄清楚這幾張表彼此有什麼關係，不必一張一張打開看。請在這個工具裡找到答案：「工作」連到哪一張表？一個「客戶」可以有好幾個「專案」，還是只能有一個？把兩個答案寫在 done 後面。不要改任何資料。',
+    as: 'view',
+    limit: 1,
+    check: async (_db, { answer }) => unless(answer.includes('專案') && /好幾|多/.test(answer), '答案不對'),
   },
   {
     id: '先試試看',

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useCards } from './phone.ts'
 import { canArrange, type Database, type Table } from '../../shared/types.ts'
 
-export type HelpAction = 'ask' | 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'users'
+export type HelpAction = 'ask' | 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'users' | 'relations'
 
 interface Guide {
   title: string
@@ -70,6 +70,12 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     !!table?.can.alter && {
       title: '多記一項內容', point: guide('add-field'),
       steps: [`按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，取個名稱、選好類型。`, '類型選「單選」，之後就用挑的，不會打錯；也可以自動計算，或從另一張表挑選。', `之後要改，${cards ? '先按下面的「改看表格」，再' : ''}按欄位的名稱，選「改名稱、類型或選項」。`],
+    },
+    !!table && {
+      title: '看表格怎麼連在一起', open: { action: 'relations', label: '打開關係圖' },
+      steps: ['按左邊的「表格之間的關係」，看每張表記了什麼、和誰連在一起。',
+        table.can.alter && '按「＋ 連起兩張表」，之後就能從另一張表挑選，不必重打。',
+        canCreate && table.can.alter && '同樣的內容一直重複時，按表格名稱旁的「⋯」，選「拆成另一張表」，以後只要改一次。'].filter(Boolean),
     },
     database.owner && {
       title: '讓同事一起用', open: { action: 'members', label: '邀請同事' },

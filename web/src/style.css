@@ -605,6 +605,44 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .show-fields { display: grid; gap: 6px; max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
 .show-fields legend { padding: 0 4px; }
 
+.relations { padding: 14px 18px 28px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+.relations > header { display: flex; align-items: center; gap: 12px; }
+.relations > header .icon { margin-left: auto; }
+.relations > * { flex: none; min-width: 0; }
+.tidy { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; }
+.tidy ul { display: grid; gap: 8px; }
+.tidy li { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.legend { display: flex; align-items: center; gap: 8px; }
+.legend svg { flex: none; }
+.diagram { overflow: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+.diagram > div { position: relative; }
+.diagram svg { position: absolute; inset: 0; }
+.edge path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.edge[data-on=true] path { stroke: var(--accent); stroke-width: 2.5; }
+.table-box { position: absolute; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.table-box[data-on=true] { border-color: var(--accent); }
+.table-box > button { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--accent-soft); color: var(--accent); font-weight: 600; text-align: left; }
+.table-box li { display: flex; align-items: center; gap: 6px; padding: 0 12px; }
+.table-box .kind { flex: none; }
+.table-box li[data-link=true] { color: var(--accent); }
+.table-box li[data-name=true] { font-weight: 600; }
+.links { display: grid; gap: 2px; }
+.links li { padding: 5px 8px; border-radius: 6px; }
+.links li:is(:hover, :focus) { background: var(--accent-soft); }
+.alone { display: flex; flex-wrap: wrap; gap: 8px; }
+.split-fields .toggle { align-items: flex-start; }
+.split-fields .hint { margin-left: 8px; }
+.split-notes { padding-left: 18px; list-style: disc; }
+.split-result { display: grid; gap: 8px; }
+.split-result .scroll { overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
+.split-result table { width: 100%; border-collapse: collapse; }
+.split-result :is(th, td) { padding: 5px 10px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.split-result tr:last-child td { border-bottom: 0; }
+.split-result th { background: var(--panel); font-weight: 600; }
+@media (max-width: 760px) {
+  .tidy li { display: grid; justify-items: start; }
+}
+
 /* 問問看 */
 .ask[hidden] { display: none; }
 .ask:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
