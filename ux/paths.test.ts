@@ -2174,6 +2174,9 @@ test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變�
     await page.getByRole('button', { name: '延後或提前幾天' }).click()
     const later = page.getByRole('button', { name: '「打包」延後一天' }), sooner = page.getByRole('button', { name: '「驗收」提前一天' })
     await later.click(); await later.click(); await sooner.click()
+    // 提前的那件直接打天數，方向不變。
+    await page.getByRole('button', { name: /「簽約」不變/ }).click(); await page.keyboard.type('12'); await page.getByText('延後 12 天').or(page.getByLabel('「簽約」延後幾天')).first().waitFor()
+    await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace'); await page.keyboard.press('Enter')
     await page.getByText('改成 01/06 到 01/10').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-many.png` })
     await page.getByRole('button', { name: '儲存這 2 件' }).click()
@@ -2265,6 +2268,30 @@ test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳�
     await page.getByRole('button', { name: '還有 2 筆沒有日期' }).waitFor()
     await wheel(2000); await search.waitFor({ state: 'hidden' })
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tuck2.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('看板上拖卡片時，剛被同事改過的不會蓋掉，再做一次才改', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機日曆：改期與排日期')!.before!(world.call, world.pool)
+  await world.call('POST', '/tables/裝修工作/views', { kind: 'kanban', name: '進度看板', config: { ...emptyConfig(), by: '進度' } })
+  const page = await world.open(browser)
+  const one = async () => (await world.pool.query(`select id::text, "進度" as s, "預計日期"::text as d from "裝修工作" where "工作" = '冷氣清洗'`)).rows[0]!
+  const { id } = await one()
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('裝修工作', { exact: true }).click()
+    await page.getByRole('button', { name: '進度看板', exact: true }).click()
+    const card = page.locator('.kanban .card', { hasText: '冷氣清洗' }), column = page.locator('section[aria-label="待驗收"]')
+    await card.waitFor()
+    await world.call('POST', '/tables/裝修工作/changes', { update: [{ id, values: { 進度: '完成' } }] })
+    await card.dragTo(column)
+    await page.getByText('還沒改。「冷氣清洗」剛被同事改過，畫面已經換成最新的').waitFor()
+    expect((await one()).s).toBe('完成')
+    await page.waitForTimeout(500)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-over.png` })
+    await card.dragTo(column)
+    await expect.poll(async () => (await one()).s).toBe('待驗收')
   } finally { await page.context().close(); await world.close() }
 })
 

@@ -328,7 +328,7 @@ export function Timeline(props: LayoutProps) {
     // 圖上不一定看得到改了什麼（例如負責人），所以說出來。
     const edited = Object.keys(values).flatMap((n) => table.fields.find((f) => f.name === n && f.name !== table.labelField) ?? []), one = edited.length === 1 && !/^links?$/.test(edited[0]!.kind) && display(edited[0]!, next)
     const what = one ? `的「${edited[0]!.name}」改成「${one}」` : edited.length && edited.length < 4 ? `的${edited.map((f) => `「${f.name}」`).join('、')}改好` : '改好'
-    return onEdit!(table, { update: [{ id: row.id!, values }, ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, next)}」${what}${alsoSaid(extra)}`)
+    return onEdit!(table, { update: [{ id: row.id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, (self?.row ?? row).values[n] ?? null])) }, ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, next)}」${what}${alsoSaid(extra)}`)
   }
   /** 在空白處拖出一條，就是一件新的事。 */
   const startDraw = (e: React.PointerEvent, l?: Lane) => {
@@ -540,7 +540,7 @@ export function Timeline(props: LayoutProps) {
         {page && !bars.length && <p className="hint">還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</p>}
         {said && <p className="notice warn" role="status">{said}</p>}
         {canMove && !phone && !props.paper && bars.length > 0 && <p className="hint time-how">{canMove && !phone && (canStretch ? '拖曳橫條改日期，拉兩端改長短；點一下改名稱、負責人與進度。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</p>}
-        {phone && table.can.update && !!onEdit && bars.length > 0 && <p className="hint">{canMove ? '按住橫條左右拖改日期；點一下改其他的' : '點一件就能改日期、負責人與進度'}{wait && !wait.readonly && '，也能選它要等哪幾件做完'}。</p>}
+        {phone && table.can.update && !!onEdit && bars.length > 0 && <p className="hint">{canMove ? '按住橫條左右拖改日期；點一下改其他的' : '點一件就能改日期、負責人與進度'}{wait && !wait.readonly && '，也能選它要等哪幾件做完'}。{!wait && markings.some((m) => m.name === '先後' && !m.blocked) && <button className="link" onClick={() => setMarking(true)}>標出先後順序</button>}</p>}
         {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />灰線是原定的日期。和原定計畫比：{compared}。</p>}
         {clashes.length > 0 && (
           <div className="notice warn clashes" role="status">
@@ -676,12 +676,12 @@ export function Timeline(props: LayoutProps) {
 
 /** 手機上一次改好幾件：每一件按「提前」「延後」，按一下是一天，最後一起存。 */
 function ShiftMany({ bars, title, onClose, onOne, onSave }: { bars: Bar[]; title: (b: Bar) => string; onClose: () => void; /** 改成一件一件打天數。 */ onOne: () => void; /** 沒有改成時回傳原因。 */ onSave: (list: { b: Bar; days: number }[]) => Promise<string> }) {
-  const [moves, setMoves] = useState<Record<string, number>>({}), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [moves, setMoves] = useState<Record<string, number>>({}), [typing, setTyping] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const list = bars.flatMap((b) => { const days = moves[b.row.id!]; return days ? [{ b, days }] : [] })
   return (
     <Dialog title="延後或提前幾天" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onSave(list).then((text) => { setBusy(false); setError(text); if (!text) onClose() }) }}>
-        <p className="hint">按一下是一天，可以改好幾件再一起存。<button type="button" className="link" onClick={onOne}>要打天數，或後面的一起動</button></p>
+        <p className="hint">按一下是一天，中間的字按了可以直接打天數。改好幾件再一起存。<button type="button" className="link" onClick={onOne}>只改一件，後面的一起動</button></p>
         <ul className="shift-many">{bars.map((b) => {
           const id = b.row.id!, days = moves[id] ?? 0, by = (n: number) => setMoves({ ...moves, [id]: days + n })
           return (
@@ -689,7 +689,11 @@ function ShiftMany({ bars, title, onClose, onOne, onSave }: { bars: Bar[]; title
               <strong className="ellipsis">{title(b)}</strong>
               <span className="when">{days !== 0 && '改成 '}{spanText(b, days).replace(/\d{4}\//g, '')}</span>
               <button type="button" aria-label={`「${title(b)}」提前一天`} onClick={() => by(-1)}>提前</button>
-              <output>{days ? `${days > 0 ? '延後' : '提前'} ${Math.abs(days)} 天` : '不變'}</output>
+              {typing === id
+                ? <input autoFocus inputMode="numeric" aria-label={`「${title(b)}」${days < 0 ? '提前' : '延後'}幾天`} value={days ? Math.abs(days) : ''} onBlur={() => setTyping('')}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setTyping('') } }}
+                  onChange={(e) => { const n = Number(e.target.value.replace(/\D/g, '').slice(0, 4)); setMoves({ ...moves, [id]: days < 0 ? -n : n }) }} />
+                : <button type="button" className="count" title="按一下直接打天數" aria-label={`「${title(b)}」${days ? `${days > 0 ? '延後' : '提前'} ${Math.abs(days)} 天` : '不變'}，按一下直接打天數`} onClick={() => setTyping(id)}>{days ? `${days > 0 ? '延後' : '提前'} ${Math.abs(days)} 天` : '不變'}</button>}
               <button type="button" aria-label={`「${title(b)}」延後一天`} onClick={() => by(1)}>延後</button>
             </li>
           )
