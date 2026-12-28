@@ -2248,6 +2248,30 @@ test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('看板上拖卡片時，剛被同事改過的不會蓋掉，再做一次才改', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機日曆：改期與排日期')!.before!(world.call, world.pool)
+  await world.call('POST', '/tables/裝修工作/views', { kind: 'kanban', name: '進度看板', config: { ...emptyConfig(), by: '進度' } })
+  const page = await world.open(browser)
+  const one = async () => (await world.pool.query(`select id::text, "進度" as s, "預計日期"::text as d from "裝修工作" where "工作" = '冷氣清洗'`)).rows[0]!
+  const { id } = await one()
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('裝修工作', { exact: true }).click()
+    await page.getByRole('button', { name: '進度看板', exact: true }).click()
+    const card = page.locator('.kanban .card', { hasText: '冷氣清洗' }), column = page.locator('section[aria-label="待驗收"]')
+    await card.waitFor()
+    await world.call('POST', '/tables/裝修工作/changes', { update: [{ id, values: { 進度: '完成' } }] })
+    await card.dragTo(column)
+    await page.getByText('還沒改。「冷氣清洗」剛被同事改過，畫面已經換成最新的').waitFor()
+    expect((await one()).s).toBe('完成')
+    await page.waitForTimeout(500)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-over.png` })
+    await card.dragTo(column)
+    await expect.poll(async () => (await one()).s).toBe('待驗收')
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機上內容只多出一點點時也捲得下去，不會彈回最上面', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機甘特圖：一次改好幾件')!.before!(world.call, world.pool)

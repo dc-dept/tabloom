@@ -328,7 +328,7 @@ export function Timeline(props: LayoutProps) {
     // 圖上不一定看得到改了什麼（例如負責人），所以說出來。
     const edited = Object.keys(values).flatMap((n) => table.fields.find((f) => f.name === n && f.name !== table.labelField) ?? []), one = edited.length === 1 && !/^links?$/.test(edited[0]!.kind) && display(edited[0]!, next)
     const what = one ? `的「${edited[0]!.name}」改成「${one}」` : edited.length && edited.length < 4 ? `的${edited.map((f) => `「${f.name}」`).join('、')}改好` : '改好'
-    return onEdit!(table, { update: [{ id: row.id!, values }, ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, next)}」${what}${alsoSaid(extra)}`)
+    return onEdit!(table, { update: [{ id: row.id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, (self?.row ?? row).values[n] ?? null])) }, ...extraMoves(extra)] }, `已把「${rowTitle(table.labelField, next)}」${what}${alsoSaid(extra)}`)
   }
   /** 在空白處拖出一條，就是一件新的事。 */
   const startDraw = (e: React.PointerEvent, l?: Lane) => {
