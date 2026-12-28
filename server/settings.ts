@@ -100,6 +100,17 @@ export async function ensureSettings(db: Db) {
       access text not null check (access in ('view', 'edit'))
     );
     create index if not exists accounts_database on tabloom.accounts (database_id);
+    -- 給 AI 助理或其他系統的金鑰，只存雜湊。看得到哪些表格由 username 這個角色的權限決定。
+    create table if not exists tabloom.keys (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      name text not null,
+      token_hash bytea not null unique,
+      username text not null,
+      password_encrypted bytea not null,
+      used_at timestamptz
+    );
+    create index if not exists keys_database on tabloom.keys (database_id);
     -- 每位同事看得到哪些資料；實際的限制是使用者資料庫裡的資料列權限。
     create table if not exists tabloom.limits (
       database_id bigint not null,

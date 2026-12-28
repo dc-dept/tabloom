@@ -11,6 +11,8 @@ export type EditableKind = Exclude<FieldKind, 'other'>
 
 export interface Field {
   name: string
+  /** 建立表格的人寫的說明。 */
+  note?: string
   kind: FieldKind
   /** PostgreSQL 的實際型別，例如 numeric 或 character varying(20)。 */
   pgType: string
@@ -184,6 +186,8 @@ export interface RowLimit extends Condition {
 
 export interface Table {
   name: string
+  /** 這張表記了什麼。 */
+  note?: string
   /** 管理者替目前這個人設定的範圍；沒有就是全部看得到。 */
   limit?: RowLimit
   /** 單一欄位的主鍵；沒有的話整張表唯讀。 */
@@ -249,6 +253,9 @@ export interface Member {
 export interface AppAccount { id: string; name: string; username: string; access: Exclude<Access, 'create'> }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
+
+/** 給 AI 助理或其他系統查詢用的金鑰，只能讀選好的表格。usedAt 是最近一次使用。 */
+export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null }
 
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }

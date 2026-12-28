@@ -1,6 +1,7 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
 import type pg from 'pg'
 import type { Access } from '../shared/types.ts'
+import type { Catalog } from './catalog.ts'
 import { quote, transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { dropLimits, PRIVILEGES } from './limits.ts'
@@ -23,17 +24,68 @@ export async function myRole(pool: pg.Pool) {
 }
 
 export async function createRole(pool: pg.Pool, schema: string, owner: string, access: Access) {
+  return transaction(pool, async (tx) => {
+    const credentials = await addRole(tx, owner)
+    return { ...credentials, unshared: await grant(tx, schema, credentials.username, access) }
+  })
+}
+
+async function addRole(tx: Db, owner: string) {
   const label = owner.split('@')[0]!.replace(/[^a-z0-9]+/g, '_').slice(0, 30)
   const username = `tabloom_${label}_${randomBytes(4).toString('hex')}`
   const password = randomBytes(24).toString('hex')
-  const unshared = await transaction(pool, async (tx) => {
-    await tx.query(`create role ${quote(username)} login password '${scramVerifier(password)}'`).catch((e) => {
-      if (e.code === '42501') throw new UserError('你的資料庫帳號不能替別人建立帳號。請資料庫管理者開放 CREATEROLE，或讓對方使用自己的帳號。', 403)
-      throw e
-    })
-    return grant(tx, schema, username, access)
+  await tx.query(`create role ${quote(username)} login password '${scramVerifier(password)}'`).catch((e) => {
+    if (e.code === '42501') throw new UserError('你的資料庫帳號不能替別人建立帳號。請資料庫管理者開放 CREATEROLE，或讓對方使用自己的帳號。', 403)
+    throw e
   })
-  return { username, password, unshared }
+  return { username, password }
+}
+
+/** 給金鑰用的角色：只能讀選好的表格，之後新增的表格也看不到。 */
+export const createReader = (pool: pg.Pool, cat: Catalog, tables: string[]) => transaction(pool, async (tx) => {
+  const credentials = await addRole(tx, 'key')
+  const to = quote(credentials.username)
+  const { rows: [d] } = await tx.query<{ name: string }>('select current_database() as name')
+  await tx.query(`grant connect on database ${quote(d!.name)} to ${to}; grant usage on schema ${quote(cat.schema)} to ${to}`)
+  await setReadable(tx, cat, credentials.username, tables)
+  return credentials
+})
+
+/** 換成只能讀這幾張表。 */
+export async function setReadable(tx: Db, cat: Catalog, role: string, tables: string[]) {
+  const wanted = new Set(tables.map((name) => cat.table(name).name))
+  const to = quote(role)
+  for (const t of cat.tables) await tx.query(`revoke all on ${cat.ref(t)} from ${to}; ${wanted.has(t.name) ? `grant select on ${cat.ref(t)} to ${to}` : ''}`)
+  for (const { via, source, target } of pairings(cat)) {
+    await tx.query(`revoke all on ${cat.ref(via)} from ${to}; ${wanted.has(source) && wanted.has(target) ? `grant select on ${cat.ref(via)} to ${to}` : ''}`)
+  }
+  // 沒有資格分享時，PostgreSQL 只會警告；別的帳號或 PUBLIC 給的權限也收不回來。要以實際的結果為準。
+  const readable = new Set(await readableBy(tx, cat, role))
+  const missing = [...wanted].filter((n) => !readable.has(n))
+  if (missing.length) throw new UserError(`你的資料庫帳號不能分享「${missing.join('」、「')}」。請資料庫管理者開放。`, 403)
+  const open = [...readable].filter((n) => !wanted.has(n))
+  if (open.length) throw new UserError(`資料庫另外開放了讀取「${open.join('」、「')}」的權限，沒辦法只給選好的表格。請資料庫管理者調整。`, 409)
+}
+
+const pairings = (cat: Catalog) => cat.tables.flatMap((t) => t.fields.flatMap((f) => (f.via ? [{ via: f.via.table, source: t.name, target: f.linkTable! }] : [])))
+
+/** 這個角色讀得到哪些表格。 */
+export async function readableBy(db: Db, cat: Catalog, role: string) {
+  const { rows } = await db.query<{ name: string }>(
+    `select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = $1 and c.relname = any($2) and has_any_column_privilege($3::name, c.oid, 'select') order by c.relname`,
+    [cat.schema, cat.tables.map((t) => t.name), role])
+  return rows.map((r) => r.name)
+}
+
+/** 新的配對表格：兩邊都讀得到的金鑰才讀得到配對。 */
+export async function sharePairing(db: Db, cat: Catalog, via: string, source: string, target: string) {
+  const roles = await cat.meta.keyRoles()
+  if (!roles.length) return
+  const { rows } = await db.query<{ name: string }>(
+    `select rolname as name from pg_roles where rolname = any($1) and has_table_privilege(oid, $2::regclass, 'select') and has_table_privilege(oid, $3::regclass, 'select')`,
+    [roles, cat.ref(source), cat.ref(target)])
+  for (const { name } of rows) await db.query(`grant select on ${cat.ref(via)} to ${quote(name)}`)
 }
 
 /** 換一個新密碼，舊的馬上失效；已經連著的連線也一併中斷。 */

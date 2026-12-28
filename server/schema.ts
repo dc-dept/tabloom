@@ -1,10 +1,11 @@
-import type pg from 'pg'
+import pg from 'pg'
 import { canLookUp, CONVERTIBLE, isBorrowed, rollupOps, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
 import { checkUnlimited, limitPairing, renameLimitValues } from './limits.ts'
+import { sharePairing } from './roles.ts'
 import { columnNames } from './trash.ts'
 
 const PG_TYPE: Record<Exclude<EditableKind, 'link' | 'links'>, string> = {
@@ -33,6 +34,22 @@ function checkOptions(raw: string[]) {
 /** 帶出來與統計的欄位只存在設定資料庫，PostgreSQL 不會檢查能不能改。 */
 function checkCanAlter(table: Table) {
   if (!table.can.alter) throw new UserError('只有建立這張表的人可以調整欄位。', 403)
+}
+
+/** 說明存成 PostgreSQL 的註解，直接連線的工具也讀得到。via 是存放配對的表格；field 是 null 時是整張表的說明。 */
+export async function setNote(db: Db, cat: Catalog, table: string, field: Pick<Field, 'name' | 'via'> | null, note: string) {
+  const at = !field ? `table ${cat.ref(table)}` : field.via ? `table ${cat.ref(field.via.table)}` : `column ${cat.ref(table)}.${quote(field.name)}`
+  await db.query(`comment on ${at} is ${note.trim() ? pg.escapeLiteral(note.trim()) : 'null'}`)
+}
+
+export async function saveNotes(db: Db, cat: Catalog, table: Table, notes: { table?: string; fields?: Record<string, string> }) {
+  checkCanAlter(table)
+  if (notes.table !== undefined) await setNote(db, cat, table.name, null, notes.table)
+  for (const [name, note] of Object.entries(notes.fields ?? {})) {
+    const field = cat.field(table, name)
+    if (isBorrowed(field)) throw new UserError(`「${name}」的內容來自別張表，說明請寫在那張表。`)
+    await setNote(db, cat, table.name, field, note)
+  }
 }
 
 /** 帶出來的欄位不在資料庫裡，所以同名時 PostgreSQL 不會擋。 */
@@ -160,6 +177,7 @@ async function addLinks(db: Db, cat: Catalog, table: Table, name: string, target
   // 已經有同事只看得到部分資料時，配對也要跟著限制。
   const limited = [...await cat.meta.limits(table.name), ...await cat.meta.limits(target.name)]
   for (const member of limited) await limitPairing(db, cat, { table: via, from, to }, table, target, member)
+  await sharePairing(db, cat, via, table.name, target.name)
   return via
 }
 
@@ -175,6 +193,7 @@ async function linkToMany(db: Db, cat: Catalog, table: Table, field: Field) {
   // 記下原本那一欄的編號，之前刪除的資料與修改紀錄才接得回來。
   const was = [...await columnNames(db, ref)].find(([, name]) => name === field.name)![0]
   const via = await addLinks(db, cat, table, field.name, cat.table(field.linkTable!), was)
+  if (field.note) await setNote(db, cat, via, null, field.note)
   await db.query(`insert into ${cat.ref(via)} select ${quote(table.primaryKey!)}, ${quote(field.name)} from ${ref} where ${quote(field.name)} is not null`)
   await db.query(`alter table ${ref} drop column ${quote(field.name)}`)
   // 對方有好幾筆時，帶出來的內容不知道是哪一筆的。

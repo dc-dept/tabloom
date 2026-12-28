@@ -5,7 +5,7 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
 import { checkUnlimited } from './limits.ts'
-import { lookupsOf, rollupsOf } from './schema.ts'
+import { lookupsOf, rollupsOf, setNote } from './schema.ts'
 
 // 原本用打字的欄位（例如客戶名稱），改成從已經有的表裡挑。用名稱對應，不分大小寫，也不看前後的空白。
 
@@ -104,6 +104,7 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
     ${required ? `, alter column ${quote(field.name)} set not null` : ''}`)
   await tx.query(`create index on ${ref} (${quote(field.name)})`)
   await cat.meta.saveField(table.name, field.name, 'link')
+  if (field.note) await setNote(tx, cat, table.name, field, field.note)
   // 用對方的名稱比對，所以「是」「包含」這些條件照樣能用；其他的移除。
   await cat.meta.keepLinkFilters(table.name, field.name)
   if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
