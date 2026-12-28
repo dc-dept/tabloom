@@ -2,6 +2,7 @@ import pg from 'pg'
 import { normalizeCell } from '../shared/csv.ts'
 import type { ConvertPreview, EditableKind } from '../shared/types.ts'
 import { dayComesFirst, readDate, readNumber, yearLast } from '../shared/values.ts'
+import { addYears } from '../shared/years.ts'
 import type { Db } from './db.ts'
 
 /** 資料庫自己就看得懂、不會看錯的寫法；其他的用匯入的規則讀。 */
@@ -29,9 +30,12 @@ export async function readTexts(db: Db, ref: string, text: string, to: EditableK
     : `select case when $2 <> 'text[]' and not pg_input_is_valid(${text}, $2) then ${text} end as v, count(*) as n from ${ref} where coalesce(${text}, '') <> '' and $1::text is null group by 1 order by 2 desc, 1`, [plain ?? null, type])
   const others = rows.flatMap((r) => (r.v === null ? [] : [{ v: r.v, n: Number(r.n) }]))
   const dayFirst = dayComesFirst(others.map((o) => o.v)) === true
+  // 只寫「3/5」的補上年份，轉換前的說明會列出讀成哪一天。
+  const short = to === 'date' || to === 'datetime' ? others.filter((o) => addYears([o.v])) : []
+  const dated = addYears(short.map((o) => o.v)), years = new Map(short.map((o, i) => [o.v, dated?.cells[i] ?? o.v]))
   const read = others.map(({ v, n }) => {
     const date = to === 'date' || to === 'datetime'
-    const value = plain ? date && dayFirst && yearLast(v) ? readDate(v, { sure: true, dayFirst }) : normalizeCell(v, to) : v
+    const value = plain ? date && dayFirst && yearLast(v) ? readDate(v, { sure: true, dayFirst }) : normalizeCell(years.get(v) ?? v, to) : v
     return { v, n, value, fits: plain !== undefined && (value === null || new RegExp(plain).test(value)) }
   })
   // 2 月 30 日這種看起來對、其實沒有的，由資料庫決定。
