@@ -700,6 +700,22 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '和去年比',
+    goal: '主管問：今年每個月的維修費和去年同一個月比，是多還是少？請把「維修紀錄」的「每月費用」這張圖改成看得出兩年的差別，存好讓大家之後都能看。最後回答：今年到現在比去年同期多花或少花多少？',
+    limit: 5,
+    async before(call) {
+      await addRepairs(call)
+      const rows = Array.from({ length: 24 }, (_, i) => [`去年維修 ${i + 1}`, ['實驗室', '倉庫'][i % 2]!, '已完成', String(9000 + ((i * 2210) % 14000)), `2025-${String(1 + i % 12).padStart(2, '0')}-${String(3 + i).padStart(2, '0')}`])
+      for (const [項目, 地點, 狀態, 費用, 報修日] of rows) await call('POST', '/tables/維修紀錄/rows', { values: { 項目, 地點, 狀態, 費用, 報修日 } })
+      await call('POST', '/tables/維修紀錄/views', { kind: 'chart', name: '每月費用', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '報修日', chart: { shape: 'column', every: 'month', total: { op: 'sum', field: '費用' } } } })
+    },
+    async check(db, { answer }) {
+      const v = await one<{ config: ViewConfig }>(db, `select config from tabloom.views where kind = 'chart' and table_name = '維修紀錄' and (config -> 'chart' ->> 'years')::boolean`)
+      const { rows: [r] } = await db.query<{ n: string }>(`select abs(sum(case when "報修日" >= '2026-01-01' then "費用" else -"費用" end))::text as n from public."維修紀錄"`)
+      return unless(v, '沒有存成和去年比的圖') ?? unless(answer.replaceAll(/[^0-9]/g, '').includes(r!.n), `應該差 ${r!.n}`)
+    },
+  },
+  {
     id: '每月各地點花費',
     goal: '主管要一張表：每個月、每個地點各花了多少維修「費用」，還要有合計，就像 Excel 的樞紐分析表。用「維修紀錄」做出來，存好讓大家之後都能看，最後回答：8 月的「倉庫」花了多少？',
     limit: 7,

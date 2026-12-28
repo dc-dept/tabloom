@@ -190,7 +190,7 @@ function ChartTile({ span, day, title, table, view, tables, onVisit, home }: { s
   const by = table.fields.find((f) => f.name === config.by)
   const open = () => onVisit(table.name, view.id)
   // 每個月一格的圖只看一個月就剩一格，看不出變化，所以照樣畫全部。
-  const each = { day: 0, week: 0, month: 1, year: 12 }[config.chart?.every ?? 'month'], trend = !!span && !!by && (by.kind === 'date' || by.kind === 'datetime') && each >= span.months
+  const each = { day: 0, week: 0, month: 1, year: 12 }[config.chart?.every ?? 'month'], trend = !!span && !!by && (by.kind === 'date' || by.kind === 'datetime') && (each >= span.months || !!config.chart?.years)
   const within = useMemo(() => (span && day && !trend ? inside(day, span) : undefined), [span?.from, span?.to, day, trend])
   return (
     <>

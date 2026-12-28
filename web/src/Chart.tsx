@@ -92,6 +92,24 @@ function arrange(data: ChartData, by: Field, split: Field | undefined, { shape, 
   const all = everyKey(dates[0]!.key!, dates.at(-1)!.key!, every)
   return { series, slots: all.length ? [...all.map((key) => dates.find((s) => s.key === key) ?? slot({ key, label: null })), ...slots.filter((s) => s.key === null)] : slots }
 }
+
+/** 把每月一格的結果折成 1 到 12 月，今年和去年並排；資料範圍以外的月份留空，不當成 0。 */
+function foldYears(slots: Slot[], by: Field): { series: Series[]; slots: Slot[]; same: { now: number; old: number; months: string; /** 這個月還沒過完，比起來會偏少。 */ early: string } | null } {
+  const dated = slots.filter((s) => s.key !== null), has = (y: string) => dated.some((s) => s.key!.startsWith(y))
+  const now = String(new Date().getFullYear()), year = has(now) ? now : dated.at(-1)?.key!.slice(0, 4) ?? now, last = String(Number(year) - 1)
+  const at = (y: string, m: string) => dated.find((s) => s.key!.startsWith(`${y}-${m}`))
+  const rows = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map((m): Slot => {
+    const [old, cur] = [at(last, m), at(year, m)]
+    return { name: `${Number(m)} 月`, key: m, values: [old?.total ?? null, cur?.total ?? null], total: cur?.total ?? null, counts: (old?.counts ?? 0) + (cur?.counts ?? 0) }
+  })
+  // 今年還沒過完，只拿兩年都有的月份來比。
+  const both = rows.filter((r) => r.values[0] !== null && r.values[1] !== null), sum = (i: number) => add(both.map((r) => r.values[i]!))
+  const today = new Date(), month = both.at(-1)?.name, early = year === now && month === `${today.getMonth() + 1} 月` && new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getDate() !== 1 ? `${month}還沒過完。` : ''
+  return {
+    series: [{ name: everyText(`${last}-01-01`, 'year', by), key: last, hue: -1 }, { name: everyText(`${year}-01-01`, 'year', by), key: year, hue: 2 }], slots: rows,
+    same: both.length ? { old: sum(0), now: sum(1), months: both.length === 1 ? both[0]!.name : `${both[0]!.key!.replace(/^0/, '')} 到 ${both.at(-1)!.name}`, early } : null,
+  }
+}
 const hueOf = (f: Field, key: string | null, n: number) => (key === null ? undefined : f.options && f.kind !== 'person' && optionHue(f, key) !== 'none' ? Number(optionHue(f, key)) : n)
 
 /** 依一個欄位分類，畫出每一類有幾筆或合計多少。按一下圖上的某一塊，就列出那些資料。 */
@@ -106,6 +124,8 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   // 平均、最小與最大不能一段一段疊起來。
   const stackable = !saved.total || saved.total.op === 'sum'
   const chart: ChartConfig = { shape: saved.shape, total: saved.total, ...(split && (stackable && saved.shape !== 'pie' || saved.shape === 'table') && { split: split.name }), ...(dated && { every }) }
+  // 分段和去年比一次只能看一種，否則一格會有太多條。
+  const canYears = dated && every === 'month' && !chart.split && (saved.shape === 'column' || saved.shape === 'line'), years = canYears && !!saved.years
   /** 交叉表橫的可以列什麼，類別少的排前面。 */
   const crossable = table.fields.filter((f) => f !== by && ['select', 'person', 'link', 'checkbox'].includes(f.kind))
   const set = (patch: Partial<ChartConfig>) => onConfig({ chart: { ...saved, ...patch } })
@@ -116,7 +136,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const [wantNumbers, setNumbers] = useState<boolean | null>(null)
   const [picked, setPicked] = useState<{ name: string; picks: ChartPick[] } | null>(null)
   // 交叉表本身就是數字。
-  const numbers = chart.shape !== 'table' && (props.paper || (wantNumbers ?? !!chart.split))
+  const numbers = chart.shape !== 'table' && (props.paper || (wantNumbers ?? (!!chart.split || years)))
   const { match, filters } = query.config
   const { shape: _, flip: __, ...asked } = chart
   const key = JSON.stringify({ condition: { match, filters, within: query.within }, search: query.search, by: by.name, chart: asked })
@@ -133,29 +153,41 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
 
   const measured = saved.total && table.fields.find((f) => f.name === saved.total!.field)
   const text = (n: number | null) => (n === null ? '－' : measured ? numberText(String(Number(n.toFixed(6))), noStars(measured.look)) : `${groupDigits(String(n))} 筆`)
+  const gap = ([a, b]: (number | null)[]) => (a == null || b == null ? '－' : `${b > a ? '+' : ''}${text(Number((b - a).toFixed(6)))}`)
   const cross = chart.shape === 'table'
-  const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的「${measured.name}」${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，${cross ? `${saved.flip ? '直' : '橫'}的是每個` : '依'}「${chart.split}」${cross ? '' : '分段'}` : ''}`
+  const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的「${measured.name}」${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，${cross ? `${saved.flip ? '直' : '橫'}的是每個` : '依'}「${chart.split}」${cross ? '' : '分段'}` : years ? '，和去年同月比' : ''}`
   // 資料還沒回來之前，不要用新的設定畫舊的資料。
   const current = data?.key === key ? data.data : null
-  const { series, slots } = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
+  const plain = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
+  const folded = years && current ? foldYears(plain.slots, by) : null
+  const { series, slots } = folded ?? plain
   // 交出去的圖要看得出是哪段時間。
-  const spans = dated ? slots.filter((s) => s.key !== null) : []
+  const spans = dated && !years ? slots.filter((s) => s.key !== null) : []
   const range = spans.length > 1 ? `（${spans[0]!.name} 到 ${spans.at(-1)!.name}）` : ''
   const shown = all || chart.shape !== 'bar' ? slots : slots.slice(0, props.onSmall ? 8 : FIRST)
   const pick = (slot: Slot, s?: Series) => {
     if (props.onSmall) return props.onSmall()
     if (s && s.key === undefined) return
+    if (years) {
+      const year = s ?? series[1]!
+      return setPicked({ name: `${year.name} ${slot.name}`, picks: [{ field: by.name, every, key: `${year.key}-${slot.key}-01` }] })
+    }
     setPicked({ name: [slot.name, s?.name].filter(Boolean).join('、'), picks: [{ field: by.name, ...(dated && { every }), key: slot.key }, ...(s ? [{ field: chart.split!, key: s.key! }] : [])] })
   }
-  const plot = { series, slots: shown, text, onPick: pick, picked: picked?.picks[0]?.key, hasPick: !!picked }
+  const plot = { series, slots: shown, text, onPick: pick, picked: years ? picked?.picks[0]?.key?.slice(5, 7) : picked?.picks[0]?.key, side: years, hasPick: !!picked }
   const box = useRef<HTMLDivElement>(null)
 
   const drawing = current && (cross ? <Cross {...plot} by={by.name} split={chart.split} flip={saved.flip} adds={stackable} part={picked?.picks[1]} measure={measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'} /> : chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />)
   const legend = !cross && series.length > 1 && <div className="legend" aria-label="顏色的意思">{series.map((s) => <span key={s.name}><span className="dot" data-hue={s.hue} /> {s.name}</span>)}</div>
+  const diff = folded?.same && stackable ? Number((folded.same.now - folded.same.old).toFixed(2)) : null
+  const compared = folded && (folded.same === null ? <p className="hint">還沒有前一年同月的資料可以比。</p> : diff !== null && (
+    <p className="compared">{folded.same.months}合計 <strong>{text(folded.same.now)}</strong>，{diff === 0 ? '和前一年同期一樣' : <>比前一年同期{diff > 0 ? '多' : '少'} <strong>{text(Math.abs(diff))}</strong>{folded.same.old > 0 && `（${diff > 0 ? '+' : '-'}${Math.round(Math.abs(diff) / folded.same.old * 100)}%）`}</>}。{folded.same.early && <span className="hint">{folded.same.early}</span>}</p>
+  ))
   if (props.onSmall) {
     return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <p className="hint">沒有符合的資料。</p> : (
       <div className="chart">
         <p className="hint">{title}{range}</p>
+        {compared}
         {legend}
         {drawing}
         {slots.length > shown.length && <p className="hint">只畫前 {shown.length} 組，打開看全部。</p>}
@@ -181,6 +213,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
               </select>
             </label>
           )}
+          {canYears && <label className="toggle"><input type="checkbox" checked={years} onChange={(e) => set({ years: e.target.checked || undefined })} />和去年同月比</label>}
           {cross && chart.split && <button onClick={() => set({ flip: !saved.flip || undefined })}>直的橫的對調</button>}
         </div>
         {error && <p className="error" role="alert">{error}</p>}
@@ -188,6 +221,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
           <>
             <div className="chart" ref={box}>
               <h2>{title}</h2>
+              {compared}
               {legend}
               {drawing}
             </div>
@@ -201,9 +235,9 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
             </div>
             {numbers && !cross && (
               <table className="numbers">
-                <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
-                <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{text(s.total)}</td></tr>)}</tbody>
-                {stackable && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
+                <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{years ? '多或少' : measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
+                <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{years ? gap(s.values) : text(s.total)}</td></tr>)}</tbody>
+                {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
               </table>
             )}
           </>
@@ -233,6 +267,8 @@ interface PlotProps {
   series: Series[]; slots: Slot[]; text: (n: number | null) => string
   onPick: (slot: Slot, series?: Series) => void
   picked: string | null | undefined; hasPick: boolean
+  /** 每一段各自從 0 畫起、並排，不疊起來，也不能加總。 */
+  side?: boolean
 }
 
 function useWidth() {
@@ -247,11 +283,11 @@ function useWidth() {
 }
 
 /** 每一塊的互動：滑過去看數字，點一下或按 Enter 看資料。 */
-function useTip({ series, text, onPick, picked, hasPick }: PlotProps) {
+function useTip({ series, text, onPick, picked, hasPick, side }: PlotProps) {
   const [tip, setTip] = useState<{ slot: Slot; x: number; y: number } | null>(null)
   const handle = (slot: Slot, x: number, y: number) => ({
     role: 'button', tabIndex: 0, 'data-picked': hasPick && picked === slot.key,
-    'aria-label': `${slot.name}：${text(slot.total)}${series.length > 1 ? `（${series.map((s, i) => `${s.name} ${text(slot.values[i]!)}`).join('，')}）` : ''}`,
+    'aria-label': side ? `${slot.name}：${series.map((s, i) => `${s.name} ${text(slot.values[i]!)}`).join('，')}` : `${slot.name}：${text(slot.total)}${series.length > 1 ? `（${series.map((s, i) => `${s.name} ${text(slot.values[i]!)}`).join('，')}）` : ''}`,
     onPointerEnter: () => setTip({ slot, x, y }), onPointerLeave: () => setTip(null),
     onFocus: () => setTip({ slot, x, y }), onBlur: () => setTip(null),
     onClick: (e: React.MouseEvent) => {
@@ -264,7 +300,7 @@ function useTip({ series, text, onPick, picked, hasPick }: PlotProps) {
     <div className="chart-tip" style={{ left: Math.max(0, Math.min(tip.x + 12, width - 220)), top: tip.y }}>
       <strong>{tip.slot.name}</strong>
       {series.length > 1 && series.map((s, i) => (tip.slot.values[i] ? <div key={s.name}><span className="dot" data-hue={s.hue} />{s.name}<b>{text(tip.slot.values[i]!)}</b></div> : null))}
-      <div>{series.length > 1 && '合計'}<b>{text(tip.slot.total)}</b></div>
+      {!side && <div>{series.length > 1 && '合計'}<b>{text(tip.slot.total)}</b></div>}
     </div>
   )
   return { handle, bubble }
@@ -335,12 +371,12 @@ function Bars(props: PlotProps) {
 
 /** 直條與折線共用同一組座標。 */
 function Upright(props: PlotProps & { line: boolean }) {
-  const { slots, series, text, line } = props
+  const { slots, series, text, line, side } = props
   const [ref, width] = useWidth()
   const { handle, bubble } = useTip(props)
   const height = 300, top = 22, bottom = 30
-  const stacks = slots.map(stack)
-  const values = line ? slots.flatMap((s) => s.values.filter((v) => v !== null)) : stacks.flatMap((s) => [s.up, s.down])
+  const stacks = slots.map((s) => (side ? { parts: s.values.flatMap((v, i) => (v ? [{ i, from: 0, to: v }] : [])), up: Math.max(0, ...s.values.map((v) => v ?? 0)), down: Math.min(0, ...s.values.map((v) => v ?? 0)) } : stack(s)))
+  const values = line || side ? slots.flatMap((s) => s.values.filter((v) => v !== null)) : stacks.flatMap((s) => [s.up, s.down])
   const [max, min] = [Math.max(0, ...values), Math.min(0, ...values)]
   // 筆數沒有小數。
   const step = Math.max(niceStep((max - min || 1) / 4), slots.every((s) => s.values.every((v) => v === null || Number.isInteger(v))) ? 1 : 0)
@@ -352,7 +388,8 @@ function Upright(props: PlotProps & { line: boolean }) {
   const band = (inner - left - 8) / slots.length
   const x = (i: number) => left + band * (i + 0.5)
   const y = (v: number) => top + (1 - (v - low) / (high - low)) * (height - top - bottom)
-  const thick = Math.min(24, band * 0.7)
+  const thick = side ? Math.min(20, band * 0.8 / series.length) : Math.min(24, band * 0.7)
+  const shift = (i: number) => (side ? (i - (series.length - 1) / 2) * (thick + 1) : 0)
   const widest = Math.max(...slots.map((s) => widthOf(s.name)))
   // 窄的時候（例如印在紙上）月份只在第一格和一月寫年份，才放得下每個月。
   const monthly = widest + 10 > band && slots.every((s) => /^\d{4}\/\d\d$/.test(s.name))
@@ -361,7 +398,7 @@ function Upright(props: PlotProps & { line: boolean }) {
   // 每一根上面的數字放得下才寫。
   // 放不下時至少寫出最高的那一根，那通常就是要找的答案。
   const top1 = slots.reduce((a, b) => ((b.total ?? 0) > (a.total ?? 0) ? b : a), slots[0]!)
-  const roomy = (all: string[]) => !line && band > Math.max(...all.map(widthOf)) * 0.92 + 3
+  const roomy = (all: string[]) => !line && !side && band > Math.max(...all.map(widthOf)) * 0.92 + 3
   const full = roomy(slots.map((s) => text(s.total))), capped = full || roomy(slots.map((s) => tick(s.total ?? 0)))
   const cap = (s: Slot) => (full || !capped ? text(s.total) : tick(s.total ?? 0))
   return (
@@ -381,9 +418,9 @@ function Upright(props: PlotProps & { line: boolean }) {
                     : parts.map((p) => {
                       const [a, b] = [y(Math.max(p.from, p.to)), y(Math.min(p.from, p.to))], gap = p.from === 0 ? 0 : 2
                       return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
-                        d={blockPath(x(n) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), p.i === last.up && p.to > p.from ? 'top' : p.i === last.down && p.to < p.from ? 'bottom' : null)} />
+                        d={blockPath(x(n) + shift(p.i) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), (side || p.i === last.up) && p.to > p.from ? 'top' : (side || p.i === last.down) && p.to < p.from ? 'bottom' : null)} />
                     })}
-                  {(capped || (!line && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
+                  {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
                   {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
                 </g>
               )

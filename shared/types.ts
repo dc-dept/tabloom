@@ -192,6 +192,8 @@ export interface ChartConfig {
   every?: Every
   /** 交叉表的直欄與橫列對調。 */
   flip?: boolean
+  /** 每月一格時，和前一年的同一個月並排。 */
+  years?: boolean
 }
 /** 時間軸與日曆從 by 開始；沒有 end 就只有一天。日曆只用到 end。 */
 export interface TimelineConfig {

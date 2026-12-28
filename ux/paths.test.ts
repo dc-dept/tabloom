@@ -292,6 +292,17 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.locator('.tile-list th').allTextContents()).toEqual(['項目', '地點', '報修日'])
     await p.page.getByText('大家看到的都是這樣').waitFor()
   },
+  async 和去年比(p) {
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('每月費用'); await p.click(p.page.getByLabel('和去年同月比'))
+    p.answer = await p.page.locator('.compared').innerText()
+    expect(p.answer).toMatch(/1 到 12 月合計 501,700，比前一年同期多 [\d,]+（\+\d+%）/)
+    // 三月的兩條各自看得到是哪些資料。
+    await p.page.getByRole('button', { name: /^3 月：2025 年 .*，2026 年 37,020$/ }).locator('[data-series="1"]').click()
+    await p.page.getByRole('complementary', { name: '「2026 年 3 月」的資料' }).getByText('7 筆').waitFor()
+    await p.click('更新「每月費用」，大家都會看到')
+    await p.page.getByText('已儲存「每月費用」').waitFor()
+  },
   async 每月各地點花費(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('圖表', { exact: true }))
