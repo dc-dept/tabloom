@@ -1,4 +1,4 @@
-import type { AskCalc, AskFilter, AskPlan, Answer, Table } from '../shared/types.ts'
+import type { AskCalc, AskFilter, AskPlan, Answer, Filter, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -21,7 +21,14 @@ function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, vie
   if (f.from !== undefined) {
     const source = cat.table(f.field)
     if (!table.primaryKey) throw new UserError(`「${table.name}」沒有可以連結的編號。`)
-    return `${f.op === 'isFalse' ? 'not ' : ''}exists (select from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.from), 'k', `r.${quote(table.primaryKey)}`)})`
+    const also = (f.where ?? []).map((w) => (w.link === undefined ? filterSql(cat, source, w, params, viewer, 'k') : linked(cat, source, { ...w, link: w.link }, params, viewer, 'k'))).filter((c) => c !== null)
+    const from = `from ${cat.ref(source)} k where ${[linksTo(cat, source, cat.field(source, f.from), 'k', `r.${quote(table.primaryKey)}`), ...also].join(' and ')}`
+    if (f.op === 'isTrue' || f.op === 'isFalse') return `${f.op === 'isFalse' ? 'not ' : ''}exists (select ${from})`
+    if (!Object.hasOwn(COMPARE, f.op)) throw new UserError(`「${f.field}」不能這樣比。`)
+    const added = f.sum === undefined ? null : cat.field(source, f.sum)
+    if (added && (added.kind !== 'number' || added.lookup || added.rollup)) throw new UserError(`「${f.sum}」不能加起來。`)
+    if (!f.than && !/^-?\d{1,15}(\.\d{1,6})?$/.test(f.value ?? '')) throw new UserError('要比的數字不完整。')
+    return `(select ${added ? `coalesce(sum(${valueExpr(cat, source, added, 'k')}), 0)` : 'count(*)'} ${from}) ${COMPARE[f.op]} ${f.than ? expected(cat, table, f.than) : `${params.add(f.value)}::numeric`}`
   }
   if (f.to !== undefined) {
     if (!Object.hasOwn(COMPARE, f.op) || !/^\d{1,5}$/.test(f.value ?? '')) throw new UserError('天數的條件不完整。')
@@ -29,7 +36,7 @@ function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, vie
   }
   if (f.than !== undefined) {
     const a = cat.field(table, f.field)
-    if (f.op === 'is' || f.op === 'isNot') {
+    if ((f.op === 'is' || f.op === 'isNot') && f.than.times === undefined && f.than.rate === undefined) {
       const via = f.than.link === undefined ? null : cat.field(table, f.than.link)
       if (via && (via.kind !== 'link' || via.lookup)) throw new UserError(`「${f.than.link}」不是連結欄位。`)
       const owner = via ? cat.table(via.linkTable!) : table
@@ -39,15 +46,21 @@ function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, vie
       // 有一邊沒有填時，看不出一不一樣。
       return `coalesce(${textExpr(cat, table, a)} ${f.op === 'is' ? '=' : '<>'} ${other}, false)`
     }
+    if (a.kind === 'date' && Object.hasOwn(COMPARE, f.op) && f.than.times === undefined && f.than.rate === undefined) return `coalesce(${valueExpr(cat, table, a)} ${COMPARE[f.op]} ${factor(cat, table, f.than, 'date')}, false)`
     if (!Object.hasOwn(COMPARE, f.op) || a.kind !== 'number') throw new UserError(`「${f.field}」不能這樣比。`)
-    return `${valueExpr(cat, table, a)} ${COMPARE[f.op]} ${factor(cat, table, f.than)}`
+    return `${valueExpr(cat, table, a)} ${COMPARE[f.op]} ${expected(cat, table, f.than)}`
   }
   if (f.link === undefined) return filterSql(cat, table, f, params, viewer)
+  return linked(cat, table, { ...f, link: f.link }, params, viewer, 'r')
+}
+
+/** 連結對象符合條件。 */
+function linked(cat: Catalog, table: Table, f: Filter & { link: string }, params: Params, viewer: Viewer, row: 'r' | 'k') {
   const link = cat.field(table, f.link)
   if (link.kind !== 'link' || link.lookup) throw new UserError(`「${f.link}」不是連結欄位。`)
   const target = cat.table(link.linkTable!)
   const inner = filterSql(cat, target, f, params, viewer, 'l')
-  return inner && `coalesce((select ${inner} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = r.${quote(link.name)}), ${NEGATIVE.has(f.op)})`
+  return inner && `coalesce((select ${inner} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${row}.${quote(link.name)}), ${NEGATIVE.has(f.op)})`
 }
 
 /** 全部的條件，再加上只取前幾筆。 */
@@ -62,17 +75,22 @@ const whereOf = (cat: Catalog, table: Table, { match, filters, sorts, take }: Om
   return [`r.${pk} in (select t.id from (select r.${pk} as id, rank() over (order by ${by} ${sorts[0].desc ? 'desc' : 'asc'}) as place from ${cat.ref(table)} r where ${all()} and ${by} is not null) t where t.place <= ${params.add(take)}::int)`]
 }
 
+/** 要比的數字：另一個欄位，可以先乘上數量與折數。 */
+function expected(cat: Catalog, table: Table, { field, link, times, rate }: NonNullable<AskFilter['than']>) {
+  return `(${factor(cat, table, { field, link })}${times === undefined ? '' : ` * ${factor(cat, table, { field: times })}`}${rate === undefined ? '' : ` * ${Number(rate)}`})`
+}
+
 /** 相乘的另一個欄位。 */
-function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc['times']>) {
+function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc['times']>, kind: 'number' | 'date' = 'number') {
   const via = link === undefined ? null : cat.field(table, link)
   if (via && (via.kind !== 'link' || via.lookup)) throw new UserError(`「${link}」不是連結欄位。`)
   const owner = via ? cat.table(via.linkTable!) : table
   const f = cat.field(owner, field)
-  if (f.kind !== 'number' || (via && (f.lookup || f.rollup))) throw new UserError(`「${field}」不能用來相乘。`)
+  if (f.kind !== kind || (via && (f.lookup || f.rollup))) throw new UserError(`「${field}」不能這樣用。`)
   return via ? `(select ${valueExpr(cat, owner, f, 'l')} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(via.name)})` : valueExpr(cat, table, f)
 }
 
-function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies, days: from }: AskCalc, today: string, share: string | null) {
+function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies, minus, days: from }: AskCalc, today: string, share: string | null) {
   if (share) {
     const f = op === 'sum' ? cat.field(table, field!) : null
     if (f ? f.kind !== 'number' : op !== 'count') throw new UserError('比例的算法不完整。')
@@ -95,7 +113,9 @@ function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies,
   }
   if (times && f.kind !== 'number') throw new UserError(`「${f.name}」不能用來相乘。`)
   if (copies !== undefined) return `trim_scale((${op}(${valueExpr(cat, table, f)}) * ${Number(copies)})::numeric)::text`
-  const value = to !== undefined ? days(cat, table, f.name, to) : times ? `(${valueExpr(cat, table, f)} * ${factor(cat, table, times)})` : valueExpr(cat, table, f)
+  if (minus !== undefined && (f.kind !== 'number' || to !== undefined)) throw new UserError(`「${f.name}」不能用來相減。`)
+  const plain = to !== undefined ? days(cat, table, f.name, to) : times ? `(${valueExpr(cat, table, f)} * ${factor(cat, table, times)})` : valueExpr(cat, table, f)
+  const value = minus === undefined ? plain : `(${plain} - ${factor(cat, table, { field: minus })})`
   if (op === 'spread') return `trim_scale((max(${value}) - min(${value}))::numeric)::text`
   return op === 'avg' ? `trim_scale(round(avg(${value})::numeric, 2))::text` : dated && to === undefined ? `${op}(${value})::text` : `trim_scale(${op}(${value})::numeric)::text`
 }
@@ -105,7 +125,7 @@ async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc
   const [where] = whereOf(cat, table, plan, viewer)(params)
   const value = amount(cat, table, calc, calc.days ? `${params.add(viewer.clock?.today ?? new Date().toISOString().slice(0, 10))}::date` : '',
     calc.share ? whereOf(cat, table, { match: 'all', filters: calc.share, sorts: [], take: null }, viewer)(params)[0]! : null)
-  const { by, top } = calc
+  const { by, top, having } = calc
   if (!by) {
     const { rows: [r] } = await db.query<{ value: string | null; count: number }>(`select ${value} as value, count(*)::int as count from ${cat.ref(table)} r where ${where}`, params.values)
     return [{ label: null as string | null, ...r! }]
@@ -119,10 +139,12 @@ async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc
   const key = f.kind === 'multi' ? 'u.v' : dated ? chartKey(cat, table, f, by.every ?? 'month', params, viewer)
     : link ? `(select ${f.kind === 'link' ? textExpr(cat, owner, f, 'l') : `nullif(${valueExpr(cat, owner, f, 'l')}::text, '')`} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(link.name)})`
     : f.kind === 'link' ? textExpr(cat, table, f) : groupKey(cat, table, f)
-  const { rows } = await db.query<{ label: string | null; value: string | null; count: number }>(
+  const { rows: groups } = await db.query<{ label: string | null; value: string | null; count: number }>(
     `select ${key} as label, ${value} as value, count(*)::int as count from ${cat.ref(table)} r ${f.kind === 'multi' ? `cross join lateral unnest(${valueExpr(cat, table, f)}::text[]) u(v)` : ''} where ${where} group by 1 limit 5000`, params.values)
   const named = (label: string | null) => (f.kind === 'checkbox' ? (label === 'true' ? '是' : '否') : !label || !dated ? label : by.every === 'quarter' ? `${label.slice(0, 4)} 第 ${Math.ceil(Number(label.slice(5, 7)) / 3)} 季` : label.slice(0, by.every === 'year' ? 4 : by.every === 'day' || by.every === 'week' ? 10 : 7))
   const size = (r: { value: string | null }) => (r.value === null ? -Infinity : Number(r.value))
+  const enough = (n: number, limit: number) => ({ is: n === limit, gt: n > limit, gte: n >= limit, lt: n < limit, lte: n <= limit })[having!.op]
+  const rows = having ? groups.filter((r) => r.label !== null && r.value !== null && enough(Number(r.value), Number(having.value))) : groups
   if (top) {
     const sorted = rows.filter((r) => r.label !== null && r.value !== null).sort((a, b) => (top.desc ? size(b) - size(a) : size(a) - size(b)))
     const last = sorted[Math.min(top.n, sorted.length) - 1]

@@ -74,6 +74,18 @@ test('換了說法時不自己猜，問是不是在說某個欄位', async () =>
   expect((await ask('OLED、支援觸控')).maybe).toEqual([])
 })
 
+test('表格的名稱就在說錢時，各多少和總共多少都是金額', async () => {
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '費用', fields: [{ name: '說明', kind: 'text' }, { name: '類別', kind: 'select', options: ['差旅', '文具'] }, { name: '金額', kind: 'number' }, { name: '日期', kind: 'date' }] })
+  for (const [說明, 類別, 金額, 日期] of [['高鐵', '差旅', '1500', '2026-11-02'], ['住宿', '差旅', '2500', '2026-11-03'], ['紙', '文具', '300', '2026-12-01']]) await call(rules, 'POST', `/databases/${db}/tables/費用/rows`, { values: { 說明, 類別, 金額, 日期 } })
+  const by = async (q: string) => Object.fromEntries((await ask(q)).groups!.map((g) => [g.label, Number(g.value)]))
+  expect(Number((await ask('費用總共多少')).value)).toBe(4300)
+  for (const q of ['每個類別的費用各多少', '每個類別的費用是多少', '各類別費用', '每個類別的費用總共多少']) expect(await by(q), q).toEqual({ 差旅: 4000, 文具: 300 })
+  expect(await by('哪個類別的費用最多')).toEqual({ 差旅: 4000 })
+  expect(await by('每個月的費用各多少')).toEqual({ '2026-11': 4000, '2026-12': 300 })
+  expect(await by('每個類別的費用各有幾筆')).toEqual({ 差旅: 2, 文具: 1 })
+  await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/費用`, undefined)
+})
+
 test('從問題看出要查哪張表，也可以指定', async () => {
   const a = await ask('王小明的分機')
   expect(a.table).toBe('通訊錄')
@@ -195,6 +207,12 @@ test('模型讀不到資料，名稱寫法不同時換成表格裡有的；找�
   expect(a.other).toBeUndefined()
   reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '型號', op: 'is', value: 'ZZ-1' }] }) }
   expect(await ask('ZZ-1 多大', {}, smart)).toMatchObject({ total: 0, unsure: ['ZZ-1'] })
+  // 和某一筆比：數字由程式查，模型看不到。
+  const compare = (value: string) => { reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '尺寸（吋）', op: 'gt', value }] }) } }
+  compare('demo2701')
+  expect((await ask('比 demo2701 大的', {}, smart)).filters).toEqual([{ field: '尺寸（吋）', op: 'gt', value: '27' }])
+  compare('ZZ-1')
+  expect(await ask('比 ZZ-1 大的', {}, smart)).toMatchObject({ filters: [], unsure: ['尺寸（吋） ZZ-1'] })
 })
 
 test('模型和內建的規則讀得不一樣時，列出另一種讀法', async () => {
@@ -203,6 +221,57 @@ test('模型和內建的規則讀得不一樣時，列出另一種讀法', async
   expect(a).toMatchObject({ by: 'ai', filters: [{ value: 'OLED' }], other: { table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'IPS' }] } })
   reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'IPS' }] }) }
   expect((await ask('IPS 的有哪些', {}, smart)).other).toBeUndefined()
+})
+
+test('嫌某個型號不好、要找別的時，不拿那個型號當條件', async () => {
+  const name = String(PRODUCT_ROWS[0]!['型號'])
+  const a = await ask(`${name} 客戶嫌太重，其他 IPS 的有哪些`)
+  expect(a.filters).toEqual([expect.objectContaining({ field: '面板', op: 'is', value: 'IPS' })])
+  expect((await ask(`${name} 太大了，到底幾吋`)).filters).toEqual([expect.objectContaining({ value: name })])
+})
+
+test('先講一段原因再問時，只看最後一句；原因裡說到某一筆的名稱就不會丟掉', async () => {
+  const name = String(PRODUCT_ROWS[0]!['型號'])
+  const plain = await ask('IPS 的有哪些')
+  const a = await ask('我才來兩週，想了解一下公司的規模，IPS 的有哪些')
+  expect([a.total, a.filters, a.unsure]).toEqual([plain.total, plain.filters, []])
+  const b = await ask(`老闆在問 ${name}，IPS 的有哪些`)
+  expect(JSON.stringify([b.filters, b.unsure])).toContain(name)
+})
+
+test('模型可以問：合計超過多少的那幾組、有沒有符合條件的資料連過來、和打折後的數字比', async () => {
+  const bank = [
+    ['建案', [{ name: '名稱', kind: 'text' }, { name: '牌價', kind: 'number' }], [['甲案', 100], ['乙案', 200], ['丙案', 300]]],
+    ['成交', [{ name: '編號', kind: 'text' }, { name: '建案', kind: 'link', linkTable: '建案' }, { name: '數量', kind: 'number' }, { name: '實收', kind: 'number' }, { name: '已付款', kind: 'checkbox' }],
+      [['S1', '1', 2, 200, true], ['S2', '1', 1, 80, false], ['S3', '2', 1, 150, false]]],
+  ] as const
+  for (const [name, fields, rows] of bank) {
+    await call(rules, 'POST', `/databases/${db}/tables`, { name, fields })
+    for (const row of rows) await call(rules, 'POST', `/databases/${db}/tables/${name}/rows`, { values: Object.fromEntries(fields.map((f, i) => [f.name, row[i]])) })
+  }
+  const say = async (plan: object) => { reply = { content: JSON.stringify(plan) }; return ask('x', {}, smart) }
+  const names = (a: Answer, field: string) => a.rows.map((r) => r.values[field]).sort()
+  const having = await say({ table: '成交', calc: { op: 'sum', field: '實收', by: { field: '建案' }, having: { op: 'gt', value: 200 } } })
+  expect(having.groups).toEqual([{ label: '甲案', value: '280', count: 2 }])
+  expect(names(await say({ table: '建案', filters: [{ field: '成交', op: 'isFalse', from: '建案', where: [{ field: '已付款', op: 'isTrue' }] }] }), '名稱')).toEqual(['丙案', '乙案'].sort())
+  const than = { field: '牌價', link: '建案', times: '數量' }
+  expect(names(await say({ table: '成交', filters: [{ field: '實收', op: 'is', than }] }), '編號')).toEqual(['S1'])
+  expect(names(await say({ table: '成交', filters: [{ field: '實收', op: 'lt', than: { ...than, rate: 0.8 } }] }), '編號')).toEqual(['S3'])
+  expect((await say({ table: '成交', calc: { op: 'sum', field: '數量', times: { field: '牌價', link: '建案' }, minus: '實收' } })).value).toBe('70')
+  const linked = (more: object) => say({ table: '建案', filters: [{ field: '成交', from: '建案', ...more }] }).then((a) => names(a, '名稱'))
+  expect(await linked({ op: 'gte', value: 2 })).toEqual(['甲案'])
+  expect(await linked({ op: 'is', value: 0 })).toEqual(['丙案'])
+  expect(await linked({ op: 'gt', sum: '實收', than: { field: '牌價' } })).toEqual(['甲案'])
+  expect(await linked({ op: 'isTrue', where: [{ field: '牌價', link: '建案', op: 'gte', value: '200' }] })).toEqual(['乙案'])
+  // 寫錯欄位時說出來，不默默少一個條件。
+  expect((await say({ table: '建案', filters: [{ field: '成交', op: 'isFalse', from: '建案', where: [{ field: '沒有這欄', op: 'isTrue' }] }] })).unsure).toEqual(['成交'])
+  for (const name of ['成交', '建案']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`)
+})
+
+test('和某一個型號比：前面說了是哪個欄位，或同時比兩個欄位', async () => {
+  const [a, b] = [await ask('尺寸比 DEMO-2701 小的有哪些'), await ask('比 DEMO-2701 大的有哪些')]
+  expect(a.filters).toEqual([expect.objectContaining({ op: 'lt', value: '27' })])
+  expect(b.filters).toEqual([expect.objectContaining({ op: 'gt', value: '27' })])
 })
 
 test('佔百分之幾、同一筆的兩個欄位一不一樣', async () => {
