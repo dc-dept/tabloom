@@ -448,7 +448,7 @@ export function Timeline(props: LayoutProps) {
               {table.fields.filter((f) => f.kind === 'select').map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}
             </select>
           </label>
-          {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>先後、里程碑、大項、原定計畫…</button>}
+          {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>標出先後、里程碑、大項…</button>}
           {canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>{picked ? `延後或提前「${rowTitle(table.labelField, picked.row)}」` : '延後或提前幾天'}</button>}
         </div>
         {used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}</div>}
@@ -457,7 +457,8 @@ export function Timeline(props: LayoutProps) {
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}
         {page && !bars.length && <p className="hint">還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</p>}
         {said && <p className="notice warn" role="status">{said}</p>}
-        {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />和原定計畫比：{compared}。</p>}
+        {canMove && !phone && !props.paper && bars.length > 0 && <p className="hint time-how">{canMove && !phone && (canStretch ? '拖曳橫條改日期，拉兩端改長短；點一下改名稱、負責人與進度。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</p>}
+        {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />灰線是原定的日期。和原定計畫比：{compared}。</p>}
         {clashes.length > 0 && (
           <div className="notice warn clashes" role="status">
             <strong>有 {clashes.length} 處時間重疊</strong>
@@ -553,7 +554,7 @@ export function Timeline(props: LayoutProps) {
           </div>
         )}
         <div className="chart-tools">
-          {page && <span className="hint">共 {page.total.toLocaleString()} 筆。{canMove && !phone && (canStretch ? '拖曳橫條改日期，拉兩端改長短；點一下改名稱、負責人與進度。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</span>}
+          {page && <span className="hint">共 {page.total.toLocaleString()} 筆。</span>}
           {table.can.insert && <button className="link" onClick={() => onAdd({ [by.name]: onDay(by, today) })}>＋ 新增一筆</button>}
         </div>
       </div>
@@ -564,7 +565,8 @@ export function Timeline(props: LayoutProps) {
           void props.onShift([...shifted(list, days), ...extraMoves(extra)], said)
         }} />}
       {marking && <PlanMarks list={markings} onClose={() => setMarking(false)} />}
-      {card && <BarCard key={card.row?.id ?? 'new'} table={table} fields={quickFor(card.row)} {...card} part={part?.name} onSave={saveCard} onClose={closeCard} onOpen={(values) => { closeCard(); if (card.row) onOpen(card.row); else onAdd(values) }} />}
+      {card && <BarCard key={card.row?.id ?? 'new'} table={table} fields={quickFor(card.row)} {...card} part={part && { name: part.name, first: bars.filter((b) => b.kids.length && b.row.id !== card.row?.id).map((b) => ({ id: b.row.id!, label: rowTitle(table.labelField, b.row) })) }}
+        onShift={card.row && known.get(card.row.id!)?.kids.length && canMove && !end?.readonly ? () => { setTouched(card.row!.id!); setCard(null); setShifting(true) } : undefined} onSave={saveCard} onClose={closeCard} onOpen={(values) => { closeCard(); if (card.row) onOpen(card.row); else onAdd(values) }} />}
       <Undated {...props} skip={bars.filter((b) => b.kids.length && rowDay(by, b.row) === null).map((b) => b.row.id!)} dragged={null} onDrag={null} onDrop={() => {}} />
     </>
   )

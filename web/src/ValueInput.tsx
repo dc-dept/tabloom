@@ -11,14 +11,15 @@ export const AddOption = createContext<((field: Field, option: string) => Promis
 /** 挑選時名單裡沒有，就當場加到那張表。db 用來記下可以復原的修改。 */
 export const LinkedTables = createContext<{ db: string; tables: Table[]; onAdded?: (table: string, name: string, id: string) => void; /** 想在只能挑一筆的欄位放好幾筆；不能調整欄位時沒有。 */ onWantMore?: (field: string) => void; /** 到那張表只看符合條件的。 */ onShow?: (table: string, condition: Condition) => void }>({ db: '', tables: [] })
 
+interface Fresh { name: string; first: { id: string; label: string | null }[]; not?: string }
 interface Props {
   id?: string
   field: Field
   value: CellValue
   label?: string | null
   autoFocus?: boolean
-  /** 挑連結時，把「加到某張表」說成新增這個，例如大項；沒有開頭相同的時，按 Enter 就是新增。 */
-  fresh?: string
+  /** 挑連結時，把「加到某張表」說成新增這個，例如大項；沒有開頭相同的時，按 Enter 就是新增。已經有的（first）排在前面，not 是自己，不列出來。 */
+  fresh?: Fresh
   onChange: (value: CellValue, label?: string | null) => void
 }
 
@@ -130,7 +131,7 @@ function SelectInput({ id, field, value, autoFocus, multi, onChange }: {
 }
 
 function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, onChange }: {
-  fresh?: string
+  fresh?: Fresh
   id?: string; table: string; /** 只能挑一筆時才有。 */ field?: string; value: string; label: string | null; autoFocus?: boolean
   /** 可以挑好幾筆；編號與名稱都用換行隔開，順序相同。 */
   multi?: boolean
@@ -139,7 +140,8 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, on
   const api = useApi()
   const [search, setSearch] = useState('')
   const [found, setFound] = useState<{ search: string; choices: Choice[] } | null>(null)
-  const choices = found?.choices ?? null
+  const ahead = fresh && found && !found.search ? fresh.first : []
+  const choices = found ? [...ahead, ...found.choices.filter((c) => !ahead.some((a) => a.id === c.id))].filter((c) => c.id !== fresh?.not) : null
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
   // 打開時已經挑好的排在最前面；挑選途中不重新排列，免得按錯。
@@ -163,7 +165,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, on
   const missing = typed !== '' && found?.search === search && !found.choices.some((c) => c.label?.trim().toLowerCase() === typed.toLowerCase())
   const addable = missing && !!target?.can.insert && !target.limit && !!target.labelField && !target.fields.find((f) => f.name === target.labelField)!.readonly
   const others = target?.fields.filter((f) => f.required && f.name !== target.labelField).map((f) => `「${f.name}」`) ?? []
-  const createWith = (use: (c: Choice) => void) => (addable && !others.length ? { label: fresh ? `＋ 新增${fresh}「${typed}」` : `＋ 把「${typed}」加到「${table}」`, run: async () => {
+  const createWith = (use: (c: Choice) => void) => (addable && !others.length ? { label: fresh ? `＋ 新增${fresh.name}「${typed}」` : `＋ 把「${typed}」加到「${table}」`, run: async () => {
     const row = await api.insert(table, { [target!.labelField!]: typed })
     recordFor(db, table, { remove: [row.id!] })
     use({ id: row.id!, label: typed })
@@ -186,7 +188,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, on
     )
   }
   return (
-    <Picker id={id} autoFocus={autoFocus} placeholder={fresh ? `選一個，或打字新增${fresh}` : `搜尋「${table}」`} createFirst={!!fresh && !choices?.some((c) => c.label?.startsWith(typed))} text={value ? label || `#${value}` : ''} search={search} onSearch={setSearch}
+    <Picker id={id} autoFocus={autoFocus} placeholder={fresh ? `選一個，或打字新增${fresh.name}` : `搜尋「${table}」`} createFirst={!!fresh && !choices?.some((c) => c.label?.startsWith(typed))} text={value ? label || `#${value}` : ''} search={search} onSearch={setSearch}
       onOpen={setOpen} choices={choices} empty={none} clear={value ? '清除' : null} create={createWith((c) => onChange(c.id, c.label))} note={value && onWantMore ? { text: '還有別的？改成可以挑好幾個', run: () => onWantMore(field!) } : undefined}
       onPick={(c) => onChange(c?.id ?? null, c?.label ?? null)} />
   )

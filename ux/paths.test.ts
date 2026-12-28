@@ -1845,7 +1845,7 @@ test('甘特圖：從空白拖出一條就新增；點一下改內容；標出�
     await edit.getByRole('button', { name: '儲存' }).click()
     await expect.poll(async () => (await rows())['簽約']).toBe('12-25 12-28 林小姐')
     // 先後
-    await page.getByRole('button', { name: '先後、里程碑、大項、原定計畫…' }).click()
+    await page.getByRole('button', { name: '標出先後、里程碑、大項…' }).click()
     await page.getByRole('checkbox', { name: '先後' }).check(); await page.getByRole('button', { name: '好了' }).click()
     // 沒有日期、圖上看不到的前置工作，多拉一條線時要留著。
     await page.getByText(/已存到「時程」/).waitFor()
@@ -1890,7 +1890,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     await page.getByRole('button', { name: '時程' }).click()
     const bar = (name: string) => page.locator('.time-bar', { has: page.getByRole('button', { name: new RegExp(`^${name}，`) }) })
     await bar('簽約').waitFor()
-    await page.getByRole('button', { name: '先後、里程碑、大項、原定計畫…' }).click()
+    await page.getByRole('button', { name: '標出先後、里程碑、大項…' }).click()
     for (const name of ['里程碑', '大項小項', '和原定計畫比']) { await page.getByRole('checkbox', { name }).check(); await expect.poll(() => page.getByRole('checkbox', { name }).isChecked()).toBe(true); await expect.poll(() => page.getByRole('checkbox', { name }).isEnabled()).toBe(true) }
     await shot('marks')
     await page.getByRole('button', { name: '好了' }).click()
