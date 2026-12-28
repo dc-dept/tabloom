@@ -16,7 +16,7 @@
 - `claude/project-thread-2fjdf2` 是暫停中的 Kubernetes 部署，保持原樣。不要自行刪除任何分支。
 - 後端資料庫只用 PostgreSQL（16 以上）。先用示範資料開發，之後才連接使用者自己的 PostgreSQL 服務。
 - 這個 repo 是公開的：程式碼、commit、PR、文件都不能出現公司名稱、內部系統、email、帳號或密碼。
-- 試用環境跑在使用者電腦的 WSL；Kubernetes 部署先暫停。
+- 試用環境跑在使用者電腦的 WSL；正式站準備裝在內網的一台 VM（[docs/deploy.md](docs/deploy.md)）；Kubernetes 部署先暫停。
 - 參考其他專案時，只能讀 Baserow（MIT，不含 `premium/`、`enterprise/`）與 Grist（Apache 2.0）的原始碼。Teable、Mathesar、NocoDB、undb 只看文件和實際操作，不讀原始碼。
 - 會改變方向的事先問使用者，清單在 [docs/loop.md](docs/loop.md#什麼時候停)。
 
