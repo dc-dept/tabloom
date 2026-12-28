@@ -8,6 +8,8 @@ export function createPool(config: pg.PoolConfig) {
     max: 10,
     statement_timeout: 30_000,
     connectionTimeoutMillis: 10_000,
+    // 這裡的查詢都很短，編譯（JIT）花的時間比省下的多，資料多時常多等 0.2 秒以上。
+    onConnect: async (c) => { await c.query('set jit = off') },
     ...config,
     types: {
       getTypeParser: (oid: number, format?: 'text' | 'binary') =>
