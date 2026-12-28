@@ -32,6 +32,15 @@ export class Person {
   async click(target: string | Locator) { this.steps++; await this.#find(target).click() }
   async doubleClick(target: string | Locator) { this.steps++; await this.#find(target).dblclick() }
   async drag(from: Locator, to: Locator) { this.steps++; await from.dragTo(to) }
+  /** 按住後移到目標左邊緣往右 dx 的位置再放開。 */
+  async slide(from: Locator, to: Locator, dx: number) {
+    this.steps++
+    const a = (await from.boundingBox())!, b = (await to.boundingBox())!
+    await this.page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
+    await this.page.mouse.down()
+    await this.page.mouse.move(b.x + dx, b.y + b.height / 2, { steps: 8 })
+    await this.page.mouse.up()
+  }
   async type(text: string) { this.steps++; await typeText(this.page, text) }
   async press(key: string) { this.steps++; await this.page.keyboard.press(key) }
   /** 在標有名稱的欄位輸入；要先點進去，所以算兩步。 */

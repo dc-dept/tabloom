@@ -1,4 +1,4 @@
-import type { CellValue, EditableKind, Field, FieldKind, FilterOp, Row } from '../../shared/types.ts'
+import type { CellValue, EditableKind, Field, FieldKind, FilterOp, Row, Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
@@ -26,6 +26,14 @@ function groupDigits(s: string) {
   const m = /^(-?)(\d+)(\.\d+)?$/.exec(s)
   return m ? m[1] + m[2]!.replace(/\B(?=(\d{3})+$)/g, ',') + (m[3] ?? '') : s
 }
+
+const TOTAL_LABEL: Record<Total, string> = { sum: '加總', avg: '平均', min: '最小', max: '最大', checked: '已勾選', filled: '有填的', empty: '空白的' }
+export const totalLabel = (total: Total, kind: FieldKind) =>
+  kind === 'number' ? TOTAL_LABEL[total] : total === 'min' ? '最早' : total === 'max' ? '最晚' : TOTAL_LABEL[total]
+
+export const totalText = (field: Field, total: Total, value: string | null | undefined) =>
+  value === undefined ? '' : ['checked', 'filled', 'empty'].includes(total) ? `${groupDigits(value ?? '0')} 筆`
+    : display(field, { id: null, values: { [field.name]: value }, labels: {} }) || '－'
 
 const dateTime = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 

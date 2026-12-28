@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { OPS, opNeedsValue, type ChangeResult, type Field, type Filter, type FilterOp, type ViewConfig } from '../../shared/types.ts'
+import { canGroup, OPS, opNeedsValue, type ChangeResult, type Field, type Filter, type FilterOp, type ViewConfig } from '../../shared/types.ts'
 import { KIND_ICON, opLabel } from './format.ts'
 import type { History } from './history.ts'
 import type { Layout } from './layout.ts'
@@ -20,7 +20,7 @@ interface Props {
 }
 
 export function Toolbar({ fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload }: Props) {
-  const [open, setOpen] = useState<'filter' | 'sort' | 'hide' | null>(null)
+  const [open, setOpen] = useState<'filter' | 'sort' | 'group' | 'hide' | null>(null)
   const close = () => setOpen(null)
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
   const listed = fields.filter((f) => !(f.primaryKey && f.readonly) || config.filters.some((x) => x.field === f.name) || config.sorts.some((x) => x.field === f.name))
@@ -31,7 +31,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
   const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS[field.kind][0]! })
   const unsorted = listed.filter((f) => !sorts.some((s) => s.field === f.name))
 
-  const button = (key: 'filter' | 'sort' | 'hide', text: string, n: number) => (
+  const button = (key: 'filter' | 'sort' | 'group' | 'hide', text: string, n: number) => (
     <button className="tool" data-active={n > 0} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
       {text}{n > 0 && <span className="count">{n}</span>}
     </button>
@@ -102,6 +102,23 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
           </Popover>
         )}
       </div>
+      {!layout && (
+        <div className="anchor">
+          {button('group', '分組', config.group ? 1 : 0)}
+          {open === 'group' && (
+            <Popover onClose={close}>
+              {config.group ? (
+                <div className="condition sort">
+                  <select aria-label="分組的欄位" value={config.group} onChange={(e) => set({ group: e.target.value })}>
+                    {listed.filter((f) => canGroup(f.kind)).map((x) => <option key={x.name}>{x.name}</option>)}
+                  </select>
+                  <button className="link" onClick={() => { set({ group: undefined }); close() }}>取消分組</button>
+                </div>
+              ) : <FieldChoices text="把相同內容的資料排在一起，看每組幾筆、合計多少。依哪個欄位？" fields={listed.filter((f) => canGroup(f.kind))} onPick={(f) => { set({ group: f.name }); close() }} />}
+            </Popover>
+          )}
+        </div>
+      )}
       <div className="anchor">
         {button('hide', '隱藏欄位', hidden.length)}
         {open === 'hide' && (

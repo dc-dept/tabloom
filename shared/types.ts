@@ -33,7 +33,25 @@ export type FilterOp =
 export interface Filter { field: string; op: FilterOp; value?: string }
 export interface Sort { field: string; desc: boolean }
 
-export interface ViewConfig {
+/** 欄位下方可以顯示的合計。 */
+export type Total = 'sum' | 'avg' | 'min' | 'max' | 'checked' | 'filled' | 'empty'
+export const totalsFor = (kind: FieldKind): Total[] => [
+  ...(kind === 'number' ? ['sum', 'avg', 'min', 'max'] as const : kind === 'date' || kind === 'datetime' ? ['min', 'max'] as const : kind === 'checkbox' ? ['checked'] as const : []),
+  ...(kind === 'checkbox' ? [] : ['filled', 'empty'] as const),
+]
+
+/** 可以用來分組的欄位；多行文字和精確的時間幾乎每筆都不同。 */
+export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'other'].includes(kind)
+
+/** 表格的排版。調整後直接存起來，不必按儲存。 */
+export interface Arrangement {
+  widths?: Record<string, number>
+  /** 欄位順序；沒列到的排在後面。 */
+  order?: string[]
+  totals?: Record<string, Total>
+}
+
+export interface ViewConfig extends Arrangement {
   match: 'all' | 'any'
   filters: Filter[]
   sorts: Sort[]
@@ -41,6 +59,8 @@ export interface ViewConfig {
   /** 版面依據的欄位，例如看板的狀態。表格檢視不使用。 */
   by?: string
   form?: FormConfig
+  /** 表格依這個欄位分組。 */
+  group?: string
 }
 
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
@@ -58,6 +78,8 @@ export interface Table {
   labelField: string | null
   fields: Field[]
   views: View[]
+  /** 「全部資料」的排版。 */
+  layout: Arrangement
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
@@ -108,9 +130,14 @@ export interface Row {
   values: Record<string, CellValue>
   /** 連結欄位要顯示的文字。 */
   labels: Record<string, string | null>
+  /** 分組時，讀取當下屬於哪一組；null 是空白的那一組。 */
+  group?: string | null
 }
 
-export interface RowPage { rows: Row[]; total: number }
+export type Totals = Record<string, string | null>
+export interface Group { key: string | null; count: number; totals: Totals }
+/** totals 與 groups 包含所有頁，不只這一頁。 */
+export interface RowPage { rows: Row[]; total: number; totals: Totals; groups: Group[] }
 
 export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
 

@@ -332,6 +332,46 @@ test('資料庫帳號不能建立角色時，說明原因並改用對方自己�
   await pool.query(`drop owned by ${role}; drop role ${role}`).catch(() => pool.query(`revoke all on all tables in schema ${SCHEMA} from ${role}; revoke all on schema ${SCHEMA} from ${role}; drop role ${role}`))
 })
 
+test('分組與合計包含所有頁，排版大家共用', async () => {
+  await table('部門')
+  const [甲, 乙] = [await add('部門', { 名稱: '同名' }), await add('部門', { 名稱: '同名' })]
+  await table('支出', { name: '類別', kind: 'select', options: ['交通', '餐飲'] }, { name: '金額', kind: 'number' }, { name: '日期', kind: 'date' },
+    { name: '已核准', kind: 'checkbox' }, { name: '部門', kind: 'link', linkTable: '部門' }, { name: '備註', kind: 'text' })
+  await add('支出', { 名稱: 'a', 類別: '餐飲', 金額: '0.1', 日期: '2026-01-02', 已核准: true, 部門: 乙.id, 備註: '' })
+  await add('支出', { 名稱: 'b', 類別: '交通', 金額: '0.2', 日期: '2026-03-01', 已核准: false, 部門: 甲.id })
+  await add('支出', { 名稱: 'c', 金額: '100000000000000000000' })
+  await add('支出', { 名稱: 'd', 類別: '餐飲', 部門: 乙.id })
+  // 選項刪掉後留在資料裡的值，也要自成一組。
+  await pool.query(`update ${SCHEMA}."支出" set "類別" = '舊值' where "名稱" = 'c'`)
+
+  const totals = { 金額: 'sum', 日期: 'max', 已核准: 'checked', 備註: 'empty', 名稱: 'sum' }
+  const page = await query('支出', { group: '類別', totals, sorts: [{ field: '名稱', desc: true }], limit: 2 })
+  expect(page.rows.map((r) => [r.values['名稱'], r.group])).toEqual([['b', '交通'], ['d', '餐飲']])
+  expect(page.total).toBe(4)
+  expect(page.totals).toEqual({ 金額: '100000000000000000000.3', 日期: '2026-03-01', 已核准: '1', 備註: '4' })
+  // 這一頁只看得到一筆餐飲，合計仍然是兩筆。
+  expect(page.groups.find((g) => g.key === '餐飲')).toEqual({ key: '餐飲', count: 2, totals: { 金額: '0.1', 日期: '2026-01-02', 已核准: '1', 備註: '2' } })
+
+  const by = async (group: string, sorts: object[] = []) => (await query('支出', { group, sorts })).rows.map((r) => r.group)
+  expect(await by('類別')).toEqual(['交通', '餐飲', '餐飲', '舊值'])
+  expect(await by('類別', [{ field: '類別', desc: true }])).toEqual(['餐飲', '餐飲', '交通', '舊值'])
+  expect(await by('已核准')).toEqual(['false', 'false', 'false', 'true'])
+  expect(await by('備註')).toEqual([null, null, null, null])
+  expect(await by('部門')).toEqual([甲.id, 乙.id, 乙.id, null])
+
+  const layout = { widths: { 金額: 200 }, order: ['金額', '名稱'], totals: { 金額: 'sum' } }
+  await ok('PUT', url('tables', '支出', 'layout'), layout)
+  await ok('PUT', url('tables', '支出', 'layout'), layout)
+  await ok('POST', url('tables', '支出', 'views'), { name: 'v', config: { match: 'all', filters: [], sorts: [], hidden: [], group: '金額', ...layout } })
+  await ok('PATCH', url('tables', '支出', 'fields', '金額'), { name: '花費' })
+  const renamed = { widths: { 花費: 200 }, order: ['花費', '名稱'], totals: { 花費: 'sum' } }
+  expect((await meta('支出')).layout).toEqual(renamed)
+  expect((await meta('支出')).views).toMatchObject([{ kind: 'grid', config: { group: '花費', ...renamed } }])
+  await ok('DELETE', url('tables', '支出', 'fields', '花費'))
+  expect((await meta('支出')).layout).toEqual({ widths: {}, order: ['名稱'], totals: {} })
+  expect((await meta('支出')).views[0]!.config.group).toBeUndefined()
+})
+
 test('加入資料庫前先測試連線，錯誤訊息說明原因', async () => {
   const attempt = async (change: object) => (await send('POST', '/api/databases', { ...target, ...change })).body.error
   expect(await attempt({ password: 'wrong' })).toContain('拒絕登入')

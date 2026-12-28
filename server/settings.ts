@@ -59,6 +59,8 @@ export async function ensureSettings(db: Db) {
     );
     alter table tabloom.members add column if not exists access text check (access in ('view', 'edit'));
     alter table tabloom.views add column if not exists kind text not null default 'grid';
+    -- 「全部資料」的排版也存在這裡，kind 是 base，每張表一筆。
+    create unique index if not exists views_base on tabloom.views (database_id, table_name) where kind = 'base';
     create index if not exists views_table on tabloom.views (database_id, table_name);
     create table if not exists tabloom.trash (
       id bigint generated always as identity primary key,

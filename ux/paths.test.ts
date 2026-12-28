@@ -117,6 +117,30 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('送出')
     await p.page.getByRole('heading', { name: '已送出' }).waitFor()
   },
+  async 各狀態預算(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.click('分組'); await p.click(p.page.locator('.field-choices').getByText('狀態'))
+    await p.choose(p.page.getByLabel('「預算」的合計').first(), '加總')
+    await p.page.locator('tr.group', { hasText: '進行中' }).getByText('1,310,000').waitFor()
+    await p.page.locator('tfoot').getByText('1,990,000').waitFor()
+    // 改了金額，合計跟著變，不必重新整理。
+    await p.page.getByRole('gridcell', { name: '480,000' }).dblclick()
+    await p.page.keyboard.press('ControlOrMeta+a'); await p.page.keyboard.type('480001'); await p.page.keyboard.press('Enter')
+    await p.page.locator('tr.group', { hasText: '進行中' }).getByText('1,310,001').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-group.png` })
+    await p.click('存成一個檢視'); await p.type('各狀態預算'); await p.press('Enter')
+  },
+  async 調整版面(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    const head = (name: string) => p.page.locator(`th[data-field="${name}"]`)
+    await p.slide(head('截止日'), head('客戶'), 10)
+    await expect.poll(() => p.page.locator('th[data-field]').evaluateAll((x) => x.map((h) => h.getAttribute('data-field')).join())).toMatch(/^名稱,截止日,客戶/)
+    await head('說明').locator('.resizer').scrollIntoViewIfNeeded()
+    await p.slide(head('說明').locator('.resizer'), head('說明').locator('.resizer'), 90)
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-layout.png` })
+    // 重新整理後還在。
+    await expect.poll(async () => { await p.page.reload(); return (await head('說明').boundingBox())?.width }).toBeGreaterThan(300)
+  },
 }
 
 let browser: Browser

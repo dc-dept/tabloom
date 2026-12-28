@@ -11,11 +11,12 @@
 - 看板、日曆；檢視類型的共用底層。
 - 表單（`FormView.tsx`）：選擇要問的欄位與必填，用連結請同事填寫。只給已登入的成員；開放給沒有帳號的人之前，先問使用者。
 - 邀請同事時選可以看或可以改，自動建立 PostgreSQL 角色。
+- 欄寬、欄位順序、分組與合計（`Grid.tsx`、`rows.ts`）。排版調整後直接存；「全部資料」的排版存在 `tabloom.views` 的 `base`。
 - 開發閉環：`ux/` 的新手任務、最短路徑測試與盲測工具。
 
 ## 進行中
 
-- 欄寬、欄位順序、分組與加總：分支 `claude/project-thread-nvfa9m`。
+- 系統減法：分支 `claude/project-thread-nvfa9m`。
 
 ## 接下來
 
@@ -23,7 +24,6 @@
 
 | 功能 | 主要會改的地方 | 先決條件 | 可以平行 |
 | --- | --- | --- | --- |
-| 欄寬、欄位順序、分組與加總 | `Grid.tsx`、`rows.ts`、檢視設定 | 無 | 三項同一個分支 |
 | 更多欄位 | `types.ts`、`catalog.ts`、`schema.ts`、`ValueInput.tsx`、設定資料庫 | 無 | 一次一個分支 |
 | 自動計算、進階連結 | `catalog.ts`、`schema.ts`、`rows.ts` | 更多欄位 | 不平行 |
 | 修改紀錄與留言 | `changes.ts`、`RecordPanel.tsx`、設定資料庫 | 無 | 不平行 |
