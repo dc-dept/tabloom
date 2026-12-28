@@ -217,8 +217,8 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
     if (!open || !box.current!.closest('.popover, .dialog, .bar-card, .edit-rows')) return setFixedAt(undefined)
     const place = () => {
       const { left, top, bottom, width } = box.current!.getBoundingClientRect()
-      const below = innerHeight - bottom - 8
-      setFixedAt({ position: 'fixed', left, right: 'auto', minWidth: width, maxHeight: Math.min(320, Math.max(below, top - 8)), ...(below > 180 || below > top ? { top: bottom } : { top: 'auto', bottom: innerHeight - top }) })
+      const below = innerHeight - bottom - 8, down = below > 300 || below > top
+      setFixedAt({ position: 'fixed', left, right: 'auto', minWidth: width, maxHeight: Math.min(320, down ? below : top - 8), ...(down ? { top: bottom } : { top: 'auto', bottom: innerHeight - top }) })
     }
     place()
     addEventListener('scroll', place, true); addEventListener('resize', place)

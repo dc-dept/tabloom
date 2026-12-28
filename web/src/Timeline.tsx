@@ -231,7 +231,7 @@ export function Timeline(props: LayoutProps) {
     // 自動往後排時不會跳過假日，原本不在週末的要說一聲。
     const off = (day: string, by = 0) => [0, 6].includes(plusDays(parseDay(day), by).getDay())
     const weekend = [...extra.values()].filter(({ bar: b, days }) => !off(b.start) && !off(b.end) && (off(b.start, days) || off(b.end, days)))
-    return `，要等它的${listed([...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)))}也跟著往後${weekend.length ? `（${listed(weekend.map((e) => rowTitle(table.labelField, e.bar.row)))}的開始或結束落在週末）` : ''}`
+    return `，要等它的${listed([...extra.values()].map((e) => rowTitle(table.labelField, e.bar.row)))}也跟著往後${weekend.length ? `（${listed(weekend.map((e) => rowTitle(table.labelField, e.bar.row)))}的開始或結束落在週末，不改也沒關係）` : ''}`
   }
   /** 還沒等到前面做完就開始的。 */
   const early = bars.flatMap((b) => (b.wrong ? [] : waitsFor(b).filter((p) => p !== b && !p.wrong && b.start < p.end).map((p) => ({ b, p }))))
@@ -464,7 +464,7 @@ export function Timeline(props: LayoutProps) {
         {page && !bars.length && <p className="hint">還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</p>}
         {said && <p className="notice warn" role="status">{said}</p>}
         {canMove && !phone && !props.paper && bars.length > 0 && <p className="hint time-how">{canMove && !phone && (canStretch ? '拖曳橫條改日期，拉兩端改長短；點一下改名稱、負責人與進度。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</p>}
-        {phone && table.can.update && !!onEdit && bars.length > 0 && <p className="hint">點一件就能改日期、負責人與進度{wait && !wait.readonly && '，也能選它要等哪幾件做完'}。</p>}
+        {phone && table.can.update && !!onEdit && bars.length > 0 && <p className="hint">點一件就能改日期、負責人與進度{wait && !wait.readonly && '，也能選它要等哪幾件做完'}。{!wait && markings.some((m) => m.name === '先後' && !m.blocked) && '有先後順序的，先按上面的「標出先後」。'}</p>}
         {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />灰線是原定的日期。和原定計畫比：{compared}。</p>}
         {clashes.length > 0 && (
           <div className="notice warn clashes" role="status">

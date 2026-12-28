@@ -2013,6 +2013,25 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
     await page.getByRole('button', { name: /所有表格/ }).click()
     await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
     await page.locator('h1', { hasText: '客戶' }).waitFor()
+    // 甘特圖最下面一件的選單：不管往上或往下開，「完成」都要在畫面裡，也不會列出自己。
+    await EDITING.find((t) => t.id === '直接改：搬遷時程')!.before!(world.call, world.pool)
+    await page.reload()
+    await page.getByRole('button', { name: /所有表格/ }).click()
+    await page.locator('.sidebar').getByText('搬遷', { exact: true }).click()
+    await page.locator('.views').getByText('時程', { exact: true }).click()
+    await page.getByRole('button', { name: /標出先後/ }).click()
+    await page.getByLabel('先後', { exact: true }).click()
+    await page.getByRole('button', { name: '好了', exact: true }).click()
+    for (const name of ['簽約', '打包', '搬運', '網路安裝', '驗收']) {
+      await page.locator('.time-label').getByText(name, { exact: true }).click()
+      await page.locator('.bar-card').getByLabel('要等哪幾件').click()
+      await page.locator('.choices li', { hasText: '找搬家公司' }).waitFor()
+      expect(await page.locator('.choices li', { hasText: name }).count()).toBe(0)
+      const finish = (await page.locator('.choices .finish button.primary').boundingBox())!
+      expect(finish.y).toBeGreaterThan(0); expect(finish.y + finish.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+      await page.locator('.choices .finish button.primary').click()
+      await page.locator('.bar-card').getByRole('button', { name: '關閉' }).click()
+    }
   } finally {
     await page.context().close()
     await world.close()
