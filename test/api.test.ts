@@ -1538,6 +1538,17 @@ test('貼上：覆蓋既有資料、多的新增，不符合類型的格子保�
   expect((await query('t')).rows.map((r) => r.values)).toEqual([a.values])
 })
 
+test('會讓合計出錯的數字與打錯的年份不收，並說明怎麼填；百分比貼上和打字一樣', async () => {
+  await table('t', { name: '金額', kind: 'number' }, { name: '日', kind: 'date' })
+  const a = await add('t', { 名稱: 'A', 金額: 5 })
+  const put = (values: object) => send('POST', url('tables', 't', 'change'), { update: [{ id: a.id, values }] })
+  for (const value of ['NaN', 'Infinity', '很多']) expect((await put({ 金額: value })).body.error).toContain('「金額」要填數字，例如 1200')
+  for (const value of ['20255/3/1', '99999-01-01', 'infinity']) expect((await put({ 日: value })).body.error).toContain('「日」要填日期，例如 2025/3/1')
+  const pasted = await ok('POST', url('tables', 't', 'paste'), { fields: ['名稱', '金額', '日'], ids: [], timeZone: TZ, rows: [['B', 'NaN', '20255/3/1'], ['C', 'Infinity', '2025/3/1'], ['D', '50%', '']] })
+  expect(pasted.rejected).toBe(2)
+  expect((await query('t')).rows.map((r) => [r.values['金額'], r.values['日']])).toEqual([['5', null], [null, null], [null, '2025-03-01'], ['0.50', null]])
+})
+
 test('建立表格時一起建立欄位；有一個欄位不對就整張不建立', async () => {
   const fields = [{ name: '品名', kind: 'text' }, { name: '狀態', kind: 'select', options: ['在庫', '借出'] }]
   await ok('POST', url('tables'), { name: '設備', fields })

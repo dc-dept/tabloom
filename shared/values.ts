@@ -5,7 +5,7 @@ const two = (n: number) => String(n).padStart(2, '0')
 const plain = (s: string) => s.normalize('NFKC').replace(/[\u200b-\u200d\u2060\ufeff]/g, '').trim()
 
 /** 沒有填的各種寫法；數字與日期的欄位當成空白。 */
-const NOTHING = /^([-–—―−_/\\.]+|n\/?a|nil|null|none|無|空白|未填)$/i
+const NOTHING = /^([-–—―−_/\\.]+|n\/?a|nan|nil|null|none|無|空白|未填)$/i
 export const isNothing = (v: string) => NOTHING.test(plain(v))
 
 // ---- 日期 ----
@@ -105,6 +105,10 @@ function move(digits: string, by: number) {
   const fraction = all.slice(at).replace(/0+$/, '')
   return `${all.slice(0, at).replace(/^0+(?=\d)/, '')}${fraction && `.${fraction}`}`
 }
+
+/** 欄位本來就用 25 表示 25% 時，25% 是 25；其他的欄位是 0.25。打字和貼上要一樣。 */
+export const wholePercent = (field: { look?: { style?: string } }, text: string) =>
+  (['percent', 'bar'].includes(field.look?.style ?? '') ? /^(-?\d+(?:\.\d+)?)%$/.exec(plain(text).replace(/[\s,]/g, ''))?.[1] : undefined)
 
 export function readNumber(value: string, anyUnit = false): Amount | null {
   // cm² 轉成半形會變成 cm2，和數字混在一起。

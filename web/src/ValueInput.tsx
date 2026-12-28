@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type Condition, sortIds, splitMulti, type CellValue, type Field, type Table } from '../../shared/types.ts'
-import { readDate, readNumber } from '../../shared/values.ts'
+import { readDate, readNumber, wholePercent } from '../../shared/values.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
@@ -85,8 +85,7 @@ export function typedNumber(text: string, field?: Field): string {
   if (!t || /^-?\d+(\.\d+)?$/.test(t)) return t
   const read = readNumber(t, true)
   if (!read || read.money) return t
-  // 欄位本來就用 25 表示 25% 時，打 25% 也是 25。
-  return read.unit === '%' && field?.look?.style !== 'ratio' ? t.normalize('NFKC').replace(/[%\s,]/g, '') : read.value
+  return (field && wholePercent(field, t)) ?? read.value
 }
 
 function NumberInput({ id, field, value, autoFocus, onChange }: { id?: string; field: Field; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {

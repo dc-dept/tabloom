@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { usePhone } from './phone.ts'
 import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
-import { useApi } from './api.ts'
+import { clock, useApi } from './api.ts'
 import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './format.ts'
 import { recordFor } from './history.ts'
 import { isInOut } from './names.ts'
@@ -23,6 +23,8 @@ interface Props {
   presetLabels?: Record<string, string | null>
   /** 接著編的號碼，新增時先填好。 */
   serial?: { field: string; value: string }
+  /** 可以連續新增好幾筆。 */
+  more?: boolean
   /** 傳給同事的連結。 */
   link: (row: Row) => string
   onClose: () => void
@@ -46,7 +48,7 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ order, manager, table, row, preset, serial, presetLabels, onClose, onSave, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
+export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>({ ...(serial && { [serial.field]: serial.value }), ...preset })
   const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
@@ -77,14 +79,26 @@ export function RecordPanel({ order, manager, table, row, preset, serial, preset
     if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then(setBacklinks, (e: Error) => setError(e.message))
   }, [api, table.name, row?.id, version])
 
+  const form = useRef<HTMLFormElement>(null)
+  /** 連續新增時，第幾筆。 */
+  const [round, setRound] = useState(0)
   /** 進貨還是領用要自己按過；先幫他選好的話，領用會記成進貨。 */
   const [sided, setSided] = useState<Record<string, boolean>>({})
   const undecided = table.fields.find((f) => f.name in draft && !sided[f.name] && /^\s*\d/.test(String(draft[f.name] ?? '')) && !/^\d/.test(String(row?.values[f.name] ?? '')) && isInOut(table, f, tables))
-  const save = () => {
+  const save = (again = false) => {
     if (undecided) return setError(`「${undecided.name}」是進貨還是領用？請按一下。`)
     setBusy(true)
     setError('')
-    onSave(draft).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
+    onSave(draft).then(() => {
+      if (!again) return onClose()
+      // 一次登記好幾筆時，日期多半都是今天，其他的重新填。
+      const { today } = clock()
+      setDraft({ ...(serial && { [serial.field]: serial.value }), ...preset, ...Object.fromEntries(table.fields.filter((f) => f.kind === 'date' && draft[f.name] === today).map((f) => [f.name, today])) })
+      setLabels(presetLabels ?? {})
+      setSided({})
+      setBusy(false)
+      setRound(round + 1)
+    }, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
   // 還沒儲存時另外開一頁，免得填到一半的內容不見。
@@ -120,7 +134,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, preset
           {backlinks.map((b, i) => <button className="link" key={`${b.table}/${b.field}`} onClick={() => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })}>↓ {b.table}（{b.total}）</button>)}
         </p>
       )}
-      <form id="record" onSubmit={(e) => { e.preventDefault(); save() }}>
+      <form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>
         {(order ?? table.fields).map((f, i) => {
           // 自動編號對新手沒有意義，表格上也不顯示。
           if (f.readonly && (!row || f.primaryKey)) return null
@@ -185,6 +199,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, preset
           <div className="actions">
             {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆</button>}
             {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
+            {canEdit && !row && more && <button disabled={busy} onClick={() => { if (form.current!.reportValidity()) save(true) }}>新增後再填一筆</button>}
             {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{row ? '儲存' : '新增'}</button>}
           </div>
         </footer>

@@ -3,6 +3,7 @@ import type {
   Access, AccessKey, Advice, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, TableEdit, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Proposal, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
+import { Unreachable } from './unsaved.ts'
 import type { UsageReport } from '../../shared/usage.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -24,12 +25,13 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     })
   } catch (e) {
     if (signal?.aborted) throw e
-    throw new Error('連不上伺服器，請確認 tabloom 還在執行。')
+    throw new Unreachable()
   }
   if (res.ok && res.headers.get('content-type')?.startsWith('text/csv')) return await res.blob() as T
   const data = await res.json().catch(() => null)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
-  if (!res.ok) throw new Error(data?.error ?? '連不上伺服器，請確認 tabloom 還在執行。')
+  // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。
+  if (!res.ok) throw data?.error ? new Error(data.error) : new Unreachable()
   return data as T
 }
 

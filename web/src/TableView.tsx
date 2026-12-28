@@ -24,6 +24,7 @@ import { usePrinting } from './printing.ts'
 import { withChart } from './Overview.tsx'
 import { NextDialog } from './NextDialog.tsx'
 import { doneText, repeating } from './next.ts'
+import { untilSaved, useUnsaved } from './unsaved.ts'
 import { codeAt, isSerialName, serialOf, type Serial } from './serial.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { newFilter } from './Filters.tsx'
@@ -182,9 +183,12 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     const rest = toggled.filter((p) => !samePath(p, path))
     setToggles({ grouping, paths: rest.length < toggled.length ? rest : [...toggled, path] })
   }
-  const queryKey = JSON.stringify({ match, filters, sorts, group, subgroup, folded, ...(toggled.length && { toggled }), totals, search, offset })
+  /** 只看剛複製出來的那幾筆；條件一改就回到平常的樣子。 */
+  const [only, setOnly] = useState<{ count: number; within: Filter[] } | null>(null)
+  const within = only?.within
+  const queryKey = JSON.stringify({ match, filters, within, sorts, group, subgroup, folded, ...(toggled.length && { toggled }), totals, search, offset })
   // 換了搜尋或篩選就重新選，才不會改到已經看不見的資料。
-  const looking = JSON.stringify({ match, filters, search })
+  const looking = JSON.stringify({ match, filters, search, within })
   useEffect(() => { setChecked(new Set()); setFar([]) }, [looking])
 
   /** 接著編的號碼：新增時先填好，漏掉的可以一次補上。只看得到部分資料的人不知道編到幾號，就不猜。 */
@@ -205,7 +209,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     return () => { live = false }
   }, [readSerial, version])
 
-  const queue = useRef({ last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
+  const unsaved = useUnsaved()
+  /** 存的時候，同事剛把同一格改成別的內容。 */
+  const [clash, setClash] = useState<{ row: Row; field: Field; mine: CellValue; label?: string | null; by: string } | null>(null)
+  /** 等在後面的修改要和剛存好的比，不是和畫面上的比；saved 是這一輪存好的內容。 */
+  const queue = useRef({ saved: new Map<string, Row>(), last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
 
   // 改了一格只重算合計，不重新排列，資料才不會在編輯時跳走。
   const recount = () => {
@@ -238,6 +246,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     // table 物件在每次重新載入結構後都會更新，藉此重新取得資料。
   }, [api, table, layout, isForm, queryKey, version])
 
+  // 沒讀到的內容，連上後再讀一次。
+  useEffect(() => {
+    const again = () => { if (loadFailed.current) refresh() }
+    addEventListener('online', again)
+    return () => removeEventListener('online', again)
+  })
+
   const fail = (e: Error) => { setError(e.message); refresh() }
   const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: Next) => { setError(''); setNotice({ text, undo, next }) }
   /** 改成用挑的之後，對方那張表就能算出各被提到幾次。 */
@@ -264,11 +279,13 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       try {
         const row = await save(queue.ids.get(key) ?? key)
         queue.waiting--
+        if (queue.waiting) queue.saved.set(key, row); else queue.saved.clear()
         // 後面還有沒存完的修改時，畫面上的比伺服器回傳的新。
         setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r : queue.waiting ? { ...r, id: row.id } : { ...row, key: r.key, group: r.group })) })
         if (!queue.waiting) (regroup ? refresh : recount)()
       } catch (e) {
         queue.waiting--
+        if (!queue.waiting) queue.saved.clear()
         setError(`沒有儲存：${(e as Error).message}`)
         if (!queue.waiting) refresh()
       }
@@ -304,6 +321,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
 
   const saveCell = (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => {
     setError('')
+    setClash(null)
     if (!row) {
       const values: Record<string, CellValue> = { [field.name]: value }
       if (serial && serial.field !== field.name) {
@@ -313,7 +331,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       const key = `new-${Math.random()}`
       setPage((p) => p && { ...p, rows: [...p.rows, { id: null, key, values, labels: { [field.name]: label ?? null } }], total: p.total + 1, items: p.items + 1 })
       return enqueue(key, false, async () => {
-        const created = await api.insert(table.name, values)
+        const created = await untilSaved(() => api.insert(table.name, values), async () => {
+          // 送出後才斷線的話可能已經存好了，再送一次會變成兩筆。
+          const { rows: [last] } = await api.query(table.name, { match: 'all', filters: [], sorts: [{ field: table.primaryKey!, desc: true }], search: '', offset: 0, limit: 1 })
+          return last && Object.entries(values).every(([n, v]) => String(last.values[n] ?? '') === String(v ?? '')) ? last : null
+        })
         queue.ids.set(key, created.id!)
         queue.keys.set(created.id!, key)
         history.record({ remove: [created.id!] })
@@ -325,7 +347,17 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r
       : { ...r, values: { ...r.values, ...values }, labels: { ...r.labels, [field.name]: label ?? null } })) })
     enqueue(key, field.name === group || field.name === subgroup, async (id) => {
-      const { rows } = await history.apply({ update: [{ id, values }] })
+      const was = (queue.saved.get(key) ?? row).values[field.name] ?? null
+      const { rows, skipped } = await untilSaved(() => history.apply({ update: [{ id, values, expect: { [field.name]: was } }] }))
+      if (skipped) {
+        const [now, past] = await Promise.all([
+          api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 }), api.rowHistory(table.name, id).catch(() => [])])
+        const latest = now.rows[0]
+        if (!latest) throw new Error('這筆資料剛被刪除。')
+        // 斷線重送，或兩個人剛好改成一樣的內容。
+        if (String(latest.values[field.name] ?? '') !== String(value ?? '')) setClash({ row: latest, field, mine: value, label, by: past.find((h) => h.changes.some((c) => c.field === field.name))?.by ?? '' })
+        return latest
+      }
       // 主鍵本身被修改時，舊的 id 已經不能用了。
       if (rows[0]!.id !== id) queue.ids.set(key, rows[0]!.id!)
       if (row.values[field.name] && value) renamed(field.name, rows[0]!, '')
@@ -410,7 +442,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   const everyRow = async () => {
     const all: Row[] = []
     for (let p: RowPage | null = null; all.length < (p?.total ?? 1);) {
-      p = await api.query(table.name, { match, filters, sorts, search, offset: all.length, limit: 500 })
+      p = await api.query(table.name, { match, filters, within, sorts, search, offset: all.length, limit: 500 })
       if (!p.rows.length) break
       all.push(...p.rows)
     }
@@ -667,13 +699,20 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
+      {unsaved && <p className="banner error" role="alert">連不上伺服器，剛才改的還沒存好。先不要關掉這一頁，連上後會自動存。</p>}
+      {clash && (
+        <p className="banner error" role="alert">沒有存：「{rowTitle(table.labelField, clash.row)}」的「{clash.field.name}」剛被{clash.by ? ` ${clash.by.split('@')[0]} ` : '同事'}改成「{display(clash.field, clash.row) || '空白'}」。
+          <button onClick={() => { const { row, field, mine, label } = clash; saveCell(row, field, mine, label) }}>還是用我填的「{clash.label ?? (String(clash.mine ?? '') || '空白')}」</button>
+          <button className="icon" aria-label="關閉訊息" onClick={() => setClash(null)}>✕</button></p>
+      )}
       {fixing && (
         <p className="banner" role="status">這裡只列出有衝突的那幾筆。改好後，接著開始擋下。
           <button className="primary" onClick={() => { setFixing(null); setDraft(null); setModal({ type: 'rules', ...fixing }) }}>改好了，繼續設定</button>
           <button className="link" onClick={() => { setFixing(null); setDraft(null) }}>先不設定，看全部資料</button></p>
       )}
+      {only && <p className="banner" role="status">只列出剛新增的 {only.count} 筆，在這裡修改不會動到原本的。<button className="primary" onClick={() => { setOffset(0); setOnly(null) }}>看全部資料</button></p>}
       {serial && serial.blanks.length > 0 && table.can.update && !dirty && !tool && (
-        <p className="tip">有 {serial.blanks.length} 筆還沒有「{serial.field}」。<button className="link" onClick={() => {
+        <p className="tip">有 {serial.blanks.length} 筆還沒有「{serial.field}」。照登記的先後<button className="link" onClick={() => {
           const { field, code, blanks } = serial
           history.apply({ update: blanks.map((r, i) => ({ id: r.id!, values: { [field]: codeAt(code, i) }, expect: { [field]: r.values[field] ?? null } })) }).then(() => {
             say(`已編好 ${blanks.length} 筆的「${field}」`); refresh()
@@ -769,14 +808,22 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         )}
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
-          <RecordPanel order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} serial={!panel.row && serial ? { field: serial.field, value: codeAt(serial.code) } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, value: codeAt(serial.code) } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
             onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => { say(text, false); refresh() }} onRevert={(values, done) => { history.apply({ update: [{ id: panel.row!.id!, values }], revive: true }).then(({ rows: [row] }) => { setPanel((p) => p && row ? { ...p, row } : p); say(done); refresh() }, fail) }}
             onSave={async (values) => {
               let twin: Awaited<ReturnType<typeof findTwin>> = null
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
               if (panel.row) {
-                const { rows } = await history.apply({ update: [{ id: panel.row.id!, values }] })
+                const { id } = panel.row, was = panel.row.values
+                const { rows, skipped } = await history.apply({ update: [{ id: id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, was[n] ?? null])) }] })
+                if (skipped) {
+                  const { rows: [latest] } = await api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id! }], sorts: [], search: '', offset: 0, limit: 1 })
+                  if (!latest) throw new Error('這筆資料剛被刪除，沒有存進去。')
+                  setPanel((p) => p && { ...p, row: latest })
+                  const changed = table.fields.filter((f) => f.name in values && (latest.values[f.name] ?? null) !== (was[f.name] ?? null))
+                  throw new Error(`還沒存。你填寫的時候，同事改了${changed.map((f) => `「${f.name}」，現在是「${display(f, latest) || '空白'}」`).join('；')}。要用你填的，再按一次「儲存」。`)
+                }
                 // 本人自己改好，就等於確認過了。
                 if (mine.some((r) => r.id === panel.row!.id)) await api.answerAsk(table.name, { row: panel.row.id!, ok: true, note: '' })
                 if (table.labelField && table.labelField in values) renamed(table.labelField, rows[0]!, '已儲存，')
@@ -867,7 +914,14 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         setFresh(undo?.remove?.[0] ?? null)
         // 沒有排序時新的在最後面，帶過去看。
         if (!layout && !sorts.length && !group && !search.trim() && !filters.length) setOffset(Math.floor(items / PAGE) * PAGE)
-        say(`已新增 ${rows.length} 筆，原本的沒有變`)
+        const ids = undo?.remove?.map(Number) ?? []
+        const from = Math.min(...ids), to = Math.max(...ids)
+        // 號碼連在一起才圈得出來。
+        const apart = ids.length > 1 && to - from + 1 === ids.length && !layout && !isForm
+        setNotice({ text: `已新增 ${rows.length} 筆，原本的沒有變`, undo: true, next: apart ? { text: `只看這 ${ids.length} 筆`, run: async () => {
+          setOffset(0)
+          setOnly({ count: ids.length, within: [{ field: table.primaryKey!, op: 'gte', value: String(from) }, { field: table.primaryKey!, op: 'lte', value: String(to) }] })
+        } } : undefined })
         if (rejected) setError(`有 ${rejected} 格沒有帶過去，先留白，例如${samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
         refresh()
       }} /></AddOption>}

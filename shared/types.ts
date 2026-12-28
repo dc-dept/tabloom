@@ -715,8 +715,18 @@ const PERIOD_OF: Record<string, [PeriodUnit, number]> = {
 /** 每天打開都會跟著今天改變的時間範圍。 */
 export const PERIODS = Object.keys(PERIOD_OF)
 
+/** 固定的某一季，例如「2027 年第 1 季」。 */
+const QUARTER = /^(\d{4}) 年第 ([1-4]) 季$/
+/** 今年和明年的每一季。 */
+export const quartersOf = (today: string) => [0, 1].flatMap((n) => [1, 2, 3, 4].map((q) => `${Number(today.slice(0, 4)) + n} 年第 ${q} 季`))
+
 /** 這段時間從哪天開始、到哪天之前（不含）；shift 是再往前或往後幾段，例如 -1 是前一個月。星期從星期一開始。 */
 export function periodRange(period: string, today: string, shift = 0): { from: string; to: string } | null {
+  const quarter = QUARTER.exec(period)
+  if (quarter) {
+    const at = (n: number) => new Date(Date.UTC(Number(quarter[1]), (Number(quarter[2]) - 1 + n) * 3, 1)).toISOString().slice(0, 10)
+    return { from: at(shift), to: at(shift + 1) }
+  }
   const found = Object.hasOwn(PERIOD_OF, period) ? PERIOD_OF[period] : undefined
   if (!found) return null
   const [unit, offset] = found, [y, m, d] = today.split('-').map(Number) as [number, number, number]

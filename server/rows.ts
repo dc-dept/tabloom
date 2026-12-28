@@ -601,6 +601,13 @@ async function saveLinks(db: Db, cat: Catalog, table: Table, id: string, values:
 }
 
 /** 檢查並整理要寫入的值；型別本身交給 PostgreSQL 檢查。 */
+/** PostgreSQL 收得下、但會讓合計與排序出錯的內容，多半是打錯或別的程式匯出的。 */
+export const oddValue = (f: Field, value: string) =>
+  (f.kind === 'number' ? /^\s*[-+]?(nan|inf(inity)?)\s*$/i : /^date/.test(f.kind) ? /^\s*(\d{5,}|[-+]?infinity)/i : /(?!)/).test(value)
+const EXAMPLE: Partial<Record<Field['kind'], [RegExp, string]>> = {
+  number: [/^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i, '數字，例如 1200'], date: [/^\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}([T ].*)?$/, '日期，例如 2025/3/1'], datetime: [/^\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}([T ].*)?$/, '日期和時間，例如 2025/3/1 14:30'],
+}
+
 function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) {
   return Object.entries(values).flatMap(([name, raw]) => {
     const f = cat.field(table, name)
@@ -611,6 +618,8 @@ function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) 
     if ((f.kind === 'select' || f.kind === 'person') && value !== null && !f.options!.includes(String(value))) {
       throw new UserError(`「${value}」不在「${name}」的選項裡。`)
     }
+    const [fits, example] = EXAMPLE[f.kind] ?? []
+    if (fits && value !== null && !fits.test(String(value))) throw new UserError(`「${name}」要填${example}。「${String(value).slice(0, 40)}」看不懂。`)
     if (f.kind === 'multi') {
       const unknown = splitMulti(value).find((o) => !f.options!.includes(o))
       if (unknown !== undefined) throw new UserError(`「${unknown}」不在「${name}」的選項裡。`)

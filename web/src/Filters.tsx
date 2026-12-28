@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { comparable, isComplete, OPS, opNeedsValue, PERIODS, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
+import { comparable, isComplete, OPS, opNeedsValue, PERIODS, quartersOf, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
+import { clock } from './api.ts'
 import { fieldIcon, opLabel } from './format.ts'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -71,7 +72,10 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
         {OPS[field.kind].filter((op) => !who || !['within', 'past', 'during'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
       {f.op === 'during' ? (
-        <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>{PERIODS.map((p) => <option key={p}>{p}</option>)}</select>
+        <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>
+          {PERIODS.map((p) => <option key={p}>{p}</option>)}
+          <optgroup label="固定的某一季">{[...new Set([...quartersOf(clock().today), ...(f.value && !PERIODS.includes(f.value) ? [f.value] : [])])].map((p) => <option key={p}>{p}</option>)}</optgroup>
+        </select>
       ) : f.than !== undefined ? (
         <div className="against">
           <select autoFocus aria-label="和哪一欄比" value={f.than.field} onChange={(e) => setFilter({ ...f, than: { field: e.target.value } })}>{others.map((x) => <option key={x.name} value={x.name}>「{x.name}」那一欄</option>)}</select>
