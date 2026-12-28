@@ -70,10 +70,18 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 看進度(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
-    await p.click('＋ 看板與其他檢視'); await p.click(p.page.locator('.layouts').getByText('看板', { exact: true }))
+    await p.click('＋ 看板、日曆與其他'); await p.click(p.page.locator('.layouts').getByText('看板', { exact: true }))
     await p.click('建立看板')
     await p.drag(p.page.getByRole('button', { name: '會員系統更新' }), p.page.getByRole('region', { name: '進行中' }))
     await p.page.getByText('已把「會員系統更新」移到「進行中」').waitFor()
+  },
+  async 排時程(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.click('＋ 看板、日曆與其他'); await p.click(p.page.locator('.layouts').getByText('日曆', { exact: true }))
+    await p.click('建立日曆')
+    await p.click('看下一筆 2027/01/31')
+    await p.drag(p.page.getByRole('button', { name: '門市庫存盤點' }), p.page.getByRole('listitem', { name: '2027/01/20' }))
+    await p.page.getByText('已把「門市庫存盤點」改到 2027/01/20').waitFor()
   },
 }
 

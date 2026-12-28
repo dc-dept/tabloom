@@ -42,7 +42,7 @@ export interface ViewConfig {
   by?: string
 }
 
-export type ViewKind = 'grid' | 'kanban'
+export type ViewKind = 'grid' | 'kanban' | 'calendar'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig }
 

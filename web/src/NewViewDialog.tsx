@@ -15,8 +15,11 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
   const usable = table.fields.filter((f) => layout.kinds.includes(f.kind))
   const [name, setName] = useState(layout.label)
   const [by, setBy] = useState(usable[0]?.name ?? (table.can.alter ? NEW : ''))
+  // 名稱已經被別種欄位用掉時換一個，例如匯入後「日期」還是文字。
+  let starterName = layout.starter.name
+  for (let n = 2; table.fields.some((f) => f.name === starterName); n++) starterName = `${layout.starter.name} ${n}`
   const { error, busy, run } = useAction(async () => {
-    const field = by === NEW ? (await api.addField(table.name, layout.starter)).name : by
+    const field = by === NEW ? (await api.addField(table.name, { ...layout.starter, name: starterName })).name : by
     await onCreated((await api.createView(table.name, kind, name, { ...config, by: field })).id)
   }, onClose)
   const { starter } = layout
@@ -30,8 +33,8 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
           <label>{layout.by}
             <select value={by} onChange={(e) => setBy(e.target.value)}>
               {usable.map((f) => <option key={f.name}>{f.name}</option>)}
-              {table.can.alter && !table.fields.some((f) => f.name === starter.name) && (
-                <option value={NEW}>＋ 建立新的「{starter.name}」欄位{starter.options ? `（${starter.options.join('、')}）` : ''}</option>
+              {table.can.alter && (
+                <option value={NEW}>＋ 建立新的「{starterName}」欄位{starter.options ? `（${starter.options.join('、')}）` : ''}</option>
               )}
             </select>
           </label>

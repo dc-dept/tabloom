@@ -404,7 +404,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban'] }, name, config: viewConfig }, ['name', 'config']) } },
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar'] }, name, config: viewConfig }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       return cat.meta.createView(cat.table(req.params.table).name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config)
