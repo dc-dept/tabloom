@@ -3,6 +3,9 @@ import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage, Ta
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
+import { cases } from '../ux/messy/cases.ts'
+import { read } from '../ux/messy/read.ts'
+import { input } from '../ux/messy/score.ts'
 
 // 測試會清空這個資料庫裡的 tabloom 與 tabloom_test schema，不要指向有資料的資料庫。
 // 帳號需要 CREATEROLE，才能測試不同角色的權限。
@@ -1506,6 +1509,20 @@ test('人員欄位只能挑成員；提醒依每個人與他的今天計算', as
   expect((await query('t')).rows[0]!.values['承辦']).toBe('owner@example.com')
 })
 
+test('搜尋與「包含」不分大小寫，連結與帶出來的內容也一樣；空白的不算包含，也算不包含', async () => {
+  await table('人', { name: '分機', kind: 'number' })
+  const amy = await add('人', { 名稱: 'Amy 陳Ä', 分機: '305' })
+  await table('t', { name: '保管人', kind: 'link', linkTable: '人' }, { name: '單價', kind: 'number' }, { name: '日期', kind: 'date' })
+  await ok('PUT', url('tables', 't', 'fields', '保管人', 'lookups'), { fields: ['分機'] })
+  await add('t', { 名稱: 'Ａb 100%', 保管人: amy.id, 單價: '1200.5', 日期: '2026-03-09' })
+  await add('t', { 名稱: 'x' })
+  for (const search of ['aMY', '陳ä', '陳', 'ａB', '0%', '305', '1200.5', '03-09']) expect([search, names(await query('t', { search }))]).toEqual([search, ['Ａb 100%']])
+  for (const search of ['1200x', 'amy2', '\\', '_']) expect([search, names(await query('t', { search }))]).toEqual([search, []])
+  const by = async (op: string, value: string) => names(await query('t', { filters: [{ field: '保管人', op, value }] }))
+  expect([await by('contains', 'AMY'), await by('notContains', 'amy'), await by('is', 'Amy 陳Ä'), await by('isNot', 'Amy 陳Ä'), await by('notContains', 'z')])
+    .toEqual([['Ａb 100%'], ['x'], ['Ａb 100%'], ['x'], ['Ａb 100%', 'x']])
+})
+
 test('搜尋：用空格隔開的每一段都要找到，不必在同一個欄位', async () => {
   await table('t', { name: '服務', kind: 'select', options: ['影印機維修', '清潔'] }, { name: '折扣', kind: 'text' })
   for (const [名稱, 服務, 折扣] of [['林經理', '影印機維修', '100%'], ['林小姐', '清潔', '50'], ['許先生', '影印機維修', null]]) await add('t', { 名稱, 服務, 折扣 })
@@ -1975,3 +1992,12 @@ test('改成連結時，寫法不同的可以指出是哪一筆，選項與長�
   expect((await connect('b', { same })).status).toBe(200)
   expect((await query('q')).rows.map((r) => [r.values['a'], r.values['b']])).toEqual([[ids[0], ids[0]], [ids[1], ids[1]], [null, ids[0]], [ids[0], null]])
 })
+
+test('雜亂的檔案：畫面判斷的類型與內容，PostgreSQL 都收得下', async () => {
+  for (const c of cases) {
+    const got = await read(input(c))
+    const rows = got.values.map((r) => r.map((v) => v ?? ''))
+    const checked = await ok('POST', url('import'), { name: '雜亂', fields: got.header, kinds: got.kinds, rows, check: true, timeZone: 'Asia/Taipei' })
+    expect({ name: c.name, blanked: checked.blanked, samples: checked.samples }).toEqual({ name: c.name, blanked: 0, samples: [] })
+  }
+}, 120_000)

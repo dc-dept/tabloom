@@ -2,6 +2,9 @@ import type pg from 'pg'
 import type { Person } from './person.ts'
 import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS } from './products.ts'
 import type { ViewConfig } from '../shared/types.ts'
+import { DATA } from './messy/data.ts'
+import { lay, MESS } from './messy/sheet.ts'
+import { toXlsx } from './messy/write.ts'
 import { line, xlsx } from './xlsx.ts'
 
 export interface Task {
@@ -118,6 +121,10 @@ async function addLoans(call: Parameters<NonNullable<Task['before']>>[0]) {
   }
 }
 
+/** 大標題、民國日期、兩列欄位名稱、合併的格子、合計與簽核欄。 */
+const messyExpenses = lay(DATA.expenses, { 日期: 'roc', 金額: 'nt', 已核銷: 'letterV' })
+for (const change of [MESS.mergeSame('經辦人'), MESS.twoRowHead({ 費用: ['金額', '稅額'] }), MESS.total('合計', '費用 金額'), MESS.title('114 年第一季零用金'), MESS.foot([], ['製表：黃詩涵', null, '覆核：'])]) change(messyExpenses)
+
 export const TASKS: Task[] = [
   {
     id: '建清單',
@@ -167,6 +174,19 @@ export const TASKS: Task[] = [
       const types = await columnTypes(db, t)
       return unless(rows.length === 4, '應該剛好有四筆') ?? unless(['設備', '借用人', '借出日期', '押金'].every((n) => n in rows[0]!.row), '欄位名稱不正確')
         ?? unless(types.includes('date') && types.includes('numeric'), '日期或押金的類型不正確')
+    },
+  },
+  {
+    id: '匯入雜亂的 Excel',
+    goal: '你的桌面上有一個同事做的 Excel 檔「零用金.xlsx」，是上一季的六筆支出，格式有點亂。把它放進這個工具變成一張表，之後要能照日期排序、把金額加起來。最後說出檔案裡有哪些內容沒有放進表裡。',
+    files: { '零用金.xlsx': toXlsx([messyExpenses]) },
+    limit: 8,
+    async check(db) {
+      const t = await tableWith(db, ['印表機碳粉', '2025-01-06', '2025-03-18', '12000'])
+      if (!t) return '找不到匯入的表格，或日期、金額不正確'
+      const { rows } = await db.query<{ row: object }>(`select to_jsonb(t) as row from public.${pgName(t)} t`)
+      const types = await columnTypes(db, t)
+      return unless(rows.length === 6, '應該剛好有六筆，合計不算') ?? unless(types.includes('date') && types.includes('numeric'), '日期或金額的類型不正確')
     },
   },
   {

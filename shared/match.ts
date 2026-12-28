@@ -1,18 +1,23 @@
 // 貼上資料時的解讀：分成一格一格、欄位要對到哪裡、哪幾筆是同一筆。都不需要 AI。
 import { CODE_NAME, guessKind, normalizeCell, parseCsv } from './csv.ts'
+import { toGrid } from './book.ts'
+import { tidy, tidyValues, type Note, type TidyOptions } from './tidy.ts'
 import type { CompareRow, Field, Table } from './types.ts'
 
 /** 讀出一列一列的內容；headed 是確定第一列就是欄位名稱，text 是看不出格子的一段文字。 */
-type Pasted = { rows: string[][]; headed?: true } | { text: true } | null
+type Pasted = { rows: string[][]; headed?: true; /** 怎麼整理的、略過了什麼。 */ notes?: Note[] } | { text: true } | null
 
-export function readPasted(text: string): Pasted {
-  const rows = (cells: string[][]) => {
-    const kept = cells.map((r) => r.map((c) => c.trim())).filter((r) => r.some(Boolean))
-    const used = Array.from({ length: Math.max(0, ...kept.map((r) => r.length)) }, (_, i) => i).filter((i) => kept.some((r) => r[i]))
-    return kept.map((r) => used.map((i) => r[i] ?? ''))
+export function readPasted(text: string, options: TidyOptions = {}): Pasted {
+  /** 整理成一份清單；只有文字、看不出有沒有欄位名稱時，把第一列一起交出去再判斷。 */
+  const rows = (all: string[][]): Pasted => {
+    const found = tidy(toGrid(all), options)
+    const { rows: body, notes } = tidyValues(found)
+    const told = [...found.notes, ...notes]
+    if (found.sure && found.head !== null) return { rows: [found.header, ...body], headed: true, notes: told }
+    return { rows: found.head === null ? body : [found.header, ...body], notes: told }
   }
   if (!text.trim()) return null
-  if (text.includes('\t')) return { rows: rows(parseCsv(text, '\t')) }
+  if (text.includes('\t')) return rows(parseCsv(text, '\t'))
 
   // 每行寫成「姓名：王小明」，空一行換下一筆。
   const blocks = text.trim().split(/\r?\n\s*\n/).map((b) => b.split('\n').filter((l) => l.trim()).map((l) => /^\s*([^：:]{1,20}?)\s*[：:]\s*(.*?)\s*$/.exec(l)))
@@ -23,7 +28,7 @@ export function readPasted(text: string): Pasted {
   }
 
   const csv = parseCsv(text)
-  if (csv.length > 1 && csv[0]!.length > 1 && csv.every((r) => r.length === csv[0]!.length)) return { rows: rows(csv) }
+  if (csv.length > 1 && csv[0]!.length > 1 && csv.every((r) => r.length === csv[0]!.length)) return rows(csv)
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
   if (lines.length > 1 && lines.every((l) => l.length <= 30 && !/[，。；！？,;!?]/.test(l))) return { rows: lines.map((l) => [l]) }
   return { text: true }
