@@ -28,6 +28,8 @@
 - 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。
 - 站內說明（`Help.tsx`）：依權限只列做得到的事，步驟旁的按鈕用 `data-guide` 找到畫面上的位置並標出來。新增或改名功能時一起改這裡，`ux/paths.test.ts` 會用三種身分、電腦與手機檢查每一項都指得到。選單用 `MenuItem`，名稱說不清楚的加一行說明。範例是編好的一份清單（`PasteView.tsx` 的 `EXAMPLE`），走一般的貼上流程建立新表，沒有另外的伺服器程式。
 
+- 正式站（`deploy/`，說明在 [deploy.md](deploy.md)）：一台 VM，用 `tabloom` 指令管理。備份是整個資料庫伺服器的檔案（`pg_basebackup`），不是匯出 SQL：修改紀錄、救回資料與 `tabloom.managers` 都用 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。所以搬到外部的 `move` 要另外換編號，新增用到編號的設定時也要改那裡。`deploy/test.sh` 在自動檢查裡實際走過全部流程，還沒在公司的 VM 上安裝過。
+
 ## 進行中
 
 目前沒有。

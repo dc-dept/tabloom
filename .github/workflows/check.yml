@@ -41,7 +41,7 @@ jobs:
             || { docker logs keycloak; exit 1; }
           KEYCLOAK_URL=http://localhost:8180 npm run ux
           docker rm -f keycloak
-      # 用打包好的映像檔實際啟動一次，確認試用站部署得起來。
+      # 用打包好的映像檔實際啟動一次，確認它啟動得了。
       - run: docker build -t tabloom .
       - name: Start the image
         run: |
@@ -58,7 +58,9 @@ jobs:
           name: image
           path: tabloom.tar.gz
           retention-days: 1
-  # 發布剛才檢查過的同一份映像檔，試用站會自己抓取。
+      # 正式站：安裝、憑證、備份、還原、更新，再搬到這個版本的外部 PostgreSQL。會重新啟動 Docker，所以放在最後。
+      - run: sudo THROWAWAY=yes EXTERNAL_POSTGRES=${{ matrix.postgres }} deploy/test.sh
+  # 發布剛才檢查過的同一份映像檔，正式站每晚自己抓取。
   publish:
     if: github.event_name == 'push'
     needs: check
