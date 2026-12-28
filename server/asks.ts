@@ -1,15 +1,15 @@
-import { canBeAsked, type AskProgress, type AskedOf, type Table } from '../shared/types.ts'
+import { canBeAsked, canPropose, type AskProgress, type AskedOf, type Proposal, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { labelOf, listRows, valueExpr } from './rows.ts'
+import { getRows, labelOf, listRows, valueExpr } from './rows.ts'
 
 // 請每個人確認自己那一筆。誰的資料由「人員」或 email 欄位決定；只能看的人回報哪裡不對，由維護的人改。
 
 const LIMIT = 50
 const MAX = 10_000
 
-interface Answer { row: string; ok: boolean; note: string; email: string | null; at: string }
+interface Answer { row: string; ok: boolean; note: string; changes: Proposal[]; email: string | null; at: string }
 
 const fieldOf = (table: Table, name: string) => {
   const field = table.fields.find((f) => f.name === name)
@@ -48,7 +48,7 @@ export class Asks {
 
   async #answers(ask: string) {
     const { rows } = await this.#db.query<Answer>(
-      `select a.row_id as row, a.ok, a.note, u.email, a.at from tabloom.answers a left join tabloom.users u on u.id = a.user_id where a.ask_id = $1 order by a.at`, [ask])
+      `select a.row_id as row, a.ok, a.note, a.changes, u.email, a.at from tabloom.answers a left join tabloom.users u on u.id = a.user_id where a.ask_id = $1 order by a.at`, [ask])
     return rows
   }
 
@@ -61,7 +61,7 @@ export class Asks {
       const { rows } = await listRows(this.#target, cat, table, { match: 'all', filters: [{ field: field.name, op: field.kind === 'person' ? 'isMe' : 'contains', value: email }], sorts: [], search: '', offset: 0, limit: LIMIT }, { email })
       const answers = await this.#answers(table.ask.id)
       const done = new Set(answers.map((a) => a.row))
-      const sent = answers.filter((a) => !a.ok && a.email === email).map((a) => a.note)
+      const sent = answers.filter((a) => !a.ok && a.email === email).map((a) => [...a.changes.map((c) => `${c.field}改成 ${c.value === null || c.value === '' ? '空白' : c.value === true ? '是' : c.value === false ? '否' : String(c.value).replaceAll('\n', '、')}`), a.note].filter(Boolean).join('；'))
       // 「包含」會找到更長的 email，這裡再比對一次。
       const left = rows.filter((r) => String(r.values[field.name] ?? '').trim().toLowerCase() === email && !done.has(r.id!))
       if (left.length || sent.length) found.push({ table: table.name, rows: left, sent })
@@ -69,11 +69,12 @@ export class Asks {
     return found
   }
 
-  async answer(cat: Catalog, table: Table, email: string, user: string, row: string, ok: boolean, note: string) {
+  async answer(cat: Catalog, table: Table, email: string, user: string, row: string, ok: boolean, note: string, changes: Proposal[]) {
     if (!table.ask) throw new UserError('對方已經不需要確認了。', 404)
+    for (const c of changes) if (!table.fields.some((f) => f.name === c.field && canPropose(f))) throw new UserError(`「${c.field}」不能這樣改，請用文字說明。`)
     const mine = (await this.mine(cat, email)).find((m) => m.table === table.name)
     if (!mine?.rows.some((r) => r.id === row)) throw new UserError('這一筆已經回覆過，或不是你的資料。', 409)
-    await this.#db.query('insert into tabloom.answers (ask_id, row_id, user_id, ok, note) values ($1, $2, $3, $4, $5) on conflict do nothing', [table.ask.id, row, user, ok, note])
+    await this.#db.query('insert into tabloom.answers (ask_id, row_id, user_id, ok, note, changes) values ($1, $2, $3, $4, $5, $6) on conflict do nothing', [table.ask.id, row, user, ok, note, JSON.stringify(changes)])
   }
 
   /** 照對方說的改好了。 */
@@ -85,6 +86,8 @@ export class Asks {
   async progress(cat: Catalog, table: Table, ask: { id: string | null; field: string }, members: string[]): Promise<AskProgress> {
     const rows = await this.#rows(cat, table, ask.field)
     const answers = new Map((ask.id === null ? [] : await this.#answers(ask.id)).map((a) => [a.row, a]))
+    const wrong = rows.filter((r) => answers.get(r.id)?.ok === false).map((r) => r.id)
+    const now = new Map((wrong.length ? await getRows(this.#target, cat, table, wrong) : []).map((r) => [r.id, r]))
     const known = new Set(members)
     const people = new Map<string, { email: string; label: string; member: boolean; left: number }>()
     for (const r of rows) {
@@ -95,7 +98,7 @@ export class Asks {
     }
     return {
       total: people.size, waiting: [...people.values()].filter((p) => p.left > 0), unknown: rows.filter((r) => !r.email).length,
-      fixes: rows.flatMap((r) => { const a = answers.get(r.id); return a && !a.ok ? [{ row: r.id, label: r.label || '未命名', note: a.note, email: a.email ?? '' }] : [] }),
+      fixes: rows.flatMap((r) => { const a = answers.get(r.id); return a && !a.ok ? [{ row: r.id, label: r.label || '未命名', note: a.note, email: a.email ?? '', changes: a.changes.flatMap((c) => { const f = table.fields.find((x) => x.name === c.field && canPropose(x) && !x.readonly); return f ? [{ field: f.name, before: now.get(r.id)?.values[f.name] ?? null, after: c.value }] : [] }) }] : [] }),
     }
   }
 }

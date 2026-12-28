@@ -1214,7 +1214,7 @@ export const TASKS: Task[] = [
     before: async (call, db) => { await addColleagues(call, db); await call('PUT', '/tables/同仁名冊/ask', { field: 'email', message: '請看一下你的資料還對不對，有錯請告訴我。' }) },
     limit: 6,
     check: async (db) => {
-      const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note from tabloom.answers')
+      const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note || changes::text as note from tabloom.answers')
       return unless(a, '沒有回覆') ?? unless(!a!.ok && a!.note.includes('188'), '沒有說出新的分機')
     },
   },
