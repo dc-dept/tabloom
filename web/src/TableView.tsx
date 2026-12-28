@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { canArrange, canGroup, emptyConfig, opNeedsValue, type Arrangement, type CellValue, type NewRule, type ChangeResult, type Condition, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
+import { canArrange, canGroup, emptyConfig, type Arrangement, type CellValue, type NewRule, type ChangeResult, type Field, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, searchTerms } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
-import { opLabel, rowTitle } from './format.ts'
+import { conditionText, rowTitle } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { Cards } from './Cards.tsx'
@@ -58,10 +58,6 @@ const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.ever
 
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
-const conditionText = ({ match, filters }: Condition, fields: Field[]) => filters.map((f) => {
-  const field = fields.find((x) => x.name === f.field)
-  return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
-}).join(match === 'any' ? '，或 ' : '，而且 ')
 
 type Modal = { type: 'field'; field: Field | null } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind } | { type: 'bulk'; rows: Row[] } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
@@ -95,6 +91,7 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
   }, [api, table.name, openId])
   const closePanel = () => { setPanel(null); if (openId !== undefined) go(db, table.name, view?.id) }
   const [version, setVersion] = useState(0)
+  const [fresh, setFresh] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [tool, setTool] = useState<Tool | null>(null)
   // 正在改和規則衝突的那幾筆，改好要接著回去設定。
@@ -447,7 +444,7 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
               checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
-              onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
+              onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
               onFilter={(f) => { change({ ...config, filters: [...config.filters.filter((x) => x.field !== f.name), newFilter(f)] }); setTool('filter') }}
               onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); setTool('group') }}
               onRules={table.can.alter && table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} onEditField={(field) => setModal({ type: 'field', field: table.fields.find((f) => f.name === field.lookup?.link) ?? field })} />}
@@ -467,8 +464,15 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
               if (panel.row) await history.apply({ update: [{ id: panel.row.id!, values }] })
-              else history.record({ remove: [(await api.insert(table.name, values)).id!] })
-              say(panel.row ? '已儲存' : '已新增一筆')
+              else {
+                const created = await api.insert(table.name, values)
+                history.record({ remove: [created.id!] })
+                setFresh(created.id)
+                // 沒有排序時新的在最後面，帶過去看。
+                if (!layout && !cards && !sorts.length && !group && !search.trim() && !filters.length) setOffset(Math.floor(items / PAGE) * PAGE)
+                return void (say(`已新增「${rowTitle(table.labelField, created)}」`), refresh())
+              }
+              say('已儲存')
               refresh()
             }} />
         )}
@@ -512,7 +516,7 @@ export function TableView({ db, manager, table, view, openId, tables, reload, on
       }} />}
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} onClose={() => setModal(null)}
         // 卡片不列出空白的欄位，要另外說已經加好了。
-        onDone={async () => { await reload(); if (cards && !modal.field) say('欄位已經加好，打開任何一筆就能填寫', false) }}
+        onDone={async () => { await reload(); if (!modal.field) say(cards ? '欄位已經加好，打開任何一筆就能填寫' : '欄位已經加好，放在最右邊', false) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} />}
       {modal?.type === 'rules' && (
         <RulesDialog table={table} field={modal.field} start={modal.kind} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }}

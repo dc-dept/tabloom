@@ -111,6 +111,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 /* 欄位再多，「新增欄位」也一直看得到。 */
 @media (min-width: 700px) { .grid th.add:has(button) { right: 0; z-index: 4; border-left: 1px solid var(--line); } }
 .grid th[data-field] { scroll-margin-right: 112px; }
+.grid th .passed { position: absolute; z-index: 2; right: 3px; top: 5px; width: auto; height: 25px; padding: 0 7px; border: 1px solid var(--accent); border-radius: 13px; background: var(--bg); color: var(--accent); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .grid th.add button { justify-content: center; color: var(--muted); }
 .grid td { position: relative; padding: 0 10px; cursor: default; }
 .grid td > .ellipsis { display: block; }
@@ -143,7 +144,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .due { margin-left: 4px; color: var(--muted); font-size: 12px; }
 .due[data-late=true] { color: var(--danger); }
 .date-input { position: relative; display: flex; width: 100%; height: 100%; }
-.date-input > input[type=date] { position: absolute; right: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.date-input > input:is([type=date], [type=datetime-local]) { position: absolute; right: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .date-input > button { position: absolute; right: 0; top: 0; bottom: 0; }
 .steps { display: flex; gap: 8px; margin-left: 10px; }
 .editor { position: absolute; inset: 0; z-index: 1; }
@@ -314,6 +315,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .notice .inline input { margin-top: 0; }
 .inline button { flex: none; }
 .people select { width: auto; flex: none; }
+.people .sees { flex: 0 1 auto; padding: 5px 10px; text-align: left; }
 .people small { display: flex; gap: 8px; }
 .grid th button[aria-disabled=true] { cursor: default; }
 .resizer { position: absolute; z-index: 1; top: 0; right: -4px; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; }
@@ -435,6 +437,8 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 [data-pointed] { outline: 3px solid var(--weft) !important; outline-offset: 2px; animation: pointed .5s ease-in-out 4 alternate; }
 /* 表格會裁掉外框，畫在裡面。 */
 .grid [data-pointed] { outline-offset: -3px; animation: none; }
+.grid tr[data-pointed] { outline: 0 !important; }
+.grid tr[data-pointed] > td { background: var(--warn-soft) !important; }
 @keyframes pointed { to { outline-offset: 7px; } }
 @media (prefers-reduced-motion: reduce) { [data-pointed] { animation: none; } }
 @media (max-width: 760px) {

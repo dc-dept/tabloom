@@ -42,6 +42,8 @@ interface Props {
   onFilter: (field: Field) => void
   onGroup: (field: Field) => void
   onHide: (field: Field) => void
+  /** 剛新增的那一筆，捲過去並標出來。 */
+  fresh: string | null
   /** 不能設定規則時是 null。 */
   onRules: ((field: Field) => void) | null
 }
@@ -51,12 +53,14 @@ type Pos = { r: number; c: number }
 type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | null }
 
 const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210 }
+/** 內容通常只有幾個字的欄位，窄一點才放得下更多欄。 */
+const SHORT = /(姓名|部門|單位|人|人員|窗口|職稱)$/
 /** 有清單或日曆可以挑選的類型，選到格子時顯示 ▾。 */
 const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', 'date', 'datetime']
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules }: Props) {
+export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onFilter, onGroup, onHide, onRules, fresh }: Props) {
   const { rows } = page
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
@@ -108,10 +112,26 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
   }, [])
   const closeMenu = useCallback(() => { setMenu(null); setHeadMenu(null) }, [])
 
+  useEffect(() => {
+    const row = fresh !== null && grid.current?.querySelector(`tr[data-id="${CSS.escape(fresh)}"]`)
+    if (!row) return
+    row.scrollIntoView({ block: 'nearest' })
+    row.setAttribute('data-pointed', '')
+    const timer = setTimeout(() => row.removeAttribute('data-pointed'), 4000)
+    return () => { clearTimeout(timer); row.removeAttribute('data-pointed') }
+  }, [fresh, rows.some((x) => x.id === fresh)])
+
+  // 被固定的欄位蓋住的欄位，在旁邊寫出來，才不會以為不見了。
+  const [passed, setPassed] = useState<string[]>([])
   // 往右捲停下來時對齊欄位的邊緣：被固定的欄位蓋住、只露出一條的欄位，看起來像不見了。
   useEffect(() => {
     const box = grid.current!
     let left = box.scrollLeft
+    const count = () => {
+      const edge = box.querySelector('thead .frozen-last')?.getBoundingClientRect().right ?? 0
+      const passed = [...box.querySelectorAll<HTMLElement>('thead th[data-field]:not(.frozen)')].filter((h) => h.getBoundingClientRect().left < edge - 1).map((h) => h.dataset.field!)
+      setPassed((now) => (now.join('\n') === passed.join('\n') ? now : passed))
+    }
     const align = () => {
       if (Math.abs(box.scrollLeft - left) < 1) return
       left = box.scrollLeft
@@ -126,8 +146,9 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
       box.scrollLeft = left
       left = box.scrollLeft
     }
+    box.addEventListener('scroll', count)
     box.addEventListener('scrollend', align)
-    return () => box.removeEventListener('scrollend', align)
+    return () => { box.removeEventListener('scroll', count); box.removeEventListener('scrollend', align) }
   }, [])
 
   const save = (at: Pos, row: Row | undefined, value: CellValue, label?: string | null) => {
@@ -247,7 +268,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
     }
   })
 
-  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && CODE_NAME.test(f.name) ? 130 : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0))
+  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0))
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
@@ -363,7 +384,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
   const menuRows = menu && checked.has(menu.row.id!) ? rows.filter((r) => checked.has(r.id!)) : menu ? [menu.row] : []
 
   const line = (row: Row | undefined, r: number) => (
-    <tr key={row ? row.key ?? row.id ?? r : 'new'} className={row ? row.id && checked.has(row.id) ? 'checked' : '' : 'new-row'}
+    <tr key={row ? row.key ?? row.id ?? r : 'new'} data-id={row?.id ?? undefined} className={row ? row.id && checked.has(row.id) ? 'checked' : '' : 'new-row'}
       onContextMenu={(e) => { if (row?.id && !edit) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, row }) } }}>
       <td className="rownum">
         {row && (
@@ -460,6 +481,9 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
                   <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>
                   <span className="ellipsis">{f.name}</span>
                 </button>
+                {c === frozenTo && passed.length > 0 && (
+                  <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })}>◂ 左邊還有 {passed.length} 欄</button>
+                )}
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
             ))}

@@ -285,7 +285,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('對方看得到 107 筆').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-limit.png` })
     await p.click('儲存')
-    await p.page.getByText('只看得到部分').waitFor()
+    await p.page.getByText(/「通訊錄」只看部門是「業務」/).waitFor()
   },
   async 藏起薪資(p) {
     await p.click('＋ 邀請同事、設定權限')
@@ -617,7 +617,7 @@ test('手機上的卡片能修改、新增、分組與多加欄位', { timeout: 
     await page.getByRole('button', { name: '＋ 新增一筆' }).click()
     await page.locator('.panel').getByLabel('名稱').fill('新的客戶')
     await page.getByRole('button', { name: '新增', exact: true }).click()
-    await page.getByText('已新增一筆').waitFor()
+    await page.getByText(/已新增「/).waitFor()
     await card('新的客戶').waitFor()
     await page.getByRole('button', { name: '＋ 新增欄位' }).click()
     await page.keyboard.type('備註')

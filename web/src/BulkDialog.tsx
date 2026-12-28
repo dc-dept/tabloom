@@ -29,13 +29,14 @@ export function BulkDialog({ table, fields, rows, onClose, onSave }: {
             </label>
             <label htmlFor="bulk-value">{rows.length} 筆的「{field.name}」都改成</label>
             <ValueInput key={field.name} id="bulk-value" field={field} value={value} label={label} autoFocus onChange={(v, l) => { setValue(v); setLabel(l ?? null) }} />
-            <p className="hint">{empty && field.kind !== 'checkbox' ? '留空白就是清掉這一欄的內容。' : ''}原本的內容會被蓋掉，改完可以按「復原」。</p>
+            <p className="hint">原本的內容會被蓋掉，改完可以按「復原」。</p>
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
+          {field && field.kind !== 'checkbox' && empty && <button type="button" className="danger quiet" disabled={busy} onClick={run}>清空這一欄</button>}
           <button type="button" onClick={onClose}>取消</button>
-          {field && <button className={empty && field.kind !== 'checkbox' ? 'danger' : 'primary'} disabled={busy}>{empty && field.kind !== 'checkbox' ? `清空 ${rows.length} 筆` : `改 ${rows.length} 筆`}</button>}
+          {field && <button className="primary" disabled={busy || (empty && field.kind !== 'checkbox')}>改 {rows.length} 筆</button>}
         </div>
       </form>
     </Dialog>

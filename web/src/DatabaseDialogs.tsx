@@ -3,6 +3,7 @@ import type { Access, Database, Me, Member, Members, Table, SslMode, User } from
 import { account, type NewDatabase } from './api.ts'
 import { LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
+import { conditionText } from './format.ts'
 import { Dialog } from './ui.tsx'
 
 /** 從 postgres://… 連線字串取出各欄位；不是連線字串時回傳 null。 */
@@ -169,9 +170,9 @@ export function MembersDialog({ database, tables, me, company, onAccounts, onClo
               ? <span className="hint">{m.owner ? '管理者' : m.connected ? '使用自己的帳號' : '尚未輸入帳號'}</span>
               : (
                 <>
-                <button className={m.limits.some((l) => !l.active) ? 'link danger-text' : 'link'} aria-label={`${m.email} 看得到哪些資料`}
+                <button className={m.limits.some((l) => !l.active) ? 'sees danger-text' : 'sees'} aria-label={`${m.email} 看得到哪些資料`}
                   title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : '部分資料'}）`).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
-                  {m.limits.some((l) => !l.active) ? '限制已失效，重新設定' : `${seesText(m)}（更改）`}
+                  {m.limits.some((l) => !l.active) ? '限制已失效，重新設定' : `${seesText(m, tables)}（更改）`}
                 </button>
                 <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => void change(m, e.target.value as Access)}>
                   {Object.entries(ACCESS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
@@ -192,12 +193,13 @@ export function MembersDialog({ database, tables, me, company, onAccounts, onClo
   )
 }
 
-function seesText({ limits }: Member) {
+function seesText({ limits }: Member, tables: Table[]) {
   const hidden = limits.filter((l) => l.hidden)
   const partial = limits.filter((l) => !l.hidden)
   // 管理者要一眼看出誰看不到什麼，所以直接寫出表名。
   const say = (text: string, list: Member['limits']) => (!list.length ? '' : list.length > 2 ? `${text} ${list.length} 張表` : `${text}${names(list.map((l) => l.table))}`)
-  return [say('看不到', hidden), say('只看得到部分', partial)].filter(Boolean).join('，') || '看得到全部'
+  const only = partial.length === 1 && conditionText(partial[0]!, tables.find((t) => t.name === partial[0]!.table)?.fields ?? [])
+  return [say('看不到', hidden), only ? `「${partial[0]!.table}」只看${only}的` : say('只看得到部分', partial)].filter(Boolean).join('，') || '看得到全部'
 }
 
 function InviteLink({ email, url, company, children }: { email: string; url: string; company: boolean; children?: React.ReactNode }) {
