@@ -6,7 +6,9 @@ import { useApi } from './api.ts'
 import { display, groupText, noStars, optionHue, rowTitle, totalLabel } from './format.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
+import { canEditHere, EditRows } from './EditRows.tsx'
 import { saveSheet } from './files.ts'
+import { track } from './track.ts'
 import { copyToClipboard } from './ui.tsx'
 
 const SHAPES: [ChartShape, string][] = [['bar', '橫條'], ['column', '直條'], ['line', '折線'], ['pie', '圓餅'], ['table', '交叉表']]
@@ -26,7 +28,7 @@ export const defaultChart = (by: Field): ChartConfig => (isDated(by) ? { shape: 
 const add = (values: (number | null)[]) => values.reduce<number>((n, v) => n + (v ?? 0), 0)
 
 interface Series { name: string; hue: number | undefined; /** 合成的「其他」沒有對應的條件。 */ key?: string | null }
-interface Slot { name: string; key: string | null; /** 每一段的數字，null 是沒有資料。 */ values: (number | null)[]; total: number | null; counts: number }
+interface Slot { name: string; key: string | null; /** 每一段的數字，null 是沒有資料。 */ values: (number | null)[]; total: number | null; counts: number; /** 每一段底下有幾筆；只有一筆的才能直接拖。 */ n: number[] }
 
 const niceStep = (rough: number) => {
   const power = 10 ** Math.floor(Math.log10(rough))
@@ -79,13 +81,14 @@ function arrange(data: ChartData, by: Field, split: Field | undefined, { shape, 
   if (others) series.push({ name: '其他', hue: undefined })
   const place = new Map(kept.map((i, n) => [i, n]))
   const empty = adds ? 0 : null
-  const slot = (k: ChartKey): Slot => ({ name: nameOf(by, k), key: k.key, values: series.map(() => empty), total: empty, counts: 0 })
+  const slot = (k: ChartKey): Slot => ({ name: nameOf(by, k), key: k.key, values: series.map(() => empty), total: empty, counts: 0, n: series.map(() => 0) })
   const slots = data.keys.map(slot)
   for (const c of data.cells) {
     const s = slots[c.key]!, at = place.get(c.split) ?? (others ? series.length - 1 : undefined), v = amount(c)
     s.counts += c.count
     if (v === null || at === undefined) continue
     s.values[at] = (s.values[at] ?? 0) + v
+    s.n[at]! += c.count
     s.total = (s.total ?? 0) + v
   }
   const dates = slots.filter((s) => s.key !== null)
@@ -101,7 +104,7 @@ function foldYears(slots: Slot[], by: Field): { series: Series[]; slots: Slot[];
   const at = (y: string, m: string) => dated.find((s) => s.key!.startsWith(`${y}-${m}`))
   const rows = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map((m): Slot => {
     const [old, cur] = [at(last, m), at(year, m)]
-    return { name: `${Number(m)} 月`, key: m, values: [old?.total ?? null, cur?.total ?? null], total: cur?.total ?? null, counts: (old?.counts ?? 0) + (cur?.counts ?? 0) }
+    return { name: `${Number(m)} 月`, key: m, values: [old?.total ?? null, cur?.total ?? null], total: cur?.total ?? null, counts: (old?.counts ?? 0) + (cur?.counts ?? 0), n: [old?.counts ?? 0, cur?.counts ?? 0] }
   })
   // 今年還沒過完，只拿兩年都有的月份來比。
   const both = rows.filter((r) => r.values[0] !== null && r.values[1] !== null), sum = (i: number) => add(both.map((r) => r.values[i]!))
@@ -113,10 +116,18 @@ function foldYears(slots: Slot[], by: Field): { series: Series[]; slots: Slot[];
 }
 const hueOf = (f: Field, key: string | null, n: number) => (key === null ? undefined : f.options && f.kind !== 'person' && optionHue(f, key) !== 'none' ? Number(optionHue(f, key)) : n)
 
+/** 剛建好的計畫，打開時直接可以拖。 */
+let drawing_ = ''
+export const drawNext = (view: string) => { drawing_ = view }
+
 /** 依一個欄位分類，畫出每一類有幾筆或合計多少。按一下圖上的某一塊，就列出那些資料。 */
 /** onSmall 有值時是「報告」裡的一格：只畫圖，按下去就打開原本的那張圖。 */
-export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡的圖要不要列出數字。 */ smallNumbers?: boolean }) {
-  const { table, by, query, onConfig, onOpen } = props
+export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ editing?: boolean; onSmall?: () => void; /** 報告裡的圖要不要列出數字。 */ smallNumbers?: boolean }) {
+  const { table, by, query, onConfig, onOpen, onEdit } = props
+  const canEdit = !!onEdit && canEditHere(table)
+  const [on, setEditing] = useState(() => drawing_ !== '' && drawing_ === props.name)
+  useEffect(() => { drawing_ = '' }, [])
+  const editing = canEdit && (props.onSmall ? !!props.editing : on && !props.paper)
   const api = useApi()
   const saved = query.config.chart ?? defaultChart(by)
   const split = table.fields.find((f) => f.name === saved.split && f !== by && canGroup(f.kind))
@@ -148,7 +159,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡
     return () => abort.abort()
   }, [api, table, key, query.version])
   // 換了分類方式，原本選的那一塊就不在了。
-  useEffect(() => { setPicked(null); setAll(false) }, [by.name, chart.split, every])
+  useEffect(() => { setPicked(null); setAll(false) }, [by.name, chart.split, every, editing])
 
   // 資料還沒回來之前，不要用新的設定畫舊的資料。
   const current = data?.key === key ? data.data : null
@@ -171,14 +182,30 @@ export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡
   // 依時間排的留最近的，其他的留前面的。
   const most = props.onSmall ? 12 : FIRST
   const shown = all || chart.shape !== 'bar' ? slots : dated ? slots.slice(-most) : slots.slice(0, most)
-  const pick = (slot: Slot, s?: Series) => {
-    if (props.onSmall) return props.onSmall()
-    if (s && s.key === undefined) return
+  const aim = (slot: Slot, s?: Series): { name: string; picks: ChartPick[] } => {
     if (years) {
       const year = s ?? series[1]!
-      return setPicked({ name: `${year.name} ${slot.name}`, picks: [{ field: by.name, every, key: `${year.key}-${slot.key}-01` }] })
+      return { name: `${year.name} ${slot.name}`, picks: [{ field: by.name, every, key: `${year.key}-${slot.key}-01` }] }
     }
-    setPicked({ name: [slot.name, s?.name].filter(Boolean).join('、'), picks: [{ field: by.name, ...(dated && { every }), key: slot.key }, ...(s ? [{ field: chart.split!, key: s.key! }] : [])] })
+    return { name: [slot.name, s?.name].filter(Boolean).join('、'), picks: [{ field: by.name, ...(dated && { every }), key: slot.key }, ...(s ? [{ field: chart.split!, key: s.key! }] : [])] }
+  }
+  const pick = (slot: Slot, s?: Series) => {
+    if (props.onSmall && !editing) return props.onSmall()
+    if (s && s.key === undefined) return
+    setPicked(aim(slot, s))
+  }
+  // 每一格最多一筆的（例如每月計畫），空的月份拖出來就是新增；一筆一筆累積的表不能這樣加。
+  const single = !!measured && dated && by.kind === 'date' && !years && slots.some((s) => s.counts) && slots.every((s) => s.n.every((n) => n <= 1)) && table.can.insert && !filters.length && !query.within?.length
+  const pull: Pull | undefined = !editing || !measured || measured.readonly || cross ? undefined : {
+    can: (slot, i) => (series.length === 1 || series[i]!.key !== undefined) && (slot.n[i] === 1 || single && slot.n[i] === 0 && slot.key !== null),
+    end: async (slot, i, value) => {
+      const s = series.length > 1 ? series[i] : undefined, { name, picks } = aim(slot, s)
+      const said = `已把「${name}」的「${measured.name}」改成 ${text(value)}`
+      const page = await api.query(table.name, { match, filters, sorts: [], search: query.search, within: query.within, picks, offset: 0, limit: 2 }).catch(() => null)
+      if (page?.total === 1) await onEdit!(table, { update: [{ id: page.rows[0]!.id!, values: { [measured.name]: value } }] }, said)
+      else if (page?.total === 0 && single) await onEdit!(table, { insert: { [by.name]: slot.key, [measured.name]: value, ...(s && { [chart.split!]: s.key! }) } }, `${said}，表格裡也多了這一筆`)
+      else pick(slot, s)
+    },
   }
   /** 下載畫出來的數字；和「下載 Excel 檔」的每一筆資料不同。 */
   const download = () => {
@@ -190,7 +217,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡
     if (saved.flip && cross) table_[0]![0] = chart.split!
     saveSheet(`${table.name} - ${props.name}`, table_[0]!.map((_, i) => (i ? 'number' as const : 'text' as const)), table_)
   }
-  const plot = { series, slots: shown, text, onPick: pick, picked: years ? picked?.picks[0]?.key?.slice(5, 7) : picked?.picks[0]?.key, side: years, hasPick: !!picked }
+  const plot = { series, slots: shown, text, onPick: pick, picked: years ? picked?.picks[0]?.key?.slice(5, 7) : picked?.picks[0]?.key, side: years, hasPick: !!picked, pull, stamp: current }
   // 沒有按日期篩選時寫明是全部時間；報告裡的同一張圖可能只算今年，數字會不同。
   const days = table.fields.filter((f) => isDated(f)), whenever = !dated && days.length > 0 && !filters.some((f) => days.some((d) => d.name === f.field))
   const box = useRef<HTMLDivElement>(null)
@@ -209,13 +236,17 @@ export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡
       {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
     </table>
   )
+  const editor = editing && picked && <EditRows key={JSON.stringify(picked.picks)} table={table} query={query} {...picked} first={[measured?.name, by.name, chart.split]} onEdit={onEdit!} onClose={() => setPicked(null)} />
+  const how = editing && <p className="hint edit-how">{pull && slots.some((s) => s.n.some((_, i) => pull.can(s, i))) ? `上下拖${chart.shape === 'line' ? '圓點' : chart.shape === 'bar' ? '（橫條是左右拖）長條' : '長條'}就能改數字；點一下可以直接打。` : '這裡每一塊都是好幾筆加起來的，點一下就列出那幾筆，在旁邊改。'}</p>
   if (props.onSmall) {
     return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <p className="hint">沒有符合的資料。</p> : (
       <div className="chart">
         <p className="hint">{title}{range}</p>
         {compared}
         {legend}
+        {how}
         {drawing}
+        {editor}
         {slots.length > shown.length && <p className="hint">只畫{dated ? '最近' : '前'} {shown.length} 組，共 {slots.length} 組<span className="screen-only">，打開看全部</span>。</p>}
         {!cross && (props.smallNumbers ?? years) && figures()}
       </div>
@@ -241,6 +272,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡
             </label>
           )}
           {canYears && <label className="toggle"><input type="checkbox" checked={years} onChange={(e) => set({ years: e.target.checked || undefined })} />和去年同月比</label>}
+          {canEdit && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => setEditing(!on)}>{editing ? '改好了' : '改資料'}</button>}
           {cross && chart.split && <button onClick={() => set({ flip: !saved.flip || undefined })}>直的橫的對調</button>}
         </div>
         {error && <p className="error" role="alert">{error}</p>}
@@ -250,6 +282,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡
               <h2>{title}{range}{whenever && '（全部時間）'}</h2>
               {compared}
               {legend}
+              {how}
               {drawing}
             </div>
             {shown.length < slots.length && <p><button className="link" onClick={() => setAll(true)}>再顯示 {slots.length - shown.length} 組</button></p>}
@@ -265,7 +298,8 @@ export function Chart(props: LayoutProps & { onSmall?: () => void; /** 報告裡
           </>
         ))}
       </div>
-      {picked && !props.paper && <Picked {...props} {...picked} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
+      {editor}
+      {picked && !editing && !props.paper && <Picked {...props} {...picked} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
     </>
   )
 }
@@ -285,12 +319,50 @@ export function MeasureSelect({ table, value, onChange }: { table: Table; value:
   )
 }
 
+/** 改資料時，哪一段可以拖、拖到多少。 */
+interface Pull { can: (slot: Slot, i: number) => boolean; end: (slot: Slot, i: number, value: number) => Promise<void> }
+
 interface PlotProps {
+  pull?: Pull
+  /** 重新讀到的資料；拖完等新的資料回來，才不會先跳回原本的高度。 */
+  stamp?: unknown
   series: Series[]; slots: Slot[]; text: (n: number | null) => string
   onPick: (slot: Slot, series?: Series) => void
   picked: string | null | undefined; hasPick: boolean
   /** 每一段各自從 0 畫起、並排，不疊起來，也不能加總。 */
   side?: boolean
+}
+
+/** 拖曳一段到新的數字。at 把指標的位置換成數字，step 是刻度的大小。 */
+function usePull({ slots, pull, stamp, series }: PlotProps, at: (e: PointerEvent) => number, step: number) {
+  const [pulled, setPulled] = useState<{ slot: string | null; i: number; value: number } | null>(null)
+  const moved = useRef(false)
+  useEffect(() => setPulled(null), [stamp])
+  const which = (e: React.PointerEvent, slot: Slot) => {
+    if (!pull) return -1
+    const named = (e.target as Element).closest('[data-series]')?.getAttribute('data-series')
+    const i = named ? Number(named) : series.length === 1 ? 0 : -1
+    return i >= 0 && pull.can(slot, i) ? i : -1
+  }
+  const start = (e: React.PointerEvent, slot: Slot) => {
+    moved.current = false
+    if (e.button !== 0 || e.pointerType === 'touch') return
+    const i = which(e, slot), from = [e.clientX, e.clientY] as const, unit = step / 10
+    if (i < 0) return
+    e.preventDefault()
+    let value = slot.values[i] ?? 0
+    track((m) => {
+      if (Math.hypot(m.clientX - from[0], m.clientY - from[1]) > 4) moved.current = true
+      if (!moved.current) return
+      value = Number((Math.max(0, Math.round(at(m) / unit)) * unit).toFixed(6))
+      setPulled({ slot: slot.key, i, value })
+    }, (done) => {
+      if (!moved.current || !done || value === slot.values[i]) return setPulled(null)
+      void pull!.end(slot, i, value).finally(() => setPulled(null))
+    })
+  }
+  const shown = !pulled ? slots : slots.map((s) => (s.key !== pulled.slot ? s : { ...s, values: s.values.with(pulled.i, pulled.value), total: series.length === 1 ? pulled.value : s.total }))
+  return { slots: shown, pulled, start, /** 拖完放開時也會觸發點擊，不要再打開旁邊的清單。 */ dragged: () => { const was = moved.current; moved.current = false; return was } }
 }
 
 function useWidth() {
@@ -351,25 +423,29 @@ function stack(slot: Slot) {
 }
 
 function Bars(props: PlotProps) {
-  const { slots, series, text } = props
+  const { series, text, pull } = props
   const [ref, width] = useWidth()
-  const { handle, bubble } = useTip(props)
+  const svg = useRef<SVGSVGElement>(null)
+  const top = Math.max(0, ...props.slots.map((s) => stack(s).up)) * (pull ? 1.35 : 1)
+  const pulling = usePull(props, (e) => (e.clientX - svg.current!.getBoundingClientRect().left - x(0)) / (x(high) - x(0) || 1) * high, niceStep((top || 1) / 4))
+  const slots = pulling.slots
+  const { handle, bubble } = useTip({ ...props, slots, onPick: (s, x) => { if (!pulling.dragged()) props.onPick(s, x) } })
   const row = 34, thick = 20
   const names = Math.min(Math.max(...slots.map((s) => widthOf(s.name))) + 14, width * 0.32)
   const stacks = slots.map(stack)
-  const high = Math.max(0, ...stacks.map((s) => s.up)), low = Math.min(0, ...stacks.map((s) => s.down))
+  const high = pull ? top : Math.max(0, ...stacks.map((s) => s.up)), low = Math.min(0, ...stacks.map((s) => s.down))
   const tail = Math.max(...slots.map((s) => widthOf(text(s.total)))) + 12
   const before = low < 0 ? tail : 0
   const x = (v: number) => names + before + ((v - low) / (high - low || 1)) * Math.max(20, width - names - tail - before)
   return (
     <div ref={ref}>
       {width > 0 && (
-        <svg width={width} height={slots.length * row + 4} role="group">
+        <svg ref={svg} data-pull={!!pull || undefined} width={width} height={slots.length * row + 4} role="group">
           {slots.map((s, i) => {
             const { parts, up, down } = stacks[i]!, y = i * row, at = y + (row - thick) / 2
             const last = { up: parts.findLast((p) => p.to > p.from)?.i, down: parts.findLast((p) => p.to < p.from)?.i }
             return (
-              <g key={s.key ?? '\0'} {...handle(s, x(up), y + row)}>
+              <g key={s.key ?? '\0'} {...handle(s, x(up), y + row)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[i]!)}>
                 <rect className="hit" x={0} y={y} width={width} height={row} rx={5} />
                 <text x={names - 10} y={y + row / 2} textAnchor="end" dominantBaseline="central">{cut(s.name, names - 14)}<title>{s.name}</title></text>
                 {parts.map((p) => {
@@ -386,24 +462,35 @@ function Bars(props: PlotProps) {
           <line className="base" x1={x(0)} x2={x(0)} y1={0} y2={slots.length * row} />
         </svg>
       )}
-      {bubble(width)}
+      {!pull && bubble(width)}
     </div>
   )
 }
 
 /** 直條與折線共用同一組座標。 */
 function Upright(props: PlotProps & { line: boolean }) {
-  const { slots, series, text, line, side } = props
+  const { series, text, line, side, pull } = props
   const [ref, width] = useWidth()
-  const { handle, bubble } = useTip(props)
+  const svg = useRef<SVGSVGElement>(null)
+  const scale = useRef<{ ticks: number[]; max: number; min: number }>({ ticks: [0, 1], max: 0, min: 0 })
   const height = 300, top = 22, bottom = 30
+  // 改資料時上面多留一點，才拖得比現在高；拖曳中刻度不變。
+  const all = props.slots.flatMap((s) => [...(line || side ? s.values : [s.total])].filter((v) => v !== null)), peak = Math.max(0, ...all) * (pull ? 1.35 : 1)
+  const rough = Math.max(niceStep((peak - Math.min(0, ...all) || 1) / 4), props.slots.every((s) => s.values.every((v) => v === null || Number.isInteger(v))) ? 1 : 0)
+  const pulling = usePull(props, (e) => {
+    const { ticks } = scale.current, box = svg.current!.getBoundingClientRect()
+    return ticks[0]! + (1 - (e.clientY - box.top - top) / (height - top - bottom)) * (ticks.at(-1)! - ticks[0]!)
+  }, rough)
+  const slots = pulling.slots
+  const { handle, bubble } = useTip({ ...props, slots, onPick: (s, x) => { if (!pulling.dragged()) props.onPick(s, x) } })
   const stacks = slots.map((s) => (side ? { parts: s.values.flatMap((v, i) => (v ? [{ i, from: 0, to: v }] : [])), up: Math.max(0, ...s.values.map((v) => v ?? 0)), down: Math.min(0, ...s.values.map((v) => v ?? 0)) } : stack(s)))
   const values = line || side ? slots.flatMap((s) => s.values.filter((v) => v !== null)) : stacks.flatMap((s) => [s.up, s.down])
-  const [max, min] = [Math.max(0, ...values), Math.min(0, ...values)]
+  const [max, min] = pulling.pulled && scale.current.max ? [scale.current.max, scale.current.min] : [Math.max(0, ...values) * (pull ? 1.35 : 1), Math.min(0, ...values)]
   // 筆數沒有小數。
   const step = Math.max(niceStep((max - min || 1) / 4), slots.every((s) => s.values.every((v) => v === null || Number.isInteger(v))) ? 1 : 0)
   const [high, low] = [Math.ceil(max / step) * step || step, Math.floor(min / step) * step]
   const ticks = Array.from({ length: Math.round((high - low) / step) + 1 }, (_, i) => low + i * step)
+  scale.current = { ticks, max, min }
   const left = Math.max(...ticks.map((t) => widthOf(tick(t)))) + 14
   // 太多格時可以左右捲動，不要擠到看不清楚。
   const inner = Math.max(width, left + slots.length * (line ? 6 : 14))
@@ -427,14 +514,14 @@ function Upright(props: PlotProps & { line: boolean }) {
     <div ref={ref}>
       <div style={{ overflowX: inner > width ? 'auto' : undefined }}>
         {width > 0 && (
-          <svg width={inner} height={height} role="group" style={{ maxWidth: 'none' }}>
+          <svg ref={svg} width={inner} height={height} role="group" data-pull={!!pull || undefined} style={{ maxWidth: 'none' }}>
             {ticks.map((t) => <g key={t}><line className={t === 0 ? 'base' : 'rule'} x1={left} x2={inner} y1={y(t)} y2={y(t)} /><text className="tick" x={left - 8} y={y(t)} textAnchor="end" dominantBaseline="central">{tick(t)}</text></g>)}
             {line && series.map((s, i) => <path key={s.name} className="stroke" {...hueProps(s, series.length === 1)} d={linePath(slots.map((slot, n) => (slot.key === null || slot.values[i] === null ? null : [x(n), y(slot.values[i]!)])))} />)}
             {slots.map((s, n) => {
               const { parts, up, down } = stacks[n]!
               const last = { up: parts.findLast((p) => p.to > p.from)?.i, down: parts.findLast((p) => p.to < p.from)?.i }
               return (
-                <g key={s.key ?? '\0'} {...handle(s, x(n), top)}>
+                <g key={s.key ?? '\0'} {...handle(s, x(n), top)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[n]!)}>
                   <rect className="hit" x={x(n) - band / 2} y={0} width={band} height={height} />
                   {line ? s.values.map((v, i) => v !== null && (band > 14 || s.key === null) && <circle key={i} data-series={i} className="fill ring" {...hueProps(series[i]!, series.length === 1)} cx={x(n)} cy={y(v)} r={5} />)
                     : parts.map((p) => {
@@ -442,7 +529,8 @@ function Upright(props: PlotProps & { line: boolean }) {
                       return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                         d={blockPath(x(n) + shift(p.i) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), (side || p.i === last.up) && p.to > p.from ? 'top' : (side || p.i === last.down) && p.to < p.from ? 'bottom' : null)} />
                     })}
-                  {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
+                  {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && s.counts > 0 && pulling.pulled?.slot !== s.key && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
+                  {pulling.pulled?.slot === s.key && <text className="pulled" x={x(n)} y={y(pulling.pulled.value) - 10} textAnchor="middle">{text(pulling.pulled.value)}</text>}
                   {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
                 </g>
               )
@@ -450,7 +538,7 @@ function Upright(props: PlotProps & { line: boolean }) {
           </svg>
         )}
       </div>
-      {bubble(width)}
+      {!pull && bubble(width)}
     </div>
   )
 }

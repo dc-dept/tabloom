@@ -424,6 +424,18 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .month > header select { width: auto; } .month > h2 { margin: 14px 0 0; font-size: 16px; }
 .entry { flex: none; gap: 0; padding: 3px 7px; font-size: 13px; }
 .move-to { width: 100%; margin-top: 4px; }
+/* 在圖與報告上改資料：可以改的地方有虛線，平常看的時候沒有。 */
+.edit-cell { display: block; width: 100%; min-height: 26px; padding: 2px 6px; border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 5px; background: none; color: inherit; font: inherit; text-align: inherit; overflow: hidden; text-overflow: ellipsis; cursor: text; }
+.edit-cell:hover { border-style: solid; background: var(--accent-soft); }
+.edit-open { position: relative; min-width: 110px; } .edit-open :is(input:not([type=checkbox]), textarea) { width: 100%; padding: 3px 6px; }
+.tile-list td:has(.edit-open) { overflow: visible; }
+.edit-line { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 6px; } .edit-line .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .edit-fixed { padding: 2px 6px; color: var(--muted); }
+.edit-rows .card { display: grid; gap: 4px; cursor: default; } .edit-rows .card strong { font-weight: 600; }
+.overview ~ .edit-rows, .tile .edit-rows { width: 330px; } .tile .edit-rows { position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; box-shadow: var(--shadow); }
+.overview[data-editing] { outline: 2px solid var(--accent); outline-offset: -2px; } .overview[data-editing] .editing { position: sticky; top: 0; z-index: 6; margin: 0; }
+.overview:has(.tile .edit-rows) { padding-right: 348px; } @media (max-width: 760px) { .overview:has(.tile .edit-rows) { padding-right: 18px; } .tile .edit-rows, .overview ~ .edit-rows { position: fixed; inset: auto 0 0; width: auto; max-height: 60dvh; z-index: 30; } }
+.tile[data-locked] { opacity: .55; } .edit-how { margin: 0 0 6px; }
+.chart [data-pull] [data-can] { cursor: ns-resize; } .chart [data-pull] [data-can] .fill { stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 2; } .chart text.pulled { font-weight: 700; font-size: 15px; }
 /* 手機上一次看得到整個星期，不必左右捲。 */
 @media (max-width: 760px) {
   .calendar { flex-direction: column; } .month { flex: none; min-width: 0; padding: 10px 8px; }

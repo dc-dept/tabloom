@@ -1708,3 +1708,78 @@ test('貼上很亂的清單時，主動問同一個地點的兩種寫法與貼�
     await world.close()
   }
 })
+
+test('從空白的圖開始畫計畫：拖長條就存進表格，也能復原；平常打開只是看', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  const value = async (month: string) => Number((await world.pool.query(`select "預算" as v from public."每月計畫" where "月份" = $1`, [month])).rows[0]?.v)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('＋ 圖表、報告、日曆、更多').click()
+    await page.locator('.layouts').getByText('在圖上畫計畫').click()
+    await page.getByLabel('要計畫什麼數字').fill('預算')
+    await page.getByLabel('從哪個月開始').fill('2027-01')
+    await page.getByRole('button', { name: '建立，開始畫' }).click()
+    const march = page.locator('.chart [aria-label^="2027/03"]')
+    await march.waitFor()
+    const drag = async (dy: number) => { const b = (await march.locator('.fill').boundingBox())!; await page.mouse.move(b.x + b.width / 2, b.y + 3); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2, b.y + 3 + dy / 2); await page.mouse.move(b.x + b.width / 2, b.y + 3 + dy); if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-drag.png` }); await page.mouse.up() }
+    await drag(80)
+    await page.getByText(/已把「2027\/03」的「預算」改成/).waitFor()
+    await expect.poll(() => value('2027-03-01')).toBeLessThan(80)
+    expect(await page.locator('.pick').count()).toBe(0)
+    await page.getByRole('button', { name: '復原', exact: true }).click()
+    await expect.poll(() => value('2027-03-01')).toBe(100)
+    // 點一下直接打數字。
+    await march.click()
+    await page.getByRole('button', { name: /的「預算」$/ }).click()
+    await page.keyboard.type('135'); await page.keyboard.press('Enter')
+    await expect.poll(() => value('2027-03-01')).toBe(135)
+    // 改好了就只是看，拖不動。
+    await page.getByRole('button', { name: '改好了' }).click()
+    await drag(80)
+    await page.waitForTimeout(400)
+    expect(await value('2027-03-01')).toBe(135)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('報告平常只是看；按「改資料」才能改清單與圖底下的資料，數字跟著變，也能復原', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const rows = [['冷氣', '2026/12/03', '一樓', '500', '處理中'], ['門禁', '2026/12/05', '一樓', '300', '完成'], ['燈具', '2026/12/02', '倉庫', '900', '處理中']]
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '報修', fields: ['項目', '日期', '地點', '費用', '狀態'], kinds: ['text', 'date', 'select', 'number', 'select'], rows })
+  const cost = async () => (await world.pool.query(`select "項目" as n, "費用"::int as v from public."報修" order by 1`)).rows.map((r) => `${r.n}${r.v}`).join()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('報修', { exact: true }).click()
+    await page.getByText('＋ 圖表、報告、日曆、更多').click()
+    await page.locator('.layouts').getByText('報告', { exact: true }).click()
+    await page.getByRole('button', { name: '建立報告' }).click()
+    const list = page.getByRole('region', { name: '還沒完成的' }), sum = page.locator('.tile-number').first()
+    await list.getByText('冷氣').waitFor(); await sum.getByText('1,700').waitFor()
+    expect(await page.locator('.edit-cell').count()).toBe(0)
+    await page.getByRole('button', { name: '改資料' }).click()
+    await list.getByRole('button', { name: '改「冷氣」的「費用」' }).click()
+    await page.keyboard.type('600'); await page.keyboard.press('Enter')
+    await sum.getByText('1,800').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-report.png` })
+    // 圖上的一塊是好幾筆加起來的：列出那幾筆來改。
+    const place = page.getByRole('region', { name: '各地點費用' })
+    await place.locator('[role=button][aria-label^="一樓"]').click()
+    const side = page.getByRole('complementary', { name: '改「一樓」的資料' })
+    await side.getByRole('button', { name: '改「門禁」的「費用」' }).click()
+    await page.keyboard.type('1000'); await page.keyboard.press('Enter')
+    await sum.getByText('2,500').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-side.png` })
+    expect(await cost()).toBe('冷氣600,燈具900,門禁1000')
+    await page.getByRole('button', { name: '復原', exact: true }).click()
+    await sum.getByText('1,800').waitFor()
+    await page.getByRole('button', { name: '改好了' }).click()
+    expect(await page.locator('.edit-cell').count()).toBe(0)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
