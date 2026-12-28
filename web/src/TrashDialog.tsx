@@ -1,0 +1,38 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { DeletedRow, Table } from '../../shared/types.ts'
+import { useApi } from './api.ts'
+import { useAction } from './dialogs.tsx'
+import { Dialog } from './ui.tsx'
+
+const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
+
+export function TrashDialog({ table, onClose, onRestored }: { table: Table; onClose: () => void; onRestored: () => void }) {
+  const api = useApi()
+  const [rows, setRows] = useState<DeletedRow[] | null>(null)
+  const load = useCallback(() => api.trash(table.name).then(setRows), [api, table.name])
+  const list = useAction(load, () => {})
+  useEffect(() => { list.run() }, [load])
+
+  return (
+    <Dialog title={`「${table.name}」最近刪除的資料`} onClose={onClose}>
+      <p className="hint">你刪除的資料會保留 7 天，只有你看得到。</p>
+      {rows?.length === 0 && <p>沒有可以復原的資料。</p>}
+      <ul className="people">
+        {rows?.map((r) => <Item key={r.id} row={r} restore={async () => { await api.restore(table.name, r.id); onRestored(); await load() }} />)}
+      </ul>
+      {list.error && <p className="error" role="alert">{list.error}</p>}
+      <div className="actions"><button onClick={onClose}>關閉</button></div>
+    </Dialog>
+  )
+}
+
+function Item({ row, restore }: { row: DeletedRow; restore: () => Promise<void> }) {
+  const { error, busy, run } = useAction(restore, () => {})
+  return (
+    <li>
+      <span className="ellipsis">{row.label || '未命名'}{error && <span className="error" role="alert"> {error}</span>}</span>
+      <span className="hint">{when.format(new Date(row.deletedAt))}</span>
+      <button className="link" disabled={busy} onClick={run}>復原</button>
+    </li>
+  )
+}

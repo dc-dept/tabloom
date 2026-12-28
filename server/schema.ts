@@ -26,11 +26,12 @@ function checkOptions(raw: string[]) {
   return options
 }
 
-export async function createTable(db: Db, cat: Catalog, rawName: string) {
+/** starter 表示附上一個「名稱」欄位，讓新表格可以馬上填寫。 */
+export async function createTable(db: Db, cat: Catalog, rawName: string, starter = true) {
   const name = checkName(rawName, '表格')
   await db.query(`create table ${cat.ref(name)} (
-    id bigint generated always as identity primary key,
-    ${quote('名稱')} text
+    id bigint generated always as identity primary key
+    ${starter ? `, ${quote('名稱')} text` : ''}
   )`)
   // 清掉同名舊表（可能在 tabloom 之外被刪除）留下的設定。
   await cat.meta.forgetTable(name)

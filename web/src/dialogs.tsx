@@ -7,7 +7,7 @@ export function useAction(action: () => Promise<void>, onDone: () => void) {
   const run = () => {
     setBusy(true)
     setError('')
-    action().then(onDone, (e: Error) => { setError(e.message); setBusy(false) })
+    action().then(() => { setBusy(false); onDone() }, (e: Error) => { setError(e.message); setBusy(false) })
   }
   return { error, busy, run }
 }

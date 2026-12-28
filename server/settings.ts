@@ -58,6 +58,16 @@ export async function ensureSettings(db: Db) {
       config jsonb not null
     );
     create index if not exists views_table on tabloom.views (database_id, table_name);
+    create table if not exists tabloom.trash (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      table_oid bigint not null,
+      payload bytea not null,
+      deleted_at timestamptz not null default now(),
+      expires_at timestamptz not null
+    );
+    create index if not exists trash_table on tabloom.trash (database_id, user_id, table_oid);
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

@@ -1,3 +1,5 @@
+import type pg from 'pg'
+import { csvLine } from '../shared/csv.ts'
 import { OPS, opNeedsValue, type Backlink, type CellValue, type Field, type Filter, type Row, type RowPage, type Sort, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
@@ -14,7 +16,7 @@ class Params {
 
 const likePattern = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`
 
-function labelOf(target: Table, alias: string) {
+export function labelOf(target: Table, alias: string) {
   return `${alias}.${quote(target.labelField ?? target.primaryKey!)}::text`
 }
 
@@ -93,7 +95,9 @@ export interface RowQuery {
   offset: number
 }
 
-export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery): Promise<RowPage> {
+type Selection = Omit<RowQuery, 'limit' | 'offset'>
+
+function selection(cat: Catalog, table: Table, q: Selection) {
   const params = new Params()
   const conditions = q.filters.map((f) => filterSql(cat, table, f, params)).filter((c) => c !== null)
   const where: string[] = []
@@ -104,18 +108,46 @@ export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery):
     where.push(searchable.length ? `(${searchable.map((f) => `${textExpr(cat, f)} ilike ${pattern}`).join(' or ')})` : 'false')
   }
   const from = `from ${cat.ref(table)} r ${where.length ? `where ${where.join(' and ')}` : ''}`
-  const count = await db.query<{ n: string }>(`select count(*) as n ${from}`, params.values)
+  const orderBy = () => {
+    const order = q.sorts.map((s) => sortSql(cat, table, s, params))
+    if (table.primaryKey) order.push(`r.${quote(table.primaryKey)}`)
+    return order.length ? `order by ${order.join(', ')}` : ''
+  }
+  return { params, from, orderBy }
+}
 
-  const order = q.sorts.map((s) => sortSql(cat, table, s, params))
-  if (table.primaryKey) order.push(`r.${quote(table.primaryKey)}`)
+export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery): Promise<RowPage> {
+  const { params, from, orderBy } = selection(cat, table, q)
+  const count = await db.query<{ n: string }>(`select count(*) as n ${from}`, params.values)
   const list = selectList(cat, table)
   const { rows } = await db.query({
-    text: `select ${list.sql} ${from} ${order.length ? `order by ${order.join(', ')}` : ''}
-           limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
+    text: `select ${list.sql} ${from} ${orderBy()} limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
     values: params.values,
     rowMode: 'array',
   })
   return { rows: rows.map(list.toRow), total: Number(count.rows[0]!.n) }
+}
+
+/** 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行。 */
+export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }) {
+  const fields = q.fields.map((name) => cat.field(table, name))
+  if (!fields.length) throw new UserError('請至少顯示一個欄位再匯出。')
+  const { params, from, orderBy } = selection(cat, table, q)
+  const columns = fields.map((f) => {
+    if (f.kind === 'datetime') return `to_char(r.${quote(f.name)}, 'YYYY-MM-DD HH24:MI:SS')`
+    return f.kind === 'checkbox' ? `upper(r.${quote(f.name)}::text)` : textExpr(cat, f)
+  })
+  await tx.query(`declare export no scroll cursor for select ${columns.join(', ')} ${from} ${orderBy()}`, params.values)
+  const isText = fields.map((f) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))
+  // BOM 讓 Excel 正確辨認中文。
+  let chunk = '\uFEFF' + csvLine(fields.map((f) => f.name), fields.map(() => true))
+  for (;;) {
+    const { rows } = await tx.query<(string | null)[]>({ text: 'fetch 1000 from export', rowMode: 'array' })
+    for (const row of rows) chunk += csvLine(row, isText)
+    yield chunk
+    if (rows.length < 1000) return
+    chunk = ''
+  }
 }
 
 function writable(table: Table): string {
@@ -168,12 +200,6 @@ export async function updateRow(db: Db, cat: Catalog, table: Table, id: string, 
     [id, ...cells.map((c) => c.value)])
   if (!rows[0]) throw new UserError('這筆資料已經被刪除。', 404)
   return getRow(db, cat, table, rows[0].id)
-}
-
-export async function deleteRow(db: Db, cat: Catalog, table: Table, id: string) {
-  const pk = writable(table)
-  const { rowCount } = await db.query(`delete from ${cat.ref(table)} where ${quote(pk)} = $1`, [id])
-  if (!rowCount) throw new UserError('這筆資料已經被刪除。', 404)
 }
 
 /** 連結欄位的候選資料。 */

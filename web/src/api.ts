@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Backlink, CellValue, ConvertPreview, Database, DatabaseContents, EditableKind, Me, Member, Row, RowPage, SslMode, User, View, ViewConfig,
+  Backlink, CellValue, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, ImportResult, Me, Member, Row, RowPage, SslMode, User, View, ViewConfig,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -18,6 +18,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (signal?.aborted) throw e
     throw new Error('連不上伺服器，請確認 tabloom 還在執行。')
   }
+  if (res.ok && res.headers.get('content-type')?.startsWith('text/csv')) return await res.blob() as T
   const data = await res.json().catch(() => null)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   if (!res.ok) throw new Error(data?.error ?? '連不上伺服器，請確認 tabloom 還在執行。')
@@ -32,6 +33,7 @@ export interface FieldPatch {
   options?: { name: string; was?: string }[]
   acceptLoss?: number
 }
+interface ImportData { fields: string[]; rows: string[][]; check: boolean; acceptLoss: number; timeZone: string }
 export type Query = ViewConfig & { search: string; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
@@ -84,7 +86,13 @@ export const databaseApi = (db: string) => {
       request<RowPage>('POST', at('tables', table, 'query'), q, signal),
     insert: (table: string, values: Values) => request<Row>('POST', at('tables', table, 'rows'), { values }),
     update: (table: string, id: string, values: Values) => request<Row>('PATCH', at('tables', table, 'rows', id), { values }),
-    remove: (table: string, id: string) => request('DELETE', at('tables', table, 'rows', id)),
+    remove: (table: string, id: string) => request<{ trash: string | null }>('DELETE', at('tables', table, 'rows', id)),
+    trash: (table: string) => request<DeletedRow[]>('GET', at('tables', table, 'trash')),
+    restore: (table: string, id: string) => request('POST', at('tables', table, 'trash', id, 'restore'), {}),
+    exportCsv: (table: string, { hidden: _, ...config }: ViewConfig, search: string, fields: string[]) =>
+      request<Blob>('POST', at('tables', table, 'export'), { ...config, search, fields, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    importRows: (table: string, data: ImportData) => request<ImportResult>('POST', at('tables', table, 'import'), data),
+    importTable: (data: ImportData & { name: string; kinds: EditableKind[] }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),

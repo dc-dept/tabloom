@@ -2,11 +2,16 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import type { Field } from '../../shared/types.ts'
 import { optionHue } from './format.ts'
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { if (!ref.current!.open) ref.current!.showModal() }, [])
   return (
-    <dialog ref={ref} className="dialog" onCancel={(e) => { e.preventDefault(); onClose() }}
+    <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''}`} onCancel={(e) => {
+      // 檔案選擇器取消時也會冒泡同名的事件，不能因此關掉對話框。
+      if (e.target !== ref.current) return
+      e.preventDefault()
+      onClose()
+    }}
       onPointerDown={(e) => { if (e.target === ref.current) onClose() }}>
       <div className="dialog-body">
         <h2>{title}</h2>

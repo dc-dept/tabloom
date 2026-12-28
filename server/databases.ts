@@ -1,9 +1,9 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
 import type pg from 'pg'
 import type { Database, Member, SslMode } from '../shared/types.ts'
 import { createPool, type Db } from './db.ts'
 import { explainConnectError, UserError } from './errors.ts'
 import { normalizeEmail } from './auth.ts'
+import { Secrets } from './secrets.ts'
 
 export interface Target { host: string; port: number; database: string; schema: string; ssl: SslMode }
 export interface Credentials { username: string; password: string }
@@ -20,7 +20,7 @@ const publicFields = ({ password_encrypted: _, ...d }: MemberRow): Database => d
 /** 使用者的資料庫連線：誰能用哪個資料庫、用什麼帳號連。 */
 export class Databases {
   readonly #db: Db
-  readonly #key: Buffer
+  readonly #secrets: Secrets
   readonly #allowedHosts: string[] | null
   // 每位成員各自一組連線，權限才會是自己的。
   readonly #pools = new Map<string, { pool: pg.Pool; usedAt: number }>()
@@ -28,28 +28,16 @@ export class Databases {
 
   constructor(db: Db, secret: string, allowedHosts: string[] | null) {
     this.#db = db
-    this.#key = Buffer.from(hkdfSync('sha256', secret, '', 'tabloom database passwords', 32))
+    this.#secrets = new Secrets(secret, 'tabloom database passwords')
     this.#allowedHosts = allowedHosts
     this.#sweeper = setInterval(() => {
       for (const [key, p] of this.#pools) if (p.usedAt < Date.now() - 10 * 60_000) this.#forget(key)
     }, 60_000).unref()
   }
 
-  // 把資料庫與使用者綁進密文，密文搬到別列就無法解開。
-  #aad = (databaseId: string, userId: string) => Buffer.from(`${databaseId}/${userId}`)
-
-  #encrypt(password: string, databaseId: string, userId: string) {
-    const iv = randomBytes(12)
-    const cipher = createCipheriv('aes-256-gcm', this.#key, iv).setAAD(this.#aad(databaseId, userId))
-    const body = Buffer.concat([cipher.update(password, 'utf8'), cipher.final()])
-    return Buffer.concat([iv, cipher.getAuthTag(), body])
-  }
-
   #decrypt(data: Buffer, databaseId: string, userId: string) {
     try {
-      const decipher = createDecipheriv('aes-256-gcm', this.#key, data.subarray(0, 12), { authTagLength: 16 })
-        .setAAD(this.#aad(databaseId, userId)).setAuthTag(data.subarray(12, 28))
-      return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8')
+      return this.#secrets.decrypt(data, `${databaseId}/${userId}`)
     } catch {
       throw new UserError('無法讀取保存的資料庫密碼，請重新輸入。', 409)
     }
@@ -134,7 +122,7 @@ export class Databases {
 
   async #save(id: string, userId: string, { username, password }: Credentials) {
     await this.#db.query('update tabloom.members set username = $3, password_encrypted = $4 where database_id = $1 and user_id = $2',
-      [id, userId, username, this.#encrypt(password, id, userId)])
+      [id, userId, username, this.#secrets.encrypt(password, `${id}/${userId}`)])
     this.#forget(`${id}/${userId}`)
   }
 
