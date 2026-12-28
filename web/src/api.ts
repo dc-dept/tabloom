@@ -11,11 +11,17 @@ export const SIGNED_OUT = 'tabloom:signed-out'
 
 /** 資料改變後發出，讓提醒重新計算。 */
 export const CHANGED = 'tabloom:changed'
+/** 存好的條件跟著改了名稱，要重新讀取。 */
+export const FOLLOWED = 'tabloom:followed'
 /** 還沒存完的修改。存檔途中就換到別張表時，那張表要等存完再查一次。 */
 export const saving = new Set<Promise<unknown>>()
 const changed = <T>(done: Promise<T>) => {
   saving.add(done)
-  return done.finally(() => saving.delete(done)).then((r) => { dispatchEvent(new Event(CHANGED)); return r })
+  return done.finally(() => saving.delete(done)).then((r) => {
+    dispatchEvent(new Event(CHANGED))
+    if ((r as { followed?: boolean } | null)?.followed) dispatchEvent(new Event(FOLLOWED))
+    return r
+  })
 }
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {

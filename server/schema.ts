@@ -4,6 +4,7 @@ import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
+import { sameContent } from './follow.ts'
 import { checkUnlimited, limitPairing, limitsOn, renameLimitValues } from './limits.ts'
 import { sharePairing } from './roles.ts'
 import { columnNames } from './trash.ts'
@@ -421,14 +422,13 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
           ? `update ${ref} set ${col} = array(select case o ${cases} else o end from unnest(${col}) with ordinality as u(o, i) order by i) where ${col} && ${was}`
           : `update ${ref} set ${col} = case ${col} ${cases} else ${col} end where ${col} = any(${was})`,
           [...renames.flatMap((o) => [o.was, o.name.trim()]), renames.map((o) => o.was)])
-        await cat.meta.renameOptions(table.name, field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
-        // 寬表上那幾欄的顏色也用這些選項。
-        for (const c of cat.cellsIn(table.name)) if (c.cell.value === field.name) await cat.meta.renameOptions(c.table.name, c.field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
+        // 寬表上的那幾欄、連過來顯示的與帶出來的，用的也是這些選項。
+        for (const same of sameContent(cat, table, field.name)) await cat.meta.renameOptions(same.table.name, same.field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
         await cat.meta.renameCells((c) => {
           const o = c.table === table.name && c.by === field.name ? renames.find((o) => o.was === c.at) : undefined
           return o ? { ...c, at: o.name.trim() } : c
         })
-        await renameLimitValues(db, cat, table, field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
+        for (const same of sameContent(cat, table, field.name)) await renameLimitValues(db, cat, same.table, same.field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
       }
     }
     if (kind === 'multi' && field.kind !== 'multi') {

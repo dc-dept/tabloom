@@ -543,6 +543,40 @@ test('決定自己看得到什麼的名稱，自己不能改；看不到的那�
   expect((await link(at.B!, at.密客!)).status).toBe(200)
 }, 60_000)
 
+test('代表名稱的欄位換了一欄，也不能繞過限制', async () => {
+  await build()
+  const me = cookie.ledit
+  await ok('POST', url('tables'), { name: '單位表', fields: [{ name: '單位', kind: 'text' }, { name: '電話', kind: 'text' }] })
+  await ok('POST', url('tables'), { name: '機器', fields: [{ name: '編號', kind: 'text' }, { name: '單位', kind: 'link', linkTable: '單位表' }] })
+  const [a, b] = [await add('單位表', { 單位: '業務' }), await add('單位表', { 單位: '研發' })]
+  await add('機器', { 編號: 'A', 單位: a })
+  await add('機器', { 編號: 'B', 單位: b })
+  const limit = (filters: object[]) => ok('PUT', url('members', ids.ledit!, 'limits', '機器'), { match: 'all', filters })
+  await limit([{ field: '單位', op: 'is', value: '業務' }])
+  const seen = async () => (await ok('POST', url('tables', '機器', 'query'), everything, me)).rows.map((r: Row) => r.values['編號'])
+  const change = (field: string) => send('POST', url('tables', '單位表', 'changes'), { update: [{ id: b, values: { [field]: '業務' } }] }, me)
+
+  // 「名稱」比「單位」更像代表一筆的欄位，換過去之後規則仍在看「單位」。
+  for (const [method, path, body] of [['POST', ['fields'], { name: '名稱', kind: 'text' }], ['PATCH', ['fields', '電話'], { name: '名稱' }], ['PATCH', ['fields', '單位'], { kind: 'select' }]] as const) {
+    const refused = await send(method, url('tables', '單位表', ...path), body)
+    expect([refused.status, refused.text]).toEqual([409, expect.stringContaining('權限的設定是看「單位」')])
+  }
+  // 沒有換一欄的調整照常可以做，改了欄位名稱也一樣受保護。
+  await ok('POST', url('tables', '單位表', 'fields'), { name: '地點', kind: 'text' })
+  await ok('PATCH', url('tables', '單位表', 'fields', '單位'), { name: '哪個單位' })
+  expect((await change('哪個單位')).status).toBe(403)
+
+  // 別的程式直接加了欄位，tabloom 擋不到，但規則在看的那一欄仍然不能改。
+  await pool.query(`alter table ${SCHEMA}."單位表" add "名稱" text`)
+  for (const field of ['哪個單位', '名稱']) expect((await change(field)).status).toBe(403)
+  expect((await change('電話')).status).toBe(200)
+  expect(await seen()).toEqual(['A'])
+  // 已經換過的表格，其他調整不會一直被擋。
+  await ok('POST', url('tables', '單位表', 'fields'), { name: '樓層', kind: 'text' })
+  await limit([])
+  expect(await seen()).toEqual(['A', 'B'])
+}, 60_000)
+
 test('刪除會動到看不到的資料時先擋下，其他的照常刪除', async () => {
   await build()
   const remove = (name: string, id: string, who = 'ledit') => send('POST', url('tables', name, 'changes'), { remove: [id] }, cookie[who])

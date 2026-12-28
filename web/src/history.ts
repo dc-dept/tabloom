@@ -13,7 +13,7 @@ const stacksOf = (db: string, table: string) => {
   return stacks.get(key)!
 }
 function push(to: Change[], undo: Change | null) {
-  if (undo && Object.values(undo).some((v) => v.length)) to.push(undo)
+  if (undo && (undo.update?.length || undo.remove?.length || undo.restore?.length)) to.push(undo)
   if (to.length > LIMIT) to.shift()
 }
 

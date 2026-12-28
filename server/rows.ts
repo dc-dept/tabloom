@@ -4,6 +4,7 @@ import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeeds
 import { groupBy } from '../shared/spread.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
+import { decidingColumns } from './deciding.ts'
 import { isPgError, UserError } from './errors.ts'
 
 // SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
@@ -706,10 +707,14 @@ async function checkLinks(db: Db, cat: Catalog, table: Table, values: Record<str
  * 「客戶是甲」這種限制用名稱判斷。能改客戶名稱的人，把乙改成甲就看得到乙的訂單，
  * 所以決定自己看得到什麼的名稱，自己不能改。
  */
-function checkDeciding(cat: Catalog, table: Table, values: Record<string, CellValue>) {
-  if (table.labelField === null || !(table.labelField in values)) return
+async function checkDeciding(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>) {
   const by = cat.tables.find((t) => t.limit?.filters.some((f) => t.fields.some((x) => x.name === f.field && x.linkTable === table.name)))
-  if (by) throw new UserError(`「${table.labelField}」決定你看得到「${by.name}」的哪些資料，所以你不能修改。請管理者處理。`, 403)
+  if (!by) return
+  // 代表名稱的欄位可能在 tabloom 之外換過，規則看的仍是原本那一欄。
+  const { rows: [me] } = await db.query<{ role: string }>('select current_user as role')
+  const used = (await decidingColumns(db, cat.schema, me!.role)).filter((d) => d.table === table.name && !d.own).flatMap((d) => d.fields)
+  const field = Object.keys(values).find((n) => n === table.labelField || (n !== table.primaryKey && used.includes(n)))
+  if (field) throw new UserError(`「${field}」決定你看得到「${by.name}」的哪些資料，所以你不能修改。請管理者處理。`, 403)
 }
 
 /** 新增一筆，回傳編號。 */
@@ -737,7 +742,7 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
 async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<string> {
   const pk = writable(table)
   const cells = prepare(cat, table, values)
-  checkDeciding(cat, table, values)
+  await checkDeciding(db, cat, table, values)
   await checkLinks(db, cat, table, values, id)
   if (!cells.length) {
     if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
@@ -811,7 +816,7 @@ export async function writeRows(tx: pg.PoolClient, cat: Catalog, table: Table, i
       await oneByOne()
       continue
     }
-    checkDeciding(cat, table, group[0]!.values)
+    await checkDeciding(tx, cat, table, group[0]!.values)
     if (!ownNames(cat, table, group[0]!.values).length) {
       if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
       for (const { values } of group) prepare(cat, table, values)

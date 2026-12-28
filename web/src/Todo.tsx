@@ -5,6 +5,7 @@ import { CHANGED, useApi } from './api.ts'
 import { isStale } from './CheckDialog.tsx'
 import { ConfirmDialog } from './dialogs.tsx'
 import { daysLeft, daysText, display, personName, rowTitle } from './format.ts'
+import { findGone, goneText, type Gone } from './gone.ts'
 import { forgetChange, recordFor } from './history.ts'
 import { doneText } from './next.ts'
 import { NextDialog } from './NextDialog.tsx'
@@ -43,6 +44,8 @@ export function Todo({ db, tables, waiting, onReview, onOpen }: { db: string; ta
   const askFirst = (keys: string[], on: boolean) => { const next = new Set(asking); for (const key of keys) if (on) next.add(key); else next.delete(key); setAsking(next); localStorage.setItem(askKey, JSON.stringify([...next])) }
   const [last, setLast] = useState<{ text: string; undo: (() => Promise<void>) | null } | null>(null)
   const [error, setError] = useState('')
+  /** 條件要找的內容已經不在了的提醒，永遠是 0 筆。 */
+  const [lost, setLost] = useState<{ table: string; view: string; name: string; gone: Gone[] }[]>([])
 
   const readDues = useCallback(async () => {
     const list = await api.reminders()
@@ -56,6 +59,11 @@ export function Todo({ db, tables, waiting, onReview, onOpen }: { db: string; ta
       return page.total ? [{ reminder, table, view, field, rows: page.rows, total: page.total, soonest: days ?? 999 }] : []
     }))
     setDues(all.flat().sort((a, b) => a.soonest - b.soonest))
+    const none = await Promise.all(list.filter((r) => r.count === 0).map(async (r) => {
+      const table = tables.find((t) => t.name === r.table), view = table?.views.find((v) => v.id === r.view)
+      return { table: r.table, view: r.view, name: r.name, gone: table && view ? await findGone(api, tables, table, view.config.filters).catch(() => []) : [] }
+    }))
+    setLost(none.filter((n) => n.gone.length))
   }, [api, tables])
 
   useEffect(() => {
@@ -116,7 +124,7 @@ export function Todo({ db, tables, waiting, onReview, onOpen }: { db: string; ta
   const open = listed.flatMap(({ table, suspects }) => suspects.flatMap((suspect) => suspect.items.filter((i) => !done.has(i.key)).map((item) => ({ table: tables.find((t) => t.name === table)!, suspect, item }))))
   const doubts = open.length, toAsk = open.filter((o) => asking.has(o.item.key))
   const [copied, setCopied] = useState(false)
-  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + toCheck.length + waiting.length
+  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + toCheck.length + lost.length + waiting.length
   const ready = dues !== null && looked >= mine.length
   const edits = news?.tables.reduce((n, t) => n + new Set(t.edits.map((e) => e.row)).size, 0) ?? 0
 
@@ -140,6 +148,7 @@ export function Todo({ db, tables, waiting, onReview, onOpen }: { db: string; ta
             {(dues ?? []).map((d) => <DueCard key={d.reminder.view} db={db} {...d} onOpen={onOpen} onApply={change} />)}
             {fixes.map((f) => <Line key={f.table} text={<>同事回報「{f.table}」有 {f.count} 筆要改</>} action="看他們說的" onClick={() => onOpen({ table: f.table })} />)}
             {asked.map((a) => <Line key={a.table} text={<>請確認你自己在「{a.table}」的資料</>} action="去確認" onClick={() => onOpen({ table: a.table })} />)}
+            {lost.map((l) => <Line key={l.view} text={<>提醒「{l.name}」找不到資料：{goneText(l.gone)}</>} action="去改條件" onClick={() => onOpen(l)} />)}
             {toCheck.map((t) => <Line key={t.name} text={<>「{t.name}」該再確認一次內容對不對</>} action="去確認" onClick={() => onOpen({ table: t.name })} />)}
           </section>
         )}
@@ -217,7 +226,7 @@ function Card({ db, table, suspect, done, asking, onAsk, onChange, onRight }: {
   const other = suspect.other ? table.fields.find((f) => f.name === suspect.other) : undefined
   const sure = left.filter((i) => i.fix?.sure), rows = sure.reduce((n, i) => n + i.ids.length, 0)
   const now = (i: SuspectItem): CellValue => (kind === 'spelling' ? i.from! : i.rows[0]!.values[field.name] ?? null)
-  const updates = (list: SuspectItem[]) => ({ update: list.flatMap((i) => i.ids.map((id) => ({ id, values: { [field.name]: i.fix!.value }, expect: { [field.name]: now(i) } }))) })
+  const updates = (list: SuspectItem[]) => ({ update: list.flatMap((i) => i.ids.map((id) => ({ id, values: { [field.name]: i.fix!.value }, expect: { [field.name]: now(i) } }))), ...(kind === 'spelling' && { same: field.name }) })
   return (
     <div className="todo-card" data-kind={kind}>
       <h4>{title} <span className="hint">{why}</span></h4>
