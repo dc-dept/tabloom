@@ -414,28 +414,34 @@ export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, v
   const dated = by.kind === 'date' || by.kind === 'datetime'
   const key = chartKey(cat, table, by, every, params, viewer)
   const part = (name: string, f: Field, sql: string) =>
-    `${sql} as ${name}, ${f.kind === 'link' ? valueExpr(cat, table, f) : 'null::text'} as ${name}_id, ${dated && f === by || f.kind === 'link' ? 'null::text' : ownOrder(cat, table, f, params)} as ${name}_order`
+    `${sql} as ${name}, any_value(${f.kind === 'link' ? valueExpr(cat, table, f) : 'null::text'}) as ${name}_id, any_value(${dated && f === by || f.kind === 'link' ? 'null::text' : ownOrder(cat, table, f, params)}) as ${name}_order`
   const named = (name: string, f: Field | null) => (f?.kind === 'link' ? linkedName(cat, f, `any_value(${name}_id)`) : 'null::text')
   const placed = (name: string, f: Field | null) => (f?.kind === 'link' ? named(name, f) : `any_value(${name}_order)`)
-  const amount = measured ? `trim_scale(${total.op === 'avg' ? 'round(avg(v), 2)' : `${total.op}(v)`})::text` : 'null'
+  const op = total?.op === 'avg' ? 'sum' : total?.op
+  /** 把幾格合起來的數字；平均要用總和除以筆數，不能再平均一次。 */
+  const merged = total?.op === 'avg' ? 'sum(v) / nullif(sum(filled), 0)' : `${op}(v)`
+  const amount = measured ? `trim_scale(${total.op === 'avg' ? 'round(v / nullif(filled, 0), 2)' : 'v'})::text` : 'null'
+  const number = measured && `(${valueExpr(cat, table, measured)})::numeric`
   // 有自己順序的欄位照順序排，其他的由大到小；空白的放最後。
   const ordered = dated || ['select', 'number', 'checkbox'].includes(by.kind)
   const { rows } = await db.query<any[]>({
     text: `
       with found as materialized (
+        -- 讀的時候就合計成一格一格，後面只需要處理幾十列。
         select ${part('k', by, key)}, ${split ? part('s', split, groupKey(cat, table, split)) : 'null::text as s, null::text as s_id, null::text as s_order'},
-               ${measured ? `(${valueExpr(cat, table, measured)})::numeric` : 'null::numeric'} as v ${from}
+               count(*) as n, ${measured ? `${op}(${number}) as v, count(${number}) as filled` : 'null::numeric as v, 0 as filled'} ${from} group by 1, 4
       ), keys as (
-        select k, ${named('k', by)} as label, ${placed('k', by)} as o, count(*) as n, ${measured ? `${total.op}(v)` : 'count(*)'} as size from found group by k
+        select k, ${named('k', by)} as label, ${placed('k', by)} as o, sum(n) as n, ${measured ? merged : 'sum(n)'} as size from found group by k
       ), top as (
         select *, row_number() over (order by k is null, ${ordered ? 'o nulls last, ' : 'size desc nulls last, '}k ${dated ? 'desc' : ''}) as i, count(*) over () as groups, sum(n) over () as total from keys
       ), splits as (
         select s, ${named('s', split)} as label, row_number() over (order by s is null, ${placed('s', split)} nulls last, s) as i from found group by s
       ), cells as (
-        select k, s, count(*)::int as n, ${amount} as amount from found group by k, s
+        select k, s, n::int, ${amount} as amount from found
       )
       select t.i::int, t.k, t.label, t.groups::int, t.total::int, s.i::int, s.s, s.label, c.n, c.amount
-        from cells c join top t on t.k is not distinct from c.k join splits s on s.s is not distinct from c.s
+        -- 分組的依據不會是空字串，所以用它代表沒填；is not distinct from 不能用雜湊比對，種類多時很慢。
+        from cells c join top t on coalesce(t.k, '') = coalesce(c.k, '') join splits s on coalesce(s.s, '') = coalesce(c.s, '')
        where t.i <= ${MAX_KEYS} order by t.i, s.i`,
     values: params.values, rowMode: 'array',
   })
