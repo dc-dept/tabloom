@@ -286,6 +286,10 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-limit.png` })
     await p.click('儲存')
     await p.page.getByText(/「通訊錄」只看部門是「業務」/).waitFor()
+    // 條件再長，權限和移除也要看得到。
+    const people = p.page.locator('.people')
+    expect(await people.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-members2.png` })
   },
   async 藏起薪資(p) {
     await p.click('＋ 邀請同事、設定權限')
@@ -543,7 +547,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('到表格上看這 2 筆')
     await p.page.getByText('共 2 筆').waitFor()
     await p.click(p.page.getByLabel('打開「面試」'))
-    await p.fill(p.page.locator('.panel').getByLabel(/開始時間/), '2026-12-29T16:00'); await p.fill(p.page.locator('.panel').getByLabel(/結束時間/), '2026-12-29T17:00')
+    await p.fill(p.page.locator('.panel').getByLabel(/開始時間/), '16:00'); await p.fill(p.page.locator('.panel').getByLabel(/結束時間/), '2026-12-29T17:00')
     await p.click('儲存')
     await p.page.locator('.panel').waitFor({ state: 'detached' })
     await p.click('改好了，繼續設定')

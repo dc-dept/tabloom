@@ -96,7 +96,9 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .banner.error { background: var(--danger-soft); }
 .banner .icon { margin-left: auto; }
 
-.toast { position: absolute; z-index: 25; left: 50%; bottom: 52px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: calc(100% - 32px); padding: 8px 8px 8px 18px; border-radius: 9px; background: var(--text); color: var(--bg); box-shadow: var(--shadow); }
+.toast { position: absolute; z-index: 25; left: 50%; bottom: 3px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: calc(100% - 32px); padding: 2px 6px 2px 16px; border-radius: 9px; background: var(--text); color: var(--bg); box-shadow: var(--shadow); }
+/* 電腦上放在最下面那一列，不蓋住剛新增的資料；手機那裡有新增按鈕，所以往上放。 */
+@media (max-width: 699px) { .toast { bottom: 52px; } }
 .toast .link { color: light-dark(#7fe0d5, #0f766e); font-weight: 600; }
 .toast .icon { color: inherit; opacity: .7; }
 .toast button:hover:not(:disabled) { background: none; opacity: 1; }
@@ -108,11 +110,15 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .grid th { position: sticky; top: 0; z-index: 3; background: var(--panel); font-weight: 600; text-align: left; }
 .grid th button { display: flex; align-items: center; gap: 7px; width: 100%; height: 35px; padding: 0 10px; border: 0; border-radius: 0; background: none; }
 .grid th button:hover { background: var(--line); }
-/* 欄位再多，「新增欄位」也一直看得到。 */
-@media (min-width: 700px) { .grid th.add:has(button) { right: 0; z-index: 4; border-left: 1px solid var(--line); } }
-.grid th[data-field] { scroll-margin-right: 112px; }
+/* 欄位再多，「新增欄位」也一直看得到；整欄一起固定，才不會只蓋住右邊欄位的名稱。 */
+@media (min-width: 700px) {
+  .grid:has(th.add button) .add { position: sticky; right: 0; z-index: 2; box-shadow: -1px 0 var(--line); }
+  .grid:has(th.add button) tbody tr > td.add { background: var(--bg); }
+  .grid:has(th.add button) :is(thead, tfoot) .add { z-index: 4; }
+}
+.grid th[data-field] { scroll-margin-right: 86px; }
 .grid th .passed { position: absolute; z-index: 2; right: 3px; top: 5px; width: auto; height: 25px; padding: 0 7px; border: 1px solid var(--accent); border-radius: 13px; background: var(--bg); color: var(--accent); font-size: 12px; font-weight: 500; white-space: nowrap; }
-.grid th.add button { justify-content: center; color: var(--muted); }
+.grid th.add button { justify-content: center; padding: 0; color: var(--muted); font-size: 12.5px; }
 .grid td { position: relative; padding: 0 10px; cursor: default; }
 .grid td > .ellipsis { display: block; }
 /* 拖曳選取格子時，不要連文字一起反白。 */
@@ -132,7 +138,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .rownum button { border: 0; padding: 2px 3px; font-size: 13px; background: none; color: var(--muted); }
 .rownum button:hover { color: var(--accent); }
 .grid td.in-range, .grid tr.checked td { background: var(--accent-soft); }
-.grid .new-row td { background: none; }
+.grid .new-row td:not(.rownum) { background: none; }
 /* 提示比第一欄長，讓它蓋過右邊的空格，不要把欄位撐寬。 */
 .grid .new-row .hint { position: absolute; top: 50%; translate: 0 -50%; white-space: nowrap; pointer-events: none; }
 :where(.grid .new-row td:has(.new-hint)) { position: relative; }
@@ -262,8 +268,8 @@ summary { cursor: pointer; color: var(--accent); }
 .mapping th, .mapping td { padding: 5px 10px 5px 0; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mapping td:last-child { padding: 5px 2px; }
 .people { display: grid; max-height: 260px; overflow: auto; }
-.people li { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
-.people .ellipsis { flex: 1; }
+.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.people .ellipsis { flex: 1 1 150px; }
 fieldset { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; justify-items: start; }
 legend { padding: 0 0 5px; color: var(--muted); }
 .option { display: flex; width: 100%; }
@@ -314,8 +320,8 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .notice .inline { margin-top: 6px; }
 .notice .inline input { margin-top: 0; }
 .inline button { flex: none; }
-.people select { width: auto; flex: none; }
-.people .sees { flex: 0 1 auto; padding: 5px 10px; text-align: left; }
+.people select { width: auto; flex: none; margin-left: auto; }
+.people .sees { flex: 0 1 auto; min-width: 0; padding: 5px 10px; text-align: left; }
 .people small { display: flex; gap: 8px; }
 .grid th button[aria-disabled=true] { cursor: default; }
 .resizer { position: absolute; z-index: 1; top: 0; right: -4px; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; }

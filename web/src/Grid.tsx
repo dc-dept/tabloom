@@ -456,7 +456,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
         <colgroup>
           <col style={{ width: 108 }} />
           {fields.map((f) => <col key={f.name} style={{ width: widthOf(f) }} />)}
-          <col style={{ width: 112 }} />
+          <col style={{ width: 86 }} />
         </colgroup>
         <thead>
           <tr>
