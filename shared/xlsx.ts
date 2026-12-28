@@ -162,11 +162,14 @@ function readSharedStrings(xml: string) {
 
 interface Style { format: Format; colored: boolean; struck: boolean }
 
+/** 紅字常用來標出逾期或特別的項目。 */
+export const isRed = (rgb: string) => /^[c-f][\da-f][0-5][\da-f][0-5][\da-f]$/i.test(rgb)
+
 /** 每一種儲存格樣式的格式，依樣式編號排列。 */
 function readStyles(xml: string) {
   const custom = new Map<string, Format>()
   const styles: Style[] = []
-  const fills: boolean[] = [], struck: boolean[] = []
+  const fills: boolean[] = [], struck: boolean[] = [], red: boolean[] = []
   let inside = ''
   walk(xml, (tag, attr) => {
     if (['numFmts', 'cellXfs', 'fills', 'fonts'].includes(tag)) inside = tag
@@ -176,13 +179,14 @@ function readStyles(xml: string) {
       // 白色看起來就是沒有顏色。
       else if (tag === 'fgColor' && (/^(FF|00)?FFFFFF$/i.test(attr(ATTR.rgb!) ?? '') || attr(ATTR.theme!) === '0')) fills[fills.length - 1] = false
     } else if (inside === 'fonts') {
-      if (tag === 'font') struck.push(false)
+      if (tag === 'font') { struck.push(false); red.push(false) }
+      else if (tag === 'color') red[red.length - 1] = isRed(attr(ATTR.rgb!)?.slice(-6) ?? '')
       else if (tag === 'strike') struck[struck.length - 1] = !/^(0|false)$/.test(attr(ATTR.val!) ?? '')
     }
     else if (tag === 'numFmt' && inside === 'numFmts') custom.set(attr(ATTR.numFmtId!)!, readFormat(attr(ATTR.formatCode!) ?? ''))
     else if (tag === 'xf' && inside === 'cellXfs') {
       const id = attr(ATTR.numFmtId!) ?? '0'
-      styles.push({ format: custom.get(id) ?? (BUILT_IN[id] ? { kind: BUILT_IN[id] } : null), colored: fills[Number(attr(ATTR.fillId!) ?? 0)] ?? false, struck: struck[Number(attr(ATTR.fontId!) ?? 0)] ?? false })
+      styles.push({ format: custom.get(id) ?? (BUILT_IN[id] ? { kind: BUILT_IN[id] } : null), colored: (fills[Number(attr(ATTR.fillId!) ?? 0)] || red[Number(attr(ATTR.fontId!) ?? 0)]) ?? false, struck: struck[Number(attr(ATTR.fontId!) ?? 0)] ?? false })
     }
   }, (tag) => { if (tag === inside) inside = '' })
   return styles

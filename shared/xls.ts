@@ -1,7 +1,7 @@
 // 讀取舊版 Excel 97–2003 的活頁簿（.xls）；沒有相依套件，前後端都能用。
 // 外層是一種小型的檔案系統，裡面的 Workbook 是一筆接一筆的紀錄。
 
-import { arrange, BUILT_IN, DAMAGED, formatNumber, readFormat, type Format, type RawSheet, type Sheet } from './xlsx.ts'
+import { arrange, BUILT_IN, DAMAGED, formatNumber, isRed, readFormat, type Format, type RawSheet, type Sheet } from './xlsx.ts'
 
 const LOCKED = '這個檔案設了開啟密碼。請在 Excel 打開，取消密碼後存檔，再匯入一次。'
 const TOO_OLD = '這是很早期的 Excel 檔。請在 Excel 打開並另存成「Excel 活頁簿 (.xlsx)」，再匯入一次。'
@@ -160,7 +160,8 @@ export function openXls(bytes: Uint8Array): Sheet[] {
 
     const strings: string[] = []
     const formats = new Map<number, Format>()
-    const struck: boolean[] = []
+    const struck: boolean[] = [], inks: number[] = []
+    const palette = new Map<number, string>()
     const looks: { font: number; format: number; pattern: number; color: number }[] = []
     const white = new Set([1, 9])
     const found: { name: string; at: number; hidden: boolean }[] = []
@@ -171,11 +172,11 @@ export function openXls(bytes: Uint8Array): Sheet[] {
       if (id === 0x809 && u16(data, 0) !== 0x600) throw new Error(TOO_OLD)
       else if (id === 0x2f) throw new Error(LOCKED)
       else if (id === 0x22) date1904 = u16(data, 0) === 1
-      else if (id === 0x31) struck.push((u16(data, 2) & 8) !== 0)
+      else if (id === 0x31) { struck.push((u16(data, 2) & 8) !== 0); inks.push(u16(data, 4)) }
       else if (id === 0x41e) formats.set(u16(data, 0), readFormat(new Cursor(entry, 4).string(u16(data, 2))))
       else if (id === 0xe0) looks.push({ font: u16(data, 0), format: u16(data, 2), pattern: u32(data, 14) >>> 26, color: u16(data, 18) & 0x7f })
       // 自己調過的顏色表；白色看起來就是沒有顏色。
-      else if (id === 0x92) for (let i = 0; i < u16(data, 0); i++) { if (data[2 + i * 4] === 255 && data[3 + i * 4] === 255 && data[4 + i * 4] === 255) white.add(8 + i); else white.delete(8 + i) }
+      else if (id === 0x92) for (let i = 0; i < u16(data, 0); i++) { palette.set(8 + i, [...data.subarray(2 + i * 4, 5 + i * 4)].map((n) => n.toString(16).padStart(2, '0')).join('')); if (data[2 + i * 4] === 255 && data[3 + i * 4] === 255 && data[4 + i * 4] === 255) white.add(8 + i); else white.delete(8 + i) }
       // 0 是一般的工作表，其他是圖表與巨集。
       else if (id === 0x85 && data[5] === 0) found.push({ at: u32(data, 0), hidden: (data[4]! & 3) !== 0, name: new Cursor(entry, 7).string(data[6]!) })
       else if (id === 0xfc) {
@@ -185,7 +186,7 @@ export function openXls(bytes: Uint8Array): Sheet[] {
     }
     const styles: Style[] = looks.map((l) => ({
       format: formats.get(l.format) ?? (BUILT_IN[l.format] ? { kind: BUILT_IN[l.format]! } : null),
-      colored: l.pattern > 0 && l.pattern !== 17 && !white.has(l.color),
+      colored: l.pattern > 0 && l.pattern !== 17 && !white.has(l.color) || isRed(palette.get(inks[l.font > 4 ? l.font - 1 : l.font]!) ?? (inks[l.font > 4 ? l.font - 1 : l.font] === 10 ? 'ff0000' : '')),
       // 字型的編號沒有 4。
       struck: struck[l.font > 4 ? l.font - 1 : l.font] ?? false,
     }))

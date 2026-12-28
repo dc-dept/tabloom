@@ -104,10 +104,10 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|齒位|年月$|房間|病房|床位|座位(?!數)|教室(?!數)|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|齒位|階層|年月$|房間|病房|床位|座位(?!數)|教室(?!數)|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 尺寸與規格的單位不能拿掉。 */
-const SPEC = /規格|尺寸|型號|容量|^(size|spec|model)/i
+const SPEC = /量級|規格|尺寸|型號|容量|^(size|spec|model)/i
 
 /** 20270409 整欄都是真的日期；沒有欄位名稱的舊系統檔案，1070515 也算，但一路遞增的可能是編號。 */
 const packedDates = (values: string[], label: string) => values.length > 2 && values.every((v) => readDate(v, { sure: true }))
@@ -136,7 +136,7 @@ export function guessKind(values: string[], name = ''): EditableKind {
     // 幣別不同不能加在一起；單位不同也是。
     if (amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit && !(n!.unit in TIMES) ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
       // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。
-      if (!code || filled.includes('1')) return 'number'
+      if (!code || filled.includes('1') && filled.every((v) => /^\d+$/.test(v))) return 'number'
     }
     if (written.every((v) => BOOLEAN.test(v)) || markPair(written) && !(/^(欄位 \d+)?$/.test(label) && written.every((v) => v === '★'))) return 'checkbox'
   }
