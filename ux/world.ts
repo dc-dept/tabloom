@@ -1,7 +1,7 @@
 import type { AddressInfo } from 'node:net'
 import type { Browser, Page } from 'playwright-core'
 import { chromium, devices } from 'playwright-core'
-import { createApp } from '../server/app.ts'
+import { createApp, type AppOptions } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { addDemo } from '../server/demo.ts'
 import { dropRole } from '../server/roles.ts'
@@ -14,16 +14,16 @@ export const launch = () => chromium.launch(
   process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' })
 
 /** 全新的 tabloom：一位剛登入的使用者與示範資料庫。 */
-export async function newWorld() {
+export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppOptions, 'oidc'> = {}) {
   const pool = createPool({ connectionString: URL_ })
   await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
-  const url = 'http://localhost:3000'
-  const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url })
+  const url = `http://localhost:${port || 3000}`
+  const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url, oidc })
   const { app, auth } = tabloom
   const { token } = await auth.acceptInvite(await auth.invite('me@example.com', true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
   await addDemo(tabloom, url, URL_, me!.id)
-  await app.listen({ port: 0, host: '127.0.0.1' })
+  await app.listen({ port, host: '127.0.0.1' })
   const origin = `http://localhost:${(app.server.address() as AddressInfo).port}`
 
   const call = async (method: 'GET' | 'POST', path: string, payload?: object) => {
