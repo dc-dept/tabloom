@@ -1,0 +1,9 @@
+{
+	# 只對外開放 443
+	auto_https disable_redirects
+}
+{$DOMAIN} {
+	tls {$TLS}
+	encode
+	reverse_proxy tabloom:3000
+}

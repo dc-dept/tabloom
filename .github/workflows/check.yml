@@ -36,3 +36,34 @@ jobs:
             -e TABLOOM_SECRET="$(openssl rand -hex 32)" tabloom
           curl --fail --silent --show-error --output /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://localhost:3100/ \
             || { docker logs tabloom; exit 1; }
+      - if: github.event_name == 'push'
+        run: docker save tabloom | gzip > tabloom.tar.gz
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: tabloom.tar.gz
+          retention-days: 1
+  # 發布剛才檢查過的同一份映像檔，試用站會自己抓取。
+  publish:
+    if: github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    concurrency: publish
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+      - run: docker login ghcr.io -u "${{ github.actor }}" --password-stdin <<< "${{ secrets.GITHUB_TOKEN }}"
+      - run: |
+          docker load -i tabloom.tar.gz
+          docker tag tabloom "$IMAGE:main"
+          docker push "$IMAGE:main"
+      # 一起放在 ghcr.io，公司防火牆就不必另外開放 Docker Hub。
+      - run: |
+          docker buildx imagetools create -t "$IMAGE:postgres-17" postgres:17
+          docker buildx imagetools create -t "$IMAGE:caddy-2" caddy:2
