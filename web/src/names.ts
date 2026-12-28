@@ -7,7 +7,7 @@ export const PICTURES = /圖片|圖檔|^圖$|照片|相片|封面|image|photo|pi
 /** 同一個人、同一間會議室的事，時間才會撞在一起。 */
 export const WHO = /負責|承辦|擔當|執行|人員|窗口|同事|師傅|廠商|借用人|會議室|場地|設備|車/
 /** 每一筆自己的總額；單價、數量加起來多半不是要問的。 */
-export const isTotal = (f: Field) => /金額|費|總|小計|合計|支出|收入|營收|花/.test(f.name) && !/單價|數量/.test(f.name)
+export const isTotal = (f: Field) => /金額|費|總|小計|合計|支出|收入|營收|花|時數|工時/.test(f.name) && !/單價|數量/.test(f.name)
 /** 加起來有意思的數字；評分、年份加起來沒有意思。 */
 /** 狀態裡代表「不用再管」的那一種。 */
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
@@ -45,7 +45,7 @@ export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, 
   const date = from.fields.find((f) => f.name === total?.field)?.kind !== 'number'
   if (total?.op === 'sum' && !during && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
   const when = during?.value ?? ''
-  return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}`
+  return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}${total.op === 'sum' && !/(合計|總計|總額|小計)$/.test(total.field) ? '合計' : ''}`
 }
 
 /** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */

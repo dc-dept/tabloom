@@ -130,6 +130,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .fix { display: block; }
 .my-fix { display: grid; gap: 10px; max-height: 50vh; padding: 2px; overflow-y: auto; }
 .my-fix p { margin: 0; }
+.my-fix .date-input { height: auto; }
 .teams-preview { display: grid; gap: 4px; padding: 8px 12px; border-left: 3px solid var(--line); }
 .teams-preview p, .teams-preview ul { margin: 0; padding: 0; list-style: none; }
 .checked-on { align-self: center; color: var(--muted); font-size: 13px; }
@@ -170,7 +171,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 }
 .grid th[data-field] { scroll-margin-right: 86px; }
 /* 用方向鍵移到最右邊時，不要被固定的「新增欄位」蓋住。 */
-@media (min-width: 700px) { .grid:has(th.add button) td[data-cell] { scroll-margin-right: 112px; } }
+@media (min-width: 700px) { .grid:has(th.add button) :is(td[data-cell], th[data-field]) { scroll-margin-right: 112px; } }
 .doubts { display: grid; gap: 6px; } .doubts p { margin: 0; } fieldset.plain { margin: 0; padding: 0; border: 0; min-width: 0; }
 .grid th .passed { position: absolute; z-index: 2; right: 3px; top: 5px; width: auto; height: 25px; padding: 0 7px; border: 1px solid var(--accent); border-radius: 13px; background: var(--bg); color: var(--accent); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .grid th.add button { justify-content: center; padding: 0; color: var(--muted); font-size: 12.5px; }
@@ -1051,6 +1052,12 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .usage small { display: flex; gap: 10px; align-items: center; }
 @media (max-width: 760px) { .welcome { padding: 20px 16px; } .welcome dl > div { grid-template-columns: 112px 1fr; } }
 .backlinks a { color: inherit; }
+[data-minus] { color: var(--danger); font-weight: 600; }
+.sides { display: grid; gap: 6px; }
+.sides > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.backlinks.sums { display: grid; gap: 0; width: 100%; }
+.backlinks.sums .num { color: var(--text); }
+.backlinks.sums li:not(.hint) { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; padding: 5px 2px; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
 .jump { font-size: 13px; color: var(--muted); }
 .record-field h3 .link { margin-left: 8px; font-size: 13px; }
 .date-input .today { position: absolute; right: 34px; top: 50%; bottom: auto; transform: translateY(-50%); }
@@ -1099,6 +1106,14 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .next-list { list-style: none; margin: 0; padding: 10px 12px; display: grid; gap: 6px; background: var(--bg); border-radius: 8px; }
 .next-list li { display: flex; gap: 12px; justify-content: space-between; min-width: 0; }
 .next-list li > span:last-child { white-space: nowrap; }
+
+/* 接著往下排：每一次都能換人或對調。 */
+.series { max-height: 54vh; overflow: auto; }
+.series td { padding: 2px 11px; vertical-align: middle; } .series td select { min-height: 0; padding-block: 2px; }
+.series thead th { position: sticky; top: 0; z-index: 1; }
+.turn { display: flex; align-items: center; gap: 10px; } .turn select { width: auto; } .turn .link { font-size: 13px; }
+.adjust.every { align-items: center; } .adjust.every > input { max-width: 64px; }
+.turns { display: flex; flex-wrap: wrap; gap: 4px 16px; } .turns legend { font-size: 13px; }
 
 /* 進出紀錄的數量：正負號用按的，不必自己記。 */
 .in-out { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .in-out button { padding: 3px 10px; font-size: 13px; } .in-out button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
