@@ -15,6 +15,7 @@ import { LookDialog } from './LookDialog.tsx'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import type { Layout } from './layout.ts'
 import { LAYOUTS } from './layouts.ts'
+import { withChart } from './Overview.tsx'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { newFilter } from './Filters.tsx'
 import { go, linkTo } from './place.ts'
@@ -55,7 +56,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
   const phone = usePhone()
   const cards = useCards()
   const saved = clean(view?.config ?? emptyConfig(), table)
-  // 尚未儲存的篩選與排序只影響自己的畫面；按「儲存檢視」才會套用給所有人。
+  // 尚未儲存的篩選與排序只影響自己的畫面；按「更新」才會套用給所有人。
   const [draft, setDraft] = useState<ViewConfig | null>(() => start ? { ...emptyConfig(), ...start } : null)
   const [search, setSearch] = useState('')
   const [offset, setOffset] = useState(0)
@@ -386,7 +387,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
             <button key={v.id} aria-current={v.id === view?.id ? 'page' : undefined} onClick={() => go(db, table.name, v.id)}><ViewIcon kind={v.kind} />{v.name}</button>
           ))}
           {shared && <div className="anchor">
-            <button className="link" data-guide="views" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 圖表、看板、日曆、更多</button>
+            <button className="link" data-guide="views" aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 圖表、報告、日曆、更多</button>
             {adding && (
               <Popover onClose={closeAdding} className="layouts">
                 <p className="hint">同一份資料，換個方式看或填寫。</p>
@@ -401,8 +402,8 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
           {dirty && !layout?.page && (
             <span className="draft">
               {shared && '這樣的畫面要常用嗎？'}
-              {shared && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」，大家看到的都是這個樣子`, false) }, (e: Error) => setError(e.message))}>儲存檢視</button>}
-              {shared && <button className="link" onClick={() => setModal({ type: 'newView' })}>存成一個檢視</button>}
+              {shared && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」，大家看到的都是這個樣子`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」，大家都會看到</button>}
+              {shared && <button className="link" onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '存成一個檢視'}</button>}
               <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>放棄這些調整</button>
             </span>
           )}
@@ -556,7 +557,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
         <NewViewDialog table={table} kind={modal.kind} config={{ ...config, remind: undefined, chart: undefined, timeline: undefined, tiles: undefined, note: undefined }} onClose={() => setModal(null)}
           onCreated={async (id, name) => {
             if (modal.into) {
-              await saveTiles({ tiles: [...config.tiles ?? [], { table: table.name, view: id }] })
+              await saveTiles({ tiles: withChart(config.tiles ?? [], { table: table.name, view: id }) })
               return say(`「${name}」已經存好，也放進這一頁了`, false)
             }
             arrive(db, table.name, null, `「${name}」已經存好，大家都看得到`); await reload(); go(db, table.name, id) }} />

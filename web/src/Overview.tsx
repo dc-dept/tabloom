@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { emptyConfig, type Table, type Tile, type View } from '../../shared/types.ts'
 import { noStars, totalLabel } from './format.ts'
 import { numberText } from '../../shared/look.ts'
@@ -20,6 +20,9 @@ export const starterTiles = (table: Table): Tile[] => [
   ...table.views.filter((v) => v.config.remind).slice(0, 1).map((v) => ({ table: table.name, view: v.id, list: true })),
 ]
 
+/** 新的圖放在清單前面：先看到圖，再看細節。 */
+export const withChart = (tiles: Tile[], chart: Tile) => { const i = tiles.findIndex((t) => t.list); return tiles.toSpliced(i < 0 ? tiles.length : i, 0, chart) }
+
 /** 把數字、圖和清單放在同一頁；可以放別張表的。 */
 export function Overview({ name, table, tables, query, onConfig, onVisit, onNewChart }: LayoutProps) {
   const saved = query.config.tiles ?? []
@@ -36,10 +39,34 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   const move = (i: number, to: number) => { const rest = saved.toSpliced(i, 1); save(rest.toSpliced(to, 0, saved[i]!)) }
   const isNumber = ({ tile, view }: (typeof tiles)[number]) => view?.kind !== 'chart' && !tile.list
   const numbers = tiles.filter(isNumber), blocks = tiles.filter((x) => !isNumber(x))
+  // 兩張圖並排；旁邊沒有東西的，沒特別設定就放大成整排，不留空白。
+  const wide = new Set<number>()
+  for (let n = 0, half = false; n < blocks.length; n++) {
+    const { tile, i } = blocks[n]!, next = blocks[n + 1]?.tile
+    if (half && !tile.list && !tile.wide) half = false
+    else if (tile.list || tile.wide || tile.wide === undefined && (!next || next.list || next.wide)) { wide.add(i); half = false }
+    else half = true
+  }
+  // 剛放進來的捲到看得到的地方，並標出來。
+  const [fresh, setFresh] = useState<string | null>(null)
+  const page = useRef<HTMLDivElement>(null)
+  const same = (t: Tile) => JSON.stringify([t.table, t.view, t.total, t.list])
+  const add = (next: Tile[]) => {
+    const old = new Set(saved.map(same))
+    setFresh(next.map(same).find((t) => !old.has(t)) ?? null)
+    save(next)
+  }
+  useEffect(() => {
+    if (!fresh) return
+    page.current?.querySelector('[data-new]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    const timer = setTimeout(() => setFresh(null), 2500)
+    return () => clearTimeout(timer)
+  }, [fresh])
   const [printing, setPrinting] = useState(false)
   useEffect(() => {
     const done = () => setPrinting(false)
     const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAdding(false)
       if (e.key.toLowerCase() !== 'p' || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return
       e.preventDefault()
       setPrinting(true)
@@ -62,12 +89,12 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   }, [printing])
 
   const block = ({ tile, i, t, view }: (typeof tiles)[number], n: number, group: typeof tiles) => (
-    <section key={`${i} ${tile.table} ${tile.view}`} className={view?.kind === 'chart' ? 'tile' : tile.list ? 'tile tile-list' : 'tile tile-number'} data-wide={tile.wide} data-over={over === i && from !== i || undefined} aria-label={view?.name ?? tile.table}
+    <section key={`${i} ${tile.table} ${tile.view}`} className={view?.kind === 'chart' ? 'tile' : tile.list ? 'tile tile-list' : 'tile tile-number'} data-wide={wide.has(i)} data-new={same(tile) === fresh || undefined} data-over={over === i && from !== i || undefined} aria-label={view?.name ?? tile.table}
       draggable={editable} onDragStart={(e) => { e.dataTransfer.setData('text/plain', ''); setFrom(i) }} onDragEnd={() => { setFrom(null); setOver(null) }}
       onDragOver={(e) => { if (from !== null && group.some((g) => g.i === from)) { e.preventDefault(); setOver(i) } }}
       onDrop={(e) => { e.preventDefault(); if (from !== null && from !== i) move(from, i); setFrom(null); setOver(null) }}>
       {editable && <TileMenu name={view?.name ?? tile.table} items={[
-        view?.kind === 'chart' && { text: tile.wide ? '縮成一半' : '放大成整排', run: () => save(saved.with(i, { ...tile, wide: tile.wide ? undefined : true })) },
+        view?.kind === 'chart' && { text: wide.has(i) ? '縮成一半' : '放大成整排', run: () => save(saved.with(i, { ...tile, wide: !wide.has(i) })) },
         n > 0 && { text: '往前移', run: () => move(i, group[n - 1]!.i) },
         n < group.length - 1 && { text: '往後移', run: () => move(i, group[n + 1]!.i) },
         { text: '從這一頁拿掉', hint: '原本的資料與圖都還在', run: () => save(saved.toSpliced(i, 1)) },
@@ -77,16 +104,12 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   )
 
   return (
-    <div className="overview" data-printing={printing || undefined}>
+    <>
+    <div className="overview" ref={page} data-printing={printing || undefined}>
       <div className="report-head"><h1>{name}</h1><p>{new Date().toLocaleDateString('zh-TW')}</p></div>
       {(
         <div className="chart-tools">
-          {editable && <div className="anchor">
-            <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>
-            {adding && <Popover onClose={() => setAdding(false)} className="tile-picker">
-              <Picker table={table} tables={tables} tiles={saved} onToggle={save} onNewChart={() => { setAdding(false); onNewChart!() }} />
-            </Popover>}
-          </div>}
+          {editable && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
           <button onClick={() => setPrinting(true)}>列印或存成 PDF</button>
           {editable && tiles.length > 1 && <span className="hint mouse-only">拖曳可以換位置。</span>}
         </div>
@@ -97,6 +120,13 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
       {blocks.length > 0 && <div className="tiles">{blocks.map(block)}</div>}
       {!blocks.length && editable && <button className="tile tile-empty" onClick={onNewChart}>＋ 畫第一張圖</button>}
     </div>
+    {editable && adding && (
+      <aside className="tile-picker" aria-label="放進數字、圖或清單">
+        <header><h2>要放什麼？</h2><button onClick={() => setAdding(false)}>放好了</button></header>
+        <Picker table={table} tables={tables} tiles={saved} onToggle={add} onNewChart={onNewChart!} />
+      </aside>
+    )}
+    </>
   )
 }
 
@@ -181,8 +211,8 @@ function Picker({ table, tables, tiles, onToggle, onNewChart }: { table: Table; 
   const at = (t: Table, v: View | undefined, list = false) => tiles.findIndex((x) => x.table === t.name && x.view === v?.id && !x.total && !!x.list === list)
   const sorted = [table, ...tables.filter((t) => t !== table)]
   const box = (t: Table, v: View | undefined, list = false) => (
-    <label className="toggle" key={v?.id ?? `:${t.name}`}><input type="checkbox" checked={at(t, v, list) >= 0} onChange={(e) => onToggle(e.target.checked ? [...tiles, { table: t.name, ...(v && { view: v.id }), ...(list && { list }) }] : tiles.toSpliced(at(t, v, list), 1))} />
-      {v?.name ?? `${t.name}的全部資料`}{v && t !== table && <span className="hint">{t.name}</span>}</label>
+    <label className="toggle" key={v?.id ?? `:${t.name}`}><input type="checkbox" checked={at(t, v, list) >= 0} onChange={(e) => { const tile = { table: t.name, ...(v && { view: v.id }), ...(list && { list }) }; onToggle(!e.target.checked ? tiles.toSpliced(at(t, v, list), 1) : v?.kind === 'chart' ? withChart(tiles, tile) : [...tiles, tile]) }} />
+      {v ? `${v.name}${v.kind === 'grid' && !list ? '：總共幾筆' : ''}` : `${t.name}的全部資料`}{v && t !== table && <span className="hint">{t.name}</span>}</label>
   )
   const views = (kind: string) => sorted.flatMap((t) => t.views.filter((v) => v.kind === kind).map((v) => [t, v] as const))
   const charts = views('chart').map(([t, v]) => box(t, v)), saved = views('grid')
@@ -198,7 +228,7 @@ function Picker({ table, tables, tiles, onToggle, onNewChart }: { table: Table; 
         <MeasureSelect table={chosen} value={total} onChange={setTotal} />
         <button disabled={there} onClick={() => onToggle([...tiles, { table: of, ...(total && { total }) }])}>{there ? '已經放了' : '放進來'}</button>
       </div>
-      {saved.length > 0 && <><span className="hint">存好的篩選有幾筆：</span>{saved.map(([t, v]) => box(t, v))}</>}
+      {saved.length > 0 && saved.map(([t, v]) => box(t, v))}
       <strong>一份清單</strong>
       <div className="tile-lists">
         {saved.map(([t, v]) => box(t, v, true))}

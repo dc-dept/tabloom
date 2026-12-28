@@ -9,7 +9,7 @@ import { LAYOUTS } from './layouts.ts'
 import { Dialog } from './ui.tsx'
 
 const NEW = '\0new'
-const STARTS = /開始|起|借出|到職|進場|start|from/i, ENDS = /結束|完成|完工|歸還|截止|到期|預計|迄|離場|end|due|until/i, PICTURES = /圖|照片|相片|封面|image|photo|picture/i
+const STARTS = /開始|起|借出|到職|進場|start|from/i, ENDS = /結束|完成|完工|歸還|截止|到期|預計|迄|離場|end|due|until/i, WHO = /負責|承辦|擔當|執行|人員|窗口|同事|師傅|廠商|借用人|會議室|場地|設備|車/, PICTURES = /圖|照片|相片|封面|image|photo|picture/i
 /** 加起來有意思的數字；評分、年份加起來沒有意思。 */
 const isMoney = (f: Field) => !!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪/.test(f.name)
 
@@ -27,6 +27,9 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
   const ends = kind === 'timeline' ? usable.filter((f) => f.name !== by) : []
   const [endPicked, setEnd] = useState<string | null>(null)
   const end = endPicked ?? (by === NEW ? NEW : (named(ends, ENDS) ?? ends[0])?.name ?? '')
+  // 通常想看的是誰的時間撞在一起，有負責人就先依他排。
+  const lanes = kind === 'timeline' ? table.fields.filter((f) => ['select', 'person', 'link'].includes(f.kind) && f.name !== table.labelField) : []
+  const [lane, setLane] = useState((lanes.find((f) => f.kind === 'person') ?? named(lanes, WHO))?.name ?? '')
   let endName = '結束日'
   for (let n = 2; table.fields.some((f) => f.name === endName); n++) endName = `結束日 ${n}`
   // 名稱已經被別種欄位用掉時換一個，例如匯入後「日期」還是文字。
@@ -41,7 +44,7 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
   const chart = kind === 'chart' && byField && { ...defaultChart(byField), ...(total && { total }) }
   // 圖表常常不只一張，名稱直接寫出畫的是什麼。
   const chartName = (f: Field, t: ChartConfig['total']) => `${defaultChart(f).every ? '每月' : `各${f.name}`}${t ? `${t.field}${t.op === 'sum' ? '' : totalLabel(t.op, 'number')}` : '筆數'}`
-  const name = typed ?? (chart ? chartName(byField!, total) : layout.label)
+  const name = typed ?? (chart ? chartName(byField!, total) : kind === 'overview' ? `${table.name}報告` : layout.label)
   // 最常畫的幾種直接列出來，不必自己想出「每月」就是選日期。
   const dated = usable.find((f) => ['date', 'datetime'].includes(f.kind)), sorted = usable.find((f) => f.kind === 'select')
   const money = table.fields.filter((f) => canChartTotal(f) && f.kind === 'number' && !f.primaryKey).toSorted((a, b) => Number(isMoney(b)) - Number(isMoney(a)))[0]
@@ -53,7 +56,7 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
     await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }),
-      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(color && { color: color.name }) } }), ...(kind === 'overview' && { tiles: starterTiles(table) }) })).id, name.trim())
+      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'overview' && { tiles: starterTiles(table) }) })).id, name.trim())
   }, onClose)
 
   return (
@@ -83,6 +86,14 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
               {ends.map((f) => <option key={f.name}>{f.name}</option>)}
               {table.can.alter && <option value={NEW}>＋ 建立新的「{endName}」欄位</option>}
               <option value="">沒有，只標一天</option>
+            </select>
+          </label>
+        )}
+        {by && lanes.length > 0 && (
+          <label>怎麼排
+            <select value={lane} onChange={(e) => setLane(e.target.value)}>
+              {lanes.map((f) => <option key={f.name} value={f.name}>同一個「{f.name}」的事排在一起，看得出時間有沒有重疊</option>)}
+              <option value="">一件事一列</option>
             </select>
           </label>
         )}

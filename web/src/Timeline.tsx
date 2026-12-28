@@ -11,7 +11,9 @@ import { track } from './track.ts'
 const MAX = 500
 /** 一次最多畫幾天，再長就只畫今天附近。 */
 const MAX_DAYS = 1500
-const ZOOMS = [['週', 34], ['月', 13], ['季', 4.5]] as const
+const ZOOMS = [['全部', 0], ['週', 34], ['月', 13], ['季', 4.5]] as const
+/** 這幾種欄位分的是類別，同時有好幾件很正常，不必說重疊。 */
+const CATEGORY = /狀態|進度|階段|類|優先|等級|標籤|部門|地點/
 const BAR = 26, GAP = 6
 const DAY = 86_400_000
 
@@ -20,7 +22,9 @@ export const isDay = (f: Field) => f.kind === 'date' || f.kind === 'datetime'
 const between = (a: string, b: string) => Math.round((parseDay(b).setHours(12) - parseDay(a).setHours(12)) / DAY)
 
 interface Bar { row: Row; start: string; /** 包含這一天。 */ end: string; wrong: boolean; level: number }
-interface Lane { key: string; name: string; row?: Row; bars: Bar[]; levels: number }
+interface Lane { key: string; name: string; row?: Row; bars: Bar[]; levels: number; clashes: Clash[] }
+/** 同一個人的兩件事在這幾天撞在一起。 */
+interface Clash { a: Bar; b: Bar; start: string; end: string }
 
 /** 每一筆是一條橫線，從開始到結束；拖曳就能改日期。 */
 export function Timeline(props: LayoutProps) {
@@ -37,7 +41,13 @@ export function Timeline(props: LayoutProps) {
   const [chosen, setZoom] = useState<number | null>(null)
   const [moving, setMoving] = useState<{ id: string; start: number; end: number } | null>(null)
   const dragged = useRef(false)
-  const box = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null), tools = useRef<HTMLDivElement>(null)
+  const [room, setRoom] = useState(0)
+  useLayoutEffect(() => {
+    const see = new ResizeObserver(([e]) => setRoom(Math.floor(e!.contentRect.width)))
+    see.observe(tools.current!)
+    return () => see.disconnect()
+  }, [])
 
   const bars = (page?.rows ?? []).flatMap((row): Bar[] => {
     const start = rowDay(by, row)
@@ -49,20 +59,23 @@ export function Timeline(props: LayoutProps) {
   const today = dayKey(new Date())
   const first = bars.reduce((a, b) => (b.start < a ? b.start : a), bars[0]?.start ?? today)
   const last = bars.reduce((a, b) => (b.end > a ? b.end : a), bars[0]?.end ?? today)
-  const zoom = chosen ?? (between(first, last) <= 45 ? 0 : between(first, last) <= 300 ? 1 : 2)
-  const width = ZOOMS[zoom]![1]
   const whole = between(first, last) <= MAX_DAYS
   const near = !whole && today >= first && today <= last
   // 前後各留一點空間，才拖得出去；今天就在附近時一起畫進來。
-  let from = plusDays(parseDay(whole ? first : near ? dayKey(plusDays(parseDay(today), -500)) : first), -7)
-  let to = plusDays(parseDay(whole ? last : dayKey(plusDays(from, MAX_DAYS))), 21)
+  let from = plusDays(parseDay(whole ? first : near ? dayKey(plusDays(parseDay(today), -500)) : first), -4)
+  let to = plusDays(parseDay(whole ? last : dayKey(plusDays(from, MAX_DAYS))), 12)
   if (whole && today < first && between(today, first) <= 120) from = plusDays(parseDay(today), -7)
   if (whole && today > last && between(last, today) <= 120) to = plusDays(parseDay(today), 14)
   const origin = dayKey(from), days = between(origin, dayKey(to)) + 1
+  // 先試著一次看到全部；擠到看不清楚時，才改成要左右捲的比例。
+  const label = phone ? 104 : 190
+  const fit = Math.min(34, (room - label - 4) / days)
+  const zoom = chosen ?? (fit >= 9 ? 0 : between(first, last) <= 45 ? 1 : between(first, last) <= 300 ? 2 : 3)
+  const width = zoom ? ZOOMS[zoom]![1] : Math.max(2, fit)
   const x = (day: string) => between(origin, day) * width
 
   const lanes: Lane[] = []
-  if (!lane) for (const b of bars) lanes.push({ key: b.row.id!, name: rowTitle(table.labelField, b.row), row: b.row, bars: [b], levels: 1 })
+  if (!lane) for (const b of bars) lanes.push({ key: b.row.id!, name: rowTitle(table.labelField, b.row), row: b.row, bars: [b], levels: 1, clashes: [] })
   else {
     const byName = new Map<string, Bar[]>()
     for (const b of bars) {
@@ -78,7 +91,14 @@ export function Timeline(props: LayoutProps) {
         b.level = free < 0 ? ends.length : free
         ends[b.level] = b.end
       }
-      lanes.push({ key: `:${name}`, name: name || `沒有填「${lane.name}」`, bars: list, levels: ends.length })
+      const clashes = !name || CATEGORY.test(lane.name) ? [] : list.flatMap((a, i) => list.slice(i + 1).flatMap((b): Clash[] => {
+        if (a.wrong || b.wrong || b.start > a.end || a.start > b.end) return []
+        // 有寫幾點的，同一天前後接著用不算重疊。
+        const time = (bar: Bar, f: Field | undefined) => (f?.kind === 'datetime' && bar.row.values[f.name] ? Date.parse(String(bar.row.values[f.name])) : NaN)
+        if (time(a, end) <= time(b, by) || time(b, end) <= time(a, by)) return []
+        return [{ a, b, start: a.start > b.start ? a.start : b.start, end: a.end < b.end ? a.end : b.end }]
+      }))
+      lanes.push({ key: `:${name}`, name: name || `沒有填「${lane.name}」`, bars: list, levels: ends.length, clashes })
     }
   }
 
@@ -88,7 +108,10 @@ export function Timeline(props: LayoutProps) {
     if (!ready || !box.current) return
     const target = today >= origin && today <= dayKey(to) ? today : first
     box.current.scrollLeft = Math.max(0, x(target) - box.current.clientWidth * 0.3)
-  }, [ready, zoom, origin])
+  }, [ready, zoom, origin, room > 0])
+
+  const clashes = lanes.flatMap((l) => l.clashes.map((c) => ({ ...c, who: l.name })))
+  const showDay = (day: string) => box.current?.scrollTo({ left: Math.max(0, x(day) - box.current.clientWidth * 0.3), behavior: 'smooth' })
 
   const canMove = table.can.update && !by.readonly
   const canStretch = table.can.update && !!end && !end.readonly
@@ -119,20 +142,25 @@ export function Timeline(props: LayoutProps) {
   }
 
   const months: { at: number; width: number; text: string }[] = []
+  // 太窄的月份不寫；年份寫在第一個放得下的月份。
+  let year = 0
   for (let d = new Date(from.getFullYear(), from.getMonth(), 1); dayKey(d) <= dayKey(to); d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
     const at = Math.max(0, x(dayKey(d)))
-    months.push({ at, width: Math.min(days * width, x(dayKey(new Date(d.getFullYear(), d.getMonth() + 1, 1)))) - at, text: d.getMonth() === 0 || !months.length ? `${d.getFullYear()} 年 ${d.getMonth() + 1} 月` : `${d.getMonth() + 1} 月` })
+    const room = Math.min(days * width, x(dayKey(new Date(d.getFullYear(), d.getMonth() + 1, 1)))) - at, month = `${d.getMonth() + 1} 月`
+    const text = room < 40 ? '' : year === d.getFullYear() ? month : room < 100 ? `${d.getFullYear()}/${d.getMonth() + 1}` : `${d.getFullYear()} 年 ${month}`
+    if (text && (room >= 62 || year === d.getFullYear())) year = d.getFullYear()
+    months.push({ at, width: room, text: text.includes('/') && room < 62 ? '' : text })
   }
-  // 「週」每天一格；「月」只寫每個星期一；「季」只有月份。
-  const ticks = zoom === 2 ? [] : Array.from({ length: days }, (_, i) => plusDays(from, i)).flatMap((d, i) => (zoom === 0 || d.getDay() === 1 ? [{ at: i * width, text: String(d.getDate()), off: zoom === 0 && [0, 6].includes(d.getDay()) }] : []))
-  const label = phone ? 104 : 190
+  // 放得下就每天一格，擠一點只寫每個星期一，再擠只有月份。
+  const daily = width >= 21
+  const ticks = width < 9 ? [] : Array.from({ length: days }, (_, i) => plusDays(from, i)).flatMap((d, i) => (daily || d.getDay() === 1 ? [{ at: i * width, text: String(d.getDate()), off: daily && [0, 6].includes(d.getDay()) }] : []))
   const hue = (b: Bar) => cardColor(paintRow(b.row)) ?? (color && b.row.values[color.name] ? optionHue(color, String(b.row.values[color.name])) : undefined)
   const used = color?.options?.filter((o) => bars.some((b) => b.row.values[color.name] === o)) ?? []
 
   return (
     <>
       <div className="timeline">
-        <div className="chart-tools">
+        <div className="chart-tools" ref={tools}>
           <span className="shapes" role="group" aria-label="一次看多久">{ZOOMS.map(([text], i) => <button key={text} aria-pressed={zoom === i} onClick={() => setZoom(i)}>{text}</button>)}</span>
           <label>到哪天結束
             <select value={end?.name ?? ''} onChange={(e) => set({ end: e.target.value || undefined })}>
@@ -142,8 +170,8 @@ export function Timeline(props: LayoutProps) {
           </label>
           <label>每一列
             <select value={lane?.name ?? ''} onChange={(e) => set({ lane: e.target.value || undefined })}>
-              <option value="">放一筆</option>
-              {table.fields.filter((f) => ['select', 'multi', 'person', 'link', 'text'].includes(f.kind) && f.name !== table.labelField).map((f) => <option key={f.name} value={f.name}>放同一個「{f.name}」</option>)}
+              <option value="">一件事</option>
+              {table.fields.filter((f) => ['select', 'multi', 'person', 'link', 'text'].includes(f.kind) && f.name !== table.labelField).map((f) => <option key={f.name} value={f.name}>同一個「{f.name}」的事</option>)}
             </select>
           </label>
           <label>顏色
@@ -158,14 +186,23 @@ export function Timeline(props: LayoutProps) {
         {page && page.total > page.rows.length && <p className="notice warn">共 {page.total.toLocaleString()} 筆，只畫出開始日最早的 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>}
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}
         {page && !bars.length && <p className="hint">還沒有資料填了「{by.name}」。</p>}
+        {clashes.length > 0 && (
+          <div className="notice warn clashes" role="status">
+            <strong>有 {clashes.length} 處時間重疊</strong>
+            <ul>{clashes.slice(0, 5).map((c) => (
+              <li key={`${c.who} ${c.a.row.id} ${c.b.row.id}`}><button className="link" title="在圖上找到這幾天" onClick={() => showDay(c.start)}>{c.who}：「{rowTitle(table.labelField, c.a.row)}」和「{rowTitle(table.labelField, c.b.row)}」，{slashed(c.start)}{c.end !== c.start && ` 到 ${slashed(c.end)}`}</button></li>
+            ))}</ul>
+            {clashes.length > 5 && <span>還有 {clashes.length - 5} 處，圖上用紅色標出來。</span>}
+          </div>
+        )}
         {bars.length > 0 && (
           <div className="time-box" ref={box}>
             <div className="time-grid" style={{ width: label + days * width, '--label': `${label}px` } as React.CSSProperties}>
               <div className="time-head">
                 <div className="time-corner">{lane ? lane.name : table.labelField ?? ''}</div>
                 <div className="time-scale" aria-hidden>
-                  {months.map((m) => <span key={m.at} className="time-month" style={{ left: m.at, width: m.width }}><span>{m.width > 34 ? m.text : ''}</span></span>)}
-                  {ticks.map((t) => <span key={t.at} className="time-day" data-off={t.off} style={{ left: t.at, width: zoom === 0 ? width : undefined }}>{t.text}</span>)}
+                  {months.map((m) => <span key={m.at} className="time-month" style={{ left: m.at, width: m.width }}><span>{m.text}</span></span>)}
+                  {ticks.map((t) => <span key={t.at} className="time-day" data-off={t.off} style={{ left: t.at, width: daily ? width : undefined }}>{t.text}</span>)}
                   {today >= origin && today <= dayKey(to) && <span className="time-now" style={{ left: x(today) + width / 2 }}>今天</span>}
                 </div>
               </div>
@@ -180,6 +217,7 @@ export function Timeline(props: LayoutProps) {
                     {l.row ? <button onClick={() => onOpen(l.row!)}>{l.name}</button> : <><span className="ellipsis">{l.name}</span><span className="hint">{l.bars.length}</span></>}
                   </div>
                   <div className="time-track">
+                    {l.clashes.map((c) => <i key={`${c.a.row.id} ${c.b.row.id}`} className="time-clash" style={{ left: x(c.start), width: (between(c.start, c.end) + 1) * width - 2 }} />)}
                     {l.bars.map((b) => {
                       const shift = moving?.id === b.row.id ? moving : { start: 0, end: 0 }
                       const left = x(b.start) + shift.start * width, right = x(b.end) + (shift.end + 1) * width
@@ -193,7 +231,8 @@ export function Timeline(props: LayoutProps) {
                             onPointerDown={(e) => canMove && startDrag(e, b, 'move')} onClick={() => { if (!dragged.current) onOpen(b.row); dragged.current = false }}>
                             {wide && <span className="ellipsis">{title}</span>}
                           </button>
-                          {(b.wrong || !wide && lane && l.bars.every((o) => o === b || o.level !== b.level || o.start < b.start || x(o.start) - right > 90))
+                          {(shift.start !== 0 || shift.end !== 0) && <span className="time-name time-moving">{slashed(dayKey(plusDays(parseDay(b.start), shift.start))).slice(5)}{end && ` 到 ${slashed(dayKey(plusDays(parseDay(b.end), shift.end))).slice(5)}`}</span>}
+                          {!shift.start && !shift.end && (b.wrong || !wide && lane && l.bars.every((o) => o === b || o.level !== b.level || o.start < b.start || x(o.start) - right > 90))
                             && <span className="time-name" onClick={() => onOpen(b.row)}>{[!wide && lane && title, b.wrong && '⚠ 結束比開始早'].filter(Boolean).join('　')}</span>}
                           {canMove && canStretch && <i className="time-grip" data-side="start" onPointerDown={(e) => startDrag(e, b, 'start')} />}
                           {canStretch && <i className="time-grip" data-side="end" onPointerDown={(e) => startDrag(e, b, 'end')} />}

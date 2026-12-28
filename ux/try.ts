@@ -119,7 +119,8 @@ async function act(name: string, a: string[]): Promise<string> {
     await page.screenshot({ path: paper, fullPage: true, scale: 'css' })
     await page.emulateMedia({ media: null })
     await page.evaluate(() => dispatchEvent(new Event('afterprint')))
-    screen = `電腦跳出列印視窗，你按下「列印」，印出來的紙是：${paper}\n${screen}`
+    // 印完畫面會恢復原狀，要重新看一次。
+    screen = `電腦跳出列印視窗，你按下「列印」，印出來的紙是：${paper}\n${await look()}`
   }
   if (now.chooser) note = `電腦跳出選擇檔案的視窗。桌面上有：${Object.keys(task.files ?? {}).join('、') || '沒有檔案'}。用 file <檔名> 選取。`
   if (person.downloads.length > seen) note += `瀏覽器下載了「${person.downloads.at(-1)!.name}」。`

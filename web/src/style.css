@@ -270,7 +270,11 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-bar > button { display: flex; align-items: center; width: 100%; height: 100%; padding: 0 7px; border: 0; background: none; font-size: 13px; text-align: left; overflow: clip; touch-action: pan-x pan-y; }
 .time-bar > button > span { position: sticky; left: calc(var(--label) + 8px); }
 .time-bar > button:hover { background: color-mix(in srgb, var(--c, var(--accent)) 14%, transparent); }
+/* 重疊的那幾天從底下透出紅色，蓋在橫條上也看得到。 */
+.time-clash { position: absolute; top: 2px; bottom: 2px; z-index: 2; border: 2px solid light-dark(#d03b3b, #eb6263); border-radius: 5px; background: light-dark(#d03b3b1f, #eb626333); pointer-events: none; }
+.clashes { display: grid; gap: 3px; } .clashes ul { margin: 0; padding: 0; list-style: none; } .clashes .link { text-align: left; white-space: normal; }
 .time-name { position: absolute; top: 0; left: calc(100% + 6px); line-height: 26px; font-size: 13px; white-space: nowrap; }
+.time-moving { z-index: 4; padding: 0 8px; border-radius: 6px; background: var(--text); color: var(--bg); }
 .time-grip { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; } .time-grip[data-side=start] { left: -4px; } .time-grip[data-side=end] { right: -4px; }
 .time-bar:hover .time-grip[data-side=end] { border-right: 3px solid var(--c, var(--accent)); border-radius: 0 6px 6px 0; }
 .content:has(> .timeline) { min-height: 0; }
@@ -302,7 +306,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .overview[data-printing] { flex: none; width: 703px; overflow: visible; padding: 0; }
 @media print {
   @page { size: A4 portrait; margin: 12mm; }
-  body:has([data-printing]) :is(.sidebar, .table-head, .help, .toast, .banner, .overview .chart-tools, .tile-menu, .tile-empty) { display: none; }
+  body:has([data-printing]) :is(.sidebar, .table-head, .help, .toast, .banner, .overview .chart-tools, .tile-menu, .tile-empty, .tile-picker) { display: none; }
   :is(html, body, body *):has([data-printing]) { display: block; height: auto; min-height: 0; overflow: visible; background: #fff; }
   .content:has([data-printing]) { border: 0; }
   [data-printing] { color-scheme: light; }
@@ -313,7 +317,9 @@ p.report-note { white-space: pre-wrap; margin: 0; }
   [data-printing] * { print-color-adjust: exact; }
 }
 .tile-empty { max-width: 420px; padding: 34px; border-style: dashed; color: var(--accent); }
-.tile-picker { display: grid; gap: 7px; width: 380px; max-width: calc(100vw - 36px); max-height: 60vh; overflow: auto; }
+.tile-picker { flex: none; display: grid; align-content: start; gap: 8px; width: 340px; padding: 14px 16px 24px; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
+.tile-picker header { display: flex; align-items: center; justify-content: space-between; } .tile-picker h2 { margin: 0; font-size: 16px; } .tile-picker > strong { margin-top: 8px; } .tile-picker > .link { justify-self: start; }
+.tile[data-new=true] { box-shadow: 0 0 0 3px var(--accent); }
 .tile-picker .toggle .hint { margin-left: 6px; }
 @media (hover: none), (max-width: 700px) { .mouse-only { display: none; } }
 .tile-lists { display: grid; gap: 7px; }
@@ -321,6 +327,9 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 @media (max-width: 700px) {
   .tiles { grid-template-columns: minmax(0, 1fr); } .tile-number { flex: 1 1 140px; min-width: 0; }
   .gallery ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tile-picker { position: fixed; inset: auto 0 0; z-index: 30; width: auto; max-height: 55dvh; border: 0; border-top: 1px solid var(--line); box-shadow: var(--shadow); } .content:has(.tile-picker) .overview { padding-bottom: 58dvh; }
+  /* 手機上先看圖，怎麼排在電腦上調整。 */
+  .timeline .chart-tools label { display: none; }
   .content:has(> .timeline) { flex-direction: column; overflow: auto; } .timeline { flex: none; }
 }
 

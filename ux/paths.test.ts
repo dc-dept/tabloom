@@ -140,7 +140,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 看進度(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
-    await p.click('＋ 圖表、看板、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('看板', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('看板', { exact: true }))
     await p.click('建立看板')
     await p.drag(p.page.getByRole('button', { name: '會員系統更新' }), p.page.getByRole('region', { name: '進行中' }))
     await p.page.getByText('已把「會員系統更新」移到「進行中」').waitFor()
@@ -165,7 +165,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 畫每月花費(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
-    await p.click('＋ 圖表、看板、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('圖表', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('圖表', { exact: true }))
     await p.click('每月費用')
     await p.click('建立圖表')
     await p.page.getByRole('button', { name: '2026/08' }).waitFor()
@@ -183,12 +183,13 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 做維修月報(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
-    await p.click('＋ 圖表、看板、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('報告', { exact: true })); await p.click('建立報告')
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('報告', { exact: true })); await p.click('建立報告')
     await p.click('＋ 放進數字、圖或清單')
     await p.choose(p.page.locator('.tile-new select').last(), 'sum:費用'); await p.click('放進來')
     await p.click(p.page.locator('.tile-lists').getByText('還沒修好的'))
     await p.click('＋ 用「維修紀錄」畫一張新的圖'); await p.click('每月費用'); await p.click('建立圖表')
-    await p.page.locator('.tile .chart').waitFor()
+    // 圖放在清單前面，旁邊沒有別的圖就佔滿整排。
+    await p.page.locator('.tiles > [data-wide=true]:first-child .chart').waitFor()
     await p.click('列印或存成 PDF')
     await p.page.locator('html[data-print]').waitFor()
     await p.print()
@@ -197,13 +198,13 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 看時間有沒有撞(p) {
     await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
-    await p.click('＋ 圖表、看板、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('時間軸', { exact: true })); await p.click('建立時間軸')
-    await p.choose('每一列', '負責人')
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('時間軸', { exact: true })); await p.click('建立時間軸')
     // 陳先生那一列疊成兩層，其他人都只有一層。
     const row = (name: string) => p.page.getByRole('group', { name, exact: true }).evaluate((e) => e.getBoundingClientRect().height)
     await expect.poll(() => row('陳先生')).toBeGreaterThan(60)
     expect(await row('林小姐')).toBeLessThan(45)
-    p.answer = '陳先生的水電配置和隔間施工'
+    p.answer = (await p.page.locator('.clashes li').allTextContents()).join()
+    expect(p.answer).toBe('陳先生：「水電配置」和「隔間施工」，2026/12/12 到 2026/12/14')
   },
   async 工期往後延(p) {
     await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
@@ -218,7 +219,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 看照片找設備(p) {
     await p.click(p.page.locator('.sidebar').getByText('可借設備', { exact: true }))
-    await p.click('＋ 圖表、看板、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('圖庫', { exact: true })); await p.click('建立圖庫')
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('圖庫', { exact: true })); await p.click('建立圖庫')
     await expect.poll(() => p.page.locator('.picture img').evaluateAll((all) => all.filter((i) => (i as HTMLImageElement).naturalWidth > 0).length)).toBe(12)
   },
   async 過期標紅(p) {
@@ -249,13 +250,13 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 排時程(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
-    await p.click('＋ 圖表、看板、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('日曆', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('日曆', { exact: true }))
     await p.click('建立日曆')
     await p.drag(p.page.getByRole('button', { name: '門市庫存盤點' }), p.page.getByRole('listitem', { name: '2027/01/20' }))
     await p.page.getByText('已把「門市庫存盤點」改到 2027/01/20').waitFor()
   },
   async 請同事填(p) {
-    await p.click('＋ 圖表、看板、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('表單', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('表單', { exact: true }))
     await p.click(p.page.getByLabel('合作中', { exact: true })); await p.click(p.page.getByLabel('「聯絡人」必填'))
     await p.click('建立表單')
     await p.click(p.page.locator('.form-sheet').getByLabel(/^名稱/)); await p.type('海岸書店'); await p.press('Tab')
@@ -278,7 +279,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await inner.click()
     await p.page.getByRole('gridcell', { name: /同事/ }).first().waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-open.png` })
-    expect(await p.page.getByText('儲存檢視').count()).toBe(0)
+    expect(await p.page.getByText('大家都會看到').count()).toBe(0)
     await inner.click()
     await expect.poll(() => p.page.locator('tbody tr:not(.group)').count()).toBe(0)
   },
@@ -596,7 +597,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('廠商窗口'))
     await p.page.getByRole('heading', { name: '廠商窗口' }).waitFor()
     // 只能看的人不該看到改不了的東西。
-    for (const name of ['＋ 圖表、看板、日曆、更多', '↶ 復原', '提醒', '＋ 新增欄位']) expect(await p.page.getByText(name).count()).toBe(0)
+    for (const name of ['＋ 圖表、報告、日曆、更多', '↶ 復原', '提醒', '＋ 新增欄位']) expect(await p.page.getByText(name).count()).toBe(0)
     await p.fill('搜尋這張表', '林 影印機')
     await p.page.getByText('共 1 筆').waitFor()
     await p.page.locator('mark', { hasText: '影印機' }).waitFor()
@@ -944,7 +945,7 @@ test('上色只標一格時換標籤的顏色，按錯可以復原；建好圖�
     expect(await page.locator('.grid td[data-mark]').count()).toBe(0)
     await page.locator('.toast').getByRole('button', { name: '復原' }).click()
     await red.first().waitFor({ state: 'detached' })
-    await page.getByRole('button', { name: '＋ 圖表、看板、日曆、更多' }).click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
     await page.locator('.layouts').getByText('圖表', { exact: true }).click()
     await page.getByRole('button', { name: '建立圖表' }).click()
     await page.getByText(/已經存好，大家都看得到/).waitFor()
