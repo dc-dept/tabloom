@@ -15,13 +15,13 @@
 - 修改紀錄（`server/history.ts`）：每筆資料一年內的修改，加密保存，用讀取者的權限過濾。
 - 人員欄位（`person`，PostgreSQL 裡是 Email 文字，選項取自成員）與提醒（檢視設定的 `remind`，`countReminders`、`Reminders.tsx`）。篩選多了「幾天內到期」與「是我自己」，今天是哪一天由瀏覽器告訴伺服器。
 - 公司帳號登入（`server/oidc.ts`，OpenID Connect，用 `openid-client`）：設定 `OIDC_*` 才啟用，說明在 README。已用 Keycloak 26 跑過完整流程；`test/oidc.test.ts` 用最小的登入服務測試偽造與異常的回應。
+- 避免重複與撞期（`server/rules.ts`、`RulesDialog.tsx`）：唯一索引與排除限制，開啟前先列出現有的衝突，擋下時說出和哪一筆衝突。
 - 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機的表格清單收在「☰ 所有表格」。
 - 開發閉環：`ux/` 的新手任務、最短路徑測試與盲測工具。
 
 ## 進行中
 
 - 用新的 Excel 更新名冊（`import.ts`、`ImportDialog.tsx`）：分支 `claude/project-thread-nvfa9m`。
-- 避免重複：另一個分支進行中，看 pull request 清單。
 
 ## 接下來
 
@@ -43,5 +43,6 @@
 - **刪除的資料加密保存**，只有刪除的人能復原，避免繞過權限。
 - **所有修改都經過 `history`**（`web/src/history.ts` 與 `/changes`），才能復原，也才會留下修改紀錄。匯入不留逐筆紀錄。新增會改動資料的功能時也要經過這裡。
 - **複選是 `text[]`**，在前後端之間用換行隔開的文字傳遞，比對與復原才能和其他欄位一樣處理。
+- **規則存在 PostgreSQL**，其他程式寫入時也擋得住。tabloom 建立的用名稱開頭 `tabloom_rule_` 辨認，內容從系統目錄讀回。時段規則把對象轉成單一數字的範圍，就不必安裝 `btree_gist`。
 - **篩選先只影響自己**，存成檢視才會共用。
 - 識別名稱一律從系統目錄取得並經過 `quote`，值一律用參數傳遞。

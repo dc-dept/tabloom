@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CONVERTIBLE, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
+import { canBeUnique, CONVERTIBLE, ruleFields, ruleText, type ConvertPreview, type EditableKind, type Field, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
@@ -12,9 +12,11 @@ interface Props {
   field: Field | null
   onClose: () => void
   onDone: () => Promise<void>
+  /** 設定這個欄位不能重複；不能設定時是 null。 */
+  onRules: ((field: Field) => void) | null
 }
 
-export function FieldDialog({ table, tables, field, onClose, onDone }: Props) {
+export function FieldDialog({ table, tables, field, onClose, onDone, onRules }: Props) {
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -65,7 +67,7 @@ export function FieldDialog({ table, tables, field, onClose, onDone }: Props) {
   if (deleting) {
     return (
       <Dialog title={`刪除欄位「${field!.name}」？`} onClose={onClose}>
-        <p>這個欄位裡的所有資料會一起刪除，無法復原。</p>
+        <p>這個欄位裡的所有資料會一起刪除，無法復原。{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button onClick={() => setDeleting(false)}>取消</button>
@@ -93,6 +95,8 @@ export function FieldDialog({ table, tables, field, onClose, onDone }: Props) {
         )}
         {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
         {showOptions && <OptionsEditor options={options} onChange={setOptions} />}
+        {field && !converting && table.rules.filter((r) => ruleFields(r).includes(field.name)).map((r) => <p className="hint" key={r.name}>規則：{ruleText(r)}</p>)}
+        {field && onRules && canBeUnique(field) && !converting && <button type="button" className="link" onClick={() => onRules(field)}>避免重複或撞期…</button>}
         {converting && preview && (preview.failing > 0 ? (
           <div className="notice warn" role="status">
             {preview.total} 筆資料中有 <strong>{preview.failing} 筆無法轉換</strong>，轉換後會變成空白，例如：

@@ -332,6 +332,19 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .history li { display: grid; gap: 2px; overflow-wrap: anywhere; }
 .history del { color: var(--muted); }
 .history .link { margin-left: 8px; }
+.rules { display: grid; }
+.rules li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.rules li > :last-child { flex: none; }
+.rule-kinds { gap: 10px; }
+.rule-kinds .toggle { align-items: flex-start; }
+.rule-kinds input { margin: 3px 0 0; }
+.rule-kinds .toggle > span, .rule-kinds .hint { display: block; }
+.rule-kinds .hint { color: var(--muted); }
+.same .field-choices { gap: 8px 18px; }
+.same .field-choices .toggle { color: var(--text); }
+.clashes { display: grid; gap: 8px; margin: 8px 0; }
+.clashes li > * { display: block; }
+.dialog form > .link { justify-self: start; }
 mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inherit; }
 .content { position: relative; }
 .none-found { position: absolute; inset: 90px 0 auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; padding: 0 16px; color: var(--muted); pointer-events: none; }

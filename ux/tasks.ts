@@ -304,4 +304,40 @@ export const TASKS: Task[] = [
     before: addVendors,
     check: async (_db, { answer }) => unless(answer.replace(/\D/g, '').includes('0229991234'), '電話不對') ?? unless(answer.includes('機身') || answer.includes('序號'), '沒有說出注意事項'),
   },
+  {
+    id: '擋重複',
+    goal: '「客戶」裡有人把同一家公司登記了兩次。以後同樣名稱的客戶不能再登記第二次，請讓這個工具自己擋下來。原本重複的那兩筆，留下有寫聯絡人的，另一筆不要了。',
+    limit: 9,
+    async before(call) {
+      await call('POST', '/tables/客戶/rows', { values: { 名稱: '日日選物' } })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ who: string | null }>(`select "聯絡人" as who from public."客戶" where "名稱" = '日日選物'`)
+      if (rows.length !== 1 || rows[0]!.who !== '示範聯絡人 B') return '沒有剛好留下有聯絡人的那一筆'
+      const total = await one<{ n: string }>(db, 'select count(*) as n from public."客戶"')
+      if (total!.n !== '4') return '其他客戶少了或多了'
+      const blocked = await db.query(`insert into public."客戶" ("名稱") values ('日日選物')`).then(() => false, () => true)
+      return unless(blocked, '同樣的名稱還是可以再登記') ?? unless(await db.query(`insert into public."客戶" ("名稱", "產業") values ('另一家', '零售'), ('再一家', '零售')`).then(() => true, () => false), '連不重複的客戶也擋下了')
+    },
+  },
+  {
+    id: '擋撞期',
+    goal: '大家用「會議室預約」登記要用哪間會議室。最近常有人訂到別人已經訂好的時間，到了現場才發現。請讓這個工具自己擋下這種情況，不同間會議室同時使用沒有關係。如果現在就有撞在一起的，把「面試」改到同一天下午 4 點到 5 點。',
+    limit: 18,
+    async before(call) {
+      await call('POST', '/tables', { name: '會議室預約', fields: [
+        { name: '主題', kind: 'text' }, { name: '會議室', kind: 'select', options: ['101', '102'] }, { name: '開始時間', kind: 'datetime' }, { name: '結束時間', kind: 'datetime' }] })
+      for (const [主題, 會議室, s, e] of [['週會', '101', 9, 10], ['客戶拜訪', '101', 14, 15.5], ['面試', '101', 15, 16], ['教育訓練', '102', 14, 17]] as const) {
+        const at = (h: number) => `2026-12-29T${String(Math.floor(h)).padStart(2, '0')}:${h % 1 ? '30' : '00'}:00+08:00`
+        await call('POST', '/tables/會議室預約/rows', { values: { 主題, 會議室, 開始時間: at(s), 結束時間: at(e) } })
+      }
+    },
+    async check(db) {
+      const { rows } = await db.query<{ n: string; s: string; e: string }>(`select "主題" as n, to_char("開始時間" at time zone 'Asia/Taipei', 'DD HH24:MI') as s, to_char("結束時間" at time zone 'Asia/Taipei', 'DD HH24:MI') as e from public."會議室預約" order by id`)
+      const got = rows.map((r) => `${r.n} ${r.s}-${r.e}`).join()
+      if (got !== '週會 29 09:00-29 10:00,客戶拜訪 29 14:00-29 15:30,面試 29 16:00-29 17:00,教育訓練 29 14:00-29 17:00') return `預約的內容不對：${got}`
+      const book = (room: string, s: string, e: string) => db.query(`insert into public."會議室預約" ("會議室", "開始時間", "結束時間") values ($1, $2, $3)`, [room, `2026-12-29 ${s}+08`, `2026-12-29 ${e}+08`]).then(() => true, () => false)
+      return unless(!(await book('101', '09:30', '09:45')), '撞期還是可以登記') ?? unless(await book('102', '09:30', '09:45'), '不同會議室也被擋下') ?? unless(await book('101', '10:00', '11:00'), '前後緊接著也被擋下')
+    },
+  },
 ]
