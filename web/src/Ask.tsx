@@ -145,7 +145,7 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
       </div>
       {ignored}
       {background}
-      {total > 0 && calc && <Figure answer={answer} table={table} />}
+      {total > 0 && calc && <Figure answer={answer} table={table} tables={tables} />}
       {versus ? null : total === 0 ? (
         <div className="ask-none" role="status">
           <h2>沒有{filters.length > 1 ? '完全' : ''}符合的資料</h2>
@@ -164,10 +164,10 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
 }
 
 /** 算出來的答案：一個數字、每一組各多少，或兩邊的比較。 */
-function Figure({ answer: { calc, value, groups, sides, unsure }, table }: { answer: Answer; table: Table }) {
+function Figure({ answer: { calc, value, groups, sides, unsure }, table, tables }: { answer: Answer; table: Table; tables: Table[] }) {
   if (!calc) return null
   // 兩邊都只有一筆時（例如兩個型號比售價），不必說是合計。
-  const what = sides && calc.field !== undefined && sides.items.every((s) => s.count <= 1) ? calc.field : calcText(table, calc)
+  const what = sides && calc.field !== undefined && sides.items.every((s) => s.count <= 1) ? calc.field : calcText(table, calc, tables)
   const but = unsure.length > 0 && <p className="hint">只看得懂的條件算出來的，不一定是你要的。</p>
   if (sides) {
     return (

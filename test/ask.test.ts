@@ -204,3 +204,13 @@ test('模型和內建的規則讀得不一樣時，列出另一種讀法', async
   reply = { content: JSON.stringify({ table: PRODUCTS, filters: [{ field: '面板', op: 'is', value: 'IPS' }] }) }
   expect((await ask('IPS 的有哪些', {}, smart)).other).toBeUndefined()
 })
+
+test('佔百分之幾、同一筆的兩個欄位一不一樣', async () => {
+  const share = await ask('IPS 的產品佔百分之幾')
+  const [ips, all] = [(await ask('IPS 的有哪些')).total, PRODUCT_ROWS.length]
+  expect(share).toMatchObject({ calc: { op: 'count', share: [{ field: '面板', op: 'is', value: 'IPS' }] }, unsure: [] })
+  expect(Number(share.value)).toBeCloseTo(ips / all * 100, 1)
+  const plan = { match: 'all', filters: [{ field: '姓名', op: 'isNot', than: { field: '分機' } }], sorts: [], take: null, calc: null, versus: null }
+  expect((await ask('x', { table: '通訊錄', plan })).total).toBe(2)
+  expect((await ask('x', { table: '通訊錄', plan: { ...plan, filters: [{ field: '姓名', op: 'is', than: { field: '分機' } }] } })).total).toBe(0)
+})

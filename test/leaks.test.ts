@@ -149,6 +149,8 @@ const PLANS = [
   { sorts: [{ field: '薪等', desc: true }], take: 1 }, { sorts: [{ field: '日期', to: '薪等', desc: true }], take: 1 }, { sorts: [{ field: '金額', times: '薪等的金額', desc: true }], take: 1 },
   ...['薪等', '薪等的金額', '薪合計'].flatMap((field) => ['sum', 'min', 'max', 'distinct', 'spread'].map((op) => ({ calc: { op, field } }))),
   { calc: { op: 'sum', field: '金額', times: { field: '金額', link: '薪等' } } }, { calc: { op: 'sum', field: '金額', per: '薪等的金額' } }, { calc: { op: 'max', field: '日期', to: '薪等' } },
+  { filters: [{ field: '名稱', op: 'isNot', than: { field: '電話', link: '客戶' } }] }, { filters: [{ field: '名稱', op: 'is', than: { field: '職稱', link: '薪等' } }] }, { filters: [{ field: '薪等', op: 'isNot', than: { field: '名稱' } }] },
+  { calc: { op: 'count', share: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] } }, { calc: { op: 'sum', field: '薪等的金額', share: [{ field: '薪等', op: 'contains', value: '密' }] } },
   { calc: { op: 'max', field: '客戶' } }, { calc: { op: 'distinct', field: '客戶' } },
   { calc: { op: 'count', by: { field: '薪等' } } }, { calc: { op: 'count', by: { field: '職稱', link: '薪等' } } }, { calc: { op: 'count', by: { field: '電話', link: '客戶' } } }, { calc: { op: 'count', by: { field: '客戶' }, top: { desc: true, n: 5 } } },
   { calc: { op: 'sum', field: '金額', by: { field: '名稱' } } },

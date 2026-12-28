@@ -293,6 +293,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     for (const h of t.take(nameOf(f))) stemHits.push({ f, at: h.from, end: h.to })
     // 「出貨日已經過了」：沒有另一個出貨日時，說的就是預計出貨日。
     if (stem.length > 1 && !dated.some((d) => d !== f && nameOf(d).includes(stem))) for (const h of t.eat(new RegExp(`${escape(stem)}(?:日期?|的日子)`))) stemHits.push({ f, at: h.from, end: h.to })
+    // 「到期還沒還的」：已經過了那一天。
+    if (/還|繳|付|驗/.test(nameOf(f)) && !whens.length) for (const h of t.eat(/到期(?:了)?(?:卻|但)?(?=還沒|沒|未)/)) { filters.push({ field: f.name, op: 'lt', value: today }); score += 3; void h }
     if (/還|繳|付|驗/.test(nameOf(f))) for (const h of t.eat(/(?<!沒有?|未)(?:會|要)?到期(?:日)?(?:的)?/)) stemHits.push({ f, at: h.from })
   }
   for (const f of dated) if (!planned.includes(f)) for (const h of t.take(nameOf(f))) stemHits.push({ f, at: h.from, end: h.to })
@@ -1208,6 +1210,9 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
       filters.push({ field: f.name, op: 'lt', value: f.kind === 'date' ? lo : zone(lo) }); score += 3
       continue
     }
+    // 「這一季都沒下單的客戶」：這段期間沒有的資料列不出來，不能當成這段期間的資料。
+    const none = /^(?:一[張筆次](?:訂)?單?)?(?:以來|都|又|完全|到現在)*(?:還)?(?:沒有?|未)(?:人)?(?:有)?(?:任何)?(?:下|訂|買|借|接|單|成交)/.exec(t.all.slice(w.to))
+    if (none && !LATEST.test(nameOf(f))) { extra.push(t.all.slice(w.from, w.to + none[0].length)); score -= 3; continue }
     const parts = between(f, w)
     if (guessed.has(w)) unsaid.push({ w, parts })
     filters.push(...parts); score += stemHits.some((s) => s.f === f) || stems(f).some((s) => new RegExp(s).test(t.all)) ? 3 : 1.5
@@ -1283,6 +1288,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
 
   if (price && price.concept !== TOTAL && !plan.calc) t.eat(/各?(?:自|別)?(?:賣|要)多少(?:錢)?|價格|價錢|規格/)
   t.eat(/(?<=\u0000)的?話|等(?=\u0000)/)
+  // 「IPS 的產品佔百分之幾」：怎麼算在後面決定，這裡先標成用過。
+  if (!plan.calc?.by && (hits.length || filters.length)) t.eat(/(?<=\u0000)\s*的?(?:產品|商品|客戶|訂單|單子?)?(?:佔|占)(?:了|全部|整體|所有|總數|總額|的|產品|客戶|訂單)*(?:的)?(?:百分之(?:幾|多少)|幾\s*(?:%|趴|成)|多少\s*(?:%|趴|比例))/)
   const used = { eaten: t.rest }
   const unsure = [...extra]
   const searchable = own.filter((f) => ['text', 'longtext', 'link', 'links', 'select', 'multi'].includes(f.kind))
@@ -1340,10 +1347,11 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const split = plan.calc?.by
   if (split && /這些|這幾|各種/.test(t.all)) { const at = filters.findIndex((f) => f.field === split.field && f.link === split.link && f.op === 'is'); if (at >= 0) filters.splice(at, 1) }
   // 「取消的佔百分之幾」「大戶佔了幾成」：緊接在前面的是占的那一部分，其他的是全部的範圍。
-  const share = /(?:佔|占)(?:了|全部|整體|總數|總額|的)*(?:的)?(?:百分之(?:幾|多少)|幾\s*(?:%|趴|成)|多少\s*(?:%|趴|比例)|(?:多大|多少)?(?:的)?比例|比重)/.exec(t.all)
+  const share = /(?:佔|占)(?:了|全部|整體|所有|總數|總額|的|產品|客戶|訂單)*(?:的)?(?:百分之(?:幾|多少)|幾\s*(?:%|趴|成)|多少\s*(?:%|趴|比例)|(?:多大|多少)?(?:的)?比例|比重)/.exec(t.all)
   const part = share && !plan.calc?.by && hits.filter((h) => !h.no && !h.either && h.to <= share.index && !/[,，。]|裡|當中|之中/.test(t.all.slice(h.to, share.index))).at(-1)
-  if (share && part) {
-    const same = toFilter(part), at = filters.findIndex((f) => f.field === same.field && f.value === same.value && f.link === same.link)
+  const only = share && !plan.calc?.by && !part && filters.length === 1 ? filters[0]! : null
+  if (share && (part || only)) {
+    const same = part ? toFilter(part) : only!, at = filters.findIndex((f) => f.field === same.field && f.value === same.value && f.link === same.link && f.op === same.op)
     if (at >= 0) filters.splice(at, 1)
     plan.calc = MONEY.test(t.all) && price ? { op: 'sum', field: price.f.name, share: [same] } : amount && !stock && /數量|台數/.test(t.all) ? { op: 'sum', field: amount.f.name, share: [same] } : { op: 'count', share: [same] }
     for (const text of [share[0], share[0].replace(/^(?:佔|占)/, ''), '百分之', '佔', '占']) { const i = unsure.findIndex((u) => text.includes(u) || u === text); if (i >= 0) unsure.splice(i, 1) }
@@ -1366,6 +1374,11 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     if (/平均/.test(t.all) && plan.calc?.op !== 'avg') unsure.push('平均')
     if (/(?:沒有?|無)[^,，。]{0,6}紀?錄的?(?:也|都)?(?:要)?算/.test(t.all) && !filters.some((f) => f.op === 'empty')) unsure.push(/(?:從來)?(?:沒有?|無)[^,，。]{0,6}紀?錄/.exec(t.all)![0])
     if (plan.calc?.op === 'count' && plan.calc.by && !plan.calc.share && /賣了?多少錢|多少金額|金額(?:各|是)?多少/.test(t.all)) { unsure.push('多少錢'); score -= 6 }
+    // 「物流單號」「收貨地址」：後面接著別的名詞，說的是另一件事。
+    for (const h of hits) if (/^(?:單號|編號|公司名稱|費用?|費率)/.test(t.all.slice(h.to)) && h.source.f.kind !== 'link' && !h.label) unsure.push(t.all.slice(h.from, h.to + 2))
+    const contact = /(?:聯絡)?窗口(?=是誰|是哪|叫|電話|姓|的)/.exec(t.all)
+    if (contact && !own.some((f) => /窗口|聯絡人/.test(f.name))) unsure.push(contact[0])
+    if (/(?:訂單|業績|營業|銷售)?金額[,，\s]*(?:要)?(?:包?含|不含|包括)/.test(t.all) && !plan.calc && !plan.versus && price && !record.length && plan.take === null && !/哪|列/.test(t.all) && filters.every((f) => f.op !== 'gt' && f.op !== 'lt' && f.field !== price.f.name)) plan.calc = { op: 'sum', field: price.f.name }
     const arrive = /(?:什麼時候|何時|哪天|幾號)[^,，。]{0,4}(?:到貨|補貨|進貨|補進來|有貨)/.exec(t.all)
     if (arrive && !planned.some((f) => /貨/.test(f.name)) && !unsure.some((u) => arrive[0].includes(u) || u.includes(arrive[0]))) unsure.push(arrive[0])
     if (/最(?!近|新|後)[^,，。]/.test(t.all) && plan.take === null && !plan.calc?.top && !['max', 'min', 'spread'].includes(plan.calc?.op ?? '') && !/加起來最|最好|最多不|最少要|最低要/.test(t.all) && !(by && plan.calc?.by)) unsure.push(/最[^,，。\s]{0,2}/.exec(t.all.replace(/最(?:近|新|後)/g, ''))?.[0] ?? '最')

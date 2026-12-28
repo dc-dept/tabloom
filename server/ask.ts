@@ -73,7 +73,7 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   const unit = /(?:多少|幾)個?(公克|公斤|公噸|公分|公尺|毫米|吋|美金|美元|歐元|日圓|人民幣)/.exec(question)?.[1]
   const counted = plan.calc && table.fields.find((f) => f.name === plan.calc!.field)
   const units: Record<string, RegExp> = { 公克: /公克|\(g\)/i, 公斤: /公斤|kg/i, 公噸: /公噸|噸/, 公分: /公分|cm/i, 公尺: /公尺|\(m\)/i, 毫米: /毫米|mm/i, 吋: /吋|英寸|inch/i }
-  if (unit && counted?.kind === 'number' && !(units[unit] ?? new RegExp(unit)).test(counted.name.normalize('NFKC')) && !unsure.includes(unit)) unsure.push(unit)
+  if (unit && !(counted?.kind === 'number' ? [counted] : table.fields).some((f) => f.kind === 'number' && (units[unit] ?? new RegExp(unit)).test(f.name.normalize('NFKC'))) && !unsure.some((u) => u.includes(unit))) unsure.push(unit)
   const answer: Answer = { ...plan, table: table.name, unsure, aside, by, maybe, ...result }
   // 模型和規則讀出來不一樣時，很可能有一邊讀錯了，要讓人看到另一種讀法。
   if (by === 'ai' && rules?.table && !rules.which && (rules.filters.length || rules.versus || !rules.unsure.length)) {
@@ -86,12 +86,17 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
 
 /** 兩個答案給人看到的內容一不一樣。 */
 const shape = (a: Pick<Answer, 'table' | 'total' | 'rows' | 'value' | 'groups' | 'sides'>) =>
-  JSON.stringify([a.table, a.total, a.rows.map((r) => r.id).sort(), a.value, a.groups?.map((g) => [g.label, g.value]).sort(), a.sides?.items.map((s) => s.value)])
+  JSON.stringify([a.table, a.total, a.rows.map((r) => r.id).sort(), a.value, a.groups?.map((g) => [g.label, g.value]).sort(), a.sides?.items.map((s) => s.value), a.sides?.winner?.toLowerCase()])
 
 /** 模型看不到資料，名稱的寫法可能和表格裡的不同（vm110 與 VM-110、製造業與製造）。換成表格裡有的寫法；怎麼換都找不到時要說出來。 */
 async function settle(db: Db, cat: Catalog, table: Table, found: Understanding, viewer: Viewer) {
-  const rowsFor = (f: AskFilter) => runPlan(db, cat, table, { ...emptyPlan(), filters: [f] }, 20, viewer)
-  const spellings = (v: string) => [...new Set([v, v.toUpperCase(), v.toUpperCase().replace(/([A-Z])[\s-]*(\d)/g, '$1-$2'), v.replace(/(?:公司|客戶|業|類|區|部|級|的)$/, '')])].filter(Boolean)
+  const rowsFor = (f: AskFilter) => {
+    // 連結欄位要看對方有沒有這個名稱：「PJ-110 有幾張單」是 0 張，不是沒有 PJ-110。
+    const field = f.link === undefined ? cat.field(table, f.field) : undefined
+    const target = field?.kind === 'link' && !field.lookup ? cat.table(field.linkTable!) : undefined
+    return runPlan(db, cat, target?.labelField ? target : table, { ...emptyPlan(), filters: [target?.labelField ? { ...f, field: target.labelField } : f] }, 20, viewer)
+  }
+  const spellings = (v: string) => [...new Set([v, v.toUpperCase(), v.toUpperCase().replace(/([A-Z])[\s-]*(\d)/g, '$1-$2'), v.replace(/([\u4e00-\u9fff])(?=[a-z0-9])/gi, '$1 '), v.replace(/\s+/g, ''), v.replace(/(?:公司|客戶|業|類|區|部|級|的)$/, '')])].filter(Boolean)
   const fix = async (f: AskFilter): Promise<AskFilter> => {
     const owner = f.link === undefined ? table : cat.table(cat.field(table, f.link).linkTable!)
     if (f.from !== undefined || f.to !== undefined || f.than || !['contains', 'is', 'oneOf'].includes(f.op) || !['text', 'longtext', 'link', 'links'].includes(cat.field(owner, f.field).kind)) return f
@@ -104,7 +109,7 @@ async function settle(db: Db, cat: Catalog, table: Table, found: Understanding, 
       // 只寫了名稱的一部分時，符合的只有一個名稱才換。
       if (name === undefined && f.op !== 'contains' && f.link === undefined) {
         const { total, rows } = await rowsFor({ ...f, op: 'contains', value: part })
-        const all = new Set(rows.map((r) => r.labels[f.field] ?? r.values[f.field]))
+        const all = new Set(rows.map((r) => r.labels[f.field] ?? r.values[f.field] ?? Object.values(r.values).find((v) => typeof v === 'string' && v.includes(part))))
         const [only] = all
         if (total <= rows.length && all.size === 1 && typeof only === 'string') name = only
       }
@@ -146,7 +151,7 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 - 問哪幾筆，或問某一筆的內容時，calc 是 null。問最大、最新的幾筆用 sort；sort 沒有先後以外的意思時不要寫。
 - 要每一筆分別列出來時，calc 是 null。
 - 問幾筆、總共、平均、最大差距用 calc，distinct 是有幾種不同的內容，spread 是最大減最小；每一種各多少加上 by；哪一種最多再加上 top。
-- 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies；平均一個多少錢用 per。
+- 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies，有打折就一起乘進去（10 台打 95 折是 9.5）；平均一個多少錢用 per。
 - 佔百分之幾用 share：全部的範圍寫在 filters，占的那一部分的條件寫在 share，op 用 count 或 sum。
 - 依兩個日期相差的天數排列時，sort 的 field 寫較早的日期，to 寫較晚的；依兩個數字相乘的結果排列時寫 times。並列的會自動一起列出。
 - 只能照欄位的單位回答；問的是別的單位時（例如欄位是公斤、問的是公克），把那個單位放進 unsure。
