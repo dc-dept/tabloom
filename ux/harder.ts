@@ -118,7 +118,44 @@ const absentees = [4, 11, 17, 26, 30, 35, 44]
 const typo = crew[20]![1]!, slip = crew[33]![1]!
 const replies = [...crew.flatMap((c, i) => (absentees.includes(i) ? [] : i === 20 ? [`${typo.slice(0, 2)}庭`] : i === 33 ? [`${slip}（已交紙本）`] : [c[1]!])), crew[2]![1]!, '廠商趙先生'].map((_, i, all) => all[(i * 17) % all.length]!)
 
+/** 輪值表：五個人輪流，每週一位，接著往下排。 */
+const turn = ['林雅婷', '陳冠宇', '王志明', '黃怡君', '張家豪']
+const week = (i: number) => new Date(Date.UTC(2026, 6, 6 + i * 7)).toISOString().slice(0, 10)
+const roster = Array.from({ length: 25 }, (_, i) => [week(i).replaceAll('-', '/'), turn[i % 5]!, i % 6 === 4 ? '倒垃圾車改週四' : ''])
+const planned = Array.from({ length: 12 }, (_, k) => { const i = 25 + k; return [week(i), turn[(i === 31 ? 32 : i === 32 ? 31 : i) % 5]!] as const })
+
+/** 各單位回報：寄來的欄位名稱和順序都和清冊不一樣，也不是每個單位都回了。 */
+const units = ['總務部', '業務部', '研發部', '品保部', '財務部']
+const gears = Array.from({ length: 30 }, (_, i) => [`EQ-${301 + i}`, ['筆電', '投影機', '印表機', '相機', '平板'][(i * 2) % 5]!, units[i % 5]!, `${1 + (i % 4)} 樓`, ''])
+const answered = gears.filter((g, i) => g[2] === '總務部' || g[2] === '業務部' || (g[2] === '研發部' && i < 14)).map((g, i) => [g[1]!, g[0]!, ['正常', '正常', '故障', '正常', '找不到'][i % 5]!, i % 4 === 1 ? '倉庫' : g[3]!])
+
 export const HARDER: Task[] = [
+  {
+    id: '難題：排輪值',
+    goal: `「值日表」記著每個星期一輪到誰，五個人照順序輪，排到 2026/12/21 為止。(1) 從 2026/12/28 起，照原本的順序接下去再排 12 週。(2) 排好後，${week(31).replaceAll('-', '/')} 那週和下一週的人對調。(3) 以前的不要動到。做完在 done 後面寫：${week(34).replaceAll('-', '/')} 那週輪到誰。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '值日表', fields: ['星期一', '值日生', '備註'], kinds: ['date', 'select', 'text'], rows: roster }) },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select "星期一"::text as d, "值日生" as who from public."值日表" order by 1`)
+      const wrong = planned.filter(([d, who]) => rows.find((r) => r['d'] === d)?.['who'] !== who)
+      return first(unless(!wrong.length, `有 ${wrong.length} 週不對，例如 ${wrong[0]?.[0]} 應該是${wrong[0]?.[1]}`), unless(rows.length === roster.length + planned.length, `有 ${rows.length} 週，應該是 ${roster.length + planned.length} 週`),
+        unless(roster.every((r) => rows.find((x) => x['d'] === iso(r[0]!))?.['who'] === r[1]), '以前的被改到了'), unless(s.answer.includes(turn[4]!), `那週是${turn[4]}`))
+    },
+  },
+  {
+    id: '難題：各單位回報',
+    goal: `你請五個單位回報「設備清冊」裡自己的設備現在好不好、放在哪裡。目前收到的回覆已經整理在一起、複製好了，但欄位名稱和順序跟清冊不一樣。(1) 把回覆寫進「設備清冊」，讓每一件看得出現在的狀況，存放地點也更新成最新的；沒回的先空著。(2) 主管想看每個單位有幾件正常、幾件故障、幾件找不到、幾件還沒回，存成一個畫面，之後打開就看得到。做完在 done 後面寫：哪幾個單位一件都沒回，還有「找不到」的一共幾件。`,
+    clipboard: tsv(['設備名稱', '編號', '狀況', '現在放在哪'], answered),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '設備清冊', fields: ['財產編號', '名稱', '保管單位', '存放地點', '備註'], kinds: ['text', 'text', 'select', 'text', 'text'], rows: gears }) },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select * from public."設備清冊"`)
+      const wrong = gears.filter((g) => { const r = rows.find((x) => x['財產編號'] === g[0]), a = answered.find((x) => x[1] === g[0]); return !r || r['存放地點'] !== (a ? a[3] : g[3]) || (a ? !Object.values(r).includes(a[2]!) : Object.values(r).some((v) => v && ['正常', '故障', '找不到'].includes(v))) })
+      return first(unless(!wrong.length, `有 ${wrong.length} 件不對，例如 ${wrong.slice(0, 3).map((g) => g[0]).join('、')}`), unless(rows.length === gears.length, `清冊變成 ${rows.length} 件`),
+        unless((await views(db)).some((v) => ['chart', 'overview', 'kanban'].includes(v.kind) || v.config.group), '沒有存下每個單位的狀況'),
+        unless(s.answer.includes('品保') && s.answer.includes('財務') && says(s.answer, answered.filter((a) => a[2] === '找不到').length), '品保部與財務部沒回；找不到的件數不對'))
+    },
+  },
   {
     id: '難題：收回條',
     goal: `「員工名冊」有 ${crew.length} 個人。今年的安全須知回條收得差不多了，你把交的人的名字一行一個打好，已經複製好了（有人名字打錯一個字，有人後面多寫了字）。(1) 讓名冊上每個人都看得出今年交了沒：交的寫「已繳」，沒交的寫「未繳」。「去年回條」那一欄是去年的，要留著。(2) 陳怡君有兩位，交的是${crew[9]![2]}那一位。(3) 下載還沒交的人，要拿去催。做完在 done 後面寫：幾個人沒交，還有名單上哪一個根本不是員工。`,
