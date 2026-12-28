@@ -100,3 +100,17 @@ test('第一列和下面一樣是資料時，不當成欄位名稱', () => {
   expect(looksHeaded([['小安', '資訊部', '葷'], ['大方', '業務部', '葷'], ['小美', '業務部', '素']], [], false)).toBe(false)
   expect(looksHeaded([['姓名', '部門', '葷素'], ['大方', '業務部', '葷'], ['小美', '業務部', '素']], [], false)).toBe(true)
 })
+
+test('放進已經有資料的表時，意思不同的欄位不放在一起', () => {
+  const table = (name: string, labelField: string, fields: [string, string][]) => ({ name, labelField, fields: fields.map(([n, kind]) => ({ name: n, kind, readonly: false })) }) as unknown as Table
+  const put = (t: Table, rows: string[][], now: Record<string, string[]> = {}, headed = true) => matchFields(headed ? rows[0]! : null, rows[0]!.map((_, i) => rows.slice(headed ? 1 : 0).map((r) => r[i]!)), { table: t, seen: none, samples: (f) => now[f] ?? [] })
+  const stock = table('庫存', '品名', [['編號', 'text'], ['品名', 'text'], ['數量', 'number'], ['金額', 'number']])
+  expect(put(stock, [['編號', '品名', '進貨', '出貨'], ['A-1', '螢幕', '5', '3']])).toEqual(['編號', '品名', null, null])
+  const order = table('採購單', '採購單號', [['採購單號', 'text'], ['下單日', 'date'], ['預計到貨日', 'date'], ['單價', 'number'], ['未稅金額', 'number'], ['庫存數量', 'number']])
+  expect(put(order, [['訂單編號', '訂購日期', '實際到貨日', '金額', '金額(未稅)', '訂購數量'], ['P-1', '3/5', '3/9', '900', '900', '3']])).toEqual(['採購單號', '下單日', null, null, '未稅金額', null])
+  const people = table('會員', '姓名', [['姓名', 'text'], ['手機', 'text'], ['公司電話', 'text'], ['生日', 'date'], ['入會日期', 'date']])
+  expect(put(people, [['介紹人', '緊急聯絡人', '行動電話', '出生年月日'], ['王小明', '陳大同', '0900-000-001', '1988/2/14']])).toEqual([null, null, '手機', '生日'])
+  // 沒有欄位名稱時，看現在的內容長什麼樣子。
+  const now = { 姓名: ['林淑惠', '陳冠宇'], 手機: ['0900-000-301'], 公司電話: ['02-5550-1101'], 生日: ['1985-04-12', '1992-11-03'], 入會日期: ['2022-06-01', '2025-09-15'] }
+  expect(put(people, [['02-5550-1111', '1988/2/14', '蘇怡君', '0900-000-321'], ['02-5550-1112', '1969/10/5', '潘志偉', '0900-000-322']], now, false)).toEqual(['公司電話', '生日', '姓名', '手機'])
+})

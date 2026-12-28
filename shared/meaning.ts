@@ -4,7 +4,8 @@
 const WORDS: [string, string][] = Object.entries({
   生日: '生日 出生日期 出生年月日 出生日 birthday dateofbirth birthdate dob',
   分機: '分機 分機號碼 內線 ext extension',
-  滿意: '滿意度 滿意 satisfaction', 批: '批 lot batch', 抽驗: '抽驗 抽樣', 領: '領用 領取 領', 月: '每月 月 monthly', 月份: '月份', 坪數: '坪數 面積', 名額: '名額 人數上限 名額上限', '訂 編號': '採購單號 採購單編號 訂單號碼 訂單編號 訂單號', '會員 編號': '會編 會員編號', 會員: '會員 member', 戶籍: '戶籍 戶籍地', '戶籍 地址': '戶籍地址', '入住 日': '入住日 入住日期 checkin checkindate', '退房 日': '退房日 退房日期 checkout checkoutdate', '上班 日': '上班時間 簽到時間 簽到', '下班 日': '下班時間 簽退時間 簽退',
+  滿意: '滿意度 滿意 satisfaction', 批: '批 lot batch', 抽驗: '抽驗 抽樣', 領: '領用 領取 領', 月: '每月 月 monthly', 月份: '月份', 坪數: '坪數 面積', 名額: '名額 人數上限 名額上限', 累計: '累計', 剩餘: '剩餘 剩下', 總人數: '總人數', 大人: '大人 成人', 小孩: '小孩 兒童', 校正: '校正 校驗', 上次: '上次 最近一次 前次', 下次: '下次 預定下次 預計下次', 生產: '生產 production', '生產 數': '產量 生產數量 生產數', 工單: '工單 w/o wo workorder', 就診: '就診 看診', 個案: '個案 案主', 訪員: '訪員 訪視人員 訪視員', 經手: '經手 經辦', '存放 地點': '倉位 儲位 存放位置', 紀錄: '紀錄 記錄',
+  '訂 編號': '採購單號 採購單編號 訂單號碼 訂單編號 訂單號', '會員 編號': '會編 會員編號', 會員: '會員 member', 戶籍: '戶籍 戶籍地', '戶籍 地址': '戶籍地址', '入住 日': '入住日 入住日期 checkin checkindate', '退房 日': '退房日 退房日期 checkout checkoutdate', '上班 日': '上班時間 簽到時間 簽到', '下班 日': '下班時間 簽退時間 簽退',
   老師: '授課老師 授課教師 講師 老師 教師 teacher', 成績: '成績 分數 考 score', 平時: '平時', 期中: '期中', 期末: '期末', 型號: '型號 機型 車型 車款 model', 進入: '進入 進廠 入廠 進場', 離開: '離開 出廠 離廠 離場', '工 時': '工時 時數', 餘額: '餘額 結餘 balance', 駕駛: '駕駛 司機 driver', 返回: '返回 回程', 出發: '出發 去程', 公升: '公升數 油量', 進度: '進度 完成百分比 完成率 完成度', 保管: '保管', 捐物: '捐贈物品 物資名稱 物資', 主要: '主要',
   '車牌 編號': '車號 車牌 車牌號碼 車牌號 plate plateno', 運: '運', 物流: '物流', 最大: '最大 最高', 里程: '里程 里程數', 開立: '開立', 未付: '未付 未繳 欠', 人數: '招生人數 使用人數 人數 幾位 幾人 人次', 性質: '性質',
   統編: '統編 統一編號 taxid',
@@ -25,15 +26,15 @@ const WORDS: [string, string][] = Object.entries({
   訂: '訂購 訂單 下單 訂貨 訂製 order ordered',
   買: '取得 購買 購入 購置 採購 買進 purchase purchased',
   進: '進貨 進料 cost', '進 金': '進價 進貨價 進貨價格 成本 成本價',
-  送: '到貨 送達 抵達 配送 送貨 收貨 收件 交貨 送件 delivery', '預計 送 日': '交期 預計交期 預定交期 希望交期 交貨期',
-  出: '出貨 寄出 寄送 發貨 shipping shipped ship',
+  送: 'receiver shipto 到貨 送達 抵達 配送 送貨 收貨 收件 交貨 送件 delivery', '預計 送 日': '交期 預計交期 預定交期 希望交期 交貨期',
+  出: '寄件 出貨 寄出 寄送 發貨 shipping shipped ship',
   入庫: '入庫', 預計: '預計 預定 計畫 計劃 預估 估計 估價 應 planned expected estimated', 實際: '實際 實 actual', '實際 收': '實收 已收 實繳 已繳', '預計 收': '應收 應繳',
-  還: '歸還 還', 借: '借用 借出 借', '還 日 實際': '歸還日 歸還日期', 拜訪: '拜訪 訪視 關懷', 長者: '長者 長輩 受訪長輩',
+  還: '還書 歸還 還', 借: '借閱 借書 借用 借出 借', '還 日 實際': '歸還日 歸還日期', 拜訪: '拜訪 訪視 關懷', 長者: '長者 長輩 受訪長輩',
   人: '人員 人 者 姓名 名字 本人 員', 聯絡: '聯絡 連絡 contact', '聯絡 人': '聯絡人 聯絡窗口 窗口 連絡人 contactperson contact',
   緊急: '緊急',
   編號: '編號 代號 號碼 單號 單編號 單號碼 序號 流水號 號 碼 id no number code',
   '員工 編號': '工號 員工編號 員編 employeeid', '學生 編號': '學號 studentid', '料 編號': '料號 partno partnumber', '貨 編號': '品號 貨號 商品編號 產品編號 sku', '案 編號': '案號 案件編號 caseno', '設備 編號': '財編 財產編號 資產編號 設備編號 assetno assettag', '模 編號': '模號 模具編號', '房 編號': '房號 room roomno',
-  員工: '員工 同仁 職員 employee staff', 學生: '學生 學員 孩子 小朋友 student', 家長: '家長 監護人 parent', 案: '案件 案', 設備: '設備 機台 機器 儀器 資產 財產 器材 equipment asset', 模: '模具', 料: '料件 物料 part', 房: '房間',
+  員工: '員工 同仁 職員 employee staff', 學生: '學生 學員 孩子 小朋友 student', 家長: '家長 監護人 parent', 案: '案件 案', 設備: '儀器 量具 設備 機台 機器 儀器 資產 財產 器材 equipment asset', 模: '模具', 料: '料件 物料 part', 房: '房間',
   名: '名稱 名 name', 貨: '物品名稱 物品 商品 產品 貨品 品項 品名 餐點 品 貨 item itemname product productname',
   供應商: '廠商 供應商 vendor supplier', 客戶: '客人 客戶 顧客 customer client', 公司: '公司 單位 對方 company 單位名稱 服務單位 對方單位 對方公司',
   部門: '部門 處室 組別 department dept',
@@ -44,10 +45,10 @@ const WORDS: [string, string][] = Object.entries({
   良: '良品 合格品 合格', 不良: '不良品 不良 不合格 ng', 送驗: '送驗 送檢 檢驗',
   到職: '到職 入職 報到 hire', 離職: '離職', 入會: '加入 入會 join joined', 職稱: '職稱 職務名稱 職務 title jobtitle position',
   完成: '完工 完成 修復 竣工 結案 closed completed finished', 報修: '申報 報修 叫修 送修', 受理: '受理 進線',
-  問題: '故障 問題 異常 issue', 說明: '說明 描述 內容 狀況 情形 留言 敘述 description detail details', 原因: '目的 原因 事由 理由 reason',
+  問題: '故障 問題 異常 issue', 說明: '摘要 說明 描述 內容 狀況 情形 留言 敘述 description detail details', 原因: '目的 原因 事由 理由 reason',
   師傅: '師傅 技師 維修人員 維修人', 飼主: '飼主 主人', 寵物: '寵物 毛孩 pet', 租客: '租客 房客 承租人 租戶 tenant', 屋主: '屋主 房東 區權人 所有權人 landlord', 住戶: '現住人 現住戶 住戶',
   押金: '押金 保證金 deposit', 租金: '租金 rent', 約: '租約 合約 契約 contract lease', 簽約: '簽約 簽署 簽訂 signed',
-  付: '付款 繳費 繳款 支付 付 繳 paid payment', 捐款: '捐款 捐贈 donation', '捐款 人': '芳名 捐贈者 捐贈單位 捐款者 捐贈人 donor', 收據: '收據 receipt', 課: '課程 課', 上課: '上課 開課',
+  付: '付款 繳費 繳款 支付 付 繳 paid payment', 捐款: '捐款 捐助 捐贈 donation', '捐款 人': '芳名 捐贈者 捐贈單位 捐款者 捐贈人 donor', 收據: '收據 receipt', 課: '課程 課', 上課: '上課 開課',
   存放: '存放 放置 擺放 放', 地點: '位置 地點 場地 location place', 薪資: '薪資 待遇 薪水 salary', 期望: '期望 希望 預期', 發: '核發 實發 發放', 投遞: '投遞 應徵 applied applicationdate',
   規格: '規格 spec specification', 國語: '國語 國文 chinese', 英語: '英語 英文 english', 數學: '數學 math', 過敏: '藥物及食物過敏 過敏史 藥物過敏 過敏 allergy allergies', 追蹤: '追蹤 tracking',
   '時 金': '時租 每小時費用 每小時', 目前: '目前 現在 現有 最新 current', 性別: '性別 gender sex', 狀態: '狀態 進度 status', 類別: '類別 分類 種類 類型 category type',
@@ -57,9 +58,9 @@ const WORDS: [string, string][] = Object.entries({
 const ATOMS = new Set(WORDS.flatMap(([, to]) => to.split(' ')))
 
 /** 少寫了也是同一件事。 */
-const LOOSE = new Set(['名', '聯絡', '實際', '總', '目前', '手機', '人', '物流', '開立', '可', '需', '主要', '會員'])
+const LOOSE = new Set(['名', '聯絡', '實際', '總', '目前', '手機', '人', '物流', '開立', '可', '需', '主要'])
 /** 多了這個字，就是另一件事。 */
-const APART = new Set(['單', '小計', '含稅', '未稅', '稅', '預計', '安全', '不良', '良', '緊急', '進', '售', '庫存', '到期', '開始', '結束', '時', '數', '編號', '日', '金', '運', '最大', '未付', '人數', '公司', '說明', '原因', '電話', '還', '課', '家長'])
+const APART = new Set(['單', '小計', '含稅', '未稅', '稅', '預計', '安全', '不良', '良', '緊急', '進', '售', '庫存', '到期', '開始', '結束', '時', '數', '編號', '日', '金', '運', '累計', '剩餘', '總人數', '大人', '小孩', '上次', '下次', '最大', '未付', '人數', '公司', '說明', '原因', '電話', '還', '課', '家長'])
 
 const EVENT = new Set(['訂', '買', '進', '送', '出', '入庫', '還', '借', '付', '收', '送驗', '抽驗', '到職', '離職', '完成', '報修', '受理', '簽約', '投遞', '領', '催'])
 
@@ -71,7 +72,7 @@ export function meaning(name: string): Set<string> {
   let s = name.normalize('NFKC').toLowerCase().replaceAll('臺', '台').replaceAll('連絡', '聯絡').replaceAll('帳', '賬')
   // 括號裡大多是單位，寫著含稅、實際、月的才有意思。
   s = s.replace(/[(\[【（]([^)\]】）]*)[)\]】）]/g, (_, inner: string) => (/稅|實|預|月|日/.test(inner) && inner.length < 5 ? inner : ''))
-  s = s.replace(/[\s*＊_\-./／:：#]+/g, '').replace(/^(是否|有無|有沒有|已)(?=.{2})(?!收)/, '').replace(/(公斤|公里|公分|kg|km|cm|ntd|twd|元)$/, '')
+  s = s.replace(/[\s*＊_\-./／:：#]+/g, '').replace(/^(是否已?|有無|有沒有|已)(?=.{2})(?!收)/, '').replace(/(公斤|公里|公分|kg|km|cm|ntd|twd|元)$/, '')
   found = new Set()
   let rest = ''
   const leave = () => { if (rest) found!.add(rest); rest = '' }
