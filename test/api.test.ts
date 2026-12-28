@@ -2127,10 +2127,20 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   expect((await answer(rows[0].id, false, '分機改成 109')).status).toBe(200)
   expect((await answer(rows[0].id, true)).status).toBe(409)
   expect(await mine()).toEqual([{ table: '名冊', rows: [], sent: ['分機改成 109'] }])
-  expect((await ok('GET', at)).fixes).toEqual([{ row: rows[0].id, label: '小安', note: '分機改成 109', email: 'asked@example.com' }])
+  expect((await ok('GET', at)).fixes).toEqual([{ row: rows[0].id, label: '小安', note: '分機改成 109', email: 'asked@example.com', changes: [] }])
   expect((await send('POST', `${at}/settle`, { row: rows[0].id }, an)).status).toBe(403)
   await ok('POST', `${at}/settle`, { row: rows[0].id })
   expect(await ok('GET', at)).toMatchObject({ fixes: [], waiting: [{ email: 'not-asked@example.com' }] })
+
+  // 重新請一次，這次直接填好新的內容；表裡的資料要等維護的人照改才會變。
+  await ok('PUT', at, { field: 'email', message: '' })
+  const propose = (changes: object[]) => send('POST', `${at}/answers`, { row: rows[0].id, ok: false, note: '', changes }, an)
+  expect((await propose([{ field: 'id', value: '9' }])).status).toBe(400)
+  expect((await propose([{ field: '沒有這欄', value: '9' }])).status).toBe(400)
+  expect((await propose([{ field: '分機', value: '109' }])).status).toBe(200)
+  expect((await mine() as any)[0].sent).toEqual(['分機改成 109'])
+  expect((await ok('GET', at)).fixes).toMatchObject([{ row: rows[0].id, note: '', changes: [{ field: '分機', before: '101', after: '109' }] }])
+  expect((await query('名冊')).rows.map((r) => r.values['分機'])).toContain('101')
 
   // 欄位改名照舊；刪掉後就結束。
   await ok('PATCH', url('tables', '名冊', 'fields', 'email'), { name: '公司信箱' })

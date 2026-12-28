@@ -112,6 +112,9 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .my-row > div { display: grid; grid-template-columns: 8em 1fr; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .my-row dt { color: var(--muted); }
 .my-row dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fix { display: block; }
+.my-fix { display: grid; gap: 10px; max-height: 50vh; padding: 2px; overflow-y: auto; }
+.my-fix p { margin: 0; }
 .teams-preview { display: grid; gap: 4px; padding: 8px 12px; border-left: 3px solid var(--line); }
 .teams-preview p, .teams-preview ul { margin: 0; padding: 0; list-style: none; }
 .checked-on { align-self: center; color: var(--muted); font-size: 13px; }

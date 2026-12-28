@@ -274,10 +274,13 @@ export interface AskProgress {
   total: number
   waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; left: number }[]
   /** 本人說哪裡不對，還沒改好的。 */
-  fixes: { row: string; label: string; note: string; email: string }[]
+  fixes: { row: string; label: string; note: string; email: string; /** 他直接填好的新內容。 */ changes: { field: string; before: CellValue; after: CellValue }[] }[]
   /** 不知道是誰的有幾筆。 */
   unknown: number
 }
+/** 本人可以直接填新內容的欄位；連到別張表的要由維護的人挑。只能看的人每一欄都是 readonly，所以不看它。 */
+export const canPropose = (f: Field) => !f.primaryKey && !f.formula && !isBorrowed(f) && !f.linkTable
+export interface Proposal { field: string; value: CellValue }
 export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' || (f.kind === 'text' && /e-?mail|信箱|電子郵件/i.test(f.name)))
 
 /** 每隔幾天確認一次。 */

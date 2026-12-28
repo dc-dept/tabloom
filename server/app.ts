@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
+import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
 import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -1069,13 +1069,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return asks.progress(cat, table, table.ask, await cat.meta.people())
   })
   app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table/ask', async (req) => { const { asks, table } = await keeperOf(req); await asks.stop(table.name); return {} })
-  app.post<{ Params: TableParams; Body: { row: string; ok: boolean; note: string } }>('/api/databases/:db/tables/:table/ask/answers',
-    { schema: { body: object({ ...answered, ok: { type: 'boolean' }, note: { type: 'string', maxLength: 1000 } }, ['row', 'ok', 'note']) } },
+  app.post<{ Params: TableParams; Body: { row: string; ok: boolean; note: string; changes?: Proposal[] } }>('/api/databases/:db/tables/:table/ask/answers',
+    { schema: { body: object({ ...answered, ok: { type: 'boolean' }, note: { type: 'string', maxLength: 1000 }, changes: { type: 'array', maxItems: 50, items: object({ field: name, value: { type: ['string', 'boolean', 'null'], maxLength: 2000 } }, ['field', 'value']) } }, ['row', 'ok', 'note']) } },
     async (req) => {
       const { cat, asks, table } = await asksFor(req)
-      const { row, ok, note } = req.body
-      if (!ok && !note.trim()) throw new UserError('請寫下哪裡不對。')
-      await asks.answer(cat, table, req.me!.email, req.me!.id, row, ok, note.trim())
+      const { row, ok, note, changes = [] } = req.body
+      if (!ok && !note.trim() && !changes.length) throw new UserError('請寫下哪裡不對。')
+      await asks.answer(cat, table, req.me!.email, req.me!.id, row, ok, note.trim(), ok ? [] : changes)
       return {}
     })
   app.post<{ Params: TableParams; Body: { row: string } }>('/api/databases/:db/tables/:table/ask/settle', { schema: { body: object(answered, ['row']) } },

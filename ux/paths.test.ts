@@ -894,7 +894,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 確認自己的資料(p) {
     await p.click('請確認你在「同仁名冊」的資料'); await p.click('看我的資料')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-mine.png` })
-    await p.click('有要改的'); await p.type('分機改成 188'); await p.click('送出')
+    await p.click('有要改的'); await p.fill(p.page.locator('dialog').getByLabel('分機', { exact: true }), '188')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-mine2.png` })
+    await p.click('送出')
     await p.page.getByText('你回報了「分機改成 188」，等 me 修改').waitFor()
   },
   async 一次邀請一群人(p) {
@@ -1485,6 +1487,28 @@ test('貼上的一欄都是另一張表的名稱時，先說建好後可以接�
     const names = await page.locator('.print-sheet tbody tr td:first-child').allTextContents()
     expect(names.length).toBe(31)
     expect(names.slice(0, 2)).toEqual((await world.pool.query('select 品名 from 價目表 order by 品名 limit 2')).rows.map((r) => r.品名))
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('本人填好新的內容，維護的人按一下就照改', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：處理大家的回報')!.before!(world.call, world.pool)
+  await world.pool.query(`update tabloom.answers set note = '', changes = '[{"field": "分機", "value": "3999"}]' where note like '分機%'`)
+  await world.pool.query(`update tabloom.answers set note = '', changes = '[{"field": "座位", "value": "5 樓 C9"}]' where note like '座位%'`)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('通訊錄', { exact: true }).click()
+    await page.getByRole('button', { name: '看誰回覆了' }).click()
+    await page.getByRole('button', { name: '照他說的改' }).first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-apply.png` })
+    await page.getByRole('button', { name: '這 2 位都照他們說的改' }).click()
+    await page.getByText('已照 2 位說的改好').waitFor()
+    await expect.poll(() => page.getByText(/要你修改的/).count()).toBe(0)
+    expect((await world.pool.query(`select from 通訊錄 where 分機 = '3999' or 座位 = '5 樓 C9'`)).rowCount).toBeGreaterThan(1)
   } finally {
     await page.context().close()
     await world.close()

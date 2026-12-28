@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
-import { canBeAsked, type AskProgress, type Row, type Table } from '../../shared/types.ts'
+import { canBeAsked, canPropose, type AskProgress, type CellValue, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
+import { textOf } from './RowHistory.tsx'
 import { copyToClipboard, Dialog } from './ui.tsx'
+import { ValueInput } from './ValueInput.tsx'
 
 const short = (email: string) => email.split('@')[0]!
 
 /** 請每個人確認自己那一筆；已經開始的就看誰回覆了。 */
-export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onInvite }: { /** 只有管理者能邀請。 */ onInvite: ((emails: string[]) => void) | null; table: Table; link: string; onClose: () => void; onChanged: (text?: string) => Promise<void>; onOpenRow: (id: string, note: string) => void }) {
+export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onApply, onInvite }: { /** 照本人填的內容改好並結案。 */ onApply: (fixes: AskProgress['fixes']) => Promise<void>; /** 只有管理者能邀請。 */ onInvite: ((emails: string[]) => void) | null; table: Table; link: string; onClose: () => void; onChanged: (text?: string) => Promise<void>; onOpenRow: (id: string, note: string) => void }) {
   const api = useApi()
   const fields = table.fields.filter(canBeAsked)
   const [field, setField] = useState(fields[0]?.name ?? '')
@@ -25,6 +27,7 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onInvite
   const waiting = progress?.waiting ?? []
   const strangers = waiting.filter((p) => !p.member)
   const start = useAction(async () => { await api.startAsk(table.name, { field, message }); await onChanged() }, () => {})
+  const apply = useAction(async (list: AskProgress['fixes']) => { await onApply(list); await load() }, () => {})
   const stop = useAction(async () => { await api.stopAsk(table.name); await onChanged('已經結束，不會再請大家確認') }, onClose)
 
   if (!table.ask) {
@@ -54,6 +57,7 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onInvite
       </Dialog>
     )
   }
+  const filled = progress?.fixes.filter((f) => f.changes.length) ?? []
   const { fixes, total, unknown } = progress ?? { fixes: [], total: 0, unknown: 0 }
   return (
     <Dialog title="大家確認得怎麼樣了" onClose={onClose}>
@@ -67,10 +71,13 @@ export function AskDialog({ table, link, onClose, onChanged, onOpenRow, onInvite
           {fixes.length > 0 && (
             <section><h3>要你修改的（{fixes.length}）</h3>
               <ul className="ask-list">{fixes.map((f) => (
-                <li key={f.row}><span><strong>{f.label}</strong>：{f.note}</span>
-                  <span className="ask-actions"><button className="link" onClick={() => onOpenRow(f.row, `${f.label}：${f.note}`)}>打開來改</button>
+                <li key={f.row}><span><strong>{f.label}</strong>：{f.changes.map((c) => { const field = table.fields.find((x) => x.name === c.field)!; return <span key={c.field} className="fix">{c.field} <del>{textOf(field, c.before, { ...c, labels: {} })}</del> → {textOf(field, c.after, { ...c, labels: {} })}</span> })}{f.note}</span>
+                  <span className="ask-actions">{f.changes.length > 0 && <button className="link" disabled={apply.busy} onClick={() => apply.run([f])}>照他說的改</button>}
+                    <button className="link" onClick={() => onOpenRow(f.row, `${f.label}：${[...f.changes.map((c) => `${c.field}改成 ${textOf(table.fields.find((x) => x.name === c.field)!, c.after, { ...c, labels: {} })}`), f.note].filter(Boolean).join('；')}`)}>打開來改</button>
                     <button className="link" onClick={() => { api.settleAsk(table.name, f.row).then(load, (e: Error) => setError(e.message)) }}>改好了</button></span></li>
-              ))}</ul></section>
+              ))}</ul>
+              {filled.length > 1 && <button disabled={apply.busy} onClick={() => apply.run(filled)}>這 {filled.length} 位都照他們說的改</button>}
+              {apply.error && <p className="error" role="alert">{apply.error}</p>}</section>
           )}
           {waiting.length > 0 && (
             <section><h3>還沒回覆的（{waiting.length}）</h3>
@@ -94,10 +101,12 @@ export function MyRowsDialog({ table, rows, onClose, onAnswered, onEdit }: { tab
   const [left, setLeft] = useState(rows)
   const [wrong, setWrong] = useState(false)
   const [note, setNote] = useState('')
+  const [draft, setDraft] = useState<Record<string, CellValue>>({})
   const row = left[0]!
+  const changes = Object.entries(draft).filter(([f, v]) => (v ?? '') !== (row.values[f] ?? '')).map(([field, value]) => ({ field, value }))
   const answer = useAction(async () => {
-    await api.answerAsk(table.name, { row: row.id!, ok: !wrong, note: wrong ? note : '' })
-    setWrong(false); setNote('')
+    await api.answerAsk(table.name, { row: row.id!, ok: !wrong, note: wrong ? note : '', changes: wrong ? changes : [] })
+    setWrong(false); setNote(''); setDraft({})
     if (left.length > 1) setLeft(left.slice(1))
     else { onAnswered(wrong ? `謝謝，已經告訴 ${table.ask?.by ? short(table.ask.by) : '維護的人'}` : '謝謝，你的資料確認好了'); onClose() }
   }, () => {})
@@ -105,13 +114,17 @@ export function MyRowsDialog({ table, rows, onClose, onAnswered, onEdit }: { tab
     <Dialog use="answer" title={`你在「${table.name}」裡的資料還對嗎？`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); answer.run() }}>
         <p className="hint">{table.ask?.by && `${short(table.ask.by)}：`}{table.ask?.message}{left.length > 1 && `（還有 ${left.length} 筆）`}</p>
-        <dl className="my-row" aria-label={rowTitle(table.labelField, row)}>
+        {!wrong && <dl className="my-row" aria-label={rowTitle(table.labelField, row)}>
           {table.fields.filter((f) => !(f.primaryKey && f.readonly)).map((f) => <div key={f.name}><dt>{f.name}</dt><dd>{(f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row)) || <span className="hint">沒有填</span>}</dd></div>)}
-        </dl>
-        {wrong && <label>哪裡不對？要改成什麼？<textarea rows={3} maxLength={1000} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：分機改成 1234" /></label>}
+        </dl>}
+        {wrong && <div className="my-fix">
+          <p>直接改成對的內容。送出後，維護的人確認才會改進表裡。</p>
+          {table.fields.filter(canPropose).map((f, i) => <div key={f.name}><label htmlFor={`my-${i}`}>{f.name}</label><ValueInput id={`my-${i}`} field={f} value={f.name in draft ? draft[f.name]! : row.values[f.name] ?? null} onChange={(v) => setDraft((now) => ({ ...now, [f.name]: v }))} /></div>)}
+        </div>}
+        {wrong && <label>還有別的要說嗎？（可以不寫）<textarea rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：下個月起換人負責" /></label>}
         {answer.error && <p className="error" role="alert">{answer.error}</p>}
         <div className="actions">
-          {wrong ? <><button type="button" onClick={() => setWrong(false)}>返回</button><button className="primary" disabled={answer.busy || !note.trim()}>送出</button></>
+          {wrong ? <><button type="button" onClick={() => { setWrong(false); setDraft({}) }}>返回</button><button className="primary" disabled={answer.busy || (!note.trim() && !changes.length)}>送出</button></>
             : <><button type="button" onClick={() => (onEdit ? onEdit(row) : setWrong(true))}>有要改的</button><button className="primary" disabled={answer.busy}>都對</button></>}
         </div>
       </form>

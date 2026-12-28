@@ -189,6 +189,8 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       primary key (ask_id, row_id)
     );
+    -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
+    alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)
