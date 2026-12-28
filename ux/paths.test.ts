@@ -228,7 +228,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 貼上幾筆外借(p) {
     await p.click(p.page.locator('.sidebar').getByText('外借紀錄', { exact: true }))
     await p.click(p.cell(2, 0)); await p.press('ControlOrMeta+v')
-    if (process.env.SHOT) { await p.page.getByText('加進「設備」並填上').waitFor(); await p.page.screenshot({ path: `${process.env.SHOT}-paste.png` }) }
+    // 沒貼上的格子直接標出原本要貼的內容。
+    await p.page.getByRole('gridcell', { name: '麥克風？' }).waitFor()
+    if (process.env.SHOT) { await p.page.screenshot({ path: `${process.env.SHOT}-paste.png` }) }
     await p.click('加進「設備」並填上')
     await p.page.getByText('剛才的格子也填好了').waitFor()
   },
@@ -773,7 +775,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 挑好幾位(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
-    await p.click('＋ 新增欄位'); await p.type('參與同仁'); await p.choose('類型', 'links'); await p.choose('從哪張表挑選', '同仁')
+    await p.click('＋ 新增欄位'); await p.type('參與同仁'); await p.choose('類型', 'links')
+    // 名稱像「同仁」，就先選好那張表。
+    expect(await p.page.locator('dialog').getByLabel('從「同仁」挑選').isChecked()).toBe(true)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-links.png` })
     await p.click(p.page.locator('dialog .primary'))
     await p.page.getByRole('columnheader', { name: '參與同仁' }).waitFor()

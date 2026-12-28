@@ -39,6 +39,8 @@ interface Props {
   onSave: (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => void
   onClear: (rows: Row[], fields: Field[]) => void
   onPaste: (row: number, column: number, cells: string[][]) => void
+  /** 貼上時對不到、還沒放進來的內容，依「編號\n欄位」。 */
+  unplaced?: ReadonlyMap<string, string>
   onOpen: (row: Row, showHistory?: boolean) => void
   onDuplicate: (row: Row) => void
   onDelete: (rows: Row[]) => void
@@ -77,7 +79,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
+export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, fresh }: Props) {
   const { rows } = page
   const paintRow = usePaint(table)
   const [sel, setSel] = useState<Pos | null>(null)
@@ -449,6 +451,7 @@ export function Grid({ gains, onGain, table, fields, page, terms, groupBy, due, 
             ) : (
               <>
                 {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
+                {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
                 {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}

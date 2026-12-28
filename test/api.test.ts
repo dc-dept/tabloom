@@ -2252,7 +2252,7 @@ test('匯入與貼上時，名單裡沒有的名稱可以一起加進去', async
   const direct = { fields: ['客戶', '介紹人'], ids: [first], rows: [['新的C', '山海'], ['日日', ''], ['新的c', ''], ['同名', '']], timeZone: 'Asia/Taipei' }
   const before = (await query('報價')).total
   const partly = await ok('POST', url('tables', '報價', 'paste'), direct)
-  expect(partly).toMatchObject({ rejected: 3, waiting: 2, newNames: [{ field: '客戶', names: ['新的C'], count: 1, canAdd: true }], samples: [{ field: '客戶', value: '同名' }], linked: [] })
+  expect(partly).toMatchObject({ rejected: 3, missing: [{ row: 0, field: '客戶' }, { row: 2, field: '客戶' }], newNames: [{ field: '客戶', names: ['新的C'], count: 1, canAdd: true }], samples: [{ field: '客戶', value: '同名' }], linked: [] })
   expect(partly.ids).toEqual([first, expect.any(String), null, null])
   expect((await query('報價')).total).toBe(before + 1)
 

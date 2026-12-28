@@ -447,8 +447,8 @@ export interface PasteResult extends ChangeResult {
   linked: AddedNames[]
   /** 名單裡還沒有的名稱；那幾格沒有貼上。 */
   newNames: NewNames[]
-  /** rejected 裡面，把名稱加進名單就能用的有幾格。 */
-  waiting: number
+  /** rejected 裡面，把名稱加進名單就能用的是哪幾格。 */
+  missing: { row: number; field: string }[]
   /** 貼上的每一列是哪一筆；整列都空白或貼不上時沒有新增，是 null。 */
   ids: (string | null)[]
   rejected: number; samples: { field: string; value: string }[] }

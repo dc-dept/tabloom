@@ -118,6 +118,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
       return
     }
     setChosen(next)
+    if (chosen === null && asked && (next === 'link' || next === 'links')) setLinkTable(asked.name)
     if (next === 'lookup') { setVia(value.slice(7)); setShown([]); return }
     setPreview(null)
     setError('')

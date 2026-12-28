@@ -72,9 +72,9 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
   const samples: PasteResult['samples'] = []
   let rejected = 0
   const linked = addNames ? await addNewNames(tx, cat, names.map((n) => cat.field(table, n)), names.map((_, c) => rows.map((r) => unescapeFormula(r[c]!)))) : []
-  const missing = addNames ? null : await findNewNames(tx, cat, names.map((n) => cat.field(table, n)), names.map((_, c) => rows.map((r) => unescapeFormula(r[c]!))))
-  const newNames = missing?.list.map(({ all: _, ...n }) => n) ?? []
-  const waiting = missing?.fresh.reduce((n, f) => n + f.size, 0) ?? 0
+  const lacking = addNames ? null : await findNewNames(tx, cat, names.map((n) => cat.field(table, n)), names.map((_, c) => rows.map((r) => unescapeFormula(r[c]!))))
+  const newNames = lacking?.list.map(({ all: _, ...n }) => n) ?? []
+  const missing = lacking?.fresh.flatMap((cells, c) => [...cells].map((row) => ({ row, field: names[c]! }))) ?? []
   const values: Record<string, CellValue>[] = rows.map(() => ({}))
   for (const [c, name] of names.entries()) {
     const f = cat.field(table, name)
@@ -85,7 +85,7 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
       else {
         rejected++
         // 加了名稱就能用的另外說明。
-        if (samples.length < 3 && !missing?.fresh[c]!.has(i)) samples.push({ field: name, value: cells[i]!.slice(0, 40) })
+        if (samples.length < 3 && !lacking?.fresh[c]!.has(i)) samples.push({ field: name, value: cells[i]!.slice(0, 40) })
       }
     }
   }
@@ -99,5 +99,5 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
     placed.push(row?.id ?? null)
   }
   log.push(...added.map((r) => ({ id: r.id!, action: 'insert' as const })))
-  return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: updated.skipped, linked, newNames, waiting, ids: placed, rejected, samples }
+  return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: updated.skipped, linked, newNames, missing, ids: placed, rejected, samples }
 }

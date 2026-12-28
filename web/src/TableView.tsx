@@ -57,7 +57,7 @@ const same = (a: ViewConfig, b: ViewConfig) =>
 const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.every((k, i) => k === b[i])
 
 /** 訊息旁邊接著可以做的事。 */
-type Next = { text: string; href: string } | { text: string; run: () => Promise<void>; /** 還有內容沒放進去，等他決定，不會自己消失。 */ stay?: boolean }
+type Next = { text: string; href: string } | { text: string; run: () => Promise<void>; /** 還有內容沒放進去，等他決定，不會自己消失。 */ stay?: boolean; /** 哪幾格沒有貼上，原本要貼的是什麼。 */ cells?: ReadonlyMap<string, string> }
 
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
@@ -295,6 +295,9 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     refresh()
   }
 
+  const unplacedIn = (names: NewNames[], columns: { f: Field; i: number }[], cells: string[][], { ids, missing }: PasteResult) =>
+    new Map(missing.flatMap(({ row, field }) => (ids[row] && names.some((n) => n.field === field) ? [[`${ids[row]}\n${field}`, (cells[row]![columns.find(({ f }) => f.name === field)!.i] ?? '').trim()] as const] : [])))
+
   const paste = (r: number, c: number, cells: string[][]) => {
     const columns = fields.slice(c, c + Math.max(...cells.map((x) => x.length))).map((f, i) => ({ f, i })).filter(({ f }) => !f.readonly)
     const rows = table.can.insert ? cells : cells.slice(0, page!.rows.length - r)
@@ -312,10 +315,10 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         const edited = result.undo?.update?.filter((u) => Object.keys(u.values).some((n) => u.values[n] !== u.expect?.[n])).length ?? 0
         const done = [added && `新增了 ${added} 筆`, edited && `修改了 ${edited} 筆`].filter(Boolean).join('，')
         say(`${done && `${done}。`}${to}還沒有${some.slice(0, 3).map((n) => `「${n}」`).join('、')}${count > 3 ? `等 ${count.toLocaleString()} 個` : ''}，這幾格沒有貼上`, true,
-          { text: `加進${to}並填上`, stay: true, run: () => addPasted(can, columns, rows, result) })
+          { text: `加進${to}並填上`, stay: true, cells: unplacedIn(can, columns, rows, result), run: () => addPasted(can, columns, rows, result) })
       }
       const listed = result.samples.find((x) => table.fields.some((f) => f.name === x.field && f.linkTable))
-      const others = result.rejected - result.waiting
+      const others = result.rejected - result.missing.length
       const cannot = result.newNames.find((n) => !n.canAdd)
       if (cannot) setError(`「${cannot.table}」還沒有「${cannot.names[0]}」，所以沒有貼上。你不能只用名稱加進「${cannot.table}」，請先到那張表新增。`)
       else if (listed) setError(`有 ${others} 格沒有貼上，例如「${table.fields.find((f) => f.name === listed.field)!.linkTable}」裡對不到「${listed.value}」，或同名的有好幾筆。`)
@@ -629,7 +632,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
-              checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
+              checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
