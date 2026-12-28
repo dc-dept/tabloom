@@ -49,7 +49,7 @@ export function cleanName(name: string) {
   let s = clean(name)
   // 「姓　名」是為了對齊，每個字中間都有空格。
   if (new RegExp(`^[${CJK}](\\s+[${CJK}])+$`).test(s)) s = s.replace(/\s+/g, '')
-  return s.replace(new RegExp(`(?<=[${CJK}])\\s*[\\r\\n]+\\s*(?=[(\\[${CJK}])`, 'g'), '').replace(/\s+/g, ' ')
+  return s.replace(new RegExp(`(?<=[${CJK}])\\s*[\\r\\n]+\\s*(?=[(\\[${CJK}])`, 'g'), '').replace(/\s*[\r\n]+\s*(?=[/／、])|(?<=[/／、])\s*[\r\n]+\s*/g, '').replace(/\s+/g, ' ')
 }
 
 type Shape = 'number' | 'date' | 'email' | 'code' | 'mark' | 'text'
@@ -76,7 +76,9 @@ const TOTAL = /^.{0,20}?(小計|合計|總計|總和|共計|總額|加總|總數
 /** 印出來的頁碼。 */
 const PAGE = /^[-–—\s]*(第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s*\/\s*\d+\s*頁?|頁次.*)[-–—\s]*$/i
 const COUNT = /^(共|合計|總共|計)\s*[\d,]+\s*\S{1,3}$/
-const REMARK = /^(註|備註|附註|說明|注意|※|＊|\*|製表|覆核|複核|核准|審核|主管|承辦|簽核|簽名|資料來源|單位[:：]|以上|以下空白|note|remark|source|prepared|approved)/i
+/** 「承辦人　組長　學務長」：只有職稱的簽核欄。 */
+const SIGNER = /^\S{0,6}(人|長|主管|主任|會計|出納|經理|幹事|秘書|簽章|簽名|核章|董事|監事)[:：]?$/
+const REMARK = /^((合計|總計|共計).*(大寫|新[臺台]幣)|註|備註|附註|說明|注意|※|＊|\*|製表|覆核|複核|核准|審核|主管|承辦|簽核|簽名|資料來源|單位[:：]|以上|以下空白|note|remark|source|prepared|approved)/i
 
 /** 可以連在一起看的幾列。 */
 interface Part { from: number; to: number; left: number; right: number }
@@ -260,12 +262,18 @@ class Reader {
       if (this.merges.some((m) => m.top >= top && m.top <= bottom && m.bottom > bottom && m.left >= part.left && m.right <= part.right && this.rows[m.top]![m.left])) { bottom++; continue }
       if (!filled.every((i) => labelLike(next[i]!))) break
       const above = this.names(part, top, bottom, false)
-      if (!this.isUnits(next, filled) && !this.isTranslation(above, next, filled, bottom + 1, part) && !this.isLower(part, bottom, next, filled)) break
+      if (!this.isUnits(next, filled, bottom + 1, part) && !this.isTranslation(above, next, filled, bottom + 1, part) && !this.isLower(part, bottom, next, filled)) break
       bottom++
     }
     return [top, bottom]
   }
-  isUnits(next: string[], filled: number[]) { return filled.every((i) => /^[（(［\[].{1,12}[)）\]］]$/.test(next[i]!)) }
+  /** 「(台)」「公克」「次/分」：寫在數字欄位上面，第一欄空著。 */
+  isUnits(next: string[], filled: number[], at: number, part: Part) {
+    if (filled.every((i) => /^[（(［\[].{1,12}[)）\]］]$/.test(next[i]!))) return true
+    if (next[0] || filled.some((i) => next[i]!.length > 6)) return false
+    const below = this.shapes(part, at + 1)
+    return filled.filter((i) => below[i] === 'number').length * 2 > filled.length
+  }
   isTranslation(above: string[], next: string[], filled: number[], at: number, part: Part) {
     const chinese = new RegExp(`[${CJK}]`)
     const named = filledOf(above)
@@ -344,12 +352,21 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   const width = part.right - part.left + 1
   const same = (cells: string[]) => nameRows.some((n) => { const f = filledOf(cells); return f.length >= Math.min(2, width) && f.length >= filledOf(n).length * 0.6 && f.every((i) => compact(cells[i]!) === compact(n[i]!)) })
   const shapes = reader.shapes(part, bottom + 1)
-  const isTotal = (cells: string[]) => {
+  /** 大部分的數字等於上面每一筆的總和。 */
+  const addsUp = (cells: string[], r: number) => {
+    const sums = cells.map(() => 0)
+    for (let q = bottom + 1; q < r; q++) reader.cells(q, part).forEach((v, i) => { sums[i]! += Number(readNumber(v)?.value ?? 0) })
+    const numbers = filledOf(cells).filter((i) => readNumber(cells[i]!))
+    return r - bottom > 2 && numbers.length > 0 && numbers.filter((i) => Math.abs(sums[i]! - Number(readNumber(cells[i]!)!.value)) < 0.05).length * 2 >= numbers.length
+  }
+  const isTotal = (cells: string[], r: number) => {
     const filled = filledOf(cells)
     if (filled.length === 1 && COUNT.test(cells[filled[0]!]!)) return true
     const label = filled.find((i) => TOTAL.test(compact(cells[i]!)) || /\S\s+計$/.test(cells[i]!))
-    if (label === undefined || filled.length === width && width > 2) return false
-    return filled.length > 1 && filled.every((i) => i === label || readNumber(cells[i]!) || isNothing(cells[i]!) || TOTAL.test(compact(cells[i]!)))
+    if (label === undefined) return false
+    // 每一格都有內容時，數字真的是上面的總和才算。
+    if (filled.length === width && width > 2 && !(label === 0 && addsUp(cells, r))) return false
+    return filled.length > 1 && filled.every((i) => i === label || COUNT.test(cells[i]!) || readNumber(cells[i]!) || isNothing(cells[i]!) || TOTAL.test(compact(cells[i]!)))
   }
   const fullMerge = (r: number) => reader.merges.some((m) => m.top === r && m.left >= part.left && m.right <= part.right && (m.right - m.left + 1) * 2 >= width && m.right > m.left)
 
@@ -358,13 +375,13 @@ export function tidy(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     const cells = reader.cells(r, part)
     const filled = filledOf(cells)
     if (!filled.length) continue
-    body.push({ cells, at: r, type: headed && same(cells) ? 'repeat' : isTotal(cells) ? 'total' : filled.length === 1 && width > 2 && (filled[0] === 0 || fullMerge(r) || PAGE.test(cells[filled[0]!]!)) ? 'single' : 'data' })
+    body.push({ cells, at: r, type: headed && same(cells) ? 'repeat' : isTotal(cells, r) ? 'total' : filled.length === 1 && width > 2 && (filled[0] === 0 || fullMerge(r) || PAGE.test(cells[filled[0]!]!)) ? 'single' : 'data' })
   }
 
   // 最後面的說明與簽核：從後面往前看，碰到資料就停。
   const foot: number[] = []
   const gapBefore = (i: number) => reader.lines[body[i]!.at]! - reader.lines[body[i]!.at - 1]! > 1
-  const remark = (b: Body) => { const f = filledOf(b.cells); return REMARK.test(b.cells[f[0]!]!) && f.length * 2 <= Math.max(2, width) || f.length > 0 && f.every((i) => /[：:]/.test(b.cells[i]!)) && f.length * 2 <= width + 1 }
+  const remark = (b: Body) => { const f = filledOf(b.cells); return f.length > 1 && f.length < width && f.every((i) => SIGNER.test(b.cells[i]!)) || REMARK.test(b.cells[f[0]!]!) && f.length * 2 <= Math.max(2, width) || f.length > 0 && f.every((i) => /[：:]/.test(b.cells[i]!)) && f.length * 2 <= width + 1 }
   const firsts = body.flatMap((b) => (b.type === 'data' && b.cells[0] ? [b.cells[0]] : []))
   const longest = Math.max(0, ...firsts.map((v) => v.length))
   /** 第一欄的內容和其他筆完全不是同一種東西。 */

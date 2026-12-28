@@ -104,7 +104,7 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /號|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|房間|座位|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /號|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|房間|座位|教室|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 尺寸與規格的單位不能拿掉。 */
 const SPEC = /規格|尺寸|型號|容量|^(size|spec|model)/i

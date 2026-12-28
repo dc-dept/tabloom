@@ -198,3 +198,13 @@ add('出勤表有打勾也有請假', 'budget', {}, [m.custom((s) => {
   for (let c = 1; c <= 6; c++) { s.rows[0]![c + 1] = `${c}日`; s.want.header[c + 1] = `${c}日`; s.want.kinds[c + 1] = 'text' }
 })])
 add('盤盈寫成 +20', 'stock', {}, [m.put('庫存量', 1, '+860', '860')])
+
+// ---- 第三輪讀錯的亂法 ----
+add('單位列沒有括號', 'equipment', {}, [m.units({ 數量: '台', 單價: '元' })])
+add('合計列每一格都有數字', 'budget', {}, [m.custom((s) => {
+  s.rows = s.rows.map((r) => r.toSpliced(1, 1)); s.want = { header: s.want.header.toSpliced(1, 1), kinds: s.want.kinds.toSpliced(1, 1), rows: s.want.rows.map((r) => r.toSpliced(1, 1)) }
+}), m.total('總計', '1月', '2月', '3月', '4月', '5月', '6月')])
+add('簽核欄只有職稱', 'contracts', {}, [m.foot([], ['承辦人', null, '組長', null, '總經理'])])
+add('大寫金額與簽核', 'expenses', { 日期: 'roc' }, [m.total('總計', '金額'), m.foot(['合計新臺幣（大寫）', '貳萬柒仟元整'], ['經辦人', null, '主管', null, '會計'])])
+add('小計列寫著共幾項', 'stock', {}, [m.sections('倉別', { text: (g) => `倉別：${g}` }), m.custom((s) => { s.rows.push(['小計', null, '共 2 項', 285]); s.extras.push('小計', '共 2 項', '285') })])
+add('單價寫 元/月', 'contracts', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { s.rows[i + 1]![5] = `${r[5]}元/月` }); s.extras.push('元/月') })])
