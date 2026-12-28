@@ -78,7 +78,7 @@ const PAGE = /^[-–—\s]*(P\.?\s*\d+|第\s*\d+\s*頁.*|page\s*:?\s*\d+.*|\d+\s
 /** 合計列裡的「共 4 攤」「21 CTNS」。 */
 const COUNTED = /^共?\s*[\d,]+\s*[^\d\s]{1,6}$/
 /** 最後面的「早班人數」「最高分」：只有這個詞，其他都是數字。 */
-const SUMMARY = /(人數|人次|次數|時數|最高分?|最低分?|總\S{1,3}|及格率|出席率|平均\S{0,2})[:：]?$/
+const SUMMARY = /(^共幾\S?|^要付|^應付|^應收|人數|人次|次數|時數|最高分?|最低分?|總\S{1,3}|及格率|出席率|平均\S{0,2})[:：]?$/
 /** 「產線：A線」；08:40 是時間。 */
 const LABELLED = /^\s*([^：:]{1,12}?)\s*(?:(?<!\d)[：:]|[：:](?!\d\d))\s*(.+)$/
 /** 用符號畫的分隔線。 */
@@ -88,8 +88,8 @@ const DITTO = /^(〃|″|"|''|同上)$/
 const CARRIED = /^(過次頁|承前頁|轉次頁|接次頁|承上頁|接下頁|轉下頁|本頁小計|頁計|本頁計|本頁合計)$/
 const COUNT = /^(\S{0,4}(共|計)|應到|實到)\s*[\d,]+\s*\S{1,3}$/
 /** 「承辦人　組長　學務長」：只有職稱的簽核欄。 */
-const SIGNER = /^\S{0,6}(人|長|主管|主任|會計|出納|經理|幹事|秘書|簽章|簽名|核章|董事|監事|製圖|製表|審核|核准|覆核|複核|承辦|經辦|校對|會辦|批示)[:：]?$/
-const REMARK = /^((合計|總計|共計).*(大寫|新[臺台]幣)|註|備註|附註|說明|注意|※|＊|\*|製表|覆核|複核|核准|審核|主管|承辦|簽核|簽名|資料來源|單位[:：]|以上|以下空白|note|remark|source|prepared|approved)/i
+const SIGNER = /^\S{0,6}(人|長|主管|主任|會計|出納|經理|幹事|秘書|簽章|簽名|核章|董事|監事|製圖|製表|審核|核准|日期|覆核|複核|承辦|經辦|校對|會辦|批示)[:：]?$/
+const REMARK = /^(上一頁|下一頁|(合計|總計|共計).*(大寫|新[臺台]幣)|註|備註|附註|說明|注意|※|＊|\*|製表|覆核|複核|核准|審核|主管|承辦|簽核|簽名|資料來源|單位[:：]|以上|以下空白|note|remark|source|prepared|approved)/i
 
 /** 可以連在一起看的幾列。 */
 interface Part { from: number; to: number; left: number; right: number }
@@ -215,7 +215,9 @@ class Reader {
       const used = this.rows.flatMap((r, i) => (r[p.left] ? [i] : []))
       // 隔開的一整塊只有一句話。
       const remark = used.length === 1 && this.cells(used[0]!, p).filter(Boolean).every((v) => v.length > 6)
-      if (!unnamed(used) && !remark) if (p.right - p.left > 2 || this.columns[p.left]! - this.columns[q.right]! < 3 || used.length * 2 >= this.rows.length || used.at(-1)! - used[0]! >= used.length) break
+      // 「D＝白班」「E＝小夜」：旁邊的符號說明。
+      const legend = used.length < this.rows.length / 2 && used.every((r) => this.cells(r, p).filter(Boolean).every((v) => /[＝=]/.test(v) || v.length > 6)) && used.some((r) => this.cells(r, p).some((v) => /[＝=]/.test(v)))
+      if (!unnamed(used) && !remark && !legend) if (p.right - p.left > 2 || this.columns[p.left]! - this.columns[q.right]! < 3 || used.length * 2 >= this.rows.length || used.at(-1)! - used[0]! >= used.length) break
       beside.unshift({ ...p, from: used[0]!, to: used.at(-1)! })
       across.pop()
     }
@@ -370,7 +372,10 @@ class Reader {
 const CHINESE = new RegExp(`[${CJK}]`)
 
 /** 每一列從第二格起都是同一種內容，而且每一列不一樣：欄位名稱在最左邊。 */
-function sideways(lines: string[][]) {
+/** 常常拿來當欄位名稱的字。 */
+const FIELD = /(姓名|名稱|組長|隊長|組員|隊員|成員|題目|主題|科別|日期|時間|時段|地點|地址|教室|電話|手機|分機|單價|售價|金額|費用|租金|數量|人數|備註|負責人|聯絡人|老師|講師|店長)\s*\d*[:：]?$/
+
+function sideways(lines: string[][], folded = false) {
   if (lines.length < 4 || lines[0]!.length < 3 || lines.length > 60) return false
   const names = lines.map((l) => l[0]!)
   if (!names.every((n) => n && labelLike(n)) || new Set(names).size !== names.length) return false
@@ -381,6 +386,9 @@ function sideways(lines: string[][]) {
     const all = seen.size > 1 && [...seen].every((k) => k === 'text' || k === 'code' || k === 'mark') ? new Set<Shape>(['text']) : seen
     return values.length < 2 ? null : all.size === 1 ? [...all][0]! : 'mixed'
   }
+  // 內容全部是文字時，看左邊是不是「題目、組長、組員1、組員2」，上面是不是「第一組、第二組」。
+  const tops = lines[0]!.slice(1).filter(Boolean), bare = tops.map((v) => v.replace(/[\d一二三四五六七八九十]+/g, '#'))
+  if (tops.length > 2 && bare[0]!.includes('#') && new Set(bare).size === 1 && new Set(tops).size === tops.length && names.slice(1).filter((n) => FIELD.test(n)).length >= Math.max(3, (names.length - 1) * 0.6) && !tops.some((v) => FIELD.test(v))) return true
   // 直的看每一欄都是同一種內容，就是一般的表格。
   const down = lines[0]!.slice(1).map((_, c) => kindOf(lines.slice(1).map((l) => l[c + 1]!)))
   if (down.filter((k) => k === 'mixed').length * 2 <= down.length) return false
@@ -388,7 +396,7 @@ function sideways(lines: string[][]) {
   const known = kinds.filter((k) => k !== null)
   const mixed = known.filter((k) => k === 'mixed').length, typed = known.filter((k) => k !== 'text' && k !== 'mixed').length
   // 「上網量：3GB、12GB、不限」：偶爾有一項寫法不一樣。
-  return known.length >= 3 && (!mixed || mixed * 4 <= known.length && typed >= 3) && typed >= 2 && new Set(known.filter((k) => k !== 'mixed')).size >= 2
+  return known.length >= 3 && (!mixed || mixed * 4 <= known.length && typed >= 3) && typed >= (folded ? 1 : 2) && new Set(known.filter((k) => k !== 'mixed')).size >= 2
 }
 
 /** 顏色與刪除線不會帶進來；換了排法的表格也要說。 */
@@ -488,7 +496,7 @@ function unfold(reader: Reader, part: Part, top: number, bottom: number) {
   const width = part.right - part.left + 1
   for (let t = top; t <= bottom; t++) {
     const names = reader.names(part, t, bottom)
-    const copies = [6, 5, 4, 3, 2].find((k) => Number.isInteger(width / k) && width / k >= 2 && names.every((h, i) => h && compact(h) === compact(names[i % (width / k)]!)))
+    const copies = [6, 5, 4, 3, 2].find((k) => Number.isInteger(width / k) && width / k >= 2 && names.filter(Boolean).length >= Math.max(2 * k, width - k) && names.every((h, i) => compact(h) === compact(names[i % (width / k)]!)))
     if (!copies) continue
     const w = width / copies
     const starts = Array.from({ length: copies }, (_, k) => k * w)
@@ -515,11 +523,16 @@ function unfold(reader: Reader, part: Part, top: number, bottom: number) {
     // 下面又印了一次名稱，就是另一排；一排讀完再讀下一排。
     const bands = [bottom + 1]
     for (let r = bottom + 2; r <= to; r++) if (reader.sameNames(t, part, r, part)) bands.push(named ? r - 1 : r)
-    const add = (cells: string[], r: number, k: number) => { place.set(`${r},${k}`, rows.length); rows.push(cells); lines.push(rows.length) }
+    const add = (cells: string[], r: number, k: number, gap = 0) => { place.set(`${r},${k}`, rows.length); rows.push(cells); lines.push((lines.at(-1) ?? 0) + 1 + gap) }
     for (let r = t; r <= bottom; r++) add(reader.cells(r, part).slice(0, w), r, 0)
     for (const [n, from] of bands.entries()) for (const [k, s] of starts.entries()) {
       if (named && !n) { merges.push({ top: rows.length, left: 0, bottom: rows.length, right: w - 1, wide: w }); add([label[s]!, ...Array<string>(w - 1).fill('')], t - 1, k) }
-      for (let r = from; r < (bands[n + 1] ?? to + 1); r++) { const cells = reader.cells(r, part).slice(s, s + w); if (cells.some(Boolean)) add(cells, r, k) }
+      let last = -1
+      for (let r = from; r < (bands[n + 1] ?? to + 1); r++) {
+        const cells = reader.cells(r, part).slice(s, s + w)
+        // 每一份之間、原本就空著的地方，都留一列空白。
+        if (cells.some(Boolean)) { add(cells, r, k, !named && last < 0 && (n || k) || last >= 0 && reader.lines[r]! - reader.lines[last]! > 1 ? 1 : 0); last = r }
+      }
     }
     for (const m of reader.merges) {
       const k = Math.floor((m.left - part.left) / w)
@@ -541,7 +554,12 @@ function withoutPadding(grid: Grid): Grid {
   const wide = grid.rows[0]!.length
   const inner = Array.from({ length: wide }, () => 0)
   for (const m of grid.merges ?? []) if (m.right > m.left && m.right - m.left + 1 < wide * 0.6) for (let c = m.left + 1; c <= m.right; c++) inner[c] = inner[c]! + m.bottom - m.top + 1
-  const drop = inner.map((n) => n > 3 && n >= grid.rows.length * 0.6)
+  const dense = grid.rows.filter((r) => filledOf(r).length > 2).length
+  // 每一列都合併了兩欄，空著的那一欄沒有讀進來，看起來像隔了一欄。
+  const pad = Array.from({ length: wide }, (_, c) => { const list = (grid.merges ?? []).filter((m) => m.left <= c && m.right === c && m.wide > m.right - m.left + 1); return list.length > 2 && list.length >= dense * 0.7 ? Math.min(...list.map((m) => m.wide - (m.right - m.left + 1))) : 0 })
+  if (grid.columns && pad.some(Boolean)) grid = { ...grid, columns: grid.columns.map((at, c) => at - pad.slice(0, c).reduce((a, b) => a + b, 0)) }
+  const written = grid.rows.filter((r) => r.some(Boolean)).length
+  const drop = inner.map((n) => n > 2 && n >= dense * 0.7 && n >= written * 0.55)
   if (!drop.some(Boolean)) return grid
   const to: number[] = []
   let next = -1
@@ -559,6 +577,31 @@ function withoutPadding(grid: Grid): Grid {
   }
 }
 
+/** 自成一欄的頁碼，或隔了一欄、只寫一格的提示：不是欄位。 */
+function withoutStrays(grid: Grid, notes: Note[]): Grid {
+  const columns = grid.columns ?? grid.rows[0]!.map((_, i) => i)
+  if (columns.length < 4 || grid.rows.length < 4) return grid
+  const drop = columns.map((at, c) => {
+    const cells = grid.rows.flatMap((r) => (r[c] ? [clean(r[c]!)] : []))
+    if (!cells.length || cells.every((v) => PAGE.test(v))) return true
+    return cells.length === 1 && c < columns.length - 3 && columns[c + 1]! - at > 1 && (!c || at - columns[c - 1]! > 1)
+  })
+  if (!drop.some(Boolean) || drop.filter((d) => !d).length < 2) return grid
+  const cells = grid.rows.flatMap((r) => r.filter((v, c) => v && drop[c]))
+  if (cells.length) notes.push({ text: '寫在表格旁邊的字沒有放進資料', cells })
+  const to: number[] = []
+  let next = 0
+  for (const d of drop) to.push(d ? -1 : next++)
+  return {
+    ...grid, rows: grid.rows.map((r) => r.filter((_, c) => !drop[c])), columns: columns.filter((_, c) => !drop[c]),
+    merges: grid.merges?.flatMap((m) => {
+      const inside = to.slice(m.left, m.right + 1).filter((c) => c >= 0)
+      return inside.length ? [{ ...m, left: inside[0]!, right: inside.at(-1)! }] : []
+    }),
+    aside: grid.aside?.map((a) => (drop[a.column] ? { ...a, row: -1 } : { ...a, column: to[a.column]! })), hiddenColumns: grid.hiddenColumns?.flatMap((c) => (drop[c] ? [] : [to[c]!])),
+  }
+}
+
 /** 讀之前先處理：畫線的列、合併整張表高度的直書標題、整張表貼在同一欄。 */
 function prepare(grid: Grid): { grid: Grid; notes: Note[] } {
   const notes: Note[] = []
@@ -566,6 +609,7 @@ function prepare(grid: Grid): { grid: Grid; notes: Note[] } {
   // 一個字一行的直書。
   const upright = (v: string) => (/^\S(\s*\n\s*\S)+$/.test(v) && CHINESE.test(v) ? v.replace(/\s+/g, '') : v)
   grid = withoutPadding({ ...grid, rows: grid.rows.map((r) => r.map(upright)) })
+  grid = withoutStrays(grid, notes)
   let { rows } = grid
   const drawn = rows.filter((r) => r.some(Boolean) && r.every((c) => !c || RULE.test(c)) && r.some((c) => /[^\s]{3}|(\S\s){3}/.test(c)))
   if (drawn.length) {
@@ -584,7 +628,7 @@ function prepare(grid: Grid): { grid: Grid; notes: Note[] } {
     }
   }
   if (rows[0]!.length === 1 && rows.length > 2) {
-    for (const mark of ['\t', ',', '，', ';', '|']) {
+    for (const mark of ['\t', ',', '，', ';', '|', '｜', '／', '/', '、']) {
       const parts = rows.map((r) => r[0]!.split(mark))
       const counts = new Map<number, number>()
       for (const p of parts) if (p.length > 2) counts.set(p.length, (counts.get(p.length) ?? 0) + 1)
@@ -627,6 +671,8 @@ function flatten(reader: Reader): { grid: Grid; notes: Note[] } | null {
       if (lines[t + k - 1]! - lines[t]! !== k - 1 || !names.every((n) => n.some(Boolean) && n.every((v) => !v || labelLike(v)))) continue
       // 上下兩列要有寫在同一欄的不同名稱，才不是大類和細項；第一列是主要的一列。
       const titles = names.flatMap((n) => n.filter(Boolean))
+      // 第二列是英文翻譯或「(公斤)」這種單位。
+      if (names.slice(1).some((n) => n.every((v) => !v || /^[（(].*[)）]$/.test(v)) || names[0]!.some((v) => CHINESE.test(v)) && n.every((v) => !CHINESE.test(v)))) continue
       if (new Set(titles.map(compact)).size < titles.length || filledOf(names[0]!).length < Math.max(...names.map((n) => filledOf(n).length)) || !names.slice(1).every((n) => filledOf(n).some((c) => names[0]![c]))) continue
       const at = new Map(lines.map((l, i) => [l, i]))
       const start = lines[t + k]
@@ -743,13 +789,15 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     let indent = 0
     while (indent < width && Array.from({ length: part.to - part.from + 1 }, (_, k) => reader.cells(part.from + k, part)).every((cells) => !cells[indent] || filledOf(cells).length < 2)) indent++
     // 名稱有兩層：「會員｜人數」「會員｜新增」。
-    const side = reader.merges.filter((m) => m.top >= part.from && m.bottom <= part.to && m.left <= part.right && filledOf(reader.cells(m.top, part)).length > 1)
+    // 「北區」橫跨好幾家門市：每一家都是北區。
+    const across = reader.merges.filter((m) => m.top === m.bottom && m.right > m.left && m.left > part.left + indent && filledOf(reader.cells(m.top, part)).length > 2)
+    const side = reader.merges.filter((m) => !across.includes(m) && m.top >= part.from && m.bottom <= part.to && m.left <= part.right && filledOf(reader.cells(m.top, part)).length > 1)
     const double = (side.some((m) => m.right > m.left) || side.length > 1) && side.every((m) => m.left >= part.left + indent && m.right <= part.left + indent + 1)
     // 上面一列是日期或年月的，是一般的寬表，左邊合併的是組別。
     const dated = double && !side.some((m) => m.right > m.left) && reader.cells(at, part).slice(indent + 2).filter((v) => shapeOf(v) === 'date' || YEAR.test(v) || /\d\s*月|^\d+[/.]\d+/.test(v)).length > 1
     const nameAt = (r: number, c: number) => reader.rows[r]![c] || reader.rows[side.find((m) => m.top <= r && m.bottom >= r && m.left === c && m.right === c)?.top ?? r]![c]!
     let start = part.from
-    while (!double && start < top && filledOf(reader.cells(start, part)).length < width - indent) start++
+    while (!double && start < top && filledOf(reader.cells(start, part)).length < width - indent && !across.some((m) => m.top === start && reader.rows[start]![part.left + indent])) start++
     // 隔了一欄、只寫了幾格的，是寫在旁邊的話。
     let right = part.right
     for (let c = part.right; c > part.left + indent + 2; c--) {
@@ -763,14 +811,15 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     for (let r = start; r <= part.to; r++) {
       const raw = reader.cells(r, { ...part, right }), filled = filledOf(raw)
       if (right < part.right) rest.push(...reader.cells(r, { ...part, left: right + 1 }).filter(Boolean))
-      let cells = raw
+      let cells = raw.map((v, i) => v || (across.find((m) => m.top === r && m.left < part.left + i && m.right >= part.left + i) ? reader.rows[r]![across.find((m) => m.top === r && m.left < part.left + i && m.right >= part.left + i)!.left]! : ''))
       if (double && filled.length > 1) cells = cells.with(indent, [...new Set([nameAt(r, part.left + indent), nameAt(r, part.left + indent + 1)].filter(Boolean))].join(' ')).toSpliced(indent + 1, 1)
       const alone = filled.length === 1 && filled[0] === indent && lines.length > 1 && reader.lines[r]! - reader.lines[r - 1]! === 1 && labelLike(cells[indent]!) && !REMARK.test(cells[indent]!)
-      if (alone || filled.length > 1 && !(filled.length * 2 <= width + 1 && filled.every((i) => SIGNER.test(raw[i]!) || /[：:]$/.test(raw[i]!)))) lines.push({ cells: cells.slice(indent), from: cells.slice(indent).map((_, i) => ({ row: r, column: part.left + indent + i + (double && i ? 1 : 0) })) })
+      if (alone || filled.length > 1 && !(filled.length * 2 <= width + 1 && (filled.every((i) => SIGNER.test(raw[i]!) || /[：:](?!\d\d)/.test(raw[i]!)) || filled.length === 2 && width - indent > 4 && reader.lines[r]! - reader.lines[r - 1]! > 1 && TOTAL.test(compact(raw[filled[0]!]!))))) lines.push({ cells: cells.slice(indent), from: cells.slice(indent).map((_, i) => ({ row: r, column: part.left + indent + i + (double && i ? 1 : 0) })) })
       else rest.push(...raw.filter(Boolean))
     }
     // 太寬的折成上下好幾塊，欄位名稱在左邊重複出現。
     const again = lines.findIndex((l, i) => i > 2 && l.cells[0] === lines[0]!.cells[0])
+    const folded = again > 0
     if (again > 0 && lines.length % again === 0 && lines.every((l, i) => l.cells[0] === lines[i % again]!.cells[0])) {
       lines = lines.slice(0, again).map((l, i) => {
         const all = lines.filter((_, k) => k % again === i)
@@ -781,7 +830,7 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
       const used = lines[0]!.cells.map((_, c) => lines.some((l) => l.cells[c]))
       lines = lines.map((l) => ({ cells: l.cells.filter((_, c) => used[c]), from: l.from.filter((_, c) => used[c]) }))
     }
-    if ((!side.length || double && !dated) && sideways(lines.map((l) => l.cells))) {
+    if ((!side.length || double && !dated) && sideways(lines.map((l) => l.cells), folded)) {
       const aside = (grid.aside ?? []).map((a) => {
         const column = lines.findIndex((l) => l.from.some((f) => f.row === a.row && f.column === a.column))
         return column < 0 ? { ...a, row: -1 } : { ...a, column, row: lines[column]!.from.findIndex((f) => f.row === a.row && f.column === a.column) }
@@ -804,6 +853,7 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     }
   }
 
+  const stray: string[] = []
   // ---- 每一列是什麼 ----
   const nameRows = headed ? Array.from({ length: bottom - top + 1 }, (_, i) => reader.cells(top + i, part)) : []
   const same = (cells: string[]) => nameRows.some((n) => { const f = filledOf(cells); return f.length >= Math.min(2, width) && f.length >= filledOf(n).length * 0.6 && f.every((i) => compact(cells[i]!) === compact(n[i]!)) })
@@ -838,6 +888,16 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     const filled = filledOf(cells)
     if (!filled.length) continue
     body.push({ cells, at: r, type: headed && same(cells) ? 'repeat' : isTotal(cells, r) ? 'total' : filled.length === 1 && width > 2 && (filled[0] === 0 || fullMerge(r) || PAGE.test(cells[filled[0]!]!)) ? 'single' : 'data' })
+  }
+
+  // 「樓層：二樓」那一列的右邊又寫了別的字。
+  const led = (b: Body) => LABELLED.exec(b.cells[0]!)?.[1]
+  if (does('sections')) for (const [i, b] of body.entries()) {
+    const key = b.type === 'data' && filledOf(b.cells).length < 4 && filledOf(b.cells).length * 2 <= width + 1 ? led(b) : undefined
+    if (!key || !body.some((o) => o !== b && led(o) === key && o.cells[0] !== b.cells[0]) && body[i + 1]?.type !== 'repeat') continue
+    stray.push(...b.cells.slice(1).filter(Boolean))
+    b.cells = b.cells.map((v, c) => (c ? '' : v))
+    b.type = 'single'
   }
 
   // 週末只有日期、其他都空著，還是一筆資料。
@@ -892,14 +952,43 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
       && typed.every((i) => !isNothing(b.cells[i]!) && shapeOf(b.cells[i]!) !== shapes[i])
   }
   for (const [i, b] of body.entries()) if (b.type === 'data' && isTax(b, i)) b.type = 'total'
+  // 一段的最後面，該填的格子大多空著、只有一個詞和數字：「本期應收｜133」「成本率｜0.35」「共幾個｜10｜8」。
+  const kept = body.filter((b) => b.type === 'data')
+  /** 別筆也只寫了同樣幾格。 */
+  const alike = (b: Body) => kept.some((o) => o !== b && filledOf(o.cells).join() === filledOf(b.cells).join())
+  const usually = Array.from({ length: width }, (_, i) => i).filter((i) => kept.filter((b) => b.cells[i]).length >= kept.length * 0.6)
+  // 後面的說明可能和資料一樣多，第一欄是什麼只看前半。
+  const front = kept.slice(0, Math.max(3, Math.ceil(kept.length / 2))).flatMap((b) => (b.cells[0] ? [shapeOf(b.cells[0])] : []))
+  const key = front.length > 1 && new Set(front).size === 1 ? front[0]! : shapes[0]!
+  const outOfPlace = (b: Body) => {
+    if (usually.length < 3 || kept.length < 4 || b.cells[0] && key !== 'text' && shapeOf(b.cells[0]) === key) return false
+    if (reader.merges.some((m) => m.left <= part.left && m.right >= part.left && m.top === b.at && m.bottom > b.at)) return false
+    const filled = filledOf(b.cells), words = filled.filter((i) => !readNumber(b.cells[i]!) && !isNothing(b.cells[i]!)), numbers = filled.filter((i) => readNumber(b.cells[i]!))
+    const strange = !!b.cells[0] && key !== 'text' && !readNumber(b.cells[0])
+    if (!numbers.length || !words.length) return false
+    if (strange && filled.length > 2 && filled.filter((i) => shapes[i] !== 'text' && shapeOf(b.cells[i]!) !== shapes[i] || shapes[i] === 'text' && i && readNumber(b.cells[i]!)).length > 1) return true
+    if (words.length === 1 && filled.filter((i) => usually.includes(i)).length <= usually.length * (strange ? 0.67 : 0.45)) return true
+    // 左邊寫說明，右邊寫小計、稅額、總計。
+    if (key !== 'text' && words.some((i) => i && (TOTAL.test(compact(b.cells[i]!)) || /稅|折扣|運費/.test(b.cells[i]!))) && filled.length <= width * 0.6) return true
+    return words.length === 1 && filled[0] === words[0] && numbers.length > 1 && numbers.every((i) => shapes[i] !== 'number')
+  }
+  for (let i = body.length - 1; i > 1; i--) {
+    const b = body[i]!, next = body[i + 1]
+    if (b.type === 'data' && (!next || next.type !== 'data' || gapBefore(i + 1) || body[i - 1]!.type === 'total') && outOfPlace(b)) b.type = 'total'
+  }
+  // 「成本小計」下面緊接著同樣寫法的「成本率」。
+  for (const [i, b] of body.entries()) if (b.type === 'data' && body[i - 1]?.type === 'total' && !b.cells[0] && filledOf(b.cells).length < 4 && filledOf(b.cells).length * 2 <= width && filledOf(b.cells).join() === filledOf(body[i - 1]!.cells).join() && /[率計額數比]$/.test(b.cells.find(Boolean)!)) b.type = 'total'
+  // 只印了序號、等人填的空白列。
+  const blank = (b?: Body & { type: string }) => b?.type === 'data' && filledOf(b.cells).length === 1 && /^\d+$/.test(b.cells[0]!)
   let end = body.length
   for (let i = body.length - 1; i >= 0; i--) {
     const b = body[i]!
+    if (blank(b) && width > 3 && (blank(body[i - 1]) || blank(body[i + 1])) && does('foot')) { end = i; foot.push(i); continue }
     if (b.type === 'data' && (isSummary(b) || isCounts(b) || isBalance(b))) b.type = 'total'
     if (b.type === 'total' || b.type === 'repeat') continue
     const text = b.cells[filledOf(b.cells)[0]!]!
     const apart = body.slice(0, i + 1).some((_, k) => k > 0 && k <= i && gapBefore(k) && body.slice(k, i + 1).every((x) => filledOf(x.cells).length <= Math.max(1, width / 3)))
-    if (width > 1 && (remark(b) || b.type === 'data' && misfit(b) || b.type === 'single' && (apart || PAGE.test(text) || filledOf(b.cells)[0] === 0 && odd(b.cells[0]!) && !firsts.includes(text) || text.length > 20 || /[。，；]/.test(text)))) { end = i; if (does('foot')) foot.push(i) } else break
+    if (width > 1 && (remark(b) || b.type === 'data' && gapBefore(i) && filledOf(b.cells).length < 3 && usually.length > 2 && !alike(b) && (b.cells[0] && shapes[0] !== 'text' && shapeOf(b.cells[0]) !== shapes[0] || filledOf(b.cells).filter((c) => usually.includes(c)).length * 3 <= usually.length) || b.type === 'data' && misfit(b) || b.type === 'single' && (apart || PAGE.test(text) || filledOf(b.cells)[0] === 0 && odd(b.cells[0]!) && !firsts.includes(text) || text.length > 20 || /[。，；]/.test(text)))) { end = i; if (does('foot')) foot.push(i) } else break
   }
   // 沒有寫「合計」，但數字剛好是上面的總和。
   const lastData = body.findLastIndex((b, i) => i < end && b.type === 'data')
@@ -939,7 +1028,7 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   const first = titleLast !== undefined && single(titleLast) && singles.length > 0 && singles.every(isRepeat) ? titleLast : undefined
   // 每一頁都印一次的標題，不是組名。
   const titles = [...first !== undefined ? [first] : above].flatMap((r) => reader.cells(r, part).filter(Boolean))
-  const printed = singles.length > 0 && new Set(singles.map((i) => body[i]!.cells.find(Boolean))).size === 1 && (singles.length > 1 || titles.includes(body[singles[0]!]!.cells.find(Boolean)!))
+  const printed = singles.length > 1 && singles.every((i) => titles.includes(body[i]!.cells.find(Boolean)!)) || singles.length > 0 && new Set(singles.map((i) => body[i]!.cells.find(Boolean))).size === 1 && (singles.length > 1 || titles.includes(body[singles[0]!]!.cells.find(Boolean)!))
   if (printed && does('foot')) foot.push(...singles)
   // 「廠區：北廠」底下還有「產線：A線」：每一種組名各放一欄。
   const keys: string[] = []
@@ -951,6 +1040,8 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     if (known.size > 1) keys.push(...new Set([...leading.map((r) => keyOf(reader.cells(r, part).find(Boolean)!)!), ...known]))
   }
   const many = keys.length > 1
+  // 最後面、底下沒有資料的一句話。
+  while (does('foot') && singles.length > 1 && !leads(singles.at(-1)!) && singles.slice(0, -1).every((i) => leads(i) && (keyOf(body[i]!.cells.find(Boolean)!) || fullMerge(body[i]!.at))) && body.slice(singles.at(-1)! + 1).every((_, k) => foot.includes(singles.at(-1)! + 1 + k))) foot.push(singles.pop()!)
   const sections = !printed && does('sections') && singles.length > 0 && singles.every(leads)
     && !(singles.length === 1 && singles[0]! > 0 && first === undefined)
     && (many || first !== undefined || singles[0] === 0 && (singles.length > 1 || fullMerge(body[0]!.at)) || singles.every((i) => fullMerge(body[i]!.at)))
@@ -1000,6 +1091,8 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
     for (const k of keys.slice(keys.indexOf(key!) + 1)) current.delete(k)
   }
   if (many && sections) for (const r of leading) enter(reader.cells(r, part).find(Boolean)!)
+  // 「部門」那一欄只在自己的一列寫了部門：就是這一欄的內容。
+  const own = sections && !many && header[0] && !singles.some((i) => !body[i]!.cells[0]) && body.every((b, i) => b.type !== 'data' || foot.includes(i) || !b.cells[0])
   let group = first !== undefined && sections ? reader.cells(first, part).find(Boolean)! : ''
   const groups: string[] = group ? [group] : []
   let out: Body[] = []
@@ -1011,10 +1104,10 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
       if (many) enter(text)
       const above = body[i - 1]?.type === 'single' && !foot.includes(i - 1) ? body[i - 1]!.cells.find(Boolean)! : ''
       group = above && !(keyOf(above) && keyOf(above) === keyOf(text)) ? `${group} ${text}` : text
-      groups.push(text)
+      if (!own) groups.push(text)
       continue
     }
-    out.push({ ...b, group, under: keys.map((k) => current.get(k)) })
+    out.push({ ...b, cells: own ? b.cells.with(0, group) : b.cells, group, under: keys.map((k) => current.get(k)) })
   }
 
   const span = width
@@ -1038,7 +1131,7 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
       const room = usual.filter((u, k) => u && k > i).length
       // 前兩欄空在同樣的幾列，後面都有內容：同一張單的下一項。
       const paired = blank === out.map((b) => (b.cells[i + 1] ? 1 : 0)).join('') && i + 2 < span
-      const omitted = values[0] && (blanks >= out.length * 0.25 || paired || blank === before) && given.length >= 2 && (new Set(given).size === given.length || blank === before) && room > 0
+      const omitted = values[0] && (blanks >= out.length * 0.25 || out.every((b, k) => values[k] || b.cells.some((v) => DITTO.test(v))) || paired || blank === before) && given.length >= 2 && (new Set(given.filter((v, k) => v !== given[k - 1])).size === new Set(given).size || blank === before) && room > 0
         && !/備註|說明|note|remark/i.test(header[i]!) && others.reduce((a, b) => a + b, 0) >= out.length * room * 0.7
         && (guessKind(given) === 'text' || CODE_NAME.test(header[i]!) || guessKind(given, header[i]) === 'date' || blank === before)
       if (!omitted) break
@@ -1072,6 +1165,7 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   // ---- 說出沒有放進來的 ----
   const aboveCells = above.flatMap((r) => reader.cells(r, part).filter(Boolean))
   if (aboveCells.length) notes.push({ text: '表格上面的文字沒有放進資料', cells: aboveCells })
+  if (stray.length) notes.push({ text: '寫在組名旁邊的字沒有放進資料', cells: stray })
   if (repeats && does('repeats')) notes.push({ text: `中間重複出現的欄位名稱有 ${repeats.toLocaleString()} 列，已經略過。`, guess: 'repeats', undo: '當成資料' })
   if (totals.length && does('totals')) notes.push({ text: `小計或合計有 ${totals.length.toLocaleString()} 列，沒有放進資料，tabloom 可以隨時加總`, cells: totals.flatMap((b) => b.cells.filter(Boolean)), guess: 'totals', undo: '當成資料' })
   if (foot.length) notes.push({ text: '表格下面或中間的說明文字沒有放進資料', cells: foot.toReversed().flatMap((i) => body[i]!.cells.filter(Boolean)), guess: 'foot', undo: '當成資料' })
@@ -1113,7 +1207,9 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   if (orphans.length) notes.push({ text: '寫在資料以外的附註或連結沒有放進來', cells: orphans.map((a) => a.text) })
   const colored = dataAside.filter((a) => a.kind === 'color')
   // 整張表隔行上色是為了好讀，沒有意思。
-  if (colored.length && colored.length * 5 < rows.length * span * 2) notes.push({ text: `有 ${colored.length.toLocaleString()} 格塗了顏色，顏色不會帶進來。顏色有意思的話，建議加一欄寫下來`, cells: [...new Set(colored.map((a) => a.text).filter(Boolean))] })
+  const paintedRows = [...new Set(colored.map((a) => rowOf.get(a.row)!))]
+  const striped = rows.length > 3 && colored.length >= paintedRows.length * span * 0.5 && paintedRows.length >= Math.floor(rows.length / 2) && paintedRows.every((x, i) => !i || x - paintedRows[i - 1]! === 2)
+  if (colored.length && !striped && colored.length < rows.length * span * 0.7) notes.push({ text: `有 ${colored.length.toLocaleString()} 格塗了顏色，顏色不會帶進來。顏色有意思的話，建議加一欄寫下來`, cells: [...new Set(colored.map((a) => a.text).filter(Boolean))] })
   const struck = dataAside.filter((a) => a.kind === 'strike')
   if (struck.length) notes.push({ text: `有 ${struck.length.toLocaleString()} 格畫了刪除線（劃掉），仍然當成一般的內容放進來`, cells: [...new Set(struck.map((a) => a.text))] })
   if (grid.images) notes.push({ text: `工作表裡有 ${grid.images.toLocaleString()} 個圖片或圖表，不會帶進來。` })
