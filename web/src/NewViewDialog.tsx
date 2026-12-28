@@ -18,9 +18,11 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
   // 名稱已經被別種欄位用掉時換一個，例如匯入後「日期」還是文字。
   let starterName = layout.starter.name
   for (let n = 2; table.fields.some((f) => f.name === starterName); n++) starterName = `${layout.starter.name} ${n}`
+  // 新的畫面多半要看全部；默默沿用篩選會以為資料不見了。
+  const [filtered, setFiltered] = useState(false)
   const { error, busy, run } = useAction(async () => {
     const field = by === NEW ? (await api.addField(table.name, { ...layout.starter, name: starterName })).name : by
-    await onCreated((await api.createView(table.name, kind, name, { ...config, by: field })).id)
+    await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!filtered && { filters: [] }), by: field })).id)
   }, onClose)
   const { starter } = layout
 
@@ -39,6 +41,9 @@ export function NewViewDialog({ table, kind, config, onClose, onCreated }: {
             </select>
           </label>
         ) : <p className="error">這張表沒有可以使用的欄位，請有權限的人先新增。</p>}
+        {config.filters.length > 0 && (
+          <label className="toggle"><input type="checkbox" checked={filtered} onChange={(e) => setFiltered(e.target.checked)} />只放符合目前篩選的資料（{[...new Set(config.filters.map((f) => f.field))].join('、')}）</label>
+        )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

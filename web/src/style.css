@@ -114,6 +114,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .grid th.add button { justify-content: center; color: var(--muted); }
 .grid td { position: relative; padding: 0 10px; cursor: default; }
 .grid td > .ellipsis { display: block; }
+/* 拖曳選取格子時，不要連文字一起反白。 */
+.grid td:not(.editing) { user-select: none; }
 .grid td.add { border-right: 0; }
 .grid td.readonly { color: var(--muted); }
 .grid td[data-kind=number] { text-align: right; font-variant-numeric: tabular-nums; }
@@ -130,7 +132,10 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .rownum button:hover { color: var(--accent); }
 .grid td.in-range, .grid tr.checked td { background: var(--accent-soft); }
 .grid .new-row td { background: none; }
-.grid .new-row .hint { white-space: nowrap; }
+/* 提示比第一欄長，讓它蓋過右邊的空格，不要把欄位撐寬。 */
+.grid .new-row .hint { position: absolute; top: 50%; translate: 0 -50%; white-space: nowrap; pointer-events: none; }
+:where(.grid .new-row td:has(.new-hint)) { position: relative; }
+.grid .new-row td:has(.new-hint) { z-index: 3; }
 .arrow { position: absolute; right: 0; top: 0; bottom: 0; display: grid; place-items: center; width: 26px; color: var(--accent); cursor: pointer; }
 .link-input > .arrow { pointer-events: none; }
 .link-input > input { padding-right: 26px !important; }
@@ -327,12 +332,12 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .total .calc { visibility: hidden; }
 .total[data-kind=number] .calc, .total:hover .calc { visibility: visible; }
 .grid { scroll-padding: 36px 0 37px 96px; }
-/* 往右捲時留住第一欄，才知道每一列是誰。窄螢幕放不下，就不固定。 */
+/* 往右捲時留住第一欄（與姓名），才知道每一列是誰。窄螢幕放不下，就不固定。 */
 @media (min-width: 800px) {
   .grid { scroll-padding-left: calc(96px + var(--first)); }
-  .grid tr > :nth-child(2) { position: sticky; left: 96px; z-index: 2; }
-  .grid tbody tr:not(.group, .checked, :hover) > :nth-child(2):not(.in-range) { background: var(--bg); }
-  .grid :is(thead, tfoot) tr > :nth-child(2) { z-index: 4; }
+  .grid tr > .frozen { position: sticky; left: var(--left); z-index: 2; }
+  .grid tbody tr:not(.group, .checked, :hover) > .frozen:not(.in-range) { background: var(--bg); }
+  .grid :is(thead, tfoot) tr > .frozen { z-index: 4; }
 }
 .open-link { margin-right: 6px; text-decoration: none; font-weight: 600; }
 .chips { display: flex; gap: 4px; overflow: hidden; }
@@ -388,6 +393,21 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .card-group .group-label { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 0; border: 0; background: none; text-align: left; font-weight: 600; }
 .card-totals { margin: 4px 0 0; color: var(--muted); }
 .cards > .link { margin-top: 12px; }
+
+.panel-tools { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+/* 列印：只印標題與表格。 */
+.print-sheet { display: none; }
+@media print {
+  body:has(.print-sheet) > :not(.print-sheet) { display: none; }
+  html:has(.print-sheet), body:has(.print-sheet) { height: auto; overflow: visible; background: #fff; color: #000; }
+  .print-sheet { display: block; font-size: 11pt; }
+  .print-sheet h1 { margin: 0 0 2mm; font-size: 16pt; }
+  .print-sheet p { margin: 0 0 3mm; font-size: 9pt; }
+  .print-sheet table { width: 100%; border-collapse: collapse; }
+  .print-sheet :is(th, td) { padding: 1.5mm 2mm; border: 0.2mm solid #888; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  .print-sheet [data-kind=number] { text-align: right; }
+  .print-sheet tr { break-inside: avoid; }
+}
 
 /* 建立新表時選誰看得到。 */
 .audience { display: grid; justify-items: start; gap: 6px; min-width: 0; }

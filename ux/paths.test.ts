@@ -123,7 +123,6 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
     await p.click('＋ 看板、日曆、表單'); await p.click(p.page.locator('.layouts').getByText('日曆', { exact: true }))
     await p.click('建立日曆')
-    await p.click('看下一筆 2027/01/31')
     await p.drag(p.page.getByRole('button', { name: '門市庫存盤點' }), p.page.getByRole('listitem', { name: '2027/01/20' }))
     await p.page.getByText('已把「門市庫存盤點」改到 2027/01/20').waitFor()
   },
@@ -294,6 +293,74 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-hide.png` })
     await p.click('儲存')
     await p.page.getByText('看不到「薪資」').waitFor()
+  },
+  async 整批換部門(p) {
+    await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
+    await p.fill('搜尋這張表', '資訊')
+    await p.page.getByText('共 20 筆').waitFor()
+    await p.click(p.page.getByLabel('全選這一頁'))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-bulk0.png` })
+    await p.click('改成一樣的內容')
+    await p.click(p.page.locator('dialog .field-choices').getByText('部門'))
+    await p.type('資訊部')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-bulk.png` })
+    await p.click('改 20 筆')
+    await p.page.getByText('已改好 20 筆').waitFor()
+  },
+  async 一人離職一人報到(p) {
+    await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
+    await p.click(p.page.getByLabel('打開「黃淑芬」'))
+    await p.click('刪除這筆')
+    await p.page.getByText('共 59 筆').waitFor()
+    await p.click(p.cell(59, 0))
+    for (const [i, text] of ['7001', '趙子涵', '業務部', '2999'].entries()) { await p.type(text); await p.press('Tab'); if (i === 0) await p.page.waitForTimeout(100) }
+    await p.press('Tab')
+    await p.type('2026/12/28'); await p.press('Enter')
+  },
+  async 手機改分機(p) {
+    await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
+    await p.fill('搜尋這張表', '張雅婷')
+    await p.page.getByText('共 1 筆').waitFor()
+    await p.click(p.page.locator('.card'))
+    await p.page.locator('.panel').getByLabel('分機').fill('3355'); p.steps += 2
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-link-phone.png` })
+    await p.click('儲存')
+    await p.page.getByText('已儲存').waitFor()
+  },
+  async 最近到職(p) {
+    await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
+    await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('到職日'))
+    await p.type('2026/10/1')
+    await p.page.getByText('共 3 筆').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-since.png` })
+    p.answer = await p.page.locator('.grid tbody').innerText()
+  },
+  async 誰漏填手機(p) {
+    await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
+    await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('手機')); await p.choose('條件', '是空白')
+    await p.page.getByText('共 3 筆').waitFor()
+    p.answer = await p.page.locator('.grid tbody').innerText()
+  },
+  async 印出來貼牆上(p) {
+    await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
+    await p.fill('搜尋這張表', '品保')
+    await p.page.getByText(/共 (9|10|11) 筆/).waitFor()
+    await p.click('隱藏欄位'); await p.click(p.page.locator('.popover').getByText('手機'))
+    await p.click('列印')
+    await p.page.locator('html[data-print]').waitFor()
+    await p.print()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-print.png` })
+    expect(p.printed[0]).toContain('分機')
+    expect(p.printed[0]).not.toContain('下載')
+  },
+  async 傳一筆給同事(p) {
+    await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
+    await p.fill('搜尋這張表', '李家豪')
+    await p.page.getByText('共 1 筆').waitFor()
+    await p.click(p.page.getByLabel('打開「李家豪」'))
+    await p.click('複製這一筆的連結')
+    await p.page.getByText('已複製').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-link.png` })
   },
   async 名冊先不給看(p) {
     await p.click('＋ 貼上資料'); await p.press('Control+v')
@@ -573,6 +640,40 @@ test('手機上的卡片能修改、新增、分組與多加欄位', { timeout: 
   } catch (e) {
     await page.screenshot({ path: '/tmp/tabloom-ux-cards.png' })
     throw e
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('像 Excel 一樣的快捷鍵：往下填滿、選到底、改數字時整個換掉', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    const cell = (r: number, c: number) => page.locator(`[data-cell="${r}-${c}"]`)
+    await page.locator('th[data-field="預算"]').waitFor()
+    const column = (await page.locator('thead th[data-field]').allInnerTexts()).findIndex((t) => t.includes('預算'))
+    await cell(0, column).dblclick()
+    await page.keyboard.type('12')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => cell(0, column).innerText()).toBe('12')
+    await cell(0, column).click()
+    await page.keyboard.press('Control+Shift+ArrowDown')
+    await page.keyboard.press('Control+d')
+    await page.getByText('修改了 5 筆').waitFor()
+    await expect.poll(() => cell(5, column).innerText()).toBe('12')
+    // 直接打字會從第一個字開始換掉。
+    await cell(1, column).click()
+    await page.keyboard.type('345')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => cell(1, column).innerText()).toBe('345')
+    await page.keyboard.press('Control+z')
+    // 空白的那一列不受影響。
+    expect(await page.getByText('共 6 筆').count()).toBe(1)
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => cell(5, column).innerText()).not.toBe('12')
   } finally {
     await page.context().close()
     await world.close()

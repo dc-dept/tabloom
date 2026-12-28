@@ -56,6 +56,8 @@ export async function newWorld({ port = 0, oidc }: { port?: number } & Pick<AppO
     await context.addCookies([{ name: 'tabloom_session', value: session, url: origin }])
     // 示範資料的日期是固定的，所以「今天」也固定，結果才不會隨執行的日子改變。
     await context.clock.setFixedTime('2026-12-28T10:00:00+08:00')
+    // 測試用的瀏覽器沒有列印視窗，記下來由試用者或測試處理。
+    await context.addInitScript(() => { window.print = () => { document.documentElement.dataset.print = '1' } })
     const page = await context.newPage()
     await page.goto(origin)
     await page.locator('.grid, .cards').waitFor()

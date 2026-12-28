@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { parseCsv, toTsv } from '../../shared/csv.ts'
+import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
 import { copyText, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, totalLabel, totalText } from './format.ts'
 import { Chip, Found, isComposing, OpenLink } from './ui.tsx'
@@ -83,7 +83,15 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
     const was = known.current
     known.current = { table: table.name, names: fields.map((f) => f.name) }
     const added = was.table === table.name && fields.length > was.names.length ? fields.filter((f) => !was.names.includes(f.name)).at(-1) : undefined
-    if (added) grid.current?.querySelector(`th[data-field="${CSS.escape(added.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const head = added && grid.current?.querySelector<HTMLElement>(`th[data-field="${CSS.escape(added.name)}"]`)
+    if (!head) return
+    head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    // 對齊欄位的邊緣，免得有一欄被固定的欄位蓋住一半，看起來像不見了。
+    const edge = grid.current!.querySelector('thead .frozen-last')?.getBoundingClientRect().right
+    const cut = edge && [...grid.current!.querySelectorAll('thead th[data-field]:not(.frozen)')].map((h) => h.getBoundingClientRect()).find((b) => b.left < edge - 1 && b.right > edge + 1)
+    if (cut) grid.current!.scrollLeft += cut.right - edge
+    head.setAttribute('data-pointed', '')
+    setTimeout(() => head.removeAttribute('data-pointed'), 4000)
   }, [table.name, fields])
   // 空的表格直接把游標放好，可以馬上打字。
   useEffect(() => { if (!rows.length && canAppend && document.activeElement === document.body) grid.current?.focus() }, [])
@@ -128,11 +136,21 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
       select(clamp({ r: pos.r + dr, c: pos.c + dc }), e.shiftKey && e.key !== 'Tab')
     }
     const field = fields[pos.c]!
+    // 和 Excel 一樣，按著 Ctrl 直接到最邊緣；最下面那一列空白的不算。
+    const far = e.ctrlKey || e.metaKey
     switch (e.key) {
-      case 'ArrowUp': return move(-1, 0)
-      case 'ArrowDown': return move(1, 0)
-      case 'ArrowLeft': return move(0, -1)
-      case 'ArrowRight': return move(0, 1)
+      case 'ArrowUp': return move(far ? -pos.r : -1, 0)
+      case 'ArrowDown': return move(far ? Math.max(0, rows.length - 1 - pos.r) : 1, 0)
+      case 'ArrowLeft': return move(0, far ? -pos.c : -1)
+      case 'ArrowRight': return move(0, far ? last.c - pos.c : 1)
+      // 往下填滿：選取範圍的第一列，填到下面每一列。
+      case 'd': if (far) {
+        e.preventDefault()
+        const { r1, r2, c1, c2 } = range!
+        const bottom = Math.min(r2, rows.length - 1)
+        if (canEdit && bottom > r1) onPaste(r1 + 1, c1, Array.from({ length: bottom - r1 }, () => fields.slice(c1, c2 + 1).map((f) => copyText(f, rows[r1]!))))
+        return
+      } else break
       // 到了邊界就讓 Tab 離開表格，鍵盤使用者才不會被困住。
       case 'Tab': {
         const next = pos.c + (e.shiftKey ? -1 : 1)
@@ -197,7 +215,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
     }
   })
 
-  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0))
+  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && CODE_NAME.test(f.name) ? 130 : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0))
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
@@ -246,10 +264,10 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
   }
 
   /** 合計的格子；整格都能點開選單。 */
-  const totalCells = (totals: Totals | undefined, from = 0) => fields.slice(from).map((f) => {
+  const totalCells = (totals: Totals | undefined, from = 0) => fields.slice(from).map((f, i) => {
     const total = arrangement.totals?.[f.name]
     return (
-      <td key={f.name} data-kind={f.kind} className="total">
+      <td key={f.name} data-kind={f.kind} className={`total ${frozen(from + i)}`} style={place(from + i)}>
         {total ? <><span className="hint">{totalLabel(total, f.kind)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
         <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
           const { [f.name]: _, ...rest } = arrangement.totals ?? {}
@@ -261,6 +279,10 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
       </td>
     )
   })
+  /** 往右捲時留住第一欄；工號後面才是姓名的話，連姓名一起留住。 */
+  const frozenTo = fields[1]?.name === table.labelField ? 1 : 0
+  const frozen = (c: number) => (c <= frozenTo ? `frozen${c === frozenTo ? ' frozen-last' : ''}` : '')
+  const place = (c: number) => (c <= frozenTo ? { '--left': `${fields.slice(0, c).reduce((n, f) => n + widthOf(f), 96)}px` } as React.CSSProperties : undefined)
   const groupHead = ({ path, label, open, count, totals }: Group) => {
     const depth = path.length - 1
     const field = groupBy[depth]
@@ -277,7 +299,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
           <button aria-label={`在「${text}」新增`} title="在這一組新增一筆"
             onClick={() => onAdd(Object.fromEntries(path.map((k, i) => [groupBy[i]!.name, groupBy[i]!.kind === 'checkbox' ? k === 'true' : k])), labels)}>＋</button>
         )}</td>
-        <td>
+        <td className={frozen(0)} style={place(0)}>
           <button className="group-label" aria-expanded={open} title={open ? '收合' : '展開，看這一組的資料'} onClick={() => onToggleGroup(path)}>
             <span className="fold" aria-hidden>{open ? '▾' : '▸'}</span>
             {key !== null && (field.kind === 'select' || field.kind === 'person') ? <Chip field={field} value={key} /> : <span className={key === null ? 'hint' : 'ellipsis'}>{text}</span>}
@@ -326,7 +348,8 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
         const editable = !f.readonly && (row ? canEdit : canAppend)
         return (
           <td key={f.name} data-cell={`${r}-${c}`} data-kind={f.kind} role="gridcell" aria-selected={inRange(r, c)}
-            className={`${selected ? 'selected' : ''} ${inRange(r, c) && !selected ? 'in-range' : ''} ${editing ? 'editing' : ''} ${f.readonly ? 'readonly' : ''}`}
+            className={`${selected ? 'selected' : ''} ${inRange(r, c) && !selected ? 'in-range' : ''} ${editing ? 'editing' : ''} ${f.readonly ? 'readonly' : ''} ${frozen(c)}`}
+            style={place(c)}
             onPointerDown={(e) => {
               if (editing || e.button !== 0) return
               dragging.current = true
@@ -360,7 +383,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
               </div>
             ) : (
               <>
-                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} /> : c === 0 && <span className="hint">＋ 在這裡打字，新增一筆</span>}
+                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
                 {selected && editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}
@@ -373,7 +396,7 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
 
   return (
     <div className={`grid ${canEdit ? '' : 'lookup'}`} ref={grid} tabIndex={0} role="grid" aria-label={table.name} aria-rowcount={rows.length}
-      style={{ '--first': `${fields[0] ? widthOf(fields[0]) : 0}px` } as React.CSSProperties} onKeyDown={onGridKey}
+      style={{ '--first': `${fields.slice(0, frozenTo + 1).reduce((n, f) => n + widthOf(f), 0)}px` } as React.CSSProperties} onKeyDown={onGridKey}
       onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
       <table>
         <colgroup>
@@ -389,8 +412,8 @@ export function Grid({ table, fields, page, terms, groupBy, due, onToggleGroup, 
               )}
             </th>
             {fields.map((f, c) => (
-              <th key={f.name} data-field={f.name} onPointerDown={(e) => startMove(e, c)}
-                className={moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}>
+              <th key={f.name} data-field={f.name} onPointerDown={(e) => startMove(e, c)} style={place(c)}
+                className={`${frozen(c)} ${moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}`}>
                 <button aria-disabled={!table.can.alter} title={`${fieldText(f)}。${table.can.alter ? '點一下可以改名稱或類型，' : ''}拖曳可以移動`}
                   onClick={() => { if (table.can.alter && !moved.current) onEditField(f); moved.current = false }}
                   onKeyDown={(e) => {

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 
-interface Place { db: string; table: string; view: string }
+interface Place { db: string; table: string; view: string; /** 直接打開的那一筆。 */ row?: string }
 
 /** 網址記住目前的資料庫、表格與檢視，重新整理或分享連結時會回到同一處。 */
 function read(): Place {
   try {
-    const [db = '', table = '', view = ''] = location.hash.slice(1).split('/').map(decodeURIComponent)
-    return { db, table, view }
+    const [path = '', row] = location.hash.slice(1).split('?row=')
+    const [db = '', table = '', view = ''] = path.split('/').map(decodeURIComponent)
+    return { db, table, view, ...(row !== undefined && { row: decodeURIComponent(row) }) }
   } catch {
     return { db: '', table: '', view: '' }
   }
@@ -15,6 +16,10 @@ function read(): Place {
 export const go = (...parts: (string | undefined)[]) => {
   location.hash = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
 }
+
+/** 傳給同事的連結，打開就是那一筆。 */
+export const linkTo = (db: string, table: string, row: string) =>
+  `${location.origin}${location.pathname}#${[db, table].map(encodeURIComponent).join('/')}?row=${encodeURIComponent(row)}`
 
 const lastKey = (db: string, table: string) => `tabloom:view:${JSON.stringify([db, table])}`
 /** 每張表記住上次看的檢視，從側欄回來時停在同一個地方。 */

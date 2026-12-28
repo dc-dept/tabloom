@@ -16,6 +16,8 @@ interface Props {
   onSearch: (search: string) => void
   history: History
   onDownload: () => void
+  /** 看板與日曆不能列印。 */
+  onPrint: (() => void) | null
   /** 只能看的人不能設定大家共用的提醒。 */
   onRemind: (() => void) | null
   /** 只能看的人沒有東西可以復原。 */
@@ -23,7 +25,7 @@ interface Props {
   onStep: (step: () => Promise<ChangeResult | null>) => void
 }
 
-export function Toolbar({ fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, onRemind, editable }: Props) {
+export function Toolbar({ fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, onPrint, onRemind, editable }: Props) {
   const [open, setOpen] = useState<'filter' | 'sort' | 'group' | 'hide' | null>(null)
   const phone = usePhone()
   const close = () => setOpen(null)
@@ -123,6 +125,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title="Ctrl+Z" onClick={() => onStep(history.undo!)}>↶ 復原</button>
         <button className="tool" disabled={!history.redo} title="Ctrl+Shift+Z" onClick={() => onStep(history.redo!)}>↷ 重做</button></>}
         <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ 下載 Excel 檔</button>
+        {onPrint && <button className="tool" data-guide="print" title="只印表格，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
       </div>
       <input type="search" className="search" placeholder={phone ? '搜尋這張表，用空格隔開幾個詞' : '搜尋這張表'} title="用空格隔開幾個詞，可以找得更準" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
     </div>

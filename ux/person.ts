@@ -16,6 +16,8 @@ export class Person {
   steps = 0
   /** 查詢類的任務最後回答的內容。 */
   answer = ''
+  /** 每次列印時紙上的文字。 */
+  readonly printed: string[] = []
   readonly downloads: { name: string; text: string }[] = []
   readonly page: Page
   constructor(page: Page) {
@@ -25,6 +27,12 @@ export class Person {
       for await (const c of await d.createReadStream()) chunks.push(c as Buffer)
       this.downloads.push({ name: d.suggestedFilename(), text: Buffer.concat(chunks).toString('utf8') })
     })
+  }
+
+  /** 按下網頁的列印按鈕，或用瀏覽器列印；回傳紙上看得到的文字。 */
+  async print() {
+    await this.page.emulateMedia({ media: 'print' })
+    this.printed.push(await this.page.locator('body').innerText())
   }
 
   #find = (target: string | Locator) => (typeof target === 'string'

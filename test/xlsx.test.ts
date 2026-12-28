@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { guessHeader, guessKind, splitHeader } from '../shared/csv.ts'
+import { writeXlsx } from '../shared/writeXlsx.ts'
 import { openXlsx } from '../shared/xlsx.ts'
 import { line, xlsx, zip } from '../ux/xlsx.ts'
 
@@ -60,4 +61,13 @@ test('不是活頁簿或檔案損壞時，說明怎麼處理', async () => {
   await expect(open(file.subarray(0, 200))).rejects.toThrow('可能已經損壞')
   file.fill(0xff, 40, 120)
   await expect(open(file)).rejects.toThrow('可能已經損壞')
+})
+
+test('寫出的 Excel 檔讀回來一樣：開頭的 0、日期、特殊字元與公式樣子的文字', async () => {
+  const blob = writeXlsx(['工號', '數量', '到職日', '時間', '完成', '備註'], ['text', 'number', 'date', 'datetime', 'checkbox', 'longtext'], [
+    ['0012', '1200.5', '2026-12-28', '2026-12-28 09:30:00', 'TRUE', '=1+1 <甲&乙>\n第二行\u0001'], ['', '12345678901234567890', '0999-01-01', '', 'FALSE', '']])
+  const { rows } = await first(Buffer.from(await blob.arrayBuffer()))
+  expect(rows[0]).toEqual(['工號', '數量', '到職日', '時間', '完成', '備註'])
+  expect(rows[1]).toEqual(['0012', '1200.5', '2026-12-28', '2026-12-28 09:30', 'TRUE', '=1+1 <甲&乙>\n第二行'])
+  expect(rows[2]!.slice(0, 5)).toEqual(['', '12345678901234567890', '0999-01-01', '', 'FALSE'])
 })

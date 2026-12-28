@@ -30,6 +30,8 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     },
     { title: '看每一類有幾筆', point: guide('group'), steps: ['按「分組」，挑一個欄位，例如部門。', '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
     { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', '按「下載 Excel 檔」，下載的就是畫面上看到的內容。'] },
+    { title: '印在紙上', point: guide('print'), steps: ['用篩選留下要印的人，再用「隱藏欄位」拿掉不該印出來的內容，例如手機。', '按「列印」，只會印出表格，不會印出按鈕。'] },
+    { title: '傳一筆給同事', steps: [cards ? '點一下那張卡片打開它。' : editable ? '按那一列最左邊的 ⤢ 打開它。' : '點一下那一列打開它。', '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
     !editable && {
       title: '想修改內容',
       steps: [database.access === 'view' ? '你的權限是「可以看」，所以不能修改。' : '你現在用的資料庫帳號不能修改這張表。', <>要更正內容，或需要修改的權限，請找管理者：<b>{database.manager}</b></>],
@@ -40,6 +42,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       title: '新增或修改一筆', point: table.can.insert ? `.new-row [data-cell], ${guide('add')}` : '.grid, .cards',
       steps: cards ? [table.can.update && '點一下那張卡片，改好後按「儲存」。', table.can.insert && '要多一筆，按下面的「＋ 新增一筆」。'].filter(Boolean) : [table.can.update && '點一下格子直接打字，按 Enter 就存好了，不必另外存檔。', table.can.insert && '要多一筆，就在最下面空白的那一列打字；沒有空白列時，按下面的「＋ 新增一筆」。'].filter(Boolean),
     },
+    table.can.update && table.can.delete && !cards && { title: '一次改好幾筆', steps: ['在最左邊勾選要改的那幾筆，可以先用搜尋或篩選找出來。', '按下面的「改成一樣的內容」，挑一個欄位，填上新的內容。'] },
     {
       title: '改錯了、刪錯了', point: guide('undo'),
       steps: ['按「復原」，或按 Ctrl+Z，可以一步一步退回。',

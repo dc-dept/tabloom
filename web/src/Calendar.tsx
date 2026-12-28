@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CellValue, Field, Row, Sort } from '../../shared/types.ts'
 import { display, rowTitle } from './format.ts'
 import { useRows, type LayoutProps } from './layout.ts'
@@ -49,6 +49,9 @@ export function Calendar(props: LayoutProps) {
   const { table, by, onChange } = props
   const [month, setMonth] = useState(() => plusMonths(new Date(), 0))
   const [dragged, setDragged] = useState<Dragging | null>(null)
+  // 剛打開時這個月沒有資料，就直接翻到最近有資料的月份。
+  const opening = useRef(true)
+  const turn = (n: number) => { opening.current = false; setMonth((m) => plusMonths(m, n)) }
 
   const drop = (to: string | null) => {
     setDragged(null)
@@ -62,13 +65,13 @@ export function Calendar(props: LayoutProps) {
     <div className="calendar">
       <div className="month">
         <header>
-          <Turn label="上個月" text="‹" dragging={dragged !== null} onTurn={() => setMonth((m) => plusMonths(m, -1))} />
+          <Turn label="上個月" text="‹" dragging={dragged !== null} onTurn={() => turn(-1)} />
           <h2 aria-live="polite">{month.getFullYear()} 年 {month.getMonth() + 1} 月</h2>
-          <Turn label="下個月" text="›" dragging={dragged !== null} onTurn={() => setMonth((m) => plusMonths(m, 1))} />
-          <button onClick={() => setMonth(plusMonths(new Date(), 0))}>今天</button>
+          <Turn label="下個月" text="›" dragging={dragged !== null} onTurn={() => turn(1)} />
+          <button onClick={() => { opening.current = false; setMonth(plusMonths(new Date(), 0)) }}>今天</button>
           {drag.onDrag && <span className="hint">拖曳資料就能改日期</span>}
         </header>
-        <Month key={`${by.name}/${dayKey(month)}`} {...props} {...drag} month={month} onGo={(day) => setMonth(plusMonths(parseDay(day), 0))} />
+        <Month key={`${by.name}/${dayKey(month)}`} {...props} {...drag} month={month} opening={opening} onGo={(day) => { opening.current = false; setMonth(plusMonths(parseDay(day), 0)) }} />
       </div>
       <Undated {...props} {...drag} />
     </div>
@@ -90,7 +93,7 @@ function Turn({ label, text, dragging, onTurn }: { label: string; text: string; 
   )
 }
 
-function Month({ month, onGo, dragged, onDrag, onDrop, ...props }: LayoutProps & DragProps & { month: Date; onGo: (day: string) => void }) {
+function Month({ month, opening, onGo, dragged, onDrag, onDrop, ...props }: LayoutProps & DragProps & { month: Date; opening: React.RefObject<boolean>; onGo: (day: string) => void }) {
   const { table, by, query, onAdd } = props
   const start = plusDays(month, -month.getDay())
   const weeks = Math.ceil((month.getDay() + new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()) / 7)
@@ -101,6 +104,7 @@ function Month({ month, onGo, dragged, onDrag, onDrop, ...props }: LayoutProps &
     [{ field: by.name, op: 'gte', value: from }, { field: by.name, op: 'lt', value: to }], MAX)
   const [open, setOpen] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
+  useEffect(() => { if (page?.total) opening.current = false }, [page])
   const byDay = new Map<string | null, Row[]>()
   for (const row of page?.rows ?? []) {
     const day = rowDay(by, row)
@@ -112,7 +116,7 @@ function Month({ month, onGo, dragged, onDrag, onDrop, ...props }: LayoutProps &
   return (
     <>
       {error && <p className="error" role="alert">{error}</p>}
-      {page?.total === 0 && <Nearest {...props} from={from} to={to} onGo={onGo} />}
+      {page?.total === 0 && <Nearest {...props} opening={opening} from={from} to={to} onGo={onGo} />}
       {page && last && page.total > page.rows.length && (
         <p className="notice warn">這個月有 {page.total.toLocaleString()} 筆，只顯示到 {slashed(rowDay(by, last)!)} 為止的前 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>
       )}
@@ -150,9 +154,14 @@ const sortedBy = (query: LayoutProps['query'], sort: Sort) =>
   ({ ...query, config: { ...query.config, sorts: [sort, ...query.config.sorts.filter((s) => s.field !== sort.field)] } })
 
 /** 這個月是空的時候，帶使用者到最近有資料的日子，才不會以為資料不見了。 */
-function Nearest({ table, by, query, from, to, onGo }: LayoutProps & { from: string; to: string; onGo: (day: string) => void }) {
+function Nearest({ table, by, query, opening, from, to, onGo }: LayoutProps & { opening: React.RefObject<boolean>; from: string; to: string; onGo: (day: string) => void }) {
   const before = useRows(table, sortedBy(query, { field: by.name, desc: true }), [{ field: by.name, op: 'lt', value: from }], 1).page
   const after = useRows(table, sortedBy(query, { field: by.name, desc: false }), [{ field: by.name, op: 'gte', value: to }], 1).page
+  const nearest = after?.rows[0] ?? before?.rows[0]
+  useEffect(() => {
+    const day = before && after && opening.current && nearest && rowDay(by, nearest)
+    if (day && /^\d{4}-\d\d-\d\d$/.test(day)) onGo(day)
+  }, [before, after])
   if (!before || !after) return null
   const link = (row: Row | undefined, text: string) => {
     const day = row && rowDay(by, row)

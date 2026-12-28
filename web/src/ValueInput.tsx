@@ -23,7 +23,9 @@ export function ValueInput({ id, field, value, label, autoFocus, onChange }: Pro
     case 'longtext':
       return <textarea id={id} autoFocus={autoFocus} rows={4} value={text} onChange={(e) => onChange(e.target.value)} />
     case 'number':
-      return <input id={id} autoFocus={autoFocus} inputMode="decimal" className="num" value={text} onChange={(e) => onChange(e.target.value)} />
+      return <input id={id} autoFocus={autoFocus} inputMode="decimal" className="num" value={text}
+        // 改數字多半是整個換掉；接在後面打會變成另一個數字。
+        onFocus={(e) => e.target.select()} onChange={(e) => onChange(e.target.value)} />
     case 'checkbox':
       return <input id={id} autoFocus={autoFocus} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
     case 'date':

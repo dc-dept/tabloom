@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { isBorrowed, type Backlink, type CellValue, type Row, type Table } from '../../shared/types.ts'
+import { isBorrowed, OPS, type Backlink, type CellValue, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { display, fieldIcon, fieldText, linkOf, rowTitle } from './format.ts'
 import { RowHistory } from './RowHistory.tsx'
-import { OpenLink } from './ui.tsx'
+import { copyToClipboard, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 interface Props {
@@ -15,6 +15,8 @@ interface Props {
   /** 新增時先填好的內容。 */
   preset?: Record<string, CellValue>
   presetLabels?: Record<string, string | null>
+  /** 傳給同事的連結。 */
+  link: (row: Row) => string
   onClose: () => void
   onSave: (values: Record<string, CellValue>) => Promise<unknown>
   onDelete: () => void
@@ -24,13 +26,15 @@ interface Props {
 }
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, showHistory, onRevert }: Props) {
+export function RecordPanel({ manager, table, row, preset, presetLabels, onClose, onSave, onDelete, showHistory, link, onRevert }: Props) {
   const api = useApi()
   const [draft, setDraft] = useState<Record<string, CellValue>>(preset ?? {})
   const [labels, setLabels] = useState<Record<string, string | null>>(presetLabels ?? {})
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
   const dirty = Object.keys(draft).length > 0
 
@@ -50,6 +54,14 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
         <h2 className="ellipsis">{row ? rowTitle(table.labelField, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
       </header>
+      {row?.id && table.primaryKey && (
+        <p className="panel-tools">
+          {OPS[table.fields.find((f) => f.name === table.primaryKey)!.kind].includes('is') && (
+            <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
+          )}
+          <button className="link" onClick={() => setHistory(true)}>誰改過</button>
+        </p>
+      )}
       <form id="record" onSubmit={(e) => { e.preventDefault(); save() }}>
         {table.fields.map((f, i) => {
           // 自動編號對新手沒有意義，表格上也不顯示。
@@ -86,7 +98,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
             )}
           </div>
         ))}
-        {row?.id && table.primaryKey && <RowHistory table={table} id={row.id} open={showHistory} onRevert={onRevert} />}
+        {row?.id && table.primaryKey && <RowHistory table={table} id={row.id} open={history} onRevert={onRevert} />}
       </form>
       {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}內容要更正時，請找管理者（{manager}）。</footer>}
       {(canEdit || (row && table.can.delete)) && (
