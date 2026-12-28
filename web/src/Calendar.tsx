@@ -285,22 +285,23 @@ function Span({ table, color, bar, day, at, onOpen, onDrag }: LayoutProps & { co
 }
 
 /** 還沒填日期的資料，拖到月曆上就排好了。 */
-export function Undated({ dragged, onDrag, onDrop, ...props }: LayoutProps & DragProps) {
+export function Undated({ dragged, onDrag, onDrop, skip = [], ...props }: LayoutProps & DragProps & { /** 不必填日期的，例如照小項算的大項。 */ skip?: string[] }) {
   const { table, by, query } = props
   const [limit, setLimit] = useState(STEP)
   const [over, setOver] = useState(false)
   const { page, error } = useRows(table, query, [{ field: by.name, op: 'empty' }], limit)
   if (error) return <p className="error" role="alert">{error}</p>
-  if (!page?.total) return null
+  const left = (page?.total ?? 0) - skip.length
+  if (!page || left <= 0) return null
   const accepts = dragged !== null && !by.required
   return (
     <section className="undated" aria-label="還沒有日期" data-over={over && accepts}
       onDragOver={(e) => { if (accepts) { e.preventDefault(); setOver(true) } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false) }}
       onDrop={(e) => { e.preventDefault(); setOver(false); if (accepts) onDrop(null) }}>
-      <h2>還沒有日期 <span className="hint">{page.total.toLocaleString()}</span></h2>
+      <h2>還沒有日期 <span className="hint">{left.toLocaleString()}</span></h2>
       {onDrag && <p className="hint">拖到月曆上的某一天，就會填好「{by.name}」。</p>}
-      {page.rows.map((row) => <Entry key={row.id} {...props} row={row} onDrag={onDrag} />)}
+      {page.rows.filter((r) => !skip.includes(r.id!)).map((row) => <Entry key={row.id} {...props} row={row} onDrag={onDrag} />)}
       {page.total > page.rows.length && <button className="link" onClick={() => setLimit(limit + STEP)}>再顯示 {Math.min(STEP, page.total - page.rows.length)} 筆</button>}
     </section>
   )

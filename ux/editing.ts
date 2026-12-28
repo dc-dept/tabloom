@@ -78,4 +78,23 @@ export const EDITING: Task[] = [
         touched(kept.moves!, now, '項目', { 網路安裝: ['負責人', '開始日', '完成日', '要等哪幾件'], ...Object.fromEntries(['簽約', '打包', '搬運', '驗收'].map((n) => [n, ['開始日', '完成日', '要等哪幾件']])) }), unless(/1\s*[/月]\s*15|01\/15/.test(s.answer) && /16/.test(s.answer), '驗收是 1/15 到 1/16'))
     },
   },
+  {
+    id: '直接改：和原定計畫比',
+    goal: '你負責辦公室搬遷，時程在「搬遷」的「時程」（甘特圖）。請在圖上完成：(1) 先把現在的日期記下來當作原定計畫。(2) 把「打包」和「搬運」收進一個新的大項「搬家」底下。(3)「驗收」是里程碑，標出來。(4) 搬家公司說「搬家」整個晚 3 天，打包和搬運都要跟著往後 3 天。做好後回報：和原定計畫比，幾件晚了、最多晚幾天。其他的事不要動到。',
+    before: async (call, pool) => {
+      await call('POST', '/import', { ...zone, name: '搬遷', fields: ['項目', '負責人', '進度', '開始日', '完成日'], kinds: ['text', 'select', 'select', 'date', 'date'], rows: moves })
+      await call('POST', '/tables/搬遷/views', { kind: 'timeline', name: '時程', config: { ...base, by: '開始日', timeline: { end: '完成日', color: '進度' } } })
+      kept.moves = await read(pool, '搬遷')
+    },
+    limit: 50,
+    check: async (db, s) => {
+      const now = await read(db, '搬遷'), at = (n: string) => now.find((r) => r['項目'] === n), days = (n: string) => `${at(n)?.['開始日']?.slice(5)}~${at(n)?.['完成日']?.slice(5)}`
+      const extra = ['原定開始日', '原定完成日', '屬於哪個大項', '里程碑'], [top, a, b] = ['搬家', '打包', '搬運'].map(at)
+      const own = (r: typeof a) => Object.entries(r ?? {}).find(([k]) => k.startsWith('屬於哪個大項'))?.[1]
+      return first(unless(top, '沒有大項「搬家」'), unless(top && String(own(a)) === String(own(b)) && Object.values(top).some((v) => String(v) === String(own(a))), '「打包」「搬運」沒有收在「搬家」底下'),
+        unless(String(at('驗收')?.['里程碑']) === 'true', '「驗收」沒有標成里程碑'), unless(days('打包') === '01-03~01-09' && days('搬運') === '01-10~01-11', `打包 ${days('打包')}、搬運 ${days('搬運')}，應該各晚 3 天`),
+        unless(a?.['原定開始日'] === '2026-12-31' && b?.['原定完成日'] === '2027-01-08', '沒有記下原定計畫'),
+        touched(kept.moves!, now, '項目', { ...Object.fromEntries(kept.moves!.map((r) => [r['項目']!, extra])), 打包: [...extra, '開始日', '完成日'], 搬運: [...extra, '開始日', '完成日'] }), unless(/[2二兩]\s*件/.test(s.answer) && /[3三]\s*天/.test(s.answer), '回報的不是 2 件、最多晚 3 天'))
+    },
+  },
 ]
