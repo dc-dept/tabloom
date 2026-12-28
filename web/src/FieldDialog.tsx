@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
+import { nextColumns, periodOf, placeIn, spreadsOf } from '../../shared/spread.ts'
 import { useApi } from './api.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
@@ -50,6 +51,13 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const listed = field ? undefined : tableNamed(name, tables)
   // 名稱只是像的時候也問，但不先選好。
   const asked = listed ?? (field || kindFromName(name.trim()) !== 'text' ? undefined : tableLike(name, tables))
+  // 「4月」接在 1月、2月、3月後面；看不出來的（例如多一間門市）讓他自己勾。
+  const spreads = field ? [] : spreadsOf(table)
+  const placed = field ? null : placeIn(table, name)
+  const others = placed ? [] : spreads.filter((s) => s.values.length === 1 && s.columns.every((c) => !periodOf(c.name)))
+  const [apart, setApart] = useState<boolean | null>(null)
+  const beside = placed ?? (others[0] && name.trim() && !periodOf(name) ? { detail: others[0].table, value: others[0].values[0]!, at: name.trim(), like: others[0].columns.map((c) => c.name) } : null)
+  const together = beside && (apart === null ? !!placed : !apart) ? beside : null
   const counts = !field && incoming.length > 0 && /[幾多]少?(次|筆|個|件|張|份|台|位)|次數$|筆數$/.test(name)
   const guessed = named ? 'lookup' : counts ? 'rollup' : /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : listed ? 'link' : kindFromName(name.trim())
   const kind = chosen ?? guessed
@@ -110,13 +118,18 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
     action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : toOne ? `「${name.trim()}」改成只挑一個了，原本挑好的都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing, connecting ? { table: linkTable, field: name.trim() } : undefined)).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
+  const rollupName = ({ table: of, total }: Rollup) => {
+    if (!total) return `${of}筆數`
+    const label = totalLabel(total.op, tables.find((t) => t.name === of)?.fields.find((f) => f.name === total.field)?.kind ?? 'number')
+    return label.startsWith('最') ? `${label}的${total.field}` : `${total.field}${label}`
+  }
   const chooseKind = (value: string) => {
     const next = value.startsWith('lookup:') ? 'lookup' : value as EditableKind | 'formula'
     if (value.startsWith('rollup:')) {
       const from = incoming[Number(value.slice(7))]!
       setChosen('rollup')
       setRollup(from)
-      if (!name.trim()) setName(`${from.table}筆數`)
+      if (!name.trim() || (rollup && name === rollupName(rollup))) setName(rollupName(from))
       return
     }
     setChosen(next)
@@ -131,6 +144,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const guided = !!connect && (kind === 'link' || kind === 'links' || releasing)
 
   const submit = () => run(async () => {
+    if (together) return api.addCell(table.name, { detail: together.detail, name: name.trim(), at: together.at, value: together.value })
     if (connecting) {
       // 最可能被擋下的先做，失敗時什麼都還沒改。
       await api.connect(table.name, field.name, { to: linkTable, add, many, acceptLoss: lost, same: joined.map((s) => ({ value: s.value, id: same[s.value]! })) })
@@ -168,7 +182,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   if (deleting) {
     return (
       <Dialog title={`刪除欄位「${field!.name}」？`} onClose={onClose}>
-        <p>{field!.formula || field!.rollup ? '這個欄位是算出來的，刪除後可以再建立一個。' : '這個欄位裡的所有資料會一起刪除，無法復原。'}{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
+        <p>{field!.cell ? `只是不再顯示這一欄，填好的內容仍然在「${field!.cell.table}」。` : field!.formula || field!.rollup ? '這個欄位是算出來的，刪除後可以再建立一個。' : '這個欄位裡的所有資料會一起刪除，無法復原。'}{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button onClick={() => setDeleting(false)}>取消</button>
@@ -182,7 +196,10 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
     <Dialog use={field ? undefined : 'field'} title={guided ? `「${field!.name}」${connecting ? '改成用挑的' : releasing ? '改回自己打字' : '改成可以挑好幾個'}` : field ? '編輯欄位' : '新增欄位'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); submit() }}>
         {!guided && (kind !== 'lookup' || !via) && <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
-        {!guided && <label>類型
+        {!field && !name && spreads.flatMap((s) => nextColumns(table, s.table)).map((n) => <button type="button" className="link" key={n.name} onClick={() => setName(n.name)}>接著加「{n.name}」</button>)}
+        {beside && <label className="toggle"><input type="checkbox" checked={!!together} onChange={(e) => setApart(!e.target.checked)} />
+          <span>和「{beside.like.length > 2 ? `${beside.like[0]}、${beside.like[1]}…` : beside.like.join('、')}」放在一起<span className="hint">（一樣的填法，也會一起合計、篩選）</span></span></label>}
+        {!guided && !together && !field?.cell && <label>類型
           <select value={kind === 'rollup' ? `rollup:${incoming.findIndex((i) => i.table === rollup!.table && i.link === rollup!.link)}` : kind === 'lookup' ? `lookup:${source!.link.name}` : kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value)}>
             {!field?.rollup && KIND_GROUPS.map(([label, list]) => [label, kinds.filter((k) => list.includes(k))] as const).filter(([, list]) => list.length).map(([label, list]) => (
               <optgroup key={label} label={label}>{list.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KIND_LABEL[k]}</option>)}</optgroup>
@@ -192,13 +209,17 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
             {(field?.formula || (!field && formula)) && <option value="formula">自動計算（從其他欄位算出來）</option>}
           </select>
         </label>}
-        {asked && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (
+        {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (
           <FillChoice table={table.name} field={name.trim()} to={asked.name} kind={kind} onPick={(next) => { setLinkTable(asked.name); setChosen(next); setShown([]) }} />
         )}
-        {!field && !asked && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
-        {kind === 'rollup' && <RollupEditor from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={setRollup} />}
-        {kind === 'formula' && formula && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
-        {(kind === 'link' || kind === 'links') && asked?.name !== linkTable && (
+        {!field && !asked && !together && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
+        {kind === 'rollup' && !together && <RollupEditor from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={(next) => {
+          // 名稱還是自動填的，就跟著換；自己取的不動。
+          if (!field && name === rollupName(rollup!)) setName(rollupName(next))
+          setRollup(next)
+        }} />}
+        {kind === 'formula' && formula && !together && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
+        {(kind === 'link' || kind === 'links') && !together && asked?.name !== linkTable && (
           <label>從哪張表挑選
             <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLinkTable(e.target.value); setShown([]); setAdding(null); setSame({}); setError('') }}>
               {!linkTable && <option value="" disabled>請選擇</option>}
@@ -211,7 +232,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         {showable.length > 0 && <ShowFields from={linkTable} fields={showable} value={shown} onChange={setShown} />}
         {kind === 'lookup' && <ShowFields from={source!.link.linkTable!} fields={source!.fields} value={picked} onChange={setShown} />}
         {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
-        {showOptions && <OptionsEditor options={options} onChange={setOptions} />}
+        {showOptions && !together && <OptionsEditor options={options} onChange={setOptions} />}
         {field && !converting && table.rules.filter((r) => ruleFields(r).includes(field.name)).map((r) => <p className="hint" key={r.name}>規則：{ruleText(r)}</p>)}
         {field && onRules && canBeUnique(field) && !converting && <button type="button" className="link" onClick={() => onRules(field)}>避免重複或撞期…</button>}
         {converting && !connecting && kind === 'links' && (
@@ -245,7 +266,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         <div className="actions">
           {field && !field.primaryKey && !guided && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className={(connecting ? lost : converting && !toOne && preview?.failing) ? 'danger' : 'primary'} disabled={busy || (kind === 'lookup' ? !picked.length : !name.trim()) || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
+          <button className={(connecting ? lost : converting && !toOne && preview?.failing) ? 'danger' : 'primary'} disabled={busy || (kind === 'lookup' ? !picked.length : !name.trim()) || (!together && kind === 'formula' && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
             {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && !toOne && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : releasing && guided ? '改回自己打字' : '儲存'}
           </button>
         </div>

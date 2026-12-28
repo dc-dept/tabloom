@@ -1,0 +1,76 @@
+import { useState } from 'react'
+import type { ImportResult, Table } from '../../shared/types.ts'
+import { display, rowTitle } from './format.ts'
+
+type Merge = NonNullable<ImportResult['merge']>
+const FIRST = 20
+
+/** 和原本差很多，多半是檔案打錯：數字差十倍以上，或號碼的長短差了兩碼以上。 */
+export function odd(old: string, now: string) {
+  const plain = (s: string) => s.replace(/NT\$|[\s,$元-]/gi, '')
+  const [a, b] = [plain(old), plain(now)]
+  if (!/^[\d.]+$/.test(a) || !/\d/.test(b)) return false
+  if (Math.abs(a.length - b.length) >= 2) return true
+  return Number(a) > 0 && Number(b) > 0 && !/^0/.test(a) && Math.max(Number(a) / Number(b), Number(b) / Number(a)) >= 10
+}
+
+/** 更新完的一句話，可以直接轉給主管。 */
+export const mergeText = ({ updated, added, touched }: Merge) =>
+  `已更新 ${updated.toLocaleString()} 筆${touched.length ? `（改了${touched.slice(0, 4).map((t) => `${t.field} ${t.count.toLocaleString()}`).join('、')}${touched.length > 4 ? '等' : ''}）` : ''}，新增 ${added.toLocaleString()} 筆`
+
+/** 新版檔案和表格不一樣的地方：只列出要更新與新增的，每一筆都可以不要。 */
+export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: Table; /** 用來找出同一筆的欄位。 */ match: string; merge: Merge; cell: (at: number, field: string) => string; skip: number[]; onSkip: (skip: number[]) => void }) {
+  const [only, setOnly] = useState<string | null>(null)
+  const [all, setAll] = useState(false)
+  const [text, setText] = useState('')
+  const { changes = [], fresh = [], touched } = merge
+  if (!changes.length && !fresh.length) return null
+
+  const field = (name: string) => table.fields.find((x) => x.name === name)!
+  const strange = (c: (typeof changes)[number], f: string) => ['text', 'number'].includes(field(f).kind) && odd(String(c.row.values[f] ?? ''), cell(c.at, f))
+  const words = text.trim().toLowerCase()
+  const has = (at: number, ...more: string[]) => !words || [...table.fields.map((f) => cell(at, f.name)), ...more].some((s) => s.toLowerCase().includes(words))
+  // 看起來不對的排最前面，才不會埋在後面。
+  const doubtful = new Set(changes.filter((c) => c.fields.some((f) => strange(c, f))))
+  const listed = changes.filter((c) => (only === null || c.fields.includes(only)) && has(c.at, rowTitle(table.labelField, c.row), ...c.fields.map((f) => display(field(f), c.row))))
+    .toSorted((a, b) => Number(doubtful.has(b)) - Number(doubtful.has(a)))
+  const added = fresh.filter((at) => has(at))
+  const toggle = (at: number) => onSkip(skip.includes(at) ? skip.filter((x) => x !== at) : [...skip, at])
+  const pick = (at: number, name: string) => <input type="checkbox" aria-label={`放進「${name}」`} checked={!skip.includes(at)} onChange={() => toggle(at)} />
+  // 新的那幾筆還沒有名稱，用檔案裡的內容稱呼它。
+  const named = (at: number) => (table.labelField && cell(at, table.labelField)) || table.fields.map((f) => cell(at, f.name)).find(Boolean) || '未命名'
+  const rest = (n: number) => !all && n > FIRST && <button type="button" className="link" onClick={() => setAll(true)}>再列出 {(n - FIRST).toLocaleString()} 筆</button>
+  const shown = <T,>(list: T[]) => (all ? list : list.slice(0, FIRST))
+
+  return (
+    <div className="merge-list">
+      {changes.length + fresh.length > 10 && <input type="search" aria-label="在不一樣的裡面找" placeholder={`在這 ${(changes.length + fresh.length).toLocaleString()} 筆裡找${match ? `，例如${match}` : ''}`} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }} />}
+      {doubtful.size > 0 && <p className="notice warn" role="status"><strong>有 {doubtful.size.toLocaleString()} 筆和原本差很多，可能是檔案打錯</strong>，排在最前面。</p>}
+      {changes.length > 0 && <section aria-label="會更新的">
+        <h3>會更新的 {merge.updated.toLocaleString()} 筆 <small>不要改的，把勾拿掉。</small></h3>
+        {touched.length > 1 && <p className="merge-fields"><span>只看改到：</span>
+          {touched.map((t) => <button type="button" key={t.field} aria-pressed={only === t.field} onClick={() => setOnly(only === t.field ? null : t.field)}>{t.field} {t.count.toLocaleString()}</button>)}
+        </p>}
+        <ul>{shown(listed).map((c) => {
+          const { at, row, fields } = c
+          const name = rowTitle(table.labelField, row)
+          return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{match && match !== table.labelField && <span className="edit key">{cell(at, match)}</span>}{fields.map((f) => {
+            const old = display(field(f), row)
+            return <span key={f} className="edit">{f} {old ? <del>{old}</del> : <small>原本空白</small>} → <b data-odd={strange(c, f)}>{cell(at, f)}</b>{strange(c, f) && <span className="odd"> 差很多</span>}</span>
+          })}</span></label></li>
+        })}</ul>
+        {rest(listed.length)}
+        {merge.updated > changes.length && <p className="hint">只列出前 {changes.length.toLocaleString()} 筆，其他的也會更新。</p>}
+      </section>}
+      {fresh.length > 0 && <section aria-label="會新增的">
+        <h3>會新增的 {merge.added.toLocaleString()} 筆</h3>
+        <ul>{shown(added).map((at) => {
+          const name = named(at)
+          return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{table.fields.filter((f) => f.name !== table.labelField && cell(at, f.name) && cell(at, f.name) !== name).slice(0, 4).map((f) => <span key={f.name} className="edit">{f.name} {cell(at, f.name)}</span>)}</span></label></li>
+        })}</ul>
+        {rest(added.length)}
+        {merge.added > fresh.length && <p className="hint">只列出前 {fresh.length.toLocaleString()} 筆，其他的也會新增。</p>}
+      </section>}
+    </div>
+  )
+}

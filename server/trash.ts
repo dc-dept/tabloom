@@ -1,9 +1,10 @@
 import type pg from 'pg'
-import type { DeletedRow, Table } from '../shared/types.ts'
+import type { CellValue, DeletedRow, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { conditionOf } from './limits.ts'
+import { getRows, saveCells } from './rows.ts'
 import { Secrets } from './secrets.ts'
 
 const DAYS = 7
@@ -20,6 +21,8 @@ interface Payload {
   links: { table: number; attnum: number; ids: string[] }[]
   /** 連到好幾筆的配對；mine 是這筆資料在配對表格的哪一欄。 */
   pairs?: { table: number; mine: 'from' | 'to'; ids: string[] }[]
+  /** 攤開的欄位存在明細表的那幾筆；wide 是當時每一欄的內容，明細表不在了就放回欄位。 */
+  cells?: { table: number; columns: { attnum: number; name: string }[]; rows: string[]; wide: Record<string, CellValue> }[]
 }
 
 /**
@@ -75,9 +78,24 @@ export class Trash {
       for (const r of rows) pairs.get(r.id)?.push({ table: oid, mine: side.mine, ids: r.ids })
     }
 
+    const cells = new Map<string, NonNullable<Payload['cells']>>(found.map((f) => [f.id, []]))
+    const spread = detailsOf(table)
+    const wide = new Map((spread.size ? await getRows(tx, cat, table, ids) : []).map((r) => [r.id!, r.values]))
+    for (const [detail, link] of spread) {
+      const { rows } = await tx.query<{ id: string; rows: string[] }>(
+        `select d.${quote(link)}::text as id, array_agg(to_jsonb(d)::text) as rows from ${cat.ref(detail)} d where d.${quote(link)} = ${key} group by 1`, [ids])
+      const oid = await tableOid(tx, cat, detail)
+      const columns = [...await columnNames(tx, cat.ref(detail))].map(([attnum, name]) => ({ attnum, name }))
+      const names = table.fields.filter((f) => f.cell?.table === detail).map((f) => f.name)
+      for (const r of rows) {
+        const seen = names.map((n) => [n, wide.get(r.id)?.[n] ?? null] as const).filter(([, v]) => v !== null)
+        cells.get(r.id)?.push({ table: oid, columns, rows: r.rows, wide: Object.fromEntries(seen) })
+      }
+    }
+
     // 先存好再刪除：萬一中途失敗，最多是多一筆可以復原的紀錄，不會兩邊都沒有。
     const payloads = found.map((f) => {
-      const payload: Payload = { label: f.label, row: f.row, columns, links: links.get(f.id)!, pairs: pairs.get(f.id)! }
+      const payload: Payload = { label: f.label, row: f.row, columns, links: links.get(f.id)!, pairs: pairs.get(f.id)!, ...(cells.get(f.id)!.length && { cells: cells.get(f.id)! }) }
       return this.#secrets.encrypt(JSON.stringify(payload), `${owner.database}/${owner.user}`)
     })
     const { rows: saved } = await this.#db.query<{ id: string }>(
@@ -137,16 +155,8 @@ export class Trash {
 
     const current = await columnNames(tx, cat.ref(table))
     const renamed = nameMaps(payloads, current)
-    const names = [...current.values()].filter((name) => payloads.some((p) => p.columns.some((c) => current.get(c.attnum) === name)))
     const pk = quote(table.primaryKey!)
-    const values = names.map((name) => {
-      const f = table.fields.find((x) => x.name === name)
-      if (f?.kind !== 'link' || f.required) return `r.${quote(name)}`
-      // 原本連到的資料可能後來也被刪除了；這時留空白，不要因此整筆救不回來。
-      const linked = cat.table(f.linkTable!)
-      const exists = `exists (select from ${cat.ref(linked)} l where l.${quote(linked.primaryKey!)} = r.${quote(name)})`
-      return `case when ${exists}${linked.name === table.name ? ` or r.${quote(name)} in (select ${pk} from r)` : ''} then r.${quote(name)} end`
-    })
+    const { names, values } = columnsBack(cat, table, payloads, current)
     // 一句寫入全部，同時刪除又互相連結的資料才能一起回來。
     const { rows: restored } = await tx.query<{ id: string }>(
       `with r as materialized (
@@ -169,6 +179,33 @@ export class Trash {
       await tx.query(
         `update ${cat.ref(source)} s set ${quote(field.name)} = l.id from unnest($1::text[], $2::text[]::${field.pgType}[]) as l(source, id)
           where s.${quote(field.name)} is null and s.${quote(source.primaryKey)}::text = l.source`, [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
+    }
+    const details = new Set<number>()
+    for (const [detail] of detailsOf(table)) {
+      const oid = await tableOid(tx, cat, detail)
+      details.add(oid)
+      const kept = payloads.flatMap((p) => (p.cells ?? []).filter((c) => c.table === oid))
+      if (!kept.length) continue
+      const to = cat.table(detail)
+      const now = await columnNames(tx, cat.ref(to))
+      const back = columnsBack(cat, to, kept, now)
+      const maps = nameMaps(kept, now)
+      await tx.query(
+        `with r as materialized (select p.* from unnest($1::text[], $2::text[]) as t(old, map), lateral ${populate(cat, to, 't')} as p)
+         insert into ${cat.ref(to)} (${back.names.map(quote).join(', ')}) overriding system value select ${back.values.join(', ')} from r on conflict do nothing`,
+        [kept.flatMap((c) => c.rows), kept.flatMap((c, i) => c.rows.map(() => maps[i]))])
+    }
+    // 刪除之後欄位才改存到明細表，或才改回來的，把當時的內容放到現在的位置。
+    for (const p of payloads) {
+      const old = JSON.parse(p.row)
+      const moved = table.fields.flatMap((f): [string, CellValue][] => {
+        const column = f.cell && p.columns.find((c) => c.attnum === f.cell!.key)
+        return column && (old[column.name] ?? null) !== null ? [[f.name, old[column.name]]] : []
+      })
+      await saveCells(tx, cat, table, [{ id: idOf(p), values: Object.fromEntries(moved) }])
+      const back = (p.cells ?? []).filter((c) => !details.has(c.table)).flatMap((c) => Object.entries(c.wide))
+        .filter(([name]) => !names.includes(name) && [...current.values()].includes(name) && table.fields.some((f) => f.name === name && !f.readonly))
+      if (back.length) await tx.query(`update ${cat.ref(table)} set ${back.map(([name], n) => `${quote(name)} = $${n + 2}`).join(', ')} where ${pk} = $1`, [idOf(p), ...back.map(([, v]) => v)])
     }
     for (const side of pairings(cat, table)) {
       if (!side.writable) continue
@@ -201,11 +238,28 @@ export class Trash {
 }
 
 /** 刪除當時的名稱對應到現在的哪一欄。 */
-const nameMaps = (payloads: Payload[], current: ReadonlyMap<number, string>) =>
+const nameMaps = (payloads: Pick<Payload, 'columns'>[], current: ReadonlyMap<number, string>) =>
   payloads.map((p) => JSON.stringify(p.columns.flatMap((c) => (current.has(c.attnum) ? [{ was: c.name, now: current.get(c.attnum) }] : []))))
 /** 把保留的內容 from.old 依 from.map 換回現在的一筆資料。 */
 const populate = (cat: Catalog, table: Table, from: string) => `jsonb_populate_record(null::${cat.ref(table)},
   (select jsonb_object_agg(n.now, ${from}.old::jsonb -> n.was) from jsonb_to_recordset(${from}.map::jsonb) as n(was text, now text)))`
+
+/** 要放回哪幾欄，以及每一欄的內容。 */
+function columnsBack(cat: Catalog, table: Table, payloads: Pick<Payload, 'columns'>[], current: ReadonlyMap<number, string>) {
+  const names = [...current.values()].filter((name) => payloads.some((p) => p.columns.some((c) => current.get(c.attnum) === name)))
+  const values = names.map((name) => {
+    const f = table.fields.find((x) => x.name === name)
+    if (f?.kind !== 'link' || f.required) return `r.${quote(name)}`
+    // 原本連到的資料可能後來也被刪除了；這時留空白，不要因此整筆救不回來。
+    const linked = cat.table(f.linkTable!)
+    const exists = `exists (select from ${cat.ref(linked)} l where l.${quote(linked.primaryKey!)} = r.${quote(name)})`
+    return `case when ${exists}${linked.name === table.name ? ` or r.${quote(name)} in (select ${quote(table.primaryKey!)} from r)` : ''} then r.${quote(name)} end`
+  })
+  return { names, values }
+}
+
+/** 這張表攤開的欄位存在哪些明細表，以及明細用哪一欄連回來。 */
+const detailsOf = (table: Table) => new Map(table.fields.flatMap(({ cell }) => (cell ? [[cell.table, cell.link] as const] : [])))
 
 /** 和這張表有關的配對表格；連到自己的欄位，兩邊各算一次。 */
 const pairings = (cat: Catalog, table: Table) => cat.tables.flatMap((source) => source.fields.flatMap(({ via, linkTable, readonly }) => {

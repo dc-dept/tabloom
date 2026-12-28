@@ -127,6 +127,27 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
     await look(view)
     if (!phone && !['看板', '登記表單'].includes(view)) await each(`${view}（列印）`, await onPaper(page), page)
   }
+  // 更新前的比對、所有表格的搜尋與要處理的。
+  await side('專案')
+  await page.locator('main').getByText('更多 ⋯', { exact: true }).click()
+  await page.getByText('匯入 Excel 或 CSV', { exact: true }).last().click()
+  await page.locator('dialog input[type=file]').setInputFiles({ name: '新版.csv', mimeType: 'text/csv', buffer: Buffer.from('名稱,狀態,預算\n' + [1, 2, 3].map((i) => `展場佈置 ${i},已完成,${i === 1 ? 12 : 1_300_000}`).join('\n') + '\n新的展場佈置而且名稱特別長的一筆,規劃中,5') })
+  await page.getByRole('button', { name: '檢查', exact: true }).click()
+  await page.getByRole('button', { name: '更新原有的資料' }).click()
+  await page.getByRole('region', { name: '會更新的' }).waitFor()
+  await look('匯入比對')
+  await close()
+  const open = async (name: string) => {
+    if (phone && !await page.locator('.sidebar[data-open=true]').count()) await page.getByRole('button', { name: '☰ 所有表格' }).click()
+    await page.locator('.sidebar').getByRole('button', { name }).click()
+  }
+  await open('找所有表格')
+  await page.getByLabel('在所有表格裡找').fill('展場')
+  await page.locator('.find-row').first().waitFor()
+  await look('找所有表格')
+  await open('要處理的')
+  await page.getByText(/^看過/).waitFor()
+  await look('要處理的')
   for (const text of ['＋ 新增表格', '＋ 匯入 Excel 或 CSV', '＋ 邀請同事、設定權限', '怎麼用']) {
     if (text === '怎麼用') {
       if (phone) await page.getByRole('button', { name: '關閉清單' }).click()

@@ -1,4 +1,4 @@
-import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, type Field, type FieldKind, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
+import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { ENDS, isMoney, PICTURES, STARTS, WHO } from './names.ts'
 
@@ -43,12 +43,13 @@ export function gainsOf(table: Table, owner: boolean): Gain[] {
   const { fields, views, can } = table
   const has = (kind: ViewKind) => views.some((v) => v.kind === kind)
   // 生日、到職日這類已經過去的日期，提醒快到期沒有意義。
-  const due = fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && DUE.test(f.name) && !/實際|已/.test(f.name))
-  const day = due ?? fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !/生日|到職|建立|購買/.test(f.name))
+  const due = fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f) && DUE.test(f.name) && !/實際|已/.test(f.name))
+  // 統計其他表格得到的日期（例如最近一次借出）不能改，也和這一筆自己的日期無關。
+  const day = due ?? fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f) && !/生日|到職|建立|購買/.test(f.name))
   const status = fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name))
-  const dates = fields.filter((f) => f.kind === 'date' || f.kind === 'datetime'), money = fields.find((f) => isMoney(f) && !f.primaryKey)
+  const dates = fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f)), money = fields.find((f) => isMoney(f) && !f.primaryKey)
   const start = dates.find((f) => STARTS.test(f.name)), who = fields.find((f) => ['person', 'select', 'link'].includes(f.kind) && WHO.test(f.name))
-  const last = start && dates.find((f) => f !== start && ENDS.test(f.name)), spans = !!last
+  const last = start && dates.find((f) => f !== start && ENDS.test(f.name) && !/保固|保養|校驗|合約|證/.test(f.name.replace(start.name, ''))), spans = !!last
   const picture = fields.find((f) => (f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name))
   const sort = pick(fields.filter((f) => f.kind === 'select' || (f.kind === 'text' && /類別|部門|分類|單位|地點/.test(f.name))), /類別|部門|分類/)
   const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && (CODE_NAME.test(f.name) || /^e-?mail$|信箱/i.test(f.name)) && !/電話|手機|分機/.test(f.name)

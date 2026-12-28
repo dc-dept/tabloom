@@ -4,6 +4,7 @@ import { NameDialog } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
+import { usePhone } from './phone.ts'
 import { Chip } from './ui.tsx'
 import { AddOption } from './ValueInput.tsx'
 
@@ -17,15 +18,17 @@ export function Kanban(props: LayoutProps) {
   const [adding, setAdding] = useState(false)
   const canMove = table.can.update && !by.readonly
 
+  const phone = usePhone()
+  const move = (row: Row, to: string | null) => onChange(row, { [by.name]: to }, `已把「${rowTitle(table.labelField, row)}」移到「${to ?? '未分類'}」`)
   const drop = async (to: string | null) => {
     if (!dragged || dragged.from === to) return
-    await onChange(dragged.row, { [by.name]: to }, `已把「${rowTitle(table.labelField, dragged.row)}」移到「${to ?? '未分類'}」`)
+    await move(dragged.row, to)
   }
   return (
     <div className="kanban">
       {[...by.options!, null].map((option) => (
         <Column key={option ?? ''} {...props} option={option} dragging={dragged !== null && dragged.from !== option}
-          onDrag={canMove ? (row) => setDragged(row && { row, from: option }) : null} onDrop={() => drop(option)} />
+          onDrag={canMove ? (row) => setDragged(row && { row, from: option }) : null} onDrop={() => drop(option)} onMove={canMove && phone ? (row, to) => move(row, to) : null} />
       ))}
       {addOption && !by.fixedOptions && <button className="link add-column" onClick={() => setAdding(true)}>＋ 新增一欄</button>}
       {adding && <NameDialog title={`新增「${by.name}」的選項`} action="新增" onClose={() => setAdding(false)} onSubmit={(name) => addOption!(by, name.trim())} />}
@@ -33,8 +36,10 @@ export function Kanban(props: LayoutProps) {
   )
 }
 
-function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onDrag, onDrop }: LayoutProps & {
+function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onDrag, onDrop, onMove }: LayoutProps & {
   option: string | null; dragging: boolean; onDrag: ((row: Row | null) => void) | null; onDrop: () => Promise<void>
+  /** 手指不好拖，手機上改成在卡片下方選要移到哪一欄。 */
+  onMove: ((row: Row, to: string | null) => Promise<void>) | null
 }) {
   const [limit, setLimit] = useState(STEP)
   const [over, setOver] = useState(false)
@@ -59,6 +64,10 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
                 <span key={f.name} className="ellipsis"><span className="hint">{f.name}</span> {display(f, row)}</span>
               ))}
             </button>
+            {onMove && <select className="move-to" aria-label={`把「${rowTitle(table.labelField, row)}」移到`} value="" onChange={(e) => { void onMove(row, e.target.value.slice(1) || null) }}>
+              <option value="" disabled>移到…</option>
+              {[...by.options!, null].filter((o) => o !== option).map((o) => <option key={o ?? ''} value={`:${o ?? ''}`}>{o ?? '未分類'}</option>)}
+            </select>}
           </li>
         ))}
       </ul>
