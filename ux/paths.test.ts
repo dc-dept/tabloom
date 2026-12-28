@@ -404,6 +404,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('日曆', { exact: true })); await p.click('建立日曆')
     await p.click(p.page.getByRole('button', { name: '下個月' }))
     await p.drag(p.page.getByRole('button', { name: /^搬遷，/ }), p.page.getByRole('listitem', { name: '2027/01/13' }))
+    await p.page.getByText('已把「搬遷」改到 2027/01/13 到 2027/01/15').waitFor()
     await p.page.getByRole('button', { name: '搬遷，2027/01/13 到 2027/01/15' }).waitFor()
     // 三個月排在一起時，跨月的在兩個月都看得到。
     await p.page.getByRole('button', { name: '上個月' }).click(); await p.page.getByLabel('一次看幾個月').selectOption('3')

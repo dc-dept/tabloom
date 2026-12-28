@@ -33,6 +33,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
   const [lane, setLane] = useState((lanes.find((f) => f.kind === 'person') ?? named(lanes, WHO))?.name ?? '')
   // 日曆從開始日排，又找得到結束日，就畫成跨好幾天的長條。
   const until = kind === 'calendar' && STARTS.test(by) ? named(usable.filter((f) => f.name !== by), ENDS) : undefined
+  const people = table.fields.filter((f) => f.kind === 'select' || f.kind === 'person'), owner = people.find((f) => f.kind === 'person') ?? named(people, WHO) ?? people[0]
   let endName = '結束日'
   for (let n = 2; table.fields.some((f) => f.name === endName); n++) endName = `結束日 ${n}`
   // 名稱已經被別種欄位用掉時換一個，例如匯入後「日期」還是文字。
@@ -65,7 +66,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
     await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }),
-      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name } }), ...(kind === 'overview' && { tiles: drawn ? withChart(tiles, { table: table.name, view: drawn.id }) : tiles }) })).id, name.trim())
+      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: drawn ? withChart(tiles, { table: table.name, view: drawn.id }) : tiles }) })).id, name.trim())
   }, onClose)
 
   return (
@@ -98,7 +99,7 @@ export function NewViewDialog({ table, kind, by: wanted, config, onClose, onCrea
             </select>
           </label>
         )}
-        {until && <p className="hint">從「{by}」畫到「{until.name}」，好幾天的事會是一條長條。</p>}
+        {until && <p className="hint">從「{by}」畫到「{until.name}」，好幾天的事會是一條長條{owner && `，依「${owner.name}」分顏色`}。</p>}
         {by && lanes.length > 0 && (
           <label>怎麼排
             <select value={lane} onChange={(e) => setLane(e.target.value)}>

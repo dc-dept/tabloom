@@ -166,9 +166,9 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
           </label>
           {dated && <label>多久一格<select value={every} onChange={(e) => set({ every: e.target.value as Every })}>{EVERY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>}
           {chart.shape !== 'pie' && (stackable || cross) && (
-            <label>{cross ? '橫的列什麼' : '再細分'}
+            <label>{cross ? '橫的放' : '再細分'}
               <select value={split?.name ?? ''} onChange={(e) => set({ split: e.target.value || undefined })}>
-                <option value="">{cross ? '不列' : '不細分'}</option>
+                <option value="">{cross ? '不放' : '不細分'}</option>
                 {table.fields.filter((f) => f !== by && canGroup(f.kind) && !f.primaryKey && !['number', 'date'].includes(f.kind)).map((f) => <option key={f.name}>{f.name}</option>)}
               </select>
             </label>
@@ -200,7 +200,7 @@ export function Chart(props: LayoutProps & { onSmall?: () => void }) {
           </>
         ))}
       </div>
-      {picked && <Picked {...props} {...picked} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
+      {picked && !props.paper && <Picked {...props} {...picked} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
     </>
   )
 }
@@ -432,18 +432,19 @@ function Pie({ slots, text, onPick, picked, hasPick, whole }: PlotProps & { whol
 function Cross({ slots, series, text, onPick, picked, hasPick, part, by, split, flip, adds, measure }: PlotProps & { by: string; split?: string; flip?: boolean; /** 能不能加出合計；平均不行。 */ adds: boolean; /** 選的是哪一欄；選合計時沒有。 */ part?: ChartPick; measure: string }) {
   const high = Math.max(0, ...slots.flatMap((s) => s.values.map((v) => v ?? 0)))
   const many = series.length > 1 || !!split
+  // 按第一下時旁邊打開明細，表格會移動；連按兩下的第二下會落在別格，所以不算。
   const cell = (slot: Slot, i: number) => {
     const v = slot.values[i]!
     return (
       <td key={`${slot.key} ${i}`} data-picked={hasPick && picked === slot.key && (!many || part?.key === series[i]!.key && !!part) || undefined} style={many && high > 0 && v && v > 0 ? { background: `color-mix(in srgb, var(--accent) ${Math.round(4 + (v / high) * 26)}%, transparent)` } : undefined}>
-        {v === null || v === 0 ? <span className="hint">{adds ? '0' : '－'}</span> : <button disabled={series[i]!.key === undefined && many} onClick={() => onPick(slot, many ? series[i] : undefined)}>{bare(text(v))}</button>}
+        {v === null || v === 0 ? <span className="hint">{adds ? '0' : '－'}</span> : <button disabled={series[i]!.key === undefined && many} onClick={(e) => { if (e.detail < 2) onPick(slot, many ? series[i] : undefined) }}>{bare(text(v))}</button>}
       </td>
     )
   }
   const sum = (list: (number | null)[]) => list.reduce<number>((n, v) => n + (v ?? 0), 0)
   const bare = (s: string) => s.replace(/ 筆$/, '')
   const whole = bare(text(sum(slots.map((s) => s.total))))
-  const total = (s: Slot) => <td key={`${s.key} total`} className="sum" data-picked={hasPick && picked === s.key && !part || undefined}><button onClick={() => onPick(s)}>{bare(text(s.total))}</button></td>
+  const total = (s: Slot) => <td key={`${s.key} total`} className="sum" data-picked={hasPick && picked === s.key && !part || undefined}><button onClick={(e) => { if (e.detail < 2) onPick(s) }}>{bare(text(s.total))}</button></td>
   return (
     <div className="cross-box">
       <table className="cross">
