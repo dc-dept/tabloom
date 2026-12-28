@@ -3708,3 +3708,50 @@ test('兩份名單併成一份：每一欄可以選用哪一邊的，原本空�
     await world.close()
   }
 })
+
+test('鑰匙借用：打字選好按 Tab 不會不見；還沒還的不能再借出去', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '鑰匙借用', fields: ['鑰匙', '借用人', '借出日', '歸還日'], kinds: ['select', 'text', 'date', 'date'], rows: [['機房', '王小明', '2026/12/01', '2026/12/02'], ['倉庫', '李小華', '2026/12/03', ''], ['會議室', '陳小美', '2026/12/04', '2026/12/05']] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('鑰匙借用', { exact: true }).click()
+    await page.getByRole('button', { name: '還沒還的不能再借出去' }).click()
+    await page.getByLabel(/還沒填「歸還日」的，也算還在使用中/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-open.png` })
+    await page.getByRole('button', { name: '開始擋下' }).click()
+    await page.getByText('同一個「鑰匙」，還沒填「歸還日」之前不能再登記，以後這樣登記會被擋下').waitFor()
+    await page.locator('[data-cell="3-0"]').dblclick()
+    await page.keyboard.type('機房')
+    await page.keyboard.press('Tab')
+    await page.keyboard.type('x')
+    await page.keyboard.press('Tab')
+    await expect.poll(async () => (await world.pool.query(`select "鑰匙", "借用人" from public."鑰匙借用" where id = 4`)).rows).toEqual([{ 鑰匙: '機房', 借用人: 'x' }])
+    await expect(world.call('POST', '/tables/鑰匙借用/rows', { values: { 鑰匙: '倉庫', 借用人: 'y', 借出日: '2026-12-28' } })).rejects.toThrow(/李小華/)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('改成用挑的時，自己填的同名欄位可以一次換成帶出來的', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '名冊', fields: ['姓名', '部門'], kinds: ['text', 'text'], rows: [['王小明', '業務部'], ['李小華', '總務部'], ['陳小美', '研發部']] })
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '設備', fields: ['編號', '保管人', '部門'], kinds: ['text', 'text', 'text'], rows: [['K1', '王小明', '舊的'], ['K2', '李小華', '總務部'], ['K3', '陳小美', '研發部'], ['K4', '王小明', '業務部'], ['K5', '王小明', '業務部']] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('設備', { exact: true }).click()
+    await page.getByRole('button', { name: '看看會變怎樣' }).click()
+    await page.getByLabel('換成帶出來的').check()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-twin.png` })
+    await page.locator('dialog .actions .primary').click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    await page.getByRole('gridcell', { name: '業務部' }).nth(2).waitFor()
+    expect(await page.getByText('舊的').count()).toBe(0)
+    expect(await page.getByRole('columnheader', { name: '部門' }).count()).toBe(1)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

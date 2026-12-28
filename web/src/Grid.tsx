@@ -56,6 +56,7 @@ interface Props {
   onDelete: (rows: Row[]) => void
   onAddField: () => void
   onEditField: (field: Field) => void
+  onDeleteField: (field: Field) => void
   /** 欄位名稱的選單。 */
   onSort: (field: Field, desc: boolean) => void
   onReplace: ((field: Field) => void) | null
@@ -96,7 +97,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onSort, onReplace, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -225,11 +226,14 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     setEdit({ ...at, row, value: keep ? row?.values[field.name] ?? null : '', label: row?.labels[field.name] })
   }
 
+  /** 打字挑選時按 Tab：選好以後往哪邊移。 */
+  const tabbing = useRef(0)
   const finish = (commit: boolean, dr = 0, dc = 0, picked?: Edit) => {
     const e = picked ?? edit
     if (!e) return
     if (commit) save(e, e.row, e.value, e.label)
     setEdit(null)
+    tabbing.current = 0
     if (dc) tabFrom.current ??= e.c
     const c = dr && tabFrom.current !== null ? tabFrom.current : e.c + dc
     if (!dc) tabFrom.current = null
@@ -473,6 +477,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
             onDoubleClick={() => { if (!editing && (f.kind !== 'checkbox' || !editable)) startEdit({ r, c }) }}>
             {editing ? (
               <div className="editor"
+                onKeyDownCapture={(e) => { tabbing.current = e.key === 'Tab' && !isComposing(e) ? (e.shiftKey ? -1 : 1) : 0; if (tabbing.current) e.preventDefault() }}
                 onBlur={(e) => { if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.row, edit.value, edit.label); setEdit(null) } }}
                 onKeyDown={(e) => {
                   if (isComposing(e)) return
@@ -484,7 +489,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
                   onChange={(value, label) => {
                     const next = { ...edit, value, label }
                     // 選單類型選好就算完成。
-                    if (f.kind === 'link' || f.kind === 'select' || f.kind === 'person') finish(true, 0, 0, next)
+                    if (f.kind === 'link' || f.kind === 'select' || f.kind === 'person') finish(true, 0, tabbing.current, next)
                     else setEdit(next)
                   }} />
               </div>
@@ -577,6 +582,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
             {onMark && item('上色', onMark)}
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
+            {table.can.alter && !f.lookup && !f.primaryKey && !f.readonly && item('刪除這一欄', onDeleteField)}
             {onNote && !isBorrowed(f) && !f.primaryKey && item(f.note ? '修改說明' : '寫說明', onNote)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}

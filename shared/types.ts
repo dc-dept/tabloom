@@ -263,7 +263,7 @@ export interface TeamsNotice { hour: number; at: string; count: number | null; e
 export type NewRule =
   | { kind: 'unique'; fields: string[] }
   /** resource 是不能同時使用的東西，例如會議室；null 表示整張表只有一個。 */
-  | { kind: 'overlap'; resource: string | null; start: string; end: string }
+  | { kind: 'overlap'; resource: string | null; start: string; end: string; /** 結束還沒填的，算還在使用中；結束那一天就可以再登記。 */ open?: boolean }
 /** own 是 tabloom 建立的；其他的是資料庫裡原本就有的，不在這裡移除。 */
 export type Rule = NewRule & { name: string; own: boolean }
 
@@ -274,7 +274,9 @@ export const canBePeriod = (f: Field) => !isBorrowed(f) && (f.kind === 'date' ||
 export const ruleFields = (r: NewRule) => (r.kind === 'unique' ? r.fields : [r.resource, r.start, r.end].filter((f) => f !== null))
 
 const quoted = (names: string[]) => names.map((n) => `「${n}」`).join('、')
-export const ruleText = (r: NewRule) => (r.kind === 'overlap'
+export const ruleText = (r: NewRule) => (r.kind === 'overlap' && r.open
+  ? `${r.resource === null ? '' : `同一個「${r.resource}」，`}還沒填「${r.end}」之前不能再登記`
+  : r.kind === 'overlap'
   ? `${r.resource === null ? '' : `同一個「${r.resource}」，`}「${r.start}」到「${r.end}」的時段不能重疊`
   : r.fields.length > 1 ? `${quoted(r.fields)}不能全部相同` : `${quoted(r.fields)}不能重複`)
 

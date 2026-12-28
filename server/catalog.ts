@@ -112,6 +112,7 @@ interface RuleRow {
   key_fields: string[]
   used_fields: string[]
   first_key: string
+  condition: string | null
 }
 
 /** tabloom 建立的規則用名稱辨認，才不必在資料庫裡另外留記號。 */
@@ -127,7 +128,7 @@ const RULES = `
                  select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = i.oid
                     and d.refclassid = 'pg_class'::regclass and d.refobjid = c.oid and d.refobjsubid = a.attnum)
                 order by a.attnum) as used_fields,
-         pg_get_indexdef(i.oid, 1, false) as first_key
+         pg_get_indexdef(i.oid, 1, false) as first_key, pg_get_expr(x.indpred, x.indrelid) as condition
     from pg_index x
     join pg_class i on i.oid = x.indexrelid
     join pg_class c on c.oid = x.indrelid
@@ -144,7 +145,9 @@ function readRule(r: RuleRow): Rule | null {
   if (!start || !end) return null
   const plain = (s: string) => (s.startsWith('"') ? s.slice(1, -1).replaceAll('""', '"') : s)
   const period = [plain(start), plain(end)] as const
-  return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], resource: r.used_fields.find((f) => !period.includes(f)) ?? null }
+  return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], resource: r.used_fields.find((f) => !period.includes(f)) ?? null,
+    // 沒有要求填好結束，就是空白的也算使用中。
+    ...(!r.condition?.includes(`(${end} IS NOT NULL)`) && { open: true }) }
 }
 
 /**

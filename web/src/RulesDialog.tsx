@@ -17,6 +17,8 @@ interface Props {
   onShow: (rows: Row[], sortBy: string[], kind: NewRule['kind']) => void
 }
 
+/** 填了才算結束，不會事先知道的日期。 */
+const RETURN = /歸還|還回|退房|退還|離場|實際/
 const END = /結束|截止|歸還|退房|完成|迄|訖|到期|止$/
 
 /** 猜最可能的開始與結束，通常不必再選。 */
@@ -39,10 +41,12 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
   const [resource, setResource] = useState<string | null | undefined>(resources.find((f) => f.kind === 'link' || f.kind === 'select')?.name)
   const [start, setStart] = useState(guess?.start.name ?? '')
   const [end, setEnd] = useState(guess?.end.name ?? '')
+  // 借出去的東西，還沒還就是還在用。
+  const [open, setOpen] = useState(RETURN.test(guess?.end.name ?? ''))
   const ends = periods.filter((f) => f.name !== start && f.kind === periods.find((x) => x.name === start)?.kind)
 
   const rule: NewRule | null = kind === 'unique' ? (same.length ? { kind, fields: table.fields.map((f) => f.name).filter((n) => same.includes(n)) } : null)
-    : kind === 'overlap' && resource !== undefined && ends.some((f) => f.name === end) ? { kind, resource, start, end } : null
+    : kind === 'overlap' && resource !== undefined && ends.some((f) => f.name === end) ? { kind, resource, start, end, ...(open && { open }) } : null
   const key = JSON.stringify(rule)
   const [check, setCheck] = useState<{ key: string; result?: RuleCheck; error?: string } | null>(null)
   useEffect(() => {
@@ -108,7 +112,8 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
                 {!ends.some((f) => f.name === end) && <option value="" disabled>沒有同類型的欄位</option>}
                 {ends.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
             </div>
-            <p className="hint">{periods.find((f) => f.name === start)?.kind === 'date' ? '結束那一天也算使用中。' : '前一筆結束的同時，下一筆可以開始。'}有一格空白就先不檢查。</p>
+            {end && <label className="toggle"><input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} /><span>還沒填「{end}」的，也算還在使用中<span className="hint">（例如還沒歸還，就不能再借給別人）</span></span></label>}
+            <p className="hint">{periods.find((f) => f.name === start)?.kind !== 'date' ? '前一筆結束的同時，下一筆可以開始。' : open ? `「${end}」那一天就可以再登記。` : '結束那一天也算使用中。'}{open ? `「${start}」空白的先不檢查。` : '有一格空白就先不檢查，還沒填結束的不會被擋下。'}</p>
           </>
         )}
         {rule && !checked && <p className="hint" role="status">正在檢查現有的資料…</p>}
@@ -139,7 +144,7 @@ function Result({ table, rule, check, onShow }: { table: Table; rule: NewRule; c
         {groups.map((g, i) => (
           <li key={i}>{rule.kind === 'unique' ? `${rule.fields.map((n) => text(g.rows[0]!, n)).join('、')}：${g.count} 筆`
             : <>{rule.resource !== null && <strong>{text(g.rows[0]!, rule.resource)}</strong>}
-              {g.rows.map((r) => <span key={r.id}>{rowTitle(table.labelField, r)}，{text(r, rule.start)} 到 {text(r, rule.end)}</span>)}</>}</li>
+              {g.rows.map((r) => <span key={r.id}>{rowTitle(table.labelField, r)}，{text(r, rule.start)} {text(r, rule.end) ? `到 ${text(r, rule.end)}` : `起，還沒填「${rule.end}」`}</span>)}</>}</li>
         ))}
         {rule.kind === 'overlap' && reversed.rows.map((r) => <li key={r.id}><span>{rowTitle(table.labelField, r)}，{text(r, rule.start)} 到 {text(r, rule.end)}</span></li>)}
       </ul>

@@ -95,7 +95,7 @@ const newField = object({ name, kind, options: list(name, 200), linkTable: name 
 
 const newRule = { oneOf: [
   object({ kind: { const: 'unique' }, fields: { ...list(name, 10), minItems: 1 } }, ['kind', 'fields']),
-  object({ kind: { const: 'overlap' }, resource: { ...name, type: ['string', 'null'] }, start: name, end: name }, ['kind', 'resource', 'start', 'end']),
+  object({ kind: { const: 'overlap' }, resource: { ...name, type: ['string', 'null'] }, start: name, end: name, open: { type: 'boolean' } }, ['kind', 'resource', 'start', 'end']),
 ] }
 
 function checkZone(timeZone: string) {

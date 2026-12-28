@@ -23,6 +23,8 @@ interface Props {
   field: Field | null
   onClose: () => void
   /** 打開時就先選好從另一張表挑選；空字串表示還不知道是哪張表。 */
+  /** 直接問要不要刪除。 */
+  remove?: boolean
   connect?: { to: string; many?: boolean; /** 改回自己打字。 */ typed?: boolean }
   /** connected 是改成從另一張表挑選之後的說明。 */
   onDone: (connected?: string, released?: boolean, /** 改成從哪張表挑選。 */ to?: { table: string; field: string }) => Promise<void>
@@ -34,7 +36,7 @@ interface Props {
   onMerged: (field: Field, merged: { from: string; to: string }[]) => void
 }
 
-export function FieldDialog({ table, tables, field, connect, onClose, onDone, onRules, onDropped, onMerged }: Props) {
+export function FieldDialog({ table, tables, field, connect, remove, onClose, onDone, onRules, onDropped, onMerged }: Props) {
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -92,14 +94,19 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const [pickedTable, setLinkTable] = useState(field?.linkTable ?? (connect?.to || undefined) ?? (connectable ? linkable.find((t) => field.name.includes(t.name) || t.name.includes(field.name))?.name : linkable[0]?.name) ?? '')
   const linkTable = (chosen === null ? listed?.name : undefined) ?? pickedTable
   const [untouched] = useState<string[]>(() => table.fields.flatMap((f) => (field && f.lookup?.link === field.name ? [f.lookup.field] : [])))
-  const [shown, setShown] = useState(untouched)
+  /** 自己也有的欄位（例如部門），多半就是想從對方帶出來的。 */
+  const alike = (to: string) => { const from = connectable ? tables.find((t) => t.name === to) : undefined; return from ? showableIn(from).filter((f) => table.fields.some((x) => x !== field && x.name === f.name && !x.primaryKey && !isBorrowed(x))).map((f) => f.name) : [] }
+  const [shown, setShown] = useState(() => { const both = alike(linkTable); return both.length ? both : untouched })
   const target = kind === 'link' ? tables.find((t) => t.name === linkTable) : undefined
   // 連結本身已經顯示對方的名稱。
   const showable = target ? showableIn(target) : []
   // 名稱剛好是對方的欄位時，直接替他勾好。
   const picked = source && shown === untouched && named === source ? [name.trim()] : shown
+  // 這張表自己也有同樣名稱的欄位，例如以前手打的部門；帶出來以後就有兩欄。
+  const twins = connectable && kind === 'link' ? table.fields.filter((f) => f !== field && !f.primaryKey && !f.readonly && !isBorrowed(f) && shown.includes(f.name)) : []
+  const [replace, setReplace] = useState(false)
   const [preview, setPreview] = useState<ConvertPreview | null>(null)
-  const [deleting, setDeleting] = useState(false)
+  const [deleting, setDeleting] = useState(!!remove)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -191,6 +198,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
       // 最可能被擋下的先做，失敗時什麼都還沒改。
       await api.connect(table.name, field.name, { to: linkTable, add, many, acceptLoss: lost, same: joined.map((s) => ({ value: s.value, id: same[s.value]! })) })
       const saved = await api.changeField(table.name, field.name, { name })
+      if (replace) for (const f of twins) await api.deleteField(table.name, f.name)
       if (shown.length && !many) await api.setLookups(table.name, saved.name, shown)
       return
     }
@@ -229,7 +237,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         <p>{field!.cell ? `只是不再顯示這一欄，填好的內容仍然在「${field!.cell.table}」。` : field!.formula || field!.rollup ? '這個欄位是算出來的，刪除後可以再建立一個。' : '這個欄位裡的所有資料會一起刪除，無法復原。'}{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
-          <button onClick={() => setDeleting(false)}>取消</button>
+          <button onClick={() => (remove ? onClose() : setDeleting(false))}>取消</button>
           <button className="danger" disabled={busy} onClick={() => run(() => api.deleteField(table.name, field!.name))}>刪除欄位</button>
         </div>
       </Dialog>
@@ -274,7 +282,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         {kind === 'formula' && formula && !together && !whole && <FormulaEditor table={table} value={formula} onChange={setFormula} />}
         {(kind === 'link' || kind === 'links') && !together && asked?.name !== linkTable && (
           <label>從哪張表挑選
-            <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLinkTable(e.target.value); setShown([]); setAdding(null); setSame({}); setError('') }}>
+            <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLinkTable(e.target.value); setShown(alike(e.target.value)); setAdding(null); setSame({}); setError('') }}>
               {!linkTable && <option value="" disabled>請選擇</option>}
               {linkable.map((t) => <option key={t.name}>{t.name}</option>)}
             </select>
@@ -283,6 +291,12 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
         {connecting && linkTable && <HowMany table={table.name} to={linkTable} many={many} onPick={(more) => { setChosen(more ? 'links' : 'link'); setSame({}); setError('') }} />}
         {connecting && found && <Matched many={many} to={linkTable} found={found} all={matched!.missing.samples} same={same} onSame={(value, id) => setSame({ ...same, [value]: id })} add={add} onAdd={setAdding} />}
         {showable.length > 0 && <ShowFields from={linkTable} fields={showable} value={shown} onChange={setShown} />}
+        {twins.length > 0 && (
+          <fieldset className="fill-choice"><legend>這張表原本自己填的{twins.map((f) => `「${f.name}」`).join('、')}怎麼辦？</legend>
+            <label className="toggle"><input type="radio" checked={!replace} onChange={() => setReplace(false)} /><span>先留著<span className="hint">會有兩欄，確認沒問題再刪掉</span></span></label>
+            <label className="toggle"><input type="radio" checked={replace} onChange={() => setReplace(true)} /><span>換成帶出來的<span className="hint">原本填的會刪掉，不能復原</span></span></label>
+          </fieldset>
+        )}
         {kind === 'lookup' && <ShowFields from={source!.link.linkTable!} fields={source!.fields} value={picked} onChange={setShown} />}
         {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
         {showOptions && !together && <OptionsEditor options={options} onChange={setOptions} />}

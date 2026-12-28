@@ -1895,6 +1895,36 @@ test('日期的時段包含結束那一天；文字、數字與 enum 都能當�
   expect((await send('POST', url('tables', 'loans', 'rows'), { values: { what: 'y', s: '2026-12-02', e: '2026-12-02' } })).status).toBe(409)
 })
 
+test('還沒填歸還日的也算使用中：不能再借出，還了當天就可以', async () => {
+  for (const kind of ['date', 'datetime'] as const) {
+    const name = `鑰匙${kind}`, at = (d: string | null) => d && (kind === 'date' ? d : `${d}T09:00:00+08:00`)
+    await table(name, { name: '鑰匙', kind: 'text' }, { name: '借出 "日', kind }, { name: '歸還, 日', kind })
+    const lend = (名稱: string, key: string | null, s: string | null, e: string | null) => send('POST', url('tables', name, 'rows'), { values: { 名稱, 鑰匙: key, '借出 "日': at(s), '歸還, 日': at(e) } })
+    const open = { kind: 'overlap', resource: '鑰匙', start: '借出 "日', end: '歸還, 日', open: true }
+    const first = (await lend('甲', '倉庫', '2026-12-01', null)).body
+    await lend('乙', '倉庫', '2026-12-05', null)
+    await lend('丙', '機房', '2026-12-01', '2026-12-05')
+    await lend('丁', '機房', '2026-12-05', null)
+    const found = await checkRule(name, open)
+    expect(found).toMatchObject({ total: 1, reversed: { total: 0 } })
+    expect(found.groups[0].rows.map((r: Row) => r.values['名稱'])).toEqual(['甲', '乙'])
+    expect((await rule(name, open)).status).toBe(409)
+    await change(name, { update: [{ id: first.id, values: { '歸還, 日': at('2026-12-05') } }] })
+    expect((await rule(name, open)).status).toBe(200)
+    expect((await meta(name)).rules).toMatchObject([{ ...open, own: true }])
+    const again = await lend('戊', '機房', '2026-12-09', null)
+    expect(again.status).toBe(409)
+    expect(again.body.error).toMatch(/^「機房」2026\/12\/.* 登記的那一筆（丁）還沒填「歸還, 日」。先把它填好，才能再登記。$/)
+    expect((await lend('己', '頂樓', '2026-12-09', null)).status).toBe(200)
+    expect((await lend('庚', null, '2026-12-09', null)).status).toBe(200)
+    // 另一種規則分得出來。
+    const { open: _, ...closed } = open
+    await ok('DELETE', url('tables', name, 'rules', (await meta(name)).rules[0]!.name))
+    expect((await rule(name, closed)).status).toBe(200)
+    expect((await meta(name)).rules[0]).not.toHaveProperty('open')
+  }
+})
+
 test('資料庫原有的唯一限制也列出來，但不能在這裡移除；不是擁有者不能設定規則', async () => {
   await pool.query(`create table ${SCHEMA}.items (id serial primary key, code text unique, state text, n int);
     create unique index on ${SCHEMA}.items (n) where state = 'open'`)
