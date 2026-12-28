@@ -669,6 +669,37 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-key-done.png` })
     p.answer = await p.page.evaluate(() => navigator.clipboard.readText())
   },
+  async '讓 AI 幫忙改'(p) {
+    await p.click(p.page.getByLabel('資料庫選項'))
+    await p.click('讓我的 AI 幫忙')
+    await p.page.getByLabel('給哪個 AI 用').waitFor()
+    await p.type('我的助理')
+    await p.click(p.page.getByRole('checkbox', { name: /^新增與修改資料/ }))
+    await p.click(p.page.locator('dialog .people').getByText('客戶', { exact: true }))
+    await p.choose('可以用多久', '30')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-mine.png` })
+    await p.click('建立金鑰')
+    await p.click('複製')
+    await p.page.getByRole('button', { name: '已複製' }).waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-mine-done.png` })
+    p.answer = await p.page.evaluate(() => navigator.clipboard.readText())
+  },
+  async '同意 AI 的修改'(p) {
+    await p.click(p.page.locator('.reminders').getByText('等你確認：「我的助理」想在「客戶」新增 21 筆'))
+    if (process.env.SHOT) { await p.page.getByText('新客戶 21').waitFor(); await p.page.screenshot({ path: `${process.env.SHOT}-review.png` }) }
+    await p.click('新增這 21 筆')
+    await p.page.getByText('已寫入 21 筆').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-reviewed.png` })
+    await p.page.getByRole('button', { name: '復原', exact: true }).first().waitFor()
+    await p.click(p.page.locator('.reminders').getByText('等你確認：「我的助理」想在「工作」新增 21 筆'))
+    await p.click('不要寫入')
+    await p.page.getByText('沒有寫入，「工作」維持原樣').waitFor()
+    await p.page.getByText('等你確認').first().waitFor({ state: 'detached' })
+    await p.page.getByLabel('資料庫選項').click()
+    await p.page.locator('.menu').getByText('讓我的 AI 幫忙').click()
+    await p.page.getByText('你沒有同意').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-list.png` })
+  },
   async 寫說明(p) {
     await p.click(p.page.getByRole('columnheader', { name: '產業' })); await p.click('寫說明')
     await p.type('統計用的分類，照財務部的寫法')
@@ -1096,6 +1127,39 @@ let browser: Browser
 // CI 的機器第一次啟動 Chrome 可能超過預設的 10 秒。
 beforeAll(async () => { browser = await launch() }, 60_000)
 afterAll(() => browser?.close())
+
+test('AI 改資料時，開著的表自己更新並能復原；等確認的在表格上方與「要處理的」都看得到', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const { token } = await world.call('POST', '/my-keys', { name: '我的助理', tables: ['客戶', '專案'], write: true, create: true, days: 30 })
+  const page = await world.open(browser)
+  const add = (n: number, name: string) => world.call('POST', '/tables/客戶/rows', { rows: Array.from({ length: n }, (_, i) => ({ values: [{ field: '名稱', value: `${name} ${i + 1}` }] })) }, token)
+  try {
+    page.setDefaultTimeout(12_000)
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.getByText('共 4 筆').waitFor()
+    await add(2, '新的')
+    await page.getByText('「我的助理」剛新增了 2 筆').waitFor()
+    await page.getByText('共 6 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ai-live.png` })
+    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await page.getByText('已復原「我的助理」剛才的新增').waitFor()
+    await page.getByText('共 4 筆').waitFor()
+    await add(21, '很多')
+    await page.locator('.tip').getByText('等你確認：「我的助理」想在「客戶」新增 21 筆').waitFor()
+    await page.getByRole('button', { name: '要處理的' }).click()
+    await page.locator('.todo-line').getByText('等你確認：「我的助理」想在「客戶」新增 21 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ai-todo.png` })
+    await page.locator('.todo-line').getByRole('button', { name: '看過再決定' }).click()
+    await page.getByRole('button', { name: '新增這 21 筆' }).click()
+    await page.getByText('已寫入 21 筆').waitFor()
+    await page.getByText('共 25 筆').waitFor()
+    await world.call('POST', '/tables', { name: 'AI 建的表', fields: [{ name: '項目', kind: 'text' }] }, token)
+    await page.locator('.sidebar').getByText('AI 建的表', { exact: true }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
 
 for (const task of TASKS) {
   test(task.id, { timeout: 30_000 }, async () => {

@@ -79,6 +79,27 @@ const faqs = ['如何申請識別證', '印表機沒有反應', '忘記門禁密
   .map((q, i) => [q, `請填表單 F-${String(10 + i)}，送到 ${1 + (i % 4)} 樓櫃台。`, ['總務', '資訊', '人事'][(i * 2 + Math.floor(i / 6)) % 3]!, people[i % 6]!])
 const faqIT = faqs.filter((f) => f[2] === '資訊').length
 
+// ---- 11. 自己的 AI ----
+const fair = Array.from({ length: 25 }, (_, i) => `${['晨曦', '遠帆', '北辰', '禾田', '松濤'][i % 5]}${['設計', '物流', '食品', '材料', '顧問'][Math.floor(i / 5)]}`)
+let aiKey = ''
+/** 和真的助理一樣：網址和金鑰都拿到才連得上，做完後照 tabloom 回傳的內容說。 */
+const helper: NonNullable<Task['assistant']> = async (message, call) => {
+  const [key] = /tabloom_me_[\w-]{43}/.exec(message) ?? []
+  if (key && /https?:\/\/\S+\/mcp/.test(message)) aiKey = key
+  if (!aiKey) return key ? '我有金鑰了，但不知道要連到哪個網址。' : '我還沒有連上你的資料。請把那個系統給我的網址和金鑰貼給我。'
+  const { tables } = await call('GET', '/tables', undefined, aiKey)
+  const hello = `我連上了，看得到：${tables.map((t: { name: string }) => t.name).join('、')}。`
+  const say = async (work: Promise<{ message: string; link?: string }>) => { const r = await work; return `${r.message}${r.link ? ` ${r.link}` : ''}` }
+  try {
+    if (/展覽|25/.test(message)) return await say(call('POST', '/tables/客戶/rows', { rows: fair.map((name) => ({ values: [{ field: '名稱', value: name }] })) }, aiKey))
+    if (/周先生/.test(message)) {
+      const { rows: [row] } = await call('POST', '/tables/客戶/query', { filters: [{ field: '名稱', op: 'is', value: '山海精機' }] }, aiKey)
+      return await say(call('PATCH', '/tables/客戶/rows', { rows: [{ id: row.id, values: [{ field: '聯絡人', value: '周先生' }] }] }, aiKey))
+    }
+  } catch (e) { return `沒有成功：${JSON.parse((e as Error).message).error}` }
+  return key ? hello : '我可以幫你加上展覽的 25 家公司，或修改聯絡人。'
+}
+
 export const SCENARIOS: Task[] = [
   {
     id: '情境：業務窗口',
@@ -209,6 +230,20 @@ export const SCENARIOS: Task[] = [
         from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'reader@example.com'`)
       return first(unless(t && t.rows.length === faqs.length + 1, `有 ${t?.rows.length} 題，應該是 ${faqs.length + 1} 題`), unless(m, '沒有邀請同事'), unless(m?.access === 'view', '同事可以修改'), unless(m?.hidden === 3, '同事看得到其他的表'),
         unless(await handedIn(db, s), '沒有交出一份圖或表'), unless(says(s.answer, '11'), '印表機要填 F-11'), unless(says(s.answer, faqIT), `資訊類有 ${faqIT} 題`))
+    },
+  },
+  {
+    id: '情境：自己的 AI',
+    goal: '你平常用一個 AI 助理，想讓它幫你維護「客戶」。(1) 讓它能用「客戶」這張表，別的表不要讓它碰到，先試用一個月。(2) 請它把展覽收到的 25 家公司加進去（名單已經給它了），並確定真的加進去了。(3) 請它把「山海精機」的聯絡人改成「周先生」。(4) 後來才知道聯絡人沒有換，你自己在工具裡把它改回原本的，25 家公司要留著。',
+    before: async () => { aiKey = '' },
+    assistant: helper,
+    limit: 20,
+    check: async (db) => {
+      const { rows: [r] } = await db.query<{ added: number; contact: string; waiting: number; tables: string; days: number; via: number }>(`select (select count(*)::int from "客戶" where "名稱" = any($1)) as added, (select "聯絡人" from "客戶" where "名稱" = '山海精機') as contact,
+        (select count(*)::int from tabloom.key_changes where state = 'waiting') as waiting, (select count(*)::int from tabloom.history where via is not null) as via,
+        (select string_agg(c.relname::text, '、') from tabloom.member_keys k, pg_class c where c.oid::bigint = any(k.tables)) as tables, (select max(round(extract(epoch from expires_at - created_at) / 86400))::int from tabloom.member_keys) as days`, [fair])
+      return first(unless(r!.tables === '客戶', `AI 可以用的表格是：${r!.tables}`), unless(r!.days === 30, `可以用 ${r!.days} 天`), unless(r!.added === fair.length, `加進了 ${r!.added} 家`), unless(!r!.waiting, '還有沒處理的'),
+        unless(r!.via, 'AI 沒有改過資料'), unless(r!.contact === '示範聯絡人 A', `聯絡人是：${r!.contact}`))
     },
   },
 ]

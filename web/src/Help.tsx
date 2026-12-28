@@ -3,7 +3,7 @@ import { doneText } from './next.ts'
 import { useCards } from './phone.ts'
 import { canArrange, type Database, type Table } from '../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'users' | 'relations'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'myKeys' | 'users' | 'relations'
 
 interface Guide {
   title: string
@@ -94,8 +94,12 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
         <li><b>可以改，也能建立新表</b>：還能放進自己的清單，並管理自己建立的表。</li>
       </ul></>, '把產生的連結傳給對方。之後隨時能換權限，也能藏起某些表。'],
     },
+    {
+      title: '讓我的 AI 助理查資料、幫忙改', open: { action: 'myKeys', label: '打開「讓我的 AI 幫忙」' },
+      steps: ['勾選它可以做什麼、可以用哪些表格，建立金鑰，再貼到 AI 助理的設定。它看得到、改得到的不會超過你自己。', '一次改很多筆時，左邊的「提醒」會請你先看過，同意了才會寫入。'],
+    },
     database.owner && {
-      title: '讓其他系統或 AI 讀資料', open: { action: 'accounts', label: '建立金鑰' },
+      title: '讓公用的系統或 AI 讀資料', open: { action: 'accounts', label: '建立金鑰' },
       steps: ['選「AI 助理或其他系統」，勾選它看得到哪些表格。', '把金鑰交給管理那個 AI 助理或系統的人。它只能查，讀到的就是這裡最新的資料，不必另外匯出。',
         '名稱看不出意思的欄位，按那一欄的名稱，選「寫說明」，AI 才不會猜錯。'],
     },
