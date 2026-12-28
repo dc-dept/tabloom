@@ -10,6 +10,7 @@ import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { go, lastView, linkTo, rememberView, usePlace } from './place.ts'
 import { PasteView } from './PasteView.tsx'
+import { Relations } from './Relations.tsx'
 import { Reminders } from './Reminders.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
@@ -57,14 +58,16 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const close = () => setModal(null)
   /** 正在貼上資料；from 是從哪張表打開的。 */
   const [pasting, setPasting] = useState<{ from: string | null; example?: boolean; text?: string } | null>(null)
+  /** 正在看表格之間的關係。 */
+  const [relating, setRelating] = useState(false)
   const [asking, setAsking] = useState(false)
   // 打開過就留著，看完一筆回來時答案還在。
   const [askedOnce, setAskedOnce] = useState(false)
   /** 從「問問看」打開表格時帶著的條件。 */
   const [asked, setAsked] = useState<{ table: string; condition: Condition } | null>(null)
-  useEffect(() => { setPasting(null); setAsking(false) }, [place])
-  const startAsk = () => { setListOpen(false); setPasting(null); setAsking(true); setAskedOnce(true) }
-  const startPaste = (from: string | null, text?: string) => { setListOpen(false); setAsking(false); setPasting({ from, text }) }
+  useEffect(() => { setPasting(null); setRelating(false); setAsking(false) }, [place])
+  const startAsk = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(true); setAskedOnce(true) }
+  const startPaste = (from: string | null, text?: string) => { setListOpen(false); setRelating(false); setAsking(false); setPasting({ from, text }) }
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
   useEffect(() => { void reloadDatabases() }, [reloadDatabases])
@@ -103,6 +106,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const point = (selector: string) => {
     leaveHelp()
     setPasting(null)
+    setRelating(false)
     setAsking(false)
     // 表單、看板沒有這些按鈕，回到表格再指。
     if (table && view && view.kind !== 'grid') go(id, table.name)
@@ -110,7 +114,9 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   }
   const openFromHelp = (action: HelpAction) => {
     leaveHelp()
+    setRelating(action === 'relations')
     if (action === 'ask') startAsk()
+    else if (action === 'relations') { setPasting(null); setAsking(false) }
     else if (action === 'paste' || action === 'example') { setAsking(false); setPasting({ from: null, example: action === 'example' }) }
     else setModal(action)
   }
@@ -145,10 +151,11 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table && !pasting && !asking ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table && !pasting && !relating && !asking ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
               </li>
             ))}
           </ul>
+          {!!current?.tables.length && <button className="link" aria-current={relating ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setAsking(false); setRelating(true) }}>表格之間的關係</button>}
           {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(table?.name ?? null)}>＋ 貼上資料</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
@@ -188,10 +195,12 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} initial={pasting.text} key={String(pasting.example)} onClose={() => setPasting(null)}
               onDone={async (name, created) => { if (created) await reload(); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
+          {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
+            onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, name)) }} />}
           {current && askedOnce && <Ask key={id} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
-          {table && !pasting && !asking && <TableView key={`${id}/${table.name}/${view?.id ?? ''}`} start={asked?.table === table.name && !view ? asked.condition : undefined} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
+          {table && !pasting && !relating && !asking && <TableView canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}`} start={asked?.table === table.name && !view ? asked.condition : undefined} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
           {current?.tables.length === 0 && !pasting && (
             <div className="empty">
               {current.canCreateTables ? (

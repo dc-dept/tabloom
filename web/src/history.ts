@@ -24,6 +24,9 @@ export function recordFor(db: string, table: string, undo: Change | null) {
   push(s.undo, undo)
 }
 
+/** 結構大改之後，之前的修改接不回來，照著復原反而會寫錯。 */
+export const forgetFor = (db: string, table: string) => { stacks.delete(JSON.stringify([db, table])) }
+
 /** 在別的畫面改完後要顯示的訊息，打開那張表格時才出現。 */
 let arrival: { place: string; text: string; undo: boolean } | null = null
 export function arrive(db: string, table: string, undo: Change | null, text: string) {

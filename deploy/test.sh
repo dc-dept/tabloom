@@ -12,6 +12,15 @@ fail() { echo "失敗：$*" >&2; docker compose --project-directory "$dir" logs 
 same() { [ "$1" = "$2" ] || fail "$3：應該是「$2」，結果是「$1」"; }
 refuse() { if "$@" > "$work/out" 2>&1; then cat "$work/out"; fail "應該要拒絕：$*"; fi; tail -1 "$work/out"; }
 
+# 443 被佔用時 Docker 只說佔用，不說是誰。
+port_owner() {
+  [ $? = 0 ] && return
+  { echo '443 的使用情形：'; ss -tanpe 'sport = :443'; sysctl net.ipv4.ip_local_port_range
+    docker ps -a --format '{{.Names}} {{.Status}} {{.Ports}}'
+    journalctl -u docker --since -2min --no-pager | tail -40; } >&2 || true
+}
+trap port_owner EXIT
+
 docker rm -f tabloom-test-registry tabloom-test-external >/dev/null 2>&1 || true
 if [ -d "$dir" ]; then docker compose --project-directory "$dir" down -v || true; umount "$dir-copy" 2>/dev/null || true; rm -rf "$dir"; fi
 

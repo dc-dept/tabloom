@@ -76,7 +76,7 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
 
   const col = valueExpr(cat, table, f, row)
   const cast = { number: 'numeric', date: 'date', datetime: 'timestamptz' }[f.kind as string]
-  const typedCol = cast ? col : `${col}::text`
+  const typedCol = cast ? col : f.kind === 'link' ? textExpr(cat, table, f, row) : `${col}::text`
   if (filter.op === 'isMe') return `lower(${col}) = ${params.add(viewer.email)}`
   if (filter.op === 'within') {
     if (!/^\d{1,4}$/.test(value)) throw new UserError('天數請填 0 到 9999 的整數。')

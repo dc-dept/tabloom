@@ -81,6 +81,33 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('.toast').getByText('復原').click(); await p.page.getByRole('gridcell', { name: '示範聯絡人 B' }).waitFor()
     await p.page.locator('.grid').focus(); await p.page.keyboard.press('Control+y'); await p.page.getByRole('gridcell', { name: '鄭小姐' }).waitFor()
   },
+  async 只改一個地方(p) {
+    await p.click(p.page.locator('.sidebar').getByText('借用紀錄', { exact: true }))
+    await p.click(p.page.getByLabel('表格選項')); await p.click(p.page.getByRole('button', { name: /^拆成另一張表/ }))
+    await p.page.getByText('有 1 處內容會消失').waitFor()
+    await p.page.getByText('捨棄「四樓倉庫」（1 筆）').waitFor()
+    await p.click('拆開，並捨棄 1 處內容')
+    await p.page.getByText('已拆出「設備」').waitFor()
+    await p.click(p.page.locator('.sidebar').getByText('設備', { exact: true }))
+    await p.click(p.page.getByRole('grid', { name: '設備' }).getByRole('gridcell', { name: '三樓倉庫' })); await p.type('五樓機房'); await p.press('Enter')
+    // 每一筆借用紀錄都跟著變，拆開前的修改不能再復原。
+    await p.page.locator('.sidebar').getByText('借用紀錄', { exact: true }).click()
+    await expect.poll(() => p.page.getByRole('gridcell', { name: '五樓機房' }).count()).toBe(3)
+    expect(await p.page.getByRole('button', { name: '↶ 復原' }).isDisabled()).toBe(true)
+    // 接著在關係圖上再連起兩張表。
+    await p.page.getByRole('button', { name: '表格之間的關係' }).click()
+    await p.page.getByText('每一筆「借用紀錄」挑一筆「設備」').waitFor()
+    await p.page.getByRole('button', { name: '＋ 連起兩張表' }).click()
+    await p.page.getByLabel(/哪一張表的每一筆/).selectOption('設備'); await p.page.getByLabel(/從哪一張表/).selectOption('客戶')
+    await p.page.getByRole('button', { name: '連起來' }).click()
+    await p.page.getByText('每一筆「設備」挑一筆「客戶」').first().waitFor()
+  },
+  async 看懂怎麼連(p) {
+    await p.click('表格之間的關係')
+    await p.page.getByText('每一筆「工作」挑一筆「專案」').waitFor()
+    await p.page.getByText('一筆「客戶」可以有好幾筆「專案」').waitFor()
+    p.answer = '工作連到專案；一個客戶可以有好幾個專案'
+  },
   async 該放哪裡(p) {
     await p.click('＋ 貼上資料'); await p.press('Control+v')
     await p.page.getByText('建議放進「專案」').waitFor()
@@ -780,10 +807,10 @@ for (const as of ['view', 'edit', undefined] as const) {
             expect(await guide.locator('li').first().isVisible()).toBe(true)
             if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-point-${as ?? 'owner'}${phone ? '-phone' : ''}-${i}.png` })
           } else {
-            const opened = page.locator('dialog[open], .paste, .ask:not([hidden])')
+            const opened = page.locator('dialog[open], .paste, .relations, .ask:not([hidden])')
             await opened.first().waitFor()
             if (await page.locator('dialog[open]').count()) await page.keyboard.press('Escape')
-            else await page.getByRole('button', { name: /^(取消|關閉問問看)$/ }).click()
+            else await page.getByRole('button', { name: /^(取消|關閉|關閉問問看)$/ }).click()
             await opened.first().waitFor({ state: 'detached' })
           }
         }
