@@ -8,9 +8,14 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 支援範圍的最舊與最新版本。
+        postgres: [16, 18]
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_USER: tabloom
           POSTGRES_PASSWORD: tabloom
