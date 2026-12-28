@@ -5,7 +5,7 @@ import { Ask } from './Ask.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, pointAt, type HelpAction } from './Help.tsx'
-import { forgetAll, recordFor } from './history.ts'
+import { arrive, forgetAll, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { MyEmail } from './marks.ts'
@@ -73,6 +73,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const [relating, setRelating] = useState(false)
   const [asking, setAsking] = useState(false)
   // 打開過就留著，看完一筆回來時答案還在。
+  /** 匯入到正在看的那張表時，重新打開才看得到完成的訊息。 */
+  const [imported, setImported] = useState(0)
   const [askedOnce, setAskedOnce] = useState(false)
   /** 從「問問看」打開表格時帶著的條件。 */
   const [asked, setAsked] = useState<{ table: string; condition: Condition } | null>(null)
@@ -226,7 +228,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
-          {table && !greeting && !pasting && !relating && !asking && <TableView me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}`} start={asked?.table === table.name && !view ? asked.condition : undefined} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
+          {table && !greeting && !pasting && !relating && !asking && <TableView me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked.condition : undefined} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text) => startPaste(table.name, text)} />}
           {current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
               <h1>沒有可以顯示的表格</h1>
@@ -255,7 +257,12 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             text={database!.owner ? '所有成員都會失去這個連線，保存的檢視、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
             onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
-        {modal === 'import' && <ImportDialog into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo }) => { recordFor(id!, name, undo ?? null); await reload(); go(id, name) }} />}
+        {modal === 'import' && <ImportDialog into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [] }) => {
+          for (const l of linked) recordFor(id!, l.table, { remove: l.ids })
+          const what = merge ? `已更新 ${merge.updated.toLocaleString()} 筆，新增 ${merge.added.toLocaleString()} 筆` : `已匯入 ${rows.toLocaleString()} 筆`
+          arrive(id!, name, undo ?? null, [what, ...linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].join('，'))
+          await reload(); setImported(imported + 1); go(id, name)
+        }} />}
         {modal === 'newTable' && (
           <NewTableDialog db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close} onExample={() => { close(); setPasting({ from: null, example: true }) }}
             onCreate={async (name, fields, hiddenFrom) => { const t = await api!.createTable(name, fields, hiddenFrom); await reload(); go(id, t.name) }} />

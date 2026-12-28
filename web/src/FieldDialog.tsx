@@ -22,7 +22,7 @@ interface Props {
   /** 打開時就先選好從另一張表挑選；空字串表示還不知道是哪張表。 */
   connect?: { to: string; many?: boolean; /** 改回自己打字。 */ typed?: boolean }
   /** connected 是改成從另一張表挑選之後的說明。 */
-  onDone: (connected?: string, released?: boolean) => Promise<void>
+  onDone: (connected?: string, released?: boolean, /** 改成從哪張表挑選。 */ to?: { table: string; field: string }) => Promise<void>
   /** 設定這個欄位不能重複；不能設定時是 null。 */
   onRules: ((field: Field) => void) | null
 }
@@ -43,11 +43,13 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const source = links.find((l) => l.link.name === via) ?? named
   // 也可以統計別張表有哪些資料連過來。
   const incoming = tables.flatMap((t) => t.fields.flatMap((f) => (f.linkTable === table.name && !f.lookup ? [{ table: t.name, link: f.name }] : [])))
-  const [rollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
+  const [pickedRollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
+  const rollup = pickedRollup ?? incoming[0] ?? null
   const operands = usable(table)
   // 名稱正好是某張表裡的東西時，先當成從那裡挑，並問他要不要。
   const listed = field ? undefined : tableNamed(name, tables)
-  const guessed = named ? 'lookup' : /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : listed ? 'link' : kindFromName(name.trim())
+  const counts = !field && incoming.length > 0 && /[幾多]少?(次|筆|個|件|張|份|台|位)|次數$|筆數$/.test(name)
+  const guessed = named ? 'lookup' : counts ? 'rollup' : /(小計|金額|總價|總額|合計)$/.test(name.trim()) && operands.filter((f) => f.kind === 'number').length > 1 ? 'formula' : listed ? 'link' : kindFromName(name.trim())
   const kind = chosen ?? guessed
   const [formula, setFormula] = useState<Formula | null>(() => field?.formula ?? (operands.length ? guessFormula(operands) : null))
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
@@ -101,7 +103,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
     setError('')
-    action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing)).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
+    action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing, connecting ? { table: linkTable, field: name.trim() } : undefined)).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
   const chooseKind = (value: string) => {

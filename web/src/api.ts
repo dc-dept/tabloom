@@ -48,7 +48,7 @@ export interface FieldPatch {
   acceptLoss?: number
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
-interface ImportData { fields: string[]; rows: string[][]; match?: string; check: boolean; acceptLoss: number; timeZone: string }
+interface ImportData { fields: string[]; rows: string[][]; match?: string; addNames?: boolean; check: boolean; acceptLoss: number; timeZone: string }
 export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind' | 'chart' | 'looks' | 'marks'> & { search: string; within?: Filter[]; picks?: ChartPick[]; toggled?: GroupPath[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
@@ -145,7 +145,7 @@ export const databaseApi = (db: string) => {
     match: (rows: string[][], headed: boolean | undefined, signal: AbortSignal) => request<MatchResult>('POST', at('match'), { rows, headed }, signal),
     compare: (table: string, fields: string[], rows: string[][], key: string[] | undefined, signal: AbortSignal) =>
       request<CompareResult>('POST', at('tables', table, 'compare'), { fields, rows, key, timeZone: clock().timeZone }, signal),
-    merge: (table: string, data: { fields: string[]; ids: string[]; expect: Values[]; rows: string[][] }) =>
+    merge: (table: string, data: { fields: string[]; ids: string[]; expect: Values[]; rows: string[][]; addNames: boolean }) =>
       changed(request<PasteResult>('POST', at('tables', table, 'paste'), { ...data, timeZone: clock().timeZone })),
     trash: (table: string) => request<DeletedRow[]>('GET', at('tables', table, 'trash')),
     exportCsv: (table: string, { match, filters, sorts, group, subgroup }: ViewConfig, search: string, fields: string[]) =>
