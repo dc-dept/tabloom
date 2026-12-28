@@ -1449,8 +1449,8 @@ test('貼上後先不加名單，訊息會留著；這段時間自己填好的�
     // 沒有貼上的格子保留原本的內容。
     await page.getByRole('gridcell', { name: '投影機 A' }).waitFor()
     await page.waitForTimeout(13_000)
+    // 這一格已經選到了，再點一下就打開清單。
     await page.getByRole('gridcell', { name: '投影機 A' }).click()
-    await page.keyboard.press('Enter')
     await page.locator('.choices').getByText('筆電 07').click()
     expect(await offer.count()).toBe(1)
     await offer.click()
