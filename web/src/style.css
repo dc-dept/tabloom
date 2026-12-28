@@ -63,6 +63,7 @@ textarea { resize: vertical; }
 .sidebar li button[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .reminders { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .reminders h2 { margin: 0; padding: 4px 10px; font-size: 13px; font-weight: 600; }
+.two-lines { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .reminders li button { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .badge { flex: none; padding: 0 7px; border-radius: 99px; color: var(--muted); font-size: 12px; font-weight: 700; }
 .badge[data-any=true] { background: var(--warn-soft); color: var(--text); }
@@ -698,3 +699,34 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .split-adjust > div { display: grid; gap: 12px; padding-top: 10px; }
 .cells-after p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; }
 .cells-after .linked { background: var(--bg); }
+
+/* 這份資料還能換到什麼。 */
+.gains { display: flex; align-items: center; gap: 8px; padding: 7px 18px; border-bottom: 1px solid var(--line); background: var(--accent-soft); overflow-x: auto; white-space: nowrap; }
+.gains strong { font-size: 13px; font-weight: 600; }
+.gains button:not(.icon) { flex: none; padding: 3px 11px; border-color: var(--accent); border-radius: 99px; color: var(--accent); font-size: 13px; }
+.gains .icon { margin-left: auto; }
+.gives { margin: 0; padding: 7px 11px; border-radius: 7px; background: var(--accent-soft); }
+.gives::before { content: '之後可以：'; font-weight: 600; }
+
+.welcome { max-width: 700px; margin: auto; padding: 32px 24px; display: grid; gap: 14px; overflow: auto; }
+.welcome h1 { font-size: 25px; line-height: 1.35; text-wrap: balance; }
+.welcome h2 { margin-top: 14px; font-size: 15px; }
+.welcome p { margin: 0; }
+.welcome-start { display: flex; flex-wrap: wrap; gap: 10px; }
+.welcome-start button { padding: 11px 20px; font-size: 16px; }
+.welcome dl { margin: 0; border-top: 1px solid var(--line); }
+.welcome dl > div { display: grid; grid-template-columns: 160px 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.welcome dt { color: var(--muted); }
+.welcome dd { margin: 0; font-weight: 500; }
+
+.usage { display: grid; gap: 18px; }
+.usage h3 { margin: 0 0 6px; font-size: 14px; }
+.usage table { width: 100%; border-collapse: collapse; }
+.usage :is(th, td) { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; font-variant-numeric: tabular-nums; }
+.usage th:first-child { text-align: left; }
+.usage thead th { color: var(--muted); font-size: 12px; }
+.usage ul { margin: 0; padding: 0; list-style: none; max-height: 220px; overflow: auto; }
+.usage li { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.usage li p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.usage small { display: flex; gap: 10px; align-items: center; }
+@media (max-width: 760px) { .welcome { padding: 20px 16px; } .welcome dl > div { grid-template-columns: 112px 1fr; } }

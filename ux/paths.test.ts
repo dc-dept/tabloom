@@ -696,6 +696,22 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByRole('heading', { name: '範例：設備清單' }).waitFor()
     await p.page.getByText('共 5 筆').waitFor()
   },
+  async 第一次進來(p) {
+    const shot = async (name: string) => { if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
+    await p.page.getByRole('heading', { name: /把手上的清單貼進來/ }).waitFor()
+    await shot('welcome')
+    await p.click('先用範例試一次'); await p.click(p.page.getByRole('button', { name: /^建立/ }).last())
+    await p.page.getByText('這張表還能幫你').waitFor()
+    await shot('gains')
+    await p.click('「下次保養日」快到時提醒我'); await p.click('開始提醒')
+    await p.page.getByText('共 2 筆').waitFor()
+    await shot('reminded')
+    p.answer = '有 2 台'
+  },
+  async 說出不好用的地方(p) {
+    await p.click('給意見'); await p.type('希望能寄信通知'); await p.click(p.page.getByLabel(/附上我的 email/)); await p.click('送出')
+    await p.page.getByText('收到了，謝謝').waitFor()
+  },
   async 找誰更正(p) {
     await p.click(p.cell(0, 0))
     p.answer = (await p.page.locator('.panel footer').textContent())!
