@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Backlink, CellValue, Change, ChangeResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, ImportResult, Me, Member, PasteResult, Row, RowPage, SslMode, User, View, ViewConfig, ViewKind,
+  Access, Backlink, CellValue, Change, ChangeResult, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, ImportResult, Me, Members, PasteResult, Row, RowPage, Shared, SslMode, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -58,12 +58,15 @@ export const account = {
   databases: () => request<Database[]>('GET', '/databases'),
   addDatabase: (d: NewDatabase) => request<Database>('POST', '/databases', d),
   renameDatabase: (id: string, name: string) => request('PATCH', path('databases', id), { name }),
-  removeDatabase: (id: string) => request('DELETE', path('databases', id)),
+  removeDatabase: (id: string) => request<{ leftover: string[] }>('DELETE', path('databases', id)).then((r) => r.leftover),
   setCredentials: (id: string, username: string, password: string) =>
     request('PUT', path('databases', id, 'credentials'), { username, password }),
-  members: (id: string) => request<Member[]>('GET', path('databases', id, 'members')),
-  addMember: (id: string, email: string) => request('POST', path('databases', id, 'members'), { email }),
-  removeMember: (id: string, user: string) => request('DELETE', path('databases', id, 'members', user)),
+  members: (id: string) => request<Members>('GET', path('databases', id, 'members')),
+  addMember: (id: string, email: string, access: Access | null) =>
+    request<Shared>('POST', path('databases', id, 'members'), { email, ...(access && { access }) }),
+  setAccess: (id: string, user: string, access: Access) => request<Shared>('PATCH', path('databases', id, 'members', user), { access }),
+  removeMember: (id: string, user: string) =>
+    request<{ leftover: string[] }>('DELETE', path('databases', id, 'members', user)).then((r) => r.leftover),
 }
 
 /** 操作某一個資料庫裡的表格。 */

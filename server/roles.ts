@@ -1,0 +1,95 @@
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
+import type pg from 'pg'
+import type { Access } from '../shared/types.ts'
+import { quote, transaction } from './db.ts'
+import { UserError } from './errors.ts'
+
+// 替成員建立專屬的 PostgreSQL 角色。權限仍由資料庫執行，tabloom 只負責授權。
+
+const PRIVILEGES: Record<Access, string[]> = { view: ['select'], edit: ['select', 'insert', 'update', 'delete'] }
+
+/** 只把驗證碼送給資料庫，密碼才不會出現在資料庫的紀錄檔。 */
+function scramVerifier(password: string) {
+  const salt = randomBytes(16)
+  const salted = pbkdf2Sync(password, salt, 4096, 32, 'sha256')
+  const hmac = (text: string) => createHmac('sha256', salted).update(text).digest()
+  const stored = createHash('sha256').update(hmac('Client Key')).digest('base64')
+  return `SCRAM-SHA-256$4096:${salt.toString('base64')}$${stored}:${hmac('Server Key').toString('base64')}`
+}
+
+export async function canCreateRoles(pool: pg.Pool) {
+  const { rows } = await pool.query<{ ok: boolean }>('select rolsuper or rolcreaterole as ok from pg_roles where rolname = current_user')
+  return rows[0]!.ok
+}
+
+export async function createRole(pool: pg.Pool, schema: string, email: string, access: Access) {
+  const label = email.split('@')[0]!.replace(/[^a-z0-9]+/g, '_').slice(0, 30)
+  const username = `tabloom_${label}_${randomBytes(4).toString('hex')}`
+  const password = randomBytes(24).toString('hex')
+  const unshared = await transaction(pool, async (tx) => {
+    await tx.query(`create role ${quote(username)} login password '${scramVerifier(password)}'`).catch((e) => {
+      if (e.code === '42501') throw new UserError('你的資料庫帳號不能替別人建立帳號。請資料庫管理者開放 CREATEROLE，或讓對方使用自己的帳號。', 403)
+      throw e
+    })
+    return grant(tx, schema, username, access)
+  })
+  return { username, password, unshared }
+}
+
+export const changeAccess = (pool: pg.Pool, schema: string, role: string, access: Access) =>
+  transaction(pool, (tx) => grant(tx, schema, role, access))
+
+/** 授權目前與之後建立的表格；回傳自己沒有資格分享的表格。 */
+async function grant(tx: pg.PoolClient, schema: string, role: string, access: Access): Promise<string[]> {
+  const to = quote(role)
+  const inSchema = quote(schema)
+  const wanted = PRIVILEGES[access]
+  const { rows: [can] } = await tx.query<{ database: string; connect: boolean; usage: boolean }>(
+    `select current_database() as database, has_database_privilege(current_database(), 'connect with grant option') as connect,
+            has_schema_privilege($1, 'usage with grant option') as usage`, [schema])
+  const { rows: tables } = await tx.query<{ name: string; sequence: boolean; grantable: string[] }>(
+    `select c.relname as name, c.relkind = 'S' as sequence, array(
+              select p from unnest(case when c.relkind = 'S' then '{usage}' else $2::text[] end) p
+               where case when c.relkind = 'S' then has_sequence_privilege(c.oid, p || ' with grant option')
+                          else has_table_privilege(c.oid, p || ' with grant option') end) as grantable
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = $1 and c.relkind in ('r', 'p', 'S') and not c.relispartition
+        and (c.relkind = 'S' or has_any_column_privilege(c.oid, 'select'))
+      order by c.relname`, [schema, wanted])
+
+  const statements = [
+    can!.connect && `grant connect on database ${quote(can!.database)} to ${to}`,
+    can!.usage && `grant usage on schema ${inSchema} to ${to}`,
+  ]
+  for (const t of tables) {
+    if (!t.grantable.length) continue
+    const on = `${t.sequence ? 'sequence' : 'table'} ${inSchema}.${quote(t.name)}`
+    statements.push(`revoke all on ${on} from ${to}`)
+    if (!t.sequence || access === 'edit') statements.push(`grant ${t.grantable.join(', ')} on ${on} to ${to}`)
+  }
+  // 之後用這個帳號建立的表格也一樣。
+  const defaults = `alter default privileges in schema ${inSchema}`
+  statements.push(
+    `${defaults} revoke all on tables from ${to}`, `${defaults} grant ${wanted.join(', ')} on tables to ${to}`,
+    `${defaults} revoke all on sequences from ${to}`, access === 'edit' && `${defaults} grant usage on sequences to ${to}`)
+  await tx.query(statements.filter(Boolean).join(';\n'))
+
+  if (access === 'view') {
+    // 別的帳號或 PUBLIC 給的權限收不回來；不能讓畫面說「可以看」，實際上卻能改。
+    const { rows } = await tx.query<{ name: string }>(
+      `select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = $1 and c.relkind in ('r', 'p')
+          and (has_any_column_privilege($2::name, c.oid, 'insert, update') or has_table_privilege($2::name, c.oid, 'delete'))`, [schema, role])
+    if (rows.length) throw new UserError(`資料庫另外開放了修改「${rows.map((r) => r.name).join('」、「')}」的權限，無法限制成只能看。請資料庫管理者調整。`, 409)
+  }
+  return tables.filter((t) => !t.sequence && t.grantable.length < wanted.length).map((t) => t.name)
+}
+
+/** 刪除角色；它建立的東西轉給目前的帳號，不會跟著刪除。 */
+export async function dropRole(pool: pg.Pool, role: string) {
+  const { rowCount } = await pool.query('select from pg_roles where rolname = $1', [role])
+  if (!rowCount) return
+  const r = quote(role)
+  await transaction(pool, (tx) => tx.query(`grant ${r} to current_user with inherit true, set true;
+    reassign owned by ${r} to current_user; drop owned by ${r}; drop role ${r}`))
+}

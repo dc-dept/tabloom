@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Database, Me, Member, SslMode, User } from '../../shared/types.ts'
+import type { Access, Database, Me, Members, SslMode, User } from '../../shared/types.ts'
 import { account, type NewDatabase } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog } from './ui.tsx'
@@ -81,35 +81,108 @@ export function CredentialsForm({ database, onSaved }: { database: Database; onS
   )
 }
 
-export function MembersDialog({ database, onClose }: { database: Database; onClose: () => void }) {
-  const [members, setMembers] = useState<Member[]>([])
+const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改' }
+const names = (list: string[]) => `「${list.join('」、「')}」`
+export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。對方已經無法從 tabloom 使用。`
+
+export function MembersDialog({ database, me, onClose }: { database: Database; me: Me; onClose: () => void }) {
+  const [data, setData] = useState<Members | null>(null)
   const [email, setEmail] = useState('')
-  const load = useCallback(() => account.members(database.id).then(setMembers), [database.id])
+  const [access, setAccess] = useState<Access | 'own'>('view')
+  const [link, setLink] = useState<{ email: string; url: string } | null>(null)
+  const [message, setMessage] = useState('')
+  const own = access === 'own' || !data?.canCreateAccounts
+
+  const load = useCallback(() => account.members(database.id).then(setData), [database.id])
   const list = useAction(load, () => {})
-  const add = useAction(async () => { await account.addMember(database.id, email); await load(); setEmail('') }, () => {})
+  const showLink = (to: string, token: string) => setLink({ email: to, url: `${location.origin}/#invite/${token}` })
+  const unshared = (tables: string[]) => (tables.length ? `你的資料庫帳號不能完整分享${names(tables)}，請資料庫管理者開放。` : '')
+  const add = useAction(async () => {
+    const r = await account.addMember(database.id, email, own ? null : access as Access)
+    if (r.token) showLink(email, r.token)
+    else setLink(null)
+    setMessage([!r.token && `${email} 登入後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, unshared(r.unshared)].filter(Boolean).join(''))
+    setEmail('')
+    await load()
+  }, () => {})
+  const change = async (user: string, to: Access) => {
+    try {
+      setMessage(unshared((await account.setAccess(database.id, user, to)).unshared))
+    } catch (e) {
+      setMessage((e as Error).message)
+    }
+    await load()
+  }
   useEffect(() => { list.run() }, [load])
 
   return (
-    <Dialog title={`「${database.name}」的成員`} onClose={onClose}>
-      <p className="hint">成員共用檢視設定，並各自用自己的 PostgreSQL 帳號連線。</p>
+    <Dialog title={`邀請同事使用「${database.name}」`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
+        <label>同事的 email<input type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        {data && !data.canCreateAccounts
+          ? <p className="hint">你的資料庫帳號不能替同事建立帳號，所以對方要輸入自己的 PostgreSQL 帳號。資料庫管理者開放 CREATEROLE 後，就能直接選擇權限。</p>
+          : (
+            <label>對方可以做什麼
+              <select value={access} onChange={(e) => setAccess(e.target.value as Access | 'own')}>
+                <option value="view">可以看：只能看，不能修改</option>
+                <option value="edit">可以改：能新增、修改和刪除資料</option>
+                <option value="own">使用對方自己的 PostgreSQL 帳號</option>
+              </select>
+              <span className="hint">{own ? '看得到哪些表格由對方的帳號決定。' : '包含這個資料庫裡的所有表格，以及之後新增的表格。'}</span>
+            </label>
+          )}
+        {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
+        <div className="actions"><button className="primary" disabled={add.busy || !data}>{add.busy ? '邀請中…' : '邀請'}</button></div>
+      </form>
+      {link && <InviteLink {...link} />}
+      {message && <p className="notice" role="status">{message}</p>}
       <ul className="people">
-        {members.map((m) => (
+        {data?.members.map((m) => (
           <li key={m.userId}>
-            <span className="ellipsis">{m.email}</span>
-            <span className="hint">{m.owner ? '管理者' : m.connected ? '已連線' : '尚未設定帳號'}</span>
-            {!m.owner && <RemoveButton label={`移除 ${m.email}`} text="移除" action={async () => { await account.removeMember(database.id, m.userId); await load() }} />}
+            <span className="ellipsis" title={m.email}>
+              {m.email}
+              {m.pending && !m.owner && (
+                <small className="hint">還沒開啟連結
+                  {me.admin && <button className="link" onClick={() => void account.invite(m.email, false).then((t) => showLink(m.email, t), (e: Error) => setMessage(e.message))}>重新產生</button>}
+                </small>
+              )}
+            </span>
+            {m.owner || !m.access
+              ? <span className="hint">{m.owner ? '管理者' : m.connected ? '使用自己的帳號' : '尚未輸入帳號'}</span>
+              : (
+                <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => void change(m.userId, e.target.value as Access)}>
+                  {Object.entries(ACCESS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                </select>
+              )}
+            {!m.owner && <RemoveButton label={`移除 ${m.email}`} text="移除" action={async () => {
+              const left = await account.removeMember(database.id, m.userId)
+              setMessage(left.length ? leftoverText(left) : '')
+              await load()
+            }} />}
           </li>
         ))}
       </ul>
-      <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
-        <label>加入成員<span className="inline">
-          <input type="email" required placeholder="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <button className="primary" disabled={add.busy}>加入</button>
-        </span></label>
-        {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
-      </form>
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
+  )
+}
+
+function InviteLink({ email, url }: { email: string; url: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => setCopied(false), [url])
+  // 沒有加密連線的網站不能寫入剪貼簿，這時選取文字讓使用者自己複製。
+  const copy = (input: HTMLInputElement) => {
+    input.select()
+    navigator.clipboard?.writeText(url).then(() => setCopied(true), () => {})
+  }
+  return (
+    <div className="notice" role="status">
+      把這個連結傳給 {email}，對方設定密碼後就能使用。tabloom 不會自動寄信。連結 3 天內有效，只能用一次。
+      <span className="inline">
+        <input readOnly aria-label="設定連結" value={url} onFocus={(e) => e.target.select()} />
+        <button type="button" onClick={(e) => copy(e.currentTarget.previousElementSibling as HTMLInputElement)}>{copied ? '已複製' : '複製'}</button>
+      </span>
+    </div>
   )
 }
 
@@ -153,12 +226,7 @@ export function UsersDialog({ me, onClose }: { me: Me; onClose: () => void }) {
         <label className="toggle"><input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} />新帳號設為系統管理員</label>
         {(invite.error || list.error) && <p className="error" role="alert">{invite.error || list.error}</p>}
       </form>
-      {link && (
-        <div className="notice" role="status">
-          把這個連結交給 {link.email}，3 天內有效，只能使用一次：
-          <input readOnly aria-label="設定連結" value={link.url} onFocus={(e) => e.target.select()} />
-        </div>
-      )}
+      {link && <InviteLink {...link} />}
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )

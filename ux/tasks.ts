@@ -167,6 +167,17 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '分享給同事',
+    goal: '同事小美（mei@example.com）也需要看這些資料，但不希望她不小心改到。讓她可以使用，並拿到要傳給她的東西。',
+    limit: 5,
+    async check(db) {
+      const m = await one<{ access: string; reads: boolean; writes: boolean }>(db, `select m.access, has_table_privilege(m.username, 'public."客戶"', 'select') as reads,
+          has_table_privilege(m.username, 'public."客戶"', 'insert, update, delete') as writes
+        from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'mei@example.com'`)
+      return unless(m, '小美還不能使用') ?? unless(m!.access === 'view' && m!.reads && !m!.writes, '小美的權限不是只能看')
+    },
+  },
+  {
     id: '排時程',
     goal: '你想像看桌曆一樣，一眼看到每個「專案」是哪一天截止，而且存起來之後都能看。做好之後，「門市庫存盤點」要提早，請在這個畫面上把它的截止日從 1 月 31 日改成 1 月 20 日。',
     limit: 8,

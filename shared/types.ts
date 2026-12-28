@@ -82,9 +82,24 @@ export interface Database {
   owner: boolean
   /** 自己用來連線的 PostgreSQL 帳號；null 表示還沒設定。 */
   username: string | null
+  access: Access | null
 }
 
-export interface Member { userId: string; email: string; owner: boolean; connected: boolean }
+/** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
+export type Access = 'view' | 'edit'
+
+export interface Member {
+  userId: string
+  email: string
+  owner: boolean
+  connected: boolean
+  access: Access | null
+  /** 還有沒用過的設定連結，通常是還沒設定密碼。 */
+  pending: boolean
+}
+export interface Members { members: Member[]; canCreateAccounts: boolean }
+/** unshared 是目前的帳號沒有資格分享的表格。 */
+export interface Shared { token: string | null; unshared: string[] }
 
 export interface Row {
   id: string | null

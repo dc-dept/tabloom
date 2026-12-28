@@ -82,6 +82,24 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.drag(p.page.getByRole('button', { name: '會員系統更新' }), p.page.getByRole('region', { name: '進行中' }))
     await p.page.getByText('已把「會員系統更新」移到「進行中」').waitFor()
   },
+  async 分享給同事(p) {
+    await p.click('＋ 邀請同事')
+    await p.type('mei@example.com')
+    await p.click('邀請')
+    await p.click('複製')
+    await p.page.getByRole('button', { name: '已複製' }).waitFor()
+    // 小美打開連結，設定密碼後就能看到資料，不必輸入資料庫帳號。
+    const context = await p.page.context().browser()!.newContext({ locale: 'zh-TW', viewport: { width: 1200, height: 760 } })
+    const mei = await context.newPage()
+    await mei.goto(await p.page.getByLabel('設定連結').inputValue())
+    await mei.getByLabel(/^密碼/).fill('mei-password-1')
+    await mei.getByRole('button', { name: '完成並登入' }).click()
+    await mei.getByRole('gridcell', { name: '山海精機' }).waitFor()
+    if (process.env.SHOT) await mei.screenshot({ path: `${process.env.SHOT}-mei.png` })
+    expect(await mei.getByText('新增一筆').count()).toBe(0)
+    await context.close()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-me.png` })
+  },
   async 排時程(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
     await p.click('＋ 看板、日曆、表單'); await p.click(p.page.locator('.layouts').getByText('日曆', { exact: true }))
