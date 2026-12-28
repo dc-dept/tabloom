@@ -1886,8 +1886,8 @@ test('貼上的一欄都是另一張表的名稱時，先說建好後可以接�
 
 test('圖上可以並排比預算和實際：還沒有實際的月份不算進去，點長條看得到資料，改資料改到對的欄位', { timeout: 40_000 }, async () => {
   const world = await newWorld()
-  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '部門費用', fields: ['項目', '月份', '預算', '實際支出'], kinds: ['text', 'date', 'number', 'number'],
-    rows: [['一月', '2026/01/01', '1000', '900'], ['二月', '2026/02/01', '1000', '1300'], ['三月', '2026/03/01', '1000', '']] })
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '部門費用', fields: ['項目', '月份', '部門', '預算', '實際支出'], kinds: ['text', 'date', 'select', 'number', 'number'],
+    rows: [['一月', '2026/01/01', '總務', '1000', '900'], ['二月', '2026/02/01', '總務', '1000', '1300'], ['三月', '2026/03/01', '總務', '1000', '']] })
   const page = await world.open(browser)
   try {
     page.setDefaultTimeout(5000)
@@ -1896,13 +1896,24 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     await page.getByText('圖表', { exact: true }).first().click()
     await page.getByRole('button', { name: '每月預算和實際支出', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: /^建立/ }).click()
-    await page.getByText('「預算」合計 2,000，「實際支出」合計 2,200，「實際支出」比「預算」多 200（是「預算」的 110%）。只算每個數字都有的2026/01 到 2026/02').waitFor()
+    await page.getByText('「預算」合計 2,000，「實際支出」合計 2,200，「實際支出」比「預算」多 200（是「預算」的 110%）。多最多的是2026/02，多 300。只算「預算」「實際支出」都有填的 2 筆（2026/01 到 2026/02），另外 1 筆還沒填齊。').waitFor()
     expect((await page.locator('table.numbers tbody tr').allInnerTexts()).map((t) => t.split(/\s+/))).toEqual([['2026/01', '1,000', '900', '-100', '90%'], ['2026/02', '1,000', '1,300', '+300', '130%'], ['2026/03', '1,000', '－', '－', '－']])
     // 四種畫法都畫得出兩個數字。
     for (const [shape, shown] of [['橫條', '.fill[data-series="1"]'], ['交叉表', '.cross th:has-text("實際支出")'], ['折線', 'path.stroke[data-hue="2"]'], ['直條', '.fill[data-series="1"]']] as const) {
       await page.getByRole('button', { name: shape, exact: true }).click()
       await page.locator(shown).first().waitFor()
     }
+    // 不分月份時，還沒有實際的那一筆預算不能算進去，否則看起來沒有超支；要整年一起算也可以。
+    await page.getByLabel('依哪個欄位分類').or(page.locator('.toolbar select').first()).first().selectOption({ label: '依「部門」' })
+    await page.getByText('「預算」合計 2,000，「實際支出」合計 2,200').waitFor()
+    await page.getByText('另外 1 筆還沒填齊').waitFor()
+    await page.locator('.fill[data-series="1"]').first().click()
+    await page.locator('.pick').getByText('2 筆，點一下看完整內容').waitFor()
+    await page.locator('.pick').getByRole('button', { name: '關閉' }).click()
+    await page.getByRole('button', { name: '也算進去' }).click()
+    await page.getByText('「預算」合計 3,000，「實際支出」合計 2,200').waitFor()
+    await page.getByRole('button', { name: '只比都有填的' }).click()
+    await page.locator('.toolbar select').first().selectOption({ label: '依「月份」' })
     await page.locator('.fill[data-series="1"]').first().click()
     await page.locator('.pick').getByText('一月').waitFor()
     await page.locator('.pick').getByRole('button', { name: '關閉' }).click()

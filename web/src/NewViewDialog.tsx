@@ -66,10 +66,10 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
     .flatMap(([f, t]) => (f ? [{ by: f.name, total: t, split: '', text: chartName(f, t) }] : [])).slice(0, 6)
     .concat(dated && sorts[0] && canGroup(sorts[0].kind) ? [{ by: dated.name, total: sum, split: sorts[0].name, text: `${crossName(dated, sorts[0].name, sum)}（交叉表）` }] : [])
   // 有預算又有實際的，最常要的就是兩個並排比。
-  const amounts = table.fields.filter((f) => canChartTotal(f) && isMoney(f) && !/單價/.test(f.name)), plan = amounts.find((f) => PLANNED.test(f.name)), actual = amounts.find((f) => !PLANNED.test(f.name)), versusBy = dated ?? sorts[0]
-  if (kind === 'chart' && plan && actual && versusBy) {
+  const amounts = table.fields.filter((f) => canChartTotal(f) && isMoney(f) && !/單價/.test(f.name)), plan = amounts.find((f) => PLANNED.test(f.name)), actual = amounts.find((f) => !PLANNED.test(f.name)), versusBy = [dated, sorts.find((f) => !/狀態|進度|階段/.test(f.name))].flatMap((f) => f ?? [])
+  if (kind === 'chart' && plan && actual) {
     const both = { op: 'sum' as const, field: plan.name }
-    ideas.unshift({ by: versusBy.name, total: both, split: '', also: [actual.name], text: `${chartName(versusBy, both)}和${actual.name}` })
+    ideas.unshift(...versusBy.map((f) => ({ by: f.name, total: both, split: '', also: [actual.name], text: `${chartName(f, both)}和${actual.name}` })))
   }
   // 還沒有圖的報告，順便畫一張最常要的。
   const first = monthly && !table.views.some((v) => v.kind === 'chart') ? { by: monthly, name: chartName(monthly, sum) } : null
@@ -140,6 +140,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
         {chart && chart.split && cross && <p className="hint">排成一張表，直的是{chart.every ? '每個月' : `每個「${by}」`}，橫的是每個「{chart.split}」，和 Excel 的樞紐分析一樣。</p>}
         {chart && chart.every && !(chart.split && cross) && <p className="hint">每個月一格。建好後可以改成每天、每週或每年。</p>}
         {chart && <label>算什麼<MeasureSelect table={table} value={total} onChange={(t) => { setTotal(t); setAlso([]) }} /></label>}
+        {chart && chart.also && <p className="hint">和「{chart.also.join('、')}」並排比，會寫出差多少。</p>}
         {chart && splits.length > 0 && (total ? total.op === 'sum' : true) && (
           <label>再細分（可以不選）
             <select value={chart.split ?? ''} onChange={(e) => { setSplit(e.target.value); if (!e.target.value) setCross(false) }}>

@@ -17,6 +17,6 @@ export function clean(config: ViewConfig, table: Table): ViewConfig {
     ...(config.remind && { remind: true }),
     ...(timeline && { timeline: Object.fromEntries((['end', 'lane', 'color', 'wait', 'part', 'mark', 'planStart', 'planEnd'] as const).flatMap((k) => (timeline[k] && known(timeline[k]!) ? [[k, timeline[k]]] : []))) }),
     ...(tiles && { tiles }), ...(config.note && { note: config.note }),
-    ...(chart && { chart: { shape: chart.shape, ...(total && { total: { op: total.op, field: total.field } }), ...(also?.length && { also }), ...(chart.split && known(chart.split) && { split: chart.split }), ...(chart.every && { every: chart.every }), ...(chart.flip && { flip: true }), ...(chart.years && { years: true }) } }),
+    ...(chart && { chart: { shape: chart.shape, ...(total && { total: { op: total.op, field: total.field } }), ...(also?.length && { also, ...(chart.whole && { whole: true }) }), ...(chart.split && known(chart.split) && { split: chart.split }), ...(chart.every && { every: chart.every }), ...(chart.flip && { flip: true }), ...(chart.years && { years: true }) } }),
   }
 }

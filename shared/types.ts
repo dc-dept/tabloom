@@ -193,6 +193,8 @@ export interface ChartConfig {
   total?: { op: RollupOp; field: string }
   /** 和 total 並排比較的其他數字欄位，算法和 total 相同，例如「預算」旁邊放「實際」。 */
   also?: string[]
+  /** 並排比時，還沒填齊的資料也算進去，例如整年的預算和到目前為止的支出。 */
+  whole?: boolean
   /** 每一條再依這個欄位分成幾段。 */
   split?: string
   every?: Every

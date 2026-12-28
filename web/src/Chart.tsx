@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { canChartTotal, canGroup, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Every, type Field, type RollupOp, type Table } from '../../shared/types.ts'
+import { canChartTotal, canGroup, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Every, type Field, type Filter, type RollupOp, type Table } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
 import { useApi } from './api.ts'
@@ -145,21 +145,22 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   /** 交叉表橫的可以列什麼，類別少的排前面。 */
   const crossable = table.fields.filter((f) => f !== by && ['select', 'person', 'link', 'checkbox'].includes(f.kind))
   const set = (patch: Partial<ChartConfig>) => onConfig({ chart: { ...saved, ...patch } })
-  const [data, setData] = useState<{ key: string; by: Field; data: ChartData; more: ChartData[] } | null>(null)
+  const [data, setData] = useState<{ key: string; by: Field; data: ChartData; more: ChartData[]; /** 只算每個數字都有填的那幾筆。 */ even: ChartData[] } | null>(null)
   const [error, setError] = useState('')
   const [all, setAll] = useState(false)
   // 分段的圖看不出每一段多少，直接把數字列在下面。
   const [wantNumbers, setNumbers] = useState<boolean | null>(null)
-  const [picked, setPicked] = useState<{ name: string; picks: ChartPick[] } | null>(null)
+  const [picked, setPicked] = useState<{ name: string; picks: ChartPick[]; /** 圖上只算了填齊的，列出來的也一樣。 */ even?: boolean } | null>(null)
   const { match, filters } = query.config
   const { shape: _, flip: __, ...asked } = chart
-  const key = JSON.stringify({ condition: { match, filters, within: query.within }, search: query.search, by: by.name, chart: asked, also: others.map((f) => f.name) })
+  const key = JSON.stringify({ condition: { match, filters, within: query.within }, search: query.search, by: by.name, chart: asked, also: others.map((f) => f.name), whole: !!saved.whole })
   useEffect(() => {
     const abort = new AbortController()
     const q = JSON.parse(key)
-    const ask = (total: ChartConfig['total']) => api.chart(table.name, q.condition, q.search, q.by, { ...q.chart, total }, abort.signal)
-    Promise.all([ask(q.chart.total), ...q.also.map((field: string) => ask({ ...q.chart.total, field }))]).then(
-      ([d, ...more]) => { setData({ key, by, data: d!, more }); setError('') },
+    const totals: ChartConfig['total'][] = [q.chart.total, ...q.also.map((field: string) => ({ ...q.chart.total, field }))]
+    const ask = (condition: object) => Promise.all(totals.map((total) => api.chart(table.name, { ...q.condition, ...condition }, q.search, q.by, { ...q.chart, total }, abort.signal)))
+    Promise.all([ask({}), q.also.length && !q.whole ? ask({ within: [...q.condition.within ?? [], ...filledIn(totals.map((t) => t!.field))] }) : []]).then(
+      ([[d, ...more], even]) => { setData({ key, by, data: d!, more, even }); setError('') },
       (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
   }, [api, table, key, query.version])
@@ -171,13 +172,15 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const single_ = current ? arrange(current, by, chart.split ? split : undefined, chart) : { series: [], slots: [] }
   const measured = saved.total && table.fields.find((f) => f.name === saved.total!.field)
   const saying = (f: Field | undefined) => (n: number | null) => (n === null ? '－' : f ? numberText(String(Number(n.toFixed(6))), noStars(f.look)) : `${groupDigits(String(n))} 筆`)
-  const plain = current && versus ? sideBySide([measured!, ...others].map((f) => ({ name: f.name, text: saying(f) })), [current, ...data!.more].map((d, i) => ({ data: d, slots: arrange(d, by, undefined, { ...chart, total: { ...saved.total!, field: [measured!, ...others][i]!.name } }).slots }))) : single_
+  const plain = current && versus ? sideBySide([measured!, ...others].map((f) => ({ name: f.name, text: saying(f) })), [[current, ...data!.more], data!.even].map((list) => list.map((d, i) => ({ data: d, slots: arrange(d, by, undefined, { ...chart, total: { ...saved.total!, field: [measured!, ...others][i]!.name } }).slots })))) : single_
   // 報告裡的圖還沒有前一年的資料時，照平常的樣子畫；明年有了就會自己並排。
   const wantYears = canYears && !!saved.years, years = wantYears && !(props.onSmall && current && !foldYears(plain.slots, by).same)
   // 交叉表本身就是數字。
   const numbers = chart.shape !== 'table' && (props.paper || (wantNumbers ?? (!!chart.split || years || versus)))
 
   const text = saying(measured || undefined)
+  /** 有幾筆還沒填齊，沒有拿來比；全部都沒填齊時照原樣畫。 */
+  const left = versus && current && data!.even[0]?.total ? current.total - data!.even[0].total : 0
   const gap = ([a, b]: (number | null)[]) => (a == null || b == null ? '－' : `${b > a ? '+' : ''}${text(Number((b - a).toFixed(6)))}`)
   const cross = chart.shape === 'table'
   const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的${[measured, ...others].map((f) => `「${f.name}」`).join('和')}${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，${cross ? `${saved.flip ? '直' : '橫'}的是每個` : '依'}「${chart.split}」${cross ? '' : '分段'}` : years ? '，和去年同月比' : ''}`
@@ -210,7 +213,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const pick = (slot: Slot, s?: Series) => {
     if (props.onSmall && !editing) return props.onSmall()
     if (s && s.key === undefined && !versus) return
-    setPicked(aim(slot, versus ? undefined : s))
+    setPicked({ ...aim(slot, versus ? undefined : s), even: left > 0 && slot.values.every((v) => v !== null) })
   }
   // 每一格最多一筆的（例如每月計畫），空的月份拖出來就是新增；一筆一筆累積的表不能這樣加。
   const single = !!measured && dated && by.kind === 'date' && !years && slots.some((s) => s.counts) && slots.every((s) => s.n.every((n) => n <= 1)) && table.can.insert && !filters.length && !query.within?.length
@@ -251,13 +254,15 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   // 兩個數字並排時，差多少、是幾成才是要看的。
   const pair = versus && others.length === 1 && stackable ? (a: number | null, b: number | null) => ({ gap: a === null || b === null ? '－' : `${b > a ? '+' : ''}${text(Number((b - a).toFixed(6)))}`, share: a && b !== null && a > 0 ? `${Math.round(b / a * 100)}%` : '－' }) : null
   // 只比每個數字都有的那幾格；還沒有實際的月份一起算，會以為省了很多。
-  const full = versus ? slots.filter((s) => s.values.every((v) => v !== null)) : [], partly = full.length > 0 && slots.some((s) => s.values.some((v) => v === null) && s.values.some((v) => v !== null))
+  const evenTotal = data?.even[0]?.total ?? 0
+  const full = versus && !saved.whole ? slots.filter((s) => s.values.every((v) => v !== null)) : [], partly = full.length > 0 && slots.some((s) => s.values.some((v) => v === null) && s.values.some((v) => v !== null))
   const partlyText = `${full.length > 1 && dated && slots.indexOf(full.at(-1)!) - slots.indexOf(full[0]!) === full.length - 1 ? `${full[0]!.name} 到 ${full.at(-1)!.name}` : `${full.length} 組`}`
+  const top = pair && full.length > 1 ? full.toSorted((a, b) => (b.values[1]! - b.values[0]!) - (a.values[1]! - a.values[0]!))[0]! : null, most_ = top && top.values[1]! > top.values[0]! ? top : null
   const sums = versus && stackable ? series.map((_, i) => add((full.length ? full : slots).map((s) => s.values[i]!))) : [], [one, two] = [series[0]?.name, series[1]?.name]
-  const weighed = versus && stackable && <p className="compared">{series.map((s, i) => <span key={s.name}>{i > 0 && '，'}「{s.name}」合計 <strong>{s.text!(sums[i]!)}</strong></span>)}{pair && (sums[0] === sums[1] ? '，兩個一樣多' : <>，「{two}」比「{one}」{sums[1]! > sums[0]! ? '多' : '少'} <strong>{text(Math.abs(Number((sums[1]! - sums[0]!).toFixed(6))))}</strong>{sums[0]! > 0 && `（是「${one}」的 ${pair(sums[0]!, sums[1]!).share}）`}</>)}。{partly && <span className="hint">只算每個數字都有的{partlyText}，其他的還沒填。</span>}</p>
+  const weighed = versus && stackable && <p className="compared">{series.map((s, i) => <span key={s.name}>{i > 0 && '，'}「{s.name}」合計 <strong>{s.text!(sums[i]!)}</strong></span>)}{pair && (sums[0] === sums[1] ? '，兩個一樣多' : <>，「{two}」比「{one}」{sums[1]! > sums[0]! ? '多' : '少'} <strong>{text(Math.abs(Number((sums[1]! - sums[0]!).toFixed(6))))}</strong>{sums[0]! > 0 && `（是「${one}」的 ${pair(sums[0]!, sums[1]!).share}）`}</>)}。{most_ && <>多最多的是<strong>{most_.name}</strong>，多 {text(Number((most_.values[1]! - most_.values[0]!).toFixed(6)))}。</>}{(left > 0 || saved.whole) && <span className="hint">{saved.whole ? '還沒填齊的也算在內。' : `只算${[one, two, ...series.slice(2).map((s) => s.name)].map((n) => `「${n}」`).join('')}都有填的 ${evenTotal.toLocaleString()} 筆${partly ? `（${partlyText}）` : ''}，另外 ${left.toLocaleString()} 筆還沒填齊。`}{!props.onSmall && !props.paper && <button className="link" onClick={() => set({ whole: saved.whole ? undefined : true })}>{saved.whole ? '只比都有填的' : '也算進去'}</button>}</span>}</p>
   const versusFigures = () => (
     <table className="numbers">
-      <thead><tr><th>{by.name}</th>{series.map((s) => <th key={s.name}>{s.name}</th>)}{pair && <><th>{two} 減 {one}</th><th>{two} 是 {one} 的</th></>}</tr></thead>
+      <thead><tr><th>{by.name}</th>{series.map((s) => <th key={s.name}>{s.name}</th>)}{pair && <><th>比{one}多或少</th><th>佔{one}</th></>}</tr></thead>
       <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{s.values.map((v, i) => <td key={i}>{series[i]!.text!(v)}</td>)}{pair && <><td>{pair(s.values[0]!, s.values[1]!).gap}</td><td>{pair(s.values[0]!, s.values[1]!).share}</td></>}</tr>)}</tbody>
       {stackable && <tfoot><tr><th>合計{partly && `（${partlyText}）`}</th>{sums.map((v, i) => <td key={i}>{series[i]!.text!(v)}</td>)}{pair && <><td>{pair(sums[0]!, sums[1]!).gap}</td><td>{pair(sums[0]!, sums[1]!).share}</td></>}</tr></tfoot>}
     </table>
@@ -342,7 +347,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
         ))}
       </div>
       {editor}
-      {picked && !editing && !props.paper && <Picked {...props} {...picked} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
+      {picked && !editing && !props.paper && <Picked {...props} {...picked} query={picked.even ? { ...query, within: [...query.within ?? [], ...filledIn([measured!, ...others].map((f) => f.name))] } : query} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
     </>
   )
 }
@@ -350,16 +355,20 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
 // 分機、年份這類代號加起來沒有意義。
 const numericOf = (table: Table) => table.fields.filter((f) => canChartTotal(f) && !CODE_NAME.test(f.name))
 
+const filledIn = (names: string[]): Filter[] => names.map((field) => ({ field, op: 'notEmpty' }))
+
 /** 同一種分類的好幾個數字併在一起，一格裡並排。 */
-function sideBySide(fields: { name: string; text: (n: number | null) => string }[], parts: { data: ChartData; slots: Slot[] }[]): { series: Series[]; slots: Slot[] } {
+function sideBySide(fields: { name: string; text: (n: number | null) => string }[], [parts, even]: { data: ChartData; slots: Slot[] }[][]): { series: Series[]; slots: Slot[] } {
   // 整格都沒填的留空，不當成 0：還沒到的月份不是「花了 0 元」。
-  const maps = parts.map(({ data, slots }) => {
+  const read = (list: { data: ChartData; slots: Slot[] }[]) => list.map(({ data, slots }) => {
     const filled = new Set(data.cells.filter((c) => c.value !== null).map((c) => data.keys[c.key]!.key))
     return new Map(slots.map((s) => [s.key, filled.has(s.key) ? s.total : null]))
   })
+  const [all, matched] = [read(parts!), read(even!)]
   return {
     series: fields.map((f, i) => ({ ...f, hue: PLANNED.test(f.name) ? -1 : [0, 2, 1, 3][i] })),
-    slots: parts[0]!.slots.map((s) => ({ ...s, values: maps.map((m) => m.get(s.key) ?? null), n: fields.map(() => s.counts) })),
+    // 有填齊的只拿那幾筆來比，否則實際還沒填的預算也算進去，看起來都沒有超支。
+    slots: parts![0]!.slots.map((s) => ({ ...s, values: (matched[0]?.get(s.key) != null ? matched : all).map((m) => m.get(s.key) ?? null), n: fields.map(() => s.counts) })),
   }
 }
 
@@ -703,7 +712,7 @@ function CopyTable({ box }: { box: React.RefObject<HTMLDivElement | null> }) {
 /** 圖上某一塊的資料。 */
 function Picked({ table, by, fields, query, name, picks, onOpen, onClose }: LayoutProps & { name: string; picks: ChartPick[]; onClose: () => void }) {
   const [limit, setLimit] = useState(STEP)
-  const { page, error } = useRows(table, query, [], limit, picks)
+  const { page, error } = useRows(table, query, query.within ?? [], limit, picks)
   const paintRow = usePaint(table)
   return (
     <aside className="pick" aria-label={`「${name}」的資料`}>
