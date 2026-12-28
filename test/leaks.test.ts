@@ -531,7 +531,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   let read = 0
   const look = async (what: string, { status, text }: { status: number; text: string }, said: string[]) => {
     if (status === 200) read++
-    // 負責人是訂單自己的內容；錯誤訊息會重複要求裡的名稱。
+    // 負責人是訂單自己的內容；錯誤訊息與 summary 會重複要求裡的內容。
     const rest = [...said, 'ledit@example.com'].toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), text)
     if (status >= 500 || status === 429 || secret.test(rest)) found.push(`${what} → ${status} ${rest.slice(0, 300)}`)
   }
@@ -546,8 +546,8 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
       const res = await ask('POST', `/api/v1/tables/${t}/query`, q)
       if (res.status === 200) for (const kind of ['groupBy', 'totals']) if (kind in q) worked.add(kind)
       if (res.status === 200 && across.some((f) => JSON.stringify(q).includes(f))) found.push(`${t} ${JSON.stringify(q)} 查得到`)
-      await look(`${t} ${JSON.stringify(q)}`, res, [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
-      await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), [t, ...names.filter((n) => JSON.stringify(q).includes(n))])
+      await look(`${t} ${JSON.stringify(q)}`, res, [t, ...names.filter((n) => JSON.stringify(q).includes(n)), ...('search' in q ? [`找得到「${q.search}」`] : [])])
+      await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), [t, ...names.filter((n) => JSON.stringify(q).includes(n)), ...('search' in q ? [`找得到「${q.search}」`] : [])])
     }
     for (const id of ['1', '2', '3']) {
       await look(`${t} ${id}`, await ask('GET', `/api/v1/tables/${t}/rows/${id}`), [t])
