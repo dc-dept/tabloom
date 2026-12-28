@@ -104,10 +104,10 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級|員編|齒位|階層|年月$|房間|病房|床位|座位(?!數)|教室(?!數)|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /單據$|號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話|手機|傳真|郵遞區號|班級(?!數)|員編|齒位|階層|年月$|房間|病房|床位|座位(?!數)|教室(?!數)|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 尺寸與規格的單位不能拿掉。 */
-const SPEC = /量級|規格|尺寸|型號|容量|^(size|spec|model)/i
+const SPEC = /^(?!.*(重量|數量|價)).*(量級|規格|尺寸|型號|容量)|^(size|spec|model)/i
 
 /** 20270409 整欄都是真的日期；沒有欄位名稱的舊系統檔案，1070515 也算，但一路遞增的可能是編號。 */
 const packedDates = (values: string[], label: string) => values.length > 2 && values.every((v) => readDate(v, { sure: true }))
@@ -124,7 +124,9 @@ export function guessKind(values: string[], name = ''): EditableKind {
     const label = name.trim()
     const code = CODE_NAME.test(label)
     // 名稱說是日期，內容也全部看得懂，才把 1130501 當成日期。
-    const dates = filled.map((v) => readDate(v, { sure: (DATE_NAME.test(label) || packedDates(filled, label)) && !code }))
+    // 大多是 115/1/30，偶爾寫成 1150130，也是日期。
+    const mostly = filled.length > 3 && filled.filter((v) => readDate(v)).length >= filled.length * 0.6
+    const dates = filled.map((v) => readDate(v, { sure: (DATE_NAME.test(label) || mostly || packedDates(filled, label)) && !code }))
     // 系統匯出的日期常帶著 00:00:00。
     if (dates.every((d) => d !== null)) return dates.some((d) => d!.length > 10 && !d!.endsWith(' 00:00')) || dates.every((d) => d!.length > 10) && filled.some((v) => !/[ T]0?0:00(:00)?/.test(v)) ? 'datetime' : 'date'
     if (filled.every((v) => DATE_TIME.test(v) || DATE.test(v))) return 'datetime'
@@ -138,7 +140,7 @@ export function guessKind(values: string[], name = ''): EditableKind {
       // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。
       if (!code || filled.includes('1') && filled.every((v) => /^\d+$/.test(v))) return 'number'
     }
-    if (written.every((v) => BOOLEAN.test(v)) || markPair(written) && !(/^(欄位 \d+)?$/.test(label) && written.every((v) => v === '★'))) return 'checkbox'
+    if (written.every((v) => BOOLEAN.test(v)) || markPair(filled) && !(/^(欄位 \d+)?$/.test(label) && written.every((v) => v === '★'))) return 'checkbox'
   }
   return written.some((v) => v.includes('\n') || v.length > 100) ? 'longtext' : 'text'
 }

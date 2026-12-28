@@ -1,3 +1,4 @@
+import http from 'node:http'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage, Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
@@ -1256,6 +1257,38 @@ test('匯出超過一批的資料時不會遺漏或重複', async () => {
   await pool.query(`insert into ${SCHEMA}.t ("名稱") select i::text from generate_series(1, 2000) i`)
   const lines = (await exportCsv('t', ['名稱'])).body.trim().split('\r\n').slice(1)
   expect(lines).toEqual(Array.from({ length: 2000 }, (_, i) => String(i + 1)))
+})
+
+test('有人慢慢下載時，別人照樣能調整表格', async () => {
+  await table('t')
+  await pool.query(`insert into ${SCHEMA}.t ("名稱") select repeat(md5(i::text), 200) from generate_series(1, 5000) i`)
+  const base = await app.listen({ port: 0, host: '127.0.0.1' })
+  const { limit: _, offset: __, ...rest } = all
+  const res = await new Promise<http.IncomingMessage>((done, fail) => {
+    http.request(`${base}${url('tables', 't', 'export')}`, { method: 'POST', headers: { host: 'localhost:3000', cookie: owner, 'content-type': 'application/json' } }, done)
+      .on('error', fail).end(JSON.stringify({ ...rest, fields: ['名稱'], timeZone: TZ }))
+  })
+  expect(res.statusCode).toBe(200)
+  await ok('POST', url('tables', 't', 'fields'), { name: '備註', kind: 'text' })
+  let size = 0
+  for await (const chunk of res) size += chunk.length
+  expect(size).toBeGreaterThan(5000 * 32 * 200)
+})
+
+test('表格一直有人在用時，調整結構很快就放棄，不會讓大家一起等', async () => {
+  await table('t')
+  const busy = await pool.connect()
+  try {
+    await busy.query(`begin; select from ${SCHEMA}.t`)
+    const started = Date.now()
+    const { status, body } = await send('POST', url('tables', 't', 'fields'), { name: '備註', kind: 'text' })
+    expect([status, body.error]).toEqual([409, '有人正在大量修改或讀取這張表格，現在不能調整。請過一會兒再試。'])
+    expect(Date.now() - started).toBeLessThan(5000)
+  } finally {
+    await busy.query('rollback')
+    busy.release()
+  }
+  await ok('POST', url('tables', 't', 'fields'), { name: '備註', kind: 'text' })
 })
 
 test('匯入既有表格：先檢查，同意後才寫入', async () => {

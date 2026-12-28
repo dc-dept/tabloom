@@ -32,10 +32,48 @@ interface ColumnRow {
   restorable: boolean
 }
 
+/** 每個動作都會讀一次，所以整張表的事只算一次，不要逐欄重算；資料庫可能有好幾百張表。 */
 const COLUMNS = `
+  with me as (select oid from pg_roles where rolname = current_user),
+  -- 連帶刪除的其他資料與多欄位的連結無法一起保留。
+  stuck as (
+    select r.confrelid as oid from pg_constraint r
+     where r.contype = 'f'
+       -- tabloom 自己的配對會一起保留。
+       and not exists (select from pg_class j where j.oid = r.conrelid and j.relnamespace = (select oid from pg_namespace where nspname = $1) and j.relname = any($2) and has_table_privilege(j.oid, 'select')
+         -- 對方那張表有些看不到，配對就保留不完整。
+         and not exists (select from pg_constraint o join pg_policy p on p.polrelid = o.confrelid and not p.polpermissive
+                          where o.conrelid = j.oid and o.contype = 'f' and o.oid <> r.oid and (select oid from me) = any(p.polroles)))
+       and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
+       -- 連過來的資料有些看不到，就沒辦法把連結接回去。
+       or r.confdeltype = 'n' and not has_table_privilege(r.conrelid, 'select')
+       or r.conrelid in (select p.polrelid from pg_policy p where not p.polpermissive and (select oid from me) = any(p.polroles)))
+  ),
+  tables as materialized (
+    select c.oid, c.relname, c.relnamespace,
+           obj_description(c.oid, 'pg_class') as note,
+           has_any_column_privilege(c.oid, 'insert') as can_insert,
+           has_any_column_privilege(c.oid, 'update') as can_update,
+           has_table_privilege(c.oid, 'delete') as can_delete,
+           pg_has_role(c.relowner, 'usage') as can_alter,
+           -- 要能讀到整筆才存得完整。
+           has_table_privilege(c.oid, 'select') and has_table_privilege(c.oid, 'insert') and c.oid not in (select oid from stuck) as restorable,
+           pk.conkey as pk,
+           -- 每個連結欄位的編號連到哪張表的哪一欄；同一欄有好幾個時用最早建立的。
+           (select jsonb_object_agg(f.conkey[1], jsonb_build_array(tc.relname, ta.attname) order by f.oid desc)
+              from pg_constraint f
+              join pg_class tc on tc.oid = f.confrelid and tc.relnamespace = c.relnamespace
+              join pg_attribute ta on ta.attrelid = f.confrelid and ta.attnum = f.confkey[1]
+             where f.conrelid = c.oid and f.contype = 'f' and cardinality(f.conkey) = 1) as links
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      left join pg_constraint pk on pk.conrelid = c.oid and pk.contype = 'p'
+     where n.nspname = $1 and c.relkind in ('r', 'p') and not c.relispartition
+       and (has_table_privilege(c.oid, 'select') or has_any_column_privilege(c.oid, 'select'))
+  )
   select c.oid::text as table_oid, c.relname as table_name,
          a.attname as field_name,
-         obj_description(c.oid, 'pg_class') as table_note, col_description(c.oid, a.attnum) as field_note,
+         c.note as table_note, col_description(c.oid, a.attnum) as field_note,
          format_type(a.atttypid, a.atttypmod) as pg_type,
          t.typcategory as category,
          t.typname as base_type,
@@ -43,47 +81,18 @@ const COLUMNS = `
          a.atthasdef as has_default,
          a.attidentity <> '' or a.attgenerated <> '' as generated,
          a.attgenerated <> '' as computed,
-         coalesce(a.attnum = any(pk.conkey), false) as pk,
-         coalesce(cardinality(pk.conkey), 0) as pk_columns,
+         coalesce(a.attnum = any(c.pk), false) as pk,
+         coalesce(cardinality(c.pk), 0) as pk_columns,
          case when t.typtype = 'e' then
            (select array_agg(e.enumlabel::text order by e.enumsortorder) from pg_enum e where e.enumtypid = t.oid)
          end as enum_options,
-         fk.link_table, fk.link_column,
+         c.links -> a.attnum::text ->> 0 as link_table, c.links -> a.attnum::text ->> 1 as link_column,
          coalesce(has_column_privilege(c.oid, a.attnum, 'insert') or has_column_privilege(c.oid, a.attnum, 'update'), false) as writable,
-         has_any_column_privilege(c.oid, 'insert') as can_insert,
-         has_any_column_privilege(c.oid, 'update') as can_update,
-         has_table_privilege(c.oid, 'delete') as can_delete,
-         pg_has_role(c.relowner, 'usage') as can_alter,
-         -- 要能讀到整筆才存得完整；連帶刪除的其他資料與多欄位的連結則無法一起保留。
-         has_table_privilege(c.oid, 'select') and has_table_privilege(c.oid, 'insert') and not exists (
-           select from pg_constraint r where r.confrelid = c.oid and r.contype = 'f'
-              -- tabloom 自己的配對會一起保留。
-              and not exists (select from pg_class j where j.oid = r.conrelid and j.relnamespace = c.relnamespace and j.relname = any($2) and has_table_privilege(j.oid, 'select')
-                -- 對方那張表有些看不到，配對就保留不完整。
-                and not exists (select from pg_constraint o join pg_policy p on p.polrelid = o.confrelid and not p.polpermissive
-                                 where o.conrelid = j.oid and o.contype = 'f' and o.oid <> r.oid and (select oid from pg_roles where rolname = current_user) = any(p.polroles)))
-              and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
-              -- 連過來的資料有些看不到，就沒辦法把連結接回去。
-              or r.confdeltype = 'n' and not has_table_privilege(r.conrelid, 'select')
-              or exists (select from pg_policy p where p.polrelid = r.conrelid and not p.polpermissive
-                          and (select oid from pg_roles where rolname = current_user) = any(p.polroles)))
-         ) as restorable
-    from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
+         c.can_insert, c.can_update, c.can_delete, c.can_alter, c.restorable
+    from tables c
     left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
                               and has_column_privilege(c.oid, a.attnum, 'select')
     left join pg_type t on t.oid = a.atttypid
-    left join pg_constraint pk on pk.conrelid = c.oid and pk.contype = 'p'
-    left join lateral (
-      select tc.relname as link_table, ta.attname as link_column
-        from pg_constraint f
-        join pg_class tc on tc.oid = f.confrelid and tc.relnamespace = c.relnamespace
-        join pg_attribute ta on ta.attrelid = f.confrelid and ta.attnum = f.confkey[1]
-       where f.conrelid = c.oid and f.contype = 'f' and f.conkey = array[a.attnum]
-       order by f.oid limit 1
-    ) fk on true
-   where n.nspname = $1 and c.relkind in ('r', 'p') and not c.relispartition
-     and (has_table_privilege(c.oid, 'select') or has_any_column_privilege(c.oid, 'select'))
    order by c.relname, a.attnum`
 
 interface RuleRow {
