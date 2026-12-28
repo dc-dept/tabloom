@@ -1,0 +1,123 @@
+import type { AskCalc, AskFilter, AskPlan, Answer, Table } from '../shared/types.ts'
+import type { Catalog } from './catalog.ts'
+import { quote, type Db } from './db.ts'
+import { UserError } from './errors.ts'
+import { chartKey, filterSql, groupKey, linksTo, listRows, Params, textExpr, valueExpr, type Viewer } from './rows.ts'
+
+// 執行「問問看」的查詢。欄位都從系統目錄查，值一律走參數，並用提問的人自己的權限連線。
+
+const NEGATIVE = new Set(['isNot', 'notContains', 'isFalse', 'empty'])
+const COMPARE: Record<string, string> = { is: '=', isNot: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' }
+/** 最多幾組；再多就不是用看的了。 */
+const MAX_GROUPS = 200
+
+function days(cat: Catalog, table: Table, from: string, to: string) {
+  const [a, b] = [cat.field(table, from), cat.field(table, to)]
+  if (a.kind !== 'date' || b.kind !== 'date') throw new UserError(`「${from}」和「${to}」不能算相差幾天。`)
+  return `(${valueExpr(cat, table, b)} - ${valueExpr(cat, table, a)})`
+}
+
+function condition(cat: Catalog, table: Table, f: AskFilter, params: Params, viewer: Viewer): string | null {
+  if (f.from !== undefined) {
+    const source = cat.table(f.field)
+    if (!table.primaryKey) throw new UserError(`「${table.name}」沒有可以連結的編號。`)
+    return `${f.op === 'isFalse' ? 'not ' : ''}exists (select from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.from), 'k', `r.${quote(table.primaryKey)}`)})`
+  }
+  if (f.to !== undefined) {
+    if (!COMPARE[f.op] || !/^\d{1,5}$/.test(f.value ?? '')) throw new UserError('天數的條件不完整。')
+    return `${days(cat, table, f.field, f.to)} ${COMPARE[f.op]} ${params.add(f.value)}::int`
+  }
+  if (f.link === undefined) return filterSql(cat, table, f, params, viewer)
+  const link = cat.field(table, f.link)
+  if (link.kind !== 'link' || link.lookup) throw new UserError(`「${f.link}」不是連結欄位。`)
+  const target = cat.table(link.linkTable!)
+  const inner = filterSql(cat, target, f, params, viewer, 'l')
+  return inner && `coalesce((select ${inner} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = r.${quote(link.name)}), ${NEGATIVE.has(f.op)})`
+}
+
+/** 全部的條件，再加上只取前幾筆。 */
+const whereOf = (cat: Catalog, table: Table, { match, filters, sorts, take }: Omit<AskPlan, 'calc' | 'versus'>, viewer: Viewer) => (params: Params) => {
+  const all = () => {
+    const parts = filters.map((f) => condition(cat, table, f, params, viewer)).filter((c) => c !== null)
+    return parts.length ? `(${parts.join(match === 'any' ? ' or ' : ' and ')})` : 'true'
+  }
+  if (take === null || !sorts[0] || !table.primaryKey) return [all()]
+  const by = valueExpr(cat, table, cat.field(table, sorts[0].field))
+  const pk = quote(table.primaryKey)
+  return [`r.${pk} in (select t.id from (select r.${pk} as id, rank() over (order by ${by} ${sorts[0].desc ? 'desc' : 'asc'}) as place from ${cat.ref(table)} r where ${all()} and ${by} is not null) t where t.place <= ${params.add(take)}::int)`]
+}
+
+function amount(cat: Catalog, table: Table, { op, field, to }: AskCalc) {
+  if (op === 'count') return 'count(*)::text'
+  const f = cat.field(table, field!)
+  const dated = f.kind === 'date' || f.kind === 'datetime'
+  if (to === undefined && f.kind !== 'number' && !(dated && (op === 'min' || op === 'max'))) throw new UserError(`「${f.name}」不能這樣計算。`)
+  const value = to === undefined ? valueExpr(cat, table, f) : days(cat, table, f.name, to)
+  return op === 'avg' ? `trim_scale(round(avg(${value})::numeric, 2))::text` : dated && to === undefined ? `${op}(${value})::text` : `trim_scale(${op}(${value})::numeric)::text`
+}
+
+async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc: AskCalc, viewer: Viewer) {
+  const params = new Params()
+  const [where] = whereOf(cat, table, plan, viewer)(params)
+  const value = amount(cat, table, calc)
+  const { by, top } = calc
+  if (!by) {
+    const { rows: [r] } = await db.query<{ value: string | null; count: number }>(`select ${value} as value, count(*)::int as count from ${cat.ref(table)} r where ${where}`, params.values)
+    return [{ label: null as string | null, ...r! }]
+  }
+  const link = by.link === undefined ? null : cat.field(table, by.link)
+  if (link && link.kind !== 'link') throw new UserError(`「${by.link}」不是連結欄位。`)
+  const owner = link ? cat.table(link.linkTable!) : table
+  const f = cat.field(owner, by.field)
+  const dated = f.kind === 'date' || f.kind === 'datetime'
+  if (f.kind === 'longtext' || f.kind === 'links' || f.kind === 'other' || (link && (f.kind === 'multi' || dated))) throw new UserError(`「${f.name}」不能用來分組。`)
+  const key = f.kind === 'multi' ? 'u.v' : dated ? chartKey(cat, table, f, by.every ?? 'month', params, viewer)
+    : link ? `(select ${f.kind === 'link' ? textExpr(cat, owner, f, 'l') : `nullif(l.${quote(f.name)}::text, '')`} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(link.name)})`
+    : f.kind === 'link' ? textExpr(cat, table, f) : groupKey(cat, table, f)
+  const { rows } = await db.query<{ label: string | null; value: string | null; count: number }>(
+    `select ${key} as label, ${value} as value, count(*)::int as count from ${cat.ref(table)} r ${f.kind === 'multi' ? `cross join lateral unnest(${valueExpr(cat, table, f)}::text[]) u(v)` : ''} where ${where} group by 1 limit 5000`, params.values)
+  const size = (r: { value: string | null }) => (r.value === null ? -Infinity : Number(r.value))
+  if (top) {
+    const sorted = rows.filter((r) => r.label !== null && r.value !== null).sort((a, b) => (top.desc ? size(b) - size(a) : size(a) - size(b)))
+    const last = sorted[Math.min(top.n, sorted.length) - 1]
+    return last ? sorted.filter((r) => (top.desc ? size(r) >= size(last) : size(r) <= size(last))) : []
+  }
+  const place = (r: { label: string | null }) => (r.label === null ? Infinity : f.options ? f.options.indexOf(r.label) : 0)
+  rows.sort((a, b) => place(a) - place(b) || (dated ? (a.label! < b.label! ? -1 : 1) : size(b) - size(a)))
+  return rows.slice(0, MAX_GROUPS).map((r) => ({ ...r, label: f.kind === 'checkbox' ? (r.label === 'true' ? '是' : '否') : r.label && dated ? r.label.slice(0, by.every === 'year' ? 4 : by.every === 'day' || by.every === 'week' ? 10 : 7) : r.label }))
+}
+
+export type Result = Pick<Answer, 'rows' | 'total' | 'value' | 'groups' | 'sides' | 'near'>
+
+export async function runPlan(db: Db, cat: Catalog, table: Table, plan: AskPlan, limit: number, viewer: Viewer): Promise<Result> {
+  const page = (p: AskPlan, n: number) => listRows(db, cat, table, { match: 'all', filters: [], search: '', offset: 0, sorts: p.sorts, limit: n, also: whereOf(cat, table, p, viewer) }, viewer)
+  const { calc, versus, filters } = plan
+  const { rows, total } = await page(versus ? { ...plan, match: 'all', filters } : plan, limit)
+  const result: Result = { rows, total, value: null, groups: null, sides: null, near: [] }
+  if (!total && plan.match === 'all' && filters.length > 1) {
+    for (const [i] of filters.entries()) {
+      const { total: count } = await page({ ...plan, filters: filters.toSpliced(i, 1) }, 1)
+      if (count) result.near.push({ without: i, count })
+    }
+  }
+  if (versus && calc) {
+    const items = []
+    for (const s of versus.sides) {
+      const [r] = await calculate(db, cat, table, { ...plan, filters: [...filters, ...s.filters] }, { ...calc, by: undefined, top: undefined }, viewer)
+      items.push({ label: s.label, value: r!.value, count: r!.count })
+    }
+    const sizes = items.map((x) => Number(x.value ?? NaN))
+    const known = sizes.every((n) => Number.isFinite(n))
+    const best = versus.desc ? Math.max(...sizes) : Math.min(...sizes)
+    result.sides = {
+      items,
+      diff: known && items.length === 2 ? String(Number(Math.abs(sizes[0]! - sizes[1]!).toPrecision(12))) : null,
+      winner: known && sizes.filter((n) => n === best).length === 1 ? items[sizes.indexOf(best)]!.label : null,
+    }
+  } else if (calc) {
+    const groups = await calculate(db, cat, table, plan, calc, viewer)
+    if (calc.by) result.groups = groups
+    else result.value = groups[0]!.value
+  }
+  return result
+}

@@ -1,0 +1,223 @@
+// 「問問看」的內建規則看得懂的說法：數字、日期與常見的概念。都是一般的中文說法，不含任何一張表的內容。
+
+export interface Span { from: number; to: number }
+
+export const USED = '\u0000'
+export const escape = (s: string) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+
+/** X.2、x2、X-2 都算同一個；英文數字前後不能還有字，免得 Y.2 對到 Y.25。 */
+export function pattern(raw: string) {
+  const text = raw.normalize('NFKC').trim()
+  const body = [...text.replace(/[\s.\-_/]+/g, '')].map(escape).join('[\\s.\\-_/]*')
+  if (!body) return null
+  return new RegExp(`${/^[a-z0-9]/i.test(text) ? '(?<![a-z0-9]|\\d\\.)' : ''}${body}${/[a-z0-9]$/i.test(text) ? '(?![a-z0-9]|\\.\\d)' : ''}`, 'gi')
+}
+
+/** 問題裡還沒用到的內容；用過的換成記號，位置才不會跑掉。 */
+export class Text {
+  rest: string
+  readonly all: string
+  /** 「有沒有」只是在問，不是「沒有」。 */
+  constructor(question: string) { this.all = this.rest = question.replace(/有沒有|有無|是不是|能不能|可不可以|要不要|會不會/g, (w) => ' '.repeat(w.length)) }
+  /** 找出 words 出現的位置，並標成用過。 */
+  take(words: string) { const re = pattern(words); return re ? this.eat(re) : [] }
+  /** 所有符合的地方都標成用過。 */
+  eat(re: RegExp): (Span & { m: RegExpExecArray })[] {
+    const hits = [...this.rest.matchAll(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`))].filter((m) => m[0]).map((m) => ({ from: m.index, to: m.index + m[0].length, m }))
+    for (const h of hits) this.use(h.from, h.to)
+    return hits
+  }
+  use(from: number, to: number) { this.rest = this.rest.slice(0, from) + USED.repeat(to - from) + this.rest.slice(to) }
+}
+
+// ---- 否定 ----
+
+const NO = '不需要|不要求|不支援|不包含|不要|不用|不必|不是|不含|不能|不可以?|不在|不屬於|無需|除了|扣掉|扣除|排除|撇除|還沒有?|尚未|沒有?|未|非|免|無|不'
+const NOT_BEFORE = new RegExp(`(${NO})(?:有|做|支援|在|用在|用於|被|正式|完成|(?:能|想|可以)?(?:拿去|拿來|拿|放在?|帶到|擺在?)|(?:跟|和|與)(?:我們|咱們|你們))?\\s*(?:[a-z0-9.]+\\s*[和跟與及、/]\\s*)*$`, 'i')
+// 後面還接著別的字時，否定的是那個字：「X.2 不需要觸控」不是不要 X.2，「X.2 不要」才是。
+const NOT_AFTER = /^(?:[^,，。;；]{0,12}?都|[的也]?\s*)(不需要|不要算|不用算|不要列|不用列|別列|別算|別算進去|不列|先?拿掉|去掉|剔除|刪掉|不要|不用|不必|沒有|不算|不計|不列入|不包含|不含|扣掉|扣除|排除|除外)(?=[的了喔啊嗎呢吧進去在內\s]*(?:有哪|哪|每|各|總共|一共|加起來|合計|[,，。;；?？!！)）]|$)|的)|^\s*(以外|之外|除外)/
+/** 「取消的也算」「含取消」：說清楚不必篩掉，所以不是條件。 */
+const ALSO_AFTER = /^的?(?:訂單|單|資料)?(?:也|都|也都)?(?:要?算(?:進來|進去|在內)?|包含|包括|一起算)/
+const ALSO_BEFORE = /(?<!不)(?:包含|包括|含|連)\s*$/
+export type Polarity = 'yes' | 'no' | 'either'
+/** 前後有沒有否定的字；有的話標成用過，但不影響後面的字判斷。 */
+export function polarity(t: Text, { from, to }: Span): Polarity {
+  const also = ALSO_AFTER.exec(t.all.slice(to)) ?? null
+  const with_ = ALSO_BEFORE.exec(t.all.slice(0, from))
+  if (also || with_) {
+    if (also) t.use(to, to + also[0].length)
+    if (with_) t.use(with_.index, from)
+    return 'either'
+  }
+  const b = NOT_BEFORE.exec(t.all.slice(0, from))
+  if (b) t.use(b.index, b.index + b[0].length)
+  const a = NOT_AFTER.exec(t.all.slice(to))
+  // 「除了 X.2 以外」前後是同一個否定。
+  if (a && (!b || a[2])) t.use(to + a[0].length - (a[1] ?? a[2])!.length, to + a[0].length)
+  return a || b ? 'no' : 'yes'
+}
+
+// ---- 數字 ----
+
+const DIGITS: Record<string, number> = { 零: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+const TENS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 }
+export const NUM = String.raw`(?:\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:百萬|千萬|[萬千百億]))?(?![a-z]*\d)|[一二兩三四五六七八九十][一二兩三四五六七八九十百千萬零億]*半?|(?<=破|上|近)[百千萬])`
+/** 「兩萬五」是 25000，「3.5 萬」是 35000。 */
+export function parseNumber(raw: string): number | null {
+  const s = raw.replace(/[\s,]/g, '')
+  const m = /^(\d+(?:\.\d+)?)(百萬|千萬|[萬千百億])?$/.exec(s)
+  if (m) return Number((Number(m[1]) * ({ 百: 1e2, 千: 1e3, 萬: 1e4, 百萬: 1e6, 千萬: 1e7, 億: 1e8 }[m[2] ?? ''] ?? 1)).toPrecision(12))
+  let total = 0, section = 0, digit: number | null = null, unit = 1
+  for (const c of s) {
+    if (c in DIGITS) { digit = DIGITS[c]!; if (c === '零') unit = 1 }
+    else if (c in TENS) { section += (digit ?? 1) * TENS[c]!; unit = TENS[c]!; digit = null }
+    else if (c === '萬' || c === '億') { const size = c === '萬' ? 1e4 : 1e8; total += (section + (digit ?? 0) || 1) * size; section = 0; digit = null; unit = size }
+    else if (c === '半') { section += unit > 1 ? unit / 2 : 0.5 }
+    else return null
+  }
+  return total + section + (digit === null ? 0 : unit > 1 && s.length > 1 && !(s.at(-2)! in DIGITS) ? digit * (unit / 10) : digit)
+}
+
+/** 「比 1500 公克還輕」。 */
+export const LESS = '輕|少|低|小|便宜|短|近|矮'
+export const MORE = '重|多|高|大|貴|長|遠'
+export type Compare = 'is' | 'gt' | 'gte' | 'lt' | 'lte'
+/** 數字前後的「至少」「以上」這類字。 */
+export function compare(before: string, after: string): { op: Compare; back: number; ahead: number } {
+  const a = /^\s*(?:(以上|起跳|起|或更[大多高]|\+|多(?!少))|(以下|以內|之內|內|或更[小少低]|都不到|還不到))/.exec(after)
+  const than = /比\s*$/.test(before) && new RegExp(`^\\s*(?:還要?|更)?(?:要)?(?:(${LESS})|(${MORE}))`).exec(after)
+  if (than) return { op: than[1] ? 'lt' : 'gt', back: before.length - before.lastIndexOf('比'), ahead: than[0].length }
+  const cap = /(?:不想|不要|不能|不可以|別|不會)(?:花|超過|高於|大於|多於|買)*(?:超過|高於|大於|多於)\s*$|預算(?:只有|是|大概|約|大約|在)?\s*$/.exec(before)
+  if (cap) return { op: 'lte', back: cap[0].length, ahead: a ? a[0].length : 0 }
+  const b = /(至少|起碼|不低於|不少於|不小於|大於等於|大於或等於|>=|≥)\s*$|(大於|超過|高於|多於|重於|破|超出|>)\s*$|(最多|至多|不超過|不高於|不大於|小於等於|小於或等於|<=|≤)\s*$|(小於|低於|少於|不到|未滿|不滿|<)\s*$/.exec(before)
+  if (b) return { op: b[1] ? 'gte' : b[2] ? 'gt' : b[3] ? 'lte' : 'lt', back: b[0].length, ahead: a && (b[1] || b[3]) ? a[0].length : 0 }
+  if (a) return { op: a[1] ? 'gte' : 'lte', back: 0, ahead: a[0].length }
+  return { op: 'is', back: 0, ahead: 0 }
+}
+
+// ---- 日期 ----
+
+export interface When extends Span { lo?: string; hi?: string; label: string }
+const DAY = 86_400_000
+const at = (y: number, m: number, d: number) => Date.UTC(y, m, d)
+export const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+export const shift = (day: string, n: number) => iso(Date.parse(`${day}T00:00:00Z`) + n * DAY)
+const small = String.raw`(?:\d{1,3}|[一二兩三四五六七八九十]{1,3}|半)`
+
+/** 找出問題裡的日期，標成用過。today 是提問的人的今天。 */
+export function dates(t: Text, today: string): When[] {
+  const now = Date.parse(`${today}T00:00:00Z`)
+  const [Y, M] = [new Date(now).getUTCFullYear(), new Date(now).getUTCMonth()]
+  const monday = now - ((new Date(now).getUTCDay() + 6) % 7) * DAY
+  const found: (When & { lo: string; hi: string; vague?: boolean })[] = []
+  const add = (h: Span & { m: RegExpExecArray }, lo: number, hi: number) => found.push({ from: h.from, to: h.to, lo: iso(lo), hi: iso(hi), label: t.all.slice(h.from, h.to).replace(/\s/g, '') })
+  const month = (y: number, m: number): [number, number] => [at(y, m, 1), at(y, m + 1, 0)]
+  const n = (s: string | undefined) => (s === '半' ? 0.5 : parseNumber(s ?? '') ?? 1)
+  const years: Record<string, number> = { 今: Y, 本: Y, 這: Y, 去: Y - 1, 前: Y - 2, 明: Y + 1, 後: Y + 2 }
+  const yearOf = (s: string | undefined) => {
+    if (!s) return Y
+    const digits = /\d+/.exec(s)?.[0]
+    return digits ? (Number(digits) < 200 && /民國/.test(s) ? Number(digits) + 1911 : Number(digits)) : years[s[0]!] ?? Y
+  }
+  const YEAR = String.raw`(?:(?:西元)?20\d\d\s*年|(?:西元)?20\d\d(?=\s*(?:[上下]半年|第?[一二三四1-4]\s*季|[Qq][1-4]|全年))|民國\s*1\d\d\s*年|今年|去年|前年|明年|後年|本年度?|這年)\s*的?`
+  // 沒說哪一年的月份：說「明年」以外的都是今年。
+  const step: Record<string, number> = { 上上: -2, 上: -1, 下: 1, 下下: 2 }
+
+  for (const h of t.eat(/(?<!\d)(20\d\d)\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*[日號]?(?!\d)/)) add(h, at(+h.m[1]!, +h.m[2]! - 1, +h.m[3]!), at(+h.m[1]!, +h.m[2]! - 1, +h.m[3]!))
+  for (const h of t.eat(new RegExp(`(${YEAR})?(?<!\\d)(\\d{1,2}|[一二三四五六七八九十]{1,3})\\s*月\\s*(\\d{1,2}|[一二三四五六七八九十]{1,3})\\s*[日號]`))) { const d = at(yearOf(h.m[1]), n(h.m[2]) - 1, n(h.m[3])); add(h, d, d) }
+  for (const h of t.eat(/(?<![\d.])(\d{1,2})\/(\d{1,2})(?![\d/])/)) if (+h.m[1]! <= 12 && +h.m[2]! <= 31) add(h, at(Y, +h.m[1]! - 1, +h.m[2]!), at(Y, +h.m[1]! - 1, +h.m[2]!))
+  // 「3 到 5 月」
+  for (const h of t.eat(new RegExp(`(${YEAR})?(?<![\\d.])(\\d{1,2}|[一二三四五六七八九十]{1,2})\\s*月?份?\\s*(?:到|至|~|-)\\s*(${YEAR})?(\\d{1,2}|[一二三四五六七八九十]{1,2})\\s*月(?:份|底)?`))) {
+    const y = yearOf(h.m[1])
+    const [a, b] = [n(h.m[2]) - 1, n(h.m[4]) - 1]
+    add(h, at(y, a, 1), at((h.m[3] ? yearOf(h.m[3]) : y) + (b < a && !h.m[3] ? 1 : 0), b + 1, 0))
+  }
+  for (const h of t.eat(new RegExp(`(${YEAR})?(?:第?([一二三四1-4])季度?|[Qq]([1-4]))`))) { const q = n(h.m[2] ?? h.m[3]) - 1; add(h, at(yearOf(h.m[1]), q * 3, 1), at(yearOf(h.m[1]), q * 3 + 3, 0)) }
+  for (const h of t.eat(/(這一?|本|上一?|下一?)季/)) { const q = Math.floor(M / 3) + (h.m[1]![0] === '上' ? -1 : h.m[1]![0] === '下' ? 1 : 0); add(h, at(Y, q * 3, 1), at(Y, q * 3 + 3, 0)) }
+  for (const h of t.eat(new RegExp(`(${YEAR})?([上下])半年`))) { const s = h.m[2] === '上' ? 0 : 6; add(h, at(yearOf(h.m[1]), s, 1), at(yearOf(h.m[1]), s + 6, 0)) }
+  for (const h of t.eat(new RegExp(`(${YEAR})?(?<![\\d.])(\\d{1,2}|十[一二]?|[一二三四五六七八九])\\s*月(?:份)?(底|初)?(?!\\d)`))) {
+    const m = n(h.m[2]) - 1
+    if (m < 0 || m > 11) continue
+    const [lo, hi] = month(yearOf(h.m[1]), m)
+    add(h, h.m[3] === '底' ? hi : lo, h.m[3] === '初' ? lo + 9 * DAY : hi)
+  }
+  for (const h of t.eat(/(上上|上|下下|下|這一?|本|當)個?月(?:份)?(底|初)?/)) { const [lo, hi] = month(Y, M + (step[h.m[1]!] ?? 0)); add(h, h.m[2] === '底' ? hi : lo, h.m[2] === '初' ? lo + 9 * DAY : hi) }
+  for (const h of t.eat(/(上上|上|下下|下|這一?|本)個?\s*(?:週|周|星期|禮拜)([一二三四五六日天])?/)) {
+    const start = monday + (step[h.m[1]!] ?? 0) * 7 * DAY
+    const i = h.m[2] ? '一二三四五六日天'.indexOf(h.m[2]) : -1
+    if (i < 0) add(h, start, start + 6 * DAY); else add(h, start + Math.min(i, 6) * DAY, start + Math.min(i, 6) * DAY)
+  }
+  for (const h of t.eat(new RegExp(`(?:最近|近|過去|這|前)(?:的)?\\s*(${small})\\s*(天|日|個?(?:週|周|星期|禮拜)|個月|年)(?:以?內|之內|以來|裡)?`))) {
+    const k = n(h.m[1])
+    const lo = /[天日]/.test(h.m[2]!) ? now - k * DAY : h.m[2]!.endsWith('月') ? at(Y, M - k, new Date(now).getUTCDate()) : h.m[2] === '年' ? at(Y, M - k * 12, new Date(now).getUTCDate()) : now - k * 7 * DAY
+    add(h, lo, now)
+  }
+  for (const h of t.eat(new RegExp(`(?:未來|接下來|往後|之後)(?:的)?\\s*(${small})\\s*(天|日|個?(?:週|周|星期|禮拜)|個月)(?:以?內|之內|裡)?|(${small})\\s*(天|日|個?(?:週|周|星期|禮拜)|個月)(?:以?內|之內)`))) {
+    const k = n(h.m[1] ?? h.m[3]), u = (h.m[2] ?? h.m[4])!
+    add(h, now, /[天日]/.test(u) ? now + k * DAY : u.endsWith('月') ? at(Y, M + k, new Date(now).getUTCDate()) : now + k * 7 * DAY)
+  }
+  for (const h of t.eat(/(大前|前|昨|今|明|後)[天日](?:早上|上午|中午|下午|晚上)?/)) { const d = now + { 大前: -3, 前: -2, 昨: -1, 今: 0, 明: 1, 後: 2 }[h.m[1]!]! * DAY; add(h, d, d) }
+  for (const h of t.eat(new RegExp(`${YEAR.replace(/\\s\*的\?$/, '')}(底|初)?`))) {
+    const y = yearOf(h.m[0])
+    add(h, h.m[1] === '底' ? at(y, 11, 31) : at(y, 0, 1), h.m[1] === '初' ? at(y, 0, 31) : at(y, 11, 31))
+  }
+  for (const h of t.eat(/(?<![個\d])年底/)) add(h, at(Y, 11, 31), at(Y, 11, 31))
+  for (const h of t.eat(/(?<![個\d])年初/)) add(h, at(Y, 0, 1), at(Y, 0, 31))
+
+  found.sort((a, b) => a.from - b.from)
+  const result: When[] = []
+  for (const w of found) {
+    const before = result.at(-1)
+    // 「3 月到 5 月」「12/1 到 12/15」合成一段。
+    const gap = before && t.all.slice(before.to, w.from)
+    if (before?.lo && before.hi && gap !== undefined && /^\s*(?:到|至|~|-|–)\s*$/.test(gap)) {
+      t.use(before.to, w.from)
+      Object.assign(before, { hi: w.hi, to: w.to, label: `${before.label}到${w.label}` })
+      continue
+    }
+    const tail = /^\s*(?:(以前|之前|前|為止)|(以後|之後|以來|後|起|開始|至今|到現在|到今天))(?!面)/.exec(t.all.slice(w.to))
+    const next: When = { ...w }
+    if (tail) {
+      t.use(w.to, w.to + tail[0].length)
+      next.to = w.to + tail[0].length
+      const whole = w.lo !== w.hi
+      if (tail[1]) { next.hi = whole && tail[1] !== '為止' ? shift(w.lo, -1) : w.hi; delete next.lo } else if (/至今|到現在|到今天/.test(tail[2]!)) next.hi = whole && w.hi > today ? today : w.hi
+      else { delete next.hi; next.lo = /以後|之後|後/.test(tail[2]!) && !whole ? w.lo : w.lo }
+      next.label += tail[0].trim()
+    }
+    result.push(next)
+  }
+  return result
+}
+
+// ---- 概念：問法不同，但在說同一種欄位 ----
+
+export interface Concept {
+  /** 欄位名稱像這樣，就是這種欄位。 */
+  field: RegExp
+  /** 比較大與比較小的說法。 */
+  high: string
+  low: string
+  /** 直接在問這個數字。 */
+  ask: RegExp | null
+  /** 數字後面的單位；換算成欄位單位的倍數由 units 決定。 */
+  units: RegExp | null
+  row?: boolean
+}
+export const CONCEPTS: Record<'price' | 'stock' | 'amount' | 'weight' | 'size' | 'people', Concept> = {
+  price: { field: /價|金額|費用|費$|成本|預算|營收|業績|款項|總額/, high: '貴|高價', low: '便宜|低價|划算', ask: /多少錢|多少元|價錢|價格|售價|單價|定價|金額|總額|營業額|業績|(?:賣|值|花|買)了?多少(?=錢|元|$|[,，。?？\s])/, units: /^\s*(?:元|塊錢?|圓|塊)/ },
+  stock: { field: /庫存|存貨|存量|在庫/, high: '多|充足', low: '少', ask: /庫存|存貨|(?:還有|還剩|剩下?|現貨|各剩)(?:多少|幾)[台個件支組箱包]?貨?|(?:多少|幾)[台個件支組箱包]貨|現貨|倉庫(?:裡)?(?:面)?(?:現在|目前|還)?(?:總共|一共)?(?:還)?有(?:多少|幾)/, units: /^\s*(?:台|個|件|支|組|箱|包)/ },
+  amount: { field: /^(?:訂購|購買|出貨|採購)?數量$|台數|件數/, high: '多', low: '少', ask: /數量/, units: /^\s*(?:台|個|件|支|組|箱|包)/ },
+  weight: { field: /重量|淨重|毛重/, high: '重', low: '輕', ask: /多重|重量|幾公斤/, units: /^\s*(?:公斤|公克|kg|克|g(?![a-z]))/i },
+  size: { field: /尺寸|大小|坪數|面積|長度|吋/, high: '大', low: '小', ask: /幾吋|尺寸|多大/, units: /^\s*(?:吋|寸|英吋)/ },
+  people: { field: /人數|員工|人口/, high: '多|大', low: '少|小', ask: /幾個員工|幾位員工|多少員工|員工數|人數|多少人|幾人/, units: /^\s*(?:個人|人|位|名|個員工)/ },
+}
+/** 同一種量的不同單位，換算成最小的。 */
+export const UNITS: Record<string, [string, number]> = {
+  mb: ['b', 1], m: ['b', 1], gb: ['b', 1e3], g: ['b', 1e3], tb: ['b', 1e6], t: ['b', 1e6], pb: ['b', 1e9],
+  公斤: ['w', 1000], kg: ['w', 1000], 公克: ['w', 1], 克: ['w', 1], 公噸: ['w', 1e6],
+  公分: ['l', 10], cm: ['l', 10], 公釐: ['l', 1], mm: ['l', 1], 公尺: ['l', 1000], 吋: ['l', 25.4], 寸: ['l', 25.4], 英吋: ['l', 25.4],
+}
+
+/** 問句裡常見、拿掉也不影響意思的字。會改變條件的字不能放進來。 */
+export const FILLER = /有史以來|一般來說|到底|咱們|為止|來著|聽說|其實|特別|注意|大概|大約|重新|出門|裡頭|器材|怎麼|結果|早就|其他(?!地方)|撈出來|撈|調出來|翻出來|對一下|對帳用|對帳|標成|經手|推給|大家|幹嘛|一定|的部分|那種|那些|這些|那個|這個|這台|那台|那張|這張|那幾|有些|某些|客人(?:說|問|要|想要?|來說)?|狀況|加一加|落在|之內|左右|有人|某人|哪一?天|幾天|幾日|請問一下|想請問|請問|麻煩|幫我|幫忙|我想要|我想|想要|想找|想問|想知道|需要|客戶(?=一次|要|說|問|想|在|需)|一次要|有沒有人|有沒有|有哪些|有哪幾|哪一[個款種筆張位樣台家支項件]|哪[個款種筆些裡位張台家支項件邊]|哪幾[個款種筆位張台家支項件樣]|哪[一二兩三四五]?|多少|什麼時候|什麼|怎麼樣|怎樣|如何|列出來?|列給我|列一下|列|整理一下|整理|查一下|找一下|看一下|找出|給我看|給我|推薦|符合|適合(?:當作?|用在|用來)?|條件|可以|應該|現在|目前|到現在|至今|謝謝|感謝|還有|而且|並且|但是|不過|同時|以及|就好|即可|分別|全部|所有|資料|紀錄|清單|記錄|的話|裡面|當中|其中|之中|之間|手上|手邊|負責|使用|適用|只看|只算|只|由|說|管|顧|交代|損失|我們|你們|他們|這邊|那邊|剩下?|哪一?天|幾號|哪一?年|總共|一共|已經|曾經|過|是誰|誰|屬於|叫|算|要的|[可我你您他要找查看問有是的嗎呢吧了喔啊哦耶請給用做在和跟與及也都還幾這那呀唷啦嘛欸ㄟ嘿才既些,，。?？!！、:：;；"'“”「」()（）~\s裡被把從到會能來去就又但卻個]|\.(?![a-z0-9])/gi

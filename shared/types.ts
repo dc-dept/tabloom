@@ -350,8 +350,40 @@ export interface Group { path: GroupPath; label: string | null; open: boolean; c
  */
 export interface RowPage { rows: Row[]; total: number; totals: Totals; groups: Group[]; items: number; first: number }
 
+/** 「問問看」的條件比篩選多幾種，都只用來查詢，不能存成檢視。 */
+export interface AskFilter extends Filter {
+  /** field 是用這個連結欄位連到的那張表的欄位。 */
+  link?: string
+  /** 從 field 到這個日期欄位相差幾天。 */
+  to?: string
+  /** 有沒有（isTrue、isFalse）別張表的資料連過來；field 是那張表的名稱。 */
+  from?: string
+}
+/** 沒有 field 就是算筆數；to 是算兩個日期相差幾天。 */
+export interface AskCalc {
+  op: 'count' | RollupOp
+  field?: string
+  to?: string
+  /** 每一種各多少。 */
+  by?: { field: string; link?: string; every?: Every }
+  /** 只要最多或最少的幾組。 */
+  top?: { desc: boolean; n: number }
+}
+export interface AskSide { label: string; filters: AskFilter[] }
+/** 一句話被理解成的查詢。 */
+export interface AskPlan {
+  match: 'all' | 'any'
+  filters: AskFilter[]
+  sorts: Sort[]
+  /** 依 sorts 只取前幾筆；同樣大小的一起列出。 */
+  take: number | null
+  calc: AskCalc | null
+  /** 拿這幾邊的 calc 互相比較；desc 是在問哪一邊比較大。 */
+  versus: { sides: AskSide[]; desc: boolean } | null
+}
+
 /** 用一句話問資料的結果。filters 是問題被理解成的條件，提問的人可以拿掉。 */
-export interface Answer extends Condition {
+export interface Answer extends AskPlan {
   /** 看不出在問哪張表時是 null。 */
   table: string | null
   /** 問題裡沒有用到的內容。 */
@@ -360,6 +392,11 @@ export interface Answer extends Condition {
   by: 'ai' | 'rules' | 'fallback'
   rows: Row[]
   total: number
+  /** calc 的結果；分組或比較時是 null。 */
+  value: string | null
+  groups: { label: string | null; value: string | null; count: number }[] | null
+  /** diff 是兩邊相差多少；一樣時沒有 winner。 */
+  sides: { items: { label: string; value: string | null; count: number }[]; diff: string | null; winner: string | null } | null
   /** 一筆都沒有時，拿掉第幾個條件就會有幾筆。 */
   near: { without: number; count: number }[]
   /** 沒用到的內容可能是在說這個勾選欄位。 */

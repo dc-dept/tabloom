@@ -85,7 +85,7 @@ test('從問題看出要查哪張表，也可以指定', async () => {
 test('沒有完全符合時，說出拿掉哪個條件就有；拿掉後重新查', async () => {
   const a = await ask('OLED 的醫療螢幕')
   expect(a.near.map((n) => [a.filters[n.without]!.field, n.count])).toEqual(expect.arrayContaining([['面板', 3], ['應用', 1]]))
-  const b = await ask('OLED 的醫療螢幕', { table: PRODUCTS, condition: { match: 'all', filters: a.filters.filter((f) => f.field === '面板') } })
+  const b = await ask('OLED 的醫療螢幕', { table: PRODUCTS, plan: { match: 'all', filters: a.filters.filter((f) => f.field === '面板'), sorts: [], take: null, calc: null, versus: null } })
   expect(found(b)).toEqual(['DEMO-2702'])
 })
 
