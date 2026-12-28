@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
+import { canArrange } from '../shared/types.ts'
 import type { Access, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, ImportResult, Me, NewRule, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
@@ -492,6 +493,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 檢視 ----
 
+  const checkArrange = (table: Table) => {
+    if (!canArrange(table)) throw new UserError('只有可以修改資料的人能調整大家看到的畫面。', 403)
+  }
+
   const viewName = (raw: string) => {
     if (!raw.trim()) throw new UserError('請輸入檢視名稱。')
     return raw.trim()
@@ -501,15 +506,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'form'] }, name, config: viewConfig }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
-      return cat.meta.createView(cat.table(req.params.table).name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config)
+      const table = cat.table(req.params.table)
+      checkArrange(table)
+      return cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config)
     })
 
-  /** 「全部資料」的排版大家共用，所以要能修改資料的人才能調整。 */
   app.put<{ Params: TableParams; Body: Arrangement }>('/api/databases/:db/tables/:table/layout', { schema: { body: object(arrangement) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
-      if (!table.can.update) throw new UserError('只有可以修改資料的人能調整大家看到的排版。', 403)
+      checkArrange(table)
       await cat.meta.saveLayout(table.name, req.body)
       return {}
     })
@@ -518,7 +524,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const viewMeta = async (req: { params: unknown; me: Me | null }) => {
     const { cat } = await load(req)
     const view = await cat.meta.view((req.params as { id: string }).id)
-    if (!view || !cat.tables.some((t) => t.name === view.table_name)) throw new UserError('這個檢視已經被刪除。', 404)
+    const table = cat.tables.find((t) => t.name === view?.table_name)
+    if (!table) throw new UserError('這個檢視已經被刪除。', 404)
+    checkArrange(table)
     return cat.meta
   }
 

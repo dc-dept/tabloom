@@ -303,6 +303,12 @@ test('邀請同事時自動建立資料庫帳號，並限制成可以看或可�
   expect((await send('PATCH', url('members', userId), { access: 'view' })).body.error).toContain('「客戶」')
   await pool.query(`revoke update on ${SCHEMA}."客戶" from public`)
 
+  // 檢視大家共用，只能看的人可以自己篩選，但不能更動。
+  const config = { match: 'all', filters: [], sorts: [], hidden: [] }
+  const { id } = await ok('POST', url('tables', '客戶', 'views'), { name: '共用', config })
+  expect((await send('POST', url('tables', '客戶', 'views'), { name: 'x', config }, amy)).status).toBe(403)
+  expect((await send('PATCH', url('views', id), { name: 'x' }, amy)).status).toBe(403)
+  expect((await send('DELETE', url('views', id), undefined, amy)).status).toBe(403)
   expect(await ok('DELETE', url('members', userId))).toEqual({ leftover: [] })
   expect((await send('GET', url('tables'), undefined, amy)).status).toBe(404)
   expect(await roles()).toEqual([])
@@ -740,6 +746,15 @@ test('人員欄位只能挑成員；提醒依每個人與他的今天計算', as
   // 換成文字後內容還在。
   await ok('PATCH', url('tables', 't', 'fields', '承辦'), { kind: 'text', acceptLoss: 0 })
   expect((await query('t')).rows[0]!.values['承辦']).toBe('owner@example.com')
+})
+
+test('搜尋：用空格隔開的每一段都要找到，不必在同一個欄位', async () => {
+  await table('t', { name: '服務', kind: 'select', options: ['影印機維修', '清潔'] }, { name: '折扣', kind: 'text' })
+  for (const [名稱, 服務, 折扣] of [['林經理', '影印機維修', '100%'], ['林小姐', '清潔', '50'], ['許先生', '影印機維修', null]]) await add('t', { 名稱, 服務, 折扣 })
+  expect(names(await query('t', { search: ' 林　影印 ' }))).toEqual(['林經理'])
+  expect(names(await query('t', { search: '林' }))).toEqual(['林經理', '林小姐'])
+  expect(names(await query('t', { search: '%' }))).toEqual(['林經理'])
+  expect((await query('t', { search: '  ' })).total).toBe(3)
 })
 
 const rule = (name: string, r: object) => send('POST', url('tables', name, 'rules'), r)

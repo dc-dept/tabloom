@@ -14,6 +14,8 @@ export async function typeText(page: Page, text: string) {
 /** 像人一樣操作並計算步數：點一下、輸入一段文字、按一次鍵各算一步。 */
 export class Person {
   steps = 0
+  /** 查詢類的任務最後回答的內容。 */
+  answer = ''
   readonly downloads: { name: string; text: string }[] = []
   readonly page: Page
   constructor(page: Page) {

@@ -9,12 +9,16 @@ export interface Task {
   files?: Record<string, string | Buffer>
   /** 開始前已經複製到剪貼簿的內容。 */
   clipboard?: string
+  /** 用只能看的同事身分操作；沒寫就是管理者。 */
+  reader?: boolean
+  /** 用手機大小的畫面。 */
+  phone?: boolean
   /** 開始前先發生的事。 */
   before?: (call: (method: 'GET' | 'POST', path: string, payload?: object) => Promise<any>) => Promise<void>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
-  check: (db: pg.Pool, session: { downloads: { name: string; text: string }[] }) => Promise<string | null>
+  check: (db: pg.Pool, session: { downloads: { name: string; text: string }[]; answer: string }) => Promise<string | null>
 }
 
 const one = async <T extends pg.QueryResultRow>(db: pg.Pool, sql: string, values: unknown[] = []) => (await db.query<T>(sql, values)).rows[0]
@@ -32,6 +36,19 @@ async function tableWith(db: pg.Pool, texts: string[]) {
 const pgName = (s: string) => `"${s.replaceAll('"', '""')}"`
 const columnTypes = async (db: pg.Pool, table: string) =>
   (await db.query<{ type: string }>(`select data_type as type from information_schema.columns where table_schema = 'public' and table_name = $1`, [table])).rows.map((r) => r.type)
+
+/** 兩百多筆的名冊；要找的那一筆在後面，注意事項長到表格裡看不完。 */
+async function addVendors(call: Parameters<NonNullable<Task['before']>>[0]) {
+  const surnames = [...'陳林黃張李王吳劉蔡楊'], given = ['先生', '小姐', '經理'], services = ['辦公文具', '影印機維修', '冷氣保養', '清潔', '飲水機', '網路佈線', '盆栽租賃']
+  const rows = Array.from({ length: 230 }, (_, i) => {
+    const s = surnames[i % 10]!, service = services[i % 7]!
+    // 修影印機的只留一位姓林。
+    const person = service === '影印機維修' && s === '林' ? '許' : s
+    return [`示範廠商 ${String(i + 1).padStart(3, '0')}`, service, `${person}${given[i % 3]}`, `02-2${String(5000000 + i * 137)}`, '平日 9:00 到 18:00 可以聯絡。']
+  })
+  rows[187] = ['示範廠商 188', '影印機維修', '林經理', '02-2999-1234', '平日 9:00 到 18:00 可以聯絡，中午休息。報修前請先抄下機身背面的序號，並說明是卡紙還是印不出來，廠商才能準備零件。']
+  await call('POST', '/import', { name: '廠商窗口', fields: ['廠商', '服務項目', '窗口', '電話', '注意事項'], kinds: ['text', 'select', 'text', 'text', 'longtext'], rows, check: false, timeZone: 'Asia/Taipei' })
+}
 
 export const TASKS: Task[] = [
   {
@@ -269,6 +286,23 @@ export const TASKS: Task[] = [
       return unless(v, '沒有設定提醒') ?? unless(v!.config.filters.some((f) => f.field === '截止日' && f.op === 'within' && f.value === '60'), '不是 60 天內截止')
         ?? unless(v!.config.filters.some((f) => f.field === '狀態' && f.value === '已完成'), '已完成的也會提醒')
     },
+  },
+  {
+    id: '查窗口',
+    goal: '你想找修影印機的廠商，只記得窗口姓林。公司有一張大家共用的「廠商窗口」名冊，由行政同事維護，你只是來查的。找出這位窗口的電話，以及聯絡前要注意什麼。做完時把答案寫在 done 後面。',
+    limit: 5,
+    reader: true,
+    before: addVendors,
+    check: async (_db, { answer }) => unless(answer.replace(/\D/g, '').includes('0229991234'), '電話不對') ?? unless(answer.includes('機身') || answer.includes('序號'), '沒有說出注意事項'),
+  },
+  {
+    id: '手機查窗口',
+    goal: '你人在外面，用手機打開公司共用的「廠商窗口」名冊，要找修影印機的廠商，只記得窗口姓林。找出這位窗口的電話，以及聯絡前要注意什麼。做完時把答案寫在 done 後面。',
+    limit: 5,
+    reader: true,
+    phone: true,
+    before: addVendors,
+    check: async (_db, { answer }) => unless(answer.replace(/\D/g, '').includes('0229991234'), '電話不對') ?? unless(answer.includes('機身') || answer.includes('序號'), '沒有說出注意事項'),
   },
   {
     id: '擋重複',

@@ -123,6 +123,12 @@ export interface Table {
   restorable: boolean
 }
 
+/** 檢視、提醒與「全部資料」的排版大家共用，只來查資料的人不能更動。沒有主鍵的表格不能改資料，但擁有的人仍然可以調整。 */
+export const canArrange = ({ can }: Table) => can.update || can.alter
+
+/** 搜尋的文字用空格隔開，每一段都要找到。 */
+export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
+
 export interface DatabaseContents { tables: Table[]; canCreateTables: boolean }
 
 export type SslMode = 'verify' | 'require' | 'disable'
