@@ -247,3 +247,23 @@ add('合計寫在最上面', 'budget', {}, [m.custom((s) => {
 })])
 add('和上面一樣寫「〃」', 'contacts', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { if (i && r[0] && r[0] === s.want.rows[i - 1]![0]) s.rows[i + 1]![0] = '〃' }); s.extras.push('〃') })])
 add('金額有萬也有億', 'budget', {}, [m.custom((s) => { s.want.rows.forEach((r, i) => { s.rows[i + 1]![2] = i % 2 ? `${i + 1}.5億` : `${i + 1},200萬`; r[2] = i % 2 ? `${i + 1}50000000` : `${i + 1}2000000` }); s.extras.push('萬', '億') })])
+
+// ---- 第七輪讀錯的亂法 ----
+const replaced = (rows: Sheet['rows'], header: string[], kinds: Sheet['want']['kinds'], want: Sheet['want']['rows'], ...extras: string[]): Mess => (s) => { s.rows = rows; s.top = 1; s.merges = []; s.want = { header, kinds, rows: want }; s.extras.push(...extras) }
+add('廠商比較表，欄位名稱在最左邊', 'contacts', {}, [replaced(
+  [['出遊廠商比較'], ['廠商', '甲旅行社', '乙旅行社', '丙客運'], ['聯絡人', '林小安', '陳大方', '王小美'], ['電話', '(03)5550-0777', '(03)5550-0700', '(03)5550-0307'], ['單價', 12800, 11500, 13200], ['保固', '一年', '無', '二年'], ['※以上報價含稅']],
+  ['廠商', '聯絡人', '電話', '單價', '保固'], ['text', 'text', 'text', 'number', 'text'],
+  [['甲旅行社', '林小安', '(03)5550-0777', '12800', '一年'], ['乙旅行社', '陳大方', '(03)5550-0700', '11500', '無'], ['丙客運', '王小美', '(03)5550-0307', '13200', '二年']], '出遊廠商比較', '※以上報價含稅')])
+add('一人一張小卡片往下排', 'contacts', {}, [replaced(
+  [['個案卡'], ['個案姓名', '范小棟'], ['出生日期', '26/2/10'], ['主要需求', '電話問安'], [], ['個案姓名', '朱大宇'], ['出生日期', '27/5/22'], ['主要需求', '送餐'], [], ['個案姓名', '鄭文文'], ['出生日期', '30/6/17'], ['主要需求', '陪同就醫']],
+  ['個案姓名', '出生日期', '主要需求'], ['text', 'date', 'text'],
+  [['范小棟', '1937-02-10', '電話問安'], ['朱大宇', '1938-05-22', '送餐'], ['鄭文文', '1941-06-17', '陪同就醫']], '個案卡')])
+add('週末只寫了日期', 'expenses', {}, [m.custom((s) => { const at = s.want.rows.length; const w = s.want.header.length; for (const d of ['2026-12-26', '2026-12-27']) { s.rows.splice(s.top + at, 0, [d]); s.want.rows.splice(at, 0, [d, ...Array<null>(w - 1).fill(null)]) } })])
+add('本期結餘在最後', 'stock', {}, [m.foot([null, '本期結餘', null, 25110])])
+add('合併的欄位名稱底下沒有細項', 'budget', {}, [m.custom((s) => { s.rows[0]![2] = '血壓'; s.rows[0]![3] = null; s.merges.push('C1:D1'); s.want.header[2] = '血壓'; s.want.header[3] = '血壓 2' })])
+add('旁邊隔一欄寫符號說明', 'budget', {}, [m.custom((s) => { s.rows[2]!.push(null, '單位都是元'); s.extras.push('單位都是元') })])
+add('大類只有一欄時沒有合併', 'equipment', {}, [m.custom((s) => {
+  const upper = ['基本資料', null, null, null, '保管', null, null, '其他']
+  s.rows.unshift(upper); s.top++; s.merges.push('A1:D1', 'E1:G1')
+  s.want.header = s.want.header.map((h, i) => `${upper[i] ?? (i < 4 ? '基本資料' : '保管')} ${h}`)
+})])

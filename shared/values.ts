@@ -52,7 +52,7 @@ function readDay(text: string, { dayFirst, sure }: DateOptions): string | null {
   // 沒有套用日期格式時，Excel 只留下從 1900 年起算的天數。
   if (/^[2-7]\d{4}$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Number(s) * 86400000).toISOString().slice(0, 10)
   if ((m = /^((?:19|20)\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]), Number(m[2]), Number(m[3]))
-  if ((m = /^(0?[4-9]\d|1\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]) + 1911, Number(m[2]), Number(m[3]))
+  if ((m = /^(0\d\d|[4-9]\d|1\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]) + 1911, Number(m[2]), Number(m[3]))
   return null
 }
 
