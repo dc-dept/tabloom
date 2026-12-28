@@ -69,7 +69,7 @@ type Next = { text: string; href: string } | { text: string; run: () => Promise<
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'copy' | 'merge'; rows: Row[] } | { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
+type Modal = { type: 'copy' | 'merge'; rows: Row[] } | { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
 export function TableView({ me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -817,7 +817,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
         }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
       {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
-      {modal?.type === 'replace' && <ReplaceDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (field, rows, value, text, unused) => {
+      {modal?.type === 'replace' && <ReplaceDialog table={table} field={modal.field} dropped={modal.dropped} onClose={() => setModal(null)} onSave={async (field, rows, value, text, unused) => {
         await history.apply({ update: rows.map((r) => ({ id: r.id!, values: { [field.name]: value }, expect: { [field.name]: r.values[field.name] ?? null } })) })
         if (unused.length) {
           await api.changeField(table.name, field.name, { options: field.options!.filter((o) => !unused.includes(o)).map((o) => ({ name: o, was: o })) })
@@ -837,7 +837,11 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} connect={modal.connect} onClose={() => setModal(null)}
         // 卡片不列出空白的欄位，要另外說已經加好了。
         onDone={async (connected, released, to) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field)) }}
-        onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} />}
+        onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null}
+        onDropped={(field, dropped) => { if (replaceable) api.chart(table.name, emptyConfig(), '', field.name, {}).then((d) => {
+          const used = dropped.filter((o) => d.keys.some((k) => k.key === o))
+          if (used.length) setModal((now) => now ?? { type: 'replace', field, dropped: used })
+        }, () => {}) }} />}
       {modal?.type === 'notes' && <NotesDialog table={table} field={modal.field?.name} onClose={() => setModal(null)} onDone={async () => { await reload(); say('說明已經儲存', false) }} />}
       {modal?.type === 'rules' && (
         <RulesDialog table={table} field={modal.field} start={modal.kind} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }}

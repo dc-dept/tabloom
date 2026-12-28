@@ -26,9 +26,11 @@ interface Props {
   onDone: (connected?: string, released?: boolean, /** 改成從哪張表挑選。 */ to?: { table: string; field: string }) => Promise<void>
   /** 設定這個欄位不能重複；不能設定時是 null。 */
   onRules: ((field: Field) => void) | null
+  /** 拿掉了幾個選項；可能還有資料在用。 */
+  onDropped: (field: Field, dropped: string[]) => void
 }
 
-export function FieldDialog({ table, tables, field, connect, onClose, onDone, onRules }: Props) {
+export function FieldDialog({ table, tables, field, connect, onClose, onDone, onRules, onDropped }: Props) {
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -122,7 +124,11 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
     setError('')
-    action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing, connecting ? { table: linkTable, field: name.trim() } : undefined)).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
+    action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing, connecting ? { table: linkTable, field: name.trim() } : undefined)).then(() => {
+      onClose()
+      const dropped = showOptions && kind === 'select' ? field?.options?.filter((o) => !options.some((x) => x.was === o || x.name.trim() === o)) ?? [] : []
+      if (dropped.length) onDropped({ ...field!, name: name.trim() }, dropped)
+    }, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
   const chooseKind = (value: string) => {

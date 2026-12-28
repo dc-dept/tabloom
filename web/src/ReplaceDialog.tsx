@@ -13,14 +13,14 @@ const MOST = 2000
 const MANY = 10
 
 /** 把一欄裡的某個內容全部換成另一個，例如交接時換負責人。不管目前的篩選，整張表都會改。 */
-export function ReplaceDialog({ table, field: first, onClose, onSave }: { table: Table; /** 沒有指定時自己選。 */ field?: Field; onClose: () => void; onSave: (field: Field, rows: Row[], value: CellValue, text: string, /** 順便拿掉的選項。 */ unused: string[]) => Promise<void> }) {
+export function ReplaceDialog({ table, field: first, dropped, onClose, onSave }: { table: Table; /** 沒有指定時自己選。 */ field?: Field; /** 剛從選項裡拿掉、但還有資料在用的內容。 */ dropped?: string[]; onClose: () => void; onSave: (field: Field, rows: Row[], value: CellValue, text: string, /** 順便拿掉的選項。 */ unused: string[]) => Promise<void> }) {
   const api = useApi()
   const fields = table.fields.filter(canReplace)
   const [name, setName] = useState((first ?? fields.find((f) => WHO.test(f.name)) ?? fields.find((f) => f.name !== table.labelField) ?? fields[0]!).name)
   // 拿掉選項後表格會重新讀取，要用最新的那一份。
   const field = fields.find((f) => f.name === name) ?? fields[0]!
   const [found, setFound] = useState<{ keys: (ChartKey & { count: number })[]; more: boolean } | null>(null)
-  const [from, setFrom] = useState<string[]>([])
+  const [from, setFrom] = useState<string[]>(dropped ?? [])
   const [find, setFind] = useState('')
   const [tidy, setTidy] = useState(true)
   const [value, setValue] = useState<CellValue>(null)
@@ -64,6 +64,7 @@ export function ReplaceDialog({ table, field: first, onClose, onSave }: { table:
   return (
     <Dialog title="把某個內容全部換成另一個" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run(false) }}>
+        {dropped && !done && <p className="notice" role="status">拿掉的{dropped.map((o) => `「${o}」`).join('')}還有資料在用。要換成哪一個？不換也可以，內容會照原樣留著。</p>}
         {done && <p className="notice" role="status">{done}。</p>}
         {fields.length > 1 && (
           <label>哪一欄

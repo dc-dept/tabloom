@@ -67,7 +67,11 @@ export function RecordPanel({ order, manager, table, row, preset, presetLabels, 
     if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then(setBacklinks, (e: Error) => setError(e.message))
   }, [api, table.name, row?.id, version])
 
+  /** 進貨還是領用要自己按過；先幫他選好的話，領用會記成進貨。 */
+  const [sided, setSided] = useState<Record<string, boolean>>({})
+  const undecided = table.fields.find((f) => f.name in draft && !sided[f.name] && /^\s*\d/.test(String(draft[f.name] ?? '')) && !/^\d/.test(String(row?.values[f.name] ?? '')) && isInOut(table, f, tables))
   const save = () => {
+    if (undecided) return setError(`「${undecided.name}」是進貨還是領用？請按一下。`)
     setBusy(true)
     setError('')
     onSave(draft).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
@@ -134,9 +138,9 @@ export function RecordPanel({ order, manager, table, row, preset, presetLabels, 
                 return (
                   <span className="in-out" role="group" aria-label="進貨還是領用">
                     {([['進貨（加上去）', false], ['領用（扣掉）', true]] as const).map(([text, minus]) => (
-                      <button type="button" key={text} aria-pressed={now !== '' && now !== '-' && out === minus} disabled={!/\d/.test(now)} onClick={() => { if (out !== minus) setDraft((d) => ({ ...d, [f.name]: minus ? `-${now}` : now.slice(1) })) }}>{text}</button>
+                      <button type="button" key={text} aria-pressed={/\d/.test(now) && out === minus && undecided !== f} disabled={!/\d/.test(now)} onClick={() => { setSided((s) => ({ ...s, [f.name]: true })); if (out !== minus) setDraft((d) => ({ ...d, [f.name]: minus ? `-${now}` : now.slice(1) })) }}>{text}</button>
                     ))}
-                    {!/\d/.test(now) && <span className="hint">先填數量，再選是進貨還是領用</span>}
+                    {(!/\d/.test(now) || undecided === f) && <span className="hint">{undecided === f ? '是進貨還是領用？' : '先填數量，再選是進貨還是領用'}</span>}
                   </span>
                 )
               })()}

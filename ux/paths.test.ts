@@ -1969,6 +1969,8 @@ test('耗材庫存：從「耗材」新增欄位也能直接加總還沒連起�
     await page.locator('.linked, .grid td[data-kind="link"]').first().waitFor()
     await page.getByRole('button', { name: '＋ 新增一筆' }).click()
     await page.locator('.panel').getByLabel(/數量/).first().fill('6')
+    // 沒有先幫他選好，才不會把領用記成進貨。
+    expect(await page.locator('.in-out [aria-pressed=true]').count()).toBe(0)
     await page.getByRole('button', { name: '領用（扣掉）' }).click()
     expect(await page.locator('.panel').getByLabel(/數量/).first().inputValue()).toBe('-6')
     await page.locator('.panel').getByLabel(/品項/).click()
@@ -2162,12 +2164,13 @@ test('合併成一筆：同一家廠商登記了兩次，採購都歸到留下�
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('廠商', { exact: true }).click()
+    await page.getByText('共 9 筆').waitFor()
     await page.getByLabel('搜尋這張表').fill('大同')
     await page.getByText('共 2 筆').waitFor()
     await page.getByLabel('全選').check()
     await page.getByRole('button', { name: '合併成一筆' }).click()
-    await page.getByRole('button', { name: '大同紙業有限公司', exact: true }).click()
-    await page.getByRole('button', { name: '02-86001234' }).click()
+    // 先選好後來登記的那一筆。
+    for (const text of ['大同紙業有限公司', '02-86001234']) expect(await page.getByRole('button', { name: text, exact: true }).getAttribute('aria-pressed')).toBe('true')
     await page.getByText('連到這幾筆的 10 筆「採購」').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-merge.png` })
     await page.locator('dialog').getByRole('button', { name: '合併成一筆' }).click()
@@ -2176,6 +2179,31 @@ test('合併成一筆：同一家廠商登記了兩次，採購都歸到留下�
     await page.locator('.toast').getByRole('button', { name: '復原' }).click()
     await page.getByText('已復原：合併的 2 筆分開來').waitFor()
     expect(await state()).toEqual(before)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('拿掉還有人在用的選項時，接著問要換成哪一個', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：接手前人的清單')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  const left = async () => (await world.pool.query(`select count(*)::int as n from public."電腦清單" where "類型" = 'NB'`)).rows[0].n
+  try {
+    page.setDefaultTimeout(5000)
+    expect(await left()).toBeGreaterThan(0)
+    await page.locator('.sidebar').getByText('電腦清單').click()
+    await page.locator('th[data-field="類型"] button').last().click()
+    await page.getByText('改名稱、類型或選項').click()
+    await page.getByRole('button', { name: /移除.*NB/ }).click()
+    await page.locator('dialog .primary').click()
+    await page.getByText('拿掉的「NB」還有資料在用').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-dropped.png` })
+    await page.getByLabel(/換成/).last().click()
+    await page.locator('dialog .choices').getByText('筆電', { exact: true }).click()
+    await page.locator('dialog').getByRole('button', { name: /^換掉 \d+ 筆$/ }).click()
+    await expect.poll(left).toBe(0)
   } finally {
     await page.context().close()
     await world.close()

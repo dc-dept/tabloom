@@ -930,5 +930,5 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .people { grid-template-columns: minmax(0, 1fr); } .people .sees { white-space: normal; }
 @media (max-width: 760px) {
   .new-field .inline { flex-wrap: wrap; } .new-field .inline .field-name { flex: 1 1 calc(100% - 50px); } .new-field .inline select { order: 1; max-width: none; flex: 1 1 100%; }
-  .views:not(:has(.popover, .draft)) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .views > * { flex: none; }
+  .views:not(:has(.popover, .draft)) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 32px; mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); } .views > * { flex: none; }
 }

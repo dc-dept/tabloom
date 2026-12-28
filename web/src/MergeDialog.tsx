@@ -10,7 +10,8 @@ type Choice = { text: string; value: CellValue }
 
 /** 每一欄有哪幾種內容可以留；備註與複選的不必取捨，可以都留。 */
 function choicesOf(f: Field, rows: Row[]): Choice[] {
-  const found = rows.filter((r) => !blank(r.values[f.name])).map((r): Choice => ({ text: display(f, r), value: r.values[f.name]! }))
+  // 後來登記的多半比較新，先選那一筆的。
+  const found = [...rows].sort((a, b) => Number(b.id) - Number(a.id) || 0).filter((r) => !blank(r.values[f.name])).map((r): Choice => ({ text: display(f, r), value: r.values[f.name]! }))
   const all = [...new Map(found.map((c) => [String(c.value), c])).values()]
   if (all.length < 2 || !['longtext', 'multi', 'links'].includes(f.kind)) return all
   const both = f.kind === 'longtext' ? all.map((c) => c.value).join('\n') : [...new Set(all.flatMap((c) => splitMulti(c.value)))].join('\n')
@@ -50,7 +51,7 @@ export function MergeDialog({ table, rows, onClose, onSave }: { table: Table; ro
   return (
     <Dialog wide title={`把這 ${rows.length} 筆合併成一筆`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">同一個對象登記了好幾次時用的。{differ.length ? '內容不一樣的，挑一個留下。' : '每一欄都沒有衝突，不用挑。'}</p>
+        <p className="hint">同一個對象登記了好幾次時用的。{differ.length ? '內容不一樣的先選了後來登記的，不對就按另一個。' : '每一欄都沒有衝突，不用挑。'}</p>
         {differ.map(({ field, choices }) => (
           <fieldset className="choices-list" key={field.name}>
             <legend>{field.name}</legend>
