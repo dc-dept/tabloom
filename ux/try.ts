@@ -31,7 +31,7 @@ let shot = 0
 const look = async () => {
   await now!.page.waitForTimeout(350)
   const path = join(shots, `${String(++shot).padStart(4, '0')}.png`)
-  await now!.page.screenshot({ path })
+  await now!.page.screenshot({ path, scale: 'css' })
   return `畫面：${path}`
 }
 
@@ -44,7 +44,7 @@ async function start(id: string) {
   await old?.world.close()
   const world = await newWorld()
   await task.before?.(world.call)
-  const page = await world.open(browser)
+  const page = await world.open(browser, task)
   now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now() }
   page.on('filechooser', (c) => { now!.chooser = c })
   if (task.clipboard) await page.evaluate((t) => navigator.clipboard.writeText(t), task.clipboard)
@@ -91,6 +91,7 @@ async function act(name: string, a: string[]): Promise<string> {
       break
     }
     case 'done': case 'giveup': {
+      person.answer = a.join(' ')
       const problem = await task.check(now.world.pool, person)
       const result = { task: task.id, 完成: !problem, 自認完成: name === 'done', 原因: problem, 步數: person.steps, 秒: Math.round((Date.now() - now.started) / 1000), 感想: a.join(' '), 操作: now.log }
       appendFileSync(args[0]!, JSON.stringify(result) + '\n')
