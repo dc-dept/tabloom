@@ -172,7 +172,51 @@ const shoes = [1, 4, 7, 11, 13, 19, 22, 26, 30]
 const pacts = Array.from({ length: 24 }, (_, i) => [`${['影印機租賃', '清潔服務', '網路專線', '保全服務', '軟體授權', '飲水機保養'][i % 6]}合約 ${i + 1}`, ours[i % 16]![1]!, day(1 + (i * 5) % 6, 5 + i, 2027), String(12000 + (i * 7300) % 90000)])
 const renewing = pacts.filter((d) => d[2]!.startsWith('2027/01'))
 
+/** 開完會只有一段文字紀錄，要變成追得到的待辦。 */
+const minuteWho = ['周明華', '郭佳芳', '許承宏']
+const oldTodo = Array.from({ length: 9 }, (_, i) => [['冷氣濾網清洗', '消防栓檢查', '門禁卡清點', '會議室地毯更換', '飲水機濾心訂購', '停車格重新劃線', '倉庫漏水報修', '值班表改版', '影印紙請購'][i]!, minuteWho[(i * 2) % 3]!, day(12, 5 + i * 3), i < 4 ? '完成' : '進行中'])
+const minuteTexts = ['三樓燈管更換', '頂樓防水報價', '尾牙場地確認', '新人座位安排', '電梯保養改期', '公務車驗車', '舊螢幕報廢', '訪客證重做', '急救箱補貨']
+const minutes = minuteTexts.map((t, i) => ({ text: t, who: minuteWho[(i * 2 + Math.floor(i / 4)) % 3]!, due: day(1, 5 + i * 2, 2027) }))
+const minuteOpen = (n: string) => minutes.filter((m) => m.who === n).length + oldTodo.filter((t) => t[1] === n && t[3] !== '完成' && t[0] !== '倉庫漏水報修').length
+const busiest = [...minuteWho].sort((a, b) => minuteOpen(b) - minuteOpen(a))[0]!
+
+/** 誰有哪張證照：一個人可以有好幾張，也有人一張都沒有。 */
+const certUnits = ['一廠', '二廠', '倉儲']
+const certStaff = Array.from({ length: 27 }, (_, i) => [`${'周郭許鄭謝洪邱曾賴'[i % 9]}${'志雅俊'[Math.floor(i / 9)]}${'安文琪'[(i * 2) % 3]}`, certUnits[(i * 2 + Math.floor(i / 5)) % 3]!])
+const certs = certStaff.flatMap((p, i) => [...(i % 3 !== 1 ? [[p[0]!, '急救人員', day(1 + (i * 5) % 12, 10 + i % 15, i % 6 === 0 ? 2026 : 2027)]] : []), ...(i % 4 === 0 ? [[p[0]!, '堆高機', day(1 + (i * 7) % 12, 5 + i % 20, 2027)]] : [])])
+const noAid = certStaff.filter((p) => !certs.some((c) => c[0] === p[0] && c[1] === '急救人員'))
+const lapsed = certs.filter((c) => c[1] === '急救人員' && iso(c[2]!) < now)
+
 export const HARDER: Task[] = [
+  {
+    id: '難題：會議紀錄變待辦',
+    goal: `主管把會議紀錄傳給你，已經複製好了，一行一件事，像「${minutes[0]!.who}：${minutes[0]!.text}（1/5 前）」，日期都是 2027 年。(1) 把這 ${minutes.length} 件加進「待辦事項」，事項、負責人、期限要各自在原本那幾欄裡（事項只留要做的事，例如「${minutes[0]!.text}」）；原本的 ${oldTodo.length} 件不要動。新加的狀態都填「進行中」。(2) 會議上說「倉庫漏水報修」已經做完了，改成完成。(3) 存一個大家都看得到的畫面，只看還沒完成的，讓人看得出每個人各有哪幾件。(4) 最後回答：現在誰手上還沒完成的最多、幾件？`,
+    clipboard: minutes.map((m) => `${m.who}：${m.text}（${Number(m.due.slice(5, 7))}/${Number(m.due.slice(8))} 前）`).join('\n'),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '待辦事項', fields: ['事項', '負責人', '期限', '狀態'], kinds: ['text', 'text', 'date', 'select'], rows: oldTodo }) },
+    limit: 44,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select "事項" as t, "負責人"::text as w, "期限"::text as d, "狀態" as s from public."待辦事項"`)
+      const want = [...oldTodo.map((t) => [t[0]!, t[1]!, iso(t[2]!), t[0] === '倉庫漏水報修' ? '完成' : t[3]!]), ...minutes.map((m) => [m.text, m.who, iso(m.due), '進行中'])]
+      const wrong = want.filter((w) => !rows.some((r) => r.t === w[0] && r.w === w[1] && r.d === w[2] && r.s === w[3]))
+      return first(unless(rows.length === want.length, `待辦變成 ${rows.length} 件，應該 ${want.length} 件`), unless(!wrong.length, `有 ${wrong.length} 件不對，例如 ${wrong.slice(0, 3).map((w) => w[0]).join('、')}`),
+        unless((await views(db)).some((v) => (v.config.filters ?? []).some((f) => f.field === '狀態')), '沒有存下只看還沒完成的畫面'), unless(says(s.answer, busiest) && says(s.answer, minuteOpen(busiest)), `${busiest} 最多，${minuteOpen(busiest)} 件`))
+    },
+  },
+  {
+    id: '難題：誰還沒有證照',
+    goal: `「同仁名單」有 ${certStaff.length} 位同仁，「證照紀錄」一張證照一筆，一個人可能有好幾張，也有人一張都沒有。(1) 讓「同仁名單」上直接看得出每個人的急救人員證照到哪一天，之後「證照紀錄」有更新時要自己跟著變。(2) 存一個大家都看得到的畫面，列出沒有急救人員證照的人，主管要排他們去上課。(3) 「${noAid[0]![0]}」昨天剛考到急救人員，有效到 2028/12/27，幫他登記，並確認他不再出現在剛才那個畫面上。(4) 最後回答：現在還有幾個人沒有急救人員證照？另外有幾個人的急救人員證照已經過期了？`,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '同仁名單', fields: ['姓名', '單位'], kinds: ['text', 'text'], rows: certStaff })
+      await call('POST', '/import', { ...zone, name: '證照紀錄', fields: ['姓名', '證照', '有效期限'], kinds: ['text', 'select', 'date'], rows: certs })
+    },
+    limit: 50,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ d: string }>(`select "有效期限"::text as d from public."證照紀錄"`)
+      const { rows: linked } = await db.query(`select from tabloom.fields where table_name = '同仁名單' and kind = 'rollup'`)
+      return first(unless(rows.length === certs.length + 1 && rows.some((r) => r.d === '2028-12-27'), `證照紀錄有 ${rows.length} 筆，應該多一筆到 2028/12/27`), unless(linked.length, '同仁名單上沒有會自己跟著變的證照日期'),
+        unless((await views(db)).some((v) => (v.config.filters ?? []).length), '沒有存下還沒有證照的人的畫面'), unless(says(s.answer, noAid.length - 1) && says(s.answer, lapsed.length), `還有 ${noAid.length - 1} 人沒有，${lapsed.length} 人過期`))
+    },
+  },
   {
     id: '難題：姓名和工號寫在一起',
     goal: `「領用名單」是前手留下來的，「人員」那一欄把姓名和工號寫在同一格，例如「${joinedStaff[0]!.cell}」。(1) 把姓名和工號分成兩欄，原本那一欄只留姓名。有一個人原本就沒寫工號，他的工號是 ${joinedStaff[11]!.code}，補上去。(2) 倉管給你一份已經領安全鞋的工號，已經複製好了（只有工號，一行一個），把這些人的「安全鞋」改成「已領」，其他人不要動。(3) 工號不能重複，以後重複要擋下來。做完在 done 後面寫：還有幾個人沒領安全鞋。`,
