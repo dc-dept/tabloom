@@ -4,7 +4,7 @@ import type { CellValue, Change, ChangeResult, PasteResult, Row, Table } from '.
 import type { Catalog } from './catalog.ts'
 import { transaction } from './db.ts'
 import { UserError } from './errors.ts'
-import { convert } from './import.ts'
+import { addNewNames, convert } from './import.ts'
 import { getRow, getRows, insertRow, writeRow } from './rows.ts'
 import type { Entry, RowHistory } from './history.ts'
 import type { Owner, Trash } from './trash.ts'
@@ -82,14 +82,17 @@ export interface PasteRequest {
   rows: string[][]
   /** 比對過才貼上時，每一筆當時的內容。有給的話，空白的格子不會清掉原本的內容，後來被別人改過的也會跳過。 */
   expect?: Record<string, CellValue>[]
+  /** 連結的欄位裡對方還沒有的名稱，一起加進去。 */
+  addNames?: boolean
 }
 
 /** 貼上試算表的內容。不符合欄位類型的格子保留原樣，並回報給使用者。 */
-export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, ids, rows, expect }: PasteRequest, log: Entry[]): Promise<PasteResult> {
+export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, ids, rows, expect, addNames }: PasteRequest, log: Entry[]): Promise<PasteResult> {
   if (new Set(names).size !== names.length || rows.some((r) => r.length !== names.length)) throw new UserError('貼上的內容和欄位對不起來。')
   if (expect && expect.length !== ids.length) throw new UserError('貼上的內容和資料對不起來。')
   const samples: PasteResult['samples'] = []
   let rejected = 0
+  const linked = addNames ? await addNewNames(tx, cat, names.map((n) => cat.field(table, n)), names.map((_, c) => rows.map((r) => unescapeFormula(r[c]!)))) : []
   const values: Record<string, CellValue>[] = rows.map(() => ({}))
   for (const [c, name] of names.entries()) {
     const f = cat.field(table, name)
@@ -109,5 +112,5 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
     if (Object.values(v).some((x) => x !== null && x !== false)) added.push(await insertRow(tx, cat, table, v))
   }
   log.push(...added.map((r) => ({ id: r.id!, action: 'insert' as const })))
-  return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: updated.skipped, rejected, samples }
+  return { rows: [...updated.rows, ...added], undo: { update: updated.undo, remove: added.map((r) => r.id!) }, skipped: updated.skipped, linked, rejected, samples }
 }

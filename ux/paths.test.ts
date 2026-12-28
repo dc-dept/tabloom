@@ -182,6 +182,49 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.getByRole('row', { name: /Q-03/ }).getByText('山海精機')); await p.type('路過的散客'); await p.press('Enter')
     await p.page.getByText('路過的散客').waitFor()
   },
+  async 這個月的報價(p) {
+    // 從左邊匯入也會問要不要放進欄位相同的表。
+    await p.click('＋ 匯入 Excel 或 CSV')
+    await p.upload('十二月報價.csv', TASKS.find((t) => t.id === '這個月的報價')!.files!['十二月報價.csv']!)
+    await p.click('放進「報價單」')
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByText('「客戶」名單裡還沒有這 2 個：「晨光牙醫」、「遠山旅行社」').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-names.png` })
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByText('已匯入 5 筆，也在「客戶」加了 2 筆').waitFor()
+    await expect.poll(() => p.page.locator('td .linked').getByText('晨光牙醫').count()).toBe(2)
+  },
+  async 從頭管設備(p) {
+    const { files } = TASKS.find((t) => t.id === '從頭管設備')!
+    for (const name of ['設備.csv', '外借紀錄.csv']) {
+      await p.click('＋ 匯入 Excel 或 CSV'); await p.upload(name, files![name]!)
+      await p.click(p.page.locator('dialog .primary')); await p.click(p.page.locator('dialog .primary'))
+      await p.page.getByRole('heading', { name: name.replace('.csv', ''), exact: true }).waitFor()
+    }
+    await p.click('看看會變怎樣'); await p.click('改成用挑的')
+    await p.click('在「設備」顯示各有幾筆')
+    if (process.env.SHOT) { await p.page.getByText('多了「外借紀錄筆數」').waitFor(); await p.page.screenshot({ path: `${process.env.SHOT}-count.png` }) }
+    await p.click('＋ 新增一筆'); await p.type('何雅文')
+    await p.click(p.page.locator('.panel').getByRole('combobox')); await p.click(p.page.locator('.panel .choices').getByText('投影機 A'))
+    await p.click(p.page.locator('.panel').getByRole('button', { name: '今天' }))
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-today.png` })
+    await p.click(p.page.locator('.panel').getByRole('button', { name: '新增', exact: true }))
+    await p.click(p.page.locator('.sidebar').getByText('設備', { exact: true }))
+    await p.page.getByRole('row', { name: /投影機 A/ }).getByText('4', { exact: true }).waitFor()
+    // 自己加欄位時，名稱像是在算次數就先選好統計。
+    await p.page.getByText('＋ 新增欄位').click(); await p.page.keyboard.type('借過幾次')
+    await p.page.locator('dialog').getByText('新增或修改時會自動更新').waitFor()
+    p.answer = '4'
+  },
+  async 借出新設備(p) {
+    await p.click(p.page.locator('.sidebar').getByText('外借紀錄', { exact: true }))
+    await p.click(p.cell(4, 0)); await p.type('周書豪'); await p.press('Tab'); await p.type('掃描器'); await p.click('＋ 把「掃描器」加到「設備」')
+    await p.click('現在就填')
+    await p.click(p.page.locator('.panel').getByRole('combobox')); await p.click(p.page.locator('.panel .choices').getByText('電腦'))
+    await p.click(p.page.locator('.panel').getByRole('button', { name: '儲存' }))
+    await p.click(p.page.getByRole('gridcell', { name: '投影機 A' })); await p.type('投影機 甲'); await p.press('Enter')
+    await p.page.getByText('2 筆「外借紀錄」也跟著顯示新的名稱「投影機 甲」').waitFor()
+  },
   async 客戶來電(p) {
     await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
     await p.click(p.page.getByRole('row', { name: /山海精機/ }).getByText('打開'))
