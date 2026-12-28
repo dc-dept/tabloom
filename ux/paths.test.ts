@@ -120,7 +120,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 各狀態預算(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
     await p.click('分組'); await p.click(p.page.locator('.field-choices').getByText('狀態'))
-    await p.choose('「預算」的合計', '加總')
+    await p.choose(p.page.getByLabel('「預算」的合計').first(), '加總')
     await p.page.locator('tr.group', { hasText: '進行中' }).getByText('1,310,000').waitFor()
     await p.page.locator('tfoot').getByText('1,990,000').waitFor()
     // 改了金額，合計跟著變，不必重新整理。

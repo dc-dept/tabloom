@@ -238,9 +238,21 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
     if (group.kind === 'select') return <Chip field={group} value={key} />
     return display(group, { id: null, values: { [group.name]: key }, labels: { [group.name]: labelOf(key) } })
   }
+  /** 合計的格子；整格都能點開選單。 */
   const totalCells = (totals: Totals | undefined, from = 0) => fields.slice(from).map((f) => {
     const total = arrangement.totals?.[f.name]
-    return <td key={f.name} data-kind={f.kind}>{total && totals && <><span className="hint">{totalLabel(total, f.kind)}</span> {totalText(f, total, totals[f.name])}</>}</td>
+    return (
+      <td key={f.name} data-kind={f.kind} className="total">
+        {total ? <><span className="hint">{totalLabel(total, f.kind)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
+        <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
+          const { [f.name]: _, ...rest } = arrangement.totals ?? {}
+          onArrange({ totals: e.target.value ? { ...rest, [f.name]: e.target.value as Total } : rest })
+        }}>
+          <option value="">不顯示</option>
+          {totalsFor(f.kind).map((t) => <option key={t} value={t}>{totalLabel(t, f.kind)}</option>)}
+        </select>
+      </td>
+    )
   })
   const groupHead = (row: Row, r: number) => {
     // 剛新增的資料還沒有分組，留在原地。
@@ -325,7 +337,8 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
   )
 
   return (
-    <div className="grid" ref={grid} tabIndex={0} role="grid" aria-label={table.name} aria-rowcount={rows.length} onKeyDown={onGridKey}
+    <div className="grid" ref={grid} tabIndex={0} role="grid" aria-label={table.name} aria-rowcount={rows.length}
+      style={{ '--first': `${fields[0] ? widthOf(fields[0]) : 0}px` } as React.CSSProperties} onKeyDown={onGridKey}
       onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
       <table>
         <colgroup>
@@ -365,21 +378,7 @@ export function Grid({ table, fields, page, group, arrangement, onArrange, onMov
         <tfoot>
           <tr>
             <td className="rownum" />
-            {fields.map((f) => {
-              const total = arrangement.totals?.[f.name]
-              return (
-                <td key={f.name} data-kind={f.kind}>
-                  {total ? <><span className="hint">{totalLabel(total, f.kind)}</span> {totalText(f, total, page.totals[f.name])}</> : <span className="hint calc">＋ 合計</span>}
-                  <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
-                    const { [f.name]: _, ...rest } = arrangement.totals ?? {}
-                    onArrange({ totals: e.target.value ? { ...rest, [f.name]: e.target.value as Total } : rest })
-                  }}>
-                    <option value="">不顯示</option>
-                    {totalsFor(f.kind).map((t) => <option key={t} value={t}>{totalLabel(t, f.kind)}</option>)}
-                  </select>
-                </td>
-              )
-            })}
+            {totalCells(page.totals)}
             <td className="add" />
           </tr>
         </tfoot>

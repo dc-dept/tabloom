@@ -114,7 +114,7 @@ export function Toolbar({ fields, config, search, layout, onConfig, onSearch, hi
                   </select>
                   <button className="link" onClick={() => { set({ group: undefined }); close() }}>取消分組</button>
                 </div>
-              ) : <FieldChoices text="把相同內容的資料排在一起，並顯示每組幾筆。依哪個欄位？" fields={listed.filter((f) => canGroup(f.kind))} onPick={(f) => { set({ group: f.name }); close() }} />}
+              ) : <FieldChoices text="把相同內容的資料排在一起，看每組幾筆、合計多少。依哪個欄位？" fields={listed.filter((f) => canGroup(f.kind))} onPick={(f) => { set({ group: f.name }); close() }} />}
             </Popover>
           )}
         </div>
