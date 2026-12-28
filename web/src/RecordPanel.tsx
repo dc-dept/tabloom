@@ -145,7 +145,7 @@ export function RecordPanel({ manager, table, row, preset, presetLabels, onClose
             )}
           </div>
         ))}
-        {row?.id && table.primaryKey && <RowHistory table={table} id={row.id} open={history} onRevert={onRevert} />}
+        {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} />}
       </form>
       {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}內容要更正時，請找管理者（{manager}）。</footer>}
       {(canEdit || (row && table.can.delete)) && (

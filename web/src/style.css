@@ -592,7 +592,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .history ol { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .history li { display: grid; gap: 2px; overflow-wrap: anywhere; }
 .history del { color: var(--muted); }
-.history .link { margin-left: 8px; }
+.history .link { margin-left: 8px; justify-self: start; }
 .rules { display: grid; }
 .rules li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .rules li > :last-child { flex: none; }
