@@ -31,11 +31,16 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
-      # 新手任務的最短路徑，用系統的 Chrome 執行。
+      # 新手任務的最短路徑，以及用測試用的 Keycloak 登入，都用系統的 Chrome 執行。
       - if: matrix.postgres == 18
         run: |
           psql postgres://tabloom:tabloom@localhost:5432/tabloom_test -c 'create database tabloom_ux'
-          npm run ux
+          docker run -d --name keycloak --network host -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            quay.io/keycloak/keycloak:26.8 start-dev --http-host 127.0.0.1 --http-port 8180
+          curl --fail --silent --show-error --output /dev/null --retry 60 --retry-delay 2 --retry-all-errors http://localhost:8180/realms/master \
+            || { docker logs keycloak; exit 1; }
+          KEYCLOAK_URL=http://localhost:8180 npm run ux
+          docker rm -f keycloak
       # 用打包好的映像檔實際啟動一次，確認試用站部署得起來。
       - run: docker build -t tabloom .
       - name: Start the image

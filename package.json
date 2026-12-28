@@ -14,7 +14,7 @@
     "seed": "node --env-file-if-exists=.env server/seed.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --no-file-parallelism --dir test",
-    "ux": "vitest run --dir ux"
+    "ux": "vitest run --no-file-parallelism --dir ux"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
