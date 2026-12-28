@@ -11,7 +11,7 @@ import type { Owner, Trash } from './trash.ts'
 
 const pick = (row: Row, names: string[]) => Object.fromEntries(names.map((n) => [n, row.values[n] ?? null]))
 
-async function update(tx: pg.PoolClient, cat: Catalog, table: Table, items: NonNullable<Change['update']>, log: Entry[]) {
+export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, items: NonNullable<Change['update']>, log: Entry[]) {
   const rows: Row[] = []
   const undo: NonNullable<Change['update']> = []
   let skipped = 0
@@ -36,7 +36,7 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
   try {
     result = await transaction(target, async (tx) => {
       const log: Entry[] = []
-      const { rows, undo, skipped } = await update(tx, cat, table, change.update ?? [], log)
+      const { rows, undo, skipped } = await updateRows(tx, cat, table, change.update ?? [], log)
       const restored = change.restore?.length ? await trash.restore(tx, cat, table, change.restore, owner) : []
       for (const id of restored) rows.push(await getRow(tx, cat, table, id))
       const remove = [...new Set(change.remove)]
@@ -82,7 +82,7 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
       }
     }
   }
-  const updated = await update(tx, cat, table, ids.slice(0, rows.length).map((id, i) => ({ id, values: values[i]!, expect: expect?.[i] })), log)
+  const updated = await updateRows(tx, cat, table, ids.slice(0, rows.length).map((id, i) => ({ id, values: values[i]!, expect: expect?.[i] })), log)
   const added: Row[] = []
   for (const v of values.slice(ids.length)) {
     if (Object.values(v).some((x) => x !== null && x !== false)) added.push(await insertRow(tx, cat, table, v))

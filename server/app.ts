@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { canArrange } from '../shared/types.ts'
+import { canArrange, MAX_CHANGES } from '../shared/types.ts'
 import type { Access, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, ImportResult, Me, NewRule, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
@@ -418,9 +418,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 刪除與復原 ----
 
-  const ids = list(name, 1000)
+  const ids = list(name, MAX_CHANGES)
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), 1000), remove: ids, restore: list(id, 1000) }) } },
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES) }) } },
     async (req) => {
       const { target, cat } = await load(req)
       return applyChange(target, trash, history, cat, cat.table(req.params.table), req.body, owner(req))
@@ -502,19 +502,19 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   /** 檢查時真的執行一次再還原，連資料庫的限制條件都會驗到。 */
   class DryRun extends Error {}
   type ImportBody = { check: boolean; acceptLoss?: number; timeZone: string }
-  const runImport = async (req: DbRequest & { body: ImportBody }, run: (tx: pg.PoolClient, cat: Catalog) => Promise<ImportResult>) => {
+  const dryRun = async (req: { body: ImportBody }, run: (done: (r: ImportResult) => ImportResult) => Promise<ImportResult>) => {
     let result: ImportResult | undefined
     try {
-      await change(req, async (tx, cat) => {
-        await useTimeZone(tx, req.body.timeZone)
-        result = await run(tx, cat)
+      return await run((r) => {
+        result = r
         if (req.body.check) throw new DryRun()
-        if (result.blanked > (req.body.acceptLoss ?? 0)) throw new UserError(`有 ${result.blanked} 格的內容不符合欄位類型，請重新檢查。`, 409)
+        if (r.blanked > (req.body.acceptLoss ?? 0)) throw new UserError(`有 ${r.blanked} 格的內容不符合欄位類型，請重新檢查。`, 409)
+        return r
       })
     } catch (e) {
       if (!(e instanceof DryRun)) throw e
+      return { ...result!, undo: null }
     }
-    return result!
   }
   const importBody = {
     fields: list(name, 200), rows: list({ type: 'array', maxItems: 200, items: { type: 'string' } }, 50_000),
@@ -523,12 +523,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const bodyLimit = 40 * 1024 * 1024
 
   app.post<{ Params: TableParams; Body: ImportRequest & ImportBody }>('/api/databases/:db/tables/:table/import',
-    { bodyLimit, schema: { body: object(importBody, ['fields', 'rows', 'check', 'timeZone']) } },
-    (req) => runImport(req, (tx, cat) => importRows(tx, cat, cat.table(req.params.table), req.body)))
+    { bodyLimit, schema: { body: object({ ...importBody, match: name }, ['fields', 'rows', 'check', 'timeZone']) } },
+    (req) => dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log) => {
+      await useTimeZone(tx, req.body.timeZone)
+      return done(await importRows(tx, cat, table, req.body, log))
+    })))
 
   app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
     { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200) }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
-    (req) => runImport(req, (tx, cat) => importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta))))
+    (req) => dryRun(req, (done) => change(req, async (tx, cat) => {
+      await useTimeZone(tx, req.body.timeZone)
+      return done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta)))
+    })))
 
   app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/history', async (req) => {
     const { target, cat } = await load(req)

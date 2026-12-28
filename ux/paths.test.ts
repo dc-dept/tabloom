@@ -248,6 +248,24 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.locator('.sidebar').getByText('客戶', { exact: true }).click()
     await p.page.getByRole('heading', { name: '客戶' }).waitFor()
   },
+  async 更新名冊(p) {
+    // 從左邊的「匯入」進來，也會發現已經有這張表。
+    await p.click('＋ 匯入 Excel 或 CSV')
+    await p.upload('分機表.xlsx', TASKS.find((t) => t.id === '更新名冊')!.files!['分機表.xlsx']!)
+    await p.click('放進「分機表」'); await p.click('檢查')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-merge1.png` })
+    await p.click('更新原有的資料')
+    await p.page.getByText('更新 1 筆，新增 1 筆').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-merge2.png` })
+    await p.click('更新表格')
+    await p.page.getByRole('heading', { name: '分機表', exact: true }).waitFor()
+    // 整批可以復原，再重做回來。
+    await p.page.getByRole('button', { name: '↶ 復原' }).click()
+    await p.page.getByText('共 4 筆').waitFor()
+    await p.page.getByRole('gridcell', { name: '102', exact: true }).waitFor()
+    await p.page.getByRole('button', { name: '↷ 重做' }).click()
+    await p.page.getByText('共 5 筆').waitFor()
+  },
   async 擋重複(p) {
     await p.click(p.page.getByRole('columnheader', { name: '名稱' }).getByRole('button')); await p.click('避免重複或撞期…')
     await p.page.getByText('有 1 組資料重複').waitFor()

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fieldNames, guessKind, normalizeCell } from '../../shared/csv.ts'
 import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
-import { splitMulti, type CompareResult, type DatabaseContents, type EditableKind, type Field, type Row, type Table, type TableMatch } from '../../shared/types.ts'
+import { canMatch, splitMulti, type CompareResult, type DatabaseContents, type EditableKind, type Field, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
@@ -245,7 +245,7 @@ function Compare({ db, table, data, onClose, onDone, reload }: {
     setMade(addable.map((i) => `「${titleOf(i)}」`).join('、'))
   }, () => {})
   const rules = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length > 1 && r.fields.every((n) => map.includes(n)) ? [r.fields] : []))
-  const keys = [...rules, ...fields.filter((f) => f.kind !== 'longtext' && f.kind !== 'multi' && f.kind !== 'checkbox').map((f) => [f.name])]
+  const keys = [...rules, ...fields.filter((f) => canMatch(f) && f.kind !== 'longtext').map((f) => [f.name])]
   const asking = count('ask')
   const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`].filter(Boolean).join('、')
   const shown = plans.flatMap((p, i) => (all || i < SHOWN || p.state === 'ask' ? [i] : []))

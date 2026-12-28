@@ -3,7 +3,7 @@ import type { CellValue, CompareResult, CompareRow, Field, MatchResult, Row, Tab
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { convert } from './import.ts'
+import { convert, isText, KEY_NAME, sameKey } from './import.ts'
 import { getRows, textExpr } from './rows.ts'
 import type pg from 'pg'
 
@@ -55,19 +55,12 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
 
 export interface CompareRequest { fields: string[]; rows: string[][]; key?: string[] }
 
-const isText = (f: Field) => f.kind === 'text'
-/** 是不是同一筆，文字不分大小寫也不看前後空白，和「不能重複」的規則一樣。 */
-const same = (f: Field, value: string) => {
-  const col = `r.${quote(f.name)}`
-  return isText(f) ? `lower(btrim(${col})) = lower(btrim(${value}))` : `${col} = ${value}::${f.pgType}`
-}
-
 /** 哪些欄位可以判斷是不是同一筆：先用資料庫的規則，再用幾乎每筆都不同的名稱。 */
 async function guessKey(tx: Db, cat: Catalog, table: Table, fields: Field[]): Promise<string[]> {
   const rule = table.rules.find((r) => r.kind === 'unique' && r.fields.every((n) => fields.some((f) => f.name === n)))
   if (rule?.kind === 'unique') return rule.fields
   // 編號與 Email 最能代表一筆資料，其次是名稱。
-  const rank = (f: Field) => (/編號|代號|工號|料號|統編|帳號|email|信箱/i.test(f.name) ? 0 : f.name === table.labelField ? 1 : 2)
+  const rank = (f: Field) => (KEY_NAME.test(f.name) ? 0 : f.name === table.labelField ? 1 : 2)
   const texts = fields.filter((f) => f.kind === 'text').sort((a, b) => rank(a) - rank(b))
   for (const f of texts) {
     const { rows: [r] } = await tx.query<{ n: number; d: number }>(
@@ -112,7 +105,7 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
     `select x.i, x.id from (
        select u.i::int as i, r.${quote(table.primaryKey!)}::text as id, row_number() over (partition by u.i order by r.${quote(table.primaryKey!)}) as n
          from unnest(${at.map((_, k) => `$${k + 1}::text[]`).join(', ')}, $${at.length + 1}::int[]) as u(${at.map((_, k) => `k${k}`).join(', ')}, i)
-         join ${cat.ref(table)} r on ${at.map((c, k) => same(fields[c]!, `u.k${k}`)).join(' and ')}
+         join ${cat.ref(table)} r on ${at.map((c, k) => sameKey(fields[c]!, `r.${quote(key[k]!)}`, `u.k${k}`)).join(' and ')}
      ) x where x.n <= ${MATCHES} order by x.i, x.n`,
     [...at.map((c) => usable.map((i) => raw[c]![i])), usable])
   const ids = new Map<number, string[]>()
@@ -127,7 +120,7 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
 
   let exactOnly = false
   const alone = usable.filter((i) => !ids.has(i) && rows[i]!.repeats === null)
-  if (at.length === 1 && isText(fields[at[0]!]!) && alone.length) {
+  if (at.length === 1 && fields[at[0]!]!.kind === 'text' && alone.length) {
     const { rows: existing } = await tx.query<{ item: string; text: string }>(
       `select ${quote(table.primaryKey!)}::text as item, ${quote(key[0]!)} as text from ${cat.ref(table)} where ${quote(key[0]!)} <> '' limit ${SIMILAR_LIMIT + 1}`)
     exactOnly = existing.length > SIMILAR_LIMIT

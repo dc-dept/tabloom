@@ -3,6 +3,7 @@ import type { Database, DatabaseContents, Me } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
+import { recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { go, lastView, rememberView, usePlace } from './place.ts'
@@ -192,7 +193,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             text={database!.owner ? '所有成員都會失去這個連線，保存的檢視、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
             onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
-        {modal === 'import' && <ImportDialog table={null} onClose={close} onDone={async (name) => { await reload(); go(id, name) }} />}
+        {modal === 'import' && <ImportDialog into={null} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo }) => { recordFor(id!, name, undo ?? null); await reload(); go(id, name) }} />}
         {modal === 'newTable' && (
           <NewTableDialog tables={current?.tables ?? []} onClose={close}
             onCreate={async (name, fields) => { const t = await api!.createTable(name, fields); await reload(); go(id, t.name) }} />

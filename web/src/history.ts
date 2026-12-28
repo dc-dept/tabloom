@@ -7,20 +7,27 @@ interface Stacks { undo: Change[]; redo: Change[] }
 // 放在元件之外，切換檢視或表格再回來仍然可以復原。
 const stacks = new Map<string, Stacks>()
 
-const stackOf = (db: string, table: string) => {
+const stacksOf = (db: string, table: string) => {
   const key = JSON.stringify([db, table])
   if (!stacks.has(key)) stacks.set(key, { undo: [], redo: [] })
   return stacks.get(key)!
 }
+function push(to: Change[], undo: Change | null) {
+  if (undo && Object.values(undo).some((v) => v.length)) to.push(undo)
+  if (to.length > LIMIT) to.shift()
+}
 
-/** 在別的畫面改了這張表：先記下來，打開表格時顯示訊息，並且可以復原。 */
+/** 在表格畫面以外完成的修改，例如從側欄匯入，回到表格後也能復原。 */
+export function recordFor(db: string, table: string, undo: Change | null) {
+  const s = stacksOf(db, table)
+  s.redo.length = 0
+  push(s.undo, undo)
+}
+
+/** 在別的畫面改完後要顯示的訊息，打開那張表格時才出現。 */
 let arrival: { place: string; text: string; undo: boolean } | null = null
 export function arrive(db: string, table: string, undo: Change | null, text: string) {
-  if (undo) {
-    const s = stackOf(db, table)
-    s.redo.length = 0
-    s.undo.push(undo)
-  }
+  if (undo) recordFor(db, table, undo)
   arrival = { place: JSON.stringify([db, table]), text, undo: undo !== null }
 }
 export const arrivalAt = (db: string, table: string) => (arrival?.place === JSON.stringify([db, table]) ? arrival : null)
@@ -30,15 +37,10 @@ export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, t
 export function useHistory(db: string, table: string) {
   const api = useApi()
   const [, render] = useState(0)
-  const s = stackOf(db, table)
+  const s = stacksOf(db, table)
 
-  const push = (to: Change[], undo: Change | null) => {
-    if (undo && Object.values(undo).some((v) => v.length)) to.push(undo)
-    if (to.length > LIMIT) to.shift()
-    render((n) => n + 1)
-  }
   /** 記下已經完成的修改。 */
-  const record = useCallback((undo: Change | null) => { s.redo.length = 0; push(s.undo, undo) }, [s])
+  const record = useCallback((undo: Change | null) => { recordFor(db, table, undo); render((n) => n + 1) }, [db, table])
   const apply = useCallback(async (change: Change) => {
     const result = await api.change(table, change)
     record(result.undo)
@@ -52,6 +54,7 @@ export function useHistory(db: string, table: string) {
     render((n) => n + 1)
     const result = await api.change(table, change)
     push(to, result.undo)
+    render((n) => n + 1)
     return result
   }
   return {
