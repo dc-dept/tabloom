@@ -683,7 +683,25 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個檢視已經被刪除。', 404)
     checkArrange(table)
-    return cat.meta
+    return { meta: cat.meta, table, saved: view!.config }
+  }
+
+  /** 儲存的人看不到的欄位，原本的設定照舊，不能因此影響別人的畫面。 */
+  const keepUnseen = (table: Table, saved: ViewConfig, next: ViewConfig): ViewConfig => {
+    const unseen = (name: string | undefined) => name !== undefined && !table.fields.some((f) => f.name === name)
+    const form = next.form && { ...next.form,
+      fields: [...next.form.fields, ...(saved.form?.fields ?? []).filter((f) => unseen(f) && !next.form!.fields.includes(f))],
+      required: [...next.form.required, ...(saved.form?.required ?? []).filter((f) => unseen(f) && !next.form!.required.includes(f))] }
+    const seen = { filters: next.filters.filter((f) => !unseen(f.field)), sorts: next.sorts.filter((s) => !unseen(s.field)), hidden: next.hidden.filter((f) => !unseen(f)) }
+    return {
+      ...next,
+      filters: [...seen.filters, ...saved.filters.filter((f) => unseen(f.field))],
+      sorts: [...seen.sorts, ...saved.sorts.filter((s) => unseen(s.field))],
+      hidden: [...seen.hidden, ...saved.hidden.filter(unseen)],
+      ...(!next.by && unseen(saved.by) && { by: saved.by }),
+      ...(!next.group && unseen(saved.group) && { group: saved.group, subgroup: saved.subgroup, folded: saved.folded }),
+      ...(form && { form }),
+    }
   }
 
   type ViewParams = DatabaseParams & { id: string }
@@ -693,11 +711,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { params: viewParams, body: object({ name, config: viewConfig }) } },
     async (req) => {
       const { name, config } = req.body
-      return (await viewMeta(req)).updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config })
+      const { meta, table, saved } = await viewMeta(req)
+      return meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config) })
     })
 
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {
-    await (await viewMeta(req)).deleteView(req.params.id)
+    await (await viewMeta(req)).meta.deleteView(req.params.id)
     return {}
   })
 
