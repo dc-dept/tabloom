@@ -533,7 +533,15 @@ export interface ChangeResult {
   skipped: number
 }
 
-export interface PasteResult extends ChangeResult { linked: AddedNames[]; rejected: number; samples: { field: string; value: string }[] }
+export interface PasteResult extends ChangeResult {
+  linked: AddedNames[]
+  /** 名單裡還沒有的名稱；那幾格沒有貼上。 */
+  newNames: NewNames[]
+  /** rejected 裡面，把名稱加進名單就能用的是哪幾格。 */
+  missing: { row: number; field: string }[]
+  /** 貼上的每一列是哪一筆；整列都空白或貼不上時沒有新增，是 null。 */
+  ids: (string | null)[]
+  rejected: number; samples: { field: string; value: string }[] }
 
 /** 貼上的內容適合放進哪些表；依適合的程度排列。 */
 export interface TableMatch {
@@ -673,12 +681,23 @@ export interface ConnectSuggestion { field: string; to: string; values: number; 
 /** 這張表最值得整理的一件事。count 是同樣的內容最多抄了幾次，example 是哪一個。 */
 export type Advice = { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
 
+const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
+const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
+
 /** 欄位取的名稱正好是哪張表裡的東西，例如「客戶」或「客戶名稱」對應到「客戶名單」。 */
 export function tableNamed(field: string, tables: Table[]) {
-  const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
-  const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
   const name = thing(field)
   return name ? tables.find((t) => t.primaryKey && t.labelField && [t.name.trim().toLowerCase(), list(t.name)].includes(name)) : undefined
+}
+
+/** 名稱只有後半段相同，例如「承辦廠商」和「廠商」、「客戶」和「往來客戶」。不一定是同一件事，所以只用來問，不先選好。 */
+export function tableLike(field: string, tables: Table[]) {
+  const name = thing(field)
+  const like = tables.filter((t) => {
+    const other = list(t.name)
+    return t.primaryKey && t.labelField && Math.min(name.length, other.length) >= 2 && (name.endsWith(other) || other.endsWith(name))
+  })
+  return like.length === 1 ? like[0] : undefined
 }
 
 /** 寫法不同時，由使用者指出這個內容就是對方的哪一筆。 */

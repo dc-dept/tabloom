@@ -48,7 +48,7 @@ export function FillChoice({ table, field, to, kind, onPick }: { table: string; 
     <>
       <fieldset className="fill-choice">
         <legend>「{field}」要怎麼填？</legend>
-        <label className="toggle"><input type="radio" checked={kind !== 'text'} onChange={() => onPick('link')} /><span>從「{to}」挑選<span className="hint">不會打錯；那邊還沒有的，打字就能加進去</span></span></label>
+        <label className="toggle"><input type="radio" checked={kind !== 'text'} onChange={() => onPick('link')} /><span>從「{to}」挑選<span className="hint">不會打錯；那邊改了，這裡也會跟著變</span></span></label>
         <label className="toggle"><input type="radio" checked={kind === 'text'} onChange={() => onPick('text')} />自己打字</label>
       </fieldset>
       {kind !== 'text' && <HowMany table={table} to={field} many={kind === 'links'} onPick={(many) => onPick(many ? 'links' : 'link')} />}
