@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type Condition, sortIds, splitMulti, type CellValue, type Field, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
@@ -78,6 +78,8 @@ function parseDateTime(text: string, day0 = ''): string {
   return `${day}T${String(late && hour < 12 ? hour + 12 : !late && half && hour === 12 ? 0 : hour).padStart(2, '0')}:${(m[4] ?? '0').padStart(2, '0')}`
 }
 
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+
 function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
   const shown = (v: string) => v.replaceAll('-', '/').replace('T', ' ')
   const [day0] = useState(value.slice(0, 10))
@@ -89,6 +91,7 @@ function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: bo
       <input id={id} autoFocus={autoFocus} placeholder={time ? '年/月/日 時:分' : '年/月/日'} value={text}
         // 整格先選起來，直接打字就是換掉，不會接在舊的後面；從表格直接打字進來的除外。
         onFocus={(e) => { if (/^\d{4}\/\d\d\/\d\d/.test(e.target.value)) e.target.select() }} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() && parse(e.target.value)) }} />
+      {!time && !text && <button type="button" className="link today" tabIndex={-1} onClick={() => { const day = today(); setText(shown(day)); onChange(day) }}>今天</button>}
       <button type="button" className="icon" aria-label="從日曆挑選" tabIndex={-1} onClick={() => picker.current!.showPicker()}>▾</button>
       <input ref={picker} type={time ? 'datetime-local' : 'date'} tabIndex={-1} aria-hidden max={time ? '9999-12-31T23:59' : '9999-12-31'} value={/^\d{4}-\d{2}-\d{2}/.test(parse(text)) ? parse(text) : ''}
         onChange={(e) => { setText(shown(e.target.value)); onChange(e.target.value) }} />
@@ -118,6 +121,7 @@ function SelectInput({ id, field, value, autoFocus, multi, onChange }: {
     <Picker id={id} autoFocus={autoFocus} placeholder={multi ? '可以挑好幾個' : '挑選'} text={multi ? picked.join('、') : value} picked={multi ? picked : undefined} search={search} onSearch={setSearch}
       choices={choices} empty={isNew ? null : field.kind === 'person' ? '沒有符合的同事' : field.options!.length || !addOption ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
       create={isNew ? { label: `＋ 新增選項「${search.trim()}」`, run: async () => { await addOption(field, search.trim()); choose(search.trim()) } } : null}
+      hint={addOption && field.kind !== 'person' && !field.fixedOptions ? '沒有想要的？直接打字就能新增' : undefined}
       onPick={(c) => (c ? choose(c.id) : onChange(''))} />
   )
 }
@@ -185,8 +189,8 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, onChange 
 }
 
 /** 可以打字搜尋的下拉選單。 */
-function Picker({ id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, onSearch, onOpen, onPick }: {
-  id?: string; autoFocus?: boolean; placeholder: string; text: string; search: string
+function Picker({ id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, onSearch, onOpen, onPick }: {
+  id?: string; autoFocus?: boolean; placeholder: string; text: string; search: string; hint?: string
   /** 複選時已經挑了哪些；挑選後選單保持打開。 */
   picked?: string[]
   choices: Choice[] | null; empty: string | null; clear: string | null; create: { label: string; run: () => Promise<void> } | null; note?: { text: string; run: () => void }
@@ -197,8 +201,21 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
   const [error, setError] = useState('')
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLUListElement>(null)
+  // 篩選框會捲動，清單放在裡面會被切掉，所以固定在輸入框下面；下面放不下就往上開。
+  const [fixedAt, setFixedAt] = useState<React.CSSProperties>()
+  useLayoutEffect(() => {
+    if (!open || !box.current!.closest('.popover')) return setFixedAt(undefined)
+    const place = () => {
+      const { left, top, bottom, width } = box.current!.getBoundingClientRect()
+      const below = innerHeight - bottom - 8
+      setFixedAt({ position: 'fixed', left, right: 'auto', minWidth: width, maxHeight: Math.min(320, Math.max(below, top - 8)), ...(below > 180 || below > top ? { top: bottom } : { top: 'auto', bottom: innerHeight - top }) })
+    }
+    place()
+    addEventListener('scroll', place, true); addEventListener('resize', place)
+    return () => { removeEventListener('scroll', place, true); removeEventListener('resize', place) }
+  }, [open])
   // 靠近畫面底部時，清單會被切掉。
-  useEffect(() => { if (open) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
+  useEffect(() => { if (open && !box.current!.closest('.popover')) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
   const setOpen = (o: boolean) => { setOpenState(o); onOpen?.(o) }
   const items = choices ?? []
   const at = Math.min(active, items.length - 1 + (create ? 1 : 0))
@@ -218,11 +235,12 @@ function Picker({ id, autoFocus, placeholder, text, picked, search, choices, emp
         }} />
       <span className="arrow" aria-hidden>▾</span>
       {open && (
-        <ul ref={list} className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
+        <ul ref={list} style={fixedAt} className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
           {error && <li className="hint error">{error}</li>}
           {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
           {items.map((c, i) => <li key={c.id} aria-selected={i === at} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}
           {create && <li aria-selected={at === items.length} className="create" onClick={add}>{create.label}</li>}
+          {hint && !search && items.length > 0 && <li className="hint">{hint}</li>}
           {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => (document.activeElement as HTMLElement).blur()}>完成</button></li>}
           {note && !search && <li className="note create" onClick={note.run}>{note.text}</li>}
           {choices && !items.length && empty && !create && <li className="hint">{empty}</li>}
