@@ -724,7 +724,9 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   await build()
   const before = await guarded(who)
   const access = LIMITED[who as keyof typeof LIMITED]
-  const { token } = await ok('POST', url('my-keys'), { name: 'AI', tables: ['訂單', '客戶', '活動'], write: true, create: access === 'create', days: 30 }, cookie[who])
+  const { token } = await ok('POST', url('my-keys'), { name: 'AI', tables: ['訂單', '客戶', '活動'], write: access !== 'view', create: access === 'create', days: 30 }, cookie[who])
+  // 開了能改的金鑰之後，本人才變成只能看，也要擋得住。
+  await pool.query('update tabloom.member_keys set can_write = true')
   const secret = /密|薪|9876|7777|8888/
   const found: string[] = []
   const worked = new Set<string>()

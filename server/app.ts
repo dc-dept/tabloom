@@ -1060,6 +1060,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const chosen = async (req: DbRequest & { body: KeySettings }) => {
     const { target, cat, access } = await load(req)
     if (req.body.create && !await canCreate(target, cat, access)) throw new UserError('你不能建立新表，所以金鑰也不能。', 403)
+    if (req.body.write && !req.body.create && !req.body.tables.some((name) => { const { can } = cat.table(name); return can.insert || can.update })) throw new UserError('選的表格你自己只能檢視，所以金鑰也不能新增與修改。', 403)
     const oids = new Map([...await tableNames(target, cat)].map(([oid, name]) => [name, oid]))
     return [...new Set(req.body.tables)].map((name) => oids.get(cat.table(name).name)!)
   }

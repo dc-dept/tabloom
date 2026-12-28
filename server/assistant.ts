@@ -282,6 +282,8 @@ export function backed(f: Pick<Field, 'kind'>, value: CellValue, source: string)
   const said = new Set((source.normalize('NFKC').replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(\.\d+)?/g) ?? []).map(Number))
   if (!said.size) return true
   if (f.kind === 'date') { const [, month, day] = String(value).split('-').map(Number); return said.has(day!) && (said.has(month!) || !/\d\s*[月/.-]\s*\d/.test(source)) }
+  // 「三萬」「一千二」也看不出來。
+  if (/[一二兩三四五六七八九十][十百千萬億]/.test(source)) return true
   const n = Math.abs(Number(value))
   // 三萬寫成 3 萬、25% 寫成 0.25。
   return n === 0 || [1, 1e3, 1e4, 1e6, 1e8, 0.01].some((by) => [...said].some((s) => Math.abs(s * by - n) < 1e-9 * Math.max(1, n)))
