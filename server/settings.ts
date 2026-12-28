@@ -157,6 +157,27 @@ export async function ensureSettings(db: Db) {
       by_id bigint references tabloom.users on delete set null,
       primary key (database_id, table_name)
     );
+    -- 請每個人確認自己那一筆，每張表同時只有一次。
+    create table if not exists tabloom.asks (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      field_name text not null,
+      message text not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      unique (database_id, table_name)
+    );
+    -- ok 是 false 表示本人說要改，note 是他寫的內容。
+    create table if not exists tabloom.answers (
+      ask_id bigint not null references tabloom.asks on delete cascade,
+      row_id text not null,
+      user_id bigint references tabloom.users on delete set null,
+      ok boolean not null,
+      note text not null,
+      at timestamptz not null default now(),
+      primary key (ask_id, row_id)
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

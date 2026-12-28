@@ -7,6 +7,7 @@ import type pg from 'pg'
 import { canArrange, CHECK_EVERY, COLORS, MAX_CHANGES, opNeedsValue, OPS, ruleFields } from '../shared/types.ts'
 import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind } from '../shared/types.ts'
 import { connectField, previewConnect } from './connect.ts'
+import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
@@ -903,6 +904,45 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return {}
   })
   app.delete<{ Params: TableParams }>(checkUrl, async (req) => { const { meta, table } = await checkable(req); await meta.removeCheck(table); return {} })
+
+  // ---- 請每個人確認自己的資料 ----
+
+  const asksFor = async (req: { params: unknown; me: Me | null }) => {
+    const { target, cat } = await load(req)
+    const { db, table } = req.params as TableParams
+    return { cat, asks: new Asks(pool, db, target), table: cat.table(table) }
+  }
+  /** 發起與看進度的人要能修改資料，才知道別人說的對不對、也才改得了。 */
+  const keeperOf = async (req: { params: unknown; me: Me | null }) => {
+    const found = await asksFor(req)
+    if (!canArrange(found.table)) throw new UserError('只有可以修改資料的人能請大家確認。', 403)
+    return found
+  }
+  const askUrl = '/api/databases/:db/tables/:table/ask'
+  const answered = { row: { type: 'string', minLength: 1, maxLength: 1000 } }
+  app.get<{ Params: DatabaseParams }>('/api/databases/:db/asks', async (req) => {
+    const { target, cat } = await load(req)
+    return new Asks(pool, req.params.db, target).mine(cat, req.me!.email)
+  })
+  app.put<{ Params: TableParams; Body: { field: string; message: string } }>(askUrl, { schema: { body: object({ field: name, message: { type: 'string', maxLength: 500 } }, ['field', 'message']) } },
+    async (req) => { const { cat, asks, table } = await keeperOf(req); await asks.start(cat, table, req.body.field, req.body.message.trim(), req.me!.id); return {} })
+  app.get<{ Params: TableParams }>(askUrl, async (req) => {
+    const { cat, asks, table } = await keeperOf(req)
+    if (!table.ask) throw new UserError('這次確認已經結束了。', 404)
+    return asks.progress(cat, table, table.ask, await cat.meta.people())
+  })
+  app.delete<{ Params: TableParams }>(askUrl, async (req) => { const { asks, table } = await keeperOf(req); await asks.stop(table.name); return {} })
+  app.post<{ Params: TableParams; Body: { row: string; ok: boolean; note: string } }>(`${askUrl}/answers`,
+    { schema: { body: object({ ...answered, ok: { type: 'boolean' }, note: { type: 'string', maxLength: 1000 } }, ['row', 'ok', 'note']) } },
+    async (req) => {
+      const { cat, asks, table } = await asksFor(req)
+      const { row, ok, note } = req.body
+      if (!ok && !note.trim()) throw new UserError('請寫下哪裡不對。')
+      await asks.answer(cat, table, req.me!.email, req.me!.id, row, ok, note.trim())
+      return {}
+    })
+  app.post<{ Params: TableParams; Body: { row: string } }>(`${askUrl}/settle`, { schema: { body: object(answered, ['row']) } },
+    async (req) => { const { asks, table } = await keeperOf(req); await asks.settle(table, req.body.row); return {} })
 
   /** 看不到那張表的人也不能動它的檢視。 */
   const viewMeta = async (req: { params: unknown; me: Me | null }) => {

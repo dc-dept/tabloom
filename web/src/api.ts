@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Access, Answer, AppAccount, AppConnection, Arrangement, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
+  Access, Answer, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, Formula, FormulaSample, GroupPath, HistoryEntry, ImportResult, Look, Mark, MatchResult, Me, Members, NewRule, PasteResult, Reminder, Rollup, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, SplitSuggestion, SslMode, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind,
 } from '../../shared/types.ts'
 
 import type { UsageReport } from '../../shared/usage.ts'
@@ -156,6 +156,12 @@ export const databaseApi = (db: string) => {
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
     removeCheck: (table: string) => request<object>('DELETE', at('tables', table, 'check')),
+    myAsks: () => request<AskedOf[]>('GET', at('asks')),
+    startAsk: (table: string, ask: { field: string; message: string }) => request<object>('PUT', at('tables', table, 'ask'), ask),
+    askProgress: (table: string) => request<AskProgress>('GET', at('tables', table, 'ask')),
+    stopAsk: (table: string) => request<object>('DELETE', at('tables', table, 'ask')),
+    answerAsk: (table: string, answer: { row: string; ok: boolean; note: string }) => changed(request<object>('POST', at('tables', table, 'ask', 'answers'), answer)),
+    settleAsk: (table: string, row: string) => request<object>('POST', at('tables', table, 'ask', 'settle'), { row }),
     teams: (view: string) => request<{ notice: TeamsNotice | null; preview: TeamsPreview }>('GET', at('views', view, 'teams')),
     saveTeams: (view: string, notice: { url?: string; hour: number }) => request<object>('PUT', at('views', view, 'teams'), { ...notice, timeZone: clock().timeZone }),
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),

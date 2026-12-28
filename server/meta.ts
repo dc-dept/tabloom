@@ -1,4 +1,4 @@
-import { emptyConfig, type Arrangement, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, type Arrangement, type Ask, type FieldKind, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
@@ -101,6 +101,13 @@ export class Meta {
     return rows
   }
 
+  async asks() {
+    const { rows } = await this.#db.query<{ table: string } & Ask>(
+      `select a.id::text, a.table_name as table, a.field_name as field, a.message, u.email as by
+         from tabloom.asks a left join tabloom.users u on u.id = a.user_id where a.database_id = $1`, [this.#database])
+    return rows
+  }
+
   /** 能修改這張表的成員。 */
   async checkers(table: string) {
     const { rows } = await this.#db.query<{ id: string; email: string }>(
@@ -155,20 +162,22 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
   }
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
   }
 
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
   async rewriteViews(table: string, from: string, to: string | null) {
+    await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
+      : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string }>(items: T[]) =>
       items.flatMap((i) => (i.field !== from ? [i] : to === null ? [] : [{ ...i, field: to }]))
     const names = (items: string[]) => items.flatMap((f) => (f !== from ? [f] : to === null ? [] : [to]))

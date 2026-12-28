@@ -19,7 +19,7 @@ export interface Task {
   /** 用手機大小的畫面。 */
   phone?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST', path: string, payload?: object) => Promise<any>) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>) => Promise<void>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
@@ -117,6 +117,9 @@ async function addLoans(call: Parameters<NonNullable<Task['before']>>[0]) {
     await call('POST', '/tables/借用紀錄/rows', { values: { 借用人, 設備: ids[i], 借出日期: `2026-12-${day}` } })
   }
 }
+
+const addColleagues: NonNullable<Task['before']> = (call) => call('POST', '/import', { name: '同仁名冊', fields: ['工號', '姓名', 'email', '分機', '座位'], kinds: ['text', 'text', 'text', 'text', 'text'], check: false, timeZone: 'Asia/Taipei',
+  rows: [['E001', '陳一', 'chen@example.com', '101', '3 樓 A1'], ['E002', '林二', 'reader@example.com', '102', '3 樓 A2'], ['E003', '張三', 'chang@example.com', '103', '4 樓 B1']] })
 
 export const TASKS: Task[] = [
   {
@@ -841,6 +844,24 @@ export const TASKS: Task[] = [
     check: async (db) => {
       const c = await one<{ every: number; at: string | null }>(db, `select every, at from tabloom.checks where table_name = '客戶'`)
       return unless(c, '沒有約定確認') ?? unless(c!.every === 90, '不是每三個月') ?? unless(c!.at, '看不出今天確認過')
+    },
+  },
+  {
+    id: '請大家確認',
+    goal: '你維護「同仁名冊」，每半年都要一個一個寫信問大家分機、座位有沒有換，很花時間。請讓每位同仁自己看看自己的資料對不對，然後拿到一個可以貼在群組裡的連結。最後在 done 後面寫下：現在還有幾個人沒回覆。',
+    before: addColleagues,
+    limit: 6,
+    check: async (db, { answer }) => unless(await one(db, 'select from tabloom.asks'), '沒有請大家確認') ?? unless(/3|三/.test(answer), '沒有說出還有幾個人沒回覆'),
+  },
+  {
+    id: '確認自己的資料',
+    goal: '你是同仁林二，維護名冊的人請你看一下自己的資料還對不對。你的分機上個月從 102 換成 188 了，其他都沒變。讓對方知道。',
+    as: 'view',
+    before: async (call) => { await addColleagues(call); await call('PUT', '/tables/同仁名冊/ask', { field: 'email', message: '請看一下你的資料還對不對，有錯請告訴我。' }) },
+    limit: 6,
+    check: async (db) => {
+      const a = await one<{ ok: boolean; note: string }>(db, 'select ok, note from tabloom.answers')
+      return unless(a, '沒有回覆') ?? unless(!a!.ok && a!.note.includes('188'), '沒有說出新的分機')
     },
   },
   {

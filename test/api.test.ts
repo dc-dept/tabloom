@@ -2074,3 +2074,40 @@ test('定期確認：約定由誰多久確認一次，來查的人看得到上�
   await ok('DELETE', url('members', userId))
   expect((await ok<DatabaseContents>('GET', url('tables'))).tables[0]!.check).toMatchObject({ who: 'owner@example.com', by: 'keeper@example.com', mine: true })
 })
+
+test('請每個人確認自己的資料：只看得到自己的，能回報哪裡要改，維護的人看得到進度', async () => {
+  await table('名冊', { name: 'email', kind: 'text' }, { name: '分機', kind: 'text' })
+  await add('名冊', { 名稱: '小安', email: ' Asked@example.com ', 分機: '101' })
+  await add('名冊', { 名稱: '小安的代理人', email: 'not-asked@example.com', 分機: '102' })
+  await add('名冊', { 名稱: '沒有填' })
+  const an = await signUp('asked@example.com')
+  await ok('POST', url('members'), { email: 'asked@example.com', access: 'view' })
+  const at = url('tables', '名冊', 'ask')
+  const mine = (cookie = an) => ok('GET', url('asks'), undefined, cookie)
+  expect(await mine()).toEqual([])
+  expect((await send('PUT', at, { field: 'email', message: '' }, an)).status).toBe(403)
+  expect((await send('PUT', at, { field: '分機', message: '' })).status).toBe(400)
+  await ok('PUT', at, { field: 'email', message: '請看一下' })
+  expect(await ok('GET', at)).toEqual({ total: 2, unknown: 1, fixes: [],
+    waiting: [{ email: 'asked@example.com', label: '小安', member: true, left: 1 }, { email: 'not-asked@example.com', label: '小安的代理人', member: false, left: 1 }] })
+  expect((await send('GET', at, undefined, an)).status).toBe(403)
+
+  const [{ table: name, rows }] = await mine() as any
+  expect([name, rows.map((r: Row) => r.values['名稱'])]).toEqual(['名冊', ['小安']])
+  const answer = (row: string, right: boolean, note = '') => send('POST', `${at}/answers`, { row, ok: right, note }, an)
+  expect((await answer('2', true)).status).toBe(409)
+  expect((await answer(rows[0].id, false)).status).toBe(400)
+  expect((await answer(rows[0].id, false, '分機改成 109')).status).toBe(200)
+  expect((await answer(rows[0].id, true)).status).toBe(409)
+  expect(await mine()).toEqual([])
+  expect((await ok('GET', at)).fixes).toEqual([{ row: rows[0].id, label: '小安', note: '分機改成 109', email: 'asked@example.com' }])
+  expect((await send('POST', `${at}/settle`, { row: rows[0].id }, an)).status).toBe(403)
+  await ok('POST', `${at}/settle`, { row: rows[0].id })
+  expect(await ok('GET', at)).toMatchObject({ fixes: [], waiting: [{ email: 'not-asked@example.com' }] })
+
+  // 欄位改名照舊；刪掉後就結束。
+  await ok('PATCH', url('tables', '名冊', 'fields', 'email'), { name: '公司信箱' })
+  expect((await meta('名冊')).ask).toMatchObject({ field: '公司信箱', by: 'owner@example.com' })
+  await ok('DELETE', url('tables', '名冊', 'fields', '公司信箱'))
+  expect((await meta('名冊')).ask).toBeUndefined()
+})

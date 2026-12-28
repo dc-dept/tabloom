@@ -19,6 +19,8 @@ const DONE: Record<string, string | ((body: any) => string | null)> = {
   [`POST ${TABLE}/views`]: (b) => (b.config?.remind ? 'remind' : (b.kind ?? 'grid') === 'grid' ? null : 'view'),
   [`POST ${TABLE}/rules`]: 'rule',
   [`PUT ${TABLE}/check`]: 'check',
+  [`PUT ${TABLE}/ask`]: 'ask-people',
+  [`POST ${TABLE}/ask/answers`]: 'answer',
   [`POST ${TABLE}/check`]: 'confirm',
   'PUT /api/databases/:db/views/:id/teams': 'teams',
   'POST /api/databases/:db/members': 'invite',

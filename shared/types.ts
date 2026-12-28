@@ -246,6 +246,20 @@ export interface RowLimit extends Condition {
   hidden?: boolean
 }
 
+/** 請每個人確認自己那一筆；field 是用來找到本人的欄位，by 是發起的人。 */
+export interface Ask { id: string; field: string; message: string; by: string | null }
+export interface AskedOf { table: string; rows: Row[] }
+export interface AskProgress {
+  /** 有幾位要確認。 */
+  total: number
+  waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; left: number }[]
+  /** 本人說哪裡不對，還沒改好的。 */
+  fixes: { row: string; label: string; note: string; email: string }[]
+  /** 不知道是誰的有幾筆。 */
+  unknown: number
+}
+export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' || (f.kind === 'text' && /e-?mail|信箱|電子郵件/i.test(f.name)))
+
 /** 每隔幾天確認一次。 */
 export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月', 90: '每三個月', 180: '每半年', 365: '每年' }
 export interface TableCheck { every: number; /** 負責的人的 email。 */ who: string }
@@ -267,6 +281,8 @@ export interface Table {
   marks: Mark[]
   /** 約定多久確認一次內容；at 是上次確認的時間，mine 表示由目前這個人負責。 */
   check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
+  /** 正在請每個人確認自己的資料。 */
+  ask?: Ask
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */

@@ -683,6 +683,21 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('確認過內容是對的').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-check2.png` })
   },
+  async 請大家確認(p) {
+    await p.click(p.page.locator('.sidebar').getByText('同仁名冊', { exact: true }))
+    await p.click('請每個人確認自己的資料')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-ask.png` })
+    await p.click('開始請大家確認'); await p.click('複製連結傳給大家')
+    await p.page.getByText('0 位已經回覆，共 3 位').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-ask2.png` })
+    p.answer = '3 位'
+  },
+  async 確認自己的資料(p) {
+    await p.click('請確認你在「同仁名冊」的資料'); await p.click('看我的資料')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-mine.png` })
+    await p.click('有要改的'); await p.type('分機改成 188'); await p.click('送出')
+    await p.page.getByText('已經告訴維護的人').waitFor()
+  },
   async 說出不好用的地方(p) {
     await p.click('給意見'); await p.type('希望能寄信通知'); await p.click(p.page.getByLabel(/附上我的 email/)); await p.click('送出')
     await p.page.getByText('收到了，謝謝').waitFor()
