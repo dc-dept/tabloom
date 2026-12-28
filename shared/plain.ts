@@ -51,6 +51,9 @@ function labelled(lines: string[]): Lines | null {
   const found = inline.filter((p) => p !== null)
   if (found.length > 1 && found.every((p) => p[0]![0] === found[0]![0]![0]) && found.length * 2 >= lines.filter((l) => !isBlank(l)).length) return table(found, lines.filter((l, i) => !inline[i] && !isBlank(l)))
 
+  // 「1.」自己一行，底下才是內容。
+  const numbers = lines.filter((l, i) => /^\s*\d{1,3}[.、)）]?\s*$/.test(l) && pairOf(lines[i + 1] ?? ''))
+  if (numbers.length > 1) lines = lines.map((l) => (numbers.includes(l) ? '' : l))
   const blocks: string[][] = [[]]
   for (const l of lines) if (isBlank(l) || RULE.test(l)) blocks.push([]); else blocks.at(-1)!.push(l)
   // 緊接在前後的一句話，和每張卡片都有的「查看地圖」，自成一段。
@@ -66,8 +69,8 @@ function labelled(lines: string[]): Lines | null {
   // 前後的招呼與標題可以不是「名稱：內容」；夾在中間的不行，每一筆也要有一樣的名稱。
   const first = good.indexOf(true), last = good.lastIndexOf(true), rest = whole.filter((_, i) => !good[i]).flat()
   const buttons = new Set(rest.filter((l) => l.length < 12 && rest.filter((x) => x === l).length >= records.length - 1))
-  if (whole.slice(first, last + 1).some((b, i) => !good[first + i] && !b.every((l) => buttons.has(l))) || rest.length && (records.length < 2 && records[0]!.length < 3 || !records.every((b) => b.some(([k]) => records[0]!.some(([x]) => x === k)))) || rest.length > records.flat().length) return null
-  return table(records, [...new Set(rest), ...drawn])
+  if (whole.slice(first, last + 1).some((b, i) => !good[first + i] && !b.every((l) => buttons.has(l))) || rest.length && (records.length < 2 && records[0]!.length < 3 || !records.every((b) => b.some(([k]) => records[0]!.some(([x]) => x === k)))) || rest.length > records.flat().length * (records.length === 1 && records[0]!.length > 3 ? 3 : 1)) return null
+  return table(records, [...new Set(rest), ...drawn, ...numbers.map((l) => l.trim())])
 }
 
 /** 網頁上的卡片：每一格自己一行，每一筆之間空一行。 */
@@ -128,6 +131,9 @@ function piped(lines: string[]): Lines | null {
   const heads = inside.filter((l) => !is(l))
   if (heads.length && !(heads.length > 0 && inside.every((l, i) => is(l) || l.trim().length < 30 && is(inside[i + 1] ?? '') && is(inside[i - 1] ?? '')))) return null
   let rows = inside.filter(is).map((l) => l.trim().replace(/^[|｜│]|[|｜│]$/g, '').split(/[|｜│]/).map((c) => c.replace(/\*\*|`/g, '').trim()))
+  // 每一列最前面都有「▶」。
+  const pointed = rows.length > 2 && rows.every((r) => /^[^\p{L}\p{N}\s"'(（【《「$+-]\s*\S/u.test(r[0]!) && r[0]![0] === rows[0]![0]![0])
+  if (pointed) rows = rows.map((r) => r.with(0, r[0]!.slice(1).trim()))
   const before = lines.slice(0, first).filter((l) => !isBlank(l) && !drawn(l)), after = lines.slice(last + 1).filter((l) => !isBlank(l) && !drawn(l))
   if (heads.length) {
     // 同樣的欄位名稱重複出現，才是同一份表格分成好幾段。
@@ -139,7 +145,7 @@ function piped(lines: string[]): Lines | null {
   }
   // 名稱底下的 | --- | 表示上面一列就是欄位名稱。
   const ruled = drawn(lines[first + 1] ?? '') && rows[0]!.every(labelLike)
-  return { rows, notes: outside([...before, ...after, ...new Set(lines.filter((l) => drawn(l) && l.trim().startsWith('+')).map((l) => l.trim()))]), title: titleIn(before), ...ruled && { headed: true } }
+  return { rows, notes: [...pointed ? [{ text: '每一行最前面的編號或符號沒有放進資料。' }] : [], ...outside([...before, ...after, ...new Set(lines.filter((l) => drawn(l) && l.trim().startsWith('+')).map((l) => l.trim()))])], title: titleIn(before), ...ruled && { headed: true } }
 }
 
 /** 一行怎麼分成好幾格。數字裡的逗號、日期裡的斜線、日期和時間中間的空格都不分。 */
@@ -161,6 +167,9 @@ const CUTS: { by: string; cut: (l: string) => string[]; mixed?: boolean; strict?
   { by: '空格與「/」', mixed: true, cut: (l) => (!/[/／]/.test(l) ? [l] : l.split(SPACE).flatMap((c) => c.split(/(?<=[\u4e00-\u9fff])(?<!元)[/／](?=[\u4e00-\u9fff])/))) },
   { by: '空格與「,」', mixed: true, cut: (l) => (!/[，,]/.test(l) ? [l] : l.split(COMMA).flatMap((c) => c.trim().split(/(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/))) },
 ]
+
+/** 像不像一列欄位名稱：每一格都很短、沒有數字。 */
+const columnsLike = (cells: string[]) => cells.every((c) => labelLike(c) && !/\d/.test(c) && c.length < 7) && !cells.some((c) => /[表單錄冊]$/.test(c))
 
 /** 每一行用同一種寫法分成同樣幾格。 */
 function delimited(lines: string[]): Lines | null {
@@ -199,9 +208,11 @@ function delimited(lines: string[]): Lines | null {
       // 「方大同 1.5小時」夾在中間，只少寫了最後一格。
       const at = width > 2 && sizes.length === 1 && !mixed ? split.flatMap((p, i) => (held.has(i) || bare !== plain && marked[i] && p.length === width - 1 || i > main[0]! && i < main.at(-1)! && p.length === width - 1 && !/^#|[：:]$/.test(plain[i]!) ? [i] : [])) : [...main], kept0 = new Set(at)
       // 「晨光早點 價目表」底下緊接著組名：是標題，不是第一筆。
-      if (at.length > 3 && true) {
+      if (at.length > 3) {
         const next = plain.findIndex((l, i) => i > at[0]! && l)
-        if (!kept0.has(next) && next >= 0 && !(split[at[0]!]!.filter((v) => FIELD.test(v)).length * 2 >= split[at[0]!]!.length) && !(items > 0 && marked[at[0]!])) at.shift()
+        // 後面空了一行，其他每一行都連在一起。
+        const apart = !plain[at[0]! + 1] && !columnsLike(split[at[0]!]!) && at.slice(1).every((i, k, rest) => !k || i === rest[k - 1]! + 1)
+        if ((!kept0.has(next) || apart) && next >= 0 && !(split[at[0]!]!.filter((v) => FIELD.test(v)).length * 2 >= split[at[0]!]!.length) && !(items > 0 && marked[at[0]!])) at.shift()
       }
       if (sizes.length > 1 && at.filter((i) => split[i]!.length === width).length < 2) continue
       // 「週五唱歌，要去的+1」是大家跟著 +1 的那一句。
@@ -212,7 +223,7 @@ function delimited(lines: string[]): Lines | null {
       const between = split.flatMap((p, i) => (i > first && i < last && p.length && !kept.has(i) ? [i] : []))
       // 夾在中間的只能是組名，底下緊接著就是資料。
       const follows = (i: number) => { let k = i + 1; while (k < plain.length && !plain[k]) k++; return k < plain.length && fits(k) && k - i < 3 }
-      const isGroup = (i: number) => plain[i]!.length < 20 && !SENTENCE.test(plain[i]!) && !marked[i] && (split[i]!.length < 2 && !/\s/.test(plain[i]!) || /^#|^[^：:]+[：:]/.test(plain[i]!)) && follows(i)
+      const isGroup = (i: number) => plain[i]!.length < 20 && !SENTENCE.test(plain[i]!) && (!marked[i] || bare === plain && !/^[\d(（①-⑳]/.test(plain[i]!)) && (split[i]!.length < 2 && !/\s/.test(plain[i]!) || /^#|^[^：:]+[：:]/.test(plain[i]!)) && follows(i)
       if (!between.every(isGroup)) continue
       const full = at.map((i) => split[i]!)
       // 「高山茶 ： $450」用空格分，中間那一格只有符號。
