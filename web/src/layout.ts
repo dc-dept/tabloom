@@ -22,7 +22,7 @@ export interface LayoutProps {
   /** 這個資料庫看得到的所有表格。 */
   tables: Table[]
   onVisit: (table: string, view?: string) => void
-  /** 新增一張圖並放進這個總覽；不能調整時是 null。 */
+  /** 新增一張圖並放進這個報告；不能調整時是 null。 */
   onNewChart: (() => void) | null
 }
 

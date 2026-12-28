@@ -191,7 +191,7 @@ export class Meta {
     await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS.link.includes(f.op))))
   }
 
-  /** 「總覽」放得下每張表的圖與數字，所以要找過全部的檢視；null 是拿掉。 */
+  /** 「報告」放得下每張表的圖與數字，所以要找過全部的檢視；null 是拿掉。 */
   async #eachTile(change: (tile: Tile) => Tile | null) {
     for (const { id, config } of await this.views()) {
       if (!config.tiles) continue

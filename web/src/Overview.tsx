@@ -88,7 +88,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
             </Popover>}
           </div>}
           <button onClick={() => setPrinting(true)}>列印或存成 PDF</button>
-          {editable && tiles.length > 1 && <span className="hint">拖曳可以換位置。</span>}
+          {editable && tiles.length > 1 && <span className="hint mouse-only">拖曳可以換位置。</span>}
         </div>
       )}
       {editable ? <Note value={query.config.note ?? ''} onSave={(note) => onConfig({ note: note || undefined })} /> : query.config.note && <p className="report-note">{query.config.note}</p>}

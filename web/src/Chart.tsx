@@ -88,7 +88,7 @@ function arrange(data: ChartData, by: Field, split: Field | undefined, { total, 
 const hueOf = (f: Field, key: string | null, n: number) => (key === null ? undefined : f.options && f.kind !== 'person' && optionHue(f, key) !== 'none' ? Number(optionHue(f, key)) : n)
 
 /** 依一個欄位分類，畫出每一類有幾筆或合計多少。按一下圖上的某一塊，就列出那些資料。 */
-/** onSmall 有值時是「總覽」裡的一格：只畫圖，按下去就打開原本的那張圖。 */
+/** onSmall 有值時是「報告」裡的一格：只畫圖，按下去就打開原本的那張圖。 */
 export function Chart(props: LayoutProps & { onSmall?: () => void }) {
   const { table, by, query, onConfig, onOpen } = props
   const api = useApi()

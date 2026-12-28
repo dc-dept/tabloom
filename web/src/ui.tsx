@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
 import { linkOf, optionHue, personName } from './format.ts'
 
@@ -55,6 +55,12 @@ export function Popover({ onClose, className = '', stay = false, children }: { o
       document.removeEventListener('keydown', key)
     }
   }, [onClose, stay])
+  // 右邊放不下時往左移，才不會有一半在畫面外。
+  useLayoutEffect(() => {
+    const el = ref.current!, box = el.getBoundingClientRect()
+    const over = Math.min(box.right - innerWidth + 12, box.left - 12)
+    if (!stay && over > 0) el.style.marginLeft = `${-over}px`
+  }, [stay])
   return <div ref={ref} className={`popover ${className}`}>{children}{stay && <button type="button" className="link close" onClick={onClose}>收起</button>}</div>
 }
 

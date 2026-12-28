@@ -48,7 +48,7 @@ const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.ever
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'field'; field: Field | null; connect?: boolean } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; /** 建好後放進這個總覽。 */ into?: View } | { type: 'look'; field: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
+type Modal = { type: 'field'; field: Field | null; connect?: boolean } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; /** 建好後放進正在看的報告。 */ into?: boolean } | { type: 'look'; field: Field } | { type: 'marks'; field?: Field } | { type: 'bulk'; rows: Row[] } | { type: 'split'; field?: Field } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'remind' | 'editForm' | 'shareForm' }
 
 export function TableView({ canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { canCreate: boolean; /** 一打開就套用的條件，只影響自己的畫面。 */ start?: Condition; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
@@ -107,10 +107,17 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
     // 存好後改用重新讀到的設定；這段時間又調整過的話，保留比較新的。
     save.then(reload).then(() => setArranged((now) => (now === next ? null : now)), (e: Error) => setError(`沒有儲存排版：${e.message}`))
   }
-  /** 總覽的內容調整後直接存，和欄寬一樣。 */
+  /** 報告的內容調整後直接存，和欄寬一樣。連續調整時依順序存，後面的包含前面的，才不會互相蓋掉。 */
+  const storing = useRef({ patch: {} as Partial<ViewConfig>, count: 0, last: Promise.resolve() })
   const saveTiles = (patch: Partial<ViewConfig>) => {
-    setDraft({ ...config, ...patch })
-    api.updateView(view!.id, { config: { ...saved, ...patch } }).then(reload).then(() => setDraft(null), (e: Error) => setError(`沒有存好：${e.message}`))
+    const s = storing.current
+    s.patch = { ...(s.count ? s.patch : {}), ...patch }
+    s.count++
+    const next = { ...saved, ...s.patch }
+    setDraft(next)
+    s.last = s.last.then(() => api.updateView(view!.id, { config: next })).then(() => (s.count === 1 ? reload() : undefined))
+      .then(() => { if (s.count === 1) setDraft(null) }, (e: Error) => setError(`沒有存好：${e.message}`)).finally(() => { s.count-- })
+    return s.last
   }
   const refresh = () => setVersion((v) => v + 1)
   const { match, filters, sorts, group, subgroup, folded } = config
@@ -419,7 +426,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
         {layout && (layout.free !== undefined || by && layout.kinds.includes(by.kind) ? (
           <AddOption value={table.can.alter ? addOption : null}>
             <layout.component onConfig={(patch) => (layout.page ? saveTiles(patch) : change({ ...config, ...patch }))} table={table} tables={tables} name={view!.name} onVisit={(name, v) => go(db, name, v)}
-              onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: view }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
+              onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
               onOpen={(row) => setPanel({ row })} onAdd={(preset) => setPanel({ row: null, preset })}
               onChange={(row, values, done) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); refresh() }, fail)} />
           </AddOption>
@@ -549,8 +556,7 @@ export function TableView({ canCreate, start, db, manager, table, view, openId, 
         <NewViewDialog table={table} kind={modal.kind} config={{ ...config, remind: undefined, chart: undefined, timeline: undefined, tiles: undefined, note: undefined }} onClose={() => setModal(null)}
           onCreated={async (id, name) => {
             if (modal.into) {
-              await api.updateView(modal.into.id, { config: { ...modal.into.config, tiles: [...modal.into.config.tiles ?? [], { table: table.name, view: id }] } })
-              await reload()
+              await saveTiles({ tiles: [...config.tiles ?? [], { table: table.name, view: id }] })
               return say(`「${name}」已經存好，也放進這一頁了`, false)
             }
             arrive(db, table.name, null, `「${name}」已經存好，大家都看得到`); await reload(); go(db, table.name, id) }} />
