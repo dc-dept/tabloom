@@ -4,8 +4,8 @@ import { rowTitle } from './format.ts'
 import { ValueInput } from './ValueInput.tsx'
 
 /** 時間軸上按一條，或剛拖出一條：就在旁邊改最常改的幾項。row 是 null 時是新增。 */
-export function BarCard({ table, fields, row, preset, labels, at, onSave, onOpen, onClose }: {
-  table: Table; fields: Field[]; row: Row | null; preset: Record<string, CellValue>; labels?: Record<string, string | null>; at: { x: number; y: number }
+export function BarCard({ table, fields, row, preset, labels, at, part, onSave, onOpen, onClose }: {
+  table: Table; fields: Field[]; row: Row | null; preset: Record<string, CellValue>; labels?: Record<string, string | null>; at: { x: number; y: number }; /** 記屬於哪個大項的欄位。 */ part?: string
   onSave: (values: Record<string, CellValue>) => Promise<boolean>; /** 打開完整的一筆；新增時帶著已經填好的內容。 */ onOpen: (values: Record<string, CellValue>) => void; onClose: () => void
 }) {
   const [values, setValues] = useState<Record<string, CellValue>>(preset), [names, setNames] = useState<Record<string, string | null>>(labels ?? {})
@@ -32,7 +32,7 @@ export function BarCard({ table, fields, row, preset, labels, at, onSave, onOpen
       <header><strong>{row ? '改這件事' : '新增一件事'}</strong><button type="button" className="icon" aria-label="關閉" onClick={onClose}>✕</button></header>
       {fields.map((f, i) => (
         <div className="bar-line" key={f.name}><label htmlFor={`bar-${f.name}`}>{f.name}</label>
-          <ValueInput id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && !row} onChange={(v, l) => { setValues((now) => ({ ...now, [f.name]: v })); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
+          <ValueInput fresh={f.name === part ? '大項' : undefined} id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && !row} onChange={(v, l) => { setValues((now) => ({ ...now, [f.name]: v })); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
       ))}
       <div className="actions"><button type="button" className="link" onClick={() => onOpen(values)}>{row ? '看完整內容' : '填更多內容'}</button><button className="primary" disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>
     </form>
