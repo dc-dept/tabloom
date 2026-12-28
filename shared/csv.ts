@@ -1,16 +1,27 @@
 // CSV 的解析、輸出與欄位類型判斷；沒有相依套件，前後端都能用。
 import type { EditableKind } from './types.ts'
+import { isNothing, markPair, readDate, readMark, readNumber } from './values.ts'
 
-/** 依第一行判斷分隔符號，支援逗號、分號與 Tab。 */
+/** 哪個分隔符號讓最多行分成一樣多格；上面的標題或說明不影響。 */
 function detectDelimiter(text: string) {
-  const counts = new Map([[',', 0], ['\t', 0], [';', 0]])
-  let quoted = false
-  for (const ch of text) {
-    if (ch === '"') quoted = !quoted
-    else if (!quoted && (ch === '\n' || ch === '\r')) break
-    else if (!quoted && counts.has(ch)) counts.set(ch, counts.get(ch)! + 1)
+  let best = { mark: ',', score: 0 }
+  for (const mark of [',', '\t', ';', '|']) {
+    const widths = new Map<number, number>()
+    for (const r of parseCsv(text.slice(0, 200_000), mark)) if (r.length > 1) widths.set(r.length, (widths.get(r.length) ?? 0) + 1)
+    const score = Math.max(0, ...[...widths].map(([w, n]) => n * (1 + w / 1000)))
+    if (score > best.score) best = { mark, score }
   }
-  return [...counts].reduce((a, b) => (b[1] > a[1] ? b : a))[0]
+  return best.mark
+}
+
+/** 空白的行也保留，才看得出中間隔開的是另一份表格。 */
+export function parseCsvLines(input: string): string[][] {
+  const text = input.replace(/^\uFEFF/, '')
+  // Excel 用這一行指定分隔符號。
+  const given = /^sep=(.)\r?\n/i.exec(text)
+  return parseCsv(given ? text.slice(given[0].length) : text, given?.[1] ?? detectDelimiter(text))
+    // ="0012" 是為了讓 Excel 留住開頭的 0。
+    .map((r) => r.map((c) => /^="(.*)"$/s.exec(c)?.[1] ?? c))
 }
 
 /** 指定分隔符號時（例如貼上），空白的行也保留，位置才不會跑掉。 */
@@ -61,61 +72,57 @@ export function csvLine(cells: (string | null)[], isText: boolean[]) {
 /** 還原 csvLine 加上的單引號。 */
 export const unescapeFormula = (v: string) => (v.startsWith("'") && FORMULA.test(v.slice(1)) ? v.slice(1) : v)
 
-const TRUE = new Set(['true', 'yes', 'y', '1', '是', '✓', 'v'])
-const FALSE = new Set(['false', 'no', 'n', '0', '否', '✗', 'x'])
-
 export const splitCell = (v: string) => [...new Set(v.split(/[、,，;；\n]/).map((o) => o.trim()).filter(Boolean))]
+
+const DATE = /^\d{4}[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])$/
+const DATE_TIME = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?$/
+
+/** 名稱看得出是日期的欄位，1130501 這種寫法也當成日期。 */
+const DATE_NAME = /日期?$|日期|時間|期限|到職|離職|date|day$|deadline/i
 
 /** 認得常見寫法；不認得時原樣回傳，交給後面的檢查回報。 */
 export function normalizeCell(value: string, kind: string): string | null {
   const v = value.trim()
   if (kind === 'text' || kind === 'longtext') return value === '' ? null : unescapeFormula(value)
   if (v === '') return null
-  if (kind === 'checkbox') return TRUE.has(v.toLowerCase()) ? 'true' : FALSE.has(v.toLowerCase()) ? 'false' : v
-  if (kind === 'number') return /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(v) ? v.replaceAll(',', '') : v
+  if (kind === 'checkbox') { const m = readMark(v); return m === null ? (isNothing(v) ? null : v) : String(m) }
+  if (kind === 'number') return readNumber(v)?.value ?? (isNothing(v) ? null : v)
+  if (kind === 'date' || kind === 'datetime') return readDate(v, { sure: true }) ?? (isNothing(v) ? null : v)
   // 選項之間用頓號、逗號或分號隔開都可以。
   if (kind === 'multi') return splitCell(unescapeFormula(v)).join('\n') || null
   return kind === 'person' ? v.toLowerCase() : unescapeFormula(v)
 }
 
-const NUMBER = /^-?(0|[1-9]\d{0,14}|[1-9]\d{0,2}(,\d{3})+)(\.\d+)?$/
-const DATE = /^\d{4}[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])$/
-const DATE_TIME = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?$/
 const BOOLEAN = /^(true|false|yes|no|是|否)$/i
+/** 代號與很長的編號照原樣留著。 */
+const LONG = /^\d{16,}$/
 
 /** Excel 算不出來的公式；判斷類型時不看，匯入前的檢查會列出來。 */
-const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!)$/
+export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
 export const CODE_NAME = /號|碼$|統編|分機|電話|手機|傳真|郵遞區號|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 所有值都符合才採用；0912 這類開頭是 0 的編號，以及分機、工號這類代號保留為文字。 */
 export function guessKind(values: string[], name = ''): EditableKind {
-  const filled = values.map((v) => v.trim()).filter((v) => v && !FORMULA_ERROR.test(v))
-  const all = (pattern: RegExp) => filled.length > 0 && filled.every((v) => pattern.test(v))
-  // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。
-  if (all(NUMBER)) return CODE_NAME.test(name.trim()) && !filled.includes('1') ? 'text' : 'number'
-  if (all(DATE)) return 'date'
-  if (filled.length > 0 && filled.every((v) => DATE_TIME.test(v) || DATE.test(v))) return 'datetime'
-  if (all(BOOLEAN)) return 'checkbox'
-  return filled.some((v) => v.includes('\n') || v.length > 100) ? 'longtext' : 'text'
-}
-
-const filledCells = (row: string[]) => row.filter((c) => c.trim() !== '').length
-
-/** 欄位名稱在第幾列：略過上面的標題與說明，它們通常只填了一兩格。 */
-export function guessHeader(rows: string[][]) {
-  const top = rows.slice(0, 10).map(filledCells)
-  return Math.max(0, top.findIndex((n) => n > Math.max(...top) / 2))
-}
-
-/** 分成欄位名稱與資料；每一列補到一樣長，去掉整欄空白的欄位。 */
-export function splitHeader(all: string[][], at: number) {
-  const [header = [], ...rows] = all.slice(at)
-  const used = new Set<number>()
-  for (const r of [header, ...rows]) r.forEach((c, i) => { if (c.trim() !== '') used.add(i) })
-  const columns = [...used].sort((a, b) => a - b)
-  return { header: columns.map((c, i) => header[c]?.trim() || `欄位 ${i + 1}`), rows: rows.map((r) => columns.map((c) => r[c] ?? '')) }
+  const written = values.map((v) => v.trim()).filter((v) => v && !FORMULA_ERROR.test(v))
+  const filled = written.filter((v) => !isNothing(v))
+  if (filled.length > 0) {
+    const label = name.trim()
+    const code = CODE_NAME.test(label)
+    // 名稱說是日期，內容也全部看得懂，才把 1130501 當成日期。
+    const dates = filled.map((v) => readDate(v, { sure: DATE_NAME.test(label) && !code }))
+    if (dates.every((d) => d !== null)) return dates.some((d) => d!.length > 10) ? 'datetime' : 'date'
+    if (filled.every((v) => DATE_TIME.test(v) || DATE.test(v))) return 'datetime'
+    const amounts = filled.map(readNumber)
+    // 幣別不同不能加在一起；單位不同也是。
+    if (amounts.every((n) => n !== null) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v))) {
+      // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。
+      if (!code || filled.includes('1')) return 'number'
+    }
+    if (written.every((v) => BOOLEAN.test(v)) || markPair(written)) return 'checkbox'
+  }
+  return written.some((v) => v.includes('\n') || v.length > 100) ? 'longtext' : 'text'
 }
 
 /** 補上空白的欄位名稱，並避開重複與系統使用的 id。 */

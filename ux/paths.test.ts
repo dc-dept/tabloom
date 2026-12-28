@@ -33,6 +33,16 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('匯入 4 筆')
     await p.page.getByRole('heading', { name: '借用紀錄' }).waitFor()
   },
+  async '匯入雜亂的 Excel'(p) {
+    await p.click('＋ 匯入 Excel 或 CSV')
+    await p.upload('零用金.xlsx', TASKS.find((t) => t.id === '匯入雜亂的 Excel')!.files!['零用金.xlsx']!)
+    // 沒有放進表裡的內容都看得到。
+    for (const text of ['114 年第一季零用金', '合計、27000', '製表：黃詩涵']) await p.page.getByRole('region', { name: '讀取時的整理' }).getByText(text).waitFor()
+    if (process.env.UX_SHOT) await p.page.screenshot({ path: process.env.UX_SHOT })
+    await p.click('檢查')
+    await p.click('匯入 6 筆')
+    await p.page.getByRole('heading', { name: '零用金' }).waitFor()
+  },
   async 固定清單(p) {
     await p.click(p.page.locator('.sidebar').getByText('工作', { exact: true }))
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('完成'))
