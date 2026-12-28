@@ -113,10 +113,12 @@ test('改過的表格，記號才會變；連到的那張表改了也算', { tim
   const { id } = await add('部門', { 名稱: '研發' })
   const before = await marks('員工'), other = await marks('別的')
   expect(await marks('員工')).toEqual(before)
-  await ok('POST', url('tables', '部門', 'changes'), { update: [{ id, values: { 名稱: '研發處' } }] })
+  for (const 名稱 of ['研發部', '研發處']) await ok('POST', url('tables', '部門', 'changes'), { update: [{ id, values: { 名稱 } }] })
   const after = await marks('員工')
   expect([after.data === before.data, after.shape === before.shape]).toEqual([false, true])
   expect(await marks('別的')).toEqual(other)
+  // 改一次只變一次，不然每個人的畫面都會多更新一次。PostgreSQL 自己最多晚十秒才數，所以要看這麼久。
+  for (let i = 0; i < 22; i++) { await new Promise((r) => setTimeout(r, 500)); expect(await marks('員工')).toEqual(after) }
   // 其他程式直接改的，由 PostgreSQL 自己數。
   await pool.query(`insert into ${SCHEMA}."別的" ("名稱") values ('外面來的')`)
   await expect.poll(async () => (await marks('別的')).data, { timeout: 20_000, interval: 500 }).not.toBe(other.data)

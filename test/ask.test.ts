@@ -147,6 +147,9 @@ test('從 Excel 匯入、都是文字的表也問得到', async () => {
   expect(await parts('X.2 或 Y2 22110')).toEqual(['P-1,P-3', ''])
   expect(await parts('X.3 的零件')).toEqual(['', 'X.3'])
   await call(rules, 'POST', `/databases/${db}/tables/零件/query`, { match: 'all', filters: [{ field: '規格', op: 'oneOf', value: 'X.2 、Y.2 2280' }], sorts: [], search: '', limit: 9, offset: 0 }).then((p) => expect(p.total).toBe(2))
+  // 只說了一部分、裡面有字母 v 的也找得到。
+  await call(rules, 'POST', `/databases/${db}/tables/零件/rows`, { values: { 料號: 'P-9', 用途: 'Evoucher 機台' } })
+  expect(await parts('voucher 的有哪些')).toEqual(['P-9', ''])
 })
 
 test('只看得到自己權限內的資料', async () => {

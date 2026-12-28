@@ -2,7 +2,7 @@ import { OPS } from '../shared/types.ts'
 import type { AskCalc, AskFilter, AskPlan, AskSide, Clock, Every, Field, FilterOp, Sort, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
-import { distinctText, textExpr } from './rows.ts'
+import { countedText, distinctText, textExpr } from './rows.ts'
 import { compare, CONCEPTS, dates, escape, FILLER, iso, NUM, parseNumber, pattern, polarity, shift, Text, ALIAS, ASIDE, isPreface, isStory, STRONG, SYNONYM, CHAT, UNITS, USED, plainWords, type Concept, type Span, type When } from './askWords.ts'
 
 // 內建的規則：比對表格裡有的欄位、選項與內容，加上常見的說法，不需要模型。
@@ -121,7 +121,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const textual = sources.filter(({ f }) => ['text', 'link', 'links', 'longtext'].includes(f.kind) && !(f.kind === 'link' && linked.some((l) => l.link === f)))
   if (textual.length) {
     const plain = plainFor(question)
-    const inside = (v: string) => `strpos(${plain('$1')}, nullif(${plain(v)}, '')) > 0`
+    const params: unknown[] = [question], may = mayBeInside(question, params)
+    const inside = (v: string) => `(${may(v)} and strpos(${plain('$1')}, nullif(${plain(v)}, '')) > 0)`
     const wanted = (v: string) => `(${inside(v)} or ${v} ~ '[、,，;；]')`
     // 一格裡用頓號列出好幾項時（從 Excel 匯入的常是這樣），每一項分開比；listed 表示有些格子不只這一項。
     // 好幾張表連到同一張表時，那張表只查一次。
@@ -130,8 +131,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     if (missing.length) {
       const { rows } = await db.query<{ i: number; v: string; listed: boolean; n: number }>(missing.map(({ f, owner, i }) =>
       `(select ${i} as i, v, bool_or(v <> cell) as listed, max(n)::int as n
-          from (${f.lookup ? `select v as cell, 0 as n from (${distinctText(cat, owner, f, wanted)}) d` : `select ${textExpr(cat, owner, f)} as cell, count(*) as n from ${cat.ref(owner)} r where ${wanted(textExpr(cat, owner, f))} group by 1`}) x, unnest(case when cell ~ '[、,，;；]' then array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*') else array[cell] end) v
-         where length(v) between 2 and 200 and ${inside('v')} group by v order by length(v) desc limit 20)`).join(' union all '), [question])
+          from (${f.lookup ? `select v as cell, 0 as n from (${distinctText(cat, owner, f, wanted)}) d` : `select v as cell, n from (${countedText(cat, owner, f, wanted)}) d`}) x, unnest(case when cell ~ '[、,，;；]' then array[cell] || regexp_split_to_array(cell, '\\s*[、,，;；]\\s*') else array[cell] end) v
+         where length(v) between 2 and 200 and ${inside('v')} group by v order by length(v) desc limit 20)`).join(' union all '), params)
       for (const { i } of missing) seen.set(keys[i]!, rows.filter((r) => r.i === i))
     }
     const rows = keys.flatMap((k, i) => seen.get(k)!.map((r) => ({ ...r, i })))
@@ -1542,11 +1543,24 @@ function superlative(t: Text): { adjective: Adjective; n: number; span: Span } |
   return { adjective, n: n ? parseNumber(n.m[1]!) ?? 1 : far ? parseNumber(far[1]!) ?? 1 : 1, span: h }
 }
 
-/** 不管大小寫與標點；找到的候選要再用 pattern 確認前後沒有連著別的字。 */
-const plainFor = (asked: string) => {
-  // 問題裡只有英文字母分大小寫時，用 C 的規則轉小寫，資料多時快很多。
-  const c = [...asked].every((x) => x.toLowerCase() === x.toUpperCase() || /[a-z]/i.test(x)) ? ' collate "C"' : ''
-  return (v: string) => `translate(lower((${v})${c}), E' .-_/\\t\\n\\r\\f\\v\\u00a0\\u3000', '')`
+const IGNORED = ' .-_/\t\n\r\f\v\u00a0\u3000'
+/** 只有英文字母分大小寫時，才能用 C 的規則轉小寫，資料多時快很多。 */
+const isSimple = (asked: string) => [...asked].every((x) => x.toLowerCase() === x.toUpperCase() || /[a-z]/i.test(x))
+/** 不管大小寫與標點；找到的候選要再用 pattern 確認前後沒有連著別的字。PostgreSQL 字串裡的 \v 是字母 v，所以寫 \x0b。 */
+const plainFor = (asked: string) => (v: string) => `translate(lower((${v})${isSimple(asked) ? ' collate "C"' : ''}), E' .-_/\\t\\n\\r\\f\\x0b\\u00a0\\u3000', '')`
+
+// 整理成 plain 再比很花時間，而大部分的內容看一個字就知道不會符合，所以先看字。
+/** 內容要完整出現在問題裡，第一個字就一定在問題裡，或是不看的標點。 */
+function mayBeInside(asked: string, params: unknown[]) {
+  if (!isSimple(asked)) return () => 'true'
+  const at = params.push([...new Set(asked.toLowerCase() + asked.toUpperCase() + IGNORED)].join(''))
+  return (v: string) => `strpos($${at}, left((${v}) collate "C", 1)) > 0`
+}
+/** 內容裡要有這段字，每個字就都要有；看前幾個就夠了。 */
+function mayContain(word: string, params: unknown[]) {
+  const chars = isSimple(word) ? [...new Set(word.toLowerCase())].filter((c) => !IGNORED.includes(c)).slice(0, 3) : []
+  const at = chars.map((c) => [...new Set([c, c.toUpperCase()])].map((x) => params.push(x)))
+  return (v: string) => [...at.map((either) => `(${either.map((n) => `strpos((${v}) collate "C", $${n}) > 0`).join(' or ')})`), 'true'].join(' and ')
 }
 
 /** 哪個欄位的內容包含這段字；text 是表格裡的寫法。 */
@@ -1555,9 +1569,9 @@ async function containing(db: Db, cat: Catalog, table: Table, fields: Field[], w
   // 「客戶」說的是那張表，不是用途裡剛好寫到的字。
   if (cat.tables.some((x) => x !== table && x.name === word)) return null
   if (!re || /^\s*\d{1,2}\s*$/.test(word)) return null
-  const plain = plainFor(word)
+  const params: unknown[] = [word], plain = plainFor(word), may = mayContain(word, params)
   const { rows } = await db.query<{ i: number; v: string }>(fields.map((f, i) =>
-    `(select ${i} as i, v from (${distinctText(cat, table, f, (v) => `strpos(${plain(v)}, ${plain('$1')}) > 0`)}) x limit 50)`).join(' union all '), [word])
+    `(select ${i} as i, v from (${distinctText(cat, table, f, (v) => `${may(v)} and strpos(${plain(v)}, ${plain('$1')}) > 0`)}) x limit 50)`).join(' union all '), params)
   for (const { i, v } of rows.sort((a, b) => a.i - b.i)) {
     // 「2634」要對得到「SO-2634」，所以這裡只看後面有沒有連著別的字。
     const [text] = v.match(re) ?? (/^\d{3,}$/.test(word) && new RegExp(`(?<!\\d)${word}(?!\\d)`).test(v) ? [word] : [])
@@ -1574,9 +1588,12 @@ async function phrase(db: Db, cat: Catalog, table: Table, fields: Field[], part:
   if (!fields.length || !chunks.length) return null
   const plain = plainFor(part)
   // 先一次找出含有任何一段開頭的內容，再逐段比；每一段各看一次整張表的話，資料多時會很慢。
-  const starts = [...new Set(chunks.map((c) => c.toLowerCase().replace(/[\s.\-_/]/g, '').slice(0, 3)))].filter(Boolean).map(escape).join('|')
-  if (!starts) return null
-  const { rows: [r] } = await db.query<{ i: number; c: string }>(`select i, c from (${fields.map((f, i) => `(select ${i} as i, v from (${distinctText(cat, table, f, (v) => `${plain(v)} ~ $2`)}) d limit 5000)`).join(' union all ')}) x, unnest($1::text[]) c where strpos(${plain('v')}, ${plain('c')}) > 0 order by length(c) desc, i limit 1`, [chunks, starts])
+  const heads = [...new Set(chunks.map((c) => c.toLowerCase().replace(/[\s.\-_/]/g, '').slice(0, 3)))].filter(Boolean)
+  if (!heads.length) return null
+  // 直接在原文找，字和字中間可以有不看的標點，就不必先整理每一格。
+  const simple = isSimple(part)
+  const starts = heads.map((h) => (simple ? [...h].map((c) => (/[a-z]/.test(c) ? `[${c}${c.toUpperCase()}]` : escape(c))).join('[ .\\-_/\\t\\n\\r\\f\\v\\u00a0\\u3000]*') : escape(h))).join('|')
+  const { rows: [r] } = await db.query<{ i: number; c: string }>(`select i, c from (${fields.map((f, i) => `(select ${i} as i, v from (${distinctText(cat, table, f, (v) => `${simple ? `(${v}) collate "C"` : plain(v)} ~ $2`)}) d limit 5000)`).join(' union all ')}) x, unnest($1::text[]) c where strpos(${plain('v')}, ${plain('c')}) > 0 order by length(c) desc, i limit 1`, [chunks, starts])
   return r ? { field: fields[r.i]!, text: r.c } : null
 }
 
