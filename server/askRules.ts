@@ -67,6 +67,8 @@ const GOODS = '台|件|支|組|箱|包|個'
 /** 總額：不包含「單價」這些說法。 */
 const TOTAL: Concept = { ...CONCEPTS.price, ask: /多少錢|多少元|價錢|金額|總額|營業額|業績|(?:賣|值|花|買)了?多少(?=錢|元|$|[,，。?？\s])|(?:做|收)了多少(?=錢|元|$|[,，。?？\s])|幾塊錢?|多少塊/ }
 const MONEY = /金額|費用|總額|總價|營收|業績/
+/** 每一筆是其中一部分，分組比較時要加起來的數字。 */
+const ADDS = /工時|時數|預算|費用|支出|開銷|花費|成本|里程|用量|人次/
 /** 表格的名稱本身就在說錢。 */
 const MONEY_TABLE = /費用|支出|開銷|花費|營收|業績|收入|預算/
 
@@ -1033,7 +1035,7 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
     const tallied = sums || (!!grouped && !!totals && (totals === amount || totals.concept === TOTAL)) || times.length > 0 || adjective.often || (adjective.count && !nearest(span.from, numeric.filter((x) => x !== amount && x !== price)))
     const near = nearest(span.from)
     // 「哪個專案的工時最多」：同一個專案有好幾筆，要加起來比。
-    const adds = !!which && which.f.name !== table.labelField && !!near && /工時|時數|預算|費用|成本|里程|用量|人次/.test(near.base)
+    const adds = !!which && which.f.name !== table.labelField && !!near && ADDS.test(near.base)
     const extreme = by && !tallied && adjective.concept && !adjective.count ? adjective.concept.map(kindOf).find(Boolean) : undefined
     if (extreme) {
       // 「每一類裡面最貴的賣多少」
@@ -1654,7 +1656,48 @@ export function translate(question: string, table: Table, all: Table[]) {
   return question.replace(new RegExp(words.join('|'), 'gi'), (w) => known.get(w.toLowerCase())!)
 }
 
+/** 問題裡怎麼說這個數字欄位；「實際支出」也可以只說「實際」。 */
+const sayNumber = (f: Field) => [f.name, ...(f.name.length > 3 ? [f.name.replace(/(?:支出|費用|金額|數量)$/, '')] : [])].filter((w) => w.length > 1)
+const plainNumbers = (table: Table) => table.fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.lookup && !f.rollup)
+
+/**
+ * 兩個數字一起問：「每個部門的預算和實際支出各多少」「哪個部門超出預算最多」。
+ * 先換成只問一個數字的說法，條件與分組照原本的規則讀，再把另一個數字放回來。
+ */
+async function readPair(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding | null> {
+  for (const table of tables) {
+    const numbers = plainNumbers(table)
+    const read = async (text: string, field: Field) => {
+      const found = tidy(await readSentence(db, cat, [table], text, clock), [table], text)
+      return found.table && !found.versus && found.calc?.field === field.name && ['sum', 'avg'].includes(found.calc.op) && !found.calc.times && !found.calc.per ? { ...found, calc: found.calc } : null
+    }
+    for (const a of numbers) for (const b of numbers) {
+      if (a === b) continue
+      const said = new RegExp(`(?:${sayNumber(a).map(escape).join('|')})\\s*(?:和|跟|與|及|以及|還有|、|vs\\.?)\\s*(?:${sayNumber(b).map(escape).join('|')})`, 'i').exec(question)
+      if (!said || /最/.test(question)) continue
+      const text = question.replace(said[0], a.name).replace(/(?:差|相差|差距)(?:了|是)?多少/, '各多少')
+      // 「預算和實際支出總共各多少」的「各」說的是這兩個數字，不是每一組。
+      const first = await read(text, a)
+      const found = first && !first.unsure.length ? first : await read(text.replace(/總共|一共|合計|加起來|各自?|分別/g, '').replace(/(?:是)?多少/, '總共多少'), a) ?? first
+      if (found) return { ...found, calc: { ...found.calc, also: b.name } }
+    }
+    // 「超出預算」「超支」：實際的減掉預算的。
+    const over = /(?:超出|超過|超)(?:了)?(?:原本的?)?預算|超支/.exec(question)
+    const plan = numbers.filter((f) => /預算/.test(f.name)), real = numbers.filter((f) => /實際|實支|支出|花費|費用/.test(f.name) && !/預算|預估|預計/.test(f.name))
+    if (!over || plan.length !== 1 || real.length !== 1 || /超(?:出|過)?(?:了)?預算\s*\d/.test(question)) continue
+    const most = /最[多大嚴重兇高]+/.test(question), each = /哪[些幾一]?[個家]?|每[一]?[個家]?|各/.exec(question)
+    const rest = question.replace(/[,，、]?\s*(?:超(?:出|過|支)?了?|多了?|是)?多少(?:錢|元)?\s*[?？]?\s*$/, '')
+    const again = most ? rest.replace(over[0], real[0]!.name) : each && !/哪[些幾]?[筆張項]/.test(question) ? rest.replace(/哪[些幾一]?[個家]?|各(?=[^自])/, '每個').replace(over[0], `${real[0]!.name}各多少`) : !each && /總共|一共|合計|加起來/.test(question) ? question.replace(over[0], real[0]!.name) : ''
+    const found = again && await read(again, real[0]!)
+    if (!found || (each && !/哪[些幾]?[筆張項]/.test(question) && !found.calc.by)) continue
+    return { ...found, calc: { ...found.calc, op: 'sum', minus: plan[0]!.name, ...(found.calc.by && (most || /哪/.test(question)) && { having: { op: 'gt' as const, value: '0' } }) } }
+  }
+  return null
+}
+
 export async function readQuestion(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
+  const pair = await readPair(db, cat, tables, question, clock)
+  if (pair) return pair
   const found = tidy(await readSentence(db, cat, tables, question, clock), tables, question)
   // 「從借出日到預計歸還日來看，哪一筆借最久」：目前不會比兩個日期差幾天。
   // 「預算 100 萬最多可以買幾台」「5 台 A 加 2 台 B 要多少」：目前不會這樣算，不能拿別的數字當答案。
@@ -1773,6 +1816,11 @@ function tidy(found: Understanding, tables: Table[], question: string): Understa
   const money = MONEY_TABLE.exec(table.name)?.[0]
   const amounts = table.fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.lookup && !f.rollup && MONEY.test(f.name))
   if (money && calc?.op === 'count' && !calc.share && amounts.length === 1 && question.includes(money) && !/筆|幾[張次項個件]|多少[張次項個件]|次數|件數/.test(question)) calc = { ...calc, op: 'sum', field: amounts[0]!.name }
+  // 同時問了另一個數字，但只算了一個，就要說出來。
+  if (calc && calc.op !== 'count' && calc.field && !found.versus) for (const f of plainNumbers(table)) {
+    const used = JSON.stringify([calc, filters, sorts]).includes(JSON.stringify(f.name))
+    if (!used && f.name.length > 1 && question.replaceAll(calc.field, '').includes(f.name) && !table.fields.some((x) => x !== f && x.name.includes(f.name) && question.includes(x.name))) unsure.push(f.name)
+  }
   // 「平均每張單多少」不是每一張分開算。
   if (calc?.op === 'avg' && calc.by?.link === undefined && calc.by?.field === table.labelField) calc = { ...calc, by: undefined }
   // 「有幾家客戶手上有已下單的單」：數的是客戶，不是單子。
@@ -1784,6 +1832,11 @@ function tidy(found: Understanding, tables: Table[], question: string): Understa
   const most = /(?:台數|數量|金額)(?:加起來)?最[多高]的(?:機型|型號|產品|客戶|店家)/.exec(question)
   if (most && take === 1 && !calc && sorts.length === 1 && named.length === 1 && kindOf({ field: sorts[0]!.field, op: 'gt' }) === 'number') {
     calc = { op: 'sum', field: sorts[0]!.field, by: { field: named[0]!.name }, top: { desc: true, n: 1 } }; take = null; sorts = []
+  }
+  // 「實際支出最多的部門」：同一個部門有好幾筆，也要先加起來。
+  if (take === 1 && !calc && sorts.length === 1 && ADDS.test(sorts[0]!.field) && kindOf({ field: sorts[0]!.field, op: 'gt' }) === 'number') {
+    const group = table.fields.find((f) => (f.kind === 'select' || f.kind === 'link') && !f.lookup && f.name !== table.labelField && new RegExp(`最[多高少低]的(?:是)?(?:哪[一]?[個家]?)?${escape(f.name)}`).test(question))
+    if (group) { calc = { op: 'sum', field: sorts[0]!.field, by: { field: group.name }, top: { desc: sorts[0]!.desc, n: 1 } }; take = null; sorts = [] }
   }
   // 「各有幾個型號庫存不到 10 台」問的是幾個，不是庫存加起來。
   if (calc?.op === 'sum' && calc.by && /各?有?幾(?:個|款|支)(?:型號|產品|機型|機種)|各有?幾[個款支]/.test(question) && filters.some((f) => f.field === calc!.field)) calc = { op: 'count', by: calc.by }

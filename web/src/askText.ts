@@ -46,7 +46,8 @@ export function calcText(table: Table, calc: AskCalc, tables: Table[] = []): str
   if (op === 'distinct') return `有幾種不同的${field}`
   if (days) return days === 'since' ? `${field}到今天過了幾天` : `離${field}還有幾天`
   if (per !== undefined) return `平均每 1 ${per}的${field}`
-  const what = (to !== undefined ? `從${field}到${to}的天數` : times ? `${field} × ${times.link === undefined ? '' : `${times.link}的`}${times.field}` : copies !== undefined ? `${field} × ${copies.toLocaleString()}` : field) + (calc.minus === undefined ? '' : ` − ${calc.minus}`)
+  const plain = (to !== undefined ? `從${field}到${to}的天數` : times ? `${field} × ${times.link === undefined ? '' : `${times.link}的`}${times.field}` : copies !== undefined ? `${field} × ${copies.toLocaleString()}` : field)
+  const what = calc.minus === undefined ? plain : `「${plain} − ${calc.minus}」`
   const dated = isDate(find(table, field)) && to === undefined
   if (copies !== undefined) return what
   return { sum: `${what}合計`, avg: `平均${what}`, min: `最${dated ? '早' : '小'}的${what}`, max: `最${dated ? '晚' : '大'}的${what}`, spread: `${what}最大與最小的差距` }[op]
@@ -78,7 +79,7 @@ export function readingText(table: Table, tables: Table[], plan: AskPlan): strin
   const { filters, match, calc, versus } = plan
   const all = (fs: AskFilter[], or = false) => fs.map((f) => filterText(table, tables, f)).join(or ? '，或 ' : '、')
   return [`查「${table.name}」`, filters.length ? all(filters, match === 'any') : versus ? '' : '全部', versus && `比較${versus.sides.map((s) => s.label).join('和')}`, takeText(table, plan),
-    calc && `算${calc.by ? `每個${groupText(calc.by)}的` : ''}${calcText(table, calc, tables)}${calc.having ? `，只看${havingText(calc)}的` : ''}`].filter(Boolean).join('，')
+    calc && `算${calc.by ? `每個${groupText(calc.by)}的` : ''}${calcText(table, calc, tables)}${calc.also === undefined ? '' : `和${calcText(table, { ...calc, field: calc.also }, tables)}`}${calc.having ? `，只看${havingText(calc)}的` : ''}`].filter(Boolean).join('，')
 }
 
 /** 只要符合的那幾組，例如「超過 1,000,000」。 */

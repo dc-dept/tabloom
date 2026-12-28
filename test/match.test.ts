@@ -46,6 +46,16 @@ test('讀出 LINE、信件、PDF、Markdown 與舊系統的文字', () => {
   expect(read('12/29（一）：小安、大方\n12/30（二）：小美、文文\n12/31（三）：阿國、小明')!.rows[0]).toEqual(['12/29（一）', '小安、大方'])
   // 左右兩半的名單，中間夾了一句話時照原樣，不弄丟那一句。
   expect(JSON.stringify(read('1 小安    4 大方\n一班座位\n2 小美    5 文文\n3 阿國    6 小明'))).toContain('一班座位')
+  // PDF 的空格子複製後會消失：放到像的那一欄並說出來，看不出來的不放。
+  for (const gap of [' ', '  ']) {
+    const pdf = (lines: string) => read(lines.replaceAll(' ', gap))!
+    const parts = pdf('編號 品名 數量 金額\nA-001 筆記型電腦 2 64,000\nA-002 螢幕 18,000\nA-003 滑鼠 10 3,500\nA-004 鍵盤 5 2,500')
+    expect(parts.rows[2]).toEqual(['A-002', '螢幕', '', '18,000'])
+    expect(parts.notes!.find((n) => n.text.includes('少一格'))?.cells).toEqual(['A-002 螢幕 18,000'])
+    const unclear = pdf('編號 品名 數量 單價\nA-001 筆記本 20 35\nA-002 膠水 18\nA-003 剪刀 10 30\nA-004 尺 15 25')
+    expect(unclear.rows.map((r) => r[0])).toEqual(['編號', 'A-001', 'A-003', 'A-004'])
+    expect(unclear.notes!.some((n) => n.text.includes('沒有放進來') && n.cells?.length === 1)).toBe(true)
+  }
   // 一般的文字、英文姓名不硬分。
   expect(readPasted('昨天開會，大家覺得不錯，下週再談。\n王經理說要等，我也同意，先這樣。\n細節我再補，麻煩你了，謝謝。')).toEqual({ text: true })
   expect(readPasted('Amy Wang\nKevin Lin\nJohn Doe')).toEqual({ rows: [['Amy Wang'], ['Kevin Lin'], ['John Doe']] })

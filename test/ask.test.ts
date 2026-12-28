@@ -86,6 +86,30 @@ test('表格的名稱就在說錢時，各多少和總共多少都是金額', as
   await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/費用`, undefined)
 })
 
+test('兩個數字一起問：都要回答，而且只算兩個都有填的', async () => {
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '部門費用', fields: [{ name: '項目', kind: 'text' }, { name: '月份', kind: 'date' }, { name: '部門', kind: 'select', options: ['總務部', '資訊部', '業務部'] }, { name: '預算', kind: 'number' }, { name: '實際支出', kind: 'number' }] })
+  for (const [月份, 部門, 預算, 實際支出] of [['2026-09-01', '總務部', '100', '90'], ['2026-10-01', '總務部', '100', '105'], ['2026-09-01', '資訊部', '300', '360'], ['2026-10-01', '資訊部', '300', '340'], ['2026-09-01', '業務部', '200', '210'], ['2026-10-01', '業務部', '200', '200'], ['2026-11-01', '資訊部', '300', null], ['2026-11-01', '業務部', '200', null]] as const)
+    await call(rules, 'POST', `/databases/${db}/tables/部門費用/rows`, { values: { 項目: `${月份}${部門}`, 月份, 部門, 預算, 實際支出 } })
+  for (const q of ['每個部門的預算和實際支出各多少', '各部門預算跟實際支出是多少', '每個部門的預算和實際各多少', '每個部門預算、實際支出差多少']) {
+    const a = await ask(q)
+    expect({ groups: a.groups?.map((g) => [g.label, Number(g.value), Number(g.also)]), skipped: a.skipped, unsure: a.unsure }, q).toEqual({ groups: [['總務部', 200, 195], ['資訊部', 600, 700], ['業務部', 400, 410]], skipped: 2, unsure: [] })
+  }
+  const all = await ask('預算和實際支出總共各多少')
+  expect([Number(all.value), Number(all.also), all.skipped]).toEqual([1200, 1305, 2])
+  const over = async (q: string) => { const a = await ask(q); return { groups: a.groups?.map((g) => [g.label, Number(g.value)]), unsure: a.unsure } }
+  for (const q of ['哪個部門超出預算最多', '哪個部門超出預算最多？超出多少', '超支最多的是哪個部門', '哪個部門超支最多']) expect(await over(q), q).toEqual({ groups: [['資訊部', 100]], unsure: [] })
+  // 每個部門有好幾筆，要加起來比，不是最大的那一筆。
+  for (const q of ['哪個部門實際支出最多', '實際支出最多的部門']) expect(await over(q), q).toEqual({ groups: [['資訊部', 700]], unsure: [] })
+  expect(await over('哪個月超出預算最多')).toEqual({ groups: [['2026-09', 60]], unsure: [] })
+  expect(await over('10 月哪個部門超出預算最多')).toEqual({ groups: [['資訊部', 40]], unsure: [] })
+  expect(await over('哪些部門超出預算')).toEqual({ groups: [['資訊部', 100], ['業務部', 10]], unsure: [] })
+  // 模型也能這樣查；和規則讀得一樣時不必列兩種。
+  reply = { content: JSON.stringify({ table: '部門費用', filters: [], calc: { op: 'sum', field: '預算', also: '實際支出', by: { field: '部門' } } }) }
+  const smartly = await ask('每個部門的預算和實際支出各多少', {}, smart)
+  expect(smartly).toMatchObject({ by: 'ai', skipped: 2 }); expect(smartly.other).toBeUndefined()
+  await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/部門費用`, undefined)
+})
+
 test('從問題看出要查哪張表，也可以指定', async () => {
   const a = await ask('王小明的分機')
   expect(a.table).toBe('通訊錄')

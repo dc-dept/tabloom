@@ -173,11 +173,17 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
 }
 
 /** 算出來的答案：一個數字、每一組各多少，或兩邊的比較。 */
-function Figure({ answer: { calc, value, groups, sides, unsure }, table, tables }: { answer: Answer; table: Table; tables: Table[] }) {
+function Figure({ answer: { calc, value, groups, sides, unsure, also, skipped }, table, tables }: { answer: Answer; table: Table; tables: Table[] }) {
   if (!calc) return null
   // 兩邊都只有一筆時（例如兩個型號比售價），不必說是合計。
   const what = sides && calc.field !== undefined && sides.items.every((s) => s.count <= 1) ? calc.field : calcText(table, calc, tables)
   const but = unsure.length > 0 && <p className="hint">只看得懂的條件算出來的，不一定是你要的。</p>
+  // 兩個數字並排時，一起寫出差多少。
+  const second = calc.also === undefined ? null : { ...calc, field: calc.also }
+  const gap = (a: string | null, b?: string | null) => (a === null || b == null ? '－' : valueText(table, calc, String(Number((Number(b) - Number(a)).toPrecision(12)))))
+  const partly = skipped ? <p className="hint">有 {skipped.toLocaleString()} 筆沒有同時填「{calc.field}」和「{calc.also ?? calc.minus}」，沒有算進來。</p> : null
+  const head = second && calc.op === 'sum' ? calc.field : what
+  const both = second && <><th scope="col">{calc.op === 'sum' ? calc.also : calcText(table, second, tables)}</th><th scope="col">{calc.also} − {calc.field}</th></>
   if (sides) {
     return (
       <div className="ask-figure" role="status">
@@ -189,17 +195,27 @@ function Figure({ answer: { calc, value, groups, sides, unsure }, table, tables 
     )
   }
   if (groups && calc.by) {
-    const counted = calc.op === 'count'
+    const counted = calc.op === 'count' || !!second
     return (
       <div className="ask-figure" role="status">
-        <h2>{calc.top ? `${what}${calc.top.desc ? '最多' : '最少'}的${groupText(calc.by)}` : `每個${groupText(calc.by)}的${what}`}{calc.having && `（${havingText(calc)}）：${groups.length ? `共 ${groups.length.toLocaleString()} 個` : '沒有'}`}</h2>
-        <table><thead><tr><th scope="col">{groupText(calc.by)}</th><th scope="col">{what}</th>{!counted && <th scope="col">筆數</th>}</tr></thead>
-          <tbody>{groups.map((g) => <tr key={g.label ?? ''}><th scope="row">{g.label ?? '（沒有填）'}</th><td>{valueText(table, calc, g.value)}</td>{!counted && <td>{g.count.toLocaleString()}</td>}</tr>)}</tbody></table>
+        <h2>{calc.top ? `${what}${calc.top.desc ? '最多' : '最少'}的${groupText(calc.by)}` : `每個${groupText(calc.by)}的${what}`}{second && `和${calcText(table, second, tables)}`}{calc.having && !(calc.top && groups.length) && `（${havingText(calc)}）：${groups.length ? `共 ${groups.length.toLocaleString()} 個` : '沒有'}`}</h2>
+        <table><thead><tr><th scope="col">{groupText(calc.by)}</th><th scope="col">{head}</th>{both}{!counted && <th scope="col">筆數</th>}</tr></thead>
+          <tbody>{groups.map((g) => <tr key={g.label ?? ''}><th scope="row">{g.label ?? '（沒有填）'}</th><td>{valueText(table, calc, g.value)}</td>{second && <><td>{valueText(table, second, g.also ?? null)}</td><td>{gap(g.value, g.also)}</td></>}{!counted && <td>{g.count.toLocaleString()}</td>}</tr>)}</tbody></table>
+        {partly}
         {but}
       </div>
     )
   }
-  return <div className="ask-figure" role="status"><p>{what}</p><h2 className="ask-number">{valueText(table, calc, value)}</h2>{but}</div>
+  if (second) {
+    return (
+      <div className="ask-figure" role="status">
+        <table><thead><tr><th scope="col">{what}</th>{both}</tr></thead><tbody><tr><td>{valueText(table, calc, value)}</td><td>{valueText(table, second, also ?? null)}</td><td>{gap(value, also)}</td></tr></tbody></table>
+        {partly}
+        {but}
+      </div>
+    )
+  }
+  return <div className="ask-figure" role="status"><p>{what}</p><h2 className="ask-number">{valueText(table, calc, value)}</h2>{partly}{but}</div>
 }
 
 function Found({ table, row, filters, onOpen }: { table: Table; row: Row; filters: AskFilter[]; onOpen: (table: string, id: string) => void }) {
