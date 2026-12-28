@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type Totals, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms } from '../../shared/types.ts'
+import { type Advice, type Split, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type GroupPath, type Row, type RowPage, type Table, type Totals, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, canChartTotal } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined } from './Advice.tsx'
 import { CHANGED, useApi } from './api.ts'
 import { clean } from './config.ts'
@@ -62,7 +62,7 @@ const same = (a: ViewConfig, b: ViewConfig) =>
 const samePath = (a: GroupPath, b: GroupPath) => a.length === b.length && a.every((k, i) => k === b[i])
 
 /** 訊息旁邊接著可以做的事。 */
-type Next = { text: string; href: string } | { text: string; run: () => Promise<void> }
+type Next = { text: string; href: string } | { text: string; run: () => Promise<void>; /** 還有內容沒放進去，等他決定，不會自己消失。 */ stay?: boolean; /** 哪幾格沒有貼上，原本要貼的是什麼。 */ cells?: ReadonlyMap<string, string> }
 
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
@@ -309,6 +309,28 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
     if (cells) history.apply({ update: filled }).then(() => { say(cells === 1 ? `已清除「${Object.keys(filled[0]!.values)[0]}」的內容` : `已清除 ${cells} 格`); refresh() }, fail)
   }
 
+  /** 剛才沒貼上的名稱加進名單，再填回原本的格子；還沒新增的那幾列這時才新增。 */
+  const addPasted = async (names: NewNames[], columns: { f: Field; i: number }[], cells: string[][], { ids, rows: now }: PasteResult) => {
+    const linked = columns.filter(({ f }) => names.some((n) => n.field === f.name))
+    const order = cells.map((x, k) => ({ id: ids[k] ?? null, x: linked.map(({ i }) => x[i] ?? '') }))
+    const sorted = [...order.filter((o) => o.id), ...order.filter((o) => !o.id && o.x.some((v) => v.trim()))]
+    const known = new Map(now.map((r) => [r.id, r.values]))
+    // 這段時間自己填好的不要蓋掉。
+    const result = await api.merge(table.name, {
+      fields: linked.map(({ f }) => f.name), ids: sorted.flatMap((o) => o.id ?? []), rows: sorted.map((o) => o.x), addNames: true,
+      expect: sorted.flatMap((o) => (o.id ? [Object.fromEntries(linked.map(({ f }) => [f.name, known.get(o.id)?.[f.name] ?? null]))] : [])),
+    })
+    history.record(result.undo)
+    for (const l of result.linked) recordFor(db, l.table, { remove: l.ids })
+    say(`${result.linked.map((l) => `「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`).join('，')}，剛才的格子也填好了${result.skipped ? `；有 ${result.skipped.toLocaleString()} 筆後來又改過，保留現在的內容` : ''}`)
+    if (result.rejected) setError(`還有 ${result.rejected} 格沒有貼上，例如「${result.samples[0]!.value}」。`)
+    await reload()
+    refresh()
+  }
+
+  const unplacedIn = (names: NewNames[], columns: { f: Field; i: number }[], cells: string[][], { ids, missing }: PasteResult) =>
+    new Map(missing.flatMap(({ row, field }) => (ids[row] && names.some((n) => n.field === field) ? [[`${ids[row]}\n${field}`, (cells[row]![columns.find(({ f }) => f.name === field)!.i] ?? '').trim()] as const] : [])))
+
   const paste = (r: number, c: number, cells: string[][]) => {
     const columns = fields.slice(c, c + Math.max(...cells.map((x) => x.length))).map((f, i) => ({ f, i })).filter(({ f }) => !f.readonly)
     const rows = table.can.insert ? cells : cells.slice(0, page!.rows.length - r)
@@ -319,9 +341,21 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
       history.record(result.undo)
       const added = result.undo?.remove?.length ?? 0
       say([added && `新增了 ${added} 筆`, ids.length && `修改了 ${ids.length} 筆`].filter(Boolean).join('，') || '沒有可以貼上的內容')
+      const can = result.newNames.filter((n) => n.canAdd)
+      if (can.length) {
+        const to = [...new Set(can.map((n) => `「${n.table}」`))].join('、')
+        const some = can.flatMap((n) => n.names), count = can.reduce((n, x) => n + x.count, 0)
+        const edited = result.undo?.update?.filter((u) => Object.keys(u.values).some((n) => u.values[n] !== u.expect?.[n])).length ?? 0
+        const done = [added && `新增了 ${added} 筆`, edited && `修改了 ${edited} 筆`].filter(Boolean).join('，')
+        say(`${done && `${done}。`}${to}還沒有${some.slice(0, 3).map((n) => `「${n}」`).join('、')}${count > 3 ? `等 ${count.toLocaleString()} 個` : ''}，這幾格沒有貼上`, true,
+          { text: `加進${to}並填上`, stay: true, cells: unplacedIn(can, columns, rows, result), run: () => addPasted(can, columns, rows, result) })
+      }
       const listed = result.samples.find((x) => table.fields.some((f) => f.name === x.field && f.linkTable))
-      if (listed) setError(`有 ${result.rejected} 格沒有貼上，例如「${table.fields.find((f) => f.name === listed.field)!.linkTable}」裡對不到「${listed.value}」。改用左邊的「＋ 貼上資料」，可以把新的名稱一起加進去。`)
-      else if (result.rejected) setError(`有 ${result.rejected} 格和欄位類型不符，沒有貼上，例如${result.samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
+      const others = result.rejected - result.missing.length
+      const cannot = result.newNames.find((n) => !n.canAdd)
+      if (cannot) setError(`「${cannot.table}」還沒有「${cannot.names[0]}」，所以沒有貼上。你不能只用名稱加進「${cannot.table}」，請先到那張表新增。`)
+      else if (listed) setError(`有 ${others} 格沒有貼上，例如「${table.fields.find((f) => f.name === listed.field)!.linkTable}」裡對不到「${listed.value}」，或同名的有好幾筆。`)
+      else if (others) setError(`有 ${others} 格和欄位類型不符，沒有貼上，例如${result.samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
       refresh()
     }, fail)
   }
@@ -354,7 +388,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
   }
   const { undo, redo } = history
   useEffect(() => {
-    if (!notice) return
+    if (!notice || (notice.next && 'stay' in notice.next)) return
     const timer = setTimeout(() => setNotice(null), 12_000)
     return () => clearTimeout(timer)
   }, [notice])
@@ -661,7 +695,7 @@ export function TableView({ me, onInvite, canCreate, start, db, manager, table, 
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
-              checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste}
+              checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
               onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
