@@ -78,7 +78,9 @@ export class Meta {
       ...withFilters(c, swap(c.filters)), sorts: swap(c.sorts),
       hidden: names(c.hidden),
       by: c.by === from ? to ?? undefined : c.by,
-      group: c.group === from ? to ?? undefined : c.group,
+      // 外層的欄位刪掉了，就由內層接手。
+      group: c.group !== from ? c.group : to ?? (c.subgroup !== from ? c.subgroup : undefined),
+      subgroup: c.subgroup === from ? to ?? undefined : c.group === from && to === null ? undefined : c.subgroup,
       order: c.order && names(c.order),
       widths: keys(c.widths),
       totals: keys(c.totals),

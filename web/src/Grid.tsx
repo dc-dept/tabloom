@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { parseCsv, toTsv } from '../../shared/csv.ts'
-import { splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
+import { splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, type Totals } from '../../shared/types.ts'
 import { copyText, display, KIND_ICON, KIND_LABEL, rowTitle, totalLabel, totalText } from './format.ts'
 import { Chip, Found, isComposing, OpenLink } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -12,8 +12,10 @@ interface Props {
   page: RowPage
   /** 正在搜尋的文字，找到的地方會標出來。 */
   terms: string[]
-  /** 依這個欄位分組。 */
-  group: Field | undefined
+  /** 分組的欄位，由外到內。 */
+  groupBy: Field[]
+  /** 收合或展開一組。 */
+  onToggleGroup: (path: GroupPath) => void
   arrangement: Arrangement
   onArrange: (patch: Arrangement) => void
   /** before 是 undefined 時移到最後面。 */
@@ -45,7 +47,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'date', 'd
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ table, fields, page, terms, group, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField }: Props) {
+export function Grid({ table, fields, page, terms, groupBy, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onSave, onClear, onPaste, onOpen, onDuplicate, onDelete, onAddField, onEditField }: Props) {
   const { rows } = page
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
@@ -233,14 +235,9 @@ export function Grid({ table, fields, page, terms, group, arrangement, onArrange
     })
   }
 
-  const labelOf = (key: string | null) => rows.find((r) => String(r.values[group!.name]) === key)?.labels[group!.name] ?? null
-  const groupLabel = (key: string | null) => {
-    if (!group) return null
-    if (group.kind === 'checkbox') return key === 'true' ? '已勾選' : '未勾選'
-    if (key === null) return <span className="hint">（空白）</span>
-    if (group.kind === 'select' || group.kind === 'person') return <Chip field={group} value={key} />
-    return display(group, { id: null, values: { [group.name]: key }, labels: { [group.name]: labelOf(key) } })
-  }
+  const groupText = (field: Field, key: string | null, label: string | null) =>
+    field.kind === 'checkbox' ? (key === 'true' ? '已勾選' : '未勾選') : key === null ? '（空白）'
+      : display(field, { id: null, values: { [field.name]: key }, labels: { [field.name]: label } })
   /** 合計的格子；整格都能點開選單。 */
   const totalCells = (totals: Totals | undefined, from = 0) => fields.slice(from).map((f) => {
     const total = arrangement.totals?.[f.name]
@@ -257,21 +254,47 @@ export function Grid({ table, fields, page, terms, group, arrangement, onArrange
       </td>
     )
   })
-  const groupHead = (row: Row, r: number) => {
-    // 剛新增的資料還沒有分組，留在原地。
-    if (!group || row.group === undefined || (r > 0 && rows[r - 1]!.group === row.group)) return null
-    const key = row.group
-    const found = page.groups.find((g) => g.key === key)
+  const groupHead = ({ path, label, open, count, totals }: Group) => {
+    const depth = path.length - 1
+    const field = groupBy[depth]
+    // 剛換分組方式、新的資料還沒回來。
+    if (!field) return null
+    const key = path[depth]!
+    const text = groupText(field, key, label)
+    const addable = table.can.insert && groupBy.slice(0, path.length).every((f) => !f.readonly)
+    // 外層是連結時，名稱在外層那一組。
+    const labels = Object.fromEntries(path.map((_, i) => [groupBy[i]!.name, page.groups.find((g) => g.path.length === i + 1 && g.path.every((k, j) => k === path[j]))?.label ?? null]))
     return (
-      <tr key={`group ${key}`} className="group">
-        <td className="rownum">{table.can.insert && !group.readonly && (
-          <button aria-label="在這一組新增" title="在這一組新增一筆" onClick={() => onAdd({ [group.name]: group.kind === 'checkbox' ? key === 'true' : key }, { [group.name]: labelOf(key) })}>＋</button>
+      <tr key={`group ${JSON.stringify(path)}`} className={`group ${depth ? 'inner' : ''}`}>
+        <td className="rownum">{addable && (
+          <button aria-label={`在「${text}」新增`} title="在這一組新增一筆"
+            onClick={() => onAdd(Object.fromEntries(path.map((k, i) => [groupBy[i]!.name, groupBy[i]!.kind === 'checkbox' ? k === 'true' : k])), labels)}>＋</button>
         )}</td>
-        <td><div className="group-label">{groupLabel(key)}<span className="hint">{found?.count.toLocaleString()} 筆</span></div></td>
-        {totalCells(found?.totals, 1)}
+        <td>
+          <button className="group-label" aria-expanded={open} title={open ? '收合' : '展開，看這一組的資料'} onClick={() => onToggleGroup(path)}>
+            <span className="fold" aria-hidden>{open ? '▾' : '▸'}</span>
+            {key !== null && (field.kind === 'select' || field.kind === 'person') ? <Chip field={field} value={key} /> : <span className={key === null ? 'hint' : 'ellipsis'}>{text}</span>}
+            <span className="hint">{count.toLocaleString()} 筆</span>
+          </button>
+        </td>
+        {totalCells(totals, 1)}
         <td className="add" />
       </tr>
     )
+  }
+  /** 每一組的標題後面接著它的資料；剛新增、還不知道屬於哪一組的留在最後。 */
+  const body = () => {
+    let r = 0
+    const next = () => { const row = rows[r]!; return line(row, r++) }
+    const grouped = page.groups.map((g) => {
+      const head = groupHead(g)
+      const lines = []
+      if (g.path.length === groupBy.length) while (rows[r]?.group?.every((k, i) => k === g.path[i])) lines.push(next())
+      return <Fragment key={JSON.stringify(g.path)}>{head}{lines}</Fragment>
+    })
+    const rest = []
+    while (r < rows.length) rest.push(next())
+    return <>{grouped}{rest}</>
   }
 
   const ids = rows.flatMap((r) => r.id ?? [])
@@ -285,7 +308,7 @@ export function Grid({ table, fields, page, terms, group, arrangement, onArrange
         {row && (
           <div>
             {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table.labelField, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
-            <span>{offset + r + 1}</span>
+            <span>{page.first + r + 1}</span>
             <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table.labelField, row)}」`} title="打開這筆資料">⤢</button>
           </div>
         )}
@@ -377,7 +400,7 @@ export function Grid({ table, fields, page, terms, group, arrangement, onArrange
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, r) => <Fragment key={keyOf(row) ?? r}>{groupHead(row, r)}{line(row, r)}</Fragment>)}
+          {body()}
           {canAppend && line(undefined, rows.length)}
         </tbody>
         <tfoot>

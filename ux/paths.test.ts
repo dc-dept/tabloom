@@ -136,6 +136,25 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('送出')
     await p.page.getByRole('heading', { name: '已送出' }).waitFor()
   },
+  async 各部門人數(p) {
+    await p.click(p.page.locator('.sidebar').getByText('通訊錄', { exact: true }))
+    await p.click('分組'); await p.click(p.page.locator('.field-choices').getByText('部門'))
+    await p.choose('每一組裡再依哪個欄位分組', '身分')
+    await p.click('只看每組的筆數與合計')
+    await p.page.locator('tr.group.inner').first().waitFor()
+    await expect.poll(() => p.page.locator('tbody tr:not(.group)').count()).toBe(0)
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-fold.png` })
+    await p.click('存成一個檢視'); await p.type('各部門人數'); await p.press('Enter')
+    await p.page.locator('.views').getByText('各部門人數').waitFor()
+    // 點一組就看到裡面的人，再點一次收回去；不會改到大家共用的畫面。
+    const inner = p.page.locator('tr.group.inner button[aria-expanded]').first()
+    await inner.click()
+    await p.page.getByRole('gridcell', { name: /同事/ }).first().waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-open.png` })
+    expect(await p.page.getByText('儲存檢視').count()).toBe(0)
+    await inner.click()
+    await expect.poll(() => p.page.locator('tbody tr:not(.group)').count()).toBe(0)
+  },
   async 各狀態預算(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
     await p.click('分組'); await p.click(p.page.locator('.field-choices').getByText('狀態'))

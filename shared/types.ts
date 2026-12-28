@@ -68,6 +68,10 @@ export interface ViewConfig extends Arrangement {
   form?: FormConfig
   /** 表格依這個欄位分組。 */
   group?: string
+  /** 每一組裡面再依這個欄位分組。 */
+  subgroup?: string
+  /** 每一組先收合，只看幾筆與合計。 */
+  folded?: boolean
   /** 在側欄提醒有幾筆。 */
   remind?: boolean
 }
@@ -178,8 +182,8 @@ export interface Row {
   values: Record<string, CellValue>
   /** 連結欄位要顯示的文字。 */
   labels: Record<string, string | null>
-  /** 分組時，讀取當下屬於哪一組；null 是空白的那一組。 */
-  group?: string | null
+  /** 分組時，讀取當下屬於哪一組。 */
+  group?: GroupPath
 }
 
 /** labels 是連結對象的名稱，用編號查。 */
@@ -192,9 +196,15 @@ export interface Clock { today: string; timeZone: string }
 export interface Reminder { view: string; table: string; name: string; count: number }
 
 export type Totals = Record<string, string | null>
-export interface Group { key: string | null; count: number; totals: Totals }
-/** totals 與 groups 包含所有頁，不只這一頁。 */
-export interface RowPage { rows: Row[]; total: number; totals: Totals; groups: Group[] }
+/** 從外層到內層，每一層是哪一組；null 是空白的那一組。 */
+export type GroupPath = (string | null)[]
+/** label 是連結對象的名稱。 */
+export interface Group { path: GroupPath; label: string | null; open: boolean; count: number; totals: Totals }
+/**
+ * total、totals 與每一組的數字包含所有頁，不只這一頁；groups 只有這一頁看得到的組。
+ * 收合的組在分頁時算一列，所以 items 是要分頁的列數，first 是這一頁之前有幾筆展開的資料。
+ */
+export interface RowPage { rows: Row[]; total: number; totals: Totals; groups: Group[]; items: number; first: number }
 
 export interface Backlink { table: string; field: string; total: number; rows: { id: string; label: string | null }[] }
 
