@@ -171,7 +171,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 手機找畫面(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
-    await p.click(p.page.getByRole('button', { name: /^還有 \d+ 個/ }))
+    await p.click(p.page.getByRole('button', { name: /等 \d+ 個 ▾$/ }))
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-tabs.png` })
     await p.click(p.page.locator('.more-tabs .popover').getByText('快到期的'))
     await p.page.getByText('共 3 筆').waitFor(); p.answer = '3 筆'
@@ -3285,9 +3285,12 @@ test('手機上新增表格、邀請同事與畫面標籤都放得下；電腦�
     await page.keyboard.press('Escape')
     await page.locator('.sidebar').getByText('專案', { exact: true }).click()
     // 右邊還有幾個要說出來，按了就列出來挑。
-    await page.getByRole('button', { name: /^還有 \d+ 個/ }).click()
+    await page.getByRole('button', { name: /等 \d+ 個 ▾$/ }).click()
     await page.locator('.more-tabs .popover').getByText('還沒開始的').click()
     await page.locator('.views').waitFor()
+    // 正在看的那一個不能被「還有幾個」的按鈕蓋住。
+    const edge = async (css: string) => (await page.locator(css).boundingBox())!
+    await expect.poll(async () => { const tab = await edge('.views > [aria-current]'), more = await edge('.more-tabs > button'); return Math.round(tab.x + tab.width - more.x) }).toBeLessThanOrEqual(0)
     await shot('m-views')
     await expect.poll(async () => (await page.locator('.views').boundingBox())?.height ?? 999).toBeLessThan(60)
   } finally { await page.context().close() }
