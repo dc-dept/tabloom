@@ -534,6 +534,10 @@ html, body { overscroll-behavior-x: none; }
   body:has(.bar-card) .toast { display: none; }
   /* 平常靠左，點下去也靠左，數字才不會跳到另一邊。 */
   .edit-open input.num { text-align: left; }
+  /* 兩欄排，一個畫面看得到三筆，不必一直往下捲。 */
+  .edit-rows .card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px; } .edit-rows .card > :is(strong, .edit-line:only-of-type) { grid-column: 1 / -1; }
+  .edit-rows .edit-line { grid-template-columns: fit-content(4.2em) minmax(0, 1fr); } .edit-rows .edit-cell { min-height: 34px; }
+  .tile-lists-it { justify-self: start; display: inline-block; margin: 4px 0; padding: 7px 12px; border: 1px solid var(--accent); border-radius: 7px; }
   .edit-rows header { position: sticky; top: -14px; z-index: 12; margin: -14px -14px 0; padding: 12px 14px 8px; background: var(--panel); }
  }
 /* 沒有內容時不留一條空白。 */

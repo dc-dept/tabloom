@@ -2277,6 +2277,33 @@ test('甘特圖連動時同事剛改過日期就先不改，說明後可以再�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('甘特圖連動後落在週末的，按一下改排到平日，工作天數不變，也能復原', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '工作表' })
+  for (const f of [{ name: '開始', kind: 'date' }, { name: '結束', kind: 'date' }]) await world.call('POST', '/tables/工作表/fields', f)
+  await world.call('POST', '/tables/工作表/fields', { name: '等', kind: 'links', linkTable: '工作表' })
+  const ids: string[] = []
+  for (const [n, s, e, x] of [['甲', '2026-12-28', '2026-12-30', null], ['乙', '2026-12-31', '2027-01-04', 0], ['丙', '2027-01-05', '2027-01-06', 1], ['丁', '2027-01-09', '2027-01-09', null]] as const) ids.push((await world.call('POST', '/tables/工作表/rows', { values: { 名稱: n, 開始: s, 結束: e, 等: x === null ? null : ids[x]! } }) as { id: string }).id)
+  await world.call('POST', '/tables/工作表/views', { kind: 'timeline', name: '時程', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '開始', timeline: { end: '結束', wait: '等' } } })
+  const days = async () => (await world.pool.query(`select "名稱" || ' ' || to_char("開始", 'MM-DD') || ' ' || to_char("結束", 'MM-DD') as d from "工作表" order by id`)).rows.map((r) => r.d)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('工作表', { exact: true }).click()
+    await page.getByRole('button', { name: '時程', exact: true }).click()
+    const card = page.locator('.bar-card')
+    await page.locator('.time-bar button[aria-label^="甲，"]').click(); await card.waitFor()
+    await card.getByLabel('結束').fill('2027/01/03'); await card.locator('header').click(); await card.getByRole('button', { name: '儲存' }).click()
+    await expect.poll(days).toEqual(['甲 12-28 01-03', '乙 01-04 01-08', '丙 01-09 01-10', '丁 01-09 01-09'])
+    await page.getByRole('button', { name: '改排到平日' }).click()
+    // 乙原本是四、五、一共三個平日；自己排在週六的丁不動。
+    await expect.poll(days).toEqual(['甲 12-28 01-03', '乙 01-04 01-06', '丙 01-07 01-08', '丁 01-09 01-09'])
+    await page.getByText('已把「乙、丙」改排到平日').waitFor()
+    await page.getByRole('button', { name: /復原/ }).first().click()
+    await expect.poll(days).toEqual(['甲 12-28 01-03', '乙 01-04 01-08', '丙 01-09 01-10', '丁 01-09 01-09'])
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳；往上捲就放回來', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機日曆：改期與排日期')!.before!(world.call, world.pool)
@@ -2596,7 +2623,7 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
       await page.locator('.bar-card').getByRole('button', { name: '儲存' }).click()
     }
     await change('簽約', '完成日', '2027/01/01')
-    await page.getByText(/已把「簽約」的「完成日」改成「2027\/01\/01」，要等它的「打包、搬運」也跟著往後（其中「打包 01\/02、搬運 01\/09」是週末，需要時再自己調）/).waitFor()
+    await page.getByText(/已把「簽約」的「完成日」改成「2027\/01\/01」，要等它的「打包、搬運」也往後排好了，有 2 件碰到週末/).waitFor()
     // 兩天的長條只有幾個像素寬，點到邊緣也要打開，不能變成拉長短。
     await page.locator('.time-bar').last().scrollIntoViewIfNeeded()
     const bar = (await page.locator('.time-bar').last().boundingBox())!
@@ -2702,7 +2729,7 @@ test('甘特圖：從空白拖出一條就新增；點一下改內容；標出�
     // 前面延三天，後面兩件都跟著延，一次復原。
     const grip = await mid(bar('找廠商').locator('.time-grip[data-side=end]')), one = (await bar('找廠商').boundingBox())!.width / 4
     await pull(grip, one * 3)
-    await page.getByText(/要等它的「簽約、搬家具」也跟著往後/).waitFor()
+    await page.getByText(/要等它的「簽約、搬家具」也往後排好了/).waitFor()
     await expect.poll(rows).toMatchObject({ 找廠商: '12-21 12-27 林小姐', 簽約: '12-28 12-31 林小姐', 搬家具: '01-01 01-05 林小姐' })
     await page.locator('.toast').getByRole('button', { name: '復原' }).click()
     await expect.poll(rows).toMatchObject({ 找廠商: '12-21 12-24 林小姐', 簽約: '12-25 12-28 林小姐', 搬家具: '12-29 01-02 林小姐' })
