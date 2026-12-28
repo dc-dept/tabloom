@@ -169,11 +169,21 @@ function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): 
   return 'other'
 }
 
-async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> {
+async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null): Promise<Table[]> {
   const saved = await meta.fields()
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
   const spread = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'cell' ? [{ table, name, cell: f.options }] : [])))
-  const { rows } = await db.query<ColumnRow>(COLUMNS, [schema, pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]])
+  const { rows: all } = await db.query<ColumnRow>(COLUMNS, [schema, pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]])
+  const paired = new Set(pairings.map((p) => p.via))
+  // 個人金鑰只選了寬表時，明細表只留寬表用到的欄位，而且只能查；和公用金鑰的 shareCells 相同。
+  const parts = new Map<string, Set<string>>()
+  if (only) {
+    const oids = new Map(all.map((c) => [c.table_name, c.table_oid]))
+    const chosen = (name: string) => only.has(oids.get(name) ?? '')
+    for (const { table, cell } of spread) if (chosen(table) && !chosen(cell.table)) parts.set(cell.table, new Set([...parts.get(cell.table) ?? [], cell.link, cell.by, cell.value]))
+  }
+  // 個人金鑰沒選的表格，當作沒有權限，連過去的欄位也就不會出現。
+  const rows = only ? all.filter((c) => only.has(c.table_oid) || paired.has(c.table_name) || (parts.has(c.table_name) && (c.pk || parts.get(c.table_name)!.has(c.field_name ?? '')))) : all
   const views = await meta.views()
   const managed = await meta.managed()
   const people = [...saved.values()].some((t) => [...t.values()].some((f) => f.kind === 'person')) ? await meta.people() : []
@@ -227,6 +237,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
       readonly: !(from.can_insert && from.can_delete) || !(table.can.insert || table.can.update) })
   }
   for (const { table, name, via } of pairings) if (tables.get(table)?.fields.some((f) => f.name === name && f.via)) tables.delete(via)
+  if (only) for (const via of paired) if (!only.has(rows.find((c) => c.table_name === via)?.table_oid ?? '')) tables.delete(via)
   // 「1月、2月…」這種攤開的欄位：內容是明細表裡的一筆，類型和選項都跟著明細表。
   for (const { table: name, name: field, cell } of spread) {
     const table = tables.get(name), detail = tables.get(cell.table)
@@ -236,11 +247,19 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     table.fields.push({ name: field, kind, pgType, primaryKey: false, required: false, ...(options && { options, fixedOptions }), cell,
       readonly: value.readonly || !(detail!.can.insert && detail!.can.update && detail!.can.delete) || !(table.can.insert || table.can.update) })
   }
+  for (const name of parts.keys()) {
+    const detail = tables.get(name)
+    if (!detail) continue
+    if (![...tables.values()].some((t) => t.fields.some((f) => f.cell?.table === name))) { tables.delete(name); continue }
+    detail.can = { insert: false, update: false, delete: false, alter: false }
+    detail.restorable = false
+    for (const f of detail.fields) f.readonly = true
+  }
   const looks = new Map(views.flatMap((v) => (v.kind === 'base' && v.config.looks ? [[v.table_name, v.config.looks]] : [])))
   const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name] ?? (field.cell && looks.get(field.cell.table)?.[field.cell.value]); if (look) field.look = look }
   for (const table of tables.values()) for (const field of table.fields) dress(table, field)
   // 帶出來與統計的欄位放在最後。對方的欄位不在了、沒有權限，或名稱被別的程式用掉時就不顯示。
-  const borrowed = [...tables.values()].flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
+  const borrowed = [...tables.values()].filter((t) => !parts.has(t.name)).flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
     if (table.fields.some((f) => f.name === name)) return []
     if (extra.kind === 'rollup') {
       const { total, during, ...via } = extra.options
@@ -295,8 +314,9 @@ export class Catalog {
     this.meta = meta
   }
 
-  static async load(db: Db, schema: string, meta: Meta) {
-    return new Catalog(schema, await loadTables(db, schema, meta), meta)
+  /** only 是只能用這幾張表，以編號指定。 */
+  static async load(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null = null) {
+    return new Catalog(schema, await loadTables(db, schema, meta, only), meta)
   }
 
   table(name: string): Table {

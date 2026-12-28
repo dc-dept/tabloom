@@ -85,6 +85,8 @@ token=$(api admin POST "$db/members" '{"email":"colleague@example.com","access":
 api colleague POST /invite/accept "{\"token\":\"$token\",\"password\":\"correct horse battery\"}" >/dev/null
 api colleague POST "$db/tables" '{"name":"theirs"}' >/dev/null
 api admin POST "$db/accounts" '{"name":"report","access":"view"}' > "$work/account"
+key=$(api colleague POST "$db/my-keys" '{"name":"ai","tables":["theirs"],"write":false,"create":false,"days":30}' | jq -r .token)
+key_sees() { curl -sS --max-time 60 --fail-with-body --noproxy tabloom.example.com --resolve tabloom.example.com:443:127.0.0.1 "${curl_opts[@]}" -H "Authorization: Bearer $key" https://tabloom.example.com/api/v1/tables | jq -r '[.tables[].name] | join(",")'; }
 names() { api "$1" POST "$roster/query" '{"match":"all","filters":[],"sorts":[],"search":"","limit":50,"offset":0}' | jq -r "[.rows[].values[\"name\"]] | join(\",\")"; }
 history() { api admin GET "$1/rows/$2/history" | jq -r '[.[].changes[] | "\(.field):\(.before)>\(.after)"] | join(",")'; }
 same "$(names colleague)" Ann '同事看到的名冊'
@@ -208,6 +210,7 @@ move
 api admin PUT "$db/credentials" '{"username":"tabloom_admin","password":"external"}' >/dev/null
 same "$(names admin)" Ann '搬移後的名冊'
 same "$(names colleague)" Ann '搬移後同事看到的名冊'
+same "$(key_sees)" theirs '搬移後個人金鑰看得到的表格'
 api colleague POST "$db/tables/theirs/fields" '{"name":"note","kind":"text"}' >/dev/null
 api colleague POST "$roster/changes" "{\"update\":[{\"id\":\"$person\",\"values\":{\"phone\":\"12\"}}]}" >/dev/null
 same "$(external -d roster -c "select phone from roster where id = $person")" 12 '外部資料庫的內容'

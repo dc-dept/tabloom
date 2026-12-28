@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { comparable, isComplete, OPS, opNeedsValue, PERIODS, quartersOf, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { clock } from './api.ts'
 import { fieldIcon, opLabel } from './format.ts'
-import { ValueInput } from './ValueInput.tsx'
+import { LAST, ValueInput } from './ValueInput.tsx'
 
 export const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS[field.kind][0]! })
 
@@ -48,6 +48,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
       })}
       {blank && !who && OPS[byName(last.field).kind].includes('during') && (
         <div className="ideas" role="group" aria-label="常用的時間">
+          {LAST.test(last.field) && <button type="button" onClick={() => set(filters.with(-1, { field: last.field, op: 'notDuring', value: '這個月' }))}>這個月還沒有的</button>}
           {['這個星期', '上個星期', '這個月', '上個月', '下個月', '今年', '去年', '明年'].map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p}</button>)}
         </div>
       )}

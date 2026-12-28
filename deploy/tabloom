@@ -274,6 +274,8 @@ delete from tabloom.pins p where $here and not exists (select from was w join no
 update tabloom.pins p set table_oid = (select n.oid from was w join now n using (name) where w.oid = p.table_oid) where $here;
 update tabloom.managers m set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = m.table_oid), 0) where $here;
 update tabloom.trash set table_oid = 0 where $here;
+update tabloom.key_changes c set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = c.table_oid), 0) where $here;
+update tabloom.member_keys k set tables = array(select n.oid from was w join now n using (name) where w.oid = any(k.tables)) where $here;
 update tabloom.databases set host = :'host', port = :'port', database = :'name', ssl = :'ssl' where host = 'db' and database = 'data';
 commit;
 SQL

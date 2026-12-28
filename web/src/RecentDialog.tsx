@@ -54,7 +54,7 @@ export function RecentDialog({ table, onClose, onRevert }: { table: Table; onClo
                   <label className="toggle">
                     {mine.length ? <input type="checkbox" checked={mine.every((x) => picked.has(keyOf(x)))} onChange={(x) => toggle(x.target.checked)} /> : <span className="no-check" />}
                     <span><strong>{e.name || '未命名'}</strong>的{g.map((x) => <span key={x.field} className="edit">「{x.field}」<del>{textOf(fieldOf(x), x.before, x)}</del> → {textOf(fieldOf(x), x.after, x)}{!x.latest && mine.length > 0 && <span className="later">　後來又改過</span>}</span>)}
-                      <span className="hint">{when.format(new Date(e.at))}　{e.by.split('@')[0]}{!mine.length && !e.latest && '　後來又改過'}</span></span>
+                      <span className="hint">{when.format(new Date(e.at))}　{e.by.split('@')[0]}{e.via && `　透過「${e.via}」`}{!mine.length && !e.latest && '　後來又改過'}</span></span>
                   </label>
                 </li>
               )

@@ -1,7 +1,8 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { MAX_CHANGES, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals } from '../../shared/types.ts'
+import { MAX_CHANGES, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined, UNIT_WORD } from './Advice.tsx'
-import { CHANGED, clock, useApi, saving } from './api.ts'
+import { CHANGED, clock, useApi, saving, account } from './api.ts'
+import { useAiChanged, waitingText } from './ai.ts'
 import { mergeText } from './MergeList.tsx'
 import { clean } from './config.ts'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
@@ -81,7 +82,7 @@ const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
 type Modal = { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
-export function TableView({ onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
+export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
   const api = useApi()
   const phone = usePhone()
   const cards = useCards()
@@ -122,7 +123,7 @@ export function TableView({ onFind, me, onInvite, canCreate, start, db, manager,
   useEffect(() => { document.querySelector('.views > [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [view?.id])
   const drafts = useDrafts(), resuming = useResuming()
   /** 還沒儲存、現在也沒有打開著的內容。 */
-  const waiting = drafts.filter((d) => d.db === db && !(panel && d.table === table.name && d.row === (panel.row?.id ?? null))).at(-1)
+  const unfinished = drafts.filter((d) => d.db === db && !(panel && d.table === table.name && d.row === (panel.row?.id ?? null))).at(-1)
   useEffect(() => {
     const draft = resumed(db, table.name)
     if (!draft) return
@@ -305,6 +306,16 @@ export function TableView({ onFind, me, onInvite, canCreate, start, db, manager,
 
   const fail = (e: Error) => { setError(e.message); refresh() }
   const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: Next, other?: Extract<Next, { run: unknown }>) => { setError(''); setNotice({ text, undo, next, other }) }
+  // AI 改好時，開著的表跟著更新，並說出改了什麼。
+  useAiChanged((all) => {
+    const here = all.filter((c) => c.table === table.name)
+    const [c] = here
+    if (!c) return
+    if (!queue.waiting) refresh()
+    say(here.length === 1 ? `「${c.key}」剛${c.action === 'insert' ? '新增' : '修改'}了 ${c.rows} 筆` : `「${c.key}」剛新增或修改了 ${here.reduce((n, x) => n + x.rows, 0)} 筆`,
+      here.length === 1 && c.undoable ? async () => { const { skipped } = await account.undoAiChange(db, c.id); refresh(); say(`已復原「${c.key}」剛才的${c.action === 'insert' ? '新增' : '修改'}${skipped ? `，其中 ${skipped} 筆後來又改過，所以沒有動` : ''}`, false) } : false,
+      here.some((x) => x.action === 'update') ? { text: '看改了什麼', run: async () => setModal({ type: 'recent' }) } : undefined)
+  })
   /** 改成用挑的之後，對方那張表就能算出各被提到幾次。 */
   const countIn = (to: string, link: string, money = false): Extract<Next, { run: unknown }> | undefined => {
     const target = tables.find((t) => t.name === to)
@@ -791,10 +802,10 @@ export function TableView({ onFind, me, onInvite, canCreate, start, db, manager,
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
-      {waiting && (
-        <p className="banner" role="status">{waiting.table === table.name ? '' : `「${waiting.table}」的`}{waiting.row === null ? '新增到一半的那一筆' : `「${waiting.title}」`}有還沒儲存的內容。
-          <button className="primary" onClick={() => { resume(waiting); if (waiting.table !== table.name) go(db, waiting.table) }}>繼續填</button>
-          <button className="link" onClick={() => dropDraft(waiting.db, waiting.table, waiting.row)}>不要了</button></p>
+      {unfinished && (
+        <p className="banner" role="status">{unfinished.table === table.name ? '' : `「${unfinished.table}」的`}{unfinished.row === null ? '新增到一半的那一筆' : `「${unfinished.title}」`}有還沒儲存的內容。
+          <button className="primary" onClick={() => { resume(unfinished); if (unfinished.table !== table.name) go(db, unfinished.table) }}>繼續填</button>
+          <button className="link" onClick={() => dropDraft(unfinished.db, unfinished.table, unfinished.row)}>不要了</button></p>
       )}
       {unsaved && <p className="banner error" role="alert">連不上伺服器，剛才改的還沒存好。先不要關掉這一頁，連上後會自動存。</p>}
       {clash && (
@@ -819,6 +830,7 @@ export function TableView({ onFind, me, onInvite, canCreate, start, db, manager,
       {mine.length > 0 && (
         <p className="banner" role="status">請確認你在這裡的資料還對不對，有 {mine.length} 筆。<button className="primary" onClick={() => setModal({ type: 'myRows' })}>看我的資料</button></p>
       )}
+      {waiting.map((c) => <p key={c.id} className="tip">{waitingText(c)}。<button className="link" onClick={() => onReview(c)}>看過再決定</button></p>)}
       {reported.length > 0 && <p className="tip">你回報了「{reported.join('」「')}」，等 {table.ask?.by?.split('@')[0] ?? '維護的人'} 修改。</p>}
       {table.ask && keeper && !mine.length && (
         <p className="tip">正在請每個人確認自己的資料。<button className="link" onClick={() => setModal({ type: 'askPeople' })}>看誰回覆了</button></p>

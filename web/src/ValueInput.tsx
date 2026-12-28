@@ -99,7 +99,7 @@ function NumberInput({ id, field, value, autoFocus, onChange }: { id?: string; f
 }
 
 /** 記錄上一次什麼時候做的；改的時候多半是今天剛做完。 */
-const LAST = /^(上次|上一次|最近|最後|前次)/
+export const LAST = /^(上次|上一次|最近|最後|前次)/
 
 function DateInput({ id, value, past, time = false, autoFocus, onChange }: { time?: boolean; past?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
   const shown = (v: string) => v.replaceAll('-', '/').replace('T', ' ')

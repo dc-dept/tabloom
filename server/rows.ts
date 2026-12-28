@@ -767,7 +767,7 @@ type Values = Record<string, CellValue>
 /** 要另外查對方，或會換掉編號的欄位，不能和別筆一起寫。 */
 const needsOwnTurn = (cat: Catalog, table: Table, names: string[]) => names.some((n) => {
   const f = cat.field(table, n)
-  return f.primaryKey || f.via || (f.kind === 'link' && cat.table(f.linkTable!).limit)
+  return f.primaryKey || f.via || f.cell || (f.kind === 'link' && cat.table(f.linkTable!).limit)
 })
 
 /** 不含長度的型別：轉成有長度的型別會默默截短，寫進欄位時才會說太長。 */

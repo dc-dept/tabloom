@@ -1,0 +1,315 @@
+import type pg from 'pg'
+import { createHash, randomBytes } from 'node:crypto'
+import { FREE_ROWS, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../shared/types.ts'
+import type { Catalog } from './catalog.ts'
+import { updateRows } from './changes.ts'
+import { quote, transaction, type Db } from './db.ts'
+import { UserError } from './errors.ts'
+import { nameLinks, type Entry } from './history.ts'
+import { convert } from './import.ts'
+import { getRows, insertRows, similarValues } from './rows.ts'
+import { Secrets } from './secrets.ts'
+
+// 個人金鑰：AI 助理用本人的資料庫帳號做事，能做的是本人當下的權限，再減去沒勾選的。
+// 只能查、新增、修改與建立新表。刪除、改欄位、改權限一律沒有對應的功能。
+
+const PREFIX = 'tabloom_me_'
+const newToken = () => PREFIX + randomBytes(32).toString('base64url')
+const hash = (token: string) => createHash('sha256').update(token).digest()
+export const isMemberToken = (token: string) => token.startsWith(PREFIX)
+
+/** 一小時內最多建立幾張表，免得寫錯的程式一直建。 */
+const NEW_TABLES = 5
+/** 一把金鑰最多有幾件事在等確認。 */
+const MAX_WAITING = 20
+const WAITING_DAYS = 7
+const UNDO_DAYS = 30
+
+export interface UsedKey { id: string; name: string; database: string; me: Me; tables: ReadonlySet<string>; write: boolean; create: boolean }
+
+/** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容。 */
+export interface Item { id?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
+/** 建立新表沒有內容要留。 */
+type Payload = { items: Item[] } | { undo: Change }
+interface Owner { database: string; user: string }
+
+const GONE = '找不到這把金鑰，可能已經刪除。'
+
+export class MemberKeys {
+  readonly #db: pg.Pool
+  readonly #secrets: Secrets
+  constructor(db: pg.Pool, secret: string) {
+    this.#db = db
+    this.#secrets = new Secrets(secret, 'tabloom assistant changes')
+  }
+
+  async purge() {
+    await this.#db.query(`delete from tabloom.key_changes where at < now() - make_interval(days => case when state = 'waiting' then $1::int else $2::int end)`, [WAITING_DAYS, UNDO_DAYS])
+  }
+
+  // ---- 金鑰 ----
+
+  /** names 是呼叫的人看得到的表格，編號對應名稱；看不到的不列出來。user 是 null 時列出這個資料庫每個人的。 */
+  async list(database: string, user: string | null, names: ReadonlyMap<string, string>): Promise<MemberKey[]> {
+    const { rows } = await this.#db.query<Omit<MemberKey, 'tables'> & { oids: string[] }>(
+      `select k.id::text, k.name, k.tables::text[] as oids, k.can_write as write, k.can_create as create, to_json(k.used_at) #>> '{}' as "usedAt", to_json(k.expires_at) #>> '{}' as "expiresAt", u.email as who
+         from tabloom.member_keys k join tabloom.users u on u.id = k.user_id
+        where k.database_id = $1 and ($2::bigint is null or k.user_id = $2) order by k.id`, [database, user])
+    return rows.map(({ oids, who, ...k }) => ({ ...k, tables: oids.flatMap((o) => names.get(o) ?? []), ...(user === null && { who }) }))
+  }
+
+  /** 金鑰只在建立或更換時出現一次。 */
+  async add({ database, user }: Owner, { name, write, create }: KeySettings, oids: string[], days: number): Promise<{ token: string }> {
+    checkSettings(name, oids, create)
+    if (!KEY_DAYS.includes(days)) throw new UserError('請選擇可以用多久。')
+    const token = newToken()
+    await this.#db.query(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, can_write, can_create, expires_at)
+      values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8))`, [database, user, name.trim(), hash(token), oids, write, create, days])
+    return { token }
+  }
+
+  async change({ database, user }: Owner, id: string, { name, write, create }: KeySettings, oids: string[]) {
+    checkSettings(name, oids, create)
+    const { rowCount } = await this.#db.query('update tabloom.member_keys set name = $4, tables = $5, can_write = $6, can_create = $7 where id = $1 and database_id = $2 and user_id = $3',
+      [id, database, user, name.trim(), oids, write, create])
+    if (!rowCount) throw new UserError(GONE, 404)
+    // 收回修改的權限時，還沒確認的也不再等。
+    if (!write) await this.#db.query(`delete from tabloom.key_changes where key_id = $1 and state = 'waiting'`, [id])
+  }
+
+  /** 換一把新的，舊的馬上失效。 */
+  async renew({ database, user }: Owner, id: string, days: number): Promise<{ token: string }> {
+    if (!KEY_DAYS.includes(days)) throw new UserError('請選擇可以用多久。')
+    const token = newToken()
+    const { rowCount } = await this.#db.query('update tabloom.member_keys set token_hash = $4, expires_at = now() + make_interval(days => $5) where id = $1 and database_id = $2 and user_id = $3',
+      [id, database, user, hash(token), days])
+    if (!rowCount) throw new UserError(GONE, 404)
+    return { token }
+  }
+
+  /** user 是 null 時由管理者停用別人的。 */
+  async remove(database: string, user: string | null, id: string) {
+    const { rowCount } = await this.#db.query(
+      `with gone as (delete from tabloom.member_keys where id = $1 and database_id = $2 and ($3::bigint is null or user_id = $3) returning id),
+            waiting as (delete from tabloom.key_changes where key_id in (select id from gone) and state = 'waiting')
+       select from gone`, [id, database, user])
+    if (!rowCount) throw new UserError(GONE, 404)
+  }
+
+  /** 每次都重新讀取：停用、到期、改勾選或離開資料庫，下一次就生效。認不得時是 null。 */
+  async use(token: string): Promise<UsedKey | null> {
+    const { rows: [k] } = await this.#db.query<Omit<UsedKey, 'tables' | 'me'> & Me & { user: string; oids: string[]; stale: boolean }>(
+      `select k.id::text, k.name, k.database_id::text as database, k.tables::text[] as oids, k.can_write as write, k.can_create as create, u.id::text as user, u.email,
+              coalesce(k.used_at < now() - interval '1 minute', true) as stale
+         from tabloom.member_keys k join tabloom.users u on u.id = k.user_id
+        where k.token_hash = $1 and u.active and k.expires_at > now()`, [hash(token)])
+    if (!k) return null
+    if (k.stale) await this.#db.query('update tabloom.member_keys set used_at = now() where id = $1', [k.id])
+    // 就算本人是系統管理員，金鑰也不是。
+    return { id: k.id, name: k.name, database: k.database, me: { id: k.user, email: k.email, admin: false }, tables: new Set(k.oids), write: k.write, create: k.create }
+  }
+
+  // ---- 修改 ----
+
+  /**
+   * 先占好這次的筆數，再去寫入：同一個人的要求在這裡排隊，所以拆成很多小批、同時送或多開幾把金鑰，都不會超過上限。
+   * 超過時整批改成等本人確認。
+   */
+  async reserve(key: UsedKey, table: string, action: 'insert' | 'update', items: Item[]): Promise<{ id: string; state: 'waiting' | 'done' }> {
+    return transaction(this.#db, async (tx) => {
+      await this.#lock(tx, key, 'can_write')
+      const { rows: [n] } = await tx.query<{ rows: string; waiting: string }>(
+        `select coalesce(sum(rows) filter (where not confirmed and action <> 'create' and state in ('done', 'undone') and at > now() - interval '1 hour'), 0)::text as rows,
+                count(*) filter (where state = 'waiting')::text as waiting from tabloom.key_changes where database_id = $1 and user_id = $2`, [key.database, key.me.id])
+      const state = Number(n!.rows) + items.length > FREE_ROWS ? 'waiting' : 'done'
+      if (state === 'waiting' && Number(n!.waiting) >= MAX_WAITING) throw new UserError(`已經有 ${MAX_WAITING} 件修改在等本人確認，請先請他到 tabloom 處理。`, 409)
+      const payload = state === 'waiting' ? this.#seal({ items }, { database: key.database, user: key.me.id }) : null
+      const { rows: [r] } = await tx.query<{ id: string }>(
+        `insert into tabloom.key_changes (database_id, user_id, key_id, key_name, table_oid, action, rows, state, payload) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id::text`,
+        [key.database, key.me.id, key.id, key.name, table, action, items.length, state, payload])
+      return { id: r!.id, state }
+    })
+  }
+
+  /** 占一張新表的名額。建好後用 created 補上編號，失敗時用 forget 還回去。 */
+  async reserveTable(key: UsedKey): Promise<string> {
+    return transaction(this.#db, async (tx) => {
+      await this.#lock(tx, key, 'can_create')
+      const { rows: [n] } = await tx.query<{ n: number }>(`select count(*)::int as n from tabloom.key_changes where database_id = $1 and user_id = $2 and action = 'create' and at > now() - interval '1 hour'`, [key.database, key.me.id])
+      if (n!.n >= NEW_TABLES) throw new UserError(`一小時內最多建立 ${NEW_TABLES} 張新表，請稍後再試，或請本人在 tabloom 建立。`, 429)
+      const { rows: [r] } = await tx.query<{ id: string }>(
+        `insert into tabloom.key_changes (database_id, user_id, key_id, key_name, table_oid, action, rows, state) values ($1, $2, $3, $4, 0, 'create', 0, 'done') returning id::text`, [key.database, key.me.id, key.id, key.name])
+      return r!.id
+    })
+  }
+
+  async #lock(tx: Db, key: UsedKey, needs: 'can_write' | 'can_create') {
+    await tx.query('select from tabloom.members where database_id = $1 and user_id = $2 for no key update', [key.database, key.me.id])
+    const { rowCount } = await tx.query(`select from tabloom.member_keys where id = $1 and ${needs} for update`, [key.id])
+    if (!rowCount) throw new UserError('這把金鑰已經停用，或不能再做這件事。', 403)
+  }
+
+  /** 新表建好後，這把金鑰也看得到它。 */
+  async created(key: UsedKey, change: string, table: string) {
+    await this.#db.query('update tabloom.key_changes set table_oid = $2 where id = $1', [change, table])
+    await this.#db.query('update tabloom.member_keys set tables = array_append(tables, $2::bigint) where id = $1', [key.id, table])
+  }
+
+  async forget(id: string) {
+    await this.#db.query('delete from tabloom.key_changes where id = $1', [id])
+  }
+
+  async saveUndo(id: string, owner: Owner, undo: Change) {
+    await this.#db.query('update tabloom.key_changes set payload = $2 where id = $1', [id, this.#seal({ undo }, owner)])
+  }
+
+  #seal(payload: Payload, { database, user }: Owner) {
+    return this.#secrets.encrypt(JSON.stringify(payload), `${database}/${user}`)
+  }
+
+  /** 等確認的全部列出來，其他的列最近 50 件。 */
+  async changes({ database, user }: Owner, names: ReadonlyMap<string, string>, id: string | null = null): Promise<(KeyChange & { payload: Payload | null; confirmed: boolean })[]> {
+    const { rows } = await this.#db.query<Omit<KeyChange, 'table' | 'undoable'> & { oid: string; payload: Buffer | null; confirmed: boolean }>(
+      `select id::text, key_name as key, table_oid::text as oid, action, rows, state, confirmed, to_json(at) #>> '{}' as at, payload from tabloom.key_changes
+        where database_id = $1 and user_id = $2 and ($3::bigint is null or id = $3) order by state = 'waiting' desc, case when state = 'waiting' then id end, id desc limit 50`, [database, user, id])
+    return rows.map(({ oid, payload, ...c }) => {
+      const open = payload && id !== null ? JSON.parse(this.#secrets.decrypt(payload, `${database}/${user}`)) as Payload : null
+      return { ...c, table: names.get(oid) ?? null, undoable: c.state === 'done' && payload !== null, payload: open }
+    })
+  }
+
+  /** 有沒有還能用的金鑰、有沒有等確認的，以及 AI 直接做完的最後一件；還沒寫完的不算。 */
+  async pulse({ database, user }: Owner) {
+    const { rows: [r] } = await this.#db.query<{ active: boolean; waiting: boolean; latest: string }>(
+      `select exists (select from tabloom.member_keys where database_id = $1 and user_id = $2 and expires_at > now()) as active, coalesce(bool_or(state = 'waiting'), false) as waiting,
+              coalesce(max(id) filter (where state = 'done' and not confirmed and (payload is not null or (action = 'create' and table_oid <> 0))), 0)::text as latest
+         from tabloom.key_changes where database_id = $1 and user_id = $2`, [database, user])
+    return r!
+  }
+
+  async one(owner: Owner, id: string, names: ReadonlyMap<string, string>) {
+    const [change] = await this.changes(owner, names, id)
+    if (!change) throw new UserError('找不到這次的修改，可能已經過期。', 404)
+    return change
+  }
+
+  /** 只有還在原本狀態時才會換，按兩下或開兩個視窗都只會做一次。 */
+  async move({ database, user }: Owner, id: string, from: KeyChange['state'], to: KeyChange['state']) {
+    const { rowCount } = await this.#db.query(
+      `update tabloom.key_changes set state = $5, confirmed = confirmed or $4 = 'waiting', payload = case when $5 in ('refused', 'undone') then null else payload end
+        where id = $3 and database_id = $1 and user_id = $2 and state = $4`, [database, user, id, from, to])
+    if (!rowCount) throw new UserError('這次的修改已經處理過了。', 409)
+  }
+
+  /** 沒有做成時放回原本的狀態與內容。 */
+  async putBack(owner: Owner, id: string, state: 'waiting' | 'done', payload: Payload) {
+    await this.#db.query(`update tabloom.key_changes set state = $2, confirmed = confirmed and $2 = 'done', payload = $3 where id = $1`, [id, state, this.#seal(payload, owner)])
+  }
+}
+
+function checkSettings(name: string, oids: string[], create: boolean) {
+  if (!name.trim()) throw new UserError('請輸入給哪個 AI 用，例如「我的助理」。')
+  if (!oids.length && !create) throw new UserError('請至少選一張表格。')
+}
+
+/** 編號對應名稱。 */
+export async function tableNames(db: Db, cat: Catalog): Promise<Map<string, string>> {
+  const { rows } = await db.query<{ oid: string; name: string }>(
+    `select c.oid::text as oid, c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relname = any($2)`, [cat.schema, cat.tables.map((t) => t.name)])
+  return new Map(rows.map((r) => [r.oid, r.name]))
+}
+
+export interface RowInput { id?: string; values: { field: string; value: string | number | boolean | null }[] }
+
+/** 把 AI 寫的文字轉成欄位的內容；cat 只有這把金鑰看得到的。有一格不對就整批退回，並說出是哪一格。 */
+export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[]): Promise<Item[]> {
+  if (!table.can[action]) throw new UserError(`本人不能${action === 'insert' ? '新增' : '修改'}「${table.name}」的資料，所以金鑰也不能。`, 403)
+  const items: Item[] = rows.map(({ id }) => ({ ...(id !== undefined && { id }), values: {} }))
+  if (action === 'update' && new Set(rows.map((r) => r.id)).size !== rows.length) throw new UserError('同一筆資料只能出現一次，請把要改的欄位寫在一起。')
+  const cells = new Map<Field, { row: number; text: string }[]>()
+  for (const [row, { values }] of rows.entries()) {
+    if (new Set(values.map((v) => v.field)).size !== values.length) throw new UserError(`第 ${row + 1} 筆有欄位寫了兩次。`)
+    for (const { field, value } of values) {
+      const f = cat.field(table, field)
+      if (f.readonly) throw new UserError(`「${field}」是自動產生的，不能填。`)
+      if (!cells.has(f)) cells.set(f, [])
+      cells.get(f)!.push({ row, text: value === null ? '' : String(value) })
+    }
+  }
+  for (const [f, list] of cells) {
+    for (const { row, text } of list) {
+      // 不知道對方在哪個時區，沒寫清楚時存進去的時間會差好幾個小時。
+      if (f.kind === 'datetime' && text.trim() && !/(Z|[+-]\d\d:?\d\d)$/i.test(text.trim())) throw new UserError(`第 ${row + 1} 筆的「${f.name}」要寫出時區，例如 2026-12-28T15:00:00+08:00。`)
+    }
+    for (const [i, v] of (await convert(tx, cat, f, list.map((c) => c.text))).entries()) {
+      const { row, text } = list[i]!
+      if (v === undefined) throw new UserError(`第 ${row + 1} 筆的「${f.name}」不能填「${text.slice(0, 40)}」。${await whatFits(tx, cat, f, text)}`)
+      items[row]!.values[f.name] = f.kind === 'checkbox' ? v === 'true' : v
+    }
+  }
+  if (action === 'insert') {
+    const empty = items.findIndex((i) => Object.values(i.values).every((v) => v === null || v === false))
+    if (empty >= 0) throw new UserError(`第 ${empty + 1} 筆沒有內容。`)
+    return items
+  }
+  const found = new Map((await getRows(tx, cat, table, items.map((i) => i.id!))).map((r) => [r.id, r]))
+  const missing = items.find((i) => !found.has(i.id!))
+  // 看不到的和不存在的說法相同。
+  if (missing) throw new UserError(`「${table.name}」裡沒有 id 是「${missing.id}」的資料，請先用 query_table 查出 id。`, 404)
+  return items.flatMap((i) => {
+    const now = found.get(i.id!)!.values
+    const names = Object.keys(i.values).filter((n) => i.values[n] !== (now[n] ?? null))
+    const pick = (from: Record<string, CellValue>) => Object.fromEntries(names.map((n) => [n, from[n] ?? null]))
+    return names.length ? [{ id: i.id!, values: pick(i.values), expect: pick(now) }] : []
+  })
+}
+
+async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
+  if (f.kind === 'select' || f.kind === 'multi') return `可以填：${f.options!.join('、')}${f.kind === 'multi' ? '；好幾項用頓號隔開' : ''}。`
+  if (f.kind === 'number') return '請填數字。'
+  if (f.kind === 'date') return '請寫成 YYYY-MM-DD。'
+  if (f.kind === 'person') return '請填成員的 email。'
+  if (f.linkTable) {
+    const to = cat.table(f.linkTable)
+    const similar = to.labelField ? await similarValues(db, cat, to, to.labelField, text) : []
+    return `「${to.name}」裡沒有這個名稱，或有好幾筆同名${similar.length ? `。相近的有：${similar.join('、')}` : ''}。`
+  }
+  return ''
+}
+
+/** 真正寫入，用本人的權限。回傳寫好的資料與怎麼復原。 */
+export async function writeItems(tx: pg.PoolClient, cat: Catalog, table: Table, items: Item[], log: Entry[]) {
+  const updated = await updateRows(tx, cat, table, items.filter((i) => i.id !== undefined).map((i) => ({ id: i.id!, values: i.values, expect: i.expect })), log)
+  const added = await getRows(tx, cat, table, await insertRows(tx, cat, table, items.flatMap((i) => (i.id === undefined ? [i.values] : []))))
+  log.push(...added.map((r) => ({ id: r.id!, action: 'insert' as const })))
+  const undo: Change = { update: updated.undo, remove: added.map((r) => r.id!) }
+  return { rows: [...updated.rows, ...added], undo, skipped: updated.skipped }
+}
+
+/** 要新增的哪幾筆，表裡已經有內容一樣的；AI 沒收到結果時常會再送一次。 */
+export async function repeated(db: Db, cat: Catalog, table: Table, items: Item[]): Promise<ReadonlySet<Item>> {
+  const label = table.labelField, pk = table.primaryKey
+  const added = items.filter((i) => i.id === undefined && label && i.values[label])
+  if (!label || !pk || !added.length) return new Set()
+  const { rows } = await db.query<{ id: string }>(`select ${quote(pk)}::text as id from ${cat.ref(table)} where ${quote(label)}::text = any($1) limit 2000`, [added.map((i) => i.values[label])])
+  const found = new Map<CellValue, Row[]>()
+  for (const r of await getRows(db, cat, table, rows.map((r) => r.id))) found.set(r.values[label]!, [...found.get(r.values[label]!) ?? [], r])
+  return new Set(added.filter((i) => found.get(i.values[label]!)?.some((r) => Object.entries(i.values).every(([n, v]) => (r.values[n] ?? null) === (v ?? null)))))
+}
+
+/** 給本人看的內容：每一筆會變成什麼樣子。改之前的內容現查，所以他後來看不到的不會出現。 */
+export async function preview(db: Db, cat: Catalog, table: Table, items: Item[], change: KeyChange): Promise<KeyPreview> {
+  const now = new Map((await getRows(db, cat, table, items.flatMap((i) => i.id ?? []))).map((r) => [r.id, r]))
+  const seen = (name: string) => table.fields.some((f) => f.name === name)
+  const twins = await repeated(db, cat, table, items)
+  const rows = items.map((item) => {
+    const { id, values, expect } = item
+    const row = id === undefined ? undefined : now.get(id)
+    const label = row && table.labelField ? row.labels[table.labelField] ?? row.values[table.labelField] : null
+    const edits: FieldEdit[] = Object.keys(values).filter(seen).map((field) => ({ field, before: row?.values[field] ?? null, after: values[field] ?? null, labels: {} }))
+    return { name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) && { repeat: true }), edits }
+  })
+  await nameLinks(db, cat, table, rows.flatMap((r) => r.edits))
+  const used = new Set(rows.flatMap((r) => r.edits.map((e) => e.field)))
+  return { change, fields: table.fields.map((f) => f.name).filter((n) => used.has(n)), rows }
+}
