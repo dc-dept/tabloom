@@ -250,7 +250,8 @@ export interface AppConnection { name: string; host: string; port: number; datab
 
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
-export interface Members { members: Member[]; canCreateAccounts: boolean }
+/** superuser 是管理者的連線用了超級使用者帳號。 */
+export interface Members { members: Member[]; canCreateAccounts: boolean; superuser: boolean }
 /** unshared 是目前的帳號沒有資格分享的表格。 */
 export interface Shared { token: string | null; unshared: string[] }
 

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { canArrange, MAX_CHANGES } from '../shared/types.ts'
+import { canArrange, MAX_CHANGES, ruleFields } from '../shared/types.ts'
 import type { Access, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, User, ViewConfig, ViewKind } from '../shared/types.ts'
 import { Auth } from './auth.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
@@ -23,7 +23,7 @@ import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
 import { ensureSettings } from './settings.ts'
-import { Trash } from './trash.ts'
+import { Trash, tableOid } from './trash.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
 const name = { type: 'string', maxLength: 200 } as const
@@ -311,8 +311,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const load = async (req: DbRequest) => {
     const { db } = req.params as DatabaseParams
-    const { pool: target, schema } = await databases.connect(db, req.me!.id)
-    return { target, cat: await Catalog.load(target, schema, new Meta(pool, db, req.me!.id)) }
+    const { pool: target, schema, access } = await databases.connect(db, req.me!.id)
+    return { target, access, cat: await Catalog.load(target, schema, new Meta(pool, db, req.me!.id)) }
   }
 
   /**
@@ -324,6 +324,40 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { pool: target, schema } = await databases.connect(db, req.me!.id)
     return transaction(pool, (settings) => transaction(target, async (tx) =>
       run(tx, await Catalog.load(tx, schema, new Meta(settings, db, req.me!.id)))))
+  }
+
+  /**
+   * 調整表格的結構。能建立新表的同事在資料庫裡沒有這個權限，由 tabloom 確認後用管理者的帳號代為執行。
+   * check 用他自己看得到的結構檢查要求裡提到的表格與欄位，免得碰到或透露看不到的內容。
+   */
+  const alter = async <T>(req: DbRequest, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
+    const { db } = req.params as DatabaseParams
+    const manager = await databases.asManager(db, req.me!.id)
+    if (!manager) return change(req, run)
+    check((await load(req)).cat)
+    return transaction(pool, (settings) => transaction(manager.pool, async (tx) =>
+      run(tx, await Catalog.load(tx, manager.schema, new Meta(settings, db, manager.user)))))
+  }
+
+  /** 只能調整自己負責的表格。 */
+  const own = (req: { params: unknown }, mine: Catalog) => {
+    const { table: name, field } = req.params as TableParams & { field?: string }
+    const table = mine.table(name)
+    if (!table.can.alter) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
+    if (field !== undefined) mine.field(table, field)
+    return table
+  }
+
+  /** 建立表格，並記下由誰負責調整。 */
+  const create = async <T>(req: DbRequest, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<{ result: T; name: string }>) => {
+    const { db } = req.params as DatabaseParams
+    const { access } = await databases.connect(db, req.me!.id)
+    if (access === 'view' || access === 'edit') throw new UserError('你不能建立新表，請管理者建立或開放。', 403)
+    return alter(req, check, async (tx, cat) => {
+      const { result, name } = await run(tx, cat)
+      if (access === 'create') await cat.meta.addManager(name, await tableOid(tx, cat, name), req.me!.id)
+      return result
+    })
   }
 
   /** 只動資料、不動結構：不需要占用設定資料庫的交易。 */
@@ -378,34 +412,43 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
 
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
-    const { target, cat } = await load(req)
+    const { target, cat, access } = await load(req)
+    if (access) return { tables: cat.tables, canCreateTables: access === 'create' }
     const { rows: [r] } = await target.query<{ ok: boolean }>(`select has_schema_privilege($1, 'create') as ok`, [cat.schema])
     return { tables: cat.tables, canCreateTables: r!.ok }
   })
 
   app.post<Params & { Body: { name: string; fields?: schemaOps.NewField[] } }>('/api/databases/:db/tables',
     { schema: { body: object({ name, fields: list(newField) }, ['name']) } },
-    (req) => change(req, async (tx, cat) => {
+    (req) => create(req, (mine) => { for (const f of req.body.fields ?? []) if (f.linkTable !== undefined) mine.table(f.linkTable) }, async (tx, cat) => {
       const { fields } = req.body
       const created = await schemaOps.createTable(tx, cat, req.body.name, !fields?.length)
       for (const field of fields ?? []) {
         const now = await Catalog.load(tx, cat.schema, cat.meta)
         await schemaOps.addField(tx, now, now.table(created), field)
       }
-      return { name: created }
+      return { result: { name: created }, name: created }
     }))
 
   app.patch<{ Params: TableParams; Body: { name: string } }>('/api/databases/:db/tables/:table', { schema: { body: object({ name }, ['name']) } },
-    (req) => change(req, async (tx, cat) => ({ name: await schemaOps.renameTable(tx, cat, cat.table(req.params.table), req.body.name) })))
+    (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => ({ name: await schemaOps.renameTable(tx, cat, cat.table(req.params.table), req.body.name) })))
 
   app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table',
-    (req) => change(req, async (tx, cat) => { await schemaOps.dropTable(tx, cat, cat.table(req.params.table)); return {} }))
+    async (req) => {
+      let mine: Catalog | undefined
+      return alter(req, (c) => { mine = c; own(req, c) }, async (tx, cat) => {
+        const unseen = mine && cat.incomingLinks(req.params.table).some((l) => !mine!.tables.some((t) => t.name === l.table.name))
+        if (unseen) throw new UserError('還有你看不到的表格連到這張表，請管理者處理。', 409)
+        await schemaOps.dropTable(tx, cat, cat.table(req.params.table))
+        return {}
+      })
+    })
 
   // ---- 欄位 ----
 
   app.post<{ Params: TableParams; Body: schemaOps.NewField }>('/api/databases/:db/tables/:table/fields',
     { schema: { body: newField } },
-    (req) => change(req, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
+    (req) => alter(req, (mine) => { own(req, mine); if (req.body.linkTable !== undefined) mine.table(req.body.linkTable) }, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
 
   const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name }, ['op']), 10), minItems: 1 } }, ['first', 'steps'])
   app.post<{ Params: TableParams; Body: Formula }>('/api/databases/:db/tables/:table/formulas/preview', { schema: { body: formula } }, async (req) => {
@@ -416,7 +459,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // was 是要修改的欄位；沒有就新增。
   app.put<{ Params: TableParams; Body: { name: string; was?: string; formula: Formula } }>('/api/databases/:db/tables/:table/formulas',
     { schema: { body: object({ name, was: name, formula }, ['name', 'formula']) } },
-    (req) => change(req, async (tx, cat) => {
+    (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => {
       const table = cat.table(req.params.table)
       const { was } = req.body
       return { name: await saveFormula(tx, cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.formula) }
@@ -432,13 +475,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.patch<{ Params: FieldParams; Body: schemaOps.FieldChange }>('/api/databases/:db/tables/:table/fields/:field',
     { schema: { body: object({ name, kind, options: list(object({ name, was: name }, ['name']), 200), acceptLoss: { type: 'integer', minimum: 0 } }) } },
-    (req) => change(req, async (tx, cat) => {
+    (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => {
       const table = cat.table(req.params.table)
       return { name: await schemaOps.changeField(tx, cat, table, cat.field(table, req.params.field), req.body) }
     }))
 
   app.put<{ Params: FieldParams; Body: { fields: string[] } }>('/api/databases/:db/tables/:table/fields/:field/lookups', { schema: { body: object({ fields: list(name, 50) }, ['fields']) } },
-    (req) => change(req, async (_tx, cat) => {
+    (req) => alter(req, (mine) => {
+      const { linkTable } = mine.field(own(req, mine), req.params.field)
+      for (const f of req.body.fields) mine.field(mine.table(linkTable ?? ''), f)
+    }, async (_tx, cat) => {
       const table = cat.table(req.params.table)
       await schemaOps.setLookups(cat, table, cat.field(table, req.params.field), req.body.fields)
       return {}
@@ -447,14 +493,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const rollup = object({ table: name, link: name, total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']) }, ['table', 'link'])
   app.put<{ Params: TableParams; Body: { name: string; was?: string; rollup: Rollup } }>('/api/databases/:db/tables/:table/rollups',
     { schema: { body: object({ name, was: name, rollup }, ['name', 'rollup']) } },
-    (req) => change(req, async (_tx, cat) => {
+    (req) => alter(req, (mine) => {
+      const { table: from, link, total } = req.body.rollup
+      own(req, mine)
+      for (const f of [link, ...(total ? [total.field] : [])]) mine.field(mine.table(from), f)
+    }, async (_tx, cat) => {
       const table = cat.table(req.params.table)
       const { was } = req.body
       return { name: await schemaOps.saveRollup(cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.rollup) }
     }))
 
   app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field',
-    (req) => change(req, async (tx, cat) => {
+    (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => {
       const table = cat.table(req.params.table)
       await schemaOps.dropField(tx, cat, table, cat.field(table, req.params.field))
       return {}
@@ -469,10 +519,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   app.post<{ Params: TableParams; Body: NewRule }>('/api/databases/:db/tables/:table/rules', { schema: { body: newRule } },
-    (req) => write(req, async (tx, cat) => { await createRule(tx, cat, cat.table(req.params.table), req.body); return {} }))
+    (req) => alter(req, (mine) => { const table = own(req, mine); for (const f of ruleFields(req.body)) mine.field(table, f) }, async (tx, cat) => { await createRule(tx, cat, cat.table(req.params.table), req.body); return {} }))
 
   app.delete<{ Params: TableParams & { rule: string } }>('/api/databases/:db/tables/:table/rules/:rule',
-    (req) => write(req, async (tx, cat) => { await dropRule(tx, cat, cat.table(req.params.table), req.params.rule); return {} }))
+    (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => { await dropRule(tx, cat, cat.table(req.params.table), req.params.rule); return {} }))
 
   /** 違反規則時，說出是哪條規則、和哪一筆衝突。查不出來就用一般的說明。 */
   const violation = async (req: FastifyRequest, error: Error) => {
@@ -620,9 +670,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
     { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200) }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
-    (req) => dryRun(req, (done) => change(req, async (tx, cat) => {
+    (req) => dryRun(req, (done) => create(req, () => {}, async (tx, cat) => {
       await useTimeZone(tx, req.body.timeZone)
-      return done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta)))
+      const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta)))
+      return { result, name: result.table }
     })))
 
   app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/history', async (req) => {

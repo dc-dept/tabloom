@@ -1,9 +1,11 @@
 import type pg from 'pg'
 import type { Access, AppAccount, AppConnection, Database, Member, MemberLimit, Members, SslMode } from '../shared/types.ts'
-import { createPool, type Db } from './db.ts'
+import { createPool, quote, transaction } from './db.ts'
 import { explainConnectError, UserError } from './errors.ts'
-import { hiddenTables, limitedTables, type Managed } from './limits.ts'
-import { canCreateRoles, changeAccess, changePassword, createRole, dropRole, useSchema } from './roles.ts'
+import { applyLimit, hiddenTables, limitedTables, type Managed } from './limits.ts'
+import { Catalog } from './catalog.ts'
+import { Meta } from './meta.ts'
+import { changeAccess, changePassword, createRole, dropRole, grant, myRole, takeOver, useSchema } from './roles.ts'
 import { Secrets } from './secrets.ts'
 
 export interface Target { host: string; port: number; database: string; schema: string; ssl: SslMode }
@@ -20,14 +22,16 @@ const publicFields = ({ password_encrypted: _, ...d }: MemberRow): Database => d
 
 /** 使用者的資料庫連線：誰能用哪個資料庫、用什麼帳號連。 */
 export class Databases {
-  readonly #db: Db
+  readonly #db: pg.Pool
   readonly #secrets: Secrets
   readonly #allowedHosts: string[] | null
   // 每位成員各自一組連線，權限才會是自己的。
   readonly #pools = new Map<string, { pool: pg.Pool; usedAt: number }>()
+  /** 每個資料庫在啟動後第一次使用時檢查一次。 */
+  readonly #checked = new Map<string, Promise<void>>()
   readonly #sweeper: NodeJS.Timeout
 
-  constructor(db: Db, secret: string, allowedHosts: string[] | null) {
+  constructor(db: pg.Pool, secret: string, allowedHosts: string[] | null) {
     this.#db = db
     this.#secrets = new Secrets(secret, 'tabloom database passwords')
     this.#allowedHosts = allowedHosts
@@ -94,18 +98,71 @@ export class Databases {
     await this.#owned(id, userId)
   }
 
-  async connect(id: string, userId: string): Promise<{ pool: pg.Pool; schema: string }> {
+  async connect(id: string, userId: string): Promise<{ pool: pg.Pool; schema: string; access: Access | null }> {
     const row = await this.#get(id, userId)
+    if (!this.#checked.has(id)) {
+      const check = this.#reclaim(id).catch((e: Error) => { this.#checked.delete(id); console.error(`無法檢查同事的資料庫帳號擁有哪些表格：${e.message}`) })
+      this.#checked.set(id, check)
+    }
+    await this.#checked.get(id)
+    return { pool: this.#pool(row, userId), schema: row.schema, access: row.access }
+  }
+
+  /** 能建立新表的同事不擁有表格，由 tabloom 用管理者的帳號代為執行；其他人是 null。呼叫的人要自己檢查他能不能做。 */
+  async asManager(id: string, userId: string) {
+    if ((await this.#get(id, userId)).access !== 'create') return null
+    const { rows: [d] } = await this.#db.query<{ owner: string }>('select owner_id::text as owner from tabloom.databases where id = $1', [id])
+    return { ...await this.connect(id, d!.owner), user: d!.owner }
+  }
+
+  /**
+   * 同事的角色不該擁有任何東西，也不能在資料庫裡建立東西：擁有表格的人可以加上觸發程序，
+   * 讓管理者寫入時執行他的程式。較早的版本曾經讓他們擁有，這裡收回來並重新授權。
+   */
+  async #reclaim(id: string) {
+    const managed = await this.#managed(id)
+    // 給其他程式的帳號可能由資料庫管理者另外開放建立東西，不動它。
+    const members = managed.filter((m) => m.user)
+    if (!members.length) return
+    const { rows: [d] } = await this.#db.query<{ owner: string }>('select owner_id::text as owner from tabloom.databases where id = $1', [id])
+    const row = await this.#get(id, d!.owner)
+    if (!row.password_encrypted) return
+    const pool = this.#pool(row, d!.owner)
+    const { rows: found } = await pool.query<{ role: string }>(
+      `select rolname as role from pg_roles r where rolname = any($1) and (
+         exists (select from pg_class where relowner = r.oid) or exists (select from pg_proc where proowner = r.oid) or exists (select from pg_default_acl where defaclrole = r.oid)
+         or exists (select from pg_namespace n, aclexplode(n.nspacl) a where a.grantee = r.oid and a.privilege_type = 'CREATE'))`, [members.map((m) => m.username)])
+    if (!found.length) return
+    await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
+      const meta = new Meta(settings, id, d!.owner)
+      const pairings = [...await meta.fields()].flatMap(([, fields]) => [...fields.values()].flatMap((f) => (f.kind === 'links' ? [f.options.via] : [])))
+      for (const { role } of found) {
+        const user = members.find((m) => m.username === role)!
+        for (const t of await takeOver(tx, role)) {
+          const { rows: others } = await tx.query<{ to: string }>(
+            `select distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end as to
+               from pg_class c, aclexplode(c.relacl) a where c.oid = $1 and a.grantee <> c.relowner`, [t.oid])
+          for (const { to } of others) await tx.query(`revoke all on ${quote(t.schema)}.${quote(t.name)} from ${to} cascade`)
+          if (t.schema === row.schema && user.access === 'create' && !pairings.includes(t.name)) await meta.addManager(t.name, t.oid, user.user!)
+        }
+      }
+      for (const m of managed) await grant(tx, row.schema, m.username, m.access, await this.#hidden(id, m.username), pairings)
+      const cat = await Catalog.load(tx, row.schema, meta)
+      for (const table of cat.tables) for (const { limit, ...member } of await meta.limits(table.name)) await applyLimit(tx, cat, table, limit, member)
+    }))
+  }
+
+  #pool(row: MemberRow, userId: string) {
     if (row.username === null || !row.password_encrypted) throw new UserError('請先設定你在這個資料庫的帳號與密碼。', 409)
-    const key = `${id}/${userId}`
+    const key = `${row.id}/${userId}`
     let entry = this.#pools.get(key)
     if (!entry) {
-      const password = this.#decrypt(row.password_encrypted, id, userId)
+      const password = this.#decrypt(row.password_encrypted, row.id, userId)
       entry = { pool: this.#open(row, { username: row.username, password }), usedAt: 0 }
       this.#pools.set(key, entry)
     }
     entry.usedAt = Date.now()
-    return { pool: entry.pool, schema: row.schema }
+    return entry.pool
   }
 
   async add(userId: string, name: string, target: Target, credentials: Credentials): Promise<Database> {
@@ -137,31 +194,36 @@ export class Databases {
 
   /** 重新授權；對這個人藏起來的表格維持看不到。 */
   async #changeAccess(id: string, pool: pg.Pool, schema: string, username: string, access: Access) {
-    const { rows: [keep] } = await this.#db.query<{ hidden: string[]; pairings: string[] }>(
-      `select array(select l.table_name from tabloom.limits l join tabloom.members m using (database_id, user_id)
-                     where database_id = $1 and m.username = $2 and l.config ->> 'hidden' = 'true') as hidden,
-              array(select options ->> 'via' from tabloom.fields where database_id = $1 and kind = 'links') as pairings`, [id, username])
-    return changeAccess(pool, schema, username, access, (await this.#managed(id)).filter((m) => m.username !== username), keep!.hidden, keep!.pairings)
+    const { rows } = await this.#db.query<{ via: string }>(`select options ->> 'via' as via from tabloom.fields where database_id = $1 and kind = 'links'`, [id])
+    return changeAccess(pool, schema, username, access, await this.#hidden(id, username), rows.map((r) => r.via))
+  }
+
+  /** 對這個人藏起來的表格。 */
+  async #hidden(id: string, username: string) {
+    const { rows } = await this.#db.query<{ name: string }>(
+      `select l.table_name as name from tabloom.limits l join tabloom.members m using (database_id, user_id)
+        where database_id = $1 and m.username = $2 and l.config ->> 'hidden' = 'true'`, [id, username])
+    return rows.map((r) => r.name)
   }
 
   /** tabloom 建立的所有帳號：成員的與給其他程式的。 */
   async #managed(id: string) {
-    const { rows } = await this.#db.query<{ name: string; username: string; access: Access }>(
-      `select u.email as name, m.username, m.access
+    const { rows } = await this.#db.query<{ name: string; username: string; access: Access; user: string | null }>(
+      `select u.email as name, m.username, m.access, m.user_id::text as user
          from tabloom.members m join tabloom.users u on u.id = m.user_id
         where m.database_id = $1 and m.access is not null and m.username is not null
-       union all select name, username, access from tabloom.accounts where database_id = $1`, [id])
+       union all select name, username, access, null from tabloom.accounts where database_id = $1`, [id])
     return rows
   }
 
   /** 刪除 tabloom 建立的帳號；刪不掉的回傳名稱，不影響成員已經被移除。 */
-  async #dropRoles(id: string, ownerId: string, roles: string[]): Promise<string[]> {
+  async #dropRoles(id: string, ownerId: string, roles: { username: string; user: string | null }[]): Promise<string[]> {
     const left: string[] = []
     if (!roles.length) return left
     const { pool } = await this.connect(id, ownerId).catch(() => ({ pool: null }))
-    for (const role of roles) {
-      if (pool) await dropRole(pool, role).catch(() => left.push(role))
-      else left.push(role)
+    for (const { username, user } of roles) {
+      if (pool) await dropRole(pool, username, !user).catch(() => left.push(username))
+      else left.push(username)
     }
     return left
   }
@@ -183,7 +245,7 @@ export class Databases {
   async remove(id: string, userId: string): Promise<string[]> {
     const { owner } = await this.#get(id, userId)
     if (!owner) return this.#removeMember(id, userId)
-    const left = await this.#dropRoles(id, userId, (await this.#managed(id)).map((m) => m.username))
+    const left = await this.#dropRoles(id, userId, await this.#managed(id))
     await this.#db.query('delete from tabloom.databases where id = $1', [id])
     for (const key of this.#pools.keys()) if (key.startsWith(`${id}/`)) this.#forget(key)
     return left
@@ -195,7 +257,7 @@ export class Databases {
       `select a.id::text, a.name, a.username, a.access from tabloom.accounts a where a.database_id = $1 order by a.id`, [id])
     const { pool } = await this.connect(id, userId)
     try {
-      return { accounts: rows, canCreateAccounts: await canCreateRoles(pool) }
+      return { accounts: rows, canCreateAccounts: (await myRole(pool)).canCreateAccounts }
     } catch (e) {
       throw explainConnectError(e) ?? e
     }
@@ -206,7 +268,7 @@ export class Databases {
     const name = rawName.trim()
     if (!name) throw new UserError('請輸入用途，例如「報表」。')
     const { pool, schema } = await this.connect(id, userId)
-    const { unshared, ...credentials } = await createRole(pool, schema, 'app', access, await this.#managed(id))
+    const { unshared, ...credentials } = await createRole(pool, schema, 'app', access)
     try {
       await useSchema(pool, credentials.username, schema)
       await this.#test(target, credentials)
@@ -230,7 +292,7 @@ export class Databases {
     await this.#owned(id, userId)
     const { username } = await this.#account(id, accountId)
     const { pool } = await this.connect(id, userId)
-    await dropRole(pool, username)
+    await dropRole(pool, username, true)
     await this.#db.query('delete from tabloom.accounts where id = $1', [accountId])
   }
 
@@ -261,7 +323,7 @@ export class Databases {
         const active = saved.length ? await { rows: await limitedTables(pool, schema, username!), tables: await hiddenTables(pool, schema, username!) } : null
         members.push({ ...m, limits: saved.map((l) => ({ ...l, active: (l.hidden ? active!.tables : active!.rows).has(l.table) })) })
       }
-      return { members, canCreateAccounts: await canCreateRoles(pool) }
+      return { members, ...await myRole(pool) }
     } catch (e) {
       throw explainConnectError(e) ?? e
     }
@@ -292,9 +354,11 @@ export class Databases {
     if (current?.access && current.username) {
       const unshared = await this.#changeAccess(id, pool, schema, current.username, access)
       await this.#db.query('update tabloom.members set access = $3 where database_id = $1 and user_id = $2', [id, member.id, access])
+      // 降級後，原本由他調整的表格改由管理者負責。
+      if (access !== 'create') await this.#db.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, member.id])
       return unshared
     }
-    const { unshared, ...credentials } = await createRole(pool, schema, member.email, access, await this.#managed(id))
+    const { unshared, ...credentials } = await createRole(pool, schema, member.email, access)
     try {
       await this.#test(target, credentials).catch((e) => {
         throw e instanceof UserError ? new UserError(`已經可以建立帳號，但新帳號連不上資料庫：${e.message}`, 409) : e
@@ -332,7 +396,7 @@ export class Databases {
         where d.id = m.database_id and m.database_id = $1 and m.user_id = $2
         returning m.username, m.access, d.owner_id::text as "ownerId"`, [id, memberId])
     this.#forget(`${id}/${memberId}`)
-    return gone?.access && gone.username ? this.#dropRoles(id, gone.ownerId, [gone.username]) : []
+    return gone?.access && gone.username ? this.#dropRoles(id, gone.ownerId, [{ username: gone.username, user: memberId }]) : []
   }
 
   #forget(key: string) {

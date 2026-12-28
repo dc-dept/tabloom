@@ -1,7 +1,7 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
 import type pg from 'pg'
 import type { Access } from '../shared/types.ts'
-import { quote, transaction } from './db.ts'
+import { quote, transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { dropLimits, PRIVILEGES } from './limits.ts'
 
@@ -16,16 +16,13 @@ function scramVerifier(password: string) {
   return `SCRAM-SHA-256$4096:${salt.toString('base64')}$${stored}:${hmac('Server Key').toString('base64')}`
 }
 
-export async function canCreateRoles(pool: pg.Pool) {
-  const { rows } = await pool.query<{ ok: boolean }>('select rolsuper or rolcreaterole as ok from pg_roles where rolname = current_user')
-  return rows[0]!.ok
+export async function myRole(pool: pg.Pool) {
+  const { rows } = await pool.query<{ canCreateAccounts: boolean; superuser: boolean }>(
+    'select rolsuper or rolcreaterole as "canCreateAccounts", rolsuper as superuser from pg_roles where rolname = current_user')
+  return rows[0]!
 }
 
-/** tabloom 建立的角色。 */
-export interface Managed { username: string; access: Access }
-
-/** others 是同一個資料庫裡 tabloom 建立的其他角色。 */
-export async function createRole(pool: pg.Pool, schema: string, owner: string, access: Access, others: Managed[]) {
+export async function createRole(pool: pg.Pool, schema: string, owner: string, access: Access) {
   const label = owner.split('@')[0]!.replace(/[^a-z0-9]+/g, '_').slice(0, 30)
   const username = `tabloom_${label}_${randomBytes(4).toString('hex')}`
   const password = randomBytes(24).toString('hex')
@@ -34,7 +31,7 @@ export async function createRole(pool: pg.Pool, schema: string, owner: string, a
       if (e.code === '42501') throw new UserError('你的資料庫帳號不能替別人建立帳號。請資料庫管理者開放 CREATEROLE，或讓對方使用自己的帳號。', 403)
       throw e
     })
-    return grant(tx, schema, username, access, others)
+    return grant(tx, schema, username, access)
   })
   return { username, password, unshared }
 }
@@ -55,27 +52,17 @@ export async function changePassword(pool: pg.Pool, role: string) {
 export const useSchema = (pool: pg.Pool, role: string, schema: string) => pool.query(`alter role ${quote(role)} set search_path to ${quote(schema)}`)
 
 /** hidden 是對這個人藏起來的表格，pairings 是存放配對的表格；藏起來的以及和它有關的配對都不重新授權。 */
-export const changeAccess = (pool: pg.Pool, schema: string, role: string, access: Access, others: Managed[], hidden: string[], pairings: string[]) =>
-  transaction(pool, (tx) => grant(tx, schema, role, access, others, hidden, pairings))
+export const changeAccess = (pool: pg.Pool, schema: string, role: string, access: Access, hidden: string[], pairings: string[]) =>
+  transaction(pool, (tx) => grant(tx, schema, role, access, hidden, pairings))
 
 /** 授權目前與之後建立的表格；回傳自己沒有資格分享的表格。 */
-async function grant(tx: pg.PoolClient, schema: string, role: string, access: Access, others: Managed[], hidden: string[] = [], pairings: string[] = []): Promise<string[]> {
+export async function grant(tx: Db, schema: string, role: string, access: Access, hidden: string[] = [], pairings: string[] = []): Promise<string[]> {
   const to = quote(role)
   const inSchema = quote(schema)
   const wanted = PRIVILEGES[access]
-  const { rows: [can] } = await tx.query<{ database: string; connect: boolean; usage: boolean; create: boolean; owns: boolean }>(
+  const { rows: [can] } = await tx.query<{ database: string; connect: boolean; usage: boolean }>(
     `select current_database() as database, has_database_privilege(current_database(), 'connect with grant option') as connect,
-            has_schema_privilege($1, 'usage with grant option') as usage, has_schema_privilege($1, 'create with grant option') as create,
-            exists (select from pg_class where relowner = (select oid from pg_roles where rolname = $2)) as owns`, [schema, role])
-  if (access === 'create') {
-    if (!can!.create) throw new UserError('你的資料庫帳號不能讓別人建立表格。請資料庫管理者開放這個 schema 的 CREATE 權限。', 409)
-    // 建立的人擁有自己的表；加入這個角色，管理者才能一起管。
-    await tx.query(`grant ${to} to current_user with inherit true, set true; grant create on schema ${inSchema} to ${to}`)
-  } else if (can!.owns) {
-    // 不再能建立表格時，原本建立的轉給管理者，否則他仍然能任意修改。
-    await tx.query(`grant ${to} to current_user with inherit true, set true; reassign owned by ${to} to current_user`)
-  }
-  if (access !== 'create' && can!.create) await tx.query(`revoke create on schema ${inSchema} from ${to}`)
+            has_schema_privilege($1, 'usage with grant option') as usage`, [schema])
   const { rows: tables } = await tx.query<{ name: string; sequence: boolean; grantable: string[] }>(
     `select c.relname as name, c.relkind = 'S' as sequence, array(
               select p from unnest(case when c.relkind = 'S' then '{usage}' else $2::text[] end) p
@@ -84,9 +71,9 @@ async function grant(tx: pg.PoolClient, schema: string, role: string, access: Ac
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = $1 and c.relkind in ('r', 'p', 'S') and not c.relispartition
         and (c.relkind = 'S' or has_any_column_privilege(c.oid, 'select'))
-        and pg_get_userbyid(c.relowner) <> $5 and c.relname <> all($3) and not (c.relname = any($4) and exists (
+        and c.relname <> all($3) and not (c.relname = any($4) and exists (
               select from pg_constraint k join pg_class t on t.oid = k.confrelid where k.conrelid = c.oid and k.contype = 'f' and t.relname = any($3)))
-      order by c.relname`, [schema, wanted, hidden, pairings, role])
+      order by c.relname`, [schema, wanted, hidden, pairings])
 
   const statements = [
     can!.connect && `grant connect on database ${quote(can!.database)} to ${to}`,
@@ -98,18 +85,11 @@ async function grant(tx: pg.PoolClient, schema: string, role: string, access: Ac
     statements.push(`revoke all on ${on} from ${to}`)
     if (!t.sequence || access !== 'view') statements.push(`grant ${t.grantable.join(', ')} on ${on} to ${to}`)
   }
-  // 之後建立的表格也一樣，不論是用這個帳號，還是其他能建立表格的人建立的。
-  const share = (creator: string | null, to: string, access: Access) => {
-    const defaults = `alter default privileges${creator === null ? '' : ` for role ${quote(creator)}`} in schema ${inSchema}`
-    statements.push(
-      `${defaults} revoke all on tables from ${quote(to)}`, `${defaults} grant ${PRIVILEGES[access].join(', ')} on tables to ${quote(to)}`,
-      `${defaults} revoke all on sequences from ${quote(to)}`, access !== 'view' && `${defaults} grant usage on sequences to ${quote(to)}`)
-  }
-  share(null, role, access)
-  for (const other of others) {
-    if (other.access === 'create') share(other.username, role, access)
-    if (access === 'create') share(role, other.username, other.access)
-  }
+  // 之後用這個帳號建立的表格也一樣。
+  const defaults = `alter default privileges in schema ${inSchema}`
+  statements.push(
+    `${defaults} revoke all on tables from ${to}`, `${defaults} grant ${wanted.join(', ')} on tables to ${to}`,
+    `${defaults} revoke all on sequences from ${to}`, access !== 'view' && `${defaults} grant usage on sequences to ${to}`)
   await tx.query(statements.filter(Boolean).join(';\n'))
 
   if (access === 'view') {
@@ -123,14 +103,44 @@ async function grant(tx: pg.PoolClient, schema: string, role: string, access: Ac
   return tables.filter((t) => !t.sequence && t.grantable.length < wanted.length).map((t) => t.name)
 }
 
-/** 刪除角色；它建立的東西轉給目前的帳號，不會跟著刪除。 */
-export async function dropRole(pool: pg.Pool, role: string) {
+/**
+ * 把這個角色建立的表格轉給目前的帳號，並刪除它建立的其他東西與它的權限。
+ * 表格上會自動執行的內容（觸發程序、規則、預設值、檢查條件、資料列權限）一律拿掉：
+ * 否則管理者下次寫入時，會用管理者的權限執行別人寫的程式。tabloom 建立的表格沒有這些；
+ * 每個人看到不同資料的限制要由呼叫的人重新設定。回傳轉移的表格。
+ */
+export async function takeOver(tx: Db, role: string): Promise<{ schema: string; name: string; oid: string }[]> {
+  const r = quote(role)
+  await tx.query(`grant ${r} to current_user with inherit true, set true`)
+  const { rows: tables } = await tx.query<{ schema: string; name: string; oid: string }>(
+    `select n.nspname as schema, c.relname as name, c.oid::text as oid from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where c.relkind in ('r', 'p') and c.relowner = (select oid from pg_roles where rolname = $1) order by c.oid`, [role])
+  for (const t of tables) await tx.query(`alter table ${quote(t.schema)}.${quote(t.name)} owner to current_user`)
+  await tx.query(`drop owned by ${r} cascade`)
+  for (const t of tables) {
+    const ref = `${quote(t.schema)}.${quote(t.name)}`
+    const { rows } = await tx.query<{ sql: string }>(
+      `select format('drop trigger %I on %s', tgname, $2::text) as sql from pg_trigger where tgrelid = $1 and not tgisinternal
+       union all select format('drop rule %I on %s', rulename, $2) from pg_rewrite where ev_class = $1
+       union all select format('drop policy %I on %s', polname, $2) from pg_policy where polrelid = $1
+       union all select format('alter table %s drop constraint %I', $2, conname) from pg_constraint where conrelid = $1 and contype = 'c'
+       union all select format('alter table %s alter column %I drop default', $2, attname)
+         from pg_attrdef d join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum where d.adrelid = $1 and a.attgenerated = ''`, [t.oid, ref])
+    for (const { sql } of rows) await tx.query(sql)
+    await tx.query(`alter table ${ref} disable row level security, no force row level security`)
+  }
+  return tables
+}
+
+/** 刪除角色；它建立的表格轉給目前的帳號，不會跟著刪除。keepAll 用在給其他程式的帳號：檢視與函式也留下來。 */
+export async function dropRole(pool: pg.Pool, role: string, keepAll = false) {
   const { rowCount } = await pool.query('select from pg_roles where rolname = $1', [role])
   if (!rowCount) return
   const r = quote(role)
   await transaction(pool, async (tx) => {
     await dropLimits(tx, role)
-    await tx.query(`grant ${r} to current_user with inherit true, set true;
-      reassign owned by ${r} to current_user; drop owned by ${r}; drop role ${r}`)
+    if (keepAll) await tx.query(`grant ${r} to current_user with inherit true, set true; reassign owned by ${r} to current_user; drop owned by ${r}`)
+    else await takeOver(tx, role)
+    await tx.query(`drop role ${r}`)
   })
 }

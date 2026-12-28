@@ -6,6 +6,7 @@ import type { Meta, SavedKind } from './meta.ts'
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
 
 interface ColumnRow {
+  table_oid: string
   table_name: string
   field_name: string | null
   pg_type: string
@@ -29,7 +30,7 @@ interface ColumnRow {
 }
 
 const COLUMNS = `
-  select c.relname as table_name,
+  select c.oid::text as table_oid, c.relname as table_name,
          a.attname as field_name,
          format_type(a.atttypid, a.atttypmod) as pg_type,
          t.typcategory as category,
@@ -141,6 +142,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
   const { rows } = await db.query<ColumnRow>(COLUMNS, [schema, pairings.map((p) => p.via)])
   const views = await meta.views()
+  const managed = await meta.managed()
   const people = [...saved.values()].some((t) => [...t.values()].some((f) => f.kind === 'person')) ? await meta.people() : []
 
   const primaryKeys = new Map<string, string>()
@@ -152,7 +154,7 @@ async function loadTables(db: Db, schema: string, meta: Meta): Promise<Table[]> 
     let table = tables.get(c.table_name)
     if (!table) {
       table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], rules: [], layout: {}, can: {
-        insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter,
+        insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter || managed.get(c.table_name) === c.table_oid,
       }, restorable: c.restorable }
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
       if (!table.primaryKey) table.can.insert = table.can.update = table.can.delete = false
