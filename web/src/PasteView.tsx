@@ -354,6 +354,16 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     setKey(undefined)
     setChoices({})
   }
+  /** 貼的內容沒有寫、每一筆都一樣的，例如狀態都是「進行中」；記下補在第幾欄。 */
+  const [constant, setConstant] = useState<{ name: string; at: number }[]>([])
+  const fixable = ready && plans.length > 0 && plans.every((p) => p.state === 'add' || p.state === 'skip') ? table.fields.filter((f) => f.kind === 'select' && !f.readonly && f.options!.length > 1 && (constant.some((s) => s.name === f.name) || !map.includes(f.name))).slice(0, 3) : []
+  const fill = (f: Field, value: string) => {
+    const at = constant.find((s) => s.name === f.name)?.at
+    if (at !== undefined) return setCells(cells.map((r) => r.with(at, value)))
+    setConstant([...constant, { name: f.name, at: map.length }])
+    setCells(cells.map((r) => [...r, value]))
+    setMap([...map, f.name])
+  }
   const [made, setMade] = useState<string[]>([])
   const adding = useAction(async () => {
     const next = [...map]
@@ -424,6 +434,11 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
             {free.length > 0 && unused.map((i) => (
               <label key={i}>{titleOf(i)} → <select value="" onChange={(e) => place(i, e.target.value || null)}><option value="">不放進來</option>{free.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
             ))}
+          </div>
+        )}
+        {fixable.length > 0 && (
+          <div className="notice unmatched"><span>貼的內容沒有寫，要一次填好的話：</span>
+            {fixable.map((f) => <label key={f.name}>「{f.name}」都填 <select value={cells[0]?.[constant.find((s) => s.name === f.name)?.at ?? -1] ?? ''} onChange={(e) => fill(f, e.target.value)}><option value="">先空著</option>{f.options!.map((o) => <option key={o}>{o}</option>)}</select></label>)}
           </div>
         )}
         {made.length > 0 && <p className="hint" role="status">已經在「{table.name}」新增{made.map((n) => `「${n}」`).join('、')}欄位，現在取消也會留著。</p>}

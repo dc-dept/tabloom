@@ -63,7 +63,10 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const usual = (s: { table: string; link: string }) => {
     const from = tables.find((t) => t.name === s.table)!, found = usualRollup(table, from, s.link, /金額|費|總額|合計|多少錢|時數|工時|小時/.test(name))
     const value = ROLLUP_PERIODS.find((p) => name.includes(p)), day = value && happened(from.fields.filter((f) => !isBorrowed(f)))
-    return day ? { ...found, rollup: { ...found.rollup, during: { field: day.name, value, timeZone: clock().timeZone } } } : found
+    // 「急救人員證照到期日」：名稱裡寫了某一種，就只算那一種；寫了日期的看最晚的那一天。
+    const one = from.fields.flatMap((f) => (f.kind === 'select' && !isBorrowed(f) ? f.options!.filter((o) => o.length > 1 && name.includes(o)).map((o) => ({ field: f.name, value: o })) : [])).sort((a, b) => b.value.length - a.value.length)[0]
+    const date = one && !found.rollup.total && /日|期|到哪|多久/.test(name) ? from.fields.find((f) => f.kind === 'date' && !isBorrowed(f)) : undefined
+    return { ...found, rollup: { ...found.rollup, ...(day && { during: { field: day.name, value: value!, timeZone: clock().timeZone } }), ...(one && { only: one }), ...(date && { total: { op: 'max' as const, field: date.name } }) } }
   }
   const [pickedRollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
   const rollup = pickedRollup ?? (sources[0] ? usual(sources[0]).rollup : null)
@@ -449,6 +452,7 @@ function Rewritten({ preview: { read = [], units = [] } }: { preview: ConvertPre
 function RollupEditor({ stock, from, value, onChange }: { /** 有寫安全存量的表。 */ stock: boolean; from: Table; value: Rollup; onChange: (value: Rollup) => void }) {
   const { total: _, ...via } = value
   const days = from.fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f))
+  const kinds = from.fields.filter((f) => !isBorrowed(f) && (f.kind === 'checkbox' || f.kind === 'select' && !!f.options?.length))
   const [day] = useState(() => value.during?.field ?? (happened(days) ?? days[0])?.name)
   return (
     <>
@@ -461,6 +465,21 @@ function RollupEditor({ stock, from, value, onChange }: { /** 有寫安全存量
           {from.fields.flatMap((f) => rollupOps(f).map((op) => <option key={`${op}:${f.name}`} value={`${op}:${f.name}`}>{f.name}：{totalLabel(op, f.kind)}</option>))}
         </select>
       </label>
+      {kinds.length > 0 && (
+        <label>算哪一種的
+          <select value={value.only ? JSON.stringify([value.only.field, value.only.value]) : ''} onChange={(e) => {
+            const { only: _, ...rest } = value
+            if (!e.target.value) return onChange(rest)
+            const [field, content] = JSON.parse(e.target.value) as [string, string]
+            onChange({ ...rest, only: { field, value: content } })
+          }}>
+            <option value="">全部</option>
+            {kinds.map((f) => <optgroup key={f.name} label={`看「${f.name}」`}>{f.kind === 'checkbox'
+              ? [['true', '勾選的'], ['false', '沒有勾選的']].map(([v, text]) => <option key={v} value={JSON.stringify([f.name, v])}>只算{text}</option>)
+              : f.options!.map((o) => <option key={o} value={JSON.stringify([f.name, o])}>只算「{o}」的</option>)}</optgroup>)}
+          </select>
+        </label>
+      )}
       {day && (
         <label>算哪一段時間的
           <select value={value.during ? `${value.during.value}:${value.during.field}` : ''} onChange={(e) => {

@@ -1672,6 +1672,29 @@ test('統計欄位只算今年的；一筆都沒有是 0；日期欄位改名、
   expect((await meta('廠商')).fields.map((f) => f.name)).not.toContain('今年')
 })
 
+test('統計欄位只算某一種的；選項、欄位改名與刪除都跟著', async () => {
+  await table('同仁')
+  await table('證照', { name: '誰', kind: 'link', linkTable: '同仁' }, { name: '種類', kind: 'select', options: ['急救', "O'堆高"] }, { name: '期限', kind: 'date' }, { name: '正本', kind: 'checkbox' })
+  const [a, b] = [await add('同仁', { 名稱: '甲' }), await add('同仁', { 名稱: '乙' })]
+  await add('證照', { 誰: a.id, 種類: '急救', 期限: '2027-01-01', 正本: true })
+  await add('證照', { 誰: a.id, 種類: "O'堆高", 期限: '2029-01-01' })
+  await add('證照', { 誰: b.id, 種類: "O'堆高", 期限: '2028-01-01' })
+  const put = (name: string, only: object, total?: object) => send('PUT', url('tables', '同仁', 'rollups'), { name, rollup: { table: '證照', link: '誰', only, ...(total && { total }) } })
+  expect((await put('急救到期', { field: '種類', value: '急救' }, { op: 'max', field: '期限' })).body.error).toBeUndefined()
+  expect((await put('堆高張數', { field: '種類', value: "O'堆高" })).body.error).toBeUndefined()
+  expect((await put('正本張數', { field: '正本', value: 'true' })).body.error).toBeUndefined()
+  expect((await put('壞', { field: '期限', value: '2027-01-01' })).body.error).toContain('不能用來只算其中一種')
+  const seen = async (q: object = {}) => (await query('同仁', q)).rows.map((r) => ['名稱', '急救到期', '堆高張數', '正本張數'].map((n) => r.values[n]))
+  expect(await seen()).toEqual([['甲', '2027-01-01', '1', '1'], ['乙', null, '1', '0']])
+  expect(await seen({ filters: [{ field: '急救到期', op: 'empty' }] })).toEqual([['乙', null, '1', '0']])
+  expect((await seen({ sorts: [{ field: '正本張數', desc: false }] }))[0]![0]).toBe('乙')
+  await ok('PATCH', url('tables', '證照', 'fields', '種類'), { name: '證照別', options: [{ name: '急救人員', was: '急救' }, { name: "O'堆高", was: "O'堆高" }] })
+  expect((await meta('同仁')).fields.find((f) => f.name === '急救到期')?.rollup?.only).toEqual({ field: '證照別', value: '急救人員' })
+  expect((await seen())[0]).toEqual(['甲', '2027-01-01', '1', '1'])
+  await ok('DELETE', url('tables', '證照', 'fields', '證照別'))
+  expect((await meta('同仁')).fields.map((f) => f.name)).not.toContain('急救到期')
+})
+
 test('會讓合計出錯的數字與打錯的年份不收，並說明怎麼填；百分比貼上和打字一樣', async () => {
   await table('t', { name: '金額', kind: 'number' }, { name: '日', kind: 'date' })
   const a = await add('t', { 名稱: 'A', 金額: 5 })

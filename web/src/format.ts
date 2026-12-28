@@ -15,7 +15,10 @@ const KIND_ICON: Record<FieldKind, string> = {
 export const fieldIcon = (f: Field) => (f.formula ? '＝' : f.lookup ? '↗' : f.rollup ? 'Σ' : KIND_ICON[f.kind])
 export const fieldText = (f: Field) => (f.formula ? `自動計算：${formulaText(f.formula)}`
   : f.lookup ? `從「${f.lookup.link}」帶出來的「${f.lookup.field}」` : f.rollup ? rollupText(f.rollup, f.kind) : KIND_LABEL[f.kind])
-const rollupText = ({ table, total, during }: Rollup, kind: FieldKind) => (total ? `「${table}」裡${during?.value ?? ''}「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡${during?.value ?? ''}有幾筆`)
+const rollupText = ({ table, total, during, only }: Rollup, kind: FieldKind) => {
+  const which = `${during?.value ?? ''}${!only ? '' : only.value === 'true' || only.value === 'false' ? `${only.value === 'true' ? '勾了' : '沒有勾'}「${only.field}」的` : `「${only.field}」是「${only.value}」的`}`
+  return total ? `「${table}」裡${which}「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡${which}有幾筆`
+}
 
 export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link', 'links']
 

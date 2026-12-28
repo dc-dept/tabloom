@@ -43,17 +43,17 @@ export function usualRollup(target: Pick<Table, 'fields'>, from: Table, link: st
 export const moneyIn = (from: Table) => from.fields.find((f) => f.kind === 'number' && !f.rollup && isTotal(f))
 
 /** 統計欄位的名稱，看名稱就知道算的是什麼。 */
-export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, total, during }: Rollup): string {
+export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, total, during, only }: Rollup): string {
   const date = from.fields.find((f) => f.name === total?.field)?.kind !== 'number'
-  if (total?.op === 'sum' && !during && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
-  const when = during?.value ?? ''
+  if (total?.op === 'sum' && !during && !only && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
+  const when = `${during?.value ?? ''}${!only ? '' : only.value === 'true' ? only.field : only.value === 'false' ? `沒有${only.field}` : only.value}`
   return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}${total.op === 'sum' && !/(合計|總計|總額|小計)$/.test(total.field) ? '合計' : ''}`
 }
 
 /** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */
 export const stockOf = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => {
   for (const t of tables) {
-    const left = t.fields.find((x) => x.rollup?.table === table.name && !x.rollup.during && x.rollup.total?.op === 'sum' && x.rollup.total.field === f.name)
+    const left = t.fields.find((x) => x.rollup?.table === table.name && !x.rollup.during && !x.rollup.only && x.rollup.total?.op === 'sum' && x.rollup.total.field === f.name)
     if (left && t.fields.some((x) => FLOOR.test(x.name))) return { table: t, left, link: left.rollup!.link, unit: t.fields.find((x) => /單位$/.test(x.name)) }
   }
   return null

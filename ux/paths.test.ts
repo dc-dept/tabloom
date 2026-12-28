@@ -4350,3 +4350,28 @@ test('核對名單時，只有「未領」的欄位會配好「已領」，也�
     await world.close()
   }
 })
+
+test('會議紀錄整段貼進待辦：分成負責人、事項、期限，狀態一次填好', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：會議紀錄變待辦')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('待辦事項', { exact: true }).click()
+    // 直接貼在表格最下面的空白列。
+    await page.locator('[data-cell="9-0"]').click()
+    await page.evaluate((text) => { const data = new DataTransfer(); data.setData('text/plain', text); document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })) }, task.clipboard!)
+    await page.getByText('每一行已經分成「負責人、事項、期限」').waitFor()
+    await page.getByLabel('「狀態」都填').selectOption('進行中')
+    await page.getByText('3 欄已對好').or(page.getByText('4 欄已對好')).waitFor()
+    if (process.env.SHOT) await page.waitForTimeout(500).then(() => page.screenshot({ path: `${process.env.SHOT}-minutes.png` }))
+    await page.getByRole('button', { name: '新增 9 筆' }).click()
+    await page.getByText('新增了 9 筆').waitFor()
+    const { rows } = await world.pool.query(`select "事項" as t, "負責人" as w, "期限"::text as d, "狀態" as s from public."待辦事項" order by id desc limit 1`)
+    expect(rows).toEqual([{ t: '急救箱補貨', w: '周明華', d: '2027-01-21', s: '進行中' }])
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

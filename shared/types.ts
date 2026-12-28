@@ -77,7 +77,11 @@ export interface Rollup {
   total?: { op: RollupOp; field: string }
   /** 只算這段時間的，例如今年；時區決定今天是哪一天。 */
   during?: { field: string; value: string; timeZone: string }
+  /** 只算某一欄是這個內容的，例如「證照」是「急救人員」；勾選欄位的內容是 true 或 false。 */
+  only?: { field: string; value: string }
 }
+/** 可以拿來只算其中一種的欄位。 */
+export const canSingleOut = (f: Field) => !isBorrowed(f) && ['select', 'text', 'checkbox', 'person'].includes(f.kind)
 /** 統計時可以只算哪一段。 */
 export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
