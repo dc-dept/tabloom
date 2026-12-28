@@ -932,7 +932,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 數借用次數(p) {
     await p.click(p.page.locator('.sidebar').getByText('設備', { exact: true }))
-    await p.click('＋ 新增欄位'); await p.choose('類型', '統計「借用紀錄」（有幾筆、合計多少）')
+    await p.click('＋ 新增欄位'); await p.choose('類型', '統計「借用紀錄」（有幾筆、合計多少、最晚哪一天）')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-rollup.png` })
     await p.click(p.page.locator('dialog .primary'))
     await p.page.getByRole('columnheader', { name: '借用紀錄筆數' }).waitFor()
@@ -1263,7 +1263,7 @@ test('替一筆新增相關的資料後，上面的統計跟著變；第二個�
     page.setDefaultTimeout(5000)
     const count = async (total?: string) => {
       await page.getByRole('button', { name: '＋ 新增欄位' }).click()
-      await page.getByLabel('類型').selectOption('統計「借用紀錄」（有幾筆、合計多少）')
+      await page.getByLabel('類型').selectOption('統計「借用紀錄」（有幾筆、合計多少、最晚哪一天）')
       if (total) await page.getByLabel('統計什麼').selectOption(total)
       await page.locator('dialog .primary').click()
     }

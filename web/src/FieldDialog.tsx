@@ -278,7 +278,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
             {!field?.rollup && KIND_GROUPS.map(([label, list]) => [label, kinds.filter((k) => list.includes(k))] as const).filter(([, list]) => list.length).map(([label, list]) => (
               <optgroup key={label} label={label}>{list.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KIND_LABEL[k]}</option>)}</optgroup>
             ))}
-            {(!field || field.rollup) && sources.map((from, i) => <option key={i} value={`rollup:${i}`}>統計「{from.table}」（{sources.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」，` : ''}有幾筆、合計多少）</option>)}
+            {(!field || field.rollup) && sources.map((from, i) => <option key={i} value={`rollup:${i}`}>統計「{from.table}」（{sources.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」，` : ''}有幾筆、合計多少、最晚哪一天）</option>)}
             {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}
             {(field?.formula || (!field && (formula || priced))) && <option value="formula">自動計算（相加減、數量 × 單價、相差幾天…）</option>}
           </select>

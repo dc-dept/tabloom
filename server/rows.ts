@@ -920,13 +920,15 @@ export async function backlinks(db: Db, cat: Catalog, table: Table, id: string):
     if (!source.primaryKey || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
     const added = table.fields.find((f) => f.rollup?.table === source.name && f.rollup.link === field.name && f.rollup.total?.op === 'sum')?.rollup?.total?.field
     const amount = source.fields.find((f) => f.name === added), day = source.fields.find((f) => f.kind === 'date')
-    const cells = amount ? [amount, ...(day ? [day] : [])] : []
+    // 沒有名稱可以叫的（例如名稱就是連到這裡的那一欄），改列出內容，只有編號認不出是哪一筆。
+    const about = amount || (source.labelField && source.labelField !== field.name) ? [] : source.fields.filter((f) => f !== field && !f.primaryKey && !isBorrowed(f) && ['text', 'select', 'date', 'number', 'datetime'].includes(f.kind)).slice(0, 3)
+    const cells = amount ? [amount, ...(day ? [day] : [])] : about
     const { rows } = await db.query<{ id: string; label: string | null; total: string } & Record<string, CellValue>>(
       `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total${cells.map((f, i) => `, ${valueExpr(cat, source, f, 'l')}::text as v${i}`).join('')}
          from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} desc limit 20`, [id])
     result.push({
       table: source.name, field: field.name, total: Number(rows[0]?.total ?? 0),
-      ...(amount && { sums: { amount: amount.name, ...(day && { day: day.name }) } }),
+      ...(amount && { sums: { amount: amount.name, ...(day && { day: day.name }) } }), ...(about.length && { about: about.map((f) => f.name) }),
       rows: rows.map((r) => ({ id: r.id, label: r.label, ...(cells.length && { values: Object.fromEntries(cells.map((f, i) => [f.name, r[`v${i}`] ?? null])) }) })),
     })
   }

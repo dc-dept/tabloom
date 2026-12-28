@@ -144,7 +144,8 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   useEffect(() => { document.querySelector('.views > [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [view?.id])
   const drafts = useDrafts(), resuming = useResuming()
   /** 還沒儲存、現在也沒有打開著的內容。 */
-  const unfinished = drafts.filter((d) => d.db === db && !(panel && d.table === table.name && d.row === (panel.row?.id ?? null))).at(-1)
+  // 從這一筆替別張表新增時，那一筆正在眼前填，不算填到一半。
+  const unfinished = drafts.filter((d) => d.db === db && !(panel && d.table === table.name && d.row === (panel.row?.id ?? null)) && !(panel?.row && d.table !== table.name && d.row === null)).at(-1)
   useEffect(() => {
     const draft = resumed(db, table.name)
     if (!draft) return
