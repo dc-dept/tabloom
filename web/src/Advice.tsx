@@ -9,6 +9,11 @@ const declined = (): string[] => { try { return JSON.parse(localStorage.getItem(
 export const wasDeclined = (db: string, table: string, a: Advice) => declined().includes(keyOf(db, table, a))
 export const decline = (db: string, table: string, a: Advice) => localStorage.setItem(DECLINED, JSON.stringify([...declined(), keyOf(db, table, a)].slice(-200)))
 
+/** 剛改回自己打字的欄位，不要馬上又問要不要改成用挑的，或再拆成另一張表。 */
+export const declineAgain = (db: string, table: string, link: { name: string; linkTable?: string }, brought: string[]) => localStorage.setItem(DECLINED, JSON.stringify([
+  ...declined(), JSON.stringify([db, table, 'connect', link.name, link.linkTable]), ...[link.name, ...brought].map((by) => JSON.stringify([db, table, 'split', by])),
+].slice(-200)))
+
 /** 用他自己的資料問一個答得出來的問題，不提表格之間的關係。 */
 export function AdviceBar({ advice, onLook, onDecline }: { advice: Advice; onLook: () => void; onDecline: () => void }) {
   return (

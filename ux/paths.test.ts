@@ -161,6 +161,16 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.getByRole('gridcell', { name: '示範聯絡人 A' }).count()).toBe(3)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-connected.png` })
   },
+  async 改回自己打字(p) {
+    await p.click(p.page.locator('.sidebar').getByText('報價單', { exact: true }))
+    await p.click(p.page.getByRole('columnheader', { name: '客戶' }).getByRole('button', { name: '客戶' })); await p.click('改回自己打字')
+    await p.page.getByText('內容都會留著').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-release.png` })
+    await p.click(p.page.locator('dialog').getByRole('button', { name: '改回自己打字' }))
+    await p.page.getByText('「客戶」改回自己打字了').waitFor()
+    await p.click(p.page.getByRole('row', { name: /Q-03/ }).getByText('山海精機')); await p.type('路過的散客'); await p.press('Enter')
+    await p.page.getByText('路過的散客').waitFor()
+  },
   async 看懂怎麼連(p) {
     await p.click(p.page.getByRole('button', { name: '資料庫選項' })); await p.click(p.page.getByRole('button', { name: /^表格之間的關係/ }))
     await p.page.getByText('每一筆「工作」挑一筆「專案」').waitFor()
@@ -981,8 +991,10 @@ test('從另一張表挑的欄位可以改回自己打字，內容與帶出來�
     await page.getByRole('button', { name: '儲存' }).click()
     await page.getByText('「客戶」改回自己打字了').waitFor()
     await expect.poll(() => page.locator('td[data-kind=text]').getByText('山海精機').count()).toBe(2)
-    // 馬上又會問要不要從客戶挑，可以再改回去。
-    await page.getByText('「客戶」要不要改成用挑的？').waitFor()
+    // 剛改回來，不要馬上又問要不要改成用挑的。
+    await page.reload()
+    await page.getByRole('columnheader', { name: '客戶' }).waitFor(); await page.waitForTimeout(500)
+    expect(await page.getByText('「客戶」要不要改成用挑的？').count()).toBe(0)
   } finally {
     await page.context().close()
     await world.close()

@@ -19,7 +19,7 @@ export interface Task {
   /** 用手機大小的畫面。 */
   phone?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST', path: string, payload?: object) => Promise<any>) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<any>) => Promise<void>
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
@@ -838,6 +838,23 @@ export const TASKS: Task[] = [
       const r = await one<{ n: string; mountain: string }>(db, `select count(c.id) as n, count(*) filter (where c."名稱" = '山海精機') as mountain from public."報價單" q left join public."客戶" c on c.id = q."客戶"`)
       if (r!.n !== '5' || r!.mountain !== '3') return '有報價單沒有接到客戶'
       return unless(await one(db, `select 1 from tabloom.fields where table_name = '報價單' and kind = 'lookup' and options->>'field' = '聯絡人'`), '報價單看不到客戶的聯絡人')
+    },
+  },
+  {
+    id: '改回自己打字',
+    goal: '上週有同事把「報價單」的「客戶」改成只能從名單挑，聯絡人也跟著從那邊帶過來。你們試了一週，臨時的客戶太多，決定改回可以自己隨便打字。已經填好的客戶與聯絡人都不能不見。改好後，把 Q-03 的客戶直接改成「路過的散客」。',
+    limit: 7,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '報價單', fields: [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'text' }, { name: '金額', kind: 'number' }] })
+      for (const [單號, 客戶, 金額] of [['Q-01', '山海精機', 12000], ['Q-02', '日日選物', 8000], ['Q-03', '山海精機', 5000]]) await call('POST', '/tables/報價單/rows', { values: { 單號, 客戶, 金額 } })
+      await call('POST', '/tables/報價單/fields/客戶/connect', { to: '客戶' })
+      await call('PUT', '/tables/報價單/fields/客戶/lookups', { fields: ['聯絡人'] })
+    },
+    async check(db) {
+      const typed = await one<{ n: string }>(db, `select count(*) as n from information_schema.columns where table_schema = 'public' and table_name = '報價單' and column_name in ('客戶', '聯絡人') and data_type = 'text'`)
+      if (typed!.n !== '2') return '客戶還是用挑的，或聯絡人不見了'
+      const r = await one<{ all: string }>(db, `select string_agg("客戶" || '/' || ("聯絡人" is not null), ',' order by "單號") as all from public."報價單"`)
+      return unless(r!.all === '山海精機/true,日日選物/true,路過的散客/true', `客戶或聯絡人不對：${r!.all}`)
     },
   },
   {

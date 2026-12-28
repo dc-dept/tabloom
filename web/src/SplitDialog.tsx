@@ -134,7 +134,7 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
             )}
             {preview.groups > 0 && <ul className="hint split-notes">
               <li>「{table.name}」的每一筆都還在，內容也看得到。</li>
-              <li>後悔的話，在「{preview.link}」的欄位設定把類型改回「單行文字」，就會變回一張表。</li>
+              <li>後悔的話，按「{preview.link}」這一欄的名稱，選「改回自己打字」，就會變回一張表。</li>
               <li>看得到「{table.name}」的同事，也看得到新的表。</li>
             </ul>}
             {preview.groups > 0 && <details className="split-adjust"><summary>以前的修改紀錄、連接的報表會怎樣</summary><ul className="hint split-notes">

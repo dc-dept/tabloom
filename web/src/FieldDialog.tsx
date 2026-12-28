@@ -20,9 +20,9 @@ interface Props {
   field: Field | null
   onClose: () => void
   /** 打開時就先選好從另一張表挑選；空字串表示還不知道是哪張表。 */
-  connect?: { to: string; many?: boolean }
+  connect?: { to: string; many?: boolean; /** 改回自己打字。 */ typed?: boolean }
   /** connected 是改成從另一張表挑選之後的說明。 */
-  onDone: (connected?: string) => Promise<void>
+  onDone: (connected?: string, released?: boolean) => Promise<void>
   /** 設定這個欄位不能重複；不能設定時是 null。 */
   onRules: ((field: Field) => void) | null
 }
@@ -31,7 +31,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
-  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? (connect.many ? 'links' : 'link') : field?.kind ?? null)
+  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? (connect.typed ? 'text' : connect.many ? 'links' : 'link') : field?.kind ?? null)
   // 新增欄位時，也可以從已經連結的表格帶出內容。
   const links = field ? [] : table.fields.flatMap((f) => {
     const from = tables.find((t) => t.name === f.linkTable)
@@ -101,7 +101,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
     setError('')
-    action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined)).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
+    action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing)).then(onClose, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
   const chooseKind = (value: string) => {
@@ -121,7 +121,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   }
 
   // 從提問或「還有別的？」打開時只問那一件事，名稱與類型不必看到。
-  const guided = !!connect && (kind === 'link' || kind === 'links')
+  const guided = !!connect && (kind === 'link' || kind === 'links' || releasing)
 
   const submit = () => run(async () => {
     if (connecting) {
@@ -172,7 +172,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
   }
 
   return (
-    <Dialog use={field ? undefined : 'field'} title={guided ? `「${field!.name}」${connecting ? '改成用挑的' : '改成可以挑好幾個'}` : field ? '編輯欄位' : '新增欄位'} onClose={onClose}>
+    <Dialog use={field ? undefined : 'field'} title={guided ? `「${field!.name}」${connecting ? '改成用挑的' : releasing ? '改回自己打字' : '改成可以挑好幾個'}` : field ? '編輯欄位' : '新增欄位'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); submit() }}>
         {!guided && (kind !== 'lookup' || !via) && <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
         {!guided && <label>類型
@@ -218,8 +218,8 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
           <div className="notice" role="status">
             <strong>內容都會留著，</strong>改成一般的文字，之後自己打字。
             <ul className="hint split-notes">
-              {untouched.length > 0 && <li>從「{linkTable}」帶出來的{table.fields.filter((f) => f.lookup?.link === field.name).map((f) => `「${f.name}」`).join('、')}也會變成一般欄位。之後在「{linkTable}」修改，這裡不會跟著變。</li>}
-              <li>「{linkTable}」那張表不會刪除。</li>
+              {untouched.length > 0 && <li>從「{linkTable}」帶出來的{table.fields.filter((f) => f.lookup?.link === field.name).map((f) => `「${f.name}」`).join('、')}也會留著，但不再自動跟著變：改了這裡的「{field.name}」或「{linkTable}」那張表，都要自己改。</li>}
+              <li>「{linkTable}」那張表不會刪除，之後也能再改成從那裡挑。</li>
             </ul>
           </div>
         )}
@@ -234,7 +234,7 @@ export function FieldDialog({ table, tables, field, connect, onClose, onDone, on
           {field && !field.primaryKey && !guided && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
           <button className={(connecting ? lost : converting && preview?.failing) ? 'danger' : 'primary'} disabled={busy || (kind === 'lookup' ? !picked.length : !name.trim()) || (kind === 'formula' && !formulaKind(table.fields, formula!)) || (connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
-            {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : '儲存'}
+            {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && preview?.failing ? `轉換並清空 ${preview.failing} 筆` : releasing && guided ? '改回自己打字' : '儲存'}
           </button>
         </div>
       </form>
@@ -277,7 +277,7 @@ function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, 
         </div>
       )}
       <ul className="hint split-notes">
-        <li>後悔的話，在欄位設定把類型改回「單行文字」就好，內容都會留著。</li>
+        <li>後悔的話，按這一欄的名稱，選「改回自己打字」就好，內容都會留著。</li>
         <li>這個欄位以前的修改紀錄不再顯示。</li>
         <li>沒有權限看「{to}」的同事，這一欄也會看不到內容。</li>
       </ul>
