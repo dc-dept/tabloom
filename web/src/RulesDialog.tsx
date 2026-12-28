@@ -69,7 +69,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
           ))}
         </ul>
       )}
-      <form onSubmit={(e) => { e.preventDefault(); if (rule) run(() => api.addRule(table.name, rule), `已開始檢查：${ruleText(rule)}`) }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (rule) run(() => api.addRule(table.name, rule), `已開始檢查：${ruleText(rule)}，以後這樣登記會被擋下`) }}>
         <fieldset className="rule-kinds">
           <legend>{table.rules.length ? '再加一條，要擋下什麼？' : '要擋下什麼？'}</legend>
           <label className="toggle"><input type="radio" name="kind" checked={kind === 'unique'} onChange={() => setKind('unique')} />

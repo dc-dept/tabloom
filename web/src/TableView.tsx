@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { type Advice, type Split, type SpreadSuggestion, canArrange, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type GroupPath, type KeyChange, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, canChartTotal, type Totals } from '../../shared/types.ts'
-import { AdviceBar, UNIT_WORD, decline, declineAgain, wasDeclined } from './Advice.tsx'
-import { CHANGED, useApi, saving, account } from './api.ts'
+import { MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
+import { AdviceBar, decline, declineAgain, wasDeclined, UNIT_WORD } from './Advice.tsx'
+import { CHANGED, clock, useApi, saving, account } from './api.ts'
 import { findGone, goneText, type Gone } from './gone.ts'
 import { useAiChanged, waitingText } from './ai.ts'
 import { mergeText } from './MergeList.tsx'
@@ -12,13 +12,15 @@ import { saveFile, saveSheet } from './files.ts'
 import { sortLabel, conditionText, display, groupText, rowTitle, totalLabel } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
+import { CopyDialog } from './CopyDialog.tsx'
+import { MergeDialog } from './MergeDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { closeGains, gainsClosed, gainsOf, type Gain, type GainAction } from './gains.ts'
 import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { isTotal } from './names.ts'
+import { isInOut, isTotal, moneyIn, routineOf, usualRollup } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import { Again, type Edit, type FollowUp, type Layout } from './layout.ts'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -26,9 +28,12 @@ import { LAYOUTS } from './layouts.ts'
 import { usePrinting } from './printing.ts'
 import { withChart } from './Overview.tsx'
 import { NextDialog } from './NextDialog.tsx'
-import { doneText } from './next.ts'
+import { doneText, renews, repeating } from './next.ts'
+import { dropDraft, resume, resumed, useDrafts, useResuming } from './drafts.ts'
+import { untilSaved, useUnsaved } from './unsaved.ts'
+import { codeAt, isSerialName, serialOf, type Serial } from './serial.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
-import { newFilter } from './Filters.tsx'
+import { CheckAgainst, newFilter } from './Filters.tsx'
 import { isOccupied, useFresh } from './fresh.ts'
 import { go, linkTo, tableHref } from './place.ts'
 import { PrintDialog, PrintSheet, type PrintChoice } from './PrintSheet.tsx'
@@ -48,6 +53,7 @@ import { NarrowBar } from './NarrowBar.tsx'
 import { Toolbar, type Tool } from './Toolbar.tsx'
 import { RecentDialog } from './RecentDialog.tsx'
 import { TrashDialog } from './TrashDialog.tsx'
+import { canTally } from './Tally.tsx'
 import { showCards, useCards, usePhone } from './phone.ts'
 import { NotesDialog } from './NotesDialog.tsx'
 import { MenuItem, Popover, ViewIcon } from './ui.tsx'
@@ -60,6 +66,8 @@ import { writeXlsx } from '../../shared/writeXlsx.ts'
 const isPlain = (f: Field) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind)
 
 const PAGE = 100
+/** 已經打開給他看過的確認。 */
+const greeted = new Set<string>()
 
 const same = (a: ViewConfig, b: ViewConfig) =>
   a.match === b.match && a.by === b.by && a.group === b.group && a.subgroup === b.subgroup && !a.folded === !b.folded && ['chart', 'timeline', 'tiles', 'note'].every((k) => JSON.stringify(a[k as 'chart']) === JSON.stringify(b[k as 'chart'])) && ['filters', 'sorts', 'hidden'].every((k) => {
@@ -75,9 +83,9 @@ type Next = { text: string; href: string } | { text: string; run: () => Promise<
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'plan'; into?: boolean } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[] } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
+type Modal = { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
-export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string) => void }) {
+export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
   const phone = usePhone()
   const cards = useCards()
@@ -90,11 +98,19 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   const [error, setError] = useState('')
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
-  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string } | null>(null)
-  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
+  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string; /** 打開時清單上的順序；改完重新排序或不符合篩選了，還是照這個順序看下一筆。 */ walk?: string[] } | null>(null)
+  /** 剛才在單筆資料改成什麼。一筆一筆點檢時下一筆多半一樣，提最常見的那一種，不是剛好壞掉的那一筆。 */
+  const [likes, setLikes] = useState<{ values: string; at: number }[]>([])
+  const recent = likes.filter((l) => Date.now() - l.at < 10 * 60_000).map((l) => l.values)
+  const times = (v: string) => recent.filter((x) => x === v).length
+  const like = recent.length ? recent.reduceRight((best, v) => (times(v) > times(best) ? v : best)) : null
+  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; other?: Extract<Next, { run: unknown }>; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
+  const [far, setFar] = useState<Row[]>([])
   const [confirming, setConfirming] = useState<Row[] | null>(null)
-  const next = doneText(table)
+  // 在提醒裡處理完，要往後排的是那個提醒看的日期。
+  const dueBy = view?.config.remind ? view.config.filters.find((f) => table.fields.find((x) => x.name === f.field)?.kind === 'date')?.field : undefined
+  const next = doneText(table, dueBy)
   const history = useHistory(db, table.name)
   const [printing, setPrinting] = useState<{ page: RowPage; title: string; note: string; groupBy: Field[]; each: boolean; sign: boolean } | null>(null)
   // 從同事給的連結進來，直接打開那一筆。
@@ -106,6 +122,32 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       (e: Error) => { if (current) setError(e.message) })
     return () => { current = false }
   }, [api, table.name, openId])
+  // 手機上畫面標籤排成一列，正在看的那個要看得到。
+  useEffect(() => { document.querySelector('.views > [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [view?.id])
+  const drafts = useDrafts(), resuming = useResuming()
+  /** 還沒儲存、現在也沒有打開著的內容。 */
+  const unfinished = drafts.filter((d) => d.db === db && !(panel && d.table === table.name && d.row === (panel.row?.id ?? null))).at(-1)
+  useEffect(() => {
+    const draft = resumed(db, table.name)
+    if (!draft) return
+    if (draft.row === null) return setPanel({ row: null })
+    api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: draft.row }], sorts: [], search: '', offset: 0, limit: 1 }).then(({ rows: [row] }) => {
+      if (row) return setPanel({ row })
+      dropDraft(db, table.name, draft.row)
+      setError('那一筆已經不在了，或是你沒有權限看，填到一半的內容用不上了。')
+    }, (e: Error) => setError(e.message))
+  }, [api, db, table.name, resuming])
+  const openRow = (row: Row, showHistory?: boolean) => setPanel({ row, showHistory, walk: page?.rows.flatMap((r) => r.id ?? []) })
+  const following = panel?.row && panel.settle === undefined ? panel.walk?.[panel.walk.indexOf(panel.row.id!) + 1] : undefined
+  const openNext = async () => {
+    const { walk } = panel!
+    // 剛被別人刪掉的就跳過。
+    for (const id of walk!.slice(walk!.indexOf(following!))) {
+      const { rows: [row] } = await api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 })
+      if (row) return setPanel({ row, walk })
+    }
+    throw new Error('後面的資料剛被刪除，這是最後一筆了。')
+  }
   const closePanel = () => { setPanel(null); if (openId !== undefined) go(db, table.name, view?.id) }
   const [version, setVersion] = useState(0)
   const [fresh, setFresh] = useState<string | null>(null)
@@ -120,6 +162,8 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   const own = view?.mine || shared
   const editable = table.can.insert || table.can.update || table.can.delete
   const isForm = view?.kind === 'form'
+  /** 有可以拿來對名單的欄位，也有地方寫結果。 */
+  const checkable = table.fields.some((f) => canMatch(f) && canTally(table, f.name))
   const splittable = canCreate && table.can.alter && !!table.primaryKey
   const closeMenu = useCallback(() => setMenu(false), [])
 
@@ -193,9 +237,52 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     const rest = toggled.filter((p) => !samePath(p, path))
     setToggles({ grouping, paths: rest.length < toggled.length ? rest : [...toggled, path] })
   }
-  const queryKey = JSON.stringify({ match, filters, sorts, group, subgroup, folded, ...(toggled.length && { toggled }), totals, search, offset })
+  /** 只看剛複製出來的那幾筆；條件一改就回到平常的樣子。 */
+  const [only, setOnly] = useState<{ count: number; within: Filter[] } | null>(null)
+  const within = only?.within
+  // 手機上看進出紀錄，多半是要找剛登記的那幾筆。
+  const newest = !!cards && !sorts.length && !group && !!table.primaryKey && table.fields.some((f) => isInOut(table, f, tables))
+  const queryKey = JSON.stringify({ match, filters, within, sorts: newest ? [{ field: table.primaryKey!, desc: true }] : sorts, group, subgroup, folded, ...(toggled.length && { toggled }), totals, search, offset })
+  // 換了搜尋或篩選就重新選，才不會改到已經看不見的資料。
+  const looking = JSON.stringify({ match, filters, search, within })
+  useEffect(() => { setChecked(new Set()); setFar([]) }, [looking])
 
-  const queue = useRef({ last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
+  /** 每個月輪一次的工作（例如點檢），這個月還有幾筆沒做。有兩個月以前的，就不是每個月做的，不說。 */
+  const [routine, setRoutine] = useState<{ field: string; left: number } | null>(null)
+  const checking = !layout && !isForm && !view ? table.fields.find((f) => f.kind === 'date' && !f.readonly && routineOf(f.name))?.name : undefined
+  useEffect(() => {
+    if (!checking) return setRoutine(null)
+    let live = true
+    const count = async (...filters: Filter[]) => (await api.query(table.name, { match: 'all', filters: filters.map((f) => ({ ...f, field: checking })), sorts: [], search: '', offset: 0, limit: 1 })).total
+    const old = periodRange('上個月', clock().today)!.from
+    Promise.all([count({ field: checking, op: 'notDuring', value: '這個月' }), count({ field: checking, op: 'lt', value: old }), count({ field: checking, op: 'notEmpty' })])
+      .then(([left, stale, filled]) => { if (live) setRoutine(!stale && filled > 1 ? { field: checking, left } : null) }, () => {})
+    return () => { live = false }
+  }, [api, table.name, checking, version])
+
+  /** 接著編的號碼：新增時先填好，漏掉的可以一次補上。只看得到部分資料的人不知道編到幾號，就不猜。 */
+  const [serial, setSerial] = useState<{ field: string; code: Serial; blanks: Row[] } | null>(null)
+  const coded = !layout && !isForm && table.can.insert && table.primaryKey && !table.limit ? table.fields.find((f) => f.kind === 'text' && !f.readonly && !f.primaryKey && isSerialName(f.name))?.name : undefined
+  const readSerial = useCallback(async () => {
+    if (!coded) return null
+    const ask = (filters: Filter[], desc: boolean, limit: number) => api.query(table.name, { match: 'all', filters, sorts: [{ field: table.primaryKey!, desc }], search: '', offset: 0, limit })
+    const [used, empty] = await Promise.all([ask([{ field: coded, op: 'notEmpty' }], true, 200), ask([{ field: coded, op: 'empty' }], false, 500)])
+    const code = serialOf(used.rows.map((r) => String(r.values[coded])), clock().today)
+    // 比較早的資料用過這個號碼，就是看錯規律了。
+    if (!code || (await ask([{ field: coded, op: 'is', value: codeAt(code) }], true, 1)).total > 0) return null
+    return { field: coded, code, blanks: empty.rows.filter((r) => Object.entries(r.values).some(([n, v]) => n !== table.primaryKey && v !== null && v !== false && v !== '')) }
+  }, [api, table.name, table.primaryKey, coded])
+  useEffect(() => {
+    let live = true
+    readSerial().catch(() => null).then((found) => { if (live) setSerial(found) })
+    return () => { live = false }
+  }, [readSerial, version])
+
+  const unsaved = useUnsaved()
+  /** 存的時候，同事剛把同一格改成別的內容。 */
+  const [clash, setClash] = useState<{ row: Row; field: Field; mine: CellValue; label?: string | null; by: string } | null>(null)
+  /** 等在後面的修改要和剛存好的比，不是和畫面上的比；saved 是這一輪存好的內容。 */
+  const queue = useRef({ saved: new Map<string, Row>(), last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
 
   // 改了一格只重算合計，不重新排列，資料才不會在編輯時跳走。
   const recount = () => {
@@ -261,8 +348,15 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     catchUp().catch(() => {})
   })
 
+  // 沒讀到的內容，連上後再讀一次。
+  useEffect(() => {
+    const again = () => { if (loadFailed.current) refresh() }
+    addEventListener('online', again)
+    return () => removeEventListener('online', again)
+  })
+
   const fail = (e: Error) => { setError(e.message); refresh() }
-  const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: Next) => { setError(''); setNotice({ text, undo, next }) }
+  const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: Next, other?: Extract<Next, { run: unknown }>) => { setError(''); setNotice({ text, undo, next, other }) }
   // AI 改好時，開著的表跟著更新，並說出改了什麼。
   useAiChanged((all) => {
     const here = all.filter((c) => c.table === table.name)
@@ -274,13 +368,14 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       here.some((x) => x.action === 'update') ? { text: '看改了什麼', run: async () => setModal({ type: 'recent' }) } : undefined)
   })
   /** 改成用挑的之後，對方那張表就能算出各被提到幾次。 */
-  const countIn = (to: string, link: string): Next | undefined => {
+  const countIn = (to: string, link: string, money = false): Extract<Next, { run: unknown }> | undefined => {
     const target = tables.find((t) => t.name === to)
     if (!target?.can.alter || target.fields.some((f) => f.rollup?.table === table.name && f.rollup.link === link)) return
-    let name = `${table.name}筆數`
+    const usual = usualRollup(target, table, link, money)
+    let { name } = usual
     while (target.fields.some((f) => f.name === name)) name += ' 2'
-    return { text: `在「${to}」顯示各有幾筆`, run: async () => {
-      await api.saveRollup(to, name, { table: table.name, link })
+    return { text: money ? `顯示合計${usual.rollup.total!.field}` : usual.rollup.total ? `在「${to}」顯示各剩多少` : `在「${to}」顯示各有幾筆`, run: async () => {
+      await api.saveRollup(to, name, usual.rollup)
       await reload()
       say(`「${to}」多了「${name}」，之後會自動更新`, false, { text: `打開「${to}」`, href: tableHref(db, to) })
     } }
@@ -296,11 +391,13 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       try {
         const row = await save(queue.ids.get(key) ?? key)
         queue.waiting--
+        if (queue.waiting) queue.saved.set(key, row); else queue.saved.clear()
         // 後面還有沒存完的修改時，畫面上的比伺服器回傳的新。
         setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r : queue.waiting ? { ...r, id: row.id } : { ...row, key: r.key, group: r.group })) })
         if (!queue.waiting) (regroup ? refresh : recount)()
       } catch (e) {
         queue.waiting--
+        if (!queue.waiting) queue.saved.clear()
         setError(`沒有儲存：${(e as Error).message}`)
         if (!queue.waiting) refresh()
       }
@@ -336,23 +433,43 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
 
   const saveCell = (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => {
     setError('')
-    const values = { [field.name]: value }
+    setClash(null)
     if (!row) {
+      const values: Record<string, CellValue> = { [field.name]: value }
+      if (serial && serial.field !== field.name) {
+        values[serial.field] = codeAt(serial.code)
+        setSerial({ ...serial, code: { ...serial.code, next: serial.code.next + 1 } })
+      }
       const key = `new-${Math.random()}`
       setPage((p) => p && { ...p, rows: [...p.rows, { id: null, key, values, labels: { [field.name]: label ?? null } }], total: p.total + 1, items: p.items + 1 })
       return enqueue(key, false, async () => {
-        const created = await api.insert(table.name, values)
+        const created = await untilSaved(() => api.insert(table.name, values), async () => {
+          // 送出後才斷線的話可能已經存好了，再送一次會變成兩筆。
+          const { rows: [last] } = await api.query(table.name, { match: 'all', filters: [], sorts: [{ field: table.primaryKey!, desc: true }], search: '', offset: 0, limit: 1 })
+          return last && Object.entries(values).every(([n, v]) => String(last.values[n] ?? '') === String(v ?? '')) ? last : null
+        })
         queue.ids.set(key, created.id!)
         queue.keys.set(created.id!, key)
         history.record({ remove: [created.id!] })
         return created
       })
     }
+    const values = { [field.name]: value }
     const key = row.key ?? row.id!
     setPage((p) => p && { ...p, rows: p.rows.map((r) => ((r.key ?? r.id) !== key ? r
       : { ...r, values: { ...r.values, ...values }, labels: { ...r.labels, [field.name]: label ?? null } })) })
     enqueue(key, field.name === group || field.name === subgroup, async (id) => {
-      const { rows } = await history.apply({ update: [{ id, values }] })
+      const was = (queue.saved.get(key) ?? row).values[field.name] ?? null
+      const { rows, skipped } = await untilSaved(() => history.apply({ update: [{ id, values, expect: { [field.name]: was } }] }))
+      if (skipped) {
+        const [now, past] = await Promise.all([
+          api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 }), api.rowHistory(table.name, id).catch(() => [])])
+        const latest = now.rows[0]
+        if (!latest) throw new Error('這筆資料剛被刪除。')
+        // 斷線重送，或兩個人剛好改成一樣的內容。
+        if (String(latest.values[field.name] ?? '') !== String(value ?? '')) setClash({ row: latest, field, mine: value, label, by: past.find((h) => h.changes.some((c) => c.field === field.name))?.by ?? '' })
+        return latest
+      }
       // 主鍵本身被修改時，舊的 id 已經不能用了。
       if (rows[0]!.id !== id) queue.ids.set(key, rows[0]!.id!)
       if (row.values[field.name] && value) renamed(field.name, rows[0]!, '')
@@ -428,13 +545,37 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       setPanel(null); setChecked(new Set()); say(`已刪除${label}`, undo !== null); refresh()
     })
   }
+  const copyable = table.can.insert && !!table.fields.find((f) => f.primaryKey)?.readonly
+  /** 看過的每一筆，同一筆用最新的內容。 */
+  const known = () => [...new Map([...far, ...(page?.rows ?? [])].flatMap((r) => (r.id ? [[r.id, r] as const] : []))).values()]
+  /** 勾選的那幾筆；在別頁勾的也算。 */
+  const chosen = () => known().filter((r) => checked.has(r.id!))
+  /** 篩選與搜尋出來的每一筆，不只這一頁。 */
+  const everyRow = async () => {
+    const all: Row[] = []
+    for (let p: RowPage | null = null; all.length < (p?.total ?? 1);) {
+      p = await api.query(table.name, { match, filters, within, sorts, search, offset: all.length, limit: 500 })
+      if (!p.rows.length) break
+      all.push(...p.rows)
+    }
+    return all
+  }
+  /** 還有別頁時，選到的每一筆一起選。 */
+  const chooseAll = async () => {
+    const all = await everyRow()
+    setFar(all)
+    setChecked(new Set(all.flatMap((r) => r.id ?? [])))
+  }
   // 救得回來就直接刪，救不回來才要先確認。
   const askRemove = (rows: Row[]) => { if (table.restorable) remove(rows).catch(fail); else setConfirming(rows) }
 
-  const duplicate = (row: Row) => {
+  const duplicate = async (row: Row) => {
+    // 再製的這一筆要有自己的號碼，不能和原來的一樣。
+    const latest = await readSerial().catch(() => null)
     // 不能重複的內容先留白，不然一定存不進去。
     const blank = new Set(table.rules.flatMap((r) => (r.kind === 'unique' ? r.fields.slice(-1) : [r.start, r.end])))
     const copy = Object.fromEntries(table.fields.filter((f) => !f.readonly && !f.primaryKey && !blank.has(f.name)).map((f) => [f.name, row.values[f.name] ?? null]))
+    if (latest) { copy[latest.field] = codeAt(latest.code); blank.delete(latest.field) }
     api.insert(table.name, copy).then((created) => { history.record({ remove: [created.id!] }); say(`已再製「${rowTitle(table.labelField, row)}」，放在最後面${blank.size ? `；${[...blank].map((n) => `「${n}」`).join('、')}不能重複，先留白` : ''}`); refresh() }, fail)
   }
 
@@ -534,7 +675,8 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       setError((e as Error).message)
     }
   }
-  const replaceable = table.can.update && !!table.primaryKey && !isForm && table.fields.some(canReplace)
+  // 取代會改整張表，只看新增的那幾筆時不提供，免得動到原本的。
+  const replaceable = !only && table.can.update && !!table.primaryKey && !isForm && table.fields.some(canReplace)
   // 用慣 Excel 的人會先按 Ctrl+H。
   useEffect(() => {
     if (!replaceable) return
@@ -579,11 +721,14 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   }
   const exportCsv = () => {
     if (!layout && folded && groupBy.length) return void exportGroups().catch((e: Error) => setError(e.message))
+    // 檔名寫出篩選的內容，交給別人時看得出是哪一份。
+    const said = [...(dirty ? config.filters : []).flatMap((f) => (f.op === 'is' && f.value && ['text', 'select', 'person'].includes(table.fields.find((x) => x.name === f.field)?.kind ?? '') ? [f.value] : [])), search.trim()]
+      .filter(Boolean).join('、').replace(/[\\/:*?"<>|\n]/g, ' ').slice(0, 40)
     api.exportCsv(table.name, layout ? { ...config, group: undefined } : config, search, fields.map((f) => f.name)).then(async (csv) => {
       // 做成真正的 Excel 檔，工號開頭的 0 與日期打開時才不會變掉；很大的檔案留成 CSV，免得瀏覽器記憶體不夠。
       const cells = csv.size < 30_000_000 ? parseCsv(await csv.text()) : null
       const blob = cells && cells.length <= 1_000_000 ? writeXlsx(cells[0]!, fields.map((f) => f.kind), cells.slice(1).map((r) => r.map((c, i) => (isPlain(fields[i]!) ? unescapeFormula(c) : c)))) : csv
-      const file = saveFile(blob, `${table.name}${view ? ` - ${view.name}` : ''}${dirty && config.filters.length || search.trim() ? '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`)
+      const file = saveFile(blob, `${table.name}${view ? ` - ${view.name}` : ''}${dirty && config.filters.length || search.trim() ? said ? `（${said}）` : '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`)
       say(`已下載「${file}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}`, false)
     }, (e: Error) => setError(e.message))
   }
@@ -595,7 +740,9 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   useEffect(() => {
     if (!asked) { setMine([]); setReported([]); return }
     let live = true
-    const load = () => { api.myAsks().then((all) => { const of = all.find((a) => a.table === table.name); if (live) { setMine(of?.rows ?? []); setReported(of?.sent ?? []) } }, () => {}) }
+    const load = () => { api.myAsks().then((all) => { const of = all.find((a) => a.table === table.name); if (!live) return; setMine(of?.rows ?? []); setReported(of?.sent ?? [])
+      // 被請來確認的人直接看到自己的那幾筆，不用在整份名冊裡找；每次打開 tabloom 只問一次。
+      if (of?.rows.length && !keeper && openId === undefined && !greeted.has(asked)) { greeted.add(asked); setModal((now) => now ?? { type: 'myRows' }) } }, () => {}) }
     load()
     addEventListener(CHANGED, load)
     return () => { live = false; removeEventListener(CHANGED, load) }
@@ -643,6 +790,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   const suggested = advice.flatMap((a) => ('spread' in a ? [a.spread] : []))[0]
 
   return (
+    <CheckAgainst value={checkable ? (text) => onPasteData(text, true) : null}>
     <LinkedTables value={linked}>
       <header className="table-head">
         <div className="title">
@@ -653,12 +801,13 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               <Popover onClose={closeMenu} className="menu">
                 {table.can.alter && <MenuItem text="新增欄位" hint="每一筆多記一項內容，也可以自動計算" onClick={() => { setMenu(false); setModal({ type: 'field', field: null }) }} />}
                 {table.can.insert && <MenuItem text="匯入 Excel 或 CSV" hint="加進整個檔案，或用新版的檔案更新" onClick={() => { setMenu(false); setModal({ type: 'import' }) }} />}
-                {table.can.insert && table.can.update && <MenuItem text="貼上資料並比對" hint="先看哪些是新的、哪些會修改，再寫入" onClick={() => { setMenu(false); onPasteData() }} />}
+                {table.can.insert && table.can.update && <MenuItem text="貼上資料" hint="先看哪些是新的、哪些會修改，再寫入" onClick={() => { setMenu(false); onPasteData() }} />}
+                {!isForm && checkable && <MenuItem text="拿一份名單來核對" hint="盤點、點名、收回條：標出誰在名單上、誰不在" onClick={() => { setMenu(false); onPasteData(undefined, true) }} />}
                 {replaceable && <MenuItem text="尋找與取代" hint="例如把離職同事的名字全部換成接手的人（Ctrl+H）" onClick={() => { setMenu(false); setModal({ type: 'replace' }) }} />}
                 {table.primaryKey && <MenuItem text="最近改了什麼" hint="誰把什麼改成什麼；改錯的可以一次改回去" onClick={() => { setMenu(false); setModal({ type: 'recent' }) }} />}
                 {table.can.delete && table.restorable && <MenuItem text="最近刪除的資料" hint="你刪除的資料，7 天內都能救回來" onClick={() => { setMenu(false); setModal({ type: 'trash' }) }} />}
                 {table.can.alter && table.primaryKey && <MenuItem text="避免重複或撞期" hint="先列出現在重複的，之後也不能再登記兩次" onClick={() => { setMenu(false); setModal({ type: 'rules' }) }} />}
-                {keeper && table.primaryKey && <MenuItem text="請每個人確認自己的資料" hint={table.ask ? '看誰回覆了、哪些要改' : '每個人只看到自己那一筆，按一下就回覆'} onClick={() => { setMenu(false); setModal({ type: 'askPeople' }) }} />}
+                {keeper && table.primaryKey && <MenuItem text="請每個人確認自己的資料" hint={table.ask ? '看誰回覆了、哪些要改' : '每個人先看到自己那一筆，按一下就回覆'} onClick={() => { setMenu(false); setModal({ type: 'askPeople' }) }} />}
                 {keeper && <MenuItem text="定期確認內容" hint={table.check ? '修改多久確認一次、由誰負責' : '讓來查的人知道哪一天確認過'} onClick={() => { setMenu(false); setModal({ type: 'check' }) }} />}
                 {splittable && table.fields.some(canSplitBy) && <MenuItem text="拆成另一張表" hint="同樣的內容一直重複時，搬出去只記一次" onClick={() => { setMenu(false); setModal({ type: 'split' }) }} />}
                 {table.can.alter && <MenuItem text="寫說明" hint="每一欄是什麼意思，讓同事與 AI 助理看得懂" onClick={() => { setMenu(false); setModal({ type: 'notes' }) }} />}
@@ -700,7 +849,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               <span title="資料改了就已經存好，這裡存的只是畫面的樣子，例如篩選與顏色">{layout ? '資料都已存好。' : ''}這樣的畫面要常用嗎？</span>
               {own && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」${view.mine ? '' : '，大家看到的都是這個樣子'}`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」{!view.mine && '，大家都會看到'}</button>}
               <button onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '把這個畫面存起來'}</button>
-              <button className="link" onClick={() => { setDraft(null); setOffset(0) }}>放棄這些調整</button>
+              <button className="link" onClick={() => { setDraft(null); setOffset(0); setTool(null) }}>放棄這些調整</button>
             </span>
           )}
         </div>
@@ -710,14 +859,38 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
             <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
         ) : layout?.page ? null : <Toolbar open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} byGroup={!layout && !!folded && groupBy.length > 0} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
-      {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: [{ field: m.field, op: m.op, value: m.value }] }) }} />}
+      {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: [{ field: m.field, op: m.op, value: m.value, ...(m.than !== undefined && { than: m.than }) }] }) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
+      {unfinished && (
+        <p className="banner" role="status">{unfinished.table === table.name ? '' : `「${unfinished.table}」的`}{unfinished.row === null ? '新增到一半的那一筆' : `「${unfinished.title}」`}有還沒儲存的內容。
+          <button className="primary" onClick={() => { resume(unfinished); if (unfinished.table !== table.name) go(db, unfinished.table) }}>繼續填</button>
+          <button className="link" onClick={() => dropDraft(unfinished.db, unfinished.table, unfinished.row)}>不要了</button></p>
+      )}
+      {unsaved && <p className="banner error" role="alert">連不上伺服器，剛才改的還沒存好。先不要關掉這一頁，連上後會自動存。</p>}
+      {clash && (
+        <p className="banner error" role="alert">沒有存：「{rowTitle(table.labelField, clash.row)}」的「{clash.field.name}」剛被{clash.by ? ` ${clash.by.split('@')[0]} ` : '同事'}改成「{display(clash.field, clash.row) || '空白'}」。
+          <button onClick={() => { const { row, field, mine, label } = clash; saveCell(row, field, mine, label) }}>還是用我填的「{clash.label ?? (String(clash.mine ?? '') || '空白')}」</button>
+          <button className="icon" aria-label="關閉訊息" onClick={() => setClash(null)}>✕</button></p>
+      )}
       {fixing && (
         <p className="banner" role="status">這裡只列出有衝突的那幾筆。改好後，接著開始擋下。
           <button className="primary" onClick={() => { setFixing(null); setDraft(null); setModal({ type: 'rules', ...fixing }) }}>改好了，繼續設定</button>
           <button className="link" onClick={() => { setFixing(null); setDraft(null) }}>先不設定，看全部資料</button></p>
+      )}
+      {only && <p className="banner" role="status">只列出剛新增的 {only.count} 筆，在這裡修改不會動到原本的。<button className="primary" onClick={() => { setOffset(0); setOnly(null) }}>看全部資料</button></p>}
+      {routine && !config.filters.length && !search.trim() && !tool && !checked.size && (
+        <p className="tip">{routine.left ? `這個月還有 ${routine.left.toLocaleString()} 筆沒${routineOf(routine.field)}。` : `這個月都${routineOf(routine.field)}完了。`}
+          {routine.left > 0 && <button className="link" onClick={() => change({ ...config, match: 'all', filters: [{ field: routine.field, op: 'notDuring', value: '這個月' }] })}>只看這些</button>}</p>
+      )}
+      {serial && serial.blanks.length > 0 && table.can.update && !dirty && !tool && (
+        <p className="tip">有 {serial.blanks.length} 筆還沒有「{serial.field}」。照登記的先後<button className="link" onClick={() => {
+          const { field, code, blanks } = serial
+          history.apply({ update: blanks.map((r, i) => ({ id: r.id!, values: { [field]: codeAt(code, i) }, expect: { [field]: r.values[field] ?? null } })) }).then(() => {
+            say(`已編好 ${blanks.length} 筆的「${field}」`); refresh()
+          }, fail)
+        }}>接著編：{codeAt(serial.code)}{serial.blanks.length > 1 && ` 到 ${codeAt(serial.code, serial.blanks.length - 1)}`}</button></p>
       )}
       {mine.length > 0 && (
         <p className="banner" role="status">請確認你在這裡的資料還對不對，有 {mine.length} 筆。<button className="primary" onClick={() => setModal({ type: 'myRows' })}>看我的資料</button></p>
@@ -742,7 +915,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       {view?.config.remind && !dirty && page && total === 0 && !search && !gone.length && (
         <p className="banner" role="status">現在沒有要處理的。之後有的話會列在這裡，左邊的「提醒」也會寫著有幾筆。<button className="link" onClick={() => go(db, table.name)}>看全部資料</button></p>
       )}
-      {view?.config.remind && !dirty && !tool && total > 0 && next && <p className="tip">處理完的{cards ? '點開來' : '在左邊勾起來'}，按「{next}」，日期就會往後排。</p>}
+      {view?.config.remind && !dirty && !tool && total > 0 && next && <p className="tip">處理完的{cards ? '點開來' : '在左邊勾起來'}，按「排下一次」，日期就會往後排。</p>}
       {view?.config.remind && !dirty && !tool && (typeof view.teams === 'number' || (!manager && shared)) && (
         <p className="tip">{typeof view.teams === 'number' ? `每個工作天${clockText(view.teams)}也會送到 Teams。` : '不想自己打開來看？'}
           {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{typeof view.teams === 'number' ? '修改或停止' : '自動送到 Teams'}</button>}</p>
@@ -787,17 +960,20 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
             {cards ? (
               <Cards table={table} fields={fields} page={page} terms={searchTerms(search)} arrangement={arrangement}
                 groupBy={groupBy} onToggleGroup={toggleGroup} due={due}
-                onOpen={(row) => setPanel({ row })} onAddField={() => setModal({ type: 'field', field: null })} />
-            ) : <Grid table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset}
+                checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} total={total}
+                onCheck={table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
+                onOpen={(row) => openRow(row)} onAddField={() => setModal({ type: 'field', field: null })} />
+            ) : <Grid narrow={panel !== null} table={table} fields={fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
-              checked={checked} onCheck={setChecked} onSave={saveCell} onClear={clear} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
-              onOpen={(row, showHistory) => setPanel({ row, showHistory })} onDuplicate={duplicate} onDelete={askRemove}
+              checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onClear={clear} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
+              onOpen={openRow} onDuplicate={duplicate} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
               gains={gains} onGain={(g) => gain(g.action)}
-              onReplace={table.can.update && table.primaryKey ? (field) => setModal({ type: 'replace', field }) : null}
+              onChangeAll={table.can.update && table.primaryKey && total > 0 && total <= MAX_CHANGES ? (field) => { everyRow().then((rows) => setModal({ type: 'bulk', rows, field })).catch(fail) } : null}
+              onReplace={!only && table.can.update && table.primaryKey ? (field) => setModal({ type: 'replace', field }) : null}
               onFilter={(f) => { change({ ...config, filters: [...config.filters.filter((x) => x.field !== f.name), newFilter(f)] }); setTool('filter') }}
               onGroup={(f) => { change({ ...config, group: f.name, subgroup: undefined }); sumUp(); setTool('group') }}
               onConnect={table.can.alter && tables.some((t) => t !== table && t.primaryKey && t.labelField) ? (field) => setModal({ type: 'field', field, connect: { to: '' } }) : null}
@@ -818,12 +994,12 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
             ))}
             {search.trim() && onFind && <button onClick={() => onFind(search.trim())}>到所有表格找「{search.trim()}」，寫法很像的也會列出來</button>}
             {search && <button onClick={() => { setSearch(''); setOffset(0) }}>清除搜尋</button>}
-            {config.filters.length > 0 && <button onClick={() => { change({ ...config, filters: [] }) }}>不篩選，看全部</button>}
+            {config.filters.length > 0 && <button onClick={() => { change({ ...config, filters: [] }); setTool(null) }}>不篩選，看全部</button>}
           </div>
         )}
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
-          <RecordPanel key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, value: codeAt(serial.code) } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onNext={following ? openNext : undefined} like={like ? JSON.parse(like) : undefined} onDelete={() => askRemove([panel.row!])}
             onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => {
               say(text, false); refresh()
               // 統計的欄位也跟著變，不必重新打開。
@@ -834,7 +1010,18 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               // 上一個動作的提示會蓋住這裡的錯誤訊息。
               setNotice(null)
               if (panel.row) {
-                const { rows } = await history.apply({ update: [{ id: panel.row.id!, values }] })
+                const { id } = panel.row, was = panel.row.values
+                const { rows, skipped } = await history.apply({ update: [{ id: id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, was[n] ?? null])) }] })
+                if (skipped) {
+                  const { rows: [latest] } = await api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id! }], sorts: [], search: '', offset: 0, limit: 1 })
+                  if (!latest) throw new Error('這筆資料剛被刪除，沒有存進去。')
+                  setPanel((p) => p && { ...p, row: latest })
+                  const changed = table.fields.filter((f) => f.name in values && (latest.values[f.name] ?? null) !== (was[f.name] ?? null))
+                  throw new Error(`還沒存。你填寫的時候，同事改了${changed.map((f) => `「${f.name}」，現在是「${display(f, latest) || '空白'}」`).join('；')}。要用你填的，再按一次「儲存」。`)
+                }
+                // 文字與數字每一筆多半不同，只記得選的、勾的和日期。
+                const again = Object.entries(values).filter(([n, v]) => v !== null && v !== '' && table.fields.some((f) => f.name === n && ['select', 'multi', 'person', 'checkbox', 'date'].includes(f.kind)))
+                if (again.length) setLikes((now) => [...now, { values: JSON.stringify(Object.fromEntries(again.sort(([a], [b]) => (a < b ? -1 : 1)))), at: Date.now() }])
                 // 本人自己改好，就等於確認過了。
                 if (mine.some((r) => r.id === panel.row!.id)) await api.answerAsk(table.name, { row: panel.row.id!, ok: true, note: '' })
                 if (table.labelField && table.labelField in values) renamed(table.labelField, rows[0]!, '已儲存，')
@@ -842,6 +1029,11 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
                 else twin = await findTwin(rows[0]!, Object.keys(values)).catch(() => null)
               }
               else {
+                // 填寫的這段時間同事可能也新增了一筆，存之前再看一次編到幾號。
+                const given = serial && values[serial.field] === codeAt(serial.code) ? codeAt(serial.code) : null
+                const latest = given && await readSerial().catch(() => null)
+                if (latest) values = { ...values, [latest.field]: codeAt(latest.code) }
+                const moved = latest && codeAt(latest.code) !== given ? `。${given} 剛被同事用掉了，這一筆是 ${codeAt(latest.code)}` : ''
                 const created = await api.insert(table.name, values)
                 history.record({ remove: [created.id!] })
                 setFresh(created.id)
@@ -849,7 +1041,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
                 if (!layout && !cards && !sorts.length && !group && !search.trim() && !filters.length) setOffset(Math.floor(items / PAGE) * PAGE)
                 refresh()
                 const hidden = !layout && (filters.length > 0 || search.trim()) && !(await api.query(table.name, { match, filters, within: [{ field: table.primaryKey!, op: 'is', value: created.id! }], sorts: [], search, offset: 0, limit: 1 }).then((p) => p.total > 0, () => true))
-                return say(`已新增「${rowTitle(table.labelField, created)}」${hidden ? '。它不符合目前的篩選或搜尋，所以沒有列出來' : ''}`)
+                return say(`已新增「${rowTitle(table.labelField, created)}」${moved}${hidden ? '。它不符合目前的篩選或搜尋，所以沒有列出來' : ''}`)
               }
               refresh()
               // 從大家的回覆打開的：改好就結案，回到名單繼續下一位。
@@ -865,10 +1057,13 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       </div>
       {!isForm && !layout?.page && <footer className="status">
         {checked.size > 0 ? (
-          <span className="selected-rows" role="status">已選取 {checked.size} 筆
-            {next && <button className="primary" data-use="next" onClick={() => setModal({ type: 'next', rows: page!.rows.filter((r) => r.id && checked.has(r.id)) })}>{next}</button>}
-            {table.can.update && <button className={next ? undefined : 'primary'} onClick={() => setModal({ type: 'bulk', rows: page!.rows.filter((r) => r.id && checked.has(r.id)) })}>改成一樣的內容</button>}
-            <button className="danger" onClick={() => askRemove(page!.rows.filter((r) => checked.has(r.id!)))}>刪除 {checked.size} 筆</button>{table.restorable && <span className="hint">刪除後可以復原</span>}
+          <span className="selected-rows" role="status"><span>已選取 {checked.size.toLocaleString()} 筆</span>
+            {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
+            {table.can.update && <button className="primary" onClick={() => setModal({ type: 'bulk', rows: chosen() })}>一起修改</button>}
+            {table.can.update && table.can.delete && table.restorable && checked.size > 1 && checked.size <= 10 && <button onClick={() => setModal({ type: 'merge', rows: chosen() })}>合併成一筆</button>}
+            {copyable && checked.size <= 1000 && <button onClick={() => setModal({ type: 'copy', rows: chosen() })}>複製成新的</button>}
+            {next && (view?.config.remind || repeating(table, dueBy)!.last || repeating(table, dueBy)!.period || renews(table, repeating(table, dueBy)!)) && <button data-use="next" title={`${next}：把「${repeating(table, dueBy)!.next.name}」往後排`} onClick={() => setModal({ type: 'next', rows: chosen() })}>「{repeating(table, dueBy)!.next.name}」排下一次</button>}
+            <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆</button>
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
         {news && <button className="link news" onClick={() => { setNews(false); void reload(); refresh() }}>有新的內容，按這裡更新</button>}
@@ -893,28 +1088,64 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
           {notice.also && <button className="link" onClick={() => { const { update, done } = notice.also!; setNotice(null); history.apply({ update }).then(() => { say(done); refresh() }, fail) }}>{notice.also.text}</button>}
           {notice.next && ('href' in notice.next ? <a className="link" href={notice.next.href}>{notice.next.text}</a>
             : <button className="link" onClick={() => { const { run } = notice.next as { run: () => Promise<void> }; setNotice(null); run().catch(fail) }}>{notice.next.text}</button>)}
+          {notice.other && <>或<button className="link" onClick={() => { const { run } = notice.other!; setNotice(null); run().catch(fail) }}>{notice.other.text}</button></>}
           {notice.gain && <button className="link" data-use="gain" title={notice.gain.why} onClick={() => gain(notice.gain!.action)}>{notice.gain.text}</button>}
           <button className="icon" aria-label="關閉訊息" onClick={() => setNotice(null)}>✕</button></p>
       )}
-      {modal?.type === 'next' && <NextDialog table={table} rows={modal.rows} place={`${db}/${table.name}`} onClose={() => setModal(null)} onSave={async (update, text) => {
+      {modal?.type === 'next' && <NextDialog table={table} by={dueBy} rows={modal.rows} place={`${db}/${table.name}`} onClose={() => setModal(null)} onSave={async (update, text) => {
         await history.apply({ update })
         setChecked(new Set())
         setPanel(null)
         setNotice({ text, undo: true, review: update.length > 1 })
         refresh()
       }} />}
-      {modal?.type === 'bulk' && <BulkDialog table={table} rows={modal.rows} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
-        onSave={async (field, value) => {
-          await history.apply({ update: modal.rows.map((r) => ({ id: r.id!, values: { [field.name]: value } })) })
-          setChecked(new Set())
-          // 改掉的內容多半就是剛才搜尋的，留著會變成一張空表。
-          setSearch('')
-          say(`已改好 ${modal.rows.length} 筆的「${field.name}」`)
+      {modal?.type === 'merge' && <MergeDialog table={table} rows={modal.rows} onClose={() => setModal(null)} onSave={async (keep, remove, values, name) => {
+        const { undo } = await api.mergeRows(table.name, { keep: keep.id!, remove: remove.map((r) => r.id!), values })
+        history.record(undo)
+        setChecked(new Set())
+        setFresh(keep.id)
+        say(`已合併成「${name}」，少了 ${remove.length} 筆重複的`)
+        refresh()
+      }} />}
+      {modal?.type === 'copy' && <AddOption value={table.can.alter ? addOption : null}><CopyDialog table={table} rows={modal.rows} onClose={() => setModal(null)} onSave={async (names, rows) => {
+        const { undo, rejected, samples } = await api.paste(table.name, names, [], rows)
+        history.record(undo)
+        setChecked(new Set())
+        setFresh(undo?.remove?.[0] ?? null)
+        // 沒有排序時新的在最後面，帶過去看。
+        if (!layout && !sorts.length && !group && !search.trim() && !filters.length) setOffset(Math.floor(items / PAGE) * PAGE)
+        const ids = undo?.remove?.map(Number) ?? []
+        const from = Math.min(...ids), to = Math.max(...ids)
+        // 號碼連在一起才圈得出來。
+        const apart = ids.length > 1 && to - from + 1 === ids.length && !layout && !isForm
+        setNotice({ text: `已新增 ${rows.length} 筆，原本的沒有變`, undo: true, next: apart ? { text: `只看這 ${ids.length} 筆`, run: async () => {
+          setOffset(0)
+          setOnly({ count: ids.length, within: [{ field: table.primaryKey!, op: 'gte', value: String(from) }, { field: table.primaryKey!, op: 'lte', value: String(to) }] })
+        } } : undefined })
+        if (rejected) setError(`有 ${rejected} 格沒有帶過去，先留白，例如${samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
+        refresh()
+      }} /></AddOption>}
+      {modal?.type === 'bulk' && <AddOption value={table.can.alter ? addOption : null}><BulkDialog table={table} rows={modal.rows} first={modal.field} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
+        onSave={async (changed, update, kept) => {
+          await history.apply({ update })
+          if (kept) {
+            const to = new Map(update.map((u) => [u.id, u.values]))
+            setFar(far.map((r) => ({ ...r, values: { ...r.values, ...to.get(r.id!) } })))
+          } else {
+            setChecked(new Set())
+            // 改掉的內容就是剛才搜尋的，留著會變成一張空表；搜尋別欄的就留著，才看得到改好的樣子。
+            const words = searchTerms(search).map((w) => w.toLowerCase())
+            if (modal.rows.some((r) => changed.some((f) => { const was = display(f, r).toLowerCase(); return words.some((w) => was.includes(w)) }))) setSearch('')
+          }
+          // 篩著舊的內容，改完會變成一張空表；自己臨時加的條件就拿掉，存好的畫面不動。
+          const old = kept ? [] : config.filters.filter((f) => changed.some((c) => c.name === f.field) && !saved.filters.some((s) => JSON.stringify(s) === JSON.stringify(f)))
+          if (old.length) { change({ ...config, filters: config.filters.filter((f) => !old.includes(f)) }); if (old.length === config.filters.length) setTool(null) }
+          say(`已改好 ${update.length} 筆的${changed.map((f) => `「${f.name}」`).join('、')}${old.length ? `，也拿掉了「${[...new Set(old.map((f) => f.field))].join('」、「')}」的篩選` : config.filters.some((f) => changed.some((c) => c.name === f.field)) ? '。不再符合篩選的，已經不在這個畫面上' : ''}`)
           refresh()
-        }} />}
+        }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
       {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
-      {modal?.type === 'replace' && <ReplaceDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (field, rows, value, text, unused) => {
+      {modal?.type === 'replace' && <ReplaceDialog table={table} field={modal.field} dropped={modal.dropped} onClose={() => setModal(null)} onSave={async (field, rows, value, text, unused) => {
         await history.apply({ update: rows.map((r) => ({ id: r.id!, values: { [field.name]: value }, expect: { [field.name]: r.values[field.name] ?? null } })), ...(unused.length && { same: field.name }) })
         if (unused.length) {
           await api.changeField(table.name, field.name, { options: field.options!.filter((o) => !unused.includes(o)).map((o) => ({ name: o, was: o })) })
@@ -933,8 +1164,25 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       }} />}
       {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} connect={modal.connect} onClose={() => setModal(null)}
         // 卡片不列出空白的欄位，要另外說已經加好了。
-        onDone={async (connected, released, to) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field)) }}
-        onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} />}
+        onDone={async (connected, released, to) => { if (released) declineAgain(db, table.name, modal.field!, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name)); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); await reload(); if (connected) say(connected, false, to && countIn(to.table, to.field), to && moneyIn(table) && countIn(to.table, to.field)?.text.endsWith('各有幾筆') ? countIn(to.table, to.field, true) : undefined) }}
+        onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null}
+        onMerged={(field, merged) => { (async () => {
+          const update: NonNullable<Change['update']> = []
+          for (const { from, to } of merged) {
+            for (let at = 0, total = 1; at < total; at += 500) {
+              const p = await api.query(table.name, { match: 'all', filters: [{ field: field.name, op: 'is', value: from }], sorts: [{ field: table.primaryKey!, desc: false }], search: '', offset: at, limit: 500 })
+              total = p.total
+              update.push(...p.rows.map((r) => ({ id: r.id!, values: { [field.name]: to }, expect: { [field.name]: from } })))
+            }
+          }
+          for (let at = 0; at < update.length; at += MAX_CHANGES) await history.apply({ update: update.slice(at, at + MAX_CHANGES) })
+          say(`${merged.map((m) => `「${m.from}」已併進「${m.to}」`).join('、')}，共改了 ${update.length.toLocaleString()} 筆`, update.length > 0)
+          refresh()
+        })().catch(fail) }}
+        onDropped={(field, dropped) => { if (replaceable) api.chart(table.name, emptyConfig(), '', field.name, {}).then((d) => {
+          const used = dropped.filter((o) => d.keys.some((k) => k.key === o))
+          if (used.length) setModal((now) => now ?? { type: 'replace', field, dropped: used })
+        }, () => {}) }} />}
       {modal?.type === 'notes' && <NotesDialog table={table} field={modal.field?.name} onClose={() => setModal(null)} onDone={async () => { await reload(); say('說明已經儲存', false) }} />}
       {modal?.type === 'rules' && (
         <RulesDialog table={table} field={modal.field} start={modal.kind} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }}
@@ -958,7 +1206,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
       }} />}
       {modal?.type === 'unspread' && <UnspreadDialog table={table} detail={modal.field.cell!.table} onClose={() => setModal(null)} onDone={async () => { await reload(); say('改回原本的樣子了，內容都還在', false) }} />}
       {modal?.type === 'recent' && <RecentDialog table={table} onClose={() => setModal(null)} onRevert={async (update, count) => { await history.apply({ update, revive: true }); say(`已把 ${count} 筆改回原本的內容`); refresh() }} />}
-      {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (id) => { await history.apply({ restore: [id] }); refresh() }} />}
+      {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (restore) => { await history.apply({ restore }); setNotice(null); refresh() }} />}
       {confirming && (
         <ConfirmDialog title={confirming.length === 1 ? `刪除「${rowTitle(table.labelField, confirming[0]!)}」？` : `刪除 ${confirming.length} 筆資料？`}
           text="這張表的資料刪除後無法復原，連到它的其他資料可能也會一起刪除。" action="刪除" onClose={() => setConfirming(null)} onConfirm={() => remove(confirming)} />
@@ -1023,5 +1271,6 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
           onConfirm={async () => { await api.deleteTable(table.name); go(db); await reload() }} />
       )}
     </LinkedTables>
+    </CheckAgainst>
   )
 }

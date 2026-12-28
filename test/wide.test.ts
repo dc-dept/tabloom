@@ -435,3 +435,13 @@ test('別人直接改明細時，開著寬表的人會知道', async () => {
   await change(D, { update: [{ id: row!.id, values: { 金額: '101' } }] })
   expect(await mark()).not.toBe(before)
 })
+
+test('合併成一筆：兩邊都填的格子先問，只有一邊填的一起搬過去', async () => {
+  await wide()
+  await spread()
+  const rows = (await query(T)).rows, id = (n: string) => rows.find((r) => r.values['部門'] === n)!.id!
+  const merge = (keep: string, gone: string) => send('POST', url('tables', T, 'merge'), { keep: id(keep), remove: [id(gone)], values: {} })
+  expect((await merge('業務部', '研發部')).body.error).toBe('這幾筆的「1月」都有填，請先把不要的清空，再合併。')
+  expect((await merge('人資部', '研發部')).status).toBe(200)
+  expect(await cells()).toEqual({ 業務部: ['100', '0', null, '100'], 人資部: ['50', null, null, '50'] })
+})

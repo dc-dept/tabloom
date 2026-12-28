@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, FREE_ROWS, KEY_DAYS, MAX_CHANGES, opNeedsValue, OPS, PERIODS, ruleFields } from '../shared/types.ts'
-import type { Access, Advice, AiNews, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, KeySettings, Look, Mark, Me, NewRule, News, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, Spread, SameAs, ViewKind } from '../shared/types.ts'
+import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -26,6 +26,7 @@ import { RowHistory, type Entry } from './history.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { Fresh } from './fresh.ts'
+import { mergeChange, type MergeRequest } from './merge.ts'
 import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
@@ -55,7 +56,10 @@ const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxIte
 const cells = (max: number) => list({ type: 'array', maxItems: 200, items: { type: 'string' } }, max)
 
 const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'link', 'links'] }
-const filters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
+/** 每個人看得到哪些資料的條件，要能寫成資料庫的規則，所以只比固定的內容。 */
+const fixedFilters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
+const than = object({ field: name }, ['field'])
+const filters = list(object({ field: name, op: name, value: str, than }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
 const access = { type: 'string', enum: ['view', 'edit', 'create'] }
 const match = { type: 'string', enum: ['all', 'any'] }
@@ -191,7 +195,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 回覆之前就記下來，改完馬上問的人才會知道。
   app.addHook('onSend', async (req, reply) => {
     const { db, table } = (req.params ?? {}) as Partial<TableParams>
-    if (db && table && reply.statusCode === 200 && /\/(rows|changes|paste|import)$/.test(req.routeOptions.url ?? '')) fresh.touch(db, table)
+    if (db && table && reply.statusCode === 200 && /\/(rows|changes|paste|import|merge)$/.test(req.routeOptions.url ?? '')) fresh.touch(db, table)
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>
@@ -538,6 +542,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   }
 
+  /** 一次改到好幾張表時，每一張都要跟著看。 */
+  type Touched = { table: Table; log: Entry[]; same?: string }[]
+  const followAll = async (req: DbRequest, cat: Catalog, touched: Touched): Promise<{ followed?: true }> => {
+    let followed = {}
+    for (const t of touched) followed = { ...followed, ...await follow(req, cat, t.table, t.log, t.same) }
+    return followed
+  }
+
   /** 改名會不會讓受限的同事看到不一樣的資料；多半沒有設定限制，不必往下查。 */
   const guard = async (req: DbRequest, tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[], /** 說明會交給 AI，不能寫出是誰受限制。 */ outside = false) => {
     const label = table.labelField
@@ -573,7 +585,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 每位同事看得到哪些資料 ----
 
-  const rowLimit = object({ match, filters, hidden: { type: 'boolean' } }, ['match', 'filters'])
+  const rowLimit = object({ match, filters: fixedFilters, hidden: { type: 'boolean' } }, ['match', 'filters'])
   type LimitRequest = { Params: TableParams & { user: string }; Body: RowLimit }
   app.post<LimitRequest>('/api/databases/:db/members/:user/limits/:table/preview', { schema: { body: rowLimit } }, async (req) => {
     const { email } = await databases.managedMember(req.params.db, req.me!.id, req.params.user)
@@ -682,14 +694,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return {}
     }))
 
-  const rollup = object({ table: name, link: name, total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']) }, ['table', 'link'])
+  const rollup = object({ table: name, link: name, total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']), during: object({ field: name, value: name, timeZone: { type: 'string', maxLength: 64 } }, ['field', 'value', 'timeZone']) }, ['table', 'link'])
   app.put<{ Params: TableParams; Body: { name: string; was?: string; rollup: Rollup } }>('/api/databases/:db/tables/:table/rollups',
     { schema: { body: object({ name, was: name, rollup }, ['name', 'rollup']) } },
     (req) => alter(req, (mine) => {
-      const { table: from, link, total } = req.body.rollup
+      const { table: from, link, total, during } = req.body.rollup
       const table = own(req, mine)
       if (req.body.was !== undefined) mine.field(table, req.body.was)
-      for (const f of [link, ...(total ? [total.field] : [])]) mine.field(mine.table(from), f)
+      for (const f of [link, ...(total ? [total.field] : []), ...(during ? [during.field] : [])]) mine.field(mine.table(from), f)
     }, async (_tx, cat) => {
       const table = cat.table(req.params.table)
       const { was } = req.body
@@ -1098,7 +1110,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     try {
       await checkRemoval(req, target, access, table, payload.undo.remove ?? [])
       const log: Entry[] = []
-      const { skipped } = await applyChange(target, trash, history, cat, table, payload.undo, owner(req), log, (tx) => guard(req, tx, cat, table, log))
+      const { skipped } = await applyChange(target, trash, history, cat, table, payload.undo, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries))
       return { skipped, ...await follow(req, cat, table, log, payload.undo.same) }
     } catch (e) {
       await memberKeys.putBack(owner(req), change.id, 'done', payload)
@@ -1121,15 +1133,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   }
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name }) } },
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name,
+      others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200) }) } },
     async (req) => {
       const { target, cat, access } = await load(req)
       const table = cat.table(req.params.table)
       await checkRemoval(req, target, access, table, req.body.remove ?? [])
       if (req.body.revive) await schemaOps.reviveOptions(cat, table, req.body.update?.map((u) => u.values) ?? [])
-      const log: Entry[] = []
-      const done = await applyChange(target, trash, history, cat, table, req.body, owner(req), log, (tx) => guard(req, tx, cat, table, log))
-      return { ...done, ...await follow(req, cat, table, log, req.body.same) }
+      const log: Entry[] = [], others: Touched = []
+      const done = await applyChange(target, trash, history, cat, table, req.body, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries), others)
+      return { ...done, ...await followAll(req, cat, [{ table, log, same: req.body.same }, ...others]) }
     })
 
   app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
@@ -1140,6 +1153,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       await useTimeZone(tx, req.body.timeZone)
       return paste(tx, cat, table, req.body, log)
     }))
+
+  app.post<{ Params: TableParams; Body: MergeRequest }>('/api/databases/:db/tables/:table/merge',
+    { schema: { body: object({ keep: name, remove: list(name, 20), values }, ['keep', 'remove', 'values']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      const table = cat.table(req.params.table)
+      const log: Entry[] = [], others: Touched = []
+      const done = await applyChange(target, trash, history, cat, table, await mergeChange(target, cat, table, req.body), owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries), others)
+      return { ...done, ...await followAll(req, cat, [{ table, log }, ...others]) }
+    })
 
   // ---- 貼上前的比對，不修改資料 ----
 
@@ -1389,7 +1412,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   app.put<{ Params: TableParams; Body: { marks: Mark[] } }>('/api/databases/:db/tables/:table/marks',
-    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
+    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -1397,7 +1420,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       for (const m of req.body.marks) {
         const f = cat.field(table, m.field)
         if (!OPS[f.kind].includes(m.op)) throw new UserError(`「${f.name}」不支援這種條件。`)
-        if (opNeedsValue(m.op) && !m.value) throw new UserError(`請填好「${f.name}」的條件。`)
+        if (m.than !== undefined && !comparable(table.fields, m).some((x) => x.name === m.than!.field)) throw new UserError(`「${f.name}」不能和「${m.than.field}」比。`)
+        if (!isComplete(m)) throw new UserError(`請填好「${f.name}」的條件。`)
       }
       await cat.meta.saveMarks(table.name, req.body.marks, (f) => table.fields.some((x) => x.name === f))
       return {}

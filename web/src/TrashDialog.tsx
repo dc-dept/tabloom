@@ -6,21 +6,24 @@ import { Dialog } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 
-export function TrashDialog({ table, onClose, restore }: { table: Table; onClose: () => void; restore: (id: string) => Promise<void> }) {
+export function TrashDialog({ table, onClose, restore }: { table: Table; onClose: () => void; restore: (ids: string[]) => Promise<void> }) {
   const api = useApi()
   const [rows, setRows] = useState<DeletedRow[] | null>(null)
   const load = useCallback(() => api.trash(table.name).then(setRows), [api, table.name])
   const [back, setBack] = useState('')
   const list = useAction(load, () => {})
   useEffect(() => { list.run() }, [load])
+  const everything = useAction(async () => { await restore(rows!.map((r) => r.id)); setBack(`${rows!.length} 筆`); await load() }, () => {})
 
   return (
     <Dialog title={`「${table.name}」最近刪除的資料`} onClose={onClose}>
       <p className="hint">你刪除的資料會保留 7 天，只有你看得到。</p>
-      {back && <p className="notice" role="status">「{back}」已經救回來了。</p>}
+      {back && <p className="notice" role="status">{back}已經救回來了。</p>}
       {rows?.length === 0 && !back && <p>沒有可以復原的資料。</p>}
+      {rows && rows.length > 1 && <p><button disabled={everything.busy} onClick={everything.run}>{rows.length >= 100 ? '最近的 100 筆' : `這 ${rows.length} 筆`}全部復原</button></p>}
+      {everything.error && <p className="error" role="alert">{everything.error}</p>}
       <ul className="people">
-        {rows?.map((r) => <Item key={r.id} row={r} restore={async () => { await restore(r.id); setBack(r.label || '未命名'); await load() }} />)}
+        {rows?.map((r) => <Item key={r.id} row={r} restore={async () => { await restore([r.id]); setBack(`「${r.label || '未命名'}」`); await load() }} />)}
       </ul>
       {list.error && <p className="error" role="alert">{list.error}</p>}
       <div className="actions"><button onClick={onClose}>關閉</button></div>

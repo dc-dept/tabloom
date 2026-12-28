@@ -141,10 +141,14 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 /* 勾選資料時，下面那一排按鈕不能被蓋住。 */
 .status .news { margin-right: auto; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft, color-mix(in srgb, currentColor 12%, transparent)); font-weight: 600; }
 .status:has(.selected-rows) ~ .toast { bottom: 52px; }
+/* 手機上按鈕有好幾列，提示放到最上面。 */
+@media (max-width: 699px) { .status:has(.selected-rows) ~ .toast { top: 8px; bottom: auto; } }
 .toast .link { color: light-dark(#7fe0d5, #0f766e); font-weight: 600; }
 .toast .icon { color: inherit; opacity: .7; }
 .toast button:hover:not(:disabled) { background: none; opacity: 1; }
 .selected-rows { display: flex; align-items: center; gap: 14px; color: var(--text); }
+/* 手機上放不下一列，往下排，不把整頁撐寬。 */
+@media (max-width: 699px) { .status:has(.selected-rows) { flex-wrap: wrap; } .selected-rows { flex-wrap: wrap; gap: 6px 10px; padding: 4px 0; } .status:has(.selected-rows) > .link { display: none; } }
 .content { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line); }
 .grid { flex: 1; min-width: 0; overflow: auto; outline: none; }
 .grid table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; margin-right: var(--spare, 0); }
@@ -214,6 +218,11 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 [data-mark] { --tint: light-dark(hsl(var(--h) 85% 92%), hsl(var(--h) 38% 22%)); }
 .grid tbody td[data-mark]:not(.in-range, .editing), .grid tbody tr:not(.checked):hover td[data-mark]:not(.in-range, .editing), .print-sheet td[data-mark] { background: var(--tint); }
 .grid td[data-mark].readonly { color: var(--text); }
+/* 勾選的範圍做大一點，手指才點得到；其他地方點下去是打開。 */
+.cards .card { position: relative; } .cards .card:has(.card-check) { padding-left: 44px; }
+.card-check { position: absolute; left: 0; top: 0; bottom: 0; width: 44px; display: grid; place-items: start center; padding-top: 15px; }
+.card-check input, .check-all input { width: 18px; height: 18px; margin: 0; }
+.check-all { display: flex; align-items: center; gap: 12px; padding: 4px 0 12px 13px; color: var(--muted); }
 .card[data-mark] { background: var(--tint); border-left: 4px solid var(--c); }
 .cards dd[data-mark] > * { padding: 0 6px; border-radius: 4px; background: var(--tint); }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
@@ -550,6 +559,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .condition { display: grid; grid-template-columns: 1fr 1fr 1.3fr auto; gap: 6px; align-items: center; }
 /* 不用填內容的條件，把空位讓給它，字才不會被切掉。 */
 .condition [data-alone] { grid-column: span 2; }
+.against { display: grid; gap: 2px; min-width: 0; } .against .link { justify-self: start; font-size: 13px; }
 .condition.sort { grid-template-columns: 1fr 1fr auto; min-width: 320px; }
 .field-choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .toggle { display: flex; align-items: center; gap: 8px; }
@@ -598,6 +608,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .panel { display: flex; flex-direction: column; width: min(380px, 100vw); border-left: 1px solid var(--line); background: var(--bg); }
 .panel header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .panel form { flex: 1; display: grid; align-content: start; gap: 12px; padding: 16px; overflow: auto; }
+.panel .same { flex: none; margin: 12px 16px 0; padding: 10px 12px; height: auto; text-align: left; white-space: normal; border-color: var(--accent); }
 .panel footer { padding: 12px 16px; border-top: 1px solid var(--line); }
 .record-field { display: grid; gap: 6px; justify-items: start; min-width: 0; }
 .record-field label { display: flex; align-items: center; gap: 7px; color: var(--muted); }
@@ -607,10 +618,10 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .backlinks li:not(.hint) { padding: 1px 8px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
 
 .link-input { position: relative; width: 100%; }
-.choices { position: absolute; z-index: 10; top: 100%; left: 0; min-width: 100%; max-height: 240px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 0 0 8px 8px; background: var(--bg); box-shadow: var(--shadow); text-align: left; }
+.choices { position: absolute; z-index: 10; top: 100%; left: 0; min-width: 100%; max-height: 300px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 0 0 8px 8px; background: var(--bg); box-shadow: var(--shadow); text-align: left; }
 .choices li { padding: 6px 9px; border-radius: 5px; cursor: pointer; }
 .choices li.hint { cursor: default; }
-.choices li:not(.hint):hover, .choices li[aria-selected=true] { background: var(--accent-soft); }
+.choices li:not(.hint, [aria-selected]):hover, .choices li[aria-selected=true] { background: var(--accent-soft); }
 .choices .note { border-top: 1px solid var(--line); border-radius: 0; font-size: 12px; white-space: normal; }
 .choices .clear { color: var(--muted); }
 
@@ -708,6 +719,11 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .card-title { display: flex; justify-content: space-between; gap: 8px; }
 .card-title::after { content: '›'; color: var(--muted); font-weight: 400; }
 .card dl { display: grid; grid-template-columns: minmax(0, 6em) minmax(0, 1fr); align-items: baseline; gap: 4px 10px; margin: 6px 0 0; }
+/* 一項接一項排，欄位名稱與內容不分開。 */
+.card dl.brief { display: flex; flex-wrap: wrap; gap: 2px 0; }
+.card dl.brief dt { flex: none; margin-right: 6px; }
+.card dl.brief dd { margin-right: 16px; }
+.mark-low { margin-left: 8px; padding: 1px 7px; border-radius: 9px; background: var(--danger-soft, #fdecea); color: var(--danger); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .card dt { color: var(--muted); overflow-wrap: anywhere; }
 .card dd { margin: 0; overflow-wrap: anywhere; }
 .card dd .ellipsis { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; white-space: normal; }
@@ -793,6 +809,17 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .destinations { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 9px; width: 100%; }
 .destinations button { display: grid; align-content: start; min-width: 0; padding: 9px 13px; text-align: left; white-space: normal; }
 .destinations button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
+.destination.uses { padding: 0; }
+.tally { display: grid; gap: 12px; }
+.tally > * { min-width: 0; margin: 0; }
+.tally h3 { font-size: 15px; }
+.tally-into { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+.tally-into label { display: flex; align-items: center; gap: 8px; }
+.tally-into :is(select, input) { width: auto; max-width: 220px; }
+.tally-sides { display: grid; gap: 8px; padding: 0; list-style: none; }
+.tally-sides li { display: grid; grid-template-columns: 5.5em 5em auto minmax(0, 200px); justify-content: start; align-items: center; gap: 10px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 9px; }
+.tally fieldset { display: grid; gap: 6px; }
+.tally legend { float: left; font-weight: 600; }
 .paste-foot { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 11px 18px; border-top: 1px solid var(--line); background: var(--bg); }
 .paste-foot .hint { flex: 1; min-width: 180px; }
 .paste-map summary { color: inherit; }
@@ -997,7 +1024,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .find .table-head { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .find .table-head input { width: 100%; max-width: 640px; margin: 10px 0 6px; padding: 10px 14px; font-size: 16px; }
 .find-body { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 16px; padding: 14px 18px 28px; }
-.find-body > * { max-width: 980px; min-width: 0; margin: 0; }
+.find-body > :not(dialog) { max-width: 980px; min-width: 0; margin: 0; }
 .find-body[aria-busy=true] > :not(.find-busy) { opacity: .3; }
 .find-busy { font-weight: 600; }
 .find-body h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 6px; font-size: 15px; }
@@ -1034,6 +1061,24 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .next-list { list-style: none; margin: 0; padding: 10px 12px; display: grid; gap: 6px; background: var(--bg); border-radius: 8px; }
 .next-list li { display: flex; gap: 12px; justify-content: space-between; min-width: 0; }
 .next-list li > span:last-child { white-space: nowrap; }
+
+/* 進出紀錄的數量：正負號用按的，不必自己記。 */
+.in-out { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .in-out button { padding: 3px 10px; font-size: 13px; } .in-out button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.adjust { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; } .adjust > select, .adjust > input { width: auto; } .adjust > input { max-width: 110px; } .adjust > label { margin: 0; }
+.copy-fields { align-items: stretch; } .copy-fields > div { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 4px 12px; align-items: center; } .copy-fields > div > :nth-child(3) { grid-column: 1 / -1; } .copy-fields label { margin: 0; }
+.swap { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; } .swap select { width: auto; } .copy-fields > div > .swap ~ :last-child { grid-column: 1 / -1; }
+.copy-fields > .kept { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 6px; } .copy-fields > .kept > :nth-child(n) { grid-column: 1; }
+
+/* 確認的按鈕留在看得到的地方，螢幕矮也不用捲到最下面。 */
+.dialog-body > .actions:last-child, .dialog-body > form > .actions:last-child { position: sticky; bottom: 0; z-index: 1; margin: 0 -20px -20px; padding: 12px 20px 20px; background: var(--bg); }
+.table-head .popover.menu { max-height: calc(100dvh - 64px); }
+.people { grid-template-columns: minmax(0, 1fr); } .people .sees { white-space: normal; }
+@media (max-width: 760px) {
+  .new-field .inline { flex-wrap: wrap; } .new-field .inline .field-name { flex: 1 1 calc(100% - 50px); } .new-field .inline select { order: 1; max-width: none; flex: 1 1 100%; }
+  .views > .draft { flex: 1 1 100%; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0; }
+  .views:not(:has(.popover, .draft)) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 32px; mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); } .views > :not(.draft) { flex: none; }
+}
+
 /* 要處理的 */
 .todo { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
 .todo .table-head { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
@@ -1116,3 +1161,16 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 /* 內容很長時，確定的按鈕一直看得到。 */
 .dialog .actions.stay { position: sticky; bottom: 0; margin: 0 -20px -20px; padding: 12px 20px 16px; background: var(--bg); border-top: 1px solid var(--line); }
 .setup[open] { gap: 14px; }
+
+/* 手機上打開篩選時，先讓出位置給篩出來的資料；常用的時間排成一列，左右滑動。 */
+@media (max-width: 699px) {
+  main:has(.toolbar .popover) .gains { display: none; }
+  .toolbar .popover .ideas { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; } .toolbar .popover .ideas > * { flex: none; }
+}
+
+/* 一次把好幾張表的名稱換掉。 */
+.find-hand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.find-body h2 .link { font-size: inherit; font-weight: 600; }
+.hand { display: grid; gap: 6px; } .hand .hint { margin: 0; }
+.hand ul { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.hand li { padding: 6px 12px; } .hand li + li { border-top: 1px solid var(--line); }
