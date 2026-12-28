@@ -91,7 +91,8 @@ function DateInput({ id, value, time = false, autoFocus, onChange }: { time?: bo
       <input id={id} autoFocus={autoFocus} placeholder={time ? '年/月/日 時:分' : '年/月/日'} value={text}
         // 整格先選起來，直接打字就是換掉，不會接在舊的後面；從表格直接打字進來的除外。
         onFocus={(e) => { if (/^\d{4}\/\d\d\/\d\d/.test(e.target.value)) e.target.select() }} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() && parse(e.target.value)) }} />
-      {!time && !text && <button type="button" className="link today" tabIndex={-1} onClick={() => { const day = today(); setText(shown(day)); onChange(day) }}>今天</button>}
+      {/* 表格裡的格子太窄，只在表單上顯示。 */}
+      {id && !time && !text && <button type="button" className="link today" tabIndex={-1} onClick={() => { const day = today(); setText(shown(day)); onChange(day) }}>今天</button>}
       <button type="button" className="icon" aria-label="從日曆挑選" tabIndex={-1} onClick={() => picker.current!.showPicker()}>▾</button>
       <input ref={picker} type={time ? 'datetime-local' : 'date'} tabIndex={-1} aria-hidden max={time ? '9999-12-31T23:59' : '9999-12-31'} value={/^\d{4}-\d{2}-\d{2}/.test(parse(text)) ? parse(text) : ''}
         onChange={(e) => { setText(shown(e.target.value)); onChange(e.target.value) }} />

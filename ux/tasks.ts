@@ -1090,6 +1090,58 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '這個月的報價',
+    goal: '桌面上的「十二月報價.csv」是這個月的報價，請全部放進「報價單」這張表。這個月多了新客戶，每一筆報價都要看得出是哪個客戶的，不能是空白。',
+    files: { '十二月報價.csv': '單號,客戶,金額\nQ-11,山海精機,12000\nQ-12,晨光牙醫,8000\nQ-13,日日選物,5000\nQ-14,晨光牙醫,3000\nQ-15,遠山旅行社,9000' },
+    limit: 8,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '報價單', fields: [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '金額', kind: 'number' }] })
+      for (const 單號 of ['Q-01', 'Q-02']) await call('POST', '/tables/報價單/rows', { values: { 單號, 客戶: '1', 金額: 1000 } })
+    },
+    async check(db) {
+      const r = await one<{ n: string; linked: string }>(db, `select count(*) as n, count(c.id) as linked from public."報價單" q left join public."客戶" c on c.id = q."客戶" where q."單號" >= 'Q-11'`)
+      if (r!.n !== '5') return '報價沒有全部放進來'
+      if (r!.linked !== '5') return '有報價沒有接到客戶'
+      return unless((await one<{ n: string }>(db, `select count(*) as n from public."客戶" where "名稱" in ('晨光牙醫', '遠山旅行社')`))!.n === '2', '新客戶重複了或沒有加')
+    },
+  },
+  {
+    id: '從頭管設備',
+    goal: '你剛接手公司的設備外借，手上有兩個檔案：「設備.csv」是所有設備，「外借紀錄.csv」是以前誰借過什麼。請把它們放進這個工具，並做到：以後登記外借時，設備要從設備清單挑，不能打錯；打開設備清單，每一台設備旁邊就直接看得到被借過幾次。最後在今天登記一筆：何雅文借了「投影機 A」。做完在 done 後面寫下投影機 A 一共被借過幾次。',
+    files: {
+      '設備.csv': '設備,類別,存放地點\n投影機 A,影音,3 樓櫃子\n投影機 B,影音,1 樓會議室\n筆電 07,電腦,資訊室\n相機,影音,1 樓總務\n標籤機,文具,2 樓櫃子',
+      '外借紀錄.csv': '借用人,設備,借出日期\n林小安,投影機 A,2026/11/03\n陳大文,筆電 07,2026/11/05\n王雅婷,投影機 A,2026/11/12\n李美玲,相機,2026/11/20\n張志明,投影機 B,2026/11/25\n林小安,相機,2026/12/01\n陳大文,投影機 A,2026/12/09',
+    },
+    limit: 24,
+    async check(db, { answer }) {
+      const link = await one<{ table: string; column: string; target: string }>(db, `select c.relname as table, a.attname as column, t.relname as target from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_class t on t.oid = k.confrelid
+        join pg_attribute a on a.attrelid = c.oid and a.attnum = k.conkey[1] where k.contype = 'f' and k.connamespace = 'public'::regnamespace and c.relname like '%外借%'`)
+      if (!link) return '外借紀錄的設備不是從設備清單挑的'
+      const label = await one<{ n: string }>(db, `select count(*) as n from public.${pgName(link.table)} l join public.${pgName(link.target)} t on t.id = l.${pgName(link.column)} where t."設備" = '投影機 A'`)
+      if (label!.n !== '4') return `投影機 A 應該有 4 筆，現在是 ${label!.n}`
+      return unless(await one(db, `select 1 from tabloom.fields where table_name = $1 and kind = 'rollup'`, [link.target]), '設備清單看不到借過幾次') ?? unless(/4|四/.test(answer), '沒有說出一共幾次')
+    },
+  },
+  {
+    id: '借出新設備',
+    goal: '你負責登記設備外借，表格是同事建好的。今天有兩件事：一、周書豪借走一台剛買的「掃描器」，這台還沒有登記過，類別是「電腦」；請把這筆外借記在「外借紀錄」，掃描器的類別也要填好。二、「投影機 A」的名稱寫錯了，應該叫「投影機 甲」，以前的外借紀錄也都要變成對的名稱。',
+    as: 'edit',
+    limit: 14,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '設備', fields: [{ name: '名稱', kind: 'text' }, { name: '類別', kind: 'select', options: ['影音', '電腦', '文具'] }] })
+      for (const [名稱, 類別] of [['投影機 A', '影音'], ['筆電 07', '電腦'], ['相機', '影音']]) await call('POST', '/tables/設備/rows', { values: { 名稱, 類別 } })
+      await call('POST', '/tables', { name: '外借紀錄', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備' }] })
+      for (const [借用人, 設備] of [['林小安', '1'], ['陳大文', '2'], ['王雅婷', '1'], ['李美玲', '3']]) await call('POST', '/tables/外借紀錄/rows', { values: { 借用人, 設備 } })
+    },
+    async check(db) {
+      const loan = await one<{ kind: string }>(db, `select d."類別" as kind from public."外借紀錄" l join public."設備" d on d.id = l."設備" where l."借用人" = '周書豪' and d."名稱" = '掃描器'`)
+      if (!loan) return '沒有周書豪借掃描器的紀錄'
+      if (loan.kind !== '電腦') return '掃描器的類別沒有填好'
+      return unless((await one<{ n: string }>(db, `select count(*) as n from public."外借紀錄" l join public."設備" d on d.id = l."設備" where d."名稱" = '投影機 甲'`))!.n === '2', '以前的紀錄沒有跟著變')
+        ?? unless((await one<{ n: string }>(db, `select count(*) as n from public."設備"`))!.n === '4', '設備多了或少了')
+    },
+  },
+  {
     id: '客戶來電',
     goal: '「山海精機」打電話來，說要多做一個叫「展場佈置」的專案。請先看看他們現在有哪些專案，再把新的這個加進去，要記得是山海精機的。最後在 done 後面寫下：加上新的以後，他們一共有幾個專案。',
     limit: 8,
