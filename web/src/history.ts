@@ -7,21 +7,31 @@ interface Stacks { undo: Change[]; redo: Change[] }
 // 放在元件之外，切換檢視或表格再回來仍然可以復原。
 const stacks = new Map<string, Stacks>()
 
+const stacksOf = (db: string, table: string) => {
+  const key = JSON.stringify([db, table])
+  if (!stacks.has(key)) stacks.set(key, { undo: [], redo: [] })
+  return stacks.get(key)!
+}
+function push(to: Change[], undo: Change | null) {
+  if (undo && Object.values(undo).some((v) => v.length)) to.push(undo)
+  if (to.length > LIMIT) to.shift()
+}
+
+/** 在表格畫面以外完成的修改，例如從側欄匯入，回到表格後也能復原。 */
+export function recordFor(db: string, table: string, undo: Change | null) {
+  const s = stacksOf(db, table)
+  s.redo.length = 0
+  push(s.undo, undo)
+}
+
 /** 某張表的修改紀錄。所有會改動資料的操作都經過這裡，才能復原。 */
 export function useHistory(db: string, table: string) {
   const api = useApi()
-  const key = JSON.stringify([db, table])
   const [, render] = useState(0)
-  if (!stacks.has(key)) stacks.set(key, { undo: [], redo: [] })
-  const s = stacks.get(key)!
+  const s = stacksOf(db, table)
 
-  const push = (to: Change[], undo: Change | null) => {
-    if (undo && Object.values(undo).some((v) => v.length)) to.push(undo)
-    if (to.length > LIMIT) to.shift()
-    render((n) => n + 1)
-  }
   /** 記下已經完成的修改。 */
-  const record = useCallback((undo: Change | null) => { s.redo.length = 0; push(s.undo, undo) }, [s])
+  const record = useCallback((undo: Change | null) => { recordFor(db, table, undo); render((n) => n + 1) }, [db, table])
   const apply = useCallback(async (change: Change) => {
     const result = await api.change(table, change)
     record(result.undo)
@@ -35,6 +45,7 @@ export function useHistory(db: string, table: string) {
     render((n) => n + 1)
     const result = await api.change(table, change)
     push(to, result.undo)
+    render((n) => n + 1)
     return result
   }
   return {

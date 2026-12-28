@@ -214,8 +214,34 @@ export interface ChangeResult {
 
 export interface PasteResult extends ChangeResult { rejected: number; samples: { field: string; value: string }[] }
 
-/** 匯入前檢查與匯入完成後的結果；blanked 是格式不符、會變成空白的格數。 */
-export interface ImportResult { table: string; rows: number; blanked: number; samples: { row: number; field: string; value: string }[] }
+/** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
+export const canMatch = (f: Field) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
+
+/** 匯入前檢查與匯入完成後的結果。 */
+export interface ImportResult {
+  table: string
+  rows: number
+  /** 格式不符、會變成空白的格數。 */
+  blanked: number
+  samples: { row: number; field: string; value: string }[]
+  /** 直接新增時，檔案裡有幾筆看起來已經在表格裡。 */
+  existing?: { field: string; count: number }
+  /** 依某個欄位更新原有資料時的結果。 */
+  merge?: {
+    added: number; updated: number; same: number
+    /** 格式不符，所以保留原本內容的格數。 */
+    kept: number
+    /** 表格裡有、檔案裡沒有的筆數；不會動到。 */
+    untouched: number
+    /** 其中幾筆的名稱，讓人知道是誰。 */
+    untouchedNames: string[]
+  }
+  /** 筆數太多時不能一次復原，就沒有這個欄位。 */
+  undo?: Change | null
+}
+
+/** 一次最多可以修改或復原的筆數。 */
+export const MAX_CHANGES = 5000
 
 export interface ConvertPreview { total: number; failing: number; samples: string[] }
 
