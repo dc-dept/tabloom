@@ -100,6 +100,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
     const known = error instanceof UserError ? error : explainConnectError(error) ?? explainPgError(error)
     if (known) return reply.code(known.status).send({ error: known.message })
+    if (error.statusCode === 413) return reply.code(413).send({ error: '內容太多，請分成幾次進行。' })
     if (error.statusCode && error.statusCode < 500) return reply.code(error.statusCode).send({ error: `請求格式不正確：${error.message}` })
     req.log.error(error)
     if (!logger) console.error(error)

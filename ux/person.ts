@@ -38,9 +38,9 @@ export class Person {
   async fill(label: string | Locator, text: string) { this.steps += 2; await (typeof label === 'string' ? this.page.getByLabel(new RegExp(`^${label}`)) : label).fill(text) }
   /** 打開選單再點選，算兩步。 */
   async choose(label: string | Locator, option: string) { this.steps += 2; await (typeof label === 'string' ? this.page.getByLabel(new RegExp(`^${label}`)) : label).selectOption(option) }
-  async upload(name: string, content: string) {
+  async upload(name: string, content: string | Buffer) {
     this.steps += 2
-    await this.page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(content) })
+    await this.page.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(content) })
   }
   cell(row: number, column: number) { return this.page.locator(`[data-cell="${row}-${column}"]`) }
 }

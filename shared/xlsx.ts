@@ -1,0 +1,295 @@
+// 讀取 Excel 活頁簿（.xlsx）裡的文字；沒有相依套件，前後端都能用。
+// 內容照 Excel 儲存的值：公式用上次算好的結果，日期寫成 2026-12-28。
+
+export interface SheetData {
+  /** 已經去掉完全空白的列與欄。 */
+  rows: string[][]
+  /** 沒有存下計算結果的公式有幾格；這些格子是空白的。 */
+  uncalculated: number
+}
+export interface Sheet { name: string; read: () => Promise<SheetData> }
+
+const DAMAGED = '這個檔案打不開，可能已經損壞。請在 Excel 打開並另存一份，再試一次。'
+const NOT_XLSX = '這不是 Excel 活頁簿（.xlsx）。請在 Excel 打開並另存成「Excel 活頁簿 (.xlsx)」，再匯入一次。'
+/** 解壓縮後的上限，避免很小的檔案展開後用光記憶體。 */
+const MAX_CHARS = 300_000_000
+
+export const isZip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b
+/** 舊版 .xls 與設了開啟密碼的 .xlsx 用同一種外層格式，無法直接分辨。 */
+export const isOldExcel = (b: Uint8Array) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0
+
+// ---- 壓縮檔 ----
+
+/** 回傳依路徑讀取文字的函式；沒有這個檔案時是 null。 */
+function openZip(bytes: Uint8Array<ArrayBuffer>) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let end = bytes.length - 22
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--
+  if (end < 0) throw new Error(DAMAGED)
+  const files = new Map<string, { method: number; size: number; offset: number }>()
+  let at = view.getUint32(end + 16, true)
+  for (let n = view.getUint16(end + 10, true); n > 0; n--) {
+    if (view.getUint32(at, true) !== 0x02014b50) throw new Error(DAMAGED)
+    const [nameLength, extra, comment] = [28, 30, 32].map((o) => view.getUint16(at + o, true)) as [number, number, number]
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength))
+    files.set(name.replaceAll('\\', '/').toLowerCase(), { method: view.getUint16(at + 10, true), size: view.getUint32(at + 20, true), offset: view.getUint32(at + 42, true) })
+    at += 46 + nameLength + extra + comment
+  }
+  return async (path: string) => {
+    const file = files.get(path.toLowerCase())
+    if (!file) return null
+    const start = file.offset + 30 + view.getUint16(file.offset + 26, true) + view.getUint16(file.offset + 28, true)
+    const data = bytes.subarray(start, start + file.size)
+    if (file.method === 0) return new TextDecoder().decode(data)
+    if (file.method !== 8) throw new Error(DAMAGED)
+    const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader()
+    const decoder = new TextDecoder()
+    let text = ''
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      text += decoder.decode(part.value, { stream: true })
+      if (text.length > MAX_CHARS) {
+        void reader.cancel()
+        throw new Error('檔案的內容太多，請分成幾個檔案匯入。')
+      }
+    }
+    return text + decoder.decode()
+  }
+}
+
+// ---- XML ----
+
+const ENTITY: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }
+const unescapeXml = (s: string) => (s.includes('&')
+  ? s.replace(/&(?:#x([\da-f]{1,6})|#(\d{1,7})|(\w+));/gi, (all, hex?: string, decimal?: string, name?: string) => {
+    if (name) return ENTITY[name] ?? all
+    const code = hex ? parseInt(hex, 16) : Number(decimal)
+    return code <= 0x10ffff ? String.fromCodePoint(code) : ''
+  })
+  : s)
+
+type Attribute = (name: RegExp) => string | undefined
+const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904']
+  .map((n) => [n, new RegExp(`\\s(?:\\w+:)?${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)])) as Record<string, RegExp>
+
+/** 依序走過每個標籤；忽略命名空間的前綴。text 是最後一個標籤之後的文字。 */
+function walk(xml: string, open: (tag: string, attr: Attribute) => void, close: (tag: string, text: string) => void) {
+  const tags = /<(\/?)(?:[\w.-]+:)?([\w.-]+)((?:[^>"']|"[^"]*"|'[^']*')*)>/g
+  let from = 0
+  for (let m = tags.exec(xml); m; m = tags.exec(xml)) {
+    const [, end, tag, attrs] = m as unknown as [string, string, string, string]
+    if (end) close(tag, unescapeXml(xml.slice(from, m.index)))
+    else {
+      open(tag, (name) => {
+        const found = name.exec(attrs)
+        return found ? unescapeXml(found[1] ?? found[2]!) : undefined
+      })
+      if (attrs.endsWith('/')) close(tag, '')
+    }
+    from = tags.lastIndex
+  }
+}
+
+// ---- 格式 ----
+
+type Format = { kind: 'date' | 'datetime' | 'time' | 'elapsed' } | { kind: 'padded'; length: number } | null
+
+// 內建的格式只有編號；27 到 58 是繁體中文版的日期與時間。
+const BUILT_IN: Record<string, 'date' | 'datetime' | 'time' | 'elapsed'> = { 22: 'datetime', 46: 'elapsed' }
+for (const [kind, ids] of [['date', [14, 15, 16, 17, 27, 28, 29, 30, 31, 36, 50, 51, 54, 57, 58]], ['time', [18, 19, 20, 21, 32, 33, 34, 35, 45, 47, 52, 53, 55, 56]]] as const) {
+  for (const id of ids) BUILT_IN[id] = kind
+}
+
+function readFormat(code: string): Format {
+  const main = code.replace(/"[^"]*"|\\.|[_*]./g, '').split(';')[0]!
+  if (/\[(h+|m+|s+)\]/i.test(main)) return { kind: 'elapsed' }
+  const letters = main.replace(/\[[^\]]*\]|general|am\/pm|a\/p|e[+-]/gi, '')
+  // 只有 0 的格式是補零的編號，例如 000123。
+  if (/^0{2,}$/.test(letters)) return { kind: 'padded', length: letters.length }
+  const time = /[hs]/i.test(letters)
+  const date = /[yde]/i.test(letters) || (!time && /m/i.test(letters))
+  return date ? { kind: time ? 'datetime' : 'date' } : time ? { kind: 'time' } : null
+}
+
+const two = (n: number) => String(n).padStart(2, '0')
+
+/** 和 Excel 一樣取 15 位有效數字，去掉 0.30000000000000004 這類誤差，也不用科學記號。 */
+function plainNumber(value: number): string {
+  const text = String(Number(value.toPrecision(15)))
+  if (!text.includes('e')) return text
+  const [, sign, whole, fraction = '', exponent] = /^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(text)!
+  const digits = whole + fraction
+  const point = 1 + Number(exponent)
+  return sign + (point <= 0 ? `0.${'0'.repeat(-point)}${digits}` : digits.padEnd(point, '0'))
+}
+
+function formatNumber(raw: string, format: Format, date1904: boolean): string {
+  const value = Number(raw)
+  if (raw.trim() === '' || !Number.isFinite(value)) return raw
+  if (!format || value < 0) return plainNumber(value)
+  if (format.kind === 'padded') return Number.isInteger(value) ? plainNumber(value).padStart(format.length, '0') : plainNumber(value)
+  const seconds = Math.round(value * 86400)
+  const days = Math.floor(seconds / 86400)
+  const clock = (hours: number) => `${two(hours)}:${two(Math.floor(seconds / 60) % 60)}${seconds % 60 ? `:${two(seconds % 60)}` : ''}`
+  const time = clock(Math.floor(seconds / 3600) % 24)
+  if (format.kind === 'elapsed') return clock(Math.floor(seconds / 3600))
+  if (format.kind === 'time' || (format.kind === 'datetime' && days === 0 && !date1904)) return time
+  // Excel 誤把 1900 年當成閏年，所以 1900 年 3 月之前差一天；第 0 天不是真的日期。
+  if ((days === 0 && !date1904) || days > 2958465) return plainNumber(value)
+  const date = new Date(date1904 ? Date.UTC(1904, 0, 1 + days) : Date.UTC(1899, 11, (days < 60 ? 31 : 30) + days))
+  const day = `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}`
+  return format.kind === 'date' ? day : `${day} ${time}`
+}
+
+// ---- 活頁簿 ----
+
+/** Excel 把 XML 不能放的字元寫成 _x000D_ 這種形式。 */
+const unescapeText = (s: string) => (s.includes('_x') ? s.replace(/_x([\da-f]{4})_/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))) : s).replaceAll('\r\n', '\n')
+
+function readSharedStrings(xml: string) {
+  const strings: string[] = []
+  let text = ''
+  let phonetic = false
+  walk(xml, (tag) => {
+    if (tag === 'si') text = ''
+    else if (tag === 'rPh') phonetic = true
+  }, (tag, value) => {
+    if (tag === 'si') strings.push(unescapeText(text))
+    else if (tag === 'rPh') phonetic = false
+    else if (tag === 't' && !phonetic) text += value
+  })
+  return strings
+}
+
+/** 每一種儲存格樣式的格式，依樣式編號排列。 */
+function readStyles(xml: string) {
+  const custom = new Map<string, Format>()
+  const styles: Format[] = []
+  let inside = ''
+  walk(xml, (tag, attr) => {
+    if (tag === 'numFmts' || tag === 'cellXfs') inside = tag
+    else if (tag === 'numFmt' && inside === 'numFmts') custom.set(attr(ATTR.numFmtId!)!, readFormat(attr(ATTR.formatCode!) ?? ''))
+    else if (tag === 'xf' && inside === 'cellXfs') {
+      const id = attr(ATTR.numFmtId!) ?? '0'
+      styles.push(custom.get(id) ?? (BUILT_IN[id] ? { kind: BUILT_IN[id] } : null))
+    }
+  }, (tag) => { if (tag === inside) inside = '' })
+  return styles
+}
+
+/** AB12 → 列 12、欄 27（從 0 開始）。 */
+function position(ref: string) {
+  const [, letters, row] = /^\$?([A-Z]+)\$?(\d+)$/i.exec(ref) ?? []
+  if (!letters) return null
+  let column = 0
+  for (const ch of letters.toUpperCase()) column = column * 26 + ch.charCodeAt(0) - 64
+  return { row: Number(row), column: column - 1 }
+}
+
+function readSheet(xml: string, strings: string[], styles: Format[], date1904: boolean): SheetData {
+  const rows = new Map<number, string[]>()
+  const merges: string[] = []
+  let uncalculated = 0
+  let [row, column, last] = [0, -1, 0]
+  let cells: string[] = []
+  let [type, style, value, formula, phonetic] = ['n', 0, '', false, false]
+  walk(xml, (tag, attr) => {
+    if (tag === 'c') {
+      column = position(attr(ATTR.r!) ?? '')?.column ?? column + 1
+      type = attr(ATTR.t!) ?? 'n'
+      style = Number(attr(ATTR.s!) ?? 0)
+      value = ''
+      formula = false
+    } else if (tag === 'row') {
+      row = Number(attr(ATTR.r!) ?? row + 1)
+      column = -1
+      cells = []
+    } else if (tag === 'f') formula = true
+    else if (tag === 'rPh') phonetic = true
+    else if (tag === 'mergeCell') merges.push(attr(ATTR.ref!) ?? '')
+  }, (tag, text) => {
+    if (tag === 'v') value = text
+    else if (tag === 't' && !phonetic) value += text
+    else if (tag === 'rPh') phonetic = false
+    else if (tag === 'row') {
+      if (cells.some((c) => c.trim() !== '')) { rows.set(row, cells); last = Math.max(last, row) }
+    } else if (tag === 'c') {
+      if (formula && value === '' && type !== 'str') uncalculated++
+      const shown = type === 's' ? strings[Number(value)] ?? ''
+        : type === 'str' || type === 'inlineStr' ? unescapeText(value)
+          : type === 'b' ? (value === '' ? '' : value === '1' || value === 'true' ? 'TRUE' : 'FALSE')
+            : type === 'd' ? value.replace('T', ' ').replace(/Z$/, '').replace(/ 00:00(:00(\.0+)?)?$/, '')
+              : type === 'e' ? value : formatNumber(value, styles[style] ?? null, date1904)
+      if (shown !== '') cells[column] = shown
+    }
+  })
+  // 上下合併的儲存格只有第一格有值，補到每一列；左右合併的通常是標題，不補。
+  for (const [from, to] of merges.map((m) => m.split(':').map(position))) {
+    const text = from && rows.get(from.row)?.[from.column]
+    if (!from || !to || !text) continue
+    for (let r = from.row + 1; r <= Math.min(to.row, last); r++) {
+      const target = rows.get(r)
+      if (target) target[from.column] ??= text
+    }
+  }
+  const used = new Set<number>()
+  for (const r of rows.values()) r.forEach((c, i) => { if (c.trim() !== '') used.add(i) })
+  const columns = [...used].sort((a, b) => a - b)
+  return { rows: [...rows].sort(([a], [b]) => a - b).map(([, r]) => columns.map((c) => r[c] ?? '')), uncalculated }
+}
+
+/** 列出看得到的工作表；內容在 read 時才讀取。 */
+export async function openXlsx(bytes: Uint8Array<ArrayBuffer>): Promise<Sheet[]> {
+  /** 讀取某個檔案指向的其他檔案。 */
+  const links = async (path: string) => {
+    const folder = path.slice(0, path.lastIndexOf('/') + 1)
+    const found = new Map<string, { type: string; path: string }>()
+    walk(await zip(`${folder}_rels/${path.slice(folder.length)}.rels`) ?? '', (tag, attr) => {
+      if (tag !== 'Relationship') return
+      const target = new URL(attr(ATTR.Target!) ?? '', `http://x/${folder}`).pathname.slice(1)
+      found.set(attr(ATTR.Id!)!, { type: attr(ATTR.Type!)?.split('/').at(-1) ?? '', path: decodeURIComponent(target) })
+    }, () => {})
+    return found
+  }
+  const safely = async <T>(work: () => Promise<T>) => {
+    try {
+      return await work()
+    } catch (e) {
+      // 讀到檔案外面或解壓縮失敗，都是檔案不完整。
+      throw e instanceof RangeError || e instanceof TypeError ? new Error(DAMAGED) : e
+    }
+  }
+  let zip: ReturnType<typeof openZip>
+  return safely(async () => {
+    zip = openZip(bytes)
+    const main = [...(await links('')).values()].find((l) => l.type === 'officeDocument')?.path
+    const workbook = main?.endsWith('.xml') ? await zip(main) : null
+    if (!workbook) throw new Error(NOT_XLSX)
+    const parts = await links(main!)
+    const sheets: { name: string; path: string }[] = []
+    let date1904 = false
+    let spreadsheet = false
+    walk(workbook, (tag, attr) => {
+      if (tag === 'workbook') spreadsheet = true
+      else if (tag === 'workbookPr') date1904 = /^(1|true)$/.test(attr(ATTR.date1904!) ?? '')
+      else if (tag === 'sheet') {
+        const part = parts.get(attr(ATTR.id!) ?? '')
+        if (part?.type === 'worksheet' && (attr(ATTR.state!) ?? 'visible') === 'visible') sheets.push({ name: attr(ATTR.name!) ?? '', path: part.path })
+      }
+    }, () => {})
+    if (!spreadsheet) throw new Error(NOT_XLSX)
+    const part = async (type: string) => {
+      const path = [...parts.values()].find((p) => p.type === type)?.path
+      return (path && await zip(path)) || ''
+    }
+    let shared: Promise<[string[], Format[]]> | undefined
+    return sheets.map(({ name, path }) => ({
+      name,
+      read: () => safely(async () => {
+        const [strings, styles] = await (shared ??= (async () => [readSharedStrings(await part('sharedStrings')), readStyles(await part('styles'))] as [string[], Format[]])())
+        const xml = await zip(path)
+        if (xml === null) throw new Error(DAMAGED)
+        return readSheet(xml, strings, styles, date1904)
+      }),
+    }))
+  })
+}
