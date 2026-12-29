@@ -281,7 +281,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           </ul>
           {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(table?.name ?? null)}>＋ 貼上資料</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
-          {current?.canCreateTables && <button className="link" data-guide="templates" onClick={() => setModal('templates')}>＋ 從範本開始</button>}
+          {current?.canCreateTables && <button className="link" onClick={() => setModal('templates')}>＋ 從範本開始</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
           {ready && database?.owner && <button className="link" onClick={() => { setInviting(undefined); setModal('members') }}>＋ 邀請同事、設定權限</button>}
           {ready && !!current?.tables.length && <button className="link" onClick={() => setModal('myKeys')}>{aiUsed ? '我的 AI 做了什麼' : '＋ 讓我的 AI 幫忙'}</button>}

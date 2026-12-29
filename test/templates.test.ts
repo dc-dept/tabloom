@@ -57,6 +57,7 @@ function checkViews(all: Table[], table: Table) {
   for (const { name, kind, config } of table.views) {
     for (const f of config.filters) expect(OPS[field(table, f.field).kind], `${name}：${f.field}`).toContain(f.op)
     for (const f of [config.by, config.group, ...config.sorts.map((s) => s.field), ...Object.values(config.timeline ?? {}), ...config.form?.fields ?? [], ...config.form?.required ?? [], config.chart?.split, config.chart?.total?.field, ...config.chart?.also ?? []]) if (f) field(table, f)
+    if (kind === 'kanban') expect(field(table, config.by!).kind, `${name} 要照單選分欄`).toBe('select')
     if (['kanban', 'calendar', 'timeline', 'chart'].includes(kind)) expect(config.by, name).toBeDefined()
     for (const t of config.tiles ?? []) {
       const of = all.find((x) => x.name === t.table)!

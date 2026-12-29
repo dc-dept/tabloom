@@ -116,7 +116,7 @@ export function SamplesBar({ table, tables, db, version, onChanged, reload, onEr
   return (
     <>
       <p className="banner samples" role="status">
-        <span>這裡有編造的範例，可以隨便改。上面的標籤是不同的畫面{others.length > 0 && <>，相關的還有{others.map((n) => <button key={n} className="link" onClick={() => go(db, n)}>「{n}」</button>)}</>}。</span>
+        <span>這裡有編造的範例，可以隨便改。上面的標籤是不同的畫面{others.length > 0 && <>，還有{others.map((n, i) => <span key={n} className="whole"><button className="link" onClick={() => go(db, n)}>「{n}」</button>{i === others.length - 1 && '。'}</span>)}</>}{!others.length && '。'}</span>
         <button className="primary" onClick={() => setOpen('clear')}>看完了，換成自己的</button>
         {samples.tables.every((t) => !t.own) && <button className="link" onClick={() => setOpen('drop')}>不需要這{samples.tables.length > 1 ? ` ${samples.tables.length} 張表` : '張表'}</button>}
       </p>

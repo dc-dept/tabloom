@@ -3,7 +3,7 @@ import { doneText } from './next.ts'
 import { useCards } from './phone.ts'
 import { canArrange, type Database, type Table } from '../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'myKeys' | 'users' | 'relations'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'templates' | 'members' | 'accounts' | 'myKeys' | 'users' | 'relations'
 
 interface Guide {
   title: string
@@ -79,6 +79,10 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       steps: ['在 Excel 或網頁選取整份清單，連同第一列的欄位名稱一起複製。', `${side}「＋ 貼上資料」貼上。`,
         `tabloom 會建議放進哪張表，並標出哪些是新的、哪些會修改。${canCreate ? '沒有合適的表就建立新表。' : ''}按下寫入之前都不會改到資料。`,
         canCreate && database.owner && '建立新表時會列出誰看得到，不想給誰看就先取消勾選。'].filter(Boolean),
+    },
+    canCreate && {
+      title: '還沒有清單：從範本開始', open: { action: 'templates', label: '挑一個範本' },
+      steps: [`${side}「＋ 從範本開始」，挑一個和你要管的事最像的，例如設備借用、客戶、預算。`, '裡面已經放好編造的範例，看板、日曆、提醒和報告都打得開，可以隨便改。', '看完按表格上方的「看完了，換成自己的」，範例會一次清掉，欄位和畫面都留著。'],
     },
     editable && table.can.insert && table.fields.some((f) => f.kind === 'date') && {
       title: '值日、輪班：接著往下排',

@@ -1441,3 +1441,4 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 699px) { .templates[data-open=true] .template-list { display: none; } .template-list section button { padding: 11px 10px; } }
 .banner.samples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .banner.samples > span { flex: 1 1 320px; }
+.banner.samples .whole { white-space: nowrap; }

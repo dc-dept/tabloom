@@ -1227,6 +1227,19 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await shot('reminded')
     p.answer = '有 2 台'
   },
+  async 用現成的開始(p) {
+    const shot = async (name: string) => { if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
+    await p.click('沒有清單？挑一個範本')
+    await p.click('設備借用與校驗'); await shot('template')
+    await p.click('用這個範本')
+    await p.page.getByText('這裡有編造的範例').waitFor(); await shot('samples')
+    await p.click('看完了，換成自己的'); await p.click('清掉範例')
+    await p.page.getByText(/清掉了 \d+ 筆範例/).waitFor()
+    await p.click(p.page.locator('.sidebar').getByText('設備清單', { exact: true }))
+    await p.page.getByRole('heading', { name: '設備清單' }).waitFor()
+    await p.click(p.page.getByRole('gridcell', { name: '＋ 在這裡打字新增' })); await p.type('投影機 C'); await p.press('Enter')
+    await p.page.getByText('共 1 筆').waitFor()
+  },
   async 通知頻道(p) {
     await p.page.getByRole('region', { name: '提醒' }).getByRole('button').click()
     await p.click('自動送到 Teams'); await p.click('Teams 給的網址'); await p.press('Control+V')

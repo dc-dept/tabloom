@@ -548,7 +548,7 @@ const cards: Template = {
       rows: [['寄樣品', to('王小明'), day(-12), day(2), false], ['討論合作課程', to('林雅婷'), day(-3), day(0), false], ['確認門市尺寸', to('陳大文'), day(-10), day(-6), true]],
       views: [
         { kind: 'grid', name: '該聯絡了', config: { filters: [{ field: '下次聯絡', op: 'within', value: '3' }, { field: '已經聯絡', op: 'isFalse' }], sorts: [{ field: '下次聯絡', desc: false }], remind: true } },
-        { kind: 'kanban', name: '聯絡了沒', config: { by: '已經聯絡' } },
+        { kind: 'calendar', name: '聯絡日曆', config: { by: '下次聯絡' } },
         { kind: 'overview', name: '人脈報告', config: { tiles: [{ table: '名片', title: '名片', unit: '張' }, { table: '往來公司', title: '公司', unit: '家' }, { table: '往來紀錄', view: '該聯絡了', title: '該聯絡了', unit: '位' }, { table: '往來紀錄', view: '該聯絡了', list: true, title: '該聯絡的人' }] } },
       ],
     },
