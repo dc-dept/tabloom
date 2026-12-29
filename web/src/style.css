@@ -453,7 +453,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 @media screen { .content:has(> [data-printing]) { overflow: hidden; } }
 @media print {
   @page { size: A4 portrait; margin: 12mm; }
-  body:has([data-printing]) :is(.sidebar, .table-head, .help, .toast, .banner, .gains, .chart-tools, .screen-only, .gallery > p, .month > header :is(button, select, .hint), .undated, .time-grip, .tile-menu, .tile-empty, .tile-picker) { display: none; }
+  body:has([data-printing]) :is(.sidebar, .topbar, .table-head, .help, .toast, .banner, .gains, .chart-tools, .screen-only, .gallery > p, .month > header :is(button, select, .hint), .undated, .time-grip, .tile-menu, .tile-empty, .tile-picker) { display: none; }
   :is(html, body, body *):has([data-printing]) { display: block; height: auto; min-height: 0; overflow: visible; background: #fff; }
   .content:has([data-printing]), .content[data-printing] { border: 0; }
   [data-printing] :is(.timeline, .gallery, .calendar, .chart-page, .cross-box, .time-box, .month) { display: block; padding: 0; overflow: visible; min-height: 0; height: auto; }

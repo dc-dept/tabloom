@@ -5789,8 +5789,14 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     await open.click()
     await page.getByLabel('只印成一頁').check()
     // 清單自動少列幾筆，字才不會太小。
-    await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列前 5 筆/)
+    await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列 5 筆/)
+    await page.frameLocator('.paper-view iframe').getByText('依「報修日」只列出最近的 5 筆').first().waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-print1.png` })
+    expect(await real()).toBe(1)
+    // 自己選多一點，也一樣印在一張。
+    await open.click()
+    await page.getByLabel('清單各列幾筆').selectOption('10')
+    await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列 10 筆/)
     expect(await real()).toBe(1)
     // 手機上整個視窗都在畫面裡，按鈕不用捲就按得到；下次打開記得要印成一頁。
     const phone = await world.open(browser, { phone: true })
@@ -5800,12 +5806,18 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     if (await report.isVisible()) await report.click(); else { await tucked.click(); await phone.locator('.more-tabs').getByText('維修月報', { exact: true }).last().click() }
     await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
     await phone.getByLabel('只印成一頁').check()
-    await phone.locator('dialog').getByRole('status').getByText('清單各列前 5 筆').waitFor()
+    await phone.locator('dialog').getByRole('status').getByText('清單各列 5 筆').waitFor()
     if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-print-phone.png` })
     const box = (await phone.getByRole('button', { name: '印出來' }).boundingBox())!, size = phone.viewportSize()!
     expect(box.x + box.width).toBeLessThanOrEqual(size.width)
     expect(box.y + box.height).toBeLessThanOrEqual(size.height)
-    await phone.getByRole('button', { name: '取消' }).click()
+    await phone.getByRole('button', { name: '印出來' }).click()
+    await phone.locator('html[data-print]').waitFor({ state: 'attached' })
+    await phone.emulateMedia({ media: 'print' })
+    // 紙上不能有網頁的工具列。
+    expect(await phone.getByText('☰ 所有表格').isVisible()).toBe(false)
+    await phone.emulateMedia({ media: null })
+    await phone.evaluate(() => { delete document.documentElement.dataset.print; dispatchEvent(new Event('afterprint')) })
     await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
     expect(await phone.getByLabel('只印成一頁').isChecked()).toBe(true)
     await phone.context().close()

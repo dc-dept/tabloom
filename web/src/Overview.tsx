@@ -308,7 +308,9 @@ function FieldsDialog({ table, view, picked, onClose, onSave }: { table: Table; 
 function ListTile({ version, onEdit, during, span, day, title, table, view, picked, seen, limit, onVisit }: { version: number; onEdit?: Edit; during?: Tile['during']; span: Span | null; day?: Field; title?: string; table: Table; view?: View; picked?: string[]; /** 實際列出來的欄位，挑欄位時才會和看到的一樣。 */ seen: (names: string[]) => void; limit: number; onVisit: LayoutProps['onVisit'] }) {
   const config = view ? clean(view.config, table) : emptyConfig()
   const own = ownTime(table, during)
-  const { page, error } = useRows(table, { config, search: '', version }, span && day ? inside(day, span) : own && !span ? inside(own.day, own) : [], limit)
+  // 印的時候只列幾筆，沒有另外排序的就列最近的，不然會剩下最舊的。
+  const newest = limit < ON_SCREEN || (limit > ON_SCREEN && limit < ON_PAPER) ? !config.sorts.length && !config.group && day : undefined
+  const { page, error } = useRows(table, { config: newest ? { ...config, sorts: [{ field: newest.name, desc: true }] } : config, search: '', version }, span && day ? inside(day, span) : own && !span ? inside(own.day, own) : [], limit)
   const paintRow = usePaint(table)
   const fields = listFields(table, view, picked)
   // 沒有特別挑的時候，列出來的每一筆都沒填的欄位只是空白，不列。
@@ -332,7 +334,7 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
       )}
       {own && !span && <Kept text={`只列${own.text}。`} />}
       {span && !day && <Kept text="這張表沒有日期，所以仍然是全部。" />}
-      {page && page.total > limit && <p className="hint">只列出前 {limit} 筆{limit === ON_SCREEN ? page.total <= ON_PAPER ? '，印出來時會全部列出' : `，印出來時會列 ${ON_PAPER} 筆` : ''}。</p>}
+      {page && page.total > limit && <p className="hint">{newest ? `依「${newest.name}」只列出最近的 ${limit} 筆` : `只列出前 ${limit} 筆`}{limit === ON_SCREEN ? page.total <= ON_PAPER ? '，印出來時會全部列出' : `，印出來時會列 ${ON_PAPER} 筆` : ''}。</p>}
     </div>
   )
 }

@@ -58,15 +58,15 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
     <Dialog title="列印或存成 PDF" onClose={onClose}>
       <form className="paper-form" onSubmit={(e) => { e.preventDefault(); onPrint(zoom) }}>
         <div className="paper-view"><iframe ref={frame} title="紙上的樣子" tabIndex={-1} /></div>
-        <p role="status">{!size ? '正在排版…' : zoom < 1 ? <>印成 <strong>1 頁</strong>（A4），{rows && lists ? `清單各列前 ${rows} 筆，` : ''}{zoom >= 0.8 ? '字比原本小一點' : zoom >= CLEAR ? '字小一些，還看得清楚' : '字很小，可以少列幾筆'}。</> : <>印出來大約 <strong>{size.pages} 頁</strong>（A4）。</>}</p>
+        <p role="status">{!size ? '正在排版…' : zoom < 1 ? <>印成 <strong>1 頁</strong>（A4），{rows && lists ? `清單各列 ${rows} 筆，` : ''}{zoom >= 0.8 ? '字比原本小一點' : zoom >= CLEAR ? '字小一些，還看得清楚' : '字很小，可以少列幾筆'}。</> : <>印出來大約 <strong>{size.pages} 頁</strong>（A4）。</>}</p>
         {size && (size.pages > 1 || fit) && <label className="toggle"><input type="checkbox" checked={fit} onChange={(e) => turn(e.target.checked)} />只印成一頁</label>}
         {fit && small && <p className="hint">內容太多，放進一頁字會小到看不清楚，所以照原本的大小印。</p>}
         {lists && <label>清單各列幾筆
           <select value={rows ?? ''} onChange={(e) => { setChosen(true); setSize(null); onRows(Number(e.target.value) || undefined) }}>
-            <option value="">全部</option>{ROWS.map((n) => <option key={n} value={n}>前 {n} 筆</option>)}
+            <option value="">全部</option>{ROWS.map((n) => <option key={n} value={n}>{n} 筆</option>)}
           </select>
         </label>}
-        <p className="hint">只影響這次印的紙，報告和同事看到的都不會變。{lists && '清單照畫面上的順序列。'}</p>
+        <p className="hint">只影響這次印的紙，報告和同事看到的都不會變。{lists && rows && '清單有日期的列最近的；自己排過順序的，照那個順序。'}</p>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
           <button className="primary" autoFocus>印出來</button>
@@ -99,12 +99,22 @@ function paperOf(from: HTMLElement, to: Document, fit: boolean) {
   }
   to.body.replaceChildren(sheet(0, HEIGHT, 1))
   const cuts = cutsOf(to.querySelector<HTMLElement>('.overview')!)
-  const height = cuts.at(-1)!
-  // 留一點空間，瀏覽器算的高度差一兩點時才不會多出一頁空白。
-  const zoom = Math.min(1, Math.floor((HEIGHT - 16) / height * 100) / 100)
-  if (fit && zoom >= SMALLEST) to.body.replaceChildren(sheet(0, HEIGHT, zoom))
-  else to.body.replaceChildren(...cuts.slice(1, DRAWN + 1).map((end, i) => sheet(cuts[i]!, end, 1)))
+  // 瀏覽器印的時候每一列會高一點點，留的空間不夠會多出一頁只有一行字。
+  const room = HEIGHT * 0.94
+  let zoom = Math.min(1, Math.floor(room / cuts.at(-1)! * 100) / 100)
+  // 縮小後字的寬度會差一點，可能多換一行，所以照縮好的樣子再量。
+  for (; fit && zoom >= SMALLEST; zoom = Math.round(zoom * 100 - 1) / 100) {
+    to.body.replaceChildren(sheet(0, HEIGHT, zoom))
+    if (heightOf(to.querySelector<HTMLElement>('.overview')!) <= room) break
+  }
+  if (!fit || zoom < SMALLEST) to.body.replaceChildren(...cuts.slice(1, DRAWN + 1).map((end, i) => sheet(cuts[i]!, end, 1)))
   return { pages: cuts.length - 1, zoom }
+}
+
+/** 內容實際有多高，不算下面的空白。 */
+function heightOf(body: HTMLElement) {
+  const top = body.getBoundingClientRect().top
+  return Math.max(1, ...[...body.querySelectorAll('.report-head, .report-note, .tile')].map((e) => e.getBoundingClientRect().bottom - top))
 }
 
 /** 每一頁從哪裡開始；最後一個是全部的高度。圖、數字與清單的一列不會被切成兩半。 */
@@ -113,7 +123,7 @@ function cutsOf(body: HTMLElement) {
   const place = (e: Element) => { const r = e.getBoundingClientRect(); return { from: r.top - top, to: r.bottom - top } }
   const whole = [...body.querySelectorAll('.tile:not(.tile-list), .tile-list > div > h2, tr')].map(place).filter((p) => p.to - p.from <= HEIGHT)
   const tables = [...body.querySelectorAll('.tile-list table')].map((t) => ({ ...place(t), head: t.querySelector('thead')?.getBoundingClientRect().height ?? 0 }))
-  const height = Math.max(1, ...[...body.querySelectorAll('.report-head, .report-note, .tile')].map((e) => place(e).to))
+  const height = heightOf(body)
   const cuts = [0]
   for (let start = 0; ;) {
     // 清單接到下一頁時，標題列會再印一次。
