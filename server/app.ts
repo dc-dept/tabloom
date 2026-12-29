@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { Readable } from 'node:stream'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
@@ -23,6 +24,7 @@ import { explainConnectError, explainPgError, isPgError, UserError } from './err
 import { previewFormula, saveFormula } from './formulas.ts'
 import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
+import { hostProblems } from './host.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { assignNumbers, type Numbering } from './serial.ts'
@@ -152,12 +154,14 @@ export interface AppOptions {
   oidc?: OidcOptions | null
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
+  /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
+  hostFile?: string | null
   /** 送出 Teams 訊息的方法；測試時換掉。 */
   post?: Post
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, ai = null, post, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, ai = null, hostFile = null, post, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   await ensureSettings(pool)
@@ -337,6 +341,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req) => { usage.report(req.me!.id, req.body.items); return {} })
 
   app.get('/api/usage', { preHandler: adminOnly }, async () => usage.read())
+  app.get('/api/host', { preHandler: adminOnly }, () => hostProblems(hostFile))
 
   app.post<{ Body: { text: string; screen: string; named: boolean } }>('/api/feedback',
     { schema: { body: object({ text: { type: 'string', maxLength: 2000 }, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
@@ -1653,6 +1658,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id/teams', { schema: { params: viewParams } }, async (req) => { await teams.remove((await teamsView(req)).id); return {} })
 
   const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
-  if (existsSync(dist)) await app.register(fastifyStatic, { root: dist })
+  // assets 裡的檔名會跟著內容變，可以一直留著；網頁本身每次都要問，更新後才拿得到新的。
+  const setHeaders = (reply: FastifyReply, path: string) => { if (path.startsWith(join(dist, 'assets'))) void reply.header('cache-control', 'public, max-age=31536000, immutable') }
+  if (existsSync(dist)) await app.register(fastifyStatic, { root: dist, setHeaders })
   return { app, auth, oidc, teams }
 }
