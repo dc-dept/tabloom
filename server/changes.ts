@@ -1,11 +1,12 @@
 import type pg from 'pg'
 import { unescapeFormula } from '../shared/csv.ts'
-import type { CellValue, Change, ChangeResult, PasteResult, Row, Table } from '../shared/types.ts'
+import { isBorrowed, splitMulti, type CellValue, type Change, type ChangeResult, type PasteResult, type Row, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { transaction } from './db.ts'
 import { assignNumbers } from './serial.ts'
 import { UserError } from './errors.ts'
 import { addNewNames, convert, findNewNames } from './import.ts'
+import { quote } from './db.ts'
 import { getRows, insertRows, writeRows } from './rows.ts'
 import type { Entry, RowHistory } from './history.ts'
 import type { Owner, Trash } from './trash.ts'
@@ -46,6 +47,30 @@ export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   return { rows, undo, skipped: items.length - wanted.length }
 }
 
+/** 讀出來留在紀錄裡的只要這張表自己的內容，不必算統計與帶出來的。 */
+const ownOf = (table: Table): Table => ({ ...table, masked: undefined, fields: table.fields.filter((f) => !isBorrowed(f) || f.cell) })
+
+/**
+ * 刪除或救回資料時，連到它的欄位會跟著變空白或接回來。這些不是有人改的，但要記下來，才回得到某一天的樣子。
+ * 在刪除之前、救回之後呼叫，兩個時候連結都還在。
+ */
+async function loosen(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], how: 'remove' | 'restore') {
+  const found: { table: Table; log: Entry[] }[] = [], gone = new Set(ids)
+  for (const { table: source, field } of ids.length ? cat.incomingLinks(table.name) : []) {
+    if (!source.primaryKey || field.lookup) continue
+    const { rows } = await tx.query<{ id: string }>(field.via
+      ? `select distinct j.${quote(field.via.from)}::text as id from ${cat.ref(field.via.table)} j where j.${quote(field.via.to)}::text = any($1)`
+      : `select s.${quote(source.primaryKey)}::text as id from ${cat.ref(source)} s where s.${quote(field.name)}::text = any($1)`, [ids])
+    const own = await getRows(tx, cat, ownOf(source), rows.map((r) => r.id).filter((id) => source !== table || !gone.has(id)))
+    found.push({ table: source, log: own.map((linked) => {
+      const v = linked.values[field.name] ?? null
+      const apart = { ...linked, values: { ...linked.values, [field.name]: field.via ? splitMulti(v).filter((id) => !gone.has(id)).join('\n') || null : null } }
+      return { id: linked.id!, action: 'link' as const, ...(how === 'remove' ? { before: linked, after: apart } : { before: apart, after: linked }) }
+    }) })
+  }
+  return found
+}
+
 export const CHANGED = '這幾筆剛被別人改過，還沒有合併。請再看一次要留哪個。'
 
 /** 整批在一個交易裡完成，任何一筆失敗就全部不改。 */
@@ -72,7 +97,14 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       }
       // 又刪又改時（合併），先把連過來的搬走、刪掉多的，留下的才能接手不能重複的內容；復原時順序相反。
       const merging = remove.length > 0 && !!change.update?.length
-      const drop = async () => { if (remove.length) kept = await trash.remove(tx, cat, table, remove, owner) }
+      let gone = new Map<string, Row>()
+      const drop = async () => {
+        if (!remove.length) return
+        gone = new Map((await getRows(tx, cat, ownOf(table), remove)).map((r) => [r.id!, r]))
+        const loose = await loosen(tx, cat, table, remove, 'remove')
+        kept = await trash.remove(tx, cat, table, remove, owner)
+        for (const l of loose) logged.push(...await history.save(tx, cat, l.table, l.log, owner))
+      }
       if (merging) { await carry(); await drop() }
       // 每個部門各編各的時，各自接著自己的最後一號。
       for (const n of change.number ?? []) await assignNumbers(tx, cat, table, n, change.update?.map((u) => u.values).filter((v) => { const code = String(v[n.field] ?? ''); return code.startsWith(n.prefix) && /^\d+$/.test(code.slice(n.prefix.length)) }) ?? [])
@@ -82,7 +114,8 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       rows.push(...await getRows(tx, cat, table, restored.map((r) => r.id)))
       await guard(tx, table, log)
       if (!merging) { await carry(); await drop() }
-      log.push(...restored.map((r) => ({ ...r, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const })))
+      log.push(...restored.map((r) => ({ ...r, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const, before: gone.get(id) })))
+      for (const l of await loosen(tx, cat, table, restored.map((r) => r.id), 'restore')) logged.push(...await history.save(tx, cat, l.table, l.log, owner))
       logged.push(...await history.save(tx, cat, table, log, owner))
       return { rows, skipped, undo: kept && { update: undo, remove: restored.map((r) => r.id), restore: kept, ...(others.length && { others }), ...(change.same && { same: change.same }) } }
     })

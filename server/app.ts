@@ -6,7 +6,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect } from '../shared/types.ts'
+import type { PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -25,6 +25,7 @@ import { explainConnectError, explainPgError, isPgError, UserError } from './err
 import { agree, checkAnswers, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { Suspects } from './suspects.ts'
+import { tableAt } from './asof.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { hostProblems } from './host.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
@@ -1450,6 +1451,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const [edits, added] = await Promise.all([history.recent(target, cat, table, req.params.db, undefined, apart), history.added(target, cat, table, req.params.db)])
     return { edits, added, imports }
   })
+
+  /** 整張表在某一刻的樣子，只能看。 */
+  app.post<{ Params: TableParams; Body: PastQuery }>('/api/databases/:db/tables/:table/past',
+    { schema: { body: object({ at: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T[\\d:.]+Z$' }, show: { type: 'string', enum: ['changed', 'added', 'removed', 'all'] }, search: str, offset: { type: 'integer', minimum: 0 } }, ['at', 'show']) } },
+    async (req): Promise<PastTable> => {
+      const { target, cat } = await load(req)
+      return tableAt({ db: target, cat, history, owner: await rescuer(req) }, req.params.table, req.body)
+    })
 
   /** 把一次匯入整批改回。之後又有人改過、有別的資料連到的留著，不弄丟別人做的事。 */
   app.post<{ Params: TableParams; Body: { id: string } }>('/api/databases/:db/tables/:table/history/revert', { schema: { body: object({ id }, ['id']) } }, async (req): Promise<ImportReverted> => {

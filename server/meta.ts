@@ -203,6 +203,11 @@ export class Meta {
     return tables
   }
 
+  /** 有沒有給其他程式、可以直接寫進資料庫的帳號。 */
+  async hasWriters() {
+    return !!(await this.#db.query(`select from tabloom.accounts where database_id = $1 and access = 'edit' limit 1`, [this.#database])).rowCount
+  }
+
   /** 可以挑選的人：這個資料庫的成員。 */
   async people() {
     const { rows } = await this.#db.query<{ email: string }>(

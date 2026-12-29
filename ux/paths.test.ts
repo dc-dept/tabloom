@@ -1276,6 +1276,22 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.cell(0, 0))
     p.answer = (await p.page.locator('.panel footer').textContent())!
   },
+  async 回看當時是哪一版(p) {
+    await p.click(p.page.locator('.sidebar').getByText('韌體版本', { exact: true }))
+    await p.click('更多 ⋯'); await p.click('回看某一天的樣子'); await p.click('一週前')
+    const row = p.page.locator('.past-scroll tr').filter({ hasText: '控制器 A' })
+    await expect.poll(() => row.first().locator('.was').innerText()).toBe('1.1.0')
+    p.answer = `控制器 A 是 ${await row.first().locator('.was').innerText()}`
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-past.png` })
+    await p.click('後來刪除的 1')
+    await p.page.locator('.past-scroll').getByText('讀卡機 E').waitFor()
+    p.answer += `；${await p.page.locator('.past-scroll tbody tr').innerText()}`
+    if (process.env.SHOT) {
+      await p.page.getByRole('button', { name: '那天的整張表 5' }).click()
+      await p.page.locator('.past-scroll').getByText('控制器 B').waitFor()
+      await p.page.screenshot({ path: `${process.env.SHOT}-past-all.png` })
+    }
+  },
   async 自己找答案(p) {
     await p.click(p.page.locator('.sidebar .help-button'))
     await p.click('改錯了、刪錯了')

@@ -62,6 +62,8 @@ const drop = async () => {
 /** 每一筆的編號。 */
 let at: Record<string, string>
 
+/** 建到一半的時間，用來回看當時的樣子。 */
+let born = 0
 async function build() {
   if (db) await ok('DELETE', `/api/databases/${db}`)
   await drop()
@@ -104,6 +106,7 @@ async function build() {
   at.A = await add('訂單', { ...order, 名稱: 'A', 部門: '業務', 客戶: at.甲, 參與: `${at.甲}\n${at.密客}`, 薪等: at.薪資, 薪級: at.薪資, 金額: '100', 成本: '40', 負責人: 'ledit@example.com' })
   at.B = await add('訂單', { ...order, 名稱: 'B', 部門: '業務', 客戶: at.密客, 金額: '200', 成本: '50' })
   at.密C = await add('訂單', { ...order, 名稱: '密C', 部門: '研發', 客戶: at.甲, 參與: at.甲, 金額: '9876', 成本: '1', 備註: '密備註' })
+  born = Date.now()
   // 每月各一欄，內容存在明細表；看不到那一筆的人，明細也要看不到。
   for (const name of ['1月', '2月', '3月']) await ok('POST', url('tables', '訂單', 'fields'), { name, kind: 'text' })
   await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.A, values: { '1月': '訂金', '2月': '尾款' } }, { id: at.密C, values: { '1月': '密訂金', '3月': '密尾款' } }] })
@@ -303,6 +306,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/compare': () => each(TABLES, (t) => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5'], ['密 P']], ...zone }], [[t], { fields: ['名稱', '客戶', '薪等'], rows: [['A', '密客', '密P5']], key: ['名稱'], ...zone }]]),
   'GET /api/databases/:db/tables/:table/history': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/tables/:table/history/revert': () => each(TABLES, (t) => ['1', ...batches].map((id): Attempt => [[t], { id }])),
+  'POST /api/databases/:db/tables/:table/past': () => each(TABLES, (t) => ['changed', 'added', 'removed', 'all'].flatMap((show) => [new Date(Date.now() - 3600_000), new Date(born)].map((at): Attempt => [[t], { at: at.toISOString(), show }]))),
   'GET /api/databases/:db/tables/:table/trash': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/tables/:table/export': () => each(TABLES, (t) => each([['名稱'], ['名稱', '客戶', '參與', '電話'], ['薪等'], ['薪級'], ['職稱'], ['合計', '筆數']], (fields) => [[[t], { match: 'all', filters: [], sorts: [], search: '', fields, ...zone }]])),
   'POST /api/databases/:db/tables/:table/import': () => each(TABLES, (t) => [true, false].flatMap((check): Attempt[] => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5']], match: '名稱', check, ...zone }], [[t], { fields: ['名稱', '客戶'], rows: [['匯入', '密客']], check, ...zone }], [[t], { fields: ['名稱', '薪等'], rows: [['匯入', '密P5']], check, ...zone }], ...each(['客戶', '參與', '薪等', '薪級'], (f): Attempt[] => [[[t], { fields: ['名稱', f], rows: [['匯入', '新加的']], addNames: true, check, ...zone }]])])),
@@ -454,7 +458,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過了與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|shelf|news\/seen)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|shelf|news\/seen|past)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
