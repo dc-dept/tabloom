@@ -4806,7 +4806,7 @@ test('客訴：篩出還沒結案的，一按就看到誰手上最多', { timeou
   }
 })
 
-test('存起來的畫面可以讓同事第一次打開就先看到，之後照他自己上次看的', { timeout: 60_000 }, async () => {
+test('存起來的畫面可以讓大家下次打開就先看到，之後照他自己上次看的', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   await HARDER.find((t) => t.id === '難題：客訴拖了多久')!.before!(world.call, world.pool)
   const page = await world.open(browser), other = await world.open(browser, { as: 'view' })
@@ -4819,7 +4819,7 @@ test('存起來的畫面可以讓同事第一次打開就先看到，之後照�
     await page.getByRole('button', { name: '把這個畫面存起來' }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('名稱').fill('還沒結案')
-    await dialog.getByText('同事第一次打開這張表，先看到這個').click()
+    await dialog.getByText('大家下次打開這張表，先看到這個').click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-first.png` })
     await dialog.getByRole('button', { name: '儲存' }).click()
     await dialog.waitFor({ state: 'detached' })
@@ -4860,6 +4860,31 @@ test('改成用挑的：同名但意思不同的欄位（單位是部門，不�
     await expect.poll(() => unit.isChecked()).toBe(false)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-unit.png` })
     await page.getByText('怎麼辦？').waitFor({ state: 'detached' })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('貼上訂單：品項對得上價目表就直接接起來，金額一按就有，合計自己出現', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：文具團購')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('＋ 貼上資料').click()
+    await page.getByLabel('你貼的內容').fill(task.clipboard as string)
+    await page.getByText('建好就會接起來').waitFor()
+    expect(await page.getByLabel('「品項」的類型').inputValue()).toBe('join')
+    await page.getByLabel('新表的名稱').fill('團購')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-join.png` })
+    await page.getByRole('button', { name: /^建立並放入/ }).click()
+    await page.getByRole('columnheader', { name: /單價/ }).waitFor()
+    await page.getByRole('button', { name: '算出金額（數量 × 單價）' }).click()
+    await page.getByText('已經加上「金額」').waitFor()
+    await page.locator('td.total', { hasText: /加總 [\d,]+/ }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-join2.png` })
   } finally {
     await page.context().close()
     await world.close()

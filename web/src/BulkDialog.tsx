@@ -65,7 +65,7 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">{rows.slice(0, 5).map(named).join('、')}{rows.length > 5 && `，還有 ${rows.length - 5} 筆`}</p>
         {others.length > 0 && <ul className="next-list" aria-label="要改的欄位">{others.map((o, i) => <li key={o.field.name}><span>{said[i]}</span><button type="button" className="link" aria-label={`不改「${o.field.name}」`} onClick={() => { setOthers(others.filter((x) => x !== o)); if (o.field === fresh) setFresh(null) }}>不改了</button></li>)}</ul>}
-        {!field ? <FieldChoices text={others.length ? '還要改哪一欄？' : '要改哪一欄？'} fields={left} onPick={pick} onNew={table.can.alter && !fresh ? () => { nameNew('註記'); setValue(null) } : undefined} /> : (
+        {!field ? <FieldChoices text={others.length ? '還要改哪一欄？' : '要改哪一欄？'} fields={left} onPick={pick} onNew={table.can.alter && !fresh ? () => { nameNew('標記'); setValue(null) } : undefined} /> : (
           <>
             {isNew ? <label>新欄位的名稱<input value={field.name} onChange={(e) => nameNew(e.target.value)} /></label> : <label>要改哪一欄
               <select value={field.name} onChange={(e) => pick(fields.find((f) => f.name === e.target.value)!)}>

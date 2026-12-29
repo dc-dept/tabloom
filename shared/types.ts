@@ -203,7 +203,7 @@ export interface ViewConfig extends Arrangement {
   folded?: boolean
   /** 在側欄提醒有幾筆。 */
   remind?: boolean
-  /** 第一次打開這張表的人，先看到這個畫面。 */
+  /** 每個人下次打開這張表，先看到這個畫面；看過一次以後停在自己上次看的地方。 */
   first?: boolean
   chart?: ChartConfig
   timeline?: TimelineConfig

@@ -66,6 +66,8 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   // 比價表：同一種東西問了好幾家。
   const price = fields.find((f) => f.kind === 'number' && /單價|報價|價格|售價/.test(f.name)), item = fields.find((f) => (f.kind === 'select' || f.kind === 'text' || f.kind === 'link') && /品項|品名|項目|物品|產品|商品|料號/.test(f.name))
   const compared = price && item && fields.some((f) => f !== item && /廠商|供應商|店家|賣家/.test(f.name)) && can.update && table.primaryKey ? { price, item } : undefined
+  // 剛算好金額，接著多半是問每個單位一共多少。
+  const owed = fields.find((f) => f.formula && f.kind === 'number' && /金額|小計|費用|總[價額]/.test(f.name))
   const lead = fields.find((f) => (f.kind === 'person' || f.kind === 'select') && /負責|承辦|擔當|經辦|處理人|業務員/.test(f.name))
   const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && (CODE_NAME.test(f.name) || /^e-?mail$|信箱/i.test(f.name)) && !/電話|手機|分機/.test(f.name)
     && !table.rules.some((r) => r.kind === 'unique' && r.fields.includes(f.name)))
@@ -98,7 +100,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
     day && !has('calendar') && { text: last ? `用日曆看「${start.name}」到「${last.name}」` : `用日曆看「${day.name}」`, why: '哪一天有哪些事一眼看完，拖曳就能改日期。', field: (last ? start : day).name, action: { type: 'layout', kind: 'calendar', by: (last ? start : day).name } },
     // 客訴、維修這種有人負責的，最常問的是誰手上最多。
     lead && lead !== sort && canGroup(lead.kind) && { text: `看每個「${lead.name}」有幾筆`, why: '誰手上最多，一眼就看得出來。篩選過的話，只算篩出來的。', field: lead.name, action: { type: 'group', field: lead.name } },
-    sort && canGroup(sort.kind) && { text: `看每個「${sort.name}」有幾筆`, why: '不必寫公式，也不必另外做統計表。', field: sort.name, action: { type: 'group', field: sort.name } },
+    sort && canGroup(sort.kind) && { text: owed ? `看每個「${sort.name}」的「${owed.name}」` : `看每個「${sort.name}」有幾筆`, why: '不必寫公式，也不必另外做統計表。', field: sort.name, action: { type: 'group', field: sort.name } },
     code && { text: `同一個「${code.name}」不會登記兩次`, why: '重複時當場擋下，不用事後對帳。', field: code.name, action: { type: 'rules', field: code } },
     canKeep(table) && !table.ask && fields.some(canBeAsked) && /名冊|名單|通訊錄|分機|同仁|員工|人員/.test(table.name) && { text: '請每個人確認自己的資料', why: '每個人先看到自己那一筆，按「都對」或說哪裡要改，你不用一個一個問。', action: { type: 'askPeople' } },
     canKeep(table) && !table.check && !LOOKED_UP.test(table.name) && { text: '讓大家看得出內容是最新的', why: '約定多久確認一次，來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」', action: { type: 'check' } },

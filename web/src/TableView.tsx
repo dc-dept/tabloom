@@ -26,7 +26,7 @@ import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { byTotal, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup } from './names.ts'
+import { byTotal, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import { Again, type Edit, type FollowUp, type Layout } from './layout.ts'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -832,8 +832,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   }), [table, page])
   const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].filter(({ action: a }) => a.type !== 'only' || !config.filters.some((f) => f.field === a.field))
   // 篩選之後才最需要的：先篩交期再挑最便宜的；篩出還沒結案的，再看誰手上最多。
+  const once = (by: string) => !!page && total <= page.rows.length && new Set(page.rows.map((r) => JSON.stringify(r.values[by]))).size === page.rows.length
   const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []
-    : gains.filter(({ action: a }) => a.type === 'lowest' || (a.type === 'group' && !config.group && /負責|承辦|擔當|經辦|處理人|業務員/.test(a.field) && !config.filters.some((f) => f.field === a.field)))
+    : gains.filter(({ action: a }) => (a.type === 'lowest' && !once(a.by)) || (a.type === 'group' && !config.group && /負責|承辦|擔當|經辦|處理人|業務員/.test(a.field) && !config.filters.some((f) => f.field === a.field)))
   const gainsKey = `${db}/${table.name}`
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
   /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */
@@ -869,6 +870,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     else if (action.type === 'amount') {
       addAmount(api, table, action.amount, action.amount.name).then(async () => {
         await reload()
+        addUp(action.amount.name)
         say(`已經加上「${action.amount.name}」，每一筆都算好了${action.amount.from ? `。「${action.amount.from.table}」的「${action.amount.from.field}」改了，這裡會跟著變` : ''}`, false)
       }, fail)
     } else if (action.type === 'lowest') {
@@ -902,12 +904,16 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   }
   // 新增欄位後，等讀到新的結構才知道多了什麼。
   const before = useRef<string[] | null>(null)
+  /** 算出金額就是要知道一共多少，合計先放好，不用再自己找。 */
+  const addUp = (name: string) => { if (!arrangement.totals?.[name]) arrange({ totals: { ...arrangement.totals, [name]: 'sum' } }) }
   useEffect(() => {
     const was = before.current
     if (!was || table.fields.length <= was.length) return
     before.current = null
     const next = gainsOf({ ...table, fields: table.fields.filter((f) => !was.includes(f.name)) }, false).find((g) => g.field)
     const beside = table.fields.find((f) => f.cell && !was.includes(f.name))
+    const amount = table.fields.find((f) => f.formula && f.kind === 'number' && isMoney(f) && !was.includes(f.name))
+    if (amount) addUp(amount.name)
     setNotice({ text: beside ? `已經加上「${beside.name}」，直接填就好` : cards ? '欄位已經加好，打開任何一筆就能填寫' : '欄位已經加好，放在最右邊', undo: false, gain: next })
   }, [table])
 
@@ -986,8 +992,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
                 {table.can.alter && <MenuItem text="重新命名表格" onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }} />}
                 {view?.mine && shared && <MenuItem text="讓大家也看得到這個畫面" hint="現在只有你看得到" onClick={() => { setMenu(false); api.updateView(view.id, { mine: false }).then(reload).then(() => say(`大家都看得到「${view.name}」了`, false), fail) }} />}
                 {view && shared && !view.mine && !view.config.remind && view.kind !== 'form' && (view.config.first
-                  ? <MenuItem text="第一次打開改成先看全部資料" hint={`現在同事第一次打開會先看到「${view.name}」`} onClick={() => { setMenu(false); showFirst(null).then(reload).then(() => say('同事第一次打開這張表，會先看到全部資料', false), fail) }} />
-                  : <MenuItem text="讓同事打開時先看到這個畫面" hint="第一次打開這張表的人，不用自己找" onClick={() => { setMenu(false); showFirst(view).then(reload).then(() => say(`同事第一次打開「${table.name}」，會先看到「${view.name}」`, false), fail) }} />)}
+                  ? <MenuItem text="下次打開不用先看這個畫面" hint={`現在還沒看過的人，打開會先看到「${view.name}」`} onClick={() => { setMenu(false); showFirst(null).then(reload).then(() => say('打開這張表時，會停在各自上次看的地方', false), fail) }} />
+                  : <MenuItem text="讓大家下次打開先看到這個畫面" hint="不用自己找，看過一次以後就停在各自上次看的地方" onClick={() => { setMenu(false); showFirst(view).then(reload).then(() => say(`大家下次打開「${table.name}」，會先看到「${view.name}」`, false), fail) }} />)}
                 {view && own && <MenuItem text="這個畫面改名" onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }} />}
                 {view && own && <MenuItem text="刪除這個畫面" hint="只刪除這個畫面，資料都還在" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
                 {table.can.alter && <MenuItem danger text="刪除表格" hint="連同裡面的資料一起刪除，無法復原" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }} />}

@@ -28,7 +28,7 @@ export function SaveViewDialog({ shared, onClose, onSubmit }: { shared: boolean;
         <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
         <p className="hint">存好後會出現在表格名稱下面，之後點一下就能看到，內容永遠是最新的。{mine ? '只有你看得到。' : '其他成員也看得到。'}</p>
         {shared && <OnlyMe checked={mine} onChange={setMine} />}
-        {shared && !mine && <label className="toggle"><input type="checkbox" checked={first} onChange={(e) => setFirst(e.target.checked)} />同事第一次打開這張表，先看到這個</label>}
+        {shared && !mine && <label className="toggle"><input type="checkbox" checked={first} onChange={(e) => setFirst(e.target.checked)} />大家下次打開這張表，先看到這個</label>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

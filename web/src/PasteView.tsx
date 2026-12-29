@@ -194,11 +194,18 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
   // 有一欄打的都是另一張表裡的名稱：先說建好後會接起來，不然會以為只能各記各的。
   const known = data.tables.flatMap((m) => {
     const t = tables.find((x) => x.name === m.table), at = m.map.findIndex((f) => f !== null && f === t?.labelField)
-    const more = t?.fields.filter((f) => f.name !== t.labelField && !f.primaryKey).map((f) => `「${f.name}」`).slice(0, 2).join('、')
-    return t && at >= 0 && more && m.known * 2 >= data.rows.length && m.map.filter(Boolean).length === 1 ? [{ field: names[at]!, table: t.name, more, all: m.known >= data.rows.length }] : []
+    // 同一個名稱出現好幾次（好幾個人都訂影印紙），就不是同一種清單，只是剛好有同名的欄位。
+    const repeats = at >= 0 && m.map.filter(Boolean).length * 2 <= names.length && new Set(data.rows.map((r) => r[at])).size < data.rows.length
+    // 名稱一樣的不帶過來：價目表的「單位」是支、包，這裡的可能是部門。
+    const shows = t?.fields.filter((f) => f.name !== t.labelField && !f.primaryKey && !f.lookup && !names.includes(f.name)).map((f) => f.name).slice(0, 2) ?? [], more = shows.map((n) => `「${n}」`).join('、')
+    return t && at >= 0 && more && m.known * 2 >= data.rows.length && (m.map.filter(Boolean).length === 1 || repeats) ? [{ at, field: names[at]!, table: t.name, shows, more, all: m.known >= data.rows.length }] : []
   })[0]
+  // 名稱都對得上就直接接起來；有對不上的，等建好後再一個一個看。
+  const [joins, setJoins] = useState<boolean | null>(null), join = !!known && (joins ?? known.all)
   const { error, busy, run } = useAction(async () => {
-    const made = await api.importTable({ name, fields: names, kinds, rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    const made = await api.importTable({ name, fields: names, kinds: join ? kinds.with(known.at, 'text') : kinds, rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    // 接不起來時資料已經放好了，之後表格上方會再問一次。
+    if (join) await api.connect(made.table, known.field, { to: known.table, add: true, acceptLoss: 0, same: [], many: false }).then(() => api.setLookups(made.table, known.field, known.shows)).catch(() => {})
     await onDone(made.table, rows.length)
   }, () => {})
   return (
@@ -206,7 +213,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
       <div className="paste-scroll">
         <label className="new-name">新表的名稱<input value={name} placeholder="例如：活動報名" onChange={(e) => setName(e.target.value)} /></label>
         <Audience db={db} manager={manager} hidden={hidden} onChange={onHide} />
-        {known && <p className="notice" role="note">「{known.field}」裡的名稱{known.all ? '都' : '大多'}在「{known.table}」這張表。建好後可以把兩張表接起來，直接看到{known.more}，不用重抄。</p>}
+        {known && <p className="notice" role="note">「{known.field}」裡的名稱{known.all ? '都' : '大多'}在「{known.table}」這張表。{join ? `建好就會接起來，直接看到${known.more}，不用重抄。` : `建好後可以把兩張表接起來，直接看到${known.more}，不用重抄。`}</p>}
         <ReadNotes {...about} notes={[...about.notes, ...names.flatMap((n, i) => explainColumn(n, data.rows.map((r) => r[i]!), kinds[i]!))]} />
         {note}
         <div className="paste-table">
@@ -214,7 +221,8 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
             <thead><tr>{names.map((n, i) => (
               <th key={i}>
                 <input aria-label={`第 ${i + 1} 欄的名稱`} value={n} onChange={(e) => setNames(names.with(i, e.target.value))} />
-                <select aria-label={`「${n}」的類型`} value={kinds[i]} onChange={(e) => setKinds(kinds.with(i, e.target.value as EditableKind))}>
+                <select aria-label={`「${n}」的類型`} value={join && known.at === i ? 'join' : kinds[i]} onChange={(e) => { const to = e.target.value; if (known?.at === i) setJoins(to === 'join'); setKinds(kinds.with(i, to === 'join' ? 'text' : to as EditableKind)) }}>
+                  {known?.at === i && <option value="join">從「{known.table}」挑選</option>}
                   {KINDS.filter((k) => k !== 'link' && k !== 'links').map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
                 </select>
               </th>
