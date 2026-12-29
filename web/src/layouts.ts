@@ -15,7 +15,7 @@ export const LAYOUTS: Partial<Record<ViewKind, Layout>> = {
   },
   overview: { label: '報告', hint: '把數字、圖和清單放在同一頁，打開就是最新的，也能印出來或存成 PDF', kinds: [], by: '', free: '', page: true, component: Overview },
   kanban: {
-    label: '看板', hint: '依狀態分成幾欄，拖曳卡片就能改狀態', kinds: ['select'], by: '依哪個單選欄位分欄',
+    label: '看板', hint: '依狀態分成幾欄，拖曳卡片就能改狀態', kinds: ['select'], by: '照什麼分欄',
     starter: { name: '狀態', kind: 'select', options: ['待處理', '進行中', '已完成'] }, component: Kanban,
   },
   calendar: {

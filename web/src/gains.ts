@@ -73,7 +73,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
     spans && !has('timeline') && { text: who ? `看「${who.name}」的時間有沒有撞在一起` : '看每件事從哪天到哪天', why: '從開始到結束畫成橫條，重疊的會標出來，拖曳就能改日期。', field: start.name, action: { type: 'layout', kind: 'timeline', by: start.name } },
     picture && !has('gallery') && { text: '看照片找東西', why: '每一筆變成一張有照片的卡片，叫不出名字也找得到。', field: picture.name, action: { type: 'layout', kind: 'gallery', by: picture.name } },
     spans && can.alter && table.primaryKey && !table.rules.some((r) => r.kind === 'overlap') && { text: /歸還/.test(last!.name) ? '還沒還的不能再借出去' : '同一段時間不能重複登記', why: '登記的時候當場擋下，不用事後協調。', action: { type: 'rules', kind: 'overlap' } },
-    status && !has('kanban') && { text: `把「${status.name}」變成看板`, why: '每一筆是一張卡片，拖過去就改好狀態，開會時直接看。', field: status.name, action: { type: 'layout', kind: 'kanban', by: status.name } },
+    status && !has('kanban') && { text: `看板：拖卡片改「${status.name}」`, why: '每一筆是一張卡片，拖過去就改好狀態，開會時直接看。', field: status.name, action: { type: 'layout', kind: 'kanban', by: status.name } },
     day && !has('calendar') && { text: last ? `用日曆看「${start.name}」到「${last.name}」` : `用日曆看「${day.name}」`, why: '哪一天有哪些事一眼看完，拖曳就能改日期。', field: (last ? start : day).name, action: { type: 'layout', kind: 'calendar', by: (last ? start : day).name } },
     sort && canGroup(sort.kind) && { text: `看每個「${sort.name}」有幾筆`, why: '不必寫公式，也不必另外做統計表。', field: sort.name, action: { type: 'group', field: sort.name } },
     code && { text: `同一個「${code.name}」不會登記兩次`, why: '重複時當場擋下，不用事後對帳。', field: code.name, action: { type: 'rules', field: code } },

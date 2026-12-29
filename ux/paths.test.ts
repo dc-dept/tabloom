@@ -2408,6 +2408,32 @@ test('手機看板欄位多時，上面列出每一欄有幾件，點了就跳�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('手機上建看板：建議看得到「看板」，先照進度分，名稱直接打，沒填的日期會寫出來', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機建看板：從頭到開始用')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('裝修工作', { exact: true }).first().click()
+    const chip = page.getByRole('button', { name: '看板：拖卡片改「進度」' })
+    await chip.waitFor()
+    // 「看板」兩個字不能被切在畫面外面。
+    expect((await chip.boundingBox())!.x).toBeLessThan(page.viewportSize()!.width - 80)
+    await page.getByText('＋ 圖表、報告、日曆、更多').click()
+    await page.locator('.layouts').getByText('看板', { exact: true }).click()
+    expect(await page.getByLabel('照什麼分欄').inputValue()).toBe('進度')
+    await page.keyboard.type('工地看板')
+    expect(await page.getByLabel('名稱', { exact: true }).inputValue()).toBe('工地看板')
+    await page.getByRole('button', { name: '建立看板' }).click()
+    const column = page.locator('section[data-column=":待排程"]')
+    await column.getByRole('button', { name: '＋ 新增' }).click()
+    await page.locator('.panel input[type=text], .panel textarea, .panel input:not([type])').first().fill('陽台防水')
+    await page.getByRole('button', { name: '新增', exact: true }).click()
+    await column.locator('li', { hasText: '陽台防水' }).getByText('還沒填').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-kanban.png` })
+  } finally { await page.close() }
+})
+
 test('手機上在看板卡片下方選要移到哪一欄，也能復原', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await HARDER.find((t) => t.id === '難題：交維修月報')!.before!(world.call, world.pool)

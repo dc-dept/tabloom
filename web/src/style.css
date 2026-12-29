@@ -163,6 +163,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 /* 報告往下捲就看得到其他內容，訊息放在下面，不蓋住標題。 */
 @media (max-width: 699px) { body:has(.overview, .chart-page):not(:has(.tile-picker, .edit-rows)) .toast { top: auto; bottom: 14px; } }
 /* 勾選資料時，下面那一排按鈕不能被蓋住。 */
+/* 手機看板的下面是卡片與「＋ 新增」，上面是標題，所以放在最上面那一條。 */
+@media (max-width: 699px) { body:has(.kanban) .toast { top: 6px; } }
 @media (min-width: 700px) { .status:has(.selected-rows) ~ .toast { bottom: 52px; } }
 .status .news { margin-right: auto; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft, color-mix(in srgb, currentColor 12%, transparent)); font-weight: 600; }
 .toast .link { color: light-dark(#7fe0d5, #0f766e); font-weight: 600; }
@@ -567,7 +569,7 @@ html, body { overscroll-behavior-x: none; }
   .days { grid-auto-rows: minmax(64px, auto); } .days > li { padding: 2px; } .day .icon { display: none; } .weekdays span { padding-left: 0; text-align: center; }
   .span { margin: 0 -3px; padding: 0 4px; height: 20px; font-size: 11px; } .span-gap { height: 20px; } .days .entry { padding: 2px 3px; font-size: 11px; border-radius: 5px; } .days .entry strong, .days[data-dense] .entry strong { white-space: normal; word-break: break-all; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } .days .entry .ellipsis:not(strong) { display: none; } .days .link { padding: 0 2px; font-size: 11px; }
   .calendar > .undated { width: auto; overflow: visible; }
-  .kanban { align-items: stretch; } .kanban section { max-height: none; height: max-content; } .kanban ul { overflow: visible; }
+  .kanban { align-items: stretch; } .kanban section { width: 78vw; max-height: none; height: max-content; } .kanban ul { overflow: visible; }
   .overview .chart-tools label { flex-wrap: wrap; white-space: normal; }
   .tile-number > button { padding-right: 34px; } .tile-number strong { padding-right: 0; margin-right: -22px; font-size: 20px; overflow-wrap: anywhere; } .tile-number :is(.hint, .before) { overflow-wrap: anywhere; white-space: normal; }
 }
