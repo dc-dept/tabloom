@@ -4442,7 +4442,7 @@ test('手機上改圖：每季一格、分部門、直接選到哪一天，存�
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-quarter.png` })
     await page.getByRole('button', { name: '更新「每月支出」，大家都會看到' }).click()
     await expect.poll(async () => task.check(world.pool, { answer: `資訊部 ${await sum(world.pool)}` } as never)).toBeNull()
-    await page.getByRole('button', { name: '名稱改成「每季支出」' }).click()
+    await page.getByRole('button', { name: '改名「每季支出」' }).click()
     await page.getByRole('button', { name: '每季支出', exact: true }).waitFor()
     // 換回全部時，條件就拿掉。
     await page.getByRole('button', { name: '調整這張圖' }).click()
