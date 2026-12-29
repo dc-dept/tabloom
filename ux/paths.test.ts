@@ -3417,6 +3417,36 @@ test('報告平常只是看；按「改資料」才能改清單與圖底下的�
   }
 })
 
+test('時間軸上畫了一天又改畫另一天：卡片上的日期跟著換，存的是最後畫的那天，打好的名稱還在', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '提醒單', fields: ['名稱', '提醒時間'], kinds: ['text', 'datetime'], rows: [['交報告', '2026/12/28 09:00'], ['訂便當', '2026/12/30 09:00']] })
+  await world.call('POST', '/tables/提醒單/views', { kind: 'timeline', name: '時程', config: { ...emptyConfig(), by: '提醒時間', timeline: {} } })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('提醒單', { exact: true }).click()
+    await page.getByRole('button', { name: '時程' }).click()
+    const track = (await page.locator('.time-new .time-track').boundingBox())!, y = track.y + track.height / 2
+    const card = page.getByRole('form', { name: '新增一件事' }), when = async () => /\d{4}\D\d{2}\D\d{2}/.exec(await card.getByLabel('提醒時間').inputValue().catch(() => card.locator('.bar-line').nth(1).innerText()))?.[0]
+    const day = async (x: number) => { await page.mouse.click(x, y); await card.waitFor(); const box = (await page.locator('.time-drawn').boundingBox())!; return box.x }
+    const first = await day(track.x + 60), before = await when()
+    await card.getByLabel('名稱').fill('開會')
+    const second = await day(track.x + 230)
+    expect(second).toBeGreaterThan(first)
+    await expect.poll(when).not.toBe(before)
+    const shown = (await when())!.replace(/\D/g, '-')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-again.png` })
+    await card.getByRole('button', { name: '新增' }).click()
+    await card.waitFor({ state: 'detached' })
+    expect((await world.pool.query(`select to_char("提醒時間" at time zone 'Asia/Taipei', 'YYYY-MM-DD') as d from public."提醒單" where "名稱" = '開會'`)).rows).toEqual([{ d: shown }])
+    // 新的橫條就在剛才虛線框的位置。
+    await expect.poll(async () => Math.abs((await page.locator('.time-bar', { has: page.getByRole('button', { name: /^開會，/ }) }).boundingBox())!.x - second)).toBeLessThan(3)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('甘特圖：從空白拖出一條就新增；點一下改內容；標出先後後，前面延了後面跟著延', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '搬遷', fields: ['項目', '負責人', '進度', '開始日', '完成日'], kinds: ['text', 'select', 'select', 'date', 'date'],
