@@ -988,6 +988,11 @@ export const annualMonth = (value: string, today: string): number | null => {
 /** 每天打開都會跟著今天改變的時間範圍。 */
 export const PERIODS = Object.keys(PERIOD_OF)
 
+/** 固定的半年，例如「2026 年上半年」。 */
+const HALF = /^(\d{4}) 年(上|下)半年$/
+/** 今年和明年的上、下半年。 */
+export const halvesOf = (today: string) => [0, 1].flatMap((n) => ['上', '下'].map((h) => `${Number(today.slice(0, 4)) + n} 年${h}半年`))
+
 /** 固定的某一季，例如「2027 年第 1 季」。 */
 const QUARTER = /^(\d{4}) 年第 ([1-4]) 季$/
 /** 今年和明年的每一季。 */
@@ -995,9 +1000,10 @@ export const quartersOf = (today: string) => [0, 1].flatMap((n) => [1, 2, 3, 4].
 
 /** 這段時間從哪天開始、到哪天之前（不含）；shift 是再往前或往後幾段，例如 -1 是前一個月。星期從星期一開始。 */
 export function periodRange(period: string, today: string, shift = 0): { from: string; to: string } | null {
-  const quarter = QUARTER.exec(period)
-  if (quarter) {
-    const at = (n: number) => new Date(Date.UTC(Number(quarter[1]), (Number(quarter[2]) - 1 + n) * 3, 1)).toISOString().slice(0, 10)
+  const quarter = QUARTER.exec(period), half = HALF.exec(period), fixed = quarter ?? half
+  if (fixed) {
+    const months = quarter ? 3 : 6, nth = quarter ? Number(quarter[2]) - 1 : half![2] === '上' ? 0 : 1
+    const at = (n: number) => new Date(Date.UTC(Number(fixed[1]), (nth + n) * months, 1)).toISOString().slice(0, 10)
     return { from: at(shift), to: at(shift + 1) }
   }
   const found = Object.hasOwn(PERIOD_OF, period) ? PERIOD_OF[period] : undefined
