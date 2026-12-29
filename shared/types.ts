@@ -193,6 +193,8 @@ export interface ViewConfig extends Arrangement {
   /** 版面依據的欄位，例如看板的狀態。表格檢視不使用。 */
   by?: string
   form?: FormConfig
+  /** 表單開放給每個登入的人填，不必先受邀；只有管理者能開關。 */
+  anyone?: boolean
   /** 表格依這個欄位分組。 */
   group?: string
   /** 每一組裡面再依這個欄位分組。 */
@@ -269,6 +271,9 @@ export interface ChartPick { field: string; every?: Every; key: string | null }
 
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
 export interface FormConfig { intro: string; fields: string[]; required: string[] }
+
+/** 開放給每個人填的表單；沒受邀的人只拿得到這些。 */
+export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[] }
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { emptyConfig, type CellValue, type Field, type FormConfig, type Member, type Row, type Table, type View } from '../../shared/types.ts'
+import { emptyConfig, type CellValue, type Field, type FormConfig, type Member, type OpenForm, type Table, type View } from '../../shared/types.ts'
 import { account, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Logo } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 /** 收到以後自己填的，例如處理狀態、處理人、完成日；做表單時先不勾。 */
@@ -20,12 +20,29 @@ function problemOf(f: Field, required: boolean, value: CellValue | undefined): s
   return null
 }
 
+/** 沒受邀的人打開的表單：整個畫面只有這一份，看不到表格與其他人填的。 */
+export function GuestForm({ db, view, form, email, onSignOut, onHome }: { db: string; view: string; form: OpenForm; email: string; onSignOut: () => void; /** 自己有別的資料可以看時才有。 */ onHome: (() => void) | null }) {
+  const fields = form.questions.map((q): Field => ({ ...q, pgType: '', primaryKey: false, readonly: false }))
+  const names = fields.map((f) => f.name)
+  return (
+    <main className="guest">
+      <header><span className="brand"><Logo /> tabloom</span><span className="ellipsis hint" title={email}>{email}</span>
+        {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}<button className="link" onClick={onSignOut}>登出</button></header>
+      <FormView guest view={{ id: view, kind: 'form', name: form.name, config: { ...emptyConfig(), form: { intro: form.intro, fields: names, required: form.questions.filter((q) => q.required).map((q) => q.name) } } }}
+        table={{ name: '', primaryKey: null, labelField: null, fields, views: [], rules: [], layout: {}, marks: [], can: { insert: true } } as unknown as Table}
+        onSubmit={(values) => account.sendForm(db, view, values)} onWithdraw={null} />
+    </main>
+  )
+}
+
 /** 把表格變成一頁表單。只負責新增，看不到其他人填的內容。 */
-export function FormView({ table, view, onSubmit, onWithdraw }: {
+export function FormView<T>({ table, view, guest, onSubmit, onWithdraw }: {
   table: Table; view: View
-  onSubmit: (values: Record<string, CellValue>) => Promise<Row>
+  /** 填的人不是成員，或只能看：送出後看不到自己填的那一筆。 */
+  guest?: boolean
+  onSubmit: (values: Record<string, CellValue>) => Promise<T>
   /** 收回剛送出的一筆；沒有權限或救不回來時是 null。 */
-  onWithdraw: ((row: Row) => Promise<unknown>) | null
+  onWithdraw: ((row: T) => Promise<unknown>) | null
 }) {
   const { intro, fields: picked, required } = view.config.form ?? { intro: '', fields: [], required: [] }
   // 資料庫規定要填的欄位一定要出現，否則送不出去。
@@ -35,7 +52,7 @@ export function FormView({ table, view, onSubmit, onWithdraw }: {
   const [labels, setLabels] = useState<Record<string, string | null>>({})
   // 按過送出才開始提醒，之後邊改邊消失。
   const [checking, setChecking] = useState(false)
-  const [sent, setSent] = useState<Row | null>(null)
+  const [sent, setSent] = useState<{ row: T } | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const form = useRef<HTMLFormElement>(null)
@@ -52,22 +69,22 @@ export function FormView({ table, view, onSubmit, onWithdraw }: {
     run(async () => {
       // 只送出現在還看得到的問題；沒勾的就是「否」。
       const answers = questions.flatMap((f) => (f.name in values ? [[f.name, values[f.name]!]] : f.kind === 'checkbox' ? [[f.name, false]] : []))
-      setSent(await onSubmit(Object.fromEntries(answers)))
+      setSent({ row: await onSubmit(Object.fromEntries(answers)) })
     })
   }
   const again = () => { setValues({}); setLabels({}); setError(''); setSent(null) }
 
-  if (!table.can.insert) return <div className="empty"><h2>你還不能填寫這份表單</h2><p>你可以看「{table.name}」，但沒有新增資料的權限，請資料庫的管理者開放。</p></div>
+  if (!table.can.insert && !guest) return <div className="empty"><h2>你還不能填寫這份表單</h2><p>你可以看「{table.name}」，但沒有新增資料的權限，請資料庫的管理者開放。</p></div>
   return (
     <div className="form-page">
       {sent ? (
         <section className="form-sheet" role="status">
           <h2>已送出</h2>
-          <p>你填的內容已經加進「{table.name}」。</p>
+          <p>{guest ? '已經收到你填的內容。要修改的話，請告訴給你這個連結的人。' : `你填的內容已經加進「${table.name}」。`}</p>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="form-actions">
             <button className="primary" autoFocus onClick={again}>再填一筆</button>
-            {onWithdraw && <button disabled={busy} onClick={() => run(async () => { await onWithdraw(sent); setSent(null) })}>填錯了，收回重填</button>}
+            {onWithdraw && <button disabled={busy} onClick={() => run(async () => { await onWithdraw(sent.row); setSent(null) })}>填錯了，收回重填</button>}
           </div>
         </section>
       ) : (
@@ -92,7 +109,7 @@ export function FormView({ table, view, onSubmit, onWithdraw }: {
             )
           })}
           {!questions.length && <p className="hint">這份表單還沒有問題，請按上方的「修改表單」選擇要問什麼。</p>}
-          {error && <p className="error" role="alert">沒有送出：{error}</p>}
+          {error && <p className="error" role="alert">{error.startsWith('沒有送出') ? error : `沒有送出：${error}`}</p>}
           {questions.length > 0 && <div className="form-actions"><button className="primary" disabled={busy}>送出</button></div>}
         </form>
       )}
@@ -126,7 +143,7 @@ export function FormDialog({ table, view, onClose, onSaved }: {
   return (
     <Dialog use={view ? undefined : 'view'} title={view ? '修改表單' : '新增表單'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。同事要先受邀、有帳號才能填。</p>}
+        {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。建好後按「請同事填寫」，就能決定誰可以填。</p>}
         <label>表單名稱<input autoFocus onFocus={(e) => { if (!view) e.currentTarget.select() }} value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label>給填寫的人看的說明（可以不填）
           <textarea rows={2} value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} />
@@ -157,15 +174,21 @@ export function FormDialog({ table, view, onClose, onSaved }: {
 }
 
 /** 顯示連結並說明誰能打開。不是 https 時瀏覽器不讓網頁複製，所以連結也要能自己選取。 */
-export function ShareFormDialog({ url, table, database, onClose, onInvite }: { url: string; table: string; database: string; onClose: () => void; /** 可以邀請同事的人才有。 */ onInvite: (() => void) | null }) {
+export function ShareFormDialog({ url, table, view, database, onChanged, onClose, onInvite }: { url: string; table: string; view: View; database: string; onChanged: () => Promise<void>; onClose: () => void; /** 可以邀請同事的人才有。 */ onInvite: (() => void) | null }) {
   const [copied, setCopied] = useState(false)
   const link = useRef<HTMLInputElement>(null)
+  /** 登入用的是不是公司帳號。 */
+  const [company, setCompany] = useState(false)
+  useEffect(() => { account.me().then((r) => setCompany(r.companySignIn), () => {}) }, [])
   /** 誰已經可以填；只有管理者查得到，查不到就只寫條件。 */
   const [people, setPeople] = useState<Member[]>([])
   useEffect(() => { if (onInvite) account.members(database).then((r) => setPeople(r.members), () => {}) }, [database])
   const others = people.filter((p) => !p.owner), hiddenFrom = (p: Member) => p.limits.some((l) => l.table === table && l.hidden)
   const [able, unable] = [others.filter((p) => p.access && p.access !== 'view' && !hiddenFrom(p)), others.filter((p) => p.access === 'view' || p.access && hiddenFrom(p))]
-  const nobody = people.length > 0 && !able.length
+  // 按下去就先換，沒有成功再換回來。
+  const [anyone, setAny] = useState(!!view.config.anyone)
+  const nobody = !anyone && people.length > 0 && !able.length
+  const { error, busy, run } = useAction(async (next: boolean) => { setAny(next); await account.setAnyone(database, view.id, next).catch((e) => { setAny(!next); throw e }); await onChanged() }, () => {})
   const list = (all: Member[]) => all.slice(0, 5).map((p) => p.email).join('、') + (all.length > 5 ? `等 ${all.length} 位` : '')
   const copy = async () => {
     link.current!.select()
@@ -173,18 +196,24 @@ export function ShareFormDialog({ url, table, database, onClose, onInvite }: { u
   }
   return (
     <Dialog title="請同事填寫" onClose={onClose}>
-      {nobody && <p className="notice warn">還沒有同事可以填。先按「邀請同事來填」，再把連結傳給他們。</p>}
+      {onInvite && <fieldset className="who-fills" disabled={busy}>
+        <legend>誰可以填？</legend>
+        <label className="toggle"><input type="radio" name="who" checked={!anyone} onChange={() => run(false)} /><span>只有受邀的同事<span className="hint">也能看到與修改「{table}」</span></span></label>
+        <label className="toggle"><input type="radio" name="who" checked={anyone} onChange={() => run(true)} /><span>{company ? '每個同事，用公司帳號登入就能填' : '每個有 tabloom 帳號的人，登入就能填'}<span className="hint">不必先邀請。只能填這份表單，看得到問題和選項，看不到別人填的；是誰填的會記下來</span></span></label>
+        {error && <p className="error" role="alert">{error}</p>}
+      </fieldset>}
+      {nobody && <p className="notice warn">還沒有同事可以填。改成每個同事都能填，或按「邀請同事來填」。</p>}
       <p>把這個連結傳給同事，打開就是這份表單。</p>
       <div className="inline">
         <input ref={link} readOnly aria-label="表單的連結" value={url} onFocus={(e) => e.target.select()} />
         {navigator.clipboard && <button className={nobody ? '' : 'primary'} onClick={copy}>{copied ? '已複製' : '複製連結'}</button>}
       </div>
-      <p>同事要先受邀、有 tabloom 的帳號，而且可以新增資料，才能填寫。{onInvite && '從這裡邀請的，會自動可以新增。'}</p>
-      {onInvite && people.length > 0 && <div className="hint">
+      {!anyone && <p>同事要先受邀、有 tabloom 的帳號，而且可以新增資料，才能填寫。{onInvite && '從這裡邀請的，會自動可以新增。'}</p>}
+      {onInvite && !anyone && people.length > 0 && <div className="hint">
         {able.length > 0 && <p>已經可以填的：{list(able)}。</p>}
         {unable.length > 0 && <p>還不能填的：{list(unable)}，到「邀請同事、設定權限」改成「可以改」就能填。</p>}
       </div>}
-      <div className="actions"><button onClick={onClose}>關閉</button>{onInvite && <button className={nobody ? 'primary' : ''} title="邀請時已經選好可以新增資料" onClick={onInvite}>邀請同事來填</button>}</div>
+      <div className="actions"><button onClick={onClose}>關閉</button>{onInvite && !anyone && <button className={nobody ? 'primary' : ''} title="邀請時已經選好可以新增資料" onClick={onInvite}>邀請同事來填</button>}</div>
     </Dialog>
   )
 }

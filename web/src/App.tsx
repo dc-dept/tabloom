@@ -1,7 +1,7 @@
 import { forgetRows, SidePins } from './Shelf.tsx'
 import { mergeText } from './MergeList.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Condition, Database, DatabaseContents, Me } from '../../shared/types.ts'
+import type { Condition, Database, DatabaseContents, Me, OpenForm } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT, FOLLOWED } from './api.ts'
 import { useAiChanged, useAiChanges } from './ai.ts'
 import { Ask } from './Ask.tsx'
@@ -17,6 +17,7 @@ import { PlanDialog } from './PlanDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { Todo } from './Todo.tsx'
 import { Find } from './Find.tsx'
+import { GuestForm } from './FormView.tsx'
 import { MyEmail } from './marks.ts'
 import { findHref, todoHref, go, lastView, linkTo, rememberView, usePlace } from './place.ts'
 import { PasteView } from './PasteView.tsx'
@@ -133,10 +134,29 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   useEffect(() => {
     if (place.table || !place.view || contents?.db !== place.db) return
     const table = contents.tables.find((t) => t.views.some((v) => v.id === place.view))
-    history.replaceState(null, '', `#${[place.db, ...(table ? [table.name, place.view] : [])].map(encodeURIComponent).join('/')}`)
+    if (!table) {
+      let left = false
+      const at = JSON.stringify([place.db, place.view])
+      account.openForm(place.db, place.view).then((form) => { if (!left) setGuest({ at, form }) }, (e: Error) => {
+        if (left) return
+        go(place.db)
+        setError(e.message)
+      })
+      return () => { left = true }
+    }
+    history.replaceState(null, '', `#${[place.db, table.name, place.view].map(encodeURIComponent).join('/')}`)
     dispatchEvent(new HashChangeEvent('hashchange'))
-    if (!table) setError('打不開這個連結：那個畫面已經刪除，或是還沒有開放給你。')
   }, [place, contents])
+  // 開放給每個人填的表單：不是成員，或自己看不到那張表時，只打開那一份。
+  const [guest, setGuest] = useState<{ at: string; form: OpenForm } | null>(null)
+  const here = JSON.stringify([place.db, place.view])
+  const outside = !!place.view && !!databases && !(databases.find((d) => d.id === place.db)?.username != null)
+  // 看得到但不能新增的成員，也照沒受邀的人那樣填。
+  const lent = !outside && !!place.view && contents?.db === place.db && contents.tables.some((t) => !t.can.insert && t.views.some((v) => v.id === place.view && v.config.anyone))
+  useEffect(() => {
+    if (!outside && !lent) return
+    account.openForm(place.db, place.view).then((form) => setGuest({ at: here, form }), (e: Error) => setError(e.message))
+  }, [outside, lent, here])
   const { waiting, used: aiUsed } = useAiChanges(api)
   // AI 建了新表時，左邊的清單也要跟著出現。
   useAiChanged((all) => { if (all.some((c) => c.action === 'create')) void reload() })
@@ -203,6 +223,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   })
   const helpButton = database && ready && <button className="link help-button" data-use="help" aria-expanded={help} onClick={() => { setHelp(!help); setSmall(false) }}>怎麼用</button>
 
+  const signOut = () => void account.logout().then((next) => { forgetRows(); return next ? location.assign(next) : onSignOut() }, (e: Error) => setError(e.message))
+  if (guest?.at === here) return <GuestForm key={here} db={place.db} view={place.view} form={guest.form} email={me.email} onSignOut={signOut} onHome={databases?.length ? () => { setGuest(null); go(databases[0]!.id) } : null} />
   return (
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}>
       <div className="app" data-help={help}>
@@ -251,7 +273,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             <button className="link" onClick={() => setModal('feedback')}>給意見</button>
             {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
             {me.admin && <button className="link" onClick={() => setModal('usage')}>使用狀況</button>}
-            <button className="link" onClick={() => account.logout().then((next) => { forgetRows(); return next ? location.assign(next) : onSignOut() }, (e: Error) => setError(e.message))}>登出</button>
+            <button className="link" onClick={signOut}>登出</button>
           </div>
         </nav>
         <main>

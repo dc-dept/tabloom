@@ -1323,3 +1323,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .hand { display: grid; gap: 6px; } .hand .hint { margin: 0; }
 .hand ul { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .hand li { padding: 6px 12px; } .hand li + li { border-top: 1px solid var(--line); }
+
+/* 沒受邀的人打開的表單：只有這一份，沒有側欄。 */
+.guest { min-height: 100dvh; overflow: auto; } .guest > header { display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-bottom: 1px solid var(--line); background: var(--bg); } .guest > header .brand { margin: 0 auto 0 0; flex: none; }
+.who-fills { display: grid; gap: 10px; margin: 0; } .who-fills .toggle { align-items: flex-start; } .who-fills input { flex: none; } .who-fills .hint { display: block; }

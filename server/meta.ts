@@ -115,7 +115,7 @@ export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next
     fields: [...next.form.fields, ...(saved.form?.fields ?? []).filter((f) => unseen(f) && !next.form!.fields.includes(f))],
     required: [...next.form.required, ...(saved.form?.required ?? []).filter((f) => unseen(f) && !next.form!.required.includes(f))] }
   const seen = { filters: next.filters.filter((f) => !uses(f, unseen)), sorts: next.sorts.filter((s) => !unseen(s.field)), hidden: next.hidden.filter((f) => !unseen(f)) }
-  const { order: _, widths: __, totals: ___, ...rest } = next
+  const { order: _, widths: __, totals: ___, anyone: ____, ...rest } = next
   const filters = saved.filters.filter((f) => uses(f, unseen))
   return {
     ...rest, ...keepUnseenLayout(table, saved, next),
@@ -128,6 +128,8 @@ export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next
     ...(unseen(saved.group) && (!next.group || next.group === saved.subgroup) ? { group: saved.group, subgroup: saved.subgroup, folded: next.folded ?? saved.folded }
       : next.group && next.group === saved.group && !next.subgroup && unseen(saved.subgroup) && { subgroup: saved.subgroup }),
     ...(form && { form }),
+    // 要不要開放給每個人填，只有管理者能決定。
+    ...(saved.anyone && { anyone: true }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
     ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
     ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),

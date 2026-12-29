@@ -21,6 +21,7 @@ import { Databases, type Credentials, type Target } from './databases.ts'
 import { restructure, transaction } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
+import { checkAnswers, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
@@ -91,7 +92,7 @@ const look = object({
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
 const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: { type: 'string', enum: PERIODS } }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, numbers: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: { type: 'boolean' }, timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const numbering = object({ field: name, prefix: { type: 'string', maxLength: 100 }, width: { type: 'integer', minimum: 1, maximum: 15 } }, ['field', 'prefix', 'width'])
@@ -1449,7 +1450,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       // 只給自己看的不影響別人，看得到這張表就能存；表單是要給別人填的。
       const mine = !!req.body.mine && req.body.kind !== 'form'
       if (!mine) checkArrange(table)
-      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config, mine)
+      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, anyone: undefined }, mine)
       return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
@@ -1585,6 +1586,62 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await (await viewMeta(req)).meta.deleteView(req.params.id)
     return {}
   })
+
+  // ---- 開放給每個人填的表單 ----
+
+  /** 沒受邀的人也能填，所以只有管理者能開放。 */
+  app.put<{ Params: ViewParams; Body: { anyone: boolean } }>('/api/databases/:db/views/:id/anyone',
+    { schema: { params: viewParams, body: object({ anyone: { type: 'boolean' } }, ['anyone']) } }, async (req) => {
+      await databases.requireOwner(req.params.db, req.me!.id)
+      const { target } = await load(req)
+      const { meta, cat, table, saved } = await viewMeta(req)
+      const kind = table.views.find((v) => v.id === req.params.id)?.kind
+      if (kind !== 'form' || !saved.form) throw new UserError('只有表單可以開放給大家填。')
+      if (req.body.anyone) {
+        const { problem } = await openQuestions(target, cat, table, saved)
+        if (problem) throw new UserError(`還不能開放：${problem}`, 409)
+      }
+      await meta.updateView(req.params.id, { config: { ...saved, anyone: req.body.anyone || undefined } })
+      return {}
+    })
+
+  /** 用管理者的帳號打開；填的人不必是成員，也不會因此變成成員。 */
+  const guestForm = async ({ db, id }: { db: string; id: string }) => {
+    const view = await openForm(pool, db, id)
+    const manager = await databases.manager(db).catch(() => { throw new UserError(NO_FORM, 404) })
+    const cat = await Catalog.load(manager.pool, manager.schema, new Meta(pool, db, manager.user)).catch(() => { throw new UserError('現在連不上存放資料的地方，請稍後再試。', 503) })
+    const table = cat.tables.find((t) => t.name === view.table_name)
+    if (!table) throw new UserError(NO_FORM, 404)
+    const questions = await openQuestions(manager.pool, cat, table, view.config)
+    // 開放之後才加了不能問的欄位時，先停下來，不說是哪一題。
+    if (questions.problem) throw new UserError('這份表單暫時不能填，請告訴給你連結的人。', 409)
+    return { view, manager, cat, table, questions }
+  }
+  const sendLimit = new SendLimit()
+  app.get<{ Params: ViewParams }>('/api/databases/:db/forms/:id', { schema: { params: viewParams } }, async (req) => {
+    const { view, questions } = await guestForm(req.params)
+    return sheetOf(view.name, view.config, questions)
+  })
+  app.post<{ Params: ViewParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/forms/:id',
+    { bodyLimit: 200 * 1024, schema: { params: viewParams, body: object({ values }, ['values']) } }, async (req) => {
+      const { manager, cat, table, questions } = await guestForm(req.params)
+      checkAnswers(questions, req.body.values)
+      sendLimit.check(req.me!.id)
+      let logged: string[] = []
+      try {
+        await transaction(manager.pool, async (tx) => {
+          const row = await rows.insertRow(tx, cat, table, req.body.values)
+          // 紀錄上寫的是填的人，不是管理者。
+          logged = await history.save(tx, cat, table, [{ id: row.id!, action: 'insert' }], owner(req))
+        })
+      } catch (e) {
+        await history.forget(logged)
+        req.log.warn(e)
+        throw hideReason(e)
+      }
+      fresh.touch(req.params.db)
+      return {}
+    })
 
   /** 頻道裡的人不一定有權限看這張表，所以只有管理者能決定要不要送。 */
   const teamsView = async (req: DbRequest) => {
