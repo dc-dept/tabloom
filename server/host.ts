@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import type { HostProblems } from '../shared/types.ts'
 
 /** deploy/tabloom 每次備份後留下的紀錄。時間都是秒。 */
-interface Note { failed: boolean; last: number | null; cert: number | null; /** 最近一次實際還原成功。 */ drill?: number | null }
+interface Note { failed: boolean; last: number | null; cert: number | null; /** 最近一次實際還原成功。 */ drill?: number | null; /** 最近一次演練還原不了。 */ broken?: boolean }
 
 const DAY = 86_400
 /** 每晚備份一次，超過這麼久沒有就是沒做成，例如 VM 當時關機。 */
@@ -16,6 +16,7 @@ export function judge(note: Note, free: number, now: number): HostProblems {
   const iso = (s: number) => new Date(s * 1000).toISOString()
   return {
     ...((note.failed || (note.last ?? 0) < now - BACKUP_LATE) && { backup: { last: note.last === null ? null : iso(note.last) } }),
+    ...(note.broken && { drill: true as const }),
     ...(free < LOW_DISK && { free: Math.round(free / 1e8) / 10 }),
     ...(note.cert !== null && note.cert < now + CERT_SOON && { cert: iso(note.cert) }),
   }

@@ -65,9 +65,9 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
       {(error || check.error) && <p className="error" role="alert">{error || check.error}</p>}
       {data && (
         <>
-          <ul className="numbers">
+          <ul className="vitals">
             <li><b>{data.databases.length}</b>個資料庫<small className="hint">{data.databases.some((d) => d.state !== 'active') ? `${data.databases.filter((d) => d.state !== 'active').length} 個已停用或封存` : '都在使用中'}</small></li>
-            <li data-bad={urgent > 0}><b>{urgent}</b>個要先處理<small className="hint">連不上，或沒有人負責</small></li>
+            <li data-bad={urgent > 0}><b>{urgent}</b>個要先處理<small className="hint">連不上、沒有人負責，或權限太大</small></li>
             <li><b>{sizeText(data.databases.reduce((n, d) => n + (d.size ?? 0), 0))}</b>總共的大小<small className="hint">另外 tabloom 的紀錄與設定 {sizeText(data.settingsSize)}</small></li>
             <li><b>{data.people.weekly}</b>人最近 7 天用過<small className="hint">共 {data.people.active} 個帳號，{data.people.admins} 位系統管理員</small></li>
             <li data-bad={data.health.up !== null && data.health.up < 0.99}><b>{data.health.up === null ? '—' : percent(data.health.up)}</b>最近 7 天可以用的時間<small className="hint">{data.health.up === null ? '執行滿兩小時才開始算' : '每分鐘記一次 tabloom 有沒有在執行'}</small></li>
@@ -89,7 +89,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
           <section aria-label="快不快、有沒有出錯">
             <h2>快不快、有沒有出錯</h2>
             {data.health.speeds.length ? (
-              <div className="scroll"><table><thead><tr><th>最近 7 天</th><th>次數</th><th>1 秒內完成</th><th>最慢的 5% 以外都在</th><th>沒做成</th></tr></thead><tbody>
+              <div className="scroll"><table><thead><tr><th>最近 7 天</th><th>次數</th><th>1 秒內完成</th><th>95% 的操作在</th><th>沒做成</th></tr></thead><tbody>
                 {Object.entries(SPEED).map(([kind, label]) => { const s = data.health.speeds.find((x) => x.kind === kind); return s && (
                   <tr key={kind}><th>{label}</th><td>{s.n.toLocaleString()}</td><td>{percent(s.quick / s.n)}</td><td data-bad={kind !== 'load' && (s.p95 === null || s.p95 > 1000)}>{msText(s.p95)}</td><td data-bad={s.failed / s.n > 0.01}>{s.failed ? `${s.failed.toLocaleString()}（${percent(s.failed / s.n)}）` : '0'}</td></tr>
                 ) })}

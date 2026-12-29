@@ -338,7 +338,7 @@ export class Registrar {
       `select (select coalesce(sum(pg_total_relation_size(c.oid)), 0)::float8 from pg_class c where c.relnamespace = 'tabloom'::regnamespace and c.relkind = 'r') as size,
               (select count(*)::int from tabloom.users where active) as active, (select count(distinct user_id)::int from tabloom.members where used_on > current_date - 7) as weekly,
               (select count(*)::int from tabloom.users where active and admin) as admins, (select ${iso('max(at)')} from tabloom.events where action = 'drill') as drill,
-              (select greatest(0, extract(epoch from date_trunc('hour', now()) - greatest(min(hour) + interval '1 hour', date_trunc('hour', now() - interval '7 days') + interval '1 hour')) / 3600)::int from tabloom.health where kind = 'up') as hours`)
+              (select case when min(hour) is null then 0 else greatest(0, extract(epoch from date_trunc('hour', now()) - greatest(min(hour) + interval '1 hour', date_trunc('hour', now() - interval '7 days') + interval '1 hour')) / 3600)::int end from tabloom.health where kind = 'up') as hours`)
     const speeds = new Map<SpeedKind, Tally>()
     for (const h of health) {
       if (h.kind === 'up') continue

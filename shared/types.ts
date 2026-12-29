@@ -1137,6 +1137,8 @@ export interface Week { from: string; to: string; seen: boolean; tables: WeekTab
 export interface HostProblems {
   /** 昨晚沒有備份成功；last 是最近一次成功的時間。 */
   backup?: { last: string | null }
+  /** 最近一次還原演練沒有成功，備份可能不能用。 */
+  drill?: true
   /** 磁碟剩下幾 GB。 */
   free?: number
   /** 網站的憑證到什麼時候。 */

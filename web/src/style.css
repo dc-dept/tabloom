@@ -1418,17 +1418,17 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 /* 位子不夠兩個都放；同事說要改的比較急，上週的整理打開就看得到。 */
 .find-button:has(.count) .week-new { display: none; }
 
-.platform { padding: 14px 18px 28px; overflow: auto; display: grid; align-content: start; gap: 18px; }
+.platform { padding: 14px 18px 28px; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; }
 .platform > * { min-width: 0; max-width: 1080px; }
 .platform > header { display: flex; align-items: center; gap: 12px; }
 .platform > header .icon { margin-left: auto; }
 .platform > section { display: grid; gap: 10px; }
 .platform > p.hint { margin-top: -12px; }
-.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
-.numbers li { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; }
-.numbers b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
-.numbers small, .registry small, .risks small { display: block; font-size: 12px; }
-.platform [data-bad=true], .numbers [data-bad=true] b { color: var(--danger); }
+.vitals { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.vitals li { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.vitals b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.vitals small, .registry small, .risks small { display: block; font-size: 12px; }
+.platform [data-bad=true], .vitals [data-bad=true] b { color: var(--danger); }
 .platform .notice li + li { margin-top: 6px; }
 .platform-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .platform-tools select { width: auto; } .platform-tools input { flex: 0 1 240px; width: auto; }
@@ -1461,6 +1461,6 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 699px) {
   .registry > li { grid-template-columns: minmax(0, 1fr); }
   .risks li { display: grid; gap: 0; justify-items: start; }
-  .numbers { grid-template-columns: 1fr 1fr; }
+  .vitals { grid-template-columns: 1fr 1fr; }
   .banner { flex-wrap: wrap; }
 }

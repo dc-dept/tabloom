@@ -41,8 +41,9 @@ export function AboutDialog({ database, onChanged, onClose }: { database: Databa
             {about.owner && <Facts owner={about.owner} />}
           </dl>
           {about.state === 'readonly' && !about.can.edit && <Objection about={about} onDone={done} />}
+          {about.owner && about.state !== 'active' && <Life about={about} onStep={(s) => { setSaid(''); setStep(s) }} />}
           {about.owner && <InfoForm key={JSON.stringify([about.purpose, about.secrecy, about.keep, about.keepUntil, about.deputy])} about={about} onDone={done} />}
-          {about.owner && <Life about={about} onStep={(s) => { setSaid(''); setStep(s) }} />}
+          {about.owner && about.state === 'active' && <Life about={about} onStep={(s) => { setSaid(''); setStep(s) }} />}
           {about.owner && about.owner.exports.length > 0 && (
             <details><summary>最近誰下載過</summary>
               <ul className="log">{about.owner.exports.map((e, i) => <li key={i}><span>{e.email ?? '已移除的使用者'} 從「{e.table}」下載 {e.rows.toLocaleString()} 筆</span><small className="hint">{ago(e.at)}</small></li>)}</ul></details>
@@ -90,7 +91,7 @@ function InfoForm({ about, onDone }: { about: About; onDone: (message: string) =
     <form className="about-form" onSubmit={(e) => { e.preventDefault(); run() }}>
       <label>用途<input value={d.purpose} maxLength={500} placeholder="例如：記錄每台設備借給誰、什麼時候要還" onChange={(e) => setD({ ...d, purpose: e.target.value })} /></label>
       <div className="pair">
-        <label>代理人（你不在時，可以替你確認還要不要留著）
+        <label>代理人
           <select value={d.deputy ?? ''} onChange={(e) => setD({ ...d, deputy: e.target.value || null })}>
             <option value="">還沒有指定</option>
             {about.deputy && !about.owner!.people.some((p) => p.id === about.deputy) && <option value={about.deputy}>{about.deputyEmail}（已經不能使用，請換人）</option>}
@@ -102,7 +103,6 @@ function InfoForm({ about, onDone }: { about: About; onDone: (message: string) =
             {Object.entries(SECRECY).map(([k, label]) => <option key={k} value={k}>{label}：{SECRECY_HINT[k as Secrecy]}</option>)}
           </select></label>
       </div>
-      {!about.owner!.people.length && <p className="hint">還沒有其他成員，先邀請同事才能選代理人。</p>}
       <div className="pair">
         <label>要保留多久
           <select value={d.keep ?? ''} onChange={(e) => setD({ ...d, keep: (e.target.value || null) as Keep | null })}>
@@ -113,7 +113,7 @@ function InfoForm({ about, onDone }: { about: About; onDone: (message: string) =
           </select></label>
         {d.keep === 'until' && <label>保存到<input type="date" required max="9999-12-31" value={d.keepUntil ?? ''} onChange={(e) => setD({ ...d, keepUntil: e.target.value || null })} /></label>}
       </div>
-      <p className="hint">不確定要留多久時，先問公司有沒有規定。到期只會提醒你，不會自動刪除。</p>
+      <p className="hint">{about.owner!.people.length ? '你不在時，代理人可以替你確認還要不要留著。' : '先邀請同事，才能選代理人。'}要保留多久，先問公司有沒有規定；到期只會提醒你，不會自動刪除。</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions"><button className="primary" disabled={busy || same}>儲存</button></div>
     </form>

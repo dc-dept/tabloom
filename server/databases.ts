@@ -148,7 +148,9 @@ export class Databases {
   async isOwner(id: string, userId: string) { return !!(await this.#get(id, userId)).owner }
 
   /** 封存之後打不開，但仍然是成員。 */
-  async requireMember(id: string, userId: string) { await this.#get(id, userId) }
+  async requireMember(id: string, userId: string) {
+    if ((await this.#get(id, userId)).username === null) throw new UserError('請先設定你在這個資料庫的帳號與密碼。', 409)
+  }
 
   async requireOwner(id: string, userId: string) {
     await this.#owned(id, userId)

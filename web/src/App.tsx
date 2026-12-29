@@ -305,7 +305,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         </nav>
         <main>
           {me.admin && <HostNotice />}
-          {!overall && modal !== 'about' && <OwnerQuestion version={decided} onOpen={(db) => { go(db); setModal('about') }} />}
+          {!overall && modal !== 'about' && <OwnerQuestion here={database?.state === 'active' ? undefined : id} version={decided} onOpen={(db) => { go(db); setModal('about') }} />}
           {!overall && database?.state === 'readonly' && <FrozenNotice key={decided} database={database} onOpen={() => setModal('about')} />}
           {error && <p className="banner error" role="alert">{error} <button className="link" onClick={() => void (databases ? reload() : reloadDatabases())}>重試</button></p>}
           <Boundary at={JSON.stringify([place, !!pasting, relating, asking])}>

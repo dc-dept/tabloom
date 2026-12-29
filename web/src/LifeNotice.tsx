@@ -11,8 +11,8 @@ export function FrozenNotice({ database, onOpen }: { database: Database; onOpen:
   useEffect(() => { account.about(database.id).then(setAbout, () => {}) }, [database])
   return (
     <p className="banner" role="status">
-      <span>這個資料庫已經停用，只能看、不能改。{about?.why && `原因：${about.why}。`}{about?.next && Date.parse(about.next) > Date.now() && `${day(about.next)}以後可能會封存，就打不開了。`}{about?.mine && '你已經說還要用。'}</span>
-      <button onClick={onOpen}>{database.owner ? '看誰還要用' : about?.mine ? '看狀態' : '我還要用'}</button>
+      <span>這個資料庫已經停用，只能看、不能改。{about?.why && `原因：${about.why}。`}{about?.next && Date.parse(about.next) > Date.now() && `${day(about.next)}以後可能會封存，就打不開了。`}{about?.owner?.question === 'objected' && '有人說還要用。'}{about?.owner?.question === 'archive' && '停用的時間到了，沒有人說還要用，可以封存了。'}{about?.mine && '你已經說還要用。'}</span>
+      <button onClick={onOpen}>{database.owner ? '決定要不要封存' : about?.mine ? '看狀態' : '我還要用'}</button>
     </p>
   )
 }
@@ -29,17 +29,17 @@ export function Archived({ database, onOpen }: { database: Database; onOpen: () 
 }
 
 /** 自己負責的資料庫有事要決定時，一打開就問；一次只問一件。 */
-export function OwnerQuestion({ version, onOpen }: { /** 決定過就重新問。 */ version: number; onOpen: (db: string) => void }) {
+export function OwnerQuestion({ version, here, onOpen }: { /** 正在看的這一個已經停用，畫面上另外有說明。 */ here?: string; /** 決定過就重新問。 */ version: number; onOpen: (db: string) => void }) {
   const [asked, setAsked] = useState<Asked[]>([])
   const [hidden, setHidden] = useState(false)
   const load = () => account.questions().then(setAsked, () => {})
   useEffect(() => { void load() }, [version])
-  const [q] = asked
+  const [q, ...more] = asked.filter((a) => a.id !== here)
   const keep = useAction(async () => { await account.keepDatabase(q!.id); await load() }, () => {})
   if (hidden || !q) return null
   return (
     <p className="banner" role="status">
-      <span>{questionText(q)}{asked.length > 1 && `還有 ${asked.length - 1} 個資料庫也要你決定。`}{keep.error && <span className="error"> {keep.error}</span>}</span>
+      <span>{questionText(q)}{more.length > 0 && `還有 ${more.length} 個資料庫也要你決定。`}{keep.error && <span className="error"> {keep.error}</span>}</span>
       {(q.question === 'idle' || q.question === 'expired') && <button disabled={keep.busy} onClick={() => keep.run()}>還要留著</button>}
       <button className="link" onClick={() => onOpen(q.id)}>{q.question === 'idle' || q.question === 'expired' ? '不用了…' : '打開來看'}</button>
       <button className="link" onClick={() => setHidden(true)}>之後再說</button>
