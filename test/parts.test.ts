@@ -23,7 +23,7 @@ test('起訖日期寫在同一格，拆成開始與結束', () => {
   expect(cut(terms, '合約期間')).toMatchObject({ key: 'span', whole: 1, names: ['開始日', '到期日'],
     parts: [['2026-01-01', '2026-12-31'], ['2026-03-01', '2027-02-28'], ['2026-11-01', '2027-01-31'], ['2026-04-01', '2026-09-30'], ['永久']] })
   expect(cut(terms, '活動期間').names).toEqual(['開始日', '結束日'])
-  expect(looksJoined(terms)).toEqual(['開始日', '結束日'])
+  expect(looksJoined(terms, '合約期間')).toEqual(['開始日', '到期日'])
   expect(looksJoined(['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01', '2026-05-01'])).toBeNull()
 })
 

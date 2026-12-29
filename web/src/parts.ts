@@ -52,12 +52,13 @@ export function waysFor(values: string[]): Way[] {
     .sort((a, b) => a.whole - b.whole).filter((x) => { const k = JSON.stringify(x.parts); return !seen.has(k) && !!seen.add(k) }).map((x) => x.way)
 }
 
+const endOf = (field: string) => (/合約|契約|有效|效期|保固|租|授權|證|保險/.test(field) ? '到期日' : '結束日')
 /** 看內容猜每一段叫什麼；看不出來的接著原本的名稱編號。 */
 export function namesFor(field: string, parts: string[][], width: number, taken: string[]): string[] {
   const used = new Set(taken.filter((n) => n !== field))
   // 起訖日期各自一欄，之後才排得成日曆、到期前才提醒得到；原本的寫法留著。
   if (width === 2 && parts.some((p) => p.length === 2) && parts.every((p) => p.length < 2 || p.every((d) => DAY.test(d)))) {
-    return ['開始日', /合約|契約|有效|效期|保固|租|授權|證|保險/.test(field) ? '到期日' : '結束日'].map((name) => { let n = name; for (let i = 2; used.has(n); i++) n = `${name} ${i}`; return n })
+    return ['開始日', endOf(field)].map((name) => { let n = name; for (let i = 2; used.has(n); i++) n = `${name} ${i}`; return n })
   }
   const all = Array.from({ length: width }, (_, i) => parts.flatMap((p) => p[i] || []))
   const most = (list: string[], test: RegExp) => list.length > 0 && list.filter((v) => test.test(v)).length * 10 >= list.length * 8
@@ -74,11 +75,11 @@ export function namesFor(field: string, parts: string[][], width: number, taken:
   })
 }
 /** 一眼就看得出一格寫了兩件事：大部分都有括號，而且括號裡的內容各不相同。 */
-export function looksJoined(values: string[]): string[] | null {
+export function looksJoined(values: string[], field = ''): string[] | null {
   const filled = values.filter((v) => v.trim())
   if (filled.length < 5) return null
   const days = cutAll(WAYS[0]!, filled)
-  if (days.width > 1 && days.whole * 5 <= filled.length) return ['開始日', '結束日']
+  if (days.width > 1 && days.whole * 5 <= filled.length) return ['開始日', endOf(field)]
   const { parts, whole } = cutAll(WAYS[1]!, filled), inner = parts.flatMap((p) => p[1] || [])
   return whole * 5 <= filled.length && new Set(inner).size * 2 > inner.length ? parts.find((p) => p.length > 1)! : null
 }

@@ -913,7 +913,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     return () => { live = false; removeEventListener(CHANGED, load) }
   }, [api, table.name, asked])
   const joined = useMemo(() => (table.can.alter && table.can.update && table.primaryKey ? table.fields.filter(canPart) : []).flatMap((field): Gain[] => {
-    const parts = looksJoined(page?.rows.map((r) => String(r.values[field.name] ?? '')) ?? [])
+    const parts = looksJoined(page?.rows.map((r) => String(r.values[field.name] ?? '')) ?? [], field.name)
+    // 起訖都有自己的欄位了，就是拆過了；原本的寫法還留著。
+    if (parts?.[0] === '開始日' && table.fields.filter((f) => f.kind === 'date').length > 1) return []
     return parts ? [{ text: `把「${field.name}」拆成「${parts[0]}」和「${parts[1]}」兩欄`, why: parts[0] === '開始日' ? '起訖寫在同一格，拆開以後才能在快到期時提醒，也能排成時間軸。' : '一格寫了兩件事，拆開以後才能各自查、排序和對照別的名單。', field: field.name, action: { type: 'part', field } }] : []
   }), [table, page])
   const already = (fs: Filter[]) => fs.every((f) => config.filters.some((x) => x.field === f.field && x.op === f.op && x.value === f.value))
