@@ -1,6 +1,6 @@
 import pg from 'pg'
 import { CODE_NAME, csvLine } from '../shared/csv.ts'
-import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
+import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
 import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
@@ -103,7 +103,20 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
 /** 讀取時才算的算式。累加時把這一筆以前的都加起來；同一天照編號，也就是登記的先後。 */
 export function liveFormula(cat: Catalog, table: Table, formula: Formula, row = 'r'): string {
   const kindOf = (name: string) => cat.field(table, name).kind
-  const { running, share, ...each } = formula
+  const { running, share, text, ...each } = formula
+  if (text) {
+    // 日期和數字照畫面上的寫法；有一格空白就照設定不寫，免得送出少了名字的通知。
+    const said = (name: string) => {
+      const f = cat.field(table, name), v = valueExpr(cat, table, f, row)
+      if (f.kind === 'number' && !CODE_NAME.test(f.name)) return `rtrim(to_char(${v}, 'FM999,999,999,999,999,990.999999'), '.')`
+      if (f.kind === 'date') return `to_char(${v}, 'YYYY/MM/DD')`
+      if (f.kind === 'datetime') return `to_char(${v} at time zone ${pg.escapeLiteral(text.timeZone)}, 'YYYY/MM/DD HH24:MI')`
+      if (f.kind === 'checkbox') return `case when ${v} then '是' else '否' end`
+      return textExpr(cat, table, f, row)
+    }
+    const used = text.parts.flatMap((p) => p.field ?? []), blank = [...new Set(used)].map((n) => `nullif(${textExpr(cat, table, cat.field(table, n), row)}, '')`).join(', ')
+    return `(case when ${formula.needAll ? `num_nulls(${blank}) = 0` : `num_nonnulls(${blank}) > 0`} then concat(${text.parts.map((p) => (p.field === undefined ? `${pg.escapeLiteral(p.text ?? '')}::text` : said(p.field))).join(', ')}) end)`
+  }
   if (share !== undefined) {
     // 四捨五入的差額算在占最多的那一筆，加起來才會剛好。
     const u = `${row}u`, pk = quote(table.primaryKey!), part = valueExpr(cat, table, cat.field(table, each.first), u), all = `(${share})::numeric`, places = /\.(\d+)/.exec(share)?.[1]?.length ?? 0
@@ -202,6 +215,11 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   }
   if (filter.op === 'during' || filter.op === 'notDuring') {
     const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }
+    const month = annualMonth(value, today)
+    if (month) {
+      const inside = `extract(month from ${col}${f.kind === 'date' ? '' : ` at time zone ${params.add(timeZone)}`}) = ${params.add(String(month))}::int`
+      return filter.op === 'during' ? `(${inside})` : `(${inside}) is not true`
+    }
     const range = periodRange(value, today)
     if (!range) throw new UserError(`看不懂「${value}」這段時間。`)
     const at = (day: string) => `${params.add(day)}::date${f.kind === 'date' ? '' : `::timestamp at time zone ${params.add(timeZone)}`}`
@@ -356,9 +374,11 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
     const label = !q.sorts.length && !q.group && q.search.trim() && table.fields.find((f) => f.name === table.labelField && f.kind === 'text' && !isBorrowed(f))
     return label ? [`(r.${quote(label.name)} is not distinct from ${params.add(q.search.trim())}::text)`] : []
   }
+  /** 只看某個月的生日時，照幾號排才有用，不是照哪一年生的。 */
+  const sorted = (f: Field, sql: string) => ((q.filters ?? []).some((x) => x.field === f.name && x.op === 'during' && annualMonth(x.value ?? '', '2000-01-01')) ? `to_char(${sql}${f.kind === 'date' ? '' : ` at time zone ${params.add(viewer.clock?.timeZone ?? 'UTC')}`}, 'MMDD')` : sql)
   const orderBy = () => {
     const group = levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [`${ownOrder(cat, table, field, params)} ${direction(desc)}`, `${key} ${direction(desc)}`])
-    const order = [...group, ...q.sorts.map((s) => `${sortExpr(cat, table, cat.field(table, s.field), params)} ${direction(s.desc)}`)]
+    const order = [...group, ...q.sorts.map((s) => `${sorted(cat.field(table, s.field), sortExpr(cat, table, cat.field(table, s.field), params))} ${direction(s.desc)}`)]
     order.push(...exact().map((sql) => `${sql} desc`))
     if (table.primaryKey) order.push(`r.${quote(table.primaryKey)}`)
     return order.length ? `order by ${order.join(', ')}` : ''
@@ -381,7 +401,7 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
     const sortBy = (f: Field) => (f.kind === 'link' ? byName(f) : f.rollup && !cat.field(cat.table(f.rollup.table), f.rollup.link).via ? byRollup(f) : sortExpr(cat, table, f, params))
     const order = [
       ...levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [{ sql: field.kind === 'link' ? byName(field) : ownOrder(cat, table, field, params), desc }, { sql: key, desc }]),
-      ...q.sorts.map((s) => { const f = cat.field(table, s.field); return { sql: sortBy(f), desc: s.desc } }),
+      ...q.sorts.map((s) => { const f = cat.field(table, s.field); return { sql: sorted(f, sortBy(f)), desc: s.desc } }),
       ...exact().map((sql) => ({ sql, desc: true })),
       ...(table.primaryKey ? [{ sql: `r.${quote(table.primaryKey)}`, desc: false }] : []),
     ].map((o, i) => ({ ...o, as: `"tabloom ${i}"`, way: direction(o.desc) }))

@@ -10,7 +10,7 @@ import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver, ROOM_NAME, seats
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
-import { companions, dating, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from './names.ts'
+import { companions, dating, MESSAGE_NAME, textOf, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from './names.ts'
 import { useHints } from './hints.ts'
 import { Dialog } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -105,11 +105,12 @@ export function FieldDialog({ table, tables, field, naming, connect, remove, onC
   const scored = field ? undefined : scoring(name.trim(), table.fields)
   const soFar = !field && !scored ? dating(name, table.fields) : undefined
   const lasting = !!soFar || !field && /[幾多][少]?天|天數/.test(name) && table.fields.filter((f) => f.kind === 'date' && !f.formula && !isBorrowed(f)).length > 1
-  const guessed = named ? 'lookup' : scored || lasting ? 'formula' : /人數/.test(name) && companions(table.fields) && !field ? 'formula' : /差|短少|盤[盈虧]/.test(name) && gapOf(table.fields) && !field ? 'formula' : spare && LEFT_NAME.test(name.trim()) ? 'formula' : counts ? 'rollup' : AMOUNT_NAME.test(name.trim()) && (priced || operands.filter((f) => f.kind === 'number').length > 1) ? 'formula' : listed || hinted ? 'link' : kindFromName(name.trim())
-  const kind = chosen ?? guessed
-  const whole = kind !== 'formula' || mine ? null : spare && !AMOUNT_NAME.test(name.trim()) ? spare : priced?.from ? priced : null
   const [made, setFormula] = useState<Formula | null>(field?.formula ?? null)
-  const formula = made ?? scored ?? soFar ?? (operands.length ? guessFormula(operands) : null)
+  const wording = !field && MESSAGE_NAME.test(name.trim()) ? textOf(table) : undefined
+  const guessed = wording ? 'formula' : named ? 'lookup' : scored || lasting ? 'formula' : /人數/.test(name) && companions(table.fields) && !field ? 'formula' : /差|短少|盤[盈虧]/.test(name) && gapOf(table.fields) && !field ? 'formula' : spare && LEFT_NAME.test(name.trim()) ? 'formula' : counts ? 'rollup' : AMOUNT_NAME.test(name.trim()) && (priced || operands.filter((f) => f.kind === 'number').length > 1) ? 'formula' : listed || hinted ? 'link' : kindFromName(name.trim())
+  const kind = chosen ?? guessed
+  const whole = kind !== 'formula' || mine || wording || made?.text ? null : spare && !AMOUNT_NAME.test(name.trim()) ? spare : priced?.from ? priced : null
+  const formula = made ?? wording ?? scored ?? soFar ?? (operands.length ? guessFormula(operands) : null)
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
   // 打字的欄位改成連結時，用名稱對應到已經有的表。
   const connectable = field !== null && canConnect(field)
@@ -227,7 +228,10 @@ export function FieldDialog({ table, tables, field, naming, connect, remove, onC
     }, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
-  const chooseKind = (value: string) => {
+  const chooseKind = (picked: string) => {
+    const value = picked === 'text of' ? 'formula' : picked
+    if (picked === 'text of') setFormula(made?.text ? made : textOf(table)!)
+    else if (picked === 'formula' && formula?.text) setFormula(operands.length ? guessFormula(operands) : null)
     const next = value.startsWith('lookup:') ? 'lookup' : value as EditableKind | 'formula'
     if (value.startsWith('rollup:')) {
       const from = usual(sources[Number(value.slice(7))]!)
@@ -325,13 +329,14 @@ export function FieldDialog({ table, tables, field, naming, connect, remove, onC
         {beside && <label className="toggle"><input type="checkbox" checked={!!together} onChange={(e) => setApart(!e.target.checked)} />
           <span>和「{beside.like.length > 2 ? `${beside.like[0]}、${beside.like[1]}…` : beside.like.join('、')}」放在一起<span className="hint">（一樣的填法，也會一起合計、篩選）</span></span></label>}
         {!guided && !together && !field?.cell && <label>類型
-          <select value={kind === 'rollup' ? `rollup:${sources.findIndex((i) => i.table === rollup!.table && i.link === rollup!.link)}` : kind === 'lookup' ? `lookup:${source!.link.name}` : kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value)}>
+          <select value={kind === 'rollup' ? `rollup:${sources.findIndex((i) => i.table === rollup!.table && i.link === rollup!.link)}` : kind === 'lookup' ? `lookup:${source!.link.name}` : kind === 'formula' && formula?.text ? 'text of' : kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value)}>
             {!field?.rollup && KIND_GROUPS.map(([label, list]) => [label, kinds.filter((k) => list.includes(k))] as const).filter(([, list]) => list.length).map(([label, list]) => (
               <optgroup key={label} label={label}>{list.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KIND_LABEL[k]}</option>)}</optgroup>
             ))}
             {(!field || field.rollup) && sources.map((from, i) => <option key={i} value={`rollup:${i}`}>{seats && kind === 'rollup' && from.table === rollup!.table && from.link === rollup!.link ? `還剩幾個（${seats.name}減掉「${from.table}」已經有幾筆）` : <>統計「{from.table}」（{sources.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」，` : ''}有幾筆、合計多少、最晚哪一天）</>}</option>)}
             {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}
-            {(field?.formula || (!field && (formula || priced))) && <option value="formula">自動計算（加減乘除、天數、總分、等級、分攤、餘額）</option>}
+            {(field?.formula || (!field && ((operands.length && formula) || priced))) && <option value="formula">自動計算（加減乘除、天數、總分、等級、分攤、餘額）</option>}
+            {(field ? field.formula : textOf(table)) && <option value="text of">自動組成一段文字（例如給每個人的通知）</option>}
           </select>
         </label>}
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (

@@ -6097,3 +6097,59 @@ test('影印費：照張數分攤，加起來剛好；改了一個部門，其�
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-shared.png` })
   } finally { await page.context().close(); await world.close() }
 })
+
+test('壽星：不管哪一年生的都列出來，照幾號排，每個人的祝賀自動寫好', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：這個月的壽星')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('員工名冊').click()
+    await page.getByRole('button', { name: '看這個月的壽星' }).click()
+    await page.getByText(`共 ${HARDER_FACTS.born.length} 筆`).waitFor()
+    const names = await page.locator('tbody tr').evaluateAll((rows) => rows.map((r) => r.textContent ?? ''))
+    HARDER_FACTS.born.forEach((b, i) => expect(names[i]).toContain(b.split(' ')[0]))
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-born.png` })
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('名稱').fill('祝賀訊息')
+    const words = dialog.getByLabel('要寫的文字')
+    expect(await words.inputValue()).toBe('【姓名】 您好，')
+    await words.fill('【姓名】 生日快樂！請到福委會領取 500 元禮券。')
+    await dialog.getByText('每一筆會寫成').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-words.png` })
+    await dialog.getByRole('button', { name: '新增', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByText(`${HARDER_FACTS.born[0]!.split(' ')[0]} 生日快樂！請到福委會領取 500 元禮券。`).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-wished.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('催還通知：按欄位名稱放進文字，改了應還日期，那段話跟著變', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：催還通知')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('設備借用').click()
+    await page.getByRole('button', { name: '自動寫好給每個人的通知' }).click()
+    const dialog = page.getByRole('dialog'), words = dialog.getByLabel('要寫的文字')
+    await words.press('End')
+    await words.pressSequentially('您借的')
+    await dialog.getByRole('button', { name: '＋ 設備' }).click()
+    await words.pressSequentially('應該在 ')
+    await dialog.getByRole('button', { name: '＋ 應還日期' }).click()
+    await words.pressSequentially(' 歸還。')
+    expect(await words.inputValue()).toBe('【借用人】 您好，您借的【設備】應該在 【應還日期】 歸還。')
+    await dialog.getByRole('button', { name: '新增', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    const row = page.locator('tbody tr', { hasText: HARDER_FACTS.longer.n })
+    await row.getByRole('gridcell', { name: '2026/12/', exact: false }).first().dblclick()
+    await page.keyboard.press('Control+a'); await page.keyboard.type('2027/1/15'); await page.keyboard.press('Enter')
+    await row.getByText(`您借的${HARDER_FACTS.longer.what}應該在 2027/01/15 歸還。`).waitFor()
+    // 欄位改名，文字照樣對得上。
+    expect(await world.pool.query(`select options->'text'->'parts'->0->>'field' as f from tabloom.fields where kind = 'formula'`).then((r) => r.rows[0]!.f)).toBe('借用人')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-told.png` })
+  } finally { await page.context().close(); await world.close() }
+})

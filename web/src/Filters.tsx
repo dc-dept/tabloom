@@ -1,9 +1,9 @@
 import { createContext, useContext, useState } from 'react'
-import { comparable, isComplete, OPS, opNeedsValue, PERIODS, quartersOf, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
+import { comparable, isComplete, OPS, opNeedsValue, ANNUALS, PERIODS, quartersOf, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { clock } from './api.ts'
 import { fieldIcon, opLabel } from './format.ts'
 import { PEOPLE } from './HandOver.tsx'
-import { DONE } from './names.ts'
+import { DONE, YEARLY } from './names.ts'
 import { LAST, ValueInput } from './ValueInput.tsx'
 
 /** 還剩多少的多半要找太少的，差幾天的要找太久的。 */
@@ -56,6 +56,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onDone, 
       {blank && !who && OPS[byName(last.field).kind].includes('during') && (
         <div className="ideas" role="group" aria-label="常用的時間">
           {LAST.test(last.field) && <button type="button" onClick={() => set(filters.with(-1, { field: last.field, op: 'notDuring', value: '這個月' }))}>這個月還沒有的</button>}
+          {YEARLY.test(last.field) && ANNUALS.slice(0, 2).map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p.slice(0, 3)}{/生/.test(last.field) ? '生日' : '滿週年'}的</button>)}
           <button type="button" onClick={() => set(filters.with(-1, { field: last.field, op: 'past' }))}>已經過了</button>
           {filters.length === 1 && <button type="button" onClick={() => onChange({ match: 'any', filters: [{ field: last.field, op: 'past' }, { field: last.field, op: 'empty' }] })}>過了或沒填</button>}
           <button type="button" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>還沒填的</button>
@@ -100,7 +101,8 @@ export function ConditionInputs({ fields, value: f, who, onDone, onChange: setFi
       {spans(f.op) ? (
         <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>
           {PERIODS.map((p) => <option key={p}>{p}</option>)}
-          <optgroup label="固定的某一季">{[...new Set([...quartersOf(clock().today), ...(f.value && !PERIODS.includes(f.value) ? [f.value] : [])])].map((p) => <option key={p}>{p}</option>)}</optgroup>
+          <optgroup label="不管哪一年（生日、週年）">{ANNUALS.map((p) => <option key={p}>{p}</option>)}</optgroup>
+          <optgroup label="固定的某一季">{[...new Set([...quartersOf(clock().today), ...(f.value && !PERIODS.includes(f.value) && !ANNUALS.includes(f.value) ? [f.value] : [])])].map((p) => <option key={p}>{p}</option>)}</optgroup>
         </select>
       ) : f.than !== undefined ? (
         <div className="against">

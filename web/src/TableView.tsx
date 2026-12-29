@@ -2,7 +2,7 @@ import { dayKey } from './Calendar.tsx'
 import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { fillIn } from '../../shared/match.ts'
-import { adviceKey, MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
+import { ANNUALS, adviceKey, MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
 import { AdviceBar, releasedKeys, wasDeclined, UNIT_WORD } from './Advice.tsx'
 import { ViewTabs } from './ViewTabs.tsx'
 import { CHANGED, clock, useApi, saving, account } from './api.ts'
@@ -332,7 +332,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   }
 
   useEffect(() => clearArrival(db, table.name), [db, table.name])
-  const first = useRef(true)
+  /** 上次用什麼條件讀的；連續打字搜尋時才要等一下，其他的馬上讀。 */
+  const read = useRef(queryKey)
   const loadFailed = useRef(false)
   useEffect(() => {
     if (layout || isForm) return
@@ -348,8 +349,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           else setPage({ ...p, rows: p.rows.map((r) => (queue.keys.has(r.id!) ? { ...r, key: queue.keys.get(r.id!) } : r)) })
         },
         (e: Error) => { if (!abort.signal.aborted) { loadFailed.current = true; setError(e.message) } })
-    }, first.current ? 0 : 200)
-    first.current = false
+    }, read.current === queryKey ? 0 : 200)
+    read.current = queryKey
     return () => { clearTimeout(timer); abort.abort() }
     // table 物件在每次重新載入結構後都會更新，藉此重新取得資料。
   }, [api, table, layout, isForm, queryKey, version])
@@ -907,6 +908,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     else if (action.type === 'mark') setModal({ type: 'marks', field: table.fields.find((f) => f.name === action.field) })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
     else if (action.type === 'group') void (action.month ? countBy(action.field, { ...action.month, during: '這個月' }) : action.sum ? groupAll(action.field) : countBy(action.field))
+    else if (action.type === 'yearly') { setSearch(''); change({ ...config, filters: [{ field: action.field, op: 'during', value: action.value }], sorts: [{ field: action.field, desc: false }] }); setLasting(true) }
     else if (action.type === 'only') { setSearch(''); change({ ...config, filters: [{ field: action.field, op: 'empty' }], sorts: [{ field: action.by, desc: false }] }); setLasting(true) }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
     else if (action.type === 'askPeople') setModal({ type: 'askPeople' })
@@ -1247,6 +1249,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         {!layout && !isForm && page?.total === 0 && (search.trim() || config.filters.length > 0) && (
           <div className="none-found" role="status">
             <p>{search.trim() ? `沒有找到「${search.trim()}」。${config.filters.length ? '目前還有篩選條件，可能把它藏起來了。' : '可以少打幾個字，或換個說法。'}` : '沒有符合篩選條件的資料。'}</p>
+            {/^(壽星|生日|(這個|本|下個)月(的)?(壽星|生日))$/.test(search.trim()) && table.fields.filter((f) => OPS[f.kind].includes('during') && /生日|出生/.test(f.name)).map((f) => (
+              <button key={f.name} onClick={() => gain({ type: 'yearly', field: f.name, value: ANNUALS[/^下/.test(search.trim()) ? 1 : 0]! })}>只看{/^下/.test(search.trim()) ? '下個月' : '這個月'}生日的</button>
+            ))}
             {PERIODS.includes(search.trim()) && table.fields.filter((f) => OPS[f.kind].includes('during')).map((f) => (
               <button key={f.name} onClick={() => { setSearch(''); change({ ...config, filters: [...config.filters, { field: f.name, op: 'during', value: search.trim() }] }) }}>只看「{f.name}」是{search.trim()}的</button>
             ))}

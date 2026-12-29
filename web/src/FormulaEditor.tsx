@@ -1,5 +1,6 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { formulaDepends, formulaFields, formulaKind, formulaOps, formulaText, isBorrowed, isShared, type Band, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Running, type Table } from '../../shared/types.ts'
+import { flushSync } from 'react-dom'
 import { useApi } from './api.ts'
 import { companions, gapOf, grades, MEASURED, runningOf, shares, splitOf, zone } from './names.ts'
 import { display, rowTitle } from './format.ts'
@@ -75,6 +76,7 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
   // 算到每一步之前是哪一種類型。
   const kinds = steps.map((_, i) => (steps.slice(0, i).some((s) => s.op === 'to') ? 'number' : kindOf(first)))
   const numbers = fields.filter((f) => f.kind === 'number')
+  if (value.text) return <TextEditor table={table} self={self} value={value} samples={samples} complete={complete} onChange={update} />
   const how = value.share !== undefined ? 'split' : value.running ? 'run' : value.bands ? 'grade' : value.percent !== undefined ? 'share' : 'plain'
   const part = shares(fields), grade = grades(fields)
   const day = table.fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f)), money = numbers.find((f) => !f.formula) ?? numbers[0]
@@ -162,6 +164,39 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
         <label className="toggle"><input type="checkbox" checked={!!value.needAll} onChange={(e) => update({ ...value, needAll: e.target.checked })} />有一格空白就先不算{value.needAll ? '' : '（現在空白當成 0）'}</label>
       )}
       <p className="hint">欄位的內容改變時會自動重算。乘除時有空白就不計算。</p>
+    </div>
+  )
+}
+
+/** 像寫訊息一樣打字，要換成每一筆內容的地方按一下欄位名稱。 */
+function TextEditor({ table, self, value, samples, complete, onChange }: { table: Table; self?: string | undefined; value: Formula; samples: FormulaSample[] | string; complete: boolean; onChange: (value: Formula) => void }) {
+  const fields = table.fields.filter((f) => f.name !== self && f.kind !== 'other' && !(f.primaryKey && f.readonly) && !(self && f.formula && formulaDepends(table.fields, f.formula).has(self)))
+  const [text, setText] = useState(() => formulaText(value))
+  const box = useRef<HTMLTextAreaElement>(null)
+  const change = (next: string) => {
+    setText(next)
+    const parts = next.split(/(【[^【】]+】)/).filter(Boolean).map((p) => { const name = /^【(.+)】$/.exec(p)?.[1]; return fields.some((f) => f.name === name) ? { field: name! } : { text: p } })
+    onChange({ ...value, first: parts.find((p) => p.field !== undefined)?.field ?? '', text: { ...value.text!, parts } })
+  }
+  const put = (name: string) => {
+    const el = box.current!, at = el.selectionStart, end = at + name.length + 2
+    flushSync(() => change(`${text.slice(0, at)}【${name}】${text.slice(el.selectionEnd)}`))
+    el.focus()
+    el.setSelectionRange(end, end)
+  }
+  const wrong = [...text.matchAll(/【([^【】]+)】/g)].map((m) => m[1]!).find((n) => !fields.some((f) => f.name === n))
+  return (
+    <div className="formula" role="group" aria-label="算式">
+      <label>要寫的文字<textarea ref={box} rows={4} maxLength={2000} value={text} onChange={(e) => change(e.target.value)} /></label>
+      <p className="hint">每一筆不一樣的地方，按一下欄位放進去：</p>
+      <div className="ideas" role="group" aria-label="放進哪個欄位">{fields.map((f) => <button type="button" key={f.name} onClick={() => put(f.name)}>＋ {f.name}</button>)}</div>
+      {wrong && <p className="error" role="alert">沒有「{wrong}」這個欄位，會照原樣寫出來。請按上面的欄位名稱放進去。</p>}
+      {!complete && <p className="hint">至少要放一個欄位，每一筆才會不一樣。</p>}
+      {typeof samples === 'string' ? <p className="error" role="alert">{samples}</p> : samples.length > 0 && (
+        <div className="notice" role="status"><strong>每一筆會寫成</strong>{samples.map((s) => <div key={s.row.id} className="said">{s.result}</div>)}</div>
+      )}
+      <label className="toggle"><input type="checkbox" checked={!!value.needAll} onChange={(e) => onChange({ ...value, needAll: e.target.checked })} />用到的欄位有空白的那一筆，先不寫</label>
+      <p className="hint">內容改了，這段文字會自己跟著變。</p>
     </div>
   )
 }

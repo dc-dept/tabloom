@@ -124,6 +124,15 @@ export function runningOf(fields: Field[]): Formula | undefined {
 }
 export const RUNNING_NAME = /餘額|結餘|還剩|剩下|剩多少|累計|累積|帳面|目前剩/
 
+/** 每年都會再來一次的日子。 */
+export const YEARLY = /生日|出生|到職|入職|報到|週年|紀念/
+/** 名稱說的是要傳出去的一段話，不是有沒有通知過。 */
+export const MESSAGE_NAME = /(通知|提醒|邀請|催\S*|祝賀|問候|回覆|訊息)的?(文字|內容|稿|信|訊息|的話)$|簡訊|賀詞$/
+/** 先放稱呼，其他的自己打。 */
+export const textOf = (table: Pick<Table, 'fields' | 'labelField'>): Formula | undefined => {
+  const plain = table.fields.filter((f) => !f.primaryKey && f.kind !== 'other' && f.kind !== 'checkbox'), who = plain.find((f) => /^(姓名|名字|員工|同事|借用人|申請人|聯絡人|收件人)$/.test(f.name)) ?? plain.find((f) => /姓名|人$/.test(f.name)) ?? plain.find((f) => f.name === table.labelField) ?? plain[0]
+  return who && { first: who.name, steps: [], needAll: true, text: { parts: [{ field: who.name }, { text: ' 您好，' }], timeZone: zone() } }
+}
 const SPLIT_NAME = /分攤|攤提|均攤|應分/
 /** 照哪一欄的比例分攤；總數先空著。 */
 export const splitOf = (fields: Field[]): Formula | undefined => {

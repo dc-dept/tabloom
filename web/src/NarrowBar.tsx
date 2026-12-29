@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { opNeedsValue, type Filter, type Narrowing, type Table, type ViewConfig } from '../../shared/types.ts'
+import { ANNUALS, opNeedsValue, type Filter, type Narrowing, type Table, type ViewConfig } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { fieldText, opLabel, personName, pickedCount, sortLabel } from './format.ts'
 
@@ -73,6 +73,7 @@ export function NarrowBar({ table, config: { match, filters, sorts }, search, to
         return [{ text: `${f.field}：${whole || `${from} 到 ${to}`}`, at: [i, j] }]
       }
       const value = field.kind === 'person' && f.value ? personName(field, f.value) : f.value
+      if (f.op === 'during' && ANNUALS.includes(f.value!)) return [{ text: `${f.field}在${f.value!.replace('（每年）', '')}（不管哪一年）`, at: [i] }]
       if (f.op === 'oneOf' && field.kind === 'select') return [{ text: `${f.field}：${f.value!.split('、').join(' 或 ')}`, at: [i] }]
       return [{ text: f.op === 'is' ? `${f.field}：${value}` : `${f.field}${field.kind === 'checkbox' ? '：' : ' '}${f.op === 'isTrue' ? '是' : f.op === 'isFalse' ? '否' : opLabel(f.op, field.kind)}${opNeedsValue(f.op) ? ` ${value}` : ''}`, at: [i] }]
     })

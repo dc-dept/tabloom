@@ -2947,6 +2947,32 @@ test('相差幾天：那一天還空白的算到今天，每次讀取都重算�
   await ok('DELETE', url('tables', '報修單'))
 })
 
+test('組成一段文字：換成每一筆的內容，欄位改名、內容改了都跟著變，有空白的先不寫', async () => {
+  await ok('POST', url('tables'), { name: '通知', fields: [{ name: '姓名', kind: 'text' }, { name: '生日', kind: 'date' }, { name: '金額', kind: 'number' }] })
+  const a = await add('通知', { 姓名: "甲's", 生日: '1990-03-05', 金額: '1234.5' })
+  await add('通知', { 姓名: '乙', 生日: '1985-03-01', 金額: '2000' })
+  await add('通知', { 姓名: '丙', 生日: '2001-12-31', 金額: null })
+  const parts = [{ field: '姓名' }, { text: " 您好，'生日' " }, { field: '生日' }, { text: '，應繳 ' }, { field: '金額' }, { text: ' 元。' }]
+  const save = (name: string, formula: object, was?: string) => send('PUT', url('tables', '通知', 'formulas'), { name, was, formula })
+  const values = async (more = {}) => (await query('通知', more)).rows.toSorted((x, y) => Number(x.id) - Number(y.id)).map((r) => r.values['話'])
+  const text = { parts, timeZone: 'Asia/Taipei' }
+  expect((await save('話', { first: '姓名', steps: [], needAll: true, text })).status).toBe(200)
+  expect(await values()).toEqual(["甲's 您好，'生日' 1990/03/05，應繳 1,234.5 元。", "乙 您好，'生日' 1985/03/01，應繳 2,000 元。", null])
+  await change('通知', { update: [{ id: a.id!, values: { 金額: '10' } }] })
+  await ok('PATCH', url('tables', '通知', 'fields', '姓名'), { name: '名字' })
+  expect((await values())[0]).toBe("甲's 您好，'生日' 1990/03/05，應繳 10 元。")
+  expect((await query('通知', { filters: [{ field: '話', op: 'contains', value: '2,000' }] })).total).toBe(1)
+  expect((await save('話', { first: '名字', steps: [], text: { ...text, parts: parts.map((p) => (p.field === '姓名' ? { field: '名字' } : p)) } }, '話')).status).toBe(200)
+  expect((await values())[2]).toBe("丙 您好，'生日' 2001/12/31，應繳  元。")
+  // 用到的欄位不能刪掉，也不能拿自己來組。
+  expect((await send('DELETE', url('tables', '通知', 'fields', '金額'))).status).toBe(409)
+  for (const bad of [{ first: '名字', steps: [], text: { ...text, parts: [{ text: '大家好' }] } }, { first: '沒有', steps: [], text: { ...text, parts: [{ field: '沒有' }] } }, { first: '名字', steps: [], text: { timeZone: "x'; drop", parts: [{ field: '名字' }] } }]) expect((await save('x', bad)).status).toBe(400)
+  // 不管哪一年，三月的照幾號排。
+  const march = (await query('通知', { filters: [{ field: '生日', op: 'during', value: '3 月（每年）' }], sorts: [{ field: '生日', desc: false }] })).rows
+  expect(march.map((r) => r.values['名字'])).toEqual(['乙', "甲's"])
+  await ok('DELETE', url('tables', '通知'))
+})
+
 test('照比例分攤：加起來剛好等於總數，改了一筆其他的也跟著重算', async () => {
   await ok('POST', url('tables'), { name: '分攤', fields: [{ name: '部門', kind: 'text' }, { name: '人數', kind: 'number' }] })
   const a = await add('分攤', { 部門: '甲', 人數: '1' })

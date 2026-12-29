@@ -293,6 +293,22 @@ const checkupFolk = checkupTake.flatMap((n, i) => Array.from({ length: n }, (_, 
 const checkupNew = [['丘致遠', '工程課', '3/2 下午'], ['丘語彤', '製造課', '3/3 下午'], ['展育誠', '品管課', '3/10 上午'], ['展若彤', '製造課', '3/2 下午']]
 const checkupLeft = checkups.map(([n, , most], i) => ({ n: n!, left: Number(most) - checkupTake[i]! - checkupNew.filter((x) => x[2] === n).length }))
 
+/** 這張表自動組成的文字，欄位寫成【欄位】。 */
+const wording = async (db: { query: (sql: string, values: unknown[]) => Promise<{ rows: { options: { text?: { parts: { field?: string; text?: string }[] } } }[] }> }, table: string) =>
+  (await db.query(`select options from tabloom.fields where kind = 'formula' and table_name = $1`, [table])).rows.flatMap((r) => (r.options.text ? [r.options.text.parts.map((p) => (p.field ? `【${p.field}】` : p.text)).join('')] : []))
+
+// 壽星：生日的年份每個人都不同，用日期排會變成照年紀，福委會每個月都用眼睛找。
+const folkNames = ['簡', '塗', '藍', '紀', '顧', '柯', '溫', '倪', '傅'].flatMap((a, i) => ['沛珊', '冠霖', '以晴', '柏安', '子瑄', '士豪', '芷涵'].map((b, j) => [`${a}${b}`, ['製造課', '品管課', '工程課', '總務課'][(i * 3 + j) % 4]!] as const))
+const births = folkNames.map(([n, d], i) => {
+  const month = i % 9 === 4 ? 12 : i % 11 === 6 ? 1 : [2, 3, 4, 5, 6, 7, 8, 9, 10, 11][(i * 7) % 10]!, day = ((i * 13 + Math.floor(i / 9) * 5) % 27) + 1
+  return { n, d, month, day, at: `${1968 + ((i * 17) % 33)}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}` }
+})
+const born = (m: number) => births.filter((b) => b.month === m).toSorted((a, b) => a.day - b.day)
+
+// 催還：每個人借的東西和日期都不同，通知要一則一則改。
+const lent = folkNames.slice(5, 29).map(([n], i) => ({ n, what: ['投影機', '錄音筆', '延長線', '行動硬碟', '簡報筆', '測距儀'][(i * 5 + Math.floor(i / 6)) % 6]!, due: `2026-${i % 3 === 1 ? '12' : '01'}-${String(((i * 5) % 26) + 1).padStart(2, '0')}`.replace(/^2026-01/, '2027-01'), back: i % 6 === 1 ? '2026-12-26' : null }))
+const lateLent = lent.filter((l) => !l.back && l.due < now), longer = lateLent[1]!, stillLate = lateLent.filter((l) => l !== longer).toSorted((a, b) => (a.due < b.due ? -1 : 1))
+
 export const HARDER: Task[] = [
   {
     id: '難題：零用金',
@@ -984,5 +1000,28 @@ export const HARDER: Task[] = [
         unless(full.every((x) => s.answer?.replace(/\s/g, '').includes(x.n.replace(' ', ''))) && says(s.answer, -over.left) && s.answer!.replace(/\s/g, '').includes(most.n.replace(' ', '')) && says(s.answer, most.left), `額滿 ${full.map((x) => x.n).join('、')}；${over.n} 超收 ${-over.left}；最多 ${most.n} 剩 ${most.left}`))
     },
   },
+  {
+    id: '難題：這個月的壽星',
+    goal: `你在福委會，每個月要從「員工名冊」（${births.length} 人）找出壽星。今天是 2026/12/28。(1) 列出這個月生日的人，照幾號排好，下載成 Excel 給主委。(2) 主委要傳祝賀給這些壽星，請讓每個人旁邊自動有一段寫好的話：「某某某 生日快樂！請到福委會領取 500 元禮券。」名字要換成他自己的，不要一個一個打。做完在 done 後面寫：這個月有幾位壽星、最早和最晚的各是誰，下個月（1 月）有幾位。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '員工名冊', fields: ['姓名', '部門', '生日'], kinds: ['text', 'select', 'date'], rows: births.map((b) => [b.n, b.d, b.at]) }) },
+    limit: 22,
+    check: async (db, s) => {
+      const made = await wording(db, '員工名冊'), mine = born(12)
+      return first(unless(s.downloads.length, '沒有下載'), unless(made.some((t) => t.includes('【姓名】') && t.includes('生日快樂') && t.includes('500')), '沒有自動寫好的祝賀'),
+        unless(says(s.answer, mine.length) && says(s.answer, born(1).length) && s.answer!.includes(mine[0]!.n) && s.answer!.includes(mine.at(-1)!.n), `這個月 ${mine.length} 位，最早 ${mine[0]!.n}、最晚 ${mine.at(-1)!.n}；下個月 ${born(1).length} 位`))
+    },
+  },
+  {
+    id: '難題：催還通知',
+    goal: `「設備借用」記了誰借什麼、哪天該還。今天是 2026/12/28。(1) 每一筆旁邊要自動有一段可以直接傳給他的話，例如「${lateLent[0]!.n} 您好，您借的${lateLent[0]!.what}應該在 ${lateLent[0]!.due.replaceAll('-', '/')} 歸還，請盡快送回總務。」人名、東西、日期都要換成那一筆的。(2) ${longer.n}說要延到 2027/1/15，幫他改好應還日期，他的那段話也要是新的日期。(3) 只列出已經過期、還沒還的，下載成 Excel，等一下照著一個一個傳。做完在 done 後面寫：過期還沒還的有幾個人，過期最久的是誰。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '設備借用', fields: ['借用人', '設備', '應還日期', '歸還日期'], kinds: ['text', 'select', 'date', 'date'], rows: lent.map((l) => [l.n, l.what, l.due, l.back ?? '']) }) },
+    limit: 26,
+    check: async (db, s) => {
+      const made = await wording(db, '設備借用')
+      const { rows } = await db.query<{ d: string }>(`select "應還日期"::text as d from public."設備借用" where "借用人" = $1`, [longer.n])
+      return first(unless(made.some((t) => ['【借用人】', '【設備】', '【應還日期】'].every((x) => t.includes(x))), '沒有自動寫好的通知'), unless(rows[0]?.d === '2027-01-15', '應還日期沒有改對'), unless(s.downloads.length, '沒有下載'),
+        unless(says(s.answer, stillLate.length) && s.answer!.includes(stillLate[0]!.n), `過期還沒還的 ${stillLate.length} 個，最久的是 ${stillLate[0]!.n}`))
+    },
+  },
 ]
-export const HARDER_FACTS = { copies: copyShare, checkups: { left: checkupLeft, folk: checkupFolk.length, names: new Set([...checkupFolk, ...checkupNew].map((r) => r[0])).size }, meters: { late: meterLate.map((m) => `${m.no} ${m.due} ${m.who}`), back: meterBack }, medals, drag: { n: dragging.length, list: dragging.map((r) => r.no + r.who + r.at), slow: slowest, open: repairs.filter((r) => !r.done).length }, park: { parked: parked.length, list: parkList.length, dup: new Set(parkers.map((p) => p.name)).size }, cash: { end: cashEnd, low: cashLow, tight: tight.length, december, min: Math.min(...leftAfter.map((r) => r.left)), list: leftAfter.map((r) => r.left) }, judged: judged.map((r) => [...r, scoreOf(r), levelOf(scoreOf(r))].join(' ')), twiceC: twiceC.length, seats: { seatMoves, seatClash, seatTaken }, bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { born: born(12).map((b) => `${b.n} ${b.at}`), next: born(1).length, late: stillLate.map((l) => `${l.n} ${l.what} ${l.due}`), longer, copies: copyShare, checkups: { left: checkupLeft, folk: checkupFolk.length, names: new Set([...checkupFolk, ...checkupNew].map((r) => r[0])).size }, meters: { late: meterLate.map((m) => `${m.no} ${m.due} ${m.who}`), back: meterBack }, medals, drag: { n: dragging.length, list: dragging.map((r) => r.no + r.who + r.at), slow: slowest, open: repairs.filter((r) => !r.done).length }, park: { parked: parked.length, list: parkList.length, dup: new Set(parkers.map((p) => p.name)).size }, cash: { end: cashEnd, low: cashLow, tight: tight.length, december, min: Math.min(...leftAfter.map((r) => r.left)), list: leftAfter.map((r) => r.left) }, judged: judged.map((r) => [...r, scoreOf(r), levelOf(scoreOf(r))].join(' ')), twiceC: twiceC.length, seats: { seatMoves, seatClash, seatTaken }, bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
