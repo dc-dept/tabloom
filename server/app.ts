@@ -1895,6 +1895,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return {}
   })
   app.get<{ Params: DatabaseParams }>('/api/databases/:db/mentions', async (req) => {
+    await databases.connect(req.params.db, req.me!.id)
     if (!await comments.anyMention(owner(req))) return []
     const { mine, all } = await seats(req)
     return comments.mentions(mine, all, owner(req))

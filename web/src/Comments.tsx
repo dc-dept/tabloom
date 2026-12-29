@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { Commenter, RowComment, Table } from '../../shared/types.ts'
 import { CHANGED, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
@@ -78,16 +79,18 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
   const choose = (p: Commenter) => {
     const el = box.current!, name = callName(p.email, people!)
     const end = typing!.from + typing!.word.length
-    write(`${text.slice(0, typing!.from)}${name} ${text.slice(end).replace(/^ /, '')}`)
-    setTyping(null)
     const at = typing!.from + name.length + 1
-    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(at, at) })
+    // 馬上換好內容再放游標，接著打的字才不會跑到別處。
+    flushSync(() => { write(`${text.slice(0, typing!.from)}${name} ${text.slice(end).replace(/^ /, '')}`); setTyping(null) })
+    el.focus()
+    el.setSelectionRange(at, at)
   }
   const reply = (email: string) => {
     const name = `@${callName(email, people ?? [])} `
     ask()
-    if (!text.startsWith(name)) write(name + text)
-    requestAnimationFrame(() => box.current?.focus())
+    if (!text.startsWith(name)) flushSync(() => write(name + text))
+    box.current!.focus()
+    box.current!.setSelectionRange(box.current!.value.length, box.current!.value.length)
   }
 
   const mentioned = people?.filter((p) => calls(text, callName(p.email, people))) ?? []
@@ -112,6 +115,9 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
     }
   }, () => {})
   const remove = useAction(async (id: string) => { await api.removeComment(id); setSaid((now) => now.filter((c) => c.id !== id)) }, () => {})
+  // 挑名字、要確認的與送出的按鈕出現時，都要在看得到的地方。
+  const end = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (document.activeElement === box.current) end.current?.scrollIntoView({ block: 'nearest' }) }, [!!text.trim(), found.length, mentioned.length, others.length])
   const ready = !!text.trim() && people !== null && !stuck.length && !send.busy
 
   return (
@@ -150,7 +156,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
           <span>{shortName(p.email)} 看不到{list(p.missing)}。我沒有寫到這{p.missing.length > 1 ? '幾' : '一'}欄的內容，{mentioned.includes(p) ? '可以給他看' : '也讓他看到這則留言'}。</span>
         </label>
       ))}
-      {(text.trim() || send.busy) && <div className="actions"><button type="button" className="primary" disabled={!ready} onClick={send.run}>送出留言</button></div>}
+      {(text.trim() || send.busy) && <div className="actions" ref={end}><button type="button" className="primary" disabled={!ready} onClick={send.run}>送出留言</button></div>}
       {(failed || send.error || remove.error) && <p className="error" role="alert">{send.error || remove.error || failed}</p>}
     </section>
   )
