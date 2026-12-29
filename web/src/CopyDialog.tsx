@@ -99,7 +99,7 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
         <p className="hint">複製好的樣子</p>
         <ul className="next-list" aria-label="複製好的樣子">
           {made.slice(0, 3).map((m, i) => (
-            <li key={rows[i]!.id}><span className="ellipsis">{(label >= 0 && m[label]) || rowTitle(table.labelField, rows[i]!)}</span>
+            <li key={rows[i]!.id}><span className="ellipsis">{(label >= 0 && m[label]) || rowTitle(table, rows[i]!)}</span>
               <span>{[...dates.slice(0, 2).map((d) => m[d] && dateText(m[d], fields[d]!.look)), ...told.map((x) => m[x] || `${fields[x]!.name}留白`)].filter(Boolean).join('、')}</span></li>
           ))}
           {made.length > 3 && <li className="hint">還有 {made.length - 3} 筆</li>}

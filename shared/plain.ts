@@ -1,4 +1,5 @@
 // 沒有 Tab 的文字：LINE 訊息、信件、PDF、Markdown、舊系統的報表。找出清單在哪幾行、每一行怎麼分欄；不需要 AI。
+import { minutesOf } from './minutes.ts'
 import { parseCsv, guessKind } from './csv.ts'
 import { gapOf } from './mend.ts'
 import { readDate } from './values.ts'
@@ -403,6 +404,8 @@ export function readText(text: string): Lines | null {
   const lines = halves(text.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.replace(/(?<!\*)\*\*(?!\*)([^*]+)\*\*(?!\*)/g, '$1').trimEnd()))
   const found = piped(lines) ?? aligned(lines) ?? chat(lines)
   if (found) return found
+  const todo = minutesOf(lines)
+  if (todo) return { rows: todo.rows, headed: true, title: titleIn(todo.before), notes: [{ text: '每一行已經分成「負責人、事項、期限」。', guess: 'split', undo: '不要分欄' }, ...outside(todo.others)] }
   const rows = delimited(lines)
   // 每一行都是「名稱：內容」時，可能是一筆，也可能是一份兩欄的清單。
   const record = labelled(lines)
