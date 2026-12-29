@@ -24,7 +24,7 @@ export interface LayoutProps {
   /** 報告裡可以有別張表的資料，所以要說是哪一張。 */
   onEdit?: Edit
   /** 調整後直接存起來，大家都看到；正在試別的調整時和 onConfig 一樣只影響自己。 */
-  onShare?: (patch: Partial<ViewConfig>) => void | Promise<void>
+  onShare?: (patch: Partial<ViewConfig>, /** 另外做了什麼，寫在訊息最前面。 */ said?: string) => void | Promise<void>
   /** 這個畫面需要一個新的欄位；不能調整欄位時是 null。 */
   onNewField?: ((field: NewField) => Promise<string | null>) | null
   /** 先畫圖再有資料：建立一張計畫表；不能建立表格時是 null。 */

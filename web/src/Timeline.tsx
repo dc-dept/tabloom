@@ -325,7 +325,7 @@ export function Timeline(props: LayoutProps) {
   /** 確認過是最新的才改；不是的話在圖上方說明。 */
   const whenFresh = (ids: string[], retry: string, go: () => void) => { setSaid(''); void outdated(ids, retry).then((text) => (text ? setSaid(text) : go())) }
   /** 先後是工作內容的一部分，標了就讓大家都看到，不必再存一次畫面。 */
-  const share = (patch: TimelineConfig) => (props.onShare ? props.onShare({ timeline: { ...saved, ...patch } }) : set(patch))
+  const share = (patch: TimelineConfig, said?: string) => (props.onShare ? props.onShare({ timeline: { ...saved, ...patch } }, said) : set(patch))
   const canJoin = !!wait && !wait.readonly && table.can.update && !!onEdit && !phone && !props.paper
   const startJoin = (e: React.PointerEvent, b: Bar) => {
     if (e.button !== 0) return
@@ -479,7 +479,7 @@ export function Timeline(props: LayoutProps) {
       setCard(null)
       await onEdit!(table, { update: [{ id: row.id!, values: { [name]: onDay(spareEnd ?? { kind: 'date' } as Field, until, row.values[name] ?? null) } }] }, `已把「${rowTitle(table, row)}」記到 ${dayName(until)}`)
     } else if (until) setCard((c) => c && { ...c, until: undefined, preset: { ...c.preset, [name]: onDay(spareEnd ?? { kind: 'date' } as Field, until) } })
-    await share({ end: name })
+    await share({ end: name }, spareEnd ? undefined : `已加上「${name}」這一欄`)
   }
   const remember = async (from: string, until: string | undefined) => {
     const rows = page!.rows
