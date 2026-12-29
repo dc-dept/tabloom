@@ -173,7 +173,7 @@ export const databaseApi = (db: string) => {
 
     previewConnect: (table: string, field: string, to: string, many: boolean, signal?: AbortSignal) =>
       request<ConnectPreview>('POST', at('tables', table, 'fields', field, 'connect', 'preview'), { to, many }, signal),
-    connect: (table: string, field: string, body: { to: string; add: boolean; acceptLoss: number; same: SameAs[]; many: boolean }) => request('POST', at('tables', table, 'fields', field, 'connect'), body),
+    connect: (table: string, field: string, body: { to: string; add: boolean; acceptLoss: number; same: SameAs[]; many: boolean; seenBy?: string[] }) => request('POST', at('tables', table, 'fields', field, 'connect'), body),
     disconnect: (table: string, field: string) => request<{ back?: LinkBack }>('POST', at('tables', table, 'fields', field, 'disconnect')),
     reconnect: (table: string, back: LinkBack) => followed(request('POST', at('tables', table, 'reconnect'), back)),
     decline: (table: string, keys: string[][]) => request<object>('POST', at('tables', table, 'advice', 'decline'), { keys }),

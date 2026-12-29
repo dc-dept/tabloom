@@ -364,6 +364,16 @@ async function tidy(tx: Db, refs: string[]) {
 export const limitsOn = async (cat: Catalog, table: Table) =>
   (await Promise.all([...new Set([table.name, ...cat.cellsIn(table.name).map((c) => c.table.name)])].map((name) => cat.meta.limits(name)))).flat()
 
+/** 這一欄的內容加進 target 的 label 之後，誰會看到原本看不到的。 */
+export async function newlySeen(cat: Catalog, source: Table, field: string, target: Table, label: string) {
+  const there = await cat.meta.limits(target.name)
+  return (await limitsOn(cat, source)).filter(({ user, limit }) => {
+    if (!limit.hidden && !limit.filters.length && !limit.columns?.[field]) return false
+    const at = there.find((l) => l.user === user)?.limit
+    return !at?.hidden && !at?.columns?.[label]
+  }).map((l) => l.email).filter((email, i, all) => all.indexOf(email) === i)
+}
+
 /** 角色刪除前先移除它的限制。 */
 export async function dropLimits(tx: pg.PoolClient, role: string) {
   const { rows } = await tx.query<{ ref: string; name: string }>(

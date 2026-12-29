@@ -5,7 +5,7 @@ import { similarFinder } from '../shared/match.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
-import { checkUnlimited, limitsOn } from './limits.ts'
+import { checkUnlimited, limitsOn, newlySeen } from './limits.ts'
 import { textExpr, valueExpr } from './rows.ts'
 import { addLinks, checkName, checkNoCells, lookupsOf, renameField, rollupsOf, setNote } from './schema.ts'
 
@@ -80,6 +80,7 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
     ambiguous: { rows: Number(r!.ambiguous), samples: r!.ambiguousSamples ?? [] },
     // 其他欄位一定要填時，只有名稱加不進去。
     canAdd: canAddName(target),
+    seenBy: missing.length ? await newlySeen(cat, table, field.name, target, label) : [],
   }
 }
 
@@ -164,7 +165,8 @@ export async function hintFor(db: Db, cat: Catalog, name: string): Promise<Field
 /** add 表示對不到的先加到對方那張表；acceptLoss 是使用者看過預覽後，同意變成空白的筆數。 */
 export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table, field: Field, to: string, add: boolean, acceptLoss: number, same: SameAs[] = [], many = false,
   /** 復原時已經知道這幾筆原本挑了哪些，不用名稱對應。 */
-  exact: { id: string; links: string[] }[] = []) {
+  exact: { id: string; links: string[] }[] = [],
+  /** 使用者看過提醒，知道這些人會多看到內容。 */ told: string[] = []) {
   const { target, label } = resolve(cat, table, field, to)
   const ref = cat.ref(table)
   const rule = table.rules.find((r) => ruleFields(r).includes(field.name))
@@ -180,10 +182,12 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   // 先鎖表再檢查，確保看過的資料就是要換掉的資料。
   await tx.query(`lock table ${ref} in access exclusive mode`)
   await tx.query(`lock table ${cat.ref(target)} in share row exclusive mode`)
+  // tabloom 自己設定的欄位權限，改完會重新套用。
+  const managed = (await cat.meta.limits(table.name)).map((l) => l.username)
   const { rows: [r] } = await tx.query<{ checked: boolean; granted: boolean }>(
     `select exists (select from pg_constraint k where k.conrelid = a.attrelid and k.contype in ('c', 'f', 'u', 'x') and a.attnum = any(k.conkey)) as checked,
-            exists (select from pg_attribute x where x.attrelid = a.attrelid and x.attacl is not null) as granted
-       from pg_attribute a where a.attrelid = $1::regclass and a.attname = $2`, [ref, field.name])
+            exists (select from pg_attribute x, aclexplode(x.attacl) g where x.attrelid = a.attrelid and pg_get_userbyid(g.grantee) <> all($3::name[])) as granted
+       from pg_attribute a where a.attrelid = $1::regclass and a.attname = $2`, [ref, field.name, managed])
   if (r!.checked) throw new UserError(`資料庫替「${field.name}」設定了限制條件，改成連結後會失效。請資料庫管理者處理。`, 409)
   if (r!.granted) throw new UserError(`資料庫裡有人只能使用「${table.name}」的部分欄位，所以不能改成連結。請資料庫管理者處理。`, 409)
 
@@ -195,6 +199,8 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   if (add && !preview.canAdd) throw new UserError(`「${target.name}」還有其他一定要填的欄位，或你不能新增，所以不能自動加進去。`, 409)
   const lost = preview.ambiguous.rows + (add ? 0 : preview.missing.rows)
   if (lost > acceptLoss) throw new UserError(`有 ${lost} 筆對不到，會變成空白。請看過列出的內容後再試一次。`, 409)
+  const news = add ? preview.seenBy.filter((who) => !told.includes(who)) : []
+  if (news.length) throw new UserError(`${news.join('、')} 原本看不到「${table.name}」的部分內容，把名稱加到「${target.name}」後就會看到。請確認後再試一次。`, 409)
   const mine = mentions(ref, field, many)
   const theirs = named(cat, target, label)
   if (add) {
