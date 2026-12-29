@@ -96,14 +96,17 @@ export async function checkRule(db: Db, cat: Catalog, table: Table, rule: NewRul
 
 export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, rule: NewRule) {
   const { fields, period } = resolve(cat, table, rule)
-  const same = (a: NewRule) => a.kind === rule.kind && JSON.stringify(a.kind === 'unique' ? ruleFields(a).toSorted() : [...ruleFields(a), !!a.open])
-    === JSON.stringify(rule.kind === 'unique' ? ruleFields(rule).toSorted() : [...ruleFields(rule), !!rule.open])
-  if (table.rules.some(same)) throw new UserError('已經有一樣的規則。', 409)
+  const same = (a: NewRule) => a.kind === rule.kind && JSON.stringify(a.kind === 'unique' ? ruleFields(a).toSorted() : ruleFields(a))
+    === JSON.stringify(rule.kind === 'unique' ? ruleFields(rule).toSorted() : ruleFields(rule))
+  // 只差在還沒填結束的算不算，就直接換掉，不會同時有兩條差不多的。
+  const old = table.rules.filter(same)
+  if (old.some((r) => !r.own || r.kind === 'unique' || !!r.open === !!period?.open)) throw new UserError('已經有一樣的規則。', 409)
   // 先鎖表再檢查，檢查過的資料才會就是要套用規則的資料。
   await tx.query(`lock table ${cat.ref(table)} in share row exclusive mode`)
   const { total, reversed } = await checkRule(tx, cat, table, rule)
   if (total + reversed.total) throw new UserError('現有的資料還不符合這條規則，請先處理列出的資料。', 409)
 
+  for (const r of old) await dropRule(tx, cat, table, r.name)
   const name = quote(RULE_PREFIX + randomBytes(6).toString('hex'))
   const where = `where (${fields.map((f) => filled(f)).join(' and ')})`
   if (!period) {

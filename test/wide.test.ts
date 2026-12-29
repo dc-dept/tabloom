@@ -108,8 +108,14 @@ test('打字、貼上、清空、復原、匯入都寫進明細，修改紀錄�
   const history = await ok('GET', url('tables', T, 'rows', ids[0]!, 'history'))
   expect(history.at(-1)).toMatchObject({ action: 'insert', changes: [] })
   expect(history.at(-2).changes).toMatchObject([{ field: '1月', before: '100', after: '120' }, { field: '3月', before: null, after: '7' }])
-  // 明細表裡改的，寬表也看得到；同一格不能有兩筆。
+  // 從明細表那一筆，也查得到在寬表改過什麼，只列那個月的。
   const [first] = (await query(D)).rows
+  const from = history.flatMap((h: { changes: { field: string; before: string; after: string }[] }) => h.changes.filter((c) => c.field === '1月').map((c) => [c.before, c.after]))
+  expect(first!.values).toMatchObject({ 部門: ids[0], 月份: '2026-01-01' })
+  expect((await ok('GET', url('tables', D, 'rows', first!.id!, 'history'))).filter((h: { action: string }) => h.action === 'update').map((h: { changes: { field: string; before: string; after: string }[] }) => h.changes.map((c) => [c.field, c.before, c.after])))
+    .toEqual(from.map((x: string[]) => [['金額', ...x]]))
+  expect(from).toHaveLength(3)
+  // 明細表裡改的，寬表也看得到；同一格不能有兩筆。
   await change(D, { update: [{ id: first!.id, values: { 金額: 77 } }] })
   expect((await cells())['業務部']![0]).toBe('77')
   expect((await send('POST', url('tables', D, 'rows'), { values: { 部門: ids[0], 月份: '2026-01-01', 金額: 1 } })).body.error).toContain('已經有一筆')
