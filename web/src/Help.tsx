@@ -37,6 +37,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     shared && { title: '畫成圖給主管看', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「圖表」，挑依哪個欄位分類、要算什麼，例如每個月的費用加總。', '按一下圖上的某一塊，旁邊會列出是哪些資料。', '要放進簡報的話，按圖下面的「下載圖片」。'] },
     shared && { title: '每個月要交報告', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「報告」。', '按「＋ 放進數字、圖或清單」，挑要放哪些：費用加總、畫好的圖，或存好的清單。數字可以只算「這個月」，會一起列出上個月的。', '只要設定一次，之後每次打開都是最新的，「這個月」也會自己換到下個月。要交出去時按「列印或存成 PDF」。'] },
     shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「時間軸」，挑開始與結束的日期。', '「每一列」選負責人，同一個人的事就排在一起，時間重疊的會用紅色標出來。', editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', editable && !cards && '按「標出先後、里程碑、大項」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。'].filter(Boolean) },
+    shared && { title: '在日曆上看哪天有什麼事', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「日曆」，挑日期的欄位。有開始和結束的，會畫成跨好幾天的長條。', editable && !cards && '點一件事可以修改，拖到別天就改日期。', table.can.insert && !cards && '滑鼠移到某一天會出現「＋」，按了就新增在那一天。', table.can.insert && cards && '點空白的日子，就新增在那一天。'].filter(Boolean) },
     shared && { title: '用照片找東西', point: guide('views'), steps: ['先在表格裡用一個文字欄位放照片的網址。', '按「＋ 圖表、報告、日曆、更多」，選「圖庫」，每一筆就會變成一張有照片的卡片。'] },
     shared && !cards && { title: '讓過期或重要的一眼看到', point: guide('mark'), steps: ['按「上色」，挑一個欄位和條件，例如截止日「已經過了」。', '挑顏色，再選只標那一格或標一整列。內容改了，顏色會自己跟著變。'] },
     shared && !cards && { title: '數字顯示成金額或百分比', steps: ['按欄位的名稱，選「顯示成金額、百分比…」。單選欄位在同一個地方可以換標籤的顏色，日期可以加上星期或改成民國年。', '只有顯示的樣子改變，資料本身不變，仍然可以加總。'] },
@@ -58,7 +59,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     {
       title: '改錯了、刪錯了', point: guide('undo'),
       steps: ['按「復原」，或按 Ctrl+Z，可以一步一步退回。',
-        table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按表格名稱旁的「⋯」，選「最近刪除的資料」。別人刪除的，要由對方自己救回。',
+        table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按表格名稱旁的「⋯」，選「最近刪除的資料」。別人刪除的，由對方自己或管理者救回。',
         `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的「打開」'}，按上面的「誰改過、改回」。`].filter(Boolean),
     },
     shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },

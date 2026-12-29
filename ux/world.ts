@@ -80,8 +80,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
 
   // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
   const contexts: BrowserContext[] = []
-  const open = async (browser: Browser, { as, phone, first }: { as?: 'view' | 'edit'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
-    const session = as ? await addMember(as) : token
+  const open = async (browser: Browser, { as, phone, first }: { /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
+    const session = as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
       ...(phone ? { ...devices['iPhone 13'], defaultBrowserType: undefined } : { viewport: { width: 1200, height: 760 } }),
@@ -102,7 +102,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
     // 畫面自己壞掉時整頁空白，把原因留在測試紀錄裡。
     page.on('pageerror', (e) => console.error(e.stack))
     await page.goto(origin)
-    await page.locator('.grid, .cards, .welcome').waitFor()
+    await page.locator(as === 'guest' ? '.empty' : '.grid, .cards, .welcome').waitFor()
     return page
   }
   return { pool, origin, url: URL_, call, open, close: async () => {

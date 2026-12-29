@@ -1,4 +1,4 @@
-import { isBorrowed, type Field, type Table } from '../../shared/types.ts'
+import { isBorrowed, type DiagramPlaces, type Field, type Table } from '../../shared/types.ts'
 
 // 表格關係圖的排列：挑別人的放左邊，被挑的放右邊，線就大多往同一個方向走。
 
@@ -9,6 +9,23 @@ const MAX_FIELDS = 7
 export interface Edge { from: string; to: string; field: string; many: boolean }
 export interface Box { table: Table; fields: Field[]; more: number; x: number; y: number; height: number }
 export interface Diagram { boxes: Box[]; edges: Edge[]; alone: Table[]; width: number; height: number }
+
+const EDGE = 60
+
+/** 換成他自己排的位置。之後才有的表照自動排的放，壓到別人就往下移。 */
+export function placed(diagram: Diagram, places: DiagramPlaces): Diagram {
+  if (!diagram.boxes.some((b) => places[b.table.name])) return diagram
+  const kept = diagram.boxes.flatMap((b) => { const at = places[b.table.name]; return at ? [{ ...b, x: at[0], y: at[1] }] : [] })
+  for (const b of diagram.boxes) {
+    if (places[b.table.name]) continue
+    let y = b.y
+    for (let hit: Box | undefined; (hit = kept.find((o) => Math.abs(o.x - b.x) < BOX.width && o.y < y + b.height && y < o.y + o.height));) y = hit.y + hit.height + BOX.gapY
+    kept.push({ ...b, y })
+  }
+  // 順序照原本的，用鍵盤一張一張走才不會跳來跳去。
+  const boxes = diagram.boxes.map((b) => kept.find((k) => k.table === b.table)!)
+  return { ...diagram, boxes, width: Math.max(...boxes.map((b) => b.x + BOX.width)) + EDGE + BOX.pad, height: Math.max(...boxes.map((b) => b.y + b.height)) + BOX.pad }
+}
 
 export function linksOf(tables: Table[]): Edge[] {
   return tables.flatMap((t) => t.fields.flatMap((f) => (f.linkTable && !f.lookup && tables.some((x) => x.name === f.linkTable)
@@ -82,7 +99,7 @@ export function arrange(tables: Table[]): Diagram {
   return {
     boxes, edges, alone: tables.filter((t) => !joined.includes(t)), height: height + BOX.pad * 2,
     // 同一欄裡的線會從右邊繞出去，多留一點位置。
-    width: BOX.pad * 2 + columns.length * BOX.width + Math.max(0, columns.length - 1) * BOX.gapX + 60,
+    width: BOX.pad * 2 + columns.length * BOX.width + Math.max(0, columns.length - 1) * BOX.gapX + EDGE,
   }
 }
 
@@ -94,16 +111,17 @@ export function routeAll(boxes: Box[], edges: Edge[]): Route[] {
     const a = boxes.find((b) => b.table.name === e.from)!
     const b = boxes.find((x) => x.table.name === e.to)!
     const y1 = a.y + BOX.head + (a.fields.findIndex((f) => f.name === e.field) + 0.5) * BOX.row
-    return { a, b, y1, d1: b.x < a.x ? -1 : 1, d2: b.x > a.x ? -1 : 1 }
+    // 上下疊在一起的兩張表，線從右邊繞過去。
+    const stacked = Math.abs(a.x - b.x) < BOX.width
+    return { a, b, y1, stacked, d1: !stacked && b.x < a.x ? -1 : 1, d2: !stacked && b.x > a.x ? -1 : 1 }
   })
-  return ends.map(({ a, b, y1, d1, d2 }, i) => {
+  return ends.map(({ a, b, y1, stacked, d1, d2 }, i) => {
     const beside = ends.flatMap((o, k) => (o.b === b && o.d2 === d2 ? [{ k, y: o.y1 }] : [])).sort((p, q) => p.y - q.y || p.k - q.k)
     const gap = Math.min(16, (b.height - BOX.head) / beside.length)
     const y2 = b.y + BOX.head / 2 + beside.findIndex((o) => o.k === i) * gap
     const x1 = a.x + (d1 > 0 ? BOX.width : 0)
     const x2 = b.x + (d2 > 0 ? BOX.width : 0)
-    // 同一欄的兩張表從右邊繞過去。
-    const bend = a.x === b.x ? 56 : Math.max(40, Math.abs(x2 - x1) / 2)
+    const bend = stacked ? 56 + Math.abs(a.x - b.x) / 2 : Math.max(40, Math.abs(x2 - x1) / 2)
     return { x1, y1, d1, x2, y2, d2, path: `M${x1} ${y1} C${x1 + d1 * bend} ${y1} ${x2 + d2 * bend} ${y2} ${x2} ${y2}` }
   })
 }

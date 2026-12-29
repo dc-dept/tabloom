@@ -98,11 +98,11 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .views > button[aria-current] { color: var(--text); border-color: var(--accent); font-weight: 600; }
 .draft > button:not(.link) { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .draft { display: flex; gap: 14px; align-items: center; margin-left: auto; color: var(--muted); }
-.toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px 6px; padding: 10px 0; }
 .tool { display: flex; align-items: center; gap: 6px; }
 .tool[data-active=true] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 .count { font-weight: 700; }
-.toolbar .search { flex: 1 1 105px; max-width: 210px; margin-left: auto; }
+.toolbar .search { flex: 1 1 92px; max-width: 210px; margin-left: auto; }
 .banner { display: flex; align-items: center; gap: 10px; padding: 8px 18px; background: var(--warn-soft); }
 .only-me { margin-left: 5px; font-size: 11px; font-weight: 400; }
 .recent-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -167,13 +167,20 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 /* 電腦上放在最下面那一列，不蓋住剛新增的資料；手機那裡有新增按鈕，所以往上放。 */
 /* 手機上放在標題那一行，才不會蓋住剛改好、正要看的那一筆。 */
 @media (max-width: 699px) { .toast { position: fixed; top: 54px; bottom: auto; z-index: 31; } }
+/* 報告往下捲就看得到其他內容，訊息放在下面，不蓋住標題。 */
+@media (max-width: 699px) { body:has(.overview, .chart-page):not(:has(.tile-picker, .edit-rows)) .toast { top: auto; bottom: 14px; } }
 /* 勾選資料時，下面那一排按鈕不能被蓋住。 */
+/* 手機看板與日曆的下面是內容，上面是標題，所以放在最上面那一條。 */
+@media (max-width: 699px) { body:has(.kanban, .calendar, .timeline) .toast { top: 6px; } }
 @media (min-width: 700px) { .status:has(.selected-rows) ~ .toast { bottom: 52px; } }
 .status .news { margin-right: auto; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft, color-mix(in srgb, currentColor 12%, transparent)); font-weight: 600; }
 .toast .link { color: light-dark(#7fe0d5, #0f766e); font-weight: 600; }
 .toast .icon { color: inherit; opacity: .7; }
 .toast button:hover:not(:disabled) { background: none; opacity: 1; }
-.selected-rows { display: flex; align-items: center; gap: 14px; color: var(--text); }
+.selected-rows { display: flex; flex-wrap: wrap; flex: 1; min-width: 0; align-items: center; gap: 4px 14px; color: var(--text); }
+/* 有沒有合計，右邊的按鈕都在同一個位置，才不會按錯。 */
+.picked-count { display: grid; min-width: 150px; white-space: nowrap; line-height: 1.35; } .picked-count small { color: var(--muted); }
+.status:has(.selected-rows) .news { white-space: nowrap; flex: none; }
 /* 手機上放不下一列，往下排，不把整頁撐寬。 */
 @media (max-width: 699px) { .status:has(.selected-rows) { flex-wrap: wrap; } .selected-rows { flex-wrap: wrap; gap: 6px 10px; padding: 4px 0; } .status:has(.selected-rows) > .link { display: none; } }
 .content { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line); }
@@ -270,6 +277,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .look-sample > span { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-variant-numeric: tabular-nums; }
 .look-parts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .mark { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; border-left: 5px solid var(--c); }
+.mark > p { margin: 0; } .mark .more { justify-self: start; }
 .mark-how { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .mark-how select { width: auto; }
 .mark-how .hint { margin-left: auto; }
@@ -324,13 +332,16 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 
 .gallery { flex: 1; min-width: 0; padding: 14px 18px 24px; overflow: auto; }
 .gallery ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.gallery-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 12px; color: var(--muted); font-size: 13px; } .gallery-top > button { margin-left: auto; }
+.peek { display: block; max-width: 160px; max-height: 120px; margin-top: 6px; border: 1px solid var(--line); border-radius: 8px; }
+.faces { display: flex; flex-wrap: wrap; gap: 8px 16px; } .faces legend { margin-bottom: 6px; }
 .gallery > p { display: flex; gap: 18px; margin-top: 14px; }
 .gallery li, .gallery .card { height: 100%; }
 .gallery .card { align-content: start; gap: 5px; cursor: pointer; overflow: hidden; }
 .gallery .detail { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; } .gallery .detail .hint { flex: none; }
 .photo { display: grid; place-items: center; margin: -10px -12px 6px; aspect-ratio: 4 / 3; overflow: hidden; background: var(--panel); border-bottom: 1px solid var(--line); }
 .photo img { width: 100%; height: 100%; object-fit: cover; }
-.no-picture { color: var(--muted); font-size: 34px; } .no-picture[data-failed] { font-size: 13px; }
+.no-picture { color: var(--muted); font-size: 34px; } .no-picture[data-failed], .no-picture[data-none] { font-size: 13px; }
 
 .timeline { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px 18px; }
 .time-box { flex: 0 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
@@ -364,7 +375,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-clash { position: absolute; top: 2px; bottom: 2px; z-index: 2; border: 2px solid light-dark(#d03b3b, #eb6263); border-radius: 5px; background: light-dark(#d03b3b1f, #eb626333); pointer-events: none; }
 .clashes { display: grid; gap: 3px; } .clashes ul { margin: 0; padding: 0; list-style: none; } .clashes .link { text-align: left; white-space: normal; }
 .time-name { z-index: 2; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg); position: absolute; top: 0; left: calc(100% + 6px); line-height: 26px; font-size: 13px; white-space: nowrap; }
-.time-moving { z-index: 4; padding: 0 8px; border-radius: 6px; background: var(--text); color: var(--bg); }
+.time-moving { z-index: 4; text-shadow: none; padding: 0 8px; border-radius: 6px; background: var(--text); color: var(--bg); }
 .time-grip { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; } .time-grip[data-side=start] { left: -4px; } .time-grip[data-side=end] { right: -4px; } /* 只有一兩天的橫條很窄，拉的地方移到外面，中間才按得到。 */ .time-grip[data-side=end][data-thin] { right: -7px; width: 7px; }
 .time-bar:hover .time-grip[data-side=end] { border-right: 3px solid var(--c, var(--accent)); border-radius: 0 6px 6px 0; }
 .content:has(> .timeline) { min-height: 0; }
@@ -382,7 +393,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-waits marker path { fill: var(--muted); stroke: none; } .time-waits marker[data-bad] path { fill: light-dark(#d03b3b, #eb6263); } .time-waits .joining { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; }
 .time-join { position: absolute; top: 50%; right: -21px; z-index: 5; width: 14px; height: 14px; margin-top: -7px; border: 2px solid var(--accent); border-radius: 50%; background: var(--bg); cursor: crosshair; } .time-bar:hover .time-join { background: var(--accent); }
 .bar-card { position: fixed; z-index: 26; display: grid; gap: 8px; width: 310px; max-height: calc(100dvh - 20px); padding: 12px 14px; overflow: visible; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); }
-.bar-card:has(.choices .finish) .actions { visibility: hidden; }
+.bar-span { margin: 0; font-size: 13px; letter-spacing: -.01em; } .bar-card:has(.choices .finish) .actions { visibility: hidden; }
 .waits { display: grid; gap: 0; } .waits li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 200px); align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); } .waits li > span { overflow-wrap: anywhere; } .waits .hint { display: block; } dialog form .waits li label { display: flex; flex-direction: row; margin: 0; align-items: center; gap: 6px; white-space: nowrap; } .waits select { flex: 1; min-width: 0; width: 100%; }
 .bar-card header { display: flex; align-items: center; justify-content: space-between; } .bar-line { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 8px; } .bar-line label { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .bar-card .actions { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
@@ -417,7 +428,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .shift-result { min-height: 11em; } .shift-result > * { margin-top: 0; }
 .tile-number strong[data-warn] { color: light-dark(#b52a2a, #f08a8a); }
 .tile-menu > .icon { color: var(--text); font-weight: 700; } .tile-menu { position: absolute; top: 7px; right: 7px; z-index: 2; }
-.tile-menu .popover { right: 0; left: auto; }
+.tile-menu .popover { right: 0; left: auto; scroll-margin-bottom: 16px; }
 .report-head { display: none; }
 .report-note { width: 100%; max-width: 1000px; min-height: 0; field-sizing: content; padding: 8px 12px; border-color: transparent; background: var(--panel); resize: none; }
 .report-note:hover, .report-note:focus { border-color: var(--line); background: var(--bg); }
@@ -454,15 +465,30 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 }
 .tile-empty { max-width: 420px; padding: 34px; border-style: dashed; color: var(--accent); }
 .tile-picker { flex: none; display: grid; align-content: start; gap: 8px; width: 340px; padding: 14px 16px 24px; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
-.tile-picker header { display: flex; align-items: center; justify-content: space-between; } .tile-picker h2 { margin: 0; font-size: 16px; } .tile-picker > strong { margin-top: 8px; } .tile-picker > .link { justify-self: start; }
+.tile-picker header { position: sticky; top: -14px; z-index: 1; margin: -14px -16px 0; padding: 12px 16px 8px; background: var(--panel); display: flex; align-items: center; justify-content: space-between; } .tile-picker h2 { margin: 0; font-size: 16px; } .tile-picker > strong { margin-top: 8px; } .tile-picker > .link { justify-self: start; }
 .tile[data-new=true] { box-shadow: 0 0 0 3px var(--accent); }
 .tile-picker .toggle .hint { margin-left: 6px; }
 @media (hover: none), (max-width: 700px) { .mouse-only { display: none; } }
+@media (hover: hover) and (min-width: 701px) { .finger-only { display: none; } }
+.between { display: inline-flex; align-items: center; gap: 6px 10px; } .between .date-input > input:first-child { width: 150px; }
+/* 手機上設定要省高度，圖才看得到。 */
+@media (max-width: 699px) {
+  /* 調整時先收起搜尋與篩選，邊改邊看得到圖。 */
+  body:has(.chart-tools[data-tuning]) .toolbar { display: none; }
+  .chart-tools[data-folded] > :not(.shapes, .shapes + button) { display: none; }
+  .chart-page .between { order: 1; width: 100%; } .chart-page .between label { flex: 1; min-width: 0; } .chart-page .between .date-input > input:first-child { width: 100%; }
+  .draft:has(button + button) > span { display: none; }
+}
+.toggle-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .toggle-line .link { flex: none; }
+@media (max-width: 699px) { .tile-menu > .icon { min-width: 44px; min-height: 40px; font-size: 20px; } .tile-menu { top: 2px; right: 2px; } body:has(.tile-menu .popover) .toast { display: none; } }
+.tile { scroll-margin-top: 12px; }
+.no-value { font-size: 16px; font-weight: 600; color: var(--muted); }
 .tile-lists { display: grid; gap: 7px; }
 .tile-new { display: flex; flex-wrap: wrap; gap: 6px; } .tile-new select { flex: 1 1 120px; width: auto; min-width: 0; }
 @media (max-width: 700px) {
   .tiles { grid-template-columns: minmax(0, 1fr); } .tile-number { flex: 1 1 140px; min-width: 0; } .tile-number:has(b[data-long]) { flex-basis: 100%; }
   .gallery ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tile-picker .toggle { min-height: 34px; } .tile-picker .toggle input { width: 20px; height: 20px; } body:has(.tile-picker) .toast { display: none; }
   .tile-picker { position: fixed; inset: auto 0 0; z-index: 30; width: auto; max-height: 55dvh; border: 0; border-top: 1px solid var(--line); box-shadow: var(--shadow); } .content:has(.tile-picker) .overview { padding-bottom: 58dvh; }
   /* 手機上先看圖，怎麼排在電腦上調整。 */
   .timeline .chart-tools label { display: none; }
@@ -519,7 +545,8 @@ html, body { overscroll-behavior-x: none; }
 /* 有一天超過兩筆時，每筆只用一行，整個月才看得完；其餘的內容停在上面或點開就有。 */
 .days[data-dense] .entry { flex-direction: row; align-items: baseline; gap: 6px; padding-block: 2px; }
 .days[data-dense] .entry strong { flex: none; max-width: 100%; }
-.move-to { width: 100%; margin-top: 4px; }
+/* 接在卡片下緣，看得出是移哪一張。 */
+.kanban li:has(.move-to) .card { border-bottom: 0; border-radius: 10px 10px 0 0; } .move-to { display: block; width: 100%; min-height: 34px; padding-block: 3px; border-top-style: dashed; border-radius: 0 0 10px 10px; color: var(--muted); }
 /* 在圖與報告上改資料：可以改的地方有虛線，平常看的時候沒有。 */
 .edit-cell { display: block; width: 100%; min-height: 26px; padding: 2px 6px; border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 5px; background: none; color: inherit; font: inherit; text-align: inherit; overflow: hidden; text-overflow: ellipsis; cursor: text; }
 .edit-cell:hover { border-style: solid; background: var(--accent-soft); }
@@ -553,11 +580,14 @@ html, body { overscroll-behavior-x: none; }
 .chart [data-pull] [data-can] { cursor: ns-resize; } .chart [data-pull] [data-can] .fill { stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 2; } .chart text.pulled { font-weight: 700; font-size: 15px; }
 /* 手機上一次看得到整個星期，不必左右捲。 */
 @media (max-width: 760px) {
-  .calendar { flex-direction: column; } .month { flex: none; min-width: 0; padding: 10px 8px; }
+  .calendar { flex-direction: column; } .month { flex: none; min-width: 0; padding: 0 8px 10px; }
+  .month > header { padding: 8px 0 4px; } .month-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; } .month-tools select { width: auto; }
+  /* 往下捲時還看得到是哪個月、星期幾，也能直接換月。 */
+  .month[data-one] > :is(header, .weekdays) { position: sticky; top: 0; z-index: 3; background: var(--bg); } .month[data-one] > header { height: 46px; flex-wrap: nowrap; } .month[data-one] > .weekdays { top: 46px; padding-bottom: 4px; }
   .days { grid-auto-rows: minmax(64px, auto); } .days > li { padding: 2px; } .day .icon { display: none; } .weekdays span { padding-left: 0; text-align: center; }
   .span { margin: 0 -3px; padding: 0 4px; height: 20px; font-size: 11px; } .span-gap { height: 20px; } .days .entry { padding: 2px 3px; font-size: 11px; border-radius: 5px; } .days .entry strong, .days[data-dense] .entry strong { white-space: normal; word-break: break-all; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } .days .entry .ellipsis:not(strong) { display: none; } .days .link { padding: 0 2px; font-size: 11px; }
   .calendar > .undated { width: auto; overflow: visible; }
-  .kanban { align-items: stretch; } .kanban section { max-height: none; height: max-content; } .kanban ul { overflow: visible; }
+  .kanban { align-items: stretch; } .kanban section { width: 78vw; max-height: none; height: max-content; } .kanban ul { overflow: visible; }
   .overview .chart-tools label { flex-wrap: wrap; white-space: normal; }
   .tile-number > button { padding-right: 34px; } .tile-number strong { padding-right: 0; margin-right: -22px; font-size: 20px; overflow-wrap: anywhere; } .tile-number :is(.hint, .before) { overflow-wrap: anywhere; white-space: normal; }
 }
@@ -572,9 +602,11 @@ html, body { overscroll-behavior-x: none; }
 .form-intro { white-space: pre-wrap; overflow-wrap: anywhere; }
 .form-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .questions, .questions ul { width: 100%; }
-.questions ul { max-height: 34dvh; overflow: auto; }
+.questions ul { max-height: 34dvh; overflow: auto; } @media (max-width: 699px) { .questions ul { max-height: none; } }
 .questions li { display: flex; justify-content: space-between; gap: 14px; padding: 6px 2px; border-bottom: 1px solid var(--line); }
 .layouts button { display: grid; align-content: start; text-align: left; white-space: normal; }
+/* 手機上每一種只寫一行說明，才一眼看得完有哪些。 */
+@media (max-width: 699px) { .popover.layouts { max-height: 76dvh; gap: 5px; } .layouts button { padding-block: 5px; } .layouts button .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 @media (min-width: 700px) { .popover.layouts { grid-template-columns: 1fr 1fr; width: 560px; max-width: none; } .layouts > .hint { grid-column: 1 / -1; } }
 .layout-by { width: auto !important; }
 
@@ -607,7 +639,7 @@ html, body { overscroll-behavior-x: none; }
 .toolbar .anchor { display: contents; }
 .toolbar .popover { position: static; order: 1; display: flex; flex-wrap: wrap; align-items: center; width: 100%; max-height: 34dvh; padding: 10px 12px; box-shadow: none; }
 .toolbar .popover > p { width: 100%; margin: 0; }
-.toolbar .popover .condition { width: min(560px, 100%); }
+.toolbar .popover .condition { width: min(640px, 100%); }
 .toolbar .popover > .close { margin-left: auto; }
 .popover.at-pointer { position: fixed; right: auto; }
 .popover.menu { width: 272px; padding: 5px; gap: 0; }
@@ -619,7 +651,7 @@ html, body { overscroll-behavior-x: none; }
 .danger-text { color: var(--danger); }
 .match { display: flex; align-items: center; gap: 8px; }
 .match select { width: auto; }
-.condition { display: grid; grid-template-columns: 1fr 1fr 1.3fr auto; gap: 6px; align-items: center; }
+.condition { display: grid; grid-template-columns: 1.25fr 1fr 1.25fr auto; gap: 6px; align-items: center; }
 /* 不用填內容的條件，把空位讓給它，字才不會被切掉。 */
 .condition [data-alone] { grid-column: span 2; }
 .against { display: grid; gap: 2px; min-width: 0; } .against .link { justify-self: start; font-size: 13px; }
@@ -704,10 +736,12 @@ legend { padding: 0 0 5px; color: var(--muted); }
   /* 往下捲時只留表格名稱。 */
   main[data-tuck] > .table-head > :not(.title), main[data-tuck] > .gains { display: none; } main[data-tuck] > .table-head { padding: 6px 18px; border-bottom: 1px solid var(--line); }
   .steps { margin: 0; }
-  .app:not([data-help=true]) .toolbar[data-more=false] > :is(.steps, .anchor:not(:has([data-guide=filter], [data-active=true], [aria-expanded=true]))) { display: none; }
+  .app:not([data-help=true]) .toolbar[data-more=false] > :is(.steps, .anchor:not([data-keep], :has([data-guide=filter], [data-active=true], [aria-expanded=true]))) { display: none; }
   .condition { grid-template-columns: 1fr 1fr auto; }
   .condition [data-alone] { grid-column: auto; }
   .condition:not(.sort) > :nth-child(3):not(.icon) { grid-row: 2; grid-column: 1 / 3; }
+  /* 說明比較長的條件自己一行，括號裡的才看得到。 */
+  .condition > select:has(+ [data-long]) { grid-column: 1 / 3; } .condition > [data-long] { grid-row: 2; grid-column: 1 / 3; } .condition:not(.sort) > [data-long] + :not(.icon) { grid-row: 3; }
   .panel { position: fixed; inset: 0; z-index: 30; width: 100%; border: 0; }
 }
 .inline input { flex: 1; min-width: 0; }
@@ -788,6 +822,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .card-title::after { content: '›'; color: var(--muted); font-weight: 400; }
 .card dl { display: grid; grid-template-columns: minmax(0, 6em) minmax(0, 1fr); align-items: baseline; gap: 4px 10px; margin: 6px 0 0; }
 /* 一項接一項排，欄位名稱與內容不分開。 */
+.card dl .pair { display: contents; } .card dl.brief .pair { display: flex; max-width: 100%; }
 .card dl.brief { display: flex; flex-wrap: wrap; gap: 2px 0; }
 .card dl.brief dt { flex: none; margin-right: 6px; }
 .card dl.brief dd { margin-right: 16px; }
@@ -801,6 +836,9 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .card-group { padding: 12px 2px 8px; }
 .card-group.inner { padding-left: 18px; }
 .card-group .group-label { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 0; border: 0; background: none; text-align: left; font-weight: 600; }
+.cards .group-sums { display: grid; gap: 2px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); list-style: none; font-size: 14px; } .group-sums .hint { margin-bottom: 4px; }
+.group-sums button { display: grid; grid-template-columns: minmax(0, 6em) minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0; border: 0; background: none; text-align: left; } .group-sums b { font-variant-numeric: tabular-nums; }
+.group-sums .bar { height: 8px; border-radius: 4px; background: var(--panel); } .group-sums .bar > span { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
 .card-totals { margin: 4px 0 0; color: var(--muted); }
 .cards > .link { margin-top: 12px; }
 
@@ -960,14 +998,17 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .tidy li { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .diagram-legend { display: flex; align-items: center; gap: 8px; }
 .diagram-legend svg { flex: none; }
-.diagram { overflow: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
-.diagram > div { position: relative; }
+.diagram-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.diagram-tools > [aria-live] { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.diagram { max-height: 74vh; overflow: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); cursor: grab; }
+.diagram:active { cursor: grabbing; user-select: none; }
+.diagram-canvas { position: relative; transform-origin: 0 0; }
 .diagram svg { position: absolute; inset: 0; }
 .edge path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .edge[data-on=true] path { stroke: var(--accent); stroke-width: 2.5; }
 .table-box { position: absolute; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .table-box[data-on=true] { border-color: var(--accent); }
-.table-box > button { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--accent-soft); color: var(--accent); font-weight: 600; text-align: left; }
+.table-box > button { touch-action: none; user-select: none; display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--accent-soft); color: var(--accent); font-weight: 600; text-align: left; }
 .table-box li { display: flex; align-items: center; gap: 6px; padding: 0 12px; }
 .table-box .kind { flex: none; }
 .table-box li[data-link=true] { color: var(--accent); }
@@ -1102,6 +1143,12 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 760px) { .welcome { padding: 20px 16px; } .welcome dl > div { grid-template-columns: 112px 1fr; } }
 .backlinks a { color: inherit; }
 [data-minus] { color: var(--danger); font-weight: 600; }
+.differ { max-height: 132px; overflow: auto; margin: 4px 0 0; padding-left: 20px; }
+.differ del { color: var(--muted); }
+.parts th, .parts td { padding: 4px 10px 4px 0; text-align: left; vertical-align: top; }
+.parts input { width: 9em; }
+.parts th .hint { display: block; font-weight: 400; }
+.scroll-x { overflow-x: auto; }
 .sides { display: grid; gap: 6px; }
 .sides > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .backlinks.sums { display: grid; gap: 0; width: 100%; }
@@ -1145,7 +1192,8 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .narrow b { flex: none; min-width: 4.5em; font-size: 13px; }
 .narrow button:not(.link) { padding: 2px 10px; border-radius: 99px; font-size: 13px; }
 .narrow button .hint { font-size: 12px; }
-.narrow .picked { border-color: transparent; background: var(--accent-soft); color: var(--accent); }
+.narrow .picked { display: inline-flex; border-radius: 8px; background: var(--accent-soft); }
+.narrow .picked button { border-color: transparent; background: none; color: var(--accent); } .narrow .picked button + button { padding-left: 4px; } .narrow button.picked { border-color: transparent; color: var(--accent); }
 @media (max-width: 760px) { .narrow p:has(b) { flex-wrap: nowrap; overflow-x: auto; } .narrow button { flex: none; } }
 .find-long { max-width: 42em; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .notice .find-tables { margin: 8px 0 0; }
@@ -1299,3 +1347,14 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .hand { display: grid; gap: 6px; } .hand .hint { margin: 0; }
 .hand ul { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .hand li { padding: 6px 12px; } .hand li + li { border-top: 1px solid var(--line); }
+
+/* 沒受邀的人打開的表單：只有這一份，沒有側欄。 */
+.guest { min-height: 100dvh; overflow: auto; } .guest > header { display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-bottom: 1px solid var(--line); background: var(--bg); } .guest > header .brand { margin: 0 auto 0 0; flex: none; }
+.who-fills { display: grid; gap: 10px; margin: 0; } .who-fills .toggle { align-items: flex-start; } .who-fills input { flex: none; } .who-fills .hint { display: block; }
+/* 有預覽的視窗比較長，幾個下拉並排，下面的選項才不會被切掉。 */
+@media (min-width: 640px) {
+  .dialog form:has(> .preview) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dialog form:has(> .preview) > * { grid-column: 1 / -1; }
+  .dialog form:has(> .preview) > label:has(> select) { grid-column: auto; }
+}
+.pick > .link { overflow-wrap: anywhere; white-space: normal; text-align: left; }

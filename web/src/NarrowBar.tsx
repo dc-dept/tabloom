@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { opNeedsValue, type Filter, type Narrowing, type Table, type ViewConfig } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { fieldText, opLabel, personName } from './format.ts'
+import { fieldText, opLabel, personName, pickedCount, sortLabel } from './format.ts'
 
 /** 一眼看得完的筆數，不必再縮小。 */
 const FEW = 20
@@ -10,7 +10,8 @@ const PAGE = 100
 const CHOICES = 6
 
 /** 結果還很多時，列出挑哪個條件最快變少；也寫出現在只看哪些，按一下就拿掉。 */
-export function NarrowBar({ table, config: { match, filters }, search, total, named, idle, version, onChange }: {
+export function NarrowBar({ table, config: { match, filters, sorts }, search, total, named, idle, version, onEdit, onChange }: {
+  /** 打開篩選來改。 */ onEdit: () => void
   table: Table; config: ViewConfig; search: string; total: number; /** 正在看存好的檢視，沒有另外調整。 */ named: boolean
   /** 沒有別的建議占著這個位置。 */ idle: boolean; version: number; onChange: (filters: Filter[]) => void
 }) {
@@ -34,9 +35,11 @@ export function NarrowBar({ table, config: { match, filters }, search, total, na
     <section className="narrow" aria-label="縮小範圍">
       {chips.length > 0 && (
         <p><span className="hint">{match === 'any' && filters.length > 1 ? '符合任何一項：' : '現在只看'}</span>
-          {chips.map(({ text, at }) => (
-            <button key={text} className="picked" title="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>{text} <span aria-hidden>✕</span></button>
-          ))}</p>
+          {chips.map(({ text, at, fixed }) => (
+            /* 剛改的那幾筆沒有條件可以改，整個都是拿掉。 */
+            fixed ? <button key={text} className="picked" title="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>{text} <span aria-hidden>✕</span></button> : <span key={text} className="picked"><button title="改這個條件" onClick={onEdit}>{text}</button><button title="拿掉這個條件" aria-label="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>✕</button></span>
+          ))}
+          {sorts[0] && <span className="hint">{sorts.map((s) => { const f = table.fields.find((x) => x.name === s.field); return f && `依「${f.name}」${sortLabel(f.kind, s.desc)}排` }).filter(Boolean).join('，再')}</span>}</p>
       )}
       {options.length > 0 && <p className="hint">{narrowed && `還有 ${total.toLocaleString()} 筆。`}知道下面哪一項，按一下就少很多：</p>}
       {options.map(({ field, kinds, choices }) => {
@@ -55,11 +58,13 @@ export function NarrowBar({ table, config: { match, filters }, search, total, na
   )
 
   /** 每個條件寫成一句；同一個日期的開始與結束合成一個。 */
-  function pairs(list: Filter[]) {
+  function pairs(list: Filter[]): { text: string; at: number[]; fixed?: true }[] {
     const done = new Set<number>()
     return list.flatMap((f, i) => {
       const field = table.fields.find((x) => x.name === f.field)
       if (done.has(i) || !field || (opNeedsValue(f.op) && !f.value)) return []
+      const picked = pickedCount(f, table.fields)
+      if (picked) return [{ text: `剛改的 ${picked.toLocaleString()} 筆`, at: [i], fixed: true }]
       const j = f.op === 'gte' ? list.findIndex((x, k) => k > i && x.field === f.field && x.op === 'lte') : -1
       if (j >= 0) {
         done.add(j)
@@ -68,6 +73,7 @@ export function NarrowBar({ table, config: { match, filters }, search, total, na
         return [{ text: `${f.field}：${whole || `${from} 到 ${to}`}`, at: [i, j] }]
       }
       const value = field.kind === 'person' && f.value ? personName(field, f.value) : f.value
+      if (f.op === 'oneOf' && field.kind === 'select') return [{ text: `${f.field}：${f.value!.split('、').join(' 或 ')}`, at: [i] }]
       return [{ text: f.op === 'is' ? `${f.field}：${value}` : `${f.field}${field.kind === 'checkbox' ? '：' : ' '}${f.op === 'isTrue' ? '是' : f.op === 'isFalse' ? '否' : opLabel(f.op, field.kind)}${opNeedsValue(f.op) ? ` ${value}` : ''}`, at: [i] }]
     })
   }

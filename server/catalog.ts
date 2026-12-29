@@ -1,8 +1,9 @@
 import { CODE_NAME } from '../shared/csv.ts'
-import { canLookUp, formulaKind, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
+import { canLookUp, formulaKind, markFilters, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View, canSingleOut } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { seenOnly, type Meta, type SavedKind } from './meta.ts'
+import { unlessChanged } from './structure.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
 
@@ -37,7 +38,7 @@ interface ColumnRow {
   restorable: boolean
 }
 
-/** 每個動作都會讀一次，所以整張表的事只算一次，不要逐欄重算；資料庫可能有好幾百張表。 */
+/** 整張表的事只算一次，不要逐欄重算；資料庫可能有好幾百張表。用到新的系統目錄時，structure.ts 的代號也要加上它。 */
 const COLUMNS = `
   with me as (select oid from pg_roles where rolname = current_user),
   -- 連帶刪除的其他資料與多欄位的連結無法一起保留。
@@ -174,11 +175,28 @@ function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): 
   return 'other'
 }
 
+/** 名稱裡的數字照大小排：「表2」在「表10」前面；其他的順序不變。 */
+export function byNumber(a: string, b: string): number {
+  const [x, y] = [a, b].map((s) => s.split(/(\d+)/)) as [string[], string[]]
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const [p, q] = [x[i]!, y[i]!]
+    if (p === q) continue
+    // 奇數的位置一定是數字；大小一樣時（01 與 1）再比寫法。
+    if (i % 2 && Number(p) !== Number(q)) return Number(p) - Number(q)
+    return p < q ? -1 : 1
+  }
+  return x.length - y.length
+}
+
 async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null): Promise<Table[]> {
   const saved = await meta.fields()
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
   const spread = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'cell' ? [{ table, name, cell: f.options }] : [])))
-  const { rows: all } = await db.query<ColumnRow>(COLUMNS, [schema, pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]])
+  const stored = [pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]]
+  const { all, rules } = await unlessChanged(db, JSON.stringify([meta.database, stored]), schema, async () => ({
+    all: (await db.query<ColumnRow>(COLUMNS, [schema, ...stored])).rows,
+    rules: (await db.query<RuleRow>(RULES, [schema])).rows,
+  }))
   const paired = new Set(pairings.map((p) => p.via))
   // 個人金鑰只選了寬表時，明細表只留寬表用到的欄位，而且只能查；和公用金鑰的 shareCells 相同。
   const parts = new Map<string, Set<string>>()
@@ -224,7 +242,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       required: c.required && !c.has_default && !c.generated,
     }
     if (kind === 'select' || kind === 'multi') {
-      field.options = c.enum_options ?? (Array.isArray(extra?.options) ? extra.options : null) ?? []
+      field.options = c.enum_options?.slice() ?? (Array.isArray(extra?.options) ? extra.options : null) ?? []
       field.fixedOptions = c.enum_options !== null
     }
     if (kind === 'person') field.options = people
@@ -267,10 +285,10 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   const borrowed = (which: 'lookup' | 'rollup') => [...tables.values()].filter((t) => !parts.has(t.name)).flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
     if (extra.kind !== which || table.fields.some((f) => f.name === name)) return []
     if (extra.kind === 'rollup') {
-      const { total, during, ...via } = extra.options
+      const { total, during, only, ...via } = extra.options
       const source = tables.get(via.table)
       const from = source?.fields.find((f) => f.name === total?.field)
-      if (!table.primaryKey || source?.fields.find((f) => f.name === via.link)?.linkTable !== table.name || (total && !(from && rollupOps(from).includes(total.op))) || (during && !source.fields.some((f) => f.name === during.field && ['date', 'datetime'].includes(f.kind)))) return []
+      if (!table.primaryKey || source?.fields.find((f) => f.name === via.link)?.linkTable !== table.name || (total && !(from && rollupOps(from).includes(total.op))) || (during && !source.fields.some((f) => f.name === during.field && ['date', 'datetime'].includes(f.kind))) || (only && !source.fields.some((f) => f.name === only.field && canSingleOut(f)))) return []
       const date = from && from.kind !== 'number'
       return [{ table, field: { name, kind: date ? from.kind : 'number', pgType: date ? from.pgType : 'numeric', primaryKey: false, readonly: true, required: false, rollup: extra.options, ...(from?.look && { look: from.look }) } satisfies Field }]
     }
@@ -300,7 +318,6 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     const order = [...saved.get(table.name)?.keys() ?? []], late = table.fields.filter((f) => f.lookup || f.rollup || f.live)
     if (late.length > 1) table.fields = [...table.fields.filter((f) => !late.includes(f)), ...late.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))]
   }
-  const { rows: rules } = await db.query<RuleRow>(RULES, [schema])
   for (const r of rules) {
     const table = tables.get(r.table_name)
     const rule = table && readRule(r)
@@ -319,10 +336,10 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     else {
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       // 已經不適用的條件就略過。
-      table.marks = (view.config.marks ?? []).filter((m) => { const f = table.fields.find((x) => x.name === m.field); return f && OPS[f.kind].includes(m.op) })
+      table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
     }
   }
-  return [...tables.values()]
+  return [...tables.values()].sort((a, b) => byNumber(a.name, b.name))
 }
 
 export class Catalog {

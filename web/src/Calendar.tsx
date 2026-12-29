@@ -3,7 +3,7 @@ import type { CellValue, Field, Row, Sort, Table } from '../../shared/types.ts'
 import { useApi, type DatabaseApi } from './api.ts'
 import { holdDrag } from './hold.ts'
 import { usePhone } from './phone.ts'
-import { display, optionHue, personName, rowTitle } from './format.ts'
+import { display, optionHue, personName, rowTitle, titleField } from './format.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 import { ENDS, STARTS, WHO } from './names.ts'
@@ -16,6 +16,8 @@ const perDay = (weeks: number, bars: boolean) => Math.max(bars ? 3 : 2, Math.min
 const SPANS = [1, 3, 6]
 const DAY = 86_400_000
 const STEP = 50
+/** 12/28（一） */
+export const dayName = (key: string) => { const d = parseDay(key); return `${d.getMonth() + 1}/${d.getDate()}（${WEEKDAYS[d.getDay()]}）` }
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
 const pad = (n: number, width = 2) => String(n).padStart(width, '0')
@@ -55,7 +57,9 @@ const boundary = (by: Field, d: Date) => (by.kind === 'date' ? dayKey(d) : d.toI
 interface Dragging { row: Row; /** 從哪一天抓起；跨日的可以抓中間。 */ from: string | null }
 interface DragProps { dragged: Dragging | null; onDrag: ((d: Dragging | null) => void) | null; onDrop: (to: string | null) => void; /** 手機上按住再拖。 */ onHold?: ((e: React.TouchEvent, d: Dragging) => void) | null }
 
-/** 依日期欄位把資料放在月曆上，拖曳就能改日期。 */
+/** 每個日曆上次看到哪個月；換到別頁再回來，不必重新翻。 */
+const seen = new Map<string, Date>()
+
 /** 改完日期後，同一個人（或場地、設備）那幾天還有哪些事；沒有就是空白。查不到時不擋住修改。 */
 export async function alsoBusy(api: DatabaseApi, table: Table, by: Field, end: Field | undefined, row: Row, start: string, last: string, next: Record<string, CellValue>) {
   const who = table.fields.find((f) => f.kind === 'person') ?? table.fields.find((f) => WHO.test(f.name) && f.name !== table.labelField && ['select', 'text', 'link'].includes(f.kind))
@@ -68,7 +72,7 @@ export async function alsoBusy(api: DatabaseApi, table: Table, by: Field, end: F
     const time = (values: Record<string, CellValue>, f: Field) => (f.kind === 'datetime' && values[f.name] ? Date.parse(String(values[f.name])) : NaN), mine = { ...row.values, ...next }
     const hit = rows.filter((o) => o.id !== row.id && !(time(o.values, end) <= time(mine, by) || time(mine, end) <= time(o.values, by)))
     if (!hit.length) return ''
-    return `。${display(who, row)}這幾天還有「${hit.slice(0, 2).map((o) => rowTitle(table.labelField, o)).join('、')}」${hit.length > 2 ? `等 ${hit.length} 件` : ''}`
+    return `。${display(who, row)}這幾天還有「${hit.slice(0, 2).map((o) => rowTitle(table, o)).join('、')}」${hit.length > 2 ? `等 ${hit.length} 件` : ''}`
   } catch { return '' }
 }
 
@@ -80,12 +84,17 @@ export function Calendar(props: LayoutProps) {
   // 沒有選過時，「開始日」會自動找對應的「結束日」；選「只標一天」時記成同一欄。
   const end = ends.find((f) => f.name === saved.end) ?? (saved.end === by.name || !STARTS.test(by.name) || ENDS.test(by.name) ? undefined : ends.find((f) => f.kind === by.kind && ENDS.test(f.name)))
   const colors = table.fields.filter((f) => f.kind === 'select' || f.kind === 'person')
-  const color = colors.find((f) => f.name === saved.color)
+  // 卡片上寫的是值班人這種挑的內容時，直接用它的顏色；選「顏色都一樣」時記成日期那一欄。
+  const color = saved.color === undefined ? colors.find((f) => f.name === titleField(table) && f.name !== table.labelField) : colors.find((f) => f.name === saved.color)
   const [count, setCount] = useState(1)
-  const [month, setMonth] = useState(() => plusMonths(new Date(), 0))
+  const place = `${table.name}\0${props.name}\0${by.name}`, left = seen.get(place)
+  const [month, setMonth] = useState(() => left ?? plusMonths(new Date(), 0))
+  /** 手機上這幾個設定先收起來，月曆才看得完整。 */
+  const [tuning, setTuning] = useState(false)
   const [dragged, setDragged] = useState<Dragging | null>(null)
   // 剛打開時這個月沒有資料，就直接翻到最近有資料的月份。
-  const opening = useRef(true)
+  const opening = useRef(!left)
+  useEffect(() => { seen.set(place, month) }, [month])
   const turn = (n: number) => { opening.current = false; setMonth((m) => plusMonths(m, n)) }
 
   const drop = async (to: string | null, held = dragged) => {
@@ -100,7 +109,7 @@ export function Calendar(props: LayoutProps) {
     const until = last && days ? moved(last) : last || to
     const busy = to && until && until >= to ? await alsoBusy(api, table, by, end, row, to, until, values) : ''
     void onChange(row, values,
-      `已把「${rowTitle(table.labelField, row)}」${to ? `改到 ${slashed(to)}${days && last && last !== start ? ` 到 ${slashed(moved(last))}` : ''}` : '移到「還沒有日期」'}${busy}`)
+      `已把「${rowTitle(table, row)}」${to ? `改到 ${slashed(to)}${days && last && last !== start ? ` 到 ${slashed(moved(last))}` : ''}` : '移到「還沒有日期」'}${busy}`)
   }
   // 手機上用手指拖：手指會蓋住那一格，所以把日期寫在跟著手指走的卡片上。
   const phone = usePhone()
@@ -123,6 +132,21 @@ export function Calendar(props: LayoutProps) {
   const [undated, setUndated] = useState(0)
   const heading = (to: string) => { const start = rowDay(by, dragged!.row), day = parseDay(start && dragged!.from ? dayKey(plusDays(parseDay(start), between(dragged!.from, to))) : to); return `${day.getMonth() + 1}/${day.getDate()}（${WEEKDAYS[day.getDay()]}）` }
   const drag: DragProps = { onHold: phone && table.can.update && !by.readonly ? hold : null,  dragged, onDrag: table.can.update && !by.readonly ? setDragged : null, onDrop: drop }
+  const tools = <>
+    {(!phone || tuning) && <><select aria-label="一次看幾個月" value={count} onChange={(e) => setCount(Number(e.target.value))}>{SPANS.map((n) => <option key={n} value={n}>一次看 {n} 個月</option>)}</select>
+    {ends.length > 0 && <select aria-label="到哪天結束" value={end?.name ?? ''} onChange={(e) => onConfig({ timeline: { ...saved, end: e.target.value || by.name } })}>
+      <option value="">只標一天</option>
+      {ends.map((f) => <option key={f.name} value={f.name}>畫到「{f.name}」</option>)}
+    </select>}
+    {colors.length > 0 && <select aria-label="顏色" value={color?.name ?? ''} onChange={(e) => onConfig({ timeline: { ...saved, color: e.target.value || by.name } })}>
+      <option value="">顏色都一樣</option>
+      {colors.map((f) => <option key={f.name} value={f.name}>依「{f.name}」分顏色</option>)}
+    </select>}</>}
+    {phone && undated > 0 && <button className="link" onClick={() => box.current!.querySelector('.undated')?.scrollIntoView({ behavior: 'smooth', block: 'end' })}>還有 {undated.toLocaleString()} 筆沒有日期 ↓</button>}
+    {phone ? (drag.onDrag || table.can.insert) && <span className="hint">{[table.can.insert && !by.readonly && '點空白日子新增', drag.onDrag && '點一件事修改、按住可拖'].filter(Boolean).join('，')}</span>
+      : drag.onDrag && <span className="hint mouse-only">拖曳就能改日期</span>}
+    {phone && <button className="link" aria-expanded={tuning} onClick={() => setTuning(!tuning)}>{tuning ? '收起設定' : '改顯示方式'}</button>}
+  </>
   return (
     <div className="calendar" ref={box} data-holding={phone && dragged ? '' : undefined}>
       {phone && dragged && <div className="turns" style={{ top: Math.max(0, top - 62) }}>
@@ -130,25 +154,17 @@ export function Calendar(props: LayoutProps) {
         <Turn label="下個月" text="下個月 ›" aimed={aim === '翻下個月'} dragging onTurn={() => turn(1)} />
       </div>}
       {missed && <p className="notice missed" role="status">沒有改到日期。請拖到月曆上的某一天，那一格亮起來再放開；也可以點一下，直接改日期。<button className="link" onClick={() => setMissed(false)}>知道了</button></p>}
-      {phone && dragged && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table.labelField, dragged.row)}</strong><span className="hint">{aim?.startsWith('翻') ? `停著就會翻到${aim.slice(1)}（現在 ${month.getMonth() + 1} 月）` : !aim || aim === dragged.from ? '拖到別天再放開' : `放開就改到 ${heading(aim)}`}</span></div>}
-      <div className="month">
+      {phone && dragged && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, dragged.row)}</strong><span className="hint">{aim?.startsWith('翻') ? `停著就會翻到${aim.slice(1)}（現在 ${month.getMonth() + 1} 月）` : !aim || aim === dragged.from ? '拖到別天再放開' : `放開就改到 ${heading(aim)}`}</span></div>}
+      <div className="month" data-one={count === 1 || undefined}>
         <header>
           <Turn label="上個月" text="‹" aimed={false} dragging={dragged !== null} onTurn={() => turn(-1)} />
           <h2 aria-live="polite">{month.getFullYear()} 年 {month.getMonth() + 1} 月</h2>
           <Turn label="下個月" text="›" aimed={false} dragging={dragged !== null} onTurn={() => turn(1)} />
           <button onClick={() => { opening.current = false; setMonth(plusMonths(new Date(), 0)) }}>今天</button>
-          <select aria-label="一次看幾個月" value={count} onChange={(e) => setCount(Number(e.target.value))}>{SPANS.map((n) => <option key={n} value={n}>一次看 {n} 個月</option>)}</select>
-          {ends.length > 0 && <select aria-label="到哪天結束" value={end?.name ?? ''} onChange={(e) => onConfig({ timeline: { ...saved, end: e.target.value || by.name } })}>
-            <option value="">只標一天</option>
-            {ends.map((f) => <option key={f.name} value={f.name}>畫到「{f.name}」</option>)}
-          </select>}
-          {colors.length > 0 && <select aria-label="顏色" value={color?.name ?? ''} onChange={(e) => onConfig({ timeline: { ...saved, color: e.target.value || undefined } })}>
-            <option value="">顏色都一樣</option>
-            {colors.map((f) => <option key={f.name} value={f.name}>依「{f.name}」分顏色</option>)}
-          </select>}
-          {phone && undated > 0 && <button className="link" onClick={() => box.current!.querySelector('.undated')?.scrollIntoView({ behavior: 'smooth', block: 'end' })}>還有 {undated.toLocaleString()} 筆沒有日期 ↓</button>}
-          {drag.onDrag && <span className={phone ? 'hint' : 'hint mouse-only'}>{phone ? '按住再拖，或點一下，就能改日期。要改到別的月份，拖到上方出現的「下個月」' : '拖曳就能改日期'}</span>}
+          {phone && table.can.insert && !by.readonly && <button onClick={() => props.onAdd({})}>＋ 新增</button>}
+          {!phone && tools}
         </header>
+        {phone && <div className="month-tools">{tools}</div>}
         {color?.options && color.options.length > 0 && color.options.length <= 8 && <div className="legend" aria-label="顏色的意思">{color.options.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color, o)} /> {color.kind === 'person' ? personName(color, o) : o}</span>)}</div>}
         {Array.from({ length: count }, (_, i) => plusMonths(month, i)).map((m, i) => <Month key={`${by.name}/${dayKey(m)}`} {...props} {...drag} aim={aim} landed={landed} end={end} color={color} month={m} alone={count === 1} title={i > 0} opening={opening} onGo={(day) => { opening.current = false; setMonth(plusMonths(parseDay(day), 0)) }} />)}
       </div>
@@ -216,7 +232,13 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
     addEventListener('resize', measure)
     return () => removeEventListener('resize', measure)
   }, [weeks, !!end])
-  useEffect(() => { if (page?.total) opening.current = false }, [page])
+  useEffect(() => {
+    if (!page?.total) return
+    // 只有角落裡的下個月有資料時，也直接翻過去。
+    const days = page.rows.map((r) => rowDay(by, r) ?? ''), next = days.at(-1)!
+    if (opening.current && alone && !end && !capped && days.every((d) => d >= dayKey(plusMonths(month, 1)))) return onGo(next)
+    opening.current = false
+  }, [page])
   const byDay = new Map<string | null, Row[]>()
   // 跨日的每一週各排一次，同一條在每一天都在同一行。
   const bars = weeksOf(weeks)
@@ -237,6 +259,9 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
     }
   }
   const today = dayKey(new Date()), most = fits
+  const canAdd = table.can.insert && !by.readonly
+  // 有結束日的先填同一天，只有一天的事就不必再填。
+  const add = (day: string) => onAdd({ [by.name]: onDay(by, day), ...(end && end.kind === 'date' && !end.readonly && { [end.name]: day }) })
   const last = page?.rows.at(-1)
 
   return (
@@ -263,13 +288,14 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
           return (
             <li key={day} data-day={day} aria-label={slashed(day)} aria-current={day === today ? 'date' : undefined}
               data-outside={outside} data-over={(over === day || aim === day && dragged?.from !== day) && dragged !== null}
+              onClick={phone && canAdd ? (e) => { if (!(e.target as Element).closest('button')) add(day) } : undefined}
               onDragOver={(e) => { if (dragged) { e.preventDefault(); setOver(day) } }}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null) }}
               onDrop={(e) => { e.preventDefault(); setOver(null); onDrop(day); /* 剛搬來的不能藏在「還有幾筆」裡。 */ setOpen(day) }}>
               <div className="day">
                 <span>{date.getDate() === 1 ? `${date.getMonth() + 1}/1` : date.getDate()}</span>
-                {table.can.insert && !by.readonly && (
-                  <button className="icon" aria-label={`新增到 ${slashed(day)}`} title="新增到這一天" onClick={() => onAdd({ [by.name]: onDay(by, day) })}>＋</button>
+                {canAdd && (
+                  <button className="icon" aria-label={`新增到 ${slashed(day)}`} title="新增到這一天" onClick={() => add(day)}>＋</button>
                 )}
               </div>
               {long.map((b, n) => (b ? <Span key={b.row.id} {...props} color={color} bar={b} day={day} at={i} onDrag={onDrag} onHold={onHold} /> : <div key={`:${n}`} className="span-gap" />))}
@@ -312,8 +338,8 @@ function Nearest({ table, by, query, opening, from, to, onGo }: LayoutProps & { 
 const colorOf = (f: Field | undefined, row: Row) => { const hue = f && row.values[f.name] ? Number(optionHue(f, String(row.values[f.name]))) : NaN; return Number.isNaN(hue) ? undefined : hue }
 
 function Entry({ table, color, by, fields, row, onOpen, onDrag, onHold }: LayoutProps & Pick<DragProps, 'onDrag' | 'onHold'> & { color?: Field; row: Row }) {
-  const title = rowTitle(table.labelField, row)
-  const more = fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && display(f, row))
+  const title = rowTitle(table, row, by.name)
+  const more = fields.filter((f) => f.name !== titleField(table) && f.kind !== 'checkbox' && display(f, row))
   const at = new Date(String(row.values[by.name] ?? ''))
   const time = by.kind === 'datetime' && !Number.isNaN(at.getTime()) ? [`${pad(at.getHours())}:${pad(at.getMinutes())}`] : []
   const line = [...time, ...more.slice(0, 2).map((f) => display(f, row))].join('・')
@@ -332,7 +358,9 @@ const weeksOf = (n: number): Span[][][] => Array.from({ length: n }, () => [])
 
 /** 跨日的事，每一天各畫一段，接起來是一條。 */
 function Span({ table, by, fields, color, bar, day, at, onOpen, onDrag, onHold }: LayoutProps & Pick<DragProps, 'onDrag' | 'onHold'> & { color?: Field; bar: Span; day: string; at: number }) {
-  const { row, start, last } = bar, title = rowTitle(table.labelField, row), span = last === start ? slashed(start) : `${slashed(start)} 到 ${slashed(last)}`
+  const { row, start, last } = bar, title = rowTitle(table, row, by.name), span = last === start ? slashed(start) : `${slashed(start)} 到 ${slashed(last)}`
+  // 手機一格大約寫得下四個半字。寫不下兩樣時，顏色已經說了是誰，就只寫是什麼事。
+  const phone = usePhone(), narrow = (text: string) => phone && text.length > (bar.right - bar.left + 1) * 4.5
   // 只看得到設備，看不出是誰借的，就得一條一條點開。
   const more = fields.filter((f) => f.name !== table.labelField && f !== by && !['date', 'datetime', 'checkbox'].includes(f.kind) && display(f, row))
   return (
@@ -340,7 +368,7 @@ function Span({ table, by, fields, color, bar, day, at, onOpen, onDrag, onHold }
       tabIndex={at === bar.left ? 0 : -1} aria-label={at === bar.left ? `${title}，${span}` : undefined} aria-hidden={at !== bar.left || undefined} title={[title, span, ...more.map((f) => `${f.name}：${display(f, row)}`)].join('\n')}
       onClick={() => onOpen(row)} onTouchStart={onHold ? (e) => onHold(e, { row, from: day }) : undefined} onContextMenu={onHold ? (e) => e.preventDefault() : undefined} onDragEnd={() => onDrag?.(null)}
       onDragStart={(e) => { e.dataTransfer.setData('text/plain', title); e.dataTransfer.effectAllowed = 'move'; onDrag!({ row, from: day }) }}>
-      {at === bar.left && <span className="ellipsis" style={{ width: `${(bar.right - bar.left + 1) * 100}%` }}>{more[0] ? `${title}・${display(more[0], row)}` : title}</span>}
+      {at === bar.left && <span className="ellipsis" style={{ width: `${(bar.right - bar.left + 1) * 100}%` }}>{more[0] && !(more[0] === color && narrow(`${title}・${display(more[0], row)}`)) ? `${title}・${display(more[0], row)}` : title}</span>}
     </button>
   )
 }

@@ -67,6 +67,8 @@ export const COLORS = ['藍', '橘', '青', '黃', '粉紅', '綠', '紫', '紅'
 
 /** 符合條件的資料標上顏色。 */
 export interface Mark extends Filter {
+  /** 還要同時符合的條件，例如過期了「而且」還沒處理。 */
+  and?: Filter[]
   color: number
   /** 整列上色；否則只有這一格。 */
   row: boolean
@@ -83,7 +85,11 @@ export interface Rollup {
   total?: { op: RollupOp; field: string }
   /** 只算這段時間的，例如今年；時區決定今天是哪一天。 */
   during?: { field: string; value: string; timeZone: string }
+  /** 只算某一欄是這個內容的，例如「證照」是「急救人員」；勾選欄位的內容是 true 或 false。 */
+  only?: { field: string; value: string }
 }
+/** 可以拿來只算其中一種的欄位。 */
+export const canSingleOut = (f: Field) => !isBorrowed(f) && ['select', 'text', 'checkbox', 'person'].includes(f.kind)
 /** 統計時可以只算哪一段。 */
 export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
@@ -97,7 +103,7 @@ export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
 /** 每一步用一個欄位或一個固定的數字，由前往後依序計算。 */
 export interface FormulaStep { op: FormulaOp; field?: string; number?: string }
-export interface Formula { first: string; steps: FormulaStep[] }
+export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean }
 export interface FormulaSample { row: Row; kind: 'number' | 'date'; result: string }
 
 /** 算到這裡是哪一種類型時，下一步可以做什麼。 */
@@ -191,6 +197,8 @@ export interface ViewConfig extends Arrangement {
   /** 版面依據的欄位，例如看板的狀態。表格檢視不使用。 */
   by?: string
   form?: FormConfig
+  /** 表單開放給每個登入的人填，不必先受邀。只有管理者能開關，存的是他當時同意給大家看的題目；後來加的不算。 */
+  anyone?: AgreedField[]
   /** 表格依這個欄位分組。 */
   group?: string
   /** 每一組裡面再依這個欄位分組。 */
@@ -199,6 +207,8 @@ export interface ViewConfig extends Arrangement {
   folded?: boolean
   /** 在側欄提醒有幾筆。 */
   remind?: boolean
+  /** 每個人下次打開這張表，先看到這個畫面；看過一次以後停在自己上次看的地方。 */
+  first?: boolean
   chart?: ChartConfig
   timeline?: TimelineConfig
   /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */
@@ -211,7 +221,7 @@ export interface ViewConfig extends Arrangement {
 
 export type ChartShape = 'bar' | 'column' | 'line' | 'pie' | 'table'
 /** 日期依多長的時間合在一起。 */
-export type Every = 'day' | 'week' | 'month' | 'year'
+export type Every = 'day' | 'week' | 'month' | 'quarter' | 'year'
 /** 依 by 分組；沒有 total 就是算筆數。 */
 export interface ChartConfig {
   shape: ChartShape
@@ -267,6 +277,16 @@ export interface ChartPick { field: string; every?: Every; key: string | null }
 
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
 export interface FormConfig { intro: string; fields: string[]; required: string[] }
+
+/** 管理者同意給每個人看的一題；類型變了，或多出沒看過的選項，都要再同意一次。 */
+export interface AgreedField { name: string; kind: FieldKind; options?: string[] }
+export const isAgreed = (f: Pick<Field, 'name' | 'kind' | 'options'>, agreed: AgreedField[]) => {
+  const was = agreed.find((a) => a.name === f.name && a.kind === f.kind)
+  return !!was && (f.options ?? []).every((o) => was.options?.includes(o))
+}
+
+/** 開放給每個人填的表單；沒受邀的人只拿得到這些。 */
+export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[] }
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 
@@ -524,7 +544,7 @@ export interface AskCalc {
   /** 答案換成這個單位，例如欄位是「重量（公斤）」、要看公克。 */
   unit?: string
   /** 每一種各多少。 */
-  by?: { field: string; link?: string; every?: Every | 'quarter' }
+  by?: { field: string; link?: string; every?: Every }
   /** 只要最多或最少的幾組。 */
   top?: { desc: boolean; n: number }
   /** 只要算出來符合的那幾組，例如「超過 100 萬的客戶」。 */
@@ -600,12 +620,12 @@ export interface Narrowing {
 }
 
 /** 這一筆有加總對方的欄位時，sums 是加總的欄位與日期，每一筆的 values 就是那兩格，看得出合計怎麼來的。 */
-export interface Backlink { table: string; field: string; total: number; sums?: { amount: string; day?: string }; rows: { id: string; label: string | null; values?: Record<string, CellValue> }[] }
+export interface Backlink { table: string; field: string; total: number; sums?: { amount: string; day?: string }; /** 用這幾欄的內容認出是哪一筆。 */ about?: string[]; rows: { id: string; label: string | null; values?: Record<string, CellValue> }[] }
 
 /** 好幾筆各有幾筆連過來，和每張表一共幾筆（不重複算）。 */
 export interface LinkCounts { each: number[]; tables: { table: string; total: number }[] }
 
-export interface DeletedRow { id: string; label: string | null; deletedAt: string }
+export interface DeletedRow { id: string; label: string | null; deletedAt: string; /** 別人刪除的才有；只有管理者看得到。 */ by?: string }
 
 /** 一次可以復原的修改。套用後會得到另一個 Change，用來還原。 */
 export interface Change {
@@ -695,6 +715,16 @@ export interface SplitBack {
   fields: { name: string; type: string; kind: FieldKind; options: string[]; required: boolean }[]
   cells: { id: string; field: string; now: string | null; was: string | null }[]
   forms: { view: string; form: FormConfig }[]
+}
+/** 改回自己打字之前的樣子，用來整次復原。 */
+export interface LinkBack {
+  field: string; to: string; many: boolean
+  /** 當時一起改了名稱的話，原本的名稱。 */
+  was: string
+  /** 從對方帶出來的欄位：name 是這張表上的名稱。 */
+  lookups: { name: string; field: string }[]
+  /** now 是改成的文字，links 是原本挑了對方的哪幾筆。 */
+  cells: { id: string; now: string | null; links: string[] }[]
 }
 export interface SplitSuggestion extends Split { table: string }
 export interface SplitChoice { value: string; count: number; /** 編號最大的那一筆寫的。 */ last?: boolean }
@@ -805,6 +835,8 @@ export interface ConnectPreview {
   several: number
   /** 能不能把沒有的直接加到對方那張表。 */
   canAdd: boolean
+  /** 兩邊都有的欄位（例如部門），自己填的和對方的有幾筆不一樣。 */
+  twins: { field: string; differ: number; samples: { name: string; mine: string; theirs: string | null }[] }[]
 }
 /** 這一欄打的內容，大多已經在另一張表裡；values 是不同的內容有幾個。 */
 export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string; /** 一格裡寫了好幾個。 */ many?: boolean }
@@ -830,7 +862,8 @@ export interface SpreadPreview {
   samples: { name: string | null; values: Record<string, string | null> }[]
 }
 
-export type Advice = { spread: SpreadSuggestion } | { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
+/** declined 是他自己按過「先不要」的，不再主動問。 */
+export type Advice = ({ spread: SpreadSuggestion } | { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }) & { declined?: boolean }
 
 const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
 const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
@@ -841,15 +874,33 @@ export function tableNamed(field: string, tables: Table[]) {
   return name ? tables.find((t) => t.primaryKey && t.labelField && [t.name.trim().toLowerCase(), list(t.name)].includes(name)) : undefined
 }
 
-/** 名稱只有後半段相同，例如「承辦廠商」和「廠商」、「客戶」和「往來客戶」。不一定是同一件事，所以只用來問，不先選好。 */
-export function tableLike(field: string, tables: Table[]) {
+/** 名稱只有後半段相同，例如「承辦廠商」和「廠商」、「客戶」和「往來客戶」。不一定是同一件事，所以光憑名稱只用來問，不先選好。 */
+export function tablesLike(field: string, tables: Table[]) {
   const name = thing(field)
-  const like = tables.filter((t) => {
+  return tables.filter((t) => {
     const other = list(t.name)
     return t.primaryKey && t.labelField && Math.min(name.length, other.length) >= 2 && (name.endsWith(other) || other.endsWith(name))
   })
+}
+export function tableLike(field: string, tables: Table[]) {
+  const like = tablesLike(field, tables)
   return like.length === 1 ? like[0] : undefined
 }
+/** 兩個欄位記的是同一種內容，例如「承辦廠商」和「承辦廠商名稱」。 */
+export const sameThing = (a: string, b: string) => thing(a) !== '' && thing(a) === thing(b)
+
+/** 這一欄打的 values 個名稱裡，有 found 個已經在 to 這張表。 */
+export interface NameMatch { to: string; values: number; found: number }
+/** 剛好有一兩個相同不算，大部分都要對得到。 */
+export const mostlyIn = ({ found, values }: { found: number; values: number }) => found >= 2 && found * 10 >= values * 6
+/** 別張表同樣名稱的欄位是怎麼填的，用來判斷新的欄位該不該從 to 挑選；linked 表示那一欄就是從 to 挑的。 */
+export interface FieldHint extends NameMatch { table: string; field: string; linked: boolean }
+
+/** 關係圖上自己移過的表格：左上角在哪裡。 */
+export type DiagramPlaces = Record<string, [x: number, y: number]>
+
+/** 每個人自己按了「先不要」的建議；內容不同就算另一件。 */
+export const adviceKey = (a: Advice): string[] => ('connect' in a ? ['connect', a.connect.field, a.connect.to] : 'spread' in a ? ['spread', a.spread.unit, a.spread.columns[0]!.field] : ['split', a.split.by])
 
 /** 寫法不同時，由使用者指出這個內容就是對方的哪一筆。 */
 export interface SameAs { value: string; id: string }
@@ -881,6 +932,8 @@ export const comparable = <T extends Pick<Field, 'name' | 'kind'>>(fields: T[], 
   const kind = fields.find((f) => f.name === field)?.kind
   return ['is', 'isNot', 'gt', 'gte', 'lt', 'lte'].includes(op) && ['number', 'date', 'datetime'].includes(kind!) ? fields.filter((f) => f.kind === kind && f.name !== field) : []
 }
+/** 一個顏色的全部條件，都符合才上色。 */
+export const markFilters = ({ field, op, value, than, and = [] }: Mark): Filter[] => [{ field, op, ...(value !== undefined && { value }), ...(than !== undefined && { than }) }, ...and]
 /** 條件填完了沒有。 */
 export const isComplete = (f: Filter) => !opNeedsValue(f.op) || !!f.value || f.than !== undefined
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)

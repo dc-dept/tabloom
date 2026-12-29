@@ -86,6 +86,26 @@ test('表格的名稱就在說錢時，各多少和總共多少都是金額', as
   await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/費用`, undefined)
 })
 
+test('問花多少、賣最好時，看的是實際支出與訂單，不是預算或售價；答不出來就說', async () => {
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '部門預算', fields: [{ name: '項目', kind: 'text' }, { name: '部門', kind: 'select', options: ['總務', '資訊', '人資'] }, { name: '月份', kind: 'date' }, { name: '預算', kind: 'number' }, { name: '實際支出', kind: 'number' }] })
+  for (const [部門, 月份, 預算, 實際支出] of [['總務', '2026-10-01', '1000', '1050'], ['總務', '2026-11-01', '1000', '1150'], ['資訊', '2026-10-01', '900', '700'], ['資訊', '2026-11-01', '900', '1000'], ['人資', '2026-10-01', '1500', '400'], ['人資', '2026-12-01', '1500', '400']] as const)
+    await call(rules, 'POST', `/databases/${db}/tables/部門預算/rows`, { values: { 項目: `${月份}${部門}`, 部門, 月份, 預算, 實際支出 } })
+  const say = async (q: string) => { const a = await ask(q); return { value: a.value === null ? a.groups?.map((g) => [g.label, Number(g.value)]) : a.value, unsure: a.unsure } }
+  for (const q of ['預算花最多的部門', '哪個部門花最多錢', '花費最高的部門', '哪個部門用最多錢', '花超過 2000 的部門']) expect(await say(q), q).toEqual({ value: [['總務', 2200]], unsure: [] })
+  expect(await say('平均每個部門花多少')).toEqual({ value: [['總務', 1100], ['資訊', 850], ['人資', 400]], unsure: [] })
+  expect(await say('每個部門花了多少')).toEqual({ value: [['總務', 2200], ['資訊', 1700], ['人資', 800]], unsure: [] })
+  expect(await say('總務花了多少')).toEqual({ value: '2200', unsure: [] })
+  expect(await say('總務還剩多少錢')).toEqual({ value: '-200', unsure: [] })
+  // 一次都沒賣過的才是賣最差的，只看訂單看不出來。
+  expect((await ask('賣最差的產品')).unsure).not.toEqual([])
+  // 這裡沒有訂單，不能拿售價最高的當答案。
+  expect((await ask('賣最好的產品')).unsure).not.toEqual([])
+  expect(await say('哪個部門超支最多')).toEqual({ value: [['總務', 200]], unsure: [] })
+  expect(await say('總務部超支多少')).toEqual({ value: '200', unsure: [] })
+  for (const q of ['花費前兩名的部門是哪兩個', '實際支出最多的前兩個部門']) expect(await say(q), q).toEqual({ value: [['總務', 2200], ['資訊', 1700]], unsure: [] })
+  await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/部門預算`, undefined)
+})
+
 test('兩個數字一起問：都要回答，而且只算兩個都有填的', async () => {
   await call(rules, 'POST', `/databases/${db}/tables`, { name: '部門費用', fields: [{ name: '項目', kind: 'text' }, { name: '月份', kind: 'date' }, { name: '部門', kind: 'select', options: ['總務部', '資訊部', '業務部'] }, { name: '預算', kind: 'number' }, { name: '實際支出', kind: 'number' }] })
   for (const [月份, 部門, 預算, 實際支出] of [['2026-09-01', '總務部', '100', '90'], ['2026-10-01', '總務部', '100', '105'], ['2026-09-01', '資訊部', '300', '360'], ['2026-10-01', '資訊部', '300', '340'], ['2026-09-01', '業務部', '200', '210'], ['2026-10-01', '業務部', '200', '200'], ['2026-11-01', '資訊部', '300', null], ['2026-11-01', '業務部', '200', null]] as const)
@@ -101,6 +121,10 @@ test('兩個數字一起問：都要回答，而且只算兩個都有填的', as
   // 每個部門有好幾筆，要加起來比，不是最大的那一筆。
   for (const q of ['哪個部門實際支出最多', '實際支出最多的部門']) expect(await over(q), q).toEqual({ groups: [['資訊部', 700]], unsure: [] })
   expect(await over('哪些部門還有預算')).toEqual({ groups: [['總務部', 5]], unsure: [] })
+  for (const q of ['預算用掉最多的部門', '哪個部門用掉最多預算']) expect(await over(q), q).toEqual({ groups: [['資訊部', 700]], unsure: [] })
+  expect(await over('哪些部門的預算還剩超過 3')).toEqual({ groups: [['總務部', 5]], unsure: [] })
+  expect(await over('哪些部門的預算還剩超過 10')).toEqual({ groups: [], unsure: [] })
+  expect(Number((await ask('總務部還有多少預算')).value)).toBe(5)
   expect(await over('哪個部門剩最少預算')).toEqual({ groups: [['資訊部', -100]], unsure: [] })
   expect(Number((await ask('資訊部的預算還剩多少')).value)).toBe(-100)
   for (const q of ['哪個部門還剩最多預算', '哪個部門預算剩最多']) expect(await over(q), q).toEqual({ groups: [['總務部', 5]], unsure: [] })
@@ -194,6 +218,9 @@ test('表格不叫客戶、也沒有記狀態時，一樣看得懂買過與庫�
   expect(await get('買過 K100 也買過 K200 的買家')).toEqual(['買家', '大同,宏達'])
   expect(await get('買過 K100 沒買過 K200 的買家')).toEqual(['買家', '永昌'])
   expect(await get('K100 的庫存扣掉已下單還剩多少')).toEqual(['貨品', 32])
+  // 沒有訂單的也要列，庫存一台都沒少。
+  await add('貨品', { 名稱: 'K300', 庫存: '9' })
+  expect((await ask('每個產品的庫存扣掉已下單還剩多少')).groups?.map((g) => [g.label, Number(g.value)]).sort()).toEqual([['K100', 32], ['K200', -1], ['K300', 9]])
   expect(await get('K100 多重，用公克')).toEqual(['貨品', 1250])
   expect(await get('K100 跟 K200 差幾公克')).toEqual(['貨品', 950])
   for (const name of ['訂單', '貨品', '買家']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`, undefined)

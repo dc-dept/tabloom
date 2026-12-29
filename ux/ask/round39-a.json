@@ -1,0 +1,12 @@
+[
+  {"ask": "賣最好的產品", "type": "value", "table": "訂單", "sql": "select p.\"型號\" from \"訂單\" o join \"產品\" p on p.id=o.\"產品\" join \"客戶\" c on c.id=o.\"客戶\" group by 1 order by sum(o.\"數量\") desc limit 1"},
+  {"ask": "哪個產品賣最好", "type": "value", "table": "訂單", "sql": "select p.\"型號\" from \"訂單\" o join \"產品\" p on p.id=o.\"產品\" join \"客戶\" c on c.id=o.\"客戶\" group by 1 order by sum(o.\"數量\") desc limit 1"},
+  {"ask": "今年最熱賣的產品是哪個", "type": "value", "table": "訂單", "sql": "select p.\"型號\" from \"訂單\" o join \"產品\" p on p.id=o.\"產品\" join \"客戶\" c on c.id=o.\"客戶\" where o.\"下單日\" between '2026-01-01' and '2026-12-31' group by 1 order by sum(o.\"數量\") desc limit 1"},
+  {"ask": "賣最好的螢幕是哪一台", "type": "value", "table": "訂單", "sql": "select p.\"型號\" from \"訂單\" o join \"產品\" p on p.id=o.\"產品\" join \"客戶\" c on c.id=o.\"客戶\" where p.\"類別\"='螢幕' group by 1 order by sum(o.\"數量\") desc limit 1"},
+  {"ask": "哪一類賣最好", "type": "value", "table": "訂單", "sql": "select p.\"類別\" from \"訂單\" o join \"產品\" p on p.id=o.\"產品\" join \"客戶\" c on c.id=o.\"客戶\" group by 1 order by sum(o.\"數量\") desc limit 1"},
+  {"ask": "哪個月賣最好", "type": "value", "table": "訂單", "sql": "select to_char(o.\"下單日\",'YYYY-MM') from \"訂單\" o join \"產品\" p on p.id=o.\"產品\" join \"客戶\" c on c.id=o.\"客戶\" group by 1 order by sum(o.\"金額\") desc limit 1"},
+  {"ask": "今年最暢銷的三款", "type": "groups", "table": "訂單", "sql": "select p.\"型號\", sum(o.\"數量\") from \"訂單\" o join \"產品\" p on p.id=o.\"產品\" join \"客戶\" c on c.id=o.\"客戶\" where o.\"下單日\" between '2026-01-01' and '2026-12-31' group by 1 order by 2 desc limit 3"},
+  {"ask": "哪個客戶花最多錢", "type": "value", "table": "訂單", "sql": "select c.\"名稱\" from \"訂單\" o join \"產品\" p on p.id=o.\"產品\" join \"客戶\" c on c.id=o.\"客戶\" group by 1 order by sum(o.\"金額\") desc limit 1"},
+  {"ask": "賣最差的產品", "type": "none"},
+  {"ask": "總共賣了多少錢", "type": "value", "table": "訂單", "sql": "select sum(\"金額\") from \"訂單\""}
+]

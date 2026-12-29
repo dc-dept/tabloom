@@ -14,9 +14,9 @@ export const canEditHere = (table: Table) => table.can.update && !!table.primary
 /** 沒有名稱的（例如每月計畫）用日期說是哪一筆。 */
 export function nameOf(table: Table, row: Row) {
   const label = table.fields.find((f) => f.name === table.labelField)
-  if (label && !label.primaryKey && display(label, row)) return rowTitle(table.labelField, row)
+  if (label && !label.primaryKey && display(label, row)) return rowTitle(table, row)
   const day = table.fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && display(f, row))
-  return day ? display(day, row) : rowTitle(table.labelField, row)
+  return day ? display(day, row) : rowTitle(table, row)
 }
 
 /** 點一下就能改的一格：選好、按 Enter 或點別的地方就存，按 Esc 不改。 */

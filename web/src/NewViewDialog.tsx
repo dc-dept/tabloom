@@ -22,14 +22,14 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   // 名稱看得出來的先選好：從哪天開始、到哪天結束、哪一欄是圖片。
   const named = (fields: Field[], words: RegExp) => fields.find((f) => words.test(f.name))
   const dated = usable.find((f) => ['date', 'datetime'].includes(f.kind)), sorted = usable.find((f) => f.kind === 'select')
-  const money = table.fields.filter((f) => canChartTotal(f) && f.kind === 'number' && !f.primaryKey && !/單價/.test(f.name)).toSorted((a, b) => Number(isTotal(b)) - Number(isTotal(a)) || Number(isMoney(b)) - Number(isMoney(a)))[0]
+  const money = table.fields.filter((f) => canChartTotal(f) && f.kind === 'number' && !f.primaryKey && !/單價/.test(f.name)).toSorted((a, b) => Number(/^總/.test(b.name)) - Number(/^總/.test(a.name)) || Number(isTotal(b)) - Number(isTotal(a)) || Number(isMoney(b)) - Number(isMoney(a)))[0]
   const sum: ChartConfig['total'] = measure !== undefined ? { op: 'sum', field: measure } : money && isMoney(money) ? { op: 'sum', field: money.name } : undefined
   // 名稱那一欄每筆都不同，畫出來每條都是 1 筆。
-  const sorts = [...new Set([usable.find((f) => f.name === config.group), sorted, usable.find((f) => WHO.test(f.name) && f.kind !== 'select'), usable.find((f) => f.kind === 'person')])].flatMap((f) => (f && f !== dated && f.name !== table.labelField ? [f] : []))
+  const sorts = [...new Set([usable.find((f) => f.name === config.group), sorted, usable.find((f) => WHO.test(f.name) && f.kind !== 'select'), usable.find((f) => f.kind === 'person'), ...usable.filter((f) => f.kind === 'select' && f.options!.length > 1 && f.options!.length <= 12)])].flatMap((f) => (f && f !== dated && f.name !== table.labelField ? [f] : []))
   const amounts = table.fields.filter((f) => canChartTotal(f) && isMoney(f) && !/單價/.test(f.name)), plan = amounts.find((f) => PLANNED.test(f.name)), actual = amounts.find((f) => !PLANNED.test(f.name))
   /** 沒有指定要畫什麼、又有日期時，先選好預算和實際的比較。 */
   const pair = kind === 'chart' && !wanted && measure === undefined && !config.group && dated && plan && actual
-  const guess = kind === 'chart' ? usable.find((f) => f.name === config.group) ?? (sum && dated) ?? sorts[0] ?? dated ?? usable.find((f) => f.name !== table.labelField) ?? usable[0] : kind === 'timeline' ? named(usable, STARTS) ?? usable.find((f) => !ENDS.test(f.name)) ?? usable[0] : kind === 'calendar' ? named(usable, STARTS) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : usable[0]
+  const guess = kind === 'chart' ? usable.find((f) => f.name === config.group) ?? (sum && dated) ?? sorts[0] ?? dated ?? usable.find((f) => f.name !== table.labelField) ?? usable[0] : kind === 'timeline' ? named(usable, STARTS) ?? usable.find((f) => !ENDS.test(f.name)) ?? usable[0] : kind === 'calendar' ? named(usable, STARTS) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : kind === 'kanban' ? usable.find((f) => f.name === config.group) ?? named(usable, /狀態|進度|階段/) ?? usable[0] : usable[0]
   const [by, setBy] = useState(wanted ?? guess?.name ?? (layout.free !== undefined ? '' : table.can.alter && layout.starter ? NEW : ''))
   const ends = kind === 'timeline' ? usable.filter((f) => f.name !== by) : []
   const [endPicked, setEnd] = useState<string | null>(null)
@@ -81,11 +81,19 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   // 主管接著會問「花在哪裡」。
   const where = first ? table.fields.find((f) => ['link', 'select'].includes(f.kind) && f.name !== table.labelField && !/狀態|進度|階段/.test(f.name)) : undefined
   const [drawBy, setDrawBy] = useState(true)
+  /** 兩張圖哪一張在前。 */
+  const [whereFirst, setWhereFirst] = useState(false)
   const [drawCross, setDrawCross] = useState(false)
   // 交報告時最常被問「還有哪些沒做完」，先備好這份清單。
   const status = kind === 'overview' && !table.views.some((v) => v.kind === 'grid') ? table.fields.find((f) => f.kind === 'select' && f.options!.length > 1 && f.options!.some((o) => DONE.test(o))) : undefined
   const done = status?.options!.find((o) => DONE.test(o)), rest = done && `還沒${done.replace(/^已/, '')}的`
   const [list, setList] = useState(true)
+  // 圖庫是給人看的型錄：先挑好卡片上放什麼、只放哪些，不必建好再找。
+  const faces = kind === 'gallery' ? table.fields.filter((f) => !f.primaryKey && f.name !== table.labelField && f.name !== by) : []
+  const [facesPicked, setFaces] = useState<string[] | null>(null)
+  const onCard = facesPicked ?? faces.slice(0, 4).map((f) => f.name)
+  const kinds = kind === 'gallery' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name) && f.options!.length > 1) : undefined
+  const [which, setWhich] = useState('')
   const [mine, setMine] = useState(into === 'mine')
   const { error, busy, run } = useAction(async () => {
     const drawn = first && draw ? await api.createView(table.name, 'chart', first.name, { match: 'all', filters: [], sorts: [], hidden: [], by: first.by.name, chart: { ...defaultChart(first.by), total: sum, years: true } }, mine) : null
@@ -96,8 +104,9 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
     const field = by === NEW ? (await api.addField(table.name, { ...layout.starter!, name: starterName })).name : by || undefined
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
-    await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }),
-      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: [drawn, second, third].reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn ? { wide: true } : { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
+    await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field,
+      ...(faces.length > 0 && !kept && { hidden: faces.filter((f) => !onCard.includes(f.name)).map((f) => f.name), filters: which ? [{ field: kinds!.name, op: 'is' as const, value: which }] : [] }), ...(chart && { chart }),
+      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: (whereFirst ? [second, drawn, third] : [drawn, second, third]).reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn ? { wide: true } : { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
   }, onClose)
 
   return (
@@ -118,7 +127,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
               onOpen={() => {}} onAdd={() => {}} onChange={async () => {}} onShift={async () => {}} onConfig={() => {}} onSmall={() => {}} smallNumbers={false} />
           </div>
         )}
-        <label>名稱<input autoFocus={kind !== 'chart'} value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label>名稱<input autoFocus={kind !== 'chart'} onFocus={(e) => { if (typed === null) e.currentTarget.select() }} value={name} /* 還是預設的名稱時，點一下就全選，直接打就換掉。 */ onClick={(e) => { if (typed === null || typed === undefined) e.currentTarget.select() }} onChange={(e) => setName(e.target.value)} /></label>
         {layout.page ? null : by || layout.free !== undefined ? (
           <label>{layout.by}
             <select value={by} onChange={(e) => { setBy(e.target.value); setSplit('') }}>
@@ -149,20 +158,39 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
           </label>
         )}
         {kind === 'gallery' && by && by !== NEW && !PICTURES.test(by) && <p className="hint">這一欄要放圖片的網址，例如 https://…/a.jpg。不是網址的會顯示名稱的第一個字。</p>}
+        {faces.length > 0 && !kept && (
+          <fieldset className="faces">
+            <legend>卡片上放什麼</legend>
+            {faces.map((f) => <label className="toggle" key={f.name}><input type="checkbox" checked={onCard.includes(f.name)} onChange={(e) => setFaces(e.target.checked ? [...onCard, f.name] : onCard.filter((n) => n !== f.name))} />{f.name}</label>)}
+          </fieldset>
+        )}
+        {kinds && !kept && (
+          <label>放哪些
+            <select value={which} onChange={(e) => setWhich(e.target.value)}>
+              <option value="">全部</option>
+              {kinds.options!.map((o) => <option key={o} value={o}>只放「{kinds.name}」是「{o}」的</option>)}
+            </select>
+          </label>
+        )}
         {chart && chart.split && cross && <p className="hint">排成一張表，直的是{chart.every ? '每個月' : `每個「${by}」`}，橫的是每個「{chart.split}」，和 Excel 的樞紐分析一樣。</p>}
-        {chart && chart.every && !(chart.split && cross) && <p className="hint">每個月一格。建好後可以改成每天、每週或每年。</p>}
+        {chart && chart.every && !(chart.split && cross) && <p className="hint">每個月一格。建好後可以改成每天、每週、每季或每年。</p>}
         {chart && <label>算什麼<MeasureSelect table={table} value={total} onChange={(t) => { setTotal(t); setAlso([]) }} /></label>}
         {chart && chart.also && <p className="hint">和「{chart.also.join('、')}」並排比，會寫出差多少。</p>}
         {chart && splits.length > 0 && (total ? total.op === 'sum' : true) && (
-          <label>再細分（可以不選）
+          <label>分開看（可以不選）
             <select value={chart.split ?? ''} onChange={(e) => { setSplit(e.target.value); if (!e.target.value) setCross(false) }}>
-              <option value="">不細分</option>
+              <option value="">不分開</option>
               {splits.map((f) => <option key={f.name}>{f.name}</option>)}
             </select>
           </label>
         )}
-        {first && <label className="toggle"><input type="checkbox" checked={draw} onChange={(e) => setDraw(e.target.checked)} />順便畫一張「{first.name}」的圖</label>}
-        {where && <label className="toggle"><input type="checkbox" checked={drawBy} onChange={(e) => setDrawBy(e.target.checked)} />也畫一張「{chartName(where, sum)}」的圖</label>}
+        {(whereFirst ? [1, 0] : [0, 1]).map((which, n) => {
+          const [name, on, set] = which ? [where && chartName(where, sum), drawBy, setDrawBy] as const : [first?.name, draw, setDraw] as const
+          return name && <div className="toggle-line" key={which}>
+            <label className="toggle"><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />{n ? '也畫一張' : '順便畫一張'}「{name}」的圖</label>
+            {n === 1 && draw && drawBy && <button type="button" className="link" aria-label={`把「${name}」放前面`} onClick={() => setWhereFirst(!whereFirst)}>↑ 放前面</button>}
+          </div>
+        })}
         {where && <label className="toggle"><input type="checkbox" checked={drawCross} onChange={(e) => setDrawCross(e.target.checked)} />再加一張「{crossName(first!.by, where.name, sum)}」的數字表</label>}
         {rest && <label className="toggle"><input type="checkbox" checked={list} onChange={(e) => setList(e.target.checked)} />列出「{rest}」有哪些</label>}
         {now.length > 0 && !layout.page && (

@@ -54,7 +54,7 @@ async function start(id: string) {
   now = null
   await old?.page.context().close()
   await old?.world.close()
-  const world = await newWorld({ big: task.big })
+  const world = await newWorld({ big: task.big, ...(task.company && { oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } }) })
   await task.before?.(world.call, world.pool)
   const page = await world.open(browser, task)
   now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now() }

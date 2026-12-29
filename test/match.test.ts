@@ -67,6 +67,15 @@ test('欄位名稱不同也對得上，意思無關的不硬湊', () => {
   expect(matchFields(['業務項目', '承辦人', '分機號碼', '信箱', '衣服尺寸'], [['x'], ['y'], ['123'], ['a@example.com'], ['L']], { table: contacts, seen: none }))
     .toEqual(['負責事項', '窗口', '分機', 'Email', null])
   expect(sameName('日期', '提醒時間', contacts)).toBe(0)
+  expect(sameName('新分機', '分機', contacts)).toBeGreaterThan(2)
+  expect(sameName('新竹', '竹', contacts)).toBeLessThan(3)
+  // 實際數到的和帳上的是兩種數字，不能放在一起，不然帳上的就被蓋掉了。
+  for (const [head, field] of [['實際數量', '帳面數量'], ['實際數量', '帳上數量'], ['實際金額', '預算金額'], ['實際庫存', '庫存'], ['實際數量', '數量'], ['盤點數量', '數量'], ['實收', '應收'], ['實際金額', '預算']]) {
+    expect(sameName(head!, field!, contacts), head).toBe(0)
+    const stock = { name: '庫存', labelField: '品名', fields: [{ name: '料號', kind: 'text' }, { name: '品名', kind: 'text' }, { name: field!, kind: 'number' }] } as unknown as Table
+    expect(matchFields(['料號', head!], [['A-1', 'A-2'], ['91', '30']], { table: stock, seen: (i) => (i ? 0.5 : 1) }), head).toEqual(['料號', null])
+  }
+  expect(sameName('實際數量', '實盤數量', contacts)).toBeGreaterThan(0)
   expect(sameName('客戶', '名稱', { name: '客戶', labelField: '名稱' })).toBeGreaterThan(2)
 })
 
