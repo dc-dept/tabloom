@@ -3265,6 +3265,10 @@ test('報告的數字也和去年同月比，圖可以附數字、選時間；�
     await place.locator('.numbers tfoot').getByText('1,700').waitFor()
 
     await page.locator('.views').getByRole('button', { name: '各地點費用' }).click()
+    // 圖上那一塊很窄時點不到，按數字也看得到是哪些資料。
+    await page.getByRole('button', { name: '列出數字' }).click()
+    await page.locator('.numbers tbody tr', { hasText: '倉庫' }).getByRole('button', { name: '900' }).click()
+    await page.getByText('2026/12/02').waitFor()
     await page.getByRole('button', { name: '圓餅' }).click()
     await page.getByRole('button', { name: '另外存成新的' }).click()
     await page.getByLabel('名稱').fill('地點比例'); await page.keyboard.press('Enter')

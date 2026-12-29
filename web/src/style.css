@@ -328,7 +328,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .chart svg { display: block; max-width: 100%; overflow: visible; }
 .chart text { fill: var(--text); font-size: 13px; }
 .chart text.tick { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.cross-box { overflow-x: auto; max-width: 100%; } .cross { border-collapse: collapse; }
+.cross-box { overflow-x: auto; max-width: 100%; } .cross { border-collapse: separate; border-spacing: 0; }
 .cross :is(th, td) { padding: 0; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cross th, .cross td > span, .cross td.sum:not(:has(button)), .cross tr.sum td:not(:has(button)) { padding: 5px 12px; } .cross td > span { display: block; }
 .cross th:first-child { position: sticky; left: 0; z-index: 1; background: var(--bg); text-align: left; max-width: 220px; overflow: hidden; text-overflow: ellipsis; } .cross thead th { color: var(--muted); font-weight: 500; font-size: 13px; }
@@ -1555,4 +1555,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 }
 @media (max-width: 699px) {
   .table-head .popover.menu { inset: auto 0 0; max-height: 78dvh; padding-bottom: 14px; border: 0; border-radius: 16px 16px 0 0; }
+}
+
+.numbers button.plain { padding: 0; border: 0; background: none; color: inherit; font: inherit; } .numbers button.plain:hover { background: none; text-decoration: underline; }
+@media (max-width: 760px) {
+  /* 右邊還有時淡出，看得出可以往左滑，不是被切掉。 */
+  .narrow p:has(b) { padding-right: 24px; mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); }
+  .form-actions > .primary:only-child { width: 100%; padding-block: 11px; }
+  .numbers button.plain { min-height: 30px; }
 }
