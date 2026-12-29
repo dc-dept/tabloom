@@ -3535,7 +3535,8 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
     await page.getByRole('button', { name: '儲存 2 件' }).click()
     await page.getByText('已存好 2 件的先後').waitFor()
     await page.getByRole('button', { name: '一次設好先後' }).click()
-    expect(await Promise.all(['簽約', '打包', '搬運', '驗收'].map((n) => waits(n).locator('option:checked').innerText()))).toEqual(['不用等', '簽約', '打包', '搬運'])
+    // 訊息比重新讀到的內容早一點出現，視窗會跟著換成新的。
+    await expect.poll(() => Promise.all(['簽約', '打包', '搬運', '驗收'].map((n) => waits(n).locator('option:checked').innerText()))).toEqual(['不用等', '簽約', '打包', '搬運'])
     await page.getByRole('button', { name: '取消' }).click()
     // 訊息說得出改了什麼；被往後推到週末的，說是哪一天。
     const change = async (name: string, field: string, value: string) => {
