@@ -5,6 +5,8 @@ import { useAction } from './dialogs.tsx'
 import { Dialog } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
+/** 收到以後自己填的，例如處理狀態、處理人、完成日；做表單時先不勾。 */
+const OURS = /狀態|進度|處理|承辦|審核|核准|簽核|驗收|結案|完成|完工|實際|負責人/
 const answerable = (table: Table) => table.fields.filter((f) => !f.readonly)
 /** 勾選沒有「沒填」的狀態，所以不能設為必填。 */
 const canRequire = (f: Field) => f.kind !== 'checkbox'
@@ -105,9 +107,11 @@ export function FormDialog({ table, view, onClose, onSaved }: {
   const api = useApi()
   const fields = answerable(table)
   const [name, setName] = useState(view?.name ?? `${table.name}表單`)
+  // 全部都像自己填的，就照原本全部問。
+  const ours = fields.filter((f) => !f.required && f.name !== table.labelField && OURS.test(f.name)), left = !view?.config.form && ours.length < fields.length - 1 ? ours : []
   const [form, setForm] = useState<FormConfig>(view?.config.form
     // 沒有名稱的資料之後很難認出是哪一筆，所以預設必填。
-    ?? { intro: '', fields: fields.map((f) => f.name), required: fields.filter((f) => f.name === table.labelField).map((f) => f.name) })
+    ?? { intro: '', fields: fields.filter((f) => !left.includes(f)).map((f) => f.name), required: fields.filter((f) => f.name === table.labelField).map((f) => f.name) })
   const { error, busy, run } = useAction(async () => {
     const known = (list: string[]) => fields.filter((f) => list.includes(f.name)).map((f) => f.name)
     const asked = known(form.fields)
@@ -123,12 +127,13 @@ export function FormDialog({ table, view, onClose, onSaved }: {
     <Dialog use={view ? undefined : 'view'} title={view ? '修改表單' : '新增表單'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。</p>}
-        <label>表單名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label>表單名稱<input autoFocus onFocus={(e) => { if (!view) e.currentTarget.select() }} value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label>給填寫的人看的說明（可以不填）
           <textarea rows={2} value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} />
         </label>
         <fieldset className="questions">
           <legend>要問哪些問題？</legend>
+          {left.length > 0 && <p className="hint">{left.map((f) => `「${f.name}」`).join('')}看起來是收到以後自己填的，先沒有勾。</p>}
           <ul>
             {fields.map((f) => (
               <li key={f.name}>
@@ -152,7 +157,7 @@ export function FormDialog({ table, view, onClose, onSaved }: {
 }
 
 /** 顯示連結並說明誰能打開。不是 https 時瀏覽器不讓網頁複製，所以連結也要能自己選取。 */
-export function ShareFormDialog({ onClose }: { onClose: () => void }) {
+export function ShareFormDialog({ onClose, onInvite }: { onClose: () => void; /** 可以邀請同事的人才有。 */ onInvite: (() => void) | null }) {
   const [copied, setCopied] = useState(false)
   const link = useRef<HTMLInputElement>(null)
   const copy = async () => {
@@ -166,7 +171,8 @@ export function ShareFormDialog({ onClose }: { onClose: () => void }) {
         <input ref={link} readOnly aria-label="表單的連結" value={location.href} onFocus={(e) => e.target.select()} />
         {navigator.clipboard && <button className="primary" autoFocus onClick={copy}>{copied ? '已複製' : '複製連結'}</button>}
       </div>
-      <p className="hint">同事要先有 tabloom 的帳號，並且能在這個資料庫新增資料，才能填寫。</p>
+      <p className="hint">連結裡有 % 是正常的，整串複製就打得開。</p>
+      <p>同事要先受邀、有 tabloom 的帳號，而且可以新增資料，才能填寫。{onInvite && <button className="link" onClick={onInvite}>邀請同事</button>}</p>
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )

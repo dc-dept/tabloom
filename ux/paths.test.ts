@@ -2524,6 +2524,41 @@ test('手機甘特圖：依負責人分列時每一件都有名字；改開始�
   } finally { await page.close() }
 })
 
+test('手機做表單：自己填的欄位先不勾，名稱直接打，改完回到新的表單，也能直接邀請同事', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機做表單：讓同事自己報修')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('報修紀錄', { exact: true }).first().click()
+    await page.getByText('＋ 圖表、報告、日曆、更多').click()
+    // 不用捲就看得到「表單」。
+    const box = (await page.locator('.layouts').getByText('表單', { exact: true }).boundingBox())!, menu = (await page.locator('.layouts').boundingBox())!
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-menu.png` })
+    expect(box.y + box.height).toBeLessThanOrEqual(menu.y + menu.height)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '做成表單請同事填' }).click()
+    await page.keyboard.type('我要報修')
+    expect(await page.getByLabel('表單名稱').inputValue()).toBe('我要報修')
+    for (const name of ['處理狀態', '處理人', '完成日']) expect(await page.getByLabel(name, { exact: true }).isChecked()).toBe(false)
+    for (const name of ['設備', '地點', '問題', '報修人', '希望日期']) expect(await page.getByLabel(name, { exact: true }).isChecked()).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-form.png` })
+    await page.getByLabel('希望日期', { exact: true }).uncheck()
+    await page.getByRole('button', { name: '建立表單' }).click()
+    await page.locator('.form-sheet').getByLabel(/^設備/).fill('飲水機')
+    await page.getByRole('button', { name: '送出' }).click()
+    await page.getByRole('heading', { name: '已送出' }).waitFor()
+    await page.getByRole('button', { name: '修改表單' }).click()
+    await page.getByLabel('希望日期', { exact: true }).check()
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await page.getByText('表單改好了').waitFor()
+    await page.locator('.form-sheet').getByLabel(/^希望日期/).waitFor()
+    await page.getByRole('button', { name: '請同事填寫' }).click()
+    await page.getByRole('button', { name: '邀請同事', exact: true }).click()
+    await page.getByRole('heading', { name: /邀請同事使用/ }).waitFor()
+  } finally { await page.close() }
+})
+
 test('手機看板欄位多時，上面列出每一欄有幾件，點了就跳過去', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機看板：現場更新進度')!.before!(world.call, world.pool)

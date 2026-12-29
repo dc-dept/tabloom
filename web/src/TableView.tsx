@@ -111,6 +111,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const [error, setError] = useState('')
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
+  /** 表單改過幾次；改完重新開始填。 */
+  const [formed, setFormed] = useState(0)
   const dates = table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime'), spanned = dates.some((f) => STARTS.test(f.name)) && dates.some((f) => ENDS.test(f.name))
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string; /** 打開時清單上的順序；改完重新排序或不符合篩選了，還是照這個順序看下一筆。 */ walk?: string[] } | null>(null)
   /** 剛才在單筆資料改成什麼。一筆一筆點檢時下一筆多半一樣，提最常見的那一種，不是剛好壞掉的那一筆。 */
@@ -1053,7 +1055,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           </AddOption>
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位已經不能用了</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
         {isForm && (
-          <FormView table={table} view={view}
+          <FormView key={formed} table={table} view={view}
             onSubmit={async (values) => { const row = await api.insert(table.name, values); history.record({ remove: [row.id!] }); return row }}
             onWithdraw={table.can.delete && table.restorable ? (row) => history.apply({ remove: [row.id!] }) : null} />
         )}
@@ -1365,8 +1367,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'teams' && view && <TeamsDialog view={view} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'remind' && <ReminderDialog table={table} view={view} onCheck={keeper ? () => setModal({ type: 'check' }) : null} date={modal.date} onClose={() => setModal(null)} onCreated={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'newForm' && <FormDialog table={table} onClose={() => setModal(null)} onSaved={async (id) => { await reload(); go(db, table.name, id) }} />}
-      {modal?.type === 'editForm' && <FormDialog table={table} view={view} onClose={() => setModal(null)} onSaved={reload} />}
-      {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} />}
+      {modal?.type === 'editForm' && <FormDialog table={table} view={view} onClose={() => setModal(null)} onSaved={async () => { await reload(); /* 停在「已送出」會看不到剛改的問題。 */ setFormed((n) => n + 1); say('表單改好了，現在就是同事看到的樣子', false) }} />}
+      {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} onInvite={onInvite && (() => { setModal(null); onInvite() })} />}
       {modal?.type === 'newView' && (
         <SaveViewDialog shared={shared} onClose={() => setModal(null)}
           onSubmit={async (name, mine) => { const v = await api.createView(table.name, layout ? view!.kind : 'grid', name, { ...config, ...arrangement, remind: undefined }, mine); await reload(); go(db, table.name, v.id) }} />
