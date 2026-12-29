@@ -2415,10 +2415,11 @@ test('手機上建看板：建議看得到「看板」，先照進度分，名�
   try {
     page.setDefaultTimeout(5000)
     await page.getByText('裝修工作', { exact: true }).first().click()
-    const chip = page.getByRole('button', { name: '看板：拖卡片改「進度」' })
+    const chip = page.getByRole('button', { name: '排成「進度」看板' })
     await chip.waitFor()
-    // 「看板」兩個字不能被切在畫面外面。
-    expect((await chip.boundingBox())!.x).toBeLessThan(page.viewportSize()!.width - 80)
+    // 整顆都要在畫面裡，不能只看到一半。
+    const box = (await chip.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
     await page.getByText('＋ 圖表、報告、日曆、更多').click()
     await page.locator('.layouts').getByText('看板', { exact: true }).click()
     expect(await page.getByLabel('照什麼分欄').inputValue()).toBe('進度')
