@@ -56,6 +56,8 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
     }
   }
   const rules = q.plan ? null : await readQuestion(db, cat, tables, question, q.clock)
+  // 換單位、和連過來的合計比這兩種算法，規則只有整句都看懂才會用；模型說沒看懂時改用規則的。
+  if (by === 'ai' && found?.unsure.length && rules && !rules.unsure.length && !rules.which && (rules.calc?.unit || rules.calc?.against) && found.table === rules.table) found = rules
   found ??= rules!
   const { table: name, unsure, aside = [], which, ...plan } = found
   if (which) return { ...emptyPlan(), table: null, unsure, aside, which, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe: [] }
@@ -65,7 +67,12 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   if (!table || (!plan.filters.length && !plan.versus && unsure.length)) {
     return { ...emptyPlan(), table: table?.name ?? null, unsure, aside, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe }
   }
-  if (by === 'ai') await settle(db, cat, table, found, viewer)
+  if (by === 'ai' && found !== rules) {
+    await settle(db, cat, table, found, viewer)
+    // 已經換算好的單位，模型有時還是說沒看懂。
+    if (plan.calc?.unit) unsure.splice(0, unsure.length, ...unsure.filter((u) => u.replace(/[幾多少個換算成為是\s]/g, '') !== plan.calc!.unit))
+    if (!plan.filters.length && !plan.versus && unsure.length) return { ...emptyPlan(), table: table.name, unsure, aside, by, rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe }
+  }
   const run = (p: AskPlan) => runPlan(db, cat, table, p, Math.min(q.limit ?? SHOWN, 500), viewer)
   let result = await run(plan)
   // 「幾天沒確認」只有一筆時才算得出一個數字，不然就列出是哪幾筆。
@@ -102,14 +109,20 @@ const shape = (a: Pick<Answer, 'table' | 'total' | 'rows' | 'value' | 'groups' |
 
 /** 模型看不到資料，名稱的寫法可能和表格裡的不同（vm110 與 VM-110、製造業與製造）。換成表格裡有的寫法；怎麼換都找不到時要說出來。 */
 async function settle(db: Db, cat: Catalog, table: Table, found: Understanding, viewer: Viewer) {
-  const rowsFor = (f: AskFilter) => {
+  const rowsFor = (f: AskFilter, table: Table) => {
     // 連結欄位要看對方有沒有這個名稱：「PJ-110 有幾張單」是 0 張，不是沒有 PJ-110。
     const field = f.link === undefined ? cat.field(table, f.field) : undefined
     const target = field?.kind === 'link' && !field.lookup ? cat.table(field.linkTable!) : undefined
     return runPlan(db, cat, target?.labelField ? target : table, { ...emptyPlan(), filters: [target?.labelField ? { ...f, field: target.labelField } : f] }, 20, viewer)
   }
   const spellings = (v: string) => [...new Set([v, v.toUpperCase(), v.toUpperCase().replace(/([A-Z])[\s-]*(\d)/g, '$1-$2'), v.replace(/([\u4e00-\u9fff])(?=[a-z0-9])/gi, '$1 '), v.replace(/\s+/g, ''), v.replace(/(?:公司|客戶|業|類|區|部|級|的)$/, '')])].filter(Boolean)
-  const fix = async (f: AskFilter): Promise<AskFilter | null> => {
+  const fix = async (f: AskFilter, table: Table): Promise<AskFilter | null> => {
+    // 「買過 pr330 的客戶」：連過來的資料要符合的條件，名稱一樣要換成表格裡的寫法。
+    if (f.from !== undefined && f.where) {
+      const where = []
+      for (const w of f.where) { const x = await fix(w, cat.table(f.field)); if (x) where.push(x) }
+      return { ...f, where }
+    }
     const owner = f.link === undefined ? table : cat.table(cat.field(table, f.link).linkTable!)
     const compared = f.from === undefined && f.to === undefined && !f.than ? cat.field(owner, f.field) : undefined
     if (compared && f.value && comparesTo(compared, f.op, f.value)) {
@@ -126,11 +139,11 @@ async function settle(db: Db, cat: Catalog, table: Table, found: Understanding, 
     for (const part of f.op === 'oneOf' ? f.value!.split('、').map((p) => p.trim()).filter(Boolean) : [f.value!]) {
       let name: string | undefined
       for (const value of spellings(part)) {
-        if ((await rowsFor({ ...f, op: f.op === 'contains' ? 'contains' : 'is', value })).total) { name = value; break }
+        if ((await rowsFor({ ...f, op: f.op === 'contains' ? 'contains' : 'is', value }, table)).total) { name = value; break }
       }
       // 只寫了名稱的一部分時，符合的只有一個名稱才換。
       if (name === undefined && f.op !== 'contains' && f.link === undefined) {
-        const { total, rows } = await rowsFor({ ...f, op: 'contains', value: part })
+        const { total, rows } = await rowsFor({ ...f, op: 'contains', value: part }, table)
         const all = new Set(rows.map((r) => r.labels[f.field] ?? r.values[f.field] ?? Object.values(r.values).find((v) => typeof v === 'string' && v.includes(part))))
         const [only] = all
         if (total <= rows.length && all.size === 1 && typeof only === 'string') name = only
@@ -138,12 +151,15 @@ async function settle(db: Db, cat: Catalog, table: Table, found: Understanding, 
       if (name === undefined && !found.unsure.includes(part)) found.unsure.push(part)
       names.push(name ?? part)
     }
+    // 備註這類文字裡沒有人寫過的詞，不是查不到，而是沒有記錄；拿掉後只說沒看懂，才不會列出 0 筆。
+    const field = cat.field(owner, f.field)
+    if (f.op === 'contains' && (field.kind === 'longtext' || (field.kind === 'text' && f.field !== owner.labelField && !/人$|員$|業務|窗口|負責/.test(f.field))) && found.unsure.includes(names[0]!)) return null
     return { ...f, value: names.join('、') }
   }
   // 直接改 found 裡的條件，呼叫的人手上是同一份。
   for (const filters of [found.filters, ...(found.versus?.sides.map((s) => s.filters) ?? [])]) {
     const fixed: AskFilter[] = []
-    for (const f of filters) { const x = await fix(f); if (x) fixed.push(x) }
+    for (const f of filters) { const x = await fix(f, table); if (x) fixed.push(x) }
     filters.splice(0, filters.length, ...fixed)
   }
 }
@@ -183,18 +199,25 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 - 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies，有打折就一起乘進去（10 台打 95 折是 9.5）；平均一個多少錢用 per。一個數字占另一個數字的百分之幾（例如預算用了幾趴）用 per 加上 "unit": "%"：field 是實際支出、per 是預算、op 是 sum。平均每個月（週、季、年）多少用 each，op 是 sum 或 count（例如平均一個月花多少），不要用 avg。
 - 每一筆相減再加總用 minus（例如總共折讓多少：售價乘數量減金額；哪個部門超出預算最多：實際支出減預算，by 是部門，加上 top 與大於 0 的 having）。
 - 自己的數字和連過來的合計相減或相除時用 against（例如某型號的庫存扣掉已下單的量剩多少：table 是產品，op 是 sum，field 是庫存，against 的 field 是訂單、from 是產品、sum 是數量、where 是狀態已下單、as 是 left；問已下單比庫存多幾台用 over，是庫存的幾倍用 times，庫存是已下單的幾倍用 cover；問每個型號時 by 寫型號）。
-- 要看的單位和欄位不同時（欄位是「重量（公斤）」、問幾公克、幾磅、幾公分）用 unit 寫要換成的單位，op 是 sum（問某一筆）或 avg 等，不要用 copies 換算。
+- 要看的單位和欄位不同時（欄位是「重量（公斤）」、問幾公克、幾磅、幾公分）用 unit 寫要換成的單位，op 是 sum（問某一筆）或 avg 等，不要用 copies 換算，也不要再把單位放進 unsure。只有欄位的單位換不過去時（例如公斤換成美金）才放進 unsure。
 - 同時問兩個數字欄位各多少時（例如每個部門的預算和實際支出），field 寫一個，also 寫另一個。
 - 分組後只要合計或次數超過多少的那幾組用 having，要和 by 一起寫（例如訂單合計超過 100 萬的客戶、借過三次以上的設備）。
 - 佔百分之幾用 share：全部的範圍寫在 filters，占的那一部分的條件寫在 share，op 用 count 或 sum。
 - 依兩個日期相差的天數排列時，sort 的 field 寫較早的日期，to 寫較晚的；依兩個數字相乘的結果排列時寫 times。並列的會自動一起列出。
-- 只能照欄位的單位回答；問的是別的單位時（例如欄位是公斤、問的是公克），把那個單位放進 unsure。
 - 兩個日期相差幾天時 field 寫較早的日期欄位，to 寫較晚的；到今天過了幾天用 days: "since"，離今天還有幾天用 "until"，op 用 max。
 - 拿兩邊互相比較用 compare，兩邊各自的條件寫在 sides，共同的條件寫在 filters，要比的數字寫在 calc（通常是 sum 或 count）；差多少會自動算，不要用 spread。
 其他：
 - 問題裡有要求找不到對應的欄位時，把那段原文放進 unsure，不要猜，也不要忽略。招呼、前因後果不是要求，不必放。
 - 問的事和這些表格完全無關時，table 是 null，並把問的事放進 unsure。
-- 不要回答問題本身。`
+- 只有問題明白說到寫在備註裡、或表格有名稱相符的文字欄位時，才用 contains 去找內容；沒有欄位記錄的事（例如會講日文、付款慢）放進 unsure，不要當成名稱或備註的條件。
+- 不要回答問題本身。
+例子（表格與欄位要換成下面真的有的；假設訂單連到產品與客戶）：
+- 買過印表機但沒買過螢幕的客戶：{"table": "客戶", "filters": [{"field": "訂單", "from": "客戶", "op": "isTrue", "where": [{"field": "類別", "link": "產品", "op": "is", "value": "印表機"}]}, {"field": "訂單", "from": "客戶", "op": "isFalse", "where": [{"field": "類別", "link": "產品", "op": "is", "value": "螢幕"}]}]}。兩樣都買過就兩個都是 isTrue。field 一定是表格名稱，from 是那張表的連結欄位。
+- 某型號的庫存夠不夠出已下單的、出完還剩多少：{"table": "產品", "filters": [{"field": "型號", "op": "is", "value": "AB-100"}], "calc": {"op": "sum", "field": "庫存", "against": {"field": "訂單", "from": "產品", "sum": "數量", "where": [{"field": "狀態", "op": "is", "value": "已下單"}], "as": "left"}}}。已下單的是庫存的幾倍，只把 as 換成 times。
+- 某型號是幾公克：{"table": "產品", "filters": [{"field": "型號", "op": "is", "value": "AB-100"}], "calc": {"op": "sum", "field": "重量（公斤）", "unit": "公克"}}
+- AB-100 和 AB-200 哪台比較輕：{"table": "產品", "calc": {"op": "sum", "field": "重量（公斤）"}, "compare": {"sides": [{"label": "AB-100", "filters": [{"field": "型號", "op": "is", "value": "AB-100"}]}, {"label": "AB-200", "filters": [{"field": "型號", "op": "is", "value": "AB-200"}]}], "desc": false}}
+- 已出貨的單，每個類別各賣幾台：{"table": "訂單", "filters": [{"field": "狀態", "op": "is", "value": "已出貨"}], "calc": {"op": "sum", "field": "數量", "by": {"field": "類別", "link": "產品"}}}
+- 早該出貨卻還沒出的單：{"table": "訂單", "filters": [{"field": "預計出貨日", "op": "past"}, {"field": "狀態", "op": "is", "value": "已下單"}]}`
 
 /** 回覆前面可能有思考的過程，裡面也可能有大括號；取最後一個看得懂、有 table 的物件。 */
 export function readReply(content: string): Raw | null {
@@ -269,12 +292,19 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
   const ownerOf = (link: unknown) => (typeof link === 'string' && link ? tables.find((t) => t.name === table.fields.find((x) => x.name === link && x.kind === 'link')?.linkTable) : table)
   const numberIn = (v: unknown) => { const x = v as Raw | null | undefined; const f = x && ownerOf(x.link)?.fields.find((y) => y.name === x.field && y.kind === 'number' && !y.primaryKey); return f && { field: f.name, ...(ownerOf(x.link) !== table && { link: String(x.link) }) } }
   const readFilters = (v: unknown): AskFilter[] => list(v).flatMap((f): AskFilter[] => {
-    // 有沒有別張表的資料連過來。
+    // 有沒有別張表的資料連過來。模型常把表格與連結欄位寫反，或只寫其中一個；只有一種可能時照那樣讀。
+    if (f && (f.from || f.where || f.sum) && !tables.some((t) => t.name === f.field && t.fields.some((x) => x.name === f.from && x.kind === 'link' && x.linkTable === table.name))) {
+      const said = [f.field, f.from], incoming = tables.flatMap((t) => t.fields.filter((x) => x.kind === 'link' && !x.lookup && x.linkTable === table.name).map((x) => ({ t, x })))
+      const only = incoming.filter(({ t, x }) => said.some((n) => n === t.name) && said.every((n) => !n || n === t.name || n === x.name || n === table.name))
+      if (only.length === 1) f = { ...f, field: only[0]!.t.name, from: only[0]!.x.name }
+    }
     if (typeof f?.from === 'string' && f.from) {
       const source = tables.find((t) => t.name === f.field && t.fields.some((x) => x.name === f.from && x.kind === 'link' && x.linkTable === table.name))
       const said = list(f.where), where = source ? said.flatMap((w) => {
-        const via = w?.link ? source.fields.find((x) => x.name === w.link && x.kind === 'link' && !x.lookup) : undefined
-        const owner = w?.link ? tables.find((t) => via && t.name === via.linkTable) : source
+        // 寫的是連結對象的欄位（例如類別）卻沒寫 link 時，只有一個地方有就是那裡。
+        const reach = !w?.link && !source.fields.some((x) => x.name === w?.field) ? source.fields.filter((x) => x.kind === 'link' && !x.lookup && tables.find((t) => t.name === x.linkTable)?.fields.some((y) => y.name === w?.field && !y.primaryKey)) : []
+        const via = w?.link ? source.fields.find((x) => x.name === w.link && x.kind === 'link' && !x.lookup) : reach.length === 1 ? reach[0] : undefined
+        const owner = w?.link || via ? tables.find((t) => via && t.name === via.linkTable) : source
         const field = owner?.fields.find((x) => x.name === w?.field), op = field && opsFor(field).find((o) => o === w.op)
         const value = typeof w?.value === 'string' || typeof w?.value === 'number' ? String(w.value) : ''
         return field && op && (!opNeedsValue(op) || fits(field, op, value)) ? [{ field: field.name, op, ...(opNeedsValue(op) && { value }), ...(via && { link: via.name }) }] : []
@@ -284,7 +314,7 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
       const added = f.sum ? source?.fields.find((x) => x.name === f.sum && x.kind === 'number' && !x.primaryKey && !x.lookup && !x.rollup) : undefined
       if (source && table.primaryKey && op && where.length === said.length && (!f.sum || added) && (f.than ? than : /^-?\d{1,15}(\.\d{1,6})?$/.test(String(f.value))))
         return [{ field: source.name, op, from: f.from, ...(where.length && { where }), ...(added && { sum: added.name }), ...(than ? { than } : { value: String(f.value) }) }]
-      unsure.push(String(f.field)); return []
+      unsure.push(source?.name ?? String(f.field ?? f.from)); return []
     }
     if (f?.than && (f.op === 'is' || f.op === 'isNot') && !(f.than as Raw).times && !(f.than as Raw).rate) {
       const { field, link } = f.than as Raw

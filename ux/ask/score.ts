@@ -1,7 +1,7 @@
 // 用題庫替「問問看」評分：node ux/ask/score.ts [檔名的一部分] [--all]
 // 五種結果：答對；反問要查哪張表；結果對但多提醒（另外說了某句沒看懂，不算進達標的答對）；老實（結果不對，但說出哪裡沒用到，或沒有給答案）；自信地答錯（最嚴重，目標是 0）。
 import type { Answer } from '../../shared/types.ts'
-import { batches, openBank, questions, type Question } from './bank.ts'
+import { batches, openBank, questions, unseen, type Question } from './bank.ts'
 
 export type Verdict = 'right' | 'noted' | 'asked' | 'honest' | 'wrong'
 type Sql = (text: string) => Promise<any[][]>
@@ -63,7 +63,7 @@ if (process.argv[1]?.endsWith('score.ts')) {
   const [part = ''] = process.argv.slice(2).filter((x) => !x.startsWith('--'))
   const bank = await openBank(process.env.ASK_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_bank')
   const sum = { right: 0, noted: 0, asked: 0, honest: 0, wrong: 0 }
-  for (const file of batches().filter((f) => f.includes(part))) {
+  for (const file of [...batches(), ...(part.startsWith('fresh') ? unseen() : [])].filter((f) => f.includes(part))) {
     const count = { right: 0, noted: 0, asked: 0, honest: 0, wrong: 0 }
     for (const q of questions(file)) {
       // 出錯時使用者看到的是錯誤訊息，不是答案，所以算老實，但一定是沒答對。

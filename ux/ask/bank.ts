@@ -31,6 +31,8 @@ const NOTES: Record<string, { table?: string; fields: Record<string, string> }> 
   設備借用: { fields: { 設備: '也叫：公物', 已歸還: '也叫：回庫' } },
 }
 export const batches = () => readdirSync(new URL('.', import.meta.url)).filter((f) => /^round.*\.json$/.test(f)).sort()
+/** 還沒有人看過的題目：fresh 開頭的不放進測試，也不照它修改規則或提示，只用來量準不準。量完、要拿來改進時再改名成 round。 */
+export const unseen = () => readdirSync(new URL('.', import.meta.url)).filter((f) => /^fresh.*\.json$/.test(f)).sort()
 export const questions = (file: string) => read<Question[]>(file)
 
 /** 建立全新的資料庫內容；URL 指到的資料庫會被清空。 */
