@@ -16,7 +16,7 @@ interface Guide {
   open?: { action: HelpAction; label: string }
 }
 
-const guide = (at: string) => `[data-guide=${at}]`
+const guide = (at: string) => `[data-guide~=${at}]`
 
 /** 只列出這個人在這張表真的做得到的事；做不到的說明要找誰。 */
 function guides({ database, table, canCreate, admin, cards, phone }: { database: Database; table?: Table; canCreate: boolean; admin: boolean; /** 手機上一筆一張卡片。 */ cards: boolean; /** 手機大小的畫面，左邊沒有清單；改看表格時也一樣。 */ phone: boolean }) {
@@ -25,6 +25,7 @@ function guides({ database, table, canCreate, admin, cards, phone }: { database:
   const side = phone ? '按左上角的「☰ 所有表格」，再按' : '按左邊的'
   const list = phone ? '「☰ 所有表格」裡' : '左邊'
   // 手機上不常用的按鈕也收著。
+  const boxed = phone ? '（收在「排序、分組、隱藏…」裡）' : '（在寫著「下載、列印」的那顆按鈕裡）'
   const tucked = phone ? '（收在「排序、分組、隱藏…」裡）' : ''
   const editable = !!table && (table.can.insert || table.can.update)
   // 例子用這張表真的有的內容，照著打就有結果。
@@ -50,10 +51,10 @@ function guides({ database, table, canCreate, admin, cards, phone }: { database:
     editable && { title: '放照片', steps: [table.can.alter && '還沒有放照片的欄位時，按「＋ 新增欄位」，類型選「圖片」。', cards ? '點一下那張卡片，按「拍照或選圖片」，再按「儲存」。' : phone ? '點那一格的 ▾，拍照或選圖片。' : '點那一格的 ▾ 選檔案；也可以把圖片直接拖到格子上，或複製圖片後選格子按 Ctrl+V。', '點一下小圖就會放大。匯入有照片的 Excel 檔（.xlsx），照片會跟著放進同一筆。'].filter((s) => s !== false) },
     editable && { title: '附上規格書、合約這些檔案', steps: [table.can.alter && '還沒有放檔案的欄位時，按「＋ 新增欄位」，類型選「附件」。', cards ? '點一下那張卡片，按「選檔案」，再按「儲存」。' : '點那一格的 ▾ 選檔案，或把檔案直接拖到格子上；一格可以放好幾個，一個最多 20 MB。', '點檔名就會下載。在搜尋的地方打檔名，也找得到是哪一筆。'].filter((s) => s !== false) },
     shared && { title: '用照片找東西', point: guide('views'), steps: ['先新增一個「圖片」欄位，把照片放進去；放網址也可以。', '按「＋ 圖表、報告、日曆、更多」，選「圖庫」，每一筆就會變成一張有照片的卡片。'] },
-    shared && !cards && { title: '讓過期或重要的一眼看到', point: guide('mark'), steps: ['按「上色」，挑一個欄位和條件，例如截止日「已經過了」。', '挑顏色，再選只標那一格或標一整列。內容改了，顏色會自己跟著變。'] },
+    shared && !cards && { title: '讓過期或重要的一眼看到', point: guide('mark'), steps: ['按「上色」（在寫著「下載、列印」的那顆按鈕裡），挑一個欄位和條件，例如截止日「已經過了」。', '挑顏色，再選只標那一格或標一整列。內容改了，顏色會自己跟著變。'] },
     shared && !cards && { title: '數字顯示成金額或百分比', steps: ['在表格上按欄位的名稱：數字選「顯示成金額、百分比…」，單選選「標籤的顏色」，日期選「日期的寫法」，可以加上星期或改成民國年。', '只有顯示的樣子改變，資料本身不變，仍然可以加總。'] },
-    { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', `按「下載 Excel 檔」${tucked}，篩選過的會寫成「下載這幾筆」。下載的就是畫面上看到的內容。`] },
-    { title: '印在紙上', point: guide('print'), steps: [`用篩選留下要印的人，再用「隱藏欄位」${tucked}拿掉不該印出來的內容，例如手機。`, `按${cards ? '同一個地方的' : ''}「列印」，只會印出表格，不會印出按鈕。`] },
+    { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', `按「下載 Excel 檔」${boxed}，篩選過的會寫成「下載這幾筆」。下載的就是畫面上看到的內容。`] },
+    { title: '印在紙上', point: guide('print'), steps: [`用篩選留下要印的人，再用「隱藏欄位」${tucked}拿掉不該印出來的內容，例如手機。`, `按${cards ? '同一個地方的' : ''}「列印」${cards ? '' : boxed}，只會印出表格，不會印出按鈕。`] },
     { title: '字太小、畫面太亮', steps: [`${side}最下面的「顯示方式」，選字的大小、深色、寬鬆或緊湊，以及主題色，一按就看到結果。`, '只改你自己看到的畫面，換一台電腦或手機登入也一樣。'] },
     { title: '傳一筆給同事', steps: [cards ? '點一下那張卡片打開它。' : editable ? '按那一列最左邊的「打開」。' : '點一下那一列打開它。', '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
     !!table?.primaryKey && { title: '在一筆資料上和同事討論', steps: [cards ? '點一下那張卡片打開它。' : editable ? '按那一列最左邊的「打開」。' : '點一下那一列打開它。', '拉到下面的「留言」，寫下要說的。輸入 @ 再挑一位同事，他打開 tabloom 就會看到提醒。', '只挑得到看得到這一筆的同事。他有看不到的欄位時會先告訴你，確認沒有寫到才送得出去。'] },
@@ -87,7 +88,7 @@ function guides({ database, table, canCreate, admin, cards, phone }: { database:
     shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「更多 ⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', `到期時${list}的「提醒」會請他再看一遍，沒問題就按「內容都對」。`, '來查的人在表格名稱旁看得到哪一天確認過。'] },
     !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [cards ? '點一下那張卡片打開它。' : '按那一列最左邊的「打開」。', `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`, `好幾筆一起排：先照「快到期時提醒我」設定好，再到${list}的「提醒」打開它，勾選後按「…排下一次」。`] },
     shared && !!table?.primaryKey && { title: '狀態改了，自動通知或接著下一步', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「更多 ⋯」，選「自動通知、自動新增」。', '選什麼情況，例如「狀態」是「完成」。', `勾選要通知誰，或要在哪張表新增一筆，每一欄填什麼會先幫你猜好。${database.owner ? '也可以通知其他系統。' : ''}`, `被通知的人在${list}的「提醒」看得到，按了就打開那一筆。`] },
-    shared && { title: '快到期時提醒我', point: guide('remind'), steps: [`按「提醒」${tucked}，挑選日期欄位和幾天前要提醒。`, `之後打開 tabloom，${phone ? list : '左上角'}就會寫著有幾筆快到期。`, database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
+    shared && { title: '快到期時提醒我', point: guide('remind'), steps: [`按「提醒」${boxed}，挑選日期欄位和幾天前要提醒。`, `之後打開 tabloom，${phone ? list : '左上角'}就會寫著有幾筆快到期。`, database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
     shared && database.owner && { title: '固定把報告送給同事', point: guide('views'), steps: ['打開一份報告，按上面的「定時送到 Teams 或 email」。還沒有報告的話，按「＋ 圖表、報告、日曆、更多」，選「報告」。', '選每週或每月、哪一天、幾點，再選 Teams 頻道或要寄給誰。下面看得到會送出什麼，只有摘要和連結。', '「要處理的」裡的每週整理也能這樣送：按「定時送出」。'] },
   ]
   const manage: (Guide | false)[] = [

@@ -112,7 +112,7 @@ export const account = {
     request<{ me: Me | null }>('POST', '/invite/accept', { token, password }).then((r) => r.me),
 
   users: () => request<User[]>('GET', '/users'),
-  invite: (email: string, admin: boolean) => request<{ token: string }>('POST', '/users/invite', { email, admin }).then((r) => r.token),
+  invite: (email: string, admin: boolean) => request<{ token: string; existing: boolean }>('POST', '/users/invite', { email, admin }),
   setActive: (id: string, active: boolean) => request('PATCH', path('users', id), { active }),
 
   usage: () => request<UsageReport>('GET', '/usage'),

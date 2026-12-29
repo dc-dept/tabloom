@@ -45,12 +45,17 @@ export function ReportLines({ reports, onOpen }: { reports: Report[]; onOpen: (r
   )
 }
 
+const half = new Map<string, string>()
+
 /** 打開一筆時：說這筆有錯，或看別人說了什麼。 */
 export function RowReports({ table, row, canEdit }: { table: Table; row: string; canEdit: boolean }) {
   const api = useApi()
   const here = useReports().filter((r) => r.table === table.name && r.row === row)
-  const [writing, setWriting] = useState(false)
-  const [note, setNote] = useState('')
+  // 寫到一半關掉，再打開這一筆時還在。
+  const key = `${table.name}/${row}`
+  const [writing, setWriting] = useState(!!half.get(key))
+  const [note, writeNote] = useState(half.get(key) ?? '')
+  const setNote = (text: string) => { if (text.trim()) half.set(key, text); else half.delete(key); writeNote(text) }
   const send = useAction(async () => { await api.report(table.name, row, note.trim()); setNote(''); setWriting(false) }, () => {})
   const settle = useAction(async (id: string) => { await api.settleReport(id) }, () => {})
   if (canEdit && !here.some((r) => r.keep && !r.done || r.mine)) return null
@@ -61,7 +66,7 @@ export function RowReports({ table, row, canEdit }: { table: Table; row: string;
       {!canEdit && (writing ? (
         <div className="report-form">
           <label>哪裡不對？<textarea rows={2} maxLength={1000} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：保管人已經換成別人了" /></label>
-          <div className="actions" ref={(e) => { e?.scrollIntoView({ block: 'nearest' }) }}><button type="button" onClick={() => setWriting(false)}>取消</button><button type="button" className="primary" disabled={send.busy || !note.trim()} onClick={send.run}>告訴維護的人</button></div>
+          <div className="actions" ref={(e) => { e?.scrollIntoView({ block: 'nearest' }) }}><button type="button" onClick={() => { setNote(''); setWriting(false) }}>取消</button><button type="button" className="primary" disabled={send.busy || !note.trim()} onClick={send.run}>告訴維護的人</button></div>
         </div>
       ) : <button type="button" onClick={() => setWriting(true)}>這筆有錯</button>)}
       {(send.error || settle.error) && <p className="error" role="alert">{send.error || settle.error}</p>}

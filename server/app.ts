@@ -306,11 +306,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 回覆之前就記下來，改完馬上問的人才會知道。欄位改了也算，不然十秒後會把自己加的欄位說成別人改的。
   app.addHook('onSend', async (req, reply) => {
     const { db, table } = (req.params ?? {}) as Partial<TableParams>
-    if (db && table && reply.statusCode === 200 && (/\/(rows|changes|paste|import|merge|fields|formulas|cells|links|connect|disconnect|notes|rules|split|undo|spread|unspread)$/.test(req.routeOptions.url ?? '') || /^(PATCH|DELETE)$/.test(req.method))) { fresh.touch(db); registrar.opened(db, null, req.routeOptions.url ?? '', true) }
-    // 誰看得到什麼可能變了，同事在哪一格也要跟著重新判斷。
-    if (db && req.method !== 'GET' && reply.statusCode === 200 && SIGHT.test(req.routeOptions.url ?? '')) fresh.forget(db)
+    const url = req.routeOptions.url ?? '', done = reply.statusCode === 200
+    if (db && done) {
+      const made = req.method === 'POST' && /\/:db\/(tables|import)$/.test(url)
+      const content = /\/(rows|changes|paste|import|merge|cells)$/.test(url) && !made
+      if (made || table && (content || /\/(fields|formulas|links|connect|disconnect|notes|rules|split|undo|spread|unspread)$/.test(url) || /^(PATCH|DELETE)$/.test(req.method))) { fresh.touch(db, !content); if (table) registrar.opened(db, null, url, true) }
+      // 誰看得到什麼可能變了，同事在哪一格也要跟著重新判斷。
+      if (req.method !== 'GET' && SIGHT.test(url)) fresh.forget(db)
+    }
     // 群組換了人，用到這個群組的每個資料庫都算。
-    if (!db && req.method !== 'GET' && req.routeOptions.url?.startsWith('/api/groups')) fresh.forget()
+    if (!db && req.method !== 'GET' && url.startsWith('/api/groups')) fresh.forget()
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>
@@ -476,7 +481,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Body: { email: string; admin: boolean } }>('/api/users/invite',
     { preHandler: adminOnly, schema: { body: object({ email: name, admin: { type: 'boolean' } }, ['email', 'admin']) } },
-    async (req) => ({ token: await auth.invite(req.body.email, req.body.admin) }))
+    async (req) => ({ existing: await auth.hasAccount(req.body.email), token: await auth.invite(req.body.email, req.body.admin) }))
 
   app.patch<{ Params: { id: string }; Body: { active: boolean } }>('/api/users/:id',
     { preHandler: adminOnly, schema: { params: object({ id }, ['id']), body: object({ active: { type: 'boolean' } }, ['active']) } },
@@ -2342,9 +2347,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req) => { const { cat, asks, table } = await keeperOf(req); await asks.start(cat, table, req.body.field, req.body.message.trim(), req.me!.id); return {} })
   app.get<{ Params: TableParams; Querystring: { field?: string } }>('/api/databases/:db/tables/:table/ask', { schema: { querystring: object({ field: name }) } }, async (req) => {
     const { cat, asks, table } = await keeperOf(req)
-    if (req.query.field !== undefined) return asks.progress(cat, table, { id: null, field: req.query.field }, await cat.meta.people())
+    // 管理者替誰藏了這張表，他就打不開連結。
+    const blind = async () => (await cat.meta.limits(table.name)).flatMap((l) => (l.limit.hidden ? [l.email.toLowerCase()] : []))
+    if (req.query.field !== undefined) return asks.progress(cat, table, { id: null, field: req.query.field }, await cat.meta.people(), await blind())
     if (!table.ask) throw new UserError('這次確認已經結束了。', 404)
-    return asks.progress(cat, table, table.ask, await cat.meta.people())
+    return asks.progress(cat, table, table.ask, await cat.meta.people(), await blind())
   })
   app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table/ask', async (req) => { const { asks, table } = await keeperOf(req); await asks.stop(table.name); return {} })
   app.post<{ Params: TableParams; Body: { row: string; ok: boolean; note: string; changes?: Proposal[] } }>('/api/databases/:db/tables/:table/ask/answers',

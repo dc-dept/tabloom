@@ -97,7 +97,7 @@ export class Asks {
   }
 
   /** ask 還沒開始時沒有編號，用來先看會請到誰。 */
-  async progress(cat: Catalog, table: Table, ask: { id: string | null; field: string }, members: string[]): Promise<AskProgress> {
+  async progress(cat: Catalog, table: Table, ask: { id: string | null; field: string }, members: string[], blind: string[] = []): Promise<AskProgress> {
     const rows = await this.#rows(cat, table, ask.field)
     const answers = new Map((ask.id === null ? [] : await this.#answers(ask.id)).map((a) => [a.row, a]))
     const wrong = rows.filter((r) => answers.get(r.id)?.ok === false).map((r) => r.id)
@@ -106,7 +106,7 @@ export class Asks {
     const people = new Map<string, { email: string; label: string; member: boolean; left: number }>()
     for (const r of rows) {
       if (!r.email) continue
-      const p = people.get(r.email) ?? { email: r.email, label: r.label || r.email, member: known.has(r.email), left: 0 }
+      const p = people.get(r.email) ?? { email: r.email, label: r.label || r.email, member: known.has(r.email), ...(blind.includes(r.email) && { blind: true as const }), left: 0 }
       if (!answers.has(r.id)) p.left++
       people.set(r.email, p)
     }

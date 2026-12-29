@@ -62,7 +62,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
 
 function Picture({ value, title, now }: { value: string; title: string; /** 列印時馬上讀，不等捲到。 */ now: boolean }) {
   return (
-    <span className="photo">
+    <span className="photo" data-none={!value || undefined}>
       {isPictureValue(value) ? <Photo value={value} now={now} /> : <span className="no-picture" data-none={!value || undefined}>{value ? [...title][0] : '還沒有照片'}</span>}
     </span>
   )

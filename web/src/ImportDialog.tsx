@@ -17,7 +17,7 @@ import { KIND_LABEL, KINDS } from './format.ts'
 import { MergeList } from './MergeList.tsx'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, FilePick } from './ui.tsx'
 
 /** 一般的檔案 10 MB 就有好幾萬筆；有圖片的 Excel 檔大得多。 */
 const MAX_MB = 10, MAX_PICTURES_MB = 100
@@ -195,10 +195,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
       <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
         {!file ? (
           <label>{open.busy ? '讀取中…' : '選擇 Excel 或 CSV 檔，最大 10 MB（有圖片的 Excel 檔可以到 100 MB）'}
-            <input type="file" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy}
-              // 修正後再選同一個檔案，也要重新讀取。
-              onClick={(e) => { e.currentTarget.value = '' }}
-              onChange={(e) => { const picked = e.target.files?.[0]; if (picked) open.run(picked) }} />
+            <FilePick accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy} onPick={(picked) => open.run(picked)} />
           </label>
         ) : (
           <>
@@ -329,7 +326,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
                 <strong>有 {checked.blanked.toLocaleString()} 格不符合欄位類型</strong>，匯入後會變成空白，例如：
                 <ul>{checked.samples.map((s, i) => <li key={i}>第 {s.row} 筆的「{s.field}」：{s.value}</li>)}</ul>
               </div>
-            ) : !checked.merge && !checked.existing && <div className="notice" role="status" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。按下面的「匯入 {checked.rows.toLocaleString()} 筆」才會真的放進去。</div>)}
+            ) : !checked.merge && !checked.existing && <div className="notice" role="status" ref={(e) => { e?.scrollIntoView({ block: 'center' }) }}>✓ 檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。按下面的「匯入 {checked.rows.toLocaleString()} 筆」才會真的放進去。</div>)}
           </>
         )}
         {error && <p key={error} className="error" role="alert" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>{error}</p>}

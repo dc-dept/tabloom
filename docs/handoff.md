@@ -60,7 +60,10 @@
 - 接著編的號碼（`web/src/serial.ts`、`server/serial.ts`）：畫面先猜下一號，每一種（例如部門）開頭都不同時分開編（`groupedOf`，`Change.number` 是一份清單），寫入時由伺服器排隊決定，被用掉就從最後一號接著編。
 - 帶出連結對象的內容（`lookup`）：只存在設定資料庫，查詢時由 `rows.ts` 的 `valueExpr` 現查對方，所以看不看得到由對方表格的權限決定。寫 SQL 時不要直接用 `r.欄位`，要用 `valueExpr`。同名的檢查在 `checkFree`，因為 PostgreSQL 不知道有這個欄位。
 - 統計連過來的資料（`rollup`，`schema.ts` 的 `saveRollup`）：也只存在設定資料庫，用 `valueExpr` 現查，只算得到讀的人看得到的資料。內容在別張表的欄位（帶出、統計）用 `isBorrowed` 辨認，兩種可以互相疊用：`valueExpr` 一層一層往下組子查詢（別名 `k`、`m` 輪流用），`server/chain.ts` 的 `checkNoLoop` 擋下繞圈與超過 8 層；別張表還在用的帶出、統計欄位不能刪（`checkNotShown`）。看不到中間那一層的人，上面的欄位整個不出現。
-
+- 工具列（`Toolbar.tsx`）：電腦上沒在用的上色、提醒、下載、列印收進一顆按鈕，名稱直接寫在按鈕上；正在用的上色與提醒、復原留在外面。教學用 `[data-guide~=…]` 找按鈕。選單分組用 `MenuGroup`，選檔案用 `FilePick`（`ui.tsx`）。
+- 表格有沒有改過（`fresh.ts`）：會帶出哪些表是記起來的，改了結構要用 `touch(db, true)` 一起丟掉，剛建立的表也要馬上讀到；不然十秒後才讀到，會把自己做的說成「有新的內容」。
+- 手機上名稱夠短的表格，標題放進最上面那一排（`TableView.tsx` 的 `nameWidth`、`data-short`）；名稱長的仍然自己一排。完成訊息的位置跟著避開分頁。
+- 新的樣式名稱先搜尋 `style.css` 有沒有人用，撞名不會讓測試失敗。
 - 連到多筆（kind 是 `links`，`schema.ts` 的 `addLinks`）：配對存在使用者資料庫裡標準的配對表格（兩個外鍵），名稱記在 `tabloom.fields`，`catalog.ts` 讀到後就不把它列成一般表格。編號與名稱在前後端之間用換行隔開，順序由 `sortIds` 固定，比對與復原才不會出錯。刪除時 `trash.ts` 會連配對一起保留。看不到的連結不會被別人的修改刪掉（`saveLinks`）。配對表格也有資料列權限，兩邊都看得到才看得到那一對（`limits.ts` 的 `limitPairing`），設定限制與新增欄位時都會更新。挑一筆改成挑好幾筆在 `linkToMany`，改回去在 `linkToOne`，還有挑了好幾個的就拒絕並列出來；都會換成新的欄位，原本那一欄的編號記在 `was`，之前刪除的資料與修改紀錄才接得回來。
 - 跨表畫面（檢視的 kind 是 `across`，設定在 `config.across`；`shared/across.ts`、`server/across.ts`，畫面是 `Across.tsx`、`AcrossFields.tsx`）：只存怎麼走、挑哪幾欄，內容每次用讀的人自己的連線現讀，所以中間哪一筆看不到，後面就接不上。一列只沿著一條路展開，其他會變成好幾筆的只能統計。合計與統計一律先 `distinct` 出是哪幾筆再算，不要改成直接在接好的列上加總，否則同一筆會重複算。讀檢視時 `seenAcross` 拿掉這個人看不到的部分，存的時候 `keepUnseenAcross` 把他看不到的放回去；伺服器遇到走不通的設定一律回同一句話，不說是哪一欄。條件、排序與分組的 `field` 是欄位的代號，不是名稱。`test/across.test.ts` 用隨機的設定和逐筆走過的答案比對。每張表十萬筆時，走到第七層並加總約 1 秒。
 - 拆成另一張表（`server/split.ts`、`SplitDialog.tsx`）：新表是一般的表格，原本的表改成外鍵，搬走的欄位用 `lookup` 帶回來並沿用原名，所以檢視都還能用。連結放在新表的名稱欄位上（`labelFieldOf`），不一定是使用者選的那一欄。`checkMovable` 先擋下會壞掉的：算式、規則、看板、別張表的帶出與統計、資料庫的限制條件，以及有人只看得到部分資料（否則新表會露出其他列）。新表的權限由 `sameAccess` 照抄原本的表，所以不必放 `Audience`。拆開後清掉瀏覽器裡的復原紀錄（`forgetFor`），只留「整次復原」一步：內容不一致的由 `Clashes.tsx` 逐一挑，會變的格子連同欄位設定與表單一起交給瀏覽器保管（`SplitBack`），`undoSplit` 收回新表並寫回來；新表加了別的內容就不收，超過兩萬格不提供。
