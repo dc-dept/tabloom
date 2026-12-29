@@ -321,18 +321,19 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   }, () => {})
 
   // 名單上少了誰：整份名單才看得出來，只貼幾筆時不問。
-  const [current, setCurrent] = useState<Row[] | null>(null)
+  const [current, setCurrent] = useState<Row[] | null>(null), changing = asGiven.some((p) => p.state === 'update')
   const [drop, setDrop] = useState(false)
   const [big, setBig] = useState(false)
   const removable = table.can.delete && table.restorable
   // 盤點、點名：名單只寫了是哪幾筆，沒有別的內容可以更新。
   const tallies = ready?.key.length === 1 && canTally(table, ready.key[0]!) && ready.rows.some((r) => r.exact && r.matches.length)
   const matched = ready ? ready.rows.filter((r) => r.exact && r.matches.length).length : 0
-  const bare = tallies && fields.length === 1 && matched * 2 >= picked.length && picked.length >= 3
+  // 還有別的內容（新的座位、數到幾個）就是要更新，不只是點名。
+  const bare = tallies && fields.length === 1 && !map.some((m, i) => m === null && cells.some((r) => r[i])) && matched * 2 >= picked.length && picked.length >= 3
   const whole = !!ready?.key.length && (bare || (check && tallies) || cells.length >= 5 && (removable || tallies))
   const [mode, setMode] = useState<'tally' | 'write' | null>(check ? 'tally' : null)
   useEffect(() => {
-    if (!whole || current) return
+    if (!(whole || changing) || current) return
     const abort = new AbortController()
     void (async () => {
       const rows: Row[] = []
@@ -344,10 +345,31 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
       }
     })().catch(() => { if (!abort.signal.aborted) setBig(true) })
     return () => abort.abort()
-  }, [api, table.name, whole, current])
+  }, [api, table.name, whole || changing, current])
   const listed = new Set(ready?.rows.flatMap((r, i) => [plans[i]!.target?.id, ...r.matches.map((m) => m.id)]))
   const absent = whole && removable && current ? current.filter((r) => !listed.has(r.id)) : []
   const gone = current && absent.length * 2 < current.length ? absent : []
+
+  // 每一筆本來都不同的欄位（座位、財產編號），寫進去會不會和別人一樣。
+  const alone = fields.map((f) => {
+    if (!current || !['text'].includes(f.kind) || f.name === table.labelField || ready?.key.includes(f.name)) return false
+    if (table.rules.some((r) => r.kind === 'unique' && r.fields.length === 1 && r.fields[0] === f.name)) return true
+    const own = current.map((r) => r.values[f.name]).filter(Boolean)
+    return own.length >= 5 && own.length >= current.length * 0.8 && new Set(own).size === own.length
+  })
+  const clashes = !current ? [] : plans.flatMap((p, i) => (p.state !== 'update' && p.state !== 'add' ? [] : fields.flatMap((f, c) => {
+    const value = picked[i]![c]!
+    if (!alone[c] || !value || !p.changes.includes(c)) return []
+    // 原本那個人也在這份清單上、會搬走，就不算撞到。
+    const holder = current.find((r) => r.id !== p.target?.id && r.values[f.name] === value && !plans.some((q) => q.state === 'update' && q.target?.id === r.id && q.changes.includes(c)))
+    const twin = plans.findIndex((q, j) => j < i && (q.state === 'update' || q.state === 'add') && picked[j]![c] === value)
+    const name = (q: Plan, j: number) => (q.target ? rowTitle(table, q.target) : picked[j]![Math.max(0, fields.findIndex((x) => x.name === table.labelField))]!)
+    return holder || twin >= 0 ? [{ at: i, field: f.name, value, who: name(p, i), by: holder ? rowTitle(table, holder) : name(plans[twin]!, twin), now: !!holder }] : []
+  })))
+  /** 大多是更新，只有一兩筆表裡沒有：多半是寫錯或別人的，先問。 */
+  const strangers = plans.flatMap((p, i) => (p.state === 'add' && choices[i] === undefined ? [i] : []))
+  const odd = ready?.key.length && strangers.length && strangers.length <= 5 && strangers.length * 5 <= plans.length ? strangers : []
+  const skipAll = (list: number[]) => setChoices({ ...choices, ...Object.fromEntries(list.map((i) => [i, 'skip' as const])) })
 
   const setCell = (row: number, column: number, value: string) => {
     setChoices(({ [row]: _, ...rest }) => rest)
@@ -482,6 +504,18 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         )}
         {(edited.length > 0 || over.length > 0) && <p className="hint">{over.length ? '其他原本填好的內容都不會動。' : '原本填好的內容都不會被換掉。'}{filling.length > 0 && `補上原本空白的：${filling.join('、')}。`}</p>}
         {ready && plans.length > 10 && same > 0 && same < plans.length && <label className="toggle"><input type="checkbox" checked={moving} onChange={(e) => setMoving(e.target.checked)} />只看有變動的（{(plans.length - same).toLocaleString()} 筆）</label>}
+        {clashes.length > 0 && (
+          <div className="notice warn inline" role="group" aria-label="和別人一樣">
+            <span>{clashes.slice(0, 5).map((x) => <span key={`${x.at} ${x.field}`}><strong>「{x.field}」的 {x.value} {x.now ? `現在是「${x.by}」` : `也要給「${x.by}」`}</strong>，「{x.who}」也要換成這個。<br /></span>)}{clashes.length > 5 && `還有 ${clashes.length - 5} 筆。`}</span>
+            <button onClick={() => skipAll(clashes.map((x) => x.at))}>{clashes.length === 1 ? `先不改「${clashes[0]!.who}」` : `這 ${clashes.length} 筆先不改`}</button>
+          </div>
+        )}
+        {odd.length > 0 && (
+          <div className="notice warn inline" role="group" aria-label="表裡沒有的">
+            <span>表裡沒有<strong>{odd.map((i) => `「${picked[i]![Math.max(0, fields.findIndex((f) => f.name === ready!.key[0]))]}」`).join('、')}</strong>，會新增 {odd.length} 筆。</span>
+            <button onClick={() => skipAll(odd)}>不要新增</button>
+          </div>
+        )}
         {alike.length > 1 && (
           <div className="notice warn inline" role="group" aria-label="一次決定">
             <span>有 <strong>{alike.length.toLocaleString()} 筆</strong>不確定是不是表裡原本的那一筆。可以在下面一筆一筆看，或一次決定：</span>
@@ -541,6 +575,8 @@ function PasteRow({ table, fields, keyed, cells, found, plan, chosen, accepts, o
           const old = target && show(f, target)
           const changes = plan.changes.includes(c)
           const wrong = found.bad.includes(c) && !accepts(c)
+          // 不寫入的那一筆，畫出來的要是它現在的內容。
+          if (state === 'skip' && found.matches.length === 1) return <td key={f.name} className="kept">{show(f, found.matches[0]!)}</td>
           if (target && !changes && !wrong) return <td key={f.name} className="kept">{old}</td>
           return (
             <td key={f.name} data-new={(changes && !wrong) || undefined} data-wrong={(wrong && !idle) || undefined}>

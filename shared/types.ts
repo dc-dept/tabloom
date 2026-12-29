@@ -101,7 +101,7 @@ export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
 /** 每一步用一個欄位或一個固定的數字，由前往後依序計算。 */
 export interface FormulaStep { op: FormulaOp; field?: string; number?: string }
-export interface Formula { first: string; steps: FormulaStep[] }
+export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean }
 export interface FormulaSample { row: Row; kind: 'number' | 'date'; result: string }
 
 /** 算到這裡是哪一種類型時，下一步可以做什麼。 */

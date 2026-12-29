@@ -663,7 +663,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: newField } },
     (req) => alter(req, (mine) => { own(req, mine); if (req.body.linkTable !== undefined) mine.table(req.body.linkTable) }, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
 
-  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name }, ['op']), 50), minItems: 1 } }, ['first', 'steps'])
+  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name }, ['op']), 50), minItems: 1 }, needAll: { type: 'boolean' } }, ['first', 'steps'])
   app.post<{ Params: TableParams; Body: Formula }>('/api/databases/:db/tables/:table/formulas/preview', { schema: { body: formula } }, async (req) => {
     const { target, cat } = await load(req)
     return previewFormula(target, cat, cat.table(req.params.table), req.body)

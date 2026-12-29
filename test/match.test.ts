@@ -67,6 +67,8 @@ test('欄位名稱不同也對得上，意思無關的不硬湊', () => {
   expect(matchFields(['業務項目', '承辦人', '分機號碼', '信箱', '衣服尺寸'], [['x'], ['y'], ['123'], ['a@example.com'], ['L']], { table: contacts, seen: none }))
     .toEqual(['負責事項', '窗口', '分機', 'Email', null])
   expect(sameName('日期', '提醒時間', contacts)).toBe(0)
+  expect(sameName('新分機', '分機', contacts)).toBeGreaterThan(2)
+  expect(sameName('新竹', '竹', contacts)).toBeLessThan(3)
   expect(sameName('客戶', '名稱', { name: '客戶', labelField: '名稱' })).toBeGreaterThan(2)
 })
 

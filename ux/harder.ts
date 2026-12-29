@@ -240,7 +240,7 @@ export const HARDER: Task[] = [
         const r = rows.find((x) => x['姓名'] === f[0]), m = seatMoves.find((x) => x[0] === f[0] && x !== seatClash)
         return !r || r['座位'] !== (m ? m[1] : f[2]) || (f[0] !== seatClash[0] && r['分機'] !== ((m && m[2]) || f[3])) || r['部門'] !== f[1]
       })
-      const { rowCount } = await db.query(`select from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey) where i.indisunique and i.indrelid = 'public."座位表"'::regclass and a.attname = '座位'`)
+      const { rowCount } = await db.query(`select from pg_indexes where schemaname = 'public' and tablename = '座位表' and indexdef ilike '%unique%' and indexdef like '%座位%(%座位%'`)
       return first(unless(rows.length === seatFolk.length, `座位表變成 ${rows.length} 筆`), unless(!wrong.length, `有 ${wrong.length} 個人不對，例如 ${wrong.slice(0, 3).map((f) => f[0]).join('、')}`), unless(rowCount, '沒有設定座位不能重複'),
         unless(!!s.answer?.includes(seatClash[0]!) && s.answer.includes(seatTaken[0]!), `先不能搬的是${seatClash[0]}，現在是${seatTaken[0]}坐`))
     },

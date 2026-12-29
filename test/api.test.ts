@@ -575,6 +575,9 @@ test('自動計算由 PostgreSQL 產生，欄位改名後仍然有效', async ()
     [formula('數量', { op: '*', field: '單價' }), 'number', ['0.3', '20', null]],
     [formula('數量', { op: '*', field: '單價' }, { op: '+', field: '運費' }), 'number', ['60.3', '20', null]],
     [formula('單價', { op: '+', field: '運費' }, { op: '*', field: '數量' }), 'number', ['180.3', '20', null]],
+    // 有一格空白就不算：還沒數到的不會變成少很多。
+    [{ ...formula('單價', { op: '+', field: '運費' }), needAll: true }, 'number', ['60.1', null, null]],
+    [{ ...formula('數量', { op: '-', field: '單價' }), needAll: true }, 'number', ['2.9', '-8', null]],
     [formula('單價', { op: '/', number: '3' }), 'number', ['0.033333', '3.333333', null]],
     [formula('單價', { op: '/', number: '0' }), 'number', [null, null, null]],
     [formula('數量', { op: '-', number: '-5' }), 'number', ['8', '7', null]],

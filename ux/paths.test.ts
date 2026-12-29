@@ -4890,3 +4890,62 @@ test('貼上訂單：品項對得上價目表就直接接起來，金額一按�
     await world.close()
   }
 })
+
+test('貼上新座位：直接更新、自動對到座位，先說那個位子現在是誰坐', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：搬座位')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('座位表', { exact: true }).click()
+    await page.locator('.sidebar').getByText('＋ 貼上資料').click()
+    await page.getByLabel('你貼的內容').fill(task.clipboard as string)
+    await page.getByText('「座位」的 B-05 現在是「方思妤」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-seat.png` })
+    await page.getByRole('button', { name: '先不改「余若華」' }).click()
+    await page.getByText('「座位」的 B-05 現在是').waitFor({ state: 'detached' })
+    // 沒有要搬的，列出來的是現在的座位。
+    await page.locator('.paste-table tr', { hasText: '余若華' }).getByText('A-10').waitFor()
+    await page.getByRole('button', { name: '修改 9 筆' }).click()
+    await page.getByText(/^修改了 9 筆|修改了 9 筆/).first().waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('貼上實盤數量：認得出是庫存表，沒有的品號先問，沒數到的不算成短少', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：實際數量貼回')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('＋ 貼上資料').click()
+    await page.getByLabel('你貼的內容').fill(task.clipboard as string)
+    await page.getByText('建議放進「零件庫存」').waitFor()
+    await page.getByRole('button', { name: '在表格新增「實盤數量」欄位' }).click()
+    await page.getByText('表裡沒有「P-1999」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-count.png` })
+    await page.getByRole('button', { name: '不要新增' }).click()
+    await page.getByRole('button', { name: '修改 24 筆' }).click()
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('名稱').fill('差異')
+    await dialog.getByText('＝ 實盤數量 － 帳上數量').waitFor()
+    expect(await dialog.getByLabel(/有一格空白就先不算/).isChecked()).toBe(true)
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '算出差多少（實盤數量 − 帳上數量）' }).click()
+    await page.getByText('已經加上「差異」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-diff.png` })
+    const { rows } = await world.pool.query(`select count("差異")::int as n, min("差異")::int as low from public."零件庫存"`)
+    expect(rows[0]).toEqual({ n: 24, low: -12 })
+    await page.getByRole('button', { name: '只看不一樣的，少最多的在前面' }).click()
+    await page.getByText('共 6 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gap.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

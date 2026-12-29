@@ -74,3 +74,12 @@ export function byTotal([first, ...rest]: Field[], totals: Arrangement['totals']
   const summed = rest.filter((f) => totals[f.name])
   return first ? [first, ...summed, ...(open || !summed.length ? rest.filter((f) => !totals[f.name]) : [])] : []
 }
+
+/** 還沒量、還沒數的是空白，不是 0；拿去相減會變成少很多。 */
+export const MEASURED = /實[盤際到收領]|盤點|清點|抄表|讀數|驗收/
+/** 實際數的和帳上的：最想知道差多少。 */
+export function gapOf(fields: Field[]) {
+  const real = fields.find((f) => f.kind === 'number' && !f.formula && MEASURED.test(f.name))
+  const booked = real && fields.find((f) => f !== real && f.kind === 'number' && !f.formula && /帳[上面]?|系統|應[有到收]|庫存|預[計定]|原本/.test(f.name))
+  return real && booked ? { real: real.name, booked: booked.name, formula: { first: real.name, steps: [{ op: '-' as const, field: booked.name }], needAll: true } } : undefined
+}

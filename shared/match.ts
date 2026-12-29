@@ -104,6 +104,8 @@ export function sameName(head: string, field: string, table: Pick<Table, 'name' 
   if (h === f || h === plain(table.name) + f) return 3
   // 「客戶」這一欄，就是「客戶」表裡每一筆的名稱。
   if (field === table.labelField && h === plain(table.name)) return 2.5
+  // 異動清單上的「新座位」，就是要換掉現在的「座位」。
+  if (/^(新的?|最新|更新後|異動後|變更後|調整後)./.test(h) && h.replace(/^(新的?|最新|更新後|異動後|變更後|調整後)/, '') === f) return 2.4
   if (ALIKE.some((g) => g.has(h) && g.has(f))) return 2
   return sameMeaning(head, field, table.name, field === table.labelField)
 }

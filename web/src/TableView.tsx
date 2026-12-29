@@ -877,6 +877,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       const limits = limitsOf(table, action.price).filter((f) => !filters.some((x) => x.field === f.name))
       if (limits.length) setModal({ type: 'lowest', by: action.by, price: action.price, limits })
       else pickLowest(action.by, action.price).catch(fail)
+    } else if (action.type === 'gap') {
+      let name = '差異'
+      while (table.fields.some((f) => f.name === name)) name += ' 2'
+      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
         await reload()
