@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { columnTitle, seenAcross, startsWith, type AcrossColumn, type AcrossConfig, type AcrossGroups, type AcrossPage, type Step } from '../shared/across.ts'
+import { columnTitle, keepUnseenAcross, seenAcross, startsWith, type AcrossColumn, type AcrossConfig, type AcrossGroups, type AcrossPage, type Step } from '../shared/across.ts'
 import type { Database, DatabaseContents, View } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -332,6 +332,37 @@ test('表格、欄位與選項改名，畫面跟著改；刪掉的欄位只拿�
   await ok('DELETE', url('tables', '丙表'))
   expect(await read('甲表', id)).toEqual(config({ columns: [{ id: 'a', path: [], field: '名稱' }] }))
   await ok('DELETE', url('tables', '甲表'))
+})
+
+test('同一個代號換成別的欄位，也看不到別人寫的條件；撞到看不到的欄位時，原本的留著', async () => {
+  // 整欄看不到：他自己加的一欄剛好也叫 b。
+  const p = [back('專案', '客戶')], secret = { field: 'b', op: 'isNot' as const, value: '密條件' }
+  const { id } = await save('客戶', config({ rows: p, columns: [{ id: 'a', path: [], field: '名稱' }, { id: 'b', path: p, field: '等級' }], filters: [secret], sorts: [{ field: 'b', desc: true }], group: 'b' }))
+  const his = await read('客戶', id, 'less')
+  const mine = { ...his, columns: [...his.columns, { id: 'b', path: [], field: '額度' }], filters: [{ field: 'b', op: 'gt' as const, value: '1' }], sorts: [{ field: 'b', desc: false }], totals: { b: 'max' as const } }
+  const { text } = await send('PATCH', url('views', id), { config: { match: 'all', filters: [], sorts: [], hidden: [], across: mine } }, who.less)
+  expect(text).not.toContain('密條件')
+  const after = await read('客戶', id, 'less')
+  expect(after).toMatchObject({ columns: [{ id: 'a' }, { id: 'n1', path: [], field: '額度' }], filters: [{ field: 'n1', op: 'gt', value: '1' }], sorts: [{ field: 'n1', desc: false }], totals: { n1: 'max' } })
+  const now = await read('客戶', id)
+  expect(now.columns.find((c) => c.id === 'b')).toEqual({ id: 'b', path: p, field: '等級' })
+  expect(now.filters).toContainEqual(secret)
+  expect(now.group).toBe('b')
+  await ok('DELETE', url('views', id))
+
+  // 代表名稱的欄位看不到：連結那一欄看得到，條件裡寫的名稱看不到。
+  const tables = (await ok<DatabaseContents>('GET', url('tables'))).tables.map((t) => (t.name === '客戶' ? { ...t, unnamed: true as const } : t))
+  const link: AcrossColumn = { id: 'x', path: [], field: '客戶' }, name: AcrossColumn = { id: 'n', path: [], field: '名稱' }
+  const count = (value: string): AcrossColumn => ({ id: 'k', path: [back('訂單', '專案')], op: 'count', only: { match: 'all', filters: [{ field: '運費', op: 'gt', value }] } })
+  const saved = config({ columns: [link, name, count('1')], filters: [{ field: 'x', op: 'contains', value: '密客戶' }, { field: 'x', op: 'is', value: '密乙', than: undefined }] })
+  const seen = seenAcross(tables, '專案', saved)
+  expect(seen.filters).toEqual([])
+  const keep = (columns: AcrossColumn[]) => keepUnseenAcross(tables, '專案', saved, { ...seen, columns }).filters
+  // 沒動到那一欄就留著，改名稱、換位置也算沒動。
+  expect(keep([name, { ...link, title: '客人' }])).toEqual(saved.filters)
+  for (const swapped of [{ id: 'x', path: [], field: '名稱' }, { id: 'x', path: [to('客戶')], field: '額度' }, { ...count('1'), id: 'x' }]) expect(keep([swapped])).toEqual([])
+  const compared = config({ columns: [link, name], filters: [{ field: 'x', op: 'is', value: '密', than: { field: 'n' } }] })
+  expect(keepUnseenAcross(tables, '專案', compared, { ...seenAcross(tables, '專案', compared), columns: [link, { id: 'n', path: [], field: '等級' }] }).filters).toEqual([])
 })
 
 test('名稱分得出是誰的；走不通的設定會整理掉', async () => {

@@ -159,10 +159,30 @@ export function seenAcross(tables: (Known & { unnamed?: true })[], base: string,
   return { ...kept, filters: kept.filters.filter((f) => f.value === undefined || !blind(fieldOf(f.field))) }
 }
 
+/** 是不是同一欄；名稱與位置不算。 */
+const sameSource = (a: AcrossColumn, b: AcrossColumn) => a.field === b.field && a.op === b.op && samePath(a.path, b.path) && a.only?.match === b.only?.match
+  && (a.only?.filters.length ?? 0) === (b.only?.filters.length ?? 0) && (a.only?.filters ?? []).every((f, i) => { const g = b.only!.filters[i]!; return f.field === g.field && f.op === g.op && f.value === g.value && f.than?.field === g.than?.field })
+
+/** 幾欄換一個代號，用到它們的地方跟著換。 */
+function renumber(config: AcrossConfig, clash: (id: string) => boolean): AcrossConfig {
+  if (!config.columns.some((c) => clash(c.id))) return config
+  const ids = new Map<string, string>(), taken = (id: string) => clash(id) || config.columns.some((c) => c.id === id) || [...ids.values()].includes(id)
+  for (const { id } of config.columns) { let n = 1; while (clash(id) && !ids.has(id)) { if (!taken(`n${n}`)) ids.set(id, `n${n}`); n++ } }
+  const to = (id: string) => ids.get(id) ?? id
+  return {
+    ...config, columns: config.columns.map((c) => ({ ...c, id: to(c.id) })), sorts: config.sorts.map((s) => ({ ...s, field: to(s.field) })),
+    filters: config.filters.map((f) => ({ ...f, field: to(f.field), ...(f.than && { than: { field: to(f.than.field) } }) })),
+    ...(config.group !== undefined && { group: to(config.group) }), ...(config.totals && { totals: Object.fromEntries(Object.entries(config.totals).map(([id, op]) => [to(id), op])) }),
+  }
+}
+
 /** 存的人看不到的部分照舊放回去，不能因此影響別人的畫面；他自己也不能寫進看不到的名稱。 */
 export function keepUnseenAcross(tables: (Known & { unnamed?: true })[], base: string, saved: AcrossConfig, next: AcrossConfig): AcrossConfig {
-  const mine = seenAcross(tables, base, next), was = seenAcross(tables, base, saved)
-  const hidden = saved.columns.filter((c) => !was.columns.some((x) => x.id === c.id) && !mine.columns.some((x) => x.id === c.id))
+  const was = seenAcross(tables, base, saved), hidden = saved.columns.filter((c) => !was.columns.some((x) => x.id === c.id))
+  // 他新加的欄位剛好和看不到的用同一個代號時換一個，不能蓋掉原本的，也不能接到原本的條件。
+  const mine = renumber(seenAcross(tables, base, next), (id) => hidden.some((c) => c.id === id))
+  /** 看不到的條件只接回原本那一欄；同一個代號換成別的內容，就不是那一欄了，接回去會讓他看到條件寫了什麼。 */
+  const still = (id: string) => { const c = saved.columns.find((x) => x.id === id); return !!c && (left.includes(c) || mine.columns.some((x) => x.id === id && sameSource(x, c))) }
   // 他改了一列是什麼的話，原本更後面那幾層就接不回去了。
   const rows = samePath(mine.rows, was.rows) ? saved.rows : mine.rows
   const left = hidden.filter((c) => c.op || samePath(rows, saved.rows))
@@ -172,10 +192,10 @@ export function keepUnseenAcross(tables: (Known & { unnamed?: true })[], base: s
     const before = saved.columns.slice(0, saved.columns.indexOf(c)).findLast((x) => columns.some((y) => y.id === x.id))
     columns.splice(columns.findIndex((y) => y.id === before?.id) + 1, 0, c)
   }
-  const has = (id: string) => columns.some((c) => c.id === id), lost = (id: string) => left.some((c) => c.id === id)
+  const lost = (id: string) => left.some((c) => c.id === id)
   return {
     ...mine, rows, columns,
-    filters: [...mine.filters, ...saved.filters.filter((f) => !was.filters.includes(f) && !usesColumn(f, (id) => !has(id)))],
+    filters: [...mine.filters, ...saved.filters.filter((f) => !was.filters.includes(f) && !usesColumn(f, (id) => !still(id)))],
     sorts: [...mine.sorts, ...saved.sorts.filter((s) => lost(s.field))],
     ...(mine.group === undefined && saved.group !== undefined && lost(saved.group) && { group: saved.group }),
     totals: { ...mine.totals, ...Object.fromEntries(Object.entries(saved.totals ?? {}).filter(([id]) => lost(id))) },
