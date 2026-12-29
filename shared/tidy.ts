@@ -1861,7 +1861,14 @@ export function settleDates(name: string, cells: string[]): { cells: string[]; n
   if (!filled.some(yearLast) || !filled.every((c) => readDate(c, { dayFirst: true }) || readDate(c))) return { cells }
   const order = dayComesFirst(filled)
   const dayFirst = order ?? false
-  if (!filled.every((c) => readDate(c, { dayFirst }))) return { cells }
+  if (!filled.every((c) => readDate(c, { dayFirst }))) {
+    // 13/03 和 03/14 混在一起：看得出來的照看得出來的，兩種都說得通的當成月在前面，並列出來。
+    const both = [...new Set(filled.filter((c) => yearLast(c) && readDate(c) && readDate(c, { dayFirst: true }) && readDate(c) !== readDate(c, { dayFirst: true })))]
+    return {
+      cells: cells.map((c) => (yearLast(c) ? readDate(c) ?? readDate(c, { dayFirst: true })! : c)),
+      note: { text: `「${name}」有的日在前面、有的月在前面${both.length ? '。這幾格兩種都說得通，先當成月在前面，請確認一下' : '，已經各自讀成對的日期'}`, ...(both.length && { cells: both.map((c) => `${c} 讀成 ${readDate(c)}`) }) },
+    }
+  }
   const sample = filled.find(yearLast)!
   return {
     cells: cells.map((c) => (yearLast(c) ? readDate(c, { dayFirst })! : c)),

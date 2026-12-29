@@ -84,5 +84,8 @@ test('直接貼在日期欄位上，日和月也要整欄一起看', () => {
   expect(rows).toEqual([['2026-03-04'], ['2026-03-13'], ['']])
   expect(notes[0]!.text).toContain('日在前面')
   expect(fillIn([['04/03/2026']], [{ name: '日期', kind: 'date' }]).notes[0]!.text).toContain('請確認一下')
+  const mixed = fillIn([['13/03/2026'], ['03/14/2026'], ['05/06/2026']], [{ name: '日期', kind: 'date' }])
+  expect(mixed.rows).toEqual([['2026-03-13'], ['2026-03-14'], ['2026-05-06']])
+  expect(mixed.notes).toMatchObject([{ cells: ['05/06/2026 讀成 2026-05-06'] }])
   expect(fillIn([['04/03/2026']], [{ name: '備註', kind: 'text' }])).toEqual({ rows: [['04/03/2026']], notes: [] })
 })
