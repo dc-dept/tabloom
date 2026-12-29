@@ -246,6 +246,30 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.getByRole('row', { name: /Q-03/ }).getByText('山海精機')); await p.type('路過的散客'); await p.press('Enter')
     await p.page.getByText('路過的散客').waitFor()
   },
+  async 改了又反悔(p) {
+    await p.click(p.page.locator('.sidebar').getByText('報價單', { exact: true }))
+    await p.click(p.page.getByRole('columnheader', { name: '客戶' }).getByRole('button', { name: '客戶' })); await p.click('改回自己打字')
+    await p.click(p.page.locator('dialog').getByRole('button', { name: '改回自己打字' }))
+    await p.click(p.page.getByRole('status').getByRole('button', { name: '復原' }))
+    await p.page.getByText('已復原').waitFor()
+  },
+  async 廠商改用挑的(p) {
+    await p.click(p.page.locator('.sidebar').getByText('請購單', { exact: true }))
+    await p.click('看看會變怎樣')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-vendor.png` })
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByText('以後這一欄從「廠商名單」挑選').waitFor()
+  },
+  async 說明表格的關係(p) {
+    await p.click(p.page.getByRole('button', { name: '資料庫選項' })); await p.click(p.page.getByRole('button', { name: /^表格之間的關係/ }))
+    await p.click('全部看到')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many-tables.png` })
+    const from = (await p.page.locator('.table-box').filter({ has: p.page.getByRole('button', { name: '客戶', exact: true }) }).boundingBox())!, view = (await p.page.locator('.diagram').boundingBox())!
+    await p.page.mouse.move(from.x + 20, from.y + 5); await p.page.mouse.down(); await p.page.mouse.move(view.x + 90, view.y + 100); await p.page.mouse.move(view.x - 60, view.y + 100); await p.page.mouse.up()
+    await p.click('全部看到')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-left.png` })
+    await p.page.waitForTimeout(600)
+  },
   async 這個月的報價(p) {
     // 從左邊匯入也會問要不要放進欄位相同的表。
     await p.click('＋ 匯入 Excel 或 CSV')
@@ -1988,6 +2012,60 @@ test('從另一張表挑的欄位可以改回自己打字，內容與帶出來�
     await page.reload()
     await page.getByRole('columnheader', { name: '客戶' }).waitFor(); await page.waitForTimeout(500)
     expect(await page.getByText('「客戶」要不要改成用挑的？').count()).toBe(0)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('關係圖可以拖曳、縮放，自己排的位置換一台電腦也在', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  let page = await world.open(browser, {})
+  const open = async () => {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '資料庫選項' }).click(); await page.getByRole('button', { name: /^表格之間的關係/ }).click()
+    await page.locator('.table-box').first().waitFor()
+  }
+  const box = (name: string) => page.locator('.table-box').filter({ has: page.getByRole('button', { name, exact: true }) })
+  const at = (name: string) => box(name).evaluate((e: HTMLElement) => [e.offsetLeft, e.offsetTop])
+  const drag = async (name: string, dx: number, dy: number) => {
+    const b = (await box(name).boundingBox())!
+    await page.mouse.move(b.x + 60, b.y + 15); await page.mouse.down(); await page.mouse.move(b.x + 60 + dx / 2, b.y + 15 + dy / 2); await page.mouse.move(b.x + 60 + dx, b.y + 15 + dy); await page.mouse.up()
+  }
+  try {
+    await open()
+    const [was, other] = [await at('客戶'), await at('專案')]
+    await drag('客戶', 60, 120)
+    const now = await at('客戶')
+    expect(Math.abs(now[0]! - was[0]! - 60) <= 10 && Math.abs(now[1]! - was[1]! - 120) <= 10).toBe(true)
+    // 其他的不動，放開也不會打開那張表。
+    expect((await at('專案')).every((n, i) => Math.abs(n - other[i]!) <= 5)).toBe(true)
+    expect(await page.getByRole('heading', { name: '表格之間的關係' }).count()).toBe(1)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-drag.png` })
+
+    // 縮小後拖同樣的距離，在圖上要走比較遠。
+    await page.getByRole('button', { name: '縮小' }).click(); await page.getByText('80%').waitFor()
+    await drag('專案', 0, 80)
+    expect(Math.abs((await at('專案'))[1]! - other[1]! - 100) <= 10).toBe(true)
+    await page.getByRole('button', { name: '客戶', exact: true }).last().focus(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown')
+    const last = [now[0]!, now[1]! + 40]
+    expect(await at('客戶')).toEqual(last)
+    await page.locator('.diagram').hover(); await page.keyboard.down('Control'); await page.mouse.wheel(0, 40); await page.keyboard.up('Control')
+    await page.getByText('80%').waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: '全部看到' }).click()
+    expect(await page.locator('.diagram').evaluate((e) => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1)).toBe(true)
+    await page.waitForTimeout(500)
+
+    await page.context().close()
+    page = await world.open(browser, {})
+    await open()
+    expect(await at('客戶')).toEqual(last)
+    await page.getByRole('button', { name: '排回原本的樣子' }).click()
+    expect(await at('客戶')).toEqual(was)
+    await page.getByRole('button', { name: '復原', exact: true }).click()
+    expect(await at('客戶')).toEqual(last)
+    await page.locator('.table-box').getByRole('button', { name: '客戶', exact: true }).click()
+    await page.getByRole('heading', { name: '客戶' }).waitFor()
   } finally {
     await page.context().close()
     await world.close()
