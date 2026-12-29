@@ -144,7 +144,7 @@ export function Calendar(props: LayoutProps) {
     {phone && undated > 0 && <button className="link" onClick={() => box.current!.querySelector('.undated')?.scrollIntoView({ behavior: 'smooth', block: 'end' })}>還有 {undated.toLocaleString()} 筆沒有日期 ↓</button>}
     {phone ? (drag.onDrag || table.can.insert) && <span className="hint">{[table.can.insert && !by.readonly && '點空白日子新增', drag.onDrag && '點一件事修改、按住可拖'].filter(Boolean).join('，')}</span>
       : drag.onDrag && <span className="hint mouse-only">拖曳就能改日期</span>}
-    {phone && <button className="link" aria-expanded={tuning} onClick={() => setTuning(!tuning)}>{tuning ? '收起設定' : '顏色與月數'}</button>}
+    {phone && <button className="link" aria-expanded={tuning} onClick={() => setTuning(!tuning)}>{tuning ? '收起設定' : '改顯示方式'}</button>}
   </>
   return (
     <div className="calendar" ref={box} data-holding={phone && dragged ? '' : undefined}>
