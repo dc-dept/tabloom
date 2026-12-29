@@ -1250,7 +1250,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByLabel('會送出的內容').getByText(/^上個月（/).first().waitFor()
     await shot('delivery')
     await p.click('每月 1 號早上 9 點自動送')
-    await p.page.getByText('每月 1 號早上 9 點會自動送出這份報告的摘要').waitFor()
+    await p.page.getByText('每月 1 號早上 9 點會自動送出這份報告的摘要，下次是').waitFor()
     await shot('delivery-done')
   },
   async 看得出是最新的(p) {

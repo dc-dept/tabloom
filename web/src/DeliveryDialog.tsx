@@ -12,6 +12,14 @@ const dayText = ({ every, day }: Pick<DeliveryPlan, 'every' | 'day'>) => (every 
 /** 例如「每週一早上 8 點」。 */
 export const planText = (plan: Pick<DeliveryPlan, 'every' | 'day' | 'hour'>) => `${dayText(plan)}${clockText(plan.hour)}`
 
+/** 下次是哪一天，例如「1/1」。今天的時間還沒到就是今天。 */
+export function nextText({ every, day, hour }: Pick<DeliveryPlan, 'every' | 'day' | 'hour'>) {
+  const d = new Date()
+  if (d.getHours() >= hour) d.setDate(d.getDate() + 1)
+  while (every === 'week' ? d.getDay() !== day % 7 : d.getDate() !== day) d.setDate(d.getDate() + 1)
+  return `${d.getMonth() + 1}/${d.getDate()}`
+}
+
 /** 月初送「這個月」的報告幾乎是空的，所以先幫忙選成上個月。 */
 const usualSpan = (every: DeliveryPlan['every'], tiles: Tile[]): DeliveryPlan['span'] =>
   (every === 'month' && tiles.some((t) => t.during?.value === '這個月') ? '上個月' : every === 'week' && tiles.some((t) => t.during?.value === '這個星期') ? '上個星期' : null)
@@ -23,6 +31,7 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
   const [plan, setPlan] = useState<DeliveryPlan>({ every: 'week', day: 1, hour: 8, span: usualSpan('week', tiles), detail: false, channel: null, people: [] })
   const [preview, setPreview] = useState<TeamsPreview | null | undefined>(undefined)
   const [adding, setAdding] = useState(false)
+  const [added, setAdded] = useState('')
   const [failed, setFailed] = useState('')
   const set = (patch: Partial<DeliveryPlan>) => setPlan((p) => ({ ...p, ...patch }))
   useEffect(() => {
@@ -38,7 +47,10 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
     api.previewDelivery(what, { span, detail, channel }).then((p) => { if (live) { setPreview(p.preview); setFailed('') } }, (e: Error) => { if (live) setFailed(e.message) })
     return () => { live = false }
   }, [api, what, info, span, detail, channel])
-  const save = useAction(async () => { await api.saveDelivery(what, plan); await onDone(`設定好了，${planText(plan)}會自動送出`) }, onClose)
+  const save = useAction(async () => { await api.saveDelivery(what, plan); 
+    const to = [info!.channels.find((c) => c.id === channel)?.name, plan.people.length && `${plan.people.length} 位同事的信箱`].filter(Boolean).join('和')
+    await onDone(`設定好了，下次 ${nextText(plan)} ${clockText(plan.hour)}送到${to}${span ? `，算的是${span}` : ''}`)
+  }, onClose)
   const stop = useAction(async () => { await api.removeDelivery(what); await onDone('不會再自動送出了') }, onClose)
   const last = info?.saved
   const nowhere = channel === null && !plan.people.length
@@ -64,7 +76,8 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
           {info?.channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           <option value="new">＋ 加一個頻道…</option>
         </select></label>
-        {adding && info && <NewChannel onAdded={(c) => { setInfo({ ...info, channels: [...info.channels, c] }); setAdding(false); set({ channel: c.id }) }} />}
+        {adding && info && <NewChannel onAdded={(c) => { setInfo({ ...info, channels: [...info.channels, c] }); setAdding(false); setAdded(c.id); set({ channel: c.id }) }} />}
+        {channel !== null && channel === added && <p className="notice" role="status">已經送了一則過去，請到 Teams 看看有沒有收到。</p>}
         {channel !== null && <p className="hint">頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。內容用你的權限產生。
           {' '}<ForgetChannel key={channel} id={channel} onGone={() => { setInfo({ ...info!, channels: info!.channels.filter((c) => c.id !== channel) }); set({ channel: null }) }} /></p>}
         {info?.mail ? (
@@ -82,10 +95,11 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
           </div>
         )}
         {(failed || save.error || stop.error) && <p className="error" role="alert">{failed || save.error || stop.error}</p>}
+        {info && nowhere && <p className="hint">{adding ? '頻道接好以後，才能按下面的按鈕。' : '還沒選要送到哪裡。'}</p>}
         <div className="actions">
           {last && <button type="button" className="danger-text" disabled={stop.busy} onClick={stop.run}>不要再送了</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={save.busy || !info || nowhere} title={nowhere ? '先選要送到哪裡' : undefined}>{save.busy ? '正在確認送得到…' : `${planText(plan)}自動送`}</button>
+          <button className="primary" disabled={save.busy || !info || nowhere}>{save.busy ? '正在確認送得到…' : `${planText(plan)}自動送`}</button>
         </div>
       </form>
     </Dialog>
@@ -107,6 +121,7 @@ function NewChannel({ onAdded }: { onAdded: (c: Channel) => void }) {
       <label>Teams 給的網址<input type="url" autoFocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" autoComplete="off" /></label>
       <label>這是哪個頻道<input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="例如 專案進度" /></label>
       {add.error && <p className="error" role="alert">{add.error}</p>}
+      <p className="hint">頻道會先出現一行「這個頻道接上 tabloom 了」，還不會送出報告。</p>
       <button type="button" disabled={add.busy || !name.trim() || !url.trim()} onClick={() => add.run()}>{add.busy ? '正在送…' : '先送一則過去，確定收得到'}</button>
     </div>
   )
