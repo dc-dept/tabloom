@@ -245,7 +245,7 @@ export class Automations {
     checkAutomation(cat, table, config)
     const seenBy = await whoSees(cat, table, config), news = seenBy.filter((who) => !config.seenBy?.includes(who))
     if (seenBy.length && !owner) throw new UserError(HIDDEN, 403)
-    if (news.length) throw new UserError(`${news.join('、')} 原本看不到「${table.name}」的部分內容，自動新增到「${config.create!.table}」後就會看到。請確認後再試一次。`, 409)
+    if (news.length) throw new UserError(`${news.join('、')} 原本看不到條件或要填的部分內容，自動新增到「${config.create!.table}」後就會看到。請確認後再試一次。`, 409)
     if (config.send && !owner) throw new UserError(OUTSIDE, 403)
     const people = new Set(await cat.meta.people()), gone = config.notify?.people.filter((p) => !people.has(p)) ?? []
     if (gone.length) throw new UserError(`${gone.join('、')} 已經不在這個資料庫，請換成別人。`)

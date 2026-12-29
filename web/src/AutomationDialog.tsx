@@ -168,7 +168,7 @@ function Edit({ table, tables, owner, people, was, title, onClose, onDone }: Omi
         {whole && <label>名稱（通知裡會看到）<input value={name} maxLength={100} onChange={(e) => setNamed(e.target.value)} /></label>}
         {checked?.result && <Preview config={config} check={checked.result} />}
         {seenBy.length > 0 && <label className="notice warn"><input type="checkbox" checked={agreed === seenBy.join()} onChange={(e) => setAgreed(e.target.checked ? seenBy.join() : '')} />
-          <span>{seenBy.map(personName).join('、')}原本看不到「{table.name}」的部分內容，自動新增到「{create?.table}」後就會看到。這樣沒關係</span></label>}
+          <span>{seenBy.map(personName).join('、')}原本看不到條件或要填的部分內容，自動新增到「{create?.table}」後就會看到。這樣沒關係</span></label>}
         {(save.error || checked?.error) && <p className="error" role="alert">{save.error || checked?.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

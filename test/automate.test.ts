@@ -267,7 +267,7 @@ test('連結的名稱、算出來的內容與條件，也算會讓別人多看�
   expect(await sees(secret)).toEqual([])
   // 算式用到看不到的欄位。
   await limit('驗收', {})
-  await ok('POST', url('tables', '案子', 'fields'), { name: '加倍', kind: 'number', formula: { first: '金額', steps: [{ op: '×', number: '2' }] } })
+  await ok('PUT', url('tables', '案子', 'formulas'), { name: '加倍', formula: { first: '金額', steps: [{ op: '*', number: '2' }] } })
   await ok('POST', url('tables', '驗收', 'fields'), { name: '數量', kind: 'number' })
   await limit('案子', { columns: { 金額: 'hide' } })
   expect(await sees({ create: { table: '驗收', values: [...plain, { field: '數量', from: '加倍' }] } })).toEqual(part)

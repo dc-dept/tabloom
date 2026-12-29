@@ -5692,6 +5692,7 @@ test('存起來的畫面可以讓大家下次打開就先看到，之後照他�
   const world = await newWorld()
   await HARDER.find((t) => t.id === '難題：客訴拖了多久')!.before!(world.call, world.pool)
   const page = await world.open(browser), other = await world.open(browser, { as: 'view' })
+  let another: Page | undefined
   try {
     for (const p of [page, other]) p.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('客訴紀錄', { exact: true }).click()
@@ -5709,16 +5710,20 @@ test('存起來的畫面可以讓大家下次打開就先看到，之後照他�
     const open = () => other.locator('.sidebar').getByText('客訴紀錄', { exact: true }).click()
     await open()
     await other.getByText('共 9 筆').waitFor()
-    // 自己切到全部資料以後，下次就停在那裡。
+    // 自己切到全部資料以後，下次就停在那裡，換一台電腦也一樣。
     await other.getByRole('button', { name: '全部資料' }).click()
     await other.getByText('共 26 筆').waitFor()
     await other.locator('.sidebar').getByText('客戶', { exact: true }).click()
     await other.getByText('共 26 筆').waitFor({ state: 'detached' })
     await open()
     await other.getByText('共 26 筆').waitFor()
+    another = await world.open(browser, { like: other })
+    await another.locator('.sidebar').getByText('客訴紀錄', { exact: true }).click()
+    await another.getByText('共 26 筆').waitFor()
   } finally {
     await page.context().close()
     await other.context().close()
+    await another?.context().close()
     await world.close()
   }
 })
