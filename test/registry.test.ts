@@ -152,6 +152,74 @@ test('太久沒人用時只問負責人與代理人，確認後不再問，也�
   expect(await ask(owner)).toEqual([])
 })
 
+test('代理人與成員離開之後，看不到也擋不住這個資料庫的事', async () => {
+  const id = async (email: string) => (await pool.query('select id::text from tabloom.users where email = $1', [email])).rows[0].id
+  await tabloom.registrar.flush()
+  await ago('used_at', 200); await ago('kept_at', 200)
+  await pool.query('update tabloom.users set active = false where email = $1', ['rmember@example.com'])
+  expect((await row()).risks.map((r) => r.code)).toContain('noDeputy')
+  await pool.query('update tabloom.users set active = true where email = $1', ['rmember@example.com'])
+  await ok('DELETE', at(`/members/${await id('rmember@example.com')}`))
+  expect(await ok('GET', '/api/questions', undefined, member)).toEqual([])
+  await ok('POST', at('/members'), { email: 'rmember@example.com', access: 'create' })
+  await ok('POST', at('/kept'))
+
+  await move('readonly')
+  await ok('PUT', at('/objection'), { note: '還要用' }, viewer)
+  await ok('DELETE', at(`/members/${await id('rviewer@example.com')}`))
+  expect((await about()).owner!.objections).toEqual([])
+  await ok('POST', at('/members'), { email: 'rviewer@example.com', access: 'view' })
+  await move('active')
+})
+
+test('用自己帳號的成員直接連線時擋不住，負責人看得到是誰', async () => {
+  const role = 'tabloom_rmember_own'
+  await dropRole(pool, role).catch(() => {})
+  await pool.query(`create role ${role} login password 'own'; grant usage on schema ${SCHEMA} to ${role}`)
+  await ok('POST', at('/members'), { email: 'rstranger@example.com' })
+  expect((await about()).owner!.own).toEqual([])
+  await ok('PUT', at('/credentials'), { username: role, password: 'own' }, stranger)
+  expect((await about()).owner!.own).toEqual(['rstranger@example.com'])
+  await ok('DELETE', at(`/members/${(await pool.query(`select id::text from tabloom.users where email = 'rstranger@example.com'`)).rows[0].id}`))
+  await dropRole(pool, role)
+})
+
+test('同時停用與新增帳號時，不會留下還能寫入的帳號', async () => {
+  for (let i = 0; i < 6; i++) {
+    const adding = new Promise((r) => setTimeout(r, i * 3)).then(() => send('POST', at('/accounts'), { name: `同時${i}`, access: 'edit' }))
+    await new Promise((r) => setTimeout(r, i * 5))
+    await move('readonly')
+    const added = await adding
+    expect([200, 409]).toContain(added.status)
+    if (added.status === 200) {
+      const { username, password } = JSON.parse(added.text).connection
+      const c = new pg.Client({ host: hostname, port: Number(port), database: pathname.slice(1), user: username, password })
+      await c.connect()
+      await expect(c.query(`insert into ${SCHEMA}."密表" ("密欄") values ('x')`)).rejects.toThrow(/permission denied/)
+      await c.end()
+    }
+    await move('active')
+  }
+  for (const a of (await ok('GET', at('/accounts'))).accounts) await ok('DELETE', at(`/accounts/${a.id}`))
+})
+
+test('停用中也能換人負責；代理人接手後不再是代理人', async () => {
+  const id = async (email: string) => (await pool.query('select id::text from tabloom.users where email = $1', [email])).rows[0].id
+  const next = await id('rmember@example.com'), me = await id('rowner@example.com')
+  expect((await about()).deputy).toBe(next)
+  await move('readonly')
+  expect(await ok('PUT', at('/owner'), { user: next })).toEqual({ kept: true, leftover: [] })
+  expect(await about(member)).toMatchObject({ manager: 'rmember@example.com', deputy: null, state: 'readonly', can: { edit: true } })
+  expect((await about(member)).owner!.events[0]).toMatchObject({ action: 'hand', who: 'rowner@example.com', note: '交給 rmember@example.com' })
+  expect((await send('PUT', at('/state'), { state: 'active', note: '' })).status).toBe(409)
+  expect((await about()).state).toBe('readonly')
+  await refused(409, /已經停用/, 'POST', at('/tables/密表/rows'), { values: { 密欄: 'x' } })
+  await ok('PUT', at('/owner'), { user: me }, member)
+  await move('active')
+  await ok('PATCH', at(`/members/${next}`), { access: 'create' })
+  await ok('PUT', at('/about'), { ...INFO, keep: 'until', keepUntil: '2030-12-31', deputy: next })
+})
+
 test('天數可以調整，範圍外的不收', async () => {
   await refused(400, /天數/, 'PUT', '/api/registry/policy', { ...POLICY, idle: 1 }, admin)
   await ok('PUT', '/api/registry/policy', { ...POLICY, readonly: 14 }, admin)
@@ -241,42 +309,63 @@ test('封存之後誰都打不開，負責人可以取回', async () => {
 
 test('刪除要過了期限、名稱與張數都對、沒有別的程式在用，才會真的刪除', async () => {
   const count = async () => (await pool.query(`select count(*)::int as n from pg_tables where schemaname = $1`, [SCHEMA])).rows[0].n
-  const remove = (name = '測試紀錄', tables = 1, who = owner) => ['DELETE', at('/data'), { name, tables }, who] as const
+  const remove = (name = '測試紀錄', tables = ['密表'], who = owner) => ['DELETE', at('/data'), { name, tables }, who] as const
   expect((await ok('GET', at('/data'))).tables).toEqual(['密表'])
   await refused(403, /./, 'GET', at('/data'), undefined, member)
-  await refused(403, /./, ...remove('測試紀錄', 1, member))
-  await refused(404, /不是它的成員/, ...remove('測試紀錄', 1, admin))
+  await refused(403, /./, ...remove('測試紀錄', ['密表'], member))
+  await refused(404, /不是它的成員/, ...remove('測試紀錄', ['密表'], admin))
   await refused(409, /保存到 2030-12-31/, ...remove())
   await ok('PUT', at('/about'), { ...INFO, keep: 'forever' })
   await refused(409, /長期保留/, ...remove())
   await ok('PUT', at('/about'), { ...INFO, keep: null })
   await refused(409, /還沒有填/, ...remove())
   await ok('PUT', at('/about'), INFO)
-  await refused(409, /滿 90 天/, ...remove())
   await ago('state_at', 91)
+  // 封存之後才放寬保存規定，不能馬上就刪。
+  await refused(409, /改過要保留多久/, ...remove())
+  await ago('kept_at', 89)
+  await refused(409, /90 天/, ...remove())
+  await ago('kept_at', 91)
   await refused(400, /名稱不一樣/, ...remove('測試'))
-  await refused(409, /現在有 1 張表/, ...remove('測試紀錄', 2))
+  await refused(409, /和你剛才看到的不一樣/, ...remove('測試紀錄', ['別的表']))
 
   await pool.query(`create view ${SCHEMA}.v as select * from ${SCHEMA}."密表"`)
   await refused(409, /別的程式用到/, ...remove())
   await pool.query(`drop view ${SCHEMA}.v`)
 
-  const twin = await ok<Database>('POST', '/api/databases', { name: '同一份', ...target })
+  // 主機名稱不同，其實是同一台。
+  const host = hostname === 'localhost' ? '127.0.0.1' : hostname
+  const twin = await ok<Database>('POST', '/api/databases', { name: '同一份', ...target, host }, stranger)
   await refused(409, /另一個名稱/, ...remove())
-  await ok('DELETE', `/api/databases/${twin.id}`)
+  await ok('DELETE', `/api/databases/${twin.id}`, undefined, stranger)
 
-  await pool.query(`insert into ${SCHEMA}."密表" ("密欄") values ('密最後')`)
-  await new Promise((r) => setTimeout(r, 1200))
-  await refused(409, /別的程式在寫入/, ...remove())
+  // 剛寫進去就刪除：PostgreSQL 還沒把這一筆數進去，也要擋得住。
+  const late = new pg.Client({ connectionString: TEST_URL })
+  await late.connect()
+  await late.query(`insert into ${SCHEMA}."密表" ("密欄") values ('密最後')`)
+  await refused(409, /封存之後還有別的程式寫入/, ...remove())
+  await late.end()
   expect(await count()).toBe(1)
-  await tabloom.registrar.check()
-  await refused(409, /最近 7 天/, ...remove())
-  await ago('outside_at', 8)
+  const again = async () => { await move('readonly'); await ago('state_at', 31); await move('archived'); await ago('state_at', 91) }
+  await again()
+
+  // 表名一樣，其實換過一張。
+  await pool.query(`alter table ${SCHEMA}."密表" rename to "密舊"; create table ${SCHEMA}."密表" (id int); drop table ${SCHEMA}."密舊"`)
+  await refused(409, /新增或換過表格/, ...remove())
+  await again()
+
+  // 分割表的一部分放在別的 schema：刪除上層時會一起消失，所以不刪。
+  await pool.query(`create schema ${SCHEMA}_2; create table ${SCHEMA}."密分" (id int) partition by list (id); create table ${SCHEMA}_2.part partition of ${SCHEMA}."密分" for values in (1)`)
+  await again()
+  await refused(409, /放在別的地方/, ...remove('測試紀錄', ['密表', '密分']))
+  expect((await pool.query(`select to_regclass('${SCHEMA}_2.part') is not null as x`)).rows[0].x).toBe(true)
+  await pool.query(`drop table ${SCHEMA}."密分"; drop schema ${SCHEMA}_2`)
+  await again()
 
   // 負責人以外的帳號建立的表，一張都不刪。
   await pool.query(`create role tabloom_registry_other nologin; create table ${SCHEMA}.other (id int); alter table ${SCHEMA}.other owner to tabloom_registry_other`)
-  // 測試用的帳號是超級使用者，什麼都能刪，所以這裡只確認張數不同時不會動手。
-  await refused(409, /現在有 2 張表/, ...remove())
+  // 測試用的帳號是超級使用者，什麼都能刪，所以這裡只確認表格不同時不會動手。
+  await refused(409, /和你剛才看到的不一樣/, ...remove())
   await pool.query(`drop table ${SCHEMA}.other; drop role tabloom_registry_other`)
 
   expect(await ok(...remove())).toEqual({ leftover: [] })

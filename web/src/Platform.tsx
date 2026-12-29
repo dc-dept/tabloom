@@ -9,7 +9,7 @@ import { copyToClipboard, Dialog } from './ui.tsx'
 /** 每一種狀況：怎麼說、該怎麼辦。message 是可以直接傳給負責人的話，ask 用幾個字說這段話要他做什麼。 */
 const RISKS: Record<RiskCode, { label: (r: Risk, d: RegistryRow) => string; todo: string; ask?: string; message?: (d: RegistryRow, r: Risk) => string }> = {
   down: { label: (r) => `${ago(r.at!)}開始連不上：${r.text}`, todo: '請資料庫管理者確認資料庫有沒有在執行、帳號密碼有沒有換。' },
-  ownerGone: { label: (_, d) => `負責人 ${d.manager} 的帳號已經停用，可能離職了`, todo: '沒有人能管理權限，也沒有人能決定停用或刪除。先到「使用者」恢復他的帳號，把資料庫交給別人，再停用他的帳號。' },
+  ownerGone: { label: (_, d) => `負責人 ${d.manager} 的帳號已經停用，可能離職了`, todo: '沒有人能管理權限，也沒有人能決定停用或刪除。先到「使用者」恢復他的帳號，請他把資料庫交給別人，再停用他的帳號。' },
   connections: { label: (r) => `資料庫伺服器的連線快用完了（${r.text}）`, todo: '請資料庫管理者看是誰佔用連線，或提高上限。用完時大家都會打不開。' },
   superuser: { label: () => '用資料庫的超級使用者帳號連線', todo: '權限比需要的大得多，外洩時整台伺服器都有危險。請負責人換成一般帳號，做法在 README。', ask: '請他換帳號', message: (d) => `「${d.name}」現在用資料庫的超級使用者帳號連線，權限太大。請找資料庫管理者準備一個一般帳號，再到「資料庫選項 ⋯」的「更換我的資料庫帳號」換掉。` },
   question: { label: (_, d) => questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt }), todo: '由負責人決定；他打開 tabloom 時就會被問。', ask: '請他決定', message: (d) => `${questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt })}打開 tabloom，最上面就會問你。` },

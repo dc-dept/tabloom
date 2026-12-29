@@ -317,7 +317,9 @@ export async function ensureSettings(db: Db) {
       -- 最近一次發現有人不經過 tabloom 寫入。
       add column if not exists outside_at timestamptz,
       add column if not exists down_at timestamptz,
-      add column if not exists down_why text;
+      add column if not exists down_why text,
+      -- 封存時的交易編號與有哪些表（databases.ts 的 Seal）。
+      add column if not exists sealed jsonb;
     alter table tabloom.databases drop constraint if exists databases_keep_until, add constraint databases_keep_until check (coalesce(keep = 'until', false) = (keep_until is not null));
     -- 只記哪一天用過，用來算最近有幾個人在用。
     alter table tabloom.members add column if not exists used_on date;
@@ -335,11 +337,13 @@ export async function ensureSettings(db: Db) {
     create index if not exists events_database on tabloom.events (database_id, id);
     -- 停用期間還要用的人說的話。
     create table if not exists tabloom.objections (
-      database_id bigint not null references tabloom.databases on delete cascade,
-      user_id bigint not null references tabloom.users on delete cascade,
+      database_id bigint not null,
+      user_id bigint not null,
       note text not null,
       at timestamptz not null default now(),
-      primary key (database_id, user_id)
+      primary key (database_id, user_id),
+      -- 移除成員時，他說的話也一起消失，才不會一直擋著。
+      foreign key (database_id, user_id) references tabloom.members on delete cascade
     );
     -- 每小時檢查一次，每天留一筆。writes 是 PostgreSQL 自己數的修改筆數。
     create table if not exists tabloom.sizes (

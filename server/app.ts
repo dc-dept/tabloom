@@ -518,7 +518,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await databases.requireOwner(req.params.db, req.me!.id)
     return { tables: await databases.tableNames(req.params.db, req.me!.id) }
   })
-  app.delete<Params & { Body: { name: string; tables: number } }>('/api/databases/:db/data', { schema: { body: object({ name, tables: { type: 'integer', minimum: 0 } }, ['name', 'tables']) } }, async (req) => {
+  app.delete<Params & { Body: { name: string; tables: string[] } }>('/api/databases/:db/data', { schema: { body: object({ name, tables: { type: 'array', items: { type: 'string' } } }, ['name', 'tables']) } }, async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)
     return registrar.destroy(req.params.db, req.me!, req.body.name, req.body.tables)
   })
@@ -553,6 +553,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.delete<{ Params: DatabaseParams & { user: string } }>('/api/databases/:db/members/:user',
     async (req) => ({ leftover: await databases.removeMember(req.params.db, req.me!.id, req.params.user) }))
+
+  app.put<Params & { Body: { user: string } }>('/api/databases/:db/owner', { schema: { body: object({ user: id }, ['user']) } },
+    async (req) => {
+      const { to, ...done } = await databases.handOver(req.params.db, req.me!.id, req.body.user)
+      await registrar.handed(req.params.db, req.me!.email, to)
+      return done
+    })
 
   app.get<Params>('/api/databases/:db/accounts', async (req) => databases.accounts(req.params.db, req.me!.id))
 

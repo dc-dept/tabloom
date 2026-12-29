@@ -34,7 +34,7 @@ export function AboutDialog({ database, onChanged, onClose }: { database: Databa
         <>
           {about.owner?.question && <Question about={about} onDone={done} />}
           <dl className="facts">
-            <dt>負責人</dt><dd>{about.manager}</dd>
+            <dt>負責人</dt><dd>{about.manager}{about.can.edit && <small className="hint">（要換人，請到「邀請同事、設定權限」最下面）</small>}</dd>
             {!about.can.edit && <><dt>代理人</dt><dd>{about.deputyEmail ?? '還沒有指定'}</dd></>}
             {!about.can.edit && <><dt>用途</dt><dd>{about.purpose || '還沒有填'}</dd></>}
             {!about.can.edit && <><dt>機密等級</dt><dd>{about.secrecy ? `${SECRECY[about.secrecy]}：${SECRECY_HINT[about.secrecy]}` : '還沒有填'}</dd></>}
@@ -69,9 +69,13 @@ function Facts({ about, owner }: { about: About; owner: NonNullable<About['owner
       {owner.changedAt && <><dt>最近修改</dt><dd>{ago(owner.changedAt)}{about.state !== 'active' && '（停用以前）'}</dd></>}
       {owner.size !== null && <><dt>大小</dt><dd>{sizeText(owner.size)}{owner.largest[0] && `，最大的是「${owner.largest[0].name}」（${sizeText(owner.largest[0].size)}）`}</dd></>}
       {owner.outsideAt && <><dt>別的程式</dt><dd>{ago(owner.outsideAt)}發現有別的程式直接寫入，沒有經過 tabloom。停用擋不住它，要請資料庫管理者處理。</dd></>}
+      {owner.own.length > 0 && about.state !== 'active' && <><dt>自己的帳號</dt><dd>{ownText(owner.own, about.state)}</dd></>}
     </>
   )
 }
+
+/** 這些人的帳號不是 tabloom 建立的，tabloom 改不了它在資料庫裡的權限。 */
+const ownText = (own: string[], to: DbState) => `${own.join('、')} 用的是自己的資料庫帳號。從 tabloom 進來${to === 'archived' ? '打不開' : '不能改'}，但用別的程式直接連線時擋不住，要請資料庫管理者處理。`
 
 /** 系統在等負責人決定的事。 */
 function Question({ about, onDone }: { about: About; onDone: (message: string) => Promise<void> }) {
@@ -181,7 +185,7 @@ function MoveDialog({ about, to, onBack, onDone }: { about: About; to: DbState; 
   return (
     <Dialog title={`${about.state === 'archived' ? '取回' : move.title}「${about.name}」`} onClose={onBack}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <ul className="bullets">{move.text(about).map((t) => <li key={t}>{t}</li>)}</ul>
+        <ul className="bullets">{move.text(about).map((t) => <li key={t}>{t}</li>)}{to !== 'active' && about.owner!.own.length > 0 && <li>{ownText(about.owner!.own, to)}</li>}</ul>
         {to === 'archived' && objections.length > 0 && <div className="notice warn"><p>這些人說還要用，請先和他們確認：</p><ul className="bullets">{objections.map((o) => <li key={o.email}>{o.email}：{o.note}</li>)}</ul></div>}
         {to !== 'active' && about.state !== 'archived' && <label>原因（同事看得到）<input autoFocus value={note} maxLength={500} placeholder="例如：已經換到新的系統" onChange={(e) => setNote(e.target.value)} /></label>}
         {error && <p className="error" role="alert">{error}</p>}
@@ -197,7 +201,7 @@ function DeleteDialog({ about, onBack, onDone }: { about: About; onBack: () => v
   const [name, setName] = useState(''), [problem, setProblem] = useState('')
   const [leftover, setLeftover] = useState<string[] | null>(null)
   useEffect(() => { account.dataOf(about.id).then(setTables, (e: Error) => setProblem(e.message)) }, [about.id])
-  const { error, busy, run } = useAction(async () => setLeftover(await account.destroyData(about.id, name, tables!.length)), () => {})
+  const { error, busy, run } = useAction(async () => setLeftover(await account.destroyData(about.id, name, tables!)), () => {})
   if (leftover) {
     return (
       <Dialog title="已經刪除" onClose={() => void onDone()}>

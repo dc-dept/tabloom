@@ -75,6 +75,8 @@ export interface About extends AboutInput {
     largest: { name: string; size: number }[]
     outsideAt: string | null
     objections: Objection[]
+    /** 用自己的資料庫帳號連線的成員。直接連線時，停用與封存擋不住他們。 */
+    own: string[]
     people: { id: string; email: string }[]
     exports: { email: string | null; table: string; rows: number; at: string }[]
     events: LifeEvent[]

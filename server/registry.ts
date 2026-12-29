@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { BUCKETS, POLICY, POLICY_RANGE, type About, type AboutInput, type Asked, type DbState, type LifeAction, type LifeEvent, type Policy, type Question, type Registry, type RegistryRow, type Risk, type Speed, type SpeedKind } from '../shared/registry.ts'
-import type { Databases, Facts } from './databases.ts'
+import type { Databases, Facts, Seal } from './databases.ts'
 import { transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 
@@ -24,6 +24,7 @@ interface Row {
   id: string; name: string; where: string; owner: string; manager: string; managerActive: boolean; deputy: string | null; deputyEmail: string | null; deputyReady: boolean
   why: string | null; purpose: string; secrecy: AboutInput['secrecy']; keep: AboutInput['keep']; keepUntil: string | null; state: DbState; stateAt: string; keptAt: string
   usedAt: string | null; changedAt: string | null; outsideAt: string | null; downAt: string | null; downWhy: string | null
+  sealed: Seal | null; own: string[]
   weekly: number; members: number; leavers: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
   checkedAt: string | null; facts: Facts | null; was: number | null
 }
@@ -34,7 +35,8 @@ const SELECT = `
          coalesce(p.active and exists (select from tabloom.members m where m.database_id = d.id and m.user_id = d.deputy_id), false) as "deputyReady",
          case when d.state <> 'active' then (select e.note from tabloom.events e where e.database_id = d.id and e.action in ('readonly', 'archive', 'unarchive') and e.note <> '' order by e.id desc limit 1) end as why,
          d.purpose, d.secrecy, d.keep, d.keep_until::text as "keepUntil", d.state, ${iso('d.state_at')} as "stateAt", ${iso('d.kept_at')} as "keptAt",
-         ${iso('d.used_at')} as "usedAt", ${iso('d.changed_at')} as "changedAt", ${iso('d.outside_at')} as "outsideAt", ${iso('d.down_at')} as "downAt", d.down_why as "downWhy",
+         ${iso('d.used_at')} as "usedAt", ${iso('d.changed_at')} as "changedAt", ${iso('d.outside_at')} as "outsideAt", ${iso('d.down_at')} as "downAt", d.down_why as "downWhy", d.sealed,
+         array(select u.email from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = d.id and m.user_id <> d.owner_id and m.access is null and m.username is not null order by 1) as own,
          (select count(*)::int from tabloom.members m where m.database_id = d.id and m.used_on > current_date - 7) as weekly,
          (select count(*)::int from tabloom.members m where m.database_id = d.id) as members,
          (select count(*)::int from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = d.id and not u.active and u.id <> d.owner_id) as leavers,
@@ -50,7 +52,9 @@ const SELECT = `
 const later = (from: string, days: number) => new Date(Date.parse(from) + days * DAY).toISOString()
 
 /** 什麼時候可以進行下一步；使用中的沒有下一步。 */
-const nextStep = (d: Pick<Row, 'state' | 'stateAt'>, policy: Policy) => (d.state === 'readonly' ? later(d.stateAt, policy.readonly) : d.state === 'archived' ? later(d.stateAt, policy.archived) : null)
+const nextStep = (d: Pick<Row, 'state' | 'stateAt' | 'keptAt'>, policy: Policy) => (d.state === 'readonly' ? later(d.stateAt, policy.readonly)
+  // 封存之後才放寬保存規定的，從那時重新算，不會改完馬上就能刪。
+  : d.state === 'archived' ? later(Date.parse(d.keptAt) > Date.parse(d.stateAt) ? d.keptAt : d.stateAt, policy.archived) : null)
 /** 保存期限到了沒有；那一天結束以後才算。 */
 const isKept = (d: Pick<Row, 'keep' | 'keepUntil'>, now: number) => d.keep === 'forever' || (d.keep === 'until' && Date.parse(d.keepUntil!) + DAY > now)
 
@@ -166,8 +170,8 @@ export class Registrar {
   }
 
   async #checkOne(id: string) {
-    let facts: Facts
-    try { facts = await this.#databases.inspect(id) } catch (e) {
+    let facts: Omit<Facts, 'seal'>, seal: Seal
+    try { ({ seal, ...facts } = await this.#databases.inspect(id)) } catch (e) {
       if (!(e instanceof UserError)) console.error(`檢查資料庫時發生錯誤：${(e as Error).message}`)
       await this.#db.query('update tabloom.databases set down_at = coalesce(down_at, now()), down_why = $2 where id = $1', [id, e instanceof UserError ? e.message : '讀不到資料庫的狀況。'])
       return
@@ -176,9 +180,9 @@ export class Registrar {
     await this.flush()
     // 這段時間沒有人從 tabloom 打開過（停用後則是誰都不能改），修改筆數卻變多，就是別的程式寫的。變少是資料庫重新啟動後重新數，不算。
     await this.#db.query(
-      `update tabloom.databases d set down_at = null, down_why = null, outside_at = case when s.writes < $2 and (d.state <> 'active' or coalesce(d.used_at, '-infinity') < s.at - interval '2 minutes') and d.state_at < s.at then now() else d.outside_at end
+      `update tabloom.databases d set down_at = null, down_why = null, sealed = case when d.state = 'archived' then coalesce(d.sealed, $3) end, outside_at = case when s.writes < $2 and (d.state <> 'active' or coalesce(d.used_at, '-infinity') < s.at - interval '2 minutes') and d.state_at < s.at then now() else d.outside_at end
          from (select 1) x left join lateral (select at, (facts ->> 'writes')::float8 as writes from tabloom.sizes where database_id = $1 order by day desc limit 1) s on true
-        where d.id = $1`, [id, facts.writes])
+        where d.id = $1`, [id, facts.writes, JSON.stringify(seal)])
     await this.#db.query(
       `insert into tabloom.sizes (database_id, day, at, facts) select id, current_date, now(), $2 from tabloom.databases where id = $1
        on conflict (database_id, day) do update set at = excluded.at, facts = excluded.facts`, [id, JSON.stringify(facts)])
@@ -224,7 +228,8 @@ export class Registrar {
   async questions(user: string): Promise<Asked[]> {
     const policy = await this.policy()
     const { rows } = await this.#db.query<Row>(`${SELECT} where d.owner_id = $1 or d.deputy_id = $1 order by d.name`, [user])
-    return rows.flatMap((d) => { const question = questionOf(d, policy); return question ? [{ id: d.id, name: d.name, question, since: d.usedAt ?? d.keptAt }] : [] })
+    // 代理人離開之後，不能再知道這個資料庫的事。
+    return rows.filter((d) => d.owner === user || d.deputyReady).flatMap((d) => { const question = questionOf(d, policy); return question ? [{ id: d.id, name: d.name, question, since: d.usedAt ?? d.keptAt }] : [] })
   }
 
   /** 是不是成員由呼叫的人先確認。 */
@@ -238,7 +243,7 @@ export class Registrar {
       state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), policy, why: d.why ?? '', mine: objections.find((x) => x.user === user)?.note ?? null,
       can: { edit, keep: edit || (d.deputy === user && d.deputyReady) },
       ...(edit && { owner: {
-        question: questionOf(d, policy), usedAt: d.usedAt, changedAt: d.changedAt, size: d.facts?.size ?? null, rows: d.facts?.rows ?? null, largest: d.facts?.largest ?? [], outsideAt: d.outsideAt,
+        question: questionOf(d, policy), usedAt: d.usedAt, changedAt: d.changedAt, size: d.facts?.size ?? null, rows: d.facts?.rows ?? null, largest: d.facts?.largest ?? [], outsideAt: d.outsideAt, own: d.own,
         objections: objections.map(({ user: _, ...x }) => x),
         people: (await this.#db.query<{ id: string; email: string }>('select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and u.id <> $2 and u.active order by u.email', [id, user])).rows,
         exports: (await this.#db.query<{ email: string | null; table: string; rows: number; at: string }>(`select u.email, e.table_name as table, e.rows, ${iso('e.at')} as at from tabloom.exports e left join tabloom.users u on u.id = e.user_id where e.database_id = $1 order by e.id desc limit 20`, [id])).rows,
@@ -252,7 +257,7 @@ export class Registrar {
     if (d.keep === 'forever') return '這份資料設定為長期保留，所以不能刪除。'
     if (isKept(d, now)) return `這份資料要保存到 ${d.keepUntil}，在那之前不能刪除。`
     if (!d.keep) return '還沒有填要保留多久。先確認公司有沒有規定，再決定能不能刪除。'
-    if (at > now) return `封存滿 ${policy.archived} 天才能刪除。`
+    if (at > now) return Date.parse(d.keptAt) > Date.parse(d.stateAt) ? `封存之後改過要保留多久，要再等 ${policy.archived} 天才能刪除。` : `封存滿 ${policy.archived} 天才能刪除。`
     if (d.outsideAt && Date.parse(d.outsideAt) > now - 7 * DAY) return '最近 7 天還有別的程式在寫入這份資料。請先找出是誰在用。'
     return null
   }
@@ -269,8 +274,9 @@ export class Registrar {
     if (input.keep === 'until' && !until) throw new UserError('請選擇要保存到哪一天。')
     if (input.deputy === me.id) throw new UserError('代理人要是另一位同事。')
     if (input.deputy && !(await this.#db.query('select from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and m.user_id = $2 and u.active', [id, input.deputy])).rowCount) throw new UserError('代理人要先是這個資料庫的成員。', 409)
+    const looser = d.state === 'archived' && !!d.keep && (d.keep !== input.keep || d.keepUntil !== until)
     await transaction(this.#db, async (tx) => {
-      await tx.query('update tabloom.databases set purpose = $2, secrecy = $3, keep = $4, keep_until = $5, deputy_id = $6 where id = $1', [id, input.purpose.trim(), input.secrecy, input.keep, until, input.deputy])
+      await tx.query('update tabloom.databases set purpose = $2, secrecy = $3, keep = $4, keep_until = $5, deputy_id = $6, kept_at = case when $7 then now() else kept_at end where id = $1', [id, input.purpose.trim(), input.secrecy, input.keep, until, input.deputy, looser])
       const changed = [d.purpose !== input.purpose.trim() && '用途', d.secrecy !== input.secrecy && '機密等級', (d.keep !== input.keep || d.keepUntil !== until) && '保留多久', d.deputy !== input.deputy && '代理人'].filter((x) => typeof x === 'string')
       if (changed.length) await this.log(d, 'about', me.email, changed.join('、'), tx)
     })
@@ -304,6 +310,9 @@ export class Registrar {
     return { left }
   }
 
+  /** 換人負責。 */
+  async handed(id: string, who: string, to: string) { await this.log(await this.#row(id), 'hand', who, `交給 ${to}`) }
+
   /** 停用期間，成員說還要用；空白是收回。 */
   async object(id: string, user: string, note: string) {
     const d = await this.#row(id)
@@ -312,17 +321,15 @@ export class Registrar {
     else await this.#db.query('delete from tabloom.objections where database_id = $1 and user_id = $2', [id, user])
   }
 
-  /** 真的刪除資料，不能復原。name 要一字不差，tables 是他看到有幾張表。 */
-  async destroy(id: string, me: { id: string; email: string }, name: string, tables: number) {
+  /** 真的刪除資料，不能復原。name 要一字不差，tables 是他看到的表。 */
+  async destroy(id: string, me: { id: string; email: string }, name: string, tables: string[]) {
     const [d, policy] = await Promise.all([this.#mine(id, me.id), this.policy()])
     if (d.state !== 'archived') throw new UserError('要先停用、再封存，最後才能刪除。', 409)
     const blocked = this.#blocked(d, policy)
     if (blocked) throw new UserError(blocked, 409)
     if (name !== d.name) throw new UserError('名稱不一樣，所以沒有刪除。')
-    // 到最近一次檢查為止的寫入由 outsideAt 擋；之後的，鎖住表格時再比一次。
-    const { rows: [s] } = await this.#db.query<{ writes: number }>(`select (facts ->> 'writes')::float8 as writes from tabloom.sizes where database_id = $1 and at > $2 order by day desc limit 1`, [id, d.stateAt])
-    if (!s) throw new UserError('還沒有檢查過封存之後有沒有人寫入，請過一小時再試。', 409)
-    const gone = await this.#databases.dropTables(id, me.id, tables, s.writes)
+    if (!d.sealed) throw new UserError('封存之後還沒有連上過這個資料庫，看不出有沒有人寫入。請過一小時再試。', 409)
+    const gone = await this.#databases.dropTables(id, me.id, tables, d.sealed)
     // 資料已經刪了，先留下紀錄，後面清理帳號沒做完也查得到。
     await this.log(d, 'delete', me.email, `${gone.tables} 張表，約 ${gone.rows.toLocaleString('zh-TW')} 筆（${d.where}）`)
     return { leftover: await this.#databases.remove(id, me.id) }

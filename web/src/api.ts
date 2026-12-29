@@ -122,10 +122,11 @@ export const account = {
   setState: (id: string, state: DbState, note: string, objections: number) => request<{ left: string[] }>('PUT', path('databases', id, 'state'), { state, note, objections }).then((r) => r.left),
   object: (id: string, note: string) => request('PUT', path('databases', id, 'objection'), { note }),
   dataOf: (id: string) => request<{ tables: string[] }>('GET', path('databases', id, 'data')).then((r) => r.tables),
-  destroyData: (id: string, name: string, tables: number) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'data'), { name: name.trim(), tables }).then((r) => r.leftover),
+  destroyData: (id: string, name: string, tables: string[]) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'data'), { name: name.trim(), tables }).then((r) => r.leftover),
 
   databases: () => request<Database[]>('GET', '/databases'),
   openForm: (db: string, view: string) => request<OpenForm>('GET', path('databases', db, 'forms', view)),
+  handOver: (db: string, user: string) => request<{ kept: boolean; leftover: string[] }>('PUT', path('databases', db, 'owner'), { user }),
   sendForm: (db: string, view: string, values: Record<string, CellValue>) => request('POST', path('databases', db, 'forms', view), { values }),
   setAnyone: (db: string, view: string, anyone: boolean) => request<{ problem?: string; drop?: string[] }>('PUT', path('databases', db, 'views', view, 'anyone'), { anyone }),
   addDatabase: (d: NewDatabase) => request<Database>('POST', '/databases', d),

@@ -21,23 +21,35 @@ export interface Facts {
   /** 伺服器現在的連線數、上限與版本。 */
   used: number; max: number; version: number
   superuser: boolean
+  /** 現在的交易編號與有哪些表。封存時記下來，刪除前才看得出之後有沒有人寫入、換過表。 */
+  seal: Seal
 }
+export interface Seal { xid: string; tables: number[] }
 const FACTS = `
   with t as (select c.oid, c.relname, c.relkind, c.relispartition, c.reltuples, pg_total_relation_size(c.oid) as size
-               from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relkind in ('r', 'p', 'm'))
+               from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relkind in ('r', 'p', 'm', 'f'))
   select coalesce(sum(size), 0)::float8 as size, (count(*) filter (where relkind in ('r', 'p') and not relispartition))::int as tables,
          coalesce(sum(greatest(reltuples, 0)) filter (where relkind = 'r'), 0)::float8 as rows,
          coalesce(sum(pg_stat_get_tuples_inserted(oid) + pg_stat_get_tuples_updated(oid) + pg_stat_get_tuples_deleted(oid)) filter (where relkind = 'r'), 0)::float8 as writes,
          (select coalesce(json_agg(x), '[]') from (select relname as name, size::float8 from t order by size desc, relname limit 5) x) as largest,
          (select coalesce(sum(numbackends), 0)::int from pg_stat_database) as used, current_setting('max_connections')::int as max,
-         current_setting('server_version_num')::int / 10000 as version, (select rolsuper from pg_roles where rolname = current_user) as superuser
+         current_setting('server_version_num')::int / 10000 as version, (select rolsuper from pg_roles where rolname = current_user) as superuser,
+         json_build_object('xid', pg_snapshot_xmax(pg_current_snapshot())::text, 'tables', coalesce(json_agg(oid::bigint) filter (where relkind in ('r', 'p', 'f')), '[]')) as seal
     from t`
 
 /** 刪除時會一起刪掉的表；擴充套件的不算。 */
 const TABLES = `
-  select c.relname as name, pg_has_role(c.relowner, 'usage') as mine from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  select c.oid::bigint::float8 as oid, c.relname as name, pg_has_role(c.relowner, 'usage') as mine, c.relkind = 'f' as outside from pg_class c join pg_namespace n on n.oid = c.relnamespace
    where n.nspname = $1 and c.relkind in ('r', 'p', 'f') and not c.relispartition
-     and not exists (select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e') order by 1`
+     and not exists (select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e') order by 2`
+/** 上層或下層在別的 schema，或下層是別人的：刪除時會一起消失，或留在這裡沒刪到。 */
+const TANGLED = `
+  select format('%s.%s', x.ns, x.name) as name from pg_inherits i
+    cross join lateral (select n.nspname as ns, c.relname as name, c.relkind, c.relowner from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = i.inhrelid) x
+    join pg_class p on p.oid = i.inhparent join pg_namespace pn on pn.oid = p.relnamespace
+   where x.relkind in ('r', 'p', 'f') and (x.ns = $1 or pn.nspname = $1) and (x.ns <> pn.nspname or x.relkind = 'f' or not pg_has_role(x.relowner, 'usage')) order by 1`
+/** 同一份資料可以用不同的主機名稱加入，所以問伺服器自己是誰。 */
+const IDENTITY = `select concat_ws('/', pg_postmaster_start_time(), (select oid from pg_database where datname = current_database()), (select oid from pg_namespace where nspname = $1)) as id`
 
 /** 一台資料庫伺服器最多同時開幾條：連上後依它允許的總數取六成，其他留給 tabloom 的設定、其他程式與備份。PostgreSQL 預設總共 100 條。 */
 const MAX_CONNECTIONS = 60
@@ -74,6 +86,8 @@ export class Databases {
   readonly #checked = new Map<string, Promise<void>>()
   readonly #states = new Map<string, DbState>()
   readonly #sweeper: NodeJS.Timeout
+  /** 每個資料庫的帳號與狀態一次只改一件。 */
+  readonly #lines = new Map<string, Promise<unknown>>()
 
   constructor(db: pg.Pool, secret: string, allowedHosts: string[] | null) {
     this.#db = db
@@ -82,6 +96,14 @@ export class Databases {
     this.#sweeper = setInterval(() => {
       for (const [key, p] of this.#pools) if (p.usedAt < Date.now() - 10 * 60_000) this.#forget(key)
     }, 60_000).unref()
+  }
+
+  /** 停用和新增帳號同時進行時，會有帳號在停用之後還能寫，所以排隊。 */
+  #inLine<T>(id: string, run: () => Promise<T>): Promise<T> {
+    const mine = (this.#lines.get(id) ?? Promise.resolve()).then(run, run)
+    const settled = mine.catch(() => {}).finally(() => { if (this.#lines.get(id) === settled) this.#lines.delete(id) })
+    this.#lines.set(id, settled)
+    return mine
   }
 
   #decrypt(data: Buffer, databaseId: string, userId: string) {
@@ -362,7 +384,8 @@ export class Databases {
     }
   }
 
-  async addAccount(id: string, userId: string, rawName: string, access: AppAccount['access']): Promise<{ connection: AppConnection; unshared: string[] }> {
+  addAccount(id: string, userId: string, rawName: string, access: AppAccount['access']) { return this.#inLine(id, () => this.#addAccount(id, userId, rawName, access)) }
+  async #addAccount(id: string, userId: string, rawName: string, access: AppAccount['access']): Promise<{ connection: AppConnection; unshared: string[] }> {
     const target = await this.#owned(id, userId)
     inUse(target)
     const name = rawName.trim()
@@ -380,7 +403,8 @@ export class Databases {
     return { connection: this.#connection(target, name, credentials), unshared }
   }
 
-  async resetAccount(id: string, userId: string, accountId: string): Promise<AppConnection> {
+  resetAccount(id: string, userId: string, accountId: string) { return this.#inLine(id, () => this.#resetAccount(id, userId, accountId)) }
+  async #resetAccount(id: string, userId: string, accountId: string): Promise<AppConnection> {
     const target = await this.#owned(id, userId)
     inUse(target)
     const account = await this.#account(id, accountId)
@@ -389,7 +413,8 @@ export class Databases {
   }
 
   /** 刪不掉時留在清單裡：這個帳號不經過 tabloom，仍然連得進來。 */
-  async removeAccount(id: string, userId: string, accountId: string) {
+  removeAccount(id: string, userId: string, accountId: string) { return this.#inLine(id, () => this.#removeAccount(id, userId, accountId)) }
+  async #removeAccount(id: string, userId: string, accountId: string) {
     await this.#owned(id, userId)
     const { username } = await this.#account(id, accountId)
     const { pool } = await this.#admin(id, userId)
@@ -631,10 +656,11 @@ export class Databases {
    * 換到另一個狀態。先改設定，成員馬上就受影響，資料庫連不上也一樣；
    * 直接連線的帳號要改資料庫裡的權限，改不了的回傳名稱，由負責人請資料庫管理者處理。
    */
-  async setState(id: string, ownerId: string, from: DbState, to: DbState, settle: (tx: pg.PoolClient) => Promise<void>): Promise<string[]> {
+  setState(id: string, ownerId: string, from: DbState, to: DbState, settle: (tx: pg.PoolClient) => Promise<void>) { return this.#inLine(id, () => this.#setState(id, ownerId, from, to, settle)) }
+  async #setState(id: string, ownerId: string, from: DbState, to: DbState, settle: (tx: pg.PoolClient) => Promise<void>): Promise<string[]> {
     await this.#owned(id, ownerId)
     await transaction(this.#db, async (tx) => {
-      const { rowCount } = await tx.query('update tabloom.databases set state = $3, state_at = now(), outside_at = null, kept_at = case when $3 = \'active\' then now() else kept_at end where id = $1 and state = $2', [id, from, to])
+      const { rowCount } = await tx.query('update tabloom.databases set state = $3, state_at = now(), outside_at = null, sealed = null, kept_at = case when $3 = \'active\' then now() else kept_at end where id = $1 and state = $2', [id, from, to])
       if (!rowCount) throw new UserError('剛才有人改過狀態，請重新整理再看一次。', 409)
       await settle(tx)
     })
@@ -674,31 +700,119 @@ export class Databases {
     return (await pool.query<{ name: string }>(TABLES, [schema])).rows.map((r) => r.name)
   }
 
-  /** 刪除這個 schema 裡的每一張表。還有別的東西用到，或有不屬於這個帳號的表時，一張都不刪。 */
-  async dropTables(id: string, ownerId: string, seen: number, writes: number) {
+  /** 有沒有用別的名稱或別的主機名稱加入同一份資料。連不上的那一個無法確認，名稱相同就當作是。 */
+  async #twin(row: MemberRow, me: pg.Pool) {
+    const { rows } = await this.#db.query<{ id: string; owner: string; schema: string; same: boolean }>(
+      `select id::text, owner_id::text as owner, schema_name as schema, database = $2 and schema_name = $3 as same from tabloom.databases where id <> $1`, [row.id, row.database, row.schema])
+    const who = async (pool: pg.Pool, schema: string) => (await pool.query<{ id: string }>(IDENTITY, [schema])).rows[0]!.id
+    const mine = await who(me, row.schema)
+    return (await Promise.all(rows.map(async (d) => {
+      try { return await who((await this.#admin(d.id, d.owner)).pool, d.schema) === mine } catch { return d.same }
+    }))).some(Boolean)
+  }
+
+  /** 刪除這個 schema 裡的每一張表。seen 是他看到的表名，seal 是封存時記下的。有任何一件事對不上時，一張都不刪。 */
+  async dropTables(id: string, ownerId: string, seen: string[], seal: Seal) {
     const row = await this.#owned(id, ownerId)
     if (row.state !== 'archived') throw new UserError('要先封存才能刪除。', 409)
-    const { rows: twins } = await this.#db.query<{ name: string }>(
-      'select name from tabloom.databases where id <> $1 and lower(host) = lower($2) and port = $3 and database = $4 and schema_name = $5', [id, row.host, row.port, row.database, row.schema])
     // tabloom 自己的設定也是一個 schema，刪掉整個平台就不能用了。
     if (row.schema === 'tabloom') throw new UserError('這裡存的是 tabloom 自己的設定，不能刪除。', 409)
-    if (twins.length) throw new UserError('同一份資料也用另一個名稱加入了 tabloom，還有人在用，所以不能刪除。只要移除這個連線就好。', 409)
     const { pool, schema } = await this.#admin(id, ownerId)
+    if (await this.#twin(row, pool)) throw new UserError('同一份資料也用另一個名稱加入了 tabloom，可能還有人在用，所以不能刪除。只要移除這個連線就好。', 409)
+    const ref = (name: string) => `${quote(schema)}.${quote(name)}`
     return restructure(pool, async (tx) => {
-      const { rows } = await tx.query<{ name: string; mine: boolean }>(TABLES, [schema])
-      if (rows.length !== seen) throw new UserError(`現在有 ${rows.length} 張表，和你剛才看到的不一樣，所以沒有刪除。請重新打開再看一次。`, 409)
-      const others = rows.filter((t) => !t.mine)
-      if (others.length) throw new UserError(`有 ${others.length} 張表不是用你的資料庫帳號建立的（${others.slice(0, 5).map((t) => t.name).join('、')}），所以一張都沒有刪。請資料庫管理者處理。`, 409)
-      if (rows.length) await tx.query(`lock table ${rows.map((t) => `${quote(schema)}.${quote(t.name)}`).join(', ')} in access exclusive mode`)
-      // 鎖住以後才看，才不會漏掉剛寫進來的。
-      const { rows: [now] } = await tx.query<Facts>(FACTS, [schema])
-      if (now!.writes > writes) throw new UserError('封存之後還有別的程式在寫入這份資料，所以沒有刪除。請先找出是誰在用。', 409)
-      if (rows.length) await tx.query(`drop table ${rows.map((t) => `${quote(schema)}.${quote(t.name)}`).join(', ')} restrict`).catch((e: Error & { code?: string; detail?: string }) => {
+      const list = async () => (await tx.query<{ oid: number; name: string; mine: boolean; outside: boolean }>(TABLES, [schema])).rows
+      const rows = await list()
+      const same = rows.length === seen.length && rows.every((t) => seen.includes(t.name))
+      if (!same) throw new UserError('現在的表格和你剛才看到的不一樣，所以沒有刪除。請重新打開再看一次。', 409)
+      const others = rows.filter((t) => !t.mine || t.outside)
+      if (others.length) throw new UserError(`有 ${others.length} 張表不是用你的資料庫帳號建立的，或接到別的地方（${others.slice(0, 5).map((t) => t.name).join('、')}），所以一張都沒有刪。請資料庫管理者處理。`, 409)
+      if (rows.length) await tx.query(`lock table ${rows.map((t) => ref(t.name)).join(', ')} in access exclusive mode`)
+      // 鎖住以後才看，才不會漏掉剛改的。
+      const { rows: tangled } = await tx.query<{ name: string }>(TANGLED, [schema])
+      if (tangled.length) throw new UserError(`有些表分成好幾張存放，其中有別人的，或放在別的地方（${tangled.slice(0, 5).map((t) => t.name).join('、')}），所以一張都沒有刪。請資料庫管理者處理。`, 409)
+      const now = await list()
+      if (now.length !== rows.length || now.some((t) => !seal.tables.includes(t.oid))) throw new UserError('封存之後有人新增或換過表格，所以沒有刪除。請先取回看一看，確定不要了再重新封存。', 409)
+      await this.#untouched(tx, rows.map((t) => ref(t.name)), seal)
+      const { rows: [facts] } = await tx.query<Facts>(FACTS, [schema])
+      if (rows.length) await tx.query(`drop table ${rows.map((t) => ref(t.name)).join(', ')} restrict`).catch((e: Error & { code?: string }) => {
         if (e.code === '2BP01') throw new UserError('資料庫裡還有別的程式用到這些表（例如檢視或另一個 schema 的表），所以一張都沒有刪。請資料庫管理者確認。', 409)
         throw e
       })
-      return { tables: rows.length, rows: now!.rows }
+      return { tables: rows.length, rows: facts!.rows }
     })
+  }
+
+  /**
+   * 封存之後有沒有人新增或改過任何一筆。PostgreSQL 數的筆數會晚幾秒，剛寫的看不到，所以直接看每一筆是哪個交易寫的。
+   * 每一筆只記編號的後 32 位元，換算成離現在多久再比。
+   */
+  async #untouched(tx: pg.PoolClient, tables: string[], seal: Seal) {
+    // 表很大時要看比較久；藏起來的列也要看到，看不到就讓它出錯，不要當作沒有。
+    await tx.query(`set local statement_timeout = '10min'; set local row_security = off`)
+    const { rows: [now] } = await tx.query<{ xid: string; past: string }>('select x::text as xid, (x - $1::numeric)::text as past from (select pg_snapshot_xmax(pg_current_snapshot())::text::numeric as x) s', [seal.xid])
+    if (now!.past.startsWith('-')) throw new UserError('這個資料庫在封存之後換過伺服器或還原過，所以沒有刪除。請先取回看一看，再重新封存。', 409)
+    for (const table of tables) {
+      const query = { text: `select from ${table} where mod(mod($1::numeric - xmin::text::numeric, 4294967296) + 4294967296, 4294967296) <= $2::numeric limit 1`, values: [now!.xid, now!.past], query_timeout: 610_000 }
+      if ((await tx.query(query)).rowCount) throw new UserError('封存之後還有別的程式寫入過這份資料，所以沒有刪除。請先找出是誰在用；確定不要了，再取回、重新封存一次。', 409)
+    }
+  }
+
+  /**
+   * 管理者把整個資料庫交給另一位成員。對方沿用原本的資料庫連線（看不到密碼），以前的限制與帳號一併拿掉；
+   * 原本的管理者換成一個新的帳號，只能改資料。資料庫帳號不能建立別的帳號時，他要自己輸入帳號才能再用。
+   */
+  async handOver(id: string, ownerId: string, memberId: string): Promise<{ kept: boolean; leftover: string[]; to: string }> {
+    // 連按兩次時，兩邊同時增減帳號會互相卡到，留下沒用到的帳號，所以一次只做一個。
+    if (this.#handing.has(id)) throw new UserError('正在交接，請等一下再看。', 409)
+    this.#handing.add(id)
+    return this.#inLine(id, () => this.#handOver(id, ownerId, memberId)).finally(() => this.#handing.delete(id))
+  }
+  readonly #handing = new Set<string>()
+
+  async #handOver(id: string, ownerId: string, memberId: string): Promise<{ kept: boolean; leftover: string[]; to: string }> {
+    const target = await this.#owned(id, ownerId)
+    if (memberId === ownerId) throw new UserError('你已經是管理者了。')
+    if (!target.username || !target.password_encrypted) throw new UserError('請先輸入你的資料庫帳號，才能交給別人。', 409)
+    const { rows: [to] } = await this.#db.query<{ email: string; active: boolean; pending: boolean }>(
+      `select u.email, u.active, u.oidc_subject is null and exists (select from tabloom.invites i where i.email = u.email) as pending
+         from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and u.id::text = $2`, [id, memberId])
+    if (!to) throw new UserError('找不到這位成員。', 404)
+    if (!to.active) throw new UserError('這位同事的帳號已經停用，請選別人。', 409)
+    if (to.pending) throw new UserError('對方還沒開啟邀請連結，等他登入過再交給他。', 409)
+    const main: Credentials = { username: target.username, password: this.#decrypt(target.password_encrypted, id, ownerId) }
+    // 先確定這組帳號連得上，不要把打不開的資料庫交出去。
+    await this.#test(target, main)
+    const { rows: [me] } = await this.#db.query<{ email: string }>('select email from tabloom.users where id = $1', [ownerId])
+    const { pool, schema } = await this.#admin(id, ownerId)
+    const mine = (await myRole(pool)).canCreateAccounts ? await createRole(pool, schema, me!.email, 'edit') : null
+    let old: { username: string | null; access: Access | null } | undefined
+    try {
+      if (mine) await this.#test(target, mine)
+      old = await transaction(this.#db, async (tx) => {
+        // 同時按兩次，或同時移除對方時，只有一邊會成功。
+        const { rowCount } = await tx.query('select from tabloom.databases where id = $1 and owner_id = $2 for update', [id, ownerId])
+        const { rows: [was] } = await tx.query<{ username: string | null; access: Access | null }>('select username, access from tabloom.members where database_id = $1 and user_id = $2 for update', [id, memberId])
+        if (!rowCount || !was) throw new UserError('剛才有人改過成員，請重新整理再試一次。', 409)
+        const save = (user: string, c: Credentials | null, access: Access | null) => tx.query('update tabloom.members set username = $3, password_encrypted = $4, access = $5 where database_id = $1 and user_id = $2',
+          [id, user, c?.username ?? null, c && this.#secrets.encrypt(c.password, `${id}/${user}`), access])
+        await save(memberId, main, null)
+        await save(ownerId, mine, mine && 'edit')
+        await tx.query('delete from tabloom.limits where database_id = $1 and user_id = $2', [id, memberId])
+        await tx.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, memberId])
+        await forget(tx, id, memberId)
+        await tx.query('update tabloom.databases set owner_id = $2, deputy_id = nullif(deputy_id, $2) where id = $1', [id, memberId])
+        return was
+      })
+    } catch (e) {
+      // 別人剛交接完時，這裡的連線已經關掉，用現在的管理者去刪。
+      if (mine) await this.owner(id).then((user) => this.#admin(id, user)).then((m) => dropRole(m.pool, mine.username)).catch(() => {})
+      throw e
+    } finally {
+      this.#forget(`${id}/${ownerId}`)
+      this.#forget(`${id}/${memberId}`)
+    }
+    return { kept: !!mine, to: to.email, leftover: old.access && old.username ? await this.#dropRoles(id, memberId, [{ username: old.username, user: memberId }]) : [] }
   }
 
   async removeMember(id: string, userId: string, memberId: string): Promise<string[]> {
