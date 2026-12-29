@@ -349,7 +349,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         {modal === 'usage' && <UsageDialog onClose={close} />}
         {modal === 'backup' && <BackupDialog onClose={close} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
-        {modal === 'members' && <MembersDialog start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onAccounts={() => setModal('accounts')} onClose={close} />}
+        {modal === 'members' && <MembersDialog start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onHanded={() => { close(); void reloadDatabases().then(reload) }} onAccounts={() => setModal('accounts')} onClose={close} />}
         {modal === 'accounts' && <AccountsDialog onMine={() => setModal('myKeys')} database={database!} tables={current?.tables ?? []} onClose={close} />}
         {modal === 'myKeys' && <MyKeysDialog database={database!} tables={current?.tables ?? []} onClose={close} onReview={(c) => { close(); setReviewing(c.id) }} onChanged={async () => { await reload(); setImported((n) => n + 1) }} />}
         {current && (reviewing ?? place.ai) && <ReviewDialog key={reviewing ?? place.ai} id={(reviewing ?? place.ai)!} tables={current.tables}
@@ -367,7 +367,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         )}
         {modal === 'remove' && (
           <ConfirmDialog title={database!.owner ? `移除「${database!.name}」的連線？` : `離開「${database!.name}」？`} action={database!.owner ? '移除連線' : '離開'} onClose={close}
-            text={database!.owner ? '所有成員都會失去這個連線，存好的畫面、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
+            text={database!.owner ? '所有成員都會失去這個連線，存好的畫面、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。只是要換人負責的話，請改按「邀請同事、設定權限」，交給另一位同事管理。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
             onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
         {modal === 'import' && <ImportDialog reload={reload} into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [] }) => {
