@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
 import { linkOf, optionHue, personName } from './format.ts'
 import { used } from './usage.ts'
@@ -7,14 +7,17 @@ export function Dialog({ title, onClose, wide, use, children }: { title: string;
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { if (use) used(`open.${use}`) }, [])
   useEffect(() => { if (!ref.current!.open) ref.current!.showModal() }, [])
+  // 填過東西以後，點到外面不能整個關掉：視窗會跟著內容變高變矮，很容易按空。
+  const filled = useRef(false)
+  const [nudge, setNudge] = useState(false)
   return (
-    <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''}`} onCancel={(e) => {
+    <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''} ${nudge ? 'nudge' : ''}`} onInput={() => { filled.current = true }} onAnimationEnd={() => setNudge(false)} onCancel={(e) => {
       // 檔案選擇器取消時也會冒泡同名的事件，不能因此關掉對話框。
       if (e.target !== ref.current) return
       e.preventDefault()
       onClose()
     }}
-      onPointerDown={(e) => { if (e.target === ref.current) onClose() }}>
+      onPointerDown={(e) => { if (e.target === ref.current) { if (filled.current) setNudge(true); else onClose() } }}>
       <div className="dialog-body">
         <h2>{title}</h2>
         {children}

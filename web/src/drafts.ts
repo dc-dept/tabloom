@@ -40,6 +40,12 @@ export const draftsFor = (user: string) => {
   if (last !== user) { resuming = null; save([]) }
 }
 
+/** 填到一半先去補另一筆的內容，補完要回到原本那一筆。 */
+let aside: { table: string; row: string } | null = null
+export const detour = (table: string, row: string) => { aside = { table, row } }
+export const backFrom = (table: string, row: string) => { const is = aside?.table === table && aside.row === row; if (is) aside = null; return is }
+export const draftsNow = () => drafts
+
 export const resume = (draft: Draft) => { resuming = draft; listeners.forEach((f) => f()) }
 export const resumed = (db: string, table: string) => {
   const found = resuming?.db === db && resuming.table === table ? resuming : null

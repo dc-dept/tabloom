@@ -51,7 +51,7 @@ export function PartDialog({ table, field, onClose, onSave }: { table: Table; fi
   // 先看拆得開的，才看得出是怎麼拆的。
   const shown = cut ? values.flatMap((v, i) => (cut.parts[i]!.length > 1 ? [{ v, parts: cut.parts[i]! }] : [])).slice(0, 5) : []
   return (
-    <Dialog title={`把「${field.name}」拆成好幾欄`} onClose={onClose}>
+    <Dialog wide title={`把「${field.name}」拆成好幾欄`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         {!rows && !failed && <p className="hint">讀取中…</p>}
         {rows && !way && <p className="notice" role="status">看不出可以從哪裡拆開。適合拆的是一格寫了兩件事，中間有括號、空格或符號，例如「王小明（A101）」。</p>}

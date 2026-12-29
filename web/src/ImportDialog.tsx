@@ -301,7 +301,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
                 <strong>有 {checked.blanked.toLocaleString()} 格不符合欄位類型</strong>，匯入後會變成空白，例如：
                 <ul>{checked.samples.map((s, i) => <li key={i}>第 {s.row} 筆的「{s.field}」：{s.value}</li>)}</ul>
               </div>
-            ) : !checked.merge && !checked.existing && <div className="notice" role="status">檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。</div>)}
+            ) : !checked.merge && !checked.existing && <div className="notice" role="status" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。按下面的「匯入 {checked.rows.toLocaleString()} 筆」才會真的放進去。</div>)}
           </>
         )}
         {error && <p key={error} className="error" role="alert" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>{error}</p>}
