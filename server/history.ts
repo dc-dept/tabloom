@@ -14,7 +14,7 @@ export interface Entry { id: string; action: HistoryEntry['action']; was?: strin
 interface Change { attnum: number; before: CellValue; after: CellValue }
 
 /** 這一筆叫什麼；有代號的一起寫，名稱相像的才分得出來。 */
-const nameOf = (table: Table, row: Row) => {
+export const nameOf = (table: Table, row: Row) => {
   const label = table.labelField ? row.labels[table.labelField] ?? (row.values[table.labelField] === null ? null : String(row.values[table.labelField])) : null
   const code = codeField(table)
   return [code && row.values[code.name], label].filter(Boolean).join(' ') || null

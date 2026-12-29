@@ -230,6 +230,8 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
       <p className="hint">{when.format(new Date(change.at))} 送來的，還沒有寫入。只有勾起來的會{verb}，{adding ? '' : '劃掉的是現在的內容，'}點一下內容就能改。{rows.some((r) => r.source) ? '每一筆都請和下面的原文對一次，AI 用到的數字有標出來。' : asked.length < open.length && '沒有特別標出來的也請看過，它可能抄錯。'}{rows.length > 5 && `往下捲可以看到全部 ${rows.length} 筆。`}</p>
       {asked.length > 0 && <p className="notice warn">{asked.some((i) => !picked.has(i)) ? <><strong>有 {asked.filter((i) => !picked.has(i)).length} 筆要你決定</strong>，排在最上面，先沒有勾。對的勾起來，內容不對的點一下就能改，{!adding && '認錯了就按「換一筆」，'}不要的就不要勾。</> : '要你決定的都勾起來了。'}</p>}
       {stale > 0 && <p className="notice">有 {stale} 筆在它送來之後又被改過，會跳過。</p>}
+      {!!shown.missed?.length && <div className="notice warn unhandled"><strong>原文裡有 {shown.missed.length} 句沒有對應的修改，</strong>請看 AI 是不是漏了。漏了可以請它補送，或自己在表裡改。
+        <ul>{shown.missed.map((m, i) => <li key={i}>{m}</li>)}</ul></div>}
       <div className="ai-rows">
         <table>
           <thead><tr>
