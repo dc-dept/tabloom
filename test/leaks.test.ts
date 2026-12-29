@@ -546,8 +546,8 @@ test('fview：看得到全部，但什麼都不能改', async () => {
   const before = await guarded('fview')
   const view = await sweep('fview', null)
   expect.soft(view.found).toEqual([])
-  // 誰都能開自己的金鑰，能做的不會超過本人。
-  expect.soft(view.allowed.filter((r) => !isRead(r) && !r.endsWith('/my-keys'))).toEqual([])
+  // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯，只留下他寫的話，資料不變。
+  expect.soft(view.allowed.filter((r) => !isRead(r) && !r.endsWith('/my-keys') && r !== 'POST /api/databases/:db/tables/:table/reports')).toEqual([])
   expect(await guarded('fview')).toEqual(before)
 }, LONG)
 
@@ -557,7 +557,7 @@ test('fedit：看得到全部，能改資料，但不能改結構、權限', asy
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料與大家共用的畫面。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'changes', 'check', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'changes', 'check', 'done', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 
