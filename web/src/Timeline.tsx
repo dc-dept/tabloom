@@ -563,6 +563,8 @@ export function Timeline(props: LayoutProps) {
     {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>標出先後、里程碑、大項</button>}
     {canOrder && <button onClick={() => setOrdering(true)}>一次設好先後</button>}
   </>
+  const shift = canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>{picked && !phone ? `延後或提前「${rowTitle(table, picked.row)}」` : '挑幾件延後或提前'}</button>
+  const legend = used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}{unset && <span><span className="dot" data-hue="-1" /> 沒填「{color!.name}」</span>}</div>
 
   return (
     <>
@@ -587,10 +589,9 @@ export function Timeline(props: LayoutProps) {
               {table.fields.filter((f) => f.kind === 'select').map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}
             </select>
           </label>
-          {!phone && setups}
-          {canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>{picked && !phone ? `延後或提前「${rowTitle(table, picked.row)}」` : '挑幾件延後或提前'}</button>}
+          {phone && shift}
         </div>
-        {used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}{unset && <span><span className="dot" data-hue="-1" /> 沒填「{color!.name}」</span>}</div>}
+        {phone ? legend : <div className="time-actions">{legend}{setups}{shift}</div>}
         {error && <p className="error" role="alert">{error}</p>}
         {page && page.total > page.rows.length && <p className="notice warn">共 {page.total.toLocaleString()} 筆，只畫出開始日最早的 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>}
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}

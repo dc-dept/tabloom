@@ -542,7 +542,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     return (
     <tr key={row ? row.key ?? row.id ?? r : 'new'} data-id={row?.id ?? undefined} className={row ? row.id && checked.has(row.id) ? 'checked' : '' : 'new-row'}
       onContextMenu={(e) => { if (row?.id && !edit) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, row }) } }}>
-      <td className="rownum">
+      <td className="rownum" {...tint(painted?.row)}>
         {row && (
           <div>
             {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}

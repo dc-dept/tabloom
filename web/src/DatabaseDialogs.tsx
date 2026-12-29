@@ -259,7 +259,8 @@ function HandOverDatabase({ start, database, members, canStay, onClose, onDone }
   if (done) return (
     <Dialog title="已經交給對方" onClose={onDone}>
       <p>{who} 現在是「{database.name}」的管理者。{done.kept ? '你還能看和修改資料。' : '你要再用的話，請輸入自己的 PostgreSQL 帳號。'}</p>
-      <p className="notice warn">不用再做什麼。只有在有人離職時，才要請管資料庫的人換掉資料庫的密碼（這次沒有跟著換），再請 {who} 按資料庫名稱旁邊的「⋯」，從「更換我的資料庫帳號」填新的。</p>
+      <p>不用再做什麼。</p>
+      <details className="hint"><summary>交接是因為有人要離職？</summary><p>請管資料庫的人換掉資料庫的密碼（這次沒有跟著換），再請 {who} 按資料庫名稱旁邊的「⋯」，從「更換我的資料庫帳號」填新的。</p></details>
       {done.leftover.length > 0 && <p className="notice warn">{leftoverText(done.leftover)}</p>}
       <div className="actions"><button className="primary" onClick={onDone}>知道了</button></div>
     </Dialog>

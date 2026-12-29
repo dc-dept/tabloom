@@ -255,6 +255,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .grid .new-row .hint { position: absolute; top: 50%; translate: 0 -50%; white-space: nowrap; pointer-events: none; }
 :where(.grid .new-row td:has(.new-hint)) { position: relative; }
 .grid .new-row td:has(.new-hint) { z-index: 3; }
+.grid .new-hint { position: relative; padding-right: 8px; background: var(--bg); }
 .arrow { position: absolute; right: 0; top: 0; bottom: 0; display: grid; place-items: center; width: 26px; color: var(--accent); cursor: pointer; }
 .grid td:not(.selected, :hover) > .arrow { visibility: hidden; }
 .link-input > .arrow { pointer-events: none; }
@@ -390,7 +391,8 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-lines .time-today { z-index: 1; width: 2px; background: light-dark(#d03b3b, #eb6263); }
 .time-now { position: absolute; top: 25px; z-index: 1; padding: 0 5px; transform: translateX(-50%); border-radius: 99px; background: light-dark(#d03b3b, #eb6263); color: light-dark(#fff, #1d1a16); font-weight: 600; white-space: nowrap; }
 .time-row { position: relative; display: flex; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
-.time-row:hover .time-label { background: var(--panel); }
+@media screen { .time-row:hover .time-label { background: var(--panel); } }
+.time-row:focus-within .time-label { background: var(--panel); }
 .time-track { position: relative; flex: 1; }
 .time-bar { position: absolute; z-index: 2; border-radius: 6px; background: color-mix(in srgb, var(--c, var(--accent)) 26%, var(--bg)); border-left: 4px solid var(--c, var(--accent)); }
 .time-bar[data-wrong] { outline: 2px dashed light-dark(#d03b3b, #eb6263); }
@@ -1528,7 +1530,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 @media (max-width: 699px) { .toolbar .tool { padding-inline: 9px; } .toolbar .layout-by { max-width: 122px; padding-left: 9px; padding-right: 22px; background-position-x: right 7px; } .toolbar .search { flex-basis: 74px; } }
 .overview .chart-tools select { max-width: 190px; } .card-title:hover:not(:disabled) { background: none; }
 .time-name:not(.time-moving) { z-index: 3; background: var(--bg); }
-.timeline .chart-tools select { max-width: 104px; }
+.timeline .chart-tools select { max-width: 150px; }
+.time-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .time-actions:empty { display: none; } .time-actions .legend { margin-right: auto; }
 /* 工具列的篩選、排序展開時把表格往下推，才邊調整邊看得到；只是挑一項的選單就浮在上面，按鈕不能跟著變形。 */
 .toolbar .popover.menu { position: absolute; display: grid; width: 272px; max-height: 60dvh; padding: 5px; box-shadow: var(--shadow); }
-.toolbar .steps > .anchor { display: block; position: relative; }
+.toolbar .steps > .anchor { display: flex; position: relative; }
+
+/* 建議的按鈕排成兩排，不要切掉一半讓人以為只有這些。 */
+@media (max-width: 699px) {
+  .gains:not(.counts) { flex-wrap: wrap; position: relative; padding-right: 48px; white-space: normal; overflow: visible; }
+  .gains:not(.counts) > .icon { position: absolute; top: 4px; right: 8px; }
+  .gains:not(.counts) button:not(.icon) { text-align: left; }
+}
