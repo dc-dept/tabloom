@@ -53,6 +53,9 @@ export const starterTiles = (table: Table, sum?: Tile['total'], day?: Field): Ti
 export const withChart = (tiles: Tile[], chart: Tile) => { const i = tiles.findIndex((t) => t.list); return tiles.toSpliced(i < 0 ? tiles.length : i, 0, chart) }
 
 /** 把數字、圖和清單放在同一頁；可以放別張表的。 */
+/** 同一格的記號；搬動位置後不會變。 */
+const same = (t: Tile) => JSON.stringify([t.table, t.view, t.total, t.list, t.during])
+
 export function Overview({ name, table, tables, query, onConfig, onVisit, onNewChart, onNewList, onEdit, onNewPlan }: LayoutProps) {
   const saved = query.config.tiles ?? []
   // 看不到的表格、已經刪掉的檢視就略過，但保留設定。
@@ -69,7 +72,8 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   const [from, setFrom] = useState<number | null>(null)
   const [over, setOver] = useState<number | null>(null)
   const save = (next: Tile[]) => onConfig({ tiles: next })
-  const move = (i: number, to: number) => { const rest = saved.toSpliced(i, 1); save(rest.toSpliced(to, 0, saved[i]!)) }
+  /** 搬完要看得到搬到哪裡了，所以捲過去並標出來。 */
+  const move = (i: number, to: number) => { const rest = saved.toSpliced(i, 1); setFresh(same(saved[i]!)); save(rest.toSpliced(to, 0, saved[i]!)) }
   const isNumber = ({ tile, view }: (typeof tiles)[number]) => view?.kind !== 'chart' && !tile.list
   const numbers = tiles.filter(isNumber), blocks = tiles.filter((x) => !isNumber(x))
   // 兩張圖並排；旁邊沒有東西的，沒特別設定就放大成整排，不留空白。
@@ -85,7 +89,6 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   // 剛放進來的捲到看得到的地方，並標出來。
   const [fresh, setFresh] = useState<string | null>(null)
   const page = useRef<HTMLDivElement>(null)
-  const same = (t: Tile) => JSON.stringify([t.table, t.view, t.total, t.list, t.during])
   const add = (next: Tile[]) => {
     const old = new Set(saved.map(same))
     setFresh(next.map(same).find((t) => !old.has(t)) ?? null)
@@ -119,17 +122,17 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   const editFor = (t: Table) => (editing && canEditHere(t) ? onEdit! : undefined)
 
   const block = ({ tile, i, t, view }: (typeof tiles)[number], n: number, group: typeof tiles) => (
-    <section key={`${i} ${tile.table} ${tile.view}`} className={view?.kind === 'chart' ? 'tile' : tile.list ? 'tile tile-list' : 'tile tile-number'} data-wide={wide.has(i)} data-new={same(tile) === fresh || undefined} data-over={over === i && from !== i || undefined} aria-label={view?.name ?? tile.table}
+    <section key={`${same(tile)} ${saved.slice(0, i).filter((x) => same(x) === same(tile)).length}`} className={view?.kind === 'chart' ? 'tile' : tile.list ? 'tile tile-list' : 'tile tile-number'} data-wide={wide.has(i)} data-new={same(tile) === fresh || undefined} data-over={over === i && from !== i || undefined} aria-label={view?.name ?? tile.table}
       data-locked={editing && !canEditHere(t) || undefined} draggable={editable && !editing} onDragStart={(e) => { e.dataTransfer.setData('text/plain', ''); setFrom(i) }} onDragEnd={() => { setFrom(null); setOver(null) }}
       onDragOver={(e) => { if (from !== null && group.some((g) => g.i === from)) { e.preventDefault(); setOver(i) } }}
       onDrop={(e) => { e.preventDefault(); if (from !== null && from !== i) move(from, i); setFrom(null); setOver(null) }}>
       {editable && !editing && <TileMenu name={view?.name ?? tile.table} items={[
+        n > 0 && { text: '往前移', run: () => move(i, group[n - 1]!.i) },
+        n < group.length - 1 && { text: '往後移', run: () => move(i, group[n + 1]!.i) },
         view?.kind === 'chart' && { text: wide.has(i) ? '縮成一半' : '放大成整排', run: () => save(saved.with(i, { ...tile, wide: !wide.has(i) })) },
         !!tile.list && { text: '挑要列哪些欄位', run: () => setChoosing(i) },
         view?.kind === 'chart' && view.config.chart?.shape !== 'table' && (tile.numbers ?? !!view.config.chart?.years ? { text: '不要列出數字', run: () => save(saved.with(i, { ...tile, numbers: false })) } : { text: '在圖下面列出數字', run: () => save(saved.with(i, { ...tile, numbers: true })) }),
         { text: isNumber({ tile, i, t, view }) ? '改標題、時間、單位或預算' : dates(t).length ? '改標題或時間' : '改標題', run: () => setLabelling(i) },
-        n > 0 && { text: '往前移', run: () => move(i, group[n - 1]!.i) },
-        n < group.length - 1 && { text: '往後移', run: () => move(i, group[n + 1]!.i) },
         { text: '從這一頁拿掉', hint: '原本的資料與圖都還在', run: () => save(saved.toSpliced(i, 1)) },
       ]} />}
       {view?.kind === 'chart' ? <ChartTile version={version} onEdit={onEdit} editing={editing} numbers={tile.numbers} during={tile.during} span={span} day={dayOf(t)} title={tile.title} table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile version={version} onEdit={editFor(t)} during={tile.during} span={span} day={dayOf(t)} title={tile.title} table={t} view={view} picked={tile.fields} seen={(names) => { seen.current[i] = names }} limit={printing ? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile version={version} onRows={editFor(t) && ((config, within, title) => setRows({ table: t, config, within, name: title, first: [tile.total?.field, tile.during?.field] }))} span={span} usualDay={dayOf(t)} tile={tile} table={t} view={view} total={tile.total} during={tile.during} whole={!view && saved.some((x) => x.table === tile.table && x.during)} onVisit={onVisit} />}
@@ -145,14 +148,14 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
           {changeable && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => { setOn(!on); setAdding(false); setRows(null) }}>{editing ? '改好了' : '改資料'}</button>}
           {editable && !editing && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
           <button onClick={() => { setAdding(false); print() }}>列印或存成 PDF</button>
-          {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">整份改看別段時間 <span className="hint">（同事看到的不變）</span>
+          {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">看哪段時間 <span className="hint">（只換你看到的）</span>
             <select value={when} onChange={(e) => setWhen(e.target.value)}>
               <option value="">照原本的設定</option>
               <optgroup label="常用">{Object.keys(LASTING).map((p) => <option key={p} value={p}>{spelled(p)}</option>)}</optgroup>
               <optgroup label="某一個月">{Array.from({ length: 24 }, (_, i) => monthKey(i + 2)).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}</optgroup>
             </select>
           </label>}
-          {editable && !editing && tiles.length > 1 && <span className="hint mouse-only">拖曳可以換位置。</span>}
+          {editable && !editing && tiles.length > 1 && <><span className="hint mouse-only">拖曳可以換位置。</span><span className="hint finger-only">按每一塊右上的 ⋯ 可以換位置、改標題。</span></>}
         </div>
       )}
       {editing && <p className="notice screen-only editing" role="status"><strong>正在改資料。</strong>點清單的格子就能改；點數字或圖上的一塊，會列出底下的那幾筆。每改一格就存進表格，可以復原。</p>}
@@ -365,7 +368,7 @@ function NumberTile({ version, onRows, span, usualDay, tile, table, view, total,
   return (
     <button onClick={() => (onRows ? onRows(config, within, `${period ? `${period} ` : ''}${tile.title ?? usualTitle(table, view, field && total)}`) : onVisit(table.name, view?.id))} title={onRows ? '列出這幾筆來改' : '打開看是哪些資料'}>
       <span className="hint">{tile.title ? `${tile.title}${day ? /（.*）$/.exec(period)?.[0] ?? (span ? `（${period}）` : '') : ''}` : <>{day ? `${period}　` : (whole || span) && '全部　'}{usualTitle(table, view, field && total)}</>}</span>
-      <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : fitted(written(amount(page)))}{page && !error && (tile.unit || !field) && <small> {tile.unit ?? '筆'}</small>}</strong>
+      <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : field && amount(page) === null ? <b className="no-value">還沒有資料</b> : fitted(written(amount(page)))}{page && !error && (tile.unit || !field) && <small> {tile.unit ?? '筆'}</small>}</strong>
       {onRows && <span className="tile-lists-it">列出這幾筆來改 ›</span>}
       {tile.goal && fair && page && <GoalLine goal={tile.goal} now={Number(amount(page) ?? 0)} money={!!tile.unit?.includes('元') || !!field && isMoney(field) && !/數/.test(field.name)} text={(v) => `${written(v)}${tile.unit ? ` ${tile.unit}` : field ? '' : ' 筆'}`} />}
       {before && day && <Before {...{ table, config, totals, day, version }} range={before} before={before.text} now={page && amount(page)} amount={amount} text={written} />}
@@ -387,7 +390,7 @@ function Before({ version, quiet, table, config, totals, day, before, range, now
   const { page } = useRows(table, { config, search: '', version }, inside(day, range), 1, undefined, totals)
   const old = page && amount(page)
   if (quiet && !page?.total) return null
-  if (!page || now === null) return <span className="hint">{page ? `${before.trim()} ${text(old)}` : '…'}</span>
+  if (!page || now === null) return <span className="hint">{page ? old === null ? `${before.trim()}也沒有` : `${before.trim()} ${text(old)}` : '…'}</span>
   if (old === null) return <span className="hint">{before.trim()}沒有資料</span>
   const diff = Number((Number(now) - Number(old)).toFixed(2))
   return <span className="before">{diff === 0 ? `和${before}一樣` : `比${before}${diff > 0 ? '多' : '少'} ${text(Math.abs(diff))}`}{diff !== 0 && <span className="hint">（{before.trim()} {text(old)}）</span>}</span>

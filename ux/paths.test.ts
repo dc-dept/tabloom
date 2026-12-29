@@ -441,7 +441,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 補交上上個月月報(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('維修月報')
-    await p.choose('整份改看別段時間', '2026 年 10 月')
+    await p.choose('看哪段時間', '2026 年 10 月')
     const money = p.page.locator('.tile-number').first()
     await expect.poll(() => money.innerText()).toMatch(/2026 年 10 月[^]*32,010[^]*比 9 月多/)
     // 圖也只算那個月，三個地方加起來和上面的數字一樣。
@@ -4353,4 +4353,37 @@ test('改成用挑的時，自己填的同名欄位可以一次換成帶出來�
     await page.context().close()
     await world.close()
   }
+})
+
+test('手機上從頭做一份報告，往前移之後停在搬過去的那一張；還沒有資料的說清楚', { timeout: 40_000 }, async () => {
+  const task = EDITING.find((t) => t.id === '手機做月報：從頭到放好')!, world = await newWorld()
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('部門費用', { exact: true }).first().click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
+    await page.locator('.layouts').getByText('報告', { exact: true }).click()
+    await page.locator('dialog input:not([type=checkbox])').first().fill('費用月報')
+    await page.getByRole('button', { name: '建立報告' }).click()
+    await page.locator('.tile-number', { hasText: '這個月' }).getByText('還沒有資料').waitFor()
+    await page.getByText('2026/11、2026/12 還沒有填「實際支出」，所以是空的。').first().waitFor()
+    const charts = page.locator('.tiles > .tile'), team = charts.filter({ hasText: '各部門實際支出' })
+    await team.scrollIntoViewIfNeeded()
+    await team.getByRole('button', { name: /的選項$/ }).click()
+    const menu = page.locator('.tile-menu .popover'); await menu.waitFor(); await page.waitForTimeout(200)
+    const box = (await menu.boundingBox())!, height = page.viewportSize()!.height
+    expect(box.y + box.height).toBeLessThanOrEqual(height)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-menu.png` })
+    await menu.getByText('往前移', { exact: true }).click()
+    await expect.poll(() => charts.first().getAttribute('aria-label')).toBe('各部門實際支出')
+    await page.waitForTimeout(900)
+    const at = (await charts.first().boundingBox())!
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-moved.png` })
+    expect(at.y).toBeGreaterThanOrEqual(0); expect(at.y + at.height).toBeLessThanOrEqual(height)
+    await page.evaluate(() => scrollTo(0, 0)); await page.locator('.tile-number').first().scrollIntoViewIfNeeded()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-top.png` })
+    expect(await task.check(world.pool, { answer: '資訊部' } as never)).toBeNull()
+  } finally { await page.context().close() }
 })

@@ -283,6 +283,9 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
       {stackable && <tfoot><tr><th>合計{partly && `（${partlyText}）`}</th>{sums.map((v, i) => <td key={i}>{series[i]!.text!(v)}</td>)}{pair && <><td>{pair(sums[0]!, sums[1]!).gap}</td><td>{pair(sums[0]!, sums[1]!).share}</td></>}</tr></tfoot>}
     </table>
   )
+  // 有那幾筆、只是數字還沒填的，圖上是空的；說一聲才不會以為壞了或是零。
+  const empty = measured && dated && !years && !versus && !cross ? slots.filter((s) => s.key !== null && s.counts > 0 && s.n.every((n) => n === 0)) : []
+  const unfilled = empty.length > 0 && <p className="hint">{empty.length > 3 ? `${empty[0]!.name} 到 ${empty.at(-1)!.name}有 ${empty.length} 格` : empty.map((s) => s.name).join('、')} 還沒有填「{measured!.name}」，所以是空的。</p>
   const figures = () => (versus ? versusFigures() :
     <table className="numbers">
       <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{years ? '多或少' : measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
@@ -301,6 +304,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
         {legend}
         {how}
         {drawing}
+        {unfilled}
         {editor}
         {slots.length > shown.length && <p className="hint">只畫{dated ? '最近' : '前'} {shown.length} 組，共 {slots.length} 組<span className="screen-only">，打開看全部</span>。</p>}
         {!cross && (props.smallNumbers ?? (years || versus)) && figures()}
@@ -346,6 +350,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
               {legend}
               {how}
               {drawing}
+              {unfilled}
               {measured && stackable && !cross && !years && !versus && chart.shape !== 'pie' && slots.length > 1 && <p className="compared">合計 <strong>{text(add(slots.map((s) => s.total)))}</strong></p>}
             </div>
             {shown.length < slots.length && <p><button className="link" onClick={() => setAll(true)}>再顯示 {slots.length - shown.length} 組</button></p>}

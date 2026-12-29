@@ -109,6 +109,19 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機做月報：從頭到放好',
+    goal: '你拿著手機在外面，主管晚上就要看。「部門費用」還沒有任何圖或報告。請做一份報告，裡面要有：(1) 每個部門實際支出加起來多少的圖。(2) 每個月實際支出的圖。(3) 每個部門的圖要排在每個月的圖前面。(4) 報告的名稱叫「費用月報」。在 done 後面寫下：實際支出最多的是哪個部門。',
+    phone: true, limit: 22,
+    before: planTable,
+    check: async (db, s) => {
+      const views = (await db.query<{ id: string; kind: string; name: string; config: { by?: string; tiles?: { view?: string }[]; chart?: { every?: string; total?: { op: string; field?: string } } } }>(`select id::text, kind, name, config from tabloom.views where table_name = '部門費用'`)).rows
+      const report = views.find((v) => v.kind === 'overview' && v.name === '費用月報')
+      const place = (by: string) => (report?.config.tiles ?? []).findIndex((t) => views.some((v) => v.id === String(t.view) && v.kind === 'chart' && v.config.by === by && v.config.chart?.total?.op === 'sum' && v.config.chart.total.field === '實際支出'))
+      const [team, month] = [place('部門'), place('月份')]
+      return first(unless(report, '沒有叫「費用月報」的報告'), unless(team >= 0, '沒有每個部門實際支出的圖'), unless(month >= 0, '沒有每個月實際支出的圖'), unless(team < month, '部門的圖沒有排在前面'), unless(/資訊/.test(s.answer), '應該是資訊部'))
+    },
+  },
+  {
     id: '看圖：預算和實際有的沒填齊',
     goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
     limit: 10,
