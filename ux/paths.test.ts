@@ -2542,7 +2542,7 @@ test('手機上色：好幾個條件都符合才上色，接著先備好快到�
     await box.getByText('現在有 2 筆會上色').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mark.png` })
     await box.getByRole('button', { name: '＋ 再加一個顏色' }).click()
-    await box.getByText('現在有 2 筆會上色，另外 2 筆用上面的顏色').waitFor()
+    await box.getByText('現在有 2 筆會上色，另外 2 筆已經是上面的顏色').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mark2.png` })
     await box.getByRole('button', { name: '儲存' }).click()
     await box.waitFor({ state: 'detached' })

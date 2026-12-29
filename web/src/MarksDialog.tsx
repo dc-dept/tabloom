@@ -59,7 +59,7 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
                 </div>
               </div></Fragment>
             ))}
-            <button type="button" className="link" onClick={() => setMarks([...marks, another(marks, fields)])}>＋ 再加一個顏色</button>
+            <button type="button" className="link" onClick={() => { setMarks([...marks, another(marks, fields)]); setTimeout(() => [...document.querySelectorAll('.mark')].at(-1)?.scrollIntoView({ block: 'nearest' })) }}>＋ 再加一個顏色</button>
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}
@@ -92,7 +92,7 @@ function Matching({ table, mark, above }: { table: Table; mark: Mark; above: Mar
     }, 250)
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, table.name, filters, before])
-  return <span className="hint" role="status">{count === null ? '' : !count.all ? '現在沒有符合的資料' : `現在有 ${(count.all - count.taken).toLocaleString()} 筆會上色${count.taken ? `，另外 ${count.taken.toLocaleString()} 筆用上面的顏色` : ''}`}</span>
+  return <span className="hint" role="status">{count === null ? '' : !count.all ? '現在沒有符合的資料' : `現在有 ${(count.all - count.taken).toLocaleString()} 筆會上色${count.taken ? `，另外 ${count.taken.toLocaleString()} 筆已經是上面的顏色` : ''}`}</span>
 }
 
 /** 每種顏色代表什麼；按一下只看那些資料。 */

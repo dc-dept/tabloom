@@ -58,12 +58,12 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, c
           <dl className={brief ? 'brief' : undefined}>{shown.map((f) => {
             const href = linkOf(f, row.values[f.name])
             return (
-              <Fragment key={f.name}>
+              <div className="pair" key={f.name}>
                 <dt>{f.name}</dt>
                 <dd data-kind={f.kind} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
                   : f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
-              </Fragment>
+              </div>
             )
           })}</dl>
         )}
