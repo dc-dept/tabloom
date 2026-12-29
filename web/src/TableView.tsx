@@ -1246,7 +1246,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         say(text)
         refresh()
       }} />}
-      {modal?.type === 'import' && <ImportDialog into={table} db={db} manager={manager} onClose={() => setModal(null)} onDone={async (r) => {
+      {modal?.type === 'import' && <ImportDialog reload={reload} into={table} db={db} manager={manager} onClose={() => setModal(null)} onDone={async (r) => {
         history.record(r.undo ?? null)
         const { merge, linked = [] } = r
         for (const l of linked) recordFor(db, l.table, { remove: l.ids })
@@ -1312,7 +1312,12 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         say(`改好了，照原本的方式填就好。每一格也會自動存進「${detail}」`, () => api.unspread(table.name, detail), { text: '畫一張圖', run: async () => setModal({ type: 'layout', kind: 'chart' }) })
       }} />}
       {modal?.type === 'unspread' && <UnspreadDialog table={table} detail={modal.field.cell!.table} onClose={() => setModal(null)} onDone={async () => { await reload(); say('改回原本的樣子了，內容都還在', false) }} />}
-      {modal?.type === 'recent' && <RecentDialog db={db} table={table} onClose={() => setModal(null)} onMyAi={onMyAi} onRevert={async (update, remove) => { const { skipped } = await history.apply({ update, remove, revive: true }); say([update.length && `已把 ${update.length} 筆改回原本的內容`, remove.length && `${update.length ? '' : '已'}刪除新增的 ${remove.length} 筆`].filter(Boolean).join('，') + leftOut(skipped)); refresh() }} />}
+      {modal?.type === 'recent' && <RecentDialog db={db} table={table} onClose={() => setModal(null)} onMyAi={onMyAi} onRevertImport={(r) => {
+        history.record(r.undo)
+        say([r.removed && `已刪除匯入的 ${r.removed.toLocaleString()} 筆`, r.reverted && `${r.removed ? '' : '已'}把 ${r.reverted.toLocaleString()} 筆改回原本的內容`].filter(Boolean).join('，')
+          + (r.changed ? `。有 ${r.changed.toLocaleString()} 筆後來又改過，留著沒動` : '') + (r.linked ? `。有 ${r.linked.toLocaleString()} 筆還有別的資料連到，留著沒動` : ''), !!r.undo)
+        refresh()
+      }} onRevert={async (update, remove) => { const { skipped } = await history.apply({ update, remove, revive: true }); say([update.length && `已把 ${update.length} 筆改回原本的內容`, remove.length && `${update.length ? '' : '已'}刪除新增的 ${remove.length} 筆`].filter(Boolean).join('，') + leftOut(skipped)); refresh() }} />}
       {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (restore) => { await history.apply({ restore }); setNotice(null); refresh() }} />}
       {confirming && (
         <ConfirmDialog title={confirming.length === 1 ? `刪除「${rowTitle(table.labelField, confirming[0]!)}」？` : `刪除 ${confirming.length} 筆資料？`}

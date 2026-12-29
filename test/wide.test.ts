@@ -106,7 +106,8 @@ test('打字、貼上、清空、復原、匯入都寫進明細，修改紀錄�
   expect(await cells()).toMatchObject({ 業務部: ['9', null, '9', '18'], 法務部: [null, null, '8', '8'] })
 
   const history = await ok('GET', url('tables', T, 'rows', ids[0]!, 'history'))
-  expect(history.at(-1).changes).toMatchObject([{ field: '1月', before: '100', after: '120' }, { field: '3月', before: null, after: '7' }])
+  expect(history.at(-1)).toMatchObject({ action: 'insert', changes: [] })
+  expect(history.at(-2).changes).toMatchObject([{ field: '1月', before: '100', after: '120' }, { field: '3月', before: null, after: '7' }])
   // 從明細表那一筆，也查得到在寬表改過什麼，只列那個月的。
   const [first] = (await query(D)).rows
   const from = history.flatMap((h: { changes: { field: string; before: string; after: string }[] }) => h.changes.filter((c) => c.field === '1月').map((c) => [c.before, c.after]))

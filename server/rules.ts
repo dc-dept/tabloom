@@ -11,11 +11,11 @@ import { getRows, labelOf, textExpr } from './rows.ts'
 const SAMPLES = 5
 
 /** 比較用的內容。打字輸入的文字不分大小寫，也不看前後的空白，因為看起來是一樣的。 */
-const keyOf = (f: Field) => (f.kind === 'text' ? `lower(btrim(${quote(f.name)}))` : quote(f.name))
+export const keyOf = (f: Field, column = quote(f.name)) => (f.kind === 'text' ? `lower(btrim(${column}))` : column)
 
 /** 空白不算重複，也不占用時段。 */
-const filled = (f: Field) => (f.kind === 'text' ? `btrim(${quote(f.name)}) <> ''`
-  : (f.kind === 'select' && !f.fixedOptions) || f.kind === 'person' ? `${quote(f.name)} <> ''` : `${quote(f.name)} is not null`)
+export const filled = (f: Field, column = quote(f.name)) => (f.kind === 'text' ? `btrim(${column}) <> ''`
+  : (f.kind === 'select' && !f.fixedOptions) || f.kind === 'person' ? `${column} <> ''` : `${column} is not null`)
 
 /**
  * 內建的 GiST 索引比不了文字和編號是否相同，一般要另外安裝 btree_gist。
@@ -57,13 +57,13 @@ function resolve(cat: Catalog, table: Table, rule: NewRule) {
 export async function checkRule(db: Db, cat: Catalog, table: Table, rule: NewRule): Promise<RuleCheck> {
   const { fields, period } = resolve(cat, table, rule)
   const pk = quote(table.primaryKey!)
-  const from = `from ${cat.ref(table)} where ${fields.map(filled).join(' and ')}`
+  const from = `from ${cat.ref(table)} where ${fields.map((f) => filled(f)).join(' and ')}`
   const none = { total: 0, rows: [] }
 
   if (!period) {
     const { rows } = await db.query<{ ids: string[]; count: string; total: string }>(
       `select (array_agg(${pk}::text order by ${pk}))[1:${SAMPLES}] as ids, count(*) as count, count(*) over () as total
-         ${from} group by ${fields.map(keyOf).join(', ')} having count(*) > 1 order by (array_agg(${pk} order by ${pk}))[1] limit ${SAMPLES}`)
+         ${from} group by ${fields.map((f) => keyOf(f)).join(', ')} having count(*) > 1 order by (array_agg(${pk} order by ${pk}))[1] limit ${SAMPLES}`)
     const groups = []
     for (const r of rows) groups.push({ count: Number(r.count), rows: await getRows(db, cat, table, r.ids) })
     return { total: Number(rows[0]?.total ?? 0), groups, reversed: none }
@@ -108,9 +108,9 @@ export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, 
 
   for (const r of old) await dropRule(tx, cat, table, r.name)
   const name = quote(RULE_PREFIX + randomBytes(6).toString('hex'))
-  const where = `where (${fields.map(filled).join(' and ')})`
+  const where = `where (${fields.map((f) => filled(f)).join(' and ')})`
   if (!period) {
-    await tx.query(`create unique index ${name} on ${cat.ref(table)} (${fields.map(keyOf).join(', ')}) ${where}`)
+    await tx.query(`create unique index ${name} on ${cat.ref(table)} (${fields.map((f) => keyOf(f)).join(', ')}) ${where}`)
   } else {
     // 時段放前面：同一個對象常有很多筆，先依時段分開，索引才會快。
     const parts = [periodRange(period), ...(period.resource ? [resourceRange(period.resource)] : [])]

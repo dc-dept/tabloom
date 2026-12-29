@@ -199,6 +199,8 @@ const formula = { first: '薪合計', steps: [{ op: '+', number: '1' }] }
 const limitBody = { match: 'all', filters: [] }
 const rollupBodies = [{ table: '薪資', link: '活動' }, { table: '薪資', link: '活動', total: { op: 'sum', field: '金額' } }, { table: '訂單', link: '客戶', total: { op: 'max', field: '金額' } }]
 const spreadOf = (...fields: string[]) => ({ columns: fields.map((f) => ({ field: f, at: f, measure: '' })), dated: false, by: '項目', values: [{ measure: '', value: '內容' }] })
+/** 匯入的檔案；有的資料看得到、有的看不到。 */
+let batches: string[] = []
 const people = () => Object.values(ids)
 
 /** 參數依序填進網址的 :db 以外的位置。 */
@@ -282,6 +284,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/match': () => [[[], { rows: [['密客', '密P5'], ['甲', '密C']] }]],
   'POST /api/databases/:db/tables/:table/compare': () => each(TABLES, (t) => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5'], ['密 P']], ...zone }], [[t], { fields: ['名稱', '客戶', '薪等'], rows: [['A', '密客', '密P5']], key: ['名稱'], ...zone }]]),
   'GET /api/databases/:db/tables/:table/history': () => each(TABLES, (t) => [[[t]]]),
+  'POST /api/databases/:db/tables/:table/history/revert': () => each(TABLES, (t) => ['1', ...batches].map((id): Attempt => [[t], { id }])),
   'GET /api/databases/:db/tables/:table/trash': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/tables/:table/export': () => each(TABLES, (t) => each([['名稱'], ['名稱', '客戶', '參與', '電話'], ['薪等'], ['薪級'], ['職稱'], ['合計', '筆數']], (fields) => [[[t], { match: 'all', filters: [], sorts: [], search: '', fields, ...zone }]])),
   'POST /api/databases/:db/tables/:table/import': () => each(TABLES, (t) => [true, false].flatMap((check): Attempt[] => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5']], match: '名稱', check, ...zone }], [[t], { fields: ['名稱', '客戶'], rows: [['匯入', '密客']], check, ...zone }], [[t], { fields: ['名稱', '薪等'], rows: [['匯入', '密P5']], check, ...zone }], ...each(['客戶', '參與', '薪等', '薪級'], (f): Attempt[] => [[[t], { fields: ['名稱', f], rows: [['匯入', '新加的']], addNames: true, check, ...zone }]])])),
@@ -435,6 +438,16 @@ test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內
   await ok('PUT', url('tables', '訂單', 'notes'), { table: '每張訂單', fields: { 薪等: '密說明', 薪級: '密說明' } })
   await ok('PUT', url('tables', '活動', 'notes'), { fields: { 薪等: '密說明' } })
   at.rule = (await pool.query(`select indexname from pg_indexes where schemaname = $1 and indexname like 'tabloom_rule_%'`, [SCHEMA])).rows[0].indexname
+  // 整批都看不到的，連檔名也看不到；有幾筆看得到的，只看得到、也只改得回那幾筆。
+  const load = (table: string, file: string, fields: string[], rows: string[][], more = {}) => ok('POST', url('tables', table, 'import'), { fields, rows, file, check: false, ...zone, ...more })
+  await load('薪資', '密薪資.xlsx', ['名稱', '金額'], [['密匯入', '9876']])
+  await load('訂單', '密研發.xlsx', ['名稱', '部門'], [['密匯入', '研發']])
+  await load('訂單', '混合.xlsx', ['名稱', '部門', '備註'], [['混合', '業務', '一'], ['密混合', '研發', '密']])
+  await load('訂單', '混合更新.xlsx', ['名稱', '備註'], [['混合', '二'], ['密混合', '密二'], ['密C', '密三']], { match: '名稱' })
+  batches = (await pool.query(`select id::text from tabloom.history where action = 'import'`)).rows.map((r) => r.id)
+  expect(batches.length).toBe(4)
+  const mine = await ok('GET', url('tables', '訂單', 'history'), undefined, cookie[who])
+  expect(mine.imports).toMatchObject([{ file: '混合更新.xlsx', added: 0, updated: 1 }, { file: '混合.xlsx', added: 1, updated: 0 }])
   const before = await guarded(who)
   const reads = await sweep(who, /密|薪|9876|7777|8888/, isRead)
   expect.soft(reads.found).toEqual([])

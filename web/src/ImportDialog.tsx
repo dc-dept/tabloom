@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, kindsForNew } from '../../shared/csv.ts'
-import { fillIn, matchFields } from '../../shared/match.ts'
-import { explainColumn, tidy, tidyValues, type TidyOptions } from '../../shared/tidy.ts'
+import { fillIn, GOOD_FIT, matchFields } from '../../shared/match.ts'
+import { explainColumn, tableTitle, tidy, tidyValues, UNNAMED, type TidyOptions } from '../../shared/tidy.ts'
 import { canMatch, type EditableKind, type ImportResult, type Member, type Table } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
+import { widen } from './widen.ts'
 import { useApi } from './api.ts'
 import { columnOf, useSamples } from './samples.ts'
 import { NewNamesNote } from './Advice.tsx'
@@ -19,12 +20,12 @@ import { Dialog } from './ui.tsx'
 const MAX_BYTES = 10 * 1024 * 1024
 const MAX_ROWS = 50_000
 
-interface Source { name: string; sheets: Sheet[] }
+interface Source { name: string; /** 完整的檔名。 */ file: string; sheets: Sheet[] }
 
 async function openFile(file: File): Promise<Source> {
   if (file.size > MAX_BYTES) throw new Error('檔案超過 10 MB，請分成幾個檔案匯入。')
   const name = file.name.replace(/\.[^.]+$/, '')
-  return { name, sheets: await openBook(new Uint8Array(await file.arrayBuffer()), name) }
+  return { name, file: file.name, sheets: await openBook(new Uint8Array(await file.arrayBuffer()), name) }
 }
 
 /** 整理成一份清單，連同畫面上要說明的事。 */
@@ -40,7 +41,7 @@ const SKIP = '', NONE: string[][] = []
 /** 先給看幾筆。 */
 const FIRST_ROWS = 4
 
-export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }: { into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
+export function ImportDialog({ into, db, manager, tables = [], reload, onClose, onDone }: { /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
   const api = useApi()
   const [table, setTable] = useState(into)
   const [source, setSource] = useState<Source | null>(null)
@@ -65,6 +66,20 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const alike = table || twin || !file || file.header.length < 2 ? undefined
     : tables.find((t) => t.can.insert && file.header.every((h) => writableIn(t).some((f) => f.name === h.trim())))
 
+  // 欄位改了名稱或順序，內容大多已經在某張表裡的，也是同一份檔案。
+  const [similar, setSimilar] = useState<{ table: string; known: number; rows: number } | null>(null)
+  useEffect(() => {
+    setSimilar(null)
+    if (table || !file || file.header.length < 2 || !file.rows.length || !tables.length) return
+    const abort = new AbortController(), rows = file.rows.slice(0, 200)
+    api.match([file.header, ...rows], true, abort.signal).then((found) => {
+      const best = found.tables.find((t) => t.score >= GOOD_FIT && t.known * 3 >= rows.length && t.map.filter(Boolean).length * 2 >= file.header.length && tables.some((x) => x.name === t.table && x.can.insert))
+      if (best) setSimilar({ table: best.table, known: best.known, rows: rows.length })
+    }, () => {}) // 只是提醒，查不到也不影響匯入。
+    return () => abort.abort()
+  }, [api, file, table])
+  const close = twin || alike || !similar ? undefined : tables.find((t) => t.name === similar.table)
+
   const samples = useSamples(table)
   /** 自己改過去處以後，不再重新對應。 */
   const [moved, setMoved] = useState(false)
@@ -88,7 +103,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
     if (data.rows.some((r) => r.length > 200)) throw new Error('一次最多匯入 200 個欄位。')
     setSheet({ index, data })
     // 工作表用預設的名稱時，檔名比較能說明內容。
-    setName(sheets.length > 1 && !/^(sheet|工作表)\s*\d*$/i.test(sheets[index]!.name) ? sheets[index]!.name : fileName)
+    setName(sheets.length > 1 && !/^(sheet|工作表)\s*\d*$/i.test(sheets[index]!.name) ? sheets[index]!.name : tableTitle(fileName))
     reread(data, {})
   }
   const open = useAction(async (picked: File) => {
@@ -107,15 +122,43 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const send = (check: boolean, by = match, names = addNames) => {
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
     const rows = (table ? dated!.rows : doubts.rows).map((r) => kept.map((i) => r[i]!))
-    const shared = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+    const from = source!.sheets.length > 1 ? `${source!.file}（${source!.sheets[sheet!.index]!.name}）` : source!.file
+    const shared = { file: from.slice(-200), check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
-      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...shared })
+      ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...(!check && checked?.merge?.seen && { seen: checked.merge.seen }), ...shared })
       : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...shared })
   }
-  const check = useAction(async (by: string, names: boolean = addNames) => { setMatch(by); setChecked(null); setSkip([]); const next = await send(true, by, names); setChecked(next); setSkip(next.merge?.doubts?.map((d) => d.at) ?? []) }, () => {})
-  const commit = useAction(async () => onDone(await send(false)), onClose)
-  const error = open.error || turn.error || check.error || commit.error
-  const busy = !!table && !samples || turn.busy || check.busy || commit.busy
+  /** 看過之後又被別人改過的是哪幾列。 */
+  const [changed, setChanged] = useState<number[]>([])
+  const check = useAction(async (by: string, names: boolean = addNames) => { setMatch(by); setChecked(null); setSkip([]); setChanged([]); const next = await send(true, by, names); setChecked(next); setSkip(next.merge?.doubts?.map((d) => d.at) ?? []) }, () => {})
+  const commit = useAction(async () => {
+    const done = await send(false)
+    if (!done.moved) { await onDone(done); return onClose() }
+    // 還沒有寫入：重新比對，讓他看過最新的內容再決定；剛才不要的還是不要。
+    const next = await send(true)
+    setChecked(next)
+    setSkip([...new Set([...skip, ...next.merge?.doubts?.map((d) => d.at) ?? []])])
+    setChanged(done.moved)
+  }, () => {})
+  // 檔案裡有內容、表格裡卻沒有地方放的欄位；自動算的欄位本來就不必放。
+  const left = table && file ? file.header.flatMap((h, i) => {
+    const count = targets[i] === SKIP ? file.rows.filter((r) => r[i]).length : 0
+    return count && !table.fields.some((f) => f.readonly && f.name === h.trim()) ? [{ i, name: h.trim() || `第 ${i + 1} 欄`, count }] : []
+  }) : []
+  const addable = table?.can.alter ? left.filter((l) => !UNNAMED.test(file!.header[l.i]!) && !table.fields.some((f) => f.name === l.name)) : []
+  const adding = useAction(async () => {
+    const next = [...targets]
+    const { table: now, names } = await widen(api, table!, addable.map(({ i, name }) => ({ name, cells: file!.rows.map((r) => r[i]!) })))
+    addable.forEach(({ i }, n) => { next[i] = names[n]! })
+    setMoved(true)
+    setTable(now)
+    setTargets(next)
+    setChecked(null)
+    setMatch('')
+    await reload()
+  }, () => {})
+  const error = open.error || turn.error || check.error || commit.error || adding.error
+  const busy = !!table && !samples || turn.busy || check.busy || commit.busy || adding.busy
   const duplicate = table && targets.some((t, i) => t !== SKIP && targets.indexOf(t) !== i)
   const nothing = targets.every((t) => t === SKIP)
 
@@ -143,6 +186,12 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
               <div className="notice warn" role="status">
                 <strong>已經有「{twin.name}」這張表格。</strong>要把檔案的內容放進去，或更新裡面的資料嗎？不要的話，請換一個名稱。
                 <div className="inline"><button type="button" className="primary" onClick={() => { setTable(twin); reread(sheet!.data, options, twin) }}>放進「{twin.name}」</button></div>
+              </div>
+            )}
+            {close && (
+              <div className="notice warn" role="status">
+                <strong>這個檔案和「{close.name}」像是同一份：{similar!.rows.toLocaleString()} 筆裡有 {similar!.known.toLocaleString()} 筆已經在裡面。</strong>要更新那張表嗎？名稱或順序不同的欄位會先對好。直接按「檢查」會另外開一張新的表。
+                <div className="inline"><button type="button" onClick={() => { setTable(close); reread(sheet!.data, options, close) }}>放進「{close.name}」</button></div>
               </div>
             )}
             {alike && (
@@ -183,7 +232,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                       <td className="hint">{file.rows.slice(0, 20).map((r) => r[i]!).filter(Boolean).slice(0, 2).join('、')}</td>
                       <td>
                         <select aria-label={`「${h}」${table ? '匯入到' : '的類型'}`} value={targets[i]}
-                          onChange={(e) => { setMoved(true); setTargets(targets.with(i, e.target.value)); setChecked(null); setMatch('') }}>
+                          onChange={(e) => { setMoved(true); setTargets(targets.with(i, e.target.value)); setChecked(null); setMatch(''); setChanged([]) }}>
                           <option value={SKIP}>不匯入</option>
                           {table
                             ? writable.map((f) => <option key={f.name}>{f.name}</option>)
@@ -203,6 +252,17 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
               </div>
             )}
             {duplicate && <p className="error" role="alert">有兩欄匯入到同一個欄位，請只保留一欄。</p>}
+            {left.length > 0 && (
+              <div className="notice warn" role="status">
+                <strong>檔案裡的{left.slice(0, 5).map((l) => `「${l.name}」`).join('、')}{left.length > 5 && `等 ${left.length} 欄`}不會放進去</strong>，因為還沒有選要放到「{table!.name}」的哪一欄。
+                {addable.length > 0 && <div className="inline"><button type="button" disabled={busy} onClick={adding.run}>{adding.busy ? '加欄位中…' : `在「${table!.name}」加上${addable.length > 1 ? `這 ${addable.length} 欄` : `「${addable[0]!.name}」`}`}</button></div>}
+              </div>
+            )}
+            {changed.length > 0 && (
+              <div className="notice warn" role="alert" ref={(e) => { e?.scrollIntoView({ block: 'nearest' }) }}>
+                <strong>你看過之後，有 {changed.length.toLocaleString()} 筆被別人改了，所以還沒有寫入：</strong>{changed.slice(0, 10).map((at) => `「${dated!.rows[at]?.[targets.indexOf(match)] || `第 ${at + 1} 筆`}」`).join('、')}{changed.length > 10 && '…'}。下面是重新比對的結果，請再看一次。
+              </div>
+            )}
             {checked?.existing && (
               <div className="notice warn" role="status">
                 <strong>檔案裡有 {checked.existing.count.toLocaleString()} 筆的「{checked.existing.field}」已經在表格裡。</strong>直接匯入會變成兩份。
@@ -222,6 +282,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                 <strong>更新 {checked.merge.updated.toLocaleString()} 筆，新增 {checked.merge.added.toLocaleString()} 筆</strong>，{checked.merge.same.toLocaleString()} 筆內容相同。
                 <ul>
                   {checked.merge.untouched > 0 && <li>表格裡另外 {checked.merge.untouched.toLocaleString()} 筆不在檔案裡，會保留不動：{checked.merge.untouchedNames.join('、')}{checked.merge.untouched > checked.merge.untouchedNames.length && '…'}</li>}
+                  {checked.merge.repeated && <li>檔案裡有 {checked.merge.repeated.toLocaleString()} 筆和前面的整筆都一樣，只算一次。</li>}
                   <li>檔案裡空白的格子，會保留表格原本的內容。</li>
                   {checked.merge.kept > 0 && <li>有 {checked.merge.kept.toLocaleString()} 格不符合欄位類型，也會保留原本的內容。</li>}
                 </ul>
@@ -240,7 +301,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
             ) : !checked.merge && !checked.existing && <div className="notice" role="status">檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。</div>)}
           </>
         )}
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && <p key={error} className="error" role="alert" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>{error}</p>}
         <div className="actions stay">
           <button type="button" onClick={onClose}>取消</button>
           {!file ? null

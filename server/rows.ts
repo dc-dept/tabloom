@@ -944,6 +944,18 @@ export async function linkCounts(db: Db, cat: Catalog, table: Table, ids: string
   return { each, tables }
 }
 
+/** 其中哪些有別的表格的資料連到；攤開的欄位是這一筆自己的內容，不算。 */
+export async function linkedFrom(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<Set<string>> {
+  const linked = new Set<string>()
+  if (ids.length) for (const { table: source, field } of cat.incomingLinks(table.name)) {
+    if (source.name === table.name || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
+    const [from, column] = field.via ? [cat.ref(field.via.table), quote(field.via.to)] : [cat.ref(source), quote(field.name)]
+    const { rows } = await db.query<{ id: string }>(`select distinct l.${column}::text as id from ${from} l where l.${column} = any($1::text[]::${cat.field(table, table.primaryKey!).pgType}[])`, [ids])
+    for (const r of rows) linked.add(r.id)
+  }
+  return linked
+}
+
 /** 哪些資料連到這一筆。 */
 export async function backlinks(db: Db, cat: Catalog, table: Table, id: string): Promise<Backlink[]> {
   const result: Backlink[] = []
