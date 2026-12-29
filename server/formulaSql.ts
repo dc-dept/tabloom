@@ -9,13 +9,17 @@ export function formulaSql(formula: Formula, kindOf: (name: string) => FieldKind
   let kind = kindOf(formula.first)
   const share = (value: string, percent?: string) => (percent === undefined ? value : `(${value} * (${percent})::numeric * 0.01)`)
   let sql = share(column(formula.first), formula.percent)
-  for (const { op, field, number, percent, untilToday } of formula.steps) {
+  for (const { op, field, number, percent, untilToday, unit } of formula.steps) {
     const today = untilToday === undefined ? undefined : kind === 'date' ? `(now() at time zone ${pg.escapeLiteral(untilToday)})::date` : 'now()'
     const value = today ? (field === undefined ? today : `coalesce(${column(field)}, ${today})`) : field === undefined ? `${Number(number) < 0 ? `(${number})` : number}::numeric` : share(column(field), percent)
     if (op === 'to') {
-      sql = kind === 'date' ? `(${value} - ${sql})::numeric` : `round(extract(epoch from (${value} - ${sql})) / 3600, 2)`
+      const age = `age((${value})::timestamp, (${sql})::timestamp)`
+      if (unit) sql = `(extract(year from ${age})${unit === 'month' ? ` * 12 + extract(month from ${age})` : ''})::numeric`
+      else sql = kind === 'date' ? `(${value} - ${sql})::numeric` : `round(extract(epoch from (${value} - ${sql})) / 3600, 2)`
       kind = 'number'
-    } else if (kind === 'date') sql = `(${sql} ${op} coalesce(${value}, 0)::int)`
+    // 月底加幾個月時停在那個月的最後一天；沒有寫幾個月的算不出來，不能當成 0。
+    } else if (kind === 'date' && unit) sql = `(${sql} ${op} make_interval(${unit}s => (${value})::int))::date`
+    else if (kind === 'date') sql = `(${sql} ${op} coalesce(${value}, 0)::int)`
     else if (op === '*') sql = `(${sql} * ${value})`
     else if (op === '/') sql = `round(${sql} / nullif(${value}, 0), 6)`
     else sql = `(coalesce(${sql}, 0) ${op} coalesce(${value}, 0))`

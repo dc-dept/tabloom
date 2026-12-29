@@ -5,7 +5,13 @@ import { companions, gapOf, grades, MEASURED, runningOf, shares, zone } from './
 import { display, rowTitle } from './format.ts'
 
 const OP_LABEL: Record<FormulaOp, string> = { '+': '＋ 加上', '-': '－ 減去', '*': '× 乘以', '/': '÷ 除以', to: '到哪一天，相差幾天' }
-const opText = (op: FormulaOp, kind: FieldKind) => (kind === 'datetime' ? '到什麼時候，相差幾小時' : kind === 'date' && op !== 'to' ? `${OP_LABEL[op]}天數` : OP_LABEL[op])
+/** 日期可以算天數，也可以算幾個月、幾年。 */
+type Way = Pick<FormulaStep, 'op' | 'unit'>
+const wayOf = ({ op, unit }: FormulaStep): Way => ({ op, ...(unit && { unit }) })
+const wayKey = ({ op, unit }: Way) => (unit ? `${op} ${unit}` : op)
+const DATE_WAYS: [Way, string][] = [[{ op: 'to' }, '到哪一天，相差幾天'], [{ op: 'to', unit: 'month' }, '到哪一天，滿幾個月'], [{ op: 'to', unit: 'year' }, '到哪一天，滿幾年'], [{ op: '+' }, '＋ 加上幾天'], [{ op: '+', unit: 'month' }, '＋ 加上幾個月'], [{ op: '+', unit: 'year' }, '＋ 加上幾年'], [{ op: '-' }, '－ 減去幾天'], [{ op: '-', unit: 'month' }, '－ 減去幾個月']]
+const stepWays = (kind: FieldKind): [Way, string][] => (kind === 'date' ? DATE_WAYS : formulaOps(kind).map((op) => [{ op }, opText(op, kind)]))
+const opText = (op: FormulaOp, kind: FieldKind) => (kind === 'datetime' ? '到什麼時候，相差幾小時' : OP_LABEL[op])
 
 /** 可以拿來計算的欄位；self 是正在修改的算式，不能用到它自己。 */
 export const usable = (table: Table, self?: string) => {
@@ -78,12 +84,12 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
     const field = (name: string) => table.fields.find((f) => f.name === name)!
     if (value.running) return `${display(field(value.running.by), row)} ${rowTitle(table, row)}：${[first, ...steps.map((s) => s.field!)].map((n, i) => (row.values[n] === null ? '' : `${i ? '－' : '＋'}${display(field(n), row)}`)).join(' ')} → 還有 ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
     if (value.bands) return `${rowTitle(table, row)}：${display(field(first), row)} → ${result}`
-    return `${rowTitle(table, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}${steps.length === 1 && steps[0]!.op === 'to' ? (kindOf(first) === 'date' ? ' 天' : ' 小時') : ''}`
+    return `${rowTitle(table, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}${steps.length === 1 && steps[0]!.op === 'to' ? (steps[0]!.unit ? (steps[0]!.unit === 'year' ? ' 年' : ' 個月') : kindOf(first) === 'date' ? ' 天' : ' 小時') : ''}`
   }
 
   const users = self ? table.fields.filter((f) => f.formula && formulaDepends(table.fields, f.formula).has(self)).map((f) => `「${f.name}」`) : []
 
-  const ways = [['plain', '相加減、乘除'], ...(part || how === 'share' ? [['share', '照比重算總分']] : []), ...(grade || how === 'grade' ? [['grade', '照分數分等級']] : []), ...(run || how === 'run' ? [['run', '一筆一筆往下累加']] : [])] as const
+  const ways = [['plain', '相加減、乘除'], ...(part || how === 'share' ? [['share', '照比重算總分']] : []), ...(grade || how === 'grade' ? [['grade', '照數字分等級']] : []), ...(run || how === 'run' ? [['run', '一筆一筆往下累加']] : [])] as const
   const result = (
     typeof samples === 'string' ? <p className="error" role="alert">{samples}</p> : complete && (
       <div className="notice" role="status">
@@ -111,20 +117,20 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
         const choices = fields.filter((f) => (s.op === 'to' ? f.kind === kind && f !== start : f.kind === 'number'))
         return (
           <div className="formula-step" key={i}>
-            <select aria-label={`第 ${i + 1} 步怎麼算`} value={s.op} onChange={(e) => {
-              const op = e.target.value as FormulaOp
+            <select aria-label={`第 ${i + 1} 步怎麼算`} value={wayKey(s)} onChange={(e) => {
+              const [{ op, unit }] = stepWays(kind).find(([w]) => wayKey(w) === e.target.value)!, { unit: _, ...rest } = s
               // 換成日期相差或天數時，後面的步驟不一定還適用。
-              if ((op === 'to') === (s.op === 'to')) setStep(i, { ...s, op })
-              else onChange({ first, steps: [...steps.slice(0, i), nextStep(fields, start, op)] })
+              if ((op === 'to') === (s.op === 'to')) setStep(i, { ...rest, op, ...(unit && { unit }) })
+              else onChange({ first, steps: [...steps.slice(0, i), { ...nextStep(fields, start, op), ...(unit && { unit }) }] })
             }}>
-              {formulaOps(kind).map((op) => <option key={op} value={op}>{opText(op, kind)}</option>)}
+              {stepWays(kind).map(([w, text]) => <option key={wayKey(w)} value={wayKey(w)}>{text}</option>)}
             </select>
-            <select aria-label={`第 ${i + 1} 步用什麼算`} value={s.field === undefined ? '' : `f${s.field}`} onChange={(e) => setStep(i, e.target.value ? { op: s.op, field: e.target.value.slice(1), ...(s.field !== undefined && s.untilToday && { untilToday: s.untilToday }) } : s.op === 'to' ? { op: s.op, untilToday: zone() } : { op: s.op, number: '' })}>
+            <select aria-label={`第 ${i + 1} 步用什麼算`} value={s.field === undefined ? '' : `f${s.field}`} onChange={(e) => setStep(i, e.target.value ? { ...wayOf(s), field: e.target.value.slice(1), ...(s.field !== undefined && s.untilToday && { untilToday: s.untilToday }) } : s.op === 'to' ? { ...wayOf(s), untilToday: zone() } : { ...wayOf(s), number: '' })}>
               {choices.map((f) => <option key={f.name} value={`f${f.name}`}>{f.name}</option>)}
               <option value="">{s.op === 'to' ? '今天' : '固定的數字'}</option>
             </select>
-            {s.number !== undefined && <input aria-label="固定的數字" inputMode="decimal" placeholder={kind === 'date' ? '幾天' : '例如 0.95'} value={s.number} onChange={(e) => setStep(i, { op: s.op, number: e.target.value.trim() })} />}
-            {s.op === 'to' && s.field !== undefined && <label className="toggle"><input type="checkbox" checked={s.untilToday !== undefined} onChange={(e) => setStep(i, { op: s.op, field: s.field!, ...(e.target.checked && { untilToday: zone() }) })} />「{s.field}」還空白的，先算到今天</label>}
+            {s.number !== undefined && <input aria-label="固定的數字" inputMode="decimal" placeholder={kind === 'date' ? (s.unit === 'month' ? '幾個月' : s.unit ? '幾年' : '幾天') : '例如 0.95'} value={s.number} onChange={(e) => setStep(i, { ...wayOf(s), number: e.target.value.trim() })} />}
+            {s.op === 'to' && s.field !== undefined && <label className="toggle"><input type="checkbox" checked={s.untilToday !== undefined} onChange={(e) => setStep(i, { ...wayOf(s), field: s.field!, ...(e.target.checked && { untilToday: zone() }) })} />「{s.field}」還空白的，先算到今天</label>}
             {steps.length > 1 && <button type="button" className="icon" aria-label={`移除第 ${i + 1} 步`} onClick={() => {
               const rest = steps.toSpliced(i, 1)
               onChange({ first, steps: s.op === 'to' ? [nextStep(fields, start)] : rest })
@@ -195,9 +201,9 @@ function Grades({ fields, value, onChange, children }: { fields: Field[]; value:
       <label>看哪一欄的數字<select aria-label="看哪一欄的數字" value={value.first} onChange={(e) => onChange({ ...value, first: e.target.value })}>{fields.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
       {bands.map((b, i) => (
         <div className="formula-step" key={i}>
-          <input aria-label={`第 ${i + 1} 級從幾開始`} inputMode="decimal" placeholder="填幾分" value={b.from} onChange={(e) => set(i, { from: e.target.value.trim() })} />
+          <input aria-label={`第 ${i + 1} 級從幾開始`} inputMode="decimal" placeholder="填多少" value={b.from} onChange={(e) => set(i, { from: e.target.value.trim() })} />
           <span>以上（含）是</span>
-          <input aria-label={`第 ${i + 1} 級叫什麼`} value={b.label} onChange={(e) => set(i, { label: e.target.value })} />
+          <input aria-label={`第 ${i + 1} 級叫什麼`} placeholder="叫什麼" value={b.label} onChange={(e) => set(i, { label: e.target.value })} />
           {bands.length > 1 && <button type="button" className="icon" aria-label={`移除第 ${i + 1} 級`} onClick={() => onChange({ ...value, bands: bands.toSpliced(i, 1) })}>✕</button>}
         </div>
       ))}

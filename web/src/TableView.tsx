@@ -915,10 +915,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       else pickLowest(action.by, action.price).catch(fail)
     } else if (action.type === 'gap') {
       const run = action.formula.running
-      const [step] = action.formula.steps, ended = step?.untilToday ? step.field : undefined
-      let name = run ? '還剩多少' : ended ? '已經幾天' : '差異'
+      const [step] = action.formula.steps, ended = step?.untilToday && !step.unit ? step.field : undefined
+      let name = action.name ?? (run ? '還剩多少' : ended ? '已經幾天' : '差異')
       while (table.fields.some((f) => f.name === name)) name += ' 2'
-      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) addUp(name); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else if (ended) say(`已經加上「${name}」，還沒有「${ended}」的算到今天，每天自己更新`, false, { text: `只看還沒有「${ended}」的，最久的在前面`, run: async () => {
+      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) addUp(name); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else if (action.name) say(`已經加上「${name}」，${step!.untilToday ? '每天自己更新' : `改了「${action.formula.first}」就跟著往後排`}`, false); else if (ended) say(`已經加上「${name}」，還沒有「${ended}」的算到今天，每天自己更新`, false, { text: `只看還沒有「${ended}」的，最久的在前面`, run: async () => {
         const open: ViewConfig = { ...config, match: 'all', filters: [...config.filters, { field: ended, op: 'empty' }], sorts: [{ field: name, desc: true }] }
         change(open)
         say(`只列出還沒有「${ended}」的，最久的在前面`, false, { text: '只看超過 30 天的', run: async () => { change({ ...open, filters: [...open.filters, { field: name, op: 'gt', value: '30' }] }) } })

@@ -14,13 +14,29 @@ export const isTotal = (f: Field) => /金額|費|人數|總(?!分|成績|評)|�
 const CLOSED = /結案|完成|完工|修好|歸還|還回|結束|處理好|回覆|離職|退場/
 export const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 /** 名稱是在問到今天幾天，還沒做完的也要算。 */
-export const SO_FAR = /已經|到今天|至今|拖|放了|等了|[過了]幾天|多久/
+const SO_FAR = /已經|到今天|至今|拖|放了|等了|[過了]幾天|多久/
 /** 從開始到做完花了幾天，還沒做完的算到今天。 */
 export function ageOf(fields: Field[]): Formula | undefined {
   const dates = fields.filter((f) => f.kind === 'date' && !isBorrowed(f) && !f.formula), end = dates.find((f) => CLOSED.test(f.name) && !/預計|預定|應|截止|期限|上次/.test(f.name))
   const start = dates.find((f) => f !== end && !CLOSED.test(f.name) && !/預計|預定|應|截止|到期|期限|上次|下次|生日/.test(f.name))
   return start && ({ first: start.name, steps: [{ op: 'to', ...(end && { field: end.name }), untilToday: zone() }] })
 }
+/** 上次加上週期就是下次，例如校驗、保養；週期寫的是月、年還是天，看名稱，看不出來的多半是月。 */
+export function nextOf(fields: Field[]): { name: string; formula: Formula } | undefined {
+  const own = fields.filter((f) => !isBorrowed(f) && !f.formula), every = own.find((f) => f.kind === 'number' && /週期|間隔|頻率|效期|每幾|多久一次/.test(f.name))
+  const dates = own.filter((f) => f.kind === 'date'), last = dates.find((f) => /上次|前次|最近|最後/.test(f.name)) ?? (dates.length === 1 && !/下次|到期|截止|期限/.test(dates[0]!.name) ? dates[0] : undefined)
+  if (!every || !last) return undefined
+  const unit = /年/.test(every.name) ? 'year' : /[天日]/.test(every.name) ? undefined : 'month'
+  return { name: /上次|前次|最近|最後/.test(last.name) ? last.name.replace(/上次|前次|最近一?次?|最後一?次?/, '下次') : '到期日', formula: { first: last.name, steps: [{ op: '+', field: every.name, ...(unit && { unit }) }] } }
+}
+/** 到職日、生日到今天滿幾年。 */
+export function yearsOf(fields: Field[]): { name: string; formula: Formula } | undefined {
+  const from = fields.find((f) => f.kind === 'date' && !isBorrowed(f) && !f.formula && /到職|入職|報到|生日|出生/.test(f.name))
+  return from && { name: /生日|出生/.test(from.name) ? '年齡' : '年資', formula: { first: from.name, steps: [{ op: 'to', untilToday: zone(), unit: 'year' }] } }
+}
+/** 新欄位的名稱在問下一次是哪天、滿幾年，或到今天幾天。 */
+export const dating = (name: string, fields: Field[]): Formula | undefined =>
+  (/下次|下一次|下回|到期/.test(name) ? nextOf(fields)?.formula : undefined) ?? (/年資|年齡|幾歲|幾年/.test(name) ? yearsOf(fields)?.formula : undefined) ?? (SO_FAR.test(name) ? ageOf(fields) : undefined)
 /** 狀態裡代表「不用再管」的那一種。 */
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
 /** 加起來有意思的數字；評分、年份加起來沒有意思。 */
@@ -106,7 +122,7 @@ export function runningOf(fields: Field[]): Formula | undefined {
 }
 export const RUNNING_NAME = /餘額|結餘|還剩|剩下|剩多少|累計|累積|帳面|目前剩/
 
-export const SCORE_NAME = /總分|總成績|總評分|加權/, GRADE_NAME = /等級|級別|分級|評等/
+export const SCORE_NAME = /總分|總成績|總評分|加權/, GRADE_NAME = /等級|級別|分級|評等|獎/
 const plainNumbers = (fields: Field[]) => fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.formula && !f.rollup && !/總分|滿分|編號|[工代]號|年度|[去前上]年/.test(f.name))
 /** 每一項占百分之幾；比重先空著，讓人自己填。 */
 export const shares = (fields: Field[]): Formula | undefined => {
@@ -117,14 +133,16 @@ export const shares = (fields: Field[]): Formula | undefined => {
 export const grades = (fields: Field[], from?: string): Formula | undefined => {
   const numbers = fields.filter((f) => f.kind === 'number' && !f.primaryKey)
   const score = numbers.find((f) => f.name === from) ?? numbers.findLast((f) => SCORE_NAME.test(f.name) && !/[去前上]年/.test(f.name)) ?? numbers.findLast((f) => /[分率]$|分數|成績/.test(f.name)) ?? numbers.at(-1)
-  const said = fields.find((f) => f.kind === 'select' && GRADE_NAME.test(f.name) && f.options && f.options.length > 1 && f.options.length <= 8)?.options?.toSorted((a, b) => a.localeCompare(b, 'zh-Hant')) ?? ['A', 'B', 'C']
+  // 年資、金額這種分的不是 A、B、C，叫什麼自己填。
+  const marks = !!score && (SCORE_NAME.test(score.name) || /[分率]$|分數|成績/.test(score.name))
+  const said = fields.find((f) => f.kind === 'select' && GRADE_NAME.test(f.name) && f.options && f.options.length > 1 && f.options.length <= 8)?.options?.toSorted((a, b) => a.localeCompare(b, 'zh-Hant')) ?? (marks ? ['A', 'B', 'C'] : ['', '', ''])
   return score && { first: score.name, steps: [], bands: said.slice(0, -1).map((label) => ({ from: '', label })), below: said.at(-1)! }
 }
 /** 名稱叫總分、等級或餘額時，多半是想這樣算。 */
 export const scoring = (name: string, fields: Field[]): Formula | undefined => {
   const run = RUNNING_NAME.test(name) ? runningOf(fields) : undefined
   if (run) return run
-  if (GRADE_NAME.test(name)) return fields.some((f) => f.kind === 'number' && (SCORE_NAME.test(f.name) || /分$|分數|成績/.test(f.name))) ? grades(fields) : undefined
+  if (GRADE_NAME.test(name)) return fields.some((f) => f.kind === 'number' && (SCORE_NAME.test(f.name) || /分$|分數|成績|年資/.test(f.name))) ? grades(fields) : undefined
   // 每一項占多少要自己填；只要相加的，那裡按一下就好。
   return SCORE_NAME.test(name) ? shares(fields) : undefined
 }

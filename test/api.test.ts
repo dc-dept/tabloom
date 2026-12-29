@@ -2929,6 +2929,18 @@ test('相差幾天：那一天還空白的算到今天，每次讀取都重算�
   await ok('PATCH', url('tables', '報修單', 'fields', '結案日期'), { name: '修好日期' })
   await change('報修單', { update: [{ id: b.id!, values: { 修好日期: ago(38) } }] })
   expect(await values('已經幾天')).toEqual(['3', '2', null])
+  // 加幾個月停在月底；沒有寫幾個月的算不出來。滿幾年不到就不算。
+  await ok('POST', url('tables'), { name: '校驗', fields: [{ name: '儀器', kind: 'text' }, { name: '上次', kind: 'date' }, { name: '週期', kind: 'number' }] })
+  await add('校驗', { 儀器: '甲', 上次: '2026-01-31', 週期: '1' })
+  await add('校驗', { 儀器: '乙', 上次: '2024-02-29', 週期: '12' })
+  await add('校驗', { 儀器: '丙', 上次: '2026-01-31', 週期: null })
+  const put = (name: string, formula: object) => send('PUT', url('tables', '校驗', 'formulas'), { name, formula })
+  expect((await put('下次', { first: '上次', steps: [{ op: '+', field: '週期', unit: 'month' }] })).status).toBe(200)
+  expect((await put('滿幾年', { first: '上次', steps: [{ op: 'to', field: '下次', unit: 'year' }] })).status).toBe(200)
+  expect((await put('滿幾月', { first: '上次', steps: [{ op: 'to', field: '下次', unit: 'month' }] })).status).toBe(200)
+  expect((await query('校驗')).rows.map((r) => [r.values['下次'], r.values['滿幾年'], r.values['滿幾月']])).toEqual([['2026-02-28', '0', '0'], ['2025-02-28', '0', '11'], [null, null, null]])
+  expect((await put('不行', { first: '週期', steps: [{ op: '+', number: '1', unit: 'month' }] })).status).toBe(400)
+  await ok('DELETE', url('tables', '校驗'))
   // 改回只算有結案的，就變成一般的欄位。
   expect((await save('只算結案', { first: '報修日期', steps: [{ op: 'to', field: '修好日期' }] })).status).toBe(200)
   for (const step of [{ op: 'to', untilToday: "x'); drop" }, { op: '+', number: '1', untilToday: 'Asia/Taipei' }, { op: 'to' }]) expect((await save('x', { first: '報修日期', steps: [step] })).status).toBe(400)

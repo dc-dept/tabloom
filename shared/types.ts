@@ -102,7 +102,7 @@ export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind
 /** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
 /** 每一步用一個欄位或一個固定的數字，由前往後依序計算。 */
-export interface FormulaStep { op: FormulaOp; field?: string; number?: string; /** 只算這一欄的百分之幾，用來照比重算總分。 */ percent?: string; /** 相差幾天時，那一天還空白（或沒有選是哪一欄）就算到這個時區的今天，例如還沒結案的已經幾天。 */ untilToday?: string }
+export interface FormulaStep { op: FormulaOp; field?: string; number?: string; /** 只算這一欄的百分之幾，用來照比重算總分。 */ percent?: string; /** 相差幾天時，那一天還空白（或沒有選是哪一欄）就算到這個時區的今天，例如還沒結案的已經幾天。 */ untilToday?: string; /** 日期加減的是幾個月、幾年，或相差滿幾個月、滿幾年；沒有時是天數。 */ unit?: 'month' | 'year' }
 /** 由高到低比，到了 from 就是 label。 */
 export interface Band { from: string; label: string }
 export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean; /** 第一個欄位只算百分之幾。 */ percent?: string; /** 算完照分數分等級，結果是文字；都不到的是 below。 */ bands?: Band[]; below?: string; /** 一筆一筆往下累加，算到這一筆為止一共多少，例如零用金還剩多少。 */ running?: Running }
@@ -131,7 +131,8 @@ export function formulaKind(fields: Field[], { first, steps, percent, bands, run
   const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
   let kind = kindOf(first)
   if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && !NUMBER.test(p)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
-  for (const { op, field, number, untilToday } of steps) {
+  for (const { op, field, number, untilToday, unit } of steps) {
+    if (unit && kind !== 'date') return null
     if (!kind || !formulaOps(kind).includes(op) || (untilToday !== undefined && (op !== 'to' || number !== undefined))) return null
     if (untilToday === undefined && (field === undefined) === (number === undefined)) return null
     if (field !== undefined ? kindOf(field) !== (op === 'to' ? kind : 'number') : op === 'to' ? untilToday === undefined : !NUMBER.test(number!)) return null
@@ -150,14 +151,14 @@ export function formulaText({ first, steps, percent, bands, below, running }: Fo
   const part = (name: string, share?: string) => quote(name) + (share === undefined ? '' : ` × ${share || '？'}%`)
   let text = part(first, percent)
   let sum = false
-  for (const { op, field, number, percent: share, untilToday } of steps) {
+  for (const { op, field, number, percent: share, untilToday, unit } of steps) {
     const said = field === undefined ? '' : part(field, share)
     // 帶入實際的內容時，空白的那一格就是今天。
     const value = untilToday !== undefined ? (field !== undefined && said === field ? `${field}（還空白的算到今天）` : said.trim() || '今天') : field === undefined ? number || '？' : said
-    if (op === 'to') { text = `從 ${text} 到 ${value} 相差多久`; sum = true; continue }
+    if (op === 'to') { text = `從 ${text} 到 ${value} ${unit ? `滿${unit === 'year' ? '幾年' : '幾個月'}` : '相差多久'}`; sum = true; continue }
     // 由前往後算，所以先加減、再乘除時要加括號。
     if (sum && (op === '*' || op === '/')) text = `（${text}）`
-    text += ` ${{ '+': '＋', '-': '－', '*': '×', '/': '÷' }[op]} ${value}`
+    text += ` ${{ '+': '＋', '-': '－', '*': '×', '/': '÷' }[op]} ${value}${unit && !/[年月]）?$/.test(value) ? (unit === 'year' ? ' 年' : ' 個月') : ''}`
     sum = op === '+' || op === '-'
   }
   return text

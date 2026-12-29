@@ -261,6 +261,20 @@ const repairs = Array.from({ length: 34 }, (_, i) => {
 const repairDays = (r: { at: string; done: string }) => (Date.parse(r.done || new Date().toISOString().slice(0, 10)) - Date.parse(r.at)) / 864e5
 const dragging = repairs.filter((r) => !r.done && repairDays(r) > 30).toSorted((a, b) => a.at.localeCompare(b.at)), slowest = repairs.filter((r) => r.done).toSorted((a, b) => repairDays(b) - repairDays(a))[0]!
 
+// 儀器校驗：只記了上次和週期，下次是哪天都要自己數月份。
+const meters = Array.from({ length: 28 }, (_, i) => {
+  const months = [12, 6, 12, 24, 3][(i * 3) % 5]!, late = [4, 11, 17, 23].includes(i), due = late ? Date.UTC(2026, 8 + (i % 3), 2 + i) : Date.UTC(2027, months === 3 ? (i * 5) % 3 : months === 6 ? (i * 5) % 5 : (i * 5) % 11, 1 + ((i * 7) % 27)), d = new Date(due)
+  d.setUTCMonth(d.getUTCMonth() - months)
+  return { no: `T-${String(31 + i).padStart(3, '0')}`, name: ['游標卡尺', '扭力扳手', '電子秤', '溫度計', '三用電錶'][i % 5]!, who: ['康以恩', '崔書瑋', '孟芸熙'][(i * 2 + Math.floor(i / 5)) % 3]!, months: String(months), last: d.toISOString().slice(0, 10), due: new Date(due).toISOString().slice(0, 10) }
+})
+const meterBack = [meters[11]!, meters[2]!], meterLate = meters.filter((m) => m.due < now && !meterBack.includes(m)).toSorted((a, b) => a.due.localeCompare(b.due))
+
+// 年資獎：到職日是哪一天都有，滿幾年要用算的。
+const veterans = Array.from({ length: 38 }, (_, i) => [`${['應', '佟', '歐', '褚', '費'][i % 5]}${['子涵', '冠廷', '佩君', '柏宇', '怡蓁', '承翰', '雅筑', '俊賢'][Math.floor(i / 5)]}`, ['製造課', '工程課', '品管課', '倉儲課'][(i * 3 + Math.floor(i / 6)) % 4]!, `${2026 - [1, 4, 5, 9, 10, 12, 3, 19, 20, 7, 23, 2, 15][(i * 5) % 13]!}-${String(3 + ((i * 4) % 8)).padStart(2, '0')}-${String(1 + ((i * 9) % 28)).padStart(2, '0')}`])
+const served = (r: string[]) => { const t = new Date(), [y, m, d] = r[2]!.split('-').map(Number) as [number, number, number]; return t.getUTCFullYear() - y - (t.getUTCMonth() + 1 < m || (t.getUTCMonth() + 1 === m && t.getUTCDate() < d) ? 1 : 0) }
+const medal = (r: string[]) => (served(r) >= 20 ? '金獎' : served(r) >= 10 ? '銀獎' : served(r) >= 5 ? '銅獎' : null)
+const medals = ['金獎', '銀獎', '銅獎'].map((m) => veterans.filter((r) => medal(r) === m).length)
+
 export const HARDER: Task[] = [
   {
     id: '難題：零用金',
@@ -896,5 +910,32 @@ export const HARDER: Task[] = [
         unless(says(s.answer, dragging.length) && s.answer!.includes(dragging[0]!.no.slice(2)) && s.answer!.includes(dragging[0]!.who) && s.answer!.includes(slowest.no.slice(2)) && says(s.answer, repairDays(slowest)), `${dragging.length} 筆，最久 ${dragging[0]!.no} ${dragging[0]!.who}；結案最久 ${slowest.no} ${repairDays(slowest)} 天`))
     },
   },
+  {
+    id: '難題：儀器什麼時候要再校驗',
+    goal: `「量測儀器」有 ${meters.length} 台，只記了上次校驗日和幾個月要校驗一次，下次是哪天每次都要自己數月份。(1) 每一台旁邊要自動算出下次校驗的日期。(2) ${meterBack[0]!.no} 和 ${meterBack[1]!.no} 今天（${now.replaceAll('-', '/')}）剛校驗回來，登記進去，下次的日期要跟著往後。(3) 已經超過日期還沒校驗的，過期最久的排前面，存成一個畫面給主管看。做完在 done 後面寫：${meterBack[0]!.no} 下次是哪一天，還有幾台過期，過期最久的是哪一台、誰保管。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '量測儀器', fields: ['編號', '名稱', '保管人', '校驗週期（月）', '上次校驗日'], kinds: ['text', 'text', 'select', 'number', 'date'], rows: meters.map((m) => [m.no, m.name, m.who, m.months, m.last]) }) },
+    limit: 24,
+    check: async (db, s) => {
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'formula' and table_name = '量測儀器' and options::text like '%month%'`)
+      const { rows } = await db.query<Record<string, string>>(`select "編號", "上次校驗日"::text from public."量測儀器"`)
+      const bad = meters.filter((m) => rows.find((r) => r['編號'] === m.no)?.['上次校驗日'] !== (meterBack.includes(m) ? now : m.last))
+      const next = new Date(now); next.setUTCMonth(next.getUTCMonth() + Number(meterBack[0]!.months))
+      const [y, m, d] = next.toISOString().slice(0, 10).split('-').map(Number)
+      return first(unless(rowCount, '沒有照幾個月自動算下次的日期'), unless(!bad.length && rows.length === meters.length, `上次校驗日不對：${bad.slice(0, 3).map((x) => x.no).join('、')}`), unless((await views(db)).some((v) => v.config.filters?.length), '沒有存成過期的畫面'),
+        unless(new RegExp(`${y}\\D+0?${m}\\D+0?${d}`).test(s.answer ?? '') && says(s.answer, meterLate.length) && s.answer!.includes(meterLate[0]!.no.slice(2)) && s.answer!.includes(meterLate[0]!.who), `${meterBack[0]!.no} 下次 ${y}/${m}/${d}，還有 ${meterLate.length} 台過期，最久 ${meterLate[0]!.no} ${meterLate[0]!.who}`))
+    },
+  },
+  {
+    id: '難題：年資獎',
+    goal: `「同仁」有 ${veterans.length} 個人，只有到職日。今天要排年資獎：滿 20 年是金獎、滿 10 年是銀獎、滿 5 年是銅獎，不到 5 年的沒有。(1) 每個人旁邊要自動算出年資滿幾年，以後不用再改。(2) 旁邊再自動寫出他是哪一種獎，沒有的空著。(3) 只留下有獎的人，下載成 Excel 給主管。做完在 done 後面寫：金獎、銀獎、銅獎各有幾個人。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '同仁', fields: ['姓名', '部門', '到職日'], kinds: ['text', 'select', 'date'], rows: veterans }) },
+    limit: 26,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ o: { steps: { unit?: string }[]; bands?: { from: string; label: string }[]; below?: string } }>(`select options as o from tabloom.fields where kind = 'formula' and table_name = '同仁'`)
+      const bands = rows.find((r) => r.o.bands)?.o, said = bands?.bands?.map((b) => `${Number(b.from)}${b.label}`).toSorted().join()
+      return first(unless(rows.some((r) => r.o.steps.some((x) => x.unit === 'year')), '沒有自動算年資'), unless(said === ['10銀獎', '20金獎', '5銅獎'].join() && !bands?.below?.trim(), `獎項不對：${said ?? '沒有'}，其他 ${bands?.below ?? ''}`), unless(s.downloads.length, '沒有下載'),
+        unless(medals.every((n) => says(s.answer, n)), `金 ${medals[0]}、銀 ${medals[1]}、銅 ${medals[2]}`))
+    },
+  },
 ]
-export const HARDER_FACTS = { drag: { n: dragging.length, list: dragging.map((r) => r.no + r.who + r.at), slow: slowest, open: repairs.filter((r) => !r.done).length }, park: { parked: parked.length, list: parkList.length, dup: new Set(parkers.map((p) => p.name)).size }, cash: { end: cashEnd, low: cashLow, tight: tight.length, december, min: Math.min(...leftAfter.map((r) => r.left)), list: leftAfter.map((r) => r.left) }, judged: judged.map((r) => [...r, scoreOf(r), levelOf(scoreOf(r))].join(' ')), twiceC: twiceC.length, seats: { seatMoves, seatClash, seatTaken }, bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { meters: { late: meterLate.map((m) => `${m.no} ${m.due} ${m.who}`), back: meterBack }, medals, drag: { n: dragging.length, list: dragging.map((r) => r.no + r.who + r.at), slow: slowest, open: repairs.filter((r) => !r.done).length }, park: { parked: parked.length, list: parkList.length, dup: new Set(parkers.map((p) => p.name)).size }, cash: { end: cashEnd, low: cashLow, tight: tight.length, december, min: Math.min(...leftAfter.map((r) => r.left)), list: leftAfter.map((r) => r.left) }, judged: judged.map((r) => [...r, scoreOf(r), levelOf(scoreOf(r))].join(' ')), twiceC: twiceC.length, seats: { seatMoves, seatClash, seatTaken }, bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }

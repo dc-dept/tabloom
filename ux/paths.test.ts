@@ -5976,3 +5976,45 @@ test('停車證：貼上續用名單，換車的更新、新來的加進去、�
     await expect.poll(async () => (await world.pool.query(`select from public."停車證" where "狀態" = '使用中' and "有效期限" = '2026-12-31'`)).rowCount).toBe(30)
   } finally { await page.context().close(); await world.close() }
 })
+
+test('儀器校驗：上次加上週期自動算下次，登記今天校驗就往後排', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：儀器什麼時候要再校驗')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('量測儀器').click()
+    await page.getByRole('button', { name: '算出「下次校驗日」' }).click()
+    await page.getByText('改了「上次校驗日」就跟著往後排').waitFor()
+    const at = async () => (await world.pool.query<{ d: string }>(`select "下次校驗日"::text as d from public."量測儀器" where "編號" = 'T-042'`)).rows[0]!.d
+    const { rows: [m] } = await world.pool.query<{ n: number }>(`select "校驗週期（月）"::int as n from public."量測儀器" where "編號" = 'T-042'`)
+    await world.pool.query(`update public."量測儀器" set "上次校驗日" = '2026-08-31' where "編號" = 'T-042'`)
+    expect(await at()).toBe((await world.pool.query<{ d: string }>(`select (date '2026-08-31' + make_interval(months => ${m!.n}))::date::text as d`)).rows[0]!.d)
+    await page.getByRole('button', { name: '過期的標成紅色' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-next.png` })
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('名稱').fill('下次送校日')
+    await dialog.getByText('上次校驗日 ＋ 校驗週期（月）').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-nextdialog.png` })
+    await dialog.getByLabel('第 1 步怎麼算').selectOption({ label: '到哪一天，滿幾年' })
+    await dialog.getByText(/滿幾年 ＝ \d+ 年/).first().waitFor()
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('年資獎：一按算出年資，再照滿幾年分成金銀銅', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：年資獎')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('同仁').click()
+    await page.getByRole('button', { name: '算出每個人的年資' }).click()
+    await page.getByText('已經加上「年資」，每天自己更新').waitFor()
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('名稱').fill('年資獎')
+    expect(await dialog.getByLabel('看哪一欄的數字').inputValue()).toBe('年資')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-medal.png` })
+  } finally { await page.context().close(); await world.close() }
+})
