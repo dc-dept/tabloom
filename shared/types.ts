@@ -388,7 +388,7 @@ export interface GateMember { id: string; email: string; always: boolean; why: s
 export interface GateSetup { config: GateConfig | null; members: GateMember[]; /** 給其他程式用、能修改的帳號有幾個。 */ accounts: number }
 /** 送出、等負責人同意的修改。不是我送的、我也不能同意的，只看得到是哪幾格，不列出內容（open 是 false）。 */
 export interface Awaiting {
-  id: string; table: string; action: 'edit' | 'add' | 'del'
+  id: string; /** 對方再改內容就會不同；決定時要附上看到的是哪一版。 */ version: string; table: string; action: 'edit' | 'add' | 'del'
   /** 新增的還沒有編號。 */
   row: string | null
   label: string | null

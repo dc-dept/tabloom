@@ -140,6 +140,12 @@ export class Databases {
     return { ...await this.connect(id, user), user }
   }
 
+  /** 他在這個資料庫的帳號名稱。 */
+  async username(id: string, user: string) {
+    const { rows: [m] } = await this.#db.query<{ username: string | null }>('select username from tabloom.members where database_id = $1 and user_id = $2', [id, user])
+    return m?.username ?? null
+  }
+
   async owner(id: string) {
     const { rows: [d] } = await this.#db.query<{ owner: string }>('select owner_id::text as owner from tabloom.databases where id = $1', [id])
     return d!.owner

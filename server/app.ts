@@ -52,7 +52,7 @@ import { AGREED, canGate, type Decided, type GateConfig, type GateMember, type G
 import { Pins, read as readPins } from './pins.ts'
 import { Reports } from './reports.ts'
 import { Proposals, rehearse, type Asked } from './proposals.ts'
-import { readGates, syncGates } from './gates.ts'
+import { actFor, readGates, syncGates } from './gates.ts'
 import { Prefs } from './prefs.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
@@ -561,6 +561,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     try {
       return await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
         const cat = all = await Catalog.load(tx, manager.schema, metaOf(settings, db, manager.user))
+        const mine = await databases.username(db, req.me!.id)
+        if (mine) await actFor(tx, mine)
         return keeping(tx, cat, () => run(tx, cat))
       }))
     } catch (e) {
@@ -631,6 +633,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
    */
   const follow = async (req: DbRequest, cat: Catalog, table: Table, log: Entry[], same?: string): Promise<{ followed?: true }> => {
     const { db } = req.params as DatabaseParams
+    const gone = log.filter((e) => e.action === 'delete').map((e) => e.id)
+    if (gone.length) await proposals.drop(db, table.name, gone).catch((e: unknown) => app.log.error(e, '刪除的那幾筆還留著等同意的修改'))
     const moved = [...new Set([table.labelField, same])].flatMap((f) => (f && log.length ? [[f, movedIn(f, log)] as const] : [])).filter(([, m]) => m.size)
     if (!moved.length) return {}
     try {
@@ -1928,17 +1932,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.delete<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/proposals/:id', accountParams, async (req) => { await load(req); await proposals.withdraw(owner(req), req.params.id); return {} })
 
   /** 一件一件做：其中一件做不成，不影響別件。seen 是同意的人看到的現況；沒有給的，送出之後又被別人改過就不動。 */
-  app.post<Params & { Body: { items: { id: string; seen?: Record<string, CellValue> }[]; ok: boolean; reason?: string } }>('/api/databases/:db/proposals/decide',
-    { schema: { body: object({ items: { ...list(object({ id, seen: values }, ['id']), 200), minItems: 1 }, ok: { type: 'boolean' }, reason: { type: 'string', maxLength: 1000 } }, ['items', 'ok']) } }, async (req): Promise<Decided> => {
+  app.post<Params & { Body: { items: { id: string; version: string; seen?: Record<string, CellValue> }[]; ok: boolean; reason?: string } }>('/api/databases/:db/proposals/decide',
+    { schema: { body: object({ items: { ...list(object({ id, version: name, seen: values }, ['id', 'version']), 200), minItems: 1 }, ok: { type: 'boolean' }, reason: { type: 'string', maxLength: 1000 } }, ['items', 'ok']) } }, async (req): Promise<Decided> => {
       const { db } = req.params, reason = req.body.reason?.trim() || null
       if (!req.body.ok && !reason) throw new UserError('請寫下為什麼退回，對方才知道要怎麼改。')
       const left: Decided['left'] = []
       let done = 0, followed = false
-      for (const { id, seen } of req.body.items) {
+      for (const { id, version, seen } of req.body.items) {
         const { target, cat, access } = await load(req)
         let taken = false
         try {
-          const asked = await proposals.take(target, cat, owner(req), id, req.body.ok ? 'done' : 'refused', reason)
+          const asked = await proposals.take(target, cat, owner(req), id, version, req.body.ok ? 'done' : 'refused', reason)
           taken = true
           if (req.body.ok) followed = !!(await carryOut(req, target, cat, access, asked, seen)).followed || followed
           done++

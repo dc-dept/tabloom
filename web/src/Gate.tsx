@@ -115,7 +115,7 @@ function useDecide() {
     const missed: { id: string; why: string }[] = []
     for (let at = 0; at < items.length; at += BATCH) {
       const part = items.slice(at, at + BATCH)
-      const r = await api.decide(part.map((p) => ({ id: p.id, ...(ok && items.length === 1 && p.action === 'edit' && { seen: Object.fromEntries(p.edits.map((e) => [e.field, e.before])) }) })), ok, reason)
+      const r = await api.decide(part.map((p) => ({ id: p.id, version: p.version, ...(ok && items.length === 1 && p.action === 'edit' && { seen: Object.fromEntries(p.edits.map((e) => [e.field, e.before])) }) })), ok, reason)
       missed.push(...r.left)
     }
     setLeft(missed)
@@ -166,7 +166,7 @@ function Mine({ db, table, item, named = true }: { db: string; table: Table; ite
       <div className="asked-head">
         <span>{what(item)}{named && title && (item.row && !item.gone ? <a href={linkTo(db, item.table, item.row)}>「{title}」</a> : `「${title}」`)} <span className="hint">{day.format(new Date(item.at))}</span></span>
         {item.state === 'waiting' ? <span className="ask-actions"><span className="hint">等{table.gate ? whoText(table.gate) : '負責人'}同意</span><button type="button" disabled={take.busy} onClick={take.run}>收回</button></span>
-          : <b data-state={item.state}>{item.state === 'done' ? `✓ ${short(item.decider)} 同意了` : `${short(item.decider)} 退回了`}</b>}
+          : <b data-state={item.state}>{item.state === 'done' ? `✓ ${short(item.decider)} 同意了` : item.decider ? `${short(item.decider)} 退回了` : '沒有生效'}</b>}
       </div>
       {item.reason && <p className="notice warn">{item.reason}</p>}
       <Edits table={table} item={item} />
@@ -252,7 +252,7 @@ export function GateDialog({ table, field, onClose, onDone }: { table: Table; /*
   const [setup, setSetup] = useState<GateSetup | null>(null)
   const [draft, setDraft] = useState<Draft>(EMPTY)
   const [error, setError] = useState('')
-  useEffect(() => { api.gate(table.name).then((s) => { setSetup(s); const now = s.config ? { ...s.config, off: false } : field ? { ...EMPTY, fields: [], add: false } : EMPTY; setDraft(field && now.fields !== 'all' && !now.fields.includes(field) ? { ...now, fields: [...now.fields, field] } : now) }, (e: Error) => setError(e.message)) }, [api, table.name, field])
+  useEffect(() => { api.gate(table.name).then((s) => { setSetup(s); const now = s.config ? { ...s.config, off: false } : field ? { ...EMPTY, fields: [] } : EMPTY; setDraft(field && now.fields !== 'all' && !now.fields.includes(field) ? { ...now, fields: [...now.fields, field] } : now) }, (e: Error) => setError(e.message)) }, [api, table.name, field])
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
   const { off, fields, add, del, only, people } = draft
   const own = table.fields.filter((f) => !f.readonly && !f.primaryKey && canGate(f)), some = fields !== 'all'
@@ -273,6 +273,7 @@ export function GateDialog({ table, field, onClose, onDone }: { table: Table; /*
           <label className="toggle"><input type="radio" name="gate" checked={!off && some} onChange={() => set({ off: false, fields: some ? fields : [] })} />只有這幾欄</label>
           {!off && some && <div className="picks">{own.map((f) => <label className="toggle" key={f.name}><input type="checkbox" checked={fields.includes(f.name)} onChange={(e) => set({ fields: toggle(fields, f.name, e.target.checked) })} />{f.name}</label>)}</div>}
           {!off && <label className="toggle"><input type="checkbox" checked={add} onChange={(e) => set({ add: e.target.checked })} />新增一筆也要</label>}
+          {!off && !add && (some && fields.length > 0 || !some) && <p className="hint">沒有勾的話，新增時可以自己填這幾欄；也可能有人把原本那筆改名，再新增一筆同名的。</p>}
           {!off && (some && !fields.length ? <label className="toggle"><input type="checkbox" checked={del} onChange={(e) => set({ del: e.target.checked })} />刪除一筆也要</label>
             : <p className="hint">刪除一筆也要同意，不然刪掉再重新新增就能繞過。</p>)}
         </fieldset>

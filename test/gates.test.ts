@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import pg from 'pg'
 import type { Awaiting, ChangeResult, Database, DatabaseContents, Decided, GateConfig, PasteResult, Row, RowPage } from '../shared/types.ts'
@@ -36,7 +37,9 @@ const set = (who: string, id: string, values: object, expectNow?: object) => ok<
 const now = async (table = T) => (await pool.query(`select * from ${SCHEMA}."${table}" order by 1`)).rows
 const list = async (who: string) => (await ok<{ list: Awaiting[] }>(who, 'GET', url('proposals'))).list
 const waiting = async (who: string) => (await list(who)).filter((p) => p.state === 'waiting')
-const decide = (who: string, items: object[], yes = true, reason?: string) => send(who, 'POST', url('proposals', 'decide'), { items, ok: yes, reason })
+/** 沒有寫版本的，用設定資料庫裡現在的那一版。 */
+const versions = async () => new Map((await pool.query<{ id: string; payload: Buffer }>('select id::text, payload from tabloom.proposals')).rows.map((r) => [r.id, createHash('sha256').update(r.payload).digest('base64url').slice(0, 16)]))
+const decide = async (who: string, items: { id: string; version?: string; seen?: object }[], yes = true, reason?: string) => { const now = await versions(); return send(who, 'POST', url('proposals', 'decide'), { items: items.map((i) => ({ version: now.get(i.id) ?? 'x', ...i })), ok: yes, reason }) }
 /** 還在等的先全部退回，才能關掉或接著測下一件事。 */
 const clear = async () => { for (const p of await waiting('own')) if (p.approve) await decide('own', [{ id: p.id }], false, '不用') }
 const gate = (config: Partial<GateConfig>, table = T) => ok('own', 'PUT', url('tables', table, 'gate'), { fields: [], add: false, del: false, only: null, people: [ids['boss']], ...config })
@@ -83,7 +86,7 @@ test('要同意的欄位維持原值，其他的馬上存；同意之後才改�
   expect(other).toMatchObject({ open: false, edits: [{ field: '版本', before: null, after: null }] })
   expect(JSON.stringify(other)).not.toContain('v2')
   for (const who of ['amy', 'bob', 'view']) expect((await decide(who, [{ id: mine!.id }])).status).toBe(404)
-  expect(await ok<Decided>('boss', 'POST', url('proposals', 'decide'), { items: [{ id: mine!.id }], ok: true })).toEqual({ done: 1, left: [] })
+  expect(await ok<Decided>('boss', 'POST', url('proposals', 'decide'), { items: [{ id: mine!.id, version: mine!.version }], ok: true })).toEqual({ done: 1, left: [] })
   expect((await now())[0]).toMatchObject({ 版本: 'v2' })
   const past = await ok<any[]>('own', 'GET', url('tables', T, 'rows', first, 'history'))
   expect(past.find((h) => h.changes.some((c: any) => c.after === 'v2'))).toMatchObject({ by: 'gate_amy@example.com', via: 'gate_boss@example.com 同意' })
@@ -341,6 +344,40 @@ test('匯入也只送出，檢查時就說得出問題；還有人在等時不�
   expect(again.body).toMatchObject({ proposed: 1 })
   expect((await now()).find((r) => r['名稱'] === '匯入甲')).toMatchObject({ 版本: 'V1', 備註: 'c' })
   for (const p of await waiting('boss')) await decide('boss', [{ id: p.id }], false, '不用')
+})
+
+test('看過之後對方又改了內容，不能照舊同意；刪掉的那一筆等著的修改一起作廢', async () => {
+  await clear()
+  await gate({ fields: ['版本'] })
+  await set('amy', first, { 版本: '好的' })
+  const [p] = await waiting('boss')
+  await set('amy', first, { 版本: '壞的' })
+  for (const seen of [undefined, { 版本: (await now())[0]!['版本'] }]) expect((await decide('boss', [{ id: p!.id, version: p!.version, ...(seen && { seen }) }])).status).toBe(409)
+  expect((await decide('boss', [{ id: p!.id, version: p!.version }], false, '不用')).status).toBe(409)
+  expect((await now())[0]!['版本']).not.toBe('壞的')
+  const id = (await ok<Row>('own', 'POST', url('tables', T, 'rows'), { values: { 名稱: '會刪', 版本: '同' } })).id!
+  await set('amy', id, { 版本: '給舊的' })
+  await ok('own', 'POST', url('tables', T, 'changes'), { remove: [id] })
+  expect((await waiting('boss')).filter((x) => x.row === id)).toEqual([])
+  expect((await list('amy')).find((x) => x.row === id)).toMatchObject({ state: 'refused', decider: null })
+  await clear()
+})
+
+test('能建新表的人把自己的欄位連過來時，也不能順便新增', async () => {
+  await signUp('cre')
+  await ok('own', 'POST', url('members'), { email: 'gate_cre@example.com', access: 'create' })
+  await gate({ fields: ['版本'], add: true })
+  await ok('cre', 'POST', url('tables'), { name: '我的', fields: [{ name: '名稱', kind: 'text' }, { name: '料', kind: 'text' }] })
+  const mine = (await ok<Row>('cre', 'POST', url('tables', '我的', 'rows'), { values: { 名稱: 'x', 料: '偷加的料號' } })).id!
+  const before = await now()
+  for (const many of [false, true]) expect(await send('cre', 'POST', url('tables', '我的', 'fields', '料', 'connect'), { to: T, many, add: true, acceptLoss: 0 })).toMatchObject({ status: 409, body: { error: expect.stringContaining('負責人同意') } })
+  expect(await now()).toEqual(before)
+  // 自己的表照樣能調整與修改。
+  await gate({ fields: 'all', add: true }, '我的')
+  expect((await change('cre', { update: [{ id: mine, values: { 料: 'A-1' } }] }, '我的')).body.proposed).toBeUndefined()
+  await ok('cre', 'POST', url('tables', '我的', 'fields', '料', 'connect'), { to: T, add: false, acceptLoss: 9 })
+  // 自己設定替誰做，只會更嚴。
+  await gate({}, '我的')
 })
 
 test('關掉之後照常修改，也不在資料庫留下東西', async () => {

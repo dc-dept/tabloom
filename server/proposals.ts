@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type pg from 'pg'
 import type { CellValue, Field, Numbering, Awaiting, Row, Table } from '../shared/types.ts'
 import type { Catalog, Held } from './catalog.ts'
@@ -26,6 +27,9 @@ export interface Asked { id: string; table: string; row: string | null; action: 
 
 const SELECT = `select p.id::text, p.table_name as table, p.row_id as row, p.action, p.payload, p.user_id::text as "user", u.email as by, to_json(p.at) #>> '{}' as at, p.state, p.reason, w.email as decider
   from tabloom.proposals p left join tabloom.users u on u.id = p.user_id left join tabloom.users w on w.id = p.decided_by`
+
+/** 每次送出的內容都重新加密，所以改過就會不同。 */
+const versionOf = (payload: Buffer) => createHash('sha256').update(payload).digest('base64url').slice(0, 16)
 
 export class Proposals {
   readonly #db: pg.Pool
@@ -108,7 +112,7 @@ export class Proposals {
         if (!open && !row) return []
         const cells = s.action === 'edit' && !open && !s.cells.length ? null : s.cells
         if (!cells) return []
-        return [{ id: s.id, table: s.table, action: s.action, row: s.row, by: s.by, at: s.at, mine, approve, open, state: s.state, reason: open ? s.reason : null, decider: s.decider,
+        return [{ id: s.id, version: versionOf(s.payload), table: s.table, action: s.action, row: s.row, by: s.by, at: s.at, mine, approve, open, state: s.state, reason: open ? s.reason : null, decider: s.decider,
           label: row ? nameOf(table, row) : s.action === 'add' ? cells.find((c) => c.field === table.labelField)?.to?.toString() ?? null : null,
           ...(s.row !== null && !row && { gone: true as const }),
           edits: cells.map(({ field, to, was }) => {
@@ -123,11 +127,12 @@ export class Proposals {
   }
 
   /** 開始處理一件：馬上改成已經處理，同時按的另一個人才不會再寫一次。做不成時用 putBack 放回去。 */
-  async take(target: Db, cat: Catalog, { database, user }: Owner, id: string, state: 'done' | 'refused', reason: string | null): Promise<Asked> {
+  async take(target: Db, cat: Catalog, { database, user }: Owner, id: string, /** 他看到的是哪一版。 */ version: string, state: 'done' | 'refused', reason: string | null): Promise<Asked> {
     const { rows: [s] } = await this.#db.query<Saved>(`${SELECT} where p.database_id = $1 and p.id = $2 and p.state = 'waiting'`, [database, id])
     const table = s && cat.tables.find((t) => t.name === s.table)
     if (!s || !table?.gate?.approve) throw new UserError('這一件已經處理過，或不是由你同意的。', 404)
     if (s.user === String(user)) throw new UserError('自己送出的要由別人同意。不要了的話，可以取消。', 403)
+    if (versionOf(s.payload) !== version) throw new UserError('你看過之後，對方又改了要送的內容。請看過新的再決定。', 409)
     const [read] = await this.#read(target, cat, table, [s], database)
     if (state === 'done' && read!.cells.length < this.#open(s.payload, database).cells.length) throw new UserError('有些要改的欄位已經刪除了，請退回，請對方重新送出。', 409)
     const { rowCount } = await this.#db.query(`update tabloom.proposals set state = $3, reason = $4, decided_by = $5, decided_at = now() where database_id = $1 and id = $2 and state = 'waiting' and payload = $6`,
@@ -135,6 +140,11 @@ export class Proposals {
     // 剛好對方又改了內容：看到的不是最新的，不能照舊的同意。
     if (!rowCount) throw new UserError('這一件剛被改過或處理過，請再看一次。', 409)
     return { id, table: table.name, row: s.row, action: s.action, user: s.user, values: Object.fromEntries(read!.cells.map((c) => [c.field, c.to])), expect: Object.fromEntries(read!.cells.map((c) => [c.field, c.was])), ...(read!.number && { number: read!.number }) }
+  }
+
+  /** 那幾筆刪除了：等著的修改一起作廢，編號之後給了別筆才不會寫到那裡。 */
+  async drop(database: string, table: string, rows: string[]) {
+    await this.#db.query(`update tabloom.proposals set state = 'refused', reason = $4, decided_by = null, decided_at = now() where database_id = $1 and table_name = $2 and row_id = any($3) and state = 'waiting'`, [database, table, rows, '這一筆已經被刪除了。'])
   }
 
   async putBack(database: string, id: string) {

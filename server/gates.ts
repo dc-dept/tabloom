@@ -24,6 +24,9 @@ export async function readGates(settings: Db, database: string): Promise<GateRow
 }
 
 const NAME = 'tabloom_gate'
+const ACTING = 'tabloom.acting'
+/** 這個交易是替誰做的。只會讓放行的變少，所以誰都可以設。 */
+export const actFor = (tx: Db, username: string) => tx.query('select set_config($1, $2, true)', [ACTING, username])
 /**
  * 看的是登入的帳號（session_user），所以刪除別張表連帶清空的、換成別的角色執行的也算。表格的擁有者不受限制。
  * 用「之後」的觸發程序，別的觸發程序改過的內容與算出來的欄位也看得到。說明裡不寫出內容。
@@ -32,11 +35,16 @@ const BODY = `
 declare
   rule jsonb := tg_argv[1]::jsonb;
   root oid := coalesce(pg_partition_root(tg_relid), tg_relid);
-  listed boolean := rule -> 'roles' ? session_user::text;
+  owner oid := (select relowner from pg_class where oid = root);
+  who text;
+  held boolean := false;
   names text[];
 begin
-  if pg_has_role(session_user, (select relowner from pg_class where oid = root), 'member') then return null; end if;
-  if listed <> (rule ->> 'list' = 'only') then return null; end if;
+  -- tabloom 用管理者的帳號代替別人執行時，另外寫明是替誰做的；兩個都要能直接改才放行。
+  foreach who in array array[session_user::text, nullif(current_setting('${ACTING}', true), '')] loop
+    if who is not null and not pg_has_role(who, owner, 'member') and (rule -> 'roles' ? who) = (rule ->> 'list' = 'only') then held := true; end if;
+  end loop;
+  if not held then return null; end if;
   if tg_op = 'UPDATE' and rule -> 'columns' <> 'null'::jsonb then
     -- 編號與名稱都看：在 tabloom 之外改名，或備份還原後編號不同，都還認得。
     select array_agg(distinct n) into names from (

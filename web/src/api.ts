@@ -259,7 +259,7 @@ export const databaseApi = (db: string) => {
     saveGate: (table: string, gate: GateConfig) => changed(request<object>('PUT', at('tables', table, 'gate'), gate)),
     proposals: () => request<{ list: Awaiting[]; more: boolean }>('GET', at('proposals')),
     withdrawProposal: (id: string) => changed(request<object>('DELETE', at('proposals', id))),
-    decide: (items: { id: string; seen?: Values }[], ok: boolean, reason?: string) => changed(request<Decided>('POST', at('proposals', 'decide'), { items, ok, reason })),
+    decide: (items: { id: string; version: string; seen?: Values }[], ok: boolean, reason?: string) => changed(request<Decided>('POST', at('proposals', 'decide'), { items, ok, reason })),
     pins: () => request<Pin[]>('GET', at('pins')),
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
     shelf: (recent: Pin[]) => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', at('shelf'), { recent }),

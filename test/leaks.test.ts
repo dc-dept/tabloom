@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row } from '../shared/types.ts'
@@ -143,7 +144,9 @@ async function build() {
   // 還在等同意的修改：看不到那一筆的人不該知道，看得到那一筆的也不該讀到要改成什麼。
   await ok('PUT', url('tables', '訂單', 'gate'), { fields: ['備註'], add: false, del: false, only: [ids.fedit], people: [] })
   await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.A, values: { 備註: '密提案' } }, { id: at.密C, values: { 備註: '密提案' } }] }, cookie.fedit)
-  at.提案 = (await pool.query('select id::text from tabloom.proposals order by id desc limit 1')).rows[0].id
+  const { rows: [sent] } = await pool.query<{ id: string; payload: Buffer }>('select id::text, payload from tabloom.proposals order by id desc limit 1')
+  at.提案 = sent!.id
+  at.提案版本 = createHash('sha256').update(sent!.payload).digest('base64url').slice(0, 16)
 
   // 限制之前先用自己的身分刪除，之後就不該再看到。
   for (const who of ['ledit', 'lcreate']) {
@@ -356,7 +359,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/tables/:table/gate': () => each(TABLES, (t) => [[[t]]]),
   'PUT /api/databases/:db/tables/:table/gate': () => each(TABLES, (t) => [[[t], { fields: [], add: false, del: false, only: null, people: [] }], [[t], { fields: 'all', add: true, del: true, only: null, people: people() }]]),
   'GET /api/databases/:db/proposals': () => [[[]]],
-  'POST /api/databases/:db/proposals/decide': () => [[[], { items: [{ id: at.提案! }], ok: true }], [[], { items: [{ id: at.提案! }], ok: false, reason: 'x' }]],
+  'POST /api/databases/:db/proposals/decide': () => [[[], { items: [{ id: at.提案!, version: at.提案版本! }], ok: true }], [[], { items: [{ id: at.提案!, version: at.提案版本! }], ok: false, reason: 'x' }]],
   'DELETE /api/databases/:db/proposals/:id': () => [[[at.提案!]]],
   'POST /api/databases/:db/tables/:table/reports': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, note: '這筆有錯' }]])),
   'POST /api/databases/:db/reports/:id/done': () => [[[at.report密!]]],
