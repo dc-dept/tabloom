@@ -264,6 +264,28 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機整理清單：各部門還沒到貨多少錢',
+    goal: '你拿著手機。「採購清單」很長，主管每週都問「還沒到貨的東西，各部門各多少錢」。幫大家存一個叫「還沒到貨」的畫面：(1) 只列「到貨狀態」還沒到貨的（「已下單」和「部分到貨」都算還沒到貨）。(2) 依部門分開列，每個部門看得到金額加起來多少。(3) 每個部門裡，金額大的排前面。(4) 「廠商電話」不要出現。(5) 主管打開就看得到這個畫面。在 done 後面寫下：還沒到貨金額最高的是哪個部門、合計多少。',
+    phone: true, limit: 30,
+    before: async (call, pool) => {
+      const teams = ['總務部', '資訊部', '業務部', '生產部'], states = ['已到貨', '已下單', '部分到貨', '已到貨', '已下單']
+      await call('POST', '/import', { ...zone, name: '採購清單', fields: ['品項', '部門', '廠商', '廠商電話', '金額', '到貨狀態', '下單日'], kinds: ['text', 'select', 'text', 'text', 'number', 'select', 'date'],
+        rows: Array.from({ length: 28 }, (_, i) => [['印表機', '螢幕', '辦公椅', '碳粉', '工具組', '安全鞋', '投影布幕'][i % 7] + ` ${i + 1}`, teams[i % 4]!, ['甲', '乙', '丙'][i % 3] + '廠商', `02-5555-01${String(i).padStart(2, '0')}`, String(1500 + (i * 2370) % 18000), states[i % 5]!, `2026-12-${String(1 + i % 26).padStart(2, '0')}`]) })
+      kept.buys = await read(pool, '採購清單')
+    },
+    check: async (db, s) => {
+      const v = (await db.query<{ config: { filters: { field: string; op: string; value?: string }[]; match: string; sorts: { field: string; desc: boolean }[]; hidden: string[]; group?: string; totals?: Record<string, string> } }>(`select config from tabloom.views where table_name = '採購清單' and kind = 'grid' and name = '還沒到貨' and owner is null`)).rows[0]?.config
+      const all = (await db.query<{ config: { totals?: Record<string, string> } }>(`select config from tabloom.views where table_name = '採購清單' and kind = 'base'`)).rows[0]?.config.totals
+      const f = v?.filters.filter((x) => x.field === '到貨狀態') ?? [], late = (o: string) => f.length > 0 && f[v!.match === 'any' ? 'some' : 'every']((x) => x.op === 'is' ? x.value === o : x.op === 'isNot' ? x.value !== o : x.op === 'oneOf' && x.value!.split('、').includes(o))
+      const sums = new Map<string, number>()
+      for (const r of kept.buys!) if (r['到貨狀態'] !== '已到貨') sums.set(String(r['部門']), (sums.get(String(r['部門'])) ?? 0) + Number(r['金額']))
+      const [top, most] = [...sums].toSorted((a, b) => b[1] - a[1])[0]!
+      return first(unless(v, '沒有大家看得到的「還沒到貨」'), unless(late('已下單') && late('部分到貨') && !late('已到貨'), `只列還沒到貨的條件不對：${JSON.stringify(v?.filters)}`), unless(v?.group === '部門', '沒有依部門分開'), unless((v?.totals ?? all)?.['金額'] === 'sum', '看不到每個部門的合計'),
+        unless(v?.sorts[0]?.field === '金額' && v.sorts[0].desc, '金額大的沒有排前面'), unless(v?.hidden.includes('廠商電話') && !v.hidden.includes('金額'), '廠商電話還在'), touched(kept.buys!, await read(db, '採購清單'), '品項', {}),
+        unless(s.answer.includes(top) && s.answer.replaceAll(',', '').includes(String(most)), `最高的是${top} ${most}`))
+    },
+  },
+  {
     id: '看圖：預算和實際有的沒填齊',
     goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
     limit: 10,
