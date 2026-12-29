@@ -457,7 +457,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 每月各地點花費(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('圖表', { exact: true }))
-    await p.click('每月各地點費用（交叉表）'); await p.click('建立圖表')
+    await p.click('每月各地點費用（像 Excel 的對照表）'); await p.click('建立圖表')
     const head = p.page.locator('.cross thead th'), row = p.page.locator('.cross tbody tr').filter({ hasText: '2026/08' })
     await row.waitFor()
     p.answer = await row.locator('td').nth((await head.allTextContents()).indexOf('倉庫') - 1).innerText()
@@ -1759,6 +1759,8 @@ for (const as of ['view', 'edit', undefined] as const) {
         const guides = page.locator('.help details')
         const n = await guides.count()
         expect(n).toBeGreaterThan(4)
+        // 手機上左邊沒有選單，也沒有鍵盤可以按。
+        if (phone) expect((await guides.allTextContents()).filter((t) => /左邊|左側|左下角|Ctrl|旁的「⋯」，選「[^表]/.test(t))).toEqual([])
         for (let i = 0; i < n; i++) {
           await show()
           const guide = guides.nth(i)
@@ -2473,7 +2475,7 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     await page.locator('table.numbers tbody tr').first().waitFor()
     expect((await page.locator('table.numbers tbody tr').allInnerTexts()).map((t) => t.split(/\s+/))).toEqual([['2026/01', '1,000', '900', '-100', '90%'], ['2026/02', '1,000', '1,300', '+300', '130%'], ['2026/03', '1,000', '－', '－', '－']])
     // 四種畫法都畫得出兩個數字。
-    for (const [shape, shown] of [['橫條', '.fill[data-series="1"]'], ['交叉表', '.cross th:has-text("實際支出")'], ['折線', 'path.stroke[data-hue="2"]'], ['直條', '.fill[data-series="1"]']] as const) {
+    for (const [shape, shown] of [['橫條', '.fill[data-series="1"]'], ['對照表', '.cross th:has-text("實際支出")'], ['折線', 'path.stroke[data-hue="2"]'], ['直條', '.fill[data-series="1"]']] as const) {
       await page.getByRole('button', { name: shape, exact: true }).click()
       await page.locator(shown).first().waitFor()
     }
@@ -2662,7 +2664,7 @@ test('同一個月裡有的只填了一半：並排比只算填齊的，整個�
     expect(cells[1]).toEqual(['2026/02（還沒填齊）', '500', '1,700', '－', '－'])
     expect((await page.locator('table.numbers tfoot').innerText()).split(/\s+/)).toEqual(expect.arrayContaining(['2,000', '1,850', '-150']))
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-uneven.png` })
-    await page.getByRole('button', { name: '交叉表', exact: true }).click()
+    await page.getByRole('button', { name: '對照表', exact: true }).click()
     expect(await page.locator('.cross tr.sum').innerText()).toMatch(/2,000\s+1,850/)
   } finally { await page.context().close(); await world.close() }
 })
@@ -3455,6 +3457,69 @@ test('時間軸上畫了一天又改畫另一天：卡片上的日期跟著換�
     expect((await world.pool.query(`select to_char("提醒時間" at time zone 'Asia/Taipei', 'YYYY-MM-DD') as d from public."提醒單" where "名稱" = '開會'`)).rows).toEqual([{ d: shown }])
     // 新的橫條就在剛才虛線框的位置。
     await expect.poll(async () => Math.abs((await page.locator('.time-bar', { has: page.getByRole('button', { name: /^開會，/ }) }).boundingBox())!.x - second)).toBeLessThan(3)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('時間軸沒有結束日：拖出好幾天時按一下就加上並記好；也能從圖上方加，再把原本的一天拉長', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const fill = async (name: string, fields: string[], kinds: string[], rows: string[][], by: string) => { await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name, fields, kinds, rows }); await world.call('POST', `/tables/${name}/views`, { kind: 'timeline', name: '時程', config: { ...emptyConfig(), by, timeline: {} } }) }
+  await fill('提醒單二', ['名稱', '提醒時間'], ['text', 'datetime'], [['交報告', '2026/12/28 09:00'], ['訂便當', '2026/12/30 09:00']], '提醒時間')
+  await fill('值班', ['時間起', 'a'], ['datetime', 'number'], [['2026/12/28 09:00', ''], ['2026/12/30 09:00', '']], '時間起')
+  const page = await world.open(browser), bar = (name: string) => page.locator('.time-bar', { has: page.getByRole('button', { name: new RegExp(`^${name}，`) }) })
+  const go = async (table: string) => { await page.locator('.sidebar').getByText(table, { exact: true }).click(); await page.getByRole('button', { name: '時程' }).click(); await page.locator('.time-bar').first().waitFor() }
+  try {
+    page.setDefaultTimeout(5000)
+    await go('提醒單二')
+    const track = (await page.locator('.time-new .time-track').boundingBox())!, y = track.y + track.height / 2, day = (await bar('交報告').boundingBox())!.width + 2
+    await page.mouse.move(track.x + day * 8.5, y); await page.mouse.down(); await page.mouse.move(track.x + day * 10, y); await page.mouse.move(track.x + day * 11.5, y); await page.mouse.up()
+    const card = page.getByRole('form', { name: '新增一件事' })
+    await card.getByLabel('名稱').fill('出差')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-more.png` })
+    await card.getByRole('button', { name: '加上結束日，記到這天' }).click()
+    await card.getByText(/，4 天/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ended.png` })
+    await card.getByRole('button', { name: '新增' }).click()
+    await card.waitFor({ state: 'detached' })
+    const days = async () => (await world.pool.query(`select "名稱" as n, "結束日" - ("提醒時間" at time zone 'Asia/Taipei')::date as d from public."提醒單二" order by 1`)).rows
+    expect(await days()).toEqual(expect.arrayContaining([{ n: '出差', d: 3 }]))
+    // 原本只有一天的也能拉長。
+    await bar('訂便當').hover()
+    const grip = (await bar('訂便當').locator('.time-grip[data-side=end]').boundingBox())!
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + 8); await page.mouse.down(); await page.mouse.move(grip.x + day, grip.y + 8); await page.mouse.move(grip.x + grip.width / 2 + day * 2, grip.y + 8); await page.mouse.up()
+    await expect.poll(days).toEqual(expect.arrayContaining([{ n: '訂便當', d: 2 }]))
+    // 只有一天的事，結束日填同一天也存得進去。
+    await page.mouse.click(track.x + day * 3.5, (await page.locator('.time-new .time-track').boundingBox())!.y + 10)
+    await card.getByLabel('名稱').fill('只有一天'); await card.getByRole('button', { name: '新增' }).click()
+    await bar('只有一天').waitFor()
+    // 還沒有結束日就直接拉長：問要不要加上，不會變成整件搬走。
+    await go('值班')
+    await page.locator('.time-bar').first().hover()
+    const bare = (await page.locator('.time-bar .time-grip').first().boundingBox())!
+    await page.mouse.move(bare.x + bare.width / 2, bare.y + 8); await page.mouse.down(); await page.mouse.move(bare.x + day, bare.y + 8); await page.mouse.move(bare.x + bare.width / 2 + day * 2, bare.y + 8); await page.mouse.up()
+    await page.getByText('要做到 12/30').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stretch.png` })
+    expect((await world.pool.query(`select count(*)::int as n from public."值班" where "時間起" = '2026-12-28 09:00+08'`)).rows).toEqual([{ n: 1 }])
+    await page.getByRole('button', { name: '關閉' }).first().click()
+    // 從圖上方加；沒有名稱欄的也能順手加上。
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-bare.png` })
+    await page.getByRole('button', { name: '加上結束日' }).click()
+    await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
+    await page.getByRole('button', { name: '加上名稱' }).click()
+    await page.getByText('這張表沒有名稱').waitFor({ state: 'detached' })
+    await fill('值班二', ['名稱', '時間起'], ['text', 'datetime'], [['小王', '2026/12/28 09:00']], '時間起')
+    await page.reload(); await go('值班二')
+    await bar('小王').hover()
+    const own = (await bar('小王').locator('.time-grip').boundingBox())!
+    await page.mouse.move(own.x + own.width / 2, own.y + 8); await page.mouse.down(); await page.mouse.move(own.x + own.width / 2 + day * 3, own.y + 8, { steps: 4 }); await page.mouse.up()
+    await page.getByRole('button', { name: '加上結束日，記到這天' }).click()
+    await bar('小王').getByText('12/28 到 12/31，4 天').waitFor()
+    await go('值班')
+    await page.locator('.time-bar button').first().click()
+    await page.getByRole('form', { name: /^改「/ }).getByLabel('名稱').fill('小王值班')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-named.png` })
   } finally {
     await page.context().close()
     await world.close()
@@ -6320,6 +6385,8 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     const pages = Number((await said.innerText()).match(/\d+/)![0])
     expect(pages).toBeGreaterThan(1)
     expect(await page.frameLocator('.paper-view iframe').locator('.paper').count()).toBe(pages)
+    // 半頁寬的圖也寫得出每一個月，最後一個月通常最要緊。
+    for (const m of ['2026/07', '8月', '12月']) expect(await page.frameLocator('.paper-view iframe').locator('.chart text', { hasText: new RegExp(`^${m}`) }).count()).toBeGreaterThan(0)
     expect(await real()).toBe(pages)
     await open.click()
     await page.getByLabel('只印成一頁').check()
@@ -6356,6 +6423,45 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
     expect(await phone.getByLabel('只印成一頁').isChecked()).toBe(true)
     await phone.context().close()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('手機做對照表：直接選上半年，右邊的合計一直看得到，存好後篩選自己收起來', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機做對照表：每個部門每個月')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('部門費用', { exact: true }).first().click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
+    await page.locator('.layouts').getByText('圖表', { exact: true }).click()
+    await page.getByRole('button', { name: /像 Excel 的對照表/ }).click()
+    await page.getByLabel('畫哪段時間').selectOption('2026 年上半年')
+    await page.locator('.preview .cross tr.sum').getByText('529,200').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-cross-new.png` })
+    await page.getByLabel('名稱').fill('部門月支出')
+    await page.getByRole('button', { name: '建立圖表' }).click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    const all = page.locator('.cross tr.sum > :last-child')
+    const box = (await all.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-cross.png` })
+    // 三個部門都看得到，或說得出右邊還有幾欄。
+    const last = (await page.locator('.cross thead th', { hasText: '業務部' }).boundingBox())!, sum = (await page.locator('.cross thead th').last().boundingBox())!
+    if (last.x + last.width > sum.x + 8) await page.getByText(/右邊還有 \d 欄/).waitFor()
+    const { rows: [view] } = await world.pool.query(`select config from tabloom.views where name = '部門月支出'`)
+    expect(view.config.filters).toEqual([{ field: '月份', op: 'during', value: '2026 年上半年' }])
+    // 篩選裡也選得到，或自己填開始與結束。
+    await page.getByRole('button', { name: /^篩選/ }).click()
+    await page.getByLabel('哪段時間', { exact: true }).selectOption('2026 年第 1 季')
+    await page.getByRole('button', { name: /更新「部門月支出」/ }).click()
+    await page.getByLabel('哪段時間', { exact: true }).waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: /^篩選/ }).click()
+    await page.getByLabel('哪段時間', { exact: true }).selectOption('自己選從哪天到哪天…')
+    await expect.poll(() => page.getByLabel('條件', { exact: true }).inputValue()).toBe('gte')
   } finally {
     await page.context().close()
     await world.close()
