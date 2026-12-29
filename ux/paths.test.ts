@@ -2459,6 +2459,33 @@ test('手機上內容只多出一點點時也捲得下去，不會彈回最上�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('手機日曆上點空白的日子就能新增，換頁回來還在同一個月', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機建日曆：從頭到開始用')!.before!(world.call, world.pool)
+  await world.call('POST', '/tables/搬遷工作/views', { kind: 'calendar', name: '搬遷日曆', config: { ...emptyConfig(), by: '開始日', timeline: { end: '結束日', color: '負責人' } } })
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('搬遷工作', { exact: true }).first().click()
+    await page.getByRole('button', { name: '搬遷日曆' }).click()
+    await page.getByText('點空白的日子可以新增').waitFor()
+    // 設定收起來，月曆一進來就看得到。
+    expect(await page.getByLabel('一次看幾個月').count()).toBe(0)
+    await page.getByRole('button', { name: '下個月' }).click()
+    await page.getByRole('heading', { name: '2027 年 1 月' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-calendar.png` })
+    await page.locator('[data-day="2027-01-18"]').click()
+    await page.locator('.panel').getByLabel(/工作/).first().fill('舊辦公室清潔')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-calendar-add.png` })
+    await page.getByRole('button', { name: '新增', exact: true }).click()
+    await page.locator('[data-day="2027-01-18"] .span').waitFor()
+    expect((await world.pool.query(`select "開始日"::text as a, "結束日"::text as b from public."搬遷工作" where "工作" = '舊辦公室清潔'`)).rows).toEqual([{ a: '2027-01-18', b: '2027-01-18' }])
+    await page.getByRole('button', { name: '全部資料' }).click()
+    await page.getByRole('button', { name: '搬遷日曆' }).click()
+    await page.getByRole('heading', { name: '2027 年 1 月' }).waitFor()
+  } finally { await page.close() }
+})
+
 test('手機看板欄位多時，上面列出每一欄有幾件，點了就跳過去', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機看板：現場更新進度')!.before!(world.call, world.pool)
