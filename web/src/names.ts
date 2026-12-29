@@ -1,4 +1,4 @@
-import { isBorrowed, type Arrangement, type Field, type Formula, type Rollup, type Table } from '../../shared/types.ts'
+import { isBorrowed, type Arrangement, type Field, type Formula, type Rollup, type Table, type TextPart } from '../../shared/types.ts'
 
 // 從欄位名稱猜用途，只用來先選好預設值與給建議，猜錯了使用者可以改。
 export const STARTS = /開始|起|借出|到職|進場|start|from/i
@@ -131,7 +131,10 @@ export const MESSAGE_NAME = /(通知|提醒|邀請|催\S*|祝賀|問候|回覆|�
 /** 先放稱呼，其他的自己打。 */
 export const textOf = (table: Pick<Table, 'fields' | 'labelField'>, name = ''): Formula | undefined => {
   const plain = table.fields.filter((f) => !f.primaryKey && f.kind !== 'other' && f.kind !== 'checkbox'), who = plain.find((f) => /^(姓名|名字|員工|同事|借用人|申請人|聯絡人|收件人)$/.test(f.name)) ?? plain.find((f) => /姓名|人$/.test(f.name)) ?? plain.find((f) => f.name === table.labelField) ?? plain[0]
-  return who && { first: who.name, steps: [], needAll: true, text: { parts: [{ field: who.name }, ...(/祝|賀/.test(name) ? [] : [{ text: ' 您好，' }])], timeZone: zone() } }
+  // 有要還、要到期的日子時，先寫好一整句，改字就能用。
+  const rest = plain.filter((f) => f !== who && !f.formula), day = rest.find((f) => (f.kind === 'date' || f.kind === 'datetime') && /應|截止|到期|期限|下次|預計/.test(f.name)), what = day && (rest.find((f) => ['text', 'select', 'link'].includes(f.kind) && /設備|物品|品名|品項|項目|書名|證照|課程|名稱|合約/.test(f.name)))
+  const whole: TextPart[] = [{ text: ' 您好，' }, ...(day ? [{ text: what ? '提醒您「' : '提醒您，' }, ...(what ? [{ field: what.name }, { text: '」' }] : []), { text: `的${day.name}是 `.replace(/^的/, what ? '的' : '您的') }, { field: day.name }, { text: '，請記得處理。' }] : [])]
+  return who && { first: who.name, steps: [], needAll: true, text: { parts: [{ field: who.name }, ...(/祝|賀/.test(name) ? [] : whole)], timeZone: zone() } }
 }
 const SPLIT_NAME = /分攤|攤提|均攤|應分/
 /** 照哪一欄的比例分攤；總數先空著。 */

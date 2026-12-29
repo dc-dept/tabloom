@@ -6136,6 +6136,9 @@ test('催還通知：按欄位名稱放進文字，改了應還日期，那段�
     await page.locator('.sidebar').getByText('設備借用').click()
     await page.getByRole('button', { name: '自動寫好給每個人的通知' }).click()
     const dialog = page.getByRole('dialog'), words = dialog.getByLabel('要寫的文字')
+    // 先寫好一整句，不想改也能用。
+    expect(await words.inputValue()).toBe('【借用人】 您好，提醒您「【設備】」的應還日期是 【應還日期】，請記得處理。')
+    await words.fill('【借用人】 您好，')
     await words.press('End')
     await words.pressSequentially('您借的')
     await dialog.getByRole('button', { name: '＋ 設備' }).click()

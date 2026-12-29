@@ -103,7 +103,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   return ([
     born && { text: '看這個月的壽星', why: `不管哪一年生的，「${born.name}」在這個月的都列出來，照幾號排好；也可以換成下個月。`, field: born.name, action: { type: 'yearly', field: born.name, value: ANNUALS[0]! } },
     back && due && { text: `只看過期還沒${/歸還|還/.test(due.name) ? '還' : /繳/.test(due.name) ? '繳' : '完成'}的`, why: `「${due.name}」過了、「${back.name}」還空白的，過期最久的排最前面。`, field: back.name, action: { type: 'overdue', field: due.name, back: back.name } },
-    told && { text: due ? '自動寫好給每個人的通知' : '自動寫好給每個人的祝賀', why: '打一次文字，每一筆自動換成他的名字和日期，複製就能傳出去。', action: { type: 'room', name: due ? '通知內容' : '祝賀內容' } },
+    told && !due && { text: '自動寫好給每個人的祝賀', why: '打一次文字，每一筆自動換成他的名字，複製就能傳出去。', action: { type: 'room', name: '祝賀內容' } },
     coming && { text: `算出「${coming.name}」`, why: `「${coming.formula.first}」加上「${coming.formula.steps[0]!.field}」。之後改了上次的日期，下一次自己往後排。`, field: coming.formula.first, action: { type: 'gap', ...coming } },
     years && { text: `算出每個人的${years.name}`, why: `從「${years.formula.first}」到今天滿幾年，每天自己更新。`, field: years.formula.first, action: { type: 'gap', ...years } },
     room && seats && { text: `看每一筆還剩幾個${seats.name}`, why: `用「${seats.name}」減掉「${room.name}」裡已經有幾筆；之後有人登記，數字自己變。`, field: seats.name, action: { type: 'room', name: `剩餘${seats.name}` } },
@@ -124,6 +124,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
     low && !views.some((v) => v.config.remind) && { text: `低於「${low.floor[0]!.name}」時提醒我`, why: '設定一次，之後打開 tabloom 就看到哪些該補了，不用自己一個一個比。', field: low.floor[0]!.name, action: { type: 'remind' } },
     spans && /歸還/.test(last!.name) && !views.some((v) => v.config.filters?.some((f) => f.field === last!.name)) && { text: '只看還沒還的', why: `「${last!.name}」空白的，借最久的排最前面。`, field: last!.name, action: { type: 'only', field: last!.name, by: start!.name } },
     spans && /歸還/.test(last!.name) && can.alter && table.primaryKey && !table.rules.some((r) => r.kind === 'overlap') && { text: '還沒還的不能再借出去', why: '登記的時候當場擋下，不用事後協調。', action: { type: 'rules', kind: 'overlap' } },
+    told && due && { text: '自動寫好給每個人的通知', why: '打一次文字，每一筆自動換成他的名字和日期，複製就能傳出去。', action: { type: 'room', name: '通知內容' } },
     due && !views.some((v) => v.config.remind) && { text: `「${due.name}」快到時提醒我`, why: '設定一次，之後打開 tabloom 就看到有幾筆快到了，不用自己記。', field: due.name, action: { type: 'remind', date: due.name } },
     due && /截止|到期|期限|下次/.test(due.name) && !table.marks.length && { text: '過期的標成紅色', why: `「${due.name}」過了的自動變紅，還能只標還沒處理的，大家一打開就看得到。`, field: due.name, action: { type: 'mark', field: due.name } },
     money && dates.length > 0 && !has('overview') && { text: '每個月的報告不用重做', why: `「${money.name}」的加總、每個月的圖和清單放在同一頁，設定一次，之後打開就是最新的，可以直接列印。`, field: money.name, action: { type: 'layout', kind: 'overview' } },
