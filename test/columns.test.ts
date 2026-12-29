@@ -540,6 +540,27 @@ describe('不在的時候有人改了資料或結構', () => {
     expect(await refused('PUT', url('members', ids.cedit!, 'limits', '回一'), { match: 'all', filters: [{ field: '年薪', op: 'gt', value: '1' }], columns: { 薪: 'hide' } })).toContain('算出來')
   })
 
+  test('把看不到的名稱加到看得到的表格時，先說誰會看到，確認了才做', async () => {
+    await ok('POST', url('tables'), { name: '回簿', fields: [{ name: '號', kind: 'text' }] })
+    await limit('cedit', '回一', { columns: { 電: 'hide' } })
+    expect(await ok('POST', url('tables', '回一', 'fields', '電', 'connect', 'preview'), { to: '回簿' })).toMatchObject({ seenBy: ['cedit@example.com'] })
+    expect(await refused('POST', url('tables', '回一', 'fields', '電', 'connect'), { to: '回簿', add: true })).toContain('cedit@example.com 原本看不到')
+    expect((await query('回簿', {}, 'cedit')).total).toBe(0)
+    // 看得到的欄位加過去，沒有人會多看到；其他欄位的限制照舊。
+    expect(await ok('POST', url('tables', '回一', 'fields', '名', 'connect', 'preview'), { to: '回簿' })).toMatchObject({ seenBy: [] })
+    await ok('POST', url('tables', '回一', 'fields', '名', 'connect'), { to: '回簿', add: true })
+    expect(names(await seen('回一', 'cedit')).sort()).toEqual(['id', '區', '名', '薪'].sort())
+    await ok('POST', url('tables', '回一', 'fields', '電', 'connect'), { to: '回簿', add: true, seenBy: ['cedit@example.com'] })
+    expect((await query('回簿', {}, 'cedit')).total).toBe(4)
+    expect(names(await seen('回一', 'cedit'))).not.toContain('電')
+
+    // 整張藏起來的也一樣；對方連那張表也看不到時不必問。
+    await make('回二')
+    await limit('cedit', '回二', { hidden: true })
+    await ok('POST', url('tables', '回二', 'rows'), { values: { 名: '新人', 電: '0933' } })
+    expect(await ok('POST', url('tables', '回二', 'fields', '名', 'connect', 'preview'), { to: '回簿' })).toMatchObject({ seenBy: ['cedit@example.com'] })
+  })
+
   test('在 tabloom 之外加了混用的規則，別張表還是可以調整', async () => {
     await limit('cedit', '回一', { columns: { 薪: 'hide' } })
     await pool.query(`alter table ${SCHEMA}."回一" add check ("薪" > 0 or "名" <> '')`)

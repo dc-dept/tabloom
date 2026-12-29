@@ -6619,3 +6619,33 @@ test('登記繳清：連按兩下只記一次；同事剛改過的先不記，�
     expect(await paid()).toEqual([3300, 6600, 4950, 0])
   } finally { await world.close() }
 })
+
+test('把有人看不到的名稱加到別張表時，先說誰會看到，確認了才能改', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '名簿', fields: [{ name: '姓名', kind: 'text' }] })
+  await world.call('POST', '/tables/名簿/rows', { values: { 姓名: '林小安' } })
+  await world.call('POST', '/tables', { name: '訪談', fields: [{ name: '日期', kind: 'text' }, { name: '對象', kind: 'text' }] })
+  for (const 對象 of ['林小安', '陳大文']) await world.call('POST', '/tables/訪談/rows', { values: { 日期: '週一', 對象 } })
+  const page = await world.open(browser)
+  page.setDefaultTimeout(5000)
+  try {
+    await world.open(browser, { as: 'view' })
+    const { members } = await world.call('GET', '/members')
+    await world.call('PUT', `/members/${members.find((m: { email: string }) => m.email === 'reader@example.com').userId}/limits/訪談`, { match: 'all', filters: [], columns: { 對象: 'hide' } })
+    await page.locator('.sidebar').getByText('訪談').click()
+    await page.getByRole('columnheader', { name: '對象' }).getByRole('button', { name: '對象' }).click()
+    await page.getByText('改成從另一張表挑選').click()
+    await page.locator('dialog select').first().selectOption('名簿')
+    await page.getByText('reader@example.com 會看到原本看不到的內容。').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-seen.png` })
+    const go = page.getByRole('button', { name: /^改成用挑的/ })
+    expect(await go.isDisabled()).toBe(true)
+    // 不加過去就沒有人會多看到。
+    await page.getByLabel(/把找不到的加到「名簿」/).uncheck()
+    expect(await page.getByText('會看到原本看不到的內容').count()).toBe(0)
+    await page.getByLabel(/把找不到的加到「名簿」/).check()
+    await page.getByLabel('我知道，可以讓他們看到').check()
+    await go.click()
+    await page.getByText('以後這一欄從「名簿」挑選。新加了 1 筆').waitFor()
+  } finally { await world.close() }
+})

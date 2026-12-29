@@ -204,6 +204,8 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
   const showOptions = (kind === 'select' || kind === 'multi') && !field?.fixedOptions && !converting
 
   const [compared, setCompared] = useState<{ of: string; found: ConnectPreview } | null>(null)
+  // 名稱加到別張表之後，有些同事會看到原本看不到的內容，要先確認。
+  const [told, setTold] = useState('')
   const pairing = joining && kind === 'rollup' ? JSON.stringify([joining.table, joining.link]) : ''
   useEffect(() => {
     if (!pairing) return
@@ -212,6 +214,9 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
     return () => abort.abort()
   }, [api, table.name, pairing])
   const join = compared?.of === pairing ? compared.found : null
+  const seers = connecting ? (add ? found!.seenBy : []) : kind === 'rollup' && join?.missing.rows ? join.seenBy : []
+  const asking = seers.join('\n')
+  const untold = !!asking && told !== asking
   const blocked = !!join && (join.ambiguous.rows > 0 || (join.missing.rows > 0 && !join.canAdd))
 
   // 改成已經有的名稱，就是要把兩種寫法併成一種。
@@ -263,7 +268,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
     if (together) return api.addCell(table.name, { detail: together.detail, name: name.trim(), at: together.at, value: together.value })
     if (connecting) {
       // 最可能被擋下的先做，失敗時什麼都還沒改。
-      await api.connect(table.name, field.name, { to: linkTable, add, many, acceptLoss: lost, same: joined.map((s) => ({ value: s.value, id: same[s.value]!.id })) })
+      await api.connect(table.name, field.name, { to: linkTable, add, many, acceptLoss: lost, same: joined.map((s) => ({ value: s.value, id: same[s.value]!.id })), seenBy: seers })
       const saved = await api.changeField(table.name, field.name, { name })
       if (replace) for (const f of twins) {
         if (differ.some((t) => t.field === f.name)) await api.changeField(table.name, f.name, { name: keptAs(f.name) })
@@ -281,7 +286,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
       const now = table.fields.flatMap((f) => (f.lookup?.link === source!.link.name ? [f.lookup.field] : []))
       return api.setLookups(table.name, source!.link.name, [...now, ...picked])
     }
-    if (kind === 'rollup' && joining) await api.connect(joining.table, joining.link, { to: table.name, add: join!.missing.rows > 0, many: false, acceptLoss: 0, same: [] })
+    if (kind === 'rollup' && joining) await api.connect(joining.table, joining.link, { to: table.name, add: join!.missing.rows > 0, many: false, acceptLoss: 0, same: [], seenBy: seers })
     if (kind === 'rollup' && seats) {
       if (!table.fields.some((f) => f.name === taken)) await api.saveRollup(table.name, taken!, rollup!)
       return api.saveFormula(table.name, name, { first: seats.name, steps: [{ op: '-', field: taken! }] })
@@ -431,11 +436,18 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
         {converting && !toOne && preview && lossy > 0 && (
           <label className="toggle"><input type="checkbox" checked={keeping} onChange={(e) => setKeeping(e.target.checked)} />把這 {lossy.toLocaleString()} 筆的原文留在新的一欄「{field!.name}（原文）」</label>
         )}
+        {seers.length > 0 && (
+          <div className="notice warn" role="status">
+            <strong>{seers.length > 3 ? `${seers.slice(0, 3).join('、')} 等 ${seers.length} 位` : seers.join('、')} 會看到原本看不到的內容。</strong>
+            <p>他們看不到「{connecting ? table.name : joining?.table}」的全部資料，但看得到「{connecting ? linkTable : table.name}」，所以新加過去的 {(connecting ? found! : join!).missing.values.toLocaleString()} 個名稱他們都看得到。{connecting && '不想讓他們看到的話，取消勾選上面的「把找不到的加到…」，或先到「邀請同事、設定權限」調整。'}</p>
+            <label className="toggle"><input type="checkbox" checked={!untold} onChange={(e) => setTold(e.target.checked ? asking : '')} />我知道，可以讓他們看到</label>
+          </div>
+        )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           {field && !field.primaryKey && !guided && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className={(connecting ? lost : converting && !toOne && preview?.failing && !keeping) ? 'danger' : 'primary'} disabled={busy || (!together && !!pairing && (!join || blocked)) || (kind === 'lookup' ? !picked.length : !name.trim()) || (!together && kind === 'formula' && !whole && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
+          <button className={(connecting ? lost : converting && !toOne && preview?.failing && !keeping) ? 'danger' : 'primary'} disabled={busy || untold || (!together && !!pairing && (!join || blocked)) || (kind === 'lookup' ? !picked.length : !name.trim()) || (!together && kind === 'formula' && !whole && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
             {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && !toOne && preview?.failing && !keeping ? `轉換並清空 ${preview.failing} 筆` : releasing && guided ? '改回自己打字' : '儲存'}
           </button>
         </div>
