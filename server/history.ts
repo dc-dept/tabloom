@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { seesAll, splitMulti, type CellValue, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport, type WeekTable } from '../shared/types.ts'
+import { periodRange, seesAll, splitMulti, type CellValue, type Clock, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport, type WeekTable } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -117,6 +117,15 @@ async function present(target: Db, cat: Catalog, table: Table, ids: string[]) {
  * 誰在什麼時候改了什麼。只包含經過 tabloom 的修改，內容加密保存。
  * 讀取時用讀取者自己的權限過濾，看不到的欄位與資料也看不到它的紀錄。
  */
+/** 上一個完整的星期，ago 是再往前幾週；to 是下一週的星期一。 */
+export const lastWeek = (today: string, ago = 0) => periodRange('上個星期', today, -ago)!
+/** 那個星期的頭尾兩天，以及在使用者的時區從哪個時刻到哪個時刻。 */
+export async function weekRange(db: Db, { today, timeZone }: Clock, ago = 0) {
+  const { from, to } = lastWeek(today, ago)
+  const { rows: [at] } = await db.query<{ from: string; to: string }>(`select to_json($1::timestamp at time zone $3) #>> '{}' as "from", to_json($2::timestamp at time zone $3) #>> '{}' as "to"`, [from, to, timeZone])
+  return { from, to: new Date(Date.parse(to) - 86_400_000).toISOString().slice(0, 10), at: at! }
+}
+
 export class RowHistory {
   readonly #db: Db
   readonly #secrets: Secrets

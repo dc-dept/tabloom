@@ -1,4 +1,5 @@
 import { isBorrowed, type Arrangement, type Field, type Formula, type Rollup, type Row, type Table, type TextPart } from '../../shared/types.ts'
+import { isMoney } from '../../shared/report.ts'
 
 // 從欄位名稱猜用途，只用來先選好預設值與給建議，猜錯了使用者可以改。
 export const STARTS = /開始|起|借出|到職|進場|start|from/i
@@ -39,8 +40,7 @@ export const dating = (name: string, fields: Field[]): Formula | undefined =>
   (/下次|下一次|下回|到期/.test(name) ? nextOf(fields)?.formula : undefined) ?? (/年資|年齡|幾歲|幾年/.test(name) ? yearsOf(fields)?.formula : undefined) ?? (SO_FAR.test(name) ? ageOf(fields) : undefined)
 /** 狀態裡代表「不用再管」的那一種。 */
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
-/** 加起來有意思的數字；評分、年份加起來沒有意思。 */
-export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花(?!了)|數量|時數|薪|(?<!容納|可坐|最[多高少低])人數/.test(f.name) && !/人數上限|費率/.test(f.name))
+export { isMoney }
 /** 另外帶幾個人，不含本人；問的多半是一共幾個人。 */
 export const companions = (fields: Field[]) => (fields.some((f) => f.kind === 'number' && /總人數|總共|合計/.test(f.name)) ? undefined : fields.find((f) => f.kind === 'number' && !f.formula && !f.rollup && /攜眷|攜伴|眷屬|家人|家屬|同行|隨行/.test(f.name)))
 /** 還沒發生、拿來和實際比的數字，例如「預算」。 */

@@ -31,7 +31,7 @@ type Tips = ReadonlyMap<string, Suggestion>
 type Apply = (table: Table, change: Change, text: string) => Promise<void>
 
 /** 維護的人每天看一次的地方：要做的事與可能有錯的資料，跨所有能修改的表格，處理完就沒有了。 */
-export function Todo({ db, tables, waiting, advised, onReview, onOpen, onWeek }: { /** 看過每週整理了。 */ onWeek: () => void; db: string; tables: Table[]; /** 變了就表示 AI 又提了建議。 */ advised: string | null; /** AI 送來、等我確認的修改。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onOpen: (r: { table: string; view?: string }) => void }) {
+export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, onWeek }: { /** 看過每週整理了。 */ onWeek: () => void; db: string; /** 自己是這個資料庫的管理者。 */ owner: boolean; tables: Table[]; /** 變了就表示 AI 又提了建議。 */ advised: string | null; /** AI 送來、等我確認的修改。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onOpen: (r: { table: string; view?: string }) => void }) {
   const api = useApi()
   const mine = useMemo(() => tables.filter((t) => t.can.update && t.primaryKey), [tables])
   const [dues, setDues] = useState<Due[] | null>(null)
@@ -157,7 +157,7 @@ export function Todo({ db, tables, waiting, advised, onReview, onOpen, onWeek }:
           <div className="todo-none"><h2>✓ {failed.length ? '看過的表格沒有要處理的' : '今天沒有要處理的了'}</h2>
             <p className="hint">沒有到期、漏填或看起來打錯的資料。{!tables.some((t) => t.views.some((v) => v.config.remind)) && '想在快到期時看到提醒：打開那張表，按「提醒」。'}</p></div>
         )}
-        <Weekly db={db} tables={mine} onSeen={onWeek} />
+        <Weekly db={db} owner={owner} tables={mine} onSeen={onWeek} />
         {work > 0 && (
           <section aria-label="要做的事"><h2>要做的事</h2>
             {waiting.map((c) => <Line key={c.id} text={<>{waitingText(c)}</>} action="看過再決定" onClick={() => onReview(c)} />)}

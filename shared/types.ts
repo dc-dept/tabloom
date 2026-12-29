@@ -323,10 +323,30 @@ export interface OpenForm { name: string; intro: string; questions: { name: stri
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
 /** 現在送出的話，頻道裡會看到的內容。 */
 export interface TeamsPreview { title: string; lines: string[] }
+/** 一個加過的 Teams 頻道；網址不會傳回畫面。 */
+export interface Channel { id: string; name: string }
+/** 每週或每月幾點，把一份報告（或每週整理）送到哪裡。 */
+export interface DeliveryPlan {
+  every: 'week' | 'month'
+  /** 每週是星期幾（1 到 7，7 是星期日），每月是幾號（1 到 28）。 */
+  day: number
+  hour: number
+  /** 每一塊改算哪段時間；null 是照報告原本的。 */
+  span: '上個星期' | '上個月' | null
+  /** 也列出是哪幾筆的名稱。 */
+  detail: boolean
+  channel: string | null
+  /** 寄給哪些同事，是帳號的編號。 */
+  people: string[]
+}
+/** sent 是上次送出幾份；error 是哪裡沒有送成功，一行一個。 */
+export interface Delivery extends DeliveryPlan { at: string | null; sent: number | null; error: string | null }
+/** mail 是有沒有設定郵件伺服器。 */
+export interface DeliveryInfo { saved: Delivery | null; channels: Channel[]; people: { id: string; email: string }[]; mail: boolean }
 export interface TeamsNotice { hour: number; at: string; count: number | null; error: string | null }
 
 /** 由資料庫擋下的規則：內容不能重複，或同一個對象的時段不能重疊。 */

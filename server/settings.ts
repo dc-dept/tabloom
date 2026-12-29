@@ -209,6 +209,32 @@ export async function ensureSettings(db: Db) {
       count int,
       error text
     );
+    -- 管理者加過的 Teams 頻道。知道網址的人就能在頻道發言，所以加密保存。
+    create table if not exists tabloom.channels (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      name text not null,
+      url bytea not null
+    );
+    -- 每週或每月送出的報告；view_id 是 null 表示每週整理。sent_on 是最近一次輪到的日期。
+    create table if not exists tabloom.deliveries (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      view_id bigint references tabloom.views on delete cascade,
+      every text not null check (every in ('week', 'month')),
+      day smallint not null check (day between 1 and 28),
+      hour smallint not null check (hour between 0 and 23),
+      span text,
+      detail boolean not null,
+      channel_id bigint references tabloom.channels,
+      people bigint[] not null,
+      zone text not null,
+      sent_on date not null,
+      at timestamptz,
+      sent int,
+      error text,
+      unique nulls not distinct (database_id, view_id)
+    );
     -- 每張表約定多久確認一次內容。負責的人離開後，由管理者負責。
     create table if not exists tabloom.checks (
       database_id bigint not null references tabloom.databases on delete cascade,

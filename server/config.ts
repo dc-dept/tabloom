@@ -3,6 +3,7 @@ import type pg from 'pg'
 import type { AiOptions } from './ask.ts'
 import { Backup } from './backup.ts'
 import { createPool } from './db.ts'
+import type { MailOptions } from './deliver.ts'
 import type { OidcOptions } from './oidc.ts'
 import { platformFromEnv } from './platform.ts'
 import { setUpTrial } from './trial.ts'
@@ -27,6 +28,17 @@ function aiFromEnv(): AiOptions | null {
   const timeout = Number(seconds || 20) * 1000
   if (!(timeout >= 1000 && timeout <= 120_000)) { console.error('AI_TIMEOUT 要寫 1 到 120 秒。'); process.exit(1) }
   return { url, model, key, timeout }
+}
+
+function mailFromEnv(): MailOptions | null {
+  const { MAIL_HOST: host, MAIL_PORT, MAIL_FROM: from, MAIL_USER: user, MAIL_PASSWORD: password } = process.env
+  if (!host && !from) return null
+  const port = Number(MAIL_PORT || 25)
+  if (!host || !from?.includes('@') || !Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error('要寄 email 時，MAIL_HOST（郵件伺服器）與 MAIL_FROM（寄件人的地址）都要設定，MAIL_PORT 要是數字。')
+    process.exit(1)
+  }
+  return { host, port, from, ...(user && { user, password }) }
 }
 
 /** 資料庫還沒啟動完時等一下；密碼錯誤這種等了也沒用的，由後面的步驟說明。 */
@@ -61,7 +73,7 @@ export async function startFromEnv(restart?: () => void) {
   const data = DATA_URL || DATABASE_URL
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
   const { app, auth, oidc } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), platform, backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null,
+    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null,
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname] : null,
   })
