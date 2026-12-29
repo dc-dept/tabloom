@@ -18,7 +18,6 @@ const DONE: Record<string, string | ((body: any) => string | null)> = {
   [`PUT ${TABLE}/rollups`]: (b) => (b.was ? null : 'field'),
   [`POST ${TABLE}/views`]: (b) => (b.config?.remind ? 'remind' : (b.kind ?? 'grid') === 'grid' ? null : 'view'),
   [`POST ${TABLE}/rules`]: 'rule',
-  [`POST ${TABLE}/automations`]: 'automate',
   [`PUT ${TABLE}/check`]: 'check',
   [`PUT ${TABLE}/ask`]: 'ask-people',
   [`POST ${TABLE}/ask/answers`]: 'answer',

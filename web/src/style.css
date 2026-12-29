@@ -1270,7 +1270,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 
 /* 確認的按鈕留在看得到的地方，螢幕矮也不用捲到最下面。 */
 .dialog-body > .actions:last-child, .dialog-body > form > .actions:last-child { position: sticky; bottom: 0; z-index: 1; margin: 0 -20px -20px; padding: 12px 20px 20px; background: var(--bg); }
-.table-head .popover.menu { max-height: calc(100dvh - 64px); } @media (min-width: 700px) { .table-head .menu button { padding-block: 5px; } }
+.table-head .popover.menu { max-height: calc(100dvh - 64px); }
 .people { grid-template-columns: minmax(0, 1fr); } .people .sees { white-space: normal; }
 @media (max-width: 760px) {
   .new-field .inline { flex-wrap: wrap; } .new-field .inline .field-name { flex: 1 1 calc(100% - 50px); } .new-field .inline select { order: 1; max-width: none; flex: 1 1 100%; }
@@ -1431,32 +1431,3 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 /* 位子不夠兩個都放；同事說要改的比較急，上週的整理打開就看得到。 */
 .find-button:has(.count) .week-new { display: none; }
 .handing { display: grid; gap: 6px; margin: 14px 0; padding-left: 20px; }
-
-/* 自動化 */
-.automations { display: grid; }
-.automations > li { padding: 10px 0; border-bottom: 1px solid var(--line); }
-.automations > li[data-off] strong { color: var(--muted); }
-.automations p { margin: 3px 0 0; }
-.automation-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 6px; }
-.automate-do { display: grid; gap: 10px; }
-.automate-do > .toggle { align-items: flex-start; }
-.automate-do > .toggle > input { margin: 3px 0 0; }
-.automate-do > .toggle > span, .automate-do > .toggle .hint { display: block; }
-.automate-part { display: grid; gap: 8px; margin-left: 22px; padding-left: 12px; border-left: 2px solid var(--line); min-width: 0; }
-.automate-part p { margin: 0; }
-.part-title { font-weight: 600; }
-.fills { display: grid; gap: 6px; }
-.fill { display: grid; grid-template-columns: minmax(70px, 1fr) 1.5fr 1.2fr; gap: 8px; align-items: center; }
-.fill > select:nth-child(2):last-child { grid-column: 2 / -1; } .fill > * { min-width: 0; } .fill > span { overflow-wrap: anywhere; }
-.fill-more { display: flex; align-items: center; gap: 6px; white-space: nowrap; } .fill-more > * { min-width: 0; } .fill-more input[type=number] { width: 70px; }
-.sample { margin: 4px 0; } .sample > div { display: flex; gap: 8px; } .sample dt { flex: none; color: var(--muted); } .sample dd { margin: 0; overflow-wrap: anywhere; }
-.notice > p { margin: 0; }
-.outside { display: grid; gap: 6px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; }
-
-.outside pre { margin: 6px 0; padding: 8px 10px; border-radius: 6px; background: var(--accent-soft); overflow: auto; font-size: 12.5px; }
-.secret { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; } .secret code { overflow-wrap: anywhere; }
-.sends { max-height: 220px; overflow: auto; } .sends li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 4px 0; } .sends .hint { grid-column: 1 / 3; } .sends [data-state=failed] { color: var(--danger); }
-.reminders .notice-tools { display: flex; gap: 12px; padding: 2px 10px; } .reminders .notice-tools button { width: auto; padding: 2px 0; font-size: 13px; }
-.automated { position: fixed; z-index: 30; right: 16px; bottom: 56px; display: flex; align-items: flex-start; gap: 6px; max-width: min(420px, calc(100vw - 32px)); padding: 8px 4px 8px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); box-shadow: var(--shadow); }
-.automated li + li { margin-top: 4px; }
-@media (max-width: 699px) { .automated { left: 16px; bottom: 14px; } .fill { grid-template-columns: 1fr 1.6fr; } .fill-more { grid-column: 2; } .automate-part { margin-left: 4px; } }

@@ -1,27 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { isStale } from './CheckDialog.tsx'
-import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Notice, type Reminder } from '../../shared/types.ts'
+import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Reminder } from '../../shared/types.ts'
 import { waitingText } from './ai.ts'
 import { CHANGED, useApi } from './api.ts'
 import { useFresh } from './fresh.ts'
 
 /** 側欄的提醒；資料改了就重新計算。 */
-export function Reminders({ contents, current, waiting, onOpen, onRow, onReview }: { contents: DatabaseContents; /** 看 AI 送來的修改。 */ onReview: (c: KeyChange) => void; waiting: KeyChange[]; current?: string; /** 打開自動通知說的那一筆。 */ onRow: (n: Notice) => void; onOpen: (r: { table: string; view?: string }) => void }) {
+export function Reminders({ contents, current, waiting, onOpen, onReview }: { contents: DatabaseContents; /** 看 AI 送來的修改。 */ onReview: (c: KeyChange) => void; waiting: KeyChange[]; current?: string; onOpen: (r: { table: string; view?: string }) => void }) {
   const api = useApi()
   const [list, setList] = useState<Reminder[]>([])
   const [asked, setAsked] = useState<AskedOf[]>([])
-  const [notices, setNotices] = useState<Notice[]>([])
-  const [allNotices, setAllNotices] = useState(false)
-  useEffect(() => {
-    let live = true
-    const load = () => { if (!document.hidden) api.notices().then((r) => { if (live) setNotices(r) }, () => {}) }
-    load()
-    const timer = setInterval(load, 60_000)
-    addEventListener(CHANGED, load)
-    addEventListener('focus', load)
-    return () => { live = false; clearInterval(timer); removeEventListener(CHANGED, load); removeEventListener('focus', load) }
-  }, [api])
-  const saw = (list: Notice[]) => { const ids = list.map((n) => n.id); setNotices((now) => now.filter((n) => !ids.includes(n.id))); void api.sawNotices(ids).catch(() => {}) }
   const asking = contents.tables.some((t) => t.ask)
   const wanted = contents.tables.some((t) => t.views.some((v) => v.config.remind))
   useEffect(() => {
@@ -51,7 +39,7 @@ export function Reminders({ contents, current, waiting, onOpen, onRow, onReview 
   useEffect(() => () => clearTimeout(counting.current), [])
 
   const toCheck = contents.tables.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
-  if (!list.length && !toCheck.length && !asked.length && !waiting.length && !notices.length) return null
+  if (!list.length && !toCheck.length && !asked.length && !waiting.length) return null
   return (
     <section className="reminders" aria-label="提醒">
       <h2 className="hint">提醒</h2>
@@ -59,10 +47,6 @@ export function Reminders({ contents, current, waiting, onOpen, onRow, onReview 
         {waiting.map((c) => (
           <li key={c.id}><button onClick={() => onReview(c)}><span className="two-lines">{waitingText(c)}</span><span className="badge" data-any>1</span></button></li>
         ))}
-        {(allNotices ? notices : notices.slice(0, 3)).map((n) => (
-          <li key={`n${n.id}`}><button title={n.by ? `${n.by.split('@')[0]}修改了「${n.table}」` : undefined} onClick={() => { saw([n]); onRow(n) }}><span className="two-lines">「{n.label}」{n.name ?? `有變動，請看一下`}</span><span className="badge" data-any>新</span></button></li>
-        ))}
-        {notices.length > 1 && <li className="notice-tools">{notices.length > 3 && !allNotices && <button className="link" onClick={() => setAllNotices(true)}>再看 {notices.length - 3} 則</button>}<button className="link" onClick={() => saw(notices)}>通知全部看過了</button></li>}
         {asked.map((a) => (
           <li key={`${a.table} `}><button onClick={() => onOpen({ table: a.table })}><span className="two-lines">請確認你在「{a.table}」的資料</span><span className="badge" data-any>{a.rows.length}</span></button></li>
         ))}

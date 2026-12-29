@@ -37,8 +37,7 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
       OIDC_TRUST_EMAIL: ${OIDC_TRUST_EMAIL}
-      # 較早安裝的設定檔裡沒有下面幾項。
-      WEBHOOK_HOSTS: ${WEBHOOK_HOSTS:-}
+      # 較早安裝的設定檔裡沒有下面這些。
       AI_URL: ${AI_URL:-}
       AI_MODEL: ${AI_MODEL:-}
       AI_KEY: ${AI_KEY:-}
