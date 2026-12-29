@@ -175,6 +175,19 @@ function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): 
   return 'other'
 }
 
+/** 名稱裡的數字照大小排：「表2」在「表10」前面；其他的順序不變。 */
+export function byNumber(a: string, b: string): number {
+  const [x, y] = [a, b].map((s) => s.split(/(\d+)/)) as [string[], string[]]
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const [p, q] = [x[i]!, y[i]!]
+    if (p === q) continue
+    // 奇數的位置一定是數字；大小一樣時（01 與 1）再比寫法。
+    if (i % 2 && Number(p) !== Number(q)) return Number(p) - Number(q)
+    return p < q ? -1 : 1
+  }
+  return x.length - y.length
+}
+
 async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null): Promise<Table[]> {
   const saved = await meta.fields()
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
@@ -326,7 +339,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       table.marks = (view.config.marks ?? []).filter((m) => { const f = table.fields.find((x) => x.name === m.field); return f && OPS[f.kind].includes(m.op) })
     }
   }
-  return [...tables.values()]
+  return [...tables.values()].sort((a, b) => byNumber(a.name, b.name))
 }
 
 export class Catalog {

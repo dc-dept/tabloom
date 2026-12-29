@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createPool, transaction, type Db } from '../server/db.ts'
 import { unlessChanged } from '../server/structure.ts'
-import { Catalog } from '../server/catalog.ts'
+import { byNumber, Catalog } from '../server/catalog.ts'
 import { Meta } from '../server/meta.ts'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
@@ -104,4 +104,8 @@ test('交易裡看得到自己的修改，取消之後回到原來的；不相�
   const so = times
   await pool.query(`insert into ${SCHEMA}.staff (name) values ('陳小華'); analyze ${SCHEMA}.staff; create temp table scratch (id int primary key); drop table scratch`)
   expect([await read(pool), times]).toEqual([start, so])
+})
+
+test('表格的名稱有數字時照大小排', () => {
+  expect(['表10', '表2', '表1', '2026年12月', '2026年2月', '借用', '表', '表02', 'b1', '表2-1'].sort(byNumber)).toEqual(['2026年2月', '2026年12月', 'b1', '借用', '表', '表1', '表02', '表2', '表2-1', '表10'])
 })
