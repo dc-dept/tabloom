@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { Readable } from 'node:stream'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
@@ -1585,6 +1586,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id/teams', { schema: { params: viewParams } }, async (req) => { await teams.remove((await teamsView(req)).id); return {} })
 
   const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
-  if (existsSync(dist)) await app.register(fastifyStatic, { root: dist })
+  // assets 裡的檔名會跟著內容變，可以一直留著；網頁本身每次都要問，更新後才拿得到新的。
+  const setHeaders = (reply: FastifyReply, path: string) => { if (path.startsWith(join(dist, 'assets'))) void reply.header('cache-control', 'public, max-age=31536000, immutable') }
+  if (existsSync(dist)) await app.register(fastifyStatic, { root: dist, setHeaders })
   return { app, auth, oidc, teams }
 }

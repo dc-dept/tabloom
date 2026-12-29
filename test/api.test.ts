@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from 'node:fs'
 import http from 'node:http'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage, Table } from '../shared/types.ts'
@@ -2624,4 +2625,13 @@ test('匯入與貼上時，名單裡沒有的名稱可以一起加進去', async
   await pool.query(`alter table ${SCHEMA}."同仁" add column "部門" text not null default 'x'; alter table ${SCHEMA}."同仁" alter column "部門" drop default`)
   expect(await ok('POST', url('tables', '報價', 'import'), { fields: ['名稱', '參與'], rows: [['六', '新人']], check: true, addNames: true, timeZone: 'Asia/Taipei' }))
     .toMatchObject({ blanked: 1, newNames: [{ canAdd: false }] })
+})
+
+const dist = new URL('../web/dist/', import.meta.url)
+test.skipIf(!existsSync(dist))('程式檔可以一直留著，網頁每次都要問，更新後才拿得到新的', async () => {
+  const read = async (url: string) => (await app.inject({ url, headers: { host: 'localhost' } })).headers['cache-control']
+  const [js] = readdirSync(new URL('assets/', dist))
+  expect(await read(`/assets/${js}`)).toBe('public, max-age=31536000, immutable')
+  expect(await read('/')).toContain('max-age=0')
+  expect(await read('/assets/none.js') ?? '').not.toContain('immutable')
 })
