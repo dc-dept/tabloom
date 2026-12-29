@@ -2663,6 +2663,51 @@ test('看的人說哪一筆有錯，維護的人看得到，處理好了兩邊�
   expect((await list(seer)).filter((r: any) => !r.done)).toEqual([])
 })
 
+test('把資料庫交給另一位同事管理，再交回來', async () => {
+  await table('交接表', { name: '備註', kind: 'text' })
+  await add('交接表', { 名稱: '甲' })
+  const next = await signUp('next@example.com'), watcher = await signUp('watcher@example.com')
+  for (const email of ['next@example.com', 'watcher@example.com']) await ok('POST', url('members'), { email, access: 'view' })
+  const people = async (who = owner) => (await ok('GET', url('members'), undefined, who) as any).members as { userId: string; email: string; owner: boolean; access: string | null }[]
+  const idOf = async (email: string, who = owner) => (await people(who)).find((m) => m.email === email)!.userId
+  const to = await idOf('next@example.com'), me = (await people()).find((m) => m.owner)!
+  // 接手前看不到這張表，接手後要看得到。
+  await ok('PUT', url('members', to, 'limits', '交接表'), { match: 'all', filters: [], hidden: true })
+  const role = (await pool.query('select username from tabloom.members where user_id = $1', [to])).rows[0].username
+  expect((await send('PUT', url('owner'), { user: to }, next)).status).toBe(403)
+  expect((await send('PUT', url('owner'), { user: me.userId })).status).toBe(400)
+  expect((await send('PUT', url('owner'), { user: '999999' })).status).toBe(404)
+  await auth.invite('late@example.com', false)
+  await ok('POST', url('members'), { email: 'late@example.com', access: 'view' })
+  expect((await send('PUT', url('owner'), { user: await idOf('late@example.com') })).status).toBe(409)
+
+  const roles = async () => (await pool.query(`select rolname from pg_roles where rolname like 'tabloom\\_owner\\_%'`)).rows, before = await roles()
+  // 連按兩次只交一次。
+  const both = await Promise.all([1, 2].map(() => send('PUT', url('owner'), { user: to })))
+  expect(both.map((r) => r.status === 200).toSorted()).toEqual([false, true])
+  expect(both.find((r) => r.status === 200)!.body).toEqual({ kept: true, leftover: [] })
+  expect(await people(next)).toEqual(expect.arrayContaining([expect.objectContaining({ email: 'next@example.com', owner: true, access: null, limits: [] }), expect.objectContaining({ email: me.email, owner: false, access: 'edit' }), expect.objectContaining({ email: 'watcher@example.com', access: 'view' })]))
+  // 對方原本的帳號與沒用到的都刪掉了。
+  expect((await pool.query('select from pg_roles where rolname = $1', [role])).rowCount).toBe(0)
+  // 沒交成的那一次也不會留下帳號：只多了原本管理者的一個。
+  expect((await roles()).length).toBe(before.length + 1)
+
+  const rows = (who: string) => send('POST', url('tables', '交接表', 'query'), { match: 'all', filters: [], sorts: [], search: '', limit: 10, offset: 0 }, who)
+  for (const who of [owner, next, watcher]) expect((await rows(who)).body.rows).toHaveLength(1)
+  // 原本的管理者還能改資料，不能改結構與權限；接手的人都可以。
+  await ok('POST', url('tables', '交接表', 'changes'), { update: [{ id: '1', values: { 備註: '還能改' } }] })
+  expect((await send('GET', url('members'))).status).toBe(403)
+  expect((await send('POST', url('tables', '交接表', 'fields'), { name: '新欄', kind: 'text' })).status).toBe(403)
+  await ok('POST', url('tables', '交接表', 'fields'), { name: '新欄', kind: 'text' }, next)
+  await ok('PATCH', url('members', await idOf('watcher@example.com', next)), { access: 'edit' }, next)
+  await ok('POST', url('tables', '交接表', 'changes'), { update: [{ id: '1', values: { 新欄: '看得到新欄位' } }] }, watcher)
+
+  await ok('PUT', url('owner'), { user: me.userId }, next)
+  await ok('POST', url('tables', '交接表', 'fields'), { name: '拿回來了', kind: 'text' })
+  expect((await send('GET', url('members'), undefined, next)).status).toBe(403)
+  for (const email of ['next@example.com', 'watcher@example.com', 'late@example.com']) await ok('DELETE', url('members', await idOf(email)))
+})
+
 test('同一個人出現好幾次的紀錄，不會預設放進名單', async () => {
   await table('同仁名單', { name: '尺寸', kind: 'text' })
   for (const 名稱 of ['王小明', '李小華', '陳大同', '林小安']) await add('同仁名單', { 名稱 })

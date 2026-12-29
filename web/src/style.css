@@ -1424,3 +1424,4 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .people.groups { max-height: 420px; }
 .people .ellipsis small .link { text-align: left; }
 .ask-access { width: min(440px, 100%); margin: 8vh auto; text-align: left; justify-items: stretch; } .ask-access h1 { margin: 0; font-size: 20px; } .ask-access p { margin: 0; } .ask-access .stack { display: grid; gap: 12px; }
+.handing { display: grid; gap: 6px; margin: 14px 0; padding-left: 20px; }

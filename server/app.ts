@@ -543,6 +543,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
   app.post<ShareRequest & { Body: { reply: string } }>('/api/databases/:db/requests/:id/refuse', { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ reply: { type: 'string', maxLength: 500 } }, ['reply']) } },
     async (req) => { await databases.requireOwner(req.params.db, req.me!.id); await requests.refuse(req.params.db, req.params.id, req.me!.id, req.body.reply.trim()); return {} })
+  app.put<Params & { Body: { user: string } }>('/api/databases/:db/owner', { schema: { body: object({ user: id }, ['user']) } },
+    async (req) => databases.handOver(req.params.db, req.me!.id, req.body.user))
 
   app.get<Params>('/api/databases/:db/accounts', async (req) => databases.accounts(req.params.db, req.me!.id))
 
@@ -782,7 +784,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
     const { target, cat, access } = await load(req)
-    return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access) }
+    return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)) }
   })
   /** 自己填帳號連線的人，看資料庫給他什麼權限。 */
   const canCreate = async (target: pg.Pool, { schema }: Catalog, access: Access | null) => {
@@ -1736,13 +1738,26 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return {}
     })
 
-  /** 最近看過的由瀏覽器記著，這裡用本人的權限讀出內容。 */
-  app.post<Params & { Body: { recent: Pin[] } }>('/api/databases/:db/shelf', { schema: { body: object({ recent: list(pin, 20) }, ['recent']) } },
+  /** 打開一筆時記下來。 */
+  app.post<Params & { Body: Pin }>('/api/databases/:db/recent', { schema: { body: pin } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.sawRow(await tableOid(target, cat, cat.table(req.body.table)), owner(req), req.body.row)
+    return {}
+  })
+
+  /** 釘選的與最近看過的，用本人的權限讀出內容；左側只要釘選的。 */
+  app.get<Params & { Querystring: { only?: 'pins' } }>('/api/databases/:db/shelf', { schema: { querystring: object({ only: { const: 'pins' } }) } },
     async (req) => {
       const { target, cat } = await load(req)
-      const [pinned, recent] = await Promise.all([pins.list(target, cat, owner(req)).then((p) => readPins(target, cat, p)), readPins(target, cat, req.body.recent)])
-      return { pins: pinned, recent }
+      const [pinned, recent] = await Promise.all([pins.list(target, cat, owner(req)), req.query.only ? [] : prefs.recent(target, cat, owner(req))])
+      return { pins: await readPins(target, cat, pinned), recent: await readPins(target, cat, recent) }
     })
+
+  app.put<{ Params: TableParams; Body: { view: string | null } }>('/api/databases/:db/tables/:table/last', { schema: { body: object({ view: { anyOf: [id, { type: 'null' }] } }, ['view']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.sawView(await tableOid(target, cat, cat.table(req.params.table)), owner(req), req.body.view)
+    return {}
+  })
 
   // ---- 維護的人要處理的 ----
 

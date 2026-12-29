@@ -340,3 +340,15 @@ test('管理者看得到誰照另一個群組的設定；只能看的邀請到�
   await pool.query(`update tabloom.members set until = now() - interval '1 second' where user_id = $1`, [ids.ben])
   expect([await seen(ben), (await write(ben)).status]).toEqual([null, 404])
 })
+
+test('交給群組裡的人管理：對方能管理，自己變成個別的可以改，群組其他人不受影響', async () => {
+  await shareTo(await group('業務部', 'owner', 'amy', 'ben'), 'view', ['薪資'])
+  await ok('PUT', url('owner'), { user: ids.amy })
+  expect(await seen(amy)).toEqual(['客戶', '薪資'])
+  expect(await seen(ben)).toEqual(['客戶'])
+  expect((await write(owner)).status).toBe(200)
+  const list = await ok<Members>('GET', url('members'), undefined, amy)
+  expect(list.members.map((m) => [m.email.split('@')[0], m.owner, m.access])).toEqual([['amy', true, null], ['owner', false, 'edit']])
+  expect(list.groups[0]!.people.map((p) => p.email)).toEqual(['ben@example.com'])
+  await ok('PUT', url('owner'), { user: ids.owner }, amy)
+})
