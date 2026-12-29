@@ -78,11 +78,11 @@ function Answer({ rule, by, verb, onChange }: { rule: FormRule; by: Field; verb:
     </select>
   )
   if (by.kind === 'number') return (
-    <div className="inline">
+    <div className="rule-number">
       <select aria-label={`「${by.name}」怎麼樣${verb}`} value={rule.op} onChange={(e) => { const op = e.target.value as FormRule['op']; onChange({ field: rule.field, op, ...(op !== 'filled' && { values }) }) }}>
         <option value="gte">這個數字以上{verb}</option><option value="lt">不到這個數字{verb}</option><option value="filled">有填{verb}</option>
       </select>
-      {rule.op !== 'filled' && <input aria-label={`「${by.name}」多少${verb}`} inputMode="decimal" value={values[0] ?? ''} onChange={(e) => onChange({ ...rule, values: [e.target.value.replaceAll(',', '').trim()] })} />}
+      {rule.op !== 'filled' && <input aria-label={`「${by.name}」多少${verb}`} inputMode="decimal" placeholder="例如 5000" value={values[0] ?? ''} onChange={(e) => onChange({ ...rule, values: [e.target.value.replaceAll(',', '').trim()] })} />}
     </div>
   )
   return <p className="hint">「{by.name}」有填{verb}。</p>

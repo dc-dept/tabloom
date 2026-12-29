@@ -202,7 +202,7 @@ export function FormDialog({ table, view, owner, onClose, onSaved }: {
         </label>
         <fieldset className="questions">
           <legend>要問哪些問題？</legend>
-          {fields.filter(asks).length > 1 && <p className="hint">有些題目只有部分的人要填？按「依答案決定」，例如選了「其他」才問原因。</p>}
+          {fields.filter(asks).length > 1 && <p className="hint">有些題目只有部分的人要填？按那一題的「依答案決定」，例如選了「其他」才問「原因」，就按「原因」那一列的。</p>}
           {left.length > 0 && <p className="hint">{left.map((f) => `「${f.name}」`).join('')}看起來是收到以後自己填的，先沒有勾。</p>}
           <ul>
             {fields.map((f) => { const asked = fields.filter(asks), text = asks(f) ? ruleText(asked, form, f.name) : ''; return (
