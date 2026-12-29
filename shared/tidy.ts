@@ -1861,7 +1861,14 @@ export function settleDates(name: string, cells: string[]): { cells: string[]; n
   if (!filled.some(yearLast) || !filled.every((c) => readDate(c, { dayFirst: true }) || readDate(c))) return { cells }
   const order = dayComesFirst(filled)
   const dayFirst = order ?? false
-  if (!filled.every((c) => readDate(c, { dayFirst }))) return { cells }
+  if (!filled.every((c) => readDate(c, { dayFirst }))) {
+    // 13/03 和 03/14 混在一起：看得出來的照看得出來的，兩種都說得通的當成月在前面，並列出來。
+    const both = [...new Set(filled.filter((c) => yearLast(c) && readDate(c) && readDate(c, { dayFirst: true }) && readDate(c) !== readDate(c, { dayFirst: true })))]
+    return {
+      cells: cells.map((c) => (yearLast(c) ? readDate(c) ?? readDate(c, { dayFirst: true })! : c)),
+      note: { text: `「${name}」有的日在前面、有的月在前面${both.length ? '。這幾格兩種都說得通，先當成月在前面，請確認一下' : '，已經各自讀成對的日期'}`, ...(both.length && { cells: both.map((c) => `${c} 讀成 ${readDate(c)}`) }) },
+    }
+  }
   const sample = filled.find(yearLast)!
   return {
     cells: cells.map((c) => (yearLast(c) ? readDate(c, { dayFirst })! : c)),
@@ -1898,6 +1905,8 @@ export function losses(name: string, cells: string[], kind: string): Note[] {
       const n = c ? readNumber(c, true) : null, unit = n && (n.money || n.unit)
       if (unit && unit !== '%' && !/^(元整?|圓|塊)$/.test(unit) && !(unit in TIMES) && !bare(name).includes(bare(unit))) units.set(unit, (units.get(unit) ?? 0) + 1)
     }
+    const wrapped = cells.filter((c) => /^\s*[(（]\s*\d{1,3}\s*[)）]\s*$/.test(c))
+    if (wrapped.length) notes.push({ text: `「${name}」有 ${wrapped.length.toLocaleString()} 格的數字寫在括號裡，當成負數，例如「${wrapped[0]!.trim()}」是 ${normalizeCell(wrapped[0]!, 'number')}。` })
     const said = [...units].sort((a, b) => b[1] - a[1])
     if (said.length) notes.push({ text: `「${name}」只放數字，單位${said.slice(0, 5).map(([u, n]) => `「${u}」（${n.toLocaleString()} 格）`).join('、')}不會存進去${said.length > 1 ? '。單位不只一種，請看看能不能直接比較' : ''}。` })
   }
@@ -1905,6 +1914,8 @@ export function losses(name: string, cells: string[], kind: string): Note[] {
     const read = cells.flatMap((c) => { const d = c && normalizeCell(c, kind); return d && /^\d{4}-\d\d-\d\d/.test(d) ? [{ c: c.trim(), d }] : [] })
     const timed = kind === 'date' ? read.filter(({ d }) => /\d:\d\d/.test(d)) : []
     if (timed.length) notes.push({ text: `「${name}」只放日期，有 ${timed.length.toLocaleString()} 格的時間不會存進去，例如「${timed[0]!.c}」。` })
+    const serial = read.filter(({ c }) => /^[2-7]\d{4}$/.test(c))
+    if (serial.length) notes.push({ text: `「${name}」有 ${serial.length.toLocaleString()} 格只有數字，當成 Excel 存的日期，例如「${serial[0]!.c}」是 ${serial[0]!.d}。` })
     const wrong = read.filter(({ c, d }) => { const day = /(?:星期|禮拜|週|周|[(（]\s*)([一二三四五六日天])/.exec(c)?.[1]; return day && '日一二三四五六'.indexOf(day.replace('天', '日')) !== new Date(`${d.slice(0, 10)}T00:00:00Z`).getUTCDay() })
     if (wrong.length) notes.push({ text: `「${name}」有 ${wrong.length.toLocaleString()} 格的星期和日期對不上，可能是日期打錯，存進去的是日期`, cells: wrong.slice(0, 5).map(({ c }) => c) })
   }
