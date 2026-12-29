@@ -106,7 +106,8 @@ test('打字、貼上、清空、復原、匯入都寫進明細，修改紀錄�
   expect(await cells()).toMatchObject({ 業務部: ['9', null, '9', '18'], 法務部: [null, null, '8', '8'] })
 
   const history = await ok('GET', url('tables', T, 'rows', ids[0]!, 'history'))
-  expect(history.at(-1).changes).toMatchObject([{ field: '1月', before: '100', after: '120' }, { field: '3月', before: null, after: '7' }])
+  expect(history.at(-1)).toMatchObject({ action: 'insert', changes: [] })
+  expect(history.at(-2).changes).toMatchObject([{ field: '1月', before: '100', after: '120' }, { field: '3月', before: null, after: '7' }])
   // 明細表裡改的，寬表也看得到；同一格不能有兩筆。
   const [first] = (await query(D)).rows
   await change(D, { update: [{ id: first!.id, values: { 金額: 77 } }] })

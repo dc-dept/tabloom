@@ -1856,22 +1856,24 @@ export function settleYears(name: string, cells: string[]) {
 }
 
 /** 14/05/2024 要整欄一起看，才知道日和月哪個在前面；先改寫成 2024-05-14，之後一格一格讀才會一致。 */
-export function settleDates(name: string, cells: string[]): { cells: string[]; note?: Note } {
-  const filled = cells.filter((c) => c && !isNothing(c))
-  if (!filled.some(yearLast) || !filled.every((c) => readDate(c, { dayFirst: true }) || readDate(c))) return { cells }
-  const order = dayComesFirst(filled)
+export function settleDates(name: string, cells: string[], /** 已經確定是日期的欄位。 */ dated = false): { cells: string[]; note?: Note } {
+  const filled = cells.filter((c) => c && !isNothing(c)), late = filled.filter((c) => yearLast(c) && (readDate(c) || readDate(c, { dayFirst: true })))
+  if (!late.length) return { cells }
+  // 混著一兩格日期序號或「待確認」，其他的還是要一起看；不像日期的欄位就不動。
+  if (!dated && filled.filter((c) => readDate(c, { sure: true }) || readDate(c, { dayFirst: true })).length < filled.length * (DATED.test(name) ? 0.5 : 0.8)) return { cells }
+  const order = dayComesFirst(late)
   const dayFirst = order ?? false
-  if (!filled.every((c) => readDate(c, { dayFirst }))) {
+  if (!late.every((c) => readDate(c, { dayFirst }))) {
     // 13/03 和 03/14 混在一起：看得出來的照看得出來的，兩種都說得通的當成月在前面，並列出來。
-    const both = [...new Set(filled.filter((c) => yearLast(c) && readDate(c) && readDate(c, { dayFirst: true }) && readDate(c) !== readDate(c, { dayFirst: true })))]
+    const both = [...new Set(late.filter((c) => readDate(c) && readDate(c, { dayFirst: true }) && readDate(c) !== readDate(c, { dayFirst: true })))]
     return {
-      cells: cells.map((c) => (yearLast(c) ? readDate(c) ?? readDate(c, { dayFirst: true })! : c)),
+      cells: cells.map((c) => (yearLast(c) ? readDate(c) ?? readDate(c, { dayFirst: true }) ?? c : c)),
       note: { text: `「${name}」有的日在前面、有的月在前面${both.length ? '。這幾格兩種都說得通，先當成月在前面，請確認一下' : '，已經各自讀成對的日期'}`, ...(both.length && { cells: both.map((c) => `${c} 讀成 ${readDate(c)}`) }) },
     }
   }
-  const sample = filled.find(yearLast)!
+  const sample = late[0]!
   return {
-    cells: cells.map((c) => (yearLast(c) ? readDate(c, { dayFirst })! : c)),
+    cells: cells.map((c) => (yearLast(c) ? readDate(c, { dayFirst }) ?? c : c)),
     note: { text: `「${name}」的 ${sample} 讀成 ${readDate(sample, { dayFirst })}${order === null ? '。看不出日和月哪個在前面，先當成月在前面，請確認一下' : dayFirst ? '，日在前面' : '，月在前面'}。` },
   }
 }
@@ -1914,7 +1916,7 @@ export function losses(name: string, cells: string[], kind: string): Note[] {
     const read = cells.flatMap((c) => { const d = c && normalizeCell(c, kind); return d && /^\d{4}-\d\d-\d\d/.test(d) ? [{ c: c.trim(), d }] : [] })
     const timed = kind === 'date' ? read.filter(({ d }) => /\d:\d\d/.test(d)) : []
     if (timed.length) notes.push({ text: `「${name}」只放日期，有 ${timed.length.toLocaleString()} 格的時間不會存進去，例如「${timed[0]!.c}」。` })
-    const serial = read.filter(({ c }) => /^[2-7]\d{4}$/.test(c))
+    const serial = read.filter(({ c }) => /^[2-7]\d{4}(\.\d+)?$/.test(c))
     if (serial.length) notes.push({ text: `「${name}」有 ${serial.length.toLocaleString()} 格只有數字，當成 Excel 存的日期，例如「${serial[0]!.c}」是 ${serial[0]!.d}。` })
     const wrong = read.filter(({ c, d }) => { const day = /(?:星期|禮拜|週|周|[(（]\s*)([一二三四五六日天])/.exec(c)?.[1]; return day && '日一二三四五六'.indexOf(day.replace('天', '日')) !== new Date(`${d.slice(0, 10)}T00:00:00Z`).getUTCDay() })
     if (wrong.length) notes.push({ text: `「${name}」有 ${wrong.length.toLocaleString()} 格的星期和日期對不上，可能是日期打錯，存進去的是日期`, cells: wrong.slice(0, 5).map(({ c }) => c) })

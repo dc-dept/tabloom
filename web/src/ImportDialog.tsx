@@ -19,12 +19,12 @@ import { Dialog } from './ui.tsx'
 const MAX_BYTES = 10 * 1024 * 1024
 const MAX_ROWS = 50_000
 
-interface Source { name: string; sheets: Sheet[] }
+interface Source { name: string; /** 完整的檔名。 */ file: string; sheets: Sheet[] }
 
 async function openFile(file: File): Promise<Source> {
   if (file.size > MAX_BYTES) throw new Error('檔案超過 10 MB，請分成幾個檔案匯入。')
   const name = file.name.replace(/\.[^.]+$/, '')
-  return { name, sheets: await openBook(new Uint8Array(await file.arrayBuffer()), name) }
+  return { name, file: file.name, sheets: await openBook(new Uint8Array(await file.arrayBuffer()), name) }
 }
 
 /** 整理成一份清單，連同畫面上要說明的事。 */
@@ -107,7 +107,8 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const send = (check: boolean, by = match, names = addNames) => {
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
     const rows = (table ? dated!.rows : doubts.rows).map((r) => kept.map((i) => r[i]!))
-    const shared = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+    const from = source!.sheets.length > 1 ? `${source!.file}（${source!.sheets[sheet!.index]!.name}）` : source!.file
+    const shared = { file: from.slice(-200), check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
       ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...shared })
       : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...shared })
@@ -240,7 +241,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
             ) : !checked.merge && !checked.existing && <div className="notice" role="status">檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。</div>)}
           </>
         )}
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && <p key={error} className="error" role="alert" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>{error}</p>}
         <div className="actions stay">
           <button type="button" onClick={onClose}>取消</button>
           {!file ? null

@@ -454,8 +454,16 @@ export interface FieldEdit { field: string; before: CellValue; after: CellValue;
 export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; via: string | null; latest: boolean }
 /** 整張表最近新增、現在還在的一筆。 */
 export interface TableAdd { id: string; row: string; name: string | null; at: string; by: string; via: string | null }
-/** via 是透過哪一把金鑰改的，本人自己改的是 null。 */
-export interface HistoryEntry { id: string; at: string; by: string; via: string | null; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
+/**
+ * 最近匯入的一個檔案，只算讀取者看得到、現在還在的。added 與 updated 是筆數，names 是新增的前幾筆。
+ * edits 是改到的內容，太多時只有前幾項。
+ */
+export interface TableImport { id: string; at: string; by: string; file: string; added: number; names: { row: string; name: string | null }[]; updated: number; edits: TableEdit[] }
+export interface TableHistory { edits: TableEdit[]; added: TableAdd[]; imports: TableImport[] }
+/** 整批改回的結果；changed 是匯入後又有人改過、linked 是有別的資料連到，所以留著的筆數。 */
+export interface ImportReverted { removed: number; reverted: number; changed: number; linked: number; /** 筆數太多時不能復原。 */ undo: Change | null; followed?: true }
+/** via 是透過哪一把金鑰改的，本人自己改的是 null；file 是匯入的檔名。 */
+export interface HistoryEntry { id: string; at: string; by: string; via: string | null; file?: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
 /** 使用者的今天與時區，用來判斷幾天內到期。 */
 export interface Clock { today: string; timeZone: string }

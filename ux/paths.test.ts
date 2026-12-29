@@ -1386,6 +1386,52 @@ test('在表格上直接貼上沒有標題的清單：帶到比對畫面，並�
   }
 })
 
+test('匯入錯檔案時，從「最近改了什麼」整批改回；重複的一次全部列出來', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '料件', fields: [{ name: '料號', kind: 'text' }, { name: '品名', kind: 'text' }, { name: '庫存', kind: 'number' }] })
+  for (const [料號, 品名, 庫存] of [['A-1', '螺絲', '10'], ['A-2', '螺帽', '20']]) await world.call('POST', '/tables/料件/rows', { values: { 料號, 品名, 庫存 } })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('料件', { exact: true }).click()
+    await page.getByRole('gridcell', { name: '螺帽' }).waitFor()
+    const upload = async (text: string) => {
+      await page.getByRole('button', { name: '＋ 匯入 Excel 或 CSV' }).click()
+      await page.locator('dialog input[type=file]').setInputFiles({ name: '盤點.csv', mimeType: 'text/csv', buffer: Buffer.from(text) })
+      await page.getByRole('button', { name: '放進「料件」' }).click()
+      await page.getByRole('button', { name: '檢查', exact: true }).click()
+      await page.getByRole('button', { name: '更新原有的資料' }).click()
+    }
+    await upload('料號,品名,庫存\nA-1,螺絲,1\nA-2,螺帽,2\na-1,螺絲,3\nB-1,墊片,4\nA-2,螺帽,5\n')
+    await page.getByText('「A-1」：第 1、3 筆').waitFor()
+    await page.getByText('「A-2」：第 2、5 筆').waitFor()
+    // 不必自己往下捲，就看得到列出來的內容。
+    await expect.poll(() => page.locator('dialog p.error').evaluate((e) => e.getBoundingClientRect().bottom <= document.querySelector('dialog .actions')!.getBoundingClientRect().top)).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-twice.png` })
+    await page.getByRole('button', { name: '取消' }).click()
+
+    await upload('料號,品名,庫存\nA-1,螺絲,999\nA-2,螺帽,888\nB-1,墊片,4\nB-2,彈簧,5\n')
+    await page.getByRole('button', { name: '更新表格' }).click()
+    await page.getByRole('gridcell', { name: '彈簧' }).waitFor()
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText('最近改了什麼', { exact: true }).click()
+    await page.getByText('匯入「盤點.csv」').waitFor()
+    await page.getByText('看改了哪些').click()
+    await page.getByText('999').last().waitFor()
+    await page.getByRole('button', { name: '整批改回', exact: true }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-batch.png` })
+    await page.getByRole('button', { name: '確定整批改回' }).click()
+    await page.getByText('已刪除匯入的 2 筆，把 2 筆改回原本的內容').waitFor()
+    await expect.poll(async () => (await world.pool.query('select 庫存::text as n from 料件 order by 料號')).rows.map((r) => r.n)).toEqual(['10', '20'])
+    // 改錯了也能復原。
+    await page.getByRole('button', { name: '復原', exact: true }).first().click()
+    await expect.poll(async () => (await world.pool.query('select 庫存::text as n from 料件 order by 料號')).rows.map((r) => r.n)).toEqual(['999', '888', '4', '5'])
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('更新到別人的那一筆以前先問：編號被別人用過、同名的另一個人；Excel 去掉的 0 會補回來', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/tables', { name: '名冊', fields: [{ name: '工號', kind: 'text' }, { name: '姓名', kind: 'text' }, { name: '手機', kind: 'text' }, { name: 'Email', kind: 'text' }] })

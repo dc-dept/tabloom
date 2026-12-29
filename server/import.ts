@@ -2,13 +2,14 @@ import type pg from 'pg'
 import { unlike } from '../shared/identity.ts'
 import { similarFinder } from '../shared/match.ts'
 import { normalizeCell, splitCell } from '../shared/csv.ts'
-import { canAddName, canMatch, MAX_CHANGES, sortIds, splitMulti, type AddedNames, type EditableKind, type Field, type ImportResult, type NewNames, type Table } from '../shared/types.ts'
+import { canAddName, canBeUnique, canMatch, MAX_CHANGES, ruleText, sortIds, splitMulti, type AddedNames, type EditableKind, type Field, type ImportResult, type NewNames, type Table } from '../shared/types.ts'
 import { wholePercent } from '../shared/values.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
 import { quote, type Db } from './db.ts'
 import type { Entry } from './history.ts'
 import { UserError } from './errors.ts'
+import { filled, keyOf } from './rules.ts'
 import { labelOf, oddValue, valueExpr, saveCells, getRows } from './rows.ts'
 import { addField, createTable } from './schema.ts'
 
@@ -23,6 +24,8 @@ export interface ImportRequest {
   check?: boolean
   /** 不要放進去的列，從 0 開始。 */
   skip?: number[]
+  /** 從哪個檔案匯入，記在修改紀錄裡。 */
+  file?: string
 }
 
 export interface NewTableImport extends ImportRequest { name: string; kinds: EditableKind[] }
@@ -124,9 +127,17 @@ const MAX_SHOWN = 300
 
 type Cells = (string | null | undefined)[][]
 
-export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows: all, match, check, addNames, skip = [] }: ImportRequest, log: Entry[] = []): Promise<ImportResult> {
+export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows: all, match, check, addNames, skip = [] }: ImportRequest, log: Entry[] = [], /** 新增的編號會加在這裡。 */ fresh: string[] = []): Promise<ImportResult> {
   const without = new Set(skip)
   const rows = without.size ? all.filter((_, i) => !without.has(i)) : all
+  /** 檔案裡的第幾筆，從 1 開始；跳過的也算。 */
+  const place = without.size ? all.flatMap((_, i) => (without.has(i) ? [] : [i + 1])) : undefined
+  const add = async (at: number[]) => {
+    await checkUnique(tx, cat, table, fields, columns, raw, at, true, place)
+    const ids = await insertAll(tx, cat, table, fields, columns, at)
+    for (const id of ids ?? []) fresh.push(id)
+    return ids && ids.length <= MAX_CHANGES ? ids : null
+  }
   if (!names.length || !rows.length) throw new UserError('沒有可以匯入的資料。')
   if (new Set(names).size !== names.length) throw new UserError('同一個欄位只能對應一次。')
   if (rows.some((r) => r.length !== names.length)) throw new UserError('每一列的欄數必須相同。')
@@ -152,15 +163,17 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
 
   if (match === undefined) {
     const all = rows.map((_, i) => i)
+    await checkUnique(tx, cat, table, fields, columns, raw, all, false, place)
     const existing = await findExisting(tx, cat, table, fields, columns)
     // 只是檢查時先提醒可以更新；已經設定不能重複的話，真的新增只會失敗。
     if (check && existing) return { ...result, blanked: bad(all), existing }
-    const added = await insertAll(tx, cat, table, fields, columns, all)
+    const added = await add(all)
     return { ...result, blanked: bad(all), ...(existing && { existing }), undo: added && { remove: added } }
   }
 
-  const { found, ...others } = await findSame(tx, cat, table, fields, columns, names.indexOf(match))
-  const fresh = rows.flatMap((_, i) => (found.has(i) ? [] : [i]))
+  const { found, ...others } = await findSame(tx, cat, table, fields, columns, names.indexOf(match), place)
+  await checkUnique(tx, cat, table, fields, columns, raw, rows.map((_, i) => i), false, place)
+  const unknown = rows.flatMap((_, i) => (found.has(i) ? [] : [i]))
   const changed = [...found].filter(([, m]) => m.changed.some(Boolean))
   if (changed.length > MAX_CHANGES) throw new UserError(`有 ${changed.length.toLocaleString()} 筆要更新，一次最多 ${MAX_CHANGES.toLocaleString()} 筆，請把檔案分成幾份。`)
   // 先讀原本的內容，讓人在更新前看到哪裡不一樣。
@@ -181,16 +194,16 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
       return m.changed[c] ? [[f.name, f.kind === 'checkbox' ? v === 'true' : v]] : []
     })),
   })), log)
-  const alike = check ? await findAlike(tx, cat, table, fields[names.indexOf(match)]!, fresh.map((at) => ({ at, text: columns[names.indexOf(match)]![at] ?? '' })), columns[names.indexOf(match)]!) : []
+  const alike = check ? await findAlike(tx, cat, table, fields[names.indexOf(match)]!, unknown.map((at) => ({ at, text: columns[names.indexOf(match)]![at] ?? '' })), columns[names.indexOf(match)]!) : []
   const label = names.indexOf(table.labelField ?? '')
   if (check && label >= 0 && names[label] !== match) {
     const known = new Set(alike.map((a) => a.at))
-    alike.push(...await findNamed(tx, cat, table, fresh.filter((at) => !known.has(at)).map((at) => ({ at, text: columns[label]![at] ?? '' })), [...found.values()].map((m) => m.id), 1))
+    alike.push(...await findNamed(tx, cat, table, unknown.filter((at) => !known.has(at)).map((at) => ({ at, text: columns[label]![at] ?? '' })), [...found.values()].map((m) => m.id), 1))
   }
-  const added = await insertAll(tx, cat, table, fields, columns, fresh)
+  const added = await add(unknown)
   return {
-    ...result, blanked: bad(fresh),
-    merge: { added: fresh.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others, touched, ...(check && { changes, fresh: [...new Set([...alike.map((a) => a.at), ...fresh])].slice(0, MAX_SHOWN), ...(doubts.length && { doubts }), ...(alike.length && { alike }) }) },
+    ...result, blanked: bad(unknown),
+    merge: { added: unknown.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others, touched, ...(check && { changes, fresh: [...new Set([...alike.map((a) => a.at), ...unknown])].slice(0, MAX_SHOWN), ...(doubts.length && { doubts }), ...(alike.length && { alike }) }) },
     undo: added && { update: updated.undo, remove: added },
   }
 }
@@ -228,7 +241,7 @@ async function findAlike(tx: pg.PoolClient, cat: Catalog, table: Table, f: Field
   return given.flatMap(({ at, text }) => similar(text).slice(0, 1).map((name) => ({ at, name })))
 }
 
-/** 一句寫入全部，任何一筆不符合限制就全部不寫。回傳新增的編號；太多而不能一次復原時是 null。 */
+/** 一句寫入全部，任何一筆不符合限制就全部不寫。回傳新增的編號；沒有主鍵時是 null。 */
 async function insertAll(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells, at: number[]): Promise<string[] | null> {
   if (!at.length) return []
   // 連到好幾筆的內容要等資料有編號之後才能寫入。
@@ -243,7 +256,7 @@ async function insertAll(tx: pg.PoolClient, cat: Catalog, table: Table, fields: 
     `insert into ${cat.ref(table)} (${fields.map((f) => quote(f.name)).join(', ')})
      select ${fields.map((f, i) => cast(f, `u.c${i}`)).join(', ')}
        from unnest(${fields.map((_, i) => `$${i + 1}::text[]`).join(', ')}) with ordinality as u(${fields.map((_, i) => `c${i}`).join(', ')}, n)
-      order by u.n ${table.primaryKey && (linked.length || cells.length || at.length <= MAX_CHANGES) ? `returning ${quote(table.primaryKey)}::text as id` : ''}`,
+      order by u.n ${table.primaryKey ? `returning ${quote(table.primaryKey)}::text as id` : ''}`,
     columns.map((col) => at.map((i) => col[i] ?? null)))
   for (const { via, column, type } of linked) {
     const pairs = at.flatMap((i, n) => splitMulti(column[i] ?? null).map((to) => [rows[n]!.id, to] as const))
@@ -251,18 +264,56 @@ async function insertAll(tx: pg.PoolClient, cat: Catalog, table: Table, fields: 
       [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
   }
   if (cells.length) await saveCells(tx, cat, table, at.map((i, n) => ({ id: rows[n]!.id, values: Object.fromEntries(cells.map((c) => [c.name, c.checkbox ? c.column[i] === 'true' : c.column[i] ?? null])) })))
-  return rows.length && rows.length <= MAX_CHANGES ? rows.map((r) => r.id) : null
+  return table.primaryKey ? rows.map((r) => r.id) : null
+}
+
+/** 一次說完，不必改一筆、再試一次。真的太多時列出前面的。 */
+const MAX_LISTED = 200
+const listed = (lines: string[]) => [...lines.slice(0, MAX_LISTED), ...(lines.length > MAX_LISTED ? [`…另外還有 ${(lines.length - MAX_LISTED).toLocaleString()} 個`] : [])].join('\n')
+const short = (s: string) => s.trim().slice(0, 40)
+const placesOf = (at: number[], place?: number[]) => `第 ${at.slice(0, 20).map((i) => place?.[i] ?? i + 1).join('、')}${at.length > 20 ? '…' : ''} 筆`
+
+/** 不能重複的欄位，先找出全部會重複的。資料庫也會擋，但一次只說得出一筆。 */
+async function checkUnique(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells, raw: string[][], at: number[], /** 也和表格裡的比。 */ inTable: boolean, place?: number[]) {
+  if (!at.length) return
+  for (const rule of table.rules) {
+    if (rule.kind !== 'unique') continue
+    const cs = rule.fields.map((name) => fields.findIndex((f) => f.name === name))
+    if (cs.some((c) => c < 0 || !canBeUnique(fields[c]!))) continue
+    // 和規則的索引用同樣的寫法，才查得快，結果也才一樣。
+    const key = (f: Field, column: string) => (rule.own ? keyOf(f, column) : column)
+    const some = (f: Field, column: string) => (rule.own ? filled(f, column) : `${column} is not null`)
+    const [mine, theirs] = [cs.map((_, n) => `u.v${n}`), cs.map((c) => `r.${quote(fields[c]!.name)}`)]
+    const each = (join: string, run: (c: number, n: number) => string) => cs.map(run).join(join)
+    const { rows } = await tx.query<{ at: string[]; taken: string | null }>(
+      `with u as (select ${each(', ', (c, n) => `${cast(fields[c]!, `x.c${n}`)} as v${n}`)}, x.n from unnest(${each(', ', (_, n) => `$${n + 1}::text[]`)}) with ordinality as x(${each(', ', (_, n) => `c${n}`)}, n)),
+         g as (select ${each(', ', (c, n) => `${key(fields[c]!, mine[n]!)} as k${n}`)}, array_agg(u.n order by u.n) as at from u where ${each(' and ', (c, n) => some(fields[c]!, mine[n]!))} group by ${each(', ', (_, n) => String(n + 1))})
+       select at, taken from (select g.at, ${inTable ? `(select coalesce(left(${labelOf(table, 'r')}, 40), '未命名') from ${cat.ref(table)} r where ${each(' and ', (c, n) => `${key(fields[c]!, theirs[n]!)} = g.k${n} and ${some(fields[c]!, theirs[n]!)}`)} limit 1)` : 'null::text'} as taken from g) x
+        where taken is not null or cardinality(at) > 1 order by at[1]`,
+      cs.map((c) => at.map((i) => columns[c]![i] ?? null)))
+    if (!rows.length) continue
+    const line = (r: { at: string[] }) => { const all = r.at.map((n) => at[Number(n) - 1]!); return `「${cs.map((c) => short(raw[c]![all[0]!]!)).join('、')}」：${placesOf(all, place)}` }
+    const [taken, twice] = [rows.filter((r) => r.taken), rows.filter((r) => !r.taken)]
+    throw new UserError([
+      `${ruleText(rule)}，請修改檔案${taken.length ? '，或改成更新原有的資料' : ''}。`,
+      ...(twice.length ? [`檔案裡有 ${twice.length.toLocaleString()} 個出現好幾次：`, listed(twice.map(line))] : []),
+      ...(taken.length ? [`有 ${taken.length.toLocaleString()} 個已經在表格裡：`, listed(taken.map((r) => `${line(r)}，表格裡是「${r.taken}」`))] : []),
+    ].join('\n'), 409)
+  }
 }
 
 /** 依 key 欄位找出檔案的每一列對應到哪一筆，以及哪幾格不一樣。空白或格式不符的格子保留原本的內容，不算不一樣。 */
-async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells, key: number) {
+async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells, key: number, place?: number[]) {
   const keyField = fields[key]
   if (!table.primaryKey || !keyField || !canMatch(keyField)) throw new UserError('不能依這個欄位找出同一筆資料，請換一個。')
-  const seen = new Set<string>()
-  for (const v of columns[key]!) {
+  const seen = new Map<string, number[]>()
+  columns[key]!.forEach((v, i) => {
     const k = v?.trim().toLowerCase()
-    if (k && seen.has(k)) throw new UserError(`檔案裡有好幾筆的「${keyField.name}」都是「${k.slice(0, 40)}」，分不出哪一筆才對。請修改檔案，或改用不會重複的欄位。`)
-    if (k) seen.add(k)
+    if (k) seen.set(k, [...seen.get(k) ?? [], i])
+  })
+  const twice = [...seen.values()].filter((at) => at.length > 1)
+  if (twice.length) {
+    throw new UserError(`檔案裡有 ${twice.length.toLocaleString()} 個「${keyField.name}」各出現好幾次，分不出哪一筆才對。請修改檔案，或改用不會重複的欄位：\n${listed(twice.map((at) => `「${short(columns[key]![at[0]!]!)}」：${placesOf(at, place)}`))}`)
   }
   await tx.query(`lock table ${cat.ref(table)} in share row exclusive mode`)
   const differs = fields.map((f, i) => {
@@ -280,10 +331,14 @@ async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fields: F
        join ${cat.ref(table)} r on u.c${key} <> '' and ${sameKey(keyField, `r.${quote(keyField.name)}`, `u.c${key}`)}`,
     [...columns.map((col) => col.map((v) => v ?? null)), ...columns.map((col) => col.map((v) => v === undefined || v === null || v === ''))])
   const found = new Map<number, { id: string; changed: boolean[] }>()
+  const several = new Map<number, number>()
   for (const r of rows) {
     const i = Number(r.n) - 1
-    if (found.has(i)) throw new UserError(`表格裡有好幾筆的「${keyField.name}」都是「${columns[key]![i]!.slice(0, 40)}」，分不出要更新哪一筆。請先整理表格，或改用不會重複的欄位。`)
+    if (found.has(i)) several.set(i, (several.get(i) ?? 1) + 1)
     found.set(i, r)
+  }
+  if (several.size) {
+    throw new UserError(`表格裡有 ${several.size.toLocaleString()} 個「${keyField.name}」各有好幾筆，分不出要更新哪一筆。請先整理表格，或改用不會重複的欄位：\n${listed([...several].map(([i, n]) => `「${short(columns[key]![i]!)}」：表格裡有 ${n} 筆`))}`)
   }
   const { rows: rest } = await tx.query<{ label: string | null; n: string }>(
     `select left(${labelOf(table, 'r')}, 40) as label, count(*) over () as n from ${cat.ref(table)} r
@@ -312,7 +367,7 @@ async function findExisting(tx: pg.PoolClient, cat: Catalog, table: Table, field
 }
 
 /** reload 重新讀取交易裡剛建立的表格。 */
-export async function importTable(tx: pg.PoolClient, cat: Catalog, spec: NewTableImport, reload: () => Promise<Catalog>): Promise<ImportResult> {
+export async function importTable(tx: pg.PoolClient, cat: Catalog, spec: NewTableImport, reload: () => Promise<Catalog>, fresh: string[] = []): Promise<ImportResult> {
   if (spec.kinds.length !== spec.fields.length) throw new UserError('每個欄位都要指定類型。')
   const name = await createTable(tx, cat, spec.name, false)
   let current = await reload()
@@ -325,5 +380,5 @@ export async function importTable(tx: pg.PoolClient, cat: Catalog, spec: NewTabl
     await addField(tx, current, current.table(name), { name: field, kind, options })
   }
   current = await reload()
-  return importRows(tx, current, current.table(name), { fields: spec.fields.map((f) => f.trim()), rows: spec.rows })
+  return importRows(tx, current, current.table(name), { fields: spec.fields.map((f) => f.trim()), rows: spec.rows }, [], fresh)
 }
