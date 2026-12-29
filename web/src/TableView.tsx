@@ -100,7 +100,7 @@ type Modal = { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Ro
 /** 剛好同時改到的不蓋掉，但要說出來。 */
 const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
 
-export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
+export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
   const phone = usePhone()
   const head = useRef<HTMLElement>(null)
@@ -640,7 +640,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
   const { undo, redo } = history
   useEffect(() => {
     if (!notice || (notice.next && 'stay' in notice.next)) return
-    const timer = setTimeout(() => setNotice(null), 12_000)
+    const timer = setTimeout(() => setNotice(null), /* 還能接著按的留久一點。 */ notice?.also ? 60_000 : 12_000)
     // 手機畫面小，訊息會蓋住剛改完要看的地方；看過以後繼續做別的事就收起來。
     const since = Date.now(), done = (e: PointerEvent) => { if (Date.now() - since > 2500 && !(e.target as Element).closest?.('.toast')) setNotice(null) }
     if (phone) addEventListener('pointerdown', done)
@@ -664,12 +664,15 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
     await reload()
   }
 
+  /** 要改的剛好都被同事改過：沒有蓋掉，畫面換成最新的，讓人再決定一次。 */
+  const overtaken = (name?: string) => { setNotice(null); fail(new Error(`還沒改。${name ? `「${name}」` : '這一格'}剛被同事改過，畫面已經換成最新的；要照樣改，再做一次。`)) }
   /** 在圖或報告上改資料；別張表的修改只能從訊息復原。 */
-  const edit: Edit = async (to, change, done) => {
+  const edit: Edit = async (to, change, done, also) => {
     try {
       const changed = 'insert' in change ? null : await api.change(to.name, change), undo = 'insert' in change ? { remove: [(await api.insert(to.name, change.insert)).id!] } : changed!.undo
+      if ('update' in change && changed?.skipped && changed.skipped === change.update.length) { overtaken(); return false }
       done += leftOut(changed?.skipped)
-      if (to.name === table.name) { history.record(undo); say(done) } else say(done, undo ? () => api.change(to.name, undo).then(refresh) : false)
+      if (to.name === table.name) { history.record(undo); say(done); if (also) setNotice({ text: done, undo: true, also }) } else say(done, undo ? () => api.change(to.name, undo).then(refresh) : false)
       refresh()
       return true
     } catch (e) { fail(new Error(`沒有儲存：${(e as Error).message}`)); return false }
@@ -1066,14 +1069,14 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
               onShare={(patch) => { if (!view || !own || dirty) return change({ ...config, ...patch }); return api.updateView(view.id, { config: { ...saved, ...arrangement, ...patch } }).then(reload).then(() => say(`已存到「${view.name}」${view.mine ? '' : '，大家看到的都是這樣'}`, false), fail) }}
               onNewField={table.can.alter ? async (field) => { try { const { name } = await api.addField(table.name, field); await reload(); return name } catch (e) { fail(e as Error); return null } } : null}
               onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
-              onOpen={(row) => { /* 手機上，上一件的提示會蓋住這一筆的按鈕。 */ if (phone) setNotice(null); setPanel({ row }) }} onAdd={(preset) => setPanel({ row: null, preset })}
-              onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values }] }).then(() => { say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, also: next }); refresh() }, fail)}
+              onOpen={(row) => { /* 手機上，上一件的提示會蓋住這一筆的按鈕。 */ if (phone) setNotice(null); setPanel({ row }) }} onAdd={(preset) => { if (phone) setNotice(null); setPanel({ row: null, preset }) }}
+              onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, row.values[n] ?? null])) }] }).then(({ skipped }) => { if (skipped) return overtaken(rowTitle(table, row)); say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, also: next }); refresh() }, fail)}
               onNewList={async (into, name, filter) => {
                 const list = await api.createView(into, 'grid', name, { ...emptyConfig(), filters: [filter] })
                 await saveTiles((now) => ({ tiles: [...now.tiles ?? [], { table: into, view: list.id, list: true }] }))
                 say('放進來了，也存在表格名稱下面，之後點得到', false)
               }}
-              onShift={(update, done) => history.apply({ update }).then(({ skipped }) => { say(done + leftOut(skipped)); refresh() }, fail)} />
+              onShift={(update, done, also) => history.apply({ update }).then(({ skipped }) => { say(done + leftOut(skipped)); if (also && !skipped) setNotice({ text: done, undo: true, also }); refresh() }, fail)} />
             </Again>
           </AddOption>
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位已經不能用了</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
@@ -1217,7 +1220,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
           : notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
           {notice.review && <button className="link" onClick={() => { setNotice(null); setModal({ type: 'recent' }) }}>只改回其中幾筆</button>}
           {notice.redo && redo && <button className="link" onClick={() => step(redo)}>不要復原</button>}
-          {notice.also && <button className="link" onClick={() => { const { update, done } = notice.also!; setNotice(null); history.apply({ update }).then(() => { say(done); refresh() }, fail) }}>{notice.also.text}</button>}
+          {notice.also && <button className="link" onClick={() => { const { update, done } = notice.also!; setNotice(null); history.apply({ update }).then(({ skipped }) => { say(done + leftOut(skipped)); refresh() }, fail) }}>{notice.also.text}</button>}
           {notice.next && ('href' in notice.next ? <a className="link" href={notice.next.href}>{notice.next.text}</a>
             : <button className="link" onClick={() => { const { run } = notice.next as { run: () => Promise<void> }; setNotice(null); run().catch(fail) }}>{notice.next.text}</button>)}
           {notice.other && <>或<button className="link" onClick={() => { const { run } = notice.other!; setNotice(null); run().catch(fail) }}>{notice.other.text}</button></>}
@@ -1351,7 +1354,7 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
         say(`改好了，照原本的方式填就好。每一格也會自動存進「${detail}」`, () => api.unspread(table.name, detail), { text: '畫一張圖', run: async () => setModal({ type: 'layout', kind: 'chart' }) })
       }} />}
       {modal?.type === 'unspread' && <UnspreadDialog table={table} detail={modal.field.cell!.table} onClose={() => setModal(null)} onDone={async () => { await reload(); say('改回原本的樣子了，內容都還在', false) }} />}
-      {modal?.type === 'recent' && <RecentDialog db={db} table={table} onClose={() => setModal(null)} onRevert={async (update, count) => { await history.apply({ update, revive: true }); say(`已把 ${count} 筆改回原本的內容`); refresh() }} />}
+      {modal?.type === 'recent' && <RecentDialog db={db} table={table} onClose={() => setModal(null)} onMyAi={onMyAi} onRevert={async (update, remove) => { const { skipped } = await history.apply({ update, remove, revive: true }); say([update.length && `已把 ${update.length} 筆改回原本的內容`, remove.length && `${update.length ? '' : '已'}刪除新增的 ${remove.length} 筆`].filter(Boolean).join('，') + leftOut(skipped)); refresh() }} />}
       {modal?.type === 'trash' && <TrashDialog table={table} keeper={manager === null} onClose={() => setModal(null)} restore={async (restore) => { await history.apply({ restore }); setNotice(null); refresh() }} />}
       {confirming && (
         <ConfirmDialog title={confirming.length === 1 ? `刪除「${rowTitle(table, confirming[0]!)}」？` : `刪除 ${confirming.length} 筆資料？`}

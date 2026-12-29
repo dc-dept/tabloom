@@ -751,7 +751,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-reviewed.png` })
     await p.page.getByRole('button', { name: '復原', exact: true }).first().waitFor()
     await p.click(p.page.locator('.reminders').getByText('等你確認：「我的助理」想在「工作」新增 21 筆'))
-    await p.click('不要寫入')
+    await p.click('全部不要')
     await p.page.getByText('沒有寫入，「工作」維持原樣').waitFor()
     await p.page.getByText('等你確認').first().waitFor({ state: 'detached' })
     await p.page.getByLabel('資料庫選項').click()
@@ -2210,6 +2210,9 @@ test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變�
     await page.getByRole('button', { name: '延後或提前幾天' }).click()
     const later = page.getByRole('button', { name: '「打包」延後一天' }), sooner = page.getByRole('button', { name: '「驗收」提前一天' })
     await later.click(); await later.click(); await sooner.click()
+    // 提前的那件直接打天數，方向不變。
+    await page.getByRole('button', { name: /「簽約」不變/ }).click(); await page.keyboard.type('12'); await page.getByText('延後 12 天').or(page.getByLabel('「簽約」延後幾天')).first().waitFor()
+    await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace'); await page.keyboard.press('Enter')
     await page.getByText('改成 01/06 到 01/10').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-many.png` })
     await page.getByRole('button', { name: '儲存這 2 件' }).click()
@@ -2274,6 +2277,33 @@ test('甘特圖連動時同事剛改過日期就先不改，說明後可以再�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('甘特圖連動後落在週末的，按一下改排到平日，工作天數不變，也能復原', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '工作表' })
+  for (const f of [{ name: '開始', kind: 'date' }, { name: '結束', kind: 'date' }]) await world.call('POST', '/tables/工作表/fields', f)
+  await world.call('POST', '/tables/工作表/fields', { name: '等', kind: 'links', linkTable: '工作表' })
+  const ids: string[] = []
+  for (const [n, s, e, x] of [['甲', '2026-12-28', '2026-12-30', null], ['乙', '2026-12-31', '2027-01-04', 0], ['丙', '2027-01-05', '2027-01-06', 1], ['丁', '2027-01-09', '2027-01-09', null]] as const) ids.push((await world.call('POST', '/tables/工作表/rows', { values: { 名稱: n, 開始: s, 結束: e, 等: x === null ? null : ids[x]! } }) as { id: string }).id)
+  await world.call('POST', '/tables/工作表/views', { kind: 'timeline', name: '時程', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '開始', timeline: { end: '結束', wait: '等' } } })
+  const days = async () => (await world.pool.query(`select "名稱" || ' ' || to_char("開始", 'MM-DD') || ' ' || to_char("結束", 'MM-DD') as d from "工作表" order by id`)).rows.map((r) => r.d)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('工作表', { exact: true }).click()
+    await page.getByRole('button', { name: '時程', exact: true }).click()
+    const card = page.locator('.bar-card')
+    await page.locator('.time-bar button[aria-label^="甲，"]').click(); await card.waitFor()
+    await card.getByLabel('結束').fill('2027/01/03'); await card.locator('header').click(); await card.getByRole('button', { name: '儲存' }).click()
+    await expect.poll(days).toEqual(['甲 12-28 01-03', '乙 01-04 01-08', '丙 01-09 01-10', '丁 01-09 01-09'])
+    await page.getByRole('button', { name: '改排到平日' }).click()
+    // 乙原本是四、五、一共三個平日；自己排在週六的丁不動。
+    await expect.poll(days).toEqual(['甲 12-28 01-03', '乙 01-04 01-06', '丙 01-07 01-08', '丁 01-09 01-09'])
+    await page.getByText('已把「乙、丙」改排到平日').waitFor()
+    await page.getByRole('button', { name: /復原/ }).first().click()
+    await expect.poll(days).toEqual(['甲 12-28 01-03', '乙 01-04 01-08', '丙 01-09 01-10', '丁 01-09 01-09'])
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳；往上捲就放回來', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機日曆：改期與排日期')!.before!(world.call, world.pool)
@@ -2301,6 +2331,30 @@ test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳�
     await page.getByRole('button', { name: '還有 2 筆沒有日期' }).waitFor()
     await wheel(2000); await search.waitFor({ state: 'hidden' })
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tuck2.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('看板上拖卡片時，剛被同事改過的不會蓋掉，再做一次才改', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機日曆：改期與排日期')!.before!(world.call, world.pool)
+  await world.call('POST', '/tables/裝修工作/views', { kind: 'kanban', name: '進度看板', config: { ...emptyConfig(), by: '進度' } })
+  const page = await world.open(browser)
+  const one = async () => (await world.pool.query(`select id::text, "進度" as s, "預計日期"::text as d from "裝修工作" where "工作" = '冷氣清洗'`)).rows[0]!
+  const { id } = await one()
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('裝修工作', { exact: true }).click()
+    await page.getByRole('button', { name: '進度看板', exact: true }).click()
+    const card = page.locator('.kanban .card', { hasText: '冷氣清洗' }), column = page.locator('section[aria-label="待驗收"]')
+    await card.waitFor()
+    await world.call('POST', '/tables/裝修工作/changes', { update: [{ id, values: { 進度: '完成' } }] })
+    await card.dragTo(column)
+    await page.getByText('還沒改。「冷氣清洗」剛被同事改過，畫面已經換成最新的').waitFor()
+    expect((await one()).s).toBe('完成')
+    await page.waitForTimeout(500)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-over.png` })
+    await card.dragTo(column)
+    await expect.poll(async () => (await one()).s).toBe('待驗收')
   } finally { await page.context().close(); await world.close() }
 })
 
@@ -2569,7 +2623,7 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
       await page.locator('.bar-card').getByRole('button', { name: '儲存' }).click()
     }
     await change('簽約', '完成日', '2027/01/01')
-    await page.getByText(/已把「簽約」的「完成日」改成「2027\/01\/01」，要等它的「打包、搬運」也跟著往後（其中「打包 01\/02、搬運 01\/09」是週末，需要時再自己調）/).waitFor()
+    await page.getByText(/已把「簽約」的「完成日」改成「2027\/01\/01」，要等它的「打包、搬運」也往後排好了，有 2 件碰到週末/).waitFor()
     // 兩天的長條只有幾個像素寬，點到邊緣也要打開，不能變成拉長短。
     await page.locator('.time-bar').last().scrollIntoViewIfNeeded()
     const bar = (await page.locator('.time-bar').last().boundingBox())!
@@ -2675,7 +2729,7 @@ test('甘特圖：從空白拖出一條就新增；點一下改內容；標出�
     // 前面延三天，後面兩件都跟著延，一次復原。
     const grip = await mid(bar('找廠商').locator('.time-grip[data-side=end]')), one = (await bar('找廠商').boundingBox())!.width / 4
     await pull(grip, one * 3)
-    await page.getByText(/要等它的「簽約、搬家具」也跟著往後/).waitFor()
+    await page.getByText(/要等它的「簽約、搬家具」也往後排好了/).waitFor()
     await expect.poll(rows).toMatchObject({ 找廠商: '12-21 12-27 林小姐', 簽約: '12-28 12-31 林小姐', 搬家具: '01-01 01-05 林小姐' })
     await page.locator('.toast').getByRole('button', { name: '復原' }).click()
     await expect.poll(rows).toMatchObject({ 找廠商: '12-21 12-24 林小姐', 簽約: '12-25 12-28 林小姐', 搬家具: '12-29 01-02 林小姐' })

@@ -162,7 +162,7 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
             {near.map((n) => <button key={n.without} onClick={() => onCondition(filters.toSpliced(n.without, 1))}>不管「{textOf(filters[n.without]!)}」：{n.count.toLocaleString()} 筆</button>)}</>}
         </div>
       ) : (
-        calc ? <details className="ask-from"><summary>看是哪 {total.toLocaleString()} 筆算出來的</summary><p>{more}</p>{list}</details>
+        calc ? <details className="ask-from"><summary>看是哪 {(total - (answer.skipped ?? 0)).toLocaleString()} 筆算出來的</summary><p>{more}</p>{list}</details>
         : <>
           <div className="ask-found"><h2>{unsure.length ? `符合其他條件的有 ${total.toLocaleString()} 筆` : `找到 ${total.toLocaleString()} 筆`}{taken && `：${taken}`}</h2>{more}</div>
           {list}

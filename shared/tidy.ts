@@ -3,7 +3,7 @@
 import { addYears, DATED, yearIn, yearNote, isPast } from './years.ts'
 import { CODE_NAME, guessKind, normalizeCell } from './csv.ts'
 import type { EditableKind } from './types.ts'
-import { dayComesFirst, isNothing, readDate, readNumber, yearLast } from './values.ts'
+import { dayComesFirst, isNothing, readDate, readNumber, TIMES, yearLast } from './values.ts'
 
 export interface Merge { top: number; left: number; bottom: number; right: number; /** 在工作表裡跨了幾欄。 */ wide: number }
 export interface Grid {
@@ -1849,14 +1849,14 @@ export function restoreZeros(name: string, cells: string[]) {
 }
 
 /** 27/2/11 單看像 2027 年；生日，或同一欄還有 99/5/1、101/3/2 時，是民國 27 年。 */
-function settleYears(name: string, cells: string[]) {
+export function settleYears(name: string, cells: string[]) {
   const early = /^\s*\d{1,2}(?:([-/.])\d{1,2}\1\d{1,2}|年\s*\d{1,2}月\s*\d{1,2}日)\s*$/
   const roc = /生日|出生/.test(name) || cells.some((c) => /^\s*([4-9]\d|1\d\d)[-/.]\d{1,2}[-/.]\d{1,2}\s*$/.test(c))
   return roc && cells.some((c) => early.test(c)) ? cells.map((c) => (early.test(c) && Number.parseInt(c, 10) < 40 ? readDate(`民國${c.trim()}`) ?? c : c)) : cells
 }
 
 /** 14/05/2024 要整欄一起看，才知道日和月哪個在前面；先改寫成 2024-05-14，之後一格一格讀才會一致。 */
-function settleDates(name: string, cells: string[]): { cells: string[]; note?: Note } {
+export function settleDates(name: string, cells: string[]): { cells: string[]; note?: Note } {
   const filled = cells.filter((c) => c && !isNothing(c))
   if (!filled.some(yearLast) || !filled.every((c) => readDate(c, { dayFirst: true }) || readDate(c))) return { cells }
   const order = dayComesFirst(filled)
@@ -1889,18 +1889,41 @@ export function tidyValues({ header, rows }: Pick<Tidy, 'header' | 'rows'>, { ke
 
 const YMD = /^\d{4}([-/])\d{1,2}\1\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?$/
 
-/** 選了這個類型後，內容的寫法會怎麼改變；沒有改變就沒有說明。 */
-export function explainColumn(name: string, cells: string[], kind: EditableKind): Note[] {
+/** 放進這個類型的欄位後會不見的：數字的單位、日期後面的時間；還有和日期對不上的星期。 */
+export function losses(name: string, cells: string[], kind: string): Note[] {
+  const notes: Note[] = []
+  if (kind === 'number') {
+    const units = new Map<string, number>(), bare = (s: string) => s.normalize('NFKC').toLowerCase()
+    for (const c of cells) {
+      const n = c ? readNumber(c, true) : null, unit = n && (n.money || n.unit)
+      if (unit && unit !== '%' && !/^(元整?|圓|塊)$/.test(unit) && !(unit in TIMES) && !bare(name).includes(bare(unit))) units.set(unit, (units.get(unit) ?? 0) + 1)
+    }
+    const said = [...units].sort((a, b) => b[1] - a[1])
+    if (said.length) notes.push({ text: `「${name}」只放數字，單位${said.slice(0, 5).map(([u, n]) => `「${u}」（${n.toLocaleString()} 格）`).join('、')}不會存進去${said.length > 1 ? '。單位不只一種，請看看能不能直接比較' : ''}。` })
+  }
+  if (kind === 'date' || kind === 'datetime') {
+    const read = cells.flatMap((c) => { const d = c && normalizeCell(c, kind); return d && /^\d{4}-\d\d-\d\d/.test(d) ? [{ c: c.trim(), d }] : [] })
+    const timed = kind === 'date' ? read.filter(({ d }) => /\d:\d\d/.test(d)) : []
+    if (timed.length) notes.push({ text: `「${name}」只放日期，有 ${timed.length.toLocaleString()} 格的時間不會存進去，例如「${timed[0]!.c}」。` })
+    const wrong = read.filter(({ c, d }) => { const day = /(?:星期|禮拜|週|周|[(（]\s*)([一二三四五六日天])/.exec(c)?.[1]; return day && '日一二三四五六'.indexOf(day.replace('天', '日')) !== new Date(`${d.slice(0, 10)}T00:00:00Z`).getUTCDay() })
+    if (wrong.length) notes.push({ text: `「${name}」有 ${wrong.length.toLocaleString()} 格的星期和日期對不上，可能是日期打錯，存進去的是日期`, cells: wrong.slice(0, 5).map(({ c }) => c) })
+  }
+  return notes
+}
+
+/** 選了這個類型後，內容的寫法會怎麼改變；沒有改變就沒有說明。said 表示 losses 已經說過了。 */
+export function explainColumn(name: string, cells: string[], kind: EditableKind, said = false): Note[] {
   const filled = [...new Set(cells.map((c) => c.trim()).filter(Boolean))]
   const notes: Note[] = []
   const typed = kind === 'number' || kind === 'date' || kind === 'datetime' || kind === 'checkbox'
+  if ((kind === 'date' || kind === 'datetime') && !said) notes.push(...losses(name, cells, kind))
   if (typed) {
     const values = filled.map((v) => normalizeCell(v, kind))
     const blank = filled.filter((_, i) => values[i] === null)
     if (blank.length) notes.push({ text: `「${name}」的${blank.slice(0, 3).map((b) => `「${b}」`).join('、')}當成空白。` })
     const sample = filled.findIndex((v, i) => values[i] !== null && !(kind === 'number' ? /^-?[\d,.]+$/.test(v) : kind === 'checkbox' ? true : YMD.test(v)))
     if (sample >= 0 && values[sample] !== filled[sample]) {
-      const units = kind === 'number' ? [...new Set(filled.flatMap((v) => { const u = readNumber(v, true)?.unit; return u ? [u] : [] }).concat(filled.flatMap((v) => /^[^\d]*?(nt\$|us\$|\$|[a-z]{3}(?=\s*\d))/i.exec(v.normalize('NFKC'))?.[1] ?? [])))] : []
+      const units = kind === 'number' && !said ? [...new Set(filled.flatMap((v) => { const u = readNumber(v, true)?.unit; return u ? [u] : [] }).concat(filled.flatMap((v) => /^[^\d]*?(nt\$|us\$|\$|[a-z]{3}(?=\s*\d))/i.exec(v.normalize('NFKC'))?.[1] ?? [])))] : []
       notes.push({ text: `「${name}」的 ${filled[sample]} 讀成 ${values[sample]}${units.length && units[0] !== '%' ? `，不留下「${units.join('」「')}」` : ''}。` })
     }
   } else if (kind === 'text' && filled.length > 1) {

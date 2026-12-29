@@ -32,7 +32,7 @@ export function EditCell({ table, field, row, mark, open, onEdit }: { table: Tab
     const next = value === '' ? null : value
     if (!save || String(next ?? '') === String(was ?? '')) return
     const [old, now] = [row, { ...row, values: { ...row.values, [field.name]: next }, labels: { ...row.labels, [field.name]: label } }].map((r) => (field.kind === 'checkbox' ? (r.values[field.name] ? '勾選' : '沒有勾選') : display(field, r).replaceAll('\n', '、').slice(0, 30) || '空白'))
-    void onEdit(table, { update: [{ id: row.id!, values: { [field.name]: next } }] }, `「${nameOf(table, row)}」的「${field.name}」從 ${old} 改成 ${now}`)
+    void onEdit(table, { update: [{ id: row.id!, values: { [field.name]: next }, expect: { [field.name]: was } }] }, `「${nameOf(table, row)}」的「${field.name}」從 ${old} 改成 ${now}`)
   }
   if (!draft) {
     return (
