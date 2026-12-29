@@ -2665,11 +2665,11 @@ test('看的人說哪一筆有錯，維護的人看得到，處理好了兩邊�
 
 test('同一個人出現好幾次的紀錄，不會預設放進名單', async () => {
   await table('同仁名單', { name: '尺寸', kind: 'text' })
-  for (const 名稱 of ['王小明', '李小華', '陳大同']) await add('同仁名單', { 名稱 })
-  const score = async (names: string[]) => (await ok('POST', url('match'), { rows: [['姓名', '專案', '日期', '時數'], ...names.map((n, i) => [n, `案${i}`, `2026/12/${i + 1}`, String(i + 1)])] })).tables.find((t: any) => t.table === '同仁名單')
-  const once = await score(['王小明', '李小華', '陳大同']), often = await score(['王小明', '王小明', '李小華', '李小華', '陳大同', '陳大同'])
+  for (const 名稱 of ['王小明', '李小華', '陳大同', '林小安']) await add('同仁名單', { 名稱 })
+  const score = async (names: string[]) => (await ok('POST', url('match'), { rows: [['名稱', '專案', '日期', '時數'], ...names.map((n, i) => [n, `案${i}`, `2026/12/${i + 1}`, String(i + 1)])] })).tables.find((t: any) => t.table === '同仁名單')
+  const once = await score(['王小明', '李小華', '陳大同', '林小安']), often = await score(['王小明', '王小明', '李小華', '陳大同', '林小安'])
   expect(often.map).toEqual(['名稱', null, null, null])
-  expect(often.score).toBeLessThan(once.score)
+  expect(often.score).toBeLessThan(once.score * 0.6)
 })
 
 test('打開表格時提一件值得整理的事：大多已經在別張表的內容，或一直重抄的內容', async () => {
