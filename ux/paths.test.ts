@@ -1,3 +1,4 @@
+import { DOUBTS } from './doubts.ts'
 import { readFile } from 'node:fs/promises'
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
@@ -1305,6 +1306,37 @@ test('AI 改資料時，開著的表自己更新並能復原；等確認的在�
     await page.locator('.panel').getByRole('button', { name: '關閉' }).first().click()
     await world.call('POST', '/tables', { name: 'AI 建的表', fields: [{ name: '項目', kind: 'text' }] }, token)
     await page.locator('.sidebar').getByText('AI 建的表', { exact: true }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('AI 查過的可疑資料：建議出現在同一項下面，照改、標成對的、問題一起複製；看錯編號會提醒', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await DOUBTS.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(8000)
+    await page.getByRole('button', { name: '要處理的' }).click()
+    await page.getByText(/14 項可能有錯/).waitFor()
+    // 畫面開著時才送來的，也會自己出現。
+    await DOUBTS.assistant!('查一下可能有錯的', world.call)
+    await page.getByText('「我的助理」查過其中 14 項').waitFor({ timeout: 12_000 })
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ai-doubts.png`, fullPage: true })
+    const item = (code: string) => page.locator('.todo-card li', { hasText: code })
+    await item('EQ-00018').getByRole('button', { name: '改成「4,240」' }).click()
+    await page.getByText('「單價」已改成「4,240」').waitFor()
+    await item('EQ-00051').getByText('可能是它猜的').waitFor()
+    await item('EQ-00086').getByText('依據寫的是「EQ-00087」，不是這一筆').waitFor()
+    await item('EQ-00048').getByRole('button', { name: '對，這樣沒有錯' }).click()
+    await page.locator('.todo-twin', { hasText: '筆電' }).getByRole('button', { name: '改成「EQ-00121」' }).click()
+    await page.getByText('「編號」已改成「EQ-00121」').waitFor()
+    await page.getByRole('button', { name: '它說要問人的 2 項加進清單' }).click()
+    await page.getByRole('button', { name: '複製這份清單' }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('請問採購，這台的保固到哪一天？')
+    const { rows } = await world.pool.query('select 編號, 單價::int as p from 資產 where id in (18, 48, 51, 120, 121) order by id')
+    expect(rows.map((r) => [r.編號, r.p])).toEqual([['EQ-00018', 4240], ['EQ-00048', 88000], ['EQ-00051', 42200], ['EQ-00120', expect.any(Number)], ['EQ-00121', expect.any(Number)]])
   } finally {
     await page.context().close()
     await world.close()
