@@ -229,7 +229,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
         insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter || managed.get(c.table_name) === c.table_oid,
       }, restorable: c.restorable }
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
-      if (!table.primaryKey) table.can.insert = table.can.update = table.can.delete = false
+      if (!table.primaryKey || meta.frozen) table.can.insert = table.can.update = table.can.delete = false
+      if (meta.frozen) table.can.alter = false
       tables.set(c.table_name, table)
     }
     if (c.field_name === null) continue

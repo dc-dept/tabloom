@@ -241,6 +241,14 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases': () => [[[]]],
   'POST /api/databases': () => [[[], { ...target, username: 'nobody', password: 'x' }]],
   'PATCH /api/databases/:db': () => [[[], { name: 'x' }]],
+  // 由誰負責、停用與刪除：成員只看得到公開的部分，決定都由負責人做。
+  'GET /api/databases/:db/about': () => [[[]]],
+  'PUT /api/databases/:db/about': () => [[[], { purpose: '偷改', secrecy: 'public', keep: 'none', keepUntil: null, deputy: null }]],
+  'POST /api/databases/:db/kept': () => [[[]]],
+  'PUT /api/databases/:db/state': () => ['active', 'readonly', 'archived'].map((state): Attempt => [[], { state, note: '' }]),
+  'PUT /api/databases/:db/objection': () => [[[], { note: '還要用' }], [[], { note: '' }]],
+  'GET /api/databases/:db/data': () => [[[]]],
+  'DELETE /api/databases/:db/data': () => [[[], { name: '測試', tables: [] }], [[], { name: '測試', tables: ['薪資'] }]],
   'PUT /api/databases/:db/credentials': () => [[[], { username: 'postgres', password: 'x' }]],
   'GET /api/databases/:db/members': () => [[[]]],
   'POST /api/databases/:db/members': () => [[[], { email: 'stranger@example.com', access: 'edit' }], [[], { email: 'lview@example.com', access: 'create' }]],
@@ -411,6 +419,8 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'POST /api/v1/tables/:table/changes': ['key', { from: '2026-01-01T00:00:00Z' }],
   'GET /api/v1/doubts': ['key'], 'POST /api/v1/tables/:table/suggestions': ['key', { suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }],
   'POST /mcp': ['key', { jsonrpc: '2.0', id: 1, method: 'tools/list' }],
+  'GET /api/registry': ['admin'], 'POST /api/registry/check': ['admin'], 'POST /api/registry/drill': ['admin', { note: 'x' }], 'GET /api/questions': ['me'],
+  'PUT /api/registry/policy': ['admin', { idle: 180, readonly: 30, archived: 90, drill: 180 }],
   'POST /api/usage': ['me', { items: [] }], 'GET /api/usage': ['admin'], 'GET /api/host': ['admin'], 'POST /api/feedback': ['me', { text: 'x', screen: 'x', named: false }], 'POST /api/feedback/:id/done': ['admin'],
 }
 test('管理用的 API 只有系統管理員能用，其他的都要先登入', async () => {
@@ -485,6 +495,7 @@ async function guarded(who: string) {
     requests: await all('select * from tabloom.requests where database_id = $1 order by id', [db]),
     keys: await all('select id, name, token_hash, username from tabloom.keys where database_id = $1 order by 1', [db]),
     rules: await all(`select indexname from pg_indexes where schemaname = $1 and indexname like 'tabloom_rule_%' and indexdef like '%薪%'`, [s]),
+    about: await all('select name, owner_id, purpose, secrecy, keep, keep_until, deputy_id, state, kept_at from tabloom.databases where id = $1', [db]),
     members: await all(`select user_id, username, access from tabloom.members where database_id = $1 order by 1`, [db]),
     limits: await all(`select * from tabloom.limits where database_id = $1 order by user_id, table_name`, [db]),
     fields: await all(`select table_name, field_name, kind, options from tabloom.fields where database_id = $1 and (table_name in ('訂單', '客戶', '薪資') or field_name like '%薪%') order by 1, 2`, [db]),

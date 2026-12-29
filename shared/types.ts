@@ -1,4 +1,5 @@
 // 前後端共用的型別與欄位規則。
+import type { DbState } from './registry.ts'
 
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
@@ -467,6 +468,8 @@ export interface Database {
   until?: string | null
   /** 有幾個人申請使用，只有管理者看得到。 */
   asking: number
+  /** 停用之後只能看，封存之後打不開。 */
+  state: DbState
 }
 
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
@@ -1156,6 +1159,8 @@ export interface Week { from: string; to: string; seen: boolean; tables: WeekTab
 export interface HostProblems {
   /** 昨晚沒有備份成功；last 是最近一次成功的時間。 */
   backup?: { last: string | null }
+  /** 最近一次還原演練沒有成功，備份可能不能用。 */
+  drill?: true
   /** 磁碟剩下幾 GB。 */
   free?: number
   /** 網站的憑證到什麼時候。 */

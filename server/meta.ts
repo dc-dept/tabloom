@@ -181,6 +181,8 @@ export class Meta {
   readonly database: string
   /** 替遮住的欄位產生顯示的內容。 */
   readonly masks: MaskReader | null
+  /** 資料庫已經停用：每張表都只能看。 */
+  frozen = false
   /** key 是共用金鑰的編號；它不屬於任何人，但有自己的限制。 */
   constructor(db: Db, database: string, user: string, key: string | null = null, masks: MaskReader | null = null) {
     this.masks = masks

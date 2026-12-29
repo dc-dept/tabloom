@@ -1432,6 +1432,54 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .people.groups { max-height: 420px; }
 .people .ellipsis small .link { text-align: left; }
 .ask-access { width: min(440px, 100%); margin: 8vh auto; text-align: left; justify-items: stretch; } .ask-access h1 { margin: 0; font-size: 20px; } .ask-access p { margin: 0; } .ask-access .stack { display: grid; gap: 12px; }
+
+.platform { padding: 14px 18px 28px; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; }
+.platform > * { min-width: 0; max-width: 1080px; }
+.platform > header { display: flex; align-items: center; gap: 12px; }
+.platform > header .icon { margin-left: auto; }
+.platform > section { display: grid; gap: 10px; }
+.platform > p.hint { margin-top: -12px; }
+.vitals { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.vitals li { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.vitals b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.vitals small, .registry small, .risks small { display: block; font-size: 12px; }
+.platform [data-bad=true], .vitals [data-bad=true] b { color: var(--danger); }
+.platform .notice li + li { margin-top: 6px; }
+.platform-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.platform-tools select { width: auto; } .platform-tools input { flex: 0 1 240px; width: auto; }
+.registry { display: grid; gap: 10px; }
+.registry > li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px 20px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+.registry > li[data-urgent] { border-color: var(--danger); }
+.registry h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; color: var(--text); }
+.registry h3 .chip { font-size: 12px; background: var(--warn-soft); color: var(--text); }
+.registry dl { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0; }
+.registry dt { font-size: 12px; color: var(--muted); } .registry dd { margin: 0; font-variant-numeric: tabular-nums; }
+.risks { grid-column: 1 / -1; display: grid; border-top: 1px solid var(--line); }
+.risks li { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 6px 0 0; }
+.risks li[data-urgent] > span { color: var(--danger); }
+.platform table { border-collapse: collapse; } .platform .scroll { overflow-x: auto; }
+.platform :is(th, td) { padding: 6px 22px 6px 0; text-align: left; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.platform thead th { font-weight: 400; color: var(--muted); }
+.log { display: grid; max-height: 280px; overflow: auto; }
+.log li { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.log small { flex: none; max-width: 45%; text-align: right; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 16px; margin: 0; }
+.facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
+.life { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.steps-line { display: flex; flex-wrap: wrap; gap: 4px 0; margin: 0; padding: 0; list-style: none; color: var(--muted); }
+.steps-line li:not(:last-child)::after { content: '→'; margin: 0 9px; color: var(--muted); font-weight: 400; }
+.steps-line [aria-current] { color: var(--accent); font-weight: 650; }
+.bullets { display: grid; gap: 6px; padding-left: 20px; list-style: disc; }
+.doomed { display: flex; flex-wrap: wrap; gap: 6px; max-height: 160px; overflow: auto; }
+.doomed li { padding: 1px 8px; border-radius: 4px; background: var(--danger-soft); }
+@media (max-width: 699px) {
+  .registry > li { grid-template-columns: minmax(0, 1fr); }
+  .risks li { display: grid; gap: 0; justify-items: start; }
+  .vitals { grid-template-columns: 1fr 1fr; }
+  .banner { flex-wrap: wrap; }
+}
+.risks .copied { margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: var(--accent-soft); color: var(--text); }
 .handing { display: grid; gap: 6px; margin: 14px 0; padding-left: 20px; }
 .dialog.nudge { animation: nudge .25s; }
 @keyframes nudge { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }

@@ -659,7 +659,7 @@ export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Prom
  * 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行；內容由資料庫存好後就提交，不會一直占著表格。
  * 經過連線池時，提交之後會換一條連線，接不下去，所以留在交易裡讀完；這段時間不能調整這張表格的結構。
  */
-export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }, viewer: Viewer) {
+export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }, viewer: Viewer): AsyncGenerator<string, number> {
   const masked = (table.masked ?? []).filter((m) => q.fields.includes(m.name))
   const shown = q.fields.map((name) => masked.find((m) => m.name === name) ?? cat.field(table, name)), fields = shown.filter((f): f is Field => !masked.includes(f as typeof masked[number]))
   if (!shown.length) throw new UserError('請至少顯示一個欄位再匯出。')
@@ -673,7 +673,7 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
   if (hold) await tx.query('commit')
   const isText = shown.map((f) => masked.includes(f as typeof masked[number]) || !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))
   // BOM 讓 Excel 正確辨認中文。
-  let chunk = '\uFEFF' + csvLine(shown.map((f) => f.name), shown.map(() => true))
+  let chunk = '\uFEFF' + csvLine(shown.map((f) => f.name), shown.map(() => true)), count = 0
   for (;;) {
     const { rows } = await tx.query<(string | null)[]>({ text: 'fetch 1000 from export', rowMode: 'array' })
     const masks = masked.length && rows.length ? await covered(cat.meta.masks, table, rows.map((r) => r.at(-1)!)) : null
@@ -681,11 +681,13 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
       let at = 0
       chunk += csvLine(masks ? shown.map((f) => (masked.includes(f as typeof masked[number]) ? masks.get(row.at(-1)!)?.[f.name] ?? null : row[at++]!)) : row, isText)
     }
+    count += rows.length
     yield chunk
     if (rows.length < 1000) break
     chunk = ''
   }
   await tx.query(hold ? 'close export' : 'commit')
+  return count
 }
 
 function writable(table: Table): string {

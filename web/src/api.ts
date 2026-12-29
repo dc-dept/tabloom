@@ -4,6 +4,7 @@ import type { AccessRequest, MyRequest, PeopleGroups,
   Numbering, PastQuery, PastTable, Report, Table,
 } from '../../shared/types.ts'
 
+import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { Unreachable } from './unsaved.ts'
 import type { UsageReport } from '../../shared/usage.ts'
@@ -106,6 +107,22 @@ export const account = {
   host: () => request<HostProblems>('GET', '/host'),
   sendFeedback: (text: string, screen: string, named: boolean) => request('POST', '/feedback', { text, screen, named }),
   settleFeedback: (id: string) => request('POST', path('feedback', id, 'done')),
+
+  registry: () => request<Registry>('GET', '/registry'),
+  checkRegistry: () => request('POST', '/registry/check'),
+  setPolicy: (days: Policy) => request('PUT', '/registry/policy', days),
+  recordDrill: (note: string) => request('POST', '/registry/drill', { note }),
+
+  /** 自己負責的資料庫有哪些要決定。 */
+  questions: () => request<Asked[]>('GET', '/questions'),
+  about: (id: string) => request<About>('GET', path('databases', id, 'about')),
+  saveAbout: (id: string, about: AboutInput) => request('PUT', path('databases', id, 'about'), about),
+  keepDatabase: (id: string) => request('POST', path('databases', id, 'kept')),
+  /** 回傳改不了權限的帳號。objections 是決定時看到幾個人還要用。 */
+  setState: (id: string, state: DbState, note: string, objections: number) => request<{ left: string[] }>('PUT', path('databases', id, 'state'), { state, note, objections }).then((r) => r.left),
+  object: (id: string, note: string) => request('PUT', path('databases', id, 'objection'), { note }),
+  dataOf: (id: string) => request<{ tables: string[] }>('GET', path('databases', id, 'data')).then((r) => r.tables),
+  destroyData: (id: string, name: string, tables: string[]) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'data'), { name: name.trim(), tables }).then((r) => r.leftover),
 
   databases: () => request<Database[]>('GET', '/databases'),
   openForm: (db: string, view: string) => request<OpenForm>('GET', path('databases', db, 'forms', view)),

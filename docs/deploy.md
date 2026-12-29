@@ -70,6 +70,8 @@ sudo tabloom restart
 
 每天凌晨 2:30 自動備份，保留 30 天，存在 `/opt/tabloom/backups`。每次備份都會解開來檢查是否完整。
 
+檔案完整不代表還原得回來，所以每週自動做一次還原演練：在旁邊啟動一個沒有網路的 PostgreSQL，把備份還原進去，每一張表都讀過一遍。失敗時管理員在畫面上會看到，日期在「平台總覽」。要馬上做一次，執行 `sudo tabloom drill`，不影響正在用的資料。
+
 **VM 壞掉時，只存在這台 VM 的備份也會一起消失。** 在 `/opt/tabloom/.env` 把 `BACKUP_COPY` 設成 IT 掛載的資料夾，例如 `BACKUP_COPY='/mnt/backup'`，再執行：
 
 ```sh
@@ -84,6 +86,7 @@ sudo tabloom backup
 | --- | --- |
 | 看網站、備份、憑證與磁碟的狀況 | `sudo tabloom status` |
 | 馬上備份 | `sudo tabloom backup` |
+| 確認最近的備份真的能還原 | `sudo tabloom drill` |
 | 馬上更新 | `sudo tabloom update` |
 | 新版本有問題，換回上一版 | `sudo tabloom rollback` |
 | 看上次自動備份與更新的紀錄 | `journalctl -u tabloom-nightly` |
