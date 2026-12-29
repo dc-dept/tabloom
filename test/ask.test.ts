@@ -101,6 +101,10 @@ test('兩個數字一起問：都要回答，而且只算兩個都有填的', as
   // 每個部門有好幾筆，要加起來比，不是最大的那一筆。
   for (const q of ['哪個部門實際支出最多', '實際支出最多的部門']) expect(await over(q), q).toEqual({ groups: [['資訊部', 700]], unsure: [] })
   expect(await over('哪些部門還有預算')).toEqual({ groups: [['總務部', 5]], unsure: [] })
+  for (const q of ['預算用掉最多的部門', '哪個部門用掉最多預算']) expect(await over(q), q).toEqual({ groups: [['資訊部', 700]], unsure: [] })
+  expect(await over('哪些部門的預算還剩超過 3')).toEqual({ groups: [['總務部', 5]], unsure: [] })
+  expect(await over('哪些部門的預算還剩超過 10')).toEqual({ groups: [], unsure: [] })
+  expect(Number((await ask('總務部還有多少預算')).value)).toBe(5)
   expect(await over('哪個部門剩最少預算')).toEqual({ groups: [['資訊部', -100]], unsure: [] })
   expect(Number((await ask('資訊部的預算還剩多少')).value)).toBe(-100)
   for (const q of ['哪個部門還剩最多預算', '哪個部門預算剩最多']) expect(await over(q), q).toEqual({ groups: [['總務部', 5]], unsure: [] })
@@ -194,6 +198,9 @@ test('表格不叫客戶、也沒有記狀態時，一樣看得懂買過與庫�
   expect(await get('買過 K100 也買過 K200 的買家')).toEqual(['買家', '大同,宏達'])
   expect(await get('買過 K100 沒買過 K200 的買家')).toEqual(['買家', '永昌'])
   expect(await get('K100 的庫存扣掉已下單還剩多少')).toEqual(['貨品', 32])
+  // 沒有訂單的也要列，庫存一台都沒少。
+  await add('貨品', { 名稱: 'K300', 庫存: '9' })
+  expect((await ask('每個產品的庫存扣掉已下單還剩多少')).groups?.map((g) => [g.label, Number(g.value)]).sort()).toEqual([['K100', 32], ['K200', -1], ['K300', 9]])
   expect(await get('K100 多重，用公克')).toEqual(['貨品', 1250])
   expect(await get('K100 跟 K200 差幾公克')).toEqual(['貨品', 950])
   for (const name of ['訂單', '貨品', '買家']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`, undefined)

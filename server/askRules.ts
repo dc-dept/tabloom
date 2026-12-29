@@ -1683,9 +1683,21 @@ async function readPair(db: Db, cat: Catalog, tables: Table[], question: string,
     }
     // 「超出預算」「超支」：實際的減掉預算的。
     // 「還剩最多預算」：反過來，預算減掉實際的。
-    const left = /(?:還|還有)?剩(?:下|餘)?(?:的)?(?:最[多少])?(?:的)?預算|預算(?:還|還有)?剩(?:下|餘)?(?:的)?(?=最|多少)|還有(?:剩(?:下|餘)?)?(?:的)?預算/.exec(question)
+    const left = /(?:還|還有)?剩(?:下|餘)?(?:的)?(?:最[多少])?(?:的)?預算|預算(?:還|還有)?剩(?:下|餘)?(?:的)?(?=最|多少)|還有(?:剩(?:下|餘)?)?(?:多少)?(?:的)?預算/.exec(question)
     const over = left ?? /(?:超出|超過|超)(?:了)?(?:原本的?)?預算|超支/.exec(question)
     const plan = numbers.filter((f) => /預算/.test(f.name)), real = numbers.filter((f) => /實際|實支|支出|花費|費用/.test(f.name) && !/預算|預估|預計/.test(f.name))
+    if (plan.length === 1 && real.length === 1) {
+      // 「預算用掉最多的部門」：用掉的是實際支出。
+      const spent = /(?:已經)?(?:用掉|花掉|用了|花了)(最多|最少)(?:的)?預算|預算(?:已經)?(?:用掉|花掉|用了|花了)(?:了)?(?=最|多少)/.exec(question)
+      if (spent) { const found = await readQuestion(db, cat, [table], question.replace(spent[0], `${real[0]!.name}${spent[1] ?? ''}`), clock); return found.unsure.length ? { ...found, unsure: [spent[0]] } : found }
+      // 「哪些部門的預算還剩超過 100」：比的是剩下的，不是預算。
+      const limit = /(?:的)?預算(?:還|還有)?剩(?:下|餘)?(?:的)?\s*(超過|大於|多於|不到|少於|低於|至少)\s*([\d,.]+\s*[萬千]?)\s*(?:元|塊)?/.exec(question)
+      const value = limit && parseNumber(limit[2]!.replace(/[,\s]/g, ''))
+      if (limit && value !== null) {
+        const found = await readPair(db, cat, [table], question.replace(limit[0], '還有預算'), clock)
+        return found?.calc?.by && !found.unsure.length ? { ...found, calc: { ...found.calc, having: { op: /超過|大於|多於/.test(limit[1]!) ? 'gt' : limit[1] === '至少' ? 'gte' : 'lt', value: String(value) } } } : null
+      }
+    }
     if (!over || plan.length !== 1 || real.length !== 1 || /超(?:出|過)?(?:了)?預算\s*\d/.test(question)) continue
     const most = /最[多大少小嚴重兇高]+/.test(question), each = /哪[些幾一]?[個家]?|每[一]?[個家]?|各/.exec(question)
     const rest = question.replace(/[,，、]?\s*(?:超(?:出|過|支)?了?|多了?|是)?多少(?:錢|元)?\s*[?？]?\s*$/, '')
@@ -1808,7 +1820,7 @@ async function readLinked(db: Db, cat: Catalog, tables: Table[], question: strin
     if (one && (one.unsure.length || one.which || one.filters.length !== 1 || one.filters[0]!.field !== table.labelField)) return null
     const facing = { field: source.name, from: link.name, ...(state.length && { where: state }) }
     return {
-      ...(one ?? await read(`${bare}的${table.name}`, tables)), sorts: [], take: null, versus: null, unsure: [], filters: one ? one.filters : [{ ...facing, op: 'isTrue' }],
+      ...(one ?? await read(`${bare}的${table.name}`, tables)), sorts: [], take: null, versus: null, unsure: [], filters: one ? one.filters : times || /有(?:已|訂單|單)/.test(question) ? [{ ...facing, op: 'isTrue' }] : [],
       calc: { op: 'sum', field: stock[0]!.name, against: { ...facing, sum: amount[0]!.name, as: cover ? 'cover' : times ? 'times' : over ? 'over' : 'left' }, ...(!one && { by: { field: table.labelField } }) },
     }
   }
@@ -1946,7 +1958,7 @@ export async function readQuestion(db: Db, cat: Catalog, tables: Table[], questi
   const got = tables.find((x) => x.name === found.table)
   if (asked && got && asked !== got && !found.unsure.length && !got.fields.some((f) => f.linkTable === asked.name)) return { ...found, unsure: [asked.name] }
   // 預算減實際沒有算到時，也不能拿預算本身當答案。
-  if (/剩(?:下|餘)?[^,，。]{0,4}預算|預算(?:還|還有)?剩/.test(question) && found.calc && found.calc.minus === undefined && !found.unsure.length) return { ...found, unsure: ['剩'] }
+  if (/剩(?:下|餘)?[^,，。]{0,4}預算|預算(?:還|還有)?剩|還有多少預算/.test(question) && tables.find((x) => x.name === found.table)?.fields.some((f) => /預算/.test(f.name)) && found.calc?.minus === undefined && !found.unsure.length) return { ...found, unsure: ['剩'] }
   // 「從借出日到預計歸還日來看，哪一筆借最久」：目前不會比兩個日期差幾天。
   // 「預算 100 萬最多可以買幾台」「5 台 A 加 2 台 B 要多少」：目前不會這樣算，不能拿別的數字當答案。
   const budget = /(?:最多|預算[^,，。]{1,8}?)(?:可以|能|夠)?買(?:得起)?幾|[\d一二兩三四五六七八九十]+\s*[台個]\s*[a-z]{2,}-?\d+[^,，。]*?[加和跟]\s*[\d一二兩三四五六七八九十]+\s*[台個]/i.exec(question)

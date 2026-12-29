@@ -19,7 +19,12 @@ export function Shelf({ db, tables }: { db: string; tables: Table[] }) {
   const api = useApi()
   const [items, setItems] = useState<{ pins: ShelfItem[]; recent: ShelfItem[] } | null>(null)
   // 讀不到時不必打擾，照樣可以搜尋。
-  useEffect(() => { api.shelf(recentOf(db)).then(setItems, () => {}) }, [api, db])
+  useEffect(() => {
+    const load = () => { api.shelf(recentOf(db)).then(setItems, () => {}) }
+    // 剛按釘選就打開時，等它存好再列一次，不然會少了那一筆。
+    load(); addEventListener(PINNED, load)
+    return () => removeEventListener(PINNED, load)
+  }, [api, db])
   if (!items) return null
   const recent = items.recent.filter((r) => !items.pins.some((p) => p.table === r.table && p.row.id === r.row.id))
   if (!items.pins.length && !recent.length) return null
