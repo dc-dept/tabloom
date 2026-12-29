@@ -38,6 +38,9 @@ const LOOKED_UP = /規格|對照|名冊|通訊錄|分機|窗口|價目|價格|�
 const DUE = /截止|到期|期限|下次|預計|歸還/
 const pick = (fields: Field[], name: RegExp) => fields.find((f) => name.test(f.name)) ?? fields[0]
 
+/** 別人來說、自己代打的那一類表，最省事的是讓他們自己填。 */
+const ASKED = /報修|申請|報名|回報|通報|意見|問卷|許願|請購|叫修/
+
 /** 這張表已經有的內容還能換到什麼；用過的不再列出來，最有感的排前面。 */
 export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gain[] {
   if (!canArrange(table)) return []
@@ -62,6 +65,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const each = moneyIn(table)
   const owes = !each ? undefined : fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to?.can.alter && !to.fields.some((x) => x.rollup?.table === table.name && x.rollup.link === f.name) ? [{ to: to.name, link: f.name, money: each.name }] : [] })[0]
   return ([
+    can.insert && !has('form') && ASKED.test(table.name) && { text: '做成表單請同事填', why: '變成一頁表單，傳連結給同事，你不用再代打。', action: { type: 'newForm' } },
     paid && { text: `看每一筆的合計${paid.money}`, why: `把「${paid.from}」裡屬於它的「${paid.money}」加起來，之後新增也會自動更新。`, action: { type: 'sum', to: table.name, from: paid.from, link: paid.link } },
     owes && { text: `在「${owes.to}」看每一筆的合計${owes.money}`, why: `按「${owes.link}」把「${owes.money}」加起來，之後新增也會自動更新。`, field: owes.link, action: { type: 'sum', to: owes.to, from: table.name, link: owes.link } },
     rest && { text: `算出還剩多少（${rest.by} − ${rest.price}）`, why: '每一筆自動算好，新增一筆支出就跟著變少；之後可以只看快用完的。', field: rest.by, action: { type: 'amount', amount: rest } },
@@ -73,13 +77,13 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
     spans && !has('timeline') && { text: who ? `看「${who.name}」的時間有沒有撞在一起` : '看每件事從哪天到哪天', why: '從開始到結束畫成橫條，重疊的會標出來，拖曳就能改日期。', field: start.name, action: { type: 'layout', kind: 'timeline', by: start.name } },
     picture && !has('gallery') && { text: '看照片找東西', why: '每一筆變成一張有照片的卡片，叫不出名字也找得到。', field: picture.name, action: { type: 'layout', kind: 'gallery', by: picture.name } },
     spans && can.alter && table.primaryKey && !table.rules.some((r) => r.kind === 'overlap') && { text: /歸還/.test(last!.name) ? '還沒還的不能再借出去' : '同一段時間不能重複登記', why: '登記的時候當場擋下，不用事後協調。', action: { type: 'rules', kind: 'overlap' } },
-    status && !has('kanban') && { text: `把「${status.name}」變成看板`, why: '每一筆是一張卡片，拖過去就改好狀態，開會時直接看。', field: status.name, action: { type: 'layout', kind: 'kanban', by: status.name } },
+    status && !has('kanban') && { text: `排成「${status.name}」看板`, why: '每一筆是一張卡片，拖過去就改好狀態，開會時直接看。', field: status.name, action: { type: 'layout', kind: 'kanban', by: status.name } },
     day && !has('calendar') && { text: last ? `用日曆看「${start.name}」到「${last.name}」` : `用日曆看「${day.name}」`, why: '哪一天有哪些事一眼看完，拖曳就能改日期。', field: (last ? start : day).name, action: { type: 'layout', kind: 'calendar', by: (last ? start : day).name } },
     sort && canGroup(sort.kind) && { text: `看每個「${sort.name}」有幾筆`, why: '不必寫公式，也不必另外做統計表。', field: sort.name, action: { type: 'group', field: sort.name } },
     code && { text: `同一個「${code.name}」不會登記兩次`, why: '重複時當場擋下，不用事後對帳。', field: code.name, action: { type: 'rules', field: code } },
     canKeep(table) && !table.ask && fields.some(canBeAsked) && /名冊|名單|通訊錄|分機|同仁|員工|人員/.test(table.name) && { text: '請每個人確認自己的資料', why: '每個人先看到自己那一筆，按「都對」或說哪裡要改，你不用一個一個問。', action: { type: 'askPeople' } },
     canKeep(table) && !table.check && !LOOKED_UP.test(table.name) && { text: '讓大家看得出內容是最新的', why: '約定多久確認一次，來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」', action: { type: 'check' } },
-    can.insert && !has('form') && { text: '請同事自己填', why: '變成一頁表單，傳連結給同事，你不用再代打。', action: { type: 'newForm' } },
+    can.insert && !has('form') && !ASKED.test(table.name) && { text: '請同事自己填', why: '變成一頁表單，傳連結給同事，你不用再代打。', action: { type: 'newForm' } },
     owner && { text: '讓同事自己查', why: '邀請同事後，大家看的都是最新的這一份，不必再寄檔案、回答同樣的問題。', action: { type: 'invite' } },
   ] satisfies (Gain | false | undefined | null | '')[]).filter((g): g is Exclude<typeof g, false | undefined | null | ''> => !!g)
 }

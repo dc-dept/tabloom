@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canGroup, sortIds, splitMulti, type CellValue, type Field, type Row, type TimelineConfig } from '../../shared/types.ts'
 import { BarCard } from './BarCard.tsx'
 import { PlanMarks, type Marking } from './PlanMarks.tsx'
-import { alsoBusy, between, dayKey, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated } from './Calendar.tsx'
+import { alsoBusy, between, dayKey, dayName, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated } from './Calendar.tsx'
 import { display, optionHue, rowTitle } from './format.ts'
 import { useApi } from './api.ts'
 import { WaitsDialog } from './WaitsDialog.tsx'
@@ -17,6 +17,10 @@ import { track } from './track.ts'
 /** 伺服器一次最多給的筆數。 */
 const MAX = 500
 /** 一次最多畫幾天，再長就只畫今天附近。 */
+/** 依人分列時，一列在這個件數以內，每一件的名稱都寫得出來。 */
+const NAMED = 12
+/** 名稱大約多寬，用來排開橫條。 */
+const textWidth = (text: string) => [...text].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 13 : 7.5), 0)
 const MAX_DAYS = 1500
 const ZOOMS = [['全部', 0], ['週', 34], ['月', 13], ['季', 4.5]] as const
 /** 這幾種欄位分的是類別，同時有好幾件很正常，不必說重疊。 */
@@ -124,7 +128,7 @@ export function Timeline(props: LayoutProps) {
   if (whole && today < first && between(today, first) <= 120) from = plusDays(parseDay(today), -7)
   if (whole && today > last && between(last, today) <= 120) to = plusDays(parseDay(today), 14)
   // 橫條右邊還要寫日期和負責人，最後一件也要放得下。
-  const label = phone ? 104 : 190, beside = lane ? 0 : phone ? 100 : who ? 190 : 120, space = room - label - 4
+  const label = phone ? 104 : 190, beside = lane ? (phone ? 84 : 0) : phone ? 100 : who ? 190 : 120, space = room - label - 4
   if (space > beside * 2) { const least = Math.ceil(beside * between(dayKey(from), last) / (space - beside)); if (whole && between(last, dayKey(to)) < least) to = plusDays(parseDay(last), least) }
   if (!bars.length) to = plusDays(parseDay(today), 45)
   const origin = dayKey(from), days = between(origin, dayKey(to)) + 1
@@ -153,11 +157,14 @@ export function Timeline(props: LayoutProps) {
     const rank = (name: string) => (name === '' ? Infinity : lane.options ? lane.options.indexOf(name) : 0)
     for (const [name, list] of [...byName].toSorted(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b, 'zh-TW', { numeric: true }))) {
       // 時間重疊的往下疊，不會互相蓋住。
-      const ends: string[] = []
+      // 名稱寫在短的橫條旁邊，也算進去，才不會有的有名字、有的沒有；一列太多件時就不算，免得拉得太高。
+      const ends: string[] = [], edge: number[] = [], roomy = list.length <= NAMED
       for (const b of list) {
-        const free = ends.findIndex((e) => e < b.start)
+        const right = x(b.end) + width, short = right - x(b.start) <= 70 || b.mark
+        const free = ends.findIndex((e, i) => e < b.start && (!roomy || edge[i]! < x(b.start)))
         b.level = free < 0 ? ends.length : free
         ends[b.level] = b.end
+        edge[b.level] = right + (short ? 10 + textWidth(rowTitle(table.labelField, b.row)) : 0)
       }
       const clashes = !name || CATEGORY.test(lane.name) ? [] : list.flatMap((a, i) => list.slice(i + 1).flatMap((b): Clash[] => {
         if (a.wrong || b.wrong || b.start > a.end || a.start > b.end) return []
@@ -506,7 +513,7 @@ export function Timeline(props: LayoutProps) {
   // 放得下就每天一格，擠一點只寫每個星期一，再擠只有月份。
   const daily = width >= 21
   const ticks = width < 9 ? [] : Array.from({ length: days }, (_, i) => plusDays(from, i)).flatMap((d, i) => (daily || d.getDay() === 1 ? [{ at: i * width, text: String(d.getDate()), off: daily && [0, 6].includes(d.getDay()) }] : []))
-  const hue = (b: Bar) => cardColor(paintRow(b.row)) ?? (color && b.row.values[color.name] ? optionHue(color, String(b.row.values[color.name])) : undefined)
+  const hue = (b: Bar) => cardColor(paintRow(b.row)) ?? (!color ? undefined : b.row.values[color.name] ? optionHue(color, String(b.row.values[color.name])) : /* 沒填的用灰色，才不會像是某一個選項。 */ '-1')
   // 每一條的位置，畫先後的線要用。
   const grid = useRef<HTMLDivElement>(null)
   /** 正在拖的那一件和它底下的小項，一起移動。 */
@@ -529,6 +536,8 @@ export function Timeline(props: LayoutProps) {
   const lines = !wait ? [] : bars.flatMap((b) => waitsFor(b).flatMap((p) => { const [a, z] = [places.get(p.row.id!), places.get(b.row.id!)]; return a && z && p !== b ? [{ key: `${p.row.id} ${b.row.id}`, d: arrow(a, z), bad: early.some((e) => e.b === b && e.p === p) }] : [] }))
   const pulling = joining && places.get(joining.id)
   const used = color?.options?.filter((o) => bars.some((b) => b.row.values[color.name] === o)) ?? []
+
+  const unset = !!color && used.length > 0 && bars.some((b) => hue(b) === '-1')
 
   const setups = <>
     {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>標出先後、里程碑、大項</button>}
@@ -559,16 +568,16 @@ export function Timeline(props: LayoutProps) {
             </select>
           </label>
           {!phone && setups}
-          {canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>{picked && !phone ? `延後或提前「${rowTitle(table.labelField, picked.row)}」` : '延後或提前幾天'}</button>}
+          {canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>{picked && !phone ? `延後或提前「${rowTitle(table.labelField, picked.row)}」` : '挑幾件延後或提前'}</button>}
         </div>
-        {used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}</div>}
+        {used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}{unset && <span><span className="dot" data-hue="-1" /> 沒填「{color!.name}」</span>}</div>}
         {error && <p className="error" role="alert">{error}</p>}
         {page && page.total > page.rows.length && <p className="notice warn">共 {page.total.toLocaleString()} 筆，只畫出開始日最早的 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>}
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}
         {page && !bars.length && <p className="hint">還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</p>}
         {said && <p className="notice warn" role="status">{said}</p>}
         {canMove && !phone && !props.paper && bars.length > 0 && <p className="hint time-how">{canMove && !phone && (canStretch ? '拖曳橫條改日期，拉兩端改長短；點一下改名稱、負責人與進度。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</p>}
-        {phone && table.can.update && !!onEdit && bars.length > 0 && <p className="hint">{canMove ? '按住橫條左右拖改日期；點一下改其他的' : '點一件就能改日期、負責人與進度'}{wait && !wait.readonly && '，也能選它要等哪幾件做完'}。{!wait && markings.some((m) => m.name === '先後' && !m.blocked) && <button className="link" onClick={() => void markings.find((m) => m.name === '先後')!.turn(true).then(() => setOrdering(true))}>標出先後順序</button>}</p>}
+        {phone && table.can.update && !!onEdit && bars.length > 0 && <p className="hint">{canMove ? '點橫條改日期，按住可以左右拖' : '點一件就能改日期、負責人與進度'}{wait && !wait.readonly && '，也能選它要等哪幾件做完'}。{table.can.insert && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}</p>}
         {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />灰線是原定的日期。和原定計畫比：{compared}。</p>}
         {clashes.length > 0 && (
           <div className="notice warn clashes" role="status">
@@ -590,7 +599,7 @@ export function Timeline(props: LayoutProps) {
             })}>都往後排，接在前面做完之後</button>}
           </div>
         )}
-        {held && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table.labelField, held.row)}</strong><span className="hint">{moving?.start ? `放開就改成 ${newSpan(held, moving.start, moving.end)}（${moving.start > 0 ? '延後' : '提前'} ${Math.abs(moving.start)} 天）` : '左右拖，就能改日期'}</span></div>}
+        {held && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table.labelField, held.row)}</strong><span className="hint">{moving?.start ? `放開就改成 ${newSpan(held, moving.start, moving.end).split(' 到 ').map((d) => dayName(d.replaceAll('/', '-'))).join('到 ')}，${moving.start > 0 ? '延後' : '提前'} ${Math.abs(moving.start)} 天` : '左右拖，就能改日期'}</span></div>}
         {(bars.length > 0 || page && canAdd && !phone) && (
           <div className="time-box" ref={box}>
             <div className="time-grid" ref={grid} data-waits={wait ? (phone ? 'near' : 'far') : undefined} style={{ width: label + days * width, '--label': `${label}px` } as React.CSSProperties}>
@@ -646,7 +655,7 @@ export function Timeline(props: LayoutProps) {
                           </button>
                           {!lane && !b.wrong && !shift.start && !shift.end && <span className="time-name">{slashed(b.mark ? b.end : b.start).slice(5)}{b.end !== b.start && !b.mark && ` 到 ${slashed(b.end).slice(5)}`}{!phone && who && display(who, b.row) && `　${display(who, b.row)}`}{late !== 0 && <b data-late={late > 0}>　{moreLess(late)}</b>}</span>}
                           {(shift.start !== 0 || shift.end !== 0) && <span className="time-name time-moving">{slashed(dayKey(plusDays(parseDay(b.start), shift.start))).slice(5)}{end && ` 到 ${slashed(dayKey(plusDays(parseDay(b.end), shift.end))).slice(5)}`}</span>}
-                          {!shift.start && !shift.end && (b.wrong || !wide && lane && l.bars.every((o) => o === b || o.level !== b.level || o.start < b.start || x(o.start) - right > 90))
+                          {!shift.start && !shift.end && (b.wrong || !wide && lane && (l.bars.length <= NAMED || l.bars.every((o) => o === b || o.level !== b.level || o.start < b.start || x(o.start) - right > 90)))
                             && <span className="time-name" onClick={() => onOpen(b.row)}>{[!wide && lane && title, b.wrong && '⚠ 結束比開始早'].filter(Boolean).join('　')}</span>}
                           {canMove && canStretch && !phone && !b.mark && !b.kids.length && right - left > 28 && <i className="time-grip" data-side="start" onPointerDown={(e) => startDrag(e, b, 'start')} />}
                           {canStretch && !phone && !b.mark && !b.kids.length && <i className="time-grip" data-side="end" data-thin={right - left <= 28 || undefined} onPointerDown={(e) => startDrag(e, b, 'end')} />}
@@ -671,7 +680,7 @@ export function Timeline(props: LayoutProps) {
         )}
         <div className="chart-tools">
           {page && <span className="hint">共 {page.total.toLocaleString()} 筆。</span>}
-          {table.can.insert && <button className="link" onClick={() => onAdd({ [by.name]: onDay(by, today) })}>＋ 新增一筆</button>}
+          {table.can.insert && !(phone && table.can.update && !!onEdit && bars.length > 0) && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
           {phone && setups}
         </div>
       </div>
@@ -695,7 +704,7 @@ export function Timeline(props: LayoutProps) {
         }} />}
       {marking && <PlanMarks list={markings} onClose={() => setMarking(false)} />}
       {ordering && canOrder && <WaitsDialog list={[...bars].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end)).map((b) => ({ id: b.row.id!, name: rowTitle(table.labelField, b.row), when: spanText(b).replace(/\d{4}\//g, ''), waits: waitsFor(b).map((p) => p.row.id!) }))} onClose={() => setOrdering(false)} onSave={saveWaits} />}
-      {card && <BarCard key={card.row?.id ?? 'new'} table={table} fields={quickFor(card.row)} {...card} part={part && { name: part.name, first: bars.filter((b) => b.kids.length && b.row.id !== card.row?.id).map((b) => ({ id: b.row.id!, label: rowTitle(table.labelField, b.row) })) }}
+      {card && <BarCard key={card.row?.id ?? 'new'} table={table} by={by} end={end} fields={quickFor(card.row)} {...card} part={part && { name: part.name, first: bars.filter((b) => b.kids.length && b.row.id !== card.row?.id).map((b) => ({ id: b.row.id!, label: rowTitle(table.labelField, b.row) })) }}
         onShift={card.row && known.get(card.row.id!)?.kids.length && canMove && !end?.readonly ? () => { setTouched(card.row!.id!); setCard(null); setAlone(true); setShifting(true) } : undefined} onSave={saveCard} onClose={closeCard} onOpen={(values) => { closeCard(); if (card.row) onOpen(card.row); else onAdd(values) }} />}
       <Undated {...props} skip={bars.filter((b) => b.kids.length && rowDay(by, b.row) === null).map((b) => b.row.id!)} dragged={null} onDrag={null} onDrop={() => {}} />
     </>

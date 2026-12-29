@@ -15,7 +15,7 @@ export const LAYOUTS: Partial<Record<ViewKind, Layout>> = {
   },
   overview: { label: '報告', hint: '把數字、圖和清單放在同一頁，打開就是最新的，也能印出來或存成 PDF', kinds: [], by: '', free: '', page: true, component: Overview },
   kanban: {
-    label: '看板', hint: '依狀態分成幾欄，拖曳卡片就能改狀態', kinds: ['select'], by: '依哪個單選欄位分欄',
+    label: '看板', hint: '依狀態分成幾欄，把卡片移到別欄就改好狀態', kinds: ['select'], by: '照什麼分欄',
     starter: { name: '狀態', kind: 'select', options: ['待處理', '進行中', '已完成'] }, component: Kanban,
   },
   calendar: {
@@ -23,7 +23,7 @@ export const LAYOUTS: Partial<Record<ViewKind, Layout>> = {
     starter: { name: '日期', kind: 'date' }, paper: 'landscape', component: Calendar,
   },
   timeline: {
-    label: '時間軸', hint: '從開始到結束畫成橫條（甘特圖），看進度、看誰的時間撞在一起', kinds: ['date', 'datetime'], by: '從哪天開始',
+    label: '時間軸', also: '甘特圖', hint: '從開始到結束畫成橫條，看進度、看誰的時間撞在一起', kinds: ['date', 'datetime'], by: '從哪天開始',
     starter: { name: '開始日', kind: 'date' }, paper: 'landscape', component: Timeline,
   },
   gallery: {

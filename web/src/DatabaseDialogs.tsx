@@ -91,7 +91,7 @@ export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}
 const emailsIn = (text: string) => [...new Set((text.match(/[^\s@<>,;、，；"'()（）]+@[^\s@<>,;、，；"'()（）]+/g) ?? []).map((e) => e.toLowerCase()))]
 
 /** 先填好要邀請誰、只給看哪張表。 */
-export interface InviteStart { emails: string[]; only?: string }
+export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access }
 
 export function MembersDialog({ start, database, tables, me, company, onAccounts, onClose }: { start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
@@ -101,7 +101,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
   const [hidden, setHidden] = useState<string[]>(() => (start?.only ? tables.filter((t) => t.name !== start.only && hideable(t)).map((t) => t.name) : []))
   const [done, setDone] = useState(0)
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])
-  const [access, setAccess] = useState<Access>('view')
+  const [access, setAccess] = useState<Access>(start?.access ?? 'view')
   const [ownAccount, setOwnAccount] = useState(false)
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
   const [message, setMessage] = useState('')

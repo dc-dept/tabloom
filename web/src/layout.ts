@@ -49,7 +49,7 @@ export interface LayoutProps {
 interface LayoutQuery { config: ViewConfig; search: string; version: number; /** 圖表另外一定要符合的條件，例如報告只看某個月。 */ within?: Filter[] }
 
 export interface Layout {
-  label: string
+  label: string; /** 大家更常叫的名字。 */ also?: string
   hint: string
   /** 只看數字、不列出每一筆，所以不需要排序與隱藏欄位。 */
   summary?: boolean

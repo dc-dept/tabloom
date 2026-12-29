@@ -162,7 +162,11 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 /* 電腦上放在最下面那一列，不蓋住剛新增的資料；手機那裡有新增按鈕，所以往上放。 */
 /* 手機上放在標題那一行，才不會蓋住剛改好、正要看的那一筆。 */
 @media (max-width: 699px) { .toast { position: fixed; top: 54px; bottom: auto; z-index: 31; } }
+/* 報告往下捲就看得到其他內容，訊息放在下面，不蓋住標題。 */
+@media (max-width: 699px) { body:has(.overview, .chart-page):not(:has(.tile-picker, .edit-rows)) .toast { top: auto; bottom: 14px; } }
 /* 勾選資料時，下面那一排按鈕不能被蓋住。 */
+/* 手機看板與日曆的下面是內容，上面是標題，所以放在最上面那一條。 */
+@media (max-width: 699px) { body:has(.kanban, .calendar, .timeline) .toast { top: 6px; } }
 @media (min-width: 700px) { .status:has(.selected-rows) ~ .toast { bottom: 52px; } }
 .status .news { margin-right: auto; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft, color-mix(in srgb, currentColor 12%, transparent)); font-weight: 600; }
 .toast .link { color: light-dark(#7fe0d5, #0f766e); font-weight: 600; }
@@ -359,7 +363,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-clash { position: absolute; top: 2px; bottom: 2px; z-index: 2; border: 2px solid light-dark(#d03b3b, #eb6263); border-radius: 5px; background: light-dark(#d03b3b1f, #eb626333); pointer-events: none; }
 .clashes { display: grid; gap: 3px; } .clashes ul { margin: 0; padding: 0; list-style: none; } .clashes .link { text-align: left; white-space: normal; }
 .time-name { z-index: 2; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg); position: absolute; top: 0; left: calc(100% + 6px); line-height: 26px; font-size: 13px; white-space: nowrap; }
-.time-moving { z-index: 4; padding: 0 8px; border-radius: 6px; background: var(--text); color: var(--bg); }
+.time-moving { z-index: 4; text-shadow: none; padding: 0 8px; border-radius: 6px; background: var(--text); color: var(--bg); }
 .time-grip { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; } .time-grip[data-side=start] { left: -4px; } .time-grip[data-side=end] { right: -4px; } /* 只有一兩天的橫條很窄，拉的地方移到外面，中間才按得到。 */ .time-grip[data-side=end][data-thin] { right: -7px; width: 7px; }
 .time-bar:hover .time-grip[data-side=end] { border-right: 3px solid var(--c, var(--accent)); border-radius: 0 6px 6px 0; }
 .content:has(> .timeline) { min-height: 0; }
@@ -377,7 +381,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-waits marker path { fill: var(--muted); stroke: none; } .time-waits marker[data-bad] path { fill: light-dark(#d03b3b, #eb6263); } .time-waits .joining { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; }
 .time-join { position: absolute; top: 50%; right: -21px; z-index: 5; width: 14px; height: 14px; margin-top: -7px; border: 2px solid var(--accent); border-radius: 50%; background: var(--bg); cursor: crosshair; } .time-bar:hover .time-join { background: var(--accent); }
 .bar-card { position: fixed; z-index: 26; display: grid; gap: 8px; width: 310px; max-height: calc(100dvh - 20px); padding: 12px 14px; overflow: visible; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); }
-.bar-card:has(.choices .finish) .actions { visibility: hidden; }
+.bar-span { margin: 0; font-size: 13px; letter-spacing: -.01em; } .bar-card:has(.choices .finish) .actions { visibility: hidden; }
 .waits { display: grid; gap: 0; } .waits li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 200px); align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); } .waits li > span { overflow-wrap: anywhere; } .waits .hint { display: block; } dialog form .waits li label { display: flex; flex-direction: row; margin: 0; align-items: center; gap: 6px; white-space: nowrap; } .waits select { flex: 1; min-width: 0; width: 100%; }
 .bar-card header { display: flex; align-items: center; justify-content: space-between; } .bar-line { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 8px; } .bar-line label { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .bar-card .actions { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
@@ -412,7 +416,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .shift-result { min-height: 11em; } .shift-result > * { margin-top: 0; }
 .tile-number strong[data-warn] { color: light-dark(#b52a2a, #f08a8a); }
 .tile-menu > .icon { color: var(--text); font-weight: 700; } .tile-menu { position: absolute; top: 7px; right: 7px; z-index: 2; }
-.tile-menu .popover { right: 0; left: auto; }
+.tile-menu .popover { right: 0; left: auto; scroll-margin-bottom: 16px; }
 .report-head { display: none; }
 .report-note { width: 100%; max-width: 1000px; min-height: 0; field-sizing: content; padding: 8px 12px; border-color: transparent; background: var(--panel); resize: none; }
 .report-note:hover, .report-note:focus { border-color: var(--line); background: var(--bg); }
@@ -449,15 +453,30 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 }
 .tile-empty { max-width: 420px; padding: 34px; border-style: dashed; color: var(--accent); }
 .tile-picker { flex: none; display: grid; align-content: start; gap: 8px; width: 340px; padding: 14px 16px 24px; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
-.tile-picker header { display: flex; align-items: center; justify-content: space-between; } .tile-picker h2 { margin: 0; font-size: 16px; } .tile-picker > strong { margin-top: 8px; } .tile-picker > .link { justify-self: start; }
+.tile-picker header { position: sticky; top: -14px; z-index: 1; margin: -14px -16px 0; padding: 12px 16px 8px; background: var(--panel); display: flex; align-items: center; justify-content: space-between; } .tile-picker h2 { margin: 0; font-size: 16px; } .tile-picker > strong { margin-top: 8px; } .tile-picker > .link { justify-self: start; }
 .tile[data-new=true] { box-shadow: 0 0 0 3px var(--accent); }
 .tile-picker .toggle .hint { margin-left: 6px; }
 @media (hover: none), (max-width: 700px) { .mouse-only { display: none; } }
+@media (hover: hover) and (min-width: 701px) { .finger-only { display: none; } }
+.between { display: inline-flex; align-items: center; gap: 6px 10px; } .between .date-input > input:first-child { width: 150px; }
+/* 手機上設定要省高度，圖才看得到。 */
+@media (max-width: 699px) {
+  /* 調整時先收起搜尋與篩選，邊改邊看得到圖。 */
+  body:has(.chart-tools[data-tuning]) .toolbar { display: none; }
+  .chart-tools[data-folded] > :not(.shapes, .shapes + button) { display: none; }
+  .chart-page .between { order: 1; width: 100%; } .chart-page .between label { flex: 1; min-width: 0; } .chart-page .between .date-input > input:first-child { width: 100%; }
+  .draft:has(button + button) > span { display: none; }
+}
+.toggle-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .toggle-line .link { flex: none; }
+@media (max-width: 699px) { .tile-menu > .icon { min-width: 44px; min-height: 40px; font-size: 20px; } .tile-menu { top: 2px; right: 2px; } body:has(.tile-menu .popover) .toast { display: none; } }
+.tile { scroll-margin-top: 12px; }
+.no-value { font-size: 16px; font-weight: 600; color: var(--muted); }
 .tile-lists { display: grid; gap: 7px; }
 .tile-new { display: flex; flex-wrap: wrap; gap: 6px; } .tile-new select { flex: 1 1 120px; width: auto; min-width: 0; }
 @media (max-width: 700px) {
   .tiles { grid-template-columns: minmax(0, 1fr); } .tile-number { flex: 1 1 140px; min-width: 0; } .tile-number:has(b[data-long]) { flex-basis: 100%; }
   .gallery ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tile-picker .toggle { min-height: 34px; } .tile-picker .toggle input { width: 20px; height: 20px; } body:has(.tile-picker) .toast { display: none; }
   .tile-picker { position: fixed; inset: auto 0 0; z-index: 30; width: auto; max-height: 55dvh; border: 0; border-top: 1px solid var(--line); box-shadow: var(--shadow); } .content:has(.tile-picker) .overview { padding-bottom: 58dvh; }
   /* 手機上先看圖，怎麼排在電腦上調整。 */
   .timeline .chart-tools label { display: none; }
@@ -514,7 +533,8 @@ html, body { overscroll-behavior-x: none; }
 /* 有一天超過兩筆時，每筆只用一行，整個月才看得完；其餘的內容停在上面或點開就有。 */
 .days[data-dense] .entry { flex-direction: row; align-items: baseline; gap: 6px; padding-block: 2px; }
 .days[data-dense] .entry strong { flex: none; max-width: 100%; }
-.move-to { width: 100%; margin-top: 4px; }
+/* 接在卡片下緣，看得出是移哪一張。 */
+.kanban li:has(.move-to) .card { border-bottom: 0; border-radius: 10px 10px 0 0; } .move-to { display: block; width: 100%; min-height: 34px; padding-block: 3px; border-top-style: dashed; border-radius: 0 0 10px 10px; color: var(--muted); }
 /* 在圖與報告上改資料：可以改的地方有虛線，平常看的時候沒有。 */
 .edit-cell { display: block; width: 100%; min-height: 26px; padding: 2px 6px; border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 5px; background: none; color: inherit; font: inherit; text-align: inherit; overflow: hidden; text-overflow: ellipsis; cursor: text; }
 .edit-cell:hover { border-style: solid; background: var(--accent-soft); }
@@ -548,11 +568,14 @@ html, body { overscroll-behavior-x: none; }
 .chart [data-pull] [data-can] { cursor: ns-resize; } .chart [data-pull] [data-can] .fill { stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 2; } .chart text.pulled { font-weight: 700; font-size: 15px; }
 /* 手機上一次看得到整個星期，不必左右捲。 */
 @media (max-width: 760px) {
-  .calendar { flex-direction: column; } .month { flex: none; min-width: 0; padding: 10px 8px; }
+  .calendar { flex-direction: column; } .month { flex: none; min-width: 0; padding: 0 8px 10px; }
+  .month > header { padding: 8px 0 4px; } .month-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; } .month-tools select { width: auto; }
+  /* 往下捲時還看得到是哪個月、星期幾，也能直接換月。 */
+  .month[data-one] > :is(header, .weekdays) { position: sticky; top: 0; z-index: 3; background: var(--bg); } .month[data-one] > header { height: 46px; flex-wrap: nowrap; } .month[data-one] > .weekdays { top: 46px; padding-bottom: 4px; }
   .days { grid-auto-rows: minmax(64px, auto); } .days > li { padding: 2px; } .day .icon { display: none; } .weekdays span { padding-left: 0; text-align: center; }
   .span { margin: 0 -3px; padding: 0 4px; height: 20px; font-size: 11px; } .span-gap { height: 20px; } .days .entry { padding: 2px 3px; font-size: 11px; border-radius: 5px; } .days .entry strong, .days[data-dense] .entry strong { white-space: normal; word-break: break-all; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } .days .entry .ellipsis:not(strong) { display: none; } .days .link { padding: 0 2px; font-size: 11px; }
   .calendar > .undated { width: auto; overflow: visible; }
-  .kanban { align-items: stretch; } .kanban section { max-height: none; height: max-content; } .kanban ul { overflow: visible; }
+  .kanban { align-items: stretch; } .kanban section { width: 78vw; max-height: none; height: max-content; } .kanban ul { overflow: visible; }
   .overview .chart-tools label { flex-wrap: wrap; white-space: normal; }
   .tile-number > button { padding-right: 34px; } .tile-number strong { padding-right: 0; margin-right: -22px; font-size: 20px; overflow-wrap: anywhere; } .tile-number :is(.hint, .before) { overflow-wrap: anywhere; white-space: normal; }
 }
@@ -567,9 +590,11 @@ html, body { overscroll-behavior-x: none; }
 .form-intro { white-space: pre-wrap; overflow-wrap: anywhere; }
 .form-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .questions, .questions ul { width: 100%; }
-.questions ul { max-height: 34dvh; overflow: auto; }
+.questions ul { max-height: 34dvh; overflow: auto; } @media (max-width: 699px) { .questions ul { max-height: none; } }
 .questions li { display: flex; justify-content: space-between; gap: 14px; padding: 6px 2px; border-bottom: 1px solid var(--line); }
 .layouts button { display: grid; align-content: start; text-align: left; white-space: normal; }
+/* 手機上每一種只寫一行說明，才一眼看得完有哪些。 */
+@media (max-width: 699px) { .popover.layouts { max-height: 76dvh; gap: 5px; } .layouts button { padding-block: 5px; } .layouts button .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 @media (min-width: 700px) { .popover.layouts { grid-template-columns: 1fr 1fr; width: 560px; max-width: none; } .layouts > .hint { grid-column: 1 / -1; } }
 .layout-by { width: auto !important; }
 
