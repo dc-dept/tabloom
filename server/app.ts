@@ -77,7 +77,7 @@ const maybe = <T extends { type: string }>(schema: T) => ({ ...schema, nullable:
 const askPlan = object({
   match, filters: askFilters, sorts: list(object({ field: name, desc: { type: 'boolean' }, to: name, times: name }, ['field', 'desc'])), take: maybe({ type: 'integer', minimum: 1, maximum: 500 }),
   calc: maybe(object({
-    op: { type: 'string', enum: ['count', 'distinct', 'spread', 'sum', 'avg', 'min', 'max'] }, field: name, to: name, per: name, copies: { type: 'number', minimum: 0.01, maximum: 1000000 }, days: { type: 'string', enum: ['since', 'until'] }, times: object({ field: name, link: name }, ['field']), share: askFilters, minus: name,
+    op: { type: 'string', enum: ['count', 'distinct', 'spread', 'sum', 'avg', 'min', 'max'] }, field: name, to: name, per: name, copies: { type: 'number', minimum: 0.01, maximum: 1000000 }, days: { type: 'string', enum: ['since', 'until'] }, times: object({ field: name, link: name }, ['field']), share: askFilters, minus: name, also: name, unit: name, against: object({ field: name, from: name, sum: name, where: list(object({ field: name, op: name, value: str, link: name }, ['field', 'op'])), as: { type: 'string', enum: ['left', 'over', 'times', 'cover'] } }, ['field', 'from', 'sum', 'as']),
     by: object({ field: name, link: name, every: { type: 'string', enum: [...every.enum, 'quarter'] } }, ['field']), top: object({ desc: { type: 'boolean' }, n: { type: 'integer', minimum: 1, maximum: 500 } }, ['desc', 'n']),
     having: object({ op: { type: 'string', enum: ['is', 'gt', 'gte', 'lt', 'lte'] }, value: { type: 'string', pattern: '^-?\\d{1,15}(\\.\\d{1,6})?$' } }, ['op', 'value']),
   }, ['op'])),
@@ -197,7 +197,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 回覆之前就記下來，改完馬上問的人才會知道。
   app.addHook('onSend', async (req, reply) => {
     const { db, table } = (req.params ?? {}) as Partial<TableParams>
-    if (db && table && reply.statusCode === 200 && /\/(rows|changes|paste|import|merge)$/.test(req.routeOptions.url ?? '')) fresh.touch(db, table)
+    if (db && table && reply.statusCode === 200 && /\/(rows|changes|paste|import|merge)$/.test(req.routeOptions.url ?? '')) fresh.touch(db)
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>

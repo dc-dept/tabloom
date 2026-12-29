@@ -6,7 +6,7 @@ import { judge } from '../ux/ask/score.ts'
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 
 /** 刻意出得比平常難的幾批：一樣不能自信地答錯，答對的比例另外算。 */
-const HARD = ['round25', 'round31'], HARDER = ['round32']
+const HARD = ['round25', 'round31'], HARDER = ['round32', 'round34']
 
 /** 題目本身有兩種說得通的答案。 */
 const EITHER = ['哪些東部客戶有訂單？']

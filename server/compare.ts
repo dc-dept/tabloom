@@ -3,14 +3,14 @@ import { isBorrowed, type CellValue, type CompareResult, type CompareRow, type F
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { convert, findNewNames, isText, KEY_NAME, sameKey } from './import.ts'
+import { convert, findNamed, findNewNames, isText, KEY_NAME, sameKey, SIMILAR_LIMIT } from './import.ts'
 import { getRows, textExpr } from './rows.ts'
 import type pg from 'pg'
 
 /** 猜測適合哪張表時，每張表看最新的幾筆就夠。 */
 const SAMPLE = 5000
-/** 找很像的名稱要讀出整欄，太大的表只找完全相同的。 */
-const SIMILAR_LIMIT = 20_000
+/** 看內容的樣子，幾十筆就夠。 */
+const LOOK = 40
 const MATCHES = 5
 
 const fold = (s: string) => s.trim().toLowerCase()
@@ -40,12 +40,22 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
   const columns = Array.from({ length: width }, (_, i) => body.map((r) => r[i]!))
   const folded = columns.map((c) => c.filter(Boolean).map(fold))
 
+  /** 每個欄位現在的內容長什麼樣子，用來分辨手機、編號和名字。 */
+  const samples = new Map<string, Map<string, string[]>>()
+  for (const table of cat.tables.filter((t) => t.primaryKey)) {
+    const fields = table.fields.filter((f) => !isBorrowed(f) && !['longtext', 'other', 'multi', 'links'].includes(f.kind))
+    if (!fields.length) continue
+    const { rows: some } = await db.query<Record<string, string | null>>(
+      `select ${fields.map((f, n) => `left(${textExpr(cat, table, f)}, 60) as "${n}"`).join(', ')} from (select * from ${cat.ref(table)} order by ${quote(table.primaryKey!)} desc limit ${LOOK}) r`)
+    samples.set(table.name, new Map(fields.map((f, n) => [f.name, some.flatMap((r) => r[n] ?? [])])))
+  }
+
   const tables = cat.tables.filter((t) => t.primaryKey).map((table) => {
     const seen = (i: number, field: string) => {
       const set = found.get(table.name)?.get(field)
       return set?.size && folded[i]!.length ? folded[i]!.filter((v) => set.has(v)).length / folded[i]!.length : 0
     }
-    const map = matchFields(head, columns, { table, seen })
+    const map = matchFields(head, columns, { table, seen, samples: (field) => samples.get(table.name)?.get(field) ?? [] })
     const label = map.indexOf(table.labelField)
     const n = table.labelField && label >= 0 ? folded[label]!.filter((v) => found.get(table.name)?.get(table.labelField!)?.has(v)).length : 0
     // 同一個客戶出現好幾次，貼的就是往來紀錄，不是客戶名單。
@@ -140,6 +150,16 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
         const like = similar(String(raw[at[0]!]![i])).slice(0, MATCHES)
         if (like.length) { ids.set(i, like); rows[i]!.exact = false }
       }
+    }
+  }
+
+  // 用 Email 或編號對不到，表裡卻有同名的，也要問；直接新增會變成兩個王小明。
+  const label = req.fields.indexOf(table.labelField ?? '')
+  if (label >= 0 && !at.includes(label)) {
+    const left = rows.flatMap((r, i) => (!ids.has(i) && r.repeats === null ? [{ at: i, text: raw[label]![i] ?? '' }] : []))
+    for (const { at: i, ids: list } of await findNamed(tx, cat, table, left, [...ids.values()].flat(), MATCHES)) {
+      ids.set(i, list)
+      Object.assign(rows[i]!, { exact: false, named: true })
     }
   }
 

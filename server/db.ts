@@ -40,6 +40,8 @@ export async function transaction<T>(pool: pg.Pool, run: (tx: pg.PoolClient) => 
     await tx.query('begin')
     const result = await run(tx)
     await tx.query('commit')
+    // 讓 PostgreSQL 馬上更新改了幾筆，同事的畫面才知道要更新（fresh.ts）。已經存好了，這一步沒做成也不影響。
+    await tx.query('select pg_stat_force_next_flush()').catch((e: Error) => { if (!('severity' in e)) broken = e })
     return result
   } catch (e) {
     // 對方沒有回應時，還原也不會有回應；關掉連線，資料庫會自己還原。

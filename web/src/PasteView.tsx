@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { columnOf, useSamples } from './samples.ts'
 import { fieldNames, guessKind, kindsForNew, normalizeCell } from '../../shared/csv.ts'
-import { GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
+import { fillIn, GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
 import { canMatch, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { useApi } from './api.ts'
@@ -250,10 +251,12 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const fields = table.fields.filter((f) => map.includes(f.name))
   const columns = fields.map((f) => map.indexOf(f.name))
   const names = fields.map((f) => f.name).join('\n')
-  const picked = useMemo(() => cells.map((r) => columns.map((c) => r[c]!)), [cells, map])
+  const samples = useSamples(table)
+  const { rows: picked, notes: dated } = useMemo(() => fillIn(cells.map((r) => columns.map((c) => r[c]!)), fields.map((f) => ({ name: f.name, kind: f.kind, old: columnOf(samples, f.name) }))), [cells, map, samples])
   useEffect(() => {
     setFailed('')
     if (!names) return setFound(null)
+    if (!samples) return
     const abort = new AbortController()
     api.compare(table.name, names.split('\n'), picked, key, abort.signal).then(setFound, (e: Error) => { if (!abort.signal.aborted) setFailed(e.message) })
     return () => abort.abort()
@@ -265,7 +268,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   // 剛改了欄位對應、還沒比對完時，先不畫舊的結果。
   const ready = found && found.rows.length === picked.length && found.rows.every((r) => r.values.length === fields.length) ? found : null
   const takes = (i: number, c: number) => accepts(c) || (addNames && ready!.rows[i]!.fresh.includes(c))
-  const asGiven: Plan[] = ready ? ready.rows.map((r, i) => planRow(r, fields, ready.key, choices[i], (c) => takes(i, c))) : []
+  const asGiven: Plan[] = ready ? ready.rows.map((r, i) => planRow(r, fields, ready.key, choices[i], (c) => takes(i, c), table.labelField)) : []
   /** 兩邊不一樣時留原本的那幾欄；原本空白的照樣補上。 */
   const [held, setHeld] = useState<ReadonlySet<string>>(new Set())
   const covers = (p: Plan, c: number) => { const was = p.target?.values[fields[c]!.name]; return p.state === 'update' && was !== null && was !== undefined && was !== '' && was !== false }
@@ -347,6 +350,13 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const titleOf = (i: number) => data.head?.[i] ?? `第 ${i + 1} 欄`
   const unused = map.flatMap((m, i) => (m === null && cells.some((r) => r[i]) ? [i] : []))
   const addable = data.head && table.can.alter ? unused.filter((i) => titleOf(i) && !table.fields.some((f) => f.name === titleOf(i).trim())) : []
+  /** 還沒有對到的欄位。 */
+  const free = table.fields.filter((f) => !f.readonly && !map.includes(f.name))
+  const place = (i: number, next: string | null) => {
+    setMap(map.map((x, j) => (j === i ? next : x === next ? null : x)))
+    setKey(undefined)
+    setChoices({})
+  }
   const [made, setMade] = useState<string[]>([])
   const adding = useAction(async () => {
     const next = [...map]
@@ -358,6 +368,9 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const rules = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length > 1 && r.fields.every((n) => map.includes(n)) ? [r.fields] : []))
   const keys = [...rules, ...fields.filter((f) => canMatch(f) && f.kind !== 'longtext').map((f) => [f.name])]
   const asking = count('ask')
+  /** 只有一個可能的，可以一次回答。 */
+  const alike = plans.flatMap((p, i) => (p.state === 'ask' && ready!.rows[i]!.matches.length === 1 ? [i] : []))
+  const answer = (to: (i: number) => Choice) => setChoices({ ...choices, ...Object.fromEntries(alike.map((i) => [i, to(i)])) })
   const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`, drop && gone.length > 0 && `刪除 ${gone.length.toLocaleString()} 筆`].filter(Boolean).join('、')
   const touching = (c: number) => plans.filter((p) => p.state === 'update' && p.changes.includes(c))
   const edited = fields.flatMap((f, c) => { const rows = touching(c); return rows.length ? [`「${f.name}」${rows.length.toLocaleString()} 筆${rows.length <= 5 ? `：${rows.map((p) => rowTitle(table.labelField, p.target!)).join('、')}` : ''}`] : [] })
@@ -394,11 +407,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
           <div className="pairs">
             {map.map((m, i) => (
               <label key={i} data-off={m === null}>{titleOf(i)} →
-                <select value={m ?? ''} onChange={(e) => {
-                  const next = e.target.value || null
-                  setMap(map.map((x, j) => (j === i ? next : x === next ? null : x)))
-                  setKey(undefined); setChoices({})
-                }}>
+                <select value={m ?? ''} onChange={(e) => place(i, e.target.value || null)}>
                   <option value="">不放進來</option>
                   {table.fields.filter((f) => !f.readonly).map((f) => <option key={f.name}>{f.name}</option>)}
                 </select>
@@ -414,10 +423,13 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
             )}
           </div>
         </details>
-        <ReadNotes {...about} />
+        <ReadNotes {...about} notes={[...about.notes, ...dated]} />
         {unused.length > 0 && (
-          <div className="notice warn unplaced" role="status">
-            <span><strong>{unused.map((i) => `「${titleOf(i)}」`).join('、')}不會寫入</strong>，這張表沒有對應的欄位。</span>
+          <div className="notice warn unmatched" role="status">
+            <span><strong>{unused.map((i) => `「${titleOf(i)}」`).join('、')}不會寫入</strong>，{free.length ? '看不出是這張表的哪一欄。要放進來的話，選一欄' + (addable.length ? '；都不是的話，用下面的按鈕新增欄位。' : '。') : '這張表沒有對應的欄位。'}</span>
+            {free.length > 0 && unused.map((i) => (
+              <label key={i}>{titleOf(i)} → <select value="" onChange={(e) => place(i, e.target.value || null)}><option value="">不放進來</option>{free.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
+            ))}
           </div>
         )}
         {made.length > 0 && <p className="hint" role="status">已經在「{table.name}」新增{made.map((n) => `「${n}」`).join('、')}欄位，現在取消也會留著。</p>}
@@ -447,13 +459,21 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         )}
         {(edited.length > 0 || over.length > 0) && <p className="hint">{over.length ? '其他原本填好的內容都不會動。' : '原本填好的內容都不會被換掉。'}{filling.length > 0 && `補上原本空白的：${filling.join('、')}。`}</p>}
         {ready && plans.length > 10 && same > 0 && same < plans.length && <label className="toggle"><input type="checkbox" checked={moving} onChange={(e) => setMoving(e.target.checked)} />只看有變動的（{(plans.length - same).toLocaleString()} 筆）</label>}
+        {alike.length > 1 && (
+          <div className="notice warn inline" role="group" aria-label="一次決定">
+            <span>有 <strong>{alike.length.toLocaleString()} 筆</strong>不確定是不是表裡原本的那一筆。可以在下面一筆一筆看，或一次決定：</span>
+            <button onClick={() => answer((i) => ({ update: ready!.rows[i]!.matches[0]!.id! }))}>都是同一筆，更新</button>
+            <button onClick={() => answer(() => 'add')}>都不同，另外新增</button>
+            <button onClick={() => answer(() => 'skip')}>都先不寫入</button>
+          </div>
+        )}
         {ready && (
           <div className="paste-table">
             <table>
               <thead><tr><th>會怎麼處理</th>{fields.map((f) => <th key={f.name}>{f.name}</th>)}</tr></thead>
               <tbody>
                 {shown.map((i) => (
-                  <PasteRow key={i} table={table} fields={fields} cells={picked[i]!} found={ready.rows[i]!} plan={plans[i]!} chosen={choices[i] !== undefined} accepts={(c) => takes(i, c)}
+                  <PasteRow key={i} table={table} fields={fields} keyed={ready.key} cells={picked[i]!} found={ready.rows[i]!} plan={plans[i]!} chosen={choices[i] !== undefined} accepts={(c) => takes(i, c)}
                     onChoose={(c) => choose(i, c)} onCell={(c, v) => setCell(i, columns[c]!, v)} />
                 ))}
               </tbody>
@@ -477,8 +497,8 @@ function Tallying({ modes, onClose, ...tally }: Parameters<typeof useTally>[0] &
   return <><div className="paste-scroll">{modes}{body}</div><Foot onClose={onClose} message={message}>{button}</Foot></>
 }
 
-function PasteRow({ table, fields, cells, found, plan, chosen, accepts, onChoose, onCell }: {
-  table: Table; fields: Field[]; cells: string[]; found: CompareResult['rows'][number]; plan: Plan; chosen: boolean
+function PasteRow({ table, fields, keyed, cells, found, plan, chosen, accepts, onChoose, onCell }: {
+  table: Table; fields: Field[]; /** 用來判斷同一筆的欄位。 */ keyed: string[]; cells: string[]; found: CompareResult['rows'][number]; plan: Plan; chosen: boolean
   accepts: (column: number) => boolean; onChoose: (c: Choice | undefined) => void; onCell: (column: number, value: string) => void
 }) {
   const { state, target } = plan
@@ -512,9 +532,9 @@ function PasteRow({ table, fields, cells, found, plan, chosen, accepts, onChoose
         })}
       </tr>
       {state === 'ask' && (
-        <tr className="ask"><td colSpan={fields.length + 1}>
+        <tr className="asking"><td colSpan={fields.length + 1}>
           <div>
-            <span>{found.exact ? `表裡有 ${found.matches.length} 筆都符合，要更新哪一筆？` : found.matches.length > 1 ? '表裡有很像的，是其中一筆嗎？' : <>表裡有很像的「{rowTitle(table.labelField, found.matches[0]!)}」{about(found.matches[0]!) && `（${about(found.matches[0]!)}）`}，是同一筆嗎？</>}</span>
+            <span>{plan.unlike ? <>表裡有{keyed.map((k) => `「${k}」`).join('、')}一樣的「{rowTitle(table.labelField, found.matches[0]!)}」，可是{plan.unlike.map((n) => { const f = fields.find((x) => x.name === n)!; return `「${n}」${table.labelField === n ? '完全不同' : `原本是 ${show(f, found.matches[0]!)}`}` }).join('、')}，是同一筆嗎？</> : found.exact ? `表裡有 ${found.matches.length} 筆都符合，要更新哪一筆？` : found.matches.length > 1 ? '表裡有很像的，是其中一筆嗎？' : <>表裡有很像的「{rowTitle(table.labelField, found.matches[0]!)}」{about(found.matches[0]!) && `（${about(found.matches[0]!)}）`}，是同一筆嗎？</>}</span>
             {found.matches.map((m) => (
               <button key={m.id} onClick={() => onChoose({ update: m.id! })}>{found.matches.length > 1 ? `更新「${rowTitle(table.labelField, m)}」${about(m) && `（${about(m)}）`}` : '同一筆，更新它'}</button>
             ))}

@@ -503,6 +503,12 @@ export interface AskCalc {
   share?: AskFilter[]
   /** 每一筆算完再減掉這個欄位，例如「售價 × 數量 − 金額」。 */
   minus?: string
+  /** 同時算另一個欄位，並排著比；只算兩個都有填的，例如「預算和實際支出各多少」。 */
+  also?: string
+  /** 和連過來的資料的合計比，例如「庫存 − 已下單的數量」。left 是扣掉後剩多少，over 是反過來多出多少，times 是合計為這個欄位的幾倍，cover 是這個欄位為合計的幾倍。 */
+  against?: { field: string; from: string; sum: string; where?: (Filter & { link?: string })[]; as: 'left' | 'over' | 'times' | 'cover' }
+  /** 答案換成這個單位，例如欄位是「重量（公斤）」、要看公克。 */
+  unit?: string
   /** 每一種各多少。 */
   by?: { field: string; link?: string; every?: Every | 'quarter' }
   /** 只要最多或最少的幾組。 */
@@ -542,7 +548,11 @@ export interface Answer extends AskPlan {
   total: number
   /** calc 的結果；分組或比較時是 null。 */
   value: string | null
-  groups: { label: string | null; value: string | null; count: number }[] | null
+  groups: { label: string | null; value: string | null; count: number; also?: string | null }[] | null
+  /** calc.also 的結果；分組時在 groups 裡。 */
+  also?: string | null
+  /** calc 有 also 或 minus 時，少填其中一個而沒有算進去的筆數。 */
+  skipped?: number
   /** diff 是兩邊相差多少；一樣時沒有 winner。 */
   sides: { items: { label: string; value: string | null; count: number }[]; diff: string | null; winner: string | null } | null
   /** 一筆都沒有時，拿掉第幾個條件就會有幾筆。 */
@@ -641,6 +651,8 @@ export interface CompareRow {
   fresh: number[]
   /** exact 時 matches 是同一筆，否則是很像的。 */
   exact: boolean
+  /** 判斷的欄位對不到，是用名稱找到的。 */
+  named?: true
   matches: Row[]
   /** 和貼上的前面第幾筆是同一筆。 */
   repeats: number | null
@@ -735,6 +747,10 @@ export interface ImportResult {
     /** 只有檢查時有：哪幾筆不一樣（row 是原本的內容）、哪幾列是新的；at 是檔案裡的第幾列，從 0 開始。 */
     changes?: { at: number; row: Row; fields: string[] }[]
     fresh?: number[]
+    /** 只有檢查時有：判斷的欄位一樣，這幾欄卻不像同一筆。畫面上先不更新，由人決定。 */
+    doubts?: { at: number; fields: string[] }[]
+    /** 只有檢查時有：要新增的裡面，表裡已經有很像的。 */
+    alike?: { at: number; name: string }[]
   }
   /** 筆數太多時不能一次復原，就沒有這個欄位。 */
   undo?: Change | null

@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, kindsForNew } from '../../shared/csv.ts'
+import { fillIn, matchFields } from '../../shared/match.ts'
 import { explainColumn, tidy, tidyValues, type TidyOptions } from '../../shared/tidy.ts'
 import { canMatch, type EditableKind, type ImportResult, type Member, type Table } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
 import { useApi } from './api.ts'
+import { columnOf, useSamples } from './samples.ts'
 import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
@@ -26,9 +28,9 @@ async function openFile(file: File): Promise<Source> {
 }
 
 /** 整理成一份清單，連同畫面上要說明的事。 */
-function readSheet(data: SheetData, options: TidyOptions) {
+function readSheet(data: SheetData, options: TidyOptions, file: string) {
   const found = tidy(data, options)
-  const { rows, notes } = tidyValues(found)
+  const { rows, notes } = tidyValues(found, { keep: options.keep, about: [file, ...(found.head ? data.rows.slice(0, found.head).flat() : [])].filter(Boolean) })
   return { ...found, rows, notes: [...found.notes, ...notes] }
 }
 
@@ -45,7 +47,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const [sheet, setSheet] = useState<{ index: number; data: SheetData } | null>(null)
   // 使用者改過的判斷：哪一列是欄位名稱、哪些整理不要做。
   const [options, setOptions] = useState<TidyOptions>({})
-  const file = useMemo(() => sheet && readSheet(sheet.data, options), [sheet, options])
+  const file = useMemo(() => sheet && readSheet(sheet.data, options, source?.name ?? ''), [sheet, options, source])
   const [name, setName] = useState('')
   const [hiddenFrom, setHiddenFrom] = useState<Member[]>([])
   // 每一欄的去處：新表格是欄位類型，既有表格是欄位名稱；空字串表示不匯入。
@@ -63,14 +65,22 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const alike = table || twin || !file || file.header.length < 2 ? undefined
     : tables.find((t) => t.can.insert && file.header.every((h) => writableIn(t).some((f) => f.name === h.trim())))
 
+  const samples = useSamples(table)
+  /** 自己改過去處以後，不再重新對應。 */
+  const [moved, setMoved] = useState(false)
+  const placed = (header: string[], rows: string[][], to: Table) =>
+    matchFields(header, header.map((_, i) => rows.map((r) => r[i]!)), { table: { ...to, fields: writableIn(to) }, seen: () => 0, samples: (field) => columnOf(samples, field) }).map((f) => f ?? SKIP)
+  // 表裡現在的內容要讀一下才有，讀到後再對一次會更準。
+  useEffect(() => {
+    if (table && file && samples && !moved && !checked) setTargets(placed(file.header, file.rows, table))
+  }, [samples])
   const reread = (data: SheetData, next: TidyOptions, to = table) => {
-    const { header, rows } = readSheet(data, next)
+    setMoved(false)
+    const { header, rows } = readSheet(data, next, source?.name ?? '')
     setOptions(next)
     setChecked(null)
     setMatch('')
-    setTargets(to
-      ? header.map((h, i) => (writableIn(to).some((w) => w.name === h) && header.indexOf(h) === i ? h : SKIP))
-      : kindsForNew(header, rows))
+    setTargets(to ? placed(header, rows, to) : kindsForNew(header, rows))
   }
   const show = ({ name: fileName, sheets }: Source, index: number, data: SheetData) => {
     if (data.rows.length < 2) throw new Error(`「${sheets[index]!.name}」裡沒有資料。`)
@@ -92,18 +102,20 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   // 只在建立新表時問；放進既有的表會逐筆比對。
   const doubts = useDoubts(file?.header ?? [], targets as EditableKind[], table ? NONE : file?.rows ?? NONE)
   const [addNames, setAddNames] = useState(true)
+  // 放進日期欄位的「3/5」要補上年份，編號少掉的 0 也補回來。
+  const dated = useMemo(() => file && table && fillIn(file.rows, file.header.map((h, i) => ({ name: h, kind: table.fields.find((f) => f.name === targets[i])?.kind, old: columnOf(samples, targets[i]!) }))), [file, table, targets, samples])
   const send = (check: boolean, by = match, names = addNames) => {
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
-    const rows = (table ? file!.rows : doubts.rows).map((r) => kept.map((i) => r[i]!))
+    const rows = (table ? dated!.rows : doubts.rows).map((r) => kept.map((i) => r[i]!))
     const shared = { check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
       ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...shared })
       : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...shared })
   }
-  const check = useAction(async (by: string, names: boolean = addNames) => { setMatch(by); setChecked(null); setSkip([]); setChecked(await send(true, by, names)) }, () => {})
+  const check = useAction(async (by: string, names: boolean = addNames) => { setMatch(by); setChecked(null); setSkip([]); const next = await send(true, by, names); setChecked(next); setSkip(next.merge?.doubts?.map((d) => d.at) ?? []) }, () => {})
   const commit = useAction(async () => onDone(await send(false)), onClose)
   const error = open.error || turn.error || check.error || commit.error
-  const busy = turn.busy || check.busy || commit.busy
+  const busy = !!table && !samples || turn.busy || check.busy || commit.busy
   const duplicate = table && targets.some((t, i) => t !== SKIP && targets.indexOf(t) !== i)
   const nothing = targets.every((t) => t === SKIP)
 
@@ -158,7 +170,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
               </select>
             </label>
             <Preview header={file.header} rows={file.rows} />
-            <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind)))]}
+            <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...dated?.notes ?? [], ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind, !!table)))]}
               keep={options.keep} disabled={busy} onKeep={(keep) => reread(sheet!.data, { ...options, keep })} />
             {!table && <fieldset className="plain" disabled={busy || !!checked}>{doubts.note}</fieldset>}
             <div className="mapping">
@@ -171,7 +183,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                       <td className="hint">{file.rows.slice(0, 20).map((r) => r[i]!).filter(Boolean).slice(0, 2).join('、')}</td>
                       <td>
                         <select aria-label={`「${h}」${table ? '匯入到' : '的類型'}`} value={targets[i]}
-                          onChange={(e) => { setTargets(targets.with(i, e.target.value)); setChecked(null); setMatch('') }}>
+                          onChange={(e) => { setMoved(true); setTargets(targets.with(i, e.target.value)); setChecked(null); setMatch('') }}>
                           <option value={SKIP}>不匯入</option>
                           {table
                             ? writable.map((f) => <option key={f.name}>{f.name}</option>)
@@ -217,7 +229,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
             )}
             {checked?.merge && table && (
               <MergeList table={table} match={match} merge={checked.merge} skip={skip} onSkip={setSkip}
-                cell={(at, field) => file!.rows[at]?.[targets.indexOf(field)] ?? ''} />
+                cell={(at, field) => dated!.rows[at]?.[targets.indexOf(field)] ?? ''} />
             )}
             {checked?.newNames && <NewNamesNote list={checked.newNames} add={addNames} onAdd={(add) => { setAddNames(add); check.run(match, add) }} />}
             {checked && (checked.blanked > 0 ? (

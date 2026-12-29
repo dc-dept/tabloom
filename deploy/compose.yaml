@@ -50,6 +50,8 @@ services:
       db: { condition: service_healthy }
   db:
     image: ${IMAGE}:postgres-17
+    # 每位使用者用自己的帳號連線，tabloom 用其中六成（server/databases.ts）。
+    command: postgres -c max_connections=200
     restart: unless-stopped
     logging: *logging
     networks: [back]

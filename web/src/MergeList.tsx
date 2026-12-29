@@ -23,7 +23,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
   const [only, setOnly] = useState<string | null>(null)
   const [all, setAll] = useState(false)
   const [text, setText] = useState('')
-  const { changes = [], fresh = [], touched } = merge
+  const { changes = [], fresh = [], touched, doubts = [], alike = [] } = merge
   if (!changes.length && !fresh.length) return null
 
   const field = (name: string) => table.fields.find((x) => x.name === name)!
@@ -31,9 +31,12 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
   const words = text.trim().toLowerCase()
   const has = (at: number, ...more: string[]) => !words || [...table.fields.map((f) => cell(at, f.name)), ...more].some((s) => s.toLowerCase().includes(words))
   // 看起來不對的排最前面，才不會埋在後面。
-  const doubtful = new Set(changes.filter((c) => c.fields.some((f) => strange(c, f))))
+  const apart = new Map(doubts.map((d) => [d.at, d.fields]))
+  const near = new Map(alike.map((a) => [a.at, a.name]))
+  const off = new Set(changes.filter((c) => c.fields.some((f) => strange(c, f)) && !apart.has(c.at)))
+  const rank = (c: (typeof changes)[number]) => (apart.has(c.at) ? 2 : off.has(c) ? 1 : 0)
   const listed = changes.filter((c) => (only === null || c.fields.includes(only)) && has(c.at, rowTitle(table.labelField, c.row), ...c.fields.map((f) => display(field(f), c.row))))
-    .toSorted((a, b) => Number(doubtful.has(b)) - Number(doubtful.has(a)))
+    .toSorted((a, b) => rank(b) - rank(a))
   const added = fresh.filter((at) => has(at))
   const toggle = (at: number) => onSkip(skip.includes(at) ? skip.filter((x) => x !== at) : [...skip, at])
   const pick = (at: number, name: string) => <input type="checkbox" aria-label={`放進「${name}」`} checked={!skip.includes(at)} onChange={() => toggle(at)} />
@@ -45,7 +48,9 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
   return (
     <div className="merge-list">
       {changes.length + fresh.length > 10 && <input type="search" aria-label="在不一樣的裡面找" placeholder={`在這 ${(changes.length + fresh.length).toLocaleString()} 筆裡找${match ? `，例如${match}` : ''}`} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }} />}
-      {doubtful.size > 0 && <p className="notice warn" role="status"><strong>有 {doubtful.size.toLocaleString()} 筆和原本差很多，可能是檔案打錯</strong>，排在最前面。</p>}
+      {doubts.length > 0 && <div className="notice warn" role="status"><strong>有 {doubts.length.toLocaleString()} 筆的「{match}」一樣，內容卻不像同一筆</strong>，可能是同名的另一個人，或編號被別人用過。所以先不更新，排在最前面；確定是同一筆的，把勾打上。
+        <div className="inline"><button type="button" onClick={() => onSkip(doubts.every((d) => !skip.includes(d.at)) ? [...skip, ...doubts.map((d) => d.at)] : skip.filter((at) => !apart.has(at)))}>{doubts.every((d) => !skip.includes(d.at)) ? '這幾筆都先不更新' : '都是同一筆，全部更新'}</button></div></div>}
+      {off.size > 0 && <p className="notice warn" role="status"><strong>有 {off.size.toLocaleString()} 筆和原本差很多，可能是檔案打錯</strong>，排在{doubts.length ? '接下來的位置' : '最前面'}。</p>}
       {changes.length > 0 && <section aria-label="會更新的">
         <h3>會更新的 {merge.updated.toLocaleString()} 筆 <small>不要改的，把勾拿掉。</small></h3>
         {touched.length > 1 && <p className="merge-fields"><span>只看改到：</span>
@@ -64,9 +69,10 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
       </section>}
       {fresh.length > 0 && <section aria-label="會新增的">
         <h3>會新增的 {merge.added.toLocaleString()} 筆</h3>
+        {alike.length > 0 && <p className="notice warn" role="status"><strong>其中 {alike.length.toLocaleString()} 筆，表裡已經有很像的</strong>，排在最前面。其實是同一筆的話，把勾拿掉。</p>}
         <ul>{shown(added).map((at) => {
           const name = named(at)
-          return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{table.fields.filter((f) => f.name !== table.labelField && cell(at, f.name) && cell(at, f.name) !== name).slice(0, 4).map((f) => <span key={f.name} className="edit">{f.name} {cell(at, f.name)}</span>)}</span></label></li>
+          return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{near.has(at) && <span className="edit">表裡有很像的「<b>{near.get(at)}</b>」</span>}{table.fields.filter((f) => f.name !== table.labelField && cell(at, f.name) && cell(at, f.name) !== name).slice(0, 4).map((f) => <span key={f.name} className="edit">{f.name} {cell(at, f.name)}</span>)}</span></label></li>
         })}</ul>
         {rest(added.length)}
         {merge.added > fresh.length && <p className="hint">只列出前 {fresh.length.toLocaleString()} 筆，其他的也會新增。</p>}

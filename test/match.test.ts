@@ -19,6 +19,8 @@ test('讀出試算表、逐行欄位、CSV 與單欄清單', () => {
 
 test('讀出 LINE、信件、PDF、Markdown 與舊系統的文字', () => {
   const read = (text: string) => { const p = readPasted(text); return p && 'rows' in p ? p : null }
+  /** 補的年份會跟著今天變。 */
+  const noYear = (text: string) => { const p = readPasted(text, { keep: ['year'] }); return p && 'rows' in p ? p : null }
   // 前後的招呼不是資料，但要說。
   const lunch = read('大家早安～便當統計如下\n林小姐 雞腿飯 1 95\n陳大哥 排骨飯 2 170\n小安 雞腿飯 1 95\n11點前沒說的就不訂囉，謝謝！')!
   expect(lunch.rows).toEqual([['林小姐', '雞腿飯', '1', '95'], ['陳大哥', '排骨飯', '2', '170'], ['小安', '雞腿飯', '1', '95']])
@@ -36,14 +38,14 @@ test('讀出 LINE、信件、PDF、Markdown 與舊系統的文字', () => {
   // 會議室1 不是「會議室」這一欄的 1。
   expect(read('會議室1 投影機 3\n會議室2 白板 1\n會議室3 投影機 2')!.rows).toEqual([['會議室1', '投影機', '3'], ['會議室2', '白板', '1'], ['會議室3', '投影機', '2']])
   // 標題、「還沒交的同學：」與大家跟著 +1 的那一句不是資料。
-  expect(read('環保志工 9 月排班表\n\n9/5(六) 小安 早班\n9/6(日) 大方 早班\n9/12(六) 小美 晚班\n9/13(日) 文文 早班')!.rows[0]).toEqual(['9/5(六)', '小安', '早班'])
+  expect(noYear('環保志工 9 月排班表\n\n9/5(六) 小安 早班\n9/6(日) 大方 早班\n9/12(六) 小美 晚班\n9/13(日) 文文 早班')!.rows[0]).toEqual(['9/5(六)', '小安', '早班'])
   expect(read('還沒交回條的同學：\n小安\n大方\n小美')).toMatchObject({ title: '還沒交回條的同學', rows: [['小安'], ['大方'], ['小美']] })
   expect(read('週五唱歌，要去的+1\n小安 +1\n大方 +2\n小美 +1\n文文 +3')!.rows).toEqual([['小安', '1'], ['大方', '2'], ['小美', '1'], ['文文', '3']].map(([a, b]) => [a, expect.stringMatching(`^\\+?${b}$`)]))
   // 點線、箭頭、寫在記號後面的組名、自己一行的編號、同一格的兩個人。
   expect(read('本店價目表\n珍珠奶茶......55元\n紅茶......30元\n綠茶......30元\n滿10杯可外送')!.rows).toEqual([['珍珠奶茶', '55元'], ['紅茶', '30元'], ['綠茶', '30元']])
   expect(read('攤位\n\n◆美食區\nA01 香腸攤 三年一班\nA02 涼麵 三年四班\n\n◆遊戲區\nB01 套圈圈 五年二班\nB02 彈珠台 五年三班')!.rows.slice(1)).toEqual([['美食區', 'A01', '香腸攤', '三年一班'], ['美食區', 'A02', '涼麵', '三年四班'], ['遊戲區', 'B01', '套圈圈', '五年二班'], ['遊戲區', 'B02', '彈珠台', '五年三班']])
   expect(read('今日托藥\n\n1.\n幼兒：小安\n藥名：抗生素\n\n2.\n幼兒：小美\n藥名：感冒糖漿')!.rows).toEqual([['幼兒', '藥名'], ['小安', '抗生素'], ['小美', '感冒糖漿']])
-  expect(read('12/29（一）：小安、大方\n12/30（二）：小美、文文\n12/31（三）：阿國、小明')!.rows[0]).toEqual(['12/29（一）', '小安、大方'])
+  expect(noYear('12/29（一）：小安、大方\n12/30（二）：小美、文文\n12/31（三）：阿國、小明')!.rows[0]).toEqual(['12/29（一）', '小安、大方'])
   // 左右兩半的名單，中間夾了一句話時照原樣，不弄丟那一句。
   expect(JSON.stringify(read('1 小安    4 大方\n一班座位\n2 小美    5 文文\n3 阿國    6 小明'))).toContain('一班座位')
   // PDF 的空格子複製後會消失：放到像的那一欄並說出來，看不出來的不放。
@@ -64,6 +66,7 @@ test('讀出 LINE、信件、PDF、Markdown 與舊系統的文字', () => {
 test('欄位名稱不同也對得上，意思無關的不硬湊', () => {
   expect(matchFields(['業務項目', '承辦人', '分機號碼', '信箱', '衣服尺寸'], [['x'], ['y'], ['123'], ['a@example.com'], ['L']], { table: contacts, seen: none }))
     .toEqual(['負責事項', '窗口', '分機', 'Email', null])
+  expect(sameName('日期', '提醒時間', contacts)).toBe(0)
   expect(sameName('客戶', '名稱', { name: '客戶', labelField: '名稱' })).toBeGreaterThan(2)
 })
 
@@ -99,4 +102,18 @@ test('第一列和下面一樣是資料時，不當成欄位名稱', () => {
   expect(looksHeaded([['F01', '珍珠奶茶', '$55'], ['F02', '四季春茶', '$30'], ['F03', '檸檬紅茶', '$45']], [], false)).toBe(false)
   expect(looksHeaded([['小安', '資訊部', '葷'], ['大方', '業務部', '葷'], ['小美', '業務部', '素']], [], false)).toBe(false)
   expect(looksHeaded([['姓名', '部門', '葷素'], ['大方', '業務部', '葷'], ['小美', '業務部', '素']], [], false)).toBe(true)
+})
+
+test('放進已經有資料的表時，意思不同的欄位不放在一起', () => {
+  const table = (name: string, labelField: string, fields: [string, string][]) => ({ name, labelField, fields: fields.map(([n, kind]) => ({ name: n, kind, readonly: false })) }) as unknown as Table
+  const put = (t: Table, rows: string[][], now: Record<string, string[]> = {}, headed = true) => matchFields(headed ? rows[0]! : null, rows[0]!.map((_, i) => rows.slice(headed ? 1 : 0).map((r) => r[i]!)), { table: t, seen: none, samples: (f) => now[f] ?? [] })
+  const stock = table('庫存', '品名', [['編號', 'text'], ['品名', 'text'], ['數量', 'number'], ['金額', 'number']])
+  expect(put(stock, [['編號', '品名', '進貨', '出貨'], ['A-1', '螢幕', '5', '3']])).toEqual(['編號', '品名', null, null])
+  const order = table('採購單', '採購單號', [['採購單號', 'text'], ['下單日', 'date'], ['預計到貨日', 'date'], ['單價', 'number'], ['未稅金額', 'number'], ['庫存數量', 'number']])
+  expect(put(order, [['訂單編號', '訂購日期', '實際到貨日', '金額', '金額(未稅)', '訂購數量'], ['P-1', '3/5', '3/9', '900', '900', '3']])).toEqual(['採購單號', '下單日', null, null, '未稅金額', null])
+  const people = table('會員', '姓名', [['姓名', 'text'], ['手機', 'text'], ['公司電話', 'text'], ['生日', 'date'], ['入會日期', 'date']])
+  expect(put(people, [['介紹人', '緊急聯絡人', '行動電話', '出生年月日'], ['王小明', '陳大同', '0900-000-001', '1988/2/14']])).toEqual([null, null, '手機', '生日'])
+  // 沒有欄位名稱時，看現在的內容長什麼樣子。
+  const now = { 姓名: ['林淑惠', '陳冠宇'], 手機: ['0900-000-301'], 公司電話: ['02-5550-1101'], 生日: ['1985-04-12', '1992-11-03'], 入會日期: ['2022-06-01', '2025-09-15'] }
+  expect(put(people, [['02-5550-1111', '1988/2/14', '蘇怡君', '0900-000-321'], ['02-5550-1112', '1969/10/5', '潘志偉', '0900-000-322']], now, false)).toEqual(['公司電話', '生日', '姓名', '手機'])
 })
