@@ -5,20 +5,21 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnlimited } from './limits.ts'
 import { formulaSql } from './formulaSql.ts'
-import { getRow, valueExpr } from './rows.ts'
+import { getRow, liveFormula, valueExpr } from './rows.ts'
 import { checkCanAlter, checkFree, checkName, renameField, rollupsOf, setNote } from './schema.ts'
 
 // 自動計算是 PostgreSQL 的產生欄位（generated column），其他程式讀到的也是算好的結果。
 // 用到帶出來或統計的欄位時例外：只記下算式，讀取時才算，所以另一張表的單價改了，金額就跟著變。
 
-const TYPE = { number: 'numeric', date: 'date' } as const
+const TYPE = { number: 'numeric', date: 'date', select: 'text' } as const
 
 /** 算式會展開成資料庫的運算式，一層一層用下去會很長。 */
 const LONGEST = 20_000
 
 function check(table: Table, formula: Formula) {
   const kind = formulaKind(table.fields, formula)
-  if (kind !== 'number' && kind !== 'date') throw new UserError('這個算式還沒完成，或欄位的類型不能這樣計算。')
+  if (formula.running && !table.primaryKey) throw new UserError('這張表沒有編號欄位，分不出同一天的先後，不能一筆一筆累加。')
+  if (kind !== 'number' && kind !== 'date' && kind !== 'select') throw new UserError('這個算式還沒完成，或欄位的類型不能這樣計算。')
   return kind
 }
 
@@ -35,10 +36,10 @@ const short = (sql: string) => {
   return sql
 }
 /** 讀取時才算的算式。 */
-const liveSql = (cat: Catalog, table: Table, formula: Formula) => short(formulaSql(formula, (name) => cat.field(table, name).kind, (name) => valueExpr(cat, table, cat.field(table, name))))
-/** 用到別張表的內容（例如帶出來的單價）時，PostgreSQL 的產生欄位做不到，改成每次讀取時算；用到這種算式的算式也一樣。 */
+const liveSql = (cat: Catalog, table: Table, formula: Formula) => short(liveFormula(cat, table, formula))
+/** 用到別張表的內容（例如帶出來的單價）時，或要累加前面的每一筆時，PostgreSQL 的產生欄位做不到，改成每次讀取時算；用到這種算式的算式也一樣。 */
 const uses = (table: Table, formula: Formula, test: (f: Field) => unknown) => [...formulaDepends(table.fields, formula)].some((name) => test(table.fields.find((f) => f.name === name)!))
-const isLive = (table: Table, formula: Formula) => uses(table, formula, (f) => !f.formula && isBorrowed(f))
+const isLive = (table: Table, formula: Formula) => !!formula.running || uses(table, formula, (f) => f.formula?.running || (!f.formula && isBorrowed(f)))
 
 /** 拿現有的資料算幾筆，讓人確認算式對不對。 */
 export async function previewFormula(db: Db, cat: Catalog, table: Table, formula: Formula): Promise<FormulaSample[]> {
@@ -46,7 +47,7 @@ export async function previewFormula(db: Db, cat: Catalog, table: Table, formula
   const used = formulaFields(formula), value = (name: string) => valueExpr(cat, table, cat.field(table, name))
   const { rows } = await db.query<string[]>({
     text: `select ${table.primaryKey ? `r.${quote(table.primaryKey)}` : 'null'}::text, v.v::text from ${cat.ref(table)} r cross join lateral (select ${liveSql(cat, table, formula)} as v) v
-      where v.v is not null and num_nulls(${used.map(value).join(', ')}) = 0 ${table.primaryKey ? `order by r.${quote(table.primaryKey)}` : ''} limit 2`,
+      where v.v is not null and ${formula.running ? `${value(formula.running.by)} is not null` : `num_nulls(${used.map(value).join(', ')}) = 0`} ${table.primaryKey ? `order by ${formula.running ? `${value(formula.running.by)}, ` : ''}r.${quote(table.primaryKey)}` : ''} limit ${formula.running ? 3 : 2}`,
     rowMode: 'array',
   })
   if (!table.primaryKey) return []

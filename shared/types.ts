@@ -102,14 +102,18 @@ export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind
 /** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
 /** 每一步用一個欄位或一個固定的數字，由前往後依序計算。 */
-export interface FormulaStep { op: FormulaOp; field?: string; number?: string }
-export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean }
-export interface FormulaSample { row: Row; kind: 'number' | 'date'; result: string }
+export interface FormulaStep { op: FormulaOp; field?: string; number?: string; /** 只算這一欄的百分之幾，用來照比重算總分。 */ percent?: string }
+/** 由高到低比，到了 from 就是 label。 */
+export interface Band { from: string; label: string }
+export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean; /** 第一個欄位只算百分之幾。 */ percent?: string; /** 算完照分數分等級，結果是文字；都不到的是 below。 */ bands?: Band[]; below?: string; /** 一筆一筆往下累加，算到這一筆為止一共多少，例如零用金還剩多少。 */ running?: Running }
+/** 照 by 的日期往下加，同一天照登記的先後；each 是分開累加，例如每張卡各算各的；start 是一開始就有多少。 */
+export interface Running { by: string; each?: string; start?: string }
+export interface FormulaSample { row: Row; kind: 'number' | 'date' | 'select'; result: string }
 
 /** 算到這裡是哪一種類型時，下一步可以做什麼。 */
 export const formulaOps = (kind: FieldKind): FormulaOp[] =>
   kind === 'number' ? ['+', '-', '*', '/'] : kind === 'date' ? ['to', '+', '-'] : kind === 'datetime' ? ['to'] : []
-export const formulaFields = ({ first, steps }: Formula) => [...new Set([first, ...steps.flatMap((s) => s.field ?? [])])]
+export const formulaFields = ({ first, steps, running }: Formula) => [...new Set([first, ...steps.flatMap((s) => s.field ?? []), ...(running ? [running.by, running.each ?? running.by] : [])])]
 /** 這個算式最後會用到的所有欄位，包括它用到的算式裡面的。 */
 export function formulaDepends(fields: Field[], formula: Formula): Set<string> {
   const all = new Set<string>()
@@ -118,21 +122,31 @@ export function formulaDepends(fields: Field[], formula: Formula): Set<string> {
   return all
 }
 /** 算出來的類型；算式還沒完成或類型不合時是 null。 */
-export function formulaKind(fields: Field[], { first, steps }: Formula): FieldKind | null {
+const NUMBER = /^-?\d{1,15}(\.\d{1,10})?$/
+export function formulaKind(fields: Field[], { first, steps, percent, bands, running }: Formula): FieldKind | null {
   const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
   let kind = kindOf(first)
+  if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && !NUMBER.test(p)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
   for (const { op, field, number } of steps) {
     if (!kind || !formulaOps(kind).includes(op) || (field === undefined) === (number === undefined)) return null
-    if (field !== undefined ? kindOf(field) !== (op === 'to' ? kind : 'number') : op === 'to' || !/^-?\d{1,15}(\.\d{1,10})?$/.test(number!)) return null
+    if (field !== undefined ? kindOf(field) !== (op === 'to' ? kind : 'number') : op === 'to' || !NUMBER.test(number!)) return null
     if (op === 'to') kind = 'number'
   }
+  if (bands) return kind === 'number' && bands.length && bands.every((b) => NUMBER.test(b.from) && b.label.trim()) && new Set(bands.map((b) => Number(b.from))).size === bands.length ? 'select' : null
+  if (running) return kind === 'number' && ['date', 'datetime'].includes(kindOf(running.by) ?? '') && (!running.each || kindOf(running.each)) && (running.start === undefined || NUMBER.test(running.start)) ? kind : null
   return steps.length ? kind : null
 }
-export function formulaText({ first, steps }: Formula, quote = (name: string) => name) {
-  let text = quote(first)
+/** 分出來的等級，由高到低；用挑的就能篩選。 */
+export const bandNames = ({ bands = [], below = '' }: Formula) => [...new Set([...sortBands(bands).map((b) => b.label), below].map((l) => l.trim()).filter(Boolean))]
+export const sortBands = (bands: Band[]) => bands.toSorted((a, b) => Number(b.from) - Number(a.from))
+export function formulaText({ first, steps, percent, bands, below, running }: Formula, quote = (name: string) => name): string {
+  if (running) return `${running.start ? `一開始的 ${running.start}，再` : ''}照「${running.by}」一筆一筆加上 ${formulaText({ first, steps }, quote)}，算到這一筆還有多少${running.each ? `（每個「${running.each}」分開算）` : ''}`
+  if (bands) return `${formulaText({ first, steps, percent }, quote)}：${sortBands(bands).map((b) => `${b.from || '？'} 以上是 ${b.label || '？'}`).join('，')}${below ? `，其他是 ${below}` : ''}`
+  const part = (name: string, share?: string) => quote(name) + (share === undefined ? '' : ` × ${share || '？'}%`)
+  let text = part(first, percent)
   let sum = false
-  for (const { op, field, number } of steps) {
-    const value = field === undefined ? number || '？' : quote(field)
+  for (const { op, field, number, percent: share } of steps) {
+    const value = field === undefined ? number || '？' : part(field, share)
     if (op === 'to') { text = `從 ${text} 到 ${value} 相差多久`; sum = true; continue }
     // 由前往後算，所以先加減、再乘除時要加括號。
     if (sum && (op === '*' || op === '/')) text = `（${text}）`
@@ -258,7 +272,7 @@ export interface TimelineConfig {
 export interface Tile { table: string; view?: string; total?: ChartConfig['total']; /** 只算這段時間的。 */ during?: { field: string; value: string }; wide?: boolean; /** 列出前幾筆，而不是只看數字。 */ list?: boolean; /** 圖下面列出數字；沒有設定時，和去年比的圖會列。 */ numbers?: boolean; /** 清單要列哪些欄位；沒有挑過時列前幾個。 */ fields?: string[]; /** 自己取的標題；沒有取時用檢視或表格的名稱。 */ title?: string; /** 寫在數字後面。 */ unit?: string; goal?: Goal }
 /** 至少要到（least），或不能超過（most）。 */
 export interface Goal { kind: 'least' | 'most'; value: number }
-export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey
+export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey && !f.formula?.running
 export const canChart = (kind: FieldKind) => canGroup(kind) || kind === 'datetime'
 
 /** key 是 null 表示空白；日期是那一段時間的第一天。label 是連結對象的名稱。 */
@@ -480,8 +494,8 @@ export interface TableAdd { id: string; row: string; name: string | null; at: st
  */
 export interface TableImport { id: string; at: string; by: string; file: string; added: number; names: { row: string; name: string | null }[]; updated: number; edits: TableEdit[] }
 export interface TableHistory { edits: TableEdit[]; added: TableAdd[]; imports: TableImport[] }
-/** 整批改回的結果；changed 是匯入後又有人改過、linked 是有別的資料連到，所以留著的筆數。 */
-export interface ImportReverted { removed: number; reverted: number; changed: number; linked: number; /** 筆數太多時不能復原。 */ undo: Change | null; followed?: true }
+/** 整批改回的結果；changed 是新增後又有人改過、linked 是有別的資料連到，所以整筆留著的筆數；cells 是更新過的資料裡沒有改回的格數，first 是其中第一格。 */
+export interface ImportReverted { removed: number; reverted: number; changed: number; linked: number; cells: number; first: { name: string | null; field: string } | null; /** 筆數太多時不能復原。 */ undo: Change | null; followed?: true }
 /** via 是透過哪一把金鑰改的，本人自己改的是 null；file 是匯入的檔名。 */
 export interface HistoryEntry { id: string; at: string; by: string; via: string | null; file?: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
@@ -541,7 +555,9 @@ export interface AskCalc {
   also?: string
   /** 和連過來的資料的合計比，例如「庫存 − 已下單的數量」。left 是扣掉後剩多少，over 是反過來多出多少，times 是合計為這個欄位的幾倍，cover 是這個欄位為合計的幾倍。 */
   against?: { field: string; from: string; sum: string; where?: (Filter & { link?: string })[]; as: 'left' | 'over' | 'times' | 'cover' }
-  /** 答案換成這個單位，例如欄位是「重量（公斤）」、要看公克。 */
+  /** 合計或筆數再除以有資料的月（季、年）數，例如「平均一個月花多少」；field 是日期欄位。 */
+  each?: { field: string; every: 'week' | 'month' | 'quarter' | 'year' }
+  /** 答案換成這個單位，例如欄位是「重量（公斤）」、要看公克；有 per 時只能是 %，表示占那個欄位合計的百分之幾。 */
   unit?: string
   /** 每一種各多少。 */
   by?: { field: string; link?: string; every?: Every }

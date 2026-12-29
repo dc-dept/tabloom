@@ -1,7 +1,8 @@
+import { dayKey } from './Calendar.tsx'
 import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { fillIn } from '../../shared/match.ts'
-import { adviceKey, MAX_CHANGES, canMatch, markFilters, periodRange, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
+import { adviceKey, MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
 import { AdviceBar, releasedKeys, wasDeclined, UNIT_WORD } from './Advice.tsx'
 import { ViewTabs } from './ViewTabs.tsx'
 import { CHANGED, clock, useApi, saving, account } from './api.ts'
@@ -27,7 +28,7 @@ import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { ENDS, isInOut, moneyIn, routineOf, STARTS, usualRollup, byTotal, totalIn, rollupName, isMoney } from './names.ts'
+import { byTotal, DONE, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney, ENDS, STARTS } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import { Again, type Edit, type FollowUp, type Layout } from './layout.ts'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -101,6 +102,8 @@ const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 type Modal = { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
 /** 剛好同時改到的不蓋掉，但要說出來。 */
+/** 哪一欄的合計、照哪個日期算哪段時間。 */
+type Month = { by: string; total: string; during: string }
 const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
 
 export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
@@ -315,10 +318,13 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const queue = useRef({ saved: new Map<string, Row>(), last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
 
   // 改了一格只重算合計，不重新排列，資料才不會在編輯時跳走。
+  // 一筆一筆累加的，改一筆後面都會變，所以算出來的欄位也換成新的。
+  const live = table.fields.some((f) => f.formula?.running) ? table.fields.filter((f) => f.live).map((f) => f.name) : []
   const recount = () => {
-    if (group === undefined && !Object.keys(totals ?? {}).length) return
+    if (group === undefined && !Object.keys(totals ?? {}).length && !live.length) return
     api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE }).then((p) => setPage((now) => now && {
       ...now, totals: p.totals, groups: now.groups.map((g) => p.groups.find((x) => samePath(x.path, g.path)) ?? { ...g, count: 0, totals: {} }),
+      ...(live.length > 0 && { rows: now.rows.map((r) => { const f = r.id && p.rows.find((x) => x.id === r.id); return f ? { ...r, values: { ...r.values, ...Object.fromEntries(live.map((n) => [n, f.values[n] ?? null])) } } : r }) }),
     }), () => {})
   }
 
@@ -517,11 +523,22 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       }
       // 主鍵本身被修改時，舊的 id 已經不能用了。
       if (rows[0]!.id !== id) queue.ids.set(key, rows[0]!.id!)
+      if (field.kind === 'select' && DONE.test(String(value ?? '')) && queue.waiting < 2) endedOn(rows[0]!, String(value))
       if (row.values[field.name] && value) renamed(field.name, rows[0]!, '')
       // 只是提醒，查不到也不影響存檔。
       warnTwin(rows[0]!, [field.name]).catch(() => {})
       return rows[0]!
     })
+  }
+
+  /** 改成已結案時，結案日期多半就是今天，問一句，不用再找那一格。 */
+  const endedOn = (row: Row, state: string) => {
+    const day = table.fields.find((f) => f.kind === 'date' && !f.readonly && /^(實際)?(結案|完成|完工|結束|歸還|處理|修好|付款|關閉)(完成)?(日期?|時間)$/.test(f.name))
+    if (!day || row.values[day.name] || !row.id) return
+    say(`已改成「${state}」`, true, { text: `「${day.name}」填今天`, run: async () => {
+      const { skipped } = await history.apply({ update: [{ id: row.id!, values: { [day.name]: dayKey(new Date()) }, expect: { [day.name]: null } }] })
+      say(`「${day.name}」填了今天${leftOut(skipped)}`); refresh()
+    } })
   }
 
   const clear = (rows: Row[], fields: Field[]) => {
@@ -841,6 +858,17 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const once = (by: string) => !!page && total <= page.rows.length && new Set(page.rows.map((r) => JSON.stringify(r.values[by]))).size === page.rows.length
   const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []
     : gains.filter(({ action: a }) => a.type === 'amount' || (a.type === 'lowest' && !once(a.by)) || (a.type === 'group' && !config.group && /負責|承辦|擔當|經辦|處理人|業務員/.test(a.field) && !config.filters.some((f) => f.field === a.field)))
+  /** 只是想知道每一類幾筆，不必離開現在的畫面。 */
+  const [counts, setCounts] = useState<{ field: string; key: string; groups: Group[]; month?: Month } | null>(null)
+  const groupAll = (by: string) => { setSearch(''); change({ ...config, group: by, subgroup: undefined, folded: true }); setTool('group') }
+  const countBy = (by: string, month?: Month) => {
+    const asked = JSON.parse(queryKey)
+    return api.query(table.name, { ...asked, group: by, subgroup: undefined, folded: true, toggled: undefined, offset: 0, limit: 500, totals: month ? { [month.total]: 'sum' } : {},
+      ...(month?.during && { within: [...asked.within ?? [], { field: month.by, op: 'during', value: month.during }] }) }).then((p) => {
+      if (p.groups.length > 12 && !month) groupAll(by)
+      else setCounts({ field: by, key: `${queryKey} ${version}`, groups: p.groups, month })
+    }, fail)
+  }
   const gainsKey = `${db}/${table.name}`
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
   /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */
@@ -868,7 +896,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     else if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
     else if (action.type === 'mark') setModal({ type: 'marks', field: table.fields.find((f) => f.name === action.field) })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
-    else if (action.type === 'group') { setSearch(''); change({ ...config, group: action.field, subgroup: undefined, folded: true }); setTool('group') }
+    else if (action.type === 'group') void (action.month ? countBy(action.field, { ...action.month, during: '這個月' }) : action.sum ? groupAll(action.field) : countBy(action.field))
     else if (action.type === 'only') { setSearch(''); change({ ...config, filters: [{ field: action.field, op: 'empty' }], sorts: [{ field: action.by, desc: false }] }); setLasting(true) }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
     else if (action.type === 'askPeople') setModal({ type: 'askPeople' })
@@ -885,9 +913,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       if (limits.length) setModal({ type: 'lowest', by: action.by, price: action.price, limits })
       else pickLowest(action.by, action.price).catch(fail)
     } else if (action.type === 'gap') {
-      let name = '差異'
+      const run = action.formula.running
+      let name = run ? '還剩多少' : '差異'
       while (table.fields.some((f) => f.name === name)) name += ' 2'
-      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
+      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) addUp(name); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
         await reload()
@@ -1118,13 +1147,31 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         <p className="tip">{typeof view.teams === 'number' ? `每個工作天${clockText(view.teams)}也會送到 Teams。` : '不想自己打開來看？'}
           {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{typeof view.teams === 'number' ? '修改或停止' : '自動送到 Teams'}</button>}</p>
       )}
-      {!question && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
+      {!question && !(counts && counts.key === `${queryKey} ${version}`) && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
         <section className="gains" aria-label="這張表還能幫你">
           <strong>{phone ? '還可以' : '這張表還能幫你'}</strong>
           {gains.slice(0, 3).map((g) => <button key={g.text} data-use="gain" title={g.why} onClick={() => gain(g.action)}>{g.text}</button>)}
           <button className="icon" data-use="gain-close" aria-label="不再顯示這些建議" title="這張表不再顯示這些建議" onClick={() => { closeGains(gainsKey); setGainsHidden(true) }}>✕</button>
         </section>
       )}
+      {counts && counts.key === `${queryKey} ${version}` && !question && !layout && !isForm && (() => {
+        const field = table.fields.find((f) => f.name === counts.field), month = counts.month, total = month && table.fields.find((f) => f.name === month.total)
+        if (!field || (month && !total)) return null
+        const amount = (g: Group) => Number(g.totals[month!.total] ?? 0)
+        const list = month ? counts.groups.filter(amount).sort((a, b) => amount(b) - amount(a)).slice(0, 12) : counts.groups
+        const title = month ? `每個「${field.name}」的「${month.total}」` : `每個「${field.name}」有幾筆`
+        return (
+          <section className="gains counts" role="status" aria-label={title}>
+            {month && <select aria-label="看哪段時間" value={month.during} onChange={(e) => void countBy(field.name, { ...month, during: e.target.value })}>{['這個月', '上個月', '今年', '去年'].map((p, i) => <option key={p} value={p}>{p}（{i < 2 ? `${new Date(new Date().getFullYear(), new Date().getMonth() - i, 1).getMonth() + 1} 月` : `${new Date().getFullYear() - i + 2} 年`}）</option>)}<option value="">全部</option></select>}
+            <strong>{title}</strong>
+            {list.length === 0 && <span className="hint">沒有資料</span>}
+            {list.map((g) => { const v = g.path[0] ?? null, during = month?.during ? [{ field: month.by, op: 'during' as const, value: month.during }] : []; return (
+              <button key={String(v)} title="只看這些" onClick={() => change({ ...config, match: 'all', filters: [...(config.match === 'all' ? config.filters : []), ...during, v === null ? { field: field.name, op: 'empty' } : { field: field.name, op: 'is', value: v }] })}>
+                {v === null ? '空白' : g.label ?? v} <b>{total ? totalText(total, 'sum', g.totals[total.name]) : g.count.toLocaleString()}</b></button>) })}
+            {!month && <button className="link" onClick={() => groupAll(field.name)}>分組來看</button>}
+            <button className="icon" aria-label="收起" onClick={() => setCounts(null)}>✕</button>
+          </section>)
+      })()}
       {!question && !layout && !isForm && !fixing && further.length > 0 && (dirty || !!tool) && !checked.size && total > 1 && (
         <section className="gains" aria-label="篩出來的還可以這樣看">{further.map((g) => <button key={g.text} data-use="gain" title={g.why} onClick={() => gain(g.action)}>從這 {total.toLocaleString()} 筆{g.text}</button>)}</section>
       )}
@@ -1164,7 +1211,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
                 checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} total={total}
                 onCheck={table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
                 onOpen={(row) => openRow(row)} onAddField={() => setModal({ type: 'field', field: null })} />
-            ) : <Grid narrow={panel !== null} brief={!!folded && groupBy.length > 0} table={table} fields={folded && groupBy.length ? byTotal(fields, totals, page.groups.some((g) => g.open)) : fields} page={page} terms={searchTerms(search)} offset={offset}
+            ) : <Grid filtered={config.filters.length > 0 || !!search.trim()} narrow={panel !== null} brief={!!folded && groupBy.length > 0} table={table} fields={folded && groupBy.length ? byTotal(fields, totals, page.groups.some((g) => g.open)) : fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
@@ -1358,7 +1405,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'part' && <PartDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (rows, parts) => {
         const from = modal.field.name, added = parts.filter((p) => p.name !== from)
         for (const p of added) await api.addField(table.name, { name: p.name, kind: p.kind })
-        const { rows: cut } = await history.apply({ update: rows.map((r, i) => ({ id: r.id!, values: Object.fromEntries(parts.map((p) => [p.name, p.values[i] ?? null])), expect: { [from]: r.values[from] ?? null } })) })
+        const { rows: cut, skipped } = await history.apply({ update: rows.map((r, i) => ({ id: r.id!, values: Object.fromEntries(parts.map((p) => [p.name, p.values[i] ?? null])), expect: { [from]: r.values[from] ?? null } })) })
         const names = ordered.map((f) => f.name)
         await reload()
         // 先把拆好的內容放上去，不然要等重新查完，看起來像沒拆成功。
@@ -1366,7 +1413,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         setPage((p) => p && { ...p, rows: p.rows.map((r) => ({ ...r, ...by.get(r.id!) })) })
         // 新的欄位放在原本那一欄旁邊，才看得出是從哪裡拆出來的。
         arrange({ order: names.toSpliced(names.indexOf(from) + 1, 0, ...added.map((p) => p.name)) })
-        say(`「${from}」拆好了${added.length ? `，新的內容放在${added.map((p) => `「${p.name}」`).join('、')}` : ''}`)
+        say(`「${from}」拆好了${added.length ? `，新的內容放在${added.map((p) => `「${p.name}」`).join('、')}` : ''}${leftOut(skipped)}`)
         refresh()
       }} />}
       {modal?.type === 'hand' && !modal.field.readonly && <HandOver name={modal.name} since={modal.since} tables={tables} places={[{ table, field: modal.field }]} onClose={() => setModal(null)} onDone={(text, undo) => {
@@ -1453,7 +1500,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'recent' && <RecentDialog db={db} table={table} onClose={() => setModal(null)} onMyAi={onMyAi} onRevertImport={(r) => {
         history.record(r.undo)
         say([r.removed && `已刪除匯入的 ${r.removed.toLocaleString()} 筆`, r.reverted && `${r.removed ? '' : '已'}把 ${r.reverted.toLocaleString()} 筆改回原本的內容`].filter(Boolean).join('，')
-          + (r.changed ? `。有 ${r.changed.toLocaleString()} 筆後來又改過，留著沒動` : '') + (r.linked ? `。有 ${r.linked.toLocaleString()} 筆還有別的資料連到，留著沒動` : ''), !!r.undo)
+          + (r.first ? `。${r.first.name ? `「${r.first.name}」的` : ''}「${r.first.field}」${r.cells > 1 ? `等 ${r.cells.toLocaleString()} 格` : ''}後來又改過，留著沒動` : '') + (r.changed ? `。匯入的有 ${r.changed.toLocaleString()} 筆後來又改過，留著沒刪` : '') + (r.linked ? `。有 ${r.linked.toLocaleString()} 筆還有別的資料連到，留著沒刪` : ''), !!r.undo)
         refresh()
       }} onRevert={async (update, remove) => { const { skipped } = await history.apply({ update, remove, revive: true }); say([update.length && `已把 ${update.length} 筆改回原本的內容`, remove.length && `${update.length ? '' : '已'}刪除新增的 ${remove.length} 筆`].filter(Boolean).join('，') + leftOut(skipped)); refresh() }} />}
       {modal?.type === 'trash' && <TrashDialog table={table} keeper={manager === null} onClose={() => setModal(null)} restore={async (restore) => { await history.apply({ restore }); setNotice(null); refresh() }} />}

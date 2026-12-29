@@ -586,6 +586,10 @@ test('自動計算由 PostgreSQL 產生，欄位改名後仍然有效', async ()
     [formula('借出', { op: '+', number: '2' }), 'date', ['2026-03-01', null, null]],
     [formula('借出', { op: '-', field: '數量' }), 'date', ['2026-02-24', null, null]],
     [formula('開始', { op: 'to', field: '結束' }), 'number', ['1.67', null, null]],
+    // 照比重算總分；照分數分等級，剛好到了也算，名稱有引號也沒關係。
+    [{ first: '單價', percent: '50', steps: [{ op: '+', field: '運費', percent: '-10' }], needAll: true }, 'number', ['-5.95', null, null]],
+    [{ ...formula('單價'), bands: [{ from: '0.1', label: "普'通" }, { from: '10', label: 'A\\級' }], below: '' }, 'select', ["普'通", 'A\\級', null]],
+    [{ ...formula('數量'), bands: [{ from: '2.5', label: '多' }], below: '少' }, 'select', ['多', '少', null]],
   ]
   for (const [i, [f, kind, expected]] of cases.entries()) {
     await save(`算${i}`, f)
@@ -2678,6 +2682,10 @@ test('改回自己打字可以整次復原：同名的接回原本那一筆，�
   const { back } = await ok('POST', url('tables', '訂單', 'fields', '客戶', 'disconnect'))
   expect(back).toMatchObject({ field: '客戶', to: '客戶', many: false, lookups: [{ name: '電話', field: '電話' }, { name: '等級', field: '等級' }] })
   const undo = () => send('POST', url('tables', '訂單', 'reconnect'), back)
+  // 原本那一筆刪掉以後只剩另一家同名的，不能接過去；救回來就可以。
+  const { undo: restore } = await change('客戶', { remove: [x!.id!] })
+  expect((await undo()).body.error).toContain('「客戶」有 1 筆原本挑的，已經從「客戶」刪掉了')
+  await change('客戶', restore!)
   // 之後打了名單上沒有的，或改了帶出來的內容，復原會弄丟，所以不給。
   await change('訂單', { update: [{ id: c!.id!, values: { 客戶: '沒有這家' } }] })
   expect((await undo()).body.error).toContain('「客戶」有 1 筆在「客戶」裡對不到')
@@ -2817,7 +2825,7 @@ test('匯入留下是誰、從哪個檔案，也能整批改回；別人後來�
   await change('廠商', { update: [{ id: id('乙'), values: { 地區: '4' } }] })
   const batch = seen.imports[0].id
   const done = await ok('POST', url('tables', '廠商', 'history', 'revert'), { id: batch })
-  expect(done).toMatchObject({ removed: 2, reverted: 1, changed: 2, linked: 1 })
+  expect(done).toMatchObject({ removed: 2, reverted: 1, changed: 1, linked: 1, cells: 1, first: { name: '山海', field: '地區' } })
   expect((await query('廠商')).rows.map((r) => [r.values['名稱'], r.values['地區']])).toEqual([['山海', '101'], ['日日', '2'], ['甲', '33'], ['丙', '5']])
   // 復原之後，整批又回來。
   await change('廠商', done.undo)
@@ -2869,4 +2877,37 @@ test('更新前看過的內容被別人改了，就先不寫入；整筆都一�
   expect((await load({})).merge).toMatchObject({ updated: 2, added: 1 })
   // 內容不同的重複還是要人決定。
   expect((await send('POST', url('tables', '物料', 'import'), { fields: ['名稱', '庫存'], rows: [['甲', '1'], ['甲', '2']], match: '名稱', check: true, timeZone: 'Asia/Taipei' })).body.error).toContain('「甲」：第 1、2 筆')
+})
+
+test('一筆一筆往下累加：同一天照登記的先後，可以分開算，也能篩選', async () => {
+  await ok('POST', url('tables'), { name: '收支', fields: [{ name: '摘要', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '收入', kind: 'number' }, { name: '支出', kind: 'number' }, { name: '卡片', kind: 'text' }] })
+  const put = (摘要: string, 日期: string | null, 收入: string | null, 支出: string | null, 卡片: string) => add('收支', { 摘要, 日期, 收入, 支出, 卡片 })
+  await put('撥補', '2026-01-02', '1000', null, '甲')
+  const b = await put('郵資', '2026-01-05', null, '30.5', '甲')
+  await put('茶水', '2026-01-05', null, '100', '乙')
+  await put('補登', '2026-01-01', '50', null, '乙')
+  await put('沒日期', null, null, '999', '甲')
+  const base = { first: '收入', steps: [{ op: '-', field: '支出' }], running: { by: '日期' } }
+  const save = (name: string, formula: object, was?: string) => ok('PUT', url('tables', '收支', 'formulas'), { name, was, formula })
+  const values = async (name: string) => (await query('收支')).rows.toSorted((a, b) => Number(a.id) - Number(b.id)).map((r) => r.values[name])
+  await save('餘額', base)
+  // 沒有另外排序時照日期排，補登的在對的位置。
+  expect((await query('收支')).rows.map((r) => r.values['摘要'])).toEqual(['補登', '撥補', '郵資', '茶水', '沒日期'])
+  expect(await values('餘額')).toEqual(['1050', '1019.5', '919.5', '50', null])
+  expect((await ok('POST', url('tables', '收支', 'formulas', 'preview'), base)).map((x: { result: string }) => x.result)).toEqual(['50', '1050', '1019.5'])
+  // 改了前面的，後面跟著變；算出來的還能再拿去算。
+  await save('狀況', { first: '餘額', steps: [], bands: [{ from: '1000', label: '夠' }], below: '快沒了' })
+  await change('收支', { update: [{ id: b.id!, values: { 支出: '130.5' } }] })
+  expect(await values('餘額')).toEqual(['1050', '919.5', '819.5', '50', null])
+  expect(await values('狀況')).toEqual(['夠', '快沒了', '快沒了', '快沒了', null])
+  const low = await query('收支', { filters: [{ field: '餘額', op: 'lt', value: '900' }], sorts: [{ field: '餘額', desc: false }] })
+  expect(low.rows.map((r) => r.values['摘要'])).toEqual(['補登', '茶水'])
+  // 每張卡分開算，一開始就有 10；欄位改名後照樣算。
+  await save('餘額', { ...base, running: { by: '日期', each: '卡片', start: '10' } }, '餘額')
+  await ok('PATCH', url('tables', '收支', 'fields', '卡片'), { name: '哪張卡' })
+  await ok('PATCH', url('tables', '收支', 'fields', '日期'), { name: '哪天' })
+  expect(await values('餘額')).toEqual(['1010', '879.5', '-40', '60', null])
+  expect((await send('DELETE', url('tables', '收支', 'fields', '哪天'))).status).toBe(409)
+  for (const running of [{ by: '摘要' }, { by: '哪天', each: '沒有' }, { by: '哪天', start: '1); drop' }]) expect((await send('PUT', url('tables', '收支', 'formulas'), { name: 'x', formula: { ...base, running } })).status).toBe(400)
+  await ok('DELETE', url('tables', '收支'))
 })

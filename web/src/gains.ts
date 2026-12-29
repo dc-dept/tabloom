@@ -1,11 +1,11 @@
 import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type Formula, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { amountOf, leftOver, type Amount } from './amount.ts'
-import { companions, ENDS, gapOf, isMoney, lowOf, moneyIn, PICTURES, STARTS, WHO } from './names.ts'
+import { companions, ENDS, gapOf, runningOf, isMoney, lowOf, moneyIn, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
-  | { type: 'remind'; date?: string } | { type: 'mark'; field: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string }
+  | { type: 'remind'; date?: string } | { type: 'mark'; field: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string; /** 還要看金額，所以真的分組。 */ sum?: boolean; /** 直接列出這個月每一類的合計，不用先做報告。 */ month?: { by: string; total: string } }
   | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'gap'; formula: Formula } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'only'; /** 只看這一欄空白的，照開始的日期排。 */ field: string; by: string } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
 
 /** 維護這份資料之後能得到的一件事。 */
@@ -60,7 +60,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   // 統計其他表格得到的日期（例如最近一次借出）不能改，也和這一筆自己的日期無關。
   const day = due ?? fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f) && !/生日|到職|建立|購買/.test(f.name))
   const status = fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name))
-  const dates = fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f)), money = fields.find((f) => isMoney(f) && !f.primaryKey)
+  const dates = fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f)), money = spentFirst(fields).find((f) => isMoney(f) && !f.primaryKey && !f.formula?.running)
   const start = dates.find((f) => STARTS.test(f.name)), who = fields.find((f) => ['person', 'select', 'link'].includes(f.kind) && WHO.test(f.name))
   const last = start && dates.find((f) => f !== start && ENDS.test(f.name) && !/保固|保養|校驗|合約|證/.test(f.name.replace(start.name, ''))), spans = !!last
   const picture = fields.find((f) => (f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name))
@@ -70,6 +70,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const compared = price && item && fields.some((f) => f !== item && /廠商|供應商|店家|賣家/.test(f.name)) && can.update && table.primaryKey ? { price, item } : undefined
   // 剛算好金額，接著多半是問每個單位一共多少。
   const owed = fields.find((f) => f.formula && f.kind === 'number' && /金額|小計|費用|總[價額]/.test(f.name))
+  const graded = fields.find((f) => f.formula?.bands)
   const lead = fields.find((f) => (f.kind === 'person' || f.kind === 'select') && /負責|承辦|擔當|經辦|處理人|業務員/.test(f.name))
   const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && (CODE_NAME.test(f.name) || /^e-?mail$|信箱/i.test(f.name)) && !/電話|手機|分機/.test(f.name)
     && !table.rules.some((r) => r.kind === 'unique' && r.fields.includes(f.name)))
@@ -81,11 +82,17 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const owes = !each ? undefined : fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to?.can.alter && !to.fields.some((x) => x.rollup?.table === table.name && x.rollup.link === f.name) ? [{ to: to.name, link: f.name, money: each.name }] : [] })[0]
   const latest = [...tables.flatMap((t) => latestOf(t, table)), ...fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to ? latestOf(table, to) : [] })].slice(0, 2)
   const others = can.alter ? companions(fields) : undefined
+  /** 有收入也有支出的，最常問這個月哪一類花最多。 */
+  const spent = runningOf(fields) && money
+  const run = can.alter && table.primaryKey && !fields.some((f) => f.formula?.running) ? runningOf(fields) : undefined
   const gap = can.alter && !fields.some((f) => f.formula?.steps.some((s) => s.op === '-')) ? gapOf(fields) : undefined
   return ([
+    run && { text: '每一筆算出還剩多少', why: `照「${run.running!.by}」一筆一筆往下算：加上「${run.first}」、減去「${run.steps[0]!.field}」。之後補登或改金額，後面的也會跟著重算。`, field: run.first, action: { type: 'gap', formula: run } },
+    sort && spent && dates[0] && { text: `這個月每個「${sort.name}」的「${spent.name}」`, why: '直接列出來看，不會多存什麼；也能換成上個月或今年。', field: spent.name, action: { type: 'group', field: sort.name, month: { by: dates[0].name, total: spent.name } } },
     can.insert && !has('form') && ASKED.test(table.name) && { text: '做成表單請同事填', why: '變成一頁表單，傳連結給同事，你不用再代打。', action: { type: 'newForm' } },
     gap && { text: `算出差多少（${gap.real} − ${gap.booked}）`, why: '每一筆自動算好；還沒數到的先空著，不會算成少很多。', field: gap.real, action: { type: 'gap', formula: gap.formula } },
     compared && { text: `挑出每個「${compared.item.name}」最低的「${compared.price.name}」`, why: '最便宜的那幾筆會先幫你選好，不用一筆一筆比。先篩選過的話，只從篩出來的裡面挑。', field: compared.price.name, action: { type: 'lowest', by: compared.item.name, price: compared.price.name } },
+    graded && { text: `看每個「${graded.name}」有幾筆`, why: '各等級幾家、幾人，一眼就看得出來。分數改了會跟著變。', field: graded.name, action: { type: 'group', field: graded.name } },
     others && { text: '算出「總人數」（含本人）', why: `「${others.name}」加上本人 1 位，改了會自己跟著變；分組時就看得到每組一共幾個人。`, field: others.name, action: { type: 'people', field: others.name } },
     ...latest.map((action) => ({ text: `${action.to === table.name ? '' : `在「${action.to}」`}看每一筆的「${action.only.value}」到哪一天`, why: `從「${action.from}」帶出最晚的「${action.date}」，沒有的是空白；之後新增也會自動更新。`, action })),
     paid && { text: `看每一筆的合計${paid.money}`, why: `把「${paid.from}」裡屬於它的「${paid.money}」加起來，之後新增也會自動更新。`, action: { type: 'sum', to: table.name, from: paid.from, link: paid.link } },
@@ -106,7 +113,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
     day && !has('calendar') && { text: last ? `用日曆看「${start.name}」到「${last.name}」` : `用日曆看「${day.name}」`, why: '哪一天有哪些事一眼看完，拖曳就能改日期。', field: (last ? start : day).name, action: { type: 'layout', kind: 'calendar', by: (last ? start : day).name } },
     // 客訴、維修這種有人負責的，最常問的是誰手上最多。
     lead && lead !== sort && canGroup(lead.kind) && { text: `看每個「${lead.name}」有幾筆`, why: '誰手上最多，一眼就看得出來。篩選過的話，只算篩出來的。', field: lead.name, action: { type: 'group', field: lead.name } },
-    sort && canGroup(sort.kind) && { text: owed ? `看每個「${sort.name}」的「${owed.name}」` : `看每個「${sort.name}」有幾筆`, why: '不必寫公式，也不必另外做統計表。', field: sort.name, action: { type: 'group', field: sort.name } },
+    sort && sort !== graded && canGroup(sort.kind) && { text: owed ? `看每個「${sort.name}」的「${owed.name}」` : `看每個「${sort.name}」有幾筆`, why: '不必寫公式，也不必另外做統計表。', field: sort.name, action: { type: 'group', field: sort.name, sum: !!owed } },
     code && { text: `同一個「${code.name}」不會登記兩次`, why: '重複時當場擋下，不用事後對帳。', field: code.name, action: { type: 'rules', field: code } },
     canKeep(table) && !table.ask && fields.some(canBeAsked) && /名冊|名單|通訊錄|分機|同仁|員工|人員/.test(table.name) && { text: '請每個人確認自己的資料', why: '每個人先看到自己那一筆，按「都對」或說哪裡要改，你不用一個一個問。', action: { type: 'askPeople' } },
     canKeep(table) && !table.check && !LOOKED_UP.test(table.name) && { text: '讓大家看得出內容是最新的', why: '約定多久確認一次，來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」', action: { type: 'check' } },

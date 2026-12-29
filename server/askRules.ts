@@ -1936,6 +1936,48 @@ async function readSpent(db: Db, cat: Catalog, tables: Table[], question: string
   return null
 }
 
+const RATE = /(?:的)?預算(?:的)?(?:使用|執行|消化|動支)率|(?:已經)?(?:用|花)(?:掉|了)*(?:預算)?(?:的)?(?:幾|多少)(?:趴|成|%|百分比)|(?:預算)?(?:已經)?(?:用|花)(?:掉|了)*(?:預算)?(?:的)?百分之(?:幾|多少)/
+
+/** 「總務的預算用了幾趴」「哪個部門的預算使用率最低」：實際支出除以預算。 */
+async function readRate(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding | null> {
+  const said = RATE.exec(question)
+  if (!said) return null
+  for (const table of tables) {
+    const real = spentField(table), plan = plainNumbers(table).filter((f) => /預算/.test(f.name))
+    if (!real || plan.length !== 1) continue
+    const rest = question.replace(said[0], '花').replace(/預算/g, ''), most = /最/.test(rest)
+    const text = most ? rest.replace(/花(?:的)?最(高|低|多|少)/, (_, w: string) => `花最${/高|多/.test(w) ? '多' : '少'}`) : rest.replace(/花(?:各)?(?:自)?(?:是|有|為)?(?:多少|幾)?/, '花多少')
+    const found = await readQuestion(db, cat, [table], text, clock)
+    if (found.unsure.length || found.which || found.aside?.length || found.versus || found.calc?.op !== 'sum' || found.calc.field !== real.name || found.calc.minus !== undefined || found.calc.having) continue
+    return { ...found, calc: { ...found.calc, per: plan[0]!.name, unit: '%' } }
+  }
+  return null
+}
+
+/** 「總務平均一個月花多少」：全部加起來除以有資料的月數，不是每一筆的平均。 */
+async function readPace(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding | null> {
+  const said = /平均(?:下來)?(?:一|每一?)個?(月|季|年|週|星期|禮拜)(?:大概|大約|會|都|要|各)*|(?:一|每一?)個?(月|季|年|週|星期|禮拜)平均(?:大概|大約|會|都|要|各)*/.exec(question)
+  if (!said) return null
+  const every = ({ 月: 'month', 季: 'quarter', 年: 'year' } as const)[(said[1] ?? said[2]) as '月'] ?? 'week'
+  const rest = question.replace(said[0], '')
+  // 「K100 平均每個月賣幾台」：只說型號時會列出產品那一筆，這裡要看訂單。
+  const texts = [...(/賣(?:了|出)?(?:多少|幾)/.test(rest) && /[a-z]+-?\d/i.test(rest) ? [rest.replace(/賣(?:了|出)?(?=多少|幾)/, '賣了')] : []), /每|各|花|用/.test(rest) ? rest : question.replace(said[0], '總共')]
+  let good: { found: Understanding; table: Table; calc: NonNullable<Understanding['calc']> } | null = null
+  for (const text of texts) {
+    const found = await readQuestion(db, cat, tables, text, clock), table = tables.find((x) => x.name === found.table), { calc } = found
+    if (!table || found.unsure.length || found.which || found.aside?.length || found.versus || !calc || !['sum', 'count'].includes(calc.op)) continue
+    if (Object.keys(calc).some((k) => !['op', 'field', 'by', 'top', 'having'].includes(k)) || calc.by?.every) continue
+    good = { found, table, calc }
+    break
+  }
+  if (!good) return null
+  const { found, table, calc } = good
+  const dates = table.fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !f.lookup)
+  const on = dates.length === 1 ? dates : dates.filter((f) => found.filters.some((x) => x.field === f.name && !x.link))
+  const ordered = on.length ? on : dates.filter((f) => /下單|訂購|成交|借出|建立/.test(f.name))
+  return ordered.length === 1 ? { ...found, calc: { ...calc, each: { field: ordered[0]!.name, every } } } : null
+}
+
 const BEST = /(?:賣|銷售|銷|(?<=(?:客戶|店家|買家|客人|哪一?家|誰)[^,，。]{0,3})(?:買|訂))(?:得|的|出去?的?數量|出去?的?台數)?(?:是)?最(好|多|差|少|爛|不好)(?:的)?(錢|台|件|個(?=的|是|$))?|最(不)?(?:熱賣|熱銷|暢銷|好賣)/
 
 /** 「賣最好的產品」「哪個月賣最好」：把訂單依產品或月份加起來再排，不是比售價或庫存。 */
@@ -1999,6 +2041,8 @@ const SPENT_ASKED = /最(?:會|能|敢)花錢?/
 export async function readQuestion(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
   const found = await readVerbs(db, cat, tables, question, clock)
   if (found.table && !found.unsure.length && !found.which) return found
+  const pace = await readPace(db, cat, tables, question, clock)
+  if (pace) return pace
   const text = restate(question, tables)
   if (text === question) return found
   const again = await readVerbs(db, cat, tables, text, clock)
@@ -2006,7 +2050,10 @@ export async function readQuestion(db: Db, cat: Catalog, tables: Table[], questi
 }
 
 async function readVerbs(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
-  const found = await readSpent(db, cat, tables, question, clock) ?? await readSold(db, cat, tables, question, clock) ?? await readAsked(db, cat, tables, question, clock)
+  // 「平均每個月賣幾台」：動詞接在每個月後面，問的是一個月的量，不是每個月裡一張單平均多少。
+  const pace = /平均(?:下來)?(?:一|每一?)個?(?:月|季|年|週|星期|禮拜)(?:大概|大約|會|都|要|各)*(?:賣|花|用|接|出|訂|下|買|開)/.test(question) ? await readPace(db, cat, tables, question, clock) : null
+  if (pace) return pace
+  const found = await readRate(db, cat, tables, question, clock) ?? await readSpent(db, cat, tables, question, clock) ?? await readSold(db, cat, tables, question, clock) ?? await readAsked(db, cat, tables, question, clock)
   const table = tables.find((x) => x.name === found.table)
   if (!table || found.unsure.length) return found
   const uses = (name: string) => JSON.stringify([found.calc, found.sorts, found.filters]).includes(JSON.stringify(name))

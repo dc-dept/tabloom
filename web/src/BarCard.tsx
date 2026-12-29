@@ -17,7 +17,16 @@ export function BarCard({ table, fields, by, end, row, preset, labels, at, part,
   useLayoutEffect(() => {
     const { width, height } = box.current!.getBoundingClientRect()
     setPlace({ left: Math.max(8, Math.min(at.x + 10, innerWidth - width - 12)), top: Math.max(8, at.y + 24 + height > innerHeight ? Math.min(at.y - height - 24, innerHeight - height - 12) : at.y + 24) })
-  }, [])
+  }, [at])
+  // 卡片還開著，又在圖上畫了另一段：日期換成最後畫的，其他打好的留著。
+  const first = useRef(preset), [again, setAgain] = useState(0)
+  useEffect(() => {
+    if (row || preset === first.current) return
+    first.current = preset
+    setValues((now) => ({ ...now, ...preset })); setNames((now) => ({ ...now, ...labels })); setOwn(false); setError('')
+    // 日期的格子自己記著打的字，要重新放一次才會換。
+    setAgain((n) => n + 1)
+  }, [preset])
   useEffect(() => {
     const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node) && !changed.current) onClose() }
     addEventListener('pointerdown', away)
@@ -61,7 +70,7 @@ export function BarCard({ table, fields, by, end, row, preset, labels, at, part,
       onSubmit={(e) => { e.preventDefault(); if (busy || missing) return; if (row && !changed.current) return onClose(); setBusy(true); setError(''); void onSave(edits).then((ok) => { setBusy(false); if (ok === true) onClose(); else if (ok) setError(ok) }) }}>
       <header><strong>{row ? '改這件事' : '新增一件事'}</strong><button type="button" className="icon" aria-label="關閉" onClick={close}>✕</button></header>
       {fields.map((f, i) => (
-        <div className="bar-line" key={f.name}><label htmlFor={`bar-${f.name}`}>{f.name}</label>
+        <div className="bar-line" key={`${f.name} ${again}`}><label htmlFor={`bar-${f.name}`}>{f.name}</label>
           <ValueInput fresh={f.name === part?.name ? { name: '大項', first: part.first, not: row?.id ?? undefined } : undefined} onFinish={row && !missing ? () => box.current!.requestSubmit() : undefined} self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && !row} onChange={(v, l) => { if (f === follows) setOwn(true); change(f, v); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
       ))}
       {span && <p className="hint bar-span">{span}</p>}

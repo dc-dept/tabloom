@@ -10,7 +10,7 @@ import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver } from './amount.
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
-import { companions, FLOOR, gapOf, happened, rollupName, usualRollup } from './names.ts'
+import { companions, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from './names.ts'
 import { useHints } from './hints.ts'
 import { Dialog } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -96,10 +96,13 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const priced = field ? null : amountOf(table, tables)
   const spare = field ? null : leftOver(table)
   const [mine, setMine] = useState(false)
-  const guessed = named ? 'lookup' : /人數/.test(name) && companions(table.fields) && !field ? 'formula' : /差|短少|盤[盈虧]/.test(name) && gapOf(table.fields) && !field ? 'formula' : spare && LEFT_NAME.test(name.trim()) ? 'formula' : counts ? 'rollup' : AMOUNT_NAME.test(name.trim()) && (priced || operands.filter((f) => f.kind === 'number').length > 1) ? 'formula' : listed || hinted ? 'link' : kindFromName(name.trim())
+  const scored = field ? undefined : scoring(name.trim(), table.fields)
+  const lasting = !field && /[幾多][少]?天|天數/.test(name) && table.fields.filter((f) => f.kind === 'date' && !f.formula && !isBorrowed(f)).length > 1
+  const guessed = named ? 'lookup' : scored || lasting ? 'formula' : /人數/.test(name) && companions(table.fields) && !field ? 'formula' : /差|短少|盤[盈虧]/.test(name) && gapOf(table.fields) && !field ? 'formula' : spare && LEFT_NAME.test(name.trim()) ? 'formula' : counts ? 'rollup' : AMOUNT_NAME.test(name.trim()) && (priced || operands.filter((f) => f.kind === 'number').length > 1) ? 'formula' : listed || hinted ? 'link' : kindFromName(name.trim())
   const kind = chosen ?? guessed
   const whole = kind !== 'formula' || mine ? null : spare && !AMOUNT_NAME.test(name.trim()) ? spare : priced?.from ? priced : null
-  const [formula, setFormula] = useState<Formula | null>(() => field?.formula ?? (operands.length ? guessFormula(operands) : null))
+  const [made, setFormula] = useState<Formula | null>(field?.formula ?? null)
+  const formula = made ?? scored ?? (operands.length ? guessFormula(operands) : null)
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
   // 打字的欄位改成連結時，用名稱對應到已經有的表。
   const connectable = field !== null && canConnect(field)
@@ -302,7 +305,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   return (
     <Dialog use={field ? undefined : 'field'} title={guided ? `「${field!.name}」${connecting ? '改成用挑的' : releasing ? '改回自己打字' : '改成可以挑好幾個'}` : field ? '編輯欄位' : '新增欄位'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); submit() }}>
-        {!guided && (kind !== 'lookup' || !via) && <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
+        {!guided && (kind !== 'lookup' || !via) && <label className="field-name">名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
         {!field && !name && spreads.flatMap((s) => nextColumns(table, s.table).map((n) => ({ n, detail: s.table, rest: restOfYear(table, n) }))).map(({ n, detail, rest }) => (
           <p className="next-cells" key={n.name}>
             <button type="button" className="link" onClick={() => setName(n.name)}>接著加「{n.name}」</button>
@@ -317,7 +320,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
             ))}
             {(!field || field.rollup) && sources.map((from, i) => <option key={i} value={`rollup:${i}`}>統計「{from.table}」（{sources.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」，` : ''}有幾筆、合計多少、最晚哪一天）</option>)}
             {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}
-            {(field?.formula || (!field && (formula || priced))) && <option value="formula">自動計算（相加減、數量 × 單價、相差幾天…）</option>}
+            {(field?.formula || (!field && (formula || priced))) && <option value="formula">自動計算（加減乘除、天數、總分、餘額）</option>}
           </select>
         </label>}
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (
