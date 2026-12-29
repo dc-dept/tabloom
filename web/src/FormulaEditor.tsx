@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
-import { formulaDepends, formulaFields, formulaKind, formulaOps, formulaText, isBorrowed, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Table } from '../../shared/types.ts'
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { formulaDepends, formulaFields, formulaKind, formulaOps, formulaText, isBorrowed, type Band, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Running, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { companions, gapOf, MEASURED } from './names.ts'
+import { companions, gapOf, grades, MEASURED, runningOf, shares } from './names.ts'
 import { display, rowTitle } from './format.ts'
 
 const OP_LABEL: Record<FormulaOp, string> = { '+': '＋ 加上', '-': '－ 減去', '*': '× 乘以', '/': '÷ 除以', to: '到哪一天，相差幾天' }
@@ -68,16 +68,41 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
   const setFirst = (name: string) => onChange({ first: name, steps: kindOf(name) === kindOf(first) ? steps.map((s) => (s.field === name ? { ...s, field: first } : s)) : [nextStep(fields, fields.find((f) => f.name === name)!)] })
   // 算到每一步之前是哪一種類型。
   const kinds = steps.map((_, i) => (steps.slice(0, i).some((s) => s.op === 'to') ? 'number' : kindOf(first)))
+  const numbers = fields.filter((f) => f.kind === 'number')
+  const how = value.running ? 'run' : value.bands ? 'grade' : value.percent !== undefined ? 'share' : 'plain'
+  const part = shares(fields), grade = grades(fields)
+  const day = table.fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f)), money = numbers.find((f) => !f.formula) ?? numbers[0]
+  const run: Formula | undefined = runningOf(table.fields) ?? (day && money && table.primaryKey ? { first: money.name, steps: [], running: { by: day.name } } : undefined)
   const last = steps.some((s) => s.op === 'to') ? 'number' : kindOf(first)
   const show = ({ row, kind, result }: FormulaSample) => {
     const field = (name: string) => table.fields.find((f) => f.name === name)!
-    return `${rowTitle(table, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
+    if (value.running) return `${display(field(value.running.by), row)} ${rowTitle(table, row)}：${[first, ...steps.map((s) => s.field!)].map((n, i) => (row.values[n] === null ? '' : `${i ? '－' : '＋'}${display(field(n), row)}`)).join(' ')} → 還有 ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
+    if (value.bands) return `${rowTitle(table, row)}：${display(field(first), row)} → ${result}`
+    return `${rowTitle(table, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}${steps.length === 1 && steps[0]!.op === 'to' ? (kindOf(first) === 'date' ? ' 天' : ' 小時') : ''}`
   }
 
   const users = self ? table.fields.filter((f) => f.formula && formulaDepends(table.fields, f.formula).has(self)).map((f) => `「${f.name}」`) : []
 
+  const ways = [['plain', '相加減、乘除'], ...(part || how === 'share' ? [['share', '照比重算總分']] : []), ...(grade || how === 'grade' ? [['grade', '照分數分等級']] : []), ...(run || how === 'run' ? [['run', '一筆一筆往下累加']] : [])] as const
+  const result = (
+    typeof samples === 'string' ? <p className="error" role="alert">{samples}</p> : complete && (
+      <div className="notice" role="status">
+        <strong>＝ {formulaText(value)}</strong>
+        {samples.map((s) => <div key={s.row.id} className="hint">{show(s)}</div>)}
+      </div>
+    )
+  )
+  const chooser = ways.length > 1 && (
+    <div className="in-out" role="group" aria-label="怎麼算">
+      {ways.map(([w, text]) => <button key={w} type="button" aria-pressed={how === w} onClick={() => { if (w !== how) update(w === 'share' ? part! : w === 'grade' ? grade! : w === 'run' ? run! : guessFormula(numbers.length ? numbers : fields)) }}>{text}</button>)}
+    </div>
+  )
+  if (how === 'share') return <Shares fields={numbers} value={value} onChange={update}>{chooser}{result}{users.length > 0 && <p>{users.join('、')}用到這一欄，也會跟著重算。</p>}</Shares>
+  if (how === 'run') return <Runs table={table} fields={numbers} value={value} onChange={update}>{chooser}{result}{users.length > 0 && <p>{users.join('、')}用到這一欄，也會跟著重算。</p>}</Runs>
+  if (how === 'grade') return <Grades fields={numbers} value={value} onChange={update}>{chooser}{result}</Grades>
   return (
     <div className="formula" role="group" aria-label="算式">
+      {chooser}
       <select aria-label="從哪個欄位開始算" value={first} onChange={(e) => setFirst(e.target.value)}>
         {fields.map((f) => <option key={f.name}>{f.name}</option>)}
       </select>
@@ -118,6 +143,90 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
         <label className="toggle"><input type="checkbox" checked={!!value.needAll} onChange={(e) => update({ ...value, needAll: e.target.checked })} />有一格空白就先不算{value.needAll ? '' : '（現在空白當成 0）'}</label>
       )}
       <p className="hint">欄位的內容改變時會自動重算。乘除時有空白就不計算。</p>
+    </div>
+  )
+}
+
+/** 每一項占百分之幾，加起來是 100%。 */
+function Shares({ fields, value, onChange, children }: { fields: Field[]; value: Formula; onChange: (value: Formula) => void; children: ReactNode[] }) {
+  const parts = [{ field: value.first, percent: value.percent }, ...value.steps]
+  // 不要算的先留著打過的比重，勾回來時還在。
+  const [all, setAll] = useState(() => fields.map((f) => { const p = parts.find((x) => x.field === f.name); return { name: f.name, on: !!p, percent: p?.percent ?? '' } }))
+  const change = (next: typeof all) => {
+    const [a, ...rest] = next.filter((p) => p.on)
+    if (!a) return
+    setAll(next)
+    onChange({ ...value, first: a.name, percent: a.percent, steps: rest.map((p) => ({ op: '+', field: p.name, percent: p.percent })) })
+  }
+  const on = all.filter((p) => p.on)
+  const sum = Math.round(on.reduce((n, p) => n + (Number(p.percent) || 0), 0) * 1e6) / 1e6
+  /** 填完一格直接到下一格，中間的勾選框不用停。 */
+  const hop = (e: KeyboardEvent<HTMLInputElement>) => {
+    if ((e.key !== 'Tab' && e.key !== 'Enter') || e.shiftKey || e.nativeEvent.isComposing) return
+    const boxes = [...e.currentTarget.closest('.formula')!.querySelectorAll<HTMLInputElement>('input[inputmode=decimal]')], next = boxes[boxes.indexOf(e.currentTarget) + 1]
+    if (next) { e.preventDefault(); next.focus(); next.select() }
+  }
+  return (
+    <div className="formula" role="group" aria-label="算式">
+      {children[0]}
+      <p className="hint">每一項占總分的百分之幾？<button type="button" className="link" onClick={() => onChange({ first: on[0]!.name, steps: on.slice(1).map((p) => ({ op: '+', field: p.name })), needAll: true })}>不分比重，直接加起來</button></p>
+      {all.map((p, i) => (
+        <div className="formula-step" key={p.name}>
+          <label className="toggle share-name"><input type="checkbox" checked={p.on} onChange={(e) => change(all.with(i, { ...p, on: e.target.checked }))} />{p.name}</label>
+          {p.on && <><input aria-label={`「${p.name}」占百分之幾`} inputMode="decimal" value={p.percent} onKeyDown={hop} onChange={(e) => change(all.with(i, { ...p, percent: e.target.value.replace(/[%％\s]/g, '') }))} />%</>}
+        </div>
+      ))}
+      <p role="status" className={on.every((p) => p.percent) && sum !== 100 ? 'error' : 'hint'}>現在加起來 {sum}%{sum === 100 ? '，剛好' : sum < 100 ? `，還差 ${Math.round((100 - sum) * 1e6) / 1e6}%` : `，多了 ${Math.round((sum - 100) * 1e6) / 1e6}%`}</p>
+      {children.slice(1)}
+      <label className="toggle"><input type="checkbox" checked={!!value.needAll} onChange={(e) => onChange({ ...value, needAll: e.target.checked })} />有一項還沒填就先不算{value.needAll ? '' : '（現在空白當成 0 分）'}</label>
+      <p className="hint">分數改了，總分會自動重算。</p>
+    </div>
+  )
+}
+
+/** 幾分以上是哪一級，由高到低比。 */
+function Grades({ fields, value, onChange, children }: { fields: Field[]; value: Formula; onChange: (value: Formula) => void; children: ReactNode[] }) {
+  const bands = value.bands!
+  const set = (i: number, band: Partial<Band>) => onChange({ ...value, bands: bands.with(i, { ...bands[i]!, ...band }) })
+  return (
+    <div className="formula" role="group" aria-label="算式">
+      {children[0]}
+      <label>看哪一欄的數字<select aria-label="看哪一欄的數字" value={value.first} onChange={(e) => onChange({ ...value, first: e.target.value })}>{fields.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
+      {bands.map((b, i) => (
+        <div className="formula-step" key={i}>
+          <input aria-label={`第 ${i + 1} 級從幾開始`} inputMode="decimal" placeholder="填幾分" value={b.from} onChange={(e) => set(i, { from: e.target.value.trim() })} />
+          <span>以上（含）是</span>
+          <input aria-label={`第 ${i + 1} 級叫什麼`} value={b.label} onChange={(e) => set(i, { label: e.target.value })} />
+          {bands.length > 1 && <button type="button" className="icon" aria-label={`移除第 ${i + 1} 級`} onClick={() => onChange({ ...value, bands: bands.toSpliced(i, 1) })}>✕</button>}
+        </div>
+      ))}
+      <div className="formula-step"><span>其他的都是</span><input aria-label="其他的叫什麼" placeholder="可以空著" value={value.below ?? ''} onChange={(e) => onChange({ ...value, below: e.target.value })} /></div>
+      {bands.length < 20 && <button type="button" className="link" onClick={() => onChange({ ...value, bands: [...bands, { from: '', label: '' }] })}>＋ 再加一級</button>}
+      {children.slice(1)}
+      <p className="hint">數字改了，等級會自動跟著變。還沒有數字的先空著。</p>
+    </div>
+  )
+}
+
+/** 一筆一筆往下算還有多少：加什麼、減什麼、照哪個日期。 */
+function Runs({ table, fields, value, onChange, children }: { table: Table; fields: Field[]; value: Formula; onChange: (value: Formula) => void; children: ReactNode[] }) {
+  const run = value.running!, out = value.steps[0]?.field ?? ''
+  const numbers = fields.filter((f) => !f.formula?.running)
+  const dates = table.fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !f.formula?.running), kinds = table.fields.filter((f) => ['select', 'person', 'link', 'text'].includes(f.kind) && f.name !== table.labelField)
+  const set = (next: Partial<Running>) => onChange({ ...value, running: { ...run, ...next } })
+  return (
+    <div className="formula" role="group" aria-label="算式">
+      {children[0]}
+      <div className="pair">
+      <label>每一筆加上<select aria-label="每一筆加上" value={value.first} onChange={(e) => onChange({ ...value, first: e.target.value, steps: value.steps.filter((s) => s.field !== e.target.value) })}>{numbers.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
+      <label>再減去<select aria-label="再減去" value={out} onChange={(e) => onChange({ ...value, steps: e.target.value ? [{ op: '-', field: e.target.value }] : [] })}><option value="">不用減</option>{numbers.filter((f) => f.name !== value.first).map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
+      </div><div className="pair">
+      <label>照哪個日期往下算<select aria-label="照哪個日期往下算" value={run.by} onChange={(e) => set({ by: e.target.value })}>{dates.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
+      {kinds.length > 0 && <label>要不要分開算<select aria-label="要不要分開算" value={run.each ?? ''} onChange={(e) => set({ each: e.target.value || undefined })}><option value="">全部一起算</option>{kinds.map((f) => <option key={f.name} value={f.name}>每個「{f.name}」分開算</option>)}</select></label>}
+      </div>
+      <div className="formula-step"><span>一開始就有</span><input aria-label="一開始就有多少" inputMode="decimal" placeholder="沒有就空著" value={run.start ?? ''} onChange={(e) => set({ start: e.target.value.replace(/[,，\s]/g, '') || undefined })} /></div>
+      {children.slice(1)}
+      <p className="hint">同一天的照登記的先後。之後補登或改了前面的，後面會跟著重算。</p>
     </div>
   )
 }

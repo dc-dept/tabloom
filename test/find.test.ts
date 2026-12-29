@@ -113,3 +113,13 @@ test('看不到的資料不出現，也不算進筆數', async () => {
   }
   expect(JSON.stringify(await narrow('設備', {}, reader))).not.toContain('陳小華')
 })
+
+test('一筆的幾格一起比對，但不會把前一格的尾巴和下一格的開頭當成一個詞', async () => {
+  await call('POST', `/databases/${db}/tables`, { name: '零件', fields: [{ name: '品名', kind: 'text' }, { name: '規格', kind: 'text' }, { name: '說明', kind: 'text' }] })
+  for (const values of [{ 品名: '銅軸', 規格: '承座' }, { 品名: '鋼索', 說明: '銅 - 線圈' }]) await call('POST', `/databases/${db}/tables/零件/rows`, { values })
+  // 同音、打反、差一個字，都不能跨兩格。
+  for (const typed of ['軸成', '同軸成做', '銅軸乘', '承軸座']) expect([typed, names(await find(typed))]).toEqual([typed, {}])
+  expect(names(await find('同軸'))).toEqual({ 零件: ['銅軸'] })
+  // 中間隔著符號，讀音一樣也找得到。
+  expect(names(await find('同線全'))).toEqual({ 零件: ['鋼索'] })
+})

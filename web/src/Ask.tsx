@@ -181,7 +181,7 @@ function Figure({ answer: { calc, value, groups, sides, unsure, also, skipped },
   // 兩個數字並排時，一起寫出差多少。
   const second = calc.also === undefined ? null : { ...calc, field: calc.also }
   const gap = (a: string | null, b?: string | null) => (a === null || b == null ? '－' : valueText(table, calc, String(Number((Number(b) - Number(a)).toPrecision(12)))))
-  const partly = skipped ? <p className="hint">有 {skipped.toLocaleString()} 筆沒有同時填「{calc.field}」和「{calc.also ?? calc.minus}」，沒有算進來。</p> : null
+  const partly = skipped ? <p className="hint">有 {skipped.toLocaleString()} 筆沒有同時填「{calc.field}」和「{calc.also ?? calc.minus ?? calc.per}」，沒有算進來。</p> : null
   const head = second && calc.op === 'sum' ? calc.field : what
   const both = second && <><th scope="col">{calc.op === 'sum' ? calc.also : calcText(table, second, tables)}</th><th scope="col">{calc.also} − {calc.field}</th></>
   if (sides) {

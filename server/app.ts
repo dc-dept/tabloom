@@ -19,7 +19,7 @@ import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { adviceInput, getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type DataQuery, type TableInput } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
-import { restructure, transaction } from './db.ts'
+import { begin, restructure, transaction } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { agree, checkAnswers, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
@@ -82,7 +82,7 @@ const maybe = <T extends { type: string }>(schema: T) => ({ ...schema, nullable:
 const askPlan = object({
   match, filters: askFilters, sorts: list(object({ field: name, desc: { type: 'boolean' }, to: name, times: name }, ['field', 'desc'])), take: maybe({ type: 'integer', minimum: 1, maximum: 500 }),
   calc: maybe(object({
-    op: { type: 'string', enum: ['count', 'distinct', 'spread', 'sum', 'avg', 'min', 'max'] }, field: name, to: name, per: name, copies: { type: 'number', minimum: 0.01, maximum: 1000000 }, days: { type: 'string', enum: ['since', 'until'] }, times: object({ field: name, link: name }, ['field']), share: askFilters, minus: name, also: name, unit: name, against: object({ field: name, from: name, sum: name, where: list(object({ field: name, op: name, value: str, link: name }, ['field', 'op'])), as: { type: 'string', enum: ['left', 'over', 'times', 'cover'] } }, ['field', 'from', 'sum', 'as']),
+    op: { type: 'string', enum: ['count', 'distinct', 'spread', 'sum', 'avg', 'min', 'max'] }, field: name, to: name, per: name, copies: { type: 'number', minimum: 0.01, maximum: 1000000 }, days: { type: 'string', enum: ['since', 'until'] }, times: object({ field: name, link: name }, ['field']), share: askFilters, minus: name, also: name, unit: name, each: object({ field: name, every: { type: 'string', enum: ['week', 'month', 'quarter', 'year'] } }, ['field', 'every']), against: object({ field: name, from: name, sum: name, where: list(object({ field: name, op: name, value: str, link: name }, ['field', 'op'])), as: { type: 'string', enum: ['left', 'over', 'times', 'cover'] } }, ['field', 'from', 'sum', 'as']),
     by: object({ field: name, link: name, every }, ['field']), top: object({ desc: { type: 'boolean' }, n: { type: 'integer', minimum: 1, maximum: 500 } }, ['desc', 'n']),
     having: object({ op: { type: 'string', enum: ['is', 'gt', 'gte', 'lt', 'lte'] }, value: { type: 'string', pattern: '^-?\\d{1,15}(\\.\\d{1,6})?$' } }, ['op', 'value']),
   }, ['op'])),
@@ -670,7 +670,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: newField } },
     (req) => alter(req, (mine) => { own(req, mine); if (req.body.linkTable !== undefined) mine.table(req.body.linkTable) }, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
 
-  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name }, ['op']), 50), minItems: 1 }, needAll: { type: 'boolean' } }, ['first', 'steps'])
+  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name, percent: name }, ['op']), 50) }, needAll: { type: 'boolean' }, percent: name, bands: list(object({ from: name, label: name }, ['from', 'label']), 20), below: { type: 'string', maxLength: 100 }, running: object({ by: name, each: name, start: name }, ['by']) }, ['first', 'steps'])
   app.post<{ Params: TableParams; Body: Formula }>('/api/databases/:db/tables/:table/formulas/preview', { schema: { body: formula } }, async (req) => {
     const { target, cat } = await load(req)
     return previewFormula(target, cat, cat.table(req.params.table), req.body)
@@ -1346,8 +1346,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const linked = await rows.linkedFrom(target, cat, table, added)
     const remove = table.can.delete && table.restorable ? added.filter((x) => !linked.has(x)) : []
     const update = new Map<string, NonNullable<Change['update']>[number] & { expect: Record<string, CellValue> }>()
+    const left: typeof edits = []
     for (const e of edits) {
-      if (!e.latest || !table.can.update || cat.field(table, e.field).readonly) { changed.add(e.row); continue }
+      if (!e.latest || !table.can.update || cat.field(table, e.field).readonly) { left.push(e); continue }
       const u = update.get(e.row) ?? { id: e.row, values: {}, expect: {} }
       u.values[e.field] = e.before
       u.expect[e.field] = e.after
@@ -1360,7 +1361,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await schemaOps.reviveOptions(cat, table, [...update.values()].map((u) => u.values))
     const log: Entry[] = []
     const done = await applyChange(target, trash, history, cat, table, { update: [...update.values()], remove }, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries))
-    return { removed: remove.length, reverted: update.size, changed: changed.size, linked: linked.size, undo: remove.length > MAX_CHANGES ? null : done.undo, ...await follow(req, cat, table, log) }
+    return { removed: remove.length, reverted: update.size, changed: changed.size, linked: linked.size, cells: left.length, first: left[0] ? { name: left[0].name, field: left[0].field } : null, undo: remove.length > MAX_CHANGES ? null : done.undo, ...await follow(req, cat, table, log) }
   })
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {
@@ -1387,7 +1388,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         const tx = await target.connect()
         let finished = false
         try {
-          await tx.query('begin read only')
+          await begin(tx, 'read only')
           await useTimeZone(tx, req.body.timeZone)
           // 裡面會提早提交，網路慢的人下載時才不會擋住別人調整表格。
           yield* rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined))
