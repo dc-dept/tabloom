@@ -1297,6 +1297,11 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .todo-tip .todo-see a { font-weight: 400; text-decoration: underline; margin-right: 10px; color: var(--accent); }
 .todo-helped { margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .todo-news li { display: block; }
+.todo-past { overflow-wrap: anywhere; }
+.weekly-go { display: flex; gap: 6px; margin-left: auto; }
+.weekly-new { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0; font-size: 14px; }
+.weekly-new a { color: var(--accent); }
+.find-button .week-new { margin-left: auto; padding: 1px 7px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 1.5; white-space: nowrap; }
 .todo-none { padding: 26px 0 10px; }
 .todo-none h2 { font-size: 20px; }
 .todo-done { display: flex; align-items: center; gap: 12px; margin: 0 18px 12px; padding: 8px 14px; border-radius: 8px; background: var(--text); color: var(--bg); }

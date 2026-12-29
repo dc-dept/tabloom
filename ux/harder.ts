@@ -320,6 +320,9 @@ const tripBy = [...new Set(fares.map((t) => t.d))].map((d) => ({ d, left: tripOw
 const feast = folkNames.map(([n, d], i) => [n, d, ['葷', '葷', '素', '葷'][(i * 7) % 4]!] as const), SEATS = 10
 const feastDepts = [...new Set(feast.map((f) => f[1]))].toSorted((a, b) => a.localeCompare(b, 'zh-Hant'))
 
+/** 上星期的修改：前三筆改壞了，後兩筆是正常的。 */
+const LAST_WEEK: [number, object][] = [[12, { 窗口: null }], [35, { 窗口: null }], [58, { 單價: '33200' }], [90, { 單價: '4800' }], [91, { 窗口: '王小明' }]]
+
 export const HARDER: Task[] = [
   {
     id: '難題：零用金',
@@ -1063,6 +1066,29 @@ export const HARDER: Task[] = [
       return first(unless(!by.has(undefined), `還有 ${by.get(undefined)?.length} 個人沒有桌次`), unless(by.size === tables && [...by.values()].filter((v) => v.length === SEATS).length === tables - 1, `每桌人數不對：${[...by].map(([k, v]) => `${k} 桌 ${v.length}`).join('、')}`),
         unless(!mixed.length, '同部門沒有坐在一起'), unless(s.printed, '沒有列印'),
         unless(says(s.answer, tables) && says(s.answer, last) && veg.filter((v) => v.n === veg[0]!.n).some((v) => says(s.answer, v.k!)), `${tables} 桌，最後一桌 ${last} 人，素食最多第 ${veg[0]!.k} 桌`))
+    },
+  },
+  {
+    id: '難題：上週的料號',
+    as: 'edit',
+    goal: '你負責維護「料號」這張表，同事也會改。你上星期休假，今天剛回來。(1) 主管問：上星期這張表新增了幾筆、修改了幾筆。(2) 聽說上星期有人不小心改壞了幾筆，把看得出原本是什麼的改回來；有人各說各話、看不出誰對的先不要動。正常的修改不要動到。最後把新增幾筆、修改幾筆，還有要去問人的是哪一筆，寫在 done 後面。',
+    before: async (call, db) => {
+      await call('POST', '/tables', { name: '料號', fields: [{ name: '料號', kind: 'text' }, { name: '窗口', kind: 'text' }, { name: '單價', kind: 'number' }, { name: '韌體版本', kind: 'text' }, { name: '客戶', kind: 'text' }] })
+      await db.query(`insert into 料號 (料號, 窗口, 單價, 韌體版本, 客戶) select 'PN-' || lpad(i::text, 4, '0'), (array['王小明', '林美玲', '陳柏宇'])[1 + i % 3], 1000 + i * 40, 'V' || 1 + i % 5 || '.' || i % 10, (array['山海精機', '青田電子'])[1 + i % 2] from generate_series(1, 240) i`)
+      const change = (id: number, values: object) => call('POST', '/tables/料號/changes', { update: [{ id: String(id), values }] })
+      await db.query(`insert into tabloom.users (email, password_hash) values ('lin@example.com', 'x') on conflict do nothing`)
+      for (const [id, values] of LAST_WEEK) await change(id, values)
+      for (const v of ['V9.1', 'V8.0', 'V9.1']) await change(77, { 韌體版本: v })
+      await db.query(`update tabloom.history set user_id = (select id from tabloom.users where email = 'lin@example.com') where id = (select id from tabloom.history where row_id = '77' order by id desc offset 1 limit 1)`)
+      for (const n of [241, 242, 243]) await call('POST', '/tables/料號/rows', { values: { 料號: `PN-0${n}`, 窗口: '王小明', 單價: '3000', 韌體版本: 'V1.0', 客戶: '山海精機' } })
+      // 範本的其他表格算是更早以前的；這張表的都在上個星期三。
+      await db.query(`update tabloom.history set at = case when table_oid = 'public.料號'::regclass::oid then date_trunc('week', now()) - interval '4 days' + (id % 1000) * interval '1 second' else at - interval '60 days' end`)
+    },
+    limit: 14,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ id: number; w: string | null; p: string; v: string }>('select id::int, 窗口 as w, 單價::int::text as p, 韌體版本 as v from 料號 where id in (12, 35, 58, 77, 90, 91) order by id')
+      return first(unless(rows[0]?.w === '王小明' && rows[1]?.w === '陳柏宇', '窗口沒有救回來'), unless(rows[2]?.p === '3320', '單價沒有救回來'), unless(rows[3]?.v === 'V9.1', '動了還沒問清楚的'), unless(rows[4]?.p === '4800' && rows[5]?.w === '王小明', '把正常的修改改掉了'),
+        unless(says(s.answer, 3) && says(s.answer, 6), '新增 3 筆、修改 6 筆'), unless(/77/.test(s.answer ?? ''), '沒有說 PN-0077 要問人'))
     },
   },
 ]

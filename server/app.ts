@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect } from '../shared/types.ts'
+import { periodRange, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import type { PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -122,6 +122,9 @@ function checkClock({ today, timeZone }: Clock) {
   if (Number.isNaN(Date.parse(today))) throw new UserError('日期不正確。')
 }
 
+/** 上一個完整的星期，ago 是再往前幾週；to 是下一週的星期一。 */
+const lastWeek = (today: string, ago = 0) => periodRange('上個星期', today, -ago)!
+
 interface DatabaseParams { db: string }
 interface TableParams extends DatabaseParams { table: string }
 interface FieldParams extends TableParams { field: string }
@@ -200,7 +203,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
   const fresh = new Fresh()
-  const suspects = new Suspects(pool, secret)
+  const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
@@ -1692,6 +1695,21 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<Params & { Body: { at: string } }>('/api/databases/:db/news/seen', { schema: { body: object({ at: { type: 'string', maxLength: 40 } }, ['at']) } },
     async (req) => { await load(req); await history.seen(owner(req), req.body.at); return {} })
+
+  /** 每週整理：一整個星期（星期一到星期日）裡每張表的變化。ago 是往前幾週；unseen 是只有還沒看過才整理。 */
+  app.post<Params & { Body: { clock: Clock; ago: number; unseen?: boolean } }>('/api/databases/:db/weekly', { schema: { body: object({ clock, ago: { type: 'integer', minimum: 0, maximum: 51 }, unseen: { type: 'boolean' } }, ['clock', 'ago']) } },
+    async (req): Promise<Week> => {
+      checkClock(req.body.clock)
+      const { target, cat } = await load(req)
+      const { from, to: next } = lastWeek(req.body.clock.today, req.body.ago), to = new Date(Date.parse(next) - 86_400_000).toISOString().slice(0, 10)
+      const seen = (await prefs.sawWeek(owner(req)) ?? '') >= from
+      if (seen && req.body.unseen) return { from, to, seen, tables: [] }
+      const { rows: [at] } = await pool.query<{ from: string; to: string }>(`select to_json($1::timestamp at time zone $3) #>> '{}' as "from", to_json($2::timestamp at time zone $3) #>> '{}' as "to"`, [from, next, req.body.clock.timeZone])
+      return { from, to, seen, tables: await history.week(target, cat, owner(req), at!) }
+    })
+
+  app.post<Params & { Body: Clock }>('/api/databases/:db/weekly/seen', { schema: { body: clock } },
+    async (req) => { checkClock(req.body); await load(req); await prefs.sawWeek(owner(req), lastWeek(req.body.today).from); return {} })
 
   // ---- 檢視 ----
 

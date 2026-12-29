@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, DiagramPlaces, FieldHint, LinkBack, NameMatch,
+  OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
   Numbering, PastQuery, PastTable, Table,
 } from '../../shared/types.ts'
 
@@ -253,6 +253,9 @@ export const databaseApi = (db: string) => {
     /** 我的 AI 對可疑的資料提的建議，每張表一組。 */
     suggestions: () => request<Record<string, Suggestion[]>>('GET', at('suggestions')),
     settle: (table: string, keys: string[], undo = false) => request<object>('POST', at('tables', table, 'settle'), { keys, undo }),
+    /** 一整個星期的變化；ago 是再往前幾週，unseen 是只有還沒看過才整理。 */
+    week: (ago = 0, unseen = false) => request<Week>('POST', at('weekly'), { clock: clock(), ago, ...(unseen && { unseen }) }),
+    sawWeek: () => request<object>('POST', at('weekly', 'seen'), clock()),
     news: () => request<News>('GET', at('news')),
     sawNews: (until: string) => request<object>('POST', at('news', 'seen'), { at: until }),
     myAsks: () => request<AskedOf[]>('GET', at('asks')),

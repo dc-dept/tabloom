@@ -208,6 +208,8 @@ const FILTERS = [{ field: '名稱', op: 'contains', value: '密' }, { field: '�
 type Attempt = [params: string[], body?: object]
 const each = <T,>(items: T[], make: (item: T) => Attempt[]) => items.flatMap(make)
 const rowsOf = () => [at.A!, at.B!, at.密C!, at.密客!, at.薪資!, '1', '2', '3']
+/** 測試時的修改要算在上一週。 */
+const nextWeek = () => new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
 const zone = { timeZone: 'Asia/Taipei' }
 const formula = { first: '薪合計', steps: [{ op: '+', number: '1' }] }
 const limitBody = { match: 'all', filters: [] }
@@ -324,6 +326,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/suggestions': () => [[[]]],
   'POST /api/databases/:db/tables/:table/settle': () => each(TABLES, (t) => [[[t], { keys: ['a'.repeat(43)] }]]),
   'GET /api/databases/:db/news': () => [[[]]],
+  'POST /api/databases/:db/weekly': () => [0, 1].map((ago): Attempt => [[], { clock: { ...clock, today: nextWeek() }, ago }]),
+  'POST /api/databases/:db/weekly/seen': () => [[[], clock]],
   'POST /api/databases/:db/news/seen': () => [[[], { at: '2026-12-28T00:00:00Z' }]],
   'POST /api/databases/:db/tables/:table/narrow': () => each(TABLES, (t) => [[[t], { match: 'all', filters: [], search: '' }], [[t], { match: 'all', filters: [], search: '密' }], ...FILTERS.map((f): Attempt => [[t], { match: 'all', filters: [f], search: '' }])]),
   'POST /api/databases/:db/reminders': () => [[[], clock]],
@@ -460,7 +464,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過了與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|shelf|news\/seen|past)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|shelf|news\/seen|weekly|weekly\/seen|past)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。

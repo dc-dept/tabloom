@@ -4942,6 +4942,51 @@ test('要處理的：可疑的在原地改、一次改完、標成對的；看�
   }
 })
 
+test('每週第一次打開就先整理好上週的變化；被清掉的看得到原本是什麼，按一下改回', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '料號', fields: [{ name: '編號', kind: 'text' }, { name: '窗口', kind: 'text' }, { name: '單價', kind: 'number' }, { name: '版本', kind: 'text' }] })
+  await world.pool.query(`insert into 料號 (編號, 窗口, 單價, 版本) select 'P-' || lpad(i::text, 4, '0'), (array['王小明', '林美玲'])[1 + i % 2], 1000 + i * 40, 'v' || i % 7 from generate_series(1, 200) i`)
+  const page = await world.open(browser, { as: 'edit' })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '要處理的' }).waitFor()
+    expect(await page.getByText('上週整理好了').count()).toBe(0)
+    for (const [id, values] of [['1', { 窗口: null }], ['2', { 窗口: null }], ['3', { 單價: '11200' }], ['4', { 版本: 'v9' }]] as const) await world.call('POST', '/tables/料號/changes', { update: [{ id, values }] })
+    await world.call('POST', '/tables/料號/rows', { values: { 編號: 'P-0201', 窗口: '王小明', 單價: '1500', 版本: 'v1' } })
+    await world.pool.query(`update tabloom.history set at = at - interval '7 days'`)
+    await page.reload()
+    await page.getByText('上週整理好了').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-weekly-side.png` })
+    await page.getByRole('button', { name: /要處理的/ }).click()
+    const week = page.getByRole('region', { name: '每週整理' })
+    await week.getByText('新增 1 筆、修改 4 筆').first().waitFor()
+    await week.getByRole('link', { name: 'P-0201' }).waitFor()
+    await page.getByText(/^看過/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-weekly.png` })
+    const cleared = page.locator('.todo-card', { hasText: '「窗口」被清空了' })
+    await cleared.locator('li', { hasText: 'P-0001' }).getByRole('button', { name: '改回「林美玲」' }).click()
+    await expect.poll(async () => (await world.pool.query('select 窗口 from 料號 where id = 1')).rows[0].窗口).toBe('林美玲')
+    await cleared.locator('li', { hasText: 'P-0002' }).getByRole('button', { name: '這是對的' }).click()
+    await page.locator('.todo-card', { hasText: '差了好幾倍' }).getByText('可能多打了 1 個 0').waitFor()
+    await week.getByRole('button', { name: '前一週' }).click()
+    await week.getByText(/你能修改的表都沒有變/).waitFor()
+    // 看過就不再提醒，但隨時可以打開來看。
+    await page.reload()
+    await week.getByRole('button', { name: '看改了什麼' }).waitFor()
+    await page.locator('.sidebar').getByRole('button', { name: '料號' }).click()
+    await page.locator('.todo').waitFor({ state: 'detached' })
+    expect(await page.getByText('上週整理好了').count()).toBe(0)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`${page.url().split('#')[0]}#${decodeURIComponent(page.url().split('#')[1]!.split('/')[0]!)}?todo=1`)
+    await week.getByRole('button', { name: '看改了什麼' }).click()
+    await page.getByText(/^看過/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-weekly-phone.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('月曆一個月超過 500 筆時，每一天的筆數仍然正確，打開才讀那一天的', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   const rows = Array.from({ length: 900 }, (_, i) => [`通報 ${i + 1}`, `2026/12/${String(1 + (i % 30)).padStart(2, '0')}`])

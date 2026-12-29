@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { splitMulti, type CellValue, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport } from '../shared/types.ts'
+import { seesAll, splitMulti, type CellValue, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport, type WeekTable } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -41,6 +41,18 @@ export interface Who { at: string; by: string; via: string | null; file?: string
 export interface Span { row: string; came?: Who & { how: 'added' | 'restored' }; edits: (Who & FieldEdit)[]; /** 最後一次動到它的紀錄，用來排序。 */ last: bigint }
 /** mine 是讀取者自己刪除的；again 是這段時間之後又復原的時間。 */
 export interface Removal extends Who { row: string; mine: boolean; again?: string }
+/** 找改錯的時候，最近的修改超過這麼多次就是整批更新。 */
+const LATELY = 20_000
+/** 每週整理每張表最多列出這麼多筆。 */
+const WEEK_ROWS = 100
+
+/** 每一格從一開始到最後變成什麼；改了又改回的不算。 */
+export function net<E extends FieldEdit>(edits: E[]): E[] {
+  const cells = new Map<string, E>()
+  for (const e of edits) { const first = cells.get(e.field); cells.set(e.field, first ? { ...e, before: first.before, labels: { ...first.labels, ...e.labels } } : e) }
+  return [...cells.values()].filter((e) => e.before !== e.after)
+}
+
 interface Event extends Who { id: string; row: string; user: string; action: 'insert' | 'delete' | 'restore'; inside: boolean }
 
 /** 連續的編號只記開頭和個數。 */
@@ -452,6 +464,44 @@ export class RowHistory {
       last = rows.at(-1)!.id
     }
     return { spans: [...spans.values()].sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0)), removals: removals.reverse(), brief }
+  }
+
+  /** 最近幾天每一筆怎麼改的，用來找出改錯的。整批更新時幾乎每一筆都改過，看不出哪一筆特別，所以不看。 */
+  async lately(target: Db, cat: Catalog, table: Table, database: string, days: number): Promise<Span[]> {
+    const { rows: [some] } = await this.#db.query<{ n: number; from: string; to: string }>(
+      `select count(*)::int as n, to_json(now() - make_interval(days => $3)) #>> '{}' as "from", to_json(now()) #>> '{}' as "to" from (
+         select from tabloom.history where database_id = $1 and table_oid = $2 and at >= now() - make_interval(days => $3) and action in ('insert', 'update', $4) limit $5) h`,
+      [database, await tableOid(target, cat, table), days, IMPORT, LATELY + 1])
+    if (!some!.n || some!.n > LATELY) return []
+    return (await this.between(target, cat, table, { database, user: '' }, some!)).spans
+  }
+
+  /** 這段時間裡，能修改的表格各有什麼變化。 */
+  async week(target: Db, cat: Catalog, owner: Owner, { from, to }: { from: string; to: string }): Promise<WeekTable[]> {
+    const { rows } = await this.#db.query<{ oid: string }>('select distinct table_oid::text as oid from tabloom.history where database_id = $1 and table_oid > 0 and at >= $2 and at < $3', [owner.database, from, to])
+    const touched = new Set(rows.map((r) => Number(r.oid)))
+    const out: WeekTable[] = []
+    if (touched.size) for (const table of cat.tables) {
+      if (!table.can.update || !table.primaryKey || !touched.has(await tableOid(target, cat, table))) continue
+      const none: WeekTable = { table: table.name, added: 0, names: [], changed: 0, fields: [], edits: [], removed: 0, people: [] }
+      const got = await this.between(target, cat, table, owner, { from, to }).catch((e) => { if (e instanceof UserError) return null; throw e })
+      if (!got) { out.push({ ...none, tooMany: true }); continue }
+      const added = got.spans.filter((s) => s.came)
+      const changes = got.spans.filter((s) => !s.came).map((s) => ({ row: s.row, cells: net(s.edits) })).filter((c) => c.cells.length)
+      const cells = new Set(changes.flatMap((c) => c.cells.map((e) => JSON.stringify([c.row, e.field]))))
+      const people = new Set([...added.map((s) => s.came!.by), ...got.spans.flatMap((s) => s.edits.flatMap((e) => (cells.has(JSON.stringify([s.row, e.field])) ? e.by : [])))])
+      // 刪除了幾筆，只有看得到整張表的人才知道。
+      const removed = seesAll(table) ? got.removals.filter((r) => !r.again).length : 0
+      if (!added.length && !changes.length && !removed) continue
+      const fields = new Map<string, number>()
+      for (const c of changes) for (const e of c.cells) fields.set(e.field, (fields.get(e.field) ?? 0) + 1)
+      const shown = changes.slice(0, WEEK_ROWS), news = added.slice(0, FEW)
+      const named = new Map((await getRows(target, cat, table, [...shown, ...news].map((s) => s.row))).map((r) => [r.id, nameOf(table, r)]))
+      out.push({ ...none, added: added.length, names: news.map(({ row }) => ({ row, name: named.get(row) ?? null })), changed: changes.length, removed, people: [...people],
+        fields: [...fields].map(([field, rows]) => ({ field, rows })).sort((a, b) => b.rows - a.rows),
+        edits: shown.flatMap((c) => c.cells.map(({ field, before, after, labels, at, by }) => ({ row: c.row, name: named.get(c.row) ?? null, field, before, after, labels, at, by }))) })
+    }
+    return out
   }
 
   /** 上次看過之後，別人在能修改的表格裡改了什麼。第一次來時看最近七天。 */
