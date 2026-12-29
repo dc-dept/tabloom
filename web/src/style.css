@@ -951,6 +951,8 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .formula-step { display: flex; gap: 6px; align-items: center; }
 .formula-step select { min-width: 0; }
 .formula-step input { width: 100px; flex: none; }
+.formula-step .share-name { flex: 1; min-width: 0; }
+.formula-step input[type=checkbox] { width: auto; }
 .show-fields { display: grid; gap: 6px; max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
 .show-fields legend { padding: 0 4px; }
 

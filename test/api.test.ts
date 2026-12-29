@@ -586,6 +586,10 @@ test('自動計算由 PostgreSQL 產生，欄位改名後仍然有效', async ()
     [formula('借出', { op: '+', number: '2' }), 'date', ['2026-03-01', null, null]],
     [formula('借出', { op: '-', field: '數量' }), 'date', ['2026-02-24', null, null]],
     [formula('開始', { op: 'to', field: '結束' }), 'number', ['1.67', null, null]],
+    // 照比重算總分；照分數分等級，剛好到了也算，名稱有引號也沒關係。
+    [{ first: '單價', percent: '50', steps: [{ op: '+', field: '運費', percent: '-10' }], needAll: true }, 'number', ['-5.95', null, null]],
+    [{ ...formula('單價'), bands: [{ from: '0.1', label: "普'通" }, { from: '10', label: 'A\\級' }], below: '' }, 'text', ["普'通", 'A\\級', null]],
+    [{ ...formula('數量'), bands: [{ from: '2.5', label: '多' }], below: '少' }, 'text', ['多', '少', null]],
   ]
   for (const [i, [f, kind, expected]] of cases.entries()) {
     await save(`算${i}`, f)

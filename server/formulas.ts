@@ -11,14 +11,14 @@ import { checkCanAlter, checkFree, checkName, renameField, rollupsOf, setNote } 
 // 自動計算是 PostgreSQL 的產生欄位（generated column），其他程式讀到的也是算好的結果。
 // 用到帶出來或統計的欄位時例外：只記下算式，讀取時才算，所以另一張表的單價改了，金額就跟著變。
 
-const TYPE = { number: 'numeric', date: 'date' } as const
+const TYPE = { number: 'numeric', date: 'date', text: 'text' } as const
 
 /** 算式會展開成資料庫的運算式，一層一層用下去會很長。 */
 const LONGEST = 20_000
 
 function check(table: Table, formula: Formula) {
   const kind = formulaKind(table.fields, formula)
-  if (kind !== 'number' && kind !== 'date') throw new UserError('這個算式還沒完成，或欄位的類型不能這樣計算。')
+  if (kind !== 'number' && kind !== 'date' && kind !== 'text') throw new UserError('這個算式還沒完成，或欄位的類型不能這樣計算。')
   return kind
 }
 
