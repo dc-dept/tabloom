@@ -571,6 +571,14 @@ export class Databases {
    * 原本的管理者換成一個新的帳號，只能改資料。資料庫帳號不能建立別的帳號時，他要自己輸入帳號才能再用。
    */
   async handOver(id: string, ownerId: string, memberId: string): Promise<{ kept: boolean; leftover: string[] }> {
+    // 連按兩次時，兩邊同時增減帳號會互相卡到，留下沒用到的帳號，所以一次只做一個。
+    if (this.#handing.has(id)) throw new UserError('正在交接，請等一下再看。', 409)
+    this.#handing.add(id)
+    return this.#handOver(id, ownerId, memberId).finally(() => this.#handing.delete(id))
+  }
+  readonly #handing = new Set<string>()
+
+  async #handOver(id: string, ownerId: string, memberId: string): Promise<{ kept: boolean; leftover: string[] }> {
     const target = await this.#owned(id, ownerId)
     if (memberId === ownerId) throw new UserError('你已經是管理者了。')
     if (!target.username || !target.password_encrypted) throw new UserError('請先輸入你的資料庫帳號，才能交給別人。', 409)
