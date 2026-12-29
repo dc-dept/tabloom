@@ -135,7 +135,7 @@ export const grades = (fields: Field[], from?: string): Formula | undefined => {
   const score = numbers.find((f) => f.name === from) ?? numbers.findLast((f) => SCORE_NAME.test(f.name) && !/[去前上]年/.test(f.name)) ?? numbers.findLast((f) => /[分率]$|分數|成績/.test(f.name)) ?? numbers.at(-1)
   // 年資、金額這種分的不是 A、B、C，叫什麼自己填。
   const marks = !!score && (SCORE_NAME.test(score.name) || /[分率]$|分數|成績/.test(score.name))
-  const said = fields.find((f) => f.kind === 'select' && GRADE_NAME.test(f.name) && f.options && f.options.length > 1 && f.options.length <= 8)?.options?.toSorted((a, b) => a.localeCompare(b, 'zh-Hant')) ?? (marks ? ['A', 'B', 'C'] : ['', '', ''])
+  const said = fields.find((f) => f.kind === 'select' && GRADE_NAME.test(f.name) && f.options && f.options.length > 1 && f.options.length <= 8)?.options?.toSorted((a, b) => a.localeCompare(b, 'zh-Hant')) ?? (marks ? ['A', 'B', 'C'] : ['', '', '', ''])
   return score && { first: score.name, steps: [], bands: said.slice(0, -1).map((label) => ({ from: '', label })), below: said.at(-1)! }
 }
 /** 名稱叫總分、等級或餘額時，多半是想這樣算。 */

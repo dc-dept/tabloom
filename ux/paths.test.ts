@@ -5958,7 +5958,7 @@ test('停車證：貼上續用名單，換車的更新、新來的加進去、�
     await page.getByText('5 筆不在這份名單上').waitFor()
     await page.getByLabel('「狀態」改成', { exact: true }).check()
     await page.getByLabel('不在名單上的「狀態」改成').fill('不續')
-    await page.getByLabel(/照「部門」接著編「證號」/).waitFor()
+    await page.getByLabel(/照「部門」接著編「證號」（凌語晴 總-08、/).waitFor()
     expect(await page.getByLabel('「狀態」填「使用中」').isChecked()).toBe(true)
     await page.getByLabel('名單上每一筆都要改成一樣的').selectOption('有效期限')
     await page.getByLabel('這 29 筆的「有效期限」都填').fill('2027-12-31')

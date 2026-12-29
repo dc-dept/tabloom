@@ -64,6 +64,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onDone, 
       )}
       {blank && ended && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'isNot', value: ended }))}>只看還沒「{ended}」的</button>}
       {blank && (who || !OPS[byName(last.field).kind].includes('during')) && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
+      {blank && !OPS[byName(last.field).kind].includes('during') && OPS[byName(last.field).kind].includes('notEmpty') && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'notEmpty' }))}>只看有填的</button>}
       {onHand && whom && <button type="button" className="link" onClick={() => onHand(whom.field, whom.value!, filters.find((f) => f.op === 'gte' && byName(f.field).kind === 'date')?.value)}>把「{whom.value}」換成別人…</button>}
       {since && <button type="button" className="link" onClick={() => set([...filters, { field: since.name, op: 'gte' }])}>＋ 從哪一天起</button>}
       {from && <button type="button" className="link" onClick={() => set([...filters, { field: last.field, op: 'lte' }])}>＋ 到哪一天為止</button>}

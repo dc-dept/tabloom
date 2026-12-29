@@ -15,7 +15,7 @@ import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { canTally, useTally } from './Tally.tsx'
 import { DONE, MEASURED } from './names.ts'
-import { assign, byKind, codeAt, isSerialName, numberedOf } from './serial.ts'
+import { assign, byKind, codeAt, codeFor, isSerialName, numberedOf, used as usedUp } from './serial.ts'
 import { copyToClipboard } from './ui.tsx'
 import { used } from './usage.ts'
 
@@ -459,6 +459,16 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const codes = coded && !table.limit ? numberedOf(current!.toReversed().filter((r) => r.values[coded.name]), coded.name, table.fields, clock().today) : null
   /** 原本幾乎都是同一種狀態時，新增的多半也是；已經結束的那種不算。 */
   const usual = state && !map.includes(state.name) && current && current.length >= 5 && count('add') ? [...byKind(current, (r) => String(r.values[state.name] ?? ''))].filter(([v, l]) => v && !DONE.test(v) && l.length >= current.length * 0.9).map(([value]) => ({ field: state.name, value }))[0] : undefined
+  /** 還沒寫入就說得出每一位新的會是幾號；照連結分開編的，寫進去才知道。 */
+  const coming = !codes || codes.by && table.fields.find((f) => f.name === codes.by)!.kind === 'link' ? [] : (() => {
+    let now = codes
+    return plans.flatMap((p, i) => {
+      if (p.state !== 'add') return []
+      const values = Object.fromEntries(fields.map((f, c) => [f.name, picked[i]![c]!])), code = codeFor(now, values)
+      now = usedUp(now, values)
+      return code ? [`${values[ready!.key[0] ?? ''] ?? ''} ${codeAt(code)}`.trim()] : []
+    })
+  })()
   const calm = !asking && !wrong && !odd.length && !clashes.length && !newOptions.some((l) => l.length) && !ready?.newNames.length
   useEffect(() => {
     if (going !== 'soon' || !ready || addable.length || busy || adding.busy || ((whole || changing) && !current && !big)) return
@@ -534,7 +544,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
                 ? <select value={value} onChange={(e) => fill(f, e.target.value)}><option value="">先空著</option>{f.options!.map((o) => <option key={o}>{o}</option>)}</select>
                 : <input type={f.kind === 'date' ? 'date' : 'text'} value={value} onChange={(e) => fill(f, e.target.value)} />}</label>
             })}
-            {common.some((f) => !constant.some((s) => s.name === f.name)) && <label>名單上每一筆都要改成一樣的{common.some((f) => f.kind === 'date') && `，例如「${common.find((f) => f.kind === 'date')!.name}」`} <select value="" onChange={(e) => { const f = common.find((x) => x.name === e.target.value); if (f) fill(f, '') }}><option value="">選一欄…</option>{common.filter((f) => !constant.some((s) => s.name === f.name)).map((f) => <option key={f.name}>{f.name}</option>)}</select></label>}
+            {common.some((f) => !constant.some((s) => s.name === f.name)) && <label>名單上每一筆都要改成一樣的{common.some((f) => f.kind === 'date') && `，例如「${common.find((f) => f.kind === 'date')!.name}」`} <select value="" onChange={(e) => { const f = common.find((x) => x.name === e.target.value); if (f) fill(f, '') }}><option value="">{constant.length ? '再選一欄…' : '選一欄…'}</option>{common.filter((f) => !constant.some((s) => s.name === f.name)).map((f) => <option key={f.name}>{f.name}</option>)}</select></label>}
           </div>
         )}
         {made.length > 0 && <p className="hint" role="status">已經在「{table.name}」新增{made.map((n) => `「${n}」`).join('、')}欄位，現在取消也會留著。</p>}
@@ -565,7 +575,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
           <div className="notice sides" role="group" aria-label="新增的順便填好">
             <span>新增的 {count('add').toLocaleString()} 筆，順便填好：</span>
             <div>
-              {codes && <label className="toggle"><input type="checkbox" checked={numbering} onChange={(e) => setNumbering(e.target.checked)} />{codes.by ? `照「${codes.by}」` : ''}接著編「{codes.field}」（{Object.values(codes.codes).slice(0, 3).map((c) => codeAt(c)).join('、')}…）</label>}
+              {codes && <label className="toggle"><input type="checkbox" checked={numbering} onChange={(e) => setNumbering(e.target.checked)} />{codes.by ? `照「${codes.by}」` : ''}接著編「{codes.field}」（{(coming.length ? coming : Object.values(codes.codes).map((c) => codeAt(c))).slice(0, 5).join('、')}{coming.length > 5 || !coming.length ? '…' : ''}）</label>}
               {usual && <label className="toggle"><input type="checkbox" checked={asUsual} onChange={(e) => setAsUsual(e.target.checked)} />「{usual.field}」填「{usual.value}」，和原本的一樣</label>}
             </div>
           </div>
