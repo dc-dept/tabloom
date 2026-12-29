@@ -72,6 +72,8 @@ interface Props {
   onDelete: (rows: Row[]) => void
   onAddField: () => void
   onEditField: (field: Field) => void
+  /** 從這個連結欄位帶出對方的其他內容；不能調整表格，或沒有可以帶的是 null。 */
+  onBring: ((field: Field) => void) | null
   onDeleteField: (field: Field) => void
   /** 欄位名稱的選單。 */
   onSort: (field: Field, desc: boolean) => void
@@ -118,7 +120,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -695,7 +697,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
                   <span className="caret" aria-hidden>▾</span>
                 </button>
                 {c === frozenTo && passed.length > 0 && (
-                  <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })} aria-label={`左邊還有 ${passed.length} 欄，回到最左邊`}>◂ {passed.length} 欄</button>
+                  <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })} aria-label={`左邊還有 ${passed.length} 欄，回到最左邊`}>◂ 還有 {passed.length} 欄</button>
                 )}
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
@@ -739,6 +741,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {table.can.alter && !f.lookup && !f.primaryKey && !f.readonly && item('刪除這一欄', onDeleteField)}
             {onNote && !isBorrowed(f) && !f.primaryKey && f.kind !== 'masked' && item(f.note ? '修改說明' : '寫說明', onNote)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
+            {onBring && f.kind === 'link' && !f.lookup && item(`帶出「${f.name}」的其他內容`, onBring)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}
             {onRelease && (f.kind === 'link' || f.kind === 'links') && !f.readonly && !f.lookup && !f.primaryKey && item('改回自己打字', onRelease)}
             {onUnspread && f.cell && item('改回原本的樣子', onUnspread)}

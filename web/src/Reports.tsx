@@ -60,7 +60,7 @@ export function RowReports({ table, row, canEdit }: { table: Table; row: string;
       {!canEdit && (writing ? (
         <div className="report-form">
           <label>哪裡不對？<textarea rows={2} maxLength={1000} autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：保管人已經換成別人了" /></label>
-          <div className="actions"><button type="button" onClick={() => setWriting(false)}>取消</button><button type="button" className="primary" disabled={send.busy || !note.trim()} onClick={send.run}>告訴維護的人</button></div>
+          <div className="actions" ref={(e) => { e?.scrollIntoView({ block: 'nearest' }) }}><button type="button" onClick={() => setWriting(false)}>取消</button><button type="button" className="primary" disabled={send.busy || !note.trim()} onClick={send.run}>告訴維護的人</button></div>
         </div>
       ) : <button type="button" onClick={() => setWriting(true)}>這筆有錯</button>)}
       {(send.error || settle.error) && <p className="error" role="alert">{send.error || settle.error}</p>}

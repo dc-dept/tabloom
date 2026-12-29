@@ -740,8 +740,10 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
   expect((await query('設備', { totals: { 次數: 'sum' } })).totals).toEqual({ 次數: '2' })
   await change('借用', { update: [{ id: a.id!, values: { 設備: tv.id! } }] })
   expect(await values('次數')).toEqual(['1', '1'])
-  // 帶出與統計不能疊在一起。
-  expect((await send('PUT', url('tables', '借用', 'fields', '設備', 'lookups'), { fields: ['次數'] })).status).toBe(400)
+  // 統計的結果可以帶到別張表。
+  await ok('PUT', url('tables', '借用', 'fields', '設備', 'lookups'), { fields: ['次數'] })
+  expect((await query('借用')).rows.map((r) => r.values['次數'])).toEqual(['1', '1'])
+  await ok('PUT', url('tables', '借用', 'fields', '設備', 'lookups'), { fields: [] })
 
   await ok('PATCH', url('tables', '借用'), { name: '出借' })
   await ok('PATCH', url('tables', '出借', 'fields', '設備'), { name: '品項' })
@@ -763,6 +765,69 @@ test('統計連過來的資料：筆數與合計，改名後仍然有效', async
 
   await ok('DELETE', url('tables', '出借'))
   expect((await meta('資產')).fields.map((f) => f.name)).toEqual(['id', '名稱'])
+})
+
+test('一層接一層：統計再往上統計，帶出來的再往外帶，改名、刪除、看不到與繞圈都正確', async () => {
+  const link = (name: string) => ({ name, kind: 'link', linkTable: name }), number = (name: string) => ({ name, kind: 'number' })
+  await table('客戶'); await table('專案', link('客戶')); await table('訂單', link('專案')); await table('料號', number('單價')); await table('明細', link('訂單'), link('料號'), number('數量'))
+  for (const n of ['甲', '乙']) await add('客戶', { 名稱: n })
+  for (const c of ['1', '1', '2']) await add('專案', { 名稱: `案${c}`, 客戶: c })
+  for (const p of ['1', '2', '2', '3']) await add('訂單', { 名稱: `單${p}`, 專案: p })
+  for (const v of ['10', '2.5']) await add('料號', { 名稱: v, 單價: v })
+  for (const [o, p, n] of [['1', '1', '3'], ['2', '2', '4'], ['3', '1', '1'], ['4', '2', '2']]) await add('明細', { 名稱: 'x', 訂單: o, 料號: p, 數量: n })
+
+  const roll = (t: string, name: string, from: string, via: string, field: string, was?: string, who?: string) => send('PUT', url('tables', t, 'rollups'), { name, was, rollup: { table: from, link: via, total: { op: 'sum', field } } }, who)
+  const bring = (t: string, via: string, fields: string[]) => send('PUT', url('tables', t, 'fields', via, 'lookups'), { fields })
+  const amount = { first: '數量', steps: [{ op: '*', field: '單價' }] }
+  const values = async (t: string, f: string) => (await query(t)).rows.map((r) => r.values[f])
+  await bring('明細', '料號', ['單價'])
+  await ok('PUT', url('tables', '明細', 'formulas'), { name: '金額', formula: amount })
+  for (const [t, from, f] of [['訂單', '明細', '金額'], ['專案', '訂單', '訂單額'], ['客戶', '專案', '專案額']] as const) expect((await roll(t, `${t}額`, from, t, f)).status).toBe(200)
+  expect([await values('訂單', '訂單額'), await values('專案', '專案額'), await values('客戶', '客戶額')]).toEqual([['30', '10', '10', '5'], ['30', '20', '5'], ['50', '5']])
+  expect(names(await query('客戶', { sorts: [{ field: '客戶額', desc: false }] }))).toEqual(['乙', '甲'])
+  expect(names(await query('客戶', { filters: [{ field: '客戶額', op: 'gt', value: '10' }] }))).toEqual(['甲'])
+  // 隔兩層帶出客戶，也能篩選。
+  expect((await bring('訂單', '專案', ['客戶'])).status).toBe(200)
+  expect((await bring('明細', '訂單', ['客戶', '訂單額'])).status).toBe(200)
+  expect(await values('明細', '客戶')).toEqual(['甲', '甲', '甲', '乙'])
+  expect((await query('明細', { filters: [{ field: '客戶', op: 'contains', value: '乙' }] })).total).toBe(1)
+
+  // 最底層改了，最上層跟著變；中間那一層刪除與復原也是。
+  await change('明細', { update: [{ id: '4', values: { 數量: '4' } }] })
+  expect(await values('客戶', '客戶額')).toEqual(['50', '10'])
+  const back = await change('訂單', { remove: ['1'] })
+  expect(await values('客戶', '客戶額')).toEqual(['20', '10'])
+  await change('訂單', back.undo!)
+  expect(await values('客戶', '客戶額')).toEqual(['50', '10'])
+
+  // 中間的表與欄位改名，上下層都還在。
+  await ok('PATCH', url('tables', '訂單'), { name: '採購單' })
+  expect((await roll('採購單', '單據額', '明細', '訂單', '金額', '訂單額')).status).toBe(200)
+  await ok('PUT', url('tables', '明細', 'formulas'), { name: '小計', was: '金額', formula: amount })
+  expect(await values('客戶', '客戶額')).toEqual(['50', '10'])
+  expect((await meta('明細')).fields.map((f) => f.name)).toContain('單據額')
+
+  // 繞圈、別張表還在用的都擋下。
+  expect((await roll('採購單', '單據額', '明細', '訂單', '單據額', '單據額')).body.error).toContain('繞一圈')
+  expect((await send('PUT', url('tables', '明細', 'formulas'), { name: '小計', was: '小計', formula: { first: '數量', steps: [{ op: '*', field: '單據額' }] } })).body.error).toContain('繞一圈')
+  expect((await send('DELETE', url('tables', '專案', 'fields', '專案額'))).status).toBe(409)
+
+  // 看不到中間那張表的人，上面的合計和隔著它帶出來的都不出現，也不能拿來排序。
+  const gus = await signUp('gus@example.com')
+  await ok('POST', url('members'), { email: 'gus@example.com', access: 'view' })
+  const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'gus@example.com')
+  const seen = async (t: string) => (await tables(gus)).find((x) => x.name === t)!.fields.map((f) => f.name)
+  expect(await seen('客戶')).toContain('客戶額')
+  await ok('PUT', url('members', userId, 'limits', '採購單'), { match: 'all', filters: [], hidden: true })
+  expect([await seen('客戶'), await seen('明細')]).toEqual([['id', '名稱'], ['id', '名稱', '料號', '數量', '單價', '小計']])
+  expect((await send('POST', url('tables', '客戶', 'query'), { ...all, sorts: [{ field: '客戶額', desc: true }] }, gus)).status).toBe(404)
+  await ok('DELETE', url('members', userId))
+
+  // 拿掉最底下的欄位，一路統計上來的也一起拿掉；之後同名的欄位不會讓它們跑回來。
+  await ok('DELETE', url('tables', '明細', 'fields', '訂單'))
+  expect((await meta('客戶')).fields.map((f) => f.name)).toEqual(['id', '名稱'])
+  await ok('POST', url('tables', '明細', 'fields'), link('採購單'))
+  expect((await meta('專案')).fields.map((f) => f.name)).toEqual(['id', '名稱', '客戶'])
 })
 
 test('連到多筆：存成標準的配對表格，可以匯入、復原、統計，改名後仍然有效', async () => {
@@ -2414,7 +2479,7 @@ test('把打字的欄位改成從已經有的表挑選：先說明對不到哪�
   await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶', desc: false }], hidden: [] } })
   const at = (...more: string[]) => url('tables', '訂單', 'fields', '客戶', 'connect', ...more)
   expect(await ok('POST', at('preview'), { to: '客戶' })).toEqual({
-    twins: [], label: '名稱', found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, seenBy: [], cells: ['新的A', '新的a'] })
+    twins: [], label: '名稱', names: ['山海', '日日'], found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, seenBy: [], cells: ['新的A', '新的a'] })
   expect((await send('POST', at(), { to: '客戶' })).body.error).toContain('3 筆對不到')
   expect((await send('POST', at(), { to: '客戶', add: true })).body.error).toContain('1 筆對不到')
   expect((await query('客戶')).total).toBe(4)

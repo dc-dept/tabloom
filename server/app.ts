@@ -821,10 +821,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const table = own(req, mine)
       if (req.body.was !== undefined) mine.field(table, req.body.was)
       for (const f of [link, ...(total ? [total.field] : []), ...(during ? [during.field] : []), ...(only ? [only.field] : [])]) mine.field(mine.table(from), f)
-    }, async (_tx, cat) => {
+    }, async (tx, cat) => {
       const table = cat.table(req.params.table)
       const { was } = req.body
-      return { name: await schemaOps.saveRollup(cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.rollup) }
+      return { name: await schemaOps.saveRollup(tx, cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.rollup) }
     }))
 
   app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field',

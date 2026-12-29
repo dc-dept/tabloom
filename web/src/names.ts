@@ -1,4 +1,4 @@
-import { isBorrowed, type Arrangement, type Field, type Formula, type Rollup, type Row, type Table, type TextPart } from '../../shared/types.ts'
+import { isBorrowed, rollupOps, type Arrangement, type Field, type Formula, type Rollup, type Row, type Table, type TextPart } from '../../shared/types.ts'
 import { isMoney } from '../../shared/report.ts'
 
 // 從欄位名稱猜用途，只用來先選好預設值與給建議，猜錯了使用者可以改。
@@ -74,17 +74,28 @@ const wholeFirst = (all: Field[]) => all.find((f) => /^總|合計|總計|總額/
 /** 有收入也有支出時，想知道的多半是花了多少。 */
 export const spentFirst = (fields: Field[]) => (fields.some((f) => f.kind === 'number' && OUT.test(f.name)) ? fields.filter((f) => f.kind !== 'number' || !INTO.test(f.name) || OUT.test(f.name)) : fields)
 export const totalIn = (fields: Field[]) => fields.find((f) => f.kind === 'number' && !!f.formula && OWE_NAME.test(f.name)) ?? wholeFirst(spentFirst(fields.filter(isTotal)))
-export const moneyIn = (from: Table) => totalIn(from.fields.filter((f) => f.kind === 'number' && !f.rollup))
+/** 自己記的金額優先；沒有的話，用已經從更下面一層統計上來的。 */
+export const moneyIn = (from: Table) => totalIn(from.fields.filter((f) => f.kind === 'number' && !f.rollup)) ?? totalIn(from.fields.filter((f) => f.kind === 'number' && f.rollup?.total?.op === 'sum'))
 
 /** 統計欄位的名稱，看名稱就知道算的是什麼。 */
 export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, total, during, only }: Rollup): string {
   const date = from.fields.find((f) => f.name === total?.field)?.kind !== 'number'
   if (total?.op === 'sum' && !during && !only && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
+  // 本來就是從更下面一層加上來的，名稱已經說清楚了，不用再加上中間那張表。
+  const at = from.fields.find((f) => f.name === total?.field)
+  if (total?.op === 'sum' && !during && !only && (!at || at.rollup?.total?.op === 'sum') && /(合計|總計|總額|小計|金額)$/.test(total.field) && !target.fields.some((f) => f.name === total.field)) return total.field
   const when = `${during?.value ?? ''}${!only ? '' : only.value === 'true' ? only.field : only.value === 'false' ? `沒有${only.field}` : only.value}`
   // 一筆就是一個人的，寫人數比筆數好懂。
   const heads = /報名表?$/.test(table) && from.fields.some((f) => /^(姓名|名字|員工|同事|人員)$/.test(f.name))
   return !total ? `${when}${heads ? table.replace(/表$/, '') : table}${heads ? '人數' : '筆數'}` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}${total.op === 'sum' && !/(合計|總計|總額|小計)$/.test(total.field) ? '合計' : ''}`
 }
+
+/** 再下一層的合計：客戶要看訂單的金額，中間的專案得先加總一次。列出中間還沒有的，選了就一起加上。 */
+export const deeperIn = (from: Table, tables: Table[]) => (!from.can.alter || !from.primaryKey ? [] : tables.flatMap((t) => (t === from ? [] : t.fields.filter((f) => (f.kind === 'link' || f.kind === 'links') && !f.lookup && f.linkTable === from.name).flatMap((link) =>
+  t.fields.filter((f) => !f.primaryKey && rollupOps(f).includes('sum') && !(f.rollup && !f.rollup.total) && !from.fields.some((x) => x.rollup?.table === t.name && x.rollup.link === link.name && x.rollup.total?.op === 'sum' && x.rollup.total.field === f.name)).flatMap((f) => {
+    const rollup: Rollup = { table: t.name, link: link.name, total: { op: 'sum', field: f.name } }, name = rollupName(from, t, rollup)
+    return from.fields.some((x) => x.name === name) ? [] : [{ name, rollup, of: f.name }]
+  })))))
 
 /** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */
 export const stockOf = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => {

@@ -1,13 +1,13 @@
-import { ANNUALS, canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type Filter, type Formula, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
+import { ANNUALS, canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type Filter, type Formula, type NewRule, type Rollup, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { amountOf, leftOver, ROOM_NAME, seatsIn, type Amount } from './amount.ts'
 import { LOT_NAME } from './lots.ts'
-import { ageOf, companions, ENDS, owing, OWE_NAME, gapOf, nextOf, yearsOf, runningOf, isMoney, lowOf, moneyIn, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
+import { ageOf, companions, deeperIn, ENDS, owing, OWE_NAME, gapOf, nextOf, yearsOf, runningOf, isMoney, lowOf, moneyIn, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
   | { type: 'remind'; date?: string } | { type: 'mark'; field: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string; /** 還要看金額，所以真的分組。 */ sum?: boolean; /** 一定要加總的那一欄。 */ total?: string; /** 直接列出這個月每一類的合計，不用先做報告。 */ month?: { by: string; total: string } }
-  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'room'; name: string } | { type: 'lots'; name: string } | { type: 'cross'; /** 每一組裡面再分，各有幾筆。 */ field: string; sub?: string; title?: string } | { type: 'look'; /** 只看符合的，照 by 由早到晚排。 */ filters: Filter[]; by: string } | { type: 'gap'; formula: Formula; name?: string } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
+  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'room'; name: string } | { type: 'lots'; name: string } | { type: 'cross'; /** 每一組裡面再分，各有幾筆。 */ field: string; sub?: string; title?: string } | { type: 'look'; /** 只看符合的，照 by 由早到晚排。 */ filters: Filter[]; by: string } | { type: 'gap'; formula: Formula; name?: string } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來；through 是要先替那張表加上的合計。 */ to: string; from: string; link: string; through?: { name: string; rollup: Rollup } }
 
 /** 維護這份資料之後能得到的一件事。 */
 export interface Gain {
@@ -82,6 +82,9 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const amount = amountOf(table, tables), rest = leftOver(table)
   // 別張表的明細已經連過來，卻還沒有把金額加起來。
   const paid = !can.alter ? undefined : tables.flatMap((t) => { const money = moneyIn(t); return !money || t === table ? [] : t.fields.flatMap((f) => (f.kind === 'link' && !f.lookup && f.linkTable === table.name && !fields.some((x) => x.rollup?.table === t.name && x.rollup.link === f.name) ? [{ from: t.name, link: f.name, money: money.name }] : [])) })[0]
+  // 連過來的那張表自己沒有金額，再下一層才有：兩層一起加。
+  const below = !can.alter || paid || !table.primaryKey ? undefined : tables.flatMap((t) => (t === table ? [] : t.fields.filter((f) => f.kind === 'link' && !f.lookup && f.linkTable === table.name && !fields.some((x) => x.rollup?.table === t.name && x.rollup.link === f.name && x.rollup.total)).flatMap((f) =>
+    deeperIn(t, tables).filter((d) => /金額|總額|小計|費用/.test(d.of)).map((through) => ({ from: t.name, link: f.name, through })))))[0]
   const each = moneyIn(table)
   const owes = !each ? undefined : fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to?.can.alter && !to.fields.some((x) => x.rollup?.table === table.name && x.rollup.link === f.name) ? [{ to: to.name, link: f.name, money: each.name }] : [] })[0]
   const latest = [...tables.flatMap((t) => latestOf(t, table)), ...fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to ? latestOf(table, to) : [] })].slice(0, 2)
@@ -128,6 +131,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
     graded && { text: `看每個「${graded.name}」有幾筆`, why: '各等級幾家、幾人，一眼就看得出來。分數改了會跟著變。', field: graded.name, action: { type: 'group', field: graded.name } },
     others && { text: '算出「總人數」（含本人）', why: `「${others.name}」加上本人 1 位，改了會自己跟著變；分組時就看得到每組一共幾個人。`, field: others.name, action: { type: 'people', field: others.name } },
     ...latest.map((action) => ({ text: `${action.to === table.name ? '' : `在「${action.to}」`}看每一筆的「${action.only.value}」到哪一天`, why: `從「${action.from}」帶出最晚的「${action.date}」，沒有的是空白；之後新增也會自動更新。`, action })),
+    below && { text: `看每一筆的「${below.through.rollup.table}」合計${below.through.of}`, why: `先把每一筆「${below.from}」的「${below.through.rollup.table}」加起來，再加總到這裡，之後新增也會自動更新。「${below.from}」會一起多一欄「${below.through.name}」。`, action: { type: 'sum', to: table.name, from: below.from, link: below.link, through: below.through } },
     paid && { text: `看每一筆的合計${paid.money}`, why: `把「${paid.from}」裡屬於它的「${paid.money}」加起來，之後新增也會自動更新。`, action: { type: 'sum', to: table.name, from: paid.from, link: paid.link } },
     owes && { text: `在「${owes.to}」看每一筆的合計${owes.money}`, why: `按「${owes.link}」把「${owes.money}」加起來，之後新增也會自動更新。`, field: owes.link, action: { type: 'sum', to: owes.to, from: table.name, link: owes.link } },
     rest && { text: `算出還剩多少（${rest.by} − ${rest.price}）`, why: '每一筆自動算好，新增一筆支出就跟著變少；之後可以只看快用完的。', field: rest.by, action: { type: 'amount', amount: rest } },
