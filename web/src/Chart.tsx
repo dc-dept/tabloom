@@ -363,7 +363,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
         ))}
       </div>
       {editor}
-      {picked && !editing && !props.paper && <Picked {...props} {...picked} query={picked.even ? { ...query, within: [...query.within ?? [], ...filledIn([measured!, ...others].map((f) => f.name))] } : query} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
+      {picked && !editing && !props.paper && <Picked {...props} fields={measured ? [measured, ...props.fields.filter((f) => f !== measured)] : props.fields} {...picked} query={picked.even ? { ...query, within: [...query.within ?? [], ...filledIn([measured!, ...others].map((f) => f.name))] } : query} key={JSON.stringify(picked.picks)} onOpen={onOpen} onClose={() => setPicked(null)} />}
     </>
   )
 }

@@ -988,7 +988,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               <span title="資料改了就已經存好，這裡存的只是畫面的樣子，例如篩選與顏色">{layout ? '資料都已存好。' : ''}這樣的畫面要常用嗎？</span>
               {own && view && <button className="link" onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => { setDraft(null); say(`已儲存「${view.name}」${view.mine ? '' : '，大家看到的都是這個樣子'}`, false) }, (e: Error) => setError(e.message))}>更新「{view.name}」{!view.mine && '，大家都會看到'}</button>}
               <button onClick={() => setModal({ type: 'newView' })}>{view ? '另外存成新的' : '把這個畫面存起來'}</button>
-              <button className="link" title="只是把篩選、排序這些設定改回來，填好的資料都還在" onClick={() => { setDraft(null); setOffset(0); setTool(null) }}>回到原本的畫面</button>
+              <button className="link" title="只是把篩選、排序這些設定改回來，填好的資料都還在" onClick={() => { setDraft(null); setOffset(0); setTool(null); setNotice(null) }}>回到原本的畫面</button>
             </span>
           )}
         </ViewTabs>
@@ -1105,7 +1105,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
                 checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} total={total}
                 onCheck={table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
                 onOpen={(row) => openRow(row)} onAddField={() => setModal({ type: 'field', field: null })} />
-            ) : <Grid narrow={panel !== null} table={table} fields={folded && groupBy.length ? byTotal(fields, totals) : fields} page={page} terms={searchTerms(search)} offset={offset}
+            ) : <Grid narrow={panel !== null} brief={!!folded && groupBy.length > 0} table={table} fields={folded && groupBy.length ? byTotal(fields, totals) : fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}

@@ -80,7 +80,8 @@ export function Calendar(props: LayoutProps) {
   // 沒有選過時，「開始日」會自動找對應的「結束日」；選「只標一天」時記成同一欄。
   const end = ends.find((f) => f.name === saved.end) ?? (saved.end === by.name || !STARTS.test(by.name) || ENDS.test(by.name) ? undefined : ends.find((f) => f.kind === by.kind && ENDS.test(f.name)))
   const colors = table.fields.filter((f) => f.kind === 'select' || f.kind === 'person')
-  const color = colors.find((f) => f.name === saved.color)
+  // 卡片上寫的是值班人這種挑的內容時，直接用它的顏色；選「顏色都一樣」時記成日期那一欄。
+  const color = saved.color === undefined ? colors.find((f) => f.name === titleField(table) && f.name !== table.labelField) : colors.find((f) => f.name === saved.color)
   const [count, setCount] = useState(1)
   const [month, setMonth] = useState(() => plusMonths(new Date(), 0))
   const [dragged, setDragged] = useState<Dragging | null>(null)
@@ -142,7 +143,7 @@ export function Calendar(props: LayoutProps) {
             <option value="">只標一天</option>
             {ends.map((f) => <option key={f.name} value={f.name}>畫到「{f.name}」</option>)}
           </select>}
-          {colors.length > 0 && <select aria-label="顏色" value={color?.name ?? ''} onChange={(e) => onConfig({ timeline: { ...saved, color: e.target.value || undefined } })}>
+          {colors.length > 0 && <select aria-label="顏色" value={color?.name ?? ''} onChange={(e) => onConfig({ timeline: { ...saved, color: e.target.value || by.name } })}>
             <option value="">顏色都一樣</option>
             {colors.map((f) => <option key={f.name} value={f.name}>依「{f.name}」分顏色</option>)}
           </select>}

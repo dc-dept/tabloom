@@ -30,6 +30,8 @@ interface Props {
   groupBy: Field[]
   /** 正在用「幾天內到期」篩選的欄位，旁邊顯示還剩幾天。 */
   due: ReadonlySet<string>
+  /** 只看每組的數字。 */
+  brief: boolean
   /** 收合或展開一組。 */
   onToggleGroup: (path: GroupPath) => void
   arrangement: Arrangement
@@ -102,7 +104,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -192,6 +194,9 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     const timer = setTimeout(() => row.removeAttribute('data-pointed'), 4000)
     return () => { clearTimeout(timer); row.removeAttribute('data-pointed') }
   }, [fresh, rows.some((x) => x.id === fresh)])
+
+  // 合計排到最前面了，原本捲在右邊的話會看不到。
+  useEffect(() => { if (brief) grid.current!.scrollLeft = 0 }, [brief])
 
   // 被固定的欄位蓋住的欄位，在旁邊寫出來，才不會以為不見了。
   const [passed, setPassed] = useState<string[]>([])
