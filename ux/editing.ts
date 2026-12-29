@@ -160,6 +160,22 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機建看板：從頭到開始用',
+    goal: '你拿著手機在工地。「裝修工作」只有一張清單，同事看不出每件做到哪。(1) 做一個照「進度」分欄的看板，叫「工地看板」，讓大家都看得到。(2)「大廳油漆」今天敲定日期了，從「待排程」移到「排定日期」。(3) 新增一件「陽台防水」，負責人林小姐，放在「待排程」。(4) 每張卡片上要看得到預計日期。在 done 後面寫下：現在「排定日期」有幾件。',
+    phone: true, limit: 24,
+    before: async (call, pool) => {
+      await call('POST', '/import', { ...zone, name: '裝修工作', fields: ['工作', '負責人', '進度', '預計日期'], kinds: ['text', 'select', 'select', 'date'], rows: jobs.filter((j) => !/^測試/.test(j[0]!)) })
+      kept.board = await read(pool, '裝修工作')
+    },
+    check: async (db, s) => {
+      const v = (await db.query<{ config: { by?: string; hidden?: string[] } }>(`select config from tabloom.views where table_name = '裝修工作' and kind = 'kanban' and name = '工地看板' and owner is null`)).rows[0]
+      const now = await read(db, '裝修工作'), added = now.filter((r) => r['工作'] === '陽台防水')
+      return first(unless(v, '沒有大家看得到的「工地看板」'), unless(v?.config.by === '進度', '不是照進度分'), unless(!v?.config.hidden?.includes('預計日期'), '卡片上看不到預計日期'),
+        touched(kept.board!, now, '工作', { 大廳油漆: ['進度'] }), unless(now.find((r) => r['工作'] === '大廳油漆')?.['進度'] === '排定日期', '「大廳油漆」沒有移過去'),
+        unless(added.length === 1 && added[0]!['負責人'] === '林小姐' && added[0]!['進度'] === '待排程', `「陽台防水」是 ${JSON.stringify(added)}`), unless(/3|三/.test(s.answer), '應該是 3 件'))
+    },
+  },
+  {
     id: '看圖：預算和實際有的沒填齊',
     goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
     limit: 10,
