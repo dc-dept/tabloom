@@ -5991,6 +5991,7 @@ test('儀器校驗：上次加上週期自動算下次，登記今天校驗就�
     await world.pool.query(`update public."量測儀器" set "上次校驗日" = '2026-08-31' where "編號" = 'T-042'`)
     expect(await at()).toBe((await world.pool.query<{ d: string }>(`select (date '2026-08-31' + make_interval(months => ${m!.n}))::date::text as d`)).rows[0]!.d)
     await page.getByRole('button', { name: '過期的標成紅色' }).waitFor()
+    await page.locator('tbody tr').first().getByText('2027/01/01').waitFor()
     // 本來就看得到新的欄位，不要把保管人捲走。
     expect(await page.getByRole('button', { name: /左邊還有/ }).count()).toBe(0)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-next.png` })
