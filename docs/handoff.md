@@ -139,7 +139,7 @@
 
 - 釘選與最近看過（`Shelf.tsx`、`server/pins.ts`）：釘選存在 `tabloom.pins`，只存是哪一筆，內容每次用本人的權限現讀；最近看過的只記在瀏覽器，登出時清掉。搬移資料庫時 `deploy/tabloom` 會換編號，`tabloom.prefs` 也是。
 - 匯入新版檔案（`MergeList.tsx`）：檢查時回傳 `merge.touched`、`changes`、`fresh`，最多各列 300 筆；拿掉勾的列用 `skip` 送出，伺服器一開始就濾掉。
-- 每月更新同一份檔案：表格名稱由 `tidy.ts` 的 `tableTitle` 拿掉月份；欄位改了名稱或順序時，用 `/match` 看內容是不是大多在某張表裡；「分組」這種一再出現的欄位不拿來認同一筆（`import.ts` 的 `findExisting`）；沒有地方放的欄位一定要說，按一下由 `widen.ts` 加上（每月一欄的會接進明細表）。比對時回傳 `merge.seen`（每一筆當時內容的記號），寫入時送回來，看過之後被別人改、刪、先加的就不寫入，回傳 `moved` 並重新比對。
+- 每月更新同一份檔案：表格名稱由 `tidy.ts` 的 `tableTitle` 拿掉月份；欄位改了名稱或順序時，用 `/match` 看內容是不是大多在某張表裡；「分組」這種一再出現的欄位不拿來認同一筆（`import.ts` 的 `findExisting`、`compare.ts` 的 `known`）；沒有地方放的欄位一定要說，按一下由 `widen.ts` 加上（每月一欄的會接進明細表）。比對時回傳 `merge.seen`（每一筆當時內容的記號），寫入時送回來，看過之後被別人改、刪、先加的就不寫入，回傳 `moved` 並重新比對。
 
 - 圖表（`Chart.tsx`，伺服器是 `rows.ts` 的 `chart()`）：自己畫 SVG，沒有圖表套件。伺服器只回傳每一格的筆數與數字；點圖上的一塊時用 `picks` 查那些資料，條件由伺服器組成，所以時區與空白都和畫圖時一致。日期的每一格用使用者的時區切。並排比（`also`）在瀏覽器分開問每個數字再併起來；預設另外問一次「都有填的」來比，`whole` 才全部算。`NewViewDialog.tsx` 直接用 `Chart` 的 `onSmall` 畫預覽。
 - 報告（`Overview.tsx`，種類是 `overview`）：內容存在檢視設定的 `tiles`，每一塊只記表格、檢視的編號與要算什麼，打開時才讀資料，所以每個人看到的都受自己的權限限制。存檔時由 `app.ts` 的 `keepUnseen` 留住這個人看不到的那幾塊。表格或欄位改名、刪除時由 `meta.ts` 的 `#eachTile` 一起改。列印要等每一塊都讀完（`data-printing`、`data-print`）。

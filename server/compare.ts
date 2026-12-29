@@ -1,3 +1,4 @@
+import { normalizeCell } from '../shared/csv.ts'
 import { fitness, looksHeaded, matchFields, sameName, similarFinder } from '../shared/match.ts'
 import { isBorrowed, type CellValue, type CompareResult, type CompareRow, type Field, type MatchResult, type Row, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
@@ -22,7 +23,8 @@ const fold = (s: string) => s.trim().toLowerCase()
 export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed?: boolean): Promise<MatchResult> {
   const width = rows[0]?.length ?? 0
   if (!width || rows.some((r) => r.length !== width)) throw new UserError('每一列的欄數必須相同。')
-  const values = [...new Set(rows.flat().map(fold).filter(Boolean))]
+  // 檔案寫 2026/1/5、1,200，表格裡是 2026-01-05、1200：兩種寫法都找。
+  const values = [...new Set([...new Set(rows.flat().map(fold).filter(Boolean))].flatMap((v) => [v, ...(/\d/.test(v) ? [normalizeCell(v, 'date'), normalizeCell(v, 'number')].flatMap((x) => (x ? [fold(x)] : [])) : [])]))]
 
   const found = new Map<string, Map<string, Set<string>>>()
   for (const table of cat.tables) {
@@ -71,7 +73,16 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
     // 只貼了編號和一個新的數字（盤點、抄表），編號大多在表裡，就是要更新這張表。
     const codes = coded ? Math.max(...map.map((f, i) => (f && i !== label && new Set(folded[i]).size === folded[i]!.length ? Math.round(seen(i, f) * folded[i]!.length) : 0))) : 0
     const known = codes >= 3 && codes >= body.length * 0.7 && map.filter(Boolean).length * 2 >= width ? Math.max(n, codes) : n
-    return { table: table.name, map, known, score: fitness(map, known, Math.max(1, body.length), table) * (repeats ? 0.5 : stranger ? 0.8 : 1) }
+    // 表格裡的名稱自己就一再出現（分組、類別），名稱在裡面不代表那一筆在裡面：整筆的每一格都找得到才算。
+    const now = label >= 0 ? (samples.get(table.name)?.get(table.labelField!) ?? []).map(fold).filter(Boolean) : []
+    const vague = now.length > 3 && new Set(now).size < now.length * 0.7
+    // 或是有一欄每筆都不同的文字（料號、單號）；數量和日期剛好一樣不算。
+    const codeAt = vague ? map.flatMap((f, i) => (f && i !== label && table.fields.find((x) => x.name === f)?.kind === 'text' && folded[i]!.length === body.length && body.length > 1 && new Set(folded[i]).size === body.length ? [i] : [])) : []
+    const inside = vague ? body.filter((r) => r.some(Boolean) && map.every((f, i) => {
+      const field = f && r[i] ? table.fields.find((x) => x.name === f) : undefined, set = field && field.kind !== 'datetime' && found.get(table.name)?.get(field.name)
+      return !field || !set || set.has(fold(r[i]!)) || (field.kind === 'number' || field.kind === 'date') && set.has(fold(normalizeCell(r[i]!, field.kind) ?? ''))
+    })).length : 0
+    return { table: table.name, map, known: vague ? Math.max(inside, ...codeAt.map((i) => folded[i]!.filter((v) => found.get(table.name)!.get(map[i]!)?.has(v)).length)) : known, score: fitness(map, known, Math.max(1, body.length), table) * (repeats ? 0.5 : stranger ? 0.8 : 1) }
   }).sort((a, b) => b.score - a.score)
   return { headed: hasHead, tables }
 }
