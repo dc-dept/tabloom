@@ -37,6 +37,8 @@ const now = async (table = T) => (await pool.query(`select * from ${SCHEMA}."${t
 const list = async (who: string) => (await ok<{ list: Awaiting[] }>(who, 'GET', url('proposals'))).list
 const waiting = async (who: string) => (await list(who)).filter((p) => p.state === 'waiting')
 const decide = (who: string, items: object[], yes = true, reason?: string) => send(who, 'POST', url('proposals', 'decide'), { items, ok: yes, reason })
+/** 還在等的先全部退回，才能關掉或接著測下一件事。 */
+const clear = async () => { for (const p of await waiting('own')) if (p.approve) await decide('own', [{ id: p.id }], false, '不用') }
 const gate = (config: Partial<GateConfig>, table = T) => ok('own', 'PUT', url('tables', table, 'gate'), { fields: [], add: false, del: false, only: null, people: [ids['boss']], ...config })
 const meta = async (who: string, table = T) => (await ok<DatabaseContents>(who, 'GET', url('tables'))).tables.find((t) => t.name === table)!
 let first: string
@@ -183,7 +185,10 @@ test('救回刪除的資料也算，合併這種一次好幾步的整個擋下',
 test('匯入、直接連線、刪除連過去的資料都寫不進要同意的欄位', async () => {
   await gate({ fields: ['版本', '供應'] })
   const file = { fields: ['名稱', '版本'], rows: [['A-1', 'zz']], match: '名稱', check: false, timeZone: 'UTC' }
-  expect(await send('amy', 'POST', url('tables', T, 'import'), file)).toMatchObject({ status: 409, body: { error: expect.stringContaining('負責人同意') } })
+const kept = await now()
+  expect((await send('amy', 'POST', url('tables', T, 'import'), file)).body).toMatchObject({ proposed: 1 })
+  expect(await now()).toEqual(kept)
+  await clear()
   // 刪掉廠商會讓「供應」變空白，也是改到要同意的內容。
   const maker = (await now('廠商'))[0]!['id']
   expect((await change('amy', { remove: [String(maker)] }, '廠商')).status).toBe(409)
@@ -311,11 +316,35 @@ test('攤開的欄位存在明細表：寬表和明細表都要同意，明細�
   expect(all.map((p) => p.table).sort()).toEqual(['月報', detailName].sort())
   await decide('boss', [{ id: all.find((p) => p.table === '月報')!.id }])
   expect((await now(detailName)).map((r) => r[amount])).toContain('100')
+  await clear()
   await gate({}, '月報')
   expect((await meta('amy', detailName)).gate).toBeUndefined()
 })
 
+test('匯入也只送出，檢查時就說得出問題；還有人在等時不能關掉', async () => {
+  await clear()
+  await gate({ fields: ['版本'], add: true })
+  const body = { fields: ['名稱', '版本', '備註'], rows: [['匯入甲', 'V1', 'a'], ['匯入乙', 'V2', 'b']], timeZone: 'Asia/Taipei' }
+  const run = (more: object) => send('amy', 'POST', url('tables', T, 'import'), { ...body, ...more })
+  const before = await now()
+  expect((await run({ check: true })).body.proposed).toBeUndefined()
+  expect(await waiting('boss')).toHaveLength(0)
+  const done = await run({ check: false })
+  expect(done.status).toBe(200)
+  expect(done.body).toMatchObject({ proposed: 2 })
+  expect(await now()).toEqual(before)
+  expect((await send('own', 'PUT', url('tables', T, 'gate'), { fields: [], add: false, del: false, only: null, people: [] })).status).toBe(409)
+  await decide('boss', (await waiting('boss')).map((p) => ({ id: p.id })))
+  expect((await now()).filter((r) => String(r['名稱']).startsWith('匯入')).map((r) => r['版本'])).toEqual(['V1', 'V2'])
+  // 依名稱更新：要同意的那一欄送出，其他的直接存。
+  const again = await run({ check: false, match: '名稱', rows: [['匯入甲', 'V3', 'c']] })
+  expect(again.body).toMatchObject({ proposed: 1 })
+  expect((await now()).find((r) => r['名稱'] === '匯入甲')).toMatchObject({ 版本: 'V1', 備註: 'c' })
+  for (const p of await waiting('boss')) await decide('boss', [{ id: p.id }], false, '不用')
+})
+
 test('關掉之後照常修改，也不在資料庫留下東西', async () => {
+  await clear()
   await gate({})
   expect((await meta('amy')).gate).toBeUndefined()
   expect((await set('amy', first, { 版本: 'free' })).proposed).toBeUndefined()

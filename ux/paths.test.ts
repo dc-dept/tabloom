@@ -51,6 +51,27 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('匯入 6 筆')
     await p.page.getByRole('heading', { name: '零用金' }).waitFor()
   },
+  async 改規格要先問過(p) {
+    await p.click(p.page.locator('.sidebar').getByText('料號規格', { exact: true }))
+    await p.click(p.page.getByLabel('表格選項')); await p.click(p.page.getByRole('button', { name: /^修改要先經過同意/ }))
+    await p.click(p.page.getByLabel('只有這幾欄')); await p.click(p.page.getByRole('dialog').getByLabel('韌體版本', { exact: true }))
+    await p.click(p.page.getByLabel('新增一筆也要')); await p.click('儲存')
+  },
+  async 看過再點頭(p) {
+    await p.click(p.page.locator('.find-button', { hasText: '要處理的' }))
+    const item = (name: string) => p.page.locator('.asked').filter({ hasText: name })
+    for (const [name, why] of [['PN-10023', '容量是 128GB 沒有錯'], ['PN-10024', 'B-1.9 還沒測完']] as const) {
+      await p.click(item(name).getByRole('button', { name: '退回', exact: true })); await p.type(why); await p.click('退回給 mei')
+      await item(name).waitFor({ state: 'detached' })
+    }
+    await p.click(p.page.getByLabel('全選')); await p.click('同意選取的 3 件')
+  },
+  async 改了怎麼沒變(p) {
+    await p.click(p.page.locator('.sidebar').getByText('料號規格', { exact: true }))
+    await p.click(p.cell(2, 3)); await p.type('B-1.9'); await p.press('Enter')
+    await p.page.getByText('等同意：B-1.9').waitFor()
+    p.answer = '還是 B-1.8，要等 me 同意'
+  },
   async 固定清單(p) {
     await p.click(p.page.locator('.sidebar').getByText('工作', { exact: true }))
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('完成'))
@@ -1397,7 +1418,7 @@ test('AI 查過的可疑資料：建議出現在同一項下面，照改、標�
 for (const task of TASKS) {
   test(task.id, { timeout: 30_000 }, async () => {
     const world = await newWorld()
-    await task.before?.(world.call, world.pool)
+    await task.before?.(world.call, world.pool, world.colleague)
     const page = await world.open(browser, task)
     try {
       page.setDefaultTimeout(5000)
@@ -6864,7 +6885,7 @@ test('修改要先經過同意：設定、送出、同意、退回、一次處�
     await phone.locator('.card').first().waitFor()
     await member.locator('.sidebar').getByText('料號', { exact: true }).click()
     await member.getByRole('button', { name: '＋ 新增一筆' }).click()
-    await member.getByLabel('料號', { exact: true }).fill('PN-5')
+    await member.locator('.panel .record-field', { hasText: '料號' }).locator('input').fill('PN-5')
     await member.getByRole('button', { name: '送出，請負責人同意' }).click()
     await member.locator('.toast').getByText('已送出，等 me 同意才會生效').waitFor()
     await mei.click(mei.cell(2, version)); await mei.type('C-1'); await mei.press('Enter')
