@@ -811,8 +811,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return previewConnect(target, cat, table, cat.field(table, req.params.field), req.body.to, !!req.body.many)
   })
 
-  app.post<{ Params: FieldParams; Body: { to: string; add?: boolean; acceptLoss?: number; same?: SameAs[]; many?: boolean } }>('/api/databases/:db/tables/:table/fields/:field/connect',
-    { schema: { body: object({ to: name, same: list(object({ value: { type: 'string' }, id: { type: 'string' } }, ['value', 'id']), 500), add: { type: 'boolean' }, many: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 } }, ['to']) } },
+  app.post<{ Params: FieldParams; Body: { to: string; add?: boolean; acceptLoss?: number; same?: SameAs[]; many?: boolean; seenBy?: string[] } }>('/api/databases/:db/tables/:table/fields/:field/connect',
+    { schema: { body: object({ to: name, same: list(object({ value: { type: 'string' }, id: { type: 'string' } }, ['value', 'id']), 500), add: { type: 'boolean' }, many: { type: 'boolean' }, seenBy: list({ type: 'string' }, 5000), acceptLoss: { type: 'integer', minimum: 0 } }, ['to']) } },
     (req) => alter(req, (mine) => {
       own(req, mine)
       const to = mine.table(req.body.to)
@@ -821,7 +821,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (req.body.add && !to.can.insert) throw new UserError(`你不能在「${to.name}」新增資料。`, 403)
     }, async (tx, cat) => {
       const table = cat.table(req.params.table)
-      await connectField(tx, cat, table, cat.field(table, req.params.field), req.body.to, !!req.body.add, req.body.acceptLoss ?? 0, req.body.same, !!req.body.many)
+      await connectField(tx, cat, table, cat.field(table, req.params.field), req.body.to, !!req.body.add, req.body.acceptLoss ?? 0, req.body.same, !!req.body.many, [], req.body.seenBy)
       return {}
     }))
 

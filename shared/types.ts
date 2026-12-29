@@ -885,6 +885,8 @@ export interface ConnectPreview {
   several: number
   /** 能不能把沒有的直接加到對方那張表。 */
   canAdd: boolean
+  /** 加過去之後，誰會看到原本看不到的內容。 */
+  seenBy: string[]
   /** 兩邊都有的欄位（例如部門），自己填的和對方的有幾筆不一樣。 */
   twins: { field: string; differ: number; samples: { name: string; mine: string; theirs: string | null }[] }[]
 }
