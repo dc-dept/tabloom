@@ -96,12 +96,15 @@ const ALIKE = [
   ['說明', '備註', '描述', '註記', 'note', 'notes', 'remark', 'description'],
 ].map((g) => new Set(g.map(plain)))
 
+/** 實際數到、量到的。和帳面、預算是兩種數字，放進去會蓋掉原本的，也就看不出差多少。 */
+const ACTUAL = /^(實[際盤到收領]|盤點|清點|複盤|初盤|actual)|(實際|實盤)/i
 /** 欄位名稱有多像：3 是一樣，0 是無關。 */
 export function sameName(head: string, field: string, table: Pick<Table, 'name' | 'labelField'>) {
   const h = plain(head)
   const f = plain(field)
   if (!h || !f) return 0
   if (h === f || h === plain(table.name) + f) return 3
+  if (ACTUAL.test(head.trim()) && !ACTUAL.test(field.trim())) return 0
   // 「客戶」這一欄，就是「客戶」表裡每一筆的名稱。
   if (field === table.labelField && h === plain(table.name)) return 2.5
   // 異動清單上的「新座位」，就是要換掉現在的「座位」。
