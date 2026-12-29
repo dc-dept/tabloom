@@ -80,9 +80,9 @@ async function unseenBy(cat: Catalog, table: Table, name: string, named: boolean
   // 算出來的看得到結果就推得回去；不知道怎麼算的（在 tabloom 之外建立的、帶出來的），任何一欄看不到都算。
   const known = !isBorrowed(field) && (!field.readonly || field.primaryKey || !!field.formula)
   const needs = new Set([name, ...(field.formula ? formulaDepends(table.fields, field.formula) : [])])
-  for (const { user, email, limit } of await limitsOn(cat, table)) {
-    if (limit.hidden || limit.filters.length || Object.keys(limit.columns ?? {}).some((c) => !known || needs.has(c))) found.set(user, email)
-  }
+  for (const { user, email, limit } of await limitsOn(cat, table)) if (limit.hidden || limit.filters.length) found.set(user, email)
+  // 欄位只看這張表自己的；寬表的欄位只是同名。
+  for (const { user, email, limit } of await cat.meta.limits(table.name)) if (Object.keys(limit.columns ?? {}).some((c) => !known || needs.has(c))) found.set(user, email)
   if (!named || !field.linkTable || passed.includes(field.linkTable)) return found
   const target = cat.tables.find((t) => t.name === field.linkTable), label = target && (target.labelField ?? target.primaryKey)
   if (target && label) for (const [user, email] of await unseenBy(cat, target, label, true, [...passed, table.name])) found.set(user, email)
@@ -94,8 +94,8 @@ async function unseenBy(cat: Catalog, table: Table, name: string, named: boolean
 /** 誰會因為自動新增，看到原本看不到的內容。條件用到的也算：只要看得到多了一筆，就猜得出來。 */
 async function whoSees(cat: Catalog, table: Table, { filters, create }: AutomationConfig) {
   if (!create) return []
-  const to = cat.table(create.table), there = await limitsOn(cat, to), found = new Set<string>()
-  const reads = (user: string, field?: string) => !there.some((l) => l.user === user && (l.limit.hidden || (field !== undefined && l.limit.columns?.[field] === 'hide')))
+  const to = cat.table(create.table), there = await limitsOn(cat, to), own = await cat.meta.limits(to.name), found = new Set<string>()
+  const reads = (user: string, field?: string) => !there.some((l) => l.user === user && l.limit.hidden) && !(field !== undefined && own.some((l) => l.user === user && l.limit.columns?.[field] === 'hide'))
   for (const { field } of filters) for (const [user, email] of await unseenBy(cat, table, field, true)) if (reads(user)) found.add(email)
   for (const { from, field } of create.values) {
     if (from === undefined) continue

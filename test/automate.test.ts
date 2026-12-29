@@ -273,6 +273,24 @@ test('連結的名稱、算出來的內容與條件，也算會讓別人多看�
   expect(await sees({ create: { table: '驗收', values: [...plain, { field: '數量', from: '加倍' }] } })).toEqual(part)
 })
 
+test('明細表的欄位和寬表同名時，寬表藏起來的不算', async () => {
+  const wide = '2026 費用', months = ['1月', '2月', '3月', '合計']
+  await ok('POST', url('import'), { name: wide, fields: ['部門', '負責人', ...months], kinds: ['text', 'text', ...months.map(() => 'number')], check: false, timeZone: zone, rows: [['業務部', '林', '100', '0', '5', '105'], ['研發部', '陳', '50', '7', '', '57'], ['人資部', '王', '', '3', '', '3']] })
+  const { table: _, unit: __, ...body } = (await ok('GET', url('tables', wide, 'advice')))[0].spread
+  await ok('POST', url('tables', wide, 'spread'), body)
+  await ok('POST', url('tables', body.name, 'fields'), { name: '負責人', kind: 'text' })
+  await ok('POST', url('tables', '案子', 'fields'), { name: '部', kind: 'link', linkTable: wide })
+  await ok('PUT', url('members', user.part!, 'limits', '案子'), { match: 'all', filters: [], columns: { 區: 'hide' } })
+  const config = { match: 'all', filters: [{ field: '名稱', op: 'notEmpty' }], zone, create: { table: body.name, values: [{ field: '部門', from: '部' }, { field: '月份', days: 365 }, { field: '負責人', from: '區' }] } }
+  const seenBy = async () => (await ok<AutomationCheck>('POST', url('tables', '案子', 'automations', 'check'), config)).seenBy
+  expect(await seenBy()).toEqual(['part@example.com'])
+  await ok('PUT', url('members', user.part!, 'limits', wide), { match: 'all', filters: [], columns: { 負責人: 'hide' } })
+  expect(await seenBy()).toEqual(['part@example.com'])
+  // 整張寬表看不到時，明細也看不到。
+  await ok('PUT', url('members', user.part!, 'limits', wide), { match: 'all', filters: [], hidden: true })
+  expect(await seenBy()).toEqual([])
+})
+
 test('看不到新增到哪裡的人，也看不到做了什麼', async () => {
   await rule({ create: make })
   const { id } = await add({ 名稱: '甲', 狀態: '完成' })
