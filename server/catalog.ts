@@ -3,6 +3,7 @@ import { canLookUp, formulaKind, OPS, rollupOps, ruleFields, type Field, type Fi
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { seenOnly, type Meta, type SavedKind } from './meta.ts'
+import { unlessChanged } from './structure.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
 
@@ -37,7 +38,7 @@ interface ColumnRow {
   restorable: boolean
 }
 
-/** 每個動作都會讀一次，所以整張表的事只算一次，不要逐欄重算；資料庫可能有好幾百張表。 */
+/** 整張表的事只算一次，不要逐欄重算；資料庫可能有好幾百張表。用到新的系統目錄時，structure.ts 的代號也要加上它。 */
 const COLUMNS = `
   with me as (select oid from pg_roles where rolname = current_user),
   -- 連帶刪除的其他資料與多欄位的連結無法一起保留。
@@ -178,7 +179,11 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   const saved = await meta.fields()
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
   const spread = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'cell' ? [{ table, name, cell: f.options }] : [])))
-  const { rows: all } = await db.query<ColumnRow>(COLUMNS, [schema, pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]])
+  const stored = [pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]]
+  const { all, rules } = await unlessChanged(db, JSON.stringify([meta.database, stored]), schema, async () => ({
+    all: (await db.query<ColumnRow>(COLUMNS, [schema, ...stored])).rows,
+    rules: (await db.query<RuleRow>(RULES, [schema])).rows,
+  }))
   const paired = new Set(pairings.map((p) => p.via))
   // 個人金鑰只選了寬表時，明細表只留寬表用到的欄位，而且只能查；和公用金鑰的 shareCells 相同。
   const parts = new Map<string, Set<string>>()
@@ -224,7 +229,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       required: c.required && !c.has_default && !c.generated,
     }
     if (kind === 'select' || kind === 'multi') {
-      field.options = c.enum_options ?? (Array.isArray(extra?.options) ? extra.options : null) ?? []
+      field.options = c.enum_options?.slice() ?? (Array.isArray(extra?.options) ? extra.options : null) ?? []
       field.fixedOptions = c.enum_options !== null
     }
     if (kind === 'person') field.options = people
@@ -300,7 +305,6 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     const order = [...saved.get(table.name)?.keys() ?? []], late = table.fields.filter((f) => f.lookup || f.rollup || f.live)
     if (late.length > 1) table.fields = [...table.fields.filter((f) => !late.includes(f)), ...late.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))]
   }
-  const { rows: rules } = await db.query<RuleRow>(RULES, [schema])
   for (const r of rules) {
     const table = tables.get(r.table_name)
     const rule = table && readRule(r)
