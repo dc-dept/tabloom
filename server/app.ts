@@ -472,6 +472,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.delete<{ Params: DatabaseParams & { user: string } }>('/api/databases/:db/members/:user',
     async (req) => ({ leftover: await databases.removeMember(req.params.db, req.me!.id, req.params.user) }))
 
+  app.put<Params & { Body: { user: string } }>('/api/databases/:db/owner', { schema: { body: object({ user: id }, ['user']) } },
+    async (req) => databases.handOver(req.params.db, req.me!.id, req.body.user))
+
   app.get<Params>('/api/databases/:db/accounts', async (req) => databases.accounts(req.params.db, req.me!.id))
 
   app.post<Params & { Body: { name: string; access: AppAccount['access'] } }>('/api/databases/:db/accounts',
