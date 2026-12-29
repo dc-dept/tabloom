@@ -1664,6 +1664,13 @@ test('匯入錯檔案時，從「最近改了什麼」整批改回；重複的�
     // 改錯了也能復原。
     await page.getByRole('button', { name: '復原', exact: true }).first().click()
     await expect.poll(async () => (await world.pool.query('select 庫存::text as n from 料件 order by 料號')).rows.map((r) => r.n)).toEqual(['999', '888', '4', '5'])
+    // 後來有人改過的那一格留著，說得出是哪一筆的哪一格。
+    await world.pool.query(`update 料件 set 庫存 = 777 where 料號 = 'A-2'`)
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText('最近改了什麼', { exact: true }).click()
+    await page.getByRole('button', { name: '整批改回', exact: true }).click()
+    await page.getByRole('button', { name: '確定整批改回' }).click()
+    await page.getByText('把 1 筆改回原本的內容。「A-2 螺帽」的「庫存」後來又改過，留著沒動').waitFor()
   } finally {
     await page.context().close()
     await world.close()

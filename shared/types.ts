@@ -494,8 +494,8 @@ export interface TableAdd { id: string; row: string; name: string | null; at: st
  */
 export interface TableImport { id: string; at: string; by: string; file: string; added: number; names: { row: string; name: string | null }[]; updated: number; edits: TableEdit[] }
 export interface TableHistory { edits: TableEdit[]; added: TableAdd[]; imports: TableImport[] }
-/** 整批改回的結果；changed 是匯入後又有人改過、linked 是有別的資料連到，所以留著的筆數。 */
-export interface ImportReverted { removed: number; reverted: number; changed: number; linked: number; /** 筆數太多時不能復原。 */ undo: Change | null; followed?: true }
+/** 整批改回的結果；changed 是新增後又有人改過、linked 是有別的資料連到，所以整筆留著的筆數；cells 是更新過的資料裡沒有改回的格數，first 是其中第一格。 */
+export interface ImportReverted { removed: number; reverted: number; changed: number; linked: number; cells: number; first: { name: string | null; field: string } | null; /** 筆數太多時不能復原。 */ undo: Change | null; followed?: true }
 /** via 是透過哪一把金鑰改的，本人自己改的是 null；file 是匯入的檔名。 */
 export interface HistoryEntry { id: string; at: string; by: string; via: string | null; file?: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
