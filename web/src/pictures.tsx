@@ -201,7 +201,7 @@ export const imageIn = (from: DataTransfer | null): File | null =>
 export const dragsFile = (from: DataTransfer) => from.types.includes('Files')
 
 /** 放一張圖：選檔案、手機拍照、拖進來、貼上，或填網址。 */
-export function PictureInput({ id, field, value, autoFocus, onChange }: { id?: string; field: Field; value: string; autoFocus?: boolean; onChange: (value: CellValue) => void }) {
+export function PictureInput({ id, field, value, autoFocus, onChange, onLate }: { id?: string; field: Field; value: string; autoFocus?: boolean; onChange: (value: CellValue) => void; /** 傳到一半就去做別的，後來才失敗。 */ onLate?: (message: string) => void }) {
   const api = useApi()
   const phone = usePhone()
   const [busy, setBusy] = useState(false)
@@ -209,13 +209,14 @@ export function PictureInput({ id, field, value, autoFocus, onChange }: { id?: s
   const [over, setOver] = useState(false)
   const [typing, setTyping] = useState(isUrl(value))
   const file = useRef<HTMLInputElement>(null)
+  // 上傳時不能用 disabled：焦點會掉，格子的編輯框就跟著收起來。
   // 還沒傳完就存檔的話，圖會不見。
   useEffect(() => file.current!.setCustomValidity(busy ? '圖片還在上傳，請等一下。' : ''), [busy])
   const take = (picked: Blob | null | undefined) => {
     if (!picked || busy) return
     setBusy(true)
     setError('')
-    uploadPicture(api, picked).then((v) => { setTyping(false); onChange(v) }, (e: Error) => setError(e.message)).finally(() => setBusy(false))
+    uploadPicture(api, picked).then((v) => { setTyping(false); onChange(v) }, (e: Error) => (file.current ? setError(e.message) : onLate?.(`「${field.name}」的圖片沒有放進去：${e.message}`))).finally(() => setBusy(false))
   }
   return (
     <div className="picture-input" data-over={over || undefined} data-uploading={busy || undefined}
@@ -228,7 +229,7 @@ export function PictureInput({ id, field, value, autoFocus, onChange }: { id?: s
       }}>
       {value && !busy && (refHash(value) || isUrl(value)) && <Thumb value={value} title={field.name} now />}
       <div className="picture-tools">
-        <button type="button" id={id} autoFocus={autoFocus} disabled={busy} onClick={() => file.current!.click()}>{busy ? '上傳中…' : value ? '換一張' : phone ? '拍照或選圖片' : '選圖片'}</button>
+        <button type="button" id={id} autoFocus={autoFocus} aria-disabled={busy} onClick={() => { if (!busy) file.current!.click() }}>{busy ? '上傳中…' : value ? '換一張' : phone ? '拍照或選圖片' : '選圖片'}</button>
         {value && !busy && <button type="button" className="link" onClick={() => { setTyping(false); onChange(null) }}>拿掉</button>}
         {!typing && !busy && <button type="button" className="link" onClick={() => setTyping(true)}>改填網址</button>}
       </div>

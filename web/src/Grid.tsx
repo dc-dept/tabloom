@@ -129,6 +129,9 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
   const [anchor, setAnchor] = useState<Pos | null>(null)
   const [edit, setEdit] = useState<Edit | null>(null)
+  /** 現在打開的那一格；圖片傳完時才問，那時可能已經換了一格。 */
+  const opened = useRef(edit)
+  opened.current = edit
   const [menu, setMenu] = useState<{ x: number; y: number; row: Row } | null>(null)
   const [headMenu, setHeadMenu] = useState<{ x: number; y: number; field: Field } | null>(null)
   const grid = useRef<HTMLDivElement>(null)
@@ -620,15 +623,15 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
                   else if (e.key === 'Tab') { e.preventDefault(); finish(true, 0, e.shiftKey ? -1 : 1) }
                   else if (e.key === 'Enter' && !(f.kind === 'longtext' && e.shiftKey) && !(f.kind === 'image' && e.target instanceof HTMLButtonElement)) { e.preventDefault(); finish(true, 1) }
                 }}>
-                <ValueInput field={f} value={edit.value} label={edit.label} autoFocus
+                <ValueInput field={f} value={edit.value} label={edit.label} autoFocus onLate={onError}
                   onChange={(value, label) => {
                     const next = { ...edit, value, label }
                     // 圖片傳完就存；傳的時候可能已經去改別格了，不能打斷。
                     if (f.kind === 'image' && (value === null || refHash(value))) {
-                      const here = document.activeElement?.closest('.editor') ?? null
+                      const here = opened.current?.c === edit.c && keyOf(opened.current.row) === keyOf(edit.row)
                       save(edit, edit.row, value)
                       setEdit((now) => (now && now.c === edit.c && keyOf(now.row) === keyOf(edit.row) ? null : now))
-                      if (here?.querySelector('.picture-input')) grid.current?.focus({ preventScroll: true })
+                      if (here) grid.current?.focus({ preventScroll: true })
                       return
                     }
                     // 選單類型選好就算完成。

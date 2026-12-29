@@ -30,11 +30,13 @@ interface Props {
   onFinish?: () => void
   /** 挑好幾個、按了「完成」以後。 */
   onDone?: () => void
+  /** 圖片傳到一半就去做別的，後來才失敗。 */
+  onLate?: (message: string) => void
   onChange: (value: CellValue, label?: string | null) => void
 }
 
 /** 依欄位類型顯示對應的輸入方式；格子編輯與單筆資料面板共用。 */
-export function ValueInput({ id, field, value, label, autoFocus, fresh, self, onFinish, onDone, onChange }: Props) {
+export function ValueInput({ id, field, value, label, autoFocus, fresh, self, onFinish, onDone, onLate, onChange }: Props) {
   const text = value === null || value === undefined ? '' : String(value)
   switch (field.kind) {
     case 'longtext':
@@ -57,7 +59,7 @@ export function ValueInput({ id, field, value, label, autoFocus, fresh, self, on
     case 'links':
       return <LinkInput self={self} onFinish={onFinish} id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} multi onChange={onChange} />
     case 'image':
-      return <PictureInput id={id} field={field} value={text} autoFocus={autoFocus} onChange={onChange} />
+      return <PictureInput id={id} field={field} value={text} autoFocus={autoFocus} onLate={onLate} onChange={onChange} />
     default:
       return <input id={id} autoFocus={autoFocus} value={text} onChange={(e) => onChange(e.target.value)} />
   }

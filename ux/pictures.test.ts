@@ -123,12 +123,17 @@ test('圖片打不開時說清楚，不影響其他格', { timeout: 40_000 }, as
   await page.locator('.picture-input input[type=file]').setInputFiles(file('a.png', photo(5)))
   await expect.poll(async () => (await saved())[1]).not.toBe(values[1])
   // 上傳失敗時說原因，格子的內容不變。
-  await page.route('**/images', (route) => route.abort())
+  await page.route('**/images', async (route) => { await new Promise((r) => setTimeout(r, 700)); await route.abort() })
   await cell(page, 2, PHOTO).click()
   await cell(page, 2, PHOTO).locator('.arrow').click()
   await page.locator('.picture-input input[type=file]').setInputFiles(file('a.png', photo(6)))
   await page.locator('.picture-input .error').waitFor()
   expect((await saved())[2]).toBe(values[2])
+  // 傳到一半就去改別格：那一格不會被關掉，失敗了也會說。
+  await page.locator('.picture-input input[type=file]').setInputFiles(file('a.png', photo(6)))
+  await cell(page, 0, 0).dblclick()
+  await page.getByText('的圖片沒有放進去').waitFor()
+  await expect.poll(() => cell(page, 0, 0).locator('.editor').count()).toBe(1)
 })
 
 test('只能看的人看得到、放得大，不能改', { timeout: 40_000 }, async () => {
