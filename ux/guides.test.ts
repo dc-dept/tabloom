@@ -155,7 +155,9 @@ describe('後來加的功能', () => {
     const guide = mate.locator('.help details[open]')
     await expect.poll(() => guide.innerText()).toContain('這張表的「單價」、刪除要負責人同意才會生效')
     await guide.getByRole('button', { name: '看我送出的' }).click()
-    await mate.getByText('要處理的').first().waitFor()
+    await mate.getByRole('button', { name: '收回', exact: true }).or(mate.getByRole('heading', { name: '要處理的' })).first().waitFor()
+    // 打開了別的畫面，正在看的那一則還在。
+    expect(await guide.innerText()).toContain('在那裡按「收回」')
     const page = await enter({ home: true })
     await page.getByRole('region', { name: '要你做的' }).getByRole('button', { name: /同事的修改等你同意/ }).click()
     await page.getByRole('button', { name: '退回' }).first().waitFor()
@@ -180,6 +182,10 @@ describe('後來加的功能', () => {
     await page.getByRole('button', { name: '問問看', exact: true }).click()
     await page.getByLabel('想問什麼').fill('設備狀態是維修中而且很貴的'); await page.keyboard.press('Enter')
     await page.getByText(/找到 1 筆|符合其他條件的有 1 筆/).waitFor()
+    // 停在平台總覽上面時，再按一次「平台總覽」也要回得去。
+    await page.getByRole('button', { name: '平台總覽', exact: true }).click()
+    await page.getByRole('heading', { name: '平台總覽' }).waitFor()
+    await page.getByRole('button', { name: '問問看', exact: true }).click()
     await page.getByTitle('拿掉這個條件').click()
     await page.getByText(/(找到|符合其他條件的有) 8 筆/).waitFor()
     await page.getByRole('button', { name: /找所有表格/ }).click()
@@ -218,6 +224,15 @@ describe('後來加的功能', () => {
     await page.locator('[aria-label=表格選項][data-pointed]').waitFor()
     expect(await print.isVisible()).toBe(false)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-help-phone.png` })
+    // 打開選單不會把整個畫面往上推。
+    await page.getByLabel('表格選項').click()
+    await page.locator('.popover.menu').waitFor()
+    expect((await page.getByRole('button', { name: '☰ 所有表格' }).boundingBox())!.y).toBeGreaterThanOrEqual(0)
+    await page.keyboard.press('Escape')
+    // 說明縮在下面時，從清單按「怎麼用」是打開全部，不是關掉。
+    await page.getByRole('button', { name: '☰ 所有表格' }).click()
+    await page.locator('.sidebar .help-button').click()
+    await page.locator('.help[data-small=false]').waitFor()
     await (await guideOf(page, '印在紙上')).getByRole('button', { name: '在畫面上指給我看' }).click()
     await page.locator('[data-guide=print][data-pointed]').waitFor()
     expect(await print.isVisible()).toBe(true)

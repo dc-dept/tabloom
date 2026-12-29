@@ -30,7 +30,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
   const editable = !!table && (table.can.insert || table.can.update)
   // 圖庫和看板是一張一張的卡片；報告、日曆這些沒有「打開」，要回到表格。
   const row = cards || view === 'gallery' || view === 'kanban' ? '點一下那張卡片打開它。' : `${view && view !== 'grid' ? '先按上面的「全部資料」，再' : ''}${editable ? '按那一列最左邊的「打開」' : '點一下那一列打開它'}。`
-  const pictured = !!table?.fields.some((f) => f.kind === 'image')
+  const pictured = table?.fields.find((f) => f.kind === 'image')?.name ?? null
   // 這個人改的要先經過同意。
   const held = !!table?.gate?.holds
   const asks = held ? table.fields.filter((f) => !f.readonly && canGate(f) && table.gate!.fields.includes(f.name)) : []
@@ -58,13 +58,13 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     shared && { title: '把好幾張表的內容放在一起看', also: '跨表 合併', point: guide('views'), steps: ['先打開要當主角的那張表：之後一列就是它的一筆。', '按「＋ 圖表、報告、日曆、更多」，選「跨表畫面」。按「▸」打開連過去的表，勾選要一起看的欄位。', '內容永遠是最新的，不會另外存一份；可以篩選、分組，也能下載 Excel 檔。', table.can.alter ? '找不到要的那張表，是兩張表還沒連起來，照「看表格怎麼連在一起」那一則連。' : '找不到要的那張表，是兩張表還沒連起來，請告訴管理者。'] },
     shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「時間軸（甘特圖）」，挑開始與結束的日期。', '「每一列」選負責人那一欄，同一個人的事就排在一起，時間重疊的會用紅色標出來。', editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', table.can.alter && !cards && '按「標出先後、里程碑、大項」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。'].filter(Boolean) },
     shared && { title: '在日曆上看哪天有什麼事', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「日曆」，挑日期的欄位。有開始和結束的，會畫成跨好幾天的長條。', editable && !cards && '點一件事可以修改，拖到別天就改日期。', table.can.insert && !cards && '滑鼠移到某一天會出現「＋」，按了就新增在那一天。', table.can.insert && cards && '點空白的日子，就新增在那一天。'].filter(Boolean) },
-    editable && (pictured || table.can.alter) && { title: '放照片', also: '圖片 拍照 上傳', ...(!pictured && { point: guide('add-field') }), steps: [!pictured && `這張表還沒有放照片的欄位：按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，類型選「圖片」。`, cards ? '點一下那張卡片，按「拍照或選圖片」，再按「儲存」。' : phone ? '點那一格的 ▾，拍照或選圖片。' : '點那一格的 ▾，再按「選圖片」；也可以把圖片直接拖到格子上，或複製圖片後選格子按 Ctrl+V。', '點一下小圖就會放大。匯入有照片的 Excel 檔（.xlsx），照片會跟著放進同一筆。'].filter((s) => s !== false) },
+    editable && (pictured !== null || table.can.alter) && { title: '放照片', also: '圖片 拍照 上傳', ...(!pictured && { point: guide('add-field') }), steps: [!pictured && `這張表還沒有放照片的欄位：按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，類型選「圖片」。`, cards ? '點一下那張卡片，按「拍照或選圖片」，再按「儲存」。' : phone ? `點那一筆${pictured ? `「${pictured}」` : ''}那一格的 ▾，拍照或選圖片。` : `點那一筆${pictured ? `「${pictured}」` : ''}那一格的 ▾，再按「選圖片」；也可以把圖片直接拖到格子上，或複製圖片後選格子按 Ctrl+V。`, `${cards ? '打開那一筆，' : ''}點一下小圖就會放大。匯入有照片的 Excel 檔（.xlsx），照片會跟著放進同一筆。`].filter((s) => s !== false) },
     shared && { title: '用照片找東西', also: '圖庫', point: guide('views'), steps: [!pictured && (table.can.alter ? '先新增一個「圖片」欄位，把照片放進去；放網址也可以。' : '這張表要有放照片或圖片網址的欄位；沒有的話，請管理者新增。'), '按「＋ 圖表、報告、日曆、更多」，選「圖庫」，每一筆就會變成一張有照片的卡片。', '看不到照片時，可能是選到還沒放照片的欄位：在圖庫上面換一欄就好。'].filter((s) => s !== false) },
     shared && !cards && { title: '讓過期或重要的一眼看到', point: guide('mark'), steps: ['按「上色」，挑一個欄位和條件，例如截止日「已經過了」。', '挑顏色，再選只標那一格或標一整列。內容改了，顏色會自己跟著變。'] },
     shared && !cards && { title: '數字顯示成金額或百分比', steps: ['在表格上按欄位的名稱：數字選「顯示成金額、百分比…」，單選選「標籤的顏色」，日期選「日期的寫法」，可以加上星期或改成民國年。', '只有顯示的樣子改變，資料本身不變，仍然可以加總。'] },
     { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', `按「下載 Excel 檔」${tucked}，篩選過的會寫成「下載這幾筆」。下載的就是畫面上看到的內容。`] },
     { title: '印在紙上', point: guide('print'), steps: [`用篩選留下要印的人，再用「隱藏欄位」${tucked}拿掉不該印出來的內容，例如手機。`, `按${cards ? '同一個地方的' : ''}「列印」，只會印出表格，不會印出按鈕。`] },
-    { title: '字太小、畫面太亮', also: '深色 顏色 主題', open: { action: 'display', label: '打開「顯示方式」' }, steps: [`${below}最下面、你的 email 旁邊的「顯示方式」，選字的大小、深色、寬鬆或緊湊，以及主題色，一按就看到結果。`, '只改你自己看到的畫面，換一台電腦或手機登入也一樣。'] },
+    { title: '字太小、畫面太亮', also: '深色 顏色 主題', open: { action: 'display', label: '打開「顯示方式」' }, steps: [`${below}最下面、你的 email 下面的「顯示方式」，選字的大小、深色、寬鬆或緊湊，以及主題色，一按就看到結果。`, '只改你自己看到的畫面，換一台電腦或手機登入也一樣。'] },
     phone && !!table && { title: '像電腦一樣，一列一列看', also: '卡片 表格', steps: ['手機上一筆是一張卡片。按資料下面的「改看表格」，就會變成一列一列的，往右滑看其他欄。', '再按「改看卡片」就換回來。'] },
     { title: '傳一筆給同事', steps: [row, '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
     !!table?.primaryKey && { title: '在一筆資料上和同事討論', also: '回覆 刪除留言', steps: [row, '拉到下面的「留言」，寫下要說的。輸入 @ 再挑一位同事，他打開 tabloom 就會看到提醒。', '別人說的，按那則下面的「回覆」；自己寫錯的，按「刪除」再重寫，刪了就沒有了。', '挑得到的，都是看得到這一筆的同事。他看不到某些欄位時，送出前會提醒你別把那些內容寫進去。'] },
@@ -168,7 +168,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       steps: ['選「AI 助理或其他系統」，勾選它看得到哪些表格。', '把金鑰交給管理那個 AI 助理或系統的人。它只能查，讀到的就是這裡最新的資料，不必另外匯出。',
         `名稱看不出意思的欄位，按${cards ? '表格名稱旁的「更多 ⋯」' : '那一欄的名稱'}，選「寫說明」，AI 才不會猜錯。`],
     },
-    database.owner && { title: '整個資料庫都不再需要了', also: '停用 封存 刪除', open: { action: 'about', label: '關於這個資料庫' }, steps: ['停的是這裡所有的表，不是一張表。打開「關於這個資料庫」，拉到最下面按「停用…」：大家還看得到，但不能改，還要用的人可以告訴你。', '過了那裡寫的天數沒有人要用，再「封存」，就打不開了。資料一直都在，隨時可以恢復。', '真的不要了，封存一段時間後才能刪除。系統只會提醒你，不會自動停用或刪除。'] },
+    database.owner && { title: '整個資料庫都不再需要了', also: '停用 封存 刪除', open: { action: 'about', label: '關於這個資料庫' }, steps: ['停的是這裡所有的表，不是一張表。按資料庫名稱旁的「⋯」，選「關於這個資料庫」，拉到最下面按「停用…」。', '停用後大家還看得到，但不能改，還要用的人可以告訴你。', '過了那裡寫的天數沒有人要用，再「封存」，就打不開了。資料一直都在，隨時可以恢復。', '真的不要了，封存一段時間後才能刪除。系統只會提醒你，不會自動停用或刪除。'] },
     admin && { title: '看每個資料庫由誰負責、有沒有問題', open: { action: 'platform', label: '打開「平台總覽」' }, steps: [`${below}最下面的「平台總覽」。`, '每個資料庫的負責人、大小、多久沒人用，以及要處理的事都在同一頁，要先處理的排在最前面。', '按「複製訊息」，貼給負責人就好。', '這裡看不到表格的內容；停用與刪除由負責人決定。'] },
     admin && { title: '同事忘記密碼', open: { action: 'users', label: '打開「使用者」' }, steps: [`${phone ? '按左上角的「☰ 所有表格」，在最下面的' : '在左下角的'}「使用者」輸入對方的 email，按「產生連結」。`, '把連結傳給對方，重新設定密碼。'] },
   ]
