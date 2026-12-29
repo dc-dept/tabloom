@@ -131,7 +131,7 @@ export const MESSAGE_NAME = /(通知|提醒|邀請|催\S*|祝賀|問候|回覆|�
 /** 先放稱呼，其他的自己打。 */
 export const textOf = (table: Pick<Table, 'fields' | 'labelField'>, name = ''): Formula | undefined => {
   const plain = table.fields.filter((f) => !f.primaryKey && f.kind !== 'other' && f.kind !== 'checkbox'), who = plain.find((f) => /^(姓名|名字|員工|同事|借用人|申請人|聯絡人|收件人)$/.test(f.name)) ?? plain.find((f) => /姓名|人$/.test(f.name)) ?? plain.find((f) => f.name === table.labelField) ?? plain[0]
-  return who && { first: who.name, steps: [], needAll: true, text: { parts: [{ field: who.name }, { text: /祝|賀/.test(name) ? ' ' : ' 您好，' }], timeZone: zone() } }
+  return who && { first: who.name, steps: [], needAll: true, text: { parts: [{ field: who.name }, ...(/祝|賀/.test(name) ? [] : [{ text: ' 您好，' }])], timeZone: zone() } }
 }
 const SPLIT_NAME = /分攤|攤提|均攤|應分/
 /** 照哪一欄的比例分攤；總數先空著。 */

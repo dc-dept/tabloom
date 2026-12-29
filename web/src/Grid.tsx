@@ -373,10 +373,10 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     bare.current = new Set(table.fields.filter((f) => ['text', 'longtext'].includes(f.kind) && rows.every((r) => !r.values[f.name])).map((f) => f.name))
   }
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
-  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.formula?.text ? Math.max(220, Math.min(620, (longest.current.of.get(f.name) ?? 0) * 15 + 90)) : f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
+  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.formula?.text ? Math.max(220, Math.min(560, (longest.current.of.get(f.name) ?? 0) * (longest.current.of.get(f.name)! > 24 ? 7 : 15) + 90)) : f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
   // 只差一點就放得下時，把多留的空白收起來，最右邊的金額不用捲動就看得到。內容不會因此被截掉。
   const longest = useRef<{ key: string; of: Map<string, number> }>({ key: '', of: new Map() })
-  const key = JSON.stringify([table.name, offset, fields.map((f) => f.name), rows.length > 0])
+  const key = JSON.stringify([table.name, offset, fields.map((f) => f.name), rows.length > 0, fields.some((f) => rows[0]?.values[f.name] === undefined)])
   if (longest.current.key !== key) longest.current = { key, of: new Map(fields.map((f) => [f.name, rows.slice(0, 200).reduce((n, r) => Math.max(n, wide(String(r.values[f.name] ?? ''))), 0)])) }
   const tightOf = (f: Field) => {
     const natural = naturalOf(f), said = longest.current.of.get(f.name) ?? 0
@@ -721,5 +721,5 @@ export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row;
   const expired = field.kind === 'date' && /到期|有效/.test(field.name) && !/實際|已/.test(field.name) && String(v) < clock().today
   if (isRoom(field) && Number(v) <= 0) return <span className="ellipsis" data-minus>{Number(v) ? <span title={text}>超收 {text.replace('-', '')}</span> : `額滿 ${text}`}</span>
   // 算出來是負的，就是超支或不夠了。
-  return <span className="ellipsis" title={expired ? '已經過了' : field.formula?.text ? text : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
+  return <span className={field.formula?.text ? 'ellipsis both' : 'ellipsis'} title={expired ? '已經過了' : field.formula?.text ? text : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }

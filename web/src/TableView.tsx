@@ -865,7 +865,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     const parts = looksJoined(page?.rows.map((r) => String(r.values[field.name] ?? '')) ?? [])
     return parts ? [{ text: `把「${field.name}」拆成「${parts[0]}」和「${parts[1]}」兩欄`, why: '一格寫了兩件事，拆開以後才能各自查、排序和對照別的名單。', field: field.name, action: { type: 'part', field } }] : []
   }), [table, page])
-  const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].filter(({ action: a }) => a.type !== 'only' || !config.filters.some((f) => f.field === a.field))
+  const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].map((g) => (g.action.type === 'yearly' && config.filters.some((f) => f.op === 'during' && f.value === ANNUALS[0]) ? { ...g, text: '看下個月的壽星', action: { ...g.action, value: ANNUALS[1]! } } : g))
+    .filter(({ action: a }) => a.type !== 'overdue' || !config.filters.some((f) => f.field === a.back)).filter(({ action: a }) => a.type !== 'only' || !config.filters.some((f) => f.field === a.field))
   // 篩選之後才最需要的：先篩交期再挑最便宜的；篩出還沒結案的，再看誰手上最多。
   const once = (by: string) => !!page && total <= page.rows.length && new Set(page.rows.map((r) => JSON.stringify(r.values[by]))).size === page.rows.length
   const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []
