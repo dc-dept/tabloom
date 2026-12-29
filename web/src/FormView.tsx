@@ -5,6 +5,7 @@ import { account, useApi } from './api.ts'
 import { display } from './format.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Logo } from './ui.tsx'
+import { asMember } from './Sharing.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 /** 收到以後自己填的，例如處理狀態、處理人、完成日；做表單時先不勾。 */
@@ -227,7 +228,7 @@ export function ShareFormDialog({ url, table, tableFields, view, database, onCha
   useEffect(() => { account.me().then((r) => setCompany(r.companySignIn), () => {}) }, [])
   /** 誰已經可以填；只有管理者查得到，查不到就只寫條件。 */
   const [people, setPeople] = useState<Member[]>([])
-  useEffect(() => { if (onInvite) account.members(database).then((r) => setPeople(r.members), () => {}) }, [database])
+  useEffect(() => { if (onInvite) account.members(database).then((r) => setPeople([...r.members, ...r.groups.map(asMember)]), () => {}) }, [database])
   const others = people.filter((p) => !p.owner), hiddenFrom = (p: Member) => p.limits.some((l) => l.table === table && l.hidden)
   const [able, unable] = [others.filter((p) => p.access && p.access !== 'view' && !hiddenFrom(p)), others.filter((p) => p.access === 'view' || p.access && hiddenFrom(p))]
   // 按下去就先換，沒有成功再換回來。

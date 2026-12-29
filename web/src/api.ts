@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type {
+import type { AccessRequest, MyRequest, PeopleGroups,
   OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
   Numbering, PastQuery, PastTable, Report, Table,
 } from '../../shared/types.ts'
@@ -117,9 +117,26 @@ export const account = {
   setCredentials: (id: string, username: string, password: string) =>
     request('PUT', path('databases', id, 'credentials'), { username, password }),
   members: (id: string) => request<Members>('GET', path('databases', id, 'members')),
-  addMember: (id: string, email: string, access: Access | null) =>
-    request<Shared>('POST', path('databases', id, 'members'), { email, ...(access && { access }) }),
-  setAccess: (id: string, user: string, access: Access) => request<Shared>('PATCH', path('databases', id, 'members', user), { access }),
+  addMember: (id: string, email: string, access: Access | null, hidden: string[] = [], until?: string) =>
+    request<Shared>('POST', path('databases', id, 'members'), { email, ...(access && { access, hidden }), ...(until && { until }) }),
+  /** until 是 null 時不再有期限；沒有寫就照原本的。 */
+  setAccess: (id: string, user: string, access: Access, until?: null) => request<Shared>('PATCH', path('databases', id, 'members', user), { access, ...(until === null && { until }) }),
+  followGroup: (id: string, user: string) => request<{ leftover: string[] }>('POST', path('databases', id, 'members', user, 'follow'), {}).then((r) => r.leftover),
+  shareGroup: (id: string, group: string, access: 'view' | 'edit', hidden: string[]) => request<{ unshared: string[] }>('POST', path('databases', id, 'groups'), { group, access, hidden }),
+  setGroupAccess: (id: string, share: string, access: 'view' | 'edit') => request<{ unshared: string[] }>('PATCH', path('databases', id, 'groups', share), { access }),
+  unshareGroup: (id: string, share: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'groups', share)).then((r) => r.leftover),
+  myRequest: (id: string) => request<MyRequest>('GET', path('databases', id, 'requests', 'mine')),
+  ask: (id: string, access: 'view' | 'edit', note: string) => request('POST', path('databases', id, 'requests'), { access, note }),
+  requests: (id: string) => request<AccessRequest[]>('GET', path('databases', id, 'requests')),
+  approve: (id: string, ask: string, access: 'view' | 'edit', hidden: string[], until?: string) => request<Shared>('POST', path('databases', id, 'requests', ask, 'approve'), { access, hidden, ...(until && { until }) }),
+  refuse: (id: string, ask: string, reply: string) => request('POST', path('databases', id, 'requests', ask, 'refuse'), { reply }),
+
+  groups: () => request<PeopleGroups>('GET', '/groups'),
+  addGroup: (name: string, claim?: string) => request<{ id: string }>('POST', '/groups', { name, ...(claim && { claim }) }),
+  removeGroup: (id: string) => request<{ leftover: string[] }>('DELETE', path('groups', id)).then((r) => r.leftover),
+  groupPeople: (id: string) => request<{ id: string; email: string }[]>('GET', path('groups', id, 'people')),
+  addToGroup: (id: string, emails: string[]) => request<{ links: { email: string; token: string }[]; failed: string[] }>('POST', path('groups', id, 'people'), { emails }),
+  removeFromGroup: (id: string, user: string) => request('DELETE', path('groups', id, 'people', user)),
   previewLimit: (id: string, user: string, table: string, limit: RowLimit) =>
     request<{ total: number; visible: number }>('POST', path('databases', id, 'members', user, 'limits', table, 'preview'), limit),
   setLimit: (id: string, user: string, table: string, limit: RowLimit) => request('PUT', path('databases', id, 'members', user, 'limits', table), limit),

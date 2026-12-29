@@ -1615,4 +1615,31 @@ export const TASKS: Task[] = [
     before: addProducts,
     check: async (_db, { answer }) => unless(answer.includes('2702'), '沒有找到 OLED 的那一款') ?? unless(/觸控/.test(answer) && /沒|無|不|確認|查不到/.test(answer), '沒有發現表格裡查不到觸控'),
   },
+  {
+    id: '給整個部門看',
+    goal: '業務部的人常常換，每次有人來或離開，你都要回來改權限。讓整個業務部都看得到這份資料（只能看），以後換人也不用你再處理。',
+    limit: 4,
+    before: async (_call, db) => {
+      await db.query(`with g as (insert into tabloom.groups (name) values ('業務部'), ('研發部') returning id, name),
+        u as (insert into tabloom.users (email) values ('amy@example.com'), ('ben@example.com') returning id)
+        insert into tabloom.group_members (group_id, user_id) select g.id, u.id from g, u where g.name = '業務部'`)
+    },
+    check: async (db) => {
+      const rows = (await db.query<{ name: string; access: string; people: number }>('select g.name, s.access, (select count(*)::int from tabloom.members m where m.share_id = s.id) as people from tabloom.shares s join tabloom.groups g on g.id = s.group_id')).rows
+      return unless(rows.length === 1 && rows[0]!.name === '業務部', '沒有分享給業務部') ?? unless(rows[0]!.access === 'view', '不只是能看') ?? unless(rows[0]!.people === 2, '部門的人沒有全部看得到')
+    },
+  },
+  {
+    id: '同意同事的申請',
+    goal: '有同事說他想看這份資料，已經在這個工具裡送出申請了。他是外部的稽核人員，只需要看到 2030 年 6 月 30 日。讓他看得到，但過了那天就不行。',
+    limit: 4,
+    before: async (_call, db) => {
+      await db.query(`with u as (insert into tabloom.users (email) values ('audit@example.com') returning id)
+        insert into tabloom.requests (database_id, user_id, access, note) select d.id, u.id, 'view', '年度稽核要核對客戶資料' from tabloom.databases d, u`)
+    },
+    check: async (db) => {
+      const m = await one<{ access: string; day: string | null }>(db, `select m.access, to_char(m.until at time zone 'Asia/Taipei', 'YYYY-MM-DD') as day from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'audit@example.com'`)
+      return unless(m, '他還是看不到') ?? unless(m!.access === 'view', '不只是能看') ?? unless(m!.day === '2030-06-30', '期限不對')
+    },
+  },
 ]

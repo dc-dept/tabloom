@@ -51,6 +51,21 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('匯入 6 筆')
     await p.page.getByRole('heading', { name: '零用金' }).waitFor()
   },
+  async 給整個部門看(p) {
+    await p.click(p.page.getByRole('button', { name: '＋ 邀請同事、設定權限' }))
+    await p.click('整個部門或群組')
+    await p.page.locator('option', { hasText: '業務部（2 人）' }).waitFor({ state: 'attached' })
+    await p.page.getByLabel('哪一個群組').selectOption({ label: '業務部（2 人）' }); p.steps++
+    await p.click('分享給整個群組')
+    await p.page.getByText('群組「業務部」').waitFor()
+  },
+  async 同意同事的申請(p) {
+    await p.click(p.page.getByRole('button', { name: '＋ 邀請同事、設定權限' }))
+    await p.click(p.page.locator('.request').getByText('可以用到什麼時候'))
+    await p.page.locator('.request').getByLabel('可以用到哪一天').fill('2030-06-30'); p.steps++
+    await p.click('同意')
+    await p.page.getByText('audit@example.com 現在可以看了').waitFor()
+  },
   async 固定清單(p) {
     await p.click(p.page.locator('.sidebar').getByText('工作', { exact: true }))
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('完成'))

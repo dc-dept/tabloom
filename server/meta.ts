@@ -153,7 +153,11 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
 
 /** 共用金鑰和同事用同一套限制，用這個開頭區分。 */
 export const KEY = 'key:'
-const idOf = (user: string) => (user.startsWith(KEY) ? user.slice(KEY.length) : user)
+/** 分享給整個群組的，後面是 tabloom.shares 的編號。 */
+export const GROUP = 'group:'
+/** 不是某一位同事：限制和角色存在哪一張表。 */
+const sharedIn = (user: string) => (user.startsWith(KEY) ? 'keys' : user.startsWith(GROUP) ? 'shares' : null)
+const idOf = (user: string) => (sharedIn(user) ? user.slice(user.indexOf(':') + 1) : user)
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
 export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'cell' | 'longtext' | 'select' | 'multi' | 'person'
@@ -216,13 +220,14 @@ export class Meta {
     return rows.map((r) => r.email)
   }
 
-  /** 這張表限制了哪些同事與共用金鑰。 */
+  /** 這張表限制了哪些同事、群組與共用金鑰。 */
   async limits(table: string) {
     const { rows } = await this.#db.query<Managed & { limit: RowLimit }>(
       `select * from (select l.user_id::text as user, u.email, m.username, m.access, l.config as limit
          from tabloom.limits l join tabloom.members m using (database_id, user_id) join tabloom.users u on u.id = l.user_id
         where l.database_id = $1 and l.table_name = $2 and m.access is not null and m.username is not null
-       union all select '${KEY}' || id, '金鑰「' || name || '」', username, 'view', limits -> $2 from tabloom.keys where database_id = $1 and limits ? $2) l order by email`, [this.#database, table])
+       union all select '${KEY}' || id, '金鑰「' || name || '」', username, 'view', limits -> $2 from tabloom.keys where database_id = $1 and limits ? $2
+       union all select '${GROUP}' || s.id, '群組「' || g.name || '」', s.username, s.access, s.limits -> $2 from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.limits ? $2) l order by email`, [this.#database, table])
     return rows
   }
 
@@ -230,7 +235,8 @@ export class Meta {
   async columnLimited() {
     const { rows } = await this.#db.query<{ name: string }>(
       `select table_name as name from tabloom.limits where database_id = $1 and config ? 'columns'
-       union select t.key from tabloom.keys, jsonb_each(limits) t where database_id = $1 and t.value ? 'columns'`, [this.#database])
+       union select t.key from tabloom.keys, jsonb_each(limits) t where database_id = $1 and t.value ? 'columns'
+       union select t.key from tabloom.shares, jsonb_each(limits) t where database_id = $1 and t.value ? 'columns'`, [this.#database])
     return rows.map((r) => r.name)
   }
 
@@ -239,6 +245,7 @@ export class Meta {
     const { rows } = await this.#db.query<{ filters: RowLimit['filters'] | null }>(
       `select config -> 'filters' as filters from tabloom.limits where database_id = $1
        union all select t.value -> 'filters' from tabloom.keys, jsonb_each(limits) t where database_id = $1
+       union all select t.value -> 'filters' from tabloom.shares, jsonb_each(limits) t where database_id = $1
        union all select config -> 'filters' from tabloom.past_limits where database_id = $1`, [this.#database])
     return rows.map((r) => r.filters ?? [])
   }
@@ -246,10 +253,13 @@ export class Meta {
   /** 名稱或選項改了，移除的同事與金鑰收起來的條件不會跟著改，記下不能照用。 */
   async outdate(names: string[]) { await outdate(this.#db, this.#database, names) }
 
+  /** 透過群組進來的同事，照群組的限制。 */
   async limitsOf(user: string) {
-    const { rows } = await this.#db.query<{ name: string; limit: RowLimit }>(user.startsWith(KEY)
-      ? `select t.key as name, t.value as limit from tabloom.keys, jsonb_each(limits) t where database_id = $1 and id = $2`
-      : 'select table_name as name, config as limit from tabloom.limits where database_id = $1 and user_id = $2', [this.#database, idOf(user)])
+    const from = sharedIn(user)
+    const { rows } = await this.#db.query<{ name: string; limit: RowLimit }>(from
+      ? `select t.key as name, t.value as limit from tabloom.${from}, jsonb_each(limits) t where database_id = $1 and id = $2`
+      : `select table_name as name, config as limit from tabloom.limits where database_id = $1 and user_id = $2
+         union all select t.key, t.value from tabloom.members m join tabloom.shares s on s.id = m.share_id, jsonb_each(s.limits) t where m.database_id = $1 and m.user_id = $2`, [this.#database, idOf(user)])
     return rows.map(({ name, limit }) => ({ name, match: limit.match, filters: limit.filters, hidden: !!limit.hidden, columns: limit.columns ?? {} }))
   }
 
@@ -267,7 +277,7 @@ export class Meta {
   }
 
   async manages(user: string, table: string) {
-    if (user.startsWith(KEY)) return false
+    if (sharedIn(user)) return false
     return !!(await this.#db.query('select from tabloom.managers where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])).rowCount
   }
 
@@ -284,8 +294,9 @@ export class Meta {
   async saveLimit(table: string, user: string, { columns, ...rest }: RowLimit) {
     const limit: RowLimit = { ...rest, ...(!rest.hidden && columns && Object.keys(columns).length && { columns }) }
     const kept = limit.hidden || limit.filters.length || limit.columns
-    if (user.startsWith(KEY)) {
-      await this.#db.query(`update tabloom.keys set limits = (limits - $3) ${kept ? '|| jsonb_build_object($3::text, $4::jsonb)' : ''} where database_id = $1 and id = $2`,
+    const at = sharedIn(user)
+    if (at) {
+      await this.#db.query(`update tabloom.${at} set limits = (limits - $3) ${kept ? '|| jsonb_build_object($3::text, $4::jsonb)' : ''} where database_id = $1 and id = $2`,
         [this.#database, idOf(user), table, ...(kept ? [limit] : [])])
       return
     }
@@ -314,8 +325,8 @@ export class Meta {
   /** 能修改這張表的成員。 */
   async checkers(table: string) {
     const { rows } = await this.#db.query<{ id: string; email: string }>(
-      `select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id
-        where m.database_id = $1 and u.active and m.access is distinct from 'view'
+      `select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id left join tabloom.shares s on s.id = m.share_id
+        where m.database_id = $1 and u.active and coalesce(s.access, m.access) is distinct from 'view' and coalesce(s.limits ? $2, false) = false
           and not exists (select from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id and l.table_name = $2)
         order by u.email`, [this.#database, table])
     return rows
@@ -378,7 +389,7 @@ export class Meta {
     for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
-    await this.#db.query('update tabloom.keys set limits = limits - $2 where database_id = $1 and limits ? $2', [this.#database, table])
+    for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
     await this.#eachTile((t) => (t.table === table ? null : t))
   }
 
@@ -387,7 +398,7 @@ export class Meta {
     for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
-    await this.#db.query('update tabloom.keys set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2', [this.#database, from, to])
+    for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
   }
 

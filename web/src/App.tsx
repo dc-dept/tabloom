@@ -30,6 +30,7 @@ import { Reminders } from './Reminders.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
 import { MyKeysDialog, ReviewDialog } from './MyKeysDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
+import { AskMoreDialog, GroupsDialog, RequestPage } from './Sharing.tsx'
 import { TableView } from './TableView.tsx'
 import { LinkedTables } from './ValueInput.tsx'
 import { FeedbackDialog, UsageDialog } from './UsageDialog.tsx'
@@ -78,7 +79,7 @@ export function App() {
   return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import'
+type Modal = 'groups' | 'askMore' | 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import'
 
 function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -122,7 +123,17 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
   useEffect(() => { void reloadDatabases() }, [reloadDatabases])
+  // 有人申請使用時，管理者回到這個分頁就看得到。
+  useEffect(() => {
+    let last = Date.now()
+    const again = () => { if (document.visibilityState === 'visible' && Date.now() - last > 60_000) { last = Date.now(); void reloadDatabases() } }
+    document.addEventListener('visibilitychange', again)
+    const timer = setInterval(again, 300_000)
+    return () => { document.removeEventListener('visibilitychange', again); clearInterval(timer) }
+  }, [reloadDatabases])
 
+  /** 打開的是自己還不能用的資料庫。 */
+  const stranger = !!databases && /^\d{1,18}$/.test(place.db) && !databases.some((d) => d.id === place.db)
   const database = databases?.find((d) => d.id === place.db) ?? databases?.[0]
   const id = database?.id
   const ready = database?.username != null
@@ -162,6 +173,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     dispatchEvent(new HashChangeEvent('hashchange'))
   }, [place, contents])
   // 開放給每個人填的表單：不是成員，或自己看不到那張表時，只打開那一份。
+  const [notForm, setNotForm] = useState('')
   const [guest, setGuest] = useState<{ at: string; form: OpenForm } | null>(null)
   const here = JSON.stringify([place.db, place.view])
   const outside = !!place.view && !!databases && !(databases.find((d) => d.id === place.db)?.username != null)
@@ -169,7 +181,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const lent = !outside && !!place.view && contents?.db === place.db && contents.tables.some((t) => !t.can.insert && t.views.some((v) => v.id === place.view && v.config.anyone))
   useEffect(() => {
     if (!outside && !lent) return
-    account.openForm(place.db, place.view).then((form) => setGuest({ at: here, form }), (e: Error) => setError(e.message))
+    account.openForm(place.db, place.view).then((form) => setGuest({ at: here, form }), (e: Error) => { if (stranger) setNotForm(here); else setError(e.message) })
   }, [outside, lent, here])
   const { waiting, used: aiUsed, advised } = useAiChanges(api)
   // AI 建了新表時，左邊的清單也要跟著出現。
@@ -240,6 +252,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
 
   const signOut = () => void account.logout().then((next) => { forgetRows(); return next ? location.assign(next) : onSignOut() }, (e: Error) => setError(e.message))
   if (guest?.at === here) return <GuestForm key={here} db={place.db} view={place.view} form={guest.form} email={me.email} onSignOut={signOut} onHome={databases?.length ? () => { setGuest(null); go(databases[0]!.id) } : null} />
+  if (stranger && (!place.view || notForm === here)) return <RequestPage key={place.db} db={place.db} email={me.email} onSignOut={signOut} onHome={databases!.length ? () => go(databases![0]!.id) : null} onOpen={() => void reloadDatabases()} />
   return (
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}>
       <div className="app" data-help={help}>
@@ -249,7 +262,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {database && (
             <div className="database anchor">
               <select aria-label="資料庫" value={id} onChange={(e) => go(e.target.value)}>
-                {databases!.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                {databases!.map((d) => <option key={d.id} value={d.id}>{d.name}{d.asking > 0 && d.id !== id ? `（${d.asking} 人申請使用）` : ''}</option>)}
               </select>
               <button className="icon" aria-label="資料庫選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
               {menu && (
@@ -258,6 +271,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
                   <MenuItem text="加入另一個資料庫" hint="連到別的 PostgreSQL，再從左上角切換" onClick={() => choose('add')} />
                   {ready && !database.access && <MenuItem text="更換我的資料庫帳號" hint="密碼換了，或要改用別的帳號連線時" onClick={() => choose('credentials')} />}
                   {ready && <MenuItem text="讓我的 AI 幫忙" hint="讓你的 AI 助理查資料，也可以讓它新增、修改或建表" onClick={() => choose('myKeys')} />}
+                  {database.access === 'view' && <MenuItem text="申請修改權限" hint="你現在只能看；想要能改，請管理者同意" onClick={() => choose('askMore')} />}
                   {database.owner && <MenuItem text="給其他程式或 AI 使用" hint="大家共用的：公司的 AI 平台、其他系統或報表工具" onClick={() => choose('accounts')} />}
                   {database.owner && <MenuItem text="重新命名" hint="只改這裡顯示的名稱，同事也會看到" onClick={() => choose('rename')} />}
                   <MenuItem danger text={database.owner ? '移除連線' : '離開這個資料庫'} onClick={() => choose('remove')}
@@ -281,7 +295,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(table?.name ?? null)}>＋ 貼上資料</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
-          {ready && database?.owner && <button className="link" onClick={() => { setInviting(undefined); setModal('members') }}>＋ 邀請同事、設定權限</button>}
+          {ready && database?.owner && <button className="link" onClick={() => { setInviting(undefined); setModal('members') }}>＋ 邀請同事、設定權限{database.asking > 0 && <span className="count asking" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
           {ready && !!current?.tables.length && <button className="link" onClick={() => setModal('myKeys')}>{aiUsed ? '我的 AI 做了什麼' : '＋ 讓我的 AI 幫忙'}</button>}
           <div className="account">
             <span className="ellipsis hint" title={me.email}>{me.email}</span>
@@ -306,7 +320,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               ) : (
                 <>
                   <h1>還沒有人和你分享資料</h1>
-                  <p>請管理資料的同事按「邀請同事」，輸入你的 email：<b>{me.email}</b>。邀請後重新整理就會看到。</p>
+                  <p>打開同事給你的連結就能申請；也可以請管理資料的同事按「邀請同事」，輸入你的 email：<b>{me.email}</b>。邀請後重新整理就會看到。</p>
                   <p className="hint">有 PostgreSQL 的主機、帳號與密碼時，也可以自己加入。</p>
                 </>
               )}
@@ -348,8 +362,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         {modal === 'feedback' && <FeedbackDialog onClose={close} />}
         {modal === 'usage' && <UsageDialog onClose={close} />}
         {modal === 'backup' && <BackupDialog onClose={close} />}
-        {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
-        {modal === 'members' && <MembersDialog start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onAccounts={() => setModal('accounts')} onClose={close} />}
+        {modal === 'users' && <UsersDialog me={me} company={company} onGroups={() => setModal('groups')} onClose={close} />}
+        {modal === 'groups' && <GroupsDialog company={company} onClose={close} />}
+        {modal === 'askMore' && <AskMoreDialog db={id!} name={database!.name} onClose={close} />}
+        {modal === 'members' && <MembersDialog start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onGroups={() => setModal('groups')} onAccounts={() => setModal('accounts')} onClose={() => { close(); void reloadDatabases() }} />}
         {modal === 'accounts' && <AccountsDialog onMine={() => setModal('myKeys')} database={database!} tables={current?.tables ?? []} onClose={close} />}
         {modal === 'myKeys' && <MyKeysDialog database={database!} tables={current?.tables ?? []} onClose={close} onReview={(c) => { close(); setReviewing(c.id) }} onChanged={async () => { await reload(); setImported((n) => n + 1) }} />}
         {current && (reviewing ?? place.ai) && <ReviewDialog key={reviewing ?? place.ai} id={(reviewing ?? place.ai)!} tables={current.tables}

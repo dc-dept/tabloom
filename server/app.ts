@@ -51,6 +51,8 @@ import { ensureSettings } from './settings.ts'
 import { adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Reports } from './reports.ts'
+import { Requests } from './requests.ts'
+import { Groups } from './groups.ts'
 import { Prefs } from './prefs.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
@@ -208,6 +210,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
   const reports = new Reports(pool)
+  const requests = new Requests(pool)
+  const groups = new Groups(pool)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
   const teams = new Teams(pool, secret, url, async (db, user) => {
@@ -219,7 +223,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const advice = new AdviceBook(pool, secret)
   const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await usage.purge() }
   await purgeAll()
-  const purge = setInterval(() => { purgeAll().catch(() => {}) }, 3_600_000).unref()
+  // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
+  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
   let sending: Promise<unknown> | null = null
   const notify = setInterval(() => { sending ??= teams.tick().catch(() => {}).finally(() => { sending = null }) }, 60_000).unref()
@@ -407,6 +412,40 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return {}
     })
 
+  // ---- 群組 ----
+
+  type GroupRequest = { Params: { id: string } }
+  const groupParams = object({ id }, ['id'])
+  // 分享時要選，所以登入的人都看得到有哪些群組；裡面有誰只給系統管理員，或已經分享給它的管理者。
+  app.get('/api/groups', async (req) => groups.list(req.me!.admin))
+  app.post<{ Body: { name: string; claim?: string } }>('/api/groups', { preHandler: adminOnly, schema: { body: object({ name, claim: { type: 'string', minLength: 1, maxLength: 200 } }, ['name']) } },
+    async (req) => groups.create(req.body.name, req.body.claim ?? null))
+  app.patch<GroupRequest & { Body: { name: string } }>('/api/groups/:id', { preHandler: adminOnly, schema: { params: groupParams, body: object({ name }, ['name']) } },
+    async (req) => { await groups.rename(req.params.id, req.body.name); return {} })
+  app.delete<GroupRequest>('/api/groups/:id', { preHandler: adminOnly, schema: { params: groupParams } },
+    async (req) => { const leftover = await databases.endGroup(req.params.id); await groups.remove(req.params.id); return { leftover } })
+  app.get<GroupRequest>('/api/groups/:id/people', { preHandler: adminOnly, schema: { params: groupParams } }, async (req) => groups.people(req.params.id))
+  app.post<GroupRequest & { Body: { emails: string[] } }>('/api/groups/:id/people', { preHandler: adminOnly, schema: { params: groupParams, body: object({ emails: { ...list(name, 1000), minItems: 1 } }, ['emails']) } },
+    async (req) => {
+      await groups.manual(req.params.id)
+      const links: { email: string; token: string }[] = [], failed: string[] = [], users: string[] = []
+      for (const raw of req.body.emails) {
+        try {
+          const { id: user, email, token } = await auth.colleague(raw, true)
+          users.push(user)
+          if (token) links.push({ email, token })
+        } catch (e) {
+          if (!(e instanceof UserError)) throw e
+          failed.push(`${raw}：${e.message}`)
+        }
+      }
+      await groups.add(req.params.id, users)
+      await databases.sync({})
+      return { links, failed }
+    })
+  app.delete<{ Params: { id: string; user: string } }>('/api/groups/:id/people/:user', { preHandler: adminOnly, schema: { params: object({ id, user: id }, ['id', 'user']) } },
+    async (req) => { await groups.manual(req.params.id); await groups.drop(req.params.id, req.params.user); await databases.sync({ user: req.params.user }); return {} })
+
   // ---- 使用狀況與意見 ----
 
   const count = (maximum: number) => ({ type: 'integer', minimum: 0, maximum })
@@ -456,21 +495,54 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get<Params>('/api/databases/:db/members', async (req) => databases.members(req.params.db, req.me!.id))
 
-  app.post<Params & { Body: { email: string; access?: Access } }>('/api/databases/:db/members',
-    { schema: { body: object({ email: name, access }, ['email']) } },
+  const until = { type: ['string', 'null'], maxLength: 40 }
+  type Terms = { access: Access; hidden?: string[]; until?: string | null }
+  app.post<Params & { Body: { email: string } & Partial<Terms> }>('/api/databases/:db/members',
+    { schema: { body: object({ email: name, access, hidden: list(name, 1000), until }, ['email']) } },
     async (req): Promise<Shared> => {
       // 先確認是管理者，才查詢或建立對方的帳號。
       await databases.requireOwner(req.params.db, req.me!.id)
       const { token, ...member } = await auth.colleague(req.body.email, req.me!.admin)
-      return { token, ...await databases.share(req.params.db, req.me!.id, member, req.body.access ?? null) }
+      return { token, ...await databases.share(req.params.db, req.me!.id, member, req.body.access ?? null, req.body) }
     })
 
-  app.patch<{ Params: DatabaseParams & { user: string }; Body: { access: Access } }>('/api/databases/:db/members/:user',
-    { schema: { params: object({ db: id, user: id }, ['db', 'user']), body: object({ access }, ['access']) } },
-    async (req): Promise<Shared> => ({ token: null, ...await databases.setAccess(req.params.db, req.me!.id, req.params.user, req.body.access) }))
+  app.patch<{ Params: DatabaseParams & { user: string }; Body: Omit<Terms, 'hidden'> }>('/api/databases/:db/members/:user',
+    { schema: { params: object({ db: id, user: id }, ['db', 'user']), body: object({ access, until }, ['access']) } },
+    async (req): Promise<Shared> => ({ token: null, ...await databases.setAccess(req.params.db, req.me!.id, req.params.user, req.body.access, req.body) }))
 
   app.delete<{ Params: DatabaseParams & { user: string } }>('/api/databases/:db/members/:user',
     async (req) => ({ leftover: await databases.removeMember(req.params.db, req.me!.id, req.params.user) }))
+
+  app.post<{ Params: DatabaseParams & { user: string } }>('/api/databases/:db/members/:user/follow', { schema: { params: object({ db: id, user: id }, ['db', 'user']) } },
+    async (req) => ({ leftover: await databases.followGroup(req.params.db, req.me!.id, req.params.user) }))
+
+  const shareAccess = { type: 'string', enum: ['view', 'edit'] }
+  type ShareRequest = { Params: DatabaseParams & { id: string } }
+  app.post<Params & { Body: { group: string; access: 'view' | 'edit'; hidden?: string[] } }>('/api/databases/:db/groups',
+    { schema: { body: object({ group: id, access: shareAccess, hidden: list(name, 1000) }, ['group', 'access']) } },
+    async (req) => databases.addShare(req.params.db, req.me!.id, req.body.group, req.body.access, req.body.hidden ?? []))
+  app.patch<ShareRequest & { Body: { access: 'view' | 'edit' } }>('/api/databases/:db/groups/:id', { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access: shareAccess }, ['access']) } },
+    async (req) => databases.setShare(req.params.db, req.me!.id, req.params.id, req.body.access))
+  app.delete<ShareRequest>('/api/databases/:db/groups/:id', { schema: { params: object({ db: id, id }, ['db', 'id']) } },
+    async (req) => ({ leftover: await databases.removeShare(req.params.db, req.me!.id, req.params.id) }))
+
+  // 還不是成員的人也能申請，所以不經過 load，也不透露名稱與管理者。
+  const accessOf = async (req: { params: unknown; me: Me | null }) => (await databases.list(req.me!.id)).find((d) => d.id === (req.params as DatabaseParams).db)?.access
+  app.get<Params>('/api/databases/:db/requests/mine', async (req) => requests.mine(req.params.db, req.me!.id, await accessOf(req)))
+  app.post<Params & { Body: { access: 'view' | 'edit'; note: string } }>('/api/databases/:db/requests', { schema: { body: object({ access: shareAccess, note: { type: 'string', maxLength: 500 } }, ['access', 'note']) } },
+    async (req) => { await requests.ask(req.params.db, req.me!.id, req.body.access, req.body.note.trim(), await accessOf(req)); return {} })
+  app.get<Params>('/api/databases/:db/requests', async (req) => { await databases.requireOwner(req.params.db, req.me!.id); return requests.list(req.params.db) })
+  app.post<ShareRequest & { Body: { access: 'view' | 'edit'; hidden?: string[]; until?: string | null } }>('/api/databases/:db/requests/:id/approve',
+    { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access: shareAccess, hidden: list(name, 1000), until }, ['access']) } },
+    async (req): Promise<Shared> => {
+      await databases.requireOwner(req.params.db, req.me!.id)
+      const member = await requests.waiting(req.params.db, req.params.id)
+      const shared = await databases.share(req.params.db, req.me!.id, member, req.body.access, req.body)
+      await requests.approve(req.params.id, req.me!.id)
+      return { token: null, ...shared }
+    })
+  app.post<ShareRequest & { Body: { reply: string } }>('/api/databases/:db/requests/:id/refuse', { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ reply: { type: 'string', maxLength: 500 } }, ['reply']) } },
+    async (req) => { await databases.requireOwner(req.params.db, req.me!.id); await requests.refuse(req.params.db, req.params.id, req.me!.id, req.body.reply.trim()); return {} })
 
   app.get<Params>('/api/databases/:db/accounts', async (req) => databases.accounts(req.params.db, req.me!.id))
 

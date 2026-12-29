@@ -1417,3 +1417,10 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .form-sheet .my-row { margin-bottom: 14px; }
 /* 位子不夠兩個都放；同事說要改的比較急，上週的整理打開就看得到。 */
 .find-button:has(.count) .week-new { display: none; }
+/* 分享給群組、申請使用 */
+.asking { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--bg); font-size: 12px; text-align: center; }
+.requests { display: grid; gap: 8px; } .requests h3 { margin: 0; font-size: 15px; } .request { display: grid; gap: 8px; } .request p { margin: 0; }
+.group-people { flex: 1 0 100%; display: grid; gap: 8px; margin: 0; padding: 0 0 4px 14px; list-style: none; border-left: 2px solid var(--line); } .group-people ul { margin: 0; padding: 0; list-style: none; max-height: 200px; overflow: auto; } .group-people li { padding: 2px 0; border: 0; }
+.people.groups { max-height: 420px; }
+.people .ellipsis small .link { text-align: left; }
+.ask-access { width: min(440px, 100%); margin: 8vh auto; text-align: left; justify-items: stretch; } .ask-access h1 { margin: 0; font-size: 20px; } .ask-access p { margin: 0; } .ask-access .stack { display: grid; gap: 12px; }

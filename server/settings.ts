@@ -301,6 +301,63 @@ export async function ensureSettings(db: Db) {
     );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
+    -- 公司帳號帶來的部門或群組，每次登入整份換掉；太久沒登入就不再算數，因為人可能已經調走。
+    alter table tabloom.users add column if not exists company_groups text[] not null default '{}', add column if not exists company_at timestamptz;
+    -- 群組由系統管理員維護。claim 有值的跟著公司帳號，不能自己加人。
+    create table if not exists tabloom.groups (
+      id bigint generated always as identity primary key,
+      name text not null unique,
+      claim text unique
+    );
+    create table if not exists tabloom.group_members (
+      group_id bigint not null references tabloom.groups on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      primary key (group_id, user_id)
+    );
+    create or replace view tabloom.group_people as
+      select m.group_id, m.user_id from tabloom.group_members m join tabloom.groups g on g.id = m.group_id where g.claim is null
+      union select g.id, u.id from tabloom.groups g join tabloom.users u on g.claim = any(u.company_groups) and u.company_at > now() - interval '14 days';
+    -- 分享給整個群組：同一個群組共用一個 PostgreSQL 帳號，所以有人離開時不必動到資料庫。limits 的格式和 keys 相同。
+    create table if not exists tabloom.shares (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      group_id bigint not null references tabloom.groups,
+      username text not null,
+      password_encrypted bytea not null,
+      access text not null check (access in ('view', 'edit')),
+      limits jsonb not null default '{}',
+      unique (database_id, group_id)
+    );
+    -- share_id 有值的是透過群組進來的，username 與 access 都空白，照 shares 的；until 是個別邀請的期限。
+    alter table tabloom.members add column if not exists share_id bigint references tabloom.shares, add column if not exists until timestamptz;
+    alter table tabloom.members drop constraint if exists members_share_check, add constraint members_share_check check (share_id is null or (username is null and password_encrypted is null and access is null and until is null));
+    create index if not exists members_share on tabloom.members (share_id);
+    -- 移除過的同事：之後就算在群組裡，也要管理者再同意一次。以前移除時有留下限制的也算。
+    do $$ begin
+      if to_regclass('tabloom.blocked') is null then
+        create table tabloom.blocked (
+          database_id bigint not null references tabloom.databases on delete cascade,
+          user_id bigint not null references tabloom.users on delete cascade,
+          primary key (database_id, user_id)
+        );
+        insert into tabloom.blocked select distinct p.database_id, u.id from tabloom.past_limits p join tabloom.users u on u.id::text = p.who
+         where not exists (select from tabloom.members m where m.database_id = p.database_id and m.user_id = u.id);
+      end if;
+    end $$;
+    -- 沒有權限的人自己申請，由管理者決定。
+    create table if not exists tabloom.requests (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      access text not null check (access in ('view', 'edit')),
+      note text not null,
+      state text not null default 'waiting' check (state in ('waiting', 'approved', 'refused')),
+      reply text not null default '',
+      at timestamptz not null default now(),
+      done_at timestamptz,
+      by_id bigint references tabloom.users on delete set null
+    );
+    create unique index if not exists requests_waiting on tabloom.requests (database_id, user_id) where state = 'waiting';
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

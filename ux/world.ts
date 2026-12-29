@@ -72,7 +72,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
 
   // 角色屬於整個伺服器，清空資料庫時不會消失。
   const dropMembers = async () => {
-    const { rows } = await pool.query<{ username: string }>('select username from tabloom.members where access is not null union all select username from tabloom.accounts union all select username from tabloom.keys')
+    const { rows } = await pool.query<{ username: string }>('select username from tabloom.members where access is not null union all select username from tabloom.accounts union all select username from tabloom.keys union all select username from tabloom.shares')
     for (const m of rows) await dropRole(pool, m.username)
   }
 

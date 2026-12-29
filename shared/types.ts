@@ -461,6 +461,10 @@ export interface Database {
   /** 自己用來連線的 PostgreSQL 帳號；null 表示還沒設定。 */
   username: string | null
   access: Access | null
+  /** 可以用到什麼時候。 */
+  until?: string | null
+  /** 有幾個人申請使用，只有管理者看得到。 */
+  asking: number
 }
 
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
@@ -477,7 +481,21 @@ export interface Member {
   pending: boolean
   /** 只看得到部分資料的表格。 */
   limits: MemberLimit[]
+  /** 個別邀請的期限；沒有就是一直可以用。 */
+  until: string | null
+  /** 也在這個分享到的群組裡，但照個別的設定。 */
+  group: string | null
 }
+/** 分享給整個群組，裡面的人看到的都一樣。company 是跟著公司帳號的；removed 是在群組裡、但以前移除過的人。 */
+export interface GroupShare { id: string; name: string; company: boolean; access: 'view' | 'edit'; limits: MemberLimit[]; people: { id: string; email: string }[]; removed: { id: string; email: string }[] }
+/** 系統管理員維護的群組。claim 有值的，成員跟著公司帳號裡的這個部門或群組。used 是分享了幾個資料庫。 */
+export interface PeopleGroup { id: string; name: string; claim: string | null; size: number; used: number }
+/** company 是大家用公司帳號登入時帶來的部門或群組，還沒有設定時是空的。 */
+export interface PeopleGroups { groups: PeopleGroup[]; company: { value: string; size: number }[] }
+/** 有人申請使用資料庫。has 是他現在的權限。 */
+export interface AccessRequest { id: string; email: string; access: 'view' | 'edit'; note: string; at: string; has: Access | null }
+/** 自己申請到哪裡了。member 表示已經可以用。 */
+export interface MyRequest { state: 'none' | 'waiting' | 'refused' | 'member'; reply: string }
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
 export interface AppAccount { id: string; name: string; username: string; access: Exclude<Access, 'create'> }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
@@ -502,7 +520,7 @@ export interface KeyPreview { change: KeyChange; fields: string[]; rows: { name:
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
 /** superuser 是管理者的連線用了超級使用者帳號。 */
-export interface Members { members: Member[]; canCreateAccounts: boolean; superuser: boolean }
+export interface Members { members: Member[]; groups: GroupShare[]; canCreateAccounts: boolean; superuser: boolean }
 /** unshared 是目前的帳號沒有資格分享的表格。 */
 /** restored 是沿用他上次被移除時的限制的表格。 */
 export interface Shared { token: string | null; unshared: string[]; restored?: string[] }
