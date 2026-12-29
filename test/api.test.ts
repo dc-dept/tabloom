@@ -1944,6 +1944,17 @@ test('一再出現的「分組」不拿來認是哪一筆：改用每筆都不�
   expect((await say({ fields, rows: rows.map(([a, , d]) => [a, '2026/2/1', d]) })).existing).toBeUndefined()
 })
 
+test('名稱是一再出現的「分組」時，整筆都找得到才算已經在表裡：下一張工作表不是同一份', async () => {
+  const rows = (from: number, date: string) => Array.from({ length: 12 }, (_, i) => [i < 6 ? '甲組' : '乙組', '一般', `V${from + i}`, `${date}/${i + 1}`, `${1000 + i}`])
+  const head = ['名稱', '類型', '版本', '日期', '數量']
+  await table('釋出', { name: '類型', kind: 'text' }, { name: '版本', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '數量', kind: 'number' })
+  await ok('POST', url('tables', '釋出', 'import'), { fields: head, rows: rows(0, '2026/1'), timeZone: TZ, check: false })
+  const known = async (cells: string[][], names = head) => (await ok('POST', `/api/databases/${db}/match`, { rows: [names, ...cells], headed: true })).tables.find((t: { table: string }) => t.table === '釋出').known
+  expect(await known(rows(100, '2026/2'))).toBe(0)
+  // 同一份換了欄位名稱，日期與數字的寫法不同，還是認得出來。
+  expect(await known(rows(0, '2026/1').map((r) => r.with(4, Number(r[4]).toLocaleString('en-US'))), ['組別', '類型', '版本', '日期', '數量'])).toBe(12)
+})
+
 test('用 Email 對不到、表裡卻有同名的，先問是不是同一筆', async () => {
   await table('聯絡人', { name: 'Email', kind: 'text' }, { name: '電話', kind: 'text' })
   await add('聯絡人', { 名稱: '王小明', Email: 'ming@example.com', 電話: '0912-000-101' })
