@@ -118,7 +118,8 @@ export class Auth {
     const { rows } = await this.#db.query<Me>(
       `select u.id::text, u.email, u.admin from tabloom.sessions s join tabloom.users u on u.id = s.user_id
         where s.token_hash = $1 and s.expires_at > now() and u.active`, [hashToken(token)])
-    return rows[0] ? { ...rows[0], admin: rows[0].admin || token.startsWith(OWNER) } : null
+    if (!rows[0]) return null
+    return token.startsWith(OWNER) ? { ...rows[0], admin: true, owner: true } : rows[0]
   }
 
   async logout(token: string) {

@@ -36,14 +36,14 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
       method,
       signal,
       // 錯誤訊息裡的時間要用使用者的時區。
-      headers: { 'x-time-zone': Intl.DateTimeFormat().resolvedOptions().timeZone, ...sessionHeader(), ...(body !== undefined && { 'content-type': 'application/json' }) },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
+      headers: { 'x-time-zone': Intl.DateTimeFormat().resolvedOptions().timeZone, ...sessionHeader(), ...(body !== undefined && { 'content-type': body instanceof Blob ? 'application/gzip' : 'application/json' }) },
+      ...(body !== undefined && { body: body instanceof Blob ? body : JSON.stringify(body) }),
     })
   } catch (e) {
     if (signal?.aborted) throw e
     throw new Unreachable()
   }
-  if (res.ok && res.headers.get('content-type')?.startsWith('text/csv')) return await res.blob() as T
+  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/gzip)/)) return await res.blob() as T
   const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
@@ -83,6 +83,13 @@ export interface NewDatabase {
 export const account = {
   me: () => request<{ me: Me | null; companySignIn: boolean }>('GET', '/me'),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
+  /** 整個資料庫的備份；只有平台的負責人能用。 */
+  backup: () => request<Blob>('GET', '/backup'),
+  /** 還原後 tabloom 會重新啟動，等新的好了才算完成，否則重新整理會看到平台的錯誤頁。 */
+  restore: async (file: Blob) => {
+    await request('PUT', '/backup', file)
+    for (let n = 0; n < 60 && !(await fetch('health', { cache: 'no-store' }).then((r) => r.ok, () => false)); n++) await new Promise((done) => setTimeout(done, 1000))
+  },
   /** 放在平台時，用打開時拿到的票登入。 */
   launch: (ticket: string) => request<{ me: Me | null; token: string }>('POST', '/auth/launch', { ticket }).then((r) => { startSession(r.token); return r.me }),
   /** 用公司帳號登入時，回傳接著要前往的登出網址。 */

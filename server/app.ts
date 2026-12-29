@@ -37,6 +37,7 @@ import { readMasks } from './masks.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
+import type { Backup } from './backup.ts'
 import { mcp, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
@@ -171,6 +172,10 @@ export interface AppOptions {
   oidc?: OidcOptions | null
   /** 放在公司的應用程式平台裡執行；null 表示自己有網址。 */
   platform?: PlatformOptions | null
+  /** 能從畫面備份與還原的資料庫；null 表示備份由別的方法負責。 */
+  backup?: Backup | null
+  /** 還原之後重新啟動自己。 */
+  restart?: () => void
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
   /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
@@ -180,9 +185,10 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, ai = null, hostFile = null, post, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, backup = null, restart, ai = null, hostFile = null, post, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
+  let restarting = false
   await ensureSettings(pool)
   const platform = platformOptions && new Platform(platformOptions)
   const auth = new Auth(pool, oidc !== null || platform !== null, !platform)
@@ -340,8 +346,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   if (platform) {
-    // 平台確認容器還在不在；不查資料庫，免得資料庫忙的時候被重新啟動。
-    app.get('/health', async () => ({ ok: true }))
+    // 平台確認容器還在不在；不查資料庫，免得資料庫忙的時候被重新啟動。還原之後即將換成新的程式，畫面靠它知道新的好了沒。
+    app.get('/health', async (_req, reply) => (restarting ? reply.code(503).send({ ok: false }) : { ok: true }))
     app.post<{ Body: { ticket: string } }>('/api/auth/launch', { config: open, schema: { body: object({ ticket: { type: 'string', minLength: 1, maxLength: 10_000 } }, ['ticket']) } }, async (req) => {
       try {
         const { identity, owner, byName } = await platform.redeem(req.body.ticket)
@@ -352,6 +358,21 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         if (e.cause) console.error(`從平台登入失敗：${explain(e.cause)}`)
         throw new UserError(LAUNCH_PROBLEMS[e.problem] ?? LAUNCH_PROBLEMS.failed!, e.problem === 'unavailable' ? 503 : 403)
       }
+    })
+  }
+
+  if (backup) {
+    // 備份包含每個人的資料，不看 tabloom 裡的權限，所以只給平台的負責人；資料庫的密碼本來就是他填的。
+    const ownerOnly = async (req: FastifyRequest) => { if (!req.me?.owner) throw new UserError('只有這個應用程式的負責人可以備份與還原。', 403) }
+    app.addContentTypeParser('application/gzip', (_req, payload, done) => done(null, payload))
+    app.get('/api/backup', { preHandler: ownerOnly }, async (_req, reply) => reply.type('application/gzip').send(Readable.from(await backup.make(), { objectMode: false })))
+    app.put<{ Body: Readable }>('/api/backup', { preHandler: ownerOnly, bodyLimit: 600 * 1024 * 1024 }, async (req, reply) => {
+      if (!(req.body instanceof Readable)) throw new UserError('請選擇備份檔。')
+      await backup.restore(req.body)
+      restarting = true
+      // 備份可能是舊版本留下的，設定表要重新檢查；記在記憶體的內容也都過時了。
+      reply.raw.once('close', () => restart?.())
+      return {}
     })
   }
 
@@ -1913,7 +1934,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await app.register(fastifyStatic, { root: dist, setHeaders, ...(platform && { index: false }) })
     if (platform) {
       // 畫面要知道票放在哪個參數，以及給同事的網址；它自己的網址是平台內部用的。
-      const about = JSON.stringify({ launch: platform.launch, home }).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+      const about = JSON.stringify({ launch: platform.launch, home, backup: backup !== null }).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
       const page = readFileSync(join(dist, 'index.html'), 'utf8').replace('</head>', `  <meta name="tabloom-platform" content="${about}" />\n  </head>`)
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }

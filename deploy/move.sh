@@ -1,0 +1,46 @@
+#!/bin/bash
+# 把 host 是 db 的資料庫 data 與 tabloom 建立的帳號複製到另一台 PostgreSQL；由 tabloom move 與 hosted/move.sh 使用。
+# 呼叫前要準備好：sql 與 in_db 在原本的資料庫執行，remote 在新的資料庫執行 psql，work 是暫存的資料夾。
+# 做完後 $work/settings.sql 是要在 tabloom 的設定資料庫執行的內容，參數是 host、port、name、ssl。
+copy_data() {
+  local here="database_id in (select id from tabloom.databases where host = 'db' and database = 'data')"
+  # 帳號連同密碼的驗證碼一起搬，同事與其他程式不必更換密碼。
+  sql -d tabloom > "$work/roles.sql" <<SQL
+select format('create role %I login password %L;', rolname, rolpassword) from pg_authid
+ where rolname in (select username from tabloom.members where access is not null and $here union select username from tabloom.accounts where $here union select username from tabloom.keys where $here);
+select format('alter role %I set search_path to %s;', r.rolname, substr(c, 13)) from pg_db_role_setting s join pg_roles r on r.oid = s.setrole, unnest(s.setconfig) c
+ where c like 'search\_path=%' and r.rolname in (select username from tabloom.accounts where $here);
+SQL
+  in_db pg_dump --no-owner data > "$work/data.sql"
+  # 較舊的 PostgreSQL 不認得這項設定；只處理檔頭，不會動到資料。
+  sed -i '1,40{/^SET transaction_timeout/d}' "$work/data.sql"
+  # 全部成功才會留下來。
+  cat "$work/roles.sql" "$work/data.sql" | remote --single-transaction -o /dev/null
+
+  # 修改紀錄用 PostgreSQL 內部的編號認表格與欄位。表格的編號換成新的；刪過欄位的表格，欄位編號也會變，舊紀錄對不起來，改成 0 不再顯示。
+  local tables="select format('%I.%I', relnamespace::regnamespace, relname), oid,
+      not exists (select from pg_attribute where attrelid = c.oid and attnum > 0 and attisdropped) from pg_class c
+    where relkind in ('r', 'p') and relnamespace::regnamespace::text !~ '^(pg_|information_schema)' order by 1"
+  { echo "begin; create temp table was (name text, oid bigint, kept boolean); create temp table now (name text, oid bigint, kept boolean);"
+    echo 'copy was from stdin csv;'; sql -d data --csv -c "$tables"; echo '\.'
+    echo 'copy now from stdin csv;'; remote --csv -c "$tables"; echo '\.'
+    cat <<SQL
+update tabloom.history h set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = h.table_oid and w.kept), 0) where $here;
+delete from tabloom.settled s where $here and not exists (select from was w join now n using (name) where w.oid = s.table_oid);
+update tabloom.settled s set table_oid = (select n.oid from was w join now n using (name) where w.oid = s.table_oid) where $here;
+delete from tabloom.advice a where $here and not exists (select from was w join now n using (name) where w.oid = a.table_oid);
+update tabloom.advice a set table_oid = (select n.oid from was w join now n using (name) where w.oid = a.table_oid) where $here;
+delete from tabloom.pins p where $here and not exists (select from was w join now n using (name) where w.oid = p.table_oid);
+update tabloom.pins p set table_oid = (select n.oid from was w join now n using (name) where w.oid = p.table_oid) where $here;
+delete from tabloom.prefs p where $here and key like 'declined:%' and not exists (select from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2));
+update tabloom.prefs p set key = (select 'declined:' || n.oid || substr(p.key, length('declined:' || w.oid) + 1) from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2)) where $here and key like 'declined:%';
+update tabloom.prefs p set value = coalesce((select jsonb_object_agg(n.oid::text, v.value) from jsonb_each(p.value) v join was w on w.oid::text = v.key join now n using (name)), '{}') where $here and key = 'diagram';
+update tabloom.managers m set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = m.table_oid), 0) where $here;
+update tabloom.trash set table_oid = 0 where $here;
+update tabloom.key_changes c set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = c.table_oid), 0) where $here;
+update tabloom.member_keys k set tables = array(select n.oid from was w join now n using (name) where w.oid = any(k.tables)) where $here;
+update tabloom.databases set host = :'host', port = :'port', database = :'name', ssl = :'ssl' where host = 'db' and database = 'data';
+commit;
+SQL
+  } > "$work/settings.sql"
+}

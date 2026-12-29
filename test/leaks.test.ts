@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
+import { Backup } from '../server/backup.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
 
@@ -161,7 +162,7 @@ async function build() {
 beforeAll(async () => {
   await pool.query('drop schema if exists tabloom cascade')
   await drop()
-  const created = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
+  const created = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000', backup: new Backup('') })
   app = created.app
   const signUp = async (email: string, admin = false) => `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(email, admin), 'correct horse battery')).token}`
   owner = await signUp('owner@example.com', true)
@@ -361,6 +362,7 @@ test('每一個資料庫的 API 都有試到', () => {
 /** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/me': ['open'], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
+  'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
   'GET /health': ['open'], 'POST /api/auth/launch': ['open'], 'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],
   'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'PATCH /api/users/:id': ['admin', { active: false }],
   'GET /api/v1/openapi.json': ['open'], 'GET /api/v1/tables': ['key'], 'POST /api/v1/tables/:table/query': ['key', {}], 'POST /api/v1/tables': ['key', { name: 'x', fields: [{ name: 'x', kind: 'text' }] }],
@@ -377,6 +379,8 @@ test('管理用的 API 只有系統管理員能用，其他的都要先登入', 
     if (who === 'key') expect([route, (await send(method, path, body, owner)).status]).toEqual([route, 401])
     if (who === 'admin') expect([route, (await send(method, path, body, cookie.stranger)).status]).toEqual([route, 403])
   }
+  // 備份包含每個人的資料，系統管理員也不行，只有平台的負責人可以。
+  for (const method of ['GET', 'PUT'] as const) expect((await send(method, '/api/backup', undefined, owner)).status).toBe(403)
 })
 
 const wordsOf = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [k, ...wordsOf(v)]) : [])

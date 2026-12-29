@@ -16,7 +16,7 @@ export async function addDemo({ app, auth }: App, url: string, connectionString:
 
   async function build() {
     async function call<T>(method: 'GET' | 'POST', path: string, payload?: object): Promise<T> {
-      const res = await app.inject({ method, url: `/api${path}`, payload, headers: { host: new URL(url).host, cookie: `tabloom_session=${session.token}` } })
+      const res = await app.inject({ method, url: `/api${path}`, payload, headers: { host: new URL(url).host, cookie: `tabloom_session=${session.token}`, 'x-tabloom-session': session.token } })
       if (res.statusCode >= 400) throw new Error(`${path}: ${res.json().error}`)
       return res.json()
     }
@@ -24,7 +24,7 @@ export async function addDemo({ app, auth }: App, url: string, connectionString:
     const target = new URL(connectionString)
     const { id } = await call<{ id: string }>('POST', '/databases', {
       name: '示範資料庫', host: target.hostname, port: Number(target.port || 5432), database: decodeURIComponent(target.pathname.slice(1)), schema: 'public',
-      ssl: 'disable', username: decodeURIComponent(target.username), password: decodeURIComponent(target.password),
+      ssl: 'disable', username: decodeURIComponent(target.username), password: decodeURIComponent(target.password) || process.env.PGPASSWORD || '',
     })
     const db = `/databases/${id}`
     const { tables } = await call<{ tables: object[] }>('GET', `${db}/tables`)
