@@ -227,7 +227,11 @@ test('分組統計，以及直接用連結對象的欄位', async () => {
   expect(await groups({ groupBy: { field: '客戶', asc: true }, limit: 1 })).toEqual([3, 2, [{ group: '日日', count: 1 }]])
   expect(await query(token, '訂單', { groupBy: { field: '客戶' }, limit: 1 })).toMatchObject({ nextOffset: 1, groups: [{ group: '山海' }] })
   expect((await query(token, '訂單', { groupBy: { field: '客戶' }, offset: 9 })).error).toBe('後面沒有更多組了。')
-  expect((await query(token, '訂單', { groupBy: { field: '認證' } })).error).toContain('「認證」不能用來分組。可以用的有：品名、')
+  // 複選與連到好幾筆的，一筆算進它的每一組；總筆數仍然是幾筆資料。
+  expect(await groups({ groupBy: { field: '認證' }, totals: [{ field: '數量', op: 'min' }] })).toEqual([3, 3, [
+    { group: '乙', count: 1, totals: { 'min(數量)': 3.84 } }, { group: '甲', count: 1, totals: { 'min(數量)': 3.84 } }, { group: null, count: 2, totals: { 'min(數量)': 8 } }]])
+  expect(await groups({ groupBy: { field: '協力' }, filters: [{ field: '品名', op: 'is', value: '螢幕' }] })).toEqual([2, 3, [{ group: '山海', count: 1 }, { group: '日日', count: 1 }, { group: null, count: 1 }]])
+  expect((await query(token, '訂單', { groupBy: { field: '認證' } })).summary).toContain('分成 3 組（一筆可以同時在好幾組）')
 
   expect(await groups({ groupBy: { field: '客戶.電話' }, filters: [{ field: '客戶.名稱', op: 'contains', value: '山' }] })).toEqual([2, 1, [{ group: '02-1', count: 2 }]])
   expect((await query(token, '訂單', { sorts: [{ field: '客戶.電話', desc: true }], fields: ['數量', '客戶.電話'] })).rows.map((r: { values: object }) => Object.values(r.values))).toEqual([['12345678901234567890', '02-2'], [3.84, '02-1'], [8, '02-1']])
@@ -252,6 +256,68 @@ test('分組統計，以及直接用連結對象的欄位', async () => {
   for (const q of [{ filters: [{ field: '客戶.電話', op: 'contains', value: '02' }] }, { groupBy: { field: '客戶.電話' } }, { fields: ['客戶.電話'] }, { sorts: [{ field: '客戶.電話' }] }, { totals: [{ field: '客戶.電話', op: 'filled' }] }]) {
     expect((await query(token, '訂單', q)).error).toContain('沒有「客戶.電話」這個欄位')
   }
+})
+
+test('算相差幾天，像欄位一樣拿來篩選、排序、分組與平均', async () => {
+  const token = await newKey('訂單', '客戶')
+  await ok('POST', at('tables', '訂單', 'fields'), { name: '交貨日', kind: 'date' })
+  await ok('POST', at('tables', '訂單', 'fields'), { name: '開始', kind: 'datetime' })
+  await ok('POST', at('tables', '訂單', 'fields'), { name: '結束', kind: 'datetime' })
+  await ok('POST', at('tables', '客戶', 'fields'), { name: '簽約日', kind: 'date' })
+  await ok('POST', at('tables', '客戶', 'changes'), { update: [{ id: customers[0]!, values: { 簽約日: '2026-11-21' } }] })
+  await ok('POST', at('tables', '訂單', 'changes'), { update: [{ id: '1', values: { 交貨日: '2026-12-08', 開始: '2026-12-01T23:00:00+08:00', 結束: '2026-12-03T11:00:00+08:00' } }] })
+  await ok('POST', at('tables', '訂單', 'rows'), { values: { 品名: '滑鼠', 日期: '2026-12-10', 交貨日: '2026-12-08' } })
+  const days = [{ name: '天數', from: '日期', to: '交貨日' }]
+  const found = async (q: object) => (await query(token, '訂單', { days, fields: ['品名', '天數'], ...q })).rows.map((r: { values: object }) => Object.values(r.values))
+  expect(await found({ sorts: [{ field: '天數' }] })).toEqual([['滑鼠', -2], ['螢幕', 7], ['鍵盤', null]])
+  expect(await found({ filters: [{ field: '天數', op: 'gt', value: '5' }] })).toEqual([['螢幕', 7]])
+  expect(await found({ filters: [{ field: '天數', op: 'empty' }] })).toEqual([['鍵盤', null]])
+  const page = await query(token, '訂單', { days, totals: [{ field: '天數', op: 'avg' }, { field: '天數', op: 'max' }] })
+  expect(page.totals).toEqual({ 'avg(天數)': 2.5, 'max(天數)': 7 })
+  expect(page.rows[0].values).toMatchObject({ 品名: '螢幕', 天數: 7 })
+  expect(page.summary).toBe('「訂單」全部的資料共 3 筆。全部都列在這裡。「天數」是從「日期」到「交貨日」相差的天數。')
+  expect((await query(token, '訂單', { days, groupBy: { field: '狀態' }, totals: [{ field: '天數', op: 'avg' }] })).groups).toContainEqual({ group: '完成', count: 1, totals: { 'avg(天數)': 7 } })
+  // 到固定的一天、用對方的日期、有時間的算到小數。
+  expect(await found({ days: [{ name: '天數', from: '日期', to: '2026-12-31' }], sorts: [{ field: '天數' }] })).toEqual([['滑鼠', 21], ['螢幕', 30], ['鍵盤', null]])
+  expect((await found({ days: [{ name: '天數', from: '客戶.簽約日', to: '日期' }] }))[0]).toEqual(['螢幕', 10])
+  expect((await found({ days: [{ name: '天數', from: '開始', to: '結束' }] }))[0]).toEqual(['螢幕', 1.5])
+  expect((await found({ days: [{ name: '天數', from: '開始', to: '2026-12-02T23:00:00+08:00' }] }))[0]).toEqual(['螢幕', 1])
+  // 只為這次查詢加的欄位，不影響搜尋文字的結果。
+  expect((await query(token, '訂單', { days: [{ name: '天數', from: '日期', to: '2026-12-31' }], search: '21' })).total).toBe(0)
+  expect((await query(token, '訂單', { fields: ['客戶.簽約日'], search: '11-21' })).total).toBe(0)
+  const wrong = async (d: object) => (await query(token, '訂單', { days: [{ name: '天數', from: '日期', to: '交貨日', ...d }] })).error
+  expect(await wrong({ name: '數量' })).toContain('已經有「數量」這個欄位')
+  expect(await wrong({ to: '品名' })).toContain('「品名」不是日期')
+  expect(await wrong({ to: '開始' })).toContain('一個只有日期、一個有時間')
+  expect(await wrong({ to: '2026-02-30' })).toContain('正確的日期')
+  expect(await wrong({ to: `2026-02-03'::date--` })).toContain('正確的日期')
+  expect(await wrong({ from: '開始', to: '2026-02-03' })).toContain('有時區的時間')
+  expect(await wrong({ from: '2026-02-01', to: '2026-02-03' })).toContain('至少要有一個是日期欄位')
+  expect(await wrong({ to: '出貨日' })).toContain('沒有「出貨日」這個欄位')
+})
+
+test('查從來沒有的：別張表沒有資料連過來', async () => {
+  const token = await newKey('訂單', '客戶')
+  await ok('POST', at('tables', '客戶', 'rows'), { values: { 名稱: '新客' } })
+  const ask = (related: object[], more: object = {}) => query(token, '客戶', { related, fields: ['名稱'], ...more })
+  const names = async (...q: Parameters<typeof ask>) => (await ask(...q)).rows.map((r: { values: { 名稱: string } }) => r.values.名稱)
+  const none = { table: '訂單', link: '客戶', has: false }
+  expect(await names([none])).toEqual(['新客'])
+  expect(await names([{ ...none, has: true }])).toEqual(['山海', '日日'])
+  expect(await names([{ ...none, filters: [{ field: '日期', op: 'gte', value: '2026-12-01' }] }])).toEqual(['日日', '新客'])
+  expect(await names([{ ...none, filters: [{ field: '品名', op: 'is', value: '鍵盤' }, { field: '客戶.電話', op: 'is', value: '02-1' }], match: 'any' }])).toEqual(['新客'])
+  // 連到好幾筆的欄位也可以；和其他條件一定要同時符合。
+  expect(await names([{ table: '訂單', link: '協力', has: true }])).toEqual(['山海', '日日'])
+  expect(await names([none], { match: 'any', filters: [{ field: '名稱', op: 'is', value: '山海' }, { field: '電話', op: 'empty' }] })).toEqual(['新客'])
+  expect((await ask([none], { groupBy: { field: '名稱' }, fields: undefined })).groups).toEqual([{ group: '新客', count: 1 }])
+  expect((await ask([{ ...none, filters: [{ field: '日期', op: 'gte', value: '2026-12-01' }] }])).summary).toBe('「客戶」裡在「訂單」沒有（日期從這天起：「2026-12-01」）的資料的共 2 筆。全部都列在這裡。')
+  // 名稱寫錯時每一個都會變成「沒有」，所以一定要說。
+  expect(await ask([{ ...none, filters: [{ field: '品名', op: 'is', value: '螢 幕' }] }])).toMatchObject({ total: 3, hint: '「品名」沒有「螢 幕」的資料，相近的有：螢幕。' })
+  expect((await ask([{ table: '訂單', has: false }])).error).toBe('「訂單」有好幾個欄位連到「客戶」，請用 link 說是哪一個：客戶、協力。')
+  expect((await ask([{ ...none, link: '品名' }])).error).toContain('不是連到「客戶」的欄位')
+  expect((await query(token, '訂單', { related: [{ table: '客戶', has: false }] })).error).toContain('沒有連到「訂單」的欄位')
+  expect((await ask([{ table: '薪資', has: false }])).error).toContain('沒有「薪資」這張表')
+  expect((await ask([{ ...none, filters: [{ field: '金額', op: 'empty' }] }])).error).toContain('沒有「金額」這個欄位')
 })
 
 test('資料庫開放給所有人讀的表格，不能假裝沒有開放', async () => {

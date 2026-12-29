@@ -1,13 +1,13 @@
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
-import { FREE_ROWS, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../shared/types.ts'
+import { FREE_ROWS, isBorrowed, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
 import { quote, transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { nameLinks, type Entry } from './history.ts'
 import { convert } from './import.ts'
-import { getRows, insertRows, similarValues } from './rows.ts'
+import { codeField, getRows, insertRows, similarValues } from './rows.ts'
 import { Secrets } from './secrets.ts'
 
 // 個人金鑰：AI 助理用本人的資料庫帳號做事，能做的是本人當下的權限，再減去沒勾選的。
@@ -27,8 +27,8 @@ const UNDO_DAYS = 30
 
 export interface UsedKey { id: string; name: string; database: string; me: Me; tables: ReadonlySet<string>; write: boolean; create: boolean }
 
-/** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容。 */
-export interface Item { id?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
+/** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容，doubt 是 AI 說哪裡不確定，source 是它抄下的原文。 */
+export interface Item { id?: string; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
 /** 建立新表沒有內容要留。 */
 type Payload = { items: Item[] } | { undo: Change }
 interface Owner { database: string; user: string }
@@ -115,13 +115,13 @@ export class MemberKeys {
    * 先占好這次的筆數，再去寫入：同一個人的要求在這裡排隊，所以拆成很多小批、同時送或多開幾把金鑰，都不會超過上限。
    * 超過時整批改成等本人確認。
    */
-  async reserve(key: UsedKey, table: string, action: 'insert' | 'update', items: Item[]): Promise<{ id: string; state: 'waiting' | 'done' }> {
+  async reserve(key: UsedKey, table: string, action: 'insert' | 'update', items: Item[], /** 有疑問的不管幾筆都要等。 */ ask = false): Promise<{ id: string; state: 'waiting' | 'done' }> {
     return transaction(this.#db, async (tx) => {
       await this.#lock(tx, key, 'can_write')
       const { rows: [n] } = await tx.query<{ rows: string; waiting: string }>(
         `select coalesce(sum(rows) filter (where not confirmed and action <> 'create' and state in ('done', 'undone') and at > now() - interval '1 hour'), 0)::text as rows,
                 count(*) filter (where state = 'waiting')::text as waiting from tabloom.key_changes where database_id = $1 and user_id = $2`, [key.database, key.me.id])
-      const state = Number(n!.rows) + items.length > FREE_ROWS ? 'waiting' : 'done'
+      const state = ask || Number(n!.rows) + items.length > FREE_ROWS ? 'waiting' : 'done'
       if (state === 'waiting' && Number(n!.waiting) >= MAX_WAITING) throw new UserError(`已經有 ${MAX_WAITING} 件修改在等本人確認，請先請他到 tabloom 處理。`, 409)
       const payload = state === 'waiting' ? this.#seal({ items }, { database: key.database, user: key.me.id }) : null
       const { rows: [r] } = await tx.query<{ id: string }>(
@@ -155,12 +155,20 @@ export class MemberKeys {
     await this.#db.query('update tabloom.member_keys set tables = array_append(tables, $2::bigint) where id = $1', [key.id, table])
   }
 
+  /** 本人只同意了其中幾筆，剩下的留著等他決定，不會不見。 */
+  async leave(owner: Owner, id: string, items: Item[]) {
+    const { rows: [left] } = await this.#db.query<{ id: string }>(`insert into tabloom.key_changes (database_id, user_id, key_id, key_name, table_oid, action, rows, state, payload, at)
+      select database_id, user_id, key_id, key_name, table_oid, action, $2, 'waiting', $3, at from tabloom.key_changes where id = $1 returning id::text`, [id, items.length, this.#seal({ items }, owner)])
+    return left!.id
+  }
+
   async forget(id: string) {
     await this.#db.query('delete from tabloom.key_changes where id = $1', [id])
   }
 
-  async saveUndo(id: string, owner: Owner, undo: Change) {
-    await this.#db.query('update tabloom.key_changes set payload = $2 where id = $1', [id, this.#seal({ undo }, owner)])
+  /** rows 是本人只同意其中幾筆時，實際寫入的筆數。 */
+  async saveUndo(id: string, owner: Owner, undo: Change, rows: number | null = null) {
+    await this.#db.query('update tabloom.key_changes set payload = $2, rows = coalesce($3, rows) where id = $1', [id, this.#seal({ undo }, owner), rows])
   }
 
   #seal(payload: Payload, { database, user }: Owner) {
@@ -201,6 +209,13 @@ export class MemberKeys {
     if (!rowCount) throw new UserError('這次的修改已經處理過了。', 409)
   }
 
+  /** 還沒決定時換掉內容；已經同意或退回的不能再改。 */
+  async revise({ database, user }: Owner, id: string, items: Item[]) {
+    const { rowCount } = await this.#db.query(`update tabloom.key_changes set payload = $4 where id = $3 and database_id = $1 and user_id = $2 and state = 'waiting'`,
+      [database, user, id, this.#seal({ items }, { database, user })])
+    if (!rowCount) throw new UserError('這次的修改已經處理過了。', 409)
+  }
+
   /** 沒有做成時放回原本的狀態與內容。 */
   async putBack(owner: Owner, id: string, state: 'waiting' | 'done', payload: Payload) {
     await this.#db.query(`update tabloom.key_changes set state = $2, confirmed = confirmed and $2 = 'done', payload = $3 where id = $1`, [id, state, this.#seal(payload, owner)])
@@ -219,12 +234,12 @@ export async function tableNames(db: Db, cat: Catalog): Promise<Map<string, stri
   return new Map(rows.map((r) => [r.oid, r.name]))
 }
 
-export interface RowInput { id?: string; values: { field: string; value: string | number | boolean | null }[] }
+export interface RowInput { id?: string; doubt?: string; source?: string; values: { field: string; value: string | number | boolean | null }[] }
 
 /** 把 AI 寫的文字轉成欄位的內容；cat 只有這把金鑰看得到的。有一格不對就整批退回，並說出是哪一格。 */
 export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[]): Promise<Item[]> {
   if (!table.can[action]) throw new UserError(`本人不能${action === 'insert' ? '新增' : '修改'}「${table.name}」的資料，所以金鑰也不能。`, 403)
-  const items: Item[] = rows.map(({ id }) => ({ ...(id !== undefined && { id }), values: {} }))
+  const items: Item[] = rows.map(({ id, doubt, source }) => ({ ...(id !== undefined && { id }), ...(doubt?.trim() && { doubt: doubt.trim() }), ...(source?.trim() && { source: source.trim() }), values: {} }))
   if (action === 'update' && new Set(rows.map((r) => r.id)).size !== rows.length) throw new UserError('同一筆資料只能出現一次，請把要改的欄位寫在一起。')
   const cells = new Map<Field, { row: number; text: string }[]>()
   for (const [row, { values }] of rows.entries()) {
@@ -247,6 +262,11 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
       items[row]!.values[f.name] = f.kind === 'checkbox' ? v === 'true' : v
     }
   }
+  // 抄錯數字最難發現，所以先和它自己抄的原文對一次；它說得出原因的，交給本人決定。
+  for (const [i, { source, doubt, values }] of items.entries()) {
+    const wrong = source && !doubt && Object.entries(values).find(([name, v]) => !backed(cat.field(table, name), v, source))
+    if (wrong) throw new UserError(`第 ${i + 1} 筆的「${wrong[0]}」是 ${wrong[1]}，但你抄的原文裡沒有這個${cat.field(table, wrong[0]).kind === 'number' ? '數字' : '日期'}。抄錯了請改正；確定沒錯，就在 doubt 寫出是怎麼來的，讓本人決定。`)
+  }
   if (action === 'insert') {
     const empty = items.findIndex((i) => Object.values(i.values).every((v) => v === null || v === false))
     if (empty >= 0) throw new UserError(`第 ${empty + 1} 筆沒有內容。`)
@@ -260,8 +280,21 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
     const now = found.get(i.id!)!.values
     const names = Object.keys(i.values).filter((n) => i.values[n] !== (now[n] ?? null))
     const pick = (from: Record<string, CellValue>) => Object.fromEntries(names.map((n) => [n, from[n] ?? null]))
-    return names.length ? [{ id: i.id!, values: pick(i.values), expect: pick(now) }] : []
+    return names.length ? [{ ...i, values: pick(i.values), expect: pick(now) }] : []
   })
+}
+
+/** 日期或數字在不在原文裡；原文沒有寫數字（例如「下週三」「三千元」）時看不出來，當作有。 */
+export function backed(f: Pick<Field, 'kind'>, value: CellValue, source: string) {
+  if (value === null || (f.kind !== 'number' && f.kind !== 'date')) return true
+  const said = new Set((source.normalize('NFKC').replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(\.\d+)?/g) ?? []).map(Number))
+  if (!said.size) return true
+  if (f.kind === 'date') { const [, month, day] = String(value).split('-').map(Number); return said.has(day!) && (said.has(month!) || !/\d\s*[月/.-]\s*\d/.test(source)) }
+  // 「三萬」「一千二」也看不出來。
+  if (/[一二兩三四五六七八九十][十百千萬億]/.test(source)) return true
+  const n = Math.abs(Number(value))
+  // 三萬寫成 3 萬、25% 寫成 0.25。
+  return n === 0 || [1, 1e3, 1e4, 1e6, 1e8, 0.01].some((by) => [...said].some((s) => Math.abs(s * by - n) < 1e-9 * Math.max(1, n)))
 }
 
 async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
@@ -297,17 +330,56 @@ export async function repeated(db: Db, cat: Catalog, table: Table, items: Item[]
   return new Set(added.filter((i) => found.get(i.values[label]!)?.some((r) => Object.entries(i.values).every(([n, v]) => (r.values[n] ?? null) === (v ?? null)))))
 }
 
+/** 原文裡說到「改之前」的數字或日期。 */
+const OLD_VALUE = /(原[^\d，,；;。]{0,4}|由|從|舊[^\d，,；;。]{0,3})\s*\d[\d,./月日年-]*/g
+
+/** 改錯了也不容易發現的：數字差了十倍以上、填成原文說的舊內容、改到別筆，或要新增的已經有同名的。不必 AI 自己說，都要本人看過。 */
+export async function suspicious(db: Db, cat: Catalog, table: Table, items: Item[]): Promise<ReadonlyMap<Item, string>> {
+  const found = new Map<Item, string>()
+  const now = new Map((await getRows(db, cat, table, items.flatMap((i) => i.id ?? []))).map((r) => [r.id, r]))
+  for (const item of items) for (const f of table.fields.filter((x) => x.kind === 'number' && !x.primaryKey && x.name in item.values)) {
+    const [before, after] = [item.id === undefined ? 0 : Math.abs(Number(now.get(item.id)?.values[f.name] ?? 0)), Math.abs(Number(item.values[f.name] ?? 0))]
+    if (before && after && Math.max(before / after, after / before) >= 10) found.set(item, `「${f.name}」和原本差了 ${Math.floor(Math.max(before / after, after / before))} 倍`)
+  }
+  // 「原訂 11/5，改為 11/15」填成 11/5。
+  for (const item of items) for (const [name, v] of Object.entries(item.source ? item.values : {})) {
+    const f = table.fields.find((x) => x.name === name), rest = item.source!.replace(OLD_VALUE, ' ')
+    if (f && /\d/.test(rest) && backed(f, v, item.source!) && !backed(f, v, rest)) found.set(item, `「${name}」填的可能是改之前的內容，請對照原文`)
+  }
+  const code = codeField(table), said = new Map(items.map((i) => [i, i.source?.match(/[A-Za-z0-9][\w-]*\d[\w-]*/g) ?? []]))
+  if (code && items.some((i) => i.id !== undefined && said.get(i)!.length)) {
+    const { rows } = await db.query<{ v: string }>(`select distinct ${quote(code.name)}::text as v from ${cat.ref(table)} where ${quote(code.name)}::text = any($1)`, [[...said.values()].flat()])
+    const known = new Set(rows.map((r) => r.v))
+    for (const i of items) {
+      const own = i.id === undefined ? null : now.get(i.id)?.values[code.name], other = said.get(i)!.find((c) => known.has(c))
+      if (own && other && !i.source!.includes(String(own))) found.set(i, `原文說的是 ${other}，這一筆是 ${own}`)
+    }
+  }
+  const label = table.fields.find((f) => f.name === table.labelField && f.kind === 'text' && !isBorrowed(f))
+  const added = label ? items.filter((i) => i.id === undefined && i.values[label.name]) : []
+  if (label && added.length) {
+    // 本來就會重複的欄位（例如品名）不算。
+    const col = quote(label.name)
+    const { rows } = await db.query<{ v: string }>(`select ${col}::text as v from ${cat.ref(table)} where ${col}::text = any($1) and not exists (select from ${cat.ref(table)} where ${col} is not null group by ${col} having count(*) > 1) group by 1`, [added.map((i) => i.values[label.name])])
+    const taken = new Set(rows.map((r) => r.v))
+    for (const i of added) if (taken.has(String(i.values[label.name]))) found.set(i, `表裡已經有「${i.values[label.name]}」`)
+  }
+  return found
+}
+
 /** 給本人看的內容：每一筆會變成什麼樣子。改之前的內容現查，所以他後來看不到的不會出現。 */
 export async function preview(db: Db, cat: Catalog, table: Table, items: Item[], change: KeyChange): Promise<KeyPreview> {
   const now = new Map((await getRows(db, cat, table, items.flatMap((i) => i.id ?? []))).map((r) => [r.id, r]))
   const seen = (name: string) => table.fields.some((f) => f.name === name)
-  const twins = await repeated(db, cat, table, items)
+  const [twins, odd] = await Promise.all([repeated(db, cat, table, items), suspicious(db, cat, table, items)])
+  const coded = codeField(table)
   const rows = items.map((item) => {
     const { id, values, expect } = item
     const row = id === undefined ? undefined : now.get(id)
     const label = row && table.labelField ? row.labels[table.labelField] ?? row.values[table.labelField] : null
+    const code = row && coded && row.values[coded.name]
     const edits: FieldEdit[] = Object.keys(values).filter(seen).map((field) => ({ field, before: row?.values[field] ?? null, after: values[field] ?? null, labels: {} }))
-    return { name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) && { repeat: true }), edits }
+    return { name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), ...(code && { code: String(code) }), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) ? { repeat: true } : odd.has(item) && { check: odd.get(item)! }), ...(item.doubt && { doubt: item.doubt }), ...(item.source && { source: item.source }), edits }
   })
   await nameLinks(db, cat, table, rows.flatMap((r) => r.edits))
   const used = new Set(rows.flatMap((r) => r.edits.map((e) => e.field)))

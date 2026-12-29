@@ -91,6 +91,24 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機甘特圖：延後但避開週末',
+    goal: '你拿著手機，「搬遷」裡有一個「時程」（甘特圖），已經標好哪件要等哪件。簽約出了點問題，2027/1/1 才會完成（開始日不變）。後面要等它的都要跟著往後排；工人週末不上班，所以後面每一件都要在平日開始、平日結束，工作天數不變。在 done 後面寫下：「驗收」變成哪一天到哪一天。',
+    phone: true, limit: 14,
+    before: async (call, pool) => {
+      await call('POST', '/import', { ...zone, name: '搬遷', fields: ['項目', '負責人', '進度', '開始日', '完成日'], kinds: ['text', 'select', 'select', 'date', 'date'], rows: moves })
+      await call('POST', '/tables/搬遷/fields', { name: '要等哪幾件', kind: 'links', linkTable: '搬遷' })
+      const rows = (await pool.query<{ id: string }>(`select id::text from public."搬遷" order by "開始日"`)).rows.map((r) => r.id)
+      await call('POST', '/tables/搬遷/changes', { update: rows.slice(2).map((id, i) => ({ id, values: { 要等哪幾件: rows[i + 1]! } })) })
+      await call('POST', '/tables/搬遷/views', { kind: 'timeline', name: '時程', config: { ...base, by: '開始日', timeline: { end: '完成日', wait: '要等哪幾件' } } })
+      kept.moves = await read(pool, '搬遷')
+    },
+    check: async (db, s) => {
+      const now = await read(db, '搬遷'), days = (n: string) => { const r = now.find((x) => x['項目'] === n); return `${r?.['開始日']?.slice(5)}~${r?.['完成日']?.slice(5)}` }
+      const want = [['簽約', '12-28~01-01'], ['打包', '01-04~01-08'], ['搬運', '01-11~01-12'], ['網路安裝', '01-13~01-14'], ['驗收', '01-15~01-18']] as const
+      return first(...want.map(([n, d]) => unless(days(n) === d, `「${n}」是 ${days(n)}，應該是 ${d}`)), touched(kept.moves!, now, '項目', Object.fromEntries(want.map(([n]) => [n, ['開始日', '完成日']]))), unless(/15/.test(s.answer) && /18/.test(s.answer), '應該是 1/15 到 1/18'))
+    },
+  },
+  {
     id: '看圖：預算和實際有的沒填齊',
     goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
     limit: 10,

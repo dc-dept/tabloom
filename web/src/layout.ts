@@ -6,7 +6,7 @@ import { useApi, type NewField } from './api.ts'
 export interface FollowUp { why: string; text: string; update: { id: string; values: Record<string, CellValue>; /** 預期的目前內容；同事改過的就跳過，不蓋掉。 */ expect?: Record<string, CellValue> }[]; done: string }
 
 /** 在圖或報告上改一張表的資料，會記進復原紀錄；沒有存成時回傳 false。 */
-export type Edit = (table: Table, change: { update: FollowUp['update'] } | { insert: Record<string, CellValue> }, done: string) => Promise<boolean>
+export type Edit = (table: Table, change: { update: FollowUp['update'] } | { insert: Record<string, CellValue> }, done: string, /** 改完可以接著按的。 */ also?: FollowUp) => Promise<boolean>
 
 /** 表格以外的檢視（看板、日曆…）共用的介面。資料由元件自己用 useRows 讀取。 */
 export interface LayoutProps {
@@ -30,7 +30,7 @@ export interface LayoutProps {
   /** 先畫圖再有資料：建立一張計畫表；不能建立表格時是 null。 */
   onNewPlan?: (() => void) | null
   /** 一次改好幾筆，復原時一起復原。 */
-  onShift: (update: FollowUp['update'], done: string) => Promise<void>
+  onShift: (update: FollowUp['update'], done: string, also?: FollowUp) => Promise<void>
   /** 調整這個檢視的設定；先只影響自己，存成檢視才會共用。 */
   onConfig: (patch: Partial<ViewConfig>) => void
   /** 這個檢視的名稱。 */

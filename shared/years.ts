@@ -41,14 +41,16 @@ function nearest(all: { month: number; day: number }[], today: Date) {
 }
 
 /** 整欄都是沒寫年份的日期時補上。星期幾對得上的那一年最可靠，其次是標題寫的，都沒有就用離今天最近的。 */
-export function addYears(cells: string[], { today = new Date(), year = null, others = [] }: { today?: Date; year?: number | null; /** 同一份資料裡其他的日期。 */ others?: string[] } = {}): { cells: string[]; years: number[]; sure: boolean; weekdays: boolean } | null {
+export function addYears(cells: string[], { today = new Date(), year = null, others = [], past = false }: { today?: Date; year?: number | null; /** 同一份資料裡其他的日期。 */ others?: string[]; /** 已經發生的事，例如購入日期，不會是以後。 */ past?: boolean } = {}): { cells: string[]; years: number[]; sure: boolean; weekdays: boolean } | null {
   // 大多數的欄位看第一格就知道不是。
   const one = cells.find((c) => c.trim())
   if (!one || !isShort(one)) return null
   const read = cells.map((c) => (c.trim() ? parts(c) : null))
   if (!read.some(Boolean) || cells.some((c, i) => c.trim() && !read[i])) return null
   const now = today.getUTCFullYear(), weekdays = read.some((p) => p?.weekday != null)
-  const near = year === null ? nearest([...read, ...others.map((c) => parts(c))].filter((p) => p !== null), today) : () => year
+  const guess = year === null ? nearest([...read, ...others.map((c) => parts(c))].filter((p) => p !== null), today) : () => year
+  const late = past && year === null && read.some((p) => p && at(guess(p), p) > today) ? 1 : 0
+  const near = (p: NonNullable<(typeof read)[number]>) => guess(p) - late
   // 有寫星期幾時，整欄找同一年；跨年的一格一格找。
   const fits = (y: number, p: NonNullable<(typeof read)[number]>) => real(y, p) && (p.weekday === null || at(y, p).getUTCDay() === p.weekday)
   const order = [...new Set([year ?? now, now, now + 1, now - 1, now - 2])]
@@ -64,6 +66,9 @@ export function addYears(cells: string[], { today = new Date(), year = null, oth
 /** 說出補了哪一年。 */
 export const yearNote = (name: string, { years, sure, weekdays }: { years: number[]; sure: boolean; weekdays: boolean }) =>
   `「${name}」沒有寫年份，當成 ${years.join(' 年與 ')} 年${sure && weekdays ? '（星期幾對得上）' : sure ? '' : years.length > 1 ? '（離今天最近的）' : ''}。`
+
+/** 名稱說的是已經發生的事：購入日期、到職日。「預計到貨日」還沒發生。 */
+export const isPast = (name: string) => /購入|購買|購置|買入|採購|進貨|驗收|收到|收件|收貨|入庫|借出|借用|領用|領取|到職|入職|離職|報到|建立|建檔|登記|填表|填寫|完成|完工|結案|發生|報修|叫修|開立|訂購|下單|請購|申請|成立|簽約|製表/.test(name) && !/預|應|計畫|計劃|下次|截止|期限|到期/.test(name)
 
 /** 名稱說的是某一天，不是生日。 */
 export const DATED = /(?<!出生.*|生|假|平|週|周|工作|上班|出勤|天)日(期|子)?\s*([(（].*)?$|(?<!出生)日期|時間|期限|交期|何時|哪天|\bdate\b|deadline/i
