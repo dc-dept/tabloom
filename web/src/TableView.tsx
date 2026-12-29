@@ -32,6 +32,7 @@ import { LookDialog } from './LookDialog.tsx'
 import { paidOff, settledBy, byTotal, DONE, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney, ENDS, STARTS } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import { Again, type Edit, type FollowUp, type Layout } from './layout.ts'
+import { withoutRefs } from '../../shared/pictures.ts'
 import { PlanDialog } from './PlanDialog.tsx'
 import { LAYOUTS } from './layouts.ts'
 import { usePrinting } from './printing.ts'
@@ -74,6 +75,7 @@ import { canTally } from './Tally.tsx'
 import { useTuck } from './tuck.ts'
 import { dateText } from '../../shared/look.ts'
 import { showCards, useCards, usePhone } from './phone.ts'
+import { Peers } from './Peers.tsx'
 import { NotesDialog } from './NotesDialog.tsx'
 import { copyToClipboard, MenuItem, Popover, ViewIcon } from './ui.tsx'
 import { AddOption, LinkedTables } from './ValueInput.tsx'
@@ -849,7 +851,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [replaceable])
-  const [paper, printLayout] = usePrinting(!!layout?.paper, () => [...document.querySelectorAll<HTMLImageElement>('.content img')].some((i) => !i.complete))
+  const [paper, printLayout] = usePrinting(!!layout?.paper, () => [...document.querySelectorAll<HTMLImageElement>('.content img')].some((i) => !i.complete) || !!document.querySelector('.content [data-waiting]'))
   // 瀏覽器的列印會印出整個畫面，所以 Ctrl+P 也改成只印表格。
   useEffect(() => {
     if (layout || isForm) return
@@ -893,7 +895,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     api.exportCsv(table.name, layout ? { ...config, group: undefined } : config, search, fields.map((f) => f.name)).then(async (csv) => {
       // 做成真正的 Excel 檔，工號開頭的 0 與日期打開時才不會變掉；很大的檔案留成 CSV，免得瀏覽器記憶體不夠。
       const cells = csv.size < 30_000_000 ? parseCsv(await csv.text()) : null
-      const blob = cells && cells.length <= 1_000_000 ? writeXlsx(cells[0]!, fields.map((f) => f.kind), cells.slice(1).map((r) => r.map((c, i) => (isPlain(fields[i]!) ? unescapeFormula(c) : c)))) : csv
+      const blob = cells && cells.length <= 1_000_000 ? writeXlsx(cells[0]!, fields.map((f) => f.kind), cells.slice(1).map((r) => r.map((c, i) => (fields[i]!.kind === 'image' ? withoutRefs(c) : isPlain(fields[i]!) ? unescapeFormula(c) : c)))) : csv
       const file = saveFile(blob, `${table.name}${view ? ` - ${view.name}` : ''}${dirty && config.filters.length || search.trim() ? said ? `（${said}）` : '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`)
       say(`已下載「${file}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}`, false)
     }, (e: Error) => setError(e.message))
@@ -1167,6 +1169,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
             )}
           </div>
           <CheckedOn table={table} />
+          <Peers />
         </div>
         <ViewTabs tabs={[
           { key: '', name: '全部資料', current: !view, open: () => { if (!view) { setDraft(null); setOffset(0); setTool(null); setSearch('') } go(db, table.name) } },
@@ -1337,7 +1340,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onSettle={payOff} onClear={clear} onFixed={(f) => setError(`${whyFixed(f)}。`)} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
-              onOpen={openRow} onDuplicate={duplicate} added={arrived} onContinue={series ? () => setModal({ type: 'series' }) : null} onDelete={askRemove}
+              onError={(m) => setError(m)} onOpen={openRow} onDuplicate={duplicate} added={arrived} onContinue={series ? () => setModal({ type: 'series' }) : null} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
               gains={gains} onGain={(g) => gain(g.action)}

@@ -63,7 +63,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 function shapeOf(v: string): Shape {
   if (readDate(v, {})) return 'date'
   if (readNumber(v)) return 'number'
-  if (EMAIL.test(v) || /^https?:/i.test(v)) return 'email'
+  if (EMAIL.test(v) || /^(https?|tabloom:image\/)/i.test(v)) return 'email'
   // 0912-345-678、EQ-0012、02-1234 #12
   if (/^[A-Z]{0,5}[-_ ]?\(?[\d][\d\-() #]{2,}$/i.test(v)) return 'code'
   return /^(是|否|[vyxno○×✓✗■□]|true|false|yes|no)$/i.test(v) ? 'mark' : 'text'

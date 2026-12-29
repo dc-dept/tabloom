@@ -2,6 +2,8 @@
 
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
+  /** 一張圖：上傳的代號或網址，見 pictures.ts。 */
+  | 'image'
   /** 連到好幾筆：編號用換行隔開，和複選一樣。 */
   | 'links'
   /** 認不得的 PostgreSQL 型別（json、陣列…）：以文字顯示，不能編輯。 */
@@ -134,7 +136,7 @@ export const isShared = (f: Formula) => !!f.running || f.share !== undefined
 export const isDaily = (f: Formula) => f.steps.some((s) => s.untilToday !== undefined)
 export function formulaKind(fields: Field[], { first, steps, percent, bands, running, share, text }: Formula): FieldKind | null {
   const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
-  if (text) return !steps.length && !bands && !running && share === undefined && text.parts.some((p) => p.field === first) && (text.over === undefined || kindOf(text.over) === 'number') && text.parts.every((p) => p.field === undefined || ![null, 'other', 'masked'].includes(kindOf(p.field))) ? (text.parts.some((p) => p.text?.includes('\n')) ? 'longtext' : 'text') : null
+  if (text) return !steps.length && !bands && !running && share === undefined && text.parts.some((p) => p.field === first) && (text.over === undefined || kindOf(text.over) === 'number') && text.parts.every((p) => p.field === undefined || ![null, 'image', 'other', 'masked'].includes(kindOf(p.field))) ? (text.parts.some((p) => p.text?.includes('\n')) ? 'longtext' : 'text') : null
   let kind = kindOf(first)
   if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && !NUMBER.test(p)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
   for (const { op, field, number, untilToday, unit } of steps) {
@@ -210,7 +212,7 @@ export const totalsFor = (kind: FieldKind): Total[] => [
 ]
 
 /** 可以用來分組的欄位；多行文字和精確的時間幾乎每筆都不同。 */
-export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'links', 'other', 'masked'].includes(kind)
+export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'links', 'image', 'other', 'masked'].includes(kind)
 
 /** 表格的排版。調整後直接存起來，不必按儲存。 */
 export interface Arrangement {
@@ -440,7 +442,9 @@ export const seesAll = (table: Table) => !table.limit && !table.partial
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
-export interface DatabaseContents { tables: Table[]; canCreateTables: boolean }
+export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews> }
+/** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
+export interface LastViews { view: string | null; seen: string[] }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
@@ -1006,6 +1010,7 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   link: ['contains', 'notContains', 'is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   links: ['contains', 'notContains', 'empty', 'notEmpty'],
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
+  image: ['empty', 'notEmpty'],
   masked: [],
 }
 
@@ -1021,7 +1026,7 @@ export const isComplete = (f: Filter) => !opNeedsValue(f.op) || !!f.value || f.t
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)
 
 /** 可以互相轉換的欄位類型。改成連結要對應到另一張表，見 canConnect。 */
-export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person']
+export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'image']
 
 type PeriodUnit = 'day' | 'week' | 'month' | 'quarter' | 'year'
 const PERIOD_OF: Record<string, [PeriodUnit, number]> = {

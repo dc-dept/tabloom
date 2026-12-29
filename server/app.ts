@@ -51,6 +51,7 @@ import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unsp
 import { ensureSettings } from './settings.ts'
 import { adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
+import { Pictures } from './pictures.ts'
 import { Reports } from './reports.ts'
 import { Prefs } from './prefs.ts'
 import { Trash, tableOid } from './trash.ts'
@@ -69,7 +70,7 @@ const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxIte
 /** 一列一列的文字，來自貼上或匯入的內容。 */
 const cells = (max: number) => list({ type: 'array', maxItems: 200, items: { type: 'string' } }, max)
 
-const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'link', 'links'] }
+const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'image', 'link', 'links'] }
 /** 每個人看得到哪些資料的條件，要能寫成資料庫的規則，所以只比固定的內容。 */
 const fixedFilters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 const than = object({ field: name }, ['field'])
@@ -211,6 +212,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const presence = new Presence()
   const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
+  const pictures = new Pictures(pool)
   const reports = new Reports(pool)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
@@ -716,7 +718,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
     const { target, cat, access } = await load(req)
-    return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access) }
+    return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)) }
   })
   /** 自己填帳號連線的人，看資料庫給他什麼權限。 */
   const canCreate = async (target: pg.Pool, { schema }: Catalog, access: Access | null) => {
@@ -1406,6 +1408,28 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   })
 
+  // ---- 圖片 ----
+
+  /** 只存圖檔並回傳代號；要再存進某一格，別人才看得到，所以能修改任何一張表的人都能傳。 */
+  app.post<Params & { Body: { data: string; thumb?: string } }>('/api/databases/:db/images',
+    { bodyLimit: 4 * 1024 * 1024, schema: { body: object({ data: { type: 'string', maxLength: 4 * 1024 * 1024 }, thumb: { type: 'string', maxLength: 400 * 1024 } }, ['data']) } },
+    async (req) => {
+      const { target, cat, access } = await load(req)
+      if (!cat.tables.some((t) => t.can.insert || t.can.update || t.can.alter) && !await canCreate(target, cat, access)) throw new UserError('你只能看，不能上傳圖片。', 403)
+      return { value: await pictures.save(req.params.db, req.me!.id, req.body.data, req.body.thumb) }
+    })
+
+  app.get<{ Params: DatabaseParams & { hash: string }; Querystring: { small?: string } }>('/api/databases/:db/images/:hash',
+    { schema: { params: object({ db: id, hash: { type: 'string', pattern: '^[0-9a-f]{64}$' } }, ['db', 'hash']), querystring: object({ small: { type: 'string', enum: ['1'] } }) } },
+    async (req, reply) => {
+      // 不是成員的人在這裡就擋下。
+      await databases.connect(req.params.db, req.me!.id)
+      const { data, type } = await pictures.read(req.params.db, req.params.hash, req.query.small === '1')
+      // 內容由代號決定，不會變；只留在本人的瀏覽器裡。
+      return reply.type(type).header('cache-control', 'private, max-age=31536000, immutable').header('x-content-type-options', 'nosniff')
+        .header('content-security-policy', "default-src 'none'; sandbox").send(data)
+    })
+
   // ---- 刪除與復原 ----
 
   const ids = list(name, MAX_CHANGES)
@@ -1684,13 +1708,26 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return {}
     })
 
-  /** 最近看過的由瀏覽器記著，這裡用本人的權限讀出內容。 */
-  app.post<Params & { Body: { recent: Pin[] } }>('/api/databases/:db/shelf', { schema: { body: object({ recent: list(pin, 20) }, ['recent']) } },
+  /** 打開一筆時記下來。 */
+  app.post<Params & { Body: Pin }>('/api/databases/:db/recent', { schema: { body: pin } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.sawRow(await tableOid(target, cat, cat.table(req.body.table)), owner(req), req.body.row)
+    return {}
+  })
+
+  /** 釘選的與最近看過的，用本人的權限讀出內容；左側只要釘選的。 */
+  app.get<Params & { Querystring: { only?: 'pins' } }>('/api/databases/:db/shelf', { schema: { querystring: object({ only: { const: 'pins' } }) } },
     async (req) => {
       const { target, cat } = await load(req)
-      const [pinned, recent] = await Promise.all([pins.list(target, cat, owner(req)).then((p) => readPins(target, cat, p)), readPins(target, cat, req.body.recent)])
-      return { pins: pinned, recent }
+      const [pinned, recent] = await Promise.all([pins.list(target, cat, owner(req)), req.query.only ? [] : prefs.recent(target, cat, owner(req))])
+      return { pins: await readPins(target, cat, pinned), recent: await readPins(target, cat, recent) }
     })
+
+  app.put<{ Params: TableParams; Body: { view: string | null } }>('/api/databases/:db/tables/:table/last', { schema: { body: object({ view: { anyOf: [id, { type: 'null' }] } }, ['view']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.sawView(await tableOid(target, cat, cat.table(req.params.table)), owner(req), req.body.view)
+    return {}
+  })
 
   // ---- 維護的人要處理的 ----
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { odd } from '../web/src/MergeList.tsx'
+import { odd } from '../web/src/odd.ts'
 
 test('匯入時看得出和原本差很多的內容', () => {
   for (const [a, b] of [['20493', '1'], ['1,200', '120000'], ['95', '950'], ['1200000', 'NT$12'], ['02-2771', '0227719035']]) expect(odd(a!, b!), `${a} → ${b}`).toBe(true)

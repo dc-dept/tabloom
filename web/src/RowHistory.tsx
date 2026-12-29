@@ -3,6 +3,7 @@ import { splitMulti, type CellValue, type Field, type FieldEdit, type HistoryEnt
 import { useApi } from './api.ts'
 import { MyEmail } from './marks.ts'
 import { display } from './format.ts'
+import { pictureOf, Thumb } from './pictures.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 const ACTION: Record<HistoryEntry['action'], string> = { insert: '新增了這筆', update: '', delete: '刪除了這筆', restore: '救回了這筆' }
@@ -14,6 +15,12 @@ export function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
   if (field.kind === 'checkbox') return v === true ? '已勾選' : '未勾選'
   const label = v === null ? null : field.via ? splitMulti(v).map((id) => labels[id] ?? '').join('\n') : labels[String(v)] ?? null
   return display(field, { id: null, values: { [field.name]: v }, labels: { [field.name]: label } }) || '空白'
+}
+
+/** 圖片直接畫出來，才看得出改回去是哪一張。 */
+function Was({ field, v, edit }: { field: Field; v: CellValue; edit: FieldEdit }) {
+  const picture = pictureOf(field, v)
+  return picture ? <Thumb value={picture} title={field.name} /> : textOf(field, v, edit)
 }
 
 /** 這筆資料的修改紀錄；打開才讀取。 */
@@ -47,7 +54,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
             {e.changes.map((c) => {
               const field = table.fields.find((f) => f.name === c.field)!
               return (
-                <span key={c.field}>「{c.field}」<del>{textOf(field, c.before, c)}</del> → {textOf(field, c.after, c)}
+                <span key={c.field}>「{c.field}」<del><Was field={field} v={c.before} edit={c} /></del> → <Was field={field} v={c.after} edit={c} />
                   {table.can.update && !field.readonly && (
                     <button type="button" className="link" aria-label={`把「${c.field}」改回 ${textOf(field, c.before, c)}`}
                       onClick={() => onRevert({ [c.field]: c.before }, `已把「${c.field}」改回 ${textOf(field, c.before, c)}`)}>改回{textOf(field, c.before, c).length <= 12 ? ` ${textOf(field, c.before, c)}` : '原本的'}</button>

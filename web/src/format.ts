@@ -1,14 +1,15 @@
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
+import { withoutRefs } from '../../shared/pictures.ts'
 import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type Filter, type FilterOp, type Look, type Rollup, type Row, type Table, type Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
-  datetime: '日期時間', select: '單選（從自己列的選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（只能挑有 tabloom 帳號的同事）', link: '從另一張表挑一筆', links: '從另一張表挑好幾筆', other: '其他（唯讀）', masked: '管理者把內容遮住了，只看得到一部分',
+  datetime: '日期時間', select: '單選（從自己列的選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（只能挑有 tabloom 帳號的同事）', image: '圖片（上傳、拍照或貼上）', link: '從另一張表挑一筆', links: '從另一張表挑好幾筆', other: '其他（唯讀）', masked: '管理者把內容遮住了，只看得到一部分',
 }
 
 const KIND_ICON: Record<FieldKind, string> = {
-  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', link: '⇄', links: '⇶', other: '…', masked: '▒',
+  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', image: '▣', link: '⇄', links: '⇶', other: '…', masked: '▒',
 }
 
 /** 不是自己填的欄位，用不同的符號與說明。 */
@@ -20,7 +21,7 @@ const rollupText = ({ table, total, during, only }: Rollup, kind: FieldKind) => 
   return total ? `「${table}」裡${which}「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡${which}有幾筆`
 }
 
-export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link', 'links']
+export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'image', 'link', 'links']
 
 export const sortLabel = (kind: FieldKind, desc: boolean) => (kind === 'date' || kind === 'datetime' ? desc ? '從晚到早' : '從早到晚' : desc ? '由大到小' : '由小到大')
 
@@ -75,6 +76,8 @@ export function display(field: Field, row: Row): string {
       return field.look?.style ? `${dateText(toLocalInput(String(v)).slice(0, 10), field.look)} ${toLocalInput(String(v)).slice(11)}` : dateTime.format(d)
     }
     case 'multi': return String(v).replaceAll('\n', '、')
+    // 代號對人沒有意義；畫得出圖的地方會另外畫。
+    case 'image': return withoutRefs(String(v))
     default: return String(v)
   }
 }
@@ -92,7 +95,8 @@ export const daysText = (days: number) => (days === 0 ? '今天' : days > 0 ? `�
 /** 複製到試算表的內容：數字不加千分位，日期不加星期，才能直接計算。 */
 export const copyText = (field: Field, row: Row) =>
   field.kind === 'checkbox' ? (row.values[field.name] === true ? 'TRUE' : 'FALSE')
-    : field.kind === 'number' ? String(row.values[field.name] ?? '') : display({ ...field, look: undefined }, row)
+    // 圖片複製的是代號，貼到別格還是同一張。
+    : field.kind === 'number' || field.kind === 'image' ? String(row.values[field.name] ?? '') : display({ ...field, look: undefined }, row)
 
 /** 這一欄為什麼不能改；內容遮住的和自動算的，原因不一樣。 */
 export const whyFixed = (f: Field) =>

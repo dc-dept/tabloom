@@ -5,6 +5,7 @@ import type { ViewConfig } from '../shared/types.ts'
 import { DATA } from './messy/data.ts'
 import { lay, MESS } from './messy/sheet.ts'
 import { toXlsx } from './messy/write.ts'
+import { photo } from './photo.ts'
 import { line, xlsx } from './xlsx.ts'
 
 export interface Task {
@@ -1614,5 +1615,20 @@ export const TASKS: Task[] = [
     limit: 4,
     before: addProducts,
     check: async (_db, { answer }) => unless(answer.includes('2702'), '沒有找到 OLED 的那一款') ?? unless(/觸控/.test(answer) && /沒|無|不|確認|查不到/.test(answer), '沒有發現表格裡查不到觸控'),
+  },
+  {
+    id: '放車子照片',
+    goal: '你管公司的車。「車子規格」裡還沒有照片，桌面上有休旅車的照片「休旅車.png」。請把它放到休旅車那一筆，讓大家打開清單就看得到車子長什麼樣子，不必再點開檔案。',
+    files: { '休旅車.png': photo(3, 2400, 1600, true) },
+    limit: 9,
+    async before(call) {
+      await call('POST', '/tables', { name: '車子規格', fields: [{ name: '車型', kind: 'text' }, { name: '排氣量', kind: 'number' }, { name: '座位數', kind: 'number' }] })
+      for (const [車型, 排氣量, 座位數] of [['小貨車', 2400, 3], ['休旅車', 2000, 7], ['轎車', 1800, 5]]) await call('POST', '/tables/車子規格/rows', { values: { 車型, 排氣量, 座位數 } })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ row: Record<string, unknown> }>('select to_jsonb(t) as row from public."車子規格" t')
+      const having = rows.filter((r) => Object.values(r.row).some((v) => /^tabloom:image\//.test(String(v))))
+      return unless(rows.length === 3, '多了或少了車子') ?? unless(having.length === 1, '沒有放進照片，或放了不只一筆') ?? unless(having[0]!.row['車型'] === '休旅車', '放到別台車了')
+    },
   },
 ]

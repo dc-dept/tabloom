@@ -6,7 +6,10 @@ import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './
 import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
 import { isInOut, PICTURES, stockOf } from './names.ts'
+import { pictureOf, Thumb } from './pictures.tsx'
 import { linkTo } from './place.ts'
+import { PeerNote } from './Peers.tsx'
+import { usePlace } from './together.ts'
 import { PinButton } from './Shelf.tsx'
 import { RowReports } from './Reports.tsx'
 import { RowHistory } from './RowHistory.tsx'
@@ -83,6 +86,10 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 連續新增時自動帶過來的日期，不算是填到一半。 */
   const [carried, setCarried] = useState<Record<string, CellValue>>({})
   const typed = Object.entries(draft).filter(([n, v]) => !numbered(n) && (v ?? '') !== ((row ? row.values[n] : carried[n] ?? preset?.[n]) ?? ''))
+  /** 游標在哪一欄；讓同事知道這一筆正在改。 */
+  const [focused, setFocused] = useState<string | null>(null)
+  const writing = canEdit ? focused ?? typed[0]?.[0] : undefined
+  usePlace('panel', row?.id && writing !== undefined ? { row: row.id, field: writing, editing: true } : null)
   /** 存好或說不要了，就不用再留。 */
   const finished = useRef(false)
   const keeping = JSON.stringify([typed, labels])
@@ -172,7 +179,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           {OPS[table.fields.find((f) => f.name === table.primaryKey)!.kind].includes('is') && (
             <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
           )}
-          <PinButton db={db} table={table.name} row={row.id} />
+          <PinButton table={table.name} row={row.id} />
           <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {related > 3 // 連到它的表很多時只留一個入口，免得把這一筆的內容擠到下面。
             ? <button className="link" onClick={() => scrollTo(backlinks.findIndex((b) => b.total > 0))}>↓ 相關的紀錄（{backlinks.reduce((n, b) => n + b.total, 0).toLocaleString()}）</button>
@@ -197,15 +204,16 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           const id = `record-${i}`
           const href = linkOf(f, row?.values[f.name])
           return (
-            <div className="record-field" key={f.name}>
+            <div className="record-field" key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
               <label htmlFor={id}>
                 <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>{f.name}
                 {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
+                {row?.id && <PeerNote row={row.id} field={f.name} />}
               </label>
               {f.readonly || !canEdit
-                ? <output id={id}>{row && (href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
+                ? <output id={id}>{row && (pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
                 : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {

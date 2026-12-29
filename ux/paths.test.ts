@@ -14,6 +14,15 @@ import { line, xlsx } from './xlsx.ts'
 
 /** 每個任務的最短路徑：做得到，而且步數不超過上限。 */
 const PATHS: Record<string, (p: Person) => Promise<void>> = {
+  async 放車子照片(p) {
+    await p.click(p.page.locator('.sidebar').getByText('車子規格', { exact: true }))
+    await p.click('＋ 新增欄位'); await p.type('照片')
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByRole('columnheader', { name: '照片' }).waitFor()
+    await p.click(p.cell(1, 3)); await p.click(p.cell(1, 3).locator('.arrow'))
+    await p.upload('休旅車.png', TASKS.find((t) => t.id === '放車子照片')!.files!['休旅車.png']!)
+    await p.cell(1, 3).locator('img').waitFor()
+  },
   async 建清單(p) {
     await p.click('＋ 新增表格')
     await p.type('設備借用'); await p.press('Enter')
@@ -5675,6 +5684,7 @@ test('存起來的畫面可以讓大家下次打開就先看到，之後照他�
   const world = await newWorld()
   await HARDER.find((t) => t.id === '難題：客訴拖了多久')!.before!(world.call, world.pool)
   const page = await world.open(browser), other = await world.open(browser, { as: 'view' })
+  let another: Page | undefined
   try {
     for (const p of [page, other]) p.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('客訴紀錄', { exact: true }).click()
@@ -5692,16 +5702,20 @@ test('存起來的畫面可以讓大家下次打開就先看到，之後照他�
     const open = () => other.locator('.sidebar').getByText('客訴紀錄', { exact: true }).click()
     await open()
     await other.getByText('共 9 筆').waitFor()
-    // 自己切到全部資料以後，下次就停在那裡。
+    // 自己切到全部資料以後，下次就停在那裡，換一台電腦也一樣。
     await other.getByRole('button', { name: '全部資料' }).click()
     await other.getByText('共 26 筆').waitFor()
     await other.locator('.sidebar').getByText('客戶', { exact: true }).click()
     await other.getByText('共 26 筆').waitFor({ state: 'detached' })
     await open()
     await other.getByText('共 26 筆').waitFor()
+    another = await world.open(browser, { like: other })
+    await another.locator('.sidebar').getByText('客訴紀錄', { exact: true }).click()
+    await another.getByText('共 26 筆').waitFor()
   } finally {
     await page.context().close()
     await other.context().close()
+    await another?.context().close()
     await world.close()
   }
 })
