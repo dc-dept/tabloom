@@ -45,13 +45,14 @@ const named = (cat: Catalog, target: Table, label: string) =>
 
 export async function previewConnect(db: Db, cat: Catalog, table: Table, field: Field, to: string, many = false, same: SameAs[] = []): Promise<ConnectPreview> {
   const { target, label } = resolve(cat, table, field, to)
-  const { rows: [r] } = await db.query<{ found: string; missing: string; ambiguous: string; values: string; several: string; missingSamples: { value: string; rows: number }[] | null; ambiguousSamples: string[] | null }>(
+  const { rows: [r] } = await db.query<{ found: string; missing: string; ambiguous: string; values: string; several: string; foundSamples: string[] | null; missingSamples: { value: string; rows: number }[] | null; ambiguousSamples: string[] | null }>(
     `with mine as (select k, min(v collate "C") as v, count(*) as rows from (${mentions(cat.ref(table), field, many)}) m group by 1),
           theirs as (${named(cat, target, label)}),
           both_ as (select v, rows, coalesce(n, 0) as n from mine left join theirs using (k))
      select coalesce(sum(rows) filter (where n = 1), 0) as found, coalesce(sum(rows) filter (where n = 0), 0) as missing, coalesce(sum(rows) filter (where n > 1), 0) as ambiguous,
             count(*) filter (where n = 0) as "values", coalesce(sum(rows) filter (where n = 0 and v ~ '${SEPARATOR}'), 0) as several,
             (select json_agg(json_build_object('value', v, 'rows', rows) order by rows desc, v) from (select v, rows from both_ where n = 0 order by rows desc, v limit ${MISSING}) s) as "missingSamples",
+            (select array_agg(v) from (select left(v, 40) as v from both_ where n = 1 order by rows desc, v limit ${SAMPLES}) s) as "foundSamples",
             (select array_agg(v) from (select left(v, 40) as v from both_ where n > 1 order by rows desc, v limit ${SAMPLES}) s) as "ambiguousSamples"
        from both_`, [JSON.stringify(same)])
   const missing: ConnectPreview['missing']['samples'] = r!.missingSamples ?? []
@@ -64,7 +65,7 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
   }
   // 寫得最多的最能看出會變怎樣。
   const { rows: cells } = await db.query<{ v: string }>(`select btrim(${quote(field.name)}::text) as v from ${cat.ref(table)} where ${filled(field.name)} group by 1 order by length(btrim(${quote(field.name)}::text)) desc, btrim(${quote(field.name)}::text) collate "C" limit 2`)
-  const both = many || table.limit || target.limit ? [] : target.fields.filter((f) => canLookUp(f) && f.name !== label && table.fields.some((x) => x !== field && x.name === f.name && !x.primaryKey && !isBorrowed(x)))
+  const both = many || table.limit || target.limit ? [] : target.fields.filter((f) => canLookUp(f) && !isBorrowed(f) && f.name !== label && table.fields.some((x) => x !== field && x.name === f.name && !x.primaryKey && !isBorrowed(x)))
   const twins = []
   for (const f of both.slice(0, 5)) {
     const { rows } = await db.query<{ name: string; mine: string; theirs: string | null; total: string }>(
@@ -75,7 +76,7 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
     twins.push({ field: f.name, differ: Number(rows[0]?.total ?? 0), samples: rows.map(({ name, mine, theirs }) => ({ name, mine, theirs })) })
   }
   return {
-    twins, cells: cells.map((c) => c.v), label, found: Number(r!.found), several: Number(r!.several),
+    twins, cells: cells.map((c) => c.v), label, found: Number(r!.found), names: r!.foundSamples ?? [], several: Number(r!.several),
     missing: { rows: Number(r!.missing), values: Number(r!.values), samples: missing },
     ambiguous: { rows: Number(r!.ambiguous), samples: r!.ambiguousSamples ?? [] },
     // 其他欄位一定要填時，只有名稱加不進去。

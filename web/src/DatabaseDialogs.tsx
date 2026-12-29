@@ -95,7 +95,7 @@ const emailsIn = (text: string) => [...new Set((text.match(/[^\s@<>,;、，；"'
 /** 先填好要邀請誰、只給看哪張表。 */
 export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access }
 
-export function MembersDialog({ start, database, tables, me, company, onAccounts, onClose }: { start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
+export function MembersDialog({ start, database, tables, me, company, onHanded, onAccounts, onClose }: { start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
   const [typed, setTyped] = useState(start?.emails.join('\n') ?? '')
   const emails = emailsIn(typed)
@@ -109,6 +109,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
   const [message, setMessage] = useState('')
   /** 剛移除的同事；他負責的資料可能還沒換人。 */
   const [left, setLeft] = useState('')
+  const [handing, setHanding] = useState<string | boolean>(false)
   const [limiting, setLimiting] = useState<Member | null>(null)
   const invited = data?.members.find((m) => m.email === link?.email)
   const own = ownAccount || !data?.canCreateAccounts
@@ -160,6 +161,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
   useEffect(() => { list.run() }, [load])
 
   if (limiting) return <LimitDialog database={database.id} member={limiting} tables={tables} onDone={load} onClose={() => setLimiting(null)} />
+  if (handing && data) return <HandOverDatabase start={typeof handing === 'string' ? handing : undefined} database={database} members={data.members} canStay={data.canCreateAccounts} onClose={() => setHanding(false)} onDone={onHanded} />
   return (
     <Dialog use="invite" wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
@@ -224,8 +226,9 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
                   title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : [l.filters.length ? '部分資料' : '', columnsText(l.columns)].filter(Boolean).join('，')}）`).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
                   {m.limits.some((l) => !l.active) ? '限制已失效，重新設定' : `${seesText(m, tables)}（更改）`}
                 </button>
-                <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => void change(m, e.target.value as Access)}>
+                <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => (e.target.value === 'owner' ? setHanding(m.userId) : void change(m, e.target.value as Access))}>
                   {Object.entries(ACCESS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                  {!m.pending && <option value="owner">管理者（交給他管理）</option>}
                 </select>
                 </>
               )}
@@ -238,8 +241,43 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
           </li>
         ))}
       </ul>
+      {data && data.members.length > 1 && <p className="hint">你要離開，或換人負責？<button className="link" onClick={() => setHanding(true)}>交給另一位同事管理</button></p>}
       <p className="hint">不是同事，而是報表工具、其他系統或 AI 助理？<button className="link" onClick={onAccounts}>給其他程式或 AI 使用</button></p>
       <div className="actions"><button onClick={onClose}>關閉</button></div>
+    </Dialog>
+  )
+}
+
+/** 換人管理整個資料庫；按下去之後只有對方能再交回來，所以先說清楚會變成怎樣。 */
+function HandOverDatabase({ start, database, members, canStay, onClose, onDone }: { /** 已經選好的人。 */ start: string | undefined; database: Database; members: Member[]; /** 能替自己建立一個「可以改」的帳號。 */ canStay: boolean; onClose: () => void; onDone: () => void }) {
+  const others = members.filter((m) => !m.owner), ready = others.filter((m) => !m.pending)
+  const [to, setTo] = useState(start ?? (ready.length === 1 ? ready[0]!.userId : ''))
+  const [done, setDone] = useState<{ kept: boolean; leftover: string[] } | null>(null)
+  const { error, busy, run } = useAction(async () => setDone(await account.handOver(database.id, to)), () => {})
+  const who = others.find((m) => m.userId === to)?.email
+  if (done) return (
+    <Dialog title="已經交給對方" onClose={onDone}>
+      <p>{who} 現在是「{database.name}」的管理者。{done.kept ? '你還能看和修改資料。' : '你要再用的話，請輸入自己的 PostgreSQL 帳號。'}</p>
+      <p className="notice warn">連到資料庫用的帳號和密碼沒有變，知道密碼的人還是連得進去。有人離職時，請管資料庫的人換掉密碼，再請 {who} 按左上角的「⋯」，從「更換我的資料庫帳號」填新的。平常不用做什麼。</p>
+      {done.leftover.length > 0 && <p className="notice warn">{leftoverText(done.leftover)}</p>}
+      <div className="actions"><button className="primary" onClick={onDone}>知道了</button></div>
+    </Dialog>
+  )
+  return (
+    <Dialog title={`把「${database.name}」交給別人管理`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); run() }}>
+        <label>交給誰<select value={to} required onChange={(e) => setTo(e.target.value)}><option value="">選一位…</option>{ready.map((m) => <option key={m.userId} value={m.userId}>{m.email}</option>)}</select></label>
+        {ready.length < others.length && <p className="hint">還沒開啟邀請連結的同事不能接手，請他先登入一次。</p>}
+        <ul className="handing">
+          <li>對方看得到、也改得到全部的資料，能邀請與移除同事、改每個人的權限。</li>
+          <li>對方沿用現在的資料庫連線，但看不到密碼。</li>
+          <li>{canStay ? '你會變成「可以改」：能改資料，不能再改結構或權限。' : '你的資料庫帳號不能替自己另外建立帳號，所以交出去後，你要輸入自己的帳號才能再用。'}</li>
+          <li>資料、畫面、提醒與其他同事的權限都不變。</li>
+        </ul>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy || !to}>{busy ? '交接中…' : '交給對方'}</button></div>
+        <p className="hint">之後要拿回來，只能請對方交還給你。</p>
+      </form>
     </Dialog>
   )
 }

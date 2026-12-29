@@ -94,6 +94,8 @@ async function onPaper(page: Page) {
 
 /** 走過每個畫面。each 收到畫面名稱與找到的問題，這時畫面還停在那裡，可以截圖。 */
 export async function walk(world: World, browser: Browser, phone: boolean, each: (name: string, found: string[], page: Page) => Promise<void>) {
+  // 上次停在哪個畫面跟著帳號；兩種寬度都從頭走，不接著前一次的。
+  await world.pool.query('delete from tabloom.prefs')
   const page = await world.open(browser, { phone })
   page.setDefaultTimeout(5000)
   // 一般筆電的高度；太高的對話框在這裡才看得出來。
@@ -125,6 +127,12 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
     await page.locator('main').getByText(view, { exact: true }).first().click()
     await page.waitForLoadState('networkidle')
     await look(view)
+    if (view === '月報') {
+      await page.getByRole('button', { name: '定時送到 Teams 或 email' }).click()
+      await page.getByLabel('會送出的內容').waitFor()
+      await look('定時送出')
+      await close()
+    }
     if (!phone && !['看板', '登記表單'].includes(view)) await each(`${view}（列印）`, await onPaper(page), page)
   }
   // 更新前的比對、所有表格的搜尋與要處理的。

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import type pg from 'pg'
 import { canKeep, emptyConfig, type CellValue, type Clock, type Tile, type ViewConfig } from '../shared/types.ts'
 import { sampleDay, sampleYearDay, TEMPLATES, type Samples, type SampleValue, type Template } from '../shared/templates.ts'
@@ -7,6 +8,7 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { saveFormula } from './formulas.ts'
 import type { RowHistory } from './history.ts'
+import type { Pictures } from './pictures.ts'
 import { getRows, insertRows } from './rows.ts'
 import { createRule } from './rules.ts'
 import { addField, createTable, saveNotes, saveRollup, setLookups } from './schema.ts'
@@ -27,7 +29,7 @@ function freeName(name: string, taken: Set<string>) {
 }
 
 /** 建立範本的每一張表，回傳名稱對應；全部在同一個交易裡。 */
-export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: Template, { today, timeZone }: Clock, email: string, history: RowHistory, owner: Owner): Promise<Map<string, string>> {
+export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: Template, { today, timeZone }: Clock, email: string, history: RowHistory, owner: Owner, pictures: Pictures): Promise<Map<string, string>> {
   const load = () => Catalog.load(tx, cat.schema, cat.meta)
   const { rows: used } = await tx.query<{ name: string }>('select relname as name from pg_class where relnamespace = $1::regnamespace', [quote(cat.schema)])
   const taken = new Set(used.map((r) => r.name))
@@ -36,10 +38,17 @@ export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: T
   const group = randomUUID()
   /** 每張表的第一欄對應到編號，讓後面的表連過來。 */
   const ids = new Map<string, Map<string, string>>()
+  const photos = new Map<string, string>()
+  for (const v of template.tables.flatMap((t) => t.rows.flat())) {
+    if (v === null || typeof v !== 'object' || !('photo' in v) || photos.has(v.photo)) continue
+    const data = await readFile(new URL(`./samples/${v.photo}.webp`, import.meta.url), 'base64')
+    photos.set(v.photo, await pictures.save(cat.meta.database, owner.user, data, undefined))
+  }
   const cell = (from: string | undefined, v: SampleValue): CellValue => {
     if (v === 'me') return email
     if (v === null || typeof v !== 'object') return v
     if ('to' in v) return v.to.map((name) => ids.get(from!)!.get(name)!).join('\n')
+    if ('photo' in v) return photos.get(v.photo)!
     if ('year' in v) return sampleYearDay(today, v.year)
     return sampleDay(today, v.day) + (v.at ? ` ${v.at}` : '')
   }
@@ -62,7 +71,7 @@ export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: T
     const now = await load(), table = now.table(at(c.table))
     if ('lookup' in c) { await setLookups(now, table, now.field(table, c.link), c.lookup); continue }
     if ('formula' in c) await saveFormula(tx, now, table, null, c.name, c.formula)
-    else await saveRollup(now, table, null, c.name, { ...c.rollup, table: at(c.rollup.table), ...(c.rollup.during && { during: { ...c.rollup.during, timeZone } }) })
+    else await saveRollup(tx, now, table, null, c.name, { ...c.rollup, table: at(c.rollup.table), ...(c.rollup.during && { during: { ...c.rollup.during, timeZone } }) })
     if (c.look) await cat.meta.saveLook(table.name, c.name, c.look)
   }
 

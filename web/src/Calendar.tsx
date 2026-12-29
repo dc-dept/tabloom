@@ -339,7 +339,7 @@ const colorOf = (f: Field | undefined, row: Row) => { const hue = f && row.value
 
 function Entry({ table, color, by, fields, row, onOpen, onDrag, onHold }: LayoutProps & Pick<DragProps, 'onDrag' | 'onHold'> & { color?: Field; row: Row }) {
   const title = rowTitle(table, row, by.name)
-  const more = fields.filter((f) => f.name !== titleField(table) && f.kind !== 'checkbox' && display(f, row))
+  const more = fields.filter((f) => f.name !== titleField(table) && !['checkbox', 'image'].includes(f.kind) && display(f, row))
   const at = new Date(String(row.values[by.name] ?? ''))
   const time = by.kind === 'datetime' && !Number.isNaN(at.getTime()) ? [`${pad(at.getHours())}:${pad(at.getMinutes())}`] : []
   const line = [...time, ...more.slice(0, 2).map((f) => display(f, row))].join('・')
@@ -362,7 +362,7 @@ function Span({ table, by, fields, color, bar, day, at, onOpen, onDrag, onHold }
   // 手機一格大約寫得下四個半字。寫不下兩樣時，顏色已經說了是誰，就只寫是什麼事。
   const phone = usePhone(), narrow = (text: string) => phone && text.length > (bar.right - bar.left + 1) * 4.5
   // 只看得到設備，看不出是誰借的，就得一條一條點開。
-  const more = fields.filter((f) => f.name !== table.labelField && f !== by && !['date', 'datetime', 'checkbox'].includes(f.kind) && display(f, row))
+  const more = fields.filter((f) => f.name !== table.labelField && f !== by && !['date', 'datetime', 'checkbox', 'image'].includes(f.kind) && display(f, row))
   return (
     <button className="span" {...tint(cardColor(usePaint(table)(row)) ?? colorOf(color, row))} data-first={day === start || undefined} data-last={day === last || undefined} draggable={onDrag !== null && !onHold}
       tabIndex={at === bar.left ? 0 : -1} aria-label={at === bar.left ? `${title}，${span}` : undefined} aria-hidden={at !== bar.left || undefined} title={[title, span, ...more.map((f) => `${f.name}：${display(f, row)}`)].join('\n')}

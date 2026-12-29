@@ -393,7 +393,7 @@ export const changesInput = (max: number) => ({ type: 'object', additionalProper
   offset: { type: 'integer', minimum: 0, description: '從第幾筆開始，用來看下一頁；看下一頁時 to 要寫上一次回傳的 to' },
 } })
 
-const KINDS = { text: '文字', longtext: '長文字', number: '數字', checkbox: '勾選', date: '日期', datetime: '日期和時間', select: '單選', multi: '複選', link: '連到另一張表的一筆', links: '連到另一張表的好幾筆' }
+const KINDS = { text: '文字', longtext: '長文字', number: '數字', checkbox: '勾選', date: '日期', datetime: '日期和時間', select: '單選', multi: '複選', image: '圖片（填圖片的網址）', link: '連到另一張表的一筆', links: '連到另一張表的好幾筆' }
 export const tableInput = { type: 'object', additionalProperties: false, required: ['name', 'fields'], properties: {
   name: { type: 'string', minLength: 1, maxLength: 200, description: '新表的名稱' },
   fields: { type: 'array', minItems: 1, maxItems: 50, description: '有哪些欄位，最多 50 個', items: { type: 'object', additionalProperties: false, required: ['name', 'kind'], properties: {

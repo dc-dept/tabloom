@@ -63,6 +63,9 @@ function keptAnswers(view: string, email: string): Kept {
   return { values, save: (next) => { try { if (Object.keys(next).length) privateStorage.setItem(key, JSON.stringify({ email, values: next })); else privateStorage.removeItem(key) } catch { /* 存不下就算了 */ } } }
 }
 
+/** 照上一筆改時，備註多半只跟那一筆有關，帶過去會變成錯的資料。 */
+const alike = (fields: Field[], values: Record<string, CellValue>) => Object.fromEntries(Object.entries(values).filter(([name]) => fields.some((f) => f.name === name && f.kind !== 'longtext') && !/備註|附註|註記|備考|說明/.test(name)))
+
 /** 把表格變成一頁表單。只負責新增，看不到其他人填的內容。 */
 export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: {
   table: Table; view: View
@@ -98,6 +101,7 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
     const wrong = questions.findIndex((f) => problemOf(f, isRequired(f), values[f.name]))
     setChecking(wrong >= 0)
     if (wrong >= 0) return form.current!.querySelector<HTMLElement>(`#question-${wrong}`)?.focus()
+    if (form.current!.querySelector('[data-uploading]')) return setError('圖片還在上傳，請等一下再送出。')
     run(async () => {
       // 只送出現在還看得到的問題；沒勾的就是「否」。
       const answers = questions.flatMap((f) => (f.name in values ? [[f.name, values[f.name]!]] : f.kind === 'checkbox' ? [[f.name, false]] : []))
@@ -119,7 +123,7 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
           {error && <p className="error" role="alert">{error}</p>}
           <div className="form-actions">
             <button className="primary" autoFocus onClick={again}>再填一筆</button>
-            <button onClick={() => { setError(''); setSent(null) }}>照這次的改一改，再填一筆</button>
+            <button onClick={() => { setValues(alike(questions, values)); setError(''); setSent(null) }}>照這次的改一改，再填一筆</button>
             {onWithdraw && <button disabled={busy} onClick={() => run(async () => { await onWithdraw(sent.row); setSent(null) })}>填錯了，收回重填</button>}
           </div>
         </section>

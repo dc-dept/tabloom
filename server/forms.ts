@@ -40,7 +40,7 @@ async function guessable(db: Db, cat: Catalog, table: Table) {
 }
 
 /** 會交出別張表的內容或同事 email 的，不能問。 */
-const reveals = (f: Field) => !!f.linkTable || !!f.via || f.kind === 'link' || f.kind === 'links' || f.kind === 'person' || isBorrowed(f)
+const reveals = (f: Field) => f.kind === 'image' || !!f.linkTable || !!f.via || f.kind === 'link' || f.kind === 'links' || f.kind === 'person' || isBorrowed(f)
 
 /** 每一題，以及為什麼不能開放；沒有問題時是 null。drop 是拿掉就能開放的那幾題。 */
 export async function openQuestions(db: Db, cat: Catalog, table: Table, config: ViewConfig) {

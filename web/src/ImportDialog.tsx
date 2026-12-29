@@ -5,6 +5,8 @@ import { fillIn, GOOD_FIT, matchFields } from '../../shared/match.ts'
 import { explainColumn, tableTitle, tidy, tidyValues, UNNAMED, type TidyOptions } from '../../shared/tidy.ts'
 import { canMatch, type EditableKind, type ImportResult, type Member, type Table } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
+import { refHash, withoutRefs } from '../../shared/pictures.ts'
+import { offer, readyPictures, sendPictures, TextOrPicture, withdraw } from './pictures.tsx'
 import { widen } from './widen.ts'
 import { useApi } from './api.ts'
 import { columnOf, useSamples } from './samples.ts'
@@ -17,13 +19,15 @@ import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { Dialog } from './ui.tsx'
 
-const MAX_BYTES = 10 * 1024 * 1024
+/** 一般的檔案 10 MB 就有好幾萬筆；有圖片的 Excel 檔大得多。 */
+const MAX_MB = 10, MAX_PICTURES_MB = 100
 const MAX_ROWS = 50_000
 
 interface Source { name: string; /** 完整的檔名。 */ file: string; sheets: Sheet[] }
 
 async function openFile(file: File): Promise<Source> {
-  if (file.size > MAX_BYTES) throw new Error('檔案超過 10 MB，請分成幾個檔案匯入。')
+  const most = /\.xls[xm]$/i.test(file.name) ? MAX_PICTURES_MB : MAX_MB
+  if (file.size > most * 1024 * 1024) throw new Error(`檔案超過 ${most} MB，請分成幾個檔案匯入。`)
   const name = file.name.replace(/\.[^.]+$/, '')
   return { name, file: file.name, sheets: await openBook(new Uint8Array(await file.arrayBuffer()), name) }
 }
@@ -32,7 +36,13 @@ async function openFile(file: File): Promise<Source> {
 function readSheet(data: SheetData, options: TidyOptions, file: string) {
   const found = tidy(data, options)
   const { rows, notes } = tidyValues(found, { keep: options.keep, about: [file, ...(found.head ? data.rows.slice(0, found.head).flat() : [])].filter(Boolean) })
-  return { ...found, rows, notes: [...found.notes, ...notes] }
+  const kept = new Set(rows.flat().filter((v) => refHash(v))), where = found.header.filter((_, i) => rows.some((r) => refHash(r[i])))
+  const missed = (data.pictures?.size ?? 0) - kept.size
+  const pictures = [
+    ...(kept.size ? [{ text: `有 ${kept.size.toLocaleString()} 張圖片，會一起放進${where.map((h) => `「${h || '沒有名稱的那一欄'}」`).join('、')}。請看一下每一張有沒有對到同一筆。` }] : []),
+    ...(missed > 0 ? [{ text: `有 ${missed.toLocaleString()} 張圖片不在資料裡，不會帶進來。` }] : []),
+  ]
+  return { ...found, parts: found.parts.map(withoutRefs), rows, notes: [...pictures, ...found.notes, ...notes] }
 }
 
 const SKIP = '', NONE: string[][] = []
@@ -101,6 +111,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
     if (data.rows.length < 2) throw new Error(`「${sheets[index]!.name}」裡沒有資料。`)
     if (data.rows.length - 1 > MAX_ROWS) throw new Error(`一次最多匯入 ${MAX_ROWS.toLocaleString()} 筆，這裡有 ${(data.rows.length - 1).toLocaleString()} 筆。`)
     if (data.rows.some((r) => r.length > 200)) throw new Error('一次最多匯入 200 個欄位。')
+    offer(data.pictures)
     setSheet({ index, data })
     // 工作表用預設的名稱時，檔名比較能說明內容。
     setName(sheets.length > 1 && !/^(sheet|工作表)\s*\d*$/i.test(sheets[index]!.name) ? sheets[index]!.name : tableTitle(fileName))
@@ -119,9 +130,24 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
   const [addNames, setAddNames] = useState(true)
   // 放進日期欄位的「3/5」要補上年份，編號少掉的 0 也補回來。
   const dated = useMemo(() => file && table && fillIn(file.rows, file.header.map((h, i) => ({ name: h, kind: table.fields.find((f) => f.name === targets[i])?.kind, old: columnOf(samples, targets[i]!) }))), [file, table, targets, samples])
-  const send = (check: boolean, by = match, names = addNames) => {
+  const [working, setWorking] = useState('')
+  /** 處理好的圖片：檔案裡的代號各換成什麼。 */
+  const [swap, setSwap] = useState<ReadonlyMap<string, string>>(new Map())
+  useEffect(() => withdraw, [])
+  /** 去處放得下圖片的欄位；放進文字欄會變成看不懂的代號，所以留空白。 */
+  const takes = (i: number) => (table ? table.fields.find((f) => f.name === targets[i])?.kind : targets[i]) === 'image'
+  const flat = file ? file.header.filter((_, i) => targets[i] !== SKIP && targets[i] !== undefined && !takes(i) && file.rows.some((r) => refHash(r[i]))) : []
+  const placedCell = (v: string, i: number, to = swap) => (!refHash(v) ? v : takes(i) ? to.get(v) ?? v : '')
+  const send = async (check: boolean, by = match, names = addNames) => {
+    const base = table ? dated!.rows : doubts.rows, chosen = targets.flatMap((t, i) => (t === SKIP || !takes(i) ? [] : [i]))
+    const used = base.flatMap((r) => chosen.flatMap((i) => (refHash(r[i]) ? [r[i]!] : [])))
+    // 先縮小、算好代號再比對，和表格裡一樣的圖才不會算成改過。
+    const to = await readyPictures(used, (n, all) => setWorking(`處理圖片 ${n + 1}／${all}`))
+    setSwap(to)
+    if (!check) await sendPictures(api, [...to.values()], (n, all) => setWorking(all ? `上傳圖片 ${n}／${all}` : ''))
+    setWorking('')
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
-    const rows = (table ? dated!.rows : doubts.rows).map((r) => kept.map((i) => r[i]!))
+    const rows = base.map((r) => kept.map((i) => placedCell(r[i]!, i, to)))
     const from = source!.sheets.length > 1 ? `${source!.file}（${source!.sheets[sheet!.index]!.name}）` : source!.file
     const shared = { file: from.slice(-200), check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
@@ -168,7 +194,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
     <Dialog use="import" title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
         {!file ? (
-          <label>{open.busy ? '讀取中…' : '選擇 Excel 或 CSV 檔，最大 10 MB'}
+          <label>{open.busy ? '讀取中…' : '選擇 Excel 或 CSV 檔，最大 10 MB（有圖片的 Excel 檔可以到 100 MB）'}
             <input type="file" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy}
               // 修正後再選同一個檔案，也要重新讀取。
               onClick={(e) => { e.currentTarget.value = '' }}
@@ -215,7 +241,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
             <label>哪一列是欄位名稱
               <select value={file.head ?? ''} disabled={busy} onChange={(e) => reread(sheet!.data, { ...options, head: e.target.value === '' ? null : Number(e.target.value) })}>
                 {sheet!.data.rows.map((r, i) => (i < 10 || i === file.head) && (
-                  <option key={i} value={i}>{r.filter(Boolean).join('、').slice(0, 60)}</option>
+                  <option key={i} value={i}>{withoutRefs(r.filter(Boolean).join('、')).slice(0, 60)}</option>
                 ))}
                 <option value="">沒有欄位名稱，第一列就是資料</option>
               </select>
@@ -231,7 +257,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
                   {file.header.map((h, i) => (
                     <tr key={i}>
                       <td>{h}</td>
-                      <td className="hint">{file.rows.slice(0, 20).map((r) => r[i]!).filter(Boolean).slice(0, 2).join('、')}</td>
+                      <td className="hint">{withoutRefs(file.rows.slice(0, 20).map((r) => r[i]!).filter(Boolean).slice(0, 2).join('、'))}</td>
                       <td>
                         <select aria-label={`「${h}」${table ? '匯入到' : '的類型'}`} value={targets[i]}
                           onChange={(e) => { setMoved(true); setTargets(targets.with(i, e.target.value)); setChecked(null); setMatch(''); setChanged([]) }}>
@@ -253,6 +279,8 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
                 <strong>有 {sheet!.data.uncalculated.toLocaleString()} 格公式沒有存下結果</strong>，匯入後會是空白。在 Excel 打開檔案並儲存一次，再重新匯入就會有內容。
               </div>
             )}
+            {flat.length > 0 && <div className="notice warn" role="status"><strong>{flat.map((h) => `「${h}」`).join('、')}裡的圖片不會放進去</strong>，因為{table ? '選的欄位不是圖片欄位。請改選圖片欄位，或先把那個欄位的類型改成「圖片」' : '類型不是圖片。要帶進來的話，類型請選「圖片」'}。</div>}
+            {checked && [...swap.values()].some((v) => !v) && <div className="notice warn" role="status"><strong>有 {[...swap.values()].filter((v) => !v).length.toLocaleString()} 張圖片打不開</strong>，那幾格會是空白。</div>}
             {duplicate && <p className="error" role="alert">有兩欄匯入到同一個欄位，請只保留一欄。</p>}
             {covered.length > 0 && <div className="notice warn" role="status"><strong>檔案裡的{covered.map((f) => `「${f.name}」`).join('、')}不會放進去</strong>，因為內容遮住了，你不能修改。</div>}
             {left.length > 0 && (
@@ -293,7 +321,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
             )}
             {checked?.merge && table && (
               <MergeList table={table} match={match} merge={checked.merge} skip={skip} onSkip={setSkip}
-                cell={(at, field) => dated!.rows[at]?.[targets.indexOf(field)] ?? ''} />
+                cell={(at, field) => placedCell(dated!.rows[at]?.[targets.indexOf(field)] ?? '', targets.indexOf(field))} />
             )}
             {checked?.newNames && <NewNamesNote list={checked.newNames} add={addNames} onAdd={(add) => { setAddNames(add); check.run(match, add) }} />}
             {checked && (checked.blanked > 0 ? (
@@ -301,16 +329,16 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
                 <strong>有 {checked.blanked.toLocaleString()} 格不符合欄位類型</strong>，匯入後會變成空白，例如：
                 <ul>{checked.samples.map((s, i) => <li key={i}>第 {s.row} 筆的「{s.field}」：{s.value}</li>)}</ul>
               </div>
-            ) : !checked.merge && !checked.existing && <div className="notice" role="status">檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。</div>)}
+            ) : !checked.merge && !checked.existing && <div className="notice" role="status" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。按下面的「匯入 {checked.rows.toLocaleString()} 筆」才會真的放進去。</div>)}
           </>
         )}
         {error && <p key={error} className="error" role="alert" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>{error}</p>}
         <div className="actions stay">
           <button type="button" onClick={onClose}>取消</button>
           {!file ? null
-            : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin}>{check.busy ? '檢查中…' : '檢查'}</button>
+            : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin}>{check.busy ? working || '檢查中…' : '檢查'}</button>
               : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && checked.merge.updated + checked.merge.added <= skip.length)}>
-                {commit.busy ? '匯入中…' : checked.merge ? (skip.length ? `更新表格，跳過 ${skip.length.toLocaleString()} 筆` : '更新表格') : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
+                {commit.busy ? working || '匯入中…' : checked.merge ? (skip.length ? `更新表格，跳過 ${skip.length.toLocaleString()} 筆` : '更新表格') : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
               </button>}
         </div>
       </form>
@@ -323,7 +351,7 @@ function Preview({ header, rows }: { header: string[]; rows: string[][] }) {
   const [all, setAll] = useState(false)
   if (!rows.length) return null
   const few = rows.length <= FIRST_ROWS + 2, first = few || all ? rows.slice(0, 200) : rows.slice(0, FIRST_ROWS)
-  const line = (r: string[], i: number) => <tr key={i}><th scope="row">{(i + 1).toLocaleString()}</th>{r.map((v, c) => <td key={c}>{v.length > 40 ? `${v.slice(0, 40)}…` : v}</td>)}</tr>
+  const line = (r: string[], i: number) => <tr key={i}><th scope="row">{(i + 1).toLocaleString()}</th>{r.map((v, c) => <td key={c}>{refHash(v) ? <TextOrPicture text={v} title={`${r.find((x) => x && !refHash(x)) ?? ''}：${header[c]}`} /> : v.length > 40 ? `${v.slice(0, 40)}…` : v}</td>)}</tr>
   return (
     <section className="read-preview" aria-label="讀出來的樣子">
       <strong>讀到 {rows.length.toLocaleString()} 筆、{header.length.toLocaleString()} 欄</strong>

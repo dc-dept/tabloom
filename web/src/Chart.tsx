@@ -838,9 +838,11 @@ function Picked({ table, by, fields, query, name, picks, onOpen, onClose }: Layo
       setSaved(`已下載「${file}」，共 ${rows.length.toLocaleString()} 筆`)
     } catch (e) { setSaved((e as Error).message) }
   }
-  const paintRow = usePaint(table)
+  const paintRow = usePaint(table), box = useRef<HTMLElement>(null)
+  // 手機上清單排在圖的下面，不捲過去會以為沒有反應。
+  useEffect(() => { if (matchMedia('(max-width: 699px)').matches) box.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, [name, !!page])
   return (
-    <aside className="pick" aria-label={`「${name}」的資料`}>
+    <aside ref={box} className="pick" aria-label={`「${name}」的資料`}>
       <header><h2>{name}</h2><button className="icon" aria-label="關閉" onClick={onClose}>✕</button></header>
       {error && <p className="error" role="alert">{error}</p>}
       <p className="hint">{page ? `${page.total.toLocaleString()} 筆，點一下看完整內容` : '讀取中…'}</p>

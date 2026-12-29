@@ -187,7 +187,7 @@ async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc
   const owner = link ? cat.table(link.linkTable!) : table
   const f = cat.field(owner, by.field)
   const dated = f.kind === 'date' || f.kind === 'datetime'
-  if (f.kind === 'longtext' || f.kind === 'links' || f.kind === 'other' || (link && (f.kind === 'multi' || dated))) throw new UserError(`「${f.name}」不能用來分組。`)
+  if (f.kind === 'longtext' || f.kind === 'image' || f.kind === 'links' || f.kind === 'other' || (link && (f.kind === 'multi' || dated))) throw new UserError(`「${f.name}」不能用來分組。`)
   const key = f.kind === 'multi' ? 'u.v' : dated ? chartKey(cat, table, f, by.every ?? 'month', params, viewer)
     : link ? `(select ${f.kind === 'link' ? textExpr(cat, owner, f, 'l') : `nullif(${valueExpr(cat, owner, f, 'l')}::text, '')`} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(link.name)})`
     : f.kind === 'link' ? textExpr(cat, table, f) : groupKey(cat, table, f)
@@ -210,7 +210,9 @@ async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc
 export type Result = Pick<Answer, 'rows' | 'total' | 'value' | 'groups' | 'sides' | 'near' | 'also' | 'skipped'>
 
 export async function runPlan(db: Db, cat: Catalog, table: Table, plan: AskPlan, limit: number, viewer: Viewer): Promise<Result> {
-  const page = (p: AskPlan, n: number) => listRows(db, cat, table, { match: 'all', filters: [], search: '', offset: 0, sorts: p.sorts, limit: n, also: whereOf(cat, table, p, viewer) }, viewer)
+  // 只看月份的條件也交給 listRows，生日才會照幾號排，不是照哪一年生的。
+  const yearly = (p: AskPlan) => (p.match === 'all' ? p.filters.filter((f) => f.op === 'during' && f.value?.endsWith('（每年）') && f.link === undefined && f.from === undefined) : [])
+  const page = (p: AskPlan, n: number) => listRows(db, cat, table, { match: 'all', filters: yearly(p), search: '', offset: 0, sorts: p.sorts, limit: n, also: whereOf(cat, table, p, viewer) }, viewer)
   const { calc, versus, filters } = plan
   const { rows, total } = await page(versus ? { ...plan, match: 'all', filters } : plan, limit)
   const result: Result = { rows, total, value: null, groups: null, sides: null, near: [] }

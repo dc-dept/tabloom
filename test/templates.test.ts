@@ -199,3 +199,19 @@ test('不存在的範本不會留下東西', async () => {
   expect((await send('POST', url('templates'), { template: 'nope', clock })).status).toBe(404)
   expect(await tables()).toHaveLength(0)
 })
+
+test('規格表範本的照片存成圖檔，讀得回來；清掉範例後可以復原', async () => {
+  const made = await use('specs')
+  const t = (await tables()).find((x) => x.name === made.table)!
+  expect(t.views.find((v) => v.config.first)?.kind).toBe('gallery')
+  const { rows } = await pool.query(`select "照片" as p from ${SCHEMA}."車款規格" union all select "照片" from ${SCHEMA}."車色與照片"`)
+  expect(rows).toHaveLength(12)
+  for (const { p } of rows) {
+    const hash = /^tabloom:image\/([0-9a-f]{64})$/.exec(p)?.[1]
+    const { rows: [image] } = await pool.query('select data from tabloom.images where hash = $1', [hash])
+    expect(image.data.subarray(8, 12).toString()).toBe('WEBP')
+  }
+  const undo = await clear((await samples(made.table))!)
+  for (const [name, c] of undo) await change(name, c)
+  expect((await pool.query(`select 1 from ${SCHEMA}."車款規格" where "照片" is not null`)).rowCount).toBe(4)
+})

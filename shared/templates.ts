@@ -13,6 +13,8 @@ export type SampleValue = string | number | boolean | null
   | { year: number }
   /** 建立的人自己。 */
   | 'me'
+  /** 圖片，是 server/samples 裡的檔名。 */
+  | { photo: string }
   /** 連到別張表的哪幾筆，寫那一筆的第一欄。 */
   | { to: string[] }
 
@@ -52,6 +54,7 @@ export interface Template {
 
 const day = (n: number, at?: string) => ({ day: n, ...(at && { at }) })
 const to = (...names: string[]) => ({ to: names })
+const photo = (name: string) => ({ photo: name })
 const [BLUE, ORANGE, TEAL, YELLOW, , GREEN, , RED] = [0, 1, 2, 3, 4, 5, 6, 7]
 
 const equipment: Template = {
@@ -369,6 +372,54 @@ const releases: Template = {
   ],
 }
 
+const specs: Template = {
+  id: 'specs', name: '車輛與產品規格表', group: '產品與生產',
+  about: '每一款的照片和規格放在同一張表，要比較、要印型錄都從這裡拿。',
+  gives: ['照片排成型錄，點一張就看到完整規格', '續航、售價直接畫圖比較', '快到上市日還沒定案的會提醒'],
+  words: '車子 汽車 型錄 目錄 圖片 照片 樣品 SPEC 比較 款式 型號 顏色',
+  limits: '換成別的產品時，欄位名稱直接改就好，例如把「續航（公里）」改成「重量」。',
+  tables: [
+    {
+      name: '車款規格', note: '一款一筆，照片放最能代表這一款的那張。',
+      fields: [
+        { name: '車款', kind: 'text' }, { name: '照片', kind: 'image' }, { name: '車型', kind: 'select', options: ['掀背', '休旅', '跑車', '廂型'] },
+        { name: '狀態', kind: 'select', options: ['規劃中', '即將上市', '販售中', '停售'], look: { colors: { 規劃中: YELLOW, 即將上市: BLUE, 販售中: GREEN, 停售: RED } } },
+        { name: '售價', kind: 'number', look: { prefix: 'NT$', decimals: 0 } }, { name: '續航（公里）', kind: 'number' }, { name: '座位數', kind: 'number' }, { name: '車長（公釐）', kind: 'number' },
+        { name: '上市日', kind: 'date', note: '還沒上市的填預計日期。' }, { name: '特色', kind: 'longtext' },
+      ],
+      rows: [
+        ['小葉 100', photo('hatch-green'), '掀背', '販售中', 790000, 380, 5, 3980, day(-180), '好停車，後座可以全部放平。'],
+        ['山行 300', photo('suv-blue'), '休旅', '販售中', 1280000, 520, 5, 4620, day(-90), '四輪驅動，後車廂電動開關。'],
+        ['疾風 S', photo('coupe-red'), '跑車', '即將上市', 1690000, 460, 4, 4450, day(10), '零到一百公里 4.8 秒。'],
+        ['好載 L', photo('van-white'), '廂型', '規劃中', 1150000, 310, 3, 5140, day(60), '側門開口加寬，棧板可以直接推進去。'],
+      ],
+      rules: [{ kind: 'unique', fields: ['車款'] }],
+      views: [
+        { kind: 'gallery', name: '圖片型錄', config: { by: '照片', first: true } },
+        { kind: 'grid', name: '快到上市日', config: { filters: [{ field: '上市日', op: 'within', value: '30' }, { field: '狀態', op: 'oneOf', value: '規劃中、即將上市' }], sorts: [{ field: '上市日', desc: false }], remind: true } },
+        { kind: 'calendar', name: '上市日曆', config: { by: '上市日', timeline: { color: '狀態' } } },
+        { kind: 'chart', name: '續航比較', config: { by: '車款', chart: { shape: 'bar', total: { op: 'max', field: '續航（公里）' } } } },
+        { kind: 'chart', name: '售價比較', config: { by: '車款', chart: { shape: 'column', total: { op: 'max', field: '售價' } } } },
+        { kind: 'overview', name: '規格報告', config: { tiles: [
+          { table: '車款規格', title: '車款', unit: '款' }, { table: '車款規格', view: '快到上市日', title: '30 天內上市', unit: '款' }, { table: '車色與照片', title: '車色', unit: '種' },
+          { table: '車款規格', view: '續航比較' }, { table: '車款規格', view: '售價比較' }] } },
+      ],
+    },
+    {
+      name: '車色與照片', note: '一款車有好幾種顏色時，一種顏色一筆。',
+      fields: [{ name: '名稱', kind: 'text' }, { name: '車款', kind: 'link', from: '車款規格' }, { name: '照片', kind: 'image' }, { name: '顏色', kind: 'text' }, { name: '加價', kind: 'number', look: { prefix: 'NT$', decimals: 0 } }],
+      rows: [
+        ['小葉 100 森林綠', to('小葉 100'), photo('hatch-green'), '森林綠', 0], ['小葉 100 檸檬黃', to('小葉 100'), photo('hatch-yellow'), '檸檬黃', 8000],
+        ['山行 300 海灣藍', to('山行 300'), photo('suv-blue'), '海灣藍', 0], ['山行 300 雪白', to('山行 300'), photo('suv-white'), '雪白', 12000],
+        ['疾風 S 磚紅', to('疾風 S'), photo('coupe-red'), '磚紅', 0], ['疾風 S 石墨灰', to('疾風 S'), photo('coupe-gray'), '石墨灰', 0],
+        ['好載 L 米白', to('好載 L'), photo('van-white'), '米白', 0], ['好載 L 橘', to('好載 L'), photo('van-orange'), '橘', 6000],
+      ],
+      views: [{ kind: 'gallery', name: '每種顏色', config: { by: '照片', first: true } }],
+    },
+  ],
+  computed: [{ table: '車款規格', name: '有幾種顏色', rollup: { table: '車色與照片', link: '車款' } }],
+}
+
 const production: Template = {
   id: 'production', name: '生產現場紀錄', group: '產品與生產',
   about: '工單、檢驗、異常和機台保養放在一起，異常追得到是哪張工單。',
@@ -594,7 +645,7 @@ const contacts: Template = {
   computed: [{ table: '合作專案', name: '有幾位聯絡人', rollup: { table: '專案聯絡人', link: '參與的專案' } }],
 }
 
-export const TEMPLATES: Template[] = [equipment, rooms, projects, budget, crm, cards, contacts, releases, production]
+export const TEMPLATES: Template[] = [equipment, rooms, projects, budget, crm, cards, contacts, releases, specs, production]
 export const TEMPLATE_GROUPS = [...new Set(TEMPLATES.map((t) => t.group))]
 
 /** 主要的表：最後一張有報告的，建立後先打開它。 */

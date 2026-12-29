@@ -23,13 +23,14 @@ const short = (v: SampleValue): string => {
   if (v === 'me') return '你'
   if (typeof v === 'boolean') return v ? '✓' : ''
   if (typeof v !== 'object') return typeof v === 'number' ? v.toLocaleString() : v.replaceAll('\n', '、')
+  if ('photo' in v) return ''
   if ('to' in v) return v.to.join('、')
   const { today } = clock(), at = 'year' in v ? sampleYearDay(today, v.year) : sampleDay(today, v.day)
   return `${Number(at.slice(5, 7))}/${Number(at.slice(8))}${'at' in v && v.at ? ` ${v.at}` : ''}`
 }
 
 function Peek({ table }: { table: TemplateTable }) {
-  const fields = table.fields.map((f, i) => ({ ...f, i })).filter((f) => f.kind !== 'longtext').slice(0, 5)
+  const fields = table.fields.map((f, i) => ({ ...f, i })).filter((f) => f.kind !== 'longtext' && f.kind !== 'image').slice(0, 5)
   return (
     <div className="template-peek">
       <table>

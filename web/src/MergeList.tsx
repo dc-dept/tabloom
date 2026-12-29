@@ -2,18 +2,11 @@ import { useState } from 'react'
 import { normalizeCell } from '../../shared/csv.ts'
 import type { ImportResult, Table } from '../../shared/types.ts'
 import { display, rowTitle } from './format.ts'
+import { odd } from './odd.ts'
+import { pictureOf, TextOrPicture, Thumb } from './pictures.tsx'
 
 type Merge = NonNullable<ImportResult['merge']>
 const FIRST = 20
-
-/** 和原本差很多，多半是檔案打錯：數字差十倍以上，或號碼的長短差了兩碼以上。 */
-export function odd(old: string, now: string) {
-  const plain = (s: string) => s.replace(/NT\$|[\s,$元-]/gi, '')
-  const [a, b] = [plain(old), plain(now)]
-  if (!/^[\d.]+$/.test(a) || !/\d/.test(b)) return false
-  if (Math.abs(a.length - b.length) >= 2) return true
-  return Number(a) > 0 && Number(b) > 0 && !/^0/.test(a) && Math.max(Number(a) / Number(b), Number(b) / Number(a)) >= 10
-}
 
 /** 更新完的一句話，可以直接轉給主管。 */
 export const mergeText = ({ updated, added, touched }: Merge) =>
@@ -67,7 +60,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
           const name = rowTitle(table, row)
           return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{match && match !== table.labelField && <span className="edit key">{cell(at, match)}</span>}{fields.map((f) => {
             const old = display(field(f), row)
-            return <span key={f} className="edit">{f} {old ? <del>{old}</del> : <small>原本空白</small>} → <b data-odd={strange(c, f)}>{read(at, f)}</b>{strange(c, f) && <span className="odd"> 差很多</span>}</span>
+            return <span key={f} className="edit">{f} {pictureOf(field(f), row.values[f]) ? <del><Thumb value={pictureOf(field(f), row.values[f])!} title={f} /></del> : old ? <del>{old}</del> : <small>原本空白</small>} → <b data-odd={strange(c, f)}><TextOrPicture text={read(at, f)} title={f} /></b>{strange(c, f) && <span className="odd"> 差很多</span>}</span>
           })}</span></label></li>
         })}</ul>
         {rest(listed.length)}

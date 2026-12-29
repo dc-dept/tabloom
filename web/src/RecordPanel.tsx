@@ -6,9 +6,10 @@ import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './
 import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
 import { isInOut, PICTURES, stockOf } from './names.ts'
+import { pictureOf, Thumb } from './pictures.tsx'
 import { linkTo } from './place.ts'
 import { PinButton } from './Shelf.tsx'
-import { RowReports } from './Reports.tsx'
+import { RowReports, toFix, useReports } from './Reports.tsx'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -31,7 +32,7 @@ interface Props {
   /** 傳給同事的連結。 */
   link: (row: Row) => string
   onClose: () => void
-  onSave: (values: Record<string, CellValue>) => Promise<unknown>
+  onSave: (values: Record<string, CellValue>, /** 存好後會告訴誰。 */ told?: string) => Promise<unknown>
   /** 照清單的順序看下一筆；已經是最後一筆就沒有。 */
   onNext?: () => Promise<unknown>
   /** 剛才在另一筆改了什麼，這一筆多半也要改成一樣。 */
@@ -115,13 +116,19 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 和剛才那筆一樣改的話，這一筆有哪幾格會變。 */
   const same = row && canEdit && like ? table.fields.filter((f) => f.name in like && !f.readonly && !(f.name in draft) && (row.values[f.name] ?? null) !== like[f.name]) : []
   const [alike, setAlike] = useState(false)
+  /** 同事說這一筆哪裡有錯；改好存起來時一起告訴他們，不用再回來按一次。 */
+  const said = toFix(useReports(), table.name).filter((r) => canEdit && r.row === row?.id)
+  const [telling, setTelling] = useState(true)
   const next = () => { setBusy(true); onNext!().catch((e: Error) => { setError(e.message); setBusy(false) }) }
   const save = (then?: 'again' | 'next') => {
     const again = then === 'again'
     if (undecided) return setError(`「${undecided.name}」是進貨還是領用？請按一下。`)
     setBusy(true)
     setError('')
-    onSave(draft).then(() => {
+    const told = telling && said.length ? [...new Set(said.map((r) => r.by?.split('@')[0] ?? '同事'))].join('、') : undefined
+    onSave(draft, told).then(async () => {
+      // 存好了才算；沒告訴成的話，「要處理的」那裡還看得到。
+      if (telling) await Promise.all(said.map((r) => api.settleReport(r.id))).catch(() => {})
       finished.current = !again
       dropDraft(db, table.name, row?.id ?? null)
       setKept(undefined)
@@ -172,7 +179,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           {OPS[table.fields.find((f) => f.name === table.primaryKey)!.kind].includes('is') && (
             <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
           )}
-          <PinButton db={db} table={table.name} row={row.id} />
+          <PinButton table={table.name} row={row.id} />
           <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {related > 3 // 連到它的表很多時只留一個入口，免得把這一筆的內容擠到下面。
             ? <button className="link" onClick={() => scrollTo(backlinks.findIndex((b) => b.total > 0))}>↓ 相關的紀錄（{backlinks.reduce((n, b) => n + b.total, 0).toLocaleString()}）</button>
@@ -205,7 +212,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 {f.required && <span className="required">必填</span>}
               </label>
               {f.readonly || !canEdit
-                ? <output id={id}>{row && (href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
+                ? <output id={id}>{row && (pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
                 : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
@@ -260,8 +267,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
       {(canEdit || (row && table.can.delete)) && (
         <footer>
           {error && <p className="error" role="alert">{error}</p>}
+          {dirty && said.length > 0 && <label className="toggle"><input type="checkbox" checked={telling} onChange={(e) => setTelling(e.target.checked)} />存好後，告訴 {[...new Set(said.map((r) => r.by?.split('@')[0] ?? '同事'))].join('、')} 已經處理好了</label>}
           <div className="actions">
-            {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆</button>}
+            {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆{table.restorable && <small aria-hidden>可復原</small>}</button>}
             {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
             {canEdit && !row && more && <button disabled={busy} onClick={() => { if (form.current!.reportValidity()) save('again') }}>新增後再填一筆</button>}
             {onNext && <button disabled={busy} onClick={() => { if (!dirty) next(); else if (form.current!.reportValidity()) save('next') }}>{dirty ? '存好，看下一筆' : '下一筆'}</button>}
