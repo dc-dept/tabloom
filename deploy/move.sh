@@ -31,6 +31,11 @@ update tabloom.settled s set table_oid = (select n.oid from was w join now n usi
 delete from tabloom.advice a where $here and not exists (select from was w join now n using (name) where w.oid = a.table_oid);
 update tabloom.advice a set table_oid = (select n.oid from was w join now n using (name) where w.oid = a.table_oid) where $here;
 delete from tabloom.pins p where $here and not exists (select from was w join now n using (name) where w.oid = p.table_oid);
+delete from tabloom.comments c where $here and not exists (select from was w join now n using (name) where w.oid = c.table_oid);
+-- 欄位的編號變了就認不出是哪一欄，只留給當時和現在都沒有任何限制的人。
+update tabloom.comments c set free = array(select u from unnest(c.free) u where not exists (select from tabloom.limits l where l.database_id = c.database_id and l.user_id = u)) where $here;
+update tabloom.comments c set shown = '{moved}' where $here and exists (select from was w where w.oid = c.table_oid and not w.kept);
+update tabloom.comments c set table_oid = (select n.oid from was w join now n using (name) where w.oid = c.table_oid) where $here;
 -- 新的編號可能正好是另一張表原本的編號，所以先換成不會重複的，再一起換回來。
 update tabloom.pins p set table_oid = (select -n.oid from was w join now n using (name) where w.oid = p.table_oid) where $here;
 update tabloom.pins set table_oid = -table_oid where $here;

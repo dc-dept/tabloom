@@ -399,6 +399,14 @@ export interface Ask { id: string; field: string; message: string; by: string | 
 export interface AskedOf { table: string; rows: Row[]; sent: string[] }
 /** 看的人說某一筆有錯。label 是 null 表示那一筆已經刪除；keep 表示由我處理。 */
 export interface Report { id: string; table: string; row: string; label: string | null; note: string; by: string | null; at: string; done: string | null; mine: boolean; keep: boolean }
+/** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
+export interface CommentTo { user: string; mention: boolean; fields: string[] }
+/** 一筆資料上的留言。mentions 是提到的同事的 email。 */
+export interface RowComment { id: string; by: string | null; at: string; text: string; mine: boolean; mentions: string[]; /** 提到我，還沒看過。 */ unseen?: boolean }
+/** 留言時可以提到的同事；missing 是我看得到、他看不到的欄位。 */
+export interface Commenter { id: string; email: string; missing: string[] }
+/** 有人在留言裡提到我，還沒看過。 */
+export interface Mention { id: string; table: string; row: string; label: string; by: string | null; at: string }
 export interface AskProgress {
   /** 有幾位要確認。 */
   total: number

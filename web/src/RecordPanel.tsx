@@ -11,6 +11,7 @@ import { linkTo } from './place.ts'
 import { PeerNote } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { PinButton } from './Shelf.tsx'
+import { Comments } from './Comments.tsx'
 import { RowReports, toFix, useReports } from './Reports.tsx'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink } from './ui.tsx'
@@ -268,6 +269,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           </div>
         ))}
         {row?.id && table.primaryKey && !canEdit && <RowReports key={row.id} table={table} row={row.id} canEdit={false} />}
+        {row?.id && table.primaryKey && <Comments key={`comments ${row.id}`} db={db} table={table} row={row.id} owner={manager === null} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form>
       {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}{row && table.primaryKey ? '內容有錯時，按上面的「這筆有錯」，或' : '內容要更正時，請'}找管理者（{manager}）。</footer>}
