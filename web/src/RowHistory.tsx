@@ -24,7 +24,7 @@ export function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
 }
 
 /** 圖片直接畫出來、舊的檔案也能下載，才看得出改回去是哪一張。 */
-function Was({ field, v, edit }: { field: Field; v: CellValue; edit: FieldEdit }) {
+export function Was({ field, v, edit }: { field: Field; v: CellValue; edit: FieldEdit }) {
   if (field.kind === 'file' && v) return <Attachments value={v} tab />
   const picture = pictureOf(field, v)
   return picture ? <Thumb value={picture} title={field.name} /> : textOf(field, v, edit)

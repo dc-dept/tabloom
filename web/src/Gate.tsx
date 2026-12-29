@@ -3,7 +3,8 @@ import { canGate, type Awaiting, type CellValue, type Gate, type GateConfig, typ
 import { CHANGED, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { linkTo, todoHref } from './place.ts'
-import { textOf } from './RowHistory.tsx'
+import { At, pictureOf } from './pictures.tsx'
+import { textOf, Was } from './RowHistory.tsx'
 import { Dialog } from './ui.tsx'
 
 /** 一次最多送出幾件決定，和伺服器收的一樣多。 */
@@ -92,14 +93,14 @@ export function GateNote({ db, table }: { db: string; table: Table }) {
 /** 想改成什麼。 */
 function Edits({ table, item }: { table: Table; item: Awaiting }) {
   if (item.action === 'del') return null
-  const text = (name: string, v: CellValue, e: Awaiting['edits'][number]) => { const f = table.fields.find((x) => x.name === name); return (f && textOf(f, v, e)) || '空白' }
+  const text = (name: string, v: CellValue, e: Awaiting['edits'][number]) => { const f = table.fields.find((x) => x.name === name); if (f && v && (f.kind === 'file' || pictureOf(f, v))) return <Was field={f} v={v} edit={e} />; return (f && textOf(f, v, e)) || '空白' }
   const shown = item.action === 'add' ? item.edits.filter((e) => e.after !== null && e.after !== '' && e.after !== false) : item.edits
   return (
-    <dl className="asked-edits">{shown.map((e) => (
+    <At table={table.name} row={item.gone ? null : item.row} asked={item.state === 'waiting' ? item.id : undefined}><dl className="asked-edits">{shown.map((e) => (
       <div key={e.field}><dt>{e.field}</dt>
         <dd>{item.action === 'edit' && <><s>{text(e.field, e.before, e)}</s> → </>}<b>{text(e.field, e.after, e)}</b>
           {'was' in e && <span className="todo-why">送出的時候是「{text(e.field, e.was ?? null, e)}」，後來又被改過。</span>}</dd></div>
-    ))}</dl>
+    ))}</dl></At>
   )
 }
 
