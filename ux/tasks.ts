@@ -1556,6 +1556,33 @@ export const TASKS: Task[] = [
     check: async (_db, { answer }) => unless(answer.includes('me@example.com'), '沒有說出要找誰'),
   },
   {
+    id: '回看當時是哪一版',
+    goal: '你維護「韌體版本」這張表。稽核的人來問兩件事：一週前，「控制器 A」寫的版本是哪一版？還有，一週前有、現在已經不在表裡的是哪一個料號、當時寫的是哪一版？請在這個工具裡找出答案，寫在 done 後面。不要改動任何資料。',
+    limit: 6,
+    async before(call, db) {
+      await call('POST', '/tables', { name: '韌體版本', fields: [{ name: '料號', kind: 'text' }, { name: '版本', kind: 'text' }, { name: '狀態', kind: 'select', options: ['測試中', '已釋出'] }, { name: '釋出日', kind: 'date' }] })
+      const ids: Record<string, string> = {}
+      for (const [料號, 版本, 狀態, 釋出日] of [['控制器 A', '1.0.2', '已釋出', '2026-10-05'], ['控制器 B', '2.1.0', '已釋出', '2026-10-20'], ['控制器 C', '0.9.5', '測試中', null], ['讀卡機 D', '3.4.1', '已釋出', '2026-11-02'], ['讀卡機 E', '3.0.0', '已釋出', '2026-09-15']]) {
+        ids[料號!] = (await call('POST', '/tables/韌體版本/rows', { values: { 料號, 版本, 狀態, 釋出日 } })).id
+      }
+      const set = (name: string, values: object) => call('POST', '/tables/韌體版本/changes', { update: [{ id: ids[name], values }] })
+      const back = (days: number) => db.query(`update tabloom.history set at = at - make_interval(days => $1)`, [days])
+      await back(20)
+      await set('控制器 A', { 版本: '1.1.0', 釋出日: '2026-12-10' })
+      await back(9)
+      await set('控制器 A', { 版本: '1.1.3', 釋出日: '2026-12-26' })
+      await set('控制器 C', { 版本: '1.0.0', 狀態: '已釋出' })
+      await call('POST', '/tables/韌體版本/changes', { remove: [ids['讀卡機 E']] })
+      await call('POST', '/tables/韌體版本/rows', { values: { 料號: '讀卡機 F', 版本: '4.0.0', 狀態: '測試中' } })
+      await back(2)
+      await set('控制器 A', { 版本: '1.2.0' })
+    },
+    async check(db, { answer }) {
+      return unless(answer.includes('1.1.0'), '控制器 A 當時的版本不對') ?? unless(/E/.test(answer) && answer.includes('3.0.0'), '沒有說出刪除的是讀卡機 E 3.0.0')
+        ?? unless((await one<{ n: string }>(db, `select count(*) || max("版本") filter (where "料號" = '控制器 A') as n from public."韌體版本"`))!.n === '51.2.0', '資料被改過了')
+    },
+  },
+  {
     id: '自己找答案',
     goal: '你剛受邀一起使用這個工具，沒有人教你。你擔心哪天刪錯資料，過幾天才發現。請在這個工具裡找出：最多幾天內還救得回來、要從哪裡救。不要真的刪除任何資料。做完時把答案寫在 done 後面。',
     as: 'edit',

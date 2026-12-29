@@ -535,6 +535,29 @@ export interface ImportReverted { removed: number; reverted: number; changed: nu
 /** via 是透過哪一把金鑰改的，本人自己改的是 null；file 是匯入的檔名。 */
 export interface HistoryEntry { id: string; at: string; by: string; via: string | null; file?: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
+/** 整張表在某一刻的樣子。show 是改過的、之後才新增的、之後刪除的，或那一刻的整張表。 */
+export interface PastQuery { at: string; show: 'changed' | 'added' | 'removed' | 'all'; search?: string; offset?: number }
+/** 一筆資料當時與現在的樣子；null 是當時還沒有，或現在已經刪除。unsure 是中間有沒記到的修改、當時的內容不一定對的欄位。 */
+export interface PastRow { id: string; was: Row | null; now: Row | null; changed: string[]; unsure: string[] }
+export interface PastTable {
+  /** 列出來的欄位；left 是從別張表帶來或讀取時才算的，沒有當時的內容。 */
+  fields: string[]
+  left: string[]
+  /** 那一刻有幾筆，以及之後改過、新增、刪除了幾筆。 */
+  count: { then: number; changed: number; added: number; removed: number }
+  /** 當時有、但列不出內容的：gone 是後來刪除的，lost 是不經過 tabloom 刪除的。 */
+  missing: { gone: number; lost: number }
+  /** 符合的筆數，rows 是其中一頁。 */
+  found: number
+  rows: PastRow[]
+  /** 這張表最早的紀錄。 */
+  first: string | null
+  /** 每一筆、每一欄都看得到。 */
+  whole: boolean
+  /** 有別的程式可以直接寫進這個資料庫。 */
+  outside: boolean
+}
+
 /** 使用者的今天與時區，用來判斷幾天內到期。 */
 export interface Clock { today: string; timeZone: string }
 
