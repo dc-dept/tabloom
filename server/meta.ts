@@ -161,6 +161,9 @@ export class Meta {
     this.#user = user
   }
 
+  /** 設定資料庫的連線；建立表格時是同一個交易。 */
+  get db() { return this.#db }
+
   isMe = (user: string) => user === String(this.#user)
 
   async fields() {

@@ -6,7 +6,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { Access, Advice, Suggestion, Suspect, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings } from '../shared/types.ts'
+import type { Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -574,7 +574,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   /** 修改資料並留下紀錄。check 讓還沒提交就要知道結果的人先檢查。 */
-  const writeLogged = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[], check: () => Promise<void>) => Promise<T>, via: string | null = null) => {
+  const writeLogged = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[], check: () => Promise<void>) => Promise<T>, via: string | null = null,
+    /** 另外要留的紀錄；edits 是這次修改記在哪幾筆。 */ also?: (tx: pg.PoolClient, cat: Catalog, table: Table, edits: string[]) => AsyncIterable<string[]>) => {
     let logged: string[] = []
     const log: Entry[] = []
     try {
@@ -584,6 +585,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         const result = await run(tx, cat, table, log, check)
         await check()
         logged = await history.save(tx, cat, table, log, owner(req), via)
+        if (also) for await (const more of also(tx, cat, table, [...logged])) logged.push(...more)
         return { result, table, cat }
       })
       return { ...done.result, ...await follow(req, done.cat, done.table, log) }
@@ -1278,11 +1280,37 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return compareRows(tx, cat, cat.table(req.params.table), req.body)
     }))
 
-  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/history', async (req) => {
+  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/history', async (req): Promise<TableHistory> => {
     const { target, cat } = await load(req)
     const table = cat.table(req.params.table)
-    const [edits, added] = await Promise.all([history.recent(target, cat, table, req.params.db), history.added(target, cat, table, req.params.db)])
-    return { edits, added }
+    const { imports, edits: apart } = await history.imports(target, cat, table, req.params.db)
+    const [edits, added] = await Promise.all([history.recent(target, cat, table, req.params.db, undefined, apart), history.added(target, cat, table, req.params.db)])
+    return { edits, added, imports }
+  })
+
+  /** 把一次匯入整批改回。之後又有人改過、有別的資料連到的留著，不弄丟別人做的事。 */
+  app.post<{ Params: TableParams; Body: { id: string } }>('/api/databases/:db/tables/:table/history/revert', { schema: { body: object({ id }, ['id']) } }, async (req): Promise<ImportReverted> => {
+    const { target, cat, access } = await load(req)
+    const table = cat.table(req.params.table)
+    const { added, changed, edits } = await history.undoImport(target, cat, table, req.params.db, req.body.id)
+    const linked = await rows.linkedFrom(target, cat, table, added)
+    const remove = table.can.delete && table.restorable ? added.filter((x) => !linked.has(x)) : []
+    const update = new Map<string, NonNullable<Change['update']>[number] & { expect: Record<string, CellValue> }>()
+    for (const e of edits) {
+      if (!e.latest || !table.can.update || cat.field(table, e.field).readonly) { changed.add(e.row); continue }
+      const u = update.get(e.row) ?? { id: e.row, values: {}, expect: {} }
+      u.values[e.field] = e.before
+      u.expect[e.field] = e.after
+      update.set(e.row, u)
+    }
+    if (!remove.length && !update.size) {
+      throw new UserError(added.length && !(table.can.delete && table.restorable) ? '你不能刪除這張表的資料，所以不能整批改回。請管理者處理。' : '這次匯入的資料後來都有人改過，或有別的資料連到，所以沒有動。', 409)
+    }
+    await checkRemoval(req, target, access, table, remove)
+    await schemaOps.reviveOptions(cat, table, [...update.values()].map((u) => u.values))
+    const log: Entry[] = []
+    const done = await applyChange(target, trash, history, cat, table, { update: [...update.values()], remove }, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries))
+    return { removed: remove.length, reverted: update.size, changed: changed.size, linked: linked.size, undo: remove.length > MAX_CHANGES ? null : done.undo, ...await follow(req, cat, table, log) }
   })
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {
@@ -1343,7 +1371,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     try {
       return await run((r) => {
         result = r
-        if (req.body.check) throw new DryRun()
+        if (req.body.check || r.moved) throw new DryRun()
         if (r.blanked > (req.body.acceptLoss ?? 0)) throw new UserError(`有 ${r.blanked} 格的內容不符合欄位類型，請重新檢查。`, 409)
         return r
       })
@@ -1354,24 +1382,36 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   const importBody = {
     fields: list(name, 200), rows: cells(50_000),
-    check: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 }, timeZone: name,
+    file: { type: 'string', maxLength: 200 }, check: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 }, timeZone: name,
   }
   const bodyLimit = 40 * 1024 * 1024
 
   app.post<{ Params: TableParams; Body: ImportRequest & ImportBody }>('/api/databases/:db/tables/:table/import',
-    { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' }, skip: { type: 'array', maxItems: 1000, items: { type: 'integer', minimum: 0 } } }, ['fields', 'rows', 'check', 'timeZone']) } },
-    (req) => dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log, check) => {
-      await useTimeZone(tx, req.body.timeZone)
-      const result = await importRows(tx, cat, table, req.body, log)
-      await check()
-      return done(result)
-    })))
+    { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' }, seen: { type: 'object', additionalProperties: { type: 'string', maxLength: 20 }, maxProperties: MAX_CHANGES }, skip: { type: 'array', maxItems: 1000, items: { type: 'integer', minimum: 0 } } }, ['fields', 'rows', 'check', 'timeZone']) } },
+    (req) => {
+      const added: string[] = []
+      let linked: AddedNames[] = []
+      return dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log, check) => {
+        await useTimeZone(tx, req.body.timeZone)
+        const result = await importRows(tx, cat, table, req.body, log, added)
+        linked = result.linked ?? []
+        await check()
+        return done(result)
+      }, null, async function* (tx, cat, table, edits) {
+        const file = req.body.file ?? ''
+        yield await history.saveImport(tx, cat, table, { file, added, edits }, owner(req))
+        for (const l of linked) yield await history.saveImport(tx, cat, cat.table(l.table), { file, added: l.ids, edits: [] }, owner(req))
+      }))
+    })
 
   app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
     { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200), hiddenFrom: list(name) }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
     (req) => dryRun(req, (done) => create(req, () => {}, async (tx, cat) => {
       await useTimeZone(tx, req.body.timeZone)
-      const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta)))
+      const added: string[] = []
+      const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta), added))
+      const table = (await Catalog.load(tx, cat.schema, cat.meta)).table(result.table)
+      await history.saveImport(tx, cat, table, { file: req.body.file ?? '', added, edits: [] }, owner(req), cat.meta.db)
       return { result, name: result.table }
     })))
 
@@ -1626,10 +1666,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
       if (config && await teams.read(req.params.id) && shown(keepUnseen(table, saved, config, cat.tables)) !== shown(saved)) await databases.requireOwner(req.params.db, req.me!.id)
       const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) }, true)
-      // 管理者自己改的題目，就是他同意給大家看的。
+      // 管理者這次自己加的題目，就是他同意給大家看的；別人加的、改過類型的仍然等他按「也給同事看」。
       if (config && view?.config.anyone && await databases.isOwner(req.params.db, req.me!.id)) {
         const { asked, leaks } = await openQuestions((await load(req)).target, cat, table, view.config)
-        view.config.anyone = agree(asked, leaks)
+        const added = asked.filter((f) => !saved.form?.fields.includes(f.name) && view.config.form?.fields.includes(f.name))
+        view.config.anyone = [...view.config.anyone.filter((a) => asked.some((f) => f.name === a.name) && !added.some((f) => f.name === a.name)), ...agree(added, leaks)]
         await meta.setAnyone(req.params.id, view.config.anyone, true)
       }
       return view && { ...view, ...(mine && req.body.mine !== false && { mine }), config: seenOnly(table, view.config, cat.tables) }

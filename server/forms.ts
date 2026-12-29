@@ -19,22 +19,23 @@ export async function openForm(db: Db, database: string, id: string) {
 
 /**
  * 從成功或失敗猜得出已有內容的欄位：不能重複、不能撞期，或要在別張表裡找得到的。包含在 tabloom 之外加上的。
- * 算出來的欄位有這種規定時，它依據的每一欄也算。
+ * 算出來的欄位有這種規定時，它依據的每一欄也算；分區的表連每一個分區一起看。
  */
 async function guessable(db: Db, cat: Catalog, table: Table) {
   const { rows } = await db.query<{ name: string }>(
-    `with recursive own as (select indexrelid as id, indkey::int2[] as keys from pg_index where indrelid = $1::regclass and (indisunique or indisexclusion)),
+    `with recursive rel as (select $1::regclass::oid as id union select relid::oid from pg_partition_tree($1::regclass)),
+     own as (select indrelid as rel, indexrelid as id, indkey::int2[] as keys from pg_index where indrelid in (select id from rel) and (indisunique or indisexclusion)),
      used as (
-       select a.attnum from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and (
-         exists (select from own where a.attnum = any(own.keys))
+       select a.attrelid as rel, a.attnum from pg_attribute a where a.attrelid in (select id from rel) and a.attnum > 0 and (
+         exists (select from own where own.rel = a.attrelid and a.attnum = any(own.keys))
          or exists (select from pg_constraint c where c.conrelid = a.attrelid and c.contype = 'f' and a.attnum = any(c.conkey))
          or exists (select from own join pg_depend d on d.refclassid = 'pg_class'::regclass and d.refobjid = a.attrelid and d.refobjsubid = a.attnum
               and ((d.classid = 'pg_class'::regclass and d.objid = own.id)
                 or (d.classid = 'pg_constraint'::regclass and d.objid in (select oid from pg_constraint where conindid = own.id)))))
        union
-       select d.refobjsubid::int2 from used join pg_attrdef e on e.adrelid = $1::regclass and e.adnum = used.attnum
+       select used.rel, d.refobjsubid::int2 from used join pg_attrdef e on e.adrelid = used.rel and e.adnum = used.attnum
          join pg_depend d on d.classid = 'pg_attrdef'::regclass and d.objid = e.oid and d.refclassid = 'pg_class'::regclass and d.refobjid = e.adrelid and d.refobjsubid > 0)
-     select a.attname as name from pg_attribute a join used on used.attnum = a.attnum where a.attrelid = $1::regclass`, [cat.ref(table)])
+     select distinct a.attname as name from pg_attribute a join used on used.rel = a.attrelid and used.attnum = a.attnum`, [cat.ref(table)])
   return new Set(rows.map((r) => r.name))
 }
 

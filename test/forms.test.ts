@@ -142,6 +142,12 @@ test('換類型、新的選項、改名與後來加的規定', async () => {
   expect((await asked())[1]!.options).toEqual(['電腦', '冷氣'])
   const [secret, wrong] = [await fill(id, { 問題: 'x', 類別: '密專案' }), await fill(id, { 問題: 'x', 類別: '沒有的' })]
   expect([secret.status, secret.text]).toEqual([400, wrong.text])
+  // 管理者只改說明時，還在等的不會跟著放出去；他這次自己加的才算。
+  const saved = (await table()).views.find((v) => v.id === id)!.config
+  await ok('PATCH', `/api/databases/${db}/views/${id}`, { config: { ...saved, form: { ...saved.form!, intro: '改錯字' } } })
+  expect((await asked()).map((q) => [q.name, q.options])).toEqual([['問題', undefined], ['類別', ['電腦', '冷氣']]])
+  await ok('PATCH', `/api/databases/${db}/views/${id}`, { config: { ...saved, form: { ...saved.form!, fields: [...saved.form!.fields, '數量'] } } })
+  expect((await asked()).map((q) => q.name).toSorted()).toEqual(['問題', '類別', '數量'].toSorted())
   // 管理者再同意一次，就看得到了。
   expect((await open(id)).status).toBe(200)
   expect((await asked()).find((q) => q.name === '類別')!.options).toEqual(['電腦', '冷氣', '密專案'])
@@ -174,6 +180,11 @@ test('算出來的欄位不能重複，或資料庫另外規定要在別張表�
       up text generated always as (upper(raw)) stored references ${SCHEMA}.codes (code), foreign key (a, b) references ${SCHEMA}.codes (a, b))`)
   expect(new Set(await on('ext', ['near', 'a', 'b', 'note', 'raw']))).toEqual(new Set(['near', 'a', 'b', 'raw']))
   expect(await on('ext', ['note'])).toBeUndefined()
+  // 規定只在其中一個分區上。
+  await pool.query(`create table ${SCHEMA}.parted (id int not null, code text, note text, primary key (id)) partition by range (id);
+    create sequence ${SCHEMA}.parted_id; alter table ${SCHEMA}.parted alter column id set default nextval('${SCHEMA}.parted_id');
+    create table ${SCHEMA}.parted_a partition of ${SCHEMA}.parted for values from (1) to (1000); create unique index on ${SCHEMA}.parted_a (code)`)
+  expect(await on('parted', ['code', 'note'])).toEqual(['code'])
 })
 
 test('看不到某一欄的同事，不能靠表單讀到它或試出它存在', async () => {
