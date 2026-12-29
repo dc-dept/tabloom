@@ -56,6 +56,7 @@ copy_data
 echo '搬設定…'
 # 在打開的備份上改好位置，再整個搬過去；管理者改用新的帳號，密碼到畫面上輸入。
 sql -d tabloom -v host="$PGHOST" -v port="$PGPORT" -v name="$PGDATABASE" -v ssl="$ssl" < "$work/settings.sql"
+sql -d tabloom <<< 'delete from tabloom.sessions;'
 in_db pg_dump --no-owner --no-privileges -n tabloom tabloom > "$work/tabloom.sql"
 sed -i '1,40{/^SET transaction_timeout/d}' "$work/tabloom.sql"
 remote -d "$settings" --single-transaction -o /dev/null < "$work/tabloom.sql"

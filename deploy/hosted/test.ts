@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -133,6 +133,12 @@ try {
   await check()
 
   step('備份')
+  // 移除的同事以前的限制也要跟著搬；搬移後再加回來時才查得出來。
+  await call('amy', 'POST', `${db}/tables`, { name: '薪資', fields: [{ name: '姓名', kind: 'text' }, { name: '內容', kind: 'text' }] })
+  await call('amy', 'POST', `${db}/tables/薪資/rows`, { values: { 姓名: '甲', 內容: '密' } })
+  await call('amy', 'POST', `${db}/keys`, { name: '查詢', tables: ['客戶', '薪資'], limits: { 薪資: { match: 'all', filters: [], columns: { 內容: 'hide' } } } })
+  const kid = (await call<{ id: string }[]>('amy', 'GET', `${db}/keys`))[0]!.id
+  await call('amy', 'PUT', `${db}/keys/${kid}`, { tables: ['客戶'] })
   const backup = await call<Buffer>('amy', 'GET', '/api/backup')
   console.log(`  ${(backup.length / 1e6).toFixed(1)} MB`)
   const file = join(work, 'backup.tar.gz')
@@ -143,11 +149,21 @@ try {
   await call('amy', 'PUT', '/api/backup', backup.subarray(0, backup.length / 2), 400)
   await call('amy', 'PUT', '/api/backup', Buffer.from('不是備份'), 400)
   assert.ok(await has('備份之後'))
+  // 檢查得過、但起不來的備份：要換回原本的，也要說出來。
+  const broken = join(work, 'broken')
+  execFileSync('sh', ['-c', 'mkdir "$1" && tar xzf "$2" -C "$1" && echo "no_such_setting = 1" >> "$1/postgresql.auto.conf" && tar czf "$1.tar.gz" -C "$1" .', 'sh', broken, file])
+  const said = await call<{ error: string }>('amy', 'PUT', '/api/backup', readFileSync(`${broken}.tar.gz`), 400)
+  assert.match(said.error, /換回原本的/)
+  assert.ok(await has('備份之後'))
 
   step('還原')
+  const old = sessions.get('amy')!
   await call('amy', 'PUT', '/api/backup', backup)
   await pause(1000)
   await healthy()
+  // 備份當時的登入不能再用。
+  sessions.set('amy', old)
+  await call('amy', 'GET', '/api/backup', undefined, 401)
   await enter('amy'); await enter('ben')
   assert.ok(await has('重新啟動前'))
   assert.ok(!await has('備份之後'))
@@ -184,6 +200,10 @@ try {
   await call('amy', 'PUT', `${db}/credentials`, { username: 'mover', password: 'outside' })
   assert.ok(await has('重新啟動前'))
   await check(OUTSIDE, 'settings', 'roster')
+  // 金鑰選回以前的表時，原本藏起來的欄位仍然看不到。
+  await call('amy', 'PUT', `${db}/keys/${kid}`, { tables: ['客戶', '薪資'] })
+  const role = psql(OUTSIDE, 'settings', 'select username from tabloom.keys')
+  assert.equal(psql(OUTSIDE, 'roster', `select has_column_privilege('${role}', '"薪資"', '姓名', 'select'), has_column_privilege('${role}', '"薪資"', '內容', 'select')`), 't|f')
   await change('ben', '搬移之後')
   assert.equal(psql(OUTSIDE, 'roster', `select count(*) from "客戶" where "名稱" = '搬移之後'`), '1')
   console.log('\n全部通過。')

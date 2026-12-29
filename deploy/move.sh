@@ -39,6 +39,14 @@ update tabloom.managers m set table_oid = coalesce((select n.oid from was w join
 update tabloom.trash set table_oid = 0 where $here;
 update tabloom.key_changes c set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = c.table_oid), 0) where $here;
 update tabloom.member_keys k set tables = array(select n.oid from was w join now n using (name) where w.oid = any(k.tables)) where $here;
+update tabloom.past_limits set table_oid = -table_oid where $here and table_oid > 0;
+update tabloom.past_limits p set
+    table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = -p.table_oid), p.table_oid),
+    snapshot = case when snapshot is null or exists (select from was w where w.oid = -p.table_oid and not w.kept) then null else jsonb_build_object(
+      'fields', (select coalesce(jsonb_object_agg(f.key, case when f.value ? 'to' then f.value || jsonb_build_object('to', coalesce((select n.oid || '/' || split_part(f.value ->> 'to', '/', 2)
+          from was w join now n using (name) where w.kept and w.oid::text = split_part(f.value ->> 'to', '/', 1)), '')) else f.value end), '{}') from jsonb_each(p.snapshot -> 'fields') f),
+      'known', (select coalesce(jsonb_object_agg(n.oid::text, k.value), '{}') from jsonb_each(p.snapshot -> 'known') k join was w on w.oid::text = k.key and w.kept join now n using (name))) end
+  where $here and table_oid < 0;
 update tabloom.databases set host = :'host', port = :'port', database = :'name', ssl = :'ssl' where host = 'db' and database = 'data';
 commit;
 SQL

@@ -8,6 +8,10 @@ import { UserError } from './errors.ts'
 /** 一次讀寫幾個位元組。要是 3 的倍數，每一段轉成的 base64 才能直接接起來。 */
 const PIECE = 3 * 256 * 1024
 
+/** 資料庫換上備份時會留下新的記號（deploy/hosted/start.sh）；沒有變就是換回原本的。 */
+const STATE = `select pg_postmaster_start_time()::text as at, obj_description('backup'::regnamespace, 'pg_namespace') as mark`
+interface State { at: string; mark: string | null }
+
 export class Backup {
   readonly #connectionString: string
   #busy = false
@@ -59,7 +63,7 @@ export class Backup {
   /** 檢查過才會換上；回傳後資料庫會重新啟動。 */
   async restore(file: Readable) {
     await this.#run(async (tx) => {
-      const { rows: [before] } = await tx.query<{ at: string }>('select pg_postmaster_start_time()::text as at')
+      const { rows: [before] } = await tx.query<State>(STATE)
       const save = (piece: Buffer) => tx.query('insert into backup.incoming (data) values ($1)', [piece.toString('base64')])
       let left = Buffer.alloc(0)
       for await (const chunk of file as AsyncIterable<Buffer>) {
@@ -71,20 +75,23 @@ export class Backup {
         console.error(`還原失敗：${e.message}`)
         throw new UserError('這個檔案不完整，或不是這裡下載的備份。沒有還原，現在的內容不受影響。')
       })
-      return before!.at
+      return before!
     }).then((before) => this.#restarted(before))
   }
 
   /** 等資料庫換上備份、重新啟動完成。 */
-  async #restarted(before: string) {
+  async #restarted(before: State) {
     for (const end = Date.now() + 10 * 60_000; Date.now() < end; await new Promise((done) => setTimeout(done, 500))) {
       const c = new pg.Client({ connectionString: this.#connectionString, connectionTimeoutMillis: 5000 })
       c.on('error', () => {})
+      let now: State | undefined
       try {
         await c.connect()
-        const { rows: [r] } = await c.query<{ at: string }>('select pg_postmaster_start_time()::text as at')
-        if (r!.at !== before) return
+        now = (await c.query<State>(STATE)).rows[0]
       } catch { /* 還沒啟動完 */ } finally { await c.end().catch(() => {}) }
+      if (!now || now.at === before.at) continue
+      if (now.mark === before.mark) throw new UserError('這份備份無法啟動，已經換回原本的內容，資料不受影響。')
+      return
     }
     throw new UserError('資料庫還沒有重新啟動完成，請到平台看資料庫的紀錄。', 503)
   }
