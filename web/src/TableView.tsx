@@ -309,10 +309,13 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const queue = useRef({ saved: new Map<string, Row>(), last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
 
   // 改了一格只重算合計，不重新排列，資料才不會在編輯時跳走。
+  // 一筆一筆累加的，改一筆後面都會變，所以算出來的欄位也換成新的。
+  const live = table.fields.some((f) => f.formula?.running) ? table.fields.filter((f) => f.live).map((f) => f.name) : []
   const recount = () => {
-    if (group === undefined && !Object.keys(totals ?? {}).length) return
+    if (group === undefined && !Object.keys(totals ?? {}).length && !live.length) return
     api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE }).then((p) => setPage((now) => now && {
       ...now, totals: p.totals, groups: now.groups.map((g) => p.groups.find((x) => samePath(x.path, g.path)) ?? { ...g, count: 0, totals: {} }),
+      ...(live.length > 0 && { rows: now.rows.map((r) => { const f = r.id && p.rows.find((x) => x.id === r.id); return f ? { ...r, values: { ...r.values, ...Object.fromEntries(live.map((n) => [n, f.values[n] ?? null])) } } : r }) }),
     }), () => {})
   }
 
@@ -885,9 +888,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       if (limits.length) setModal({ type: 'lowest', by: action.by, price: action.price, limits })
       else pickLowest(action.by, action.price).catch(fail)
     } else if (action.type === 'gap') {
-      let name = '差異'
+      const run = action.formula.running
+      let name = run ? '還剩多少' : '差異'
       while (table.fields.some((f) => f.name === name)) name += ' 2'
-      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
+      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false, config.sorts.length || group ? undefined : { text: `照「${run.by}」排好`, run: async () => { change({ ...config, sorts: [{ field: run.by, desc: false }] }) } }); else say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
         await reload()
@@ -1112,7 +1116,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         <p className="tip">{typeof view.teams === 'number' ? `每個工作天${clockText(view.teams)}也會送到 Teams。` : '不想自己打開來看？'}
           {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{typeof view.teams === 'number' ? '修改或停止' : '自動送到 Teams'}</button>}</p>
       )}
-      {!question && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
+      {!question && !(counts && counts.key === `${queryKey} ${version}`) && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
         <section className="gains" aria-label="這張表還能幫你">
           <strong>這張表還能幫你</strong>
           {gains.slice(0, 3).map((g) => <button key={g.text} data-use="gain" title={g.why} onClick={() => gain(g.action)}>{g.text}</button>)}

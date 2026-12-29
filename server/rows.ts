@@ -1,6 +1,6 @@
 import pg from 'pg'
 import { CODE_NAME, csvLine } from '../shared/csv.ts'
-import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
+import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
 import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
@@ -90,7 +90,7 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
     return `(select c.${quote(value)} from ${cat.ref(detail)} c where c.${quote(link)} = ${row}.${quote(table.primaryKey!)} and c.${quote(by)} = ${pg.escapeLiteral(at)}::${cat.field(cat.table(detail), by).pgType})`
   }
   if (f.via) return linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => id, `E'\\n'`)
-  if (f.live) return `(${formulaSql(f.formula!, (name) => cat.field(table, name).kind, (name) => valueExpr(cat, table, cat.field(table, name), row))})`
+  if (f.live) return `(${liveFormula(cat, table, f.formula!, row)})`
   if (!f.lookup) return `${row}.${quote(f.name)}`
   const target = cat.table(cat.field(table, f.lookup.link).linkTable!)
   const field = cat.field(target, f.lookup.field)
@@ -98,6 +98,17 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
   const as = row === 'k' ? 'm' : 'k'
   const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, as) : `${as}.${quote(field.name)}`
   return `(select ${value} from ${cat.ref(target)} ${as} where ${as}.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
+}
+
+/** 讀取時才算的算式。累加時把這一筆以前的都加起來；同一天照編號，也就是登記的先後。 */
+export function liveFormula(cat: Catalog, table: Table, formula: Formula, row = 'r'): string {
+  const kindOf = (name: string) => cat.field(table, name).kind
+  const { running, ...each } = formula
+  if (!running) return formulaSql(formula, kindOf, (name) => valueExpr(cat, table, cat.field(table, name), row))
+  // 每多一層就換一個名稱，累加的結果還能再拿去累加。
+  const u = `${row}u`, value = (name: string, of: string) => valueExpr(cat, table, cat.field(table, name), of), pk = quote(table.primaryKey!)
+  const same = running.each ? ` and ${value(running.each, u)} is not distinct from ${value(running.each, row)}` : ''
+  return `(select ${running.start ? `(${running.start})::numeric + ` : ''}trim_scale(sum(${formulaSql(each, kindOf, (name) => value(name, u))})) from ${cat.ref(table)} ${u} where (${value(running.by, u)}, ${u}.${pk}) <= (${value(running.by, row)}, ${row}.${pk})${same})`
 }
 
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */

@@ -151,7 +151,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 含稅再算一次(p) {
     await p.click(p.page.locator('.sidebar').getByText('採購', { exact: true }))
     await p.click('＋ 新增欄位'); await p.type('含稅')
-    await p.page.getByLabel('類型').selectOption('自動計算（加減乘除、差幾天、總分、分等級）')
+    await p.page.getByLabel('類型').selectOption('自動計算（加減乘除、差幾天、總分、等級、還剩多少）')
     await p.page.getByLabel('從哪個欄位開始算').selectOption('小計')
     await p.page.getByLabel('第 1 步怎麼算').selectOption('*')
     await p.page.getByLabel('第 1 步用什麼算').selectOption('')
@@ -3407,7 +3407,7 @@ test('耗材庫存：從「耗材」新增欄位也能直接加總還沒連起�
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('耗材', { exact: true }).click()
     await page.getByRole('button', { name: '＋ 新增欄位' }).click()
-    await page.getByLabel('類型').selectOption('自動計算（加減乘除、差幾天、總分、分等級）')
+    await page.getByLabel('類型').selectOption('自動計算（加減乘除、差幾天、總分、等級、還剩多少）')
     await page.getByRole('button', { name: '要加總「進出紀錄」的內容，按這裡' }).click()
     await page.getByText('48 筆都對得到').waitFor()
     expect(await page.getByLabel('名稱', { exact: true }).inputValue()).toBe('剩下的數量')
@@ -5175,11 +5175,37 @@ test('供應商評鑑：照比重算總分，照分數分等級，去年叫 A、
     // 和單選一樣用挑的，也有顏色。
     await page.getByRole('button', { name: '看每個「今年等級」有幾筆' }).first().click()
     await page.getByRole('status', { name: '每個「今年等級」有幾筆' }).getByRole('button', { name: 'C 8' }).waitFor()
-    await page.locator('td .chip', { hasText: 'C' }).nth(9).waitFor()
+    await page.locator('tbody tr').nth(2).locator('.chip').nth(1).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-graded.png` })
     await page.getByRole('button', { name: '篩選' }).click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gfilter.png` })
     const { rows } = await world.pool.query<{ g: string; n: string }>(`select "今年等級" as g, count(*)::text as n from public."供應商評鑑" group by 1 order by 1`)
     expect(rows).toEqual([{ g: 'A', n: '8' }, { g: 'B', n: '8' }, { g: 'C', n: '8' }])
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('零用金：每一筆算出還剩多少，補登前面的一筆，後面都跟著變', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：零用金')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('零用金').click()
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('名稱').fill('餘額')
+    await dialog.getByText('→ 還有 9,140').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-run.png` })
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '每一筆算出還剩多少' }).click()
+    await page.getByText('一筆一筆往下算').waitFor()
+    await page.locator('tbody tr').nth(1).getByText('9,140').waitFor()
+    // 改第一筆，後面的不用重新整理就跟著變。
+    await page.locator('tbody tr').first().getByText('10,000').first().click()
+    await page.keyboard.type('10100')
+    await page.keyboard.press('Enter')
+    await page.locator('tbody tr').nth(1).getByText('9,240').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-left.png` })
   } finally { await page.context().close(); await world.close() }
 })

@@ -299,7 +299,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
             ))}
             {(!field || field.rollup) && sources.map((from, i) => <option key={i} value={`rollup:${i}`}>統計「{from.table}」（{sources.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」，` : ''}有幾筆、合計多少、最晚哪一天）</option>)}
             {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}
-            {(field?.formula || (!field && (formula || priced))) && <option value="formula">自動計算（加減乘除、差幾天、總分、分等級）</option>}
+            {(field?.formula || (!field && (formula || priced))) && <option value="formula">自動計算（加減乘除、差幾天、總分、等級、還剩多少）</option>}
           </select>
         </label>}
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (

@@ -2800,3 +2800,34 @@ test('更新前看過的內容被別人改了，就先不寫入；整筆都一�
   // 內容不同的重複還是要人決定。
   expect((await send('POST', url('tables', '物料', 'import'), { fields: ['名稱', '庫存'], rows: [['甲', '1'], ['甲', '2']], match: '名稱', check: true, timeZone: 'Asia/Taipei' })).body.error).toContain('「甲」：第 1、2 筆')
 })
+
+test('一筆一筆往下累加：同一天照登記的先後，可以分開算，也能篩選', async () => {
+  await ok('POST', url('tables'), { name: '收支', fields: [{ name: '摘要', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '收入', kind: 'number' }, { name: '支出', kind: 'number' }, { name: '卡片', kind: 'text' }] })
+  const put = (摘要: string, 日期: string | null, 收入: string | null, 支出: string | null, 卡片: string) => add('收支', { 摘要, 日期, 收入, 支出, 卡片 })
+  await put('撥補', '2026-01-02', '1000', null, '甲')
+  const b = await put('郵資', '2026-01-05', null, '30.5', '甲')
+  await put('茶水', '2026-01-05', null, '100', '乙')
+  await put('補登', '2026-01-01', '50', null, '乙')
+  await put('沒日期', null, null, '999', '甲')
+  const base = { first: '收入', steps: [{ op: '-', field: '支出' }], running: { by: '日期' } }
+  const save = (name: string, formula: object, was?: string) => ok('PUT', url('tables', '收支', 'formulas'), { name, was, formula })
+  const values = async (name: string) => (await query('收支')).rows.map((r) => r.values[name])
+  await save('餘額', base)
+  expect(await values('餘額')).toEqual(['1050', '1019.5', '919.5', '50', null])
+  expect((await ok('POST', url('tables', '收支', 'formulas', 'preview'), base)).map((x: { result: string }) => x.result)).toEqual(['50', '1050', '1019.5'])
+  // 改了前面的，後面跟著變；算出來的還能再拿去算。
+  await save('狀況', { first: '餘額', steps: [], bands: [{ from: '1000', label: '夠' }], below: '快沒了' })
+  await change('收支', { update: [{ id: b.id!, values: { 支出: '130.5' } }] })
+  expect(await values('餘額')).toEqual(['1050', '919.5', '819.5', '50', null])
+  expect(await values('狀況')).toEqual(['夠', '快沒了', '快沒了', '快沒了', null])
+  const low = await query('收支', { filters: [{ field: '餘額', op: 'lt', value: '900' }], sorts: [{ field: '餘額', desc: false }] })
+  expect(low.rows.map((r) => r.values['摘要'])).toEqual(['補登', '茶水'])
+  // 每張卡分開算，一開始就有 10；欄位改名後照樣算。
+  await save('餘額', { ...base, running: { by: '日期', each: '卡片', start: '10' } }, '餘額')
+  await ok('PATCH', url('tables', '收支', 'fields', '卡片'), { name: '哪張卡' })
+  await ok('PATCH', url('tables', '收支', 'fields', '日期'), { name: '哪天' })
+  expect(await values('餘額')).toEqual(['1010', '879.5', '-40', '60', null])
+  expect((await send('DELETE', url('tables', '收支', 'fields', '哪天'))).status).toBe(409)
+  for (const running of [{ by: '摘要' }, { by: '哪天', each: '沒有' }, { by: '哪天', start: '1); drop' }]) expect((await send('PUT', url('tables', '收支', 'formulas'), { name: 'x', formula: { ...base, running } })).status).toBe(400)
+  await ok('DELETE', url('tables', '收支'))
+})
