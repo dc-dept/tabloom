@@ -57,9 +57,9 @@ export function ShareGroup({ database, tables, shared, admin, onManage, onDone }
   useEffect(() => { list.run() }, [])
   const free = groups?.filter((g) => !shared.some((s) => s.name === g.name)) ?? [], group = free.find((g) => g.id === id)
   const share = useAction(async () => {
-    const { unshared } = await account.shareGroup(database, id, access, hidden)
+    const { unshared, restored } = await account.shareGroup(database, id, access, hidden)
     setId(''); setHidden([])
-    await onDone(`「${group!.name}」的 ${group!.size} 個人登入後就會看到。${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}`)
+    await onDone(`「${group!.name}」的 ${group!.size} 個人登入後就會看到。${restored?.length ? '以前分享過，沿用當時藏起來的內容，請在下面的清單確認。' : ''}${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}`)
   }, () => {})
   const manage = admin ? <button type="button" className="link" onClick={onManage}>管理群組</button> : null
   if (!groups) return list.error ? <p className="error" role="alert">{list.error}</p> : <p className="hint">正在讀取群組…</p>
@@ -71,7 +71,7 @@ export function ShareGroup({ database, tables, shared, admin, onManage, onDone }
           <option value="">請選擇</option>
           {free.map((g) => <option key={g.id} value={g.id}>{g.name}（{g.size} 人{g.claim !== null ? '，跟著公司帳號' : ''}）</option>)}
         </select>
-        <span className="hint">之後加入這個群組的人自動看得到，離開的人馬上看不到。{group?.claim != null ? '成員跟著公司帳號。' : '成員由系統管理員維護。'} {manage}</span>
+        <span className="hint">之後加入這個群組的人自動看得到，離開的人馬上看不到。同時在好幾個群組的人，照能做最多、限制最少的。{group?.claim != null ? '成員跟著公司帳號。' : '成員由系統管理員維護。'} {manage}</span>
       </label>
       <label>他們可以做什麼
         <select value={access} onChange={(e) => setAccess(e.target.value as 'view' | 'edit')}>
@@ -91,10 +91,11 @@ export function ShareGroup({ database, tables, shared, admin, onManage, onDone }
 export function GroupRow({ database, group: g, sees, broken, onLimit, onDone }: { database: string; group: GroupShare; /** 看得到什麼的說明。 */ sees: string; broken: boolean; onLimit: () => void; onDone: (message: string) => Promise<void> }) {
   const [open, setOpen] = useState(false)
   const act = useAction(async (run: () => Promise<string>) => onDone(await run()), () => {})
+  const others = [...new Set(g.elsewhere.map((p) => p.group))]
   const left = (roles: string[]) => (roles.length ? leftoverText(roles) : '')
   return (
     <li>
-      <span className="ellipsis" title={g.name}>群組「{g.name}」<small><button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{g.people.length} 人{g.removed.length ? `，另外 ${g.removed.length} 人移除過` : ''}</button></small></span>
+      <span className="ellipsis" title={g.name}>群組「{g.name}」<small><button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{g.people.length} 人{g.removed.length ? `，另外 ${g.removed.length} 人移除過` : ''}</button></small>{others.length > 0 && <small className="hint">另外 {g.elsewhere.length} 人也在{others.map((n) => `「${n}」`).join('')}，照那邊的設定</small>}</span>
       <button className={broken ? 'sees danger-text' : 'sees'} aria-label={`群組「${g.name}」看得到哪些資料`} onClick={onLimit}>{broken ? '限制已失效，重新設定' : `${sees}（更改）`}</button>
       <select aria-label={`群組「${g.name}」的權限`} value={g.access} disabled={act.busy} onChange={(e) => {
         const to = e.target.value as 'view' | 'edit'
@@ -106,7 +107,8 @@ export function GroupRow({ database, group: g, sees, broken, onLimit, onDone }: 
         <ul className="group-people">
           {g.people.map((p) => <li key={p.id}><span className="ellipsis">{p.email}</span><RemoveButton label={`不給 ${p.email} 用`} text="不給他用" action={async () => { await account.removeMember(database, p.id); await onDone(`${p.email} 看不到了，群組裡其他人不受影響。`) }} /></li>)}
           {g.removed.map((p) => <li key={p.id}><span className="ellipsis hint">{p.email}：以前移除過，所以看不到</span><RemoveButton label={`讓 ${p.email} 也能用`} text="讓他也能用" action={async () => onDone(left(await account.followGroup(database, p.id)))} /></li>)}
-          {!g.people.length && !g.removed.length && <li className="hint">群組裡還沒有人；有另外個別設定的人列在下面。</li>}
+          {g.elsewhere.map((p) => <li key={p.email}><span className="ellipsis hint">{p.email}：照「{p.group}」的設定</span></li>)}
+          {!g.people.length && !g.removed.length && !g.elsewhere.length && <li className="hint">群組裡還沒有人；有另外個別設定的人列在下面。</li>}
         </ul>
       )}
     </li>
@@ -191,14 +193,15 @@ function AskForm({ db, has, onOpen }: { db: string; has: boolean; /** 已經可�
 }
 
 /** 打開同事給的連結，但還不是成員：整個畫面只有申請。 */
-export function RequestPage({ db, email, onSignOut, onHome, onOpen }: { db: string; email: string; onSignOut: () => void; /** 自己有別的資料可以看時才有。 */ onHome: (() => void) | null; onOpen: () => void }) {
+export function RequestPage({ db, why, email, onSignOut, onHome, onOpen }: { db: string; /** 打開的是表單或某個畫面時，為什麼打不開。 */ why: string; email: string; onSignOut: () => void; /** 自己有別的資料可以看時才有。 */ onHome: (() => void) | null; onOpen: () => void }) {
   return (
     <main className="guest">
       <header><span className="brand"><Logo /> tabloom</span><span className="ellipsis hint" title={email}>{email}</span>
         {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}{!hosted && <button className="link" onClick={onSignOut}>登出</button>}</header>
       <div className="empty ask-access">
         <h1>你還不能看這份資料</h1>
-        <p>可以在這裡申請，由管理這份資料的同事決定。</p>
+        {why && <p className="notice warn" role="status">{why}</p>}
+        <p>{why ? '只是要填表單的話，請傳連結的同事開放給你；要看整份資料，' : ''}可以在這裡申請，由管理這份資料的同事決定。</p>
         <AskForm key={db} db={db} has={false} onOpen={onOpen} />
       </div>
     </main>

@@ -487,7 +487,7 @@ export interface Member {
   group: string | null
 }
 /** 分享給整個群組，裡面的人看到的都一樣。company 是跟著公司帳號的；removed 是在群組裡、但以前移除過的人。 */
-export interface GroupShare { id: string; name: string; company: boolean; access: 'view' | 'edit'; limits: MemberLimit[]; people: { id: string; email: string }[]; removed: { id: string; email: string }[] }
+export interface GroupShare { id: string; name: string; company: boolean; access: 'view' | 'edit'; limits: MemberLimit[]; people: { id: string; email: string }[]; removed: { id: string; email: string }[]; /** 也在別的群組，照那邊的設定。 */ elsewhere: { email: string; group: string }[] }
 /** 系統管理員維護的群組。claim 有值的，成員跟著公司帳號裡的這個部門或群組。used 是分享了幾個資料庫。 */
 export interface PeopleGroup { id: string; name: string; claim: string | null; size: number; used: number }
 /** company 是大家用公司帳號登入時帶來的部門或群組，還沒有設定時是空的。 */

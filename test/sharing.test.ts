@@ -285,3 +285,58 @@ test('分享失敗時什麼都不留下；同一個群組不能分享兩次', as
   expect(both.map((r) => r.status).toSorted()).toEqual([200, 409])
   expect(await roles()).toHaveLength(1)
 })
+
+test('離開群組的人再個別加回來時，沿用群組當時的限制，管理者也看得到', async () => {
+  const hidden = ['薪資'], id = await group('業務部', 'amy', 'ben'), share = await shareTo(id, 'view', hidden)
+  const again = (who: string) => ok('POST', url('members'), { email: `${who}@example.com`, access: 'view' })
+  // 管理者移除。
+  await ok('DELETE', url('members', ids.amy!))
+  expect((await again('amy')).restored).toEqual(hidden)
+  expect(await seen(amy)).toEqual(['客戶'])
+  // 自己離開，再申請。
+  await ok('DELETE', `/api/databases/${db}`, undefined, ben)
+  await ok('POST', url('requests'), { access: 'view', note: '' }, ben)
+  const [r] = await ok<AccessRequest[]>('GET', url('requests'))
+  expect((await ok('POST', url('requests', r!.id, 'approve'), { access: 'view' })).restored).toEqual(hidden)
+  expect(await seen(ben)).toEqual(['客戶'])
+  // 移出群組；名單還沒整理時也一樣。
+  await ok('POST', url('members', ids.amy!, 'follow'), {}); await ok('POST', url('members', ids.ben!, 'follow'), {})
+  await ok('DELETE', `/api/groups/${id}/people/${ids.amy}`)
+  await pool.query('delete from tabloom.group_members where user_id = $1', [ids.ben])
+  for (const who of ['amy', 'ben']) expect((await again(who)).restored).toEqual(hidden)
+  expect([await seen(amy), await seen(ben)]).toEqual([['客戶'], ['客戶']])
+  // 停止分享。
+  for (const who of ['amy', 'ben']) await ok('DELETE', url('members', ids[who]!))
+  await pool.query('delete from tabloom.blocked; delete from tabloom.past_limits'); await ok('POST', `/api/groups/${id}/people`, { emails: ['amy@example.com'] })
+  expect(await seen(amy)).toEqual(['客戶'])
+  await ok('DELETE', url('groups', share))
+  expect((await again('amy')).restored).toEqual(hidden)
+  expect(await seen(amy)).toEqual(['客戶'])
+})
+
+test('只看得到部分資料的群組：離開後加回來是同樣的條件；再分享給同一個群組也沿用', async () => {
+  const id = await group('業務部', 'amy'), share = await shareTo(id, 'view')
+  const limit = { match: 'all', filters: [{ field: '等級', op: 'is', value: '一般' }], columns: {} }
+  await ok('PUT', url('members', `group:${share}`, 'limits', '客戶'), limit)
+  expect(await names(amy)).toEqual(['甲'])
+  await ok('DELETE', url('members', ids.amy!))
+  await ok('POST', url('members'), { email: 'amy@example.com', access: 'view' })
+  expect(await names(amy)).toEqual(['甲'])
+  expect(await seen(amy)).toEqual(['客戶', '薪資'])
+  await ok('POST', url('members', ids.amy!, 'follow'), {})
+  await ok('DELETE', url('groups', share))
+  expect(await ok('POST', url('groups'), { group: id, access: 'view', hidden: ['薪資'] })).toMatchObject({ restored: ['客戶'] })
+  expect([await names(amy), await seen(amy)]).toEqual([['甲'], ['客戶']])
+})
+
+test('管理者看得到誰照另一個群組的設定；只能看的邀請到期後，不會因為群組變成可以改', async () => {
+  const a = await shareTo(await group('甲部', 'amy'), 'view'), b = await shareTo(await group('乙部', 'amy'), 'view')
+  await ok('PUT', url('members', `group:${a}`, 'limits', '薪資'), { match: 'all', filters: [], hidden: true })
+  const find = async (id: string) => (await members()).groups.find((g) => g.id === id)!
+  expect(await find(a)).toMatchObject({ people: [], elsewhere: [{ email: 'amy@example.com', group: '乙部' }] })
+  expect(await find(b)).toMatchObject({ elsewhere: [] })
+  await shareTo(await group('丙部', 'ben'), 'edit')
+  await ok('POST', url('members'), { email: 'ben@example.com', access: 'view', until: later(1) })
+  await pool.query(`update tabloom.members set until = now() - interval '1 second' where user_id = $1`, [ids.ben])
+  expect([await seen(ben), (await write(ben)).status]).toEqual([null, 404])
+})

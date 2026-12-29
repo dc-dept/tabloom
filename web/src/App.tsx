@@ -173,7 +173,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     dispatchEvent(new HashChangeEvent('hashchange'))
   }, [place, contents])
   // 開放給每個人填的表單：不是成員，或自己看不到那張表時，只打開那一份。
-  const [notForm, setNotForm] = useState('')
+  const [notForm, setNotForm] = useState<{ at: string; why: string } | null>(null)
   const [guest, setGuest] = useState<{ at: string; form: OpenForm } | null>(null)
   const here = JSON.stringify([place.db, place.view])
   const outside = !!place.view && !!databases && !(databases.find((d) => d.id === place.db)?.username != null)
@@ -181,7 +181,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const lent = !outside && !!place.view && contents?.db === place.db && contents.tables.some((t) => !t.can.insert && t.views.some((v) => v.id === place.view && v.config.anyone))
   useEffect(() => {
     if (!outside && !lent) return
-    account.openForm(place.db, place.view).then((form) => setGuest({ at: here, form }), (e: Error) => { if (stranger) setNotForm(here); else setError(e.message) })
+    account.openForm(place.db, place.view).then((form) => setGuest({ at: here, form }), (e: Error) => { if (stranger) setNotForm({ at: here, why: e.message }); else setError(e.message) })
   }, [outside, lent, here])
   const { waiting, used: aiUsed, advised } = useAiChanges(api)
   // AI 建了新表時，左邊的清單也要跟著出現。
@@ -252,7 +252,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
 
   const signOut = () => void account.logout().then((next) => { forgetRows(); return next ? location.assign(next) : onSignOut() }, (e: Error) => setError(e.message))
   if (guest?.at === here) return <GuestForm key={here} db={place.db} view={place.view} form={guest.form} email={me.email} onSignOut={signOut} onHome={databases?.length ? () => { setGuest(null); go(databases[0]!.id) } : null} />
-  if (stranger && (!place.view || notForm === here)) return <RequestPage key={place.db} db={place.db} email={me.email} onSignOut={signOut} onHome={databases!.length ? () => go(databases![0]!.id) : null} onOpen={() => void reloadDatabases()} />
+  if (stranger && (!place.view || notForm?.at === here)) return <RequestPage key={place.db} db={place.db} why={place.view ? notForm!.why : ''} email={me.email} onSignOut={signOut} onHome={databases!.length ? () => go(databases![0]!.id) : null} onOpen={() => void reloadDatabases()} />
   return (
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}>
       <div className="app" data-help={help}>

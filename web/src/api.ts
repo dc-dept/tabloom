@@ -122,7 +122,7 @@ export const account = {
   /** until 是 null 時不再有期限；沒有寫就照原本的。 */
   setAccess: (id: string, user: string, access: Access, until?: null) => request<Shared>('PATCH', path('databases', id, 'members', user), { access, ...(until === null && { until }) }),
   followGroup: (id: string, user: string) => request<{ leftover: string[] }>('POST', path('databases', id, 'members', user, 'follow'), {}).then((r) => r.leftover),
-  shareGroup: (id: string, group: string, access: 'view' | 'edit', hidden: string[]) => request<{ unshared: string[] }>('POST', path('databases', id, 'groups'), { group, access, hidden }),
+  shareGroup: (id: string, group: string, access: 'view' | 'edit', hidden: string[]) => request<Omit<Shared, 'token'>>('POST', path('databases', id, 'groups'), { group, access, hidden }),
   setGroupAccess: (id: string, share: string, access: 'view' | 'edit') => request<{ unshared: string[] }>('PATCH', path('databases', id, 'groups', share), { access }),
   unshareGroup: (id: string, share: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'groups', share)).then((r) => r.leftover),
   myRequest: (id: string) => request<MyRequest>('GET', path('databases', id, 'requests', 'mine')),
