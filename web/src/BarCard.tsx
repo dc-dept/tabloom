@@ -5,8 +5,8 @@ import { ValueInput } from './ValueInput.tsx'
 import { between, dayKey, dayName, onDay, parseDay, plusDays, rowDay } from './Calendar.tsx'
 
 /** 時間軸上按一條，或剛拖出一條：就在旁邊改最常改的幾項。row 是 null 時是新增。 */
-export function BarCard({ table, fields, by, end, row, preset, labels, at, part, onShift, onSave, onOpen, onClose }: {
-  table: Table; fields: Field[]; /** 開始日與完成日。 */ by: Field; end?: Field; row: Row | null; preset: Record<string, CellValue>; labels?: Record<string, string | null>; at: { x: number; y: number }; /** 記屬於哪個大項的欄位。 */ part?: { name: string; first: { id: string; label: string | null }[] }; /** 大項的日期照小項算，要改就整組延後或提前。 */ onShift?: () => void
+export function BarCard({ table, fields, by, end, row, preset, labels, at, part, more, onShift, onSave, onOpen, onClose }: {
+  table: Table; fields: Field[]; /** 開始日與完成日。 */ by: Field; end?: Field; row: Row | null; preset: Record<string, CellValue>; labels?: Record<string, string | null>; at: { x: number; y: number }; /** 記屬於哪個大項的欄位。 */ part?: { name: string; first: { id: string; label: string | null }[] }; /** 拖出了好幾天，但表裡沒有結束日：按一下就加上。 */ more?: { until: string; name?: string; add: () => Promise<void> }; /** 大項的日期照小項算，要改就整組延後或提前。 */ onShift?: () => void
   /** 沒有存成時回傳原因，或 false（原因已經在別處說了）。 */ onSave: (values: Record<string, CellValue>) => Promise<boolean | string>; /** 打開完整的一筆；新增時帶著已經填好的內容。 */ onOpen: (values: Record<string, CellValue>) => void; onClose: () => void
 }) {
   const [values, setValues] = useState<Record<string, CellValue>>(preset), [names, setNames] = useState<Record<string, string | null>>(labels ?? {})
@@ -74,11 +74,12 @@ export function BarCard({ table, fields, by, end, row, preset, labels, at, part,
           <ValueInput fresh={f.name === part?.name ? { name: '大項', first: part.first, not: row?.id ?? undefined } : undefined} onFinish={row && !missing ? () => box.current!.requestSubmit() : undefined} self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && !row} onChange={(v, l) => { if (f === follows) setOwn(true); change(f, v); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
       ))}
       {span && <p className="hint bar-span">{span}</p>}
+      {more && <p className="notice bar-more">{row ? `要做到 ${dayName(more.until)}嗎？這張表還沒有結束日。` : `你拖到 ${dayName(more.until)}，但這張表沒有結束日，只會記第一天。`}<button type="button" className={row ? 'primary' : undefined} disabled={busy} onClick={() => { setBusy(true); void more.add().finally(() => setBusy(false)) }}>{more.name ? `記到「${more.name}」` : '加上結束日，記到這天'}</button></p>}
       {moved !== 0 && row && <p className="hint">「{follows!.name}」跟著{moved > 0 ? '延後' : '提前'} {Math.abs(moved)} 天。<button type="button" className="link" onClick={() => { setOwn(true); setValues((now) => ({ ...now, [follows!.name]: preset[follows!.name] ?? null })) }}>「{follows!.name}」不要動</button></p>}
       {onShift && <p className="hint">日期跟著底下的小項。<button type="button" className="link" onClick={onShift}>整組延後或提前幾天</button></p>}
       {error && <p className="error" role="alert">{error}</p>}
       {asking ? <div className="actions" role="alert"><span>還沒儲存。</span><button type="button" onClick={onClose}>不要了</button><button type="button" onClick={() => setAsking(false)}>繼續填</button><button className="primary" disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>
-      : <div className="actions"><button type="button" className="link" onClick={() => onOpen(values)}>{row ? '看完整內容' : '填更多內容'}</button><button className="primary" disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>}
+      : <div className="actions"><button type="button" className="link" onClick={() => onOpen(values)}>{row ? '看完整內容' : '填更多內容'}</button><button className={row && more ? undefined : 'primary'} disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>}
     </form>
   )
 }

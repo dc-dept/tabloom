@@ -91,10 +91,10 @@ async function act(name: string, a: string[]): Promise<string> {
       if (await page.evaluate((day) => {
         const el = (window as { picker?: HTMLInputElement }).picker
         if (!el?.isConnected) return false
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, day); el.dispatchEvent(new Event('input', { bubbles: true }))
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!/* 手機的日期加時間選單一定帶著幾點。 */.set!.call(el, el.type === 'datetime-local' && !day.includes('T') ? `${day}T09:00` : day.slice(0, el.type === 'date' ? 10 : undefined)); el.dispatchEvent(new Event('input', { bubbles: true }))
         delete (window as { picker?: HTMLInputElement }).picker
         return true
-      }, (a[2] ?? '').split(/[/-]/).map((n) => n.padStart(2, '0')).join('-'))) break
+      }, `${(a[2] ?? '').split(/[/-]/).map((n) => n.padStart(2, '0')).join('-')}${a[3] ? `T${a[3].padStart(5, '0')}` : ''}`)) break
       await page.evaluate(([px, py]) => { document.querySelector('[data-ux]')?.removeAttribute('data-ux'); document.elementFromPoint(px as number, py as number)?.closest('select')?.setAttribute('data-ux', '') }, [x, y])
       await page.locator('select[data-ux]').selectOption({ label: a.slice(2).join(' ') }, { timeout: 2000 })
       break

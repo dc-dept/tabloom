@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { canChartTotal, canGroup, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Condition, type Every, type Field, type Filter, periodRange, type RollupOp, type Table, type Row } from '../../shared/types.ts'
+import { canChartTotal, canGroup, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Condition, type Every, type Field, type Filter, halvesOf, periodRange, type RollupOp, type Table, type Row } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
 import { useApi } from './api.ts'
@@ -15,7 +15,7 @@ import { ValueInput } from './ValueInput.tsx'
 import { usePhone } from './phone.ts'
 import { dayKey, parseDay, plusDays } from './Calendar.tsx'
 
-const SHAPES: [ChartShape, string][] = [['bar', '橫條'], ['column', '直條'], ['line', '折線'], ['pie', '圓餅'], ['table', '交叉表']]
+const SHAPES: [ChartShape, string][] = [['bar', '橫條'], ['column', '直條'], ['line', '折線'], ['pie', '圓餅'], ['table', '對照表']]
 const EVERY: [Every, string][] = [['day', '每天'], ['week', '每週'], ['month', '每月'], ['quarter', '每季'], ['year', '每年']]
 /** 一次先畫幾條；再多要捲很久才看得完。 */
 const FIRST = 20
@@ -133,7 +133,7 @@ export function betterName(name: string, chart: ChartConfig | undefined) {
 }
 
 /** 只畫哪段時間：直接在圖的設定裡挑，不必去「篩選」找。存在同一份篩選條件裡，兩邊看到的一樣。 */
-function Between({ day, condition: { match, filters }, onChange }: { day?: Field; condition: Condition; onChange: (filters: Filter[]) => void }) {
+export function Between({ day, condition: { match, filters }, onChange }: { day?: Field; condition: Condition; onChange: (filters: Filter[]) => void }) {
   const mine = filters.filter((f) => f.field === day?.name), rest = filters.filter((f) => f.field !== day?.name)
   const [open, setOpen] = useState(false)
   const during = mine.length === 1 && mine[0]!.op === 'during' ? String(mine[0]!.value) : ''
@@ -149,15 +149,17 @@ function Between({ day, condition: { match, filters }, onChange }: { day?: Field
     const to = dayKey(plusDays(parseDay(periodRange(last, today)!.to), -1)), month = Number(to.slice(5, 7))
     return to.startsWith(year) ? [{ text: `${year} 年 1 月到 ${month} 月底`, from: `${year}-01-01`, to }] : []
   }).filter((u, i, all) => all.findIndex((o) => o.to === u.to) === i)
+  // 下半年還沒到就不列，選了也是空的。
+  const halves = halvesOf(today).slice(0, today.slice(5, 7) > '06' ? 2 : 1)
   // 剛好是上面列的，就寫那一個，不必再列出兩個日期。
   const usual = open ? undefined : upTo.find((u) => at('gte')?.value === u.from && at('lte')?.value === u.to), custom = !usual && (range || open)
   return <>
     <label title={`依「${day.name}」；從和到可以只填一邊`}>畫哪段時間
       <select value={during || usual?.text || (custom ? 'own' : '')} onChange={(e) => { const v = e.target.value, ready = upTo.find((u) => u.text === v); setOpen(v === 'own'); if (v === 'own') { if (during) set([]); return } set(ready ? [{ field: day.name, op: 'gte', value: ready.from }, { field: day.name, op: 'lte', value: ready.to }] : v ? [{ field: day.name, op: 'during', value: v }] : []) }}>
         <option value="">全部</option>
-        {own && <optgroup label="固定的日期">{upTo.map((u) => <option key={u.text}>{u.text}</option>)}<option value="own">自己選日期</option></optgroup>}
+        {own && <optgroup label="固定的日期">{upTo.map((u) => <option key={u.text}>{u.text}</option>)}{halves.map((p) => <option key={p}>{p}</option>)}<option value="own">自己選日期</option></optgroup>}
         {!own && range && <option value="own">篩選裡設定的</option>}
-        <optgroup label="跟著今天走">{[...new Set(['今年', '去年', '這一季', '上一季', '這個月', '上個月', ...(during ? [during] : [])])].map((p) => <option key={p}>{p}</option>)}</optgroup>
+        <optgroup label="跟著今天走">{[...new Set(['今年', '去年', '這一季', '上一季', '這個月', '上個月', ...(during && !halves.includes(during) ? [during] : [])])].map((p) => <option key={p}>{p}</option>)}</optgroup>
       </select>
     </label>
     {custom && own && <span className="between" role="group" aria-label="自己選日期">
@@ -650,7 +652,10 @@ function Upright(props: PlotProps & { line: boolean }) {
   // 窄的時候（例如印在紙上）月份只在第一格和一月寫年份，才放得下每個月。
   const monthly = widest + 10 > band && slots.every((s) => /^\d{4}\/\d\d$/.test(s.name))
   const brief = (s: Slot, n: number) => (!monthly ? s.name : n === 0 || s.name.endsWith('/01') ? s.name : `${Number(s.name.slice(5))}月`)
-  const every = monthly && band >= 46 ? 1 : Math.max(1, Math.ceil(Math.min(widest + 10, 110) / band))
+  // 半頁寬的圖每格只夠寫「8月」，第一格的年份往左挪一點就放得下。
+  const tight = monthly && band < 46 && band >= 32 && !slots.some((s, n) => n > 0 && s.name.endsWith('/01'))
+  const first = tight && slots[1] ? Math.min(x(0), x(1) - (widthOf(brief(slots[1], 1)) + widthOf(slots[0]!.name)) / 2 - 6) : x(0)
+  const every = monthly && (band >= 46 || tight) ? 1 : Math.max(1, Math.ceil(Math.min(widest + 10, 110) / band))
   // 每一根上面的數字放得下才寫。
   // 放不下時至少寫出最高的那一根，那通常就是要找的答案。
   const top1 = slots.reduce((a, b) => ((b.total ?? 0) > (a.total ?? 0) ? b : a), slots[0]!)
@@ -679,7 +684,7 @@ function Upright(props: PlotProps & { line: boolean }) {
                   {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && (s.counts > 0 || s.total === 0) && pulling.pulled?.slot !== s.key && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
                   {side && !line && !pull && (s.pale || !!s.missing) && band > 40 && <text className="tick" x={x(n)} y={y(up) - 10} textAnchor="middle">{s.pale ? '沒填齊' : `${s.missing} 筆沒填`}</text>}
                   {pulling.pulled?.slot === s.key && <text className="pulled" x={x(n)} y={y(pulling.pulled.value) - 10} textAnchor="middle">{text(pulling.pulled.value)}</text>}
-                  {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
+                  {n % every === 0 && <text className="tick" x={Math.max(n ? x(n) : first, widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
                 </g>
               )
             })}
@@ -749,8 +754,25 @@ function Cross({ slots, series, text, onPick, picked, hasPick, part, by, split, 
   const bare = (s: string) => s.replace(/ 筆$/, '')
   const whole = bare(text(sum(slots.map((s) => s.total))))
   const total = (s: Slot) => <td key={`${s.key} total`} className="sum" data-picked={hasPick && picked === s.key && !part || undefined}><button onClick={(e) => { if (e.detail < 2) onPick(s) }}>{bare(text(s.total))}</button></td>
+  // 合計固定在右邊，剛好蓋滿後面的欄時，看起來像只有前面幾個；要說出還有幾個。
+  const box = useRef<HTMLDivElement>(null), [behind, setBehind] = useState(0)
+  useEffect(() => {
+    const el = box.current!
+    const count = () => {
+      const heads = [...el.querySelectorAll('thead th')].slice(1), last = heads.at(-1)
+      const stuck = !!last && getComputedStyle(last).position === 'sticky', edge = stuck ? last.getBoundingClientRect().left : el.getBoundingClientRect().right
+      setBehind(el.scrollWidth <= el.clientWidth + 1 ? 0 : heads.filter((h) => !(stuck && h === last) && h.getBoundingClientRect().right > edge + 8).length)
+    }
+    count()
+    el.addEventListener('scroll', count, { passive: true })
+    const size = new ResizeObserver(count)
+    size.observe(el); size.observe(el.firstElementChild!)
+    return () => { el.removeEventListener('scroll', count); size.disconnect() }
+  }, [slots.length, series.length, flip])
   return (
-    <div className="cross-box">
+    <>
+    {behind > 0 && <p className="hint more-right screen-only">右邊還有 {behind} 欄，手指往左滑就看得到 →</p>}
+    <div className="cross-box" ref={box}>
       <table className="cross">
         {flip && many ? (
           <>
@@ -771,6 +793,7 @@ function Cross({ slots, series, text, onPick, picked, hasPick, part, by, split, 
         )}
       </table>
     </div>
+    </>
   )
 }
 
