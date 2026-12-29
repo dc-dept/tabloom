@@ -2,7 +2,7 @@
 import { CODE_NAME, guessKind, normalizeCell, parseCsv } from './csv.ts'
 import { toGrid } from './book.ts'
 import { readText } from './plain.ts'
-import { FIELD, labelLike, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
+import { FIELD, labelLike, losses, settleDates, settleYears, tidy, tidyValues, UNNAMED, type Note, type TidyOptions } from './tidy.ts'
 import { readMark } from './values.ts'
 import { addYears, yearNote, isPast } from './years.ts'
 import { addZeros, unlike } from './identity.ts'
@@ -277,6 +277,13 @@ export function fillIn(rows: string[][], columns: { name: string; kind?: string;
     const zeros = kind === 'text' && old ? addZeros(rows.map((r) => r[i] ?? ''), old) : null
     if (zeros) notes.push({ text: `「${name}」有 ${zeros.count.toLocaleString()} 格少了前面的 0，已經照表裡的長度補上，例如「${zeros.example[0]}」補成「${zeros.example[1]}」。` })
     if (zeros) return zeros.cells
+    if (kind) notes.push(...losses(name, rows.map((r) => r[i] ?? ''), kind))
+    if (kind === 'date' || kind === 'datetime') {
+      // 直接貼在表格上的還沒整欄看過：13/04 看得出日在前面，04/03 也要跟著。已經讀過的不會再變。
+      const given = rows.map((r) => r[i] ?? ''), settled = settleDates(name, settleYears(name, given))
+      if (settled.note) notes.push(settled.note)
+      if (settled.cells.some((c, n) => c !== given[n])) return settled.cells
+    }
     const dated = kind === 'date' || kind === 'datetime' ? addYears(rows.map((r) => r[i] ?? ''), { others, past: isPast(name) }) : null
     if (dated) notes.push({ text: yearNote(name, dated) })
     return dated?.cells
