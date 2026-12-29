@@ -35,7 +35,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
       )}
       <ul>
         {page?.rows.map((row) => {
-          const title = rowTitle(table.labelField, row)
+          const title = rowTitle(table, row)
           const shown = details.filter((f) => row.values[f.name] !== false && display(f, row)).slice(0, query.config.hidden.length ? PICKED : SHOWN)
           return (
             <li key={row.id}>

@@ -39,10 +39,18 @@ export const viewLink = (db: string, view: string) => `${location.origin}${locat
 
 const lastKey = (db: string, table: string) => `tabloom:view:${JSON.stringify([db, table])}`
 /** 每張表記住上次看的檢視，從側欄回來時停在同一個地方。 */
-export const lastView = (db: string, table: string) => localStorage.getItem(lastKey(db, table)) ?? undefined
+const SEEN = 'tabloom:first-seen'
+const seen = (): string[] => { try { return JSON.parse(localStorage.getItem(SEEN) ?? '[]') as string[] } catch { return [] } }
+/** 管理者指定先看到的畫面，每個人看過一次以後，就停在自己上次看的地方。 */
+export const lastView = (db: string, table: { name: string; views: { id: string; config: { first?: boolean } }[] } | string) => {
+  const first = typeof table === 'string' ? undefined : table.views.find((v) => v.config.first)?.id
+  if (first && !seen().includes(first)) return first
+  return localStorage.getItem(lastKey(db, typeof table === 'string' ? table : table.name)) ?? undefined
+}
 export function rememberView(db: string, table: string, view: string | undefined) {
-  if (view) localStorage.setItem(lastKey(db, table), view)
-  else localStorage.removeItem(lastKey(db, table))
+  if (!view) return localStorage.removeItem(lastKey(db, table))
+  localStorage.setItem(lastKey(db, table), view)
+  if (!seen().includes(view)) localStorage.setItem(SEEN, JSON.stringify([...seen(), view].slice(-300)))
 }
 
 export function usePlace() {

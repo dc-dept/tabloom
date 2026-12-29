@@ -25,7 +25,7 @@ export function Kanban(props: LayoutProps) {
   const board = useRef<HTMLDivElement>(null), ghost = useRef<HTMLDivElement>(null)
   /** 手指現在停在哪一欄上面；undefined 是不在任何一欄。 */
   const [above, setAbove] = useState<string | null | undefined>(undefined)
-  const move = (row: Row, to: string | null) => onChange(row, { [by.name]: to }, `已把「${rowTitle(table.labelField, row)}」移到「${to ?? '未分類'}」`)
+  const move = (row: Row, to: string | null) => onChange(row, { [by.name]: to }, `已把「${rowTitle(table, row)}」移到「${to ?? '未分類'}」`)
   const drop = async (to: string | null) => {
     if (!dragged || dragged.from === to) return
     await move(dragged.row, to)
@@ -55,7 +55,7 @@ export function Kanban(props: LayoutProps) {
         <button key={o ?? ''} onClick={() => { const box = board.current!, to = box.querySelector<HTMLElement>(`[data-column="${CSS.escape(`:${o ?? ''}`)}"]`); if (to) box.scrollTo({ left: to.offsetLeft - box.offsetLeft - 10, top: 0, behavior: 'smooth' }) }}>{o ?? '未分類'} <span className="hint">{counts[o ?? '']?.toLocaleString()}</span></button>
       ) : null))}</nav>}
     <div className="kanban" ref={board} data-holding={phone && dragged ? '' : undefined}>
-      {phone && dragged && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table.labelField, dragged.row)}</strong><span className="hint">{above === undefined || above === dragged.from ? '拖到別欄再放開' : `放開就移到「${above ?? '未分類'}」`}</span></div>}
+      {phone && dragged && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, dragged.row)}</strong><span className="hint">{above === undefined || above === dragged.from ? '拖到別欄再放開' : `放開就移到「${above ?? '未分類'}」`}</span></div>}
       {[...by.options!, null].map((option) => (
         <Column key={option ?? ''} {...props} onCount={(n) => setCounts((was) => (was[option ?? ''] === n ? was : { ...was, [option ?? '']: n }))} option={option} dragging={dragged !== null && dragged.from !== option}
           onDrag={canMove ? (row) => setDragged(row && { row, from: option }) : null} onDrop={() => drop(option)} onMove={canMove && phone ? (row, to) => move(row, to) : null} onHold={canMove && phone ? (e, row) => hold(e, row, option) : null} above={phone && dragged !== null && above === option && dragged.from !== option} />
@@ -93,12 +93,12 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
           <li key={row.id} draggable={onDrag !== null && !onHold} onTouchStart={onHold ? (e) => { if (!(e.target as Element).closest('select')) onHold(e, row) } : undefined} onContextMenu={onHold ? (e) => e.preventDefault() : undefined}
             onDragStart={(e) => { e.dataTransfer.setData('text/plain', row.id!); e.dataTransfer.effectAllowed = 'move'; onDrag!(row) }} onDragEnd={() => onDrag!(null)}>
             <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
-              <strong>{rowTitle(table.labelField, row)}</strong>
+              <strong>{rowTitle(table, row)}</strong>
               {fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && (display(f, row) || unset(f))).slice(0, 4).map((f) => (
                 <span key={f.name} className="ellipsis"><span className="hint">{f.name}</span> {display(f, row) || <span className="hint">還沒填</span>}</span>
               ))}
             </button>
-            {onMove && <select className="move-to" aria-label={`把「${rowTitle(table.labelField, row)}」移到`} value="" onChange={(e) => { void onMove(row, e.target.value.slice(1) || null) }}>
+            {onMove && <select className="move-to" aria-label={`把「${rowTitle(table, row)}」移到`} value="" onChange={(e) => { void onMove(row, e.target.value.slice(1) || null) }}>
               <option value="" disabled>移到…</option>
               {[...by.options!, null].filter((o) => o !== option).map((o) => <option key={o ?? ''} value={`:${o ?? ''}`}>{o ?? '未分類'}</option>)}
             </select>}

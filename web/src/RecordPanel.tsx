@@ -88,7 +88,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   useEffect(() => {
     if (finished.current || !canEdit) return
     if (!typed.length) return dropDraft(db, table.name, row?.id ?? null)
-    const title = row ? rowTitle(table.labelField, row) : ''
+    const title = row ? rowTitle(table, row) : ''
     keepDraft({ db, table: table.name, row: row?.id ?? null, title, values: { ...preset, ...carried, ...Object.fromEntries(typed) }, labels, was: kept?.was ?? Object.fromEntries(typed.map(([n]) => [n, row?.values[n] ?? null])) })
   }, [keeping, row?.id])
   /** 上次填到一半之後，別人又改過的欄位。 */
@@ -147,13 +147,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const source = adding && tables.find((t) => t.name === adding.table)
   if (row?.id && source) {
     return (
-      <RecordPanel key={`${adding.table}/${adding.field}`} manager={manager} table={source} row={null} preset={{ [adding.field]: row.id }} presetLabels={{ [adding.field]: rowTitle(table.labelField, row) }}
+      <RecordPanel key={`${adding.table}/${adding.field}`} manager={manager} table={source} row={null} preset={{ [adding.field]: row.id }} presetLabels={{ [adding.field]: rowTitle(table, row) }}
         link={link} onDelete={() => {}} onRevert={() => {}} onClose={() => setAdding(null)}
         onSave={async (values) => {
           const created = await api.insert(source.name, values)
           recordFor(db, source.name, { remove: [created.id!] })
           setVersion(version + 1)
-          onRelated?.(`已新增「${rowTitle(source.labelField, created)}」到「${source.name}」`)
+          onRelated?.(`已新增「${rowTitle(source, created)}」到「${source.name}」`)
         }} />
     )
   }
@@ -161,7 +161,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   return (
     <aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
       <header>
-        <h2 className="ellipsis">{row ? rowTitle(table.labelField, row) : `新增到「${table.name}」`}</h2>
+        <h2 className="ellipsis">{row ? rowTitle(table, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
       </header>
       {reply !== undefined && <p className="notice" role="note">{reply}</p>}
@@ -237,13 +237,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           <div className="record-field" id={`related-${i}`} key={`${b.table}/${b.field}`}>
             <h3>{b.table === table.name ? `「${b.field}」選了它的` : `相關的「${b.table}」`}{b.table !== table.name && backlinks.some((x) => x !== b && x.table === b.table) && `，依「${b.field}」`}（{b.total}）
               {tables.some((t) => t.name === b.table && t.can.insert && t.fields.some((f) => f.name === b.field && !f.readonly)) && (
-                <button type="button" className="link" title={`替「${rowTitle(table.labelField, row!)}」新增一筆「${b.table}」`} onClick={() => setAdding(b)}>＋ 新增一筆</button>
+                <button type="button" className="link" title={`替「${rowTitle(table, row!)}」新增一筆「${b.table}」`} onClick={() => setAdding(b)}>＋ 新增一筆</button>
               )}</h3>
             {b.total === 0 ? <p className="hint">還沒有資料。</p> : (
               <ul className={b.sums ? 'backlinks sums' : 'backlinks'}>
                 {b.rows.map((r) => {
                   const cell = (name: string | undefined) => { const f = tables.find((t) => t.name === b.table)?.fields.find((x) => x.name === name); return f ? display(f, { id: r.id, values: r.values ?? {}, labels: {} }) : '' }
-                  return <li key={r.id}>{b.sums?.day && <span className="hint">{cell(b.sums.day)}</span>}<a href={linkTo(db, b.table, r.id)} {...jump}>{r.label || `#${r.id}`}</a>{b.sums && <span className="num">{cell(b.sums.amount) || '—'}</span>}</li>
+                  return <li key={r.id}>{b.sums?.day && <span className="hint">{cell(b.sums.day)}</span>}<a href={linkTo(db, b.table, r.id)} {...jump}>{b.about?.map(cell).filter(Boolean).join('、') || r.label || `#${r.id}`}</a>{b.sums && <span className="num">{cell(b.sums.amount) || '—'}</span>}</li>
                 })}
                 {b.total > b.rows.length && <li className="hint">還有 {(b.total - b.rows.length).toLocaleString()} 筆{!dirty && onShow && table.labelField && row!.values[table.labelField] && (
                   <button type="button" className="link" onClick={() => onShow(b.table, { match: 'all', filters: [{ field: b.field, op: 'is', value: String(row!.values[table.labelField!]) }] })}>看全部</button>)}</li>}
@@ -285,7 +285,7 @@ function Stock({ table, field, tables, id, change, round }: { table: Table; fiel
   if (!stock || !item || found?.item !== item) return null
   const now = Number(found.row.values[stock.left.name] ?? 0), unit = stock.unit ? ` ${display(stock.unit, found.row)}` : ''
   const text = (n: number) => `${Number(n.toFixed(6)).toLocaleString()}${unit}`
-  return <span className="hint" role="status">{rowTitle(stock.table.labelField, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
+  return <span className="hint" role="status">{rowTitle(stock.table, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
 }
 
 /** 照片欄貼上網址就先看到圖，不必存了才知道對不對。 */

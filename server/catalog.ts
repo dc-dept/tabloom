@@ -1,5 +1,5 @@
 import { CODE_NAME } from '../shared/csv.ts'
-import { canLookUp, formulaKind, markFilters, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
+import { canLookUp, formulaKind, markFilters, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View, canSingleOut } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { seenOnly, type Meta, type SavedKind } from './meta.ts'
@@ -267,10 +267,10 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   const borrowed = (which: 'lookup' | 'rollup') => [...tables.values()].filter((t) => !parts.has(t.name)).flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
     if (extra.kind !== which || table.fields.some((f) => f.name === name)) return []
     if (extra.kind === 'rollup') {
-      const { total, during, ...via } = extra.options
+      const { total, during, only, ...via } = extra.options
       const source = tables.get(via.table)
       const from = source?.fields.find((f) => f.name === total?.field)
-      if (!table.primaryKey || source?.fields.find((f) => f.name === via.link)?.linkTable !== table.name || (total && !(from && rollupOps(from).includes(total.op))) || (during && !source.fields.some((f) => f.name === during.field && ['date', 'datetime'].includes(f.kind)))) return []
+      if (!table.primaryKey || source?.fields.find((f) => f.name === via.link)?.linkTable !== table.name || (total && !(from && rollupOps(from).includes(total.op))) || (during && !source.fields.some((f) => f.name === during.field && ['date', 'datetime'].includes(f.kind))) || (only && !source.fields.some((f) => f.name === only.field && canSingleOut(f)))) return []
       const date = from && from.kind !== 'number'
       return [{ table, field: { name, kind: date ? from.kind : 'number', pgType: date ? from.pgType : 'numeric', primaryKey: false, readonly: true, required: false, rollup: extra.options, ...(from?.look && { look: from.look }) } satisfies Field }]
     }
