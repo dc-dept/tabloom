@@ -4,7 +4,7 @@ import { account } from './api.ts'
 import { emailsIn, InviteLinks, leftoverText, linkOf, names, RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { hosted } from './hosted.ts'
-import { Dialog, Logo } from './ui.tsx'
+import { BrandMark, Dialog } from './ui.tsx'
 
 /** 群組在選人的地方和同事用同一個樣子。 */
 export const asMember = (g: GroupShare): Member =>
@@ -196,7 +196,7 @@ function AskForm({ db, has, onOpen }: { db: string; has: boolean; /** 已經可�
 export function RequestPage({ db, why, email, onSignOut, onHome, onOpen }: { db: string; /** 打開的是表單或某個畫面時，為什麼打不開。 */ why: string; email: string; onSignOut: () => void; /** 自己有別的資料可以看時才有。 */ onHome: (() => void) | null; onOpen: () => void }) {
   return (
     <main className="guest">
-      <header><span className="brand"><Logo /> tabloom</span><span className="ellipsis hint" title={email}>{email}</span>
+      <header><span className="brand"><BrandMark /></span><span className="ellipsis hint" title={email}>{email}</span>
         {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}{!hosted && <button className="link" onClick={onSignOut}>登出</button>}</header>
       <div className="empty ask-access">
         <h1>你還不能看這份資料</h1>

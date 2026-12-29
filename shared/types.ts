@@ -3,6 +3,8 @@ import type { DbState } from './registry.ts'
 
 import type { AcrossConfig } from './across.ts'
 
+import type { Display } from './theme.ts'
+
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
   /** 一張圖：上傳的代號或網址，見 pictures.ts。 */
@@ -417,6 +419,14 @@ export interface Ask { id: string; field: string; message: string; by: string | 
 export interface AskedOf { table: string; rows: Row[]; sent: string[] }
 /** 看的人說某一筆有錯。label 是 null 表示那一筆已經刪除；keep 表示由我處理。 */
 export interface Report { id: string; table: string; row: string; label: string | null; note: string; by: string | null; at: string; done: string | null; mine: boolean; keep: boolean }
+/** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
+export interface CommentTo { user: string; mention: boolean; fields: string[] }
+/** 一筆資料上的留言。mentions 是提到的同事的 email。 */
+export interface RowComment { id: string; by: string | null; at: string; text: string; mine: boolean; mentions: string[]; /** 提到我，還沒看過。 */ unseen?: boolean }
+/** 留言時可以提到的同事；missing 是我看得到、他看不到的欄位。 */
+export interface Commenter { id: string; email: string; missing: string[] }
+/** 有人在留言裡提到我，還沒看過。 */
+export interface Mention { id: string; table: string; row: string; label: string; by: string | null; at: string }
 /** 哪些修改要負責人同意。only 是 null 表示每個人改都要，否則只有這些人；people 是管理者與建立這張表的人以外，可以同意的人。 */
 export interface GateConfig { fields: 'all' | string[]; add: boolean; del: boolean; only: string[] | null; people: string[] }
 /** 對目前這個人來說：holds 表示他改的要先經過同意，approve 表示他可以同意別人改的。who 是可以同意的人。 */
@@ -511,12 +521,14 @@ export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolea
 
 export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews> }
 /** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
-export interface LastViews { view: string | null; seen: string[] }
+export interface LastViews { view: string | null; seen: string[]; /** 上次打開的時間。 */ at: string }
+/** 常問的問題，和它問的是哪張表。 */
+export interface SavedQuestion { table: string; text: string }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
-export interface Me { id: string; email: string; admin: boolean; /** 這個應用程式在平台上的負責人。 */ owner?: true }
-export interface User extends Omit<Me, 'owner'> { active: boolean }
+export interface Me { id: string; email: string; admin: boolean; display: Display; /** 這個應用程式在平台上的負責人。 */ owner?: true }
+export interface User extends Omit<Me, 'owner' | 'display'> { active: boolean }
 
 export interface Database {
   id: string
@@ -661,6 +673,10 @@ export type GroupPath = (string | null)[]
 export interface Group { path: GroupPath; label: string | null; open: boolean; count: number; totals: Totals }
 /** 內容或結構改過時，對應的記號就會不同；記號本身沒有意思。 */
 export interface Freshness { data: string; shape: string }
+/** 自己在哪裡：哪個分頁、哪張表、哪一格。沒有 table 就是離開了。 */
+export interface Here { tab: string; table?: string; row?: string; field?: string; editing?: boolean }
+/** 也在看這張表的同事。row 與 field 只有自己也看得到那一格時才有。 */
+export interface Other { who: string; row?: string; field?: string; editing?: boolean }
 
 /**
  * total、totals 與每一組的數字包含所有頁，不只這一頁；groups 只有這一頁看得到的組。

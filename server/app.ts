@@ -7,7 +7,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { DeliveryPlan, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, AutomationConfig } from '../shared/types.ts'
+import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -35,6 +35,7 @@ import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { assignNumbers } from './serial.ts'
 import { Fresh } from './fresh.ts'
+import { Presence } from './presence.ts'
 import { mergeChange, type MergeRequest } from './merge.ts'
 import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { readMasks } from './masks.ts'
@@ -54,12 +55,15 @@ import { ensureSettings } from './settings.ts'
 import { AGREED, canGate, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Pictures } from './pictures.ts'
+import { Comments, narrowedIn } from './comments.ts'
 import { Reports } from './reports.ts'
 import { Requests } from './requests.ts'
 import { Groups } from './groups.ts'
 import { Proposals, rehearse, type Asked } from './proposals.ts'
 import { actFor, readGates, syncGates, TEAM } from './gates.ts'
 import { Prefs } from './prefs.ts'
+import { readBrand, saveBrand, saveDisplay } from './brand.ts'
+import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
 import { buildTemplate, findSamples, findTemplate } from './templates.ts'
 import { mainTable } from '../shared/templates.ts'
 import { Trash, tableOid } from './trash.ts'
@@ -154,6 +158,8 @@ interface RowParams extends TableParams { id: string }
 
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
+/** 做完以後，有人看得到的表格、欄位或資料列可能不一樣的 API。 */
+const SIGHT = /\/(members|credentials|owner|groups|requests)\b|\/(tables|fields|formulas|lookups|rollups|connect|disconnect|reconnect|split|undo|spread|unspread|cells|import)$|\/(tables\/:table|fields\/:field)$|^\/api\/databases\/:db$/
 /** 違反規則的錯誤，可以再查出是哪一條、和哪一筆衝突。 */
 const CONFLICTS = ['23505', '23P01', '22000']
 /** 下載時對方多久沒有繼續收就中斷。 */
@@ -236,10 +242,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
   const fresh = new Fresh()
+  const presence = new Presence()
   const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
   const pictures = new Pictures(pool)
   const reports = new Reports(pool)
+  const comments = new Comments(pool, secret)
   const requests = new Requests(pool)
   const groups = new Groups(pool)
   const proposals = new Proposals(pool, secret)
@@ -261,7 +269,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
   await purgeAll()
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
   const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
@@ -295,6 +303,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.addHook('onSend', async (req, reply) => {
     const { db, table } = (req.params ?? {}) as Partial<TableParams>
     if (db && table && reply.statusCode === 200 && (/\/(rows|changes|paste|import|merge|fields|formulas|cells|links|connect|disconnect|notes|rules|split|undo|spread|unspread)$/.test(req.routeOptions.url ?? '') || /^(PATCH|DELETE)$/.test(req.method))) { fresh.touch(db); registrar.opened(db, null, req.routeOptions.url ?? '', true) }
+    // 誰看得到什麼可能變了，同事在哪一格也要跟著重新判斷。
+    if (db && req.method !== 'GET' && reply.statusCode === 200 && SIGHT.test(req.routeOptions.url ?? '')) fresh.forget(db)
+    // 群組換了人，用到這個群組的每個資料庫都算。
+    if (!db && req.method !== 'GET' && req.routeOptions.url?.startsWith('/api/groups')) fresh.forget()
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>
@@ -347,7 +359,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   const adminOnly = async (req: FastifyRequest) => { if (!req.me!.admin) throw new UserError('只有管理員可以執行這個動作。', 403) }
 
-  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null }))
+  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, brand: await readBrand(pool) }))
+
+  app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] } }, ['mode', 'size', 'density', 'theme']) } },
+    async (req) => { await saveDisplay(pool, req.me!.id, req.body); return {} })
+
+  app.put<{ Body: Brand }>('/api/brand', { preHandler: adminOnly, schema: { body: object({ name: { type: 'string', maxLength: BRAND_NAME }, color: { anyOf: [{ type: 'string', pattern: '^#[0-9a-f]{6}$' }, { type: 'null' }] }, logo: { anyOf: [{ type: 'string', maxLength: LOGO_LENGTH, pattern: LOGO_PATTERN }, { type: 'null' }] } }, ['name', 'color', 'logo']) } },
+    async (req) => { await saveBrand(pool, req.body); return {} })
 
   app.post<{ Body: { email: string; password: string } }>('/api/login',
     { config: open, schema: { body: object({ email: name, password: secretText }, ['email', 'password']) } },
@@ -1251,7 +1269,21 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.get<Params & { Querystring: { table: string | string[] } }>('/api/databases/:db/fresh', { schema: { querystring: object({ table: { anyOf: [name, list(name, 60)] } }, ['table']) } }, async (req) => {
     const { db } = req.params
     await databases.connect(db, req.me!.id)
-    return fresh.read(db, req.me!.id, [req.query.table].flat(), async () => (await load(req)).cat, () => databases.manager(db))
+    return fresh.read(db, req.me!.id, [req.query.table].flat(), () => load(req), () => databases.manager(db))
+  })
+  // 同時說自己在哪一格，也問同事在哪裡。不用一直連著的連線，前面有哪一種代理伺服器都能用。
+  const cellId = { type: 'string', minLength: 1, maxLength: 200 }
+  app.post<Params & { Body: { tables: string[]; here: Here } }>('/api/databases/:db/fresh', { schema: { body: object({
+    tables: list(name, 60), here: object({ tab: { type: 'string', pattern: '^[A-Za-z0-9-]{1,40}$' }, table: name, row: cellId, field: name, editing: { type: 'boolean' } }, ['tab']),
+  }, ['tables', 'here']) } }, async (req) => {
+    const { db } = req.params, { id, email } = req.me!, { tables, here } = req.body
+    const mine = await databases.connect(db, id)
+    presence.say(db, id, email, here)
+    const [marks, others] = await Promise.all([
+      fresh.read(db, id, tables, () => load(req), () => databases.manager(db)),
+      here.table === undefined ? [] : fresh.sights(db, id, [here.table], () => load(req)).then((all) => presence.others(db, id, here.table!, all.get(here.table!), async () => mine)),
+    ])
+    return { ...marks, others }
   })
 
   app.get<Params>('/api/databases/:db/splits', async (req) => {
@@ -2010,6 +2042,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return ask(target, cat, req.body, viewer(req, req.body.clock), ai)
     })
 
+  // 常問的問題，只有本人看得到。
+  app.get<Params>('/api/databases/:db/questions', async (req) => {
+    const { target, cat } = await load(req)
+    return prefs.questions(target, cat, owner(req))
+  })
+  app.put<Params & { Body: SavedQuestion & { on: boolean } }>('/api/databases/:db/questions', { schema: { body: object({ table: name, text: { type: 'string', minLength: 1, maxLength: 500 }, on: { type: 'boolean' } }, ['table', 'text', 'on']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.keepQuestion(await tableOid(target, cat, cat.table(req.body.table)), owner(req), req.body.text, req.body.on)
+    return {}
+  })
+
   app.post<Params & { Body: Clock }>('/api/databases/:db/reminders', { schema: { body: clock } }, async (req) => {
     const { target, cat } = await load(req)
     return rows.countReminders(target, cat, viewer(req, req.body))
@@ -2366,6 +2409,59 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: object({ ...answered, note: { type: 'string', maxLength: 1000 } }, ['row', 'note']) } },
     async (req) => { const { target, cat } = await load(req); await reports.add(target, cat, owner(req), req.params.table, req.body.row, req.body.note.trim()); return {} })
   app.post<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/reports/:id/done', async (req) => { const { cat } = await load(req); await reports.settle(cat, owner(req), req.params.id); return {} })
+
+  // ---- 在一筆資料上留言、提到同事 ----
+
+  /** 用某個人自己的帳號看。 */
+  const seatOf = (db: string) => async (user: string) => {
+    const { pool: target, schema, access } = await databases.connect(db, user)
+    const cat = await Catalog.load(target, schema, metaOf(pool, db, user))
+    return { db: target, cat, ...(access === null && { narrowed: await narrowedIn(target, cat) }) }
+  }
+  /** 停用之後只能看，留言也不能再加、再刪。 */
+  const canTalk = async (req: DbRequest) => {
+    if ((await databases.connect((req.params as DatabaseParams).db, req.me!.id)).frozen) throw new UserError('這個資料庫已經停用，現在只能看，不能留言。', 409)
+  }
+  /** all 是管理者看到的，用來比對他少看到哪些；他就是管理者時是同一個。 */
+  const seats = async (req: DbRequest) => {
+    const { db } = req.params as DatabaseParams
+    const mine = await seatOf(db)(req.me!.id)
+    const all = async () => {
+      const m = await databases.manager(db)
+      return m.user === req.me!.id ? mine : { db: m.pool, cat: await Catalog.load(m.pool, m.schema, metaOf(pool, db, m.user)) }
+    }
+    return { mine, all, open: seatOf(db) }
+  }
+  app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/comments', async (req) => {
+    const { mine, all } = await seats(req)
+    return comments.list(mine, await all(), owner(req), req.params.table, req.params.id)
+  })
+  app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/readers', async (req) => {
+    const { mine, all, open } = await seats(req)
+    return comments.people(mine, await all(), open, owner(req), req.params.table, req.params.id)
+  })
+  app.post<{ Params: RowParams; Body: { text: string; to?: CommentTo[] } }>('/api/databases/:db/tables/:table/rows/:id/comments',
+    { schema: { body: object({ text: { type: 'string', maxLength: 2000 }, to: list(object({ user: id, mention: { type: 'boolean' }, fields: list(name, 2000) }, ['user', 'mention', 'fields']), 50) }, ['text']) } },
+    async (req) => {
+      await canTalk(req)
+      const { mine, all, open } = await seats(req)
+      return comments.add(mine, await all(), open, owner(req), req.params.table, req.params.id, req.body.text.trim(), req.body.to ?? [])
+    })
+  app.delete<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/comments/:id', async (req) => {
+    await canTalk(req)
+    const { mine, all } = await seats(req)
+    const whole = await all()
+    await comments.remove({ ...owner(req), every: whole === mine }, req.params.id)
+    return {}
+  })
+  app.get<{ Params: DatabaseParams }>('/api/databases/:db/mentions', async (req) => {
+    await databases.connect(req.params.db, req.me!.id)
+    if (!await comments.anyMention(owner(req))) return []
+    const { mine, all } = await seats(req)
+    return comments.mentions(mine, all, owner(req))
+  })
+  app.post<{ Params: DatabaseParams; Body: { ids: string[] } }>('/api/databases/:db/mentions/seen', { schema: { body: object({ ids: list(id, 500) }, ['ids']) } },
+    async (req) => { await load(req); await comments.seen(owner(req), req.body.ids); return {} })
 
   /** 看不到那張表的人也不能動它的檢視。 */
   const viewMeta = async (req: { params: unknown; me: Me | null }) => {

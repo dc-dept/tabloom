@@ -1,3 +1,4 @@
+import { brandName, useLook } from './theme.ts'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
 import { linkOf, optionHue, personName } from './format.ts'
@@ -99,7 +100,13 @@ export function OpenLink({ field, value }: { field: Field; value: CellValue | un
 /** 中文輸入法選字時按的 Enter 不算送出。 */
 export const isComposing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229
 
-export const Logo = () => (
+/** 公司的標誌與名稱；沒有設定時是 tabloom 的。 */
+export function BrandMark() {
+  const { brand } = useLook()
+  return <>{brand.logo ? <img src={brand.logo} alt="" /> : <Logo />}<span className="ellipsis">{brandName(brand)}</span></>
+}
+
+const Logo = () => (
   <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden fill="none" strokeWidth="3.5">
     <path className="warp" d="M7 2v8m0 8v4M17 2v4m0 8v8" /><path className="weft" d="M2 7h2m6 0h12M2 17h12m6 0h2" />
   </svg>

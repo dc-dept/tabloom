@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import type { Browser, FileChooser, Page } from 'playwright-core'
 import { fingerDrag, Person, typeText } from './person.ts'
 import { BIG } from './big.ts'
+import { GUIDES } from './guides.ts'
 import { EDITING } from './editing.ts'
 import { LIFE } from './life.ts'
 import { HARDER } from './harder.ts'
@@ -23,7 +24,7 @@ import { SCENARIOS } from './scenarios.ts'
 import { TASKS as SHORT, type Task } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
-const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...LIFE]
+const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...GUIDES, ...LIFE]
 
 const PORT = Number(process.env.UX_TRY_PORT ?? 4555)
 const [command = '', ...args] = process.argv.slice(2)
@@ -79,7 +80,7 @@ async function start(id: string, device?: string) {
   await old?.world.close()
   const world = await newWorld({ big: task.big, ...(task.company && { oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } }) })
   await task.before?.(world.call, world.pool, world.colleague)
-  const page = await world.open(browser, task)
+  const page = await world.open(browser, { ...task, home: true })
   now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now(), waits: [], typed: 0 }
   busy.clear()
   page.on('request', (r) => { if (['fetch', 'xhr'].includes(r.resourceType())) busy.add(r) })

@@ -6,7 +6,7 @@ import { account, useApi } from './api.ts'
 import { display } from './format.ts'
 import { deciders, RuleEditor, ruleText, unfinishedRule } from './FormRules.tsx'
 import { useAction } from './dialogs.tsx'
-import { Dialog, Logo } from './ui.tsx'
+import { BrandMark, Dialog } from './ui.tsx'
 import { asMember } from './Sharing.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -32,7 +32,7 @@ export function GuestForm({ db, view, form, email, onSignOut, onHome }: { db: st
   const [kept] = useState(() => keptAnswers(view, email))
   return (
     <main className="guest">
-      <header><span className="brand"><Logo /> tabloom</span><span className="ellipsis hint" title={email}>{email}</span>
+      <header><span className="brand"><BrandMark /></span><span className="ellipsis hint" title={email}>{email}</span>
         {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}{!hosted && <button className="link" onClick={onSignOut}>登出</button>}</header>
       <FormView guest kept={kept} view={{ id: view, kind: 'form', name: form.name, config: { ...emptyConfig(), form: { intro: form.intro, fields: names, required: form.questions.filter((q) => q.required).map((q) => q.name), ...(form.when && { when: form.when }), ...(form.must && { must: form.must }) } } }}
         table={{ name: '', primaryKey: null, labelField: null, fields, views: [], rules: [], layout: {}, marks: [], can: { insert: true } } as unknown as Table}
@@ -199,7 +199,7 @@ export function FormDialog({ table, view, owner, onClose, onSaved }: {
   return (
     <Dialog use={view ? undefined : 'view'} title={view ? '修改表單' : '新增表單'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); setTried(true); if (!wrong) run() }}>
-        {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。建好後按「請同事填寫」，就能決定誰可以填。</p>}
+        {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。建好後按「請同事填寫」，{owner ? '就能決定誰可以填' : '把連結傳給可以修改這張表的同事'}。</p>}
         <label>表單名稱<input autoFocus onFocus={(e) => { if (!view) e.currentTarget.select() }} value={name} onChange={(e) => setName(e.target.value)} /></label>
         {view?.config.anyone && <p className="hint">這份表單開放給每個同事填。{owner ? '這裡新加的題目，他們馬上就看得到。' : '新加的題目，要管理者再同意才會給他們看。'}</p>}
         <label>給填寫的人看的說明（可以不填）

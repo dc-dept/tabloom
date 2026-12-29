@@ -98,6 +98,8 @@ async function onPaper(page: Page) {
 export async function walk(world: World, browser: Browser, phone: boolean, each: (name: string, found: string[], page: Page) => Promise<void>) {
   // 上次停在哪個畫面跟著帳號；兩種寬度都從頭走，不接著前一次的。
   await world.pool.query('delete from tabloom.prefs')
+  // 例如 LOOKS_DISPLAY='{"size":130,"density":"roomy"}'，看別的顯示方式會不會擠壞。
+  if (process.env.LOOKS_DISPLAY) await world.pool.query('update tabloom.users set display = $1', [process.env.LOOKS_DISPLAY])
   const page = await world.open(browser, { phone })
   page.setDefaultTimeout(5000)
   // 一般筆電的高度；太高的對話框在這裡才看得出來。
@@ -119,6 +121,10 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
   }
   const close = async () => { await page.keyboard.press('Escape'); await page.locator('dialog[open]').waitFor({ state: 'detached' }).catch(() => {}) }
 
+  if (phone) await page.getByRole('button', { name: '關閉清單' }).click()
+  await page.goto(`${world.origin}/#`)
+  await page.locator('.home').waitFor()
+  await look('首頁')
   await side('專案')
   await page.locator('main').getByText('展場佈置 1').first().waitFor()
   await look('表格')

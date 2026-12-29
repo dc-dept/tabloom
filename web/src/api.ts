@@ -1,10 +1,8 @@
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
-import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups,
-  OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
-  Numbering, PastQuery, PastTable, Report, Table,
-} from '../../shared/types.ts'
+import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
 
+import type { Brand, Display } from '../../shared/theme.ts'
 import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
 import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
@@ -41,12 +39,13 @@ const changed = <T>(done: Promise<T>) => {
 /** 結構改回去之後，每張表都要重新讀取。 */
 const followed = <T>(done: Promise<T>) => changed(done).then((r) => { dispatchEvent(new Event(FOLLOWED)); return r })
 
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, /** 關掉分頁時也要送到。 */ keepalive = false): Promise<T> {
   let res: Response
   try {
     res = await fetch('api' + path, {
       method,
       signal,
+      keepalive,
       // 錯誤訊息裡的時間要用使用者的時區。
       headers: { 'x-time-zone': Intl.DateTimeFormat().resolvedOptions().timeZone, ...sessionHeader(), ...(body !== undefined && { 'content-type': body instanceof Blob ? 'application/gzip' : 'application/json' }) },
       ...(body !== undefined && { body: body instanceof Blob ? body : JSON.stringify(body) }),
@@ -93,7 +92,9 @@ export interface NewDatabase {
 
 /** 帳號與資料庫連線。 */
 export const account = {
-  me: () => request<{ me: Me | null; companySignIn: boolean }>('GET', '/me'),
+  me: () => request<{ me: Me | null; companySignIn: boolean; brand: Brand }>('GET', '/me'),
+  saveDisplay: (display: Display) => request('PUT', '/me/display', display),
+  saveBrand: (brand: Brand) => request('PUT', '/brand', brand),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
   /** 整個資料庫的備份；只有平台的負責人能用。 */
   backup: () => request<Blob>('GET', '/backup'),
@@ -242,6 +243,9 @@ export const databaseApi = (db: string) => {
     place: (places: DiagramPlaces) => request<object>('PUT', at('diagram'), places),
     advice: (table: string) => request<Advice[]>('GET', at('tables', table, 'advice')),
     fresh: (tables: string[]) => request<Freshness>('GET', at('fresh') + `?${tables.map((t) => `table=${encodeURIComponent(t)}`).join('&')}`),
+    /** 看有沒有改過，順便說自己在哪一格、問同事在哪一格。 */
+    together: (tables: string[], here: Here) => request<Freshness & { others: Other[] }>('POST', at('fresh'), { tables, here }),
+    leave: (tab: string) => request<unknown>('POST', at('fresh'), { tables: [], here: { tab } }, undefined, true),
     splits: () => request<SplitSuggestion[]>('GET', at('splits')),
     previewSplit: (table: string, split: Split, signal?: AbortSignal) => request<SplitPreview>('POST', at('tables', table, 'split', 'preview'), split, signal),
     split: (table: string, split: Split & { name: string; acceptLoss: number }) => request<{ name: string; back?: SplitBack }>('POST', at('tables', table, 'split'), split),
@@ -298,6 +302,8 @@ export const databaseApi = (db: string) => {
     exportAcross: (table: string, across: AcrossConfig, search: string) => request<Blob>('POST', at('tables', table, 'across', 'export'), { across, search, clock: clock() }),
     narrow: (table: string, query: Pick<Query, 'match' | 'filters' | 'search'>, signal?: AbortSignal) => request<Narrowing[]>('POST', at('tables', table, 'narrow'), { ...query, clock: clock() }, signal),
     ask: (question: string, table?: string, plan?: AskPlan, limit?: number) => request<Answer>('POST', at('ask'), { question, table, plan, limit, clock: clock() }),
+    questions: () => request<SavedQuestion[]>('GET', at('questions')),
+    keepQuestion: (q: SavedQuestion, on: boolean) => request<object>('PUT', at('questions'), { ...q, on }),
     reminders: () => request<Reminder[]>('POST', at('reminders'), clock()),
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
@@ -317,6 +323,13 @@ export const databaseApi = (db: string) => {
     reports: () => request<Report[]>('GET', at('reports')),
     report: (table: string, row: string, note: string) => changed(request<object>('POST', at('tables', table, 'reports'), { row, note })),
     settleReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'))),
+    comments: (table: string, row: string) => request<RowComment[]>('GET', at('tables', table, 'rows', row, 'comments')),
+    commenters: (table: string, row: string) => request<Commenter[]>('GET', at('tables', table, 'rows', row, 'readers')),
+    comment: (table: string, row: string, text: string, to: CommentTo[]) => request<RowComment>('POST', at('tables', table, 'rows', row, 'comments'), { text, to }),
+    removeComment: (id: string) => request<object>('DELETE', at('comments', id)),
+    /** 同事在留言裡提到我、還沒看過的。 */
+    mentions: () => request<Mention[]>('GET', at('mentions')),
+    seenMentions: (ids: string[]) => changed(request<object>('POST', at('mentions', 'seen'), { ids })),
     gate: (table: string) => request<GateSetup>('GET', at('tables', table, 'gate')),
     saveGate: (table: string, gate: GateConfig) => changed(request<object>('PUT', at('tables', table, 'gate'), gate)),
     proposals: () => request<{ list: Awaiting[]; more: boolean }>('GET', at('proposals')),

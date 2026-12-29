@@ -1,9 +1,9 @@
 /** 手上的清單常見的內容，以及放進來之後能換到什麼。 */
 const GIVES: [string, string][] = [
-  ['到期日、歸還日', '快到時自動提醒，也能排成日曆'],
-  ['狀態、類別', '拖曳卡片就能改狀態，每一類有幾筆不用自己數'],
+  ['到期日、歸還日', '按一下就會在快到時提醒，也能排成日曆'],
+  ['狀態、類別', '排成看板，拖曳卡片就能改；每一類有幾筆不用自己數'],
   ['姓名、分機、廠商', '邀請同事後，他們自己就能查，不用再來問你'],
-  ['工號、編號', '同一個編號不會登記兩次'],
+  ['工號、編號', '設定不能重複，同一個編號就不會登記兩次'],
   ['每一次修改', '看得到誰改了什麼，改錯能復原'],
 ]
 
@@ -17,7 +17,7 @@ export function Welcome({ owner, onPaste, onExample, onTemplate, onImport, onNew
   const onlyInvited = `放進來的資料只有受邀使用這個資料庫的人看得到${owner ? '，建立時還能選不給誰看' : ''}。`
   return (
     <section className="welcome" aria-label="開始使用">
-      <h1>把手上的清單貼進來，快到期會標出來，同事也查得到</h1>
+      <h1>把手上的清單貼進來，快到期會提醒，同事也查得到</h1>
       <p>從 Excel 複製貼上就好。寫入之前會先給你看結果。</p>
       <div className="welcome-start">
         <button className="primary" data-use="welcome-paste" onClick={onPaste}>貼上我的清單</button>

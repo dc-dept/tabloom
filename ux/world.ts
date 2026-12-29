@@ -99,7 +99,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
 
   // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
   const contexts: BrowserContext[] = []
-  const open = async (browser: Browser, { as, phone, first, like }: { /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
+  const open = async (browser: Browser, { as, phone, first, like, home }: { /** 停在首頁；沒有寫就先打開第一張表，手機則打開清單。 */ home?: boolean; /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
     const session = like ? (await like.context().cookies()).find((c) => c.name === 'tabloom_session')!.value : as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
@@ -121,7 +121,11 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
     // 畫面自己壞掉時整頁空白，把原因留在測試紀錄裡。
     page.on('pageerror', (e) => console.error(e.stack))
     await page.goto(origin)
-    await page.locator(as === 'guest' ? '.empty' : '.grid, .cards, .welcome').waitFor()
+    await page.locator(as === 'guest' ? '.empty' : '.home, .grid, .cards, .welcome').first().waitFor()
+    if (!home && await page.locator('.home').count()) {
+      if (phone) await page.getByRole('button', { name: '☰ 所有表格' }).click()
+      else { await page.locator('.sidebar > ul > li button').first().click(); await page.locator('.grid').waitFor() }
+    }
     return page
   }
   return { pool, origin, url: URL_, call, colleague, open, close: async () => {

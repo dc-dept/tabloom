@@ -1,3 +1,4 @@
+import { PLAIN } from '../shared/theme.ts'
 import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { Me } from '../shared/types.ts'
@@ -118,10 +119,11 @@ export class Auth {
 
   async user(token: string): Promise<Me | null> {
     const { rows } = await this.#db.query<Me>(
-      `select u.id::text, u.email, u.admin from tabloom.sessions s join tabloom.users u on u.id = s.user_id
+      `select u.id::text, u.email, u.admin, u.display from tabloom.sessions s join tabloom.users u on u.id = s.user_id
         where s.token_hash = $1 and s.expires_at > now() and u.active`, [hashToken(token)])
     if (!rows[0]) return null
-    return token.startsWith(OWNER) ? { ...rows[0], admin: true, owner: true } : rows[0]
+    const me = { ...rows[0], display: { ...PLAIN, ...rows[0].display } }
+    return token.startsWith(OWNER) ? { ...me, admin: true, owner: true } : me
   }
 
   async logout(token: string) {

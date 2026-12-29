@@ -1,17 +1,20 @@
-import type { DiagramPlaces, LastViews, Pin } from '../shared/types.ts'
+import type { DiagramPlaces, LastViews, Pin, SavedQuestion } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
+import { UserError } from './errors.ts'
 import type { Owner } from './trash.ts'
 
 /** 每個人最多記幾件「先不要」；更早的會再問一次。 */
 const MAX_DECLINED = 500
 /** 最近看過的留幾筆，每張表記得看過哪幾個畫面。 */
 const MAX_RECENT = 12, MAX_SEEN = 50
+/** 常問的問題最多存幾個；更多就不好找了。 */
+const MAX_QUESTIONS = 20
 // 後面接表格編號的，搬移資料庫時由 deploy/move.sh 換成新的編號；新增一種時那裡也要加。
-const DECLINED = 'declined:', RECENT = 'recent:', VIEW = 'view:'
+const DECLINED = 'declined:', RECENT = 'recent:', VIEW = 'view:', QUESTION = 'question:'
 const DIAGRAM = 'diagram', WEEKLY = 'weekly'
 
-/** 每個人自己的習慣，換一台電腦也一樣。只存表格與資料的編號、欄位名稱，不存內容。 */
+/** 每個人自己的習慣，換一台電腦也一樣。只存表格與資料的編號、欄位名稱，以及他自己存的問題，不存資料的內容。 */
 export class Prefs {
   readonly #db: Db
   constructor(db: Db) { this.#db = db }
@@ -49,25 +52,49 @@ export class Prefs {
   async recent(target: Db, cat: Catalog, owner: Owner): Promise<Pin[]> {
     const { rows } = await this.#db.query<{ key: string }>('select key from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $3) order by at desc', [owner.database, owner.user, RECENT])
     if (!rows.length) return []
+    return (await this.#after(target, cat, RECENT, rows)).map(({ table, rest }) => ({ table, row: rest }))
+  }
+
+  /** 代號裡表格編號與後面的內容；看不到的表格略過。 */
+  async #after(target: Db, cat: Catalog, prefix: string, rows: { key: string }[]) {
     const names = new Map([...await this.#oids(target, cat)].map(([name, oid]) => [oid, name]))
     return rows.flatMap(({ key }) => {
-      const at = key.indexOf(':', RECENT.length), table = names.get(key.slice(RECENT.length, at))
-      return table === undefined ? [] : [{ table, row: key.slice(at + 1) }]
+      const at = key.indexOf(':', prefix.length), table = names.get(key.slice(prefix.length, at))
+      return table === undefined ? [] : [{ table, rest: key.slice(at + 1) }]
     })
+  }
+
+  /** 他存起來的問題，先存的在前面。只存問題，答案每次重新找。 */
+  async questions(target: Db, cat: Catalog, owner: Owner): Promise<SavedQuestion[]> {
+    const { rows } = await this.#db.query<{ key: string }>('select key from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $3) order by at', [owner.database, owner.user, QUESTION])
+    if (!rows.length) return []
+    return (await this.#after(target, cat, QUESTION, rows)).map(({ table, rest }) => ({ table, text: rest }))
+  }
+
+  async keepQuestion(oid: number, owner: Owner, text: string, on: boolean) {
+    const key = `${QUESTION}${oid}:${text}`
+    if (!on) {
+      await this.#db.query('delete from tabloom.prefs where database_id = $1 and user_id = $2 and key = $3', [owner.database, owner.user, key])
+      return
+    }
+    const { rowCount } = await this.#db.query(`insert into tabloom.prefs (database_id, user_id, key, value)
+      select $1, $2, $3, 'true' where (select count(*) from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $4) and key <> $3) < ${MAX_QUESTIONS}
+      on conflict (database_id, user_id, key) do update set at = tabloom.prefs.at`, [owner.database, owner.user, key, QUESTION])
+    if (!rowCount) throw new UserError(`最多存 ${MAX_QUESTIONS} 個問題，請先拿掉幾個不常問的。`)
   }
 
   /** 在這張表停在哪個畫面；null 是全部資料。 */
   async sawView(oid: number, owner: Owner, view: string | null) {
     const { rows: [saved] } = await this.#db.query<{ value: LastViews }>('select value from tabloom.prefs where database_id = $1 and user_id = $2 and key = $3', [owner.database, owner.user, `${VIEW}${oid}`])
     const seen = saved?.value.seen ?? []
-    await this.#save(owner, `${VIEW}${oid}`, { view, seen: view === null ? seen : [...seen.filter((v) => v !== view), view].slice(-MAX_SEEN) } satisfies LastViews)
+    await this.#save(owner, `${VIEW}${oid}`, { view, seen: view === null ? seen : [...seen.filter((v) => v !== view), view].slice(-MAX_SEEN) } satisfies Omit<LastViews, 'at'>)
   }
 
   /** 每張表上次停在哪個畫面。 */
   async views(target: Db, cat: Catalog, owner: Owner): Promise<Record<string, LastViews>> {
-    const { rows } = await this.#db.query<{ key: string; value: LastViews }>('select key, value from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $3)', [owner.database, owner.user, VIEW])
+    const { rows } = await this.#db.query<{ key: string; value: Omit<LastViews, 'at'>; at: string }>(`select key, value, to_char(at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $3)`, [owner.database, owner.user, VIEW])
     if (!rows.length) return {}
-    const saved = new Map(rows.map((r) => [r.key.slice(VIEW.length), r.value]))
+    const saved = new Map(rows.map((r) => [r.key.slice(VIEW.length), { ...r.value, at: r.at }]))
     return Object.fromEntries([...await this.#oids(target, cat)].flatMap(([name, oid]) => (saved.has(oid) ? [[name, saved.get(oid)!]] : [])))
   }
 

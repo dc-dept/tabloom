@@ -49,16 +49,18 @@ export function useLastViews(db: string | undefined, api: Pick<DatabaseApi, 'saw
   const here = useRef(new Map<string, LastViews>())
   const of = (table: string): LastViews => {
     const now = here.current.get(JSON.stringify([db, table])), before = known?.[table]
-    return { view: (now ?? before)?.view ?? null, seen: [...new Set([...before?.seen ?? [], ...now?.seen ?? []])] }
+    return { at: (now ?? before)?.at ?? '', view: (now ?? before)?.view ?? null, seen: [...new Set([...before?.seen ?? [], ...now?.seen ?? []])] }
   }
   return {
+    /** 打開過的表，剛看過的在前面。 */
+    openedTables: (tables: Table[]) => tables.flatMap((table) => { const { at } = of(table.name); return at ? [{ table, at }] : [] }).sort((a, b) => (a.at < b.at ? 1 : -1)).map((t) => t.table),
     /** 管理者指定先看到的畫面，每個人看過一次以後，就停在自己上次看的地方。 */
     lastView: (table: Table) => {
       const { view, seen } = of(table.name), first = table.views.find((v) => v.config.first)?.id
       return (first && !seen.includes(first) ? first : view) ?? undefined
     },
     rememberView: (table: string, view: string | undefined) => {
-      here.current.set(JSON.stringify([db, table]), { view: view ?? null, seen: [...of(table).seen, ...(view ? [view] : [])] })
+      here.current.set(JSON.stringify([db, table]), { at: new Date().toISOString(), view: view ?? null, seen: [...of(table).seen, ...(view ? [view] : [])] })
       // 沒記到只是下次停在別的畫面，不必打擾。
       api!.sawView(table, view ?? null).catch(() => {})
     },

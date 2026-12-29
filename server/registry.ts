@@ -11,7 +11,7 @@ const iso = (column: string) => `to_json(${column}) #>> '{}'`
 const MANY = 1000
 
 /** 畫面自己一直在問的，不算有人在用，也不算進快慢。 */
-const QUIET = /\/(fresh|ai-changes|about|objection|kept|state)$/
+const QUIET = /\/(fresh|mentions|ai-changes|about|objection|kept|state)$/
 /** 每類操作怎麼認。 */
 const kindOf = (method: string, route: string): SpeedKind =>
   /\/(export|import|images)$/.test(route) ? 'load'

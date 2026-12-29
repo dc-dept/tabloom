@@ -8,12 +8,15 @@ import { recordFor } from './history.ts'
 import { isInOut, PICTURES, stockOf } from './names.ts'
 import { pictureOf, Thumb } from './pictures.tsx'
 import { linkTo } from './place.ts'
+import { PeerNote } from './Peers.tsx'
+import { usePlace } from './together.ts'
 import { PinButton } from './Shelf.tsx'
+import { Comments } from './Comments.tsx'
 import { RowReports, toFix, useReports } from './Reports.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink } from './ui.tsx'
-import { LinkedTables, ValueInput } from './ValueInput.tsx'
+import { AddOption, LinkedTables, ValueInput } from './ValueInput.tsx'
 
 interface Props {
   /** 欄位的順序，和表格上看到的一樣。 */
@@ -70,6 +73,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const [labels, setLabels] = useState<Record<string, string | null>>({ ...presetLabels, ...kept?.labels })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // 新增選項要等伺服器；還沒填進來就存，會少掉這一格。
+  const addOption = useContext(AddOption)
+  const [making, setMaking] = useState(0)
+  const makeOption = addOption && (async (field: Field, option: string) => {
+    setMaking((n) => n + 1)
+    try { await addOption(field, option) } finally { setMaking((n) => n - 1) }
+  })
   const [copied, setCopied] = useState(false)
   const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
@@ -88,6 +98,10 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 連續新增時自動帶過來的日期，不算是填到一半。 */
   const [carried, setCarried] = useState<Record<string, CellValue>>({})
   const typed = Object.entries(draft).filter(([n, v]) => !numbered(n) && (v ?? '') !== ((row ? row.values[n] : carried[n] ?? preset?.[n]) ?? ''))
+  /** 游標在哪一欄；讓同事知道這一筆正在改。 */
+  const [focused, setFocused] = useState<string | null>(null)
+  const writing = canEdit ? focused ?? typed[0]?.[0] : undefined
+  usePlace('panel', row?.id && writing !== undefined ? { row: row.id, field: writing, editing: true } : null)
   /** 存好或說不要了，就不用再留。 */
   const finished = useRef(false)
   const keeping = JSON.stringify([typed, labels])
@@ -172,7 +186,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   }
 
   return (
-    <aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
+    <AddOption value={makeOption}><aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
       <header>
         <h2 className="ellipsis">{row ? rowTitle(table, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
@@ -210,7 +224,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           const id = `record-${i}`
           const href = linkOf(f, row?.values[f.name])
           return (
-            <div className="record-field" key={f.name}>
+            <div className="record-field" key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
               <label htmlFor={id}>
                 <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>{f.name}
                 {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
@@ -218,6 +232,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 {f.required && <span className="required">必填</span>}
                 {row?.id && <WaitingMark at={marks.get(`${row.id}\n${f.name}`)} />}
                 {held(f.name) && <span className="hint">改了要等同意</span>}
+                {row?.id && <PeerNote row={row.id} field={f.name} />}
               </label>
               {f.readonly || !canEdit
                 ? <output id={id}>{row && (pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
@@ -269,9 +284,10 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           </div>
         ))}
         {row?.id && table.primaryKey && !canEdit && <RowReports key={row.id} table={table} row={row.id} canEdit={false} />}
+        {row?.id && table.primaryKey && <Comments key={`comments ${row.id}`} db={db} table={table} row={row.id} owner={manager === null} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form>
-      {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}{row && table.primaryKey ? '內容有錯時，按上面的「這筆有錯」，或' : '內容要更正時，請'}找管理者（{manager}）。</footer>}
+      {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}{row && table.primaryKey ? '內容有錯時，往下拉到最下面，按「這筆有錯」，或' : '內容要更正時，請'}找管理者（{manager}）。</footer>}
       {(canEdit || (row && table.can.delete)) && (
         <footer>
           {error && <p className="error" role="alert">{error}</p>}
@@ -279,13 +295,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           <div className="actions">
             {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆{table.restorable && <small aria-hidden>可復原</small>}</button>}
             {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
-            {canEdit && !row && more && <button disabled={busy} onClick={() => { if (form.current!.reportValidity()) save('again') }}>新增後再填一筆</button>}
-            {onNext && <button disabled={busy} onClick={() => { if (!dirty) next(); else if (form.current!.reportValidity()) save('next') }}>{dirty ? '存好，看下一筆' : '下一筆'}</button>}
-            {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{asks ? '送出，請負責人同意' : row ? '儲存' : '新增'}</button>}
+            {canEdit && !row && more && <button disabled={busy || making > 0} onClick={() => { if (form.current!.reportValidity()) save('again') }}>新增後再填一筆</button>}
+            {onNext && <button disabled={busy || making > 0} onClick={() => { if (!dirty) next(); else if (form.current!.reportValidity()) save('next') }}>{dirty ? '存好，看下一筆' : '下一筆'}</button>}
+            {canEdit && <button className="primary" form="record" disabled={busy || making > 0 || (row !== null && !dirty)}>{asks ? '送出，請負責人同意' : row ? '儲存' : '新增'}</button>}
           </div>
         </footer>
       )}
-    </aside>
+    </aside></AddOption>
   )
 }
 

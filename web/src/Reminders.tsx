@@ -1,32 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { isStale } from './CheckDialog.tsx'
-import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Notice, type Reminder } from '../../shared/types.ts'
+import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Mention, type Reminder, type Notice } from '../../shared/types.ts'
 import { waitingText } from './ai.ts'
-import { CHANGED, useApi } from './api.ts'
+import { CHANGED, type DatabaseApi } from './api.ts'
+import { shortName } from './Comments.tsx'
 import { useFresh } from './fresh.ts'
 
-/** 側欄的提醒；資料改了就重新計算。 */
-export function Reminders({ contents, current, waiting, onOpen, onRow, onReview }: { contents: DatabaseContents; /** 看 AI 送來的修改。 */ onReview: (c: KeyChange) => void; waiting: KeyChange[]; current?: string; /** 打開自動通知說的那一筆。 */ onRow: (n: Notice) => void; onOpen: (r: { table: string; view?: string }) => void }) {
-  const api = useApi()
+/** 要這個人做的一件事，按了就去做。 */
+export interface Duty { key: string; text: string; count: number; title?: string; /** 是哪一個檢視的提醒。 */ view?: string; open: () => void; /** 自動通知：看過就好，不必做什麼。 */ seen?: { id: string; saw: (ids: string[]) => void } }
+
+/** AI 送來的、請他確認的和他設定的提醒；資料改了就重新計算。 */
+export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | null, waiting: KeyChange[], onReview: (c: KeyChange) => void, onOpen: (r: { table: string; view?: string }) => void, /** 打開某一筆。 */ onRow: (table: string, row: string) => void): Duty[] {
+  const tables = useMemo(() => contents?.tables ?? [], [contents])
   const [list, setList] = useState<Reminder[]>([])
   const [asked, setAsked] = useState<AskedOf[]>([])
+  const [mentions, setMentions] = useState<Mention[]>([])
   const [notices, setNotices] = useState<Notice[]>([])
-  const [allNotices, setAllNotices] = useState(false)
-  useEffect(() => {
-    let live = true
-    const load = () => { if (!document.hidden) api.notices().then((r) => { if (live) setNotices(r) }, () => {}) }
-    load()
-    const timer = setInterval(load, 60_000)
-    addEventListener(CHANGED, load)
-    addEventListener('focus', load)
-    return () => { live = false; clearInterval(timer); removeEventListener(CHANGED, load); removeEventListener('focus', load) }
-  }, [api])
-  const saw = (list: Notice[]) => { const ids = list.map((n) => n.id); setNotices((now) => now.filter((n) => !ids.includes(n.id))); void api.sawNotices(ids).catch(() => {}) }
-  const asking = contents.tables.some((t) => t.ask)
-  const wanted = contents.tables.some((t) => t.views.some((v) => v.config.remind))
+  const asking = tables.some((t) => t.ask)
+  const wanted = tables.some((t) => t.views.some((v) => v.config.remind))
   useEffect(() => {
     if (!asking) setAsked([])
     if (!wanted) setList([])
+    if (!api) return
     let live = true, timer: ReturnType<typeof setTimeout>
     // 算不出來時保留上一次的結果，不打斷手上的工作。
     const load = () => {
@@ -39,43 +34,84 @@ export function Reminders({ contents, current, waiting, onOpen, onRow, onReview 
     // 放著過了一夜，回來看到的也要是今天的。
     addEventListener('focus', soon)
     return () => { live = false; clearTimeout(timer); removeEventListener(CHANGED, soon); removeEventListener('focus', soon) }
-  }, [api, contents, wanted, asking])
+  }, [api, tables, wanted, asking])
+
+  // 自動通知也一樣，隨時會來。
+  useEffect(() => {
+    setNotices([])
+    if (!api) return
+    let live = true
+    const load = () => { if (!document.hidden) api.notices().then((r) => { if (live) setNotices(r) }, () => {}) }
+    load()
+    const every = setInterval(load, 60_000)
+    addEventListener(CHANGED, load)
+    addEventListener('focus', load)
+    return () => { live = false; clearInterval(every); removeEventListener(CHANGED, load); removeEventListener('focus', load) }
+  }, [api])
+
+  // 同事隨時可能提到我；沒有的時候伺服器不必查資料，可以常問。
+  useEffect(() => {
+    setMentions([])
+    if (!api) return
+    let live = true
+    const load = () => { if (!document.hidden) api.mentions().then((r) => { if (live) setMentions(r) }, () => {}) }
+    load()
+    const every = setInterval(load, 60_000)
+    addEventListener(CHANGED, load)
+    addEventListener('focus', load)
+    return () => { live = false; clearInterval(every); removeEventListener(CHANGED, load); removeEventListener('focus', load) }
+  }, [api])
 
   // 同事改的也要算進去。每個提醒都要數一次整張表，大家一直在改時最多一分鐘算一次。
   const counting = useRef<ReturnType<typeof setTimeout>>(undefined)
   const counted = useRef(0)
-  useFresh(contents.tables.filter((t) => t.ask || t.views.some((v) => v.config.remind)).map((t) => t.name), () => {
+  useFresh(tables.filter((t) => t.ask || t.views.some((v) => v.config.remind)).map((t) => t.name), () => {
     clearTimeout(counting.current)
     counting.current = setTimeout(() => { counted.current = Date.now(); dispatchEvent(new Event(CHANGED)) }, Math.max(0, counted.current + 60_000 - Date.now()))
-  })
+  }, {}, undefined, api)
   useEffect(() => () => clearTimeout(counting.current), [])
 
-  const toCheck = contents.tables.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
-  if (!list.length && !toCheck.length && !asked.length && !waiting.length && !notices.length) return null
+  const toCheck = tables.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
+  const saw = (ids: string[]) => { setNotices((now) => now.filter((n) => !ids.includes(n.id))); void api?.sawNotices(ids).catch(() => {}) }
+  return [
+    ...mentions.map((c) => ({ key: `mention ${c.id}`, text: `${shortName(c.by)} 在「${c.label}」的留言提到你`, count: 1, open: () => onRow(c.table, c.row) })),
+    ...notices.map((n) => ({ key: `notice ${n.id}`, text: `「${n.label}」${n.name ?? '有變動，請看一下'}`, count: 1, ...(n.by && { title: `${shortName(n.by)}修改了「${n.table}」` }), open: () => { saw([n.id]); onRow(n.table, n.row) }, seen: { id: n.id, saw } })),
+    ...waiting.map((c) => ({ key: `ai ${c.id}`, text: waitingText(c), count: 1, open: () => onReview(c) })),
+    ...asked.map((a) => ({ key: `ask ${a.table}`, text: `請確認你在「${a.table}」的資料`, count: a.rows.length, open: () => onOpen({ table: a.table }) })),
+    ...toCheck.map((t) => ({ key: `check ${t.name}`, text: `請確認「${t.name}」的內容`, count: 1, open: () => onOpen({ table: t.name }) })),
+    ...list.map((r) => ({ key: `view ${r.view}`, text: r.name, count: r.count, title: `「${r.table}」有 ${r.count} 筆`, view: r.view, open: () => onOpen(r) })),
+  ]
+}
+
+/** 通知一次可能來很多則：先列三則，也能一次全部當作看過。 */
+export function useFewer(duties: Duty[]) {
+  const [all, setAll] = useState(false)
+  const notices = duties.filter((d) => d.seen), more = notices.length - 3
+  const shown = all || more <= 0 ? duties : duties.filter((d) => !d.seen || notices.indexOf(d) < 3)
+  // 接在最後一則通知後面。
+  const last = shown.findLast((d) => d.seen)
+  const tools = (d: Duty) => d === last && notices.length > 1 && (
+    <li className="notice-tools">{more > 0 && !all && <button className="link" onClick={() => setAll(true)}>再看 {more} 則</button>}<button className="link" onClick={() => last.seen!.saw(notices.map((n) => n.seen!.id))}>通知全部看過了</button></li>
+  )
+  return { shown, tools }
+}
+
+/** 側欄的提醒。 */
+export function Reminders({ duties, current }: { duties: Duty[]; current?: string }) {
+  const { shown, tools } = useFewer(duties)
+  if (!duties.length) return null
   return (
     <section className="reminders" aria-label="提醒">
       <h2 className="hint">提醒</h2>
       <ul>
-        {waiting.map((c) => (
-          <li key={c.id}><button onClick={() => onReview(c)}><span className="two-lines">{waitingText(c)}</span><span className="badge" data-any>1</span></button></li>
-        ))}
-        {(allNotices ? notices : notices.slice(0, 3)).map((n) => (
-          <li key={`n${n.id}`}><button title={n.by ? `${n.by.split('@')[0]}修改了「${n.table}」` : undefined} onClick={() => { saw([n]); onRow(n) }}><span className="two-lines">「{n.label}」{n.name ?? `有變動，請看一下`}</span><span className="badge" data-any>新</span></button></li>
-        ))}
-        {notices.length > 1 && <li className="notice-tools">{notices.length > 3 && !allNotices && <button className="link" onClick={() => setAllNotices(true)}>再看 {notices.length - 3} 則</button>}<button className="link" onClick={() => saw(notices)}>通知全部看過了</button></li>}
-        {asked.map((a) => (
-          <li key={`${a.table} `}><button onClick={() => onOpen({ table: a.table })}><span className="two-lines">請確認你在「{a.table}」的資料</span><span className="badge" data-any>{a.rows.length}</span></button></li>
-        ))}
-        {toCheck.map((t) => (
-          <li key={t.name}><button onClick={() => onOpen({ table: t.name })}><span className="two-lines">請確認「{t.name}」的內容</span><span className="badge" data-any>1</span></button></li>
-        ))}
-        {list.map((r) => (
-          <li key={r.view}>
-            <button aria-current={r.view === current ? 'page' : undefined} title={`「${r.table}」有 ${r.count} 筆`} onClick={() => onOpen(r)}>
-              <span className="two-lines">{r.name}</span><span className="badge" data-any={r.count > 0}>{r.count.toLocaleString()}</span>
+        {shown.map((d) => (<Fragment key={d.key}>
+          <li>
+            <button aria-current={d.view !== undefined && d.view === current ? 'page' : undefined} title={d.title} onClick={d.open}>
+              <span className="two-lines">{d.text}</span><span className="badge" data-any={d.count > 0}>{d.seen ? '新' : d.count.toLocaleString()}</span>
             </button>
           </li>
-        ))}
+          {tools(d)}
+        </Fragment>))}
       </ul>
     </section>
   )

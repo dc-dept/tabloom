@@ -18,6 +18,8 @@ import { dragsFile, imageIn, pictureOf, Thumb, uploadPicture } from './pictures.
 import { track } from './track.ts'
 import { Chip, copyToClipboard, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { linkTo } from './place.ts'
+import { PeerCell } from './Peers.tsx'
+import { usePlace } from './together.ts'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
 interface Props {
@@ -154,6 +156,9 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   const range = pos && from && { r1: Math.min(pos.r, from.r), r2: Math.max(pos.r, from.r), c1: Math.min(pos.c, from.c), c2: Math.max(pos.c, from.c) }
   const inRange = (r: number, c: number) => range !== null && r >= range.r1 && r <= range.r2 && c >= range.c1 && c <= range.c2
   const select = (p: Pos, extend = false) => { setSel(p); if (!extend) setAnchor(p) }
+  // 讓同事知道自己在哪一格。新增的還沒有編號，別人的畫面上也沒有那一列。
+  const mine = edit ? { row: edit.row, c: edit.c } : pos && { row: rows[pos.r], c: pos.c }
+  usePlace('grid', canEdit && mine?.row?.id && fields[mine.c] ? { row: mine.row.id, field: fields[mine.c]!.name, editing: !!edit } : null)
   // 用 Tab 一路往右填，按 Enter 就回到開始的那一欄，接著填下一筆。
   const tabFrom = useRef<number | null>(null)
 
@@ -586,6 +591,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
         const editing = edit?.c === c && keyOf(edit.row) === keyOf(row)
         const selected = pos?.r === r && pos.c === c
         const editable = !f.readonly && (row ? canEdit : canAppend)
+        const peer = row?.id && <PeerCell row={row.id} field={f.name} below={r === 0} end={c === fields.length - 1} />
         return (
           <td key={f.name} data-cell={`${r}-${c}`} {...tint(row && painted && cellPaint(f, row, painted).base)} data-kind={f.kind} role="gridcell" aria-selected={inRange(r, c)}
             className={`${selected ? 'selected' : ''} ${inRange(r, c) && !selected ? 'in-range' : ''} ${editing ? 'editing' : ''} ${f.readonly ? 'readonly' : ''} ${frozen(c)}`}
@@ -616,6 +622,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow') || (again.current && editable && PICKED.includes(f.kind))) startEdit({ r, c })
             }}
             onDoubleClick={() => { if (!editing && (f.kind !== 'checkbox' || !editable)) startEdit({ r, c }) }}>
+            {peer}
             {editing ? (
               <div className="editor"
                 onKeyDownCapture={(e) => { tabbing.current = e.key === 'Tab' && !isComposing(e) ? (e.shiftKey ? -1 : 1) : 0; if (tabbing.current) e.preventDefault() }}

@@ -5,6 +5,7 @@ import { display, groupText, linkOf, rowTitle, totalLabel, totalText } from './f
 import { useWaitingCells, WaitingMark } from './Gate.tsx'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
+import { PeerNote } from './Peers.tsx'
 import { pictureOf } from './pictures.tsx'
 import { Found } from './ui.tsx'
 
@@ -58,6 +59,7 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
           </label>
         )}
         <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(table, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}<WaitingMark at={waiting.get(row.id ?? '')} />{title && <WaitingMark at={waiting.get(`${row.id}\n${title.name}`)} />}</span></button>
+        {row.id && <PeerNote row={row.id} />}
         {shown.length > 0 && (
           <dl className={brief ? 'brief' : undefined}>{shown.map((f) => {
             const href = linkOf(f, row.values[f.name])
