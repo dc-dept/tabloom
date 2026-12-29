@@ -566,6 +566,55 @@ export class Databases {
     return this.share(id, ownerId, member, access)
   }
 
+  /**
+   * 管理者把整個資料庫交給另一位成員。對方沿用原本的資料庫連線（看不到密碼），以前的限制與帳號一併拿掉；
+   * 原本的管理者換成一個新的帳號，只能改資料。資料庫帳號不能建立別的帳號時，他要自己輸入帳號才能再用。
+   */
+  async handOver(id: string, ownerId: string, memberId: string): Promise<{ kept: boolean; leftover: string[] }> {
+    const target = await this.#owned(id, ownerId)
+    if (memberId === ownerId) throw new UserError('你已經是管理者了。')
+    if (!target.username || !target.password_encrypted) throw new UserError('請先輸入你的資料庫帳號，才能交給別人。', 409)
+    const { rows: [to] } = await this.#db.query<{ email: string; active: boolean; pending: boolean }>(
+      `select u.email, u.active, u.oidc_subject is null and exists (select from tabloom.invites i where i.email = u.email) as pending
+         from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and u.id::text = $2`, [id, memberId])
+    if (!to) throw new UserError('找不到這位成員。', 404)
+    if (!to.active) throw new UserError('這位同事的帳號已經停用，請選別人。', 409)
+    if (to.pending) throw new UserError('對方還沒開啟邀請連結，等他登入過再交給他。', 409)
+    const main: Credentials = { username: target.username, password: this.#decrypt(target.password_encrypted, id, ownerId) }
+    // 先確定這組帳號連得上，不要把打不開的資料庫交出去。
+    await this.#test(target, main)
+    const { rows: [me] } = await this.#db.query<{ email: string }>('select email from tabloom.users where id = $1', [ownerId])
+    const { pool, schema } = await this.connect(id, ownerId)
+    const mine = (await myRole(pool)).canCreateAccounts ? await createRole(pool, schema, me!.email, 'edit') : null
+    let old: { username: string | null; access: Access | null } | undefined
+    try {
+      if (mine) await this.#test(target, mine)
+      old = await transaction(this.#db, async (tx) => {
+        // 同時按兩次，或同時移除對方時，只有一邊會成功。
+        const { rowCount } = await tx.query('select from tabloom.databases where id = $1 and owner_id = $2 for update', [id, ownerId])
+        const { rows: [was] } = await tx.query<{ username: string | null; access: Access | null }>('select username, access from tabloom.members where database_id = $1 and user_id = $2 for update', [id, memberId])
+        if (!rowCount || !was) throw new UserError('剛才有人改過成員，請重新整理再試一次。', 409)
+        const save = (user: string, c: Credentials | null, access: Access | null) => tx.query('update tabloom.members set username = $3, password_encrypted = $4, access = $5 where database_id = $1 and user_id = $2',
+          [id, user, c?.username ?? null, c && this.#secrets.encrypt(c.password, `${id}/${user}`), access])
+        await save(memberId, main, null)
+        await save(ownerId, mine, mine && 'edit')
+        await tx.query('delete from tabloom.limits where database_id = $1 and user_id = $2', [id, memberId])
+        await tx.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, memberId])
+        await forget(tx, id, memberId)
+        await tx.query('update tabloom.databases set owner_id = $2 where id = $1', [id, memberId])
+        return was
+      })
+    } catch (e) {
+      // 別人剛交接完時，這裡的連線已經關掉，用現在的管理者去刪。
+      if (mine) await this.manager(id).then((m) => dropRole(m.pool, mine.username)).catch(() => {})
+      throw e
+    } finally {
+      this.#forget(`${id}/${ownerId}`)
+      this.#forget(`${id}/${memberId}`)
+    }
+    return { kept: !!mine, leftover: old.access && old.username ? await this.#dropRoles(id, memberId, [{ username: old.username, user: memberId }]) : [] }
+  }
+
   async removeMember(id: string, userId: string, memberId: string): Promise<string[]> {
     await this.#owned(id, userId)
     if (memberId === userId) throw new UserError('不能移除自己；不再使用時可以移除整個連線。')
