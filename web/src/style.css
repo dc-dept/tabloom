@@ -649,7 +649,12 @@ html, body { overscroll-behavior-x: none; }
 .form-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .questions, .questions ul { width: 100%; }
 .questions ul { max-height: 34dvh; overflow: auto; } @media (max-width: 699px) { .questions ul { max-height: none; } }
-.questions li { display: flex; justify-content: space-between; gap: 14px; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+.questions li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+.questions li > .toggle:first-child { margin-right: auto; } .questions li > p, .form-rule { width: 100%; margin: 0; }
+.form-rule { display: grid; gap: 10px; padding: 10px 12px; border-radius: 8px; background: var(--panel); }
+.rule-number { display: flex; flex-wrap: wrap; gap: 8px; } .rule-number select, .rule-number input { flex: 1 1 130px; width: auto; min-width: 0; }
+/* 正在設定條件時不要只露出一小塊，才不會漏看下面還有一題。 */
+.questions ul:has(.form-rule) { max-height: none; }
 .layouts button { display: grid; align-content: start; text-align: left; white-space: normal; }
 /* 手機上每一種只寫一行說明，才一眼看得完有哪些。 */
 @media (max-width: 699px) { .popover.layouts { position: fixed; z-index: 30; top: auto; right: 12px; bottom: 12px; left: 12px; max-height: 76dvh; gap: 5px; } .layouts button { padding-block: 5px; } .layouts button .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
@@ -1516,6 +1521,38 @@ h4 + .asked { margin-top: 8px; }
   .banner { flex-wrap: wrap; }
 }
 .risks .copied { margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: var(--accent-soft); color: var(--text); }
+
+/* 跨表畫面 */
+.across { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.content:has(> .across) { overflow: hidden; }
+.across > .toolbar { padding-inline: 18px; } .across > .error { padding: 0 18px 8px; }
+.across .grid { border-top: 1px solid var(--line); }
+.across [data-loading] { opacity: .6; }
+.across .grid td[data-opens] { cursor: pointer; }
+/* 和上一列是同一筆，淡一點，才看得出不是另外一筆。 */
+.across .grid td[data-same] > :not(.goto) { opacity: .58; }
+.across .grid tfoot td[data-kind=number], .across .grid tr.group td[data-kind=number] { text-align: right; }
+.across .grid tfoot small, .across .grid tr.group small { color: var(--muted); }
+a.card-title { color: inherit; text-decoration: none; }
+.across-group { padding: 0; border: 0; background: none; }
+.across .grid tr.group td:first-child { overflow: visible; }
+.across > .status > span { flex: 1; }
+.across-pick { display: grid; gap: 10px; min-width: 0; }
+.across-picked { display: flex; flex-wrap: wrap; gap: 6px; }
+.across-picked li:not(.hint) { display: flex; align-items: center; padding: 1px 2px 1px 10px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+.across-picked .icon { padding: 2px 7px; color: inherit; }
+.across-tree, .across-found { max-height: 44dvh; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.across-tree h3 { margin: 0 0 6px; }
+.across-found { display: grid; gap: 8px; }
+.across-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; }
+.across-fields .toggle { min-width: 0; overflow-wrap: anywhere; }
+.across-stat { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; } .across-stat select { width: auto; padding-block: 2px; }
+.across-places { display: grid; gap: 4px; margin-top: 10px; }
+.across-place { display: flex; align-items: baseline; gap: 8px; width: 100%; white-space: normal; text-align: left; }
+.across-place > :first-child { color: var(--accent); } .across-place .count { margin-left: auto; color: var(--accent); }
+.across-inside { display: grid; gap: 8px; margin: 0 0 8px 11px; padding: 8px 0 4px 14px; border-left: 2px solid var(--accent-soft); }
+.across-mode { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+@media (max-width: 760px) { .across-inside { margin-left: 4px; padding-left: 10px; } .across-tree, .across-found { max-height: none; } .across > .status { flex-wrap: wrap; } }
 .handing { display: grid; gap: 6px; margin: 14px 0; padding-left: 20px; }
 .dialog.nudge { animation: nudge .25s; }
 @keyframes nudge { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
@@ -1550,3 +1587,27 @@ h4 + .asked { margin-top: 8px; }
 .automated { position: fixed; z-index: 30; right: 16px; bottom: 56px; display: flex; align-items: flex-start; gap: 6px; max-width: min(420px, calc(100vw - 32px)); padding: 8px 4px 8px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); box-shadow: var(--shadow); }
 .automated li + li { margin-top: 4px; }
 @media (max-width: 699px) { .automated { left: 16px; bottom: 14px; } .fill { grid-template-columns: 1fr 1.6fr; } .fill-more { grid-column: 2; } .automate-part { margin-left: 4px; } }
+/* 範本：左邊只列名稱，右邊看選到的那一個。 */
+.dialog:has(.templates) { width: min(860px, calc(100vw - 32px)); }
+.templates { display: grid; gap: 20px; align-content: start; }
+.template-list { display: grid; gap: 12px; align-content: start; }
+.template-list section { display: grid; gap: 2px; }
+.template-list section button { border: 0; background: none; text-align: left; padding: 8px 10px; }
+.template-list section button:hover { background: var(--panel); }
+.template-list section button[aria-pressed=true] { background: var(--accent-soft); font-weight: 600; }
+.template-detail { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.template-detail > h3 { margin: 0; font-size: 17px; color: var(--text); }
+.template-detail > .link { justify-self: start; }
+.template-detail > ul { display: grid; gap: 4px; }
+.template-detail > ul li::before { content: '✓'; margin-right: 8px; color: var(--accent); }
+.template-peek { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.template-peek table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.template-peek caption { padding: 6px 10px; text-align: left; color: var(--muted); background: var(--panel); }
+.template-peek :is(th, td) { padding: 6px 10px; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.template-peek th { font-weight: 600; color: var(--muted); }
+.template-peek .num { text-align: right; }
+@media (min-width: 700px) { .templates { grid-template-columns: 210px minmax(0, 1fr); min-height: 470px; } .template-list { padding-right: 16px; border-right: 1px solid var(--line); } }
+@media (max-width: 699px) { .templates[data-open=true] .template-list { display: none; } .template-list section button { padding: 11px 10px; } }
+.banner.samples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.banner.samples > span { flex: 1 1 320px; }
+.banner.samples .whole { white-space: nowrap; }

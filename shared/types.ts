@@ -1,6 +1,8 @@
 // 前後端共用的型別與欄位規則。
 import type { DbState } from './registry.ts'
 
+import type { AcrossConfig } from './across.ts'
+
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
   /** 一張圖：上傳的代號或網址，見 pictures.ts。 */
@@ -250,10 +252,15 @@ export interface ViewConfig extends Arrangement {
   /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */
   tiles?: Tile[]
   note?: string
+  /** 跨表畫面挑了哪些表的哪些欄位；它的條件與排序也放在裡面。 */
+  across?: AcrossConfig
   /** 只存在「全部資料」：各欄位的顯示方式與上色的條件，每個檢視都相同。 */
   looks?: Record<string, Look>
   marks?: Mark[]
+  /** 只存在「全部資料」：從範本建立時放進來的範例是哪幾筆；group 相同的是同一次建立的。 */
+  sample?: Sample
 }
+export interface Sample { template: string; group: string; ids: string[] }
 
 export type ChartShape = 'bar' | 'column' | 'line' | 'pie' | 'table'
 /** 日期依多長的時間合在一起。 */
@@ -312,7 +319,15 @@ export interface ChartData {
 export interface ChartPick { field: string; every?: Every; key: string | null }
 
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
-export interface FormConfig { intro: string; fields: string[]; required: string[] }
+export interface FormConfig {
+  intro: string; fields: string[]; required: string[]
+  /** 符合時才問這一題；沒有列到的一直都問。判斷寫在 formRules.ts。 */
+  when?: Record<string, FormRule>
+  /** 符合時才必填；一直都必填的放在 required。 */
+  must?: Record<string, FormRule>
+}
+/** 看 field 那一題的答案：is 是其中一個選項，gte 是多少以上，lt 是不到多少，filled 是有填。 */
+export interface FormRule { field: string; op: 'is' | 'isTrue' | 'isFalse' | 'gte' | 'lt' | 'filled'; values?: string[] }
 
 /** 管理者同意給每個人看的一題；類型變了，或多出沒看過的選項，都要再同意一次。 */
 export interface AgreedField { name: string; kind: FieldKind; options?: string[] }
@@ -322,9 +337,9 @@ export const isAgreed = (f: Pick<Field, 'name' | 'kind' | 'options'>, agreed: Ag
 }
 
 /** 開放給每個人填的表單；沒受邀的人只拿得到這些。 */
-export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[] }
+export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[]; when?: Record<string, FormRule>; must?: Record<string, FormRule> }
 
-export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form' | 'across'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
@@ -474,6 +489,8 @@ export interface Table {
   ask?: Ask
   /** 這張表有些修改要負責人同意才會生效。 */
   gate?: Gate
+  /** 從範本建立的，可能還有範例。 */
+  sampled?: true
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */

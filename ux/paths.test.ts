@@ -106,6 +106,19 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('把這個畫面存起來'); await p.fill('名稱', '未完成'); await p.click('儲存')
     await p.page.locator('.views').getByText('未完成').waitFor()
   },
+  async 合起來看(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('跨表畫面'))
+    await p.click(p.page.locator('.across-place').filter({ hasText: '客戶' })); await p.click(p.page.locator('.across-inside').getByText('產業'))
+    await p.click(p.page.locator('.across-place').filter({ hasText: '工作' })); await p.click(p.page.getByText('只看統計')); await p.click(p.page.locator('.across-stat').getByText('工時'))
+    await p.click('建立跨表畫面')
+    const { page } = p
+    await page.getByText('「專案總表」已經存好').waitFor()
+    // 最上面那個專案有三件工作，還是只有一列；最下面是全部的合計。
+    await page.locator('.across tbody tr').filter({ hasText: '產線看板' }).filter({ hasText: '62' }).waitFor()
+    expect(await page.locator('.across tbody tr').count()).toBe(6)
+    await page.locator('.across tfoot').getByText('121').waitFor()
+  },
   async 從名單挑選(p) {
     await p.click('＋ 新增欄位'); await p.type('負責人'); await p.choose('類型', 'select')
     await p.fill('選項 1', '小安'); await p.press('Enter'); await p.type('小柏')
@@ -692,6 +705,21 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.type('零售'); await p.press('Enter'); await p.press('Tab'); await p.type('鄭小姐')
     await p.click('送出')
     await p.page.getByRole('heading', { name: '已送出' }).waitFor()
+  },
+  async 選了其他才問原因(p) {
+    await p.click(p.page.locator('.sidebar').getByText('採購申請', { exact: true })); await p.click('我要採購'); await p.click('修改表單')
+    await p.click(p.page.getByRole('button', { name: '「說明」依答案決定' })); await p.choose('什麼時候問「說明」？', '看「用途」的答案')
+    await p.click(p.page.locator('.form-rule').getByRole('button', { name: '其他' })); await p.choose('問的時候，一定要填嗎？', '一定要填')
+    await p.click(p.page.getByRole('button', { name: '「報價單號」依答案決定' })); await p.choose('一定要填嗎？', '看「金額」的答案')
+    await p.click(p.page.getByLabel('「金額」多少必填')); await p.type('5000')
+    expect((await p.page.getByLabel('「金額」多少必填').boundingBox())!.width).toBeGreaterThan(100)
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-number.png` })
+    await p.click('儲存')
+    const sheet = p.page.locator('.form-sheet')
+    await p.click(sheet.getByLabel(/^用途/)); await p.click(p.page.locator('.choices').getByText('設備'))
+    await p.click(sheet.getByLabel(/^金額/)); await p.type('6000'); await p.press('Tab'); await p.type('Q-77'); await p.click('送出')
+    await p.page.getByRole('heading', { name: '已送出' }).waitFor()
+    p.answer = '不會看到'
   },
   async 各部門人數(p) {
     await p.click(p.page.locator('.sidebar').getByText('通訊錄', { exact: true }))
@@ -1282,13 +1310,26 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     const shot = async (name: string) => { if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
     await p.page.getByRole('heading', { name: /把手上的清單貼進來/ }).waitFor()
     await shot('welcome')
-    await p.click('先用範例試一次'); await p.click(p.page.getByRole('button', { name: /^建立/ }).last())
+    await p.click('先試貼一份範例清單'); await p.click(p.page.getByRole('button', { name: /^建立/ }).last())
     await p.page.getByText('這張表還能幫你').waitFor()
     await shot('gains')
     await p.click('「下次保養日」快到時提醒我'); await p.click('開始提醒')
     await p.page.getByText('共 2 筆').waitFor()
     await shot('reminded')
     p.answer = '有 2 台'
+  },
+  async 用現成的開始(p) {
+    const shot = async (name: string) => { if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
+    await p.click('沒有清單？挑一個範本')
+    await p.click('設備借用與校驗'); await shot('template')
+    await p.click('用這個範本')
+    await p.page.getByText('這裡有編造的範例').waitFor(); await shot('samples')
+    await p.click('看完了，換成自己的'); await p.click('清掉範例')
+    await p.page.getByText(/清掉了 \d+ 筆範例/).waitFor()
+    await p.click(p.page.locator('.sidebar').getByText('設備清單', { exact: true }))
+    await p.page.getByRole('heading', { name: '設備清單' }).waitFor()
+    await p.click(p.page.getByRole('gridcell', { name: '＋ 在這裡打字新增' })); await p.type('投影機 C'); await p.press('Enter')
+    await p.page.getByText('共 1 筆').waitFor()
   },
   async 通知頻道(p) {
     await p.page.getByRole('region', { name: '提醒' }).getByRole('button').click()
@@ -6913,7 +6954,6 @@ test('手機：按篩選時搜尋不會跳走；填過的視窗點外面不會�
     await panel.getByRole('button', { name: '儲存' }).click()
     // 不用自己找路回來，剛才填的還在。
     await page.getByRole('heading', { name: '外借紀錄' }).waitFor()
-    await page.waitForTimeout(1000); await page.screenshot({ path: '/tmp/dbg.png' })
     await expect.poll(() => panel.getByLabel(/借用人/).inputValue()).toBe('周書豪')
     await panel.getByRole('button', { name: '新增', exact: true }).click()
     await expect.poll(async () => (await world.pool.query(`select d."類別" k from "外借紀錄" l join "設備" d on d.id = l."設備" where l."借用人" = '周書豪'`)).rows).toEqual([{ k: '電腦' }])
@@ -7039,5 +7079,76 @@ test('修改要先經過同意：設定、送出、同意、退回、一次處�
     await shot(phone, 'phone-todo')
     await phone.locator('.asked').filter({ hasText: 'PN-5' }).getByRole('button', { name: '同意' }).click()
     await expect.poll(now).toContain('PN-5   ')
+  } finally { await world.close() }
+})
+
+test('依前面的答案決定要不要問、要不要必填；藏起來的不會送出去', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '採購申請', fields: [{ name: '廠商報價單號', kind: 'text' }, { name: '用途', kind: 'select', options: ['辦公用品', '設備', '其他'] }, { name: '說明', kind: 'longtext' }, { name: '金額', kind: 'number' }, { name: '急件', kind: 'checkbox' }] })
+  await world.call('POST', '/tables/採購申請/rows', { values: { 用途: '設備', 金額: '100' } })
+  const page = await world.open(browser, { phone: true })
+  const shot = async (p: typeof page, name: string) => { if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('採購申請', { exact: true }).first().click()
+    await page.getByRole('button', { name: '做成表單請同事填' }).click()
+    await page.keyboard.type('我要採購')
+    await page.getByRole('button', { name: '「說明」依答案決定' }).click()
+    await page.getByLabel('什麼時候問「說明」？').selectOption({ label: '看「用途」的答案' })
+    // 還沒選是哪個答案，存的時候說出是哪一題。
+    await page.getByRole('button', { name: '建立表單' }).click()
+    await page.getByText('「說明」還沒選「用途」是哪個答案時才問。').waitFor()
+    await page.getByRole('group', { name: '「用途」是哪個答案才問' }).getByRole('button', { name: '其他' }).click()
+    await page.getByLabel('問的時候，一定要填嗎？').selectOption({ label: '一定要填' })
+    await shot(page, 'rule')
+    await page.getByRole('button', { name: '「說明」依答案決定' }).click()
+    await page.getByText('「用途」是「其他」才問').waitFor()
+    await page.getByRole('button', { name: '「廠商報價單號」依答案決定' }).click()
+    await page.getByLabel('一定要填嗎？').selectOption({ label: '看「金額」的答案' })
+    await page.getByLabel('「金額」多少必填').fill('5,000')
+    await page.getByText('「金額」會排到「廠商報價單號」前面').waitFor()
+    // 會繞一圈的不能選。
+    await page.getByRole('button', { name: '「廠商報價單號」依答案決定' }).click()
+    await page.getByRole('button', { name: '「金額」依答案決定' }).click()
+    expect(await page.getByLabel('什麼時候問「金額」？').locator('option').allInnerTexts()).not.toContain('看「廠商報價單號」的答案')
+    await page.getByRole('button', { name: '「金額」依答案決定' }).click()
+    await shot(page, 'rules')
+    await page.getByRole('button', { name: '建立表單' }).click()
+    await page.getByRole('button', { name: '請同事填寫' }).click()
+    const url = await page.getByLabel('表單的連結').inputValue()
+    await page.getByLabel(/每個有 tabloom 帳號的人/).check()
+    await page.getByText(/是誰填的會記下來/).waitFor()
+    const guest = await world.open(browser, { as: 'guest', phone: true })
+    guest.setDefaultTimeout(5000)
+    await guest.goto('about:blank'); await guest.goto(url)
+    const labels = async () => (await guest.locator('.record-field > label').allInnerTexts()).map((t) => t.replace(/\s/g, ''))
+    await guest.getByLabel(/^用途/).waitFor()
+    expect(await labels()).toEqual(['金額', '廠商報價單號', '用途', '急件'])
+    const pick = async (o: string) => { await guest.getByLabel(/^用途/).click(); await guest.locator('.choices').getByText(o, { exact: true }).click() }
+    await pick('其他')
+    await guest.getByLabel(/^說明/).fill('要買盆栽')
+    await shot(guest, 'fill')
+    await pick('設備')
+    await guest.getByLabel(/^說明/).waitFor({ state: 'detached' })
+    // 重新整理後，藏起來的沒有留下來。
+    await guest.reload(); await guest.getByLabel(/^用途/).waitFor()
+    await pick('其他')
+    expect(await guest.getByLabel(/^說明/).inputValue()).toBe('')
+    await guest.getByLabel(/^金額/).fill('6000')
+    await guest.getByRole('button', { name: '送出' }).click()
+    await guest.getByText('請填寫「廠商報價單號」').waitFor(); await guest.getByText('請填寫「說明」').waitFor()
+    await shot(guest, 'must')
+    await guest.getByLabel(/^說明/).fill('要買盆栽')
+    await pick('設備')
+    await guest.getByLabel(/^廠商報價單號/).fill('Q-1')
+    await guest.getByRole('button', { name: '送出' }).click()
+    await guest.getByText('已經收到你填的內容').waitFor()
+    expect(await guest.getByText('要買盆栽').count()).toBe(0)
+    expect((await world.pool.query('select "廠商報價單號" as no, "用途" as use, "說明" as why, "金額"::int as cost from "採購申請" where "金額" <> 100')).rows).toEqual([{ no: 'Q-1', use: '設備', why: null, cost: 6000 }])
+    // 再打開設定，條件還在。
+    await page.getByRole('button', { name: '關閉', exact: true }).click()
+    await page.getByRole('button', { name: '修改表單' }).click()
+    await page.getByText('「金額」到 5000 以上就必填').waitFor()
   } finally { await world.close() }
 })

@@ -23,7 +23,8 @@ import { Databases, type Credentials, type Target } from './databases.ts'
 import { begin, restructure, transaction, type Db } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
-import { agree, checkAnswers, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
+import { renameRules, withRules } from '../shared/formRules.ts'
+import { agree, askedIn, checkAnswers, checkOptions, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { Suspects } from './suspects.ts'
 import { tableAt } from './asof.ts'
@@ -43,6 +44,8 @@ import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
 import { mcp, NO_HISTORY, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
+import { exportAcross, groupAcross, listAcross, type AcrossQuery } from './across.ts'
+import { MAX_COLUMNS, MAX_STEPS, seenAcross } from '../shared/across.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
 import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
@@ -57,6 +60,8 @@ import { Groups } from './groups.ts'
 import { Proposals, rehearse, type Asked } from './proposals.ts'
 import { actFor, readGates, syncGates, TEAM } from './gates.ts'
 import { Prefs } from './prefs.ts'
+import { buildTemplate, findSamples, findTemplate } from './templates.ts'
+import { mainTable } from '../shared/templates.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Registrar } from './registry.ts'
@@ -87,7 +92,8 @@ const filters = list(object({ field: name, op: name, value: str, than }, ['field
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
 const access = { type: 'string', enum: ['view', 'edit', 'create'] }
 const match = { type: 'string', enum: ['all', 'any'] }
-const formConfig = object({ intro: str, fields: list(name, 2000), required: list(name, 2000) }, ['intro', 'fields', 'required'])
+const formRules = { type: 'object', maxProperties: 2000, additionalProperties: object({ field: name, op: { type: 'string', enum: ['is', 'isTrue', 'isFalse', 'gte', 'lt', 'filled'] }, values: list(name, 200) }, ['field', 'op']) }
+const formConfig = object({ intro: str, fields: list(name, 2000), required: list(name, 2000), when: formRules, must: formRules }, ['intro', 'fields', 'required'])
 const totals = { type: 'object', additionalProperties: { type: 'string', enum: ['sum', 'avg', 'min', 'max', 'checked', 'filled', 'empty'] } }
 const arrangement = {
   widths: { type: 'object', additionalProperties: { type: 'integer', minimum: 40, maximum: 2000 } }, order: list(name, 2000), totals,
@@ -112,7 +118,13 @@ const look = object({
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
 const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: { type: 'string', enum: PERIODS } }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, numbers: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const path = list(object({ table: name, link: name, back: { type: 'boolean', const: true } }, ['table', 'link']), MAX_STEPS)
+const rollupOp = { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }
+const across = object({
+  rows: path, match, filters, sorts, group: name, totals: { type: 'object', maxProperties: MAX_COLUMNS, propertyNames: name, additionalProperties: rollupOp },
+  columns: list(object({ id: { type: 'string', minLength: 1, maxLength: 40 }, path, field: name, op: { type: 'string', enum: ['count', ...rollupOp.enum] }, only: object({ match, filters }, ['match', 'filters']), title: name }, ['id', 'path']), MAX_COLUMNS),
+}, ['rows', 'columns', 'match', 'filters', 'sorts'])
+const viewConfig = object({ across, match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const numbering = object({ field: name, prefix: { type: 'string', maxLength: 100 }, width: { type: 'integer', minimum: 1, maximum: 15 } }, ['field', 'prefix', 'width'])
@@ -766,7 +778,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   /** 建立表格，並記下由誰負責調整；hiddenFrom 是看不到這張表的同事，只有管理者能指定。 */
-  const create = async <T>(req: DbRequest & { body: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<{ result: T; name: string }>) => {
+  const create = async <T>(req: DbRequest & { body: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<{ result: T; /** 建立了哪一張，或哪幾張。 */ name: string | string[] }>) => {
     const { db } = req.params as DatabaseParams
     const hidden: Managed[] = []
     for (const user of new Set((req.body as { hiddenFrom?: string[] }).hiddenFrom)) hidden.push(await databases.managedMember(db, req.me!.id, user))
@@ -774,14 +786,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (access === 'view' || access === 'edit') throw new UserError('你不能建立新表，請管理者建立或開放。', 403)
     return alter(req, check, async (tx, cat) => {
       const { result, name } = await run(tx, cat)
-      if (access === 'create') await cat.meta.addManager(name, await tableOid(tx, cat, name), req.me!.id)
+      const made = [name].flat()
+      if (access === 'create') for (const one of made) await cat.meta.addManager(one, await tableOid(tx, cat, one), req.me!.id)
       // 和建立表格在同一個交易裡，所以對方從頭到尾都看不到。
       if (hidden.length) {
         const now = await Catalog.load(tx, cat.schema, cat.meta)
         const limit: RowLimit = { match: 'all', filters: [], hidden: true }
-        for (const member of hidden) {
-          await now.meta.saveLimit(name, member.user, limit)
-          await applyLimit(tx, now, now.table(name), limit, member)
+        for (const member of hidden) for (const one of made) {
+          await now.meta.saveLimit(one, member.user, limit)
+          await applyLimit(tx, now, now.table(one), limit, member)
         }
       }
       return result
@@ -1023,6 +1036,25 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
   app.post<Params & { Body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[] } }>('/api/databases/:db/tables',
     { schema: { body: object({ name, fields: list(newField), hiddenFrom: list(name) }, ['name']) } }, newTable)
+
+  // ---- 範本 ----
+
+  app.post<Params & { Body: { template: string; clock: Clock; hiddenFrom?: string[] } }>('/api/databases/:db/templates',
+    { schema: { body: object({ template: name, clock, hiddenFrom: list(name) }, ['template', 'clock']) } }, async (req) => {
+      checkClock(req.body.clock)
+      const template = findTemplate(req.body.template)
+      return create(req, () => {}, async (tx, cat) => {
+        await useTimeZone(tx, req.body.clock.timeZone)
+        const names = await buildTemplate(tx, cat, template, req.body.clock, req.me!.email, history, owner(req), pictures)
+        return { result: { table: names.get(mainTable(template).name)!, tables: [...names.values()] }, name: [...names.values()] }
+      })
+    })
+
+  /** 還剩哪些範例；edited 是改過的要留著還是一起刪。 */
+  app.get<{ Params: TableParams; Querystring: { edited: 'keep' | 'remove' } }>('/api/databases/:db/tables/:table/samples', { schema: { querystring: object({ edited: { type: 'string', enum: ['keep', 'remove'] } }, ['edited']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return { samples: await findSamples(pool, target, cat, req.params.table, req.query.edited === 'keep') }
+  })
 
   app.patch<{ Params: TableParams; Body: { name: string } }>('/api/databases/:db/tables/:table', { schema: { body: object({ name }, ['name']) } },
     (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => ({ name: await schemaOps.renameTable(tx, cat, cat.table(req.params.table), req.body.name) })))
@@ -1337,15 +1369,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return rows.chart(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
     })
 
-  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue>; number?: Numbering } }>('/api/databases/:db/tables/:table/rows', { schema: { body: object({ values, number: numbering }, ['values']) } },
+  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue>; number?: Numbering; /** 照哪一份表單填的，要符合它的規定。 */ form?: string } }>('/api/databases/:db/tables/:table/rows', { schema: { body: object({ values, number: numbering, form: id }, ['values']) } },
     (req) => writeLogged(req, async (tx, cat, table, log): Promise<Row> => {
+      const { form } = req.body, view = form === undefined ? undefined : table.views.find((v) => v.id === form && v.kind === 'form' && v.config.form)
+      if (form !== undefined && !view) throw new UserError('這份表單已經被刪除，請重新整理。', 409)
+      const read = () => (view ? checkAnswers(askedIn(table, view.config), view.config, req.body.values) : req.body.values)
       if (rows.holdsAdd(table)) {
         cat.held = []
-        await rows.holdAdd(tx, cat, table, req.body.values, req.body.number)
+        await rows.holdAdd(tx, cat, table, read(), req.body.number)
         return { id: null, values: {}, labels: {} }
       }
       if (req.body.number) await assignNumbers(tx, cat, table, req.body.number, [req.body.values])
-      const row = await rows.insertRow(tx, cat, table, req.body.values)
+      const row = await rows.insertRow(tx, cat, table, read())
       log.push({ id: row.id!, action: 'insert' })
       return row
     }))
@@ -1832,6 +1867,39 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await tx.query(`select set_config('timezone', $1, true)`, [timeZone])
   }
 
+  /** 逐批送出 CSV；make 是用這個交易讀出內容的方法。 */
+  const sendCsv = async (reply: FastifyReply, target: pg.Pool, timeZone: string, make: (tx: pg.PoolClient) => AsyncGenerator<string, number>, /** 全部送完之後，一共幾筆。 */ done: (count: number) => Promise<unknown>) => {
+    async function* csv() {
+      const tx = await target.connect()
+      let finished = false
+      try {
+        await begin(tx, 'read only')
+        await useTimeZone(tx, timeZone)
+        // 裡面會提早提交，網路慢的人下載時才不會擋住別人調整表格。
+        const count = yield* make(tx)
+        finished = true
+        await done(count)
+      } finally {
+        // 中途失敗或使用者取消時，直接關閉這條連線。
+        tx.release(!finished)
+      }
+    }
+    // 先取得第一段，查詢有錯時才能回傳正常的錯誤訊息。
+    const stream = csv()
+    const first = await stream.next()
+    return reply.type('text/csv; charset=utf-8').send(Readable.from((async function* () {
+      try {
+        for (let part = first; !part.done; part = await stream.next()) {
+          // 對方停住不收時中斷，不要一直占著連線。
+          const stalled = setTimeout(() => reply.raw.destroy(), STALLED)
+          try { yield part.value } finally { clearTimeout(stalled) }
+        }
+      } finally {
+        await stream.return(undefined)
+      }
+    })()))
+  }
+
   app.post<{ Params: TableParams; Body: Omit<rows.RowQuery, 'limit' | 'offset'> & { fields: string[]; timeZone: string; today?: string } }>(
     '/api/databases/:db/tables/:table/export',
     { schema: { body: object({ match, filters, sorts, group: name, subgroup: name, search: str, fields: list(name, 2000), ...clock.properties },
@@ -1839,35 +1907,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req, reply) => {
       const { target, cat } = await load(req)
       const table = cat.table(req.params.table)
-      async function* csv() {
-        const tx = await target.connect()
-        let finished = false
-        try {
-          await begin(tx, 'read only')
-          await useTimeZone(tx, req.body.timeZone)
-          // 裡面會提早提交，網路慢的人下載時才不會擋住別人調整表格。
-          const count = yield* rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined))
-          finished = true
-          await registrar.exported(req.params.db, req.me!.id, table.name, count)
-        } finally {
-          // 中途失敗或使用者取消時，直接關閉這條連線。
-          tx.release(!finished)
-        }
-      }
-      // 先取得第一段，查詢有錯時才能回傳正常的錯誤訊息。
-      const stream = csv()
-      const first = await stream.next()
-      return reply.type('text/csv; charset=utf-8').send(Readable.from((async function* () {
-        try {
-          for (let part = first; !part.done; part = await stream.next()) {
-            // 對方停住不收時中斷，不要一直占著連線。
-            const stalled = setTimeout(() => reply.raw.destroy(), STALLED)
-            try { yield part.value } finally { clearTimeout(stalled) }
-          }
-        } finally {
-          await stream.return(undefined)
-        }
-      })()))
+      return sendCsv(reply, target, req.body.timeZone, (tx) => rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined)),
+        (count) => registrar.exported(req.params.db, req.me!.id, table.name, count))
     })
 
   /** 檢查時真的執行一次再還原，連資料庫的限制條件都會驗到。 */
@@ -2057,6 +2098,31 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<Params & { Body: Clock }>('/api/databases/:db/weekly/seen', { schema: { body: clock } },
     async (req) => { checkClock(req.body); await load(req); await prefs.sawWeek(owner(req), lastWeek(req.body.today).from); return {} })
 
+  // ---- 跨表畫面 ----
+
+  const acrossQuery = { across, search: str, inside: object({ key: { ...str, type: ['string', 'null'] } }, ['key']), clock }
+  const offset = { type: 'integer', minimum: 0 }
+
+  app.post<{ Params: TableParams; Body: AcrossQuery & { limit: number; offset: number; clock?: Clock } }>('/api/databases/:db/tables/:table/across',
+    { schema: { body: object({ ...acrossQuery, limit: { type: 'integer', minimum: 1, maximum: 500 }, offset }, ['across', 'search', 'limit', 'offset']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return listAcross(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
+    })
+  app.post<{ Params: TableParams; Body: AcrossQuery & { offset: number; clock?: Clock } }>('/api/databases/:db/tables/:table/across/groups',
+    { schema: { body: object({ ...acrossQuery, offset }, ['across', 'search', 'offset']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return groupAcross(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
+    })
+  app.post<{ Params: TableParams; Body: AcrossQuery & { clock: Clock } }>('/api/databases/:db/tables/:table/across/export',
+    { schema: { body: object(acrossQuery, ['across', 'search', 'clock']) } },
+    async (req, reply) => {
+      const { target, cat } = await load(req)
+      const table = cat.table(req.params.table)
+      return sendCsv(reply, target, req.body.clock.timeZone, (tx) => exportAcross(tx, cat, table, req.body, viewer(req, req.body.clock)), (count) => registrar.exported(req.params.db, req.me!.id, table.name, count))
+    })
+
   // ---- 檢視 ----
 
   const checkArrange = (table: Table) => {
@@ -2069,7 +2135,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig; mine?: boolean } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form'] }, name, config: viewConfig, mine: { type: 'boolean' } }, ['name', 'config']) } },
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form', 'across'] }, name, config: viewConfig, mine: { type: 'boolean' } }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -2078,7 +2144,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (!mine) checkArrange(table)
       // 看不到的題目不能寫進來，之後開放時才不會帶出去。
       const { form } = req.body.config, known = (name: string) => table.fields.some((f) => f.name === name)
-      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...form, fields: form.fields.filter(known), required: form.required.filter(known) }, anyone: undefined }, mine)
+      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...withRules(form, renameRules(form, (name) => (known(name) ? name : null))), fields: form.fields.filter(known), required: form.required.filter(known) }, across: req.body.config.across && seenAcross(cat.tables, table.name, req.body.config.across), anyone: undefined }, mine)
       return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
@@ -2369,27 +2435,27 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (!table) throw new UserError(NO_FORM, 404)
     const all = await openQuestions(manager.pool, cat, table, view.config)
     const asked = onlyAgreed(all.asked, view.config.anyone!)
-    const questions = { ...all, asked: asked ?? [] }
     // 同意過的題目後來有了會洩漏的規定，或少了一定要填的，就先停下來，不說是哪一題。
     if (!asked || asked.some(all.leaks)) throw new UserError('這份表單暫時不能填，請告訴給你連結的人。', 409)
-    return { view, manager, cat, table, questions }
+    return { view, manager, cat, table, asked }
   }
   const sendLimit = new SendLimit()
   /** 連結少貼或多貼了幾個字，也說打不開，不說格式不對。 */
   const anyLink = object({ db: name, id: name }, ['db', 'id'])
   app.get<{ Params: ViewParams }>('/api/databases/:db/forms/:id', { schema: { params: anyLink } }, async (req) => {
-    const { view, questions } = await guestForm(req.params)
-    return sheetOf(view.name, view.config, questions)
+    const { view, asked } = await guestForm(req.params)
+    return sheetOf(view.name, view.config, asked)
   })
   app.post<{ Params: ViewParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/forms/:id',
     { bodyLimit: 200 * 1024, schema: { params: anyLink, body: object({ values }, ['values']) } }, async (req) => {
-      const { manager, cat, table, questions } = await guestForm(req.params)
-      checkAnswers(questions, req.body.values)
+      const { view, manager, cat, table, asked } = await guestForm(req.params)
+      const answers = checkAnswers(asked, view.config, req.body.values)
+      checkOptions(asked, answers)
       sendLimit.check(req.me!.id)
       // 填的人不是同意的人時，先送給負責人；試寫一次，格式不對的馬上說。
       const mine = (await Catalog.load(manager.pool, manager.schema, metaOf(pool, req.params.db, req.me!.id))).tables.find((t) => t.name === table.name)
       if (mine && rows.holdsAdd(mine)) {
-        cat.held = [{ table, action: 'add', values: req.body.values, expect: {} }]
+        cat.held = [{ table, action: 'add', values: answers, expect: {} }]
         try {
           await tryHeld((req.params as DatabaseParams).db, cat.held)
           await propose(req, manager.pool, cat)
@@ -2399,7 +2465,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       let logged: string[] = [], made = ''
       try {
         await transaction(manager.pool, async (tx) => {
-          const row = await rows.insertRow(tx, cat, table, req.body.values)
+          const row = await rows.insertRow(tx, cat, table, answers)
           // 紀錄上寫的是填的人，不是管理者。
           logged = await history.save(tx, cat, table, [{ id: row.id!, action: 'insert' }], owner(req))
           made = row.id!

@@ -1,3 +1,4 @@
+import { go } from './place.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ACTIONS, SECRECY, type About, type AboutInput, type DbState, type Keep, type Secrecy } from '../../shared/registry.ts'
 import type { Database } from '../../shared/types.ts'
@@ -24,7 +25,7 @@ export function AboutDialog({ database, onChanged, onClose }: { database: Databa
   useEffect(() => { if (said && !step) close.current?.focus() }, [said, step])
   const done = async (message: string) => { setSaid(message); setStep(null); await Promise.all([load(), onChanged()]) }
 
-  if (about && step === 'delete') return <DeleteDialog about={about} onBack={() => setStep(null)} onDone={async () => { await onChanged(); onClose() }} />
+  if (about && step === 'delete') return <DeleteDialog about={about} onBack={() => setStep(null)} onDone={async () => { go(''); await onChanged(); onClose() }} />
   if (about && step && step !== 'delete') return <MoveDialog about={about} to={step} onBack={() => setStep(null)} onDone={done} />
   return (
     <Dialog wide title={`關於「${database.name}」`} onClose={onClose}>

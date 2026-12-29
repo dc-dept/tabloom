@@ -1,4 +1,6 @@
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
+import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 import { readGates, renameGated } from './gates.ts'
@@ -34,7 +36,7 @@ export function followFilters<T extends { field: string; op: FilterOp; value?: s
   })
 }
 
-type Shown = Pick<Table, 'fields' | 'masked'>
+type Shown = Pick<Table, 'name' | 'fields' | 'masked'>
 /** 看不到的欄位，或已經不存在的。 */
 const unseenIn = (table: Shown) => (name: string | undefined) => name !== undefined && !table.fields.some((f) => f.name === name)
 /** 排版的順序與寬度：遮住的欄位也會顯示，所以算看得到。 */
@@ -49,7 +51,7 @@ const blindMark = (table: Shown, tables: Seen) => { const blind = blindTo(table,
 
 const pickKeys = <T>(items: Record<string, T>, keep: (name: string) => boolean) => Object.fromEntries(Object.entries(items).filter(([name]) => keep(name)))
 
-type Seen = Pick<Table, 'name' | 'fields' | 'unnamed'>[]
+type Seen = Pick<Table, 'name' | 'fields' | 'unnamed' | 'primaryKey'>[]
 
 /** 報告的一格用到的表格與欄位都看得到，才給他看；少了條件的數字會誤導。 */
 const seesTile = (tables: Seen) => (t: Tile) => {
@@ -70,7 +72,7 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, across, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
@@ -78,10 +80,11 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
     ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
     ...(order && { order: order.filter(shown) }), ...(widths && { widths: pickKeys(widths, shown) }), ...(totals && { totals: pickKeys(totals, seen) }),
     ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !blindMark(table, tables)(m)) }),
-    ...(form && { form: { ...form, fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
+    ...(form && { form: { ...withRules(form, renameRules(form, (name) => (seen(name) ? name : null))), fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(anyone && { anyone: anyone.filter((a) => !blind({ field: a.name, ...(a.options && { value: '' }) })) }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
     ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
+    ...(across && { across: seenAcross(tables, table.name, across) }),
     ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
       const left = tileFields(tables, { ...t, fields }, 'seen')
       return { ...t, ...(left.length > 0 && { fields: left }) }
@@ -126,7 +129,7 @@ export function keepUnseenLayout(table: Shown, saved: Arrangement, next: Arrange
 /** 儲存的人看不到的欄位，原本的設定照舊，不能因此影響別人的畫面。 */
 export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
-  const form = next.form && { ...next.form,
+  const form = next.form && { ...withRules(next.form, mergeRules(saved.form ?? {}, next.form, unseen)),
     // 看不到的不能自己寫進來，不然從表單就讀得到它的選項。
     fields: [...next.form.fields.filter((f) => !unseen(f)), ...(saved.form?.fields ?? []).filter(unseen)],
     required: [...next.form.required.filter((f) => !unseen(f)), ...(saved.form?.required ?? []).filter(unseen)] }
@@ -148,6 +151,7 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
     ...(saved.anyone && { anyone: saved.anyone }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
     ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
+    ...(next.across && { across: saved.across ? keepUnseenAcross(tables, table.name, saved.across, next.across) : seenAcross(tables, table.name, next.across) }),
     ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
   }
 }
@@ -399,6 +403,7 @@ export class Meta {
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
     await this.#eachTile((t) => (t.table === table ? null : t))
     await this.#eachAutomation((_, c) => (c.create?.table === table ? `「${table}」已經刪除` : c))
+    await this.#eachAcross((c) => renameTableIn(c, table, null))
   }
 
   async renameTable(from: string, to: string) {
@@ -409,6 +414,7 @@ export class Meta {
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
     await this.#eachAutomation((_, c) => (c.create?.table === from ? { ...c, create: { ...c.create, table: to } } : c))
+    await this.#eachAcross((c) => renameTableIn(c, from, to))
   }
 
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
@@ -439,7 +445,7 @@ export class Meta {
         ...c.chart, also: c.chart.also && names(c.chart.also), split: c.chart.split === from ? to ?? undefined : c.chart.split,
         total: c.chart.total?.field !== from ? c.chart.total : to === null ? undefined : { ...c.chart.total, field: to },
       },
-      form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
+      form: c.form && { ...withRules(c.form, renameRules(c.form, (name) => (name === from ? to : name))), fields: names(c.form.fields), required: names(c.form.required) },
       anyone: c.anyone?.flatMap((a) => names([a.name]).map((name) => ({ ...a, name }))),
     }))
     await this.#eachTile((t) => {
@@ -457,6 +463,7 @@ export class Meta {
       return { ...c, ...(here && { filters: swap(c.filters) }), ...(here && c.notify && { notify: { ...c.notify, fields: names(c.notify.fields) } }), ...(here && c.send && { send: { fields: names(c.send.fields) } }),
         ...(c.create && { create: { ...c.create, values: c.create.values.map((v) => ({ ...v, ...(there && v.field === from && { field: to }), ...(here && v.from === from && { from: to }) })) } }) }
     })
+    await this.#eachAcross((c, base) => renameFieldIn(c, base, table, from, to))
     // 算式用到的欄位要先改掉算式才能刪除，所以這裡只會是改名。
     for (const [field, saved] of to === null ? [] : (await this.fields()).get(table) ?? []) {
       if (saved.kind === 'lookup' && saved.options.link === from) await this.saveComputed(table, field, { kind: 'lookup', options: { ...saved.options, link: to! } })
@@ -471,7 +478,7 @@ export class Meta {
   /** 拆成另一張表之後，表單改問連結的那一欄，搬走的欄位不再問。 */
   async splitForms(table: string, by: string, link: string, moved: string[]) {
     const names = (fields: string[]) => [...new Set(fields.map((f) => (f === by ? link : f)))].filter((f) => f === link || !moved.includes(f))
-    await this.#eachView(table, (c) => (c.form ? { ...c, form: { ...c.form, fields: names(c.form.fields), required: names(c.form.required) } } : c))
+    await this.#eachView(table, (c) => (c.form ? { ...c, form: { ...withRules(c.form, renameRules(c.form, (name) => (name === by ? link : moved.includes(name) ? null : name))), fields: names(c.form.fields), required: names(c.form.required) } } : c))
   }
 
   /** 拆開復原後，表單問的欄位也回到原本的。 */
@@ -483,12 +490,13 @@ export class Meta {
       if (!form || !saved || !table.views.some((v) => v.id === id && v.kind === 'form')) continue
       // 他看不到的題目不會在 forms 裡，留在原本的位置。
       const merge = (was: string[], next: string[]) => mergeOrder(was, next.filter((f) => !unseen(f)), unseen)!
-      await this.updateView(id, { config: { ...config, form: { ...form, fields: merge(saved.fields, form.fields), required: merge(saved.required, form.required) } } })
+      await this.updateView(id, { config: { ...config, form: { ...withRules(form, mergeRules(saved, form, unseen)), fields: merge(saved.fields, form.fields), required: merge(saved.required, form.required) } } })
     }
   }
 
   /** 換了類型之後，舊的篩選條件、顯示方式與上色多半不再適用，直接移除。 */
   async dropFilters(table: string, field: string) {
+    await this.#eachAcrossFilter(table, field, (filters, name) => filters.filter((f) => !uses(f, (x) => x === name)))
     await this.#eachView(table, (c) => ({
       ...withFilters(c, c.filters.filter((f) => !uses(f, (x) => x === field))),
       looks: c.looks && Object.fromEntries(Object.entries(c.looks).filter(([f]) => f !== field)),
@@ -499,6 +507,7 @@ export class Meta {
 
   /** 文字改成連結之後，名稱的比對仍然適用，只移除連結沒有的條件。 */
   async keepLinkFilters(table: string, field: string, kind: 'link' | 'links' | 'text') {
+    await this.#eachAcrossFilter(table, field, (filters, name) => filters.filter((f) => f.field !== name || OPS[kind].includes(f.op)))
     await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS[kind].includes(f.op))))
   }
 
@@ -527,6 +536,28 @@ export class Meta {
     return rows.map(({ config: c }): Filter[] => [...c.filters, ...(c.create?.values ?? []).flatMap((v) => (v.value === undefined ? [] : [{ field: v.field, op: 'is' as const, value: v.value }]))])
   }
 
+  /** 跨表畫面用得到每張表的欄位，所以也要找過全部的檢視。 */
+  async #eachAcross(change: (config: AcrossConfig, base: string) => AcrossConfig) {
+    for (const { id, table_name, config } of await this.views()) {
+      const across = config.across && change(config.across, table_name)
+      if (across && across !== config.across) await this.updateView(id, { config: { ...config, across } })
+    }
+  }
+
+  /** 跨表畫面裡，用到這個欄位的條件一起改；any 是符合任一項。 */
+  async #eachAcrossFilter(table: string, field: string, change: (filters: Filter[], field: string, any: boolean) => Filter[]) {
+    const { rows } = await this.#db.query<{ any: boolean }>(`select exists (select from tabloom.views where database_id = $1 and kind = 'across') as any`, [this.#database])
+    if (!rows[0]!.any) return
+    await this.#eachAcross((config, base) => {
+      const at = (c: AcrossConfig['columns'][number]) => (c.path.at(-1)?.table ?? base) === table
+      const next = {
+        ...config, filters: config.columns.filter((c) => at(c) && c.field === field && !c.op).reduce((all, c) => change(all, c.id, config.match === 'any'), config.filters),
+        columns: config.columns.map((c) => (c.only && at(c) ? { ...c, only: { ...c.only, filters: change(c.only.filters, field, c.only.match === 'any') } } : c)),
+      }
+      return JSON.stringify(next) === JSON.stringify(config) ? config : next
+    })
+  }
+
   async #eachView(table: string, change: (config: ViewConfig) => ViewConfig) {
     for (const view of await this.views(table)) {
       const config = change(view.config)
@@ -549,10 +580,12 @@ export class Meta {
 
   /** 內容改了名稱，篩選、提醒與上色的條件跟著改。merged 是併進原本就有的另一種。 */
   async followValues(table: string, field: string, names: ReadonlyMap<string, string>, merged = false) {
+    await this.#eachAcrossFilter(table, field, (filters, name, any) => followFilters(filters, name, names, merged && (any ? 'any' : 'all')))
     await this.#eachView(table, (c) => {
       const filters = followFilters(c.filters, field, names, merged && (c.match === 'all' ? 'all' : 'any'))
       const marks = c.marks && followFilters(c.marks, field, names, merged && 'any').map((m) => (m.and ? { ...m, and: followFilters(m.and, field, names, merged && 'all') } : m))
-      return JSON.stringify([filters, marks]) === JSON.stringify([c.filters, c.marks]) ? c : { ...c, filters, marks }
+      const form = c.form && withRules(c.form, renameAnswers(c.form, field, names, merged))
+      return JSON.stringify([filters, marks, form]) === JSON.stringify([c.filters, c.marks, c.form]) ? c : { ...c, filters, marks, ...(form && { form }) }
     })
     await this.#eachAutomation((source, c) => {
       const filters = source === table ? followFilters(c.filters, field, names, merged && (c.match === 'all' ? 'all' : 'any')) : c.filters
@@ -599,6 +632,14 @@ export class Meta {
 
   async saveLayout(table: string, layout: Arrangement) {
     await this.#saveBase(table, layout)
+  }
+
+  /** 記下哪幾筆是範本的範例。 */
+  async saveSample(table: string, sample: Sample) { await this.#saveBase(table, { sample }) }
+
+  /** 每張表的範例；只有從範本建立的才有。 */
+  async samples() {
+    return new Map((await this.views()).flatMap((v) => (v.kind === 'base' && v.config.sample ? [[v.table_name, v.config.sample] as const] : [])))
   }
 
   /** 只換掉給的部分，欄寬、顯示方式與上色才不會互相蓋掉。 */
