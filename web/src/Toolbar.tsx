@@ -19,6 +19,8 @@ interface Props {
   search: string
   /** 看板等版面可以改變依據的欄位。 */
   layout?: Layout
+  /** 每一筆的名稱是哪一欄；卡片上一定有，不必挑。 */
+  labelField: string
   onConfig: (config: ViewConfig) => void
   onSearch: (search: string) => void
   history: History
@@ -42,7 +44,7 @@ interface Props {
   onStep: (step: () => Promise<Stepped | null>) => void
 }
 
-export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onMark, editable }: Props) {
+export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onMark, editable }: Props) {
   const phone = usePhone()
   // 手機畫面小，只留搜尋與篩選，其他的按一下才列出來。
   const [more, setMore] = useState(false)
@@ -63,34 +65,56 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
     </button>
   )
 
+  const hide = !layout?.summary && <div className="anchor" data-keep={layout?.cards}>
+      {button('hide', layout?.cards ? '卡片上放什麼' : '隱藏欄位', layout?.cards ? 0 : hidden.length)}
+      {open === 'hide' && (
+        <Popover stay onClose={close}>
+          <p className="hint">{layout?.cards ? '勾選的會放在卡片上；沒勾的，點開卡片還是看得到。' : '取消勾選就會隱藏，資料都還在。'}</p>
+          {yearsOf(listed).map(({ year, fields }) => {
+            const shown = fields.filter((n) => !hidden.includes(n))
+            return <button type="button" className="link" key={year} onClick={() => set({ hidden: shown.length ? [...hidden, ...shown] : hidden.filter((h) => !fields.includes(h)) })}>{shown.length ? '藏起' : '顯示'} {year} 年的 {shown.length || fields.length} 個月</button>
+          })}
+          {listed.filter((f) => !layout?.cards || (f.name !== config.by && f.name !== labelField)).map((f) => (
+            <label className="toggle" key={f.name}>
+              <input type="checkbox" checked={!hidden.includes(f.name)}
+                onChange={(e) => set({ hidden: e.target.checked ? hidden.filter((h) => h !== f.name) : [...hidden, f.name] })} />
+              {f.name}
+            </label>
+          ))}
+        </Popover>
+      )}
+    </div>
+
   return (
     <div className="toolbar" data-more={phone ? more : undefined}>
       {onAdd && <button className="tool primary" data-guide="add" onClick={onAdd}>＋ 新增一筆</button>}
-      {layout && (
+      {/* 圖庫的照片放哪一欄很少改，手機上收在其他工具裡。 */}
+      {layout && !(phone && layout.cards && config.by && !more) && (
         <select className="layout-by" aria-label={layout.by} title={layout.by} value={config.by ?? ''} onChange={(e) => set({ by: e.target.value || undefined })}>
           {(!config.by || layout.free !== undefined) && <option value="">{layout.free ?? layout.by}</option>}
-          {fields.filter((f) => layout.kinds.includes(f.kind)).map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}
+          {fields.filter((f) => layout.kinds.includes(f.kind)).map((f) => <option key={f.name} value={f.name}>{layout.cards ? '照片：' : '依'}「{f.name}」</option>)}
         </select>
       )}
       <div className="anchor">
         {button('filter', '篩選', filters.length)}
         {open === 'filter' && (
           <Popover stay onClose={close} className="wide">
-            <Filters text="只看符合條件的資料。依哪個欄位？" fields={listed} value={config} onChange={({ match, filters: next }) => {
+            <Filters onDone={phone ? close : undefined} text="只看符合條件的資料。依哪個欄位？" fields={listed} value={config} onChange={({ match, filters: next }) => {
               set({ match, filters: next })
               // 手機上挑好就收起來，才看得到結果。
               const last = next.at(-1)
-              if (phone && last?.value && last.value !== filters.at(-1)?.value && ['select', 'person', 'checkbox'].includes(byName(last.field).kind)) close()
+              if (phone && last?.value && last.value !== filters.at(-1)?.value && ['person', 'checkbox'].includes(byName(last.field).kind)) close()
             }} />
           </Popover>
         )}
       </div>
-      {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起其他' : '其他工具'}</button>}
+      {layout?.cards && hide}
+      {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : layout?.summary ? '其他工具' : layout ? '排序、其他工具' : '排序、分組、隱藏…'}</button>}
       {!layout?.summary && <div className="anchor">
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (
           <Popover stay onClose={close}>
-            {sorts.length === 0 && <FieldChoices text="目前依建立順序排列。改依哪個欄位？" fields={listed} onPick={(f) => set({ sorts: [{ field: f.name, desc: false }] })} />}
+            {sorts.length === 0 && <FieldChoices text="目前依建立順序排列。改依哪個欄位？" fields={listed} onPick={(f) => set({ sorts: [{ field: f.name, desc: f.kind === 'number' && !CODE_NAME.test(f.name) }] })} />}
             {sorts.map((s, i) => (
               <div className="condition sort" key={s.field}>
                 <select aria-label="欄位" value={s.field} onChange={(e) => set({ sorts: sorts.with(i, { ...s, field: e.target.value }) })}>
@@ -139,25 +163,7 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
           )}
         </div>
       )}
-      {!layout?.summary && <div className="anchor">
-        {button('hide', '隱藏欄位', hidden.length)}
-        {open === 'hide' && (
-          <Popover stay onClose={close}>
-            <p className="hint">取消勾選就會隱藏，資料都還在。</p>
-            {yearsOf(listed).map(({ year, fields }) => {
-              const shown = fields.filter((n) => !hidden.includes(n))
-              return <button type="button" className="link" key={year} onClick={() => set({ hidden: shown.length ? [...hidden, ...shown] : hidden.filter((h) => !fields.includes(h)) })}>{shown.length ? '藏起' : '顯示'} {year} 年的 {shown.length || fields.length} 個月</button>
-            })}
-            {listed.map((f) => (
-              <label className="toggle" key={f.name}>
-                <input type="checkbox" checked={!hidden.includes(f.name)}
-                  onChange={(e) => set({ hidden: e.target.checked ? hidden.filter((h) => h !== f.name) : [...hidden, f.name] })} />
-                {f.name}
-              </label>
-            ))}
-          </Popover>
-        )}
-      </div>}
+      {!layout?.cards && hide}
       {onMark && !layout?.summary && <div className="anchor"><button className="tool" data-guide="mark" title="例如過期的標成紅色" onClick={onMark}>上色</button></div>}
       {onRemind && <div className="anchor"><button className="tool" data-guide="remind" onClick={onRemind}>提醒</button></div>}
       <div className="steps">

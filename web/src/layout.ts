@@ -49,7 +49,7 @@ export interface LayoutProps {
 interface LayoutQuery { config: ViewConfig; search: string; version: number; /** 圖表另外一定要符合的條件，例如報告只看某個月。 */ within?: Filter[] }
 
 export interface Layout {
-  label: string
+  label: string; /** 大家更常叫的名字。 */ also?: string
   hint: string
   /** 只看數字、不列出每一筆，所以不需要排序與隱藏欄位。 */
   summary?: boolean
@@ -57,6 +57,8 @@ export interface Layout {
   paper?: 'portrait' | 'landscape'
   /** 可以不選欄位；文字是不選時的說明。 */
   free?: string
+  /** 一筆一張卡片，選的是卡片上放什麼，不是隱藏哪一欄。 */
+  cards?: boolean
   /** 不是看這張表的資料，所以沒有篩選、搜尋與筆數。 */
   page?: boolean
   /** by 可以用的欄位類型，最適合的排在前面，以及怎麼向使用者說明。 */
