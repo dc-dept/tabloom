@@ -1501,6 +1501,22 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '月初送月報',
+    goal: '你管「維修紀錄」，裡面有一份「維修月報」，每個月初你都要打開它，把上個月花了多少維修費貼到 Teams 給大家看。請讓它以後每個月 1 號早上 9 點自動出現在「總務」頻道，寫的是上個月的費用。資訊人員已經在 Teams 弄好，把網址給你了，剛剛已經複製好，直接貼上就可以用。',
+    clipboard: 'https://demo.00.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/abc/triggers/manual/paths/invoke?sig=demo',
+    before: async (call) => {
+      await call('POST', '/tables', { name: '維修紀錄', fields: [{ name: '項目', kind: 'text' }, { name: '報修日', kind: 'date' }, { name: '費用', kind: 'number' }] })
+      for (const [項目, 報修日, 費用] of [['冷氣漏水', '2026-11-06', '3200'], ['門鎖更換', '2026-11-20', '1500'], ['投影機燈泡', '2026-12-08', '4800'], ['影印機', '2026-12-21', '900']]) await call('POST', '/tables/維修紀錄/rows', { values: { 項目, 報修日, 費用 } })
+      await call('POST', '/tables/維修紀錄/views', { kind: 'overview', name: '維修月報', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '維修紀錄', total: { op: 'sum', field: '費用' }, during: { field: '報修日', value: '這個月' } }, { table: '維修紀錄', list: true, during: { field: '報修日', value: '這個月' } }] } })
+      await call('POST', '/members', { email: 'reader@example.com', access: 'view' })
+    },
+    limit: 14,
+    check: async (db) => {
+      const t = await one<{ every: string; day: number; hour: number; span: string | null; name: string | null }>(db, 'select s.every, s.day, s.hour, s.span, c.name from tabloom.deliveries s left join tabloom.channels c on c.id = s.channel_id')
+      return unless(t, '沒有設定自動送出') ?? unless(t!.name, '沒有送到 Teams 的頻道') ?? unless(t!.every === 'month' && t!.day === 1 && t!.hour === 9, '不是每個月 1 號早上 9 點') ?? unless(t!.span === '上個月', '送的不是上個月的費用')
+    },
+  },
+  {
     id: '看得出是最新的',
     goal: '你維護「客戶」這張表。同事每次查完都會打來問「這是最新的嗎？」你剛剛整張看過，內容都對。請讓來查的人自己看得出你今天確認過，而且每三個月有人提醒你再看一次。',
     limit: 4,

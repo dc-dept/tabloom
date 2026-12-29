@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
 import type { Table, Week, WeekTable } from '../../shared/types.ts'
 import { useApi, type databaseApi } from './api.ts'
+import { DeliveryDialog } from './DeliveryDialog.tsx'
 import { linkTo } from './place.ts'
 import { textOf } from './RowHistory.tsx'
 import { MyEmail } from './marks.ts'
@@ -38,12 +39,13 @@ export function useWeek(api: Api | null, db: string | undefined) {
 }
 
 /** 上週每張表改了什麼，每一項都連回原本那一筆。只整理事實，不下判斷；可能改錯的在「可能有錯的」。 */
-export function Weekly({ db, tables, onSeen }: { db: string; tables: Table[]; onSeen: () => void }) {
+export function Weekly({ db, owner, tables, onSeen }: { db: string; /** 只有管理者能設定自動送出。 */ owner: boolean; tables: Table[]; onSeen: () => void }) {
   const api = useApi()
   const [ago, setAgo] = useState(0)
   const [week, setWeek] = useState<Week | null>(null)
   const [open, setOpen] = useState(false)
   const [error, setError] = useState('')
+  const [sending, setSending] = useState(false), [said, setSaid] = useState('')
   useEffect(() => {
     let live = true
     setError('')
@@ -64,7 +66,10 @@ export function Weekly({ db, tables, onSeen }: { db: string; tables: Table[]; on
     <section className="weekly" aria-label="每週整理">
       <h2>{ago ? `${ago + 1} 週前` : '上週'}的變化 <span className="hint">{day(week.from)} 到 {day(week.to)}{list.length > 0 ? `，${total(list.map((x) => x.w)) || '改了很多'}` : '，你能修改的表都沒有變'}</span>
         <span className="weekly-go">{list.length > 0 && <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '看改了什麼'}</button>}
-          <button onClick={() => { setAgo(ago + 1); setOpen(true) }} disabled={ago >= 51}>前一週</button>{ago > 0 && <button onClick={() => setAgo(ago - 1)}>後一週</button>}</span></h2>
+          <button onClick={() => { setAgo(ago + 1); setOpen(true) }} disabled={ago >= 51}>前一週</button>{ago > 0 && <button onClick={() => setAgo(ago - 1)}>後一週</button>}
+          {owner && <button onClick={() => { setSaid(''); setSending(true) }}>定時送出</button>}</span></h2>
+      {said && <p className="notice" role="status">{said}</p>}
+      {sending && <DeliveryDialog what="weekly" name="每週整理" onClose={() => setSending(false)} onDone={setSaid} />}
       {open && list.map(({ table, w }) => <WeekCard key={`${week.from} ${table.name}`} db={db} table={table} week={w} />)}
       {open && list.length > 0 && <p className="hint">同一格改了好幾次時，只列一週開始和結束時的內容。直接寫進資料庫的修改沒有紀錄，不在這裡。</p>}
     </section>
