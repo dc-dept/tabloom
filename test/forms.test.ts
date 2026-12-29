@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { Database, DatabaseContents, OpenForm, View } from '../shared/types.ts'
+import { inOrder, questionsNow } from '../shared/formRules.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -254,4 +255,117 @@ test('同一個人短時間送太多會先停', async () => {
   expect(status).toBe(429)
   expect((await fill(id, { 問題: '別人' }, guest)).status).toBe(200)
   expect((await table()).fields.length).toBeGreaterThan(5)
+})
+
+// ---- 依前面的答案決定後面問什麼 ----
+
+type Rule = { field: string; op: string; values?: string[] }
+const ruled = (fields: string[], rules: { when?: Record<string, Rule>; must?: Record<string, Rule> }, required: string[] = [], who = owner) =>
+  ok<View>('POST', `/api/databases/${db}/tables/報修密單/views`, { kind: 'form', name: '報修', config: { ...config, form: { intro: '', fields, required, ...rules } } }, who)
+const saved = async (id: string) => (await pool.query('select config from tabloom.views where id = $1', [id])).rows[0].config.form
+const last = async () => (await rows()).at(-1)
+
+test('判斷：接在藏起來的題目後面的也藏起來；決定別題的排前面；互相決定時不會兩題都不見', () => {
+  const q = (name: string, kind = 'text', options?: string[]) => ({ name, kind, required: false, ...(options && { options }) }) as Parameters<typeof questionsNow>[0][number]
+  const all = [q('原因'), q('類別', 'select', ['甲', '乙']), q('細節'), q('金額', 'number'), q('主管'), q('同意', 'checkbox'), q('標籤', 'multi', ['x', 'y'])]
+  const form = { required: ['細節'], when: { 原因: { field: '類別', op: 'is', values: ['甲'] }, 細節: { field: '原因', op: 'filled' }, 主管: { field: '金額', op: 'gte', values: ['5000'] } }, must: { 原因: { field: '標籤', op: 'is', values: ['x'] }, 主管: { field: '同意', op: 'isTrue' } } } as const
+  const now = (values: object) => questionsNow(all, form as never, values as never).map((s) => s.field.name + (s.must ? '*' : ''))
+  expect(inOrder(all, form as never).map((f) => f.name)).toEqual(['類別', '標籤', '原因', '細節', '金額', '同意', '主管'])
+  expect(now({})).toEqual(['類別', '標籤', '金額', '同意'])
+  expect(now({ 類別: '甲', 標籤: 'y\nx' })).toEqual(['類別', '標籤', '原因*', '金額', '同意'])
+  expect(now({ 類別: '甲', 原因: 'a' })).toContain('細節*')
+  // 類別改掉以後，原因雖然還填著，後面的細節也不問。
+  expect(now({ 類別: '乙', 原因: 'a' })).toEqual(['類別', '標籤', '金額', '同意'])
+  expect([now({ 金額: '4999' }).includes('主管'), now({ 金額: '5000' }).includes('主管'), now({ 金額: '6000', 同意: true }).includes('主管*')]).toEqual([false, true, true])
+  const loop = { required: [], when: { 原因: { field: '細節', op: 'filled' }, 細節: { field: '原因', op: 'filled' }, 主管: { field: '主管', op: 'filled' } } } as const
+  expect(questionsNow(all, loop as never, {}).map((s) => s.field.name)).toContain('主管')
+  expect(questionsNow(all, loop as never, { 細節: 'a', 原因: 'b' })).toHaveLength(all.length)
+  expect(questionsNow(all, loop as never, {}).length).toBe(all.length - 1)
+})
+
+test('藏起來的題目不必填、送了也不存；問到的時候才必填，伺服器也會擋', async () => {
+  const rules = { when: { 問題: { field: '類別', op: 'is', values: ['電腦'] }, 急件: { field: '問題', op: 'filled' } }, must: { 數量: { field: '類別', op: 'is', values: ['冷氣'] } } }
+  const { id } = await ruled(['問題', '數量', '類別', '急件'], rules, ['問題'])
+  expect((await open(id)).status).toBe(200)
+  expect(JSON.parse((await read(id)).text)).toMatchObject({ ...rules, questions: [{ name: '問題', required: true }, {}, {}, {}] })
+  const base = `/api/databases/${db}/tables/報修密單/rows`
+  // 沒受邀的人與成員走不同的路，規定要一樣。
+  const ways: ((values: object) => Promise<{ status: number; text: string }>)[] = [(v) => fill(id, v), (v) => send('POST', base, { values: v, form: id }, editor)]
+  for (const go of ways) {
+    const before = (await rows()).length
+    expect((await go({ 類別: '電腦' })).text).toContain('請填寫「問題」')
+    expect((await go({ 類別: '冷氣' })).text).toContain('請填寫「數量」')
+    expect((await go({ 類別: '電腦', 問題: 'x', 急件: 't' })).status).toBe(400)
+    expect(await rows()).toHaveLength(before)
+    expect((await go({ 類別: '冷氣', 數量: '2', 問題: '之前打的', 急件: true })).status).toBe(200)
+    const row = await last()
+    expect([row.類別, Number(row.數量), row.問題, row.急件]).toEqual(['冷氣', 2, null, null])
+    expect((await go({ 類別: '電腦', 問題: '不亮', 急件: true })).status).toBe(200)
+    expect(await last()).toMatchObject({ 問題: '不亮', 急件: true })
+    expect((await go({})).status).toBe(200)
+    expect((await go({ 類別: '電腦', 問題: 'x', 密處理: '1' })).status).toBe(409)
+  }
+  expect((await send('POST', base, { values: { 問題: 'x' }, form: '999999' }, editor)).status).toBe(409)
+})
+
+test('資料庫規定要填的一直都要問，不會因為藏起來而送不出去', async () => {
+  await ok('POST', `/api/databases/${db}/tables`, { name: '必填表', fields: [{ name: '甲', kind: 'text' }, { name: '乙', kind: 'text' }] })
+  await pool.query(`alter table ${SCHEMA}."必填表" alter column "乙" set not null`)
+  const { id } = await ok<View>('POST', `/api/databases/${db}/tables/必填表/views`, { kind: 'form', name: '表', config: { ...config, form: { intro: '', fields: ['甲'], required: [], when: { 乙: { field: '甲', op: 'filled' } } } } })
+  expect((await open(id)).status).toBe(200)
+  const sheet = JSON.parse((await read(id)).text)
+  expect([sheet.when, sheet.questions[1]]).toEqual([undefined, { name: '乙', kind: 'text', required: true }])
+  expect((await fill(id, {})).text).toContain('請填寫「乙」')
+  expect((await fill(id, { 乙: 'x' })).status).toBe(200)
+})
+
+test('條件不會帶出沒有開放的題目與選項', async () => {
+  const base = `/api/databases/${db}/tables/報修密單`
+  const { id, config: was } = await ruled(['問題', '類別'], {})
+  expect((await open(id)).status).toBe(200)
+  // 同事後來加的條件，用到沒問的、還沒同意的題目，和還沒同意的選項。
+  await ok('PATCH', `${base}/fields/類別`, { options: [{ was: '電腦', name: '電腦' }, { was: '冷氣', name: '冷氣' }, { name: '密案' }] })
+  const put = (rules: object, fields = ['問題', '類別']) => ok('PATCH', `/api/databases/${db}/views/${id}`, { config: { ...was, form: { intro: '', fields, required: [], ...rules } } }, editor)
+  for (const fields of [['問題', '類別'], ['問題', '類別', '密處理']]) {
+    await put({ when: { 問題: { field: '密處理', op: 'filled' }, 密處理: { field: '問題', op: 'filled' } }, must: { 類別: { field: '密處理', op: 'filled' } } }, fields)
+    const { text } = await read(id)
+    expect([text.includes('密'), JSON.parse(text).when]).toEqual([false, undefined])
+  }
+  await put({ when: { 問題: { field: '類別', op: 'is', values: ['密案', '電腦'] } } })
+  expect(JSON.parse((await read(id)).text).when).toEqual({ 問題: { field: '類別', op: 'is', values: ['電腦'] } })
+  // 只剩沒開放的選項時，那一題就不會出現，也不說是哪個選項。
+  await put({ when: { 問題: { field: '類別', op: 'is', values: ['密案'] } } })
+  const { text } = await read(id)
+  expect([text.includes('密'), JSON.parse(text).when.問題.values]).toEqual([false, []])
+  // 條件用不到的內容不交出去。
+  await put({ when: { 問題: { field: '數量', op: 'gte', values: ['密'] } }, must: { 問題: { field: '數量', op: 'filled', values: ['密'] } } }, ['問題', '類別', '數量'])
+  expect((await open(id)).status).toBe(200)
+  const sheet = JSON.parse((await read(id)).text)
+  expect([sheet.when, sheet.must]).toEqual([{ 問題: { field: '數量', op: 'gte', values: [] } }, { 問題: { field: '數量', op: 'filled' } }])
+  await ok('PATCH', `${base}/fields/類別`, { options: [{ was: '電腦', name: '電腦' }, { was: '冷氣', name: '冷氣' }] })
+})
+
+test('欄位或選項改名，條件跟著改；決定的那一題刪除後，就變成一直都問', async () => {
+  const base = `/api/databases/${db}/tables/報修密單`
+  await ok('POST', `${base}/fields`, { name: '種類', kind: 'select', options: ['甲', '乙'] })
+  const { id } = await ruled(['問題', '數量', '種類'], { when: { 問題: { field: '種類', op: 'is', values: ['甲'] } }, must: { 數量: { field: '種類', op: 'is', values: ['乙'] } } })
+  await ok('PATCH', `${base}/fields/種類`, { options: [{ was: '甲', name: '甲、丙' }, { was: '乙', name: '乙' }] })
+  await ok('PATCH', `${base}/fields/種類`, { name: '分類' })
+  await ok('PATCH', `${base}/fields/數量`, { name: '幾個' })
+  expect(await saved(id)).toMatchObject({ when: { 問題: { field: '分類', values: ['甲、丙'] } }, must: { 幾個: { field: '分類', values: ['乙'] } } })
+  await ok('PATCH', `${base}/fields/幾個`, { name: '數量' })
+  await ok('DELETE', `${base}/fields/分類`)
+  expect(await saved(id)).toEqual({ intro: '', fields: ['問題', '數量'], required: [] })
+})
+
+test('看不到某一欄的同事改表單時，用到那一欄的條件照舊，也看不到', async () => {
+  const { id, config: was } = await ruled(['問題', '數量', '類別'], { when: { 問題: { field: '類別', op: 'is', values: ['電腦'] } } })
+  const { rows: [m] } = await pool.query(`select m.username from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'fmember@example.com' and m.database_id = $1`, [db])
+  await pool.query(`revoke select on ${SCHEMA}."報修密單" from "${m.username}"; grant select (id, "問題", "數量") on ${SCHEMA}."報修密單" to "${m.username}"`)
+  try {
+    const seen = (await ok<DatabaseContents>('GET', `/api/databases/${db}/tables`, undefined, editor)).tables.find((t) => t.name === '報修密單')!.views.find((v) => v.id === id)!
+    expect(JSON.stringify(seen)).not.toMatch(/類別|電腦/)
+    await ok('PATCH', `/api/databases/${db}/views/${id}`, { config: { ...was, form: { intro: '新的', fields: ['問題', '數量'], required: [], when: { 數量: { field: '類別', op: 'filled' } }, must: { 數量: { field: '問題', op: 'filled' } } } } }, editor)
+    expect(await saved(id)).toEqual({ intro: '新的', fields: ['問題', '數量', '類別'], required: [], when: { 問題: { field: '類別', op: 'is', values: ['電腦'] } }, must: { 數量: { field: '問題', op: 'filled' } } })
+  } finally { await pool.query(`grant select on ${SCHEMA}."報修密單" to "${m.username}"`) }
 })

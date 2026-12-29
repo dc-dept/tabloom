@@ -182,12 +182,12 @@ export function textMatches(cat: Catalog, table: Table, f: Field, row: string, t
 }
 
 /** 搜尋的一段字在不在這個欄位；null 表示不可能在。 */
-export function searchSql(cat: Catalog, table: Table, f: Field, typed: string, params: Params) {
+export function searchSql(cat: Catalog, table: Table, f: Field, typed: string, params: Params, row = 'r') {
   // 畫面上的日期寫成 2026/11/04，資料庫裡是 2026-11-04；2026/1 也要找得到一月。
   const term = f.kind === 'date' || f.kind === 'datetime' ? typed.replace(/^(\d{4})[/-](\d{1,2})([/-]\d{1,2})?$/, (_, y: string, m: string, d?: string) => `${y}-${m.padStart(2, '0')}${d ? `-${d.slice(1).padStart(2, '0')}` : ''}`).replaceAll('/', '-') : typed
   if (f.kind === 'image') return null
   if (['number', 'date', 'datetime'].includes(f.kind) && !NUMERIC.test(term)) return null
-  return textMatches(cat, table, f, 'r', (sql) => hasText(sql, term, params))
+  return textMatches(cat, table, f, row, (sql) => hasText(sql, term, params))
 }
 
 /** 誰在看、他的今天是哪一天。 */
@@ -201,14 +201,20 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   if (filter.than !== undefined) {
     const other = cat.field(table, filter.than.field)
     if (!comparable(table.fields, filter).includes(other)) throw new UserError(`「${f.name}」不能和「${other.name}」比。`)
-    const sign = { is: '=', isNot: 'is distinct from', gt: '>', gte: '>=', lt: '<', lte: '<=' }[filter.op as 'is']
-    return `${valueExpr(cat, table, f, row)} ${sign} ${valueExpr(cat, table, other, row)}`
+    return thanSql(filter.op, valueExpr(cat, table, f, row), valueExpr(cat, table, other, row))
   }
+  return compareSql(f, valueExpr(cat, table, f, row), filter, params, viewer, (test) => textMatches(cat, table, f, row, test))
+}
+
+/** 和另一個欄位比；兩邊的類型先由 comparable 檢查過。 */
+export const thanSql = (op: Filter['op'], col: string, other: string) => `${col} ${{ is: '=', isNot: 'is distinct from', gt: '>', gte: '>=', lt: '<', lte: '<=' }[op as 'is']} ${other}`
+
+/** col 是這個欄位在 SQL 裡的內容，matches 是用顯示出來的文字比對。 */
+export function compareSql(f: Pick<Field, 'kind'>, col: string, filter: Filter, params: Params, viewer: Viewer, matches: (test: (sql: string) => string) => string): string | null {
   const value = filter.value ?? ''
   // 還沒填完的條件不影響結果。
   if (opNeedsValue(filter.op) && value === '') return null
 
-  const col = valueExpr(cat, table, f, row)
   const cast = { number: 'numeric', date: 'date', datetime: 'timestamptz' }[f.kind as string]
   const typedCol = cast ? col : `${col}::text`
   if (filter.op === 'isMe') return `lower(${col}) = ${params.add(viewer.email)}`
@@ -249,14 +255,14 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   }
 
   switch (filter.op) {
-    case 'contains': return textMatches(cat, table, f, row, (sql) => hasText(sql, value, params))
-    case 'notContains': return `not coalesce(${textMatches(cat, table, f, row, (sql) => hasText(sql, value, params))}, false)`
-    case 'is': return f.kind === 'link' ? textMatches(cat, table, f, row, (sql) => `${sql} = ${param()}`) : `${typedCol} = ${param()}`
+    case 'contains': return matches((sql) => hasText(sql, value, params))
+    case 'notContains': return `not coalesce(${matches((sql) => hasText(sql, value, params))}, false)`
+    case 'is': return f.kind === 'link' ? matches((sql) => `${sql} = ${param()}`) : `${typedCol} = ${param()}`
     case 'oneOf': {
       const listed = () => `any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*'))`
-      return f.kind === 'link' ? textMatches(cat, table, f, row, (sql) => `${sql} = ${listed()}`) : `${col}::text = ${listed()}`
+      return f.kind === 'link' ? matches((sql) => `${sql} = ${listed()}`) : `${col}::text = ${listed()}`
     }
-    case 'isNot': return f.kind === 'link' ? `not coalesce(${textMatches(cat, table, f, row, (sql) => `${sql} = ${param()}`)}, false)` : `${typedCol} is distinct from ${param()}`
+    case 'isNot': return f.kind === 'link' ? `not coalesce(${matches((sql) => `${sql} = ${param()}`)}, false)` : `${typedCol} is distinct from ${param()}`
     case 'gt': return `${col} > ${param()}`
     case 'gte': return `${col} >= ${param()}`
     case 'lt': return `${col} < ${param()}`
@@ -268,17 +274,17 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   }
 }
 
-function sortExpr(cat: Catalog, table: Table, f: Field, params: Params) {
-  return ['link', 'links', 'multi', 'other'].includes(f.kind) ? textExpr(cat, table, f)
-    : f.kind === 'select' && (!f.fixedOptions || f.formula) ? `array_position(${params.add(f.options)}::text[], ${valueExpr(cat, table, f)}::text)`
-    : valueExpr(cat, table, f)
+export function sortExpr(cat: Catalog, table: Table, f: Field, params: Params, row = 'r') {
+  return ['link', 'links', 'multi', 'other'].includes(f.kind) ? textExpr(cat, table, f, row)
+    : f.kind === 'select' && (!f.fixedOptions || f.formula) ? `array_position(${params.add(f.options)}::text[], ${valueExpr(cat, table, f, row)}::text)`
+    : valueExpr(cat, table, f, row)
 }
 
-const direction = (desc = false) => `${desc ? 'desc' : 'asc'} nulls last`
+export const direction = (desc = false) => `${desc ? 'desc' : 'asc'} nulls last`
 
 /** 分組的依據。沒勾選和沒填、空字串和沒填，看起來一樣就算同一組。 */
-export function groupKey(cat: Catalog, table: Table, f: Field) {
-  const col = valueExpr(cat, table, f)
+export function groupKey(cat: Catalog, table: Table, f: Field, row = 'r') {
+  const col = valueExpr(cat, table, f, row)
   return f.kind === 'checkbox' ? `coalesce(${col}, false)::text` : `nullif(${col}::text, '')`
 }
 
@@ -670,19 +676,28 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
     if (f.kind === 'datetime') return `to_char(${valueExpr(cat, table, f)}, 'YYYY-MM-DD HH24:MI:SS')`
     return f.kind === 'checkbox' ? `upper(${valueExpr(cat, table, f)}::text)` : textExpr(cat, table, f)
   })
+  yield* streamCsv(tx, {
+    sql: `select ${[...columns, ...(masked.length ? [`r.${quote(table.primaryKey!)}::text`] : [])].join(', ')} ${from} ${orderBy()}`, values: params.values,
+    head: shown.map((f) => f.name), isText: shown.map((f) => masked.includes(f as typeof masked[number]) || isCsvText(f)),
+    ...(masked.length && { finish: async (rows) => {
+      const masks = await covered(cat.meta.masks, table, rows.map((r) => r.at(-1)!))
+      return rows.map((row) => { let at = 0; return shown.map((f) => (masked.includes(f as typeof masked[number]) ? masks.get(row.at(-1)!)?.[f.name] ?? null : row[at++]!)) })
+    } }),
+  })
+}
+
+export const isCsvText = (f: Pick<Field, 'kind'>) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind)
+
+/** 把一句查詢的結果逐批寫成 CSV。finish 是寫出去之前再整理每一批。 */
+export async function* streamCsv(tx: pg.PoolClient, { sql, values, head, isText, finish }: { sql: string; values: unknown[]; head: string[]; isText: boolean[]; finish?: (rows: (string | null)[][]) => Promise<(string | null)[][]> }) {
   const hold = !isPooled(tx)
-  await tx.query(`declare export no scroll cursor ${hold ? 'with' : 'without'} hold for select ${[...columns, ...(masked.length ? [`r.${quote(table.primaryKey!)}::text`] : [])].join(', ')} ${from} ${orderBy()}`, params.values)
+  await tx.query(`declare export no scroll cursor ${hold ? 'with' : 'without'} hold for ${sql}`, values)
   if (hold) await tx.query('commit')
-  const isText = shown.map((f) => masked.includes(f as typeof masked[number]) || !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))
   // BOM 讓 Excel 正確辨認中文。
-  let chunk = '\uFEFF' + csvLine(shown.map((f) => f.name), shown.map(() => true))
+  let chunk = '\uFEFF' + csvLine(head, head.map(() => true))
   for (;;) {
     const { rows } = await tx.query<(string | null)[]>({ text: 'fetch 1000 from export', rowMode: 'array' })
-    const masks = masked.length && rows.length ? await covered(cat.meta.masks, table, rows.map((r) => r.at(-1)!)) : null
-    for (const row of rows) {
-      let at = 0
-      chunk += csvLine(masks ? shown.map((f) => (masked.includes(f as typeof masked[number]) ? masks.get(row.at(-1)!)?.[f.name] ?? null : row[at++]!)) : row, isText)
-    }
+    for (const row of finish && rows.length ? await finish(rows) : rows) chunk += csvLine(row, isText)
     yield chunk
     if (rows.length < 1000) break
     chunk = ''

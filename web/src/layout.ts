@@ -35,6 +35,8 @@ export interface LayoutProps {
   onConfig: (patch: Partial<ViewConfig>) => void
   /** 這個檢視的名稱。 */
   name: string
+  /** 現在的樣子還沒有存起來。 */
+  dirty?: boolean
   /** 這個資料庫看得到的所有表格。 */
   tables: Table[]
   onVisit: (table: string, view?: string) => void
@@ -61,6 +63,8 @@ export interface Layout {
   cards?: boolean
   /** 不是看這張表的資料，所以沒有篩選、搜尋與筆數。 */
   page?: boolean
+  /** 調整後先只影響自己，按了「更新」大家才看到。 */
+  drafts?: boolean
   /** by 可以用的欄位類型，最適合的排在前面，以及怎麼向使用者說明。 */
   kinds: FieldKind[]
   by: string

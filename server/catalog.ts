@@ -365,6 +365,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     const view = { ...rest, ...(owner && { mine: true }), config: seenOnly(table, whole, [...tables.values()]) }
     if (view.kind !== 'base') table.views.push(view as View)
     else {
+      if (whole.sample) table.sampled = true
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       // 已經不適用的條件就略過。
       table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))

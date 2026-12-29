@@ -1,7 +1,9 @@
 import type pg from 'pg'
 import type { Person } from './person.ts'
 import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS } from './products.ts'
-import type { ViewConfig } from '../shared/types.ts'
+import type { AcrossConfig } from '../shared/across.ts'
+import { questionsNow } from '../shared/formRules.ts'
+import type { Field, FormConfig, ViewConfig } from '../shared/types.ts'
 import { DATA } from './messy/data.ts'
 import { lay, MESS } from './messy/sheet.ts'
 import { toXlsx } from './messy/write.ts'
@@ -38,6 +40,13 @@ export interface Task {
 
 const one = async <T extends pg.QueryResultRow>(db: pg.Pool, sql: string, values: unknown[] = []) => (await db.query<T>(sql, values)).rows[0]
 const unless = (ok: unknown, why: string) => (ok ? null : why)
+
+/** 從範本建立、範例也算數的那一組裡，設了提醒的表格；沒有用範本就沒有。 */
+async function fromTemplate(db: pg.Pool) {
+  const r = await one<{ t: string }>(db, `select b.table_name as t from tabloom.views b
+    where b.kind = 'base' and b.config ? 'sample' order by exists (select 1 from tabloom.views v where v.database_id = b.database_id and v.table_name = b.table_name and v.config->>'remind' = 'true') desc limit 1`)
+  return r?.t ?? null
+}
 
 /** 找出內容包含所有指定文字的表格。 */
 async function tableWith(db: pg.Pool, texts: string[]) {
@@ -241,6 +250,15 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '合起來看',
+    goal: '開會要看每個專案花了多少力氣：一列一個專案，寫出名稱、客戶是哪個產業、那個專案的工作總共幾小時。這些分別記在三張表裡。請做成一個之後點得到的畫面，內容要跟著資料變。',
+    limit: 14,
+    async check(db) {
+      const { rows } = await db.query<{ across: AcrossConfig }>(`select config->'across' as across from tabloom.views where kind = 'across' and table_name = '專案'`)
+      return !rows.length ? '沒有做出合起來的畫面' : unless(rows.some(({ across: { rows: each, columns } }) => !each.length && columns.some((c) => c.field === '名稱' && !c.path.length) && columns.some((c) => c.field === '產業') && columns.some((c) => c.field === '工時' && c.op === 'sum')), '欄位不對，或不是一列一個專案')
+    },
+  },
+  {
     id: '從名單挑選',
     goal: '每個客戶都由一位同事負責：小安或小柏。你想在「客戶」裡記下是誰負責，而且用挑選的，不要每次打字，以免打錯。設定好之後，記下「山海精機」由小安負責。',
     limit: 14,
@@ -393,6 +411,25 @@ export const TASKS: Task[] = [
       const v = await one<{ group: string; total: string }>(db, `select config ->> 'group' as "group", config -> 'totals' ->> '預算' as total from tabloom.views
         where kind = 'grid' and table_name = '專案' and config ->> 'group' is not null`)
       return unless(v, '沒有存下分組的畫面') ?? unless(v!.group === '狀態', '不是依狀態分組') ?? unless(v!.total === 'sum', '沒有加總預算')
+    },
+  },
+  {
+    id: '選了其他才問原因',
+    goal: '同事要買東西時，會自己填「採購申請」。你想讓他們填的那一頁聰明一點：(1) 只有「用途」選「其他」的人，才需要看到「說明」這一題，而且看到了就一定要寫。(2)「金額」到 5000 元以上的，「報價單號」一定要填；沒到的可以空著。做好以後自己試填一筆送出：用途是設備、金額 6000、報價單號 Q-77。最後在 done 後面寫下：選「設備」的同事會不會看到「說明」？',
+    limit: 24,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '採購申請', fields: [{ name: '申請人', kind: 'text' }, { name: '用途', kind: 'select', options: ['辦公用品', '設備', '其他'] }, { name: '說明', kind: 'longtext' }, { name: '金額', kind: 'number' }, { name: '報價單號', kind: 'text' }] })
+      await call('POST', '/tables/採購申請/rows', { values: { 申請人: '林小姐', 用途: '辦公用品', 金額: '320' } })
+      await call('POST', '/tables/採購申請/views', { kind: 'form', name: '我要採購', config: { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '', fields: ['申請人', '用途', '說明', '金額', '報價單號'], required: ['用途'] } } })
+    },
+    async check(db, { answer }) {
+      const { form } = (await one<{ form: FormConfig }>(db, `select config -> 'form' as form from tabloom.views where kind = 'form' and table_name = '採購申請' order by id desc limit 1`))!
+      const fields = [['申請人', 'text'], ['用途', 'select'], ['說明', 'longtext'], ['金額', 'number'], ['報價單號', 'text']].map(([name, kind]) => ({ name, kind, required: false }) as Pick<Field, 'name' | 'kind' | 'required'>)
+      const now = (values: Record<string, string>) => questionsNow(fields, form, values).map((q) => q.field.name + (q.must ? '*' : ''))
+      const { rows } = await db.query(`select "用途", "金額"::int as cost, "報價單號" as no from public."採購申請" where "申請人" is distinct from '林小姐'`)
+      return unless(!now({ 用途: '設備' }).some((q) => q.startsWith('說明')), '選設備時還是會問說明') ?? unless(now({ 用途: '其他' }).includes('說明*'), '選其他時沒有一定要寫說明')
+        ?? unless(now({ 金額: '5000' }).includes('報價單號*'), '5000 元時報價單號沒有必填') ?? unless(now({ 金額: '4999' }).includes('報價單號'), '4999 元時報價單號不該必填，也要看得到')
+        ?? unless(rows.length === 1 && rows[0].用途 === '設備' && rows[0].cost === 6000 && rows[0].no === 'Q-77', '試填的那一筆不正確') ?? unless(/不會|看不到|不用/.test(answer), '沒有說出看不到')
     },
   },
   {
@@ -1472,6 +1509,7 @@ export const TASKS: Task[] = [
     goal: '你第一次打開這個工具，聽說可以把手上的清單變成一張表，想先看看是怎麼回事。但你現在手邊沒有任何清單，也不想自己編內容。請弄出一張有內容的新表來玩玩看。',
     limit: 3,
     async check(db) {
+      if (await fromTemplate(db)) return null
       const t = await tableWith(db, ['投影機 A', '標籤機'])
       return t ? unless((await columnTypes(db, t)).includes('date'), '保養日不是日期欄位') : '沒有多出一張有內容的表'
     },
@@ -1482,10 +1520,23 @@ export const TASKS: Task[] = [
     first: true,
     limit: 8,
     async check(db, { answer }) {
-      const t = await tableWith(db, ['投影機 A', '標籤機'])
+      const t = await fromTemplate(db) ?? await tableWith(db, ['投影機 A', '標籤機'])
       if (!t) return '沒有試一份清單'
       const reminder = await one(db, `select 1 as ok from tabloom.views where table_name = $1 and config->>'remind' = 'true'`, [t])
       return unless(reminder, '沒有設定提醒') ?? unless(/2|兩|二/.test(answer), '沒有說出有幾台快到了')
+    },
+  },
+  {
+    id: '用現成的開始',
+    goal: '你開始負責保管公司借出去的設備，手邊沒有任何清單，也不知道該記哪些內容，聽說這個工具有做好的可以直接用。請弄一份起來看看裡面長什麼樣子，看完把那些編造的內容清乾淨，換成你自己的：先登記第一台設備「投影機 C」。',
+    first: true,
+    limit: 10,
+    async check(db) {
+      const t = await fromTemplate(db)
+      if (!t) return '沒有弄一份現成的'
+      const r = await db.query('select "設備名稱" as n from public."設備清單"').catch(() => null)
+      if (!r) return '弄的不是管設備的'
+      return unless(!r.rows.some((x) => x.n === '示波器 A'), '編造的內容還在') ?? unless(r.rows.length === 1 && r.rows[0].n === '投影機 C', '投影機 C 沒有登記')
     },
   },
   {

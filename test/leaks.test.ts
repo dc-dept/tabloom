@@ -51,6 +51,19 @@ async function ok<T = any>(...args: Parameters<typeof send>): Promise<T> {
 const add = async (name: string, values: object, who?: string) => (await ok<Row>('POST', url('tables', name, 'rows'), { values }, who)).id!
 const everything = { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 }
 const config = { match: 'all', filters: [], sorts: [], hidden: [] }
+const acrossOf = (across: object) => ({ rows: [], match: 'all', filters: [], sorts: [], ...across })
+/** 每種走法都挑一欄、統計一欄，也拿來當條件、分組與合計。 */
+const acrosses = () => {
+  const [client, pay, act] = [{ table: '客戶', link: '客戶' }, { table: '薪資', link: '薪等' }, { table: '薪資', link: '活動', back: true }]
+  const ways: [string, object[], string][] = [['訂單', [client], '電話'], ['訂單', [client], '名稱'], ['訂單', [{ table: '客戶', link: '參與' }], '名稱'], ['訂單', [pay], '金額'], ['訂單', [pay], '職稱'], ['訂單', [{ table: '薪資', link: '薪級' }], '名稱'], ['訂單', [], '備註'], ['訂單', [], '金額'],
+    ['客戶', [{ table: '訂單', link: '客戶', back: true }], '金額'], ['客戶', [{ table: '訂單', link: '客戶', back: true }], '名稱'], ['客戶', [{ table: '訂單', link: '參與', back: true }], '備註'], ['客戶', [{ table: '訂單', link: '客戶', back: true }, pay], '金額'],
+    ['活動', [act], '金額'], ['活動', [act], '名稱'], ['活動', [act, { table: '訂單', link: '薪等', back: true }], '名稱'], ['客戶', [{ table: '訂單', link: '客戶', back: true }, { table: '訂單明細', link: '訂單', back: true }], '內容'], ['薪資', [], '金額'], ['薪資', [{ table: '活動', link: '活動' }], '薪合計']]
+  return ways.flatMap(([base, path, field]) => {
+    const name = { id: 'n', path: [], field: '名稱' }, x = { id: 'x', path, field }, on = path.length ? path : []
+    return [acrossOf({ rows: on.length === 1 && !('back' in on[0]!) && !['參與', '薪級'].includes((on[0] as { link: string }).link) ? [] : on, columns: [name, x], group: 'x', totals: { x: 'max' } }), acrossOf({ rows: on, columns: [name, x], filters: [{ field: 'x', op: 'notEmpty' }], sorts: [{ field: 'x', desc: true }] }),
+      ...['count', 'sum', 'max'].map((op) => acrossOf({ columns: [name, { ...x, op, ...(op === 'count' && { field: undefined }) }], totals: { x: 'sum' } })), acrossOf({ columns: [name, { id: 'x', path, op: 'count', only: { match: 'all', filters: [{ field, op: 'notEmpty' }] } }] })].map((across) => [base, across] as const)
+  })
+}
 const clock = { today: '2026-12-28', timeZone: 'Asia/Taipei' }
 
 const drop = async () => {
@@ -129,6 +142,9 @@ async function build() {
   // 時間軸與報告也會提到薪資的欄位與表格。
   at.report = (await ok('POST', url('tables', '訂單', 'views'), { kind: 'overview', name: '報告', config: { ...config, timeline: { end: '日期', lane: '薪等' }, tiles: [
     { table: '薪資' }, { table: '訂單', list: true, fields: ['名稱', '薪等'] }, { table: '訂單', total: { op: 'sum', field: '薪等的金額' } }, { table: '訂單', view: at.view }] } })).id
+  // 跨表畫面從看得到的表走到薪資，再走回來。
+  at.across = (await ok('POST', url('tables', '訂單', 'views'), { kind: 'across', name: '合起來', config: { ...config, across: acrossOf({ rows: [{ table: '薪資', link: '薪級' }], columns: [{ id: 'a', path: [], field: '名稱' }, { id: 'b', path: [{ table: '薪資', link: '薪級' }], field: '金額', title: '薪的金額' },
+    { id: 'c', path: [{ table: '客戶', link: '客戶' }], field: '名稱' }], filters: [{ field: 'b', op: 'gt', value: '1' }], totals: { b: 'sum' }, group: 'b' }) } })).id
   // 管理者只給自己看的畫面，名稱與條件都不能讓別人看到。
   at.mine = (await ok('POST', url('tables', '訂單', 'views'), { name: '密畫面', config, mine: true })).id
   await ok('PUT', url('tables', '訂單', 'marks'), { marks: [{ field: '薪等', op: 'is', value: '密P5', color: 1, row: true }, { field: '部門', op: 'is', value: '業務', color: 2, row: false }, { field: '部門', op: 'is', value: '業務', and: [{ field: '薪等', op: 'is', value: '密P5' }], color: 3, row: true }] })
@@ -264,6 +280,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/members/:user/limits/:table': () => each(people(), (p) => each(TABLES, (t) => [[[p, t], limitBody]])),
   'GET /api/databases/:db/tables': () => [[[]]],
   'POST /api/databases/:db/tables': () => [[[], { name: '新的' }], [[], { name: '新的2', fields: [{ name: 'x', kind: 'link', linkTable: '薪資' }] }], [[], { name: '新的3', hiddenFrom: people() }], [[], { name: '新的4', fields: [{ name: 'x', kind: 'links', linkTable: '客戶' }] }]],
+  'POST /api/databases/:db/templates': () => [[[], { template: 'equipment', clock: { today: '2026-12-29', timeZone: 'UTC' } }], [[], { template: 'equipment', clock: { today: '2026-12-29', timeZone: 'UTC' }, hiddenFrom: people() }], [[], { template: '薪資', clock: { today: '2026-12-29', timeZone: 'UTC' } }]],
+  'GET /api/databases/:db/tables/:table/samples': () => each(TABLES, (t) => each(['keep', 'remove'], (e) => [[[t, `?edited=${e}`]]])),
   'PATCH /api/databases/:db/tables/:table': () => each(TABLES, (t) => (t === '活動' ? [] : [[[t], { name: '改名' }]])),
   'PUT /api/databases/:db/tables/:table/notes': () => each(TABLES, (t) => [[[t], { table: '偷改說明' }], ...each(FIELDS, (f): Attempt[] => [[[t], { fields: { [f]: '偷改說明' } }]])]),
   'POST /api/databases/:db/tables/:table/fields': () => each(TABLES, (t) => [[[t], { name: '新欄', kind: 'link', linkTable: '薪資' }], [[t], { name: '新欄2', kind: 'links', linkTable: '客戶' }], [[t], { name: '新欄3', kind: 'link', linkTable: '客戶' }], [[t], { name: '薪等', kind: 'text' }]]),
@@ -305,6 +323,9 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/chart': () => each(TABLES, (t) => each(['客戶', '薪等', '部門', '電話', '日期', '參與'], (by) => [[[t], { match: 'all', filters: [], search: '', by, chart: {} }],
     [[t], { match: 'all', filters: [], search: '', by, chart: { total: { op: 'max', field: '金額' }, split: '薪等' } }], [[t], { match: 'all', filters: [], search: '', by, chart: { total: { op: 'sum', field: '金額' }, split: '客戶', every: 'month' } }],
     [[t], { match: 'all', filters: [], within: [{ field: by, op: 'notEmpty' }], search: '', by: '名稱', chart: {} }]])),
+  'POST /api/databases/:db/tables/:table/across': () => each(acrosses(), ([t, across]) => [[[t], { across, search: '', limit: 100, offset: 0 }], [[t], { across, search: '密', limit: 100, offset: 0 }]]),
+  'POST /api/databases/:db/tables/:table/across/groups': () => each(acrosses(), ([t, across]) => [[[t], { across, search: '', offset: 0 }], [[t], { across: { ...across, group: 'n' }, search: '', offset: 0 }]]),
+  'POST /api/databases/:db/tables/:table/across/export': () => each(acrosses(), ([t, across]) => [[[t], { across, search: '', clock }]]),
   'POST /api/databases/:db/tables/:table/rows': () => each(TABLES, (t) => [[[t], { values: { 名稱: '新', 部門: '研發' } }], [[t], { values: { 名稱: '新', 客戶: at.密客! } }], [[t], { values: { 名稱: '新', 參與: at.密客! } }], [[t], { values: { 名稱: '新', 薪等: at.薪資! } }], [[t], { values: { 名稱: '新' } }]]),
   // 各表的編號會重複。訂單 A 是他看得到、也可以刪的，它自己的配對會跟著消失，所以不刪它。
   'POST /api/databases/:db/tables/:table/changes': () => each(TABLES, (t) => [...each(rowsOf(), (id): Attempt[] => [[[t], { update: [{ id, values: { 名稱: 'x' } }] }], [[t], { update: [{ id, values: { 部門: '研發' } }] }], [[t], { update: [{ id, values: { 薪等: null } }] }], [[t], { update: [{ id, values: { 參與: at.密客! } }] }],
@@ -340,7 +361,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/news/seen': () => [[[], { at: '2026-12-28T00:00:00Z' }]],
   'POST /api/databases/:db/tables/:table/narrow': () => each(TABLES, (t) => [[[t], { match: 'all', filters: [], search: '' }], [[t], { match: 'all', filters: [], search: '密' }], ...FILTERS.map((f): Attempt => [[t], { match: 'all', filters: [f], search: '' }])]),
   'POST /api/databases/:db/reminders': () => [[[], clock]],
-  'POST /api/databases/:db/tables/:table/views': () => each(TABLES, (t) => [[[t], { name: 'x', config: { ...config, filters: [{ field: '薪等', op: 'contains', value: '密' }], remind: true } }]]),
+  'POST /api/databases/:db/tables/:table/views': () => each(TABLES, (t) => [[[t], { name: 'x', config: { ...config, filters: [{ field: '薪等', op: 'contains', value: '密' }], remind: true } }], [[t], { kind: 'across', name: 'y', config: { ...config, across: acrossOf({ columns: [{ id: 'n', path: [], field: '名稱' }, { id: 'x', path: [{ table: '薪資', link: '薪等' }], field: '金額' }] }) } }]]),
   'PUT /api/databases/:db/tables/:table/layout': () => each(TABLES, (t) => [[[t], { order: ['名稱'], widths: { 名稱: 99 }, totals: {} }]]),
   'PUT /api/databases/:db/tables/:table/fields/:field/look': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f], { decimals: 1 }]])),
   'PUT /api/databases/:db/tables/:table/marks': () => each(TABLES, (t) => [[[t], { marks: [] }], [[t], { marks: [{ field: '薪等', op: 'is', value: 'x', color: 1, row: false }] }]]),
@@ -380,7 +401,7 @@ const SEPARATE = ['DELETE /api/databases/:db', 'DELETE /api/databases/:db/views/
 
 const routes = () => {
   const dir = new URL('../server/', import.meta.url)
-  return readdirSync(dir).flatMap((f) => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bapp\.(get|post|put|patch|delete)\b(?:(?!\bapp\.)[\s\S])*?\(\s*'(\/[^']+)'/g)].map((m) => `${m[1]!.toUpperCase()} ${m[2]}`))
+  return readdirSync(dir).filter((f) => f.endsWith('.ts')).flatMap((f) => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bapp\.(get|post|put|patch|delete)\b(?:(?!\bapp\.)[\s\S])*?\(\s*'(\/[^']+)'/g)].map((m) => `${m[1]!.toUpperCase()} ${m[2]}`))
 }
 test('每一個資料庫的 API 都有試到', () => {
   expect(routes().length).toBeGreaterThan(50)
@@ -485,7 +506,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過的、停在哪個畫面與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/tables/:table/last'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|recent|news\/seen|weekly|weekly\/seen|past)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/tables/:table/last'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|recent|news\/seen|weekly|weekly\/seen|past|across|across\/groups)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
