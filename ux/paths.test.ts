@@ -1915,6 +1915,7 @@ test('欄位名稱只是和某張表像時也會問，但不先選好', { timeou
 test('從另一張表挑的欄位可以改回自己打字，內容與帶出來的欄位都留著', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   const page = await world.open(browser, {})
+  page.setDefaultTimeout(4000)
   try {
     await page.locator('.sidebar').getByText('專案', { exact: true }).click()
     await page.getByRole('columnheader', { name: '客戶' }).getByRole('button', { name: '客戶' }).click(); await page.getByText('改名稱、類型或選項').click()
@@ -1923,6 +1924,22 @@ test('從另一張表挑的欄位可以改回自己打字，內容與帶出來�
     await page.getByRole('button', { name: '儲存' }).click()
     await page.getByText('「客戶」改回自己打字了').waitFor()
     await expect.poll(() => page.locator('td[data-kind=text]').getByText('山海精機').count()).toBe(2)
+    // 一按復原就接回去；再改一次。
+    await page.getByRole('status').getByRole('button', { name: '復原' }).click()
+    await page.getByText('已復原：「客戶」再從「客戶」挑選').waitFor()
+    await expect.poll(() => page.locator('td[data-kind=link]').getByText('山海精機').count()).toBe(2)
+    await page.getByRole('columnheader', { name: '客戶' }).getByRole('button', { name: '客戶' }).click(); await page.getByText('改名稱、類型或選項').click()
+    await page.getByLabel('名稱', { exact: true }).fill('客戶名')
+    await page.getByLabel('類型').selectOption('text')
+    await page.getByRole('button', { name: '儲存' }).click()
+    await page.getByText('「客戶名」改回自己打字了').waitFor()
+    // 一起改掉的名稱也回來。
+    await page.getByRole('button', { name: '復原', exact: true }).first().click()
+    await page.getByRole('columnheader').getByRole('button', { name: '客戶', exact: true }).waitFor()
+    await page.getByRole('columnheader', { name: '客戶' }).getByRole('button', { name: '客戶' }).click(); await page.getByText('改名稱、類型或選項').click()
+    await page.getByLabel('類型').selectOption('text')
+    await page.getByRole('button', { name: '儲存' }).click()
+    await page.getByText('「客戶」改回自己打字了').waitFor()
     // 剛改回來，不要馬上又問要不要改成用挑的。
     await page.reload()
     await page.getByRole('columnheader', { name: '客戶' }).waitFor(); await page.waitForTimeout(500)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table } from '../../shared/types.ts'
+import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type LinkBack, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
 import { clock, useApi } from './api.ts'
 import { nextColumns, periodOf, placeIn, restOfYear, restText, spreadsOf } from '../../shared/spread.ts'
@@ -28,7 +28,7 @@ interface Props {
   remove?: boolean
   connect?: { to: string; many?: boolean; /** 改回自己打字。 */ typed?: boolean }
   /** connected 是改成從另一張表挑選之後的說明。 */
-  onDone: (connected?: string, released?: boolean, /** 改成從哪張表挑選。 */ to?: { table: string; field: string }) => Promise<void>
+  onDone: (connected?: string, released?: boolean, /** 改成從哪張表挑選。 */ to?: { table: string; field: string }, /** 改回自己打字之後，可以整次復原。 */ back?: LinkBack) => Promise<void>
   /** 設定這個欄位不能重複；不能設定時是 null。 */
   onRules: ((field: Field) => void) | null
   /** 拿掉了幾個選項；可能還有資料在用。 */
@@ -170,7 +170,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
     setError('')
-    action().then(() => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : toOne ? `「${name.trim()}」改成只挑一個了，原本挑好的都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing, connecting ? { table: linkTable, field: name.trim() } : undefined)).then(() => {
+    action().then((made) => onDone(connecting ? `以後這一欄從「${linkTable}」挑選${add ? `。新加了 ${found!.missing.values.toLocaleString()} 筆到「${linkTable}」，其他內容還沒填` : ''}` : releasing ? `「${name.trim()}」改回自己打字了，內容都還在` : toOne ? `「${name.trim()}」改成只挑一個了，原本挑好的都還在` : guided ? `「${name.trim()}」現在可以挑好幾個，原本挑好的都還在` : undefined, releasing, connecting ? { table: linkTable, field: name.trim() } : undefined, releasing ? made as LinkBack | undefined : undefined)).then(() => {
       onClose()
       const dropped = showOptions && kind === 'select' ? field?.options?.filter((o) => !options.some((x) => x.was === o || x.name.trim() === o)) ?? [] : []
       const left = dropped.filter((o) => !merged.some((m) => m.from === o))
@@ -213,9 +213,9 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
       return
     }
     if (releasing) {
-      await api.disconnect(table.name, field.name)
-      if (name.trim() !== field.name) await api.changeField(table.name, field.name, { name })
-      return
+      const { back } = await api.disconnect(table.name, field.name)
+      const now = name.trim() !== field.name ? (await api.changeField(table.name, field.name, { name })).name : field.name
+      return back && { ...back, field: now }
     }
     if (kind === 'lookup') {
       const now = table.fields.flatMap((f) => (f.lookup?.link === source!.link.name ? [f.lookup.field] : []))

@@ -6,7 +6,7 @@ import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
 import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings } from '../shared/types.ts'
-import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
+import { connectField, disconnectField, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, previewConnect, reconnectField, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { isMemberToken, MemberKeys, preview, repeated, suspicious, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './assistant.ts'
@@ -38,7 +38,7 @@ import * as schemaOps from './schema.ts'
 import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
-import type { Pin, SplitBack } from '../shared/types.ts'
+import type { LinkBack, Pin, SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
@@ -753,7 +753,20 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (linkTable && mine.table(linkTable).limit) throw new UserError(`你只看得到「${linkTable}」的部分資料，請管理者處理。`, 403)
   }, async (tx, cat) => {
     const table = cat.table(req.params.table)
-    await disconnectField(tx, cat, table, cat.field(table, req.params.field))
+    const back = await disconnectField(tx, cat, table, cat.field(table, req.params.field))
+    return { ...(back && { back }) }
+  }))
+
+  app.post<{ Params: TableParams; Body: LinkBack }>('/api/databases/:db/tables/:table/reconnect', { bodyLimit: 40 * 1024 * 1024, schema: { body: object({
+    field: name, was: name, to: name, many: { type: 'boolean' }, lookups: list(object({ name, field: name }, ['name', 'field']), 200),
+    cells: list(object({ id: name, now: { anyOf: [{ type: 'string' }, { type: 'null' }] }, links: list(name, MAX_LINKS_IN_ROW) }, ['id', 'now', 'links']), MAX_LINKS_BACK),
+  }, ['field', 'was', 'to', 'many', 'lookups', 'cells']) } }, (req) => alter(req, (mine) => {
+    const table = own(req, mine), to = mine.table(req.body.to)
+    if (to.limit) throw new UserError(`你只看得到「${to.name}」的部分資料，請管理者處理。`, 403)
+    mine.field(table, req.body.field)
+    for (const l of req.body.lookups) { mine.field(table, l.name); mine.field(to, l.field) }
+  }, async (tx, cat) => {
+    await reconnectField(tx, cat, cat.table(req.params.table), req.body)
     return {}
   }))
 

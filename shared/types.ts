@@ -688,6 +688,16 @@ export interface SplitBack {
   cells: { id: string; field: string; now: string | null; was: string | null }[]
   forms: { view: string; form: FormConfig }[]
 }
+/** 改回自己打字之前的樣子，用來整次復原。 */
+export interface LinkBack {
+  field: string; to: string; many: boolean
+  /** 當時一起改了名稱的話，原本的名稱。 */
+  was: string
+  /** 從對方帶出來的欄位：name 是這張表上的名稱。 */
+  lookups: { name: string; field: string }[]
+  /** now 是改成的文字，links 是原本挑了對方的哪幾筆。 */
+  cells: { id: string; now: string | null; links: string[] }[]
+}
 export interface SplitSuggestion extends Split { table: string }
 export interface SplitChoice { value: string; count: number; /** 編號最大的那一筆寫的。 */ last?: boolean }
 export interface SplitPreview {

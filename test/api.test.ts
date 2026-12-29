@@ -2598,6 +2598,43 @@ test('反悔時改回自己打字：名稱與帶出來的內容都留著，對�
   await ok('DELETE', url('members', id))
 })
 
+test('改回自己打字可以整次復原：同名的接回原本那一筆，之後打的照名稱對；會弄丟內容時不給復原', async () => {
+  await table('客戶', { name: '電話', kind: 'text' }, { name: '等級', kind: 'select', options: ['一般', '重要'] })
+  const [x, y, z] = [await add('客戶', { 名稱: '同名', 電話: '1', 等級: '一般' }), await add('客戶', { 名稱: '同名', 電話: '2' }), await add('客戶', { 名稱: '山海', 電話: '3', 等級: '重要' })]
+  await table('訂單', { name: '客戶', kind: 'link', linkTable: '客戶' })
+  await ok('PUT', url('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話', '等級'] })
+  const [a, , c] = [await add('訂單', { 名稱: 'A', 客戶: x!.id! }), await add('訂單', { 名稱: 'B', 客戶: y!.id! }), await add('訂單', { 名稱: 'C', 客戶: z!.id! }), await add('訂單', { 名稱: 'D' })]
+  const all = async () => (await query('訂單')).rows.map((r) => r.values)
+  const before = await all(), was = await meta('訂單')
+  const { back } = await ok('POST', url('tables', '訂單', 'fields', '客戶', 'disconnect'))
+  expect(back).toMatchObject({ field: '客戶', to: '客戶', many: false, lookups: [{ name: '電話', field: '電話' }, { name: '等級', field: '等級' }] })
+  const undo = () => send('POST', url('tables', '訂單', 'reconnect'), back)
+  // 之後打了名單上沒有的，或改了帶出來的內容，復原會弄丟，所以不給。
+  await change('訂單', { update: [{ id: c!.id!, values: { 客戶: '沒有這家' } }] })
+  expect((await undo()).body.error).toContain('「客戶」有 1 筆在「客戶」裡對不到')
+  await change('訂單', { update: [{ id: c!.id!, values: { 客戶: '山海', 電話: '改過' } }] })
+  expect((await undo()).body.error).toContain('「電話」有 1 筆和「客戶」裡的不一樣')
+  await change('訂單', { update: [{ id: c!.id!, values: { 電話: '3' } }] })
+  const e = await add('訂單', { 名稱: 'E', 客戶: '山海', 電話: '3', 等級: '重要' })
+  expect((await undo()).status).toBe(200)
+  expect(await all()).toEqual([...before, { ...before[2], id: e.id, 名稱: 'E' }].map((v) => expect.objectContaining(Object.fromEntries(Object.entries(v!).filter(([k]) => k !== 'id')))))
+  const shape = (t: Table) => t.fields.map((f) => [f.name, f.kind, f.lookup]).toSorted((p, q) => String(p[0]).localeCompare(String(q[0])))
+  const now = await meta('訂單')
+  expect(shape(now)).toEqual(shape(was))
+  expect(now.layout.order).toEqual(was.fields.map((f) => f.name))
+  expect((await undo()).status).toBe(409)
+  expect(a.values['客戶']).toBe(x!.id!)
+
+  await table('會議', { name: '誰', kind: 'links', linkTable: '客戶' })
+  await add('會議', { 名稱: '一', 誰: `${x!.id!}\n${z!.id!}` }); await add('會議', { 名稱: '二', 誰: y!.id! })
+  const pairs = async () => (await query('會議')).rows.map((r) => r.values['誰'])
+  const linked = await pairs()
+  const many = await ok('POST', url('tables', '會議', 'fields', '誰', 'disconnect'))
+  expect(await pairs()).toEqual(['同名、山海', '同名'])
+  await ok('POST', url('tables', '會議', 'reconnect'), many.back)
+  expect(await pairs()).toEqual(linked)
+})
+
 test('雜亂的檔案：畫面判斷的類型與內容，PostgreSQL 都收得下', async () => {
   for (const c of cases) {
     const got = await read(input(c))
