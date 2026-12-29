@@ -24,6 +24,7 @@ import { ReportCount } from './Reports.tsx'
 import { FilledForms, GuestForm } from './FormView.tsx'
 import { MyEmail } from './marks.ts'
 import { findHref, todoHref, go, linkTo, useLastViews, usePlace } from './place.ts'
+import { PictureViewer } from './pictures.tsx'
 import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
 import { Reminders } from './Reminders.tsx'
@@ -332,7 +333,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
-          {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
+          {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
           {table && !greeting && !pasting && !relating && !asking && !finding && !doing && <TableView onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} />}
@@ -383,6 +384,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onCreate={async (name, fields, hiddenFrom) => { const t = await api!.createTable(name, fields, hiddenFrom); await reload(); go(id, t.name) }} />
         )}
       </div>
+      <PictureViewer />
     </LinkedTables></MyEmail></ApiContext>
   )
 }

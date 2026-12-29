@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { periodRange, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
+import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import type { DeliveryPlan, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -28,7 +28,7 @@ import { previewFormula, saveFormula } from './formulas.ts'
 import { Suspects } from './suspects.ts'
 import { tableAt } from './asof.ts'
 import { listChanges } from './changed.ts'
-import { RowHistory, type Entry } from './history.ts'
+import { RowHistory, type Entry, lastWeek, weekRange } from './history.ts'
 import { hostProblems } from './host.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
@@ -50,11 +50,14 @@ import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unsp
 import { ensureSettings } from './settings.ts'
 import { adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
+import { Pictures } from './pictures.ts'
 import { Reports } from './reports.ts'
 import { Prefs } from './prefs.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
-import { Teams, type Post } from './teams.ts'
+import { Teams } from './teams.ts'
+import { Channels, Sender, type MailOptions, type Post } from './deliver.ts'
+import { Deliveries } from './deliveries.ts'
 import { SCREENS, type UsageItem } from '../shared/usage.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
@@ -68,7 +71,7 @@ const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxIte
 /** 一列一列的文字，來自貼上或匯入的內容。 */
 const cells = (max: number) => list({ type: 'array', maxItems: 200, items: { type: 'string' } }, max)
 
-const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'link', 'links'] }
+const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'image', 'link', 'links'] }
 /** 每個人看得到哪些資料的條件，要能寫成資料庫的規則，所以只比固定的內容。 */
 const fixedFilters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 const than = object({ field: name }, ['field'])
@@ -123,9 +126,6 @@ function checkClock({ today, timeZone }: Clock) {
   checkZone(timeZone)
   if (Number.isNaN(Date.parse(today))) throw new UserError('日期不正確。')
 }
-
-/** 上一個完整的星期，ago 是再往前幾週；to 是下一週的星期一。 */
-const lastWeek = (today: string, ago = 0) => periodRange('上個星期', today, -ago)!
 
 interface DatabaseParams { db: string }
 interface TableParams extends DatabaseParams { table: string }
@@ -189,10 +189,12 @@ export interface AppOptions {
   hostFile?: string | null
   /** 送出 Teams 訊息的方法；測試時換掉。 */
   post?: Post
+  /** 公司的郵件伺服器；null 表示不能寄 email。 */
+  mail?: MailOptions | null
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, backup = null, restart, ai = null, hostFile = null, post, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, backup = null, restart, ai = null, hostFile = null, post, mail = null, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -207,14 +209,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const fresh = new Fresh()
   const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
+  const pictures = new Pictures(pool)
   const reports = new Reports(pool)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
-  const teams = new Teams(pool, secret, url, async (db, user) => {
+  const sender = new Sender(post, mail), channels = new Channels(pool, secret)
+  const openAs = async (db: string, user: string) => {
     const { pool: target, schema } = await databases.connect(db, user)
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [user])
     return { db: target, cat: await Catalog.load(target, schema, metaOf(pool, db, user)), email: u!.email }
-  }, post)
+  }
+  const teams = new Teams(pool, secret, url, openAs, sender)
+  const deliveries = new Deliveries(pool, url, openAs, sender, channels, history)
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
   const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await usage.purge() }
@@ -222,7 +228,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const purge = setInterval(() => { purgeAll().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
   let sending: Promise<unknown> | null = null
-  const notify = setInterval(() => { sending ??= teams.tick().catch(() => {}).finally(() => { sending = null }) }, 60_000).unref()
+  const notify = setInterval(() => { sending ??= Promise.allSettled([teams.tick(), deliveries.tick()]).finally(() => { sending = null }) }, 60_000).unref()
   const { hostname: publicHost, protocol } = new URL(url)
   const secure = protocol === 'https:'
 
@@ -231,7 +237,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
-  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); await usage.flush().catch(() => {}); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); sender.close(); await usage.flush().catch(() => {}); await databases.close() })
   app.addHook('onResponse', async (req, reply) => {
     // 只算畫面送出的；加入示範資料時也會呼叫這些 API。
     if (req.me && req.headers['x-time-zone']) usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode)
@@ -1389,6 +1395,28 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   })
 
+  // ---- 圖片 ----
+
+  /** 只存圖檔並回傳代號；要再存進某一格，別人才看得到，所以能修改任何一張表的人都能傳。 */
+  app.post<Params & { Body: { data: string; thumb?: string } }>('/api/databases/:db/images',
+    { bodyLimit: 4 * 1024 * 1024, schema: { body: object({ data: { type: 'string', maxLength: 4 * 1024 * 1024 }, thumb: { type: 'string', maxLength: 400 * 1024 } }, ['data']) } },
+    async (req) => {
+      const { target, cat, access } = await load(req)
+      if (!cat.tables.some((t) => t.can.insert || t.can.update || t.can.alter) && !await canCreate(target, cat, access)) throw new UserError('你只能看，不能上傳圖片。', 403)
+      return { value: await pictures.save(req.params.db, req.me!.id, req.body.data, req.body.thumb) }
+    })
+
+  app.get<{ Params: DatabaseParams & { hash: string }; Querystring: { small?: string } }>('/api/databases/:db/images/:hash',
+    { schema: { params: object({ db: id, hash: { type: 'string', pattern: '^[0-9a-f]{64}$' } }, ['db', 'hash']), querystring: object({ small: { type: 'string', enum: ['1'] } }) } },
+    async (req, reply) => {
+      // 不是成員的人在這裡就擋下。
+      await databases.connect(req.params.db, req.me!.id)
+      const { data, type } = await pictures.read(req.params.db, req.params.hash, req.query.small === '1')
+      // 內容由代號決定，不會變；只留在本人的瀏覽器裡。
+      return reply.type(type).header('cache-control', 'private, max-age=31536000, immutable').header('x-content-type-options', 'nosniff')
+        .header('content-security-policy', "default-src 'none'; sandbox").send(data)
+    })
+
   // ---- 刪除與復原 ----
 
   const ids = list(name, MAX_CHANGES)
@@ -1725,11 +1753,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req): Promise<Week> => {
       checkClock(req.body.clock)
       const { target, cat } = await load(req)
-      const { from, to: next } = lastWeek(req.body.clock.today, req.body.ago), to = new Date(Date.parse(next) - 86_400_000).toISOString().slice(0, 10)
+      const { from, to, at } = await weekRange(pool, req.body.clock, req.body.ago)
       const seen = (await prefs.sawWeek(owner(req)) ?? '') >= from
       if (seen && req.body.unseen) return { from, to, seen, tables: [] }
-      const { rows: [at] } = await pool.query<{ from: string; to: string }>(`select to_json($1::timestamp at time zone $3) #>> '{}' as "from", to_json($2::timestamp at time zone $3) #>> '{}' as "to"`, [from, next, req.body.clock.timeZone])
-      return { from, to, seen, tables: await history.week(target, cat, owner(req), at!) }
+      return { from, to, seen, tables: await history.week(target, cat, owner(req), at) }
     })
 
   app.post<Params & { Body: Clock }>('/api/databases/:db/weekly/seen', { schema: { body: clock } },
@@ -1891,6 +1918,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (mine && req.body.mine === false) { checkArrange(table); await meta.shareView(req.params.id) }
       // 頻道裡會出現哪些資料由管理者決定，不能靠改條件把別的資料送出去。
       const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
+      const reported = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.by, c.chart?.total, c.chart?.every, c.tiles])
+      if (config && !await databases.isOwner(req.params.db, req.me!.id) && await deliveries.toChannel(req.params.db, req.params.id) && reported(keepUnseen(table, saved, config, cat.tables)) !== reported(saved)) {
+        throw new UserError('這會自動送到 Teams 的頻道，頻道裡的人不一定有權限，所以只有管理者能改內容。想自己試的話，可以另外存一份。', 403)
+      }
       if (config && await teams.read(req.params.id) && shown(keepUnseen(table, saved, config, cat.tables)) !== shown(saved)) await databases.requireOwner(req.params.db, req.me!.id)
       const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) }, true)
       // 管理者這次自己加的題目，就是他同意給大家看的；別人加的、改過類型的仍然等他按「也給同事看」。
@@ -1990,6 +2021,44 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id/teams', { schema: { params: viewParams } }, async (req) => { await teams.remove((await teamsView(req)).id); return {} })
 
+  /** 每週或每月自動送出；what 是報告的編號，或 weekly（每週整理）。 */
+  type DeliveryParams = DatabaseParams & { what: string }
+  const deliveryParams = object({ db: name, what: { type: 'string', pattern: '^(weekly|\\d{1,18})$' } }, ['db', 'what'])
+  const planFields = {
+    span: { type: ['string', 'null'], enum: ['上個星期', '上個月', null] }, detail: { type: 'boolean' }, channel: { type: ['string', 'null'], pattern: '^\\d{1,18}$' }, timeZone: name,
+  }
+  const planBody = object({ ...planFields, every: { type: 'string', enum: ['week', 'month'] }, day: { type: 'integer', minimum: 1, maximum: 28 }, hour: { type: 'integer', minimum: 0, maximum: 23 }, people: { ...list({ type: 'string', pattern: '^\\d{1,18}$' }), maxItems: 200 } },
+    ['every', 'day', 'hour', 'span', 'detail', 'channel', 'people', 'timeZone'])
+  const deliveryOf = async (req: DbRequest) => {
+    const { db, what } = req.params as DeliveryParams
+    await databases.requireOwner(db, req.me!.id)
+    if (what === 'weekly') return { db, view: null }
+    const { cat } = await load(req)
+    if (!cat.tables.some((t) => t.views.some((v) => v.id === what && v.kind === 'overview'))) throw new UserError('這份報告已經被刪除。', 404)
+    return { db, view: what }
+  }
+  app.get<{ Params: DeliveryParams }>('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams } }, async (req) => { const { db, view } = await deliveryOf(req); return deliveries.read(db, view) })
+  app.post<{ Params: DeliveryParams; Body: Pick<DeliveryPlan, 'span' | 'detail' | 'channel'> & { timeZone: string } }>('/api/databases/:db/deliveries/:what/preview',
+    { schema: { params: deliveryParams, body: object(planFields, ['span', 'detail', 'channel', 'timeZone']) } }, async (req) => {
+      const { db, view } = await deliveryOf(req)
+      return { preview: await deliveries.preview(db, req.me!.id, view, req.body, knownZone(req.body.timeZone)) }
+    })
+  app.put<{ Params: DeliveryParams; Body: DeliveryPlan & { timeZone: string } }>('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams, body: planBody } }, async (req) => {
+    const { db, view } = await deliveryOf(req)
+    await deliveries.save(db, req.me!.id, view, req.body, knownZone(req.body.timeZone))
+    return {}
+  })
+  app.delete<{ Params: DeliveryParams }>('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams } }, async (req) => { const { db, view } = await deliveryOf(req); await deliveries.remove(db, view); return {} })
+  app.post<Params & { Body: { name: string; url: string } }>('/api/databases/:db/channels', { schema: { body: object({ name, url: { type: 'string', minLength: 1, maxLength: 4000 } }, ['name', 'url']) } }, async (req) => {
+    await databases.requireOwner(req.params.db, req.me!.id)
+    return deliveries.addChannel(req.params.db, viewName(req.body.name), req.body.url)
+  })
+  app.delete<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/channels/:id', { schema: { params: viewParams } }, async (req) => {
+    await databases.requireOwner(req.params.db, req.me!.id)
+    await deliveries.removeChannel(req.params.db, req.params.id)
+    return {}
+  })
+
   const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
   // assets 裡的檔名會跟著內容變，可以一直留著；網頁本身每次都要問，更新後才拿得到新的。
   const setHeaders = (reply: FastifyReply, path: string) => { if (path.startsWith(join(dist, 'assets'))) void reply.header('cache-control', 'public, max-age=31536000, immutable') }
@@ -2002,5 +2071,5 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, oidc, teams }
+  return { app, auth, oidc, teams, deliveries }
 }

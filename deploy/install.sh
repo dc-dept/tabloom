@@ -34,6 +34,12 @@ OIDC_ISSUER=''
 OIDC_CLIENT_ID=''
 OIDC_CLIENT_SECRET=''
 OIDC_TRUST_EMAIL=''
+# 寄報告給同事用的郵件伺服器，說明見 README；留空時不能寄 email
+MAIL_HOST=''
+MAIL_PORT='25'
+MAIL_FROM=''
+MAIL_USER=''
+MAIL_PASSWORD=''
 # 「問問看」使用的 AI 模型，說明見 README；留空時用內建的規則
 AI_URL=''
 AI_MODEL=''

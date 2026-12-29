@@ -12,7 +12,7 @@ import { sharePairing } from './roles.ts'
 import { columnNames } from './trash.ts'
 
 export const PG_TYPE: Record<Exclude<EditableKind, 'link' | 'links'>, string> = {
-  text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text',
+  text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text', image: 'text',
   number: 'numeric', checkbox: 'boolean', date: 'date', datetime: 'timestamptz',
 }
 
@@ -446,7 +446,8 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
       const kept = await addField(db, cat, table, { name: originalName(table, field.name), kind: 'text' })
       await db.query(`alter table ${ref} alter column ${quote(kept)} type text using case when ${inJson(original)} ? ${text} then ${text} end`)
     }
-    if (PG_TYPE[to] !== PG_TYPE[field.kind as typeof to] || field.pgType !== PG_TYPE[to]) {
+    // 圖片和文字的型別一樣，但不是圖片的內容要換成空白。
+    if (to === 'image' || PG_TYPE[to] !== PG_TYPE[field.kind as typeof to] || field.pgType !== PG_TYPE[to]) {
       await db.query(`alter table ${ref} alter column ${col} drop default`)
       // 單選的一個選項就是一個；其他文字依頓號、逗號等拆開。
       const value = to !== 'multi' ? `case when ${text} = '' then null when ${inJson(written)} ? ${text} then (${inJson(written)} ->> ${text})::${PG_TYPE[to]} when ${inJson(original)} ? ${text} then null else ${text}::${PG_TYPE[to]} end`

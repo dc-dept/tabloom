@@ -55,7 +55,7 @@ export function slips({ n, fields, spans, rows, blank, usual, now }: {
     })
     // 連到的那一筆已經不在或看不到，就改不回去。
     const back = ({ past: [first] }: { past: Past }) => f.kind !== 'link' || String(first!.before) in first!.labels
-    const plain = f.kind !== 'checkbox' && f.kind !== 'multi' && f.kind !== 'longtext'
+    const plain = f.kind !== 'checkbox' && f.kind !== 'multi' && f.kind !== 'longtext' && f.kind !== 'image'
     if (plain) {
       const cleared = cells.filter((c) => c.past[0]!.before !== null && c.past.at(-1)!.after === null && back(c))
       if (1 - blank(f) + cleared.length / n >= FILLED) add('cleared', f, cleared)
