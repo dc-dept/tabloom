@@ -135,7 +135,10 @@ tar cf "$work/bad.tar" -C "$work/bad" env db.tar.gz
 refuse tabloom restore "$work/bad.tar" <<< yes
 same "$(names admin)" Ann,Later '還原失敗後的名冊'
 tabloom restore "$backup" <<< yes
+# 備份當時的登入不能再用。
+for who in admin colleague; do refuse api $who GET /databases; done
 check_restored() {
+  for who in admin colleague; do api $who POST /login "{\"email\":\"$who@example.com\",\"password\":\"correct horse battery\"}" >/dev/null; done
   same "$(names admin)" Ann '還原後的名冊'
   same "$(names colleague)" Ann '還原後同事看到的名冊'
   same "$(history "$roster" "$person")" "$edited" '還原後的修改紀錄'
