@@ -352,3 +352,65 @@ test('交給群組裡的人管理：對方能管理，自己變成個別的可�
   expect(list.groups[0]!.people.map((p) => p.email)).toEqual(['ben@example.com'])
   await ok('PUT', url('owner'), { user: ids.owner }, amy)
 })
+
+test('群組裡的人改之前要先問：選整個群組，或以前選的人改成透過群組使用，都擋得住；群組裡的人不能同意', async () => {
+  const dan = `dan${Date.now()}`
+  const danCookie = await signUp(dan)
+  for (const u of await ok('GET', '/api/users')) ids[u.email.split('@')[0]] = u.id
+  const sales = await group('業務部', 'amy', dan), team = `team:${sales}`
+  await shareTo(sales, 'edit')
+  await ok('POST', url('members'), { email: 'ben@example.com', access: 'edit' })
+  const gate = (config: object) => ok('PUT', url('tables', '客戶', 'gate'), { fields: ['等級'], add: false, del: false, only: null, people: [], ...config })
+  const { rows: [{ id: row }] } = await ok('POST', url('tables', '客戶', 'query'), all)
+  const set = async (who: string, 等級: string) => (await ok('POST', url('tables', '客戶', 'changes'), { update: [{ id: row, values: { 等級 } }] }, who)).proposed as number | undefined
+  const value = async () => (await pool.query(`select "等級" from ${SCHEMA}."客戶" where id = $1`, [row])).rows[0].等級
+  const direct = async () => {
+    const { rows: [s] } = await pool.query('select username from tabloom.shares where group_id = $1', [sales])
+    const c = await pool.connect()
+    try { await c.query(`begin; set session authorization "${s.username}"`); return await c.query(`update ${SCHEMA}."客戶" set "等級" = 'direct' where id = $1`, [row]).then(() => 'ok', (e) => e.code) } finally { await c.query('rollback; reset session authorization'); c.release() }
+  }
+  // 每個人都要問：群組裡的人就算被指定，也不能同意。
+  await gate({ people: [ids.amy] })
+  expect(await set(amy, 'a1')).toBe(1)
+  expect(await direct()).not.toBe('ok')
+  expect((await ok<DatabaseContents>('GET', url('tables'), undefined, amy)).tables.find((t) => t.name === '客戶')!.gate).toMatchObject({ holds: true, approve: false, who: ['owner@example.com'] })
+  const waiting = async () => (await ok('GET', url('proposals'))).list.filter((p: any) => p.state === 'waiting')
+  const decide = (p: any, yes: boolean, who = owner) => send('POST', url('proposals', 'decide'), { items: [{ id: p.id, version: p.version }], ok: yes, reason: '測試' }, who)
+  const [p] = await waiting()
+  expect((await decide(p, true, danCookie)).status).toBe(404)
+  // 只有整個群組要問：個別邀請的人直接生效；之後才加入群組的人也要問。
+  await gate({ only: [team], people: [ids.ben] })
+  const setup = await ok('GET', url('tables', '客戶', 'gate'))
+  expect(setup.members.map((m: any) => m.id)).toEqual([ids.owner, team, ids.ben])
+  expect(setup.members[1]).toMatchObject({ email: '群組「業務部」的每個人', always: false, why: expect.stringContaining('個別邀請') })
+  expect(await set(ben, 'b1')).toBeUndefined()
+  expect(await set(danCookie, 'd1')).toBe(1)
+  expect(await direct()).toBe('TB001')
+  expect(await value()).toBe('b1')
+  await gate({ only: [team] })
+  expect(await set(ben, 'b2')).toBeUndefined()
+  // 個別邀請的人後來也加入群組，一樣要問；離開就不用了。
+  await ok('POST', `/api/groups/${sales}/people`, { emails: ['ben@example.com'] })
+  expect(await set(ben, 'b3')).toBe(1)
+  await ok('DELETE', `/api/groups/${sales}/people/${ids.ben}`)
+  expect(await set(ben, 'b4')).toBeUndefined()
+  // 以前選了 dan 一個人：他透過群組使用，所以整個群組都要問，設定畫面也看得出來。
+  await gate({ only: [ids[dan]] })
+  expect((await ok('GET', url('tables', '客戶', 'gate'))).config.only).toEqual([team])
+  expect([await set(amy, 'a2'), await set(danCookie, 'd2'), await direct()]).toEqual([1, 1, 'TB001'])
+  // 先個別設定、選好，之後才改成跟著群組。
+  await ok('PATCH', url('members', ids.amy!), { access: 'edit' })
+  await gate({ only: [ids.amy] })
+  expect([await set(amy, 'a3'), await set(danCookie, 'd3'), await direct()]).toEqual([1, undefined, 'ok'])
+  await ok('POST', url('members', ids.amy!, 'follow'))
+  expect([await set(amy, 'a4'), await set(danCookie, 'd4'), await direct()]).toEqual([1, 1, 'TB001'])
+  // 停用時不能把等著的修改寫進去，也不會當成已經處理。
+  await set(amy, 'a5')
+  const now = await value(), last = (await waiting()).find((w: any) => w.by === 'amy@example.com')
+  await pool.query(`update tabloom.databases set state = 'readonly' where id = $1`, [db])
+  expect((await decide(last, true)).status).toBe(409)
+  expect(await value()).toBe(now)
+  await pool.query(`update tabloom.databases set state = 'active' where id = $1`, [db])
+  expect((await waiting()).some((w: any) => w.id === last.id)).toBe(true)
+  expect((await decide(last, true)).body).toEqual({ done: 1, left: [] })
+})

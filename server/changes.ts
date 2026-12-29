@@ -4,14 +4,14 @@ import { isBorrowed, splitMulti, type CellValue, type Change, type ChangeResult,
 import type { Catalog } from './catalog.ts'
 import { transaction } from './db.ts'
 import { assignNumbers } from './serial.ts'
-import { UserError } from './errors.ts'
+import { NEEDS_YES, UserError } from './errors.ts'
 import { addNewNames, convert, findNewNames } from './import.ts'
 import { quote } from './db.ts'
-import { getRows, insertRows, writeRows } from './rows.ts'
+import { getRows, holdAdd, holdEdit, holdsAdd, insertRows, writeRows } from './rows.ts'
 import type { Entry, RowHistory } from './history.ts'
 import type { Owner, Trash } from './trash.ts'
 
-const pick = (row: Row, names: string[]) => Object.fromEntries(names.map((n) => [n, row.values[n] ?? null]))
+const pick = (row: Pick<Row, 'values'>, names: string[]) => Object.fromEntries(names.map((n) => [n, row.values[n] ?? null]))
 
 interface Updated { rows: Row[]; undo: NonNullable<Change['update']>; skipped: number }
 
@@ -35,15 +35,24 @@ export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
     if (gone) throw new UserError(ids.length === 1 ? '這筆資料已經不存在。' : `這 ${ids.length} 筆裡有 ${gone} 筆已經不存在，可能剛被別人刪掉，所以全部都沒有改。請重新整理後再試一次。`, 404)
     return ids.map((id) => found.get(id)!)
   }
-  const before = await read(items.map((i) => i.id), true)
-  const wanted = items.flatMap((item, i) => (Object.entries(item.expect ?? {}).some(([n, v]) => before[i]!.values[n] !== v) ? [] : [{ ...item, before: before[i]! }]))
+  // 要負責人同意的欄位先收下來，其他的照常寫入。整批都要等同意時沒有要寫的，不必鎖住。
+  const gated = new Set(table.gate?.holds ? table.gate.fields : [])
+  const before = await read(items.map((i) => i.id), items.some((i) => Object.keys(i.values).some((n) => !gated.has(n))))
+  const all = items.flatMap((item, i) => (Object.entries(item.expect ?? {}).some(([n, v]) => before[i]!.values[n] !== v) ? [] : [{ ...item, before: before[i]! }]))
+  const wanted: typeof all = []
+  for (const item of all) {
+    const held = Object.keys(item.values).filter((n) => gated.has(n)), now = (n: string) => item.before.values[n] ?? null
+    const [same, differ] = [held.filter((n) => now(n) === (item.values[n] ?? null)), held.filter((n) => now(n) !== (item.values[n] ?? null))]
+    if (differ.length || (same.length && cat.held)) await holdEdit(tx, cat, table, item.id, pick(item, differ), pick(item.before, differ), same)
+    wanted.push(held.length ? { ...item, values: Object.fromEntries(Object.entries(item.values).filter(([n]) => !gated.has(n))) } : item)
+  }
   const ids = await writeRows(tx, cat, table, wanted)
   const rows = await read(ids, false)
   const undo = wanted.map(({ values, before }, i) => {
     const names = Object.keys(values)
     return { id: ids[i]!, values: pick(before, names), expect: pick(rows[i]!, names) }
-  })
-  log.push(...wanted.map(({ id, before }, i) => ({ id: ids[i]!, was: id, action: 'update' as const, before, after: rows[i]! })))
+  }).filter((_, i) => !gated.size || Object.keys(wanted[i]!.values).length)
+  log.push(...wanted.flatMap(({ id, before, values }, i) => (gated.size && !Object.keys(values).length ? [] : [{ id: ids[i]!, was: id, action: 'update' as const, before, after: rows[i]! }])))
   return { rows, undo, skipped: items.length - wanted.length }
 }
 
@@ -74,14 +83,24 @@ async function loosen(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string
 export const CHANGED = '這幾筆剛被別人改過，還沒有合併。請再看一次要留哪個。'
 
 /** 整批在一個交易裡完成，任何一筆失敗就全部不改。 */
-export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change, owner: Owner, log: Entry[], /** 提交之前檢查改名會不會動到權限。 */ guard: (tx: pg.PoolClient, table: Table, log: Entry[]) => Promise<void>, /** 一起改到的其他表格。 */ elsewhere: { table: Table; log: Entry[] }[] = []): Promise<ChangeResult> {
+export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change, owner: Owner, log: Entry[], /** 提交之前檢查改名會不會動到權限。 */ guard: (tx: pg.PoolClient, table: Table, log: Entry[]) => Promise<void>, /** 一起改到的其他表格。 */ elsewhere: { table: Table; log: Entry[] }[] = [], /** 紀錄上寫是經過誰同意的。 */ via: string | null = null): Promise<ChangeResult> {
+  // 好幾步合在一起的（合併、搬走連結、救回、編號），少做一步就對不起來，所以不能只等其中幾步的同意。
+  if (change.others?.length || change.number?.length || (change.remove?.length && change.update?.length)) cat.held = null
+  if (change.restore?.length && table.gate?.holds && (table.gate.add || table.gate.del)) throw new UserError(NEEDS_YES, 409)
   if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，只能檢視。`, 409)
   let kept: string[] | null = []
   let logged: string[] = []
   let result: ChangeResult
   try {
     result = await transaction(target, async (tx) => {
-      const remove = [...new Set(change.remove)]
+      let remove = [...new Set(change.remove)]
+      if (remove.length && table.gate?.holds && table.gate.del) {
+        if (!cat.held) throw new UserError(NEEDS_YES, 409)
+        if (!table.can.delete) throw new UserError(`你不能刪除「${table.name}」的資料。`, 403)
+        const found = await getRows(tx, cat, ownOf(table), remove)
+        cat.held.push(...found.map((r) => ({ table, action: 'del' as const, row: r.id!, values: {}, expect: {} })))
+        remove = []
+      }
       const others: NonNullable<Change['others']> = []
       const carry = async () => {
         for (const o of change.others ?? []) {
@@ -92,7 +111,7 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
           await guard(tx, at, entries)
           elsewhere.push({ table: at, log: entries })
           others.unshift({ table: o.table, update: done.undo })
-          logged.push(...await history.save(tx, cat, at, entries, owner))
+          logged.push(...await history.save(tx, cat, at, entries, owner, via))
         }
       }
       // 又刪又改時（合併），先把連過來的搬走、刪掉多的，留下的才能接手不能重複的內容；復原時順序相反。
@@ -103,7 +122,7 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
         gone = new Map((await getRows(tx, cat, ownOf(table), remove)).map((r) => [r.id!, r]))
         const loose = await loosen(tx, cat, table, remove, 'remove')
         kept = await trash.remove(tx, cat, table, remove, owner)
-        for (const l of loose) logged.push(...await history.save(tx, cat, l.table, l.log, owner))
+        for (const l of loose) logged.push(...await history.save(tx, cat, l.table, l.log, owner, via))
       }
       if (merging) { await carry(); await drop() }
       // 每個部門各編各的時，各自接著自己的最後一號。
@@ -115,8 +134,8 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       await guard(tx, table, log)
       if (!merging) { await carry(); await drop() }
       log.push(...restored.map((r) => ({ ...r, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const, before: gone.get(id) })))
-      for (const l of await loosen(tx, cat, table, restored.map((r) => r.id), 'restore')) logged.push(...await history.save(tx, cat, l.table, l.log, owner))
-      logged.push(...await history.save(tx, cat, table, log, owner))
+      for (const l of await loosen(tx, cat, table, restored.map((r) => r.id), 'restore')) logged.push(...await history.save(tx, cat, l.table, l.log, owner, via))
+      logged.push(...await history.save(tx, cat, table, log, owner, via))
       return { rows, skipped, undo: kept && { update: undo, remove: restored.map((r) => r.id), restore: kept, ...(others.length && { others }), ...(change.same && { same: change.same }) } }
     })
   } catch (e) {
@@ -167,6 +186,7 @@ export async function paste(tx: pg.PoolClient, cat: Catalog, table: Table, { fie
   const placed: (string | null)[] = ids.slice(0, rows.length)
   if (!expect) updated.rows.forEach((r, i) => { placed[i] = r.id })
   const rest = values.slice(ids.length).map((v) => (Object.values(v).some((x) => x !== null && x !== false) ? v : null))
+  if (holdsAdd(table)) for (const [i, v] of rest.entries()) if (v) { await holdAdd(tx, cat, table, v); rest[i] = null }
   const added = await getRows(tx, cat, table, await insertRows(tx, cat, table, rest.filter((v) => v !== null)))
   let at = 0
   placed.push(...rest.map((v) => (v ? added[at++]!.id : null)))

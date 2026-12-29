@@ -339,6 +339,10 @@ test('刪除要過了期限、名稱與張數都對、沒有別的程式在用�
   await refused(409, /另一個名稱/, ...remove())
   await ok('DELETE', `/api/databases/${twin.id}`, undefined, stranger)
 
+  // 設定過要先經過同意的：刪除之後，擋修改用的函式也不留下。
+  await pool.query(`insert into tabloom.gates select id, '密表', '{"fields":"all","add":true,"del":true,"only":null,"people":[]}' from tabloom.databases where name = '測試紀錄'`)
+  await pool.query(`create function ${SCHEMA}.tabloom_gate() returns trigger language plpgsql as 'begin return null; end'`)
+
   // 剛寫進去就刪除：PostgreSQL 還沒把這一筆數進去，也要擋得住。
   const late = new pg.Client({ connectionString: TEST_URL })
   await late.connect()
@@ -392,6 +396,7 @@ test('刪除要過了期限、名稱與張數都對、沒有別的程式在用�
   if (await count()) expect(await ok(...remove())).toEqual({ leftover: [] })
   expect(await count()).toBe(0)
   expect((await pool.query(`select from pg_namespace where nspname = $1`, [SCHEMA])).rowCount).toBe(1)
+  expect((await pool.query(`select from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1`, [SCHEMA])).rowCount).toBe(0)
   expect(await ok('GET', '/api/databases')).toEqual([])
   const { events } = await registry()
   expect(events[0]).toMatchObject({ name: '測試紀錄', action: 'delete', who: 'rowner@example.com' })

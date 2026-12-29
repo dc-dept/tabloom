@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Access, AccessKey, AppAccount, AppConnection, Database, GroupShare, Member, MemberLimit, Members, RowLimit, Shared, SslMode } from '../shared/types.ts'
 import { Budget } from './budget.ts'
 import { createPool, prepare, quote, restructure, transaction } from './db.ts'
+import { syncGates, TEAM } from './gates.ts'
 import { explainConnectError, UserError } from './errors.ts'
 import { applyLimit, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from './limits.ts'
 import { Catalog } from './catalog.ts'
@@ -60,8 +61,6 @@ export const shareOf = (allowed: number) => Math.min(200, Math.max(5, Math.floor
 
 /** 整理群組成員時的鎖，避免兩邊同時整理。 */
 const SYNC = 7_140_231
-/** 停止分享時收起來的限制記在群組名下，再分享給同一個群組時沿用。 */
-const TEAM = 'team:'
 /** 剛離開的人（或停止的分享）當時的限制。 */
 interface Aside { database: string; who: string; /** 哪一次離開記下的。 */ mark: string; limits: { table: string; limit: RowLimit }[] }
 /** 每個人照哪一個群組的分享；$3 是正要停止的那一個。 */
@@ -242,6 +241,12 @@ export class Databases {
     return { ...await this.connect(id, user), user }
   }
 
+  /** 他在這個資料庫的帳號名稱。 */
+  async username(id: string, user: string) {
+    const { rows: [m] } = await this.#db.query<{ username: string | null }>('select coalesce(s.username, m.username) as username from tabloom.members m left join tabloom.shares s on s.id = m.share_id where m.database_id = $1 and m.user_id = $2', [id, user])
+    return m?.username ?? null
+  }
+
   async owner(id: string) {
     const { rows: [d] } = await this.#db.query<{ owner: string }>('select owner_id::text as owner from tabloom.databases where id = $1', [id])
     return d!.owner
@@ -321,6 +326,7 @@ export class Databases {
     if (row.access) throw new UserError('你的資料庫帳號由管理者設定，不能自行更換。', 409)
     await this.#test(row, credentials)
     await this.#save(id, userId, credentials)
+    await this.#syncGates(id)
     if (!row.owner) return
     // 之後的表格會由新帳號建立，要重新授權，成員才看得到。
     const { pool, schema } = await this.#admin(id, userId)
@@ -397,6 +403,9 @@ export class Databases {
   async #remove(id: string, userId: string): Promise<string[]> {
     const { owner } = await this.#get(id, userId)
     if (!owner) return this.#removeMember(id, userId)
+    // 移除連線之後沒有人能同意了，不能讓別的程式還被擋著。
+    const { rowCount: gated } = await this.#db.query('delete from tabloom.gates where database_id = $1', [id])
+    if (gated) await this.#admin(id, userId).then(({ pool, schema }) => restructure(pool, (tx) => syncGates(tx, this.#db, id, schema)))
     const { rows: keys } = await this.#db.query<{ username: string; user: null }>('select username, null as user from tabloom.keys where database_id = $1', [id])
     const left = await this.#dropRoles(id, userId, [...await this.#managed(id), ...keys])
     await this.#db.query('delete from tabloom.databases where id = $1', [id])
@@ -625,6 +634,13 @@ export class Databases {
     return m
   }
 
+  /** 誰可以同意、哪些人改要同意，都記著資料庫的帳號，換了帳號要重新設定。 */
+  async #syncGates(id: string) {
+    if (!(await this.#db.query('select from tabloom.gates where database_id = $1 limit 1', [id])).rowCount) return
+    const { pool, schema } = await this.#admin(id, await this.owner(id))
+    await restructure(pool, (tx) => syncGates(tx, this.#db, id, schema))
+  }
+
   /**
    * 加入成員或改變權限。access 是 null 時，對方要自己輸入 PostgreSQL 帳號。回傳沒有資格分享的表格。
    * hidden 是新加入時不給看的表格，在他連得進來之前就藏好；until 沒有寫時，已經是成員的照原本的。
@@ -658,6 +674,7 @@ export class Databases {
       await this.#db.query('update tabloom.members set access = $3 where database_id = $1 and user_id = $2', [id, member.id, access])
       // 降級後，原本由他調整的表格改由管理者負責。
       if (access !== 'create') await this.#db.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, member.id])
+      await this.#syncGates(id)
       return { unshared }
     }
     let restored: string[]
@@ -673,6 +690,7 @@ export class Databases {
         return this.#restore(settings, pool, schema, id, ownerId, { user: member.id, username: credentials.username, email: member.email, access }, member.id, hidden)
       })
       await this.#save(id, member.id, credentials)
+      await this.#syncGates(id)
     } catch (e) {
       await dropRole(pool, credentials.username).catch(() => {})
       throw e
@@ -898,6 +916,7 @@ export class Databases {
       this.#forget(`${id}/${ownerId}`)
       this.#forget(`${id}/${memberId}`)
     }
+    await this.#syncGates(id)
     return { kept: !!mine, to: to.email, leftover: old.access && old.username ? await this.#dropRoles(id, memberId, [{ username: old.username, user: memberId }]) : [] }
   }
 
@@ -1024,8 +1043,11 @@ export class Databases {
         or exists (select from tabloom.members m where m.share_id is not null and ($1::bigint is null or m.database_id = $1) and ($2::bigint is null or m.user_id = $2)
                      and not exists (select from best b where b.database_id = m.database_id and b.user_id = m.user_id)) as stale`, [database, user, null])
     // 多半沒有變，不必排隊。
-    if (!r!.stale) return
-    await this.#refine(await transaction(this.#db, (tx) => this.#arrange(tx, database, user)))
+    if (r!.stale) await this.#refine(await transaction(this.#db, (tx) => this.#arrange(tx, database, user)))
+    // 指定某些人改之前要先問的，群組裡換了人就要重新設定。每個請求也會重新判斷，所以連不上時下次再試就好。
+    if (!r!.stale && (user || database)) return
+    const { rows: gated } = await this.#db.query<{ id: string }>(`select distinct database_id::text as id from tabloom.gates where config ->> 'only' is not null and ($1::bigint is null or database_id = $1)`, [database])
+    for (const g of gated) await this.#syncGates(g.id).catch((e: Error) => console.error(`無法更新要先經過同意的設定：${e.message}`))
   }
 
   /** ending 是正要停止的分享。同時在另一個群組的人直接換過去，他的個人金鑰才不會跟著刪除。 */

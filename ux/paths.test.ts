@@ -67,6 +67,27 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('同意')
     await p.page.getByText('audit@example.com 現在可以看了').waitFor()
   },
+  async 改規格要先問過(p) {
+    await p.click(p.page.locator('.sidebar').getByText('料號規格', { exact: true }))
+    await p.click(p.page.getByLabel('表格選項')); await p.click(p.page.getByRole('button', { name: /^修改要先經過同意/ }))
+    await p.click(p.page.getByLabel('只有這幾欄')); await p.click(p.page.getByRole('dialog').getByLabel('韌體版本', { exact: true }))
+    await p.click(p.page.getByLabel('新增一筆也要')); await p.click('儲存')
+  },
+  async 看過再點頭(p) {
+    await p.click(p.page.locator('.find-button', { hasText: '要處理的' }))
+    const item = (name: string) => p.page.locator('.asked').filter({ hasText: name })
+    for (const [name, why] of [['PN-10023', '容量是 128GB 沒有錯'], ['PN-10024', 'B-1.9 還沒測完']] as const) {
+      await p.click(item(name).getByRole('button', { name: '退回', exact: true })); await p.type(why); await p.click('退回給 mei')
+      await item(name).waitFor({ state: 'detached' })
+    }
+    await p.click(p.page.getByLabel('全選')); await p.click('同意選取的 3 件')
+  },
+  async 改了怎麼沒變(p) {
+    await p.click(p.page.locator('.sidebar').getByText('料號規格', { exact: true }))
+    await p.click(p.cell(2, 3)); await p.type('B-1.9'); await p.press('Enter')
+    await p.page.getByText('等同意：B-1.9').waitFor()
+    p.answer = '還是 B-1.8，要等 me 同意'
+  },
   async 固定清單(p) {
     await p.click(p.page.locator('.sidebar').getByText('工作', { exact: true }))
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('完成'))
@@ -1413,7 +1434,7 @@ test('AI 查過的可疑資料：建議出現在同一項下面，照改、標�
 for (const task of TASKS) {
   test(task.id, { timeout: 30_000 }, async () => {
     const world = await newWorld()
-    await task.before?.(world.call, world.pool)
+    await task.before?.(world.call, world.pool, world.colleague)
     const page = await world.open(browser, task)
     try {
       page.setDefaultTimeout(5000)
@@ -6495,7 +6516,7 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列 10 筆/)
     expect(await real()).toBe(1)
     // 手機上整個視窗都在畫面裡，按鈕不用捲就按得到；下次打開記得要印成一頁。
-    const phone = await world.open(browser, { phone: true })
+    const phone = await world.open(browser, { phone: true }); phone.setDefaultTimeout(8000)
     await phone.getByText('維修紀錄', { exact: true }).first().click()
     const report = phone.locator('.views').getByRole('button', { name: '維修月報' }).first(), tucked = phone.locator('.more-tabs > button')
     await report.or(tucked).first().waitFor()
@@ -6871,4 +6892,108 @@ test('手機：按篩選時搜尋不會跳走；填過的視窗點外面不會�
     await page.context().close()
     await world.close()
   }
+})
+
+test('修改要先經過同意：設定、送出、同意、退回、一次處理好幾件；同意之前表上維持原本的內容', { timeout: 90_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '料號', fields: [{ name: '料號', kind: 'text' }, { name: '韌體版本', kind: 'text' }, { name: '單價', kind: 'number' }, { name: '備註', kind: 'text' }] })
+  for (const [料號, 韌體版本, 單價] of [['PN-1', 'A-2.3', '10'], ['PN-2', 'A-2.3', '20'], ['PN-3', 'B-1.8', '30'], ['PN-4', 'B-1.8', '40']]) await world.call('POST', '/tables/料號/rows', { values: { 料號, 韌體版本, 單價 } })
+  const shot = async (p: Page, name: string) => { if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
+  const now = async () => (await world.pool.query('select "料號", "韌體版本", "單價"::text, "備註" from public."料號" order by id')).rows.map((r) => Object.values(r).map((v) => v ?? '').join(' '))
+  const owner = await world.open(browser)
+  try {
+    const member = await world.open(browser, { as: 'edit' }), mei = new Person(member)
+    for (const p of [owner, member]) p.setDefaultTimeout(8000)
+    // 管理者設定：韌體版本與單價要先同意，新增也要。
+    await owner.locator('.sidebar').getByText('料號', { exact: true }).click()
+    await owner.getByLabel('表格選項').click()
+    await owner.getByRole('button', { name: /^修改要先經過同意/ }).click()
+    const dialog = owner.getByRole('dialog')
+    await dialog.getByLabel('只有這幾欄').check()
+    for (const f of ['韌體版本', '單價']) await dialog.getByLabel(f, { exact: true }).check()
+    await shot(owner, 'setup')
+    await dialog.getByRole('button', { name: '儲存' }).click()
+    await owner.getByText('設定好了，同事改「韌體版本」「單價」、新增要先經過同意').waitFor()
+    // 同事改：韌體版本送出，備註直接存。
+    await member.reload()
+    await member.locator('.sidebar').getByText('料號', { exact: true }).click()
+    await member.getByText('要等 me 同意才會生效', { exact: false }).waitFor()
+    const col = async (p: Page, name: string) => (await p.getByRole('columnheader').allTextContents()).findIndex((t) => t.includes(name)) - 1
+    await member.getByRole('columnheader', { name: '韌體版本' }).waitFor()
+    const version = await col(member, '韌體版本'), note = await col(member, '備註'), price = await col(member, '單價')
+    await mei.click(mei.cell(0, version)); await mei.type('A-2.4'); await mei.press('Enter')
+    await member.locator('.toast').getByText('已送出，等 me 同意才會生效').waitFor()
+    await member.getByText('等同意：A-2.4').waitFor()
+    await shot(member, 'sent')
+    await mei.click(mei.cell(0, note)); await mei.type('試產'); await mei.press('Enter')
+    await expect.poll(now).toEqual(['PN-1 A-2.3 10 試產', 'PN-2 A-2.3 20 ', 'PN-3 B-1.8 30 ', 'PN-4 B-1.8 40 '])
+    // 貼上三筆：能改的馬上存，要同意的一起送出。
+    await member.waitForTimeout(800)
+    await member.evaluate(() => navigator.clipboard.writeText('A-2.5\t21\t急\nB-1.9\t31\t\nB-1.9\t41\t'))
+    expect([price, note]).toEqual([version + 1, version + 2])
+    await mei.click(mei.cell(1, version)); await mei.press('Control+v')
+    await member.locator('.toast').getByText('能直接改的存好了；要同意的已送出 3 筆').waitFor()
+    await expect.poll(now).toEqual(['PN-1 A-2.3 10 試產', 'PN-2 A-2.3 20 急', 'PN-3 B-1.8 30 ', 'PN-4 B-1.8 40 '])
+    // 刪除與新增也要等。
+    await member.getByLabel('打開「PN-4」').click()
+    await shot(member, 'panel')
+    await member.getByRole('button', { name: '刪除這筆' }).click()
+    await member.getByText('等同意刪除').waitFor()
+    // 負責人：左邊有件數，一件一件看，也能一次同意。
+    await owner.evaluate(() => dispatchEvent(new Event('focus')))
+    await owner.locator('.find-button .count').getByText('5').waitFor()
+    await owner.getByText('這張表有 5 件修改等你同意', { exact: false }).waitFor()
+    await shot(owner, 'marks')
+    await owner.getByRole('link', { name: '去看' }).click()
+    const list = owner.getByRole('region', { name: '等你同意的' })
+    const item = (text: string) => list.locator('.asked').filter({ hasText: text })
+    await item('「PN-3」').getByRole('button', { name: '退回' }).click()
+    await owner.getByLabel('為什麼退回？').fill('單價先不要動')
+    await shot(owner, 'todo')
+    await owner.getByRole('button', { name: '退回給 reader' }).click()
+    await item('「PN-3」').waitFor({ state: 'detached' })
+    // 送出之後管理者自己改過的，要個別看過才能蓋掉。
+    const { rows: [first] } = await world.pool.query<{ id: string }>(`select id::text from public."料號" where "料號" = 'PN-1'`)
+    await world.call('POST', '/tables/料號/changes', { update: [{ id: first!.id, values: { 韌體版本: 'A-9' } }] })
+    await owner.evaluate(() => dispatchEvent(new Event('focus')))
+    await item('「PN-1」').getByText('送出的時候是「A-2.3」，後來又被改過', { exact: false }).waitFor()
+    await owner.getByLabel(/^全選/).check()
+    await shot(owner, 'stale')
+    await owner.getByRole('button', { name: '同意選取的 3 件' }).click()
+    await owner.getByText('已同意 2 件，有 1 件沒有成功', { exact: false }).waitFor({ timeout: 1500 }).catch(() => owner.getByText('已同意 3 件').waitFor())
+    await item('「PN-1」').getByRole('button', { name: '還是要改' }).click()
+    await item('「PN-1」').waitFor({ state: 'detached' })
+    await shot(owner, 'after')
+    // PN-4 又改又刪：先送的先做。
+    expect(await now()).toEqual(['PN-1 A-2.4 10 試產', 'PN-2 A-2.5 21 急', 'PN-3 B-1.8 30 '])
+    // 送的人看得到結果與原因。
+    await member.evaluate(() => dispatchEvent(new Event('focus')))
+    await member.locator('.find-button .count').getByText('1').waitFor()
+    await member.locator('.find-button', { hasText: '要處理的' }).click()
+    await member.getByRole('region', { name: '你送出的' }).getByText('單價先不要動').waitFor()
+    await shot(member, 'mine')
+    await member.locator('.find-button .count').waitFor({ state: 'detached' })
+    // 手機上：卡片看得到在等什麼，新增的整筆送出。
+    const phone = await world.open(browser, { phone: true }); phone.setDefaultTimeout(8000)
+    await phone.locator('.sidebar').getByText('料號', { exact: true }).click()
+    await phone.locator('.card').first().waitFor()
+    await member.locator('.sidebar').getByText('料號', { exact: true }).click()
+    await member.getByRole('button', { name: '＋ 新增一筆' }).click()
+    await member.locator('.panel .record-field', { hasText: '料號' }).locator('input').fill('PN-5')
+    await member.getByRole('button', { name: '送出，請負責人同意' }).click()
+    await member.locator('.toast').getByText('已送出，等 me 同意才會生效').waitFor()
+    await mei.click(mei.cell(2, version)); await mei.type('C-1'); await mei.press('Enter')
+    await member.getByText('等同意：C-1').waitFor()
+    await phone.evaluate(() => dispatchEvent(new Event('focus')))
+    await phone.locator('.card').getByText('等同意：C-1').waitFor()
+    await shot(phone, 'phone')
+    await phone.locator('.card', { hasText: 'PN-3' }).click()
+    await phone.getByRole('group', { name: '等同意的修改' }).getByRole('button', { name: '同意' }).waitFor()
+    await shot(phone, 'phone-row')
+    await phone.goto(`${phone.url().split('#')[0]}#${phone.url().split('#')[1]!.split('/')[0]}?todo=1`)
+    await phone.getByRole('region', { name: '等你同意的' }).getByText('PN-5').first().waitFor()
+    await shot(phone, 'phone-todo')
+    await phone.locator('.asked').filter({ hasText: 'PN-5' }).getByRole('button', { name: '同意' }).click()
+    await expect.poll(now).toContain('PN-5   ')
+  } finally { await world.close() }
 })

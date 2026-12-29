@@ -26,7 +26,7 @@ export interface Task {
   /** 在二十張表、最多十萬筆的資料裡做，見 ux/big.ts。 */
   big?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, key?: string) => Promise<any>, db: pg.Pool) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, key?: string) => Promise<any>, db: pg.Pool, /** 多請一位可以修改的同事，用他的身分做事。 */ colleague?: (email: string) => Promise<(method: 'GET' | 'POST', path: string, payload?: object) => Promise<any>>) => Promise<void>
   /** 試用者另外用的 AI 助理：收到一句話，用貼給它的設定去做，回傳它說的話。 */
   assistant?: (message: string, call: Parameters<NonNullable<Task['before']>>[0]) => Promise<string>
   /** 最短路徑的步數上限。 */
@@ -46,6 +46,11 @@ async function tableWith(db: pg.Pool, texts: string[]) {
     if (texts.every((t) => found?.all?.includes(t))) return name
   }
   return null
+}
+/** 改錯會出錯貨的規格表。 */
+const addSpecs: NonNullable<Task['before']> = async (call) => {
+  await call('POST', '/tables', { name: '料號規格', fields: [{ name: '料號', kind: 'text' }, { name: '產品線', kind: 'text' }, { name: '容量', kind: 'select', options: ['64GB', '128GB', '256GB'] }, { name: '韌體版本', kind: 'text' }, { name: '備註', kind: 'text' }] })
+  for (const [料號, 產品線, 容量, 韌體版本] of [['PN-10021', 'A 系列', '64GB', 'A-2.3'], ['PN-10022', 'A 系列', '128GB', 'A-2.3'], ['PN-10023', 'B 系列', '128GB', 'B-1.8'], ['PN-10024', 'B 系列', '256GB', 'B-1.8'], ['PN-10025', 'A 系列', '256GB', 'A-2.3']]) await call('POST', '/tables/料號規格/rows', { values: { 料號, 產品線, 容量, 韌體版本 } })
 }
 /** 每筆都重抄設備資料的借用紀錄。 */
 const borrowing: Task['before'] = async (call) => {
@@ -1580,6 +1585,47 @@ export const TASKS: Task[] = [
     async check(db, { answer }) {
       return unless(answer.includes('1.1.0'), '控制器 A 當時的版本不對') ?? unless(/E/.test(answer) && answer.includes('3.0.0'), '沒有說出刪除的是讀卡機 E 3.0.0')
         ?? unless((await one<{ n: string }>(db, `select count(*) || max("版本") filter (where "料號" = '控制器 A') as n from public."韌體版本"`))!.n === '51.2.0', '資料被改過了')
+    },
+  },
+  {
+    id: '改規格要先問過',
+    goal: '你維護「料號規格」這張表，同事都能改。最近有人改錯「韌體版本」，差點出錯貨。你希望以後別人改「韌體版本」時，要先經過你點頭才算數；其他欄位照樣可以直接改，新增料號也不用問你。請設定好。',
+    limit: 7,
+    before: addSpecs,
+    async check(db) {
+      const config = (await one<{ config: { fields: string[] | 'all'; add: boolean; only: string[] | null } }>(db, `select config from tabloom.gates where table_name = '料號規格'`))?.config
+      return unless(config, '還沒有設定') ?? unless(Array.isArray(config!.fields) && config!.fields.join() === '韌體版本', '選的欄位不對') ?? unless(!config!.add, '新增也要問了') ?? unless(config!.only === null, '不是每個人都要')
+    },
+  },
+  {
+    id: '看過再點頭',
+    goal: '你是「料號規格」這張表的負責人，同事改「韌體版本」和「容量」都要你點頭。現在有同事送來幾件。你知道的事：A-2.4 這一版已經測過，改成它的都可以；B-1.9 還沒測完，不能用；「PN-10023」的容量是 128GB 沒有錯，不能改。請把該過的都過、不該過的擋回去，並讓同事知道原因。',
+    limit: 14,
+    async before(call, db, colleague) {
+      await addSpecs(call, db, colleague)
+      await call('PUT', '/tables/料號規格/gate', { fields: ['韌體版本', '容量'], add: false, del: false, only: null, people: [] })
+      const mei = await colleague!('mei@example.com'), { rows } = await db.query<{ id: string; 料號: string }>('select id::text, "料號" from public."料號規格"')
+      const id = (name: string) => rows.find((r) => r.料號 === name)!.id
+      for (const [name, values] of [['PN-10021', { 韌體版本: 'A-2.4' }], ['PN-10022', { 韌體版本: 'A-2.4' }], ['PN-10023', { 容量: '64GB' }], ['PN-10024', { 韌體版本: 'B-1.9' }], ['PN-10025', { 韌體版本: 'A-2.4' }]] as const) await mei('POST', '/tables/料號規格/changes', { update: [{ id: id(name), values }] })
+    },
+    async check(db) {
+      const now = (await db.query<{ v: string }>('select "容量" || \' \' || "韌體版本" as v from public."料號規格" order by "料號"')).rows.map((r) => r.v).join('、')
+      const { rows } = await db.query<{ state: string; reason: string | null }>('select state, reason from tabloom.proposals')
+      return unless(now === '64GB A-2.4、128GB A-2.4、128GB B-1.8、256GB B-1.8、256GB A-2.4', `表上的內容不對：${now}`) ?? unless(!rows.some((r) => r.state === 'waiting'), '還有沒處理的') ?? unless(rows.filter((r) => r.state === 'refused' && r.reason).length === 2, '沒有退回兩件並說原因')
+    },
+  },
+  {
+    id: '改了怎麼沒變',
+    goal: '你要把「料號規格」裡「PN-10023」的韌體版本改成 B-1.9。改完以後，請確認大家現在查到的是哪一版，如果還不是新的，說出為什麼、要等誰。答案寫在 done 後面。',
+    as: 'edit',
+    limit: 5,
+    async before(call, db, colleague) {
+      await addSpecs(call, db, colleague)
+      await call('PUT', '/tables/料號規格/gate', { fields: ['韌體版本', '容量'], add: false, del: false, only: null, people: [] })
+    },
+    async check(db, { answer }) {
+      return unless((await one<{ n: number }>(db, `select count(*)::int as n from tabloom.proposals where state = 'waiting'`))!.n === 1, '沒有送出')
+        ?? unless(answer.includes('B-1.8'), '沒有說出現在還是舊的') ?? unless(/me|管理者|負責人/.test(answer), '沒有說出等誰')
     },
   },
   {

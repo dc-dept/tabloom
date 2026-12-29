@@ -4,7 +4,7 @@ import type { Change, Table, TableAdd, TableEdit, TableImport, ImportReverted } 
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { linkTo } from './place.ts'
-import { textOf } from './RowHistory.tsx'
+import { isAgreed, textOf, viaText } from './RowHistory.tsx'
 import { Dialog } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -12,7 +12,7 @@ const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric'
 const together = (a: TableAdd, b: TableAdd) => a.by === b.by && a.via === b.via && Date.parse(a.at) - Date.parse(b.at) < 60_000
 const FEW = 5
 /** 自己改的和透過 AI 改的分開列。 */
-const whoOf = (e: Pick<TableEdit, 'by' | 'via'>) => (e.via ? `${e.by.split('@')[0]} 透過「${e.via}」` : e.by)
+const whoOf = (e: Pick<TableEdit, 'by' | 'via'>) => (e.via ? `${e.by.split('@')[0]} ${viaText(e.via)}` : e.by)
 const keyOf = (e: TableEdit) => `${e.id} ${e.field}`
 
 function Added({ db, table, rows, checked, onCheck, onGo }: { db: string; table: string; rows: TableAdd[]; checked: boolean; /** 不能刪除時沒有。 */ onCheck: ((on: boolean) => void) | null; onGo: () => void }) {
@@ -98,7 +98,7 @@ export function RecentDialog({ db, table, onMyAi, onClose, onRevert, onRevertImp
         <label className="toggle">
           {mine.length ? <input type="checkbox" checked={mine.every((x) => picked.has(keyOf(x)))} onChange={(x) => toggle(x.target.checked)} /> : <span className="no-check" />}
           <span><strong>{e.name || '未命名'}</strong>的{g.map((x) => <span key={x.field} className="edit">「{x.field}」<del>{textOf(fieldOf(x), x.before, x)}</del> → {textOf(fieldOf(x), x.after, x)}{!x.latest && mine.length > 0 && <span className="later">　後來又改過</span>}</span>)}
-            <span className="hint">{when.format(new Date(e.at))}　{e.by.split('@')[0]}{e.via && `　透過「${e.via}」`}{!mine.length && !e.latest && '　後來又改過'}</span></span>
+            <span className="hint">{when.format(new Date(e.at))}　{e.by.split('@')[0]}{e.via && `　${viaText(e.via)}`}{!mine.length && !e.latest && '　後來又改過'}</span></span>
         </label>
       </li>
     )
@@ -110,7 +110,7 @@ export function RecentDialog({ db, table, onMyAi, onClose, onRevert, onRevertImp
       {edits && edits.length + added.length + imports.length > 0 && (
         <>
           <p className="hint">最新的在最上面。{all.length > 0 && `勾起來就能一次改回原本的內容${removable.length ? '，新增的會刪掉' : ''}。`}刪掉的在「最近刪除的資料」。</p>
-          {[...edits, ...added].some((e) => e.via) && <p className="hint">AI 一次改了好幾張表時，到<button type="button" className="link" onClick={onMyAi}>我的 AI 做了什麼</button>一起復原。</p>}
+          {[...edits, ...added].some((e) => e.via && !isAgreed(e.via)) && <p className="hint">AI 一次改了好幾張表時，到<button type="button" className="link" onClick={onMyAi}>我的 AI 做了什麼</button>一起復原。</p>}
           <div className="recent-tools">
             {people.length > 1 && <select aria-label="誰改的" value={who} onChange={(e) => setWho(e.target.value)}><option value="">所有人改的</option>{people.map((p) => <option key={p}>{p}</option>)}</select>}
             {fields.length > 1 && <select aria-label="改了哪一欄" value={field} onChange={(e) => setField(e.target.value)}><option value="">每一欄</option>{fields.map((f) => <option key={f}>{f}</option>)}</select>}

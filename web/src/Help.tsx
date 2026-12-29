@@ -95,6 +95,10 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       title: '多記一項內容', point: guide('add-field'),
       steps: [`按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，取個名稱、選好類型。`, '類型選「單選」，之後就用挑的，不會打錯；也可以從另一張表挑選，或自動計算：表裡有數量、單價（在另一張表也可以），名稱打「金額」就會算好。原本打字的欄位也能改成從另一張表挑選。', `之後要改，${cards ? '先按下面的「改看表格」，再' : ''}按欄位的名稱，選「改名稱、類型或選項」。`],
     },
+    !!table?.can.alter && database.owner && !!table.primaryKey && {
+      title: '重要的內容要先問過才能改', point: '[aria-label=表格選項]',
+      steps: ['按表格名稱旁的「更多 ⋯」，選「修改要先經過同意」，挑哪幾欄、誰可以同意。', `同事改了會先送出，表上維持原本的內容。${side}「要處理的」，按「同意」才會換，或寫下原因退回。`],
+    },
     !!table && {
       title: '看表格怎麼連在一起', open: { action: 'relations', label: '打開關係圖' },
       steps: [`${cards ? '按左上角的「☰ 所有表格」，再按' : '按左上角'}資料庫名稱旁的「⋯」，選「表格之間的關係」，看每張表記了什麼、和誰連在一起。`,

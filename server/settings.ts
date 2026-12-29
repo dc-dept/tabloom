@@ -429,6 +429,29 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now()
     );
     create index if not exists exports_database on tabloom.exports (database_id, at);
+    -- 哪些修改要負責人同意才會生效；擋下的是使用者的資料庫裡的觸發程序（gates.ts），這裡是設定。
+    create table if not exists tabloom.gates (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      config jsonb not null,
+      primary key (database_id, table_name)
+    );
+    -- 等同意的修改。payload 加密，存要改成什麼與送出當時的內容；新增的還沒有 row_id。
+    create table if not exists tabloom.proposals (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      row_id text,
+      action text not null,
+      payload bytea not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      state text not null default 'waiting',
+      reason text,
+      decided_by bigint references tabloom.users on delete set null,
+      decided_at timestamptz
+    );
+    create index if not exists proposals_waiting on tabloom.proposals (database_id, state);
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)
