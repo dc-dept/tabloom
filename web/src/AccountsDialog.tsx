@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { AccessKey, AppAccount, AppConnection, Database, MemberKey, Table } from '../../shared/types.ts'
+import type { AccessKey, AppAccount, AppConnection, Database, MemberKey, RowLimit, Table } from '../../shared/types.ts'
 import { account } from './api.ts'
 import { names, RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { canText, untilText } from './MyKeysDialog.tsx'
+import { A_KEY } from './Filters.tsx'
+import { columnsText, isComplete, isOpen, LimitFields, savedLimit } from './LimitDialog.tsx'
 import { Dialog } from './ui.tsx'
 
 const ACCESS: Record<AppAccount['access'], string> = { view: '只能讀', edit: '可以讀和修改' }
@@ -16,6 +18,10 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
   const [how, setHow] = useState<'key' | 'account'>('key')
   const [name, setName] = useState('')
   const [picked, setPicked] = useState<string[]>([])
+  // 選到的表格只開放哪幾筆、哪幾欄；limiting 是正在設定的那一張。
+  const [limits, setLimits] = useState<Record<string, RowLimit>>({})
+  const [limiting, setLimiting] = useState<{ table: Table; limit: RowLimit } | null>(null)
+  const chosen = () => Object.fromEntries(Object.entries(limits).filter(([t, l]) => picked.includes(t) && !isOpen(l)))
   const [access, setAccess] = useState<AppAccount['access']>('view')
   const [editing, setEditing] = useState<AccessKey | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
@@ -29,31 +35,45 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
   const add = useAction(async () => {
     setMessage('')
     if (how === 'key') {
-      const { token } = await account.addKey(database.id, name, picked)
+      const { token } = await account.addKey(database.id, name, picked, chosen())
       setShown({ id: '', name: name.trim(), token })
     } else {
       const { connection, unshared } = await account.addAccount(database.id, name, access)
       setShown(connection)
       if (unshared.length) setMessage(`你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。`)
     }
-    setName(''); setPicked([])
+    setName(''); setPicked([]); setLimits({})
     await load()
   }, () => {})
   const save = useAction(async () => {
-    await account.setKeyTables(database.id, editing!.id, picked)
-    setMessage(`已更改「${editing!.name}」看得到的表格，馬上生效。`)
+    await account.setKeyTables(database.id, editing!.id, picked, chosen())
+    setMessage(`已更改「${editing!.name}」看得到的資料，馬上生效。`)
     await load()
   }, () => stopEditing())
-  const stopEditing = () => { setEditing(null); setPicked([]) }
+  const stopEditing = () => { setEditing(null); setPicked([]); setLimits({}); setLimiting(null) }
+  const limitable = { limits, onLimit: (table: Table) => setLimiting({ table, limit: limits[table.name] ?? savedLimit(undefined, undefined) }) }
   const error = add.error || save.error || list.error
 
+  if (limiting) {
+    const { table, limit } = limiting, back = () => setLimiting(null)
+    return (
+      <Dialog title={`「${editing?.name || name.trim() || '這把金鑰'}」看得到「${table.name}」的哪些資料`} onClose={back} wide>
+        <form onSubmit={(e) => { e.preventDefault(); setLimits({ ...limits, [table.name]: limit }); back() }}>
+          {!table.can.alter ? <p className="error">這張表不是用你的資料庫帳號建立的，不能設定。請資料庫管理者處理。</p>
+            : <LimitFields database={database.id} table={table} limit={limit} who={A_KEY} preview={(l) => account.previewKeyLimit(database.id, table.name, l)} onChange={(limit) => setLimiting({ table, limit })} />}
+          <p className="hint">按「完成」後，還要再按「{editing ? '儲存' : '建立金鑰'}」才會生效。</p>
+          <div className="actions"><button type="button" onClick={back}>取消</button><button className="primary" disabled={!table.can.alter || !isComplete(limit)}>完成</button></div>
+        </form>
+      </Dialog>
+    )
+  }
   return (
     <Dialog title={`讓其他程式或 AI 使用「${database.name}」`} onClose={onClose} wide>
       {data && !data.canCreateAccounts
         ? <p className="hint">你的資料庫帳號不能建立其他帳號。請資料庫管理者開放 CREATEROLE，或直接向他申請一個帳號。</p>
         : editing ? (
           <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-            <TablePicker legend={`「${editing.name}」看得到哪些表格？`} tables={tables} picked={picked} onChange={setPicked} />
+            <TablePicker legend={`「${editing.name}」看得到哪些表格？`} tables={tables} picked={picked} onChange={setPicked} {...limitable} />
             <div className="actions"><button type="button" onClick={stopEditing}>取消</button><button className="primary" disabled={save.busy || !picked.length}>儲存</button></div>
           </form>
         ) : !shown && (
@@ -62,12 +82,12 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
             <fieldset className="rule-kinds">
               <legend>什麼要用這裡的資料？</legend>
               <label className="toggle"><input type="radio" name="how" checked={how === 'key'} onChange={() => setHow('key')} />
-                <span>AI 助理或其他系統<span className="hint">大家共用的，只能查；看得到哪些表格由你選</span></span></label>
+                <span>AI 助理或其他系統<span className="hint">大家共用的，只能查；看得到哪些表格、哪幾欄由你選</span></span></label>
               <label className="toggle"><input type="radio" name="how" checked={how === 'account'} onChange={() => setHow('account')} />
                 <span>報表工具<span className="hint">可以選只能讀；直接連到資料庫，看得到所有表格，以及之後新增的</span></span></label>
             </fieldset>
             {how === 'key' && <p className="notice">只有你自己的 AI 助理要用，或想讓它幫你改資料？<button type="button" className="link" onClick={onMine}>讓我的 AI 幫忙</button></p>}
-            {how === 'key' ? <TablePicker legend="看得到哪些表格？" tables={tables} picked={picked} onChange={setPicked} /> : (
+            {how === 'key' ? <TablePicker legend="看得到哪些表格？" tables={tables} picked={picked} onChange={setPicked} {...limitable} /> : (
               <>
                 <label>可以做什麼
                   <select value={access} onChange={(e) => setAccess(e.target.value as AppAccount['access'])}>
@@ -91,8 +111,8 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
           <li key={k.id}>
             <span className="ellipsis" title={k.name}>{k.name}</span>
             <span className="hint">{k.usedAt ? `上次使用 ${new Date(k.usedAt).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short', hour12: false })}` : '還沒用過'}</span>
-            <button className="link" aria-label={`更改「${k.name}」看得到的表格`} title={k.tables.join('、')} onClick={() => { setShown(null); setMessage(''); setPicked(k.tables); setEditing(k) }}>
-              {!k.tables.length ? '什麼都看不到' : k.tables.length > 2 ? `看得到 ${k.tables.length} 張表` : `只看得到${names(k.tables)}`}，更改</button>
+            <button className="link" aria-label={`更改「${k.name}」看得到的表格`} title={k.tables.map((t) => { const l = k.limits.find((x) => x.table === t); return l ? `${t}（${limitText(l)}）` : t }).join('、')} onClick={() => { setShown(null); setMessage(''); setPicked(k.tables); setLimits(Object.fromEntries(k.limits.map((l) => [l.table, savedLimit(tables.find((t) => t.name === l.table), l)]))); setEditing(k) }}>
+              {!k.tables.length ? '什麼都看不到' : k.tables.length > 2 ? `看得到 ${k.tables.length} 張表` : `只看得到${names(k.tables)}`}{k.limits.some((l) => !l.active) ? '，限制已失效，重新設定' : `${k.limits.length ? '的一部分' : ''}，更改`}</button>
             <RemoveButton label={`更換「${k.name}」的金鑰`} text="換新金鑰" confirm="舊金鑰會馬上失效，確定？" action={async () => {
               const { token } = await account.renewKey(database.id, k.id)
               stopEditing()
@@ -137,7 +157,9 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
   )
 }
 
-export function TablePicker({ legend, tables, picked, onChange, hint }: { hint?: string; legend: string; tables: Table[]; picked: string[]; onChange: (picked: string[]) => void }) {
+const limitText = (l: RowLimit) => [l.filters.length ? '部分資料' : '', columnsText(l.columns)].filter(Boolean).join('，')
+
+export function TablePicker({ legend, tables, picked, onChange, hint, limits, onLimit }: { /** 只開放哪幾筆、哪幾欄。 */ limits?: Record<string, RowLimit>; onLimit?: (table: Table) => void; hint?: string; legend: string; tables: Table[]; picked: string[]; onChange: (picked: string[]) => void }) {
   // 連到沒有選的表格時，那個欄位不會出現，要先說。
   const missing = tables.filter((t) => picked.includes(t.name)).flatMap((t) => t.fields.filter((f) => f.linkTable && !f.lookup && !picked.includes(f.linkTable)).map((f) => ({ table: t.name, field: f.name, to: f.linkTable! })))
   const hiddenDetails = [...new Set(tables.filter((t) => picked.includes(t.name)).flatMap((t) => t.fields.flatMap((f) => f.cell?.table ?? [])))].filter((d) => !picked.includes(d))
@@ -146,13 +168,16 @@ export function TablePicker({ legend, tables, picked, onChange, hint }: { hint?:
       <legend>{legend}</legend>
       <div className="people">
         {tables.map((t) => (
-          <label className="toggle" key={t.name}><input type="checkbox" checked={picked.includes(t.name)} onChange={(e) => onChange(e.target.checked ? [...picked, t.name] : picked.filter((n) => n !== t.name))} />
+          <div className="inline" key={t.name}>
+          <label className="toggle"><input type="checkbox" checked={picked.includes(t.name)} onChange={(e) => onChange(e.target.checked ? [...picked, t.name] : picked.filter((n) => n !== t.name))} />
             <span className="ellipsis">{t.name}</span></label>
+          {onLimit && picked.includes(t.name) && <button type="button" className="link" aria-label={`「${t.name}」看得到哪些資料`} onClick={() => onLimit(t)}>{limits?.[t.name] && !isOpen(limits[t.name]!) ? `${limitText(limits[t.name]!)}，更改` : '只給看一部分？'}</button>}
+          </div>
         ))}
       </div>
       {hiddenDetails.length > 0 && <p className="notice">{hiddenDetails.map((d) => `「${d}」`).join('、')}存的是寬表的每一格，那幾欄的內容也會一起開放；裡面另外加的欄位不會。</p>}
       {missing.length > 0 && <p className="notice">{missing.map((m) => `「${m.table}」的「${m.field}」`).join('、')}要一起勾選{[...new Set(missing.map((m) => `「${m.to}」`))].join('、')}才看得到。</p>}
-      {picked.length > 0 && <p className="hint">{hint ?? `拿到金鑰的程式看得到這${picked.length > 1 ? `${picked.length} 張` : '張'}表的全部內容，包含你對某些同事藏起來的。之後新增的表格不會自動開放。`}</p>}
+      {picked.length > 0 && <p className="hint">{hint ?? `拿到金鑰的程式看得到這${picked.length > 1 ? `${picked.length} 張` : '張'}表${picked.some((t) => limits?.[t] && !isOpen(limits[t]!)) ? '的內容，除了上面設定不給看的' : '的全部內容，包含你對某些同事藏起來的'}。之後新增的表格不會自動開放。`}</p>}
     </fieldset>
   )
 }

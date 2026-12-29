@@ -308,7 +308,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     for (const f of detail.fields) f.readonly = true
   }
   const looks = new Map(views.flatMap((v) => (v.kind === 'base' && v.config.looks ? [[v.table_name, v.config.looks]] : [])))
-  const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name] ?? (field.cell && looks.get(field.cell.table)?.[field.cell.value]); if (look) field.look = look }
+  // 顏色依選項的名稱設定；連結欄位沒有選項，存了的話會是那一筆的名稱，不給看。
+  const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name] ?? (field.cell && looks.get(field.cell.table)?.[field.cell.value]); if (look) field.look = field.linkTable && look.colors ? { ...look, colors: undefined } : look }
   for (const table of tables.values()) for (const field of table.fields) dress(table, field)
   // 帶出來與統計的欄位放在最後。對方的欄位不在了、沒有權限，或名稱被別的程式用掉時就不顯示。
   const borrowed = (which: 'lookup' | 'rollup') => [...tables.values()].filter((t) => !parts.has(t.name)).flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {

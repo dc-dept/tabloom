@@ -299,3 +299,66 @@ test('一定要填的欄位看不到時不能新增；不能拆開或攤開有�
   await ok('PUT', url('tables', '假單', 'fields', '誰', 'lookups'), { fields: [] })
   expect(await refused('POST', url('tables', '員工', 'split'), { by: '部門', fields: ['手機'], name: '部門表', acceptLoss: 99 })).toContain('cedit')
 })
+
+test('猜對和猜錯得到的回應一樣，所以不能一個一個試出來', async () => {
+  // 名稱遮住、手機與薪資看不到；cmake 自己有一張表，可以拿去和員工比對。
+  await ok('POST', url('tables'), { name: '猜', fields: [{ name: '名稱', kind: 'text' }] }, 'cmake')
+  await ok('POST', url('tables'), { name: '公告', fields: [{ name: '標題', kind: 'text' }, { name: '寫的人', kind: 'link', linkTable: '員工' }] })
+  await ok('POST', url('tables', '公告', 'rows'), { values: { 標題: '尾牙', 寫的人: at.A } })
+  for (const who of ['cedit', 'cmake']) await limit(who, '員工', { columns: { 名稱: 'mask', 手機: 'hide', 薪資: 'hide' } })
+  await ok('PATCH', url('members', ids.cedit!), { access: 'edit' })
+  const zone = { timeZone: 'Asia/Taipei' }, clock = { today: '2026-12-28', timeZone: 'Asia/Taipei' }
+  const tries: Record<string, (g: string, phone: string) => [Parameters<typeof send>[0], string, object]> = {
+    搜尋: (g) => ['POST', url('tables', '員工', 'query'), { ...everything, search: g }],
+    搜尋連過去的: (g) => ['POST', url('tables', '公告', 'query'), { ...everything, search: g }],
+    篩選連過去的: (g) => ['POST', url('tables', '公告', 'query'), { ...everything, filters: [{ field: '寫的人', op: 'contains', value: g }] }],
+    篩選是誰: (g) => ['POST', url('tables', '公告', 'query'), { ...everything, filters: [{ field: '寫的人', op: 'is', value: g }] }],
+    找所有表格: (g) => ['POST', url('find'), { text: g, near: true }],
+    問名稱: (g) => ['POST', url('ask'), { question: `${g}的公告有幾筆`, clock }],
+    問手機: (_, p) => ['POST', url('ask'), { question: `手機是 ${p} 的員工有幾個`, clock }],
+    貼上比對: (g, p) => ['POST', url('match'), { rows: [[g, p]] }],
+    整份比較: (g, p) => ['POST', url('tables', '員工', 'compare'), { fields: ['名稱', '手機'], rows: [[g, p]], key: ['名稱'], ...zone }],
+    匯入對名稱: (g) => ['POST', url('tables', '員工', 'import'), { fields: ['名稱', '部門'], rows: [[g, '業務']], match: '名稱', check: true, ...zone }],
+    匯入對手機: (_, p) => ['POST', url('tables', '員工', 'import'), { fields: ['手機', '部門'], rows: [[p, '業務']], match: '手機', check: true, ...zone }],
+    匯入連結: (g) => ['POST', url('tables', '公告', 'import'), { fields: ['標題', '寫的人'], rows: [['新', g]], check: true, ...zone }],
+    貼上連結: (g) => ['POST', url('tables', '公告', 'paste'), { fields: ['標題', '寫的人'], ids: [], rows: [['新', g]], ...zone }],
+    貼上連結並新增: (g) => ['POST', url('tables', '公告', 'paste'), { fields: ['標題', '寫的人'], ids: [], rows: [['新', g]], addNames: true, ...zone }],
+    新增連結: (g) => ['POST', url('tables', '公告', 'rows'), { values: { 標題: '新', 寫的人: g } }],
+    縮小範圍: (g) => ['POST', url('tables', '員工', 'narrow'), { match: 'all', filters: [], search: g }],
+    檢查規則: () => ['POST', url('tables', '員工', 'rules', 'check'), { kind: 'unique', fields: ['名稱'] }],
+  }
+  for (const who of ['cedit', 'cmake']) for (const [what, make] of Object.entries(tries)) {
+    const said = await Promise.all([['王小明', '0912345678'], ['張無忌', '0999888777']].map(async ([g, p]) => {
+      const { status, text } = await send(...make(g!, p!), who)
+      return [status, text.replaceAll(g!, '猜').replaceAll(p!, '猜').replace(/("id":|\[)"\d+"/g, '$1')]
+    }))
+    expect.soft([who, what, said[0]]).toEqual([who, what, said[1]])
+    expect(said[0]![0], what).toBeLessThan(500)
+  }
+  // 用自己的表格連過去，也不會說哪些名稱對得上。
+  for (const guess of ['王小明', '張無忌']) await add('猜', { 名稱: guess }, 'cmake')
+  for (const [path, body] of [['preview', { to: '員工' }], ['preview', { to: '員工', many: true }], [null, { to: '員工', acceptLoss: 99 }], [null, { to: '員工', add: true, acceptLoss: 99 }]] as const) {
+    const { status, text } = await send('POST', url('tables', '猜', 'fields', '名稱', 'connect', ...(path ? [path] : [])), body, 'cmake')
+    expect.soft([path, status >= 400, status < 500], text).toEqual([path, true, true])
+  }
+})
+
+test('自己的 AI 金鑰和本人一樣，看不到也改不到', async () => {
+  const { token } = await ok('POST', url('my-keys'), { name: '助理', tables: ['員工', '公告'], write: true, create: false, days: 30 }, 'cedit')
+  const ai = async (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: object) => app.inject({ method, url: encodeURI(`/api/v1${path}`), payload, headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })
+  const cells = (o: object) => Object.entries(o).map(([field, value]) => ({ field, value }))
+  expect((await ai('POST', '/tables/員工/query', {})).json().rows[0].values).toMatchObject({ 名稱: '王○明', 部門: '業務' })
+  for (const res of [await ai('GET', '/tables'), await ai('POST', '/tables/員工/query', {}), await ai('GET', `/tables/員工/rows/${at.A}`), await ai('POST', '/tables/公告/query', {}), await ai('GET', '/doubts')]) {
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.body).not.toMatch(/王小明|0912345678|7777|手機|薪資|年薪/)
+  }
+  for (const field of ['名稱', '手機', '薪資']) for (const res of [await ai('PATCH', '/tables/員工/rows', { rows: [{ id: at.A, values: cells({ [field]: '1' }) }] }), await ai('POST', '/tables/員工/rows', { rows: [{ values: cells({ [field]: '1' }) }] })]) {
+    expect(res.statusCode, res.body).toBeGreaterThanOrEqual(400)
+    expect(res.body).not.toMatch(/王小明|0912345678|7777/)
+  }
+  const saved = await ai('PATCH', '/tables/員工/rows', { rows: [{ id: at.A, values: cells({ 部門: '研發' }) }] })
+  expect([saved.statusCode, /王小明|0912345678|7777/.test(saved.body)], saved.body).toEqual([200, false])
+  for (const path of [url('my-keys'), url('ai-changes'), url('news'), url('tables', '員工', 'history')]) expect((await send('GET', path, undefined, 'cedit')).text, path).not.toMatch(/王小明|0912345678|7777|手機|薪資/)
+  // 主管看得到的紀錄是完整的。
+  expect((await query('員工', {}, 'cowner')).rows.find((r) => r.id === at.A)!.values).toMatchObject({ 名稱: '王小明', 手機: '0912345678', 薪資: '7777', 部門: '研發' })
+})

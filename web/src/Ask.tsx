@@ -129,7 +129,7 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
         {offline}
         {other}
         <div className="notice warn" role="status"><strong>看不懂這個問題，所以沒有列出資料。</strong>
-          {table ? `「${table.name}」可以問的有：${table.fields.filter((f) => !f.primaryKey).map((f) => f.name).join('、')}。` : '請說出想找的東西有什麼特徵，或先選要查哪張表。'}{didYouMean}</div>
+          {table ? `「${table.name}」可以問的有：${table.fields.filter((f) => !f.primaryKey && f.kind !== 'masked').map((f) => f.name).join('、')}。` : '請說出想找的東西有什麼特徵，或先選要查哪張表。'}{didYouMean}</div>
         {limited}
         {pick}
       </>

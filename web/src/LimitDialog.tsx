@@ -1,12 +1,112 @@
 import { useEffect, useState } from 'react'
-import { isBorrowed, opNeedsValue, type Member, type RowLimit, type Table } from '../../shared/types.ts'
-import { account } from './api.ts'
+import { canMask, maskText } from '../../shared/mask.ts'
+import { formulaDepends, isBorrowed, opNeedsValue, type ColumnLimit, type Field, type Member, type MemberLimit, type RowLimit, type Table } from '../../shared/types.ts'
+import { account, databaseApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
-import { Filters } from './Filters.tsx'
+import { A_KEY, Filters } from './Filters.tsx'
 import { Dialog } from './ui.tsx'
 
 const NONE: RowLimit = { match: 'all', filters: [] }
 const HIDDEN: RowLimit = { ...NONE, hidden: true }
+
+/** 沒有任何限制。 */
+export const isOpen = ({ hidden, filters, columns }: RowLimit) => !hidden && !filters.length && !Object.keys(columns ?? {}).length
+export const isComplete = ({ filters }: RowLimit) => filters.every((f) => !opNeedsValue(f.op) || !!f.value)
+/** 可以用來決定看得到哪幾筆的欄位。 */
+const choosable = (table: Table) => table.fields.filter((f) => !(f.primaryKey && f.readonly) && !isBorrowed(f) && !f.via)
+/** 可以藏起來或遮住的欄位；從別處帶來的跟著原本那一欄。 */
+const closable = (table: Table) => table.fields.filter((f) => !f.primaryKey && !isBorrowed(f) && !f.cell)
+
+/** 存好的設定。在 tabloom 之外刪掉的欄位不再列出來。 */
+export function savedLimit(table: Table | undefined, saved: MemberLimit | undefined): RowLimit {
+  if (!table || !saved) return NONE
+  if (saved.hidden) return HIDDEN
+  const rows = choosable(table), columns = Object.entries(saved.columns ?? {}).filter(([name]) => closable(table).some((f) => f.name === name))
+  return { match: saved.match, filters: saved.filters.filter((f) => rows.some((x) => x.name === f.field)), ...(columns.length && { columns: Object.fromEntries(columns) }) }
+}
+
+/** 例如「看不到「薪資」，遮住「手機」」。 */
+export function columnsText(columns: RowLimit['columns']) {
+  const say = (as: ColumnLimit, text: string) => { const list = Object.entries(columns ?? {}).filter(([, v]) => v === as).map(([n]) => n); return !list.length ? '' : list.length > 2 ? `${text} ${list.length} 欄` : `${text}${list.map((n) => `「${n}」`).join('')}` }
+  return [say('hide', '看不到'), say('mask', '遮住')].filter(Boolean).join('，')
+}
+
+/** 一張表開放哪幾筆、哪幾欄。同事與共用金鑰用同一套。 */
+export function LimitFields({ database, table, limit, who, preview, onChange }: {
+  database: string; table: Table; limit: RowLimit; who: string; preview: (limit: RowLimit) => Promise<{ total: number; visible: number }>; onChange: (limit: RowLimit) => void
+}) {
+  const [count, setCount] = useState<{ total: number; visible: number } | string | null>(null)
+  const complete = isComplete(limit), key = JSON.stringify({ match: limit.match, filters: limit.filters })
+  useEffect(() => {
+    setCount(null)
+    if (!complete) return
+    let current = true
+    const timer = setTimeout(() => preview(JSON.parse(key)).then((c) => { if (current) setCount(c) }, (e: Error) => { if (current) setCount(e.message) }), 200)
+    return () => { current = false; clearTimeout(timer) }
+  }, [table.name, key, complete])
+  const it = who === A_KEY ? '拿到金鑰的程式' : '對方'
+  return (
+    <>
+      <Filters text="現在每一筆都看得到。只想開放一部分的話，依哪個欄位決定？" fields={choosable(table)} value={limit} who={who} onChange={({ match, filters }) => onChange({ ...limit, match, filters })} />
+      {typeof count === 'string' ? <p className="error" role="alert">{count}</p>
+        : count && <p className="notice" role="status">{it}看得到 <strong>{count.visible.toLocaleString()} 筆</strong>，全部有 {count.total.toLocaleString()} 筆。</p>}
+      {limit.filters.length > 0 && <p className="hint">不符合條件的資料，{it}完全看不到，也不會算進筆數與合計。之後新增或修改的資料會自動依條件判斷。</p>}
+      <ColumnLimits database={database} table={table} limit={limit} it={it} canEdit={who !== A_KEY} onChange={onChange} />
+    </>
+  )
+}
+
+/** 每一欄看得到、遮住一部分還是看不到。 */
+function ColumnLimits({ database, table, limit, it, canEdit, onChange }: { database: string; table: Table; limit: RowLimit; it: string; canEdit: boolean; onChange: (limit: RowLimit) => void }) {
+  const fields = closable(table), columns = limit.columns ?? {}, closed = Object.keys(columns).length
+  const [open, setOpen] = useState(closed > 0)
+  // 用真的內容示範遮住以後的樣子。
+  const [samples, setSamples] = useState<Record<string, string>>({})
+  const masking = Object.values(columns).includes('mask')
+  useEffect(() => {
+    if (!masking) return
+    let current = true
+    databaseApi(database).query(table.name, { match: 'all', filters: [], sorts: [], search: '', limit: 50, offset: 0 }).then(({ rows }) => {
+      if (current) setSamples(Object.fromEntries(fields.flatMap((f) => { const v = rows.map((r) => r.values[f.name]).find((v) => v !== null && v !== undefined && v !== ''); return v === undefined ? [] : [[f.name, String(v)]] })))
+    }, () => {})
+    return () => { current = false }
+  }, [database, table.name, masking])
+  if (!fields.length) return null
+  const set = (next: Record<string, ColumnLimit>) => { const { columns: _, ...rest } = limit; onChange(Object.keys(next).length ? { ...rest, columns: next } : rest) }
+  const pick = (name: string, as: string) => { const { [name]: _, ...rest } = columns; set(as === 'show' ? rest : { ...rest, [name]: as as ColumnLimit }) }
+  const used = (f: Field) => limit.filters.some((x) => x.field === f.name)
+  const free = fields.filter((f) => !used(f))
+  // 用藏起來的欄位算出來的，看得到結果就推得回去，所以會一起藏。
+  const follows = fields.filter((f) => f.formula && !columns[f.name] && [...formulaDepends(table.fields, f.formula)].some((n) => columns[n]))
+  return (
+    <details className="which" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>看得到哪些欄位：{closed ? columnsText(columns) : '每一欄都看得到'}（更改）</summary>
+      {fields.length > 2 && <p><button type="button" className="link" onClick={() => set(closed ? {} : Object.fromEntries(free.map((f) => [f.name, 'hide' as const])))}>{closed ? '全部都給看' : '先全部藏起來，只開放要給的'}</button></p>}
+      <ul className="column-limits">
+        {fields.map((f) => (
+          <li key={f.name}>
+            <span className="ellipsis" title={f.name}>{f.name}</span>
+            {columns[f.name] === 'mask' && samples[f.name] !== undefined && <span className="hint">會看到 {maskText(f.kind, samples[f.name]!)}</span>}
+            {used(f) ? <span className="hint">上面用它決定看得到哪幾筆，所以要看得到</span> : follows.includes(f) ? <span className="hint">用到藏起來的欄位，會一起看不到</span> : (
+              <select aria-label={`「${f.name}」看不看得到`} value={columns[f.name] ?? 'show'} onChange={(e) => pick(f.name, e.target.value)}>
+                <option value="show">看得到</option>
+                {canMask(f.kind) && table.primaryKey && <option value="mask">遮住一部分</option>}
+                <option value="hide">看不到</option>
+              </select>
+            )}
+          </li>
+        ))}
+      </ul>
+      {closed > 0 && (
+        <p className="hint">
+          {Object.values(columns).includes('hide') && `看不到的欄位，${it}連名稱都不會看到。`}
+          {masking && `遮住的欄位只看得到上面示範的樣子，看得出有沒有填，不能搜尋、篩選或下載原文。`}
+          {canEdit && table.can.update && '看不到全部欄位的人，不能修改這些欄位，也不能刪除整筆資料。'}之後新增的欄位先不給看，要給的話再到這裡打開。
+        </p>
+      )}
+    </details>
+  )
+}
 
 /** 替一位同事設定每張表看得到哪些資料。 */
 export function LimitDialog({ database, member, tables, onDone, onClose }: {
@@ -16,28 +116,14 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
   const table = tables.find((t) => t.name === name)
   const saved = member.limits.find((l) => l.table === name)
   const [draft, setDraft] = useState<RowLimit | null>(null)
-  const [count, setCount] = useState<{ total: number; visible: number } | string | null>(null)
-  const fields = table?.fields.filter((f) => !(f.primaryKey && f.readonly) && !isBorrowed(f) && !f.via) ?? []
-  // 在 tabloom 之外刪掉的欄位不再列出來。
-  const from: RowLimit = saved?.hidden ? HIDDEN : saved ? { match: saved.match, filters: saved.filters.filter((f) => fields.some((x) => x.name === f.field)) } : NONE
-  const limit = draft ?? from
-  const complete = limit.filters.every((f) => !opNeedsValue(f.op) || !!f.value)
-  const key = JSON.stringify(limit)
-  useEffect(() => {
-    setCount(null)
-    if (!name || !complete || limit.hidden) return
-    let current = true
-    const timer = setTimeout(() => account.previewLimit(database, member.userId, name, JSON.parse(key)).then(
-      (c) => { if (current) setCount(c) }, (e: Error) => { if (current) setCount(e.message) }), 200)
-    return () => { current = false; clearTimeout(timer) }
-  }, [database, member.userId, name, key, complete])
+  const limit = draft ?? savedLimit(table, saved)
   const save = useAction(async () => {
     await account.setLimit(database, member.userId, name, limit)
     await onDone()
   }, onClose)
   const others = member.limits.filter((l) => l.table !== name).map((l) => `「${l.table}」`)
 
-  const hint = (table: string) => { const l = member.limits.find((x) => x.table === table); return !l ? '' : l.hidden ? '（看不到）' : '（部分資料）' }
+  const hint = (table: string) => { const l = member.limits.find((x) => x.table === table); return !l ? '' : l.hidden ? '（看不到）' : l.filters.length ? '（部分資料）' : '（部分欄位）' }
 
   return (
     <Dialog title={`${member.email} 看得到哪些資料`} onClose={onClose} wide>
@@ -54,10 +140,7 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
           <>
             <label className="toggle"><input type="checkbox" checked={!!limit.hidden} onChange={(e) => setDraft(e.target.checked ? HIDDEN : saved?.hidden ? NONE : null)} />完全不給看這張表</label>
             {limit.hidden ? <p className="notice" role="status">對方不會看到「{name}」，其他表格裡連到它的欄位也不會出現。</p> : <>
-            <Filters text="現在看得到全部。只想開放一部分的話，依哪個欄位決定？" fields={fields} value={limit} who={member.email} onChange={setDraft} />
-            {typeof count === 'string' ? <p className="error" role="alert">{count}</p>
-              : count && <p className="notice" role="status">對方看得到 <strong>{count.visible.toLocaleString()} 筆</strong>，全部有 {count.total.toLocaleString()} 筆。</p>}
-            {limit.filters.length > 0 && <p className="hint">不符合條件的資料，對方完全看不到，也不會算進筆數與合計。之後新增或修改的資料會自動依條件判斷。</p>}
+            <LimitFields key={name} database={database} table={table} limit={limit} who={member.email} preview={(l) => account.previewLimit(database, member.userId, name, l)} onChange={setDraft} />
             </>}
           </>
         )}
@@ -65,7 +148,7 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
         {save.error && <p className="error" role="alert">{save.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={save.busy || !table?.can.alter || !complete || (!draft && saved?.active !== false)}>{save.busy ? '儲存中…' : '儲存'}</button>
+          <button className="primary" disabled={save.busy || !table?.can.alter || !isComplete(limit) || (!draft && saved?.active !== false)}>{save.busy ? '儲存中…' : '儲存'}</button>
         </div>
       </form>
     </Dialog>
