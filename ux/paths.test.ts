@@ -5175,6 +5175,7 @@ test('供應商評鑑：照比重算總分，照分數分等級，去年叫 A、
     // 和單選一樣用挑的，也有顏色。
     await page.getByRole('button', { name: '看每個「今年等級」有幾筆' }).first().click()
     await page.getByRole('status', { name: '每個「今年等級」有幾筆' }).getByRole('button', { name: 'C 8' }).waitFor()
+    await page.locator('td .chip', { hasText: 'C' }).nth(9).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-graded.png` })
     await page.getByRole('button', { name: '篩選' }).click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gfilter.png` })
