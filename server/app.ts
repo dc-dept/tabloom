@@ -7,7 +7,7 @@ import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
 import type { Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect } from '../shared/types.ts'
-import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
+import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { AdviceBook, readAdvice, todoList, type AdviceInput } from './advice.ts'
@@ -42,8 +42,9 @@ import * as schemaOps from './schema.ts'
 import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
-import { markFilters, type Pin, type SplitBack } from '../shared/types.ts'
+import { adviceKey, markFilters, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
+import { Prefs } from './prefs.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Teams, type Post } from './teams.ts'
@@ -173,6 +174,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const fresh = new Fresh()
   const suspects = new Suspects(pool, secret)
   const pins = new Pins(pool)
+  const prefs = new Prefs(pool)
   const usage = new Usage(pool)
   const teams = new Teams(pool, secret, url, async (db, user) => {
     const { pool: target, schema } = await databases.connect(db, user)
@@ -765,7 +767,20 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (linkTable && mine.table(linkTable).limit) throw new UserError(`你只看得到「${linkTable}」的部分資料，請管理者處理。`, 403)
   }, async (tx, cat) => {
     const table = cat.table(req.params.table)
-    await disconnectField(tx, cat, table, cat.field(table, req.params.field))
+    const back = await disconnectField(tx, cat, table, cat.field(table, req.params.field))
+    return { ...(back && { back }) }
+  }))
+
+  app.post<{ Params: TableParams; Body: LinkBack }>('/api/databases/:db/tables/:table/reconnect', { bodyLimit: 40 * 1024 * 1024, schema: { body: object({
+    field: name, was: name, to: name, many: { type: 'boolean' }, lookups: list(object({ name, field: name }, ['name', 'field']), 200),
+    cells: list(object({ id: name, now: { anyOf: [{ type: 'string' }, { type: 'null' }] }, links: list(name, MAX_LINKS_IN_ROW) }, ['id', 'now', 'links']), MAX_LINKS_BACK),
+  }, ['field', 'was', 'to', 'many', 'lookups', 'cells']) } }, (req) => alter(req, (mine) => {
+    const table = own(req, mine), to = mine.table(req.body.to)
+    if (to.limit) throw new UserError(`你只看得到「${to.name}」的部分資料，請管理者處理。`, 403)
+    mine.field(table, req.body.field)
+    for (const l of req.body.lookups) { mine.field(table, l.name); mine.field(to, l.field) }
+  }, async (tx, cat) => {
+    await reconnectField(tx, cat, cat.table(req.params.table), req.body)
     return {}
   }))
 
@@ -776,11 +791,44 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { target, cat, access } = await load(req)
     const table = cat.table(req.params.table)
     if (!table.can.alter || !table.primaryKey || table.limit) return []
+    const declined = await prefs.declined(await tableOid(target, cat, table), owner(req))
+    const marked = (a: Advice): Advice => (declined.has(JSON.stringify(adviceKey(a))) ? { ...a, declined: true } : a)
     const connect = await suggestConnect(target, cat, table)
     const spread = !connect && access !== 'view' && access !== 'edit' ? await suggestSpread(target, cat, table) : null
-    if (spread) return [{ spread }]
+    if (spread) return [marked({ spread })]
     const [split] = access === 'view' || access === 'edit' ? [] : await suggestSplits(target, cat, [table])
-    return [...(connect ? [{ connect }] : []), ...(split ? [{ split }] : [])]
+    return [...(connect ? [marked({ connect })] : []), ...(split ? [marked({ split })] : [])]
+  })
+
+  /** 按了「先不要」：跟著帳號，換一台電腦也不再問。 */
+  app.post<{ Params: TableParams; Body: { keys: string[][] } }>('/api/databases/:db/tables/:table/advice/decline', { schema: { body: object({ keys: list(list(name, 3), 200) }, ['keys']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.decline(await tableOid(target, cat, own(req, cat)), owner(req), req.body.keys)
+    return {}
+  })
+
+  /** 打字的欄位改成用挑的時，先選好最吻合的那張表。 */
+  app.get<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field/matches', async (req) => {
+    const { target, cat } = await load(req)
+    const table = own(req, cat)
+    return namesIn(target, cat, table, cat.field(table, req.params.field))
+  })
+
+  /** 新增欄位時，看別張表同樣名稱的欄位是從哪裡挑的。 */
+  app.get<Params & { Querystring: { field: string } }>('/api/databases/:db/hint', { schema: { querystring: object({ field: name }, ['field']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return { hint: await hintFor(target, cat, req.query.field) }
+  })
+
+  const place = { type: 'array', items: { type: 'integer', minimum: 0, maximum: 20_000 }, minItems: 2, maxItems: 2 }
+  app.get<Params>('/api/databases/:db/diagram', async (req) => {
+    const { target, cat } = await load(req)
+    return prefs.places(target, cat, owner(req))
+  })
+  app.put<Params & { Body: DiagramPlaces }>('/api/databases/:db/diagram', { schema: { body: { type: 'object', maxProperties: 1000, propertyNames: name, additionalProperties: place } } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.place(target, cat, owner(req), req.body)
+    return {}
   })
 
   // 畫面開著時會一直問，所以盡量不碰資料庫；但每次都確認他還是成員。

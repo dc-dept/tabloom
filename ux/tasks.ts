@@ -1251,6 +1251,58 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '改了又反悔',
+    goal: '「報價單」的「客戶」現在只能從名單挑，聯絡人也跟著從那邊帶過來。主管問能不能改成自己隨便打字，請改給主管看。改好以後主管看了一眼，說還是原本的好，請整個改回原本的樣子：每一筆是哪個客戶、聯絡人都要和改之前一樣。注意有兩家客戶同名。',
+    limit: 6,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '報價單', fields: [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '金額', kind: 'number' }] })
+      await call('PUT', '/tables/報價單/fields/客戶/lookups', { fields: ['聯絡人'] })
+      const twin = await call('POST', '/tables/客戶/rows', { values: { 名稱: '山海精機', 聯絡人: '示範聯絡人 B 廠' } }) as { id: string }
+      for (const [單號, 客戶] of [['Q-01', '1'], ['Q-02', '2'], ['Q-03', twin.id]]) await call('POST', '/tables/報價單/rows', { values: { 單號, 客戶, 金額: 1000 } })
+    },
+    async check(db) {
+      const typed = await one(db, `select 1 from information_schema.columns where table_schema = 'public' and table_name = '報價單' and column_name = '客戶' and data_type = 'text'`)
+      if (typed) return '客戶還是自己打字'
+      if (!await one(db, `select 1 from tabloom.fields where table_name = '報價單' and field_name = '聯絡人' and kind = 'lookup'`)) return '聯絡人沒有跟著客戶帶出來'
+      const r = await one<{ all: string }>(db, `select string_agg(c."聯絡人", ',' order by q."單號") as all from public."報價單" q join public."客戶" c on c.id = q."客戶"`)
+      return unless(r!.all.split(',').length === 3 && r!.all.endsWith(',示範聯絡人 B 廠') && !r!.all.startsWith('示範聯絡人 B 廠'), `客戶接錯了：${r!.all}`)
+    },
+  },
+  {
+    id: '廠商改用挑的',
+    goal: '「請購單」的「承辦廠商」一直是大家自己打字，常常打錯。公司有整理好的名單，請改成以後都從名單裡挑，已經填好的要接上。名單裡還沒有的「街角文具」是真的廠商，一起加進名單。',
+    limit: 5,
+    before: async (call) => {
+      for (const [name, rows] of [['備用廠商', ['大樹影印', '順發水電']], ['停用廠商', ['老街五金']], ['廠商名單', ['順發水電', '冠宇空調', '安心消防', '明亮玻璃']]] as const) {
+        await call('POST', '/tables', { name, fields: [{ name: '名稱', kind: 'text' }, { name: '電話', kind: 'text' }] })
+        for (const 名稱 of rows) await call('POST', `/tables/${name}/rows`, { values: { 名稱 } })
+      }
+      await call('POST', '/tables', { name: '請購單', fields: [{ name: '品項', kind: 'text' }, { name: '承辦廠商', kind: 'text' }, { name: '金額', kind: 'number' }] })
+      for (const [品項, 承辦廠商, 金額] of [['燈管', '順發水電', 900], ['濾網', '冠宇空調', 1200], ['滅火器', '安心消防', 3000], ['隔間', '明亮玻璃', 8000], ['紙', '街角文具', 500], ['插座', '順發水電', 700]]) await call('POST', '/tables/請購單/rows', { values: { 品項, 承辦廠商, 金額 } })
+    },
+    async check(db) {
+      const link = await one(db, `select 1 from pg_constraint where conrelid = 'public."請購單"'::regclass and confrelid = 'public."廠商名單"'::regclass and contype = 'f'`)
+      if (!link) return '請購單沒有接到廠商名單'
+      const r = await one<{ all: string }>(db, `select string_agg(v."名稱", ',' order by p.id) as all from public."請購單" p join public."廠商名單" v on v.id = p."承辦廠商"`)
+      return unless(r!.all === '順發水電,冠宇空調,安心消防,明亮玻璃,街角文具,順發水電', `廠商接錯了：${r!.all}`)
+    },
+  },
+  {
+    id: '說明表格的關係',
+    goal: '新同事明天報到，你要用一張圖向他說明這裡的表格怎麼互相有關係。工具裡有這樣的圖。請把圖上的「客戶」放到所有表格的最左邊，而且整張圖要一眼看得完、不用捲。明天打開時，要還是你排好的樣子。',
+    limit: 6,
+    before: async (call) => {
+      for (const [name, ...links] of [['門市', '客戶'], ['設備', '門市'], ['合約', '客戶', '門市'], ['維修單', '設備', '合約'], ['派工', '維修單', '設備'], ['零件', '設備'], ['領料', '零件', '派工'], ['發票', '合約', '客戶'], ['收款', '發票']]) {
+        await call('POST', '/tables', { name, fields: [{ name: '名稱', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '備註', kind: 'text' }, ...links.map((linkTable) => ({ name: linkTable, kind: 'link', linkTable }))] })
+      }
+    },
+    async check(db) {
+      const r = await one<{ x: string; others: string }>(db, `select (p.value->('public."客戶"'::regclass::oid::text)->>0)::int as x, (select min((v.value->>0)::int) from jsonb_each(p.value) v where v.key <> 'public."客戶"'::regclass::oid::text) as others from tabloom.prefs p where p.key = 'diagram'`)
+      if (!r || r.x === null) return '客戶沒有移過，或位置沒有記住'
+      return unless(Number(r.x) < Number(r.others), '客戶不在最左邊')
+    },
+  },
+  {
     id: '這個月的報價',
     goal: '桌面上的「十二月報價.csv」是這個月的報價，請全部放進「報價單」這張表。這個月多了新客戶，每一筆報價都要看得出是哪個客戶的，不能是空白。',
     files: { '十二月報價.csv': '單號,客戶,金額\nQ-11,山海精機,12000\nQ-12,晨光牙醫,8000\nQ-13,日日選物,5000\nQ-14,晨光牙醫,3000\nQ-15,遠山旅行社,9000' },

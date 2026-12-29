@@ -1,13 +1,13 @@
 import type pg from 'pg'
-import { canAddName, canConnect, canLookUp, isBorrowed, ruleFields, ruleText, type ConnectPreview, type Field, type ConnectSuggestion, type SameAs, type Table } from '../shared/types.ts'
-import type { Catalog } from './catalog.ts'
+import { canAddName, canConnect, canLookUp, isBorrowed, ruleFields, ruleText, type ConnectPreview, type Field, type ConnectSuggestion, type SameAs, type Table, mostlyIn, sameThing, tablesLike, type FieldHint, type NameMatch, type LinkBack } from '../shared/types.ts'
+import { Catalog } from './catalog.ts'
 import { similarFinder } from '../shared/match.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
 import { checkUnlimited, limitsOn } from './limits.ts'
 import { textExpr, valueExpr } from './rows.ts'
-import { addLinks, checkNoCells, lookupsOf, rollupsOf, setNote } from './schema.ts'
+import { addLinks, checkName, checkNoCells, lookupsOf, renameField, rollupsOf, setNote } from './schema.ts'
 
 // 原本用打字的欄位（例如客戶名稱），改成從已經有的表裡挑。用名稱對應，不分大小寫，也不看前後的空白。
 
@@ -86,15 +86,13 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
 /** 只看前幾筆，用來提示；實際的數字由 previewConnect 算。 */
 const SCAN = 10_000
 
-/** 找出哪一欄打的內容，其實大多已經在另一張表裡。 */
-export async function suggestConnect(db: Db, cat: Catalog, table: Table): Promise<ConnectSuggestion | null> {
-  const fields = table.fields.filter((f) => canConnect(f) && !table.rules.some((r) => ruleFields(r).includes(f.name)) && !table.views.some((v) => v.config.by === f.name))
-  const targets = cat.tables.filter((t) => t !== table && t.primaryKey && t.labelField && !t.limit)
-  if (!fields.length || !targets.length) return null
+/** 這幾欄各打了哪些名稱。 */
+async function typedIn(db: Db, cat: Catalog, table: Table, fields: Field[]) {
+  if (!fields.length) return []
   const { rows } = await db.query<(string | null)[]>({
     text: `select ${fields.map((f) => `nullif(btrim(${quote(f.name)}::text), '')`).join(', ')} from ${cat.ref(table)} limit ${SCAN}`, rowMode: 'array' })
   const pieces = (v: string) => v.split(/\s*[、,，;；\n]\s*/).filter(Boolean)
-  const typed = fields.map((f, i) => {
+  return fields.map((f, i) => {
     const cells = rows.flatMap((r) => r[i] ?? [])
     // 有些格子寫了好幾個，就拆開來看。
     const many = !!table.primaryKey && f.kind === 'text' && !f.required && cells.some((c) => pieces(c).length > 1)
@@ -102,25 +100,71 @@ export async function suggestConnect(db: Db, cat: Catalog, table: Table): Promis
     const values = new Map(filled.map((v) => [v.toLowerCase(), v]))
     // 每一筆都不同的名稱是這張表自己的內容，不是在提到別張表。
     return { field: f.name, values, many, own: f.name === table.labelField && values.size === filled.length }
-  }).filter((t) => !t.own && t.values.size > 1)
+  })
+}
+
+/** 這些名稱裡，對方剛好各有一筆的是哪些。 */
+async function knownIn(db: Db, cat: Catalog, target: Table, names: string[]) {
+  const { rows } = await db.query<{ k: string }>(`select ${keyOf(target.labelField!)} as k from ${cat.ref(target)} where ${keyOf(target.labelField!)} = any($1) group by 1 having count(*) = 1`, [names])
+  return new Set(rows.map((r) => r.k))
+}
+const canPick = (t: Table) => !!t.primaryKey && !!t.labelField && !t.limit
+
+/** 找出哪一欄打的內容，其實大多已經在另一張表裡。 */
+export async function suggestConnect(db: Db, cat: Catalog, table: Table): Promise<ConnectSuggestion | null> {
+  const fields = table.fields.filter((f) => canConnect(f) && !table.rules.some((r) => ruleFields(r).includes(f.name)) && !table.views.some((v) => v.config.by === f.name))
+  const targets = cat.tables.filter((t) => t !== table && canPick(t))
+  if (!fields.length || !targets.length) return null
+  const typed = (await typedIn(db, cat, table, fields)).filter((t) => !t.own && t.values.size > 1)
   if (!typed.length) return null
   const all = [...new Set(typed.flatMap((t) => [...t.values.keys()]))]
   let best: ConnectSuggestion | null = null
   for (const target of targets) {
-    const { rows: known } = await db.query<{ k: string }>(`select ${keyOf(target.labelField!)} as k from ${cat.ref(target)} where ${keyOf(target.labelField!)} = any($1) group by 1 having count(*) = 1`, [all])
-    const names = new Set(known.map((r) => r.k))
+    const names = await knownIn(db, cat, target, all)
     for (const { field, values, many } of typed) {
       const found = [...values.keys()].filter((v) => names.has(v))
-      // 剛好有一兩個相同不算，大部分都要對得到。
-      if (found.length < 2 || found.length * 10 < values.size * 6 || (best && found.length <= best.found)) continue
+      if (!mostlyIn({ found: found.length, values: values.size }) || (best && found.length <= best.found)) continue
       best = { field, to: target.name, values: values.size, found: found.length, example: values.get(found[0]!)!, ...(many && { many }) }
     }
   }
   return best
 }
 
+/** 這一欄打的名稱，在每張表各找得到幾個；最吻合的排前面。 */
+export async function namesIn(db: Db, cat: Catalog, table: Table, field: Field): Promise<NameMatch[]> {
+  if (!canConnect(field)) return []
+  const [typed] = await typedIn(db, cat, table, [field])
+  if (!typed!.values.size) return []
+  const matches: NameMatch[] = []
+  for (const t of cat.tables.filter((t) => t !== table && canPick(t))) {
+    const { size: found } = await knownIn(db, cat, t, [...typed!.values.keys()])
+    if (found) matches.push({ to: t.name, values: typed!.values.size, found })
+  }
+  return matches.sort((a, b) => b.found - a.found)
+}
+
+/** 新的欄位還沒有內容，就看別張表同樣名稱的欄位：已經從哪張表挑的，或打的名稱大多在名稱相近的那張表裡。 */
+export async function hintFor(db: Db, cat: Catalog, name: string): Promise<FieldHint | null> {
+  const alike = cat.tables.flatMap((table) => table.fields.filter((f) => !isBorrowed(f) && sameThing(f.name, name)).map((field) => ({ table, field })))
+  const linked = alike.find(({ field }) => field.linkTable && cat.tables.some((t) => t.name === field.linkTable && canPick(t)))
+  if (linked) return { table: linked.table.name, field: linked.field.name, linked: true, to: linked.field.linkTable!, values: 0, found: 0 }
+  const like = tablesLike(name, cat.tables).filter(canPick)
+  let best: FieldHint | null = null
+  for (const { table, field } of like.length ? alike.filter(({ field }) => canConnect(field)).slice(0, 5) : []) {
+    const [typed] = await typedIn(db, cat, table, [field])
+    for (const t of like) {
+      if (t === table || !typed!.values.size) continue
+      const { size: found } = await knownIn(db, cat, t, [...typed!.values.keys()])
+      if (mostlyIn({ found, values: typed!.values.size }) && found > (best?.found ?? 0)) best = { table: table.name, field: field.name, linked: false, to: t.name, values: typed!.values.size, found }
+    }
+  }
+  return best
+}
+
 /** add 表示對不到的先加到對方那張表；acceptLoss 是使用者看過預覽後，同意變成空白的筆數。 */
-export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table, field: Field, to: string, add: boolean, acceptLoss: number, same: SameAs[] = [], many = false) {
+export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table, field: Field, to: string, add: boolean, acceptLoss: number, same: SameAs[] = [], many = false,
+  /** 復原時已經知道這幾筆原本挑了哪些，不用名稱對應。 */
+  exact: { id: string; links: string[] }[] = []) {
   const { target, label } = resolve(cat, table, field, to)
   const ref = cat.ref(table)
   const rule = table.rules.find((r) => ruleFields(r).includes(field.name))
@@ -160,7 +204,8 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   }
   if (many) {
     const via = await addLinks(tx, cat, table, field.name, target)
-    await tx.query(`insert into ${cat.ref(via)} select distinct (m.t).${quote(table.primaryKey!)}, n.id::${cat.field(target, target.primaryKey!).pgType} from (${mine}) m join (${theirs}) n using (k) where n.n = 1`, [JSON.stringify(same)])
+    await tx.query(`insert into ${cat.ref(via)} select distinct (m.t).${quote(table.primaryKey!)}, n.id::${cat.field(target, target.primaryKey!).pgType} from (${mine}) m join (${theirs}) n using (k) where n.n = 1 and (m.t).${quote(table.primaryKey!)}::text <> all ($2::text[])`, [JSON.stringify(same), exact.map((c) => c.id)])
+    if (exact.length) await tx.query(`insert into ${cat.ref(via)} select c.id::${cat.field(table, table.primaryKey!).pgType}, l::${cat.field(target, target.primaryKey!).pgType} from jsonb_to_recordset($1::jsonb) c(id text, links text[]) cross join unnest(c.links) l on conflict do nothing`, [JSON.stringify(exact)])
     await tx.query(`alter table ${ref} drop column ${quote(field.name)}`)
     if (field.note) await setNote(tx, cat, via, null, field.note)
     await cat.meta.keepLinkFilters(table.name, field.name, 'links')
@@ -174,6 +219,7 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   const { pgType } = cat.field(target, target.primaryKey!)
   await tx.query(`alter table ${ref} add column ${quote(temporary)} ${pgType}`)
   await tx.query(`update ${ref} r set ${quote(temporary)} = n.id::${pgType} from (${theirs}) n where n.n = 1 and ${keyOf(field.name).replace(quote(field.name), `r.${quote(field.name)}`)} = n.k`, [JSON.stringify(same)])
+  if (exact.length) await tx.query(`update ${ref} r set ${quote(temporary)} = c.links[1]::${pgType} from jsonb_to_recordset($1::jsonb) c(id text, links text[]) where r.${quote(table.primaryKey!)}::text = c.id`, [JSON.stringify(exact)])
   const { rows: [blank] } = await tx.query<{ any: boolean }>(`select exists (select from ${ref} where ${quote(temporary)} is null) as any`)
   const required = field.required && !blank!.any
   await tx.query(`alter table ${ref} drop column ${quote(field.name)}`)
@@ -189,8 +235,11 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
 }
 
+/** 太多筆時不能整次復原。 */
+export const MAX_LINKS_BACK = 20_000, MAX_LINKS_IN_ROW = 2_000
+
 /** 反悔時改回自己打字：每一筆換成對方的名稱，帶出來的欄位變成一般欄位。對方那張表不動。 */
-export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Table, field: Field) {
+export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Table, field: Field): Promise<LinkBack | undefined> {
   if (!field.linkTable || field.primaryKey || field.lookup || (field.kind !== 'link' && !field.via)) throw new UserError(`「${field.name}」不是從另一張表挑選的欄位。`)
   if (!table.can.alter || !table.primaryKey) throw new UserError('只有建立這張表的人可以調整欄位。', 403)
   const target = cat.table(field.linkTable)
@@ -225,6 +274,11 @@ export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Ta
     ...brought.map((f) => ({ name: f.name, type: f.kind === 'text' || f.kind === 'longtext' ? 'text' : f.pgType, value: valueExpr(cat, table, f) }))]
   await tx.query(`alter table ${ref} ${added.map((c) => `add column ${quote(c.name)} ${c.type}`).join(', ')}`)
   await tx.query(`update ${ref} r set ${added.map((c) => `${quote(c.name)} = (${c.value})::${c.type}`).join(', ')}`)
+  // 先記下原本挑了哪些，同名的才接得回原本那一筆。
+  const pk = `r.${quote(table.primaryKey!)}`
+  const { rows: cells } = await tx.query<LinkBack['cells'][number]>(field.via
+    ? `select ${pk}::text as id, r.${quote(temporary)} as now, array_agg(v.${quote(field.via.to)}::text) as links from ${ref} r join ${cat.ref(field.via.table)} v on v.${quote(field.via.from)} = ${pk} group by ${pk}, r.${quote(temporary)} limit ${MAX_LINKS_BACK + 1}`
+    : `select ${pk}::text as id, r.${quote(temporary)} as now, array[r.${quote(field.name)}::text] as links from ${ref} r where r.${quote(field.name)} is not null limit ${MAX_LINKS_BACK + 1}`)
   await tx.query(field.via ? `drop table ${cat.ref(field.via.table)}` : `alter table ${ref} drop column ${quote(field.name)}`)
   await tx.query(`alter table ${ref} rename column ${quote(temporary)} to ${quote(field.name)}`)
   if (field.required) await tx.query(`alter table ${ref} alter column ${quote(field.name)} set not null`)
@@ -233,4 +287,57 @@ export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Ta
   await cat.meta.keepLinkFilters(table.name, field.name, 'text')
   for (const f of brought) await cat.meta.saveField(table.name, f.name, f.kind, f.fixedOptions || f.kind === 'person' ? [] : f.options)
   if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
+  return cells.length > MAX_LINKS_BACK || cells.some((c) => c.links.length > MAX_LINKS_IN_ROW) ? undefined
+    : { field: field.name, was: field.name, to: target.name, many: !!field.via, lookups: brought.map((f) => ({ name: f.name, field: f.lookup!.field })), cells }
+}
+
+/** 整次復原「改回自己打字」：每一筆接回原本挑的那幾筆，帶出來的欄位也回來。之後打了對不到的，或改過帶出來的內容時不給復原，免得弄丟。 */
+export async function reconnectField(tx: pg.PoolClient, cat: Catalog, table: Table, back: LinkBack) {
+  const other = `請改用欄位選單裡的「改成從另一張表挑選」。`
+  const field = table.fields.find((f) => f.name === back.field)
+  const target = cat.tables.find((t) => t.name === back.to)
+  const brought = back.lookups.map((l) => table.fields.find((f) => f.name === l.name))
+  if (!field || !target?.primaryKey || !target.labelField || !canConnect(field) || isBorrowed(field)
+    || brought.some((f) => !f || f.primaryKey || f.readonly || isBorrowed(f) || f.linkTable) || back.lookups.some((l) => !target.fields.some((f) => f.name === l.field && canLookUp(f)))) {
+    throw new UserError(`之後又調整過欄位，不能復原。${other}`, 409)
+  }
+  for (const f of brought) {
+    const rule = table.rules.find((r) => ruleFields(r).includes(f!.name))
+    if (rule) throw new UserError(`「${f!.name}」有一條規則：${ruleText(rule)}，所以不能復原。`, 409)
+    checkUnused(table, f!.name)
+    checkNoCells(cat, table, f!)
+    const used = [...lookupsOf(cat, table, f!).map((l) => l.table.name), ...rollupsOf(cat, table, f!).map((r) => r.table)]
+    if (used.length) throw new UserError(`「${used[0]}」正在顯示或統計這張表的「${f!.name}」，請先移除那個欄位。`, 409)
+  }
+  const ref = cat.ref(table), pk = quote(table.primaryKey!)
+  await tx.query(`lock table ${ref} in access exclusive mode`)
+  await tx.query(`lock table ${cat.ref(target)} in share row exclusive mode`)
+  // 後來改過名稱的，照新的名稱對；沒改的，接回原本那一筆。
+  const { rows: exact } = await tx.query<{ id: string; links: string[] }>(
+    `select c.id, c.links from jsonb_to_recordset($1::jsonb) c(id text, now text, links text[]) join ${ref} r on r.${pk}::text = c.id and r.${quote(field.name)}::text is not distinct from c.now
+      where cardinality(c.links) > 0 and not exists (select from unnest(c.links) l where not exists (select from ${cat.ref(target)} n where n.${quote(target.primaryKey)}::text = l))`, [JSON.stringify(back.cells)])
+  const { rows: [r] } = await tx.query<{ lost: string }>(
+    `select count(*) as lost from (${mentions(ref, field, back.many)}) m left join (${named(cat, target, target.labelField)}) n using (k) where n.n is distinct from 1 and (m.t).${pk}::text <> all ($2::text[])`,
+    ['[]', exact.map((c) => c.id)])
+  if (Number(r!.lost)) throw new UserError(`「${field.name}」有 ${r!.lost} 筆在「${target.name}」裡對不到，復原會變成空白。${other}`, 409)
+
+  // 帶出來的欄位先換個名稱留著，確定內容都一樣才拿掉。
+  const kept = back.lookups.map((l, i) => { let name = `tabloom_was_${i}`; while (table.fields.some((f) => f.name === name)) name += '_'; return { ...l, was: name } })
+  await connectField(tx, cat, table, field, target.name, false, Number.MAX_SAFE_INTEGER, [], back.many, exact)
+  for (const l of kept) {
+    await tx.query(`alter table ${ref} rename column ${quote(l.name)} to ${quote(l.was)}`)
+    await cat.meta.saveComputed(table.name, l.name, { kind: 'lookup', options: { link: field.name, field: l.field } })
+  }
+  if (!kept.length && back.was === field.name) return
+  const now = await Catalog.load(tx, cat.schema, cat.meta)
+  for (const l of kept) {
+    const { rows: [d] } = await tx.query<{ n: string }>(`select count(*) as n from ${ref} r where nullif(r.${quote(l.was)}::text, '') is distinct from nullif((${valueExpr(now, now.table(table.name), now.field(now.table(table.name), l.name))})::text, '')`)
+    if (Number(d!.n)) throw new UserError(`「${l.name}」有 ${d!.n} 筆和「${target.name}」裡的不一樣，復原會弄丟這些內容。${other}`, 409)
+    const f = table.fields.find((x) => x.name === l.name)!
+    if (f.note) await setNote(tx, now, table.name, now.field(now.table(table.name), l.name), f.note)
+    await tx.query(`alter table ${ref} drop column ${quote(l.was)}`)
+  }
+  if (back.was === field.name) return
+  const last = await Catalog.load(tx, cat.schema, cat.meta), mine = last.table(table.name)
+  await renameField(tx, last, mine, last.field(mine, field.name), checkName(back.was, '欄位'))
 }
