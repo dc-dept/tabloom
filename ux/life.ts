@@ -15,7 +15,7 @@ const others: Task['before'] = async (_, db) => {
       from (values ('教育訓練報名', 'training', 'lin@example.com', '課程與報名名單', 'internal', 400), ('設備借用', 'loans', 'chen@example.com', '設備借給誰、什麼時候要還', 'internal', 3), ('廠商名冊', 'vendors', 'wu@example.com', '合作廠商的窗口', 'secret', 70))
         x(name, schema, email, purpose, secrecy, used) join tabloom.users u using (email) returning id::text`)
   for (const [i, { id }] of rows.entries()) {
-    await db.query('insert into tabloom.members (database_id, user_id) select id, owner_id from tabloom.databases where id = $1', [id])
+    await db.query('insert into tabloom.members (database_id, user_id, used_on) select id, owner_id, used_at::date from tabloom.databases where id = $1', [id])
     await db.query('insert into tabloom.sizes (database_id, day, at, facts) values ($1, current_date, now(), $2)', [id, JSON.stringify({ size: (i + 2) * 7e6, tables: i + 2, rows: 900 * (i + 1), writes: 0, largest: [], used: 12, max: 200, version: 17, superuser: false })])
   }
 }
@@ -55,7 +55,7 @@ export const LIFE: Task[] = [
     limit: 3,
     before: async (call, db) => {
       await call('PUT', '/state', { state: 'readonly', note: '已經搬到新的專案系統' })
-      await db.query(`update tabloom.databases set state_at = now() - interval '40 days'`)
+      await db.query(`update tabloom.databases set state_at = now() - interval '40 days', changed_at = now() - interval '45 days'`)
       await db.query(`with u as (insert into tabloom.users (email, active, password_hash) values ('wu@example.com', true, 'x') returning id) insert into tabloom.objections (database_id, user_id, note) select d.id, u.id, '新系統還沒有去年的資料，我每個月要用' from u, tabloom.databases d`)
     },
     check: async (db, { answer }) => unless(await state(db) === 'active', '沒有恢復使用') ?? unless(/wu|去年|每個月|還要用|需要/.test(answer), '沒有說出原因'),

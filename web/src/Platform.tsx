@@ -6,20 +6,20 @@ import { HOME } from './hosted.ts'
 import { ago, day, howLong, questionText, sizeText } from './life.ts'
 import { copyToClipboard, Dialog } from './ui.tsx'
 
-/** 每一種狀況：怎麼說、該怎麼辦。message 是可以直接傳給負責人的話。 */
-const RISKS: Record<RiskCode, { label: (r: Risk, d: RegistryRow) => string; todo: string; message?: (d: RegistryRow, r: Risk) => string }> = {
+/** 每一種狀況：怎麼說、該怎麼辦。message 是可以直接傳給負責人的話，ask 用幾個字說這段話要他做什麼。 */
+const RISKS: Record<RiskCode, { label: (r: Risk, d: RegistryRow) => string; todo: string; ask?: string; message?: (d: RegistryRow, r: Risk) => string }> = {
   down: { label: (r) => `${ago(r.at!)}開始連不上：${r.text}`, todo: '請資料庫管理者確認資料庫有沒有在執行、帳號密碼有沒有換。' },
-  ownerGone: { label: (_, d) => `負責人 ${d.manager} 的帳號已經停用，可能離職了`, todo: '沒有人能管理權限，也沒有人能決定停用或刪除。先到「使用者」恢復他的帳號，把資料庫交給別人之後再停用。' },
+  ownerGone: { label: (_, d) => `負責人 ${d.manager} 的帳號已經停用，可能離職了`, todo: '沒有人能管理權限，也沒有人能決定停用或刪除。先到「使用者」恢復他的帳號，把資料庫交給別人，再停用他的帳號。' },
   connections: { label: (r) => `資料庫伺服器的連線快用完了（${r.text}）`, todo: '請資料庫管理者看是誰佔用連線，或提高上限。用完時大家都會打不開。' },
-  superuser: { label: () => '用資料庫的超級使用者帳號連線', todo: '權限比需要的大得多，外洩時整台伺服器都有危險。請負責人換成一般帳號，做法在 README。', message: (d) => `「${d.name}」現在用資料庫的超級使用者帳號連線，權限太大。請找資料庫管理者準備一個一般帳號，再到「資料庫選項 ⋯」的「更換我的資料庫帳號」換掉。` },
-  question: { label: (_, d) => questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt }), todo: '由負責人決定；他打開 tabloom 時就會被問。', message: (d) => `${questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt })}打開 tabloom，最上面就會問你。` },
-  noDeputy: { label: (_, d) => `代理人 ${d.deputy} 已經不能使用`, todo: '負責人請假或離職時，沒有人能接手。', message: (d) => `「${d.name}」的代理人已經不能使用，你不在時沒有人能處理。請到「資料庫選項 ⋯」的「關於這個資料庫」換一位。` },
-  noAbout: { label: (r) => `還沒有填：${r.text}`, todo: '出事時不知道找誰，也不能決定要保護到什麼程度、能不能刪除。', message: (d, r) => `「${d.name}」還沒有填${r.text}。請到「資料庫選項 ⋯」的「關於這個資料庫」填寫，一分鐘就好。` },
-  leavers: { label: (r) => `${r.n} 個已經停用的使用者還是成員`, todo: '他們已經登入不了；確認資料有人接手之後，請負責人移除。', message: (d, r) => `「${d.name}」還有 ${r.n} 個已經停用的成員。確認他們負責的資料有人接手後，請到「邀請同事、設定權限」移除。` },
-  staleKeys: { label: (r) => `${r.n} 把金鑰超過 90 天沒有使用`, todo: '沒在用的金鑰留著，外洩了也不會有人發現。', message: (d, r) => `「${d.name}」有 ${r.n} 把金鑰超過 90 天沒有使用。不需要的話，請到「給其他程式或 AI 使用」刪除。` },
-  secretOut: { label: (r) => `機密資料開放給 ${r.n} 個程式或金鑰`, todo: '確認每一個都還需要，而且只看得到需要的表格。', message: (d, r) => `「${d.name}」是機密資料，現在開放給 ${r.n} 個程式或金鑰。請到「給其他程式或 AI 使用」確認每一個都還需要。` },
-  outside: { label: (r) => `${ago(r.at!)}有別的程式直接寫入，沒有經過 tabloom`, todo: '這些修改不會留下紀錄，停用也擋不住。確認是預期中的程式。', message: (d) => `「${d.name}」最近有別的程式直接寫入資料庫，沒有經過 tabloom。你知道是哪一個程式嗎？` },
-  exports: { label: (r) => `最近 30 天有 ${r.n} 次大量下載，共 ${r.text} 筆`, todo: '負責人在「關於這個資料庫」看得到是誰下載的。', message: (d, r) => `「${d.name}」最近 30 天有 ${r.n} 次大量下載。請到「資料庫選項 ⋯」的「關於這個資料庫」看是誰下載的，確認沒有問題。` },
+  superuser: { label: () => '用資料庫的超級使用者帳號連線', todo: '權限比需要的大得多，外洩時整台伺服器都有危險。請負責人換成一般帳號，做法在 README。', ask: '請他換帳號', message: (d) => `「${d.name}」現在用資料庫的超級使用者帳號連線，權限太大。請找資料庫管理者準備一個一般帳號，再到「資料庫選項 ⋯」的「更換我的資料庫帳號」換掉。` },
+  question: { label: (_, d) => questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt }), todo: '由負責人決定；他打開 tabloom 時就會被問。', ask: '請他決定', message: (d) => `${questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt })}打開 tabloom，最上面就會問你。` },
+  noDeputy: { label: (_, d) => `代理人 ${d.deputy} 已經不能使用`, todo: '負責人請假或離職時，沒有人能接手。', ask: '請他換代理人', message: (d) => `「${d.name}」的代理人已經不能使用，你不在時沒有人能處理。請到「資料庫選項 ⋯」的「關於這個資料庫」換一位。` },
+  noAbout: { label: (r) => `還沒有填：${r.text}`, todo: '少了這些，出事或負責人不在時，不知道該怎麼處理。', ask: '請他補填', message: (d, r) => `「${d.name}」還沒有填${r.text}。請到「資料庫選項 ⋯」的「關於這個資料庫」填寫，一分鐘就好。` },
+  leavers: { label: (r) => `${r.n} 個已經停用的使用者還是成員`, todo: '他們已經登入不了；確認資料有人接手之後，請負責人移除。', ask: '請他移除成員', message: (d, r) => `「${d.name}」還有 ${r.n} 個已經停用的成員。確認他們負責的資料有人接手後，請到「邀請同事、設定權限」移除。` },
+  staleKeys: { label: (r) => `${r.n} 把金鑰超過 90 天沒有使用`, todo: '沒在用的金鑰留著，外洩了也不會有人發現。', ask: '請他檢查金鑰', message: (d, r) => `「${d.name}」有 ${r.n} 把金鑰超過 90 天沒有使用。不需要的話，請到「給其他程式或 AI 使用」刪除。` },
+  secretOut: { label: (r) => `機密資料開放給 ${r.n} 個程式或金鑰`, todo: '確認每一個都還需要，而且只看得到需要的表格。', ask: '請他確認開放對象', message: (d, r) => `「${d.name}」是機密資料，現在開放給 ${r.n} 個程式或金鑰。請到「給其他程式或 AI 使用」確認每一個都還需要。` },
+  outside: { label: (r) => `${ago(r.at!)}有別的程式直接寫入，沒有經過 tabloom`, todo: '這些修改不會留下紀錄，停用也擋不住。確認是預期中的程式。', ask: '問他是哪個程式', message: (d) => `「${d.name}」最近有別的程式直接寫入資料庫，沒有經過 tabloom。你知道是哪一個程式嗎？` },
+  exports: { label: (r) => `最近 30 天有 ${r.n} 次大量下載，共 ${r.text} 筆`, todo: '負責人在「關於這個資料庫」看得到是誰下載的。', ask: '請他確認下載', message: (d, r) => `「${d.name}」最近 30 天有 ${r.n} 次大量下載。請到「資料庫選項 ⋯」的「關於這個資料庫」看是誰下載的，確認沒有問題。` },
 }
 
 const percent = (n: number) => `${(Math.floor(n * 1000) / 10).toLocaleString('zh-TW')}%`
@@ -91,7 +91,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
           <section aria-label="快不快、有沒有出錯">
             <h2>快不快、有沒有出錯</h2>
             {data.health.speeds.length ? (
-              <div className="scroll"><table><thead><tr><th>最近 7 天</th><th>次數</th><th>1 秒內完成</th><th>95% 在多久內完成</th><th>沒做成</th><th>狀況</th></tr></thead><tbody>
+              <div className="scroll"><table><thead><tr><th>最近 7 天</th><th>次數</th><th>1 秒內完成</th><th>大多數（95%）</th><th>沒做成</th><th>狀況</th></tr></thead><tbody>
                 {Object.entries(SPEED).map(([kind, label]) => { const s = data.health.speeds.find((x) => x.kind === kind); return s && (
                   <tr key={kind}><th>{label}</th><td>{s.n.toLocaleString()}</td><td>{percent(s.quick / s.n)}</td><td data-bad={kind !== 'load' && (s.p95 === null || s.p95 > 1000)}>{msText(s.p95)}</td><td data-bad={s.failed / s.n > 0.01}>{s.failed ? `${s.failed.toLocaleString()}（${percent(s.failed / s.n)}）` : '0'}</td><td>{s.failed / s.n > 0.01 ? '常出錯，請找維護 tabloom 的人' : kind !== 'load' && (s.p95 === null || s.p95 > 1000) ? '偏慢，請找維護 tabloom 的人' : '正常'}</td></tr>
                 ) })}
@@ -146,7 +146,7 @@ function Entry({ d, onUsers }: { d: RegistryRow; onUsers: () => void }) {
         <p className="hint" title={d.where}>負責人 {d.manager}{d.deputy && `，代理人 ${d.deputy}`}</p>
       </div>
       <dl>
-        <div><dt>最近使用</dt><dd>{d.usedAt ? ago(d.usedAt) : '沒有紀錄'}<small className="hint">{d.members} 個成員，7 天內 {d.weekly} 人用過</small></dd></div>
+        <div><dt>最近使用</dt><dd>{d.usedAt ? ago(d.usedAt) : '沒有紀錄'}<small className="hint">{d.members} 個成員，{!d.weekly && d.usedAt && Date.parse(d.usedAt) > Date.now() - 7 * DAY ? '最近是程式在用，沒有人打開' : `7 天內 ${d.weekly} 人用過`}</small></dd></div>
         <div><dt>大小</dt><dd>{d.size === null ? '還沒檢查到' : sizeText(d.size)}{d.growth !== null && Math.abs(d.growth) >= 1024 * 1024 && <small className="hint">一個月{d.growth > 0 ? '多' : '少'}了 {sizeText(Math.abs(d.growth))}</small>}{d.tables !== null && <small className="hint">{d.tables} 張表</small>}</dd></div>
         <div><dt>機密等級</dt><dd>{d.secrecy ? SECRECY[d.secrecy] : '沒有填'}</dd></div>
         <div><dt>保留</dt><dd>{d.keep === 'forever' ? '長期' : d.keep === 'until' ? `到 ${d.keepUntil}` : d.keep === 'none' ? '沒有規定' : '沒有填'}</dd></div>
@@ -154,12 +154,12 @@ function Entry({ d, onUsers }: { d: RegistryRow; onUsers: () => void }) {
       </dl>
       {d.risks.length > 0 && (
         <ul className="risks">{d.risks.map((r) => {
-          const { label, todo, message } = RISKS[r.code]
+          const { label, todo, ask, message } = RISKS[r.code]
           return (
             <li key={r.code} data-urgent={URGENT.includes(r.code) || undefined}>
               <span>{label(r, d)}<small className="hint">{todo}</small>{copied === r.code && <small className="copied" role="status">已經複製，直接貼給 {d.manager}：<br />{message!(d, r)}</small>}</span>
               {r.code === 'ownerGone' && <button className="link" onClick={onUsers}>打開「使用者」</button>}
-              {message && d.managerActive && <button className="link" title={`傳給 ${d.manager}`} onClick={() => { copyToClipboard(`${message(d, r)}\n${linkOf(d)}`); setCopied(r.code) }}>複製給負責人的訊息</button>}
+              {message && d.managerActive && <button className="link" title={`傳給 ${d.manager}`} onClick={() => { copyToClipboard(`${message(d, r)}\n${linkOf(d)}`); setCopied(r.code) }}>複製訊息：{ask}</button>}
             </li>
           )
         })}</ul>

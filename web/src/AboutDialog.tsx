@@ -117,7 +117,7 @@ function InfoForm({ about, onDone }: { about: About; onDone: (message: string) =
           </select></label>
         {d.keep === 'until' && <label>保存到<input type="date" required max="9999-12-31" value={d.keepUntil ?? ''} onChange={(e) => setD({ ...d, keepUntil: e.target.value || null })} /></label>}
       </div>
-      <p className="hint">{about.owner!.people.length ? '你不在時，代理人可以替你確認還要不要留著。' : '先邀請同事，才能選代理人。'}要保留多久，先問公司有沒有規定；到期只會提醒你，不會自動刪除。</p>
+      <p className="hint">{about.owner!.people.length ? '你不在時，代理人可以替你確認還要不要留著。' : '先邀請同事，才能選代理人。'}不急著填，知道了再補。要保留多久，先問公司有沒有規定；到期只會提醒你，不會自動刪除。</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions"><button className="primary" disabled={busy || same}>儲存</button></div>
     </form>
@@ -135,7 +135,7 @@ function Life({ about, onStep }: { about: About; onStep: (to: DbState | 'delete'
         {(['active', 'readonly', 'archived'] as const).map((s) => <li key={s} aria-current={s === state ? 'step' : undefined}>{{ active: '使用中', readonly: '停用', archived: '封存' }[s]}</li>)}<li>刪除</li>
       </ol>
       {state === 'active' && <>
-        <p>先停用：大家還看得到，但不能改。{policy.readonly} 天內沒有人說還要用，再封存；資料一直都在，隨時可以恢復。</p>
+        <p>先停用：大家還看得到，但不能改。{policy.readonly} 天內沒有人說還要用，再封存：打不開，但資料還在，可以取回。每一步都由你決定，不會自動往下走，也不會自動刪除。</p>
         <p><button onClick={() => onStep('readonly')}>停用…</button></p>
       </>}
       {state === 'readonly' && <>
@@ -143,7 +143,8 @@ function Life({ about, onStep }: { about: About; onStep: (to: DbState | 'delete'
           ? <><p>有 {owner!.objections.length} 個人說還要用：</p><ul className="log">{owner!.objections.map((o) => <li key={o.email}><span>{o.email}：{o.note}</span><small className="hint">{ago(o.at)}</small></li>)}</ul></>
           : <p>到現在還沒有人說要用。</p>}
         {wait && <p className="hint">最快 {day(next)}可以封存，讓還需要的人來得及說。</p>}
-        <p className="buttons"><button onClick={() => onStep('active')}>恢復使用</button><button disabled={wait} onClick={() => onStep('archived')}>封存…</button></p>
+        <p className="hint">封存以後打不開，但資料還在，可以取回。每一步都由你決定，不會自動封存或刪除。</p>
+        <p className="buttons"><button className={owner!.objections.length ? 'primary' : undefined} onClick={() => onStep('active')}>恢復使用</button><button disabled={wait} onClick={() => onStep('archived')}>封存…</button></p>
       </>}
       {state === 'archived' && <>
         <p>現在誰都打不開，資料還在資料庫裡，沒有刪除。</p>
@@ -159,7 +160,7 @@ const MOVES: Record<DbState, { title: string; action: string; text: (a: About) =
     title: '停用', action: '停用',
     text: (a) => (a.state === 'archived'
       ? ['大家又可以打開來看、下載，但不能修改。', '直接連線的程式也恢復，但只能讀。']
-      : ['每個人都還可以看、可以下載，但不能新增、修改或刪除，你自己也一樣。', '直接連線的程式、AI 助理與開放填寫的表單，也都不能再寫入。', `成員打開時會看到已經停用，可以說「我還要用」。最快 ${a.policy.readonly} 天後，你再決定要不要封存。`, '隨時可以恢復使用。']),
+      : ['每個人都還可以看、可以下載，但不能新增、修改或刪除，你自己也一樣。', '直接連線的程式、AI 助理與開放填寫的表單，也都不能再寫入。', `成員打開時會看到已經停用，可以說「我還要用」。最快 ${a.policy.readonly} 天後，你再決定要不要封存。`, '隨時可以恢復使用；不會自動封存或刪除。']),
     done: '現在大家只能看、不能改。',
   },
   active: { title: '恢復使用', action: '恢復使用', text: () => ['每個人都回到原本的權限，可以改的人又可以改。', '如果有程式直接連到這個資料庫，也會恢復原本的權限。'], done: '已經恢復使用，大家下次打開就能改。' },
@@ -223,14 +224,24 @@ function DeleteDialog({ about, onBack, onDone }: { about: About; onBack: () => v
 /** 停用期間還要用的人在這裡說。 */
 function Objection({ about, onDone }: { about: About; onDone: (message: string) => Promise<void> }) {
   const [note, setNote] = useState(about.mine ?? '')
-  const { error, busy, run } = useAction(async (text: string) => { await account.object(about.id, text); if (!text) setNote(''); await onDone(text ? `已經記下來。${about.manager} 打開 tabloom 就會看到，封存之前也一定會先看到。他決定之後，你打開這裡就知道；擔心的話，可以先下載一份。` : '好，已經收回。') }, () => {})
+  const [editing, setEditing] = useState(!about.mine)
+  const { error, busy, run } = useAction(async (text: string) => { await account.object(about.id, text); if (!text) setNote(''); await onDone(text ? `已經記下來。${about.manager} 打開 tabloom 就會看到，封存之前也一定會先看到。他決定之後，你打開這裡就知道；擔心的話，可以先到表格上按「下載 Excel 檔」留一份。` : '好，已經收回。'); setEditing(!text) }, () => {})
+  if (!editing) {
+    return (
+      <section>
+        <p>你說還要用：「{about.mine}」</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <p className="buttons"><button disabled={busy} onClick={() => setEditing(true)}>修改</button><button disabled={busy} onClick={() => run('')}>不用了，收回</button></p>
+      </section>
+    )
+  }
   return (
     <form onSubmit={(e) => { e.preventDefault(); run(note) }}>
       <label>你還要用嗎？寫下要用來做什麼，負責人封存之前會看到
         <input autoFocus required value={note} maxLength={500} placeholder="例如：每個月報告還要查去年的數字" onChange={(e) => setNote(e.target.value)} /></label>
-      <p className="hint">這只會告訴負責人，不會直接恢復使用；由他決定。</p>
+      <p className="hint">你現在還是可以看和下載。按下去只會告訴負責人，要不要恢復由他決定。</p>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="actions">{about.mine && <button type="button" disabled={busy} onClick={() => run('')}>不用了，收回</button>}<button className="primary" disabled={busy || !note.trim() || note === about.mine}>{about.mine ? '更新' : '我還要用'}</button></div>
+      <div className="actions">{about.mine && <button type="button" onClick={() => { setNote(about.mine!); setEditing(false) }}>取消</button>}<button className="primary" disabled={busy || !note.trim() || note === about.mine}>{about.mine ? '更新' : '我還要用'}</button></div>
     </form>
   )
 }
