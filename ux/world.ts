@@ -39,6 +39,12 @@ export const sent: string[] = []
 export async function newWorld({ port = 0, oidc, demo = true, big = false }: { port?: number; demo?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc'> = {}) {
   if (big) await copyTemplate()
   const pool = createPool({ connectionString: URL_ })
+  // 上一個測試關掉畫面時，伺服器可能還在查最後一次；等它的連線都結束再清空，不然兩邊會互相卡住。
+  for (let i = 0; !big && i < 50; i++) {
+    const { rows: [r] } = await pool.query<{ n: number }>('select count(*)::int as n from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()')
+    if (!r!.n) break
+    await new Promise((done) => setTimeout(done, 100))
+  }
   if (!big) await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
   const url = `http://${HOST}:${port || 3000}`
   const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })

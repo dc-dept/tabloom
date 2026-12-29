@@ -5922,7 +5922,7 @@ test('手機上從頭做一份報告，往前移之後停在搬過去的那一�
   } finally { await page.context().close() }
 })
 
-test('建立報告時把第二張圖放前面，做好的報告就照這個順序', async () => {
+test('建立報告時把第二張圖放前面，做好的報告就照這個順序', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機做月報：從頭到放好')!.before!(world.call, world.pool)
   const page = await world.open(browser)
