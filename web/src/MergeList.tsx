@@ -41,7 +41,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
   const near = new Map(alike.map((a) => [a.at, a.name]))
   const off = new Set(changes.filter((c) => c.fields.some((f) => strange(c, f)) && !apart.has(c.at)))
   const rank = (c: (typeof changes)[number]) => (apart.has(c.at) ? 2 : off.has(c) ? 1 : 0)
-  const listed = changes.filter((c) => (only === null || c.fields.includes(only)) && has(c.at, rowTitle(table.labelField, c.row), ...c.fields.map((f) => display(field(f), c.row))))
+  const listed = changes.filter((c) => (only === null || c.fields.includes(only)) && has(c.at, rowTitle(table, c.row), ...c.fields.map((f) => display(field(f), c.row))))
     .toSorted((a, b) => rank(b) - rank(a))
   const added = fresh.filter((at) => has(at))
   const toggle = (at: number) => onSkip(skip.includes(at) ? skip.filter((x) => x !== at) : [...skip, at])
@@ -64,7 +64,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
         </p>}
         <ul>{shown(listed).map((c) => {
           const { at, row, fields } = c
-          const name = rowTitle(table.labelField, row)
+          const name = rowTitle(table, row)
           return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{match && match !== table.labelField && <span className="edit key">{cell(at, match)}</span>}{fields.map((f) => {
             const old = display(field(f), row)
             return <span key={f} className="edit">{f} {old ? <del>{old}</del> : <small>原本空白</small>} → <b data-odd={strange(c, f)}>{read(at, f)}</b>{strange(c, f) && <span className="odd"> 差很多</span>}</span>

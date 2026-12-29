@@ -229,7 +229,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding && !doing ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding && !doing ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t)) }}>{t.name}</button>
               </li>
             ))}
           </ul>
@@ -278,7 +278,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
           {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
-            onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, name)) }} />}
+            onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, current?.tables.find((t) => t.name === name) ?? name)) }} />}
           {current && askedOnce && <Ask onMyAi={() => setModal('myKeys')} key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}

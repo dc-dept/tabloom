@@ -1,17 +1,21 @@
-import type { Field, Rollup, Table } from '../../shared/types.ts'
+import type { Arrangement, Field, Rollup, Table } from '../../shared/types.ts'
 
 // 從欄位名稱猜用途，只用來先選好預設值與給建議，猜錯了使用者可以改。
 export const STARTS = /開始|起|借出|到職|進場|start|from/i
+/** 填了才算結束，不會事先知道的日期。 */
+export const RETURN = /歸還|還回|退房|退還|離場|實際/
 export const ENDS = /結束|完成|完工|歸還|截止|到期|預計|迄|離場|end|due|until/i
 export const PICTURES = /圖片|圖檔|^圖$|照片|相片|封面|image|photo|picture/i
 /** 同一個人、同一間會議室的事，時間才會撞在一起。 */
 export const WHO = /負責|承辦|擔當|執行|人員|窗口|同事|師傅|廠商|借用人|會議室|場地|設備|車/
 /** 每一筆自己的總額；單價、數量加起來多半不是要問的。 */
-export const isTotal = (f: Field) => /金額|費|總|小計|合計|支出|收入|營收|花|時數|工時/.test(f.name) && !/單價|數量/.test(f.name)
-/** 加起來有意思的數字；評分、年份加起來沒有意思。 */
+export const isTotal = (f: Field) => /金額|費|人數|總|小計|合計|支出|收入|營收|花|時數|工時/.test(f.name) && !/單價|數量|容納|上限|目標|費率/.test(f.name)
 /** 狀態裡代表「不用再管」的那一種。 */
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
-export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪/.test(f.name))
+/** 加起來有意思的數字；評分、年份加起來沒有意思。 */
+export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪|(?<!容納|可坐|最[多高少低])人數/.test(f.name) && !/人數上限|費率/.test(f.name))
+/** 另外帶幾個人，不含本人；問的多半是一共幾個人。 */
+export const companions = (fields: Field[]) => (fields.some((f) => f.kind === 'number' && /總人數|總共|合計/.test(f.name)) ? undefined : fields.find((f) => f.kind === 'number' && !f.formula && !f.rollup && /攜眷|攜伴|眷屬|家人|家屬|同行|隨行/.test(f.name)))
 /** 還沒發生、拿來和實際比的數字，例如「預算」。 */
 export const PLANNED = /預算|預估|預計|目標|計[畫劃]|原[定訂本]|去年|上期/
 const AHEAD = /截止|到期|期限|預計|歸還|下次|下一次|下回|有效|續約/, BEHIND = /購|買|建立|到職|生日|上次|開始|借出|進場|收文|登記|完成|結束|實際|已|製造|出廠|啟用/
@@ -38,20 +42,23 @@ export function usualRollup(target: Pick<Table, 'fields'>, from: Table, link: st
   return { name: rollupName(target, from, rollup), rollup }
 }
 /** 每一筆自己的金額，加起來才有意思。 */
-export const moneyIn = (from: Table) => from.fields.find((f) => f.kind === 'number' && !f.rollup && isTotal(f))
+/** 已經有「總人數」「總金額」就用它，不用攜眷人數那種其中一部分。 */
+const wholeFirst = (all: Field[]) => all.find((f) => /^總|合計|總計|總額/.test(f.name)) ?? all[0]
+export const totalIn = (fields: Field[]) => wholeFirst(fields.filter(isTotal))
+export const moneyIn = (from: Table) => totalIn(from.fields.filter((f) => f.kind === 'number' && !f.rollup))
 
 /** 統計欄位的名稱，看名稱就知道算的是什麼。 */
-export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, total, during }: Rollup): string {
+export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, total, during, only }: Rollup): string {
   const date = from.fields.find((f) => f.name === total?.field)?.kind !== 'number'
-  if (total?.op === 'sum' && !during && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
-  const when = during?.value ?? ''
+  if (total?.op === 'sum' && !during && !only && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
+  const when = `${during?.value ?? ''}${!only ? '' : only.value === 'true' ? only.field : only.value === 'false' ? `沒有${only.field}` : only.value}`
   return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}${total.op === 'sum' && !/(合計|總計|總額|小計)$/.test(total.field) ? '合計' : ''}`
 }
 
 /** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */
 export const stockOf = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => {
   for (const t of tables) {
-    const left = t.fields.find((x) => x.rollup?.table === table.name && !x.rollup.during && x.rollup.total?.op === 'sum' && x.rollup.total.field === f.name)
+    const left = t.fields.find((x) => x.rollup?.table === table.name && !x.rollup.during && !x.rollup.only && x.rollup.total?.op === 'sum' && x.rollup.total.field === f.name)
     if (left && t.fields.some((x) => FLOOR.test(x.name))) return { table: t, left, link: left.rollup!.link, unit: t.fields.find((x) => /單位$/.test(x.name)) }
   }
   return null
@@ -62,3 +69,17 @@ export const isInOut = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) =
 
 /** 「上次點檢」這類欄位記的是哪件事；看不出來就是空的。 */
 export const routineOf = (name: string) => /^(?:上次|上一次|前次)(?!的?日期|的?時間)(.+?)(?:的?日期|的?時間|日)?$/.exec(name)?.[1] ?? ''
+/** 只看每組的數字時，只留有合計的欄位；有一組展開了就全部列出來，合計的排前面。第一欄放組名，不動。 */
+export function byTotal([first, ...rest]: Field[], totals: Arrangement['totals'] = {}, open: boolean) {
+  const summed = rest.filter((f) => totals[f.name])
+  return first ? [first, ...summed, ...(open || !summed.length ? rest.filter((f) => !totals[f.name]) : [])] : []
+}
+
+/** 還沒量、還沒數的是空白，不是 0；拿去相減會變成少很多。 */
+export const MEASURED = /實[盤際到收領]|盤點|清點|抄表|讀數|驗收/
+/** 實際數的和帳上的：最想知道差多少。 */
+export function gapOf(fields: Field[]) {
+  const real = fields.find((f) => f.kind === 'number' && !f.formula && MEASURED.test(f.name))
+  const booked = real && fields.find((f) => f !== real && f.kind === 'number' && !f.formula && /帳[上面]?|系統|應[有到收]|庫存|預[計定]|原本/.test(f.name))
+  return real && booked ? { real: real.name, booked: booked.name, formula: { first: real.name, steps: [{ op: '-' as const, field: booked.name }], needAll: true } } : undefined
+}

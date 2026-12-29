@@ -1,4 +1,5 @@
-import type { FieldKind } from '../../shared/types.ts'
+import { type Field, type FieldKind, type Row } from '../../shared/types.ts'
+import { display, toLocalInput } from './format.ts'
 import { writeXlsx } from '../../shared/writeXlsx.ts'
 
 /** 檔名不能有的字先拿掉，再讓瀏覽器下載。 */
@@ -13,3 +14,13 @@ export function saveFile(blob: Blob, name: string) {
 
 /** 存成 Excel 檔；第一列是標題，kinds 決定每一欄存成文字、數字還是日期。 */
 export const saveSheet = (name: string, kinds: FieldKind[], [head, ...rows]: string[][]) => saveFile(writeXlsx(head!, kinds, rows), `${name}.xlsx`)
+
+/** 把幾筆資料存成 Excel 檔。 */
+export function saveRows(name: string, fields: Field[], rows: Row[]) {
+  const raw = (f: Field, r: Row) => {
+    const v = r.values[f.name]
+    if (f.kind === 'checkbox') return v ? 'TRUE' : 'FALSE'
+    return f.kind === 'number' || f.kind === 'date' ? String(v ?? '') : f.kind === 'datetime' ? v ? toLocalInput(String(v)).replace('T', ' ') : '' : display(f, r)
+  }
+  return saveSheet(name, fields.map((f) => f.kind), [fields.map((f) => f.name), ...rows.map((r) => fields.map((f) => raw(f, r)))])
+}
