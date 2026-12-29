@@ -1315,7 +1315,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'recent' && <RecentDialog db={db} table={table} onClose={() => setModal(null)} onMyAi={onMyAi} onRevertImport={(r) => {
         history.record(r.undo)
         say([r.removed && `已刪除匯入的 ${r.removed.toLocaleString()} 筆`, r.reverted && `${r.removed ? '' : '已'}把 ${r.reverted.toLocaleString()} 筆改回原本的內容`].filter(Boolean).join('，')
-          + (r.changed ? `。有 ${r.changed.toLocaleString()} 筆後來又改過，留著沒動` : '') + (r.linked ? `。有 ${r.linked.toLocaleString()} 筆還有別的資料連到，留著沒動` : ''), !!r.undo)
+          + (r.first ? `。${r.first.name ? `「${r.first.name}」的` : ''}「${r.first.field}」${r.cells > 1 ? `等 ${r.cells.toLocaleString()} 格` : ''}後來又改過，留著沒動` : '') + (r.changed ? `。匯入的有 ${r.changed.toLocaleString()} 筆後來又改過，留著沒刪` : '') + (r.linked ? `。有 ${r.linked.toLocaleString()} 筆還有別的資料連到，留著沒刪` : ''), !!r.undo)
         refresh()
       }} onRevert={async (update, remove) => { const { skipped } = await history.apply({ update, remove, revive: true }); say([update.length && `已把 ${update.length} 筆改回原本的內容`, remove.length && `${update.length ? '' : '已'}刪除新增的 ${remove.length} 筆`].filter(Boolean).join('，') + leftOut(skipped)); refresh() }} />}
       {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (restore) => { await history.apply({ restore }); setNotice(null); refresh() }} />}

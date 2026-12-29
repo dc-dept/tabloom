@@ -1295,8 +1295,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const linked = await rows.linkedFrom(target, cat, table, added)
     const remove = table.can.delete && table.restorable ? added.filter((x) => !linked.has(x)) : []
     const update = new Map<string, NonNullable<Change['update']>[number] & { expect: Record<string, CellValue> }>()
+    const left: typeof edits = []
     for (const e of edits) {
-      if (!e.latest || !table.can.update || cat.field(table, e.field).readonly) { changed.add(e.row); continue }
+      if (!e.latest || !table.can.update || cat.field(table, e.field).readonly) { left.push(e); continue }
       const u = update.get(e.row) ?? { id: e.row, values: {}, expect: {} }
       u.values[e.field] = e.before
       u.expect[e.field] = e.after
@@ -1309,7 +1310,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await schemaOps.reviveOptions(cat, table, [...update.values()].map((u) => u.values))
     const log: Entry[] = []
     const done = await applyChange(target, trash, history, cat, table, { update: [...update.values()], remove }, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries))
-    return { removed: remove.length, reverted: update.size, changed: changed.size, linked: linked.size, undo: remove.length > MAX_CHANGES ? null : done.undo, ...await follow(req, cat, table, log) }
+    return { removed: remove.length, reverted: update.size, changed: changed.size, linked: linked.size, cells: left.length, first: left[0] ? { name: left[0].name, field: left[0].field } : null, undo: remove.length > MAX_CHANGES ? null : done.undo, ...await follow(req, cat, table, log) }
   })
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {
