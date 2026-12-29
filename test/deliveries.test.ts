@@ -232,11 +232,42 @@ test('只有管理者能設定；同事不能靠改報告或裡面的圖，把�
   expect((await edit(id, { config: { ...config, tiles } })).status).toBe(403)
   const picture = seen.find((v: any) => v.id === chart).config
   expect((await edit(chart, { config: { ...picture, by: '名稱' } })).status).toBe(403)
+  // 名稱、說明與排序也會送出去。
+  expect((await edit(id, { name: '別的話' })).status).toBe(403)
+  expect((await edit(chart, { name: '別的話' })).status).toBe(403)
+  expect((await edit(id, { config: { ...seen.find((v: any) => v.id === id).config, note: '別的話' } })).status).toBe(403)
+  expect((await edit(chart, { config: { ...picture, sorts: [{ field: '業務', desc: true }] } })).status).toBe(403)
   // 不影響送出內容的照樣可以改；管理者可以改；只寄 email 時各看各的，不必擋。
   expect((await edit(chart, { config: { ...picture, chart: { ...picture.chart, shape: 'pie' } } })).status).toBe(200)
   expect((await edit(id, { config: { ...config, note: 'x' } }, owner)).status).toBe(200)
   await ok('PUT', at('deliveries', id), { ...plan, people: [ids.amy!] })
   expect((await edit(id, { config: { ...config, tiles } })).status).toBe(200)
+})
+
+test('管理者的帳號停用後不送到頻道；移出再加回來的人不會自己恢復收信', async () => {
+  const { id } = await report()
+  const channel = (await ok('POST', at('channels'), { name: '業務', url: HOOK })).id
+  await ok('PUT', at('deliveries', id), { ...plan, channel, people: [ids.amy!, ids.bob!] })
+  sent.length = 0
+  await pool.query(`update tabloom.deliveries set sent_on = '2029-12-24'`)
+  await pool.query('update tabloom.users set active = false where id = $1', [ids.owner])
+  try { await tick('2029-12-31T00:01:00Z') } finally { await pool.query('update tabloom.users set active = true where id = $1', [ids.owner]) }
+  expect(sent).toHaveLength(0)
+  expect(mail.mails).toHaveLength(2)
+  expect((await ok<DeliveryInfo>('GET', at('deliveries', id))).saved).toMatchObject({ sent: 2, error: expect.stringContaining('換人管理') })
+  await tick('2030-01-07T00:01:00Z')
+  expect(sent).toHaveLength(1)
+
+  const again = async () => {
+    await ok('DELETE', at('members', ids.bob!))
+    await ok('POST', at('members'), { email: 'bob@example.com', access: 'view' })
+  }
+  await again()
+  expect((await ok<DeliveryInfo>('GET', at('deliveries', id))).saved!.people).toEqual([ids.amy])
+  // 沒有剩下任何人，也沒有頻道，就不再排。
+  await ok('PUT', at('deliveries', id), { ...plan, people: [ids.bob!] })
+  await again()
+  expect((await ok<DeliveryInfo>('GET', at('deliveries', id))).saved).toBeNull()
 })
 
 test('沒有設定郵件伺服器時，其他照常，只是不能選 email', async () => {

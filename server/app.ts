@@ -1904,7 +1904,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個畫面已經被刪除。', 404)
     if (!view!.mine) checkArrange(table)
-    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine }
+    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine, called: view!.name }
   }
 
   type ViewParams = DatabaseParams & { id: string }
@@ -1914,16 +1914,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { params: viewParams, body: object({ name, config: viewConfig, mine: { type: 'boolean', const: false } }) } },
     async (req) => {
       const { name, config } = req.body
-      const { meta, cat, table, saved, mine } = await viewMeta(req)
+      const { meta, cat, table, saved, mine, called } = await viewMeta(req)
       if (mine && req.body.mine === false) { checkArrange(table); await meta.shareView(req.params.id) }
-      // 頻道裡會出現哪些資料由管理者決定，不能靠改條件把別的資料送出去。
+      // 頻道裡會出現什麼由管理者決定：不能靠改條件把別的資料送出去，也不能用名稱與說明以 tabloom 的名義送出別的話。
       const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
-      const reported = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.by, c.chart?.total, c.chart?.every, c.tiles])
-      if (config && !await databases.isOwner(req.params.db, req.me!.id) && await deliveries.toChannel(req.params.db, req.params.id) && reported(keepUnseen(table, saved, config, cat.tables)) !== reported(saved)) {
+      const reported = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts, c.by, c.chart?.total, c.chart?.every, c.tiles, c.note])
+      const next = config && keepUnseen(table, saved, config, cat.tables), renamed = name !== undefined && viewName(name) !== called
+      if ((renamed || (next && reported(next) !== reported(saved))) && !await databases.isOwner(req.params.db, req.me!.id) && await deliveries.toChannel(req.params.db, req.params.id)) {
         throw new UserError('這會自動送到 Teams 的頻道，頻道裡的人不一定有權限，所以只有管理者能改內容。想自己試的話，可以另外存一份。', 403)
       }
-      if (config && await teams.read(req.params.id) && shown(keepUnseen(table, saved, config, cat.tables)) !== shown(saved)) await databases.requireOwner(req.params.db, req.me!.id)
-      const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) }, true)
+      if ((renamed || (next && shown(next) !== shown(saved))) && await teams.read(req.params.id)) await databases.requireOwner(req.params.db, req.me!.id)
+      const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: next }, true)
       // 管理者這次自己加的題目，就是他同意給大家看的；別人加的、改過類型的仍然等他按「也給同事看」。
       if (config && view?.config.anyone && await databases.isOwner(req.params.db, req.me!.id)) {
         const { asked, leaks } = await openQuestions((await load(req)).target, cat, table, view.config)

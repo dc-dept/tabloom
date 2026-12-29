@@ -636,6 +636,9 @@ export class Databases {
       `delete from tabloom.members m using tabloom.databases d
         where d.id = m.database_id and m.database_id = $1 and m.user_id = $2
         returning m.username, m.access, d.owner_id::text as "ownerId"`, [id, memberId])
+    // 之後再加回來，也要由管理者重新選，不會自己恢復寄信。
+    await this.#db.query('update tabloom.deliveries set people = array_remove(people, $2::bigint) where database_id = $1 and $2::bigint = any(people)', [id, memberId])
+    await this.#db.query(`delete from tabloom.deliveries where database_id = $1 and channel_id is null and people = '{}'`, [id])
     this.#forget(`${id}/${memberId}`)
     return gone?.access && gone.username ? this.#dropRoles(id, gone.ownerId, [{ username: gone.username, user: memberId }]) : []
   }
