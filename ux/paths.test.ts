@@ -6198,6 +6198,7 @@ test('尾牙分桌：同部門排在一起、每十個人編一桌，照桌次�
     // 沒有素食的桌寫 0，一張小表就能給餐廳。
     const { rows: veg } = await world.pool.query<{ t: string; n: number }>(`select "桌次" as t, (count(*) filter (where "葷素" = '素'))::int as n from public."尾牙名單" group by 1 order by 1`)
     for (const v of veg) await dialog.getByRole('row', { name: new RegExp(`^${v.t} .*\\b${v.n}\\b`) }).waitFor()
+    await dialog.getByText('「素」最多的是 第 4 桌、第 5 桌，各 8 人。').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/cross.png` })
     await dialog.getByRole('button', { name: '關閉', exact: true }).last().click()
     // 只看數字的時候也印得出每一個人。
@@ -6240,10 +6241,10 @@ test('旅遊收費：算出還要補多少，只寫給還沒繳清的人；在�
     // 那兩位還沒登記，所以多兩個人。
     expect(all.total).toBe(HARDER_FACTS.fares.n + 2)
     // 勾起來就能登記繳清，不必自己算要填多少。
-    await page.locator('tbody tr', { hasText: HARDER_FACTS.fares.paid[0]!.n }).getByRole('button', { name: '繳清' }).waitFor()
+    await page.locator('tbody tr', { hasText: HARDER_FACTS.fares.paid[0]!.n }).getByRole('button', { name: '登記繳清' }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/owe-grid.png` })
     for (const { n } of HARDER_FACTS.fares.paid) await page.locator('tbody tr', { hasText: n }).getByRole('checkbox').first().check()
-    await page.getByRole('button', { name: '登記繳清' }).click()
+    await page.locator('.selected-rows').getByRole('button', { name: '登記繳清' }).click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/settle.png` })
     await dialog.getByRole('button', { name: '改 2 筆' }).click()
     await dialog.waitFor({ state: 'detached' })

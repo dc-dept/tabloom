@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { canGroup, type Arrangement, type Field, type Group, type RowPage, type Table } from '../../shared/types.ts'
 import { tint, usePaint } from './marks.ts'
+import { LOT_NAME } from './lots.ts'
 import { Dialog } from './ui.tsx'
 import { display, groupText, totalLabel, totalText } from './format.ts'
 
@@ -13,7 +14,8 @@ const headText = (field: Field, text: string) => (/^[\d.,]+$/.test(text) ? `${fi
 export const unitOf = (table: Table) => (/^(姓名|名字)$/.test(table.labelField ?? '') && /名單|名冊|報名|分組|分桌|旅遊|活動/.test(table.name) ? '人' : '筆')
 
 export function PrintDialog({ order, name, fields, items, total, folded, people, by: now, onClose, onPrint }: { /** 目前怎麼排序；沒有排序時是空的。 */ order: string; /** 名稱那一欄。 */ name: string | null; fields: Field[]; items: number; /** 一共幾筆；只看每組的數字時，和印出來的列數不同。 */ total: number; folded: boolean; /** 一筆是一個人的名單，多半要印出名字。 */ people: boolean; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
-  const [by, setBy] = useState(now)
+  // 編好桌次的名單，多半要照桌次分開貼。
+  const [by, setBy] = useState(now || (fields.find((f) => LOT_NAME.test(f.name) && canGroup(f.kind))?.name ?? ''))
   const [each, setEach] = useState(false)
   const [sign, setSign] = useState(false)
   const [named, setNamed] = useState(false)
