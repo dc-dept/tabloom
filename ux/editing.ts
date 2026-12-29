@@ -138,6 +138,18 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機做對照表：每個部門每個月',
+    goal: '你拿著手機，資料在「部門費用」。主管要一張像 Excel 那樣的對照表：每個部門、每個月實際支出多少，每個部門也要有合計，而且只看今年上半年（1 到 6 月）。做好存成「部門月支出」，同事也要看得到。在 done 後面寫下：上半年哪個部門花最多、一共多少錢；還有那個部門哪一個月花最多。',
+    phone: true, limit: 18,
+    before: planTable,
+    check: async (db, s) => {
+      const v = (await db.query<{ config: { by?: string; filters: { field: string }[]; chart?: { shape: string; every?: string; split?: string; total?: { field?: string } } } }>(`select config from tabloom.views where table_name = '部門費用' and name = '部門月支出' and kind = 'chart' and owner is null`)).rows[0], c = v?.config.chart
+      const half = spending.filter((x) => x.month <= 6 && x.team === '資訊部'), sum = half.reduce((n, x) => n + x.real!, 0), top = half.toSorted((a, b) => b.real! - a.real!)[0]!.month, said = s.answer.replaceAll(/[,，\s]/g, '')
+      return first(unless(v, '找不到大家看得到的「部門月支出」'), unless(c?.shape === 'table', '不是對照表'), unless([v?.config.by, c?.split].toSorted().join() === ['月份', '部門'].toSorted().join(), '不是部門和月份'), unless((c?.every ?? 'month') === 'month', '不是每月一格'),
+        unless(c?.total?.field === '實際支出', '算的不是實際支出'), unless(v?.config.filters.some((f) => f.field === '月份'), '沒有限制到上半年'), unless(/資訊/.test(said) && said.includes(String(sum)), `應該是資訊部 ${sum}`), unless(new RegExp(`(?<!\\d)0?${top}月`).test(said), `最多的是 ${top} 月`))
+    },
+  },
+  {
     id: '手機改月報：預算、清單、別張表的圖',
     goal: '你拿著手機，主管看了「維修月報」（在「維修紀錄」裡）以後要你當場改這一頁：(1) 最前面這個月的費用，每個月預算是 40000 元，要一眼看出還剩多少。(2) 把「還沒完成的」清單放進來。(3) 把「部門費用」的「每月支出」這張圖也放進來。(4) 拿掉「各地點費用」那張圖。同事看到的也要是這樣。在 done 後面寫下：這個月的預算還剩多少。',
     phone: true, limit: 26,
@@ -447,6 +459,21 @@ export const EDITING: Task[] = [
         touched(kept.moves!, now, '項目', { ...Object.fromEntries(kept.moves!.map((r) => [r['項目']!, extra])), 打包: [...extra, '開始日', '完成日'], 搬運: [...extra, '開始日', '完成日'] }), unless(/[2二兩]\s*件/.test(s.answer) && /[3三]\s*天/.test(s.answer), '回報的不是 2 件、最多晚 3 天'))
     },
   },
+  {
+    id: '時間軸：事情要做好幾天',
+    goal: '你管部門的雜事，都記在「部門工作」，用「時程」這張時間軸看。現在每件事都只有一格，但有的其實要做好幾天。請讓「時程」看得出來：(1)「設備盤點」從 12/30 做到 1/3。(2) 多一件新的「搬檔案櫃」，從 1/6 做到 1/8。「交月報」和「繳停車費」都只有一天，不要動。做好後回報：「時程」上「設備盤點」和「搬檔案櫃」各跨幾天。',
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '部門工作', fields: ['名稱', '提醒時間'], kinds: ['text', 'datetime'], rows: [['設備盤點', '2026/12/30 09:00'], ['交月報', '2026/12/31 09:00'], ['繳停車費', '2027/1/4 09:00']] })
+      await call('POST', '/tables/部門工作/views', { kind: 'timeline', name: '時程', config: { ...base, by: '提醒時間', timeline: {} } })
+    },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows: views } = await db.query(`select 1 from information_schema.columns where table_schema = 'public' and table_name = '部門工作' and data_type in ('date', 'timestamp with time zone')`)
+      if (views.length < 2) return '沒有結束日的欄位'
+      const now = await read(db, '部門工作'), days = (n: string) => { const r = now.find((x) => x['名稱'] === n) ?? {}, at = (v: unknown) => (/T/.test(String(v)) ? new Date(String(v)).toLocaleDateString('sv', { timeZone: 'Asia/Taipei' }) : String(v)).slice(5); return Object.entries(r).filter(([k, v]) => k !== '名稱' && v && /^\d{4}-\d\d-\d\d/.test(String(v))).map(([, v]) => at(v)).filter((d, i, all) => all.indexOf(d) === i).sort((a, b) => (a < '06' ? 1 : 0) - (b < '06' ? 1 : 0) || a.localeCompare(b)).join('~') }
+      return first(...[['設備盤點', '12-30~01-03'], ['搬檔案櫃', '01-06~01-08'], ['交月報', '12-31'], ['繳停車費', '01-04']].map(([n, d]) => unless(days(n!) === d, `「${n}」是 ${days(n!)}，應該是 ${d}`)), unless(now.length === 4, '筆數不對'), unless(/[5五]/.test(s.answer) && /[3三]/.test(s.answer), '應該是 5 天和 3 天'))
+    },
+  },
 ]
 
 // 同樣的事拿著手機做：人在現場或會議上，不一定有電腦。
@@ -457,3 +484,5 @@ for (const id of ['直接改：開會時更正月報', '直接改：搬遷時程
 
 /** 同一件事改用手機做。 */
 EDITING.push({ ...EDITING.find((t) => t.id === '月報印成一張紙')!, id: '手機把月報印成一張紙', phone: true })
+
+EDITING.push({ ...EDITING.find((t) => t.id === '時間軸：事情要做好幾天')!, id: '手機時間軸：事情要做好幾天', phone: true })

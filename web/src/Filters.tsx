@@ -1,5 +1,5 @@
 import { createContext, useContext, useState } from 'react'
-import { comparable, isComplete, OPS, opNeedsValue, ANNUALS, PERIODS, quartersOf, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
+import { comparable, isComplete, OPS, opNeedsValue, ANNUALS, PERIODS, halvesOf, quartersOf, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { clock } from './api.ts'
 import { fieldIcon, opLabel } from './format.ts'
 import { PEOPLE } from './HandOver.tsx'
@@ -60,7 +60,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onDone, 
           <button type="button" onClick={() => set(filters.with(-1, { field: last.field, op: 'past' }))}>已經過了</button>
           {filters.length === 1 && <button type="button" onClick={() => onChange({ match: 'any', filters: [{ field: last.field, op: 'past' }, { field: last.field, op: 'empty' }] })}>過了或沒填</button>}
           <button type="button" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>還沒填的</button>
-          {['這個星期', '上個星期', '這個月', '上個月', '下個月', '今年', '去年', '明年'].map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p}</button>)}
+          {['這個星期', '上個星期', '這個月', '上個月', '下個月', '今年', ...halvesOf(clock().today).slice(0, 2), '去年', '明年'].map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p}</button>)}
         </div>
       )}
       {blank && ended && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'isNot', value: ended }))}>只看還沒「{ended}」的</button>}
@@ -79,6 +79,9 @@ export function Filters({ text, fields, value: { match, filters }, who, onDone, 
 export const HandTo = createContext<((field: string, name: string, since?: string) => void) | null>(null)
 /** 貼了一整份名單來篩選的人，多半想知道的是誰不在；打開核對的畫面。 */
 export const CheckAgainst = createContext<((text: string) => void) | null>(null)
+
+/** 不是常用的時間，改成自己填開始與結束。 */
+const OWN = 'own'
 
 /** 一個條件：哪個欄位、怎麼比、比什麼。 */
 export function ConditionInputs({ fields, value: f, who, onDone, onChange: setFilter }: { fields: Field[]; value: Filter; who?: string; /** 勾好選項、按了「完成」以後。 */ onDone?: () => void; onChange: (value: Filter) => void }) {
@@ -99,10 +102,11 @@ export function ConditionInputs({ fields, value: f, who, onDone, onChange: setFi
         {[...OPS[field.kind], ...(OPS[field.kind].includes(f.op) ? [] : [f.op])].filter((op) => (op !== 'oneOf' || !tick) && (!who || !['within', 'past', 'during', 'notDuring'].includes(op))).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
       {spans(f.op) ? (
-        <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>
+        <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter(e.target.value === OWN ? { field: f.field, op: 'gte' } : { ...f, value: e.target.value })}>
           {PERIODS.map((p) => <option key={p}>{p}</option>)}
+          {f.op === 'during' && <option value={OWN}>自己選從哪天到哪天…</option>}
           <optgroup label="不管哪一年（生日、週年）">{ANNUALS.map((p) => <option key={p}>{p}</option>)}</optgroup>
-          <optgroup label="固定的某一季">{[...new Set([...quartersOf(clock().today), ...(f.value && !PERIODS.includes(f.value) && !ANNUALS.includes(f.value) ? [f.value] : [])])].map((p) => <option key={p}>{p}</option>)}</optgroup>
+          <optgroup label="固定的半年或某一季">{[...new Set([...halvesOf(clock().today), ...quartersOf(clock().today), ...(f.value && !PERIODS.includes(f.value) && !ANNUALS.includes(f.value) ? [f.value] : [])])].map((p) => <option key={p}>{p}</option>)}</optgroup>
         </select>
       ) : f.than !== undefined ? (
         <div className="against">
