@@ -169,7 +169,7 @@ function Shares({ fields, value, onChange, children }: { fields: Field[]; value:
   return (
     <div className="formula" role="group" aria-label="算式">
       {children[0]}
-      <p className="hint">每一項占總分的百分之幾？</p>
+      <p className="hint">每一項占總分的百分之幾？<button type="button" className="link" onClick={() => onChange({ first: on[0]!.name, steps: on.slice(1).map((p) => ({ op: '+', field: p.name })), needAll: true })}>不分比重，直接加起來</button></p>
       {all.map((p, i) => (
         <div className="formula-step" key={p.name}>
           <label className="toggle share-name"><input type="checkbox" checked={p.on} onChange={(e) => change(all.with(i, { ...p, on: e.target.checked }))} />{p.name}</label>

@@ -1,3 +1,4 @@
+import { dayKey } from './Calendar.tsx'
 import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { fillIn } from '../../shared/match.ts'
@@ -26,7 +27,7 @@ import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { byTotal, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney } from './names.ts'
+import { byTotal, DONE, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import { Again, type Edit, type FollowUp, type Layout } from './layout.ts'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -516,11 +517,22 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       }
       // 主鍵本身被修改時，舊的 id 已經不能用了。
       if (rows[0]!.id !== id) queue.ids.set(key, rows[0]!.id!)
+      if (field.kind === 'select' && DONE.test(String(value ?? '')) && queue.waiting < 2) endedOn(rows[0]!, String(value))
       if (row.values[field.name] && value) renamed(field.name, rows[0]!, '')
       // 只是提醒，查不到也不影響存檔。
       warnTwin(rows[0]!, [field.name]).catch(() => {})
       return rows[0]!
     })
+  }
+
+  /** 改成已結案時，結案日期多半就是今天，問一句，不用再找那一格。 */
+  const endedOn = (row: Row, state: string) => {
+    const day = table.fields.find((f) => f.kind === 'date' && !f.readonly && /^(實際)?(結案|完成|完工|結束|歸還|處理|修好|付款|關閉)(完成)?(日期?|時間)$/.test(f.name))
+    if (!day || row.values[day.name] || !row.id) return
+    say(`已改成「${state}」`, true, { text: `「${day.name}」填今天`, run: async () => {
+      const { skipped } = await history.apply({ update: [{ id: row.id!, values: { [day.name]: dayKey(new Date()) }, expect: { [day.name]: null } }] })
+      say(`「${day.name}」填了今天${leftOut(skipped)}`); refresh()
+    } })
   }
 
   const clear = (rows: Row[], fields: Field[]) => {
@@ -1137,7 +1149,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         const title = month ? `每個「${field.name}」的「${month.total}」` : `每個「${field.name}」有幾筆`
         return (
           <section className="gains counts" role="status" aria-label={title}>
-            {month && <select aria-label="看哪段時間" value={month.during} onChange={(e) => void countBy(field.name, { ...month, during: e.target.value })}>{['這個月', '上個月', '今年', '去年'].map((p) => <option key={p}>{p}</option>)}<option value="">全部</option></select>}
+            {month && <select aria-label="看哪段時間" value={month.during} onChange={(e) => void countBy(field.name, { ...month, during: e.target.value })}>{['這個月', '上個月', '今年', '去年'].map((p, i) => <option key={p} value={p}>{p}（{i < 2 ? `${new Date(new Date().getFullYear(), new Date().getMonth() - i, 1).getMonth() + 1} 月` : `${new Date().getFullYear() - i + 2} 年`}）</option>)}<option value="">全部</option></select>}
             <strong>{title}</strong>
             {list.length === 0 && <span className="hint">沒有資料</span>}
             {list.map((g) => { const v = g.path[0] ?? null, during = month?.during ? [{ field: month.by, op: 'during' as const, value: month.during }] : []; return (
@@ -1186,7 +1198,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
                 checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} total={total}
                 onCheck={table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
                 onOpen={(row) => openRow(row)} onAddField={() => setModal({ type: 'field', field: null })} />
-            ) : <Grid narrow={panel !== null} brief={!!folded && groupBy.length > 0} table={table} fields={folded && groupBy.length ? byTotal(fields, totals, page.groups.some((g) => g.open)) : fields} page={page} terms={searchTerms(search)} offset={offset}
+            ) : <Grid filtered={config.filters.length > 0 || !!search.trim()} narrow={panel !== null} brief={!!folded && groupBy.length > 0} table={table} fields={folded && groupBy.length ? byTotal(fields, totals, page.groups.some((g) => g.open)) : fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
@@ -1379,7 +1391,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'part' && <PartDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (rows, parts) => {
         const from = modal.field.name, added = parts.filter((p) => p.name !== from)
         for (const p of added) await api.addField(table.name, { name: p.name, kind: p.kind })
-        const { rows: cut } = await history.apply({ update: rows.map((r, i) => ({ id: r.id!, values: Object.fromEntries(parts.map((p) => [p.name, p.values[i] ?? null])), expect: { [from]: r.values[from] ?? null } })) })
+        const { rows: cut, skipped } = await history.apply({ update: rows.map((r, i) => ({ id: r.id!, values: Object.fromEntries(parts.map((p) => [p.name, p.values[i] ?? null])), expect: { [from]: r.values[from] ?? null } })) })
         const names = ordered.map((f) => f.name)
         await reload()
         // 先把拆好的內容放上去，不然要等重新查完，看起來像沒拆成功。
@@ -1387,7 +1399,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         setPage((p) => p && { ...p, rows: p.rows.map((r) => ({ ...r, ...by.get(r.id!) })) })
         // 新的欄位放在原本那一欄旁邊，才看得出是從哪裡拆出來的。
         arrange({ order: names.toSpliced(names.indexOf(from) + 1, 0, ...added.map((p) => p.name)) })
-        say(`「${from}」拆好了${added.length ? `，新的內容放在${added.map((p) => `「${p.name}」`).join('、')}` : ''}`)
+        say(`「${from}」拆好了${added.length ? `，新的內容放在${added.map((p) => `「${p.name}」`).join('、')}` : ''}${leftOut(skipped)}`)
         refresh()
       }} />}
       {modal?.type === 'hand' && !modal.field.readonly && <HandOver name={modal.name} since={modal.since} tables={tables} places={[{ table, field: modal.field }]} onClose={() => setModal(null)} onDone={(text, undo) => {

@@ -105,10 +105,10 @@ export function liveFormula(cat: Catalog, table: Table, formula: Formula, row = 
   const kindOf = (name: string) => cat.field(table, name).kind
   const { running, ...each } = formula
   if (!running) return formulaSql(formula, kindOf, (name) => valueExpr(cat, table, cat.field(table, name), row))
-  // 每多一層就換一個名稱，累加的結果還能再拿去累加。
-  const u = `${row}u`, value = (name: string, of: string) => valueExpr(cat, table, cat.field(table, name), of), pk = quote(table.primaryKey!)
-  const same = running.each ? ` and ${value(running.each, u)} is not distinct from ${value(running.each, row)}` : ''
-  return `(select ${running.start ? `(${running.start})::numeric + ` : ''}trim_scale(sum(${formulaSql(each, kindOf, (name) => value(name, u))})) from ${cat.ref(table)} ${u} where (${value(running.by, u)}, ${u}.${pk}) <= (${value(running.by, row)}, ${row}.${pk})${same})`
+  // 全部只算一次，再用編號查每一筆；一筆一筆各自加總的話，幾千筆就要等好幾秒。
+  const u = `${row}u`, value = (name: string) => valueExpr(cat, table, cat.field(table, name), u), pk = quote(table.primaryKey!), by = value(running.by)
+  const over = `${running.each ? `partition by ${value(running.each)} ` : ''}order by ${by}, ${u}.${pk}`
+  return `((select jsonb_object_agg(id, v) from (select ${u}.${pk}::text as id, (${running.start ? `(${running.start})::numeric + ` : ''}trim_scale(sum(${formulaSql(each, kindOf, value)}) over (${over})))::text as v from ${cat.ref(table)} ${u} where ${by} is not null) t) ->> ${row}.${pk}::text)::numeric`
 }
 
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */

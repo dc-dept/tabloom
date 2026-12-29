@@ -114,6 +114,6 @@ export const scoring = (name: string, fields: Field[]): Formula | undefined => {
   const run = RUNNING_NAME.test(name) ? runningOf(fields) : undefined
   if (run) return run
   if (GRADE_NAME.test(name)) return fields.some((f) => f.kind === 'number' && (SCORE_NAME.test(f.name) || /分$|分數|成績/.test(f.name))) ? grades(fields) : undefined
-  const parts = SCORE_NAME.test(name) ? shares(fields) : undefined
-  return parts && !/加權/.test(name) ? { first: parts.first, steps: parts.steps.map((s) => ({ op: s.op, field: s.field! })), needAll: true } : parts
+  // 每一項占多少要自己填；只要相加的，那裡按一下就好。
+  return SCORE_NAME.test(name) ? shares(fields) : undefined
 }

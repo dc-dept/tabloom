@@ -32,6 +32,8 @@ interface Props {
   due: ReadonlySet<string>
   /** 只看每組的數字。 */
   brief: boolean
+  /** 只看其中幾筆。 */
+  filtered?: boolean
   /** 收合或展開一組。 */
   onToggleGroup: (path: GroupPath) => void
   arrangement: Arrangement
@@ -107,7 +109,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -427,7 +429,7 @@ export function Grid({ narrow, brief, gains, onGain, table, fields, page, terms,
     const total = arrangement.totals?.[f.name]
     return (
       <td key={f.name} data-kind={f.kind} className={`total ${frozen(from + i)}`} style={place(from + i)}>
-        {total ? <><span className="hint">{totalLabel(total, f.kind, f)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
+        {total ? <><span className="hint">{filtered && f.formula?.running && total === 'sum' ? '篩出的最後一筆' : totalLabel(total, f.kind, f)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
         <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
           const { [f.name]: _, ...rest } = arrangement.totals ?? {}
           onArrange({ totals: e.target.value ? { ...rest, [f.name]: e.target.value as Total } : rest })

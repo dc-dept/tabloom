@@ -5150,6 +5150,7 @@ test('供應商評鑑：照比重算總分，照分數分等級，去年叫 A、
     await page.getByRole('button', { name: '＋ 新增欄位' }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('名稱').fill('今年總分')
+    await dialog.getByRole('button', { name: '不分比重，直接加起來' }).click()
     await dialog.getByText('＝ 品質 ＋ 交期 ＋ 服務').waitFor()
     await dialog.getByRole('button', { name: '照比重算總分' }).click()
     await dialog.getByLabel('「品質」占百分之幾').fill('50')
@@ -5238,5 +5239,23 @@ test('貼上「實際數量」：放在新欄位，帳面數量不會被蓋掉',
     await page.getByRole('button', { name: '算出差多少（實際數量 − 帳面數量）' }).waitFor()
     const { rows } = await world.pool.query(`select "帳面數量"::int as was, "實際數量"::int as now from public."材料" order by "料號"`)
     expect(rows).toEqual([{ was: 100, now: 91 }, { was: 30, now: 30 }, { was: 12, now: 12 }, { was: 7, now: 9 }])
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('改成已結案時，問一句結案日期要不要填今天', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '報修', fields: ['單號', '狀態', '結案日期'], kinds: ['text', 'select', 'date'], rows: [['R-1', '已結案', '2026-12-01'], ['R-2', '處理中', ''], ['R-3', '處理中', '']] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('報修').click()
+    await page.locator('tbody tr').nth(1).getByText('處理中').dblclick()
+    await page.keyboard.type('已結案')
+    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: '「結案日期」填今天' }).click()
+    await page.getByText('「結案日期」填了今天').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ended.png` })
+    const { rows } = await world.pool.query(`select "單號" as no, "結案日期"::text as day from public."報修" order by 1`)
+    expect(rows).toEqual([{ no: 'R-1', day: '2026-12-01' }, { no: 'R-2', day: '2026-12-28' }, { no: 'R-3', day: null }])
   } finally { await page.context().close(); await world.close() }
 })
