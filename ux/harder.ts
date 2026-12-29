@@ -309,6 +309,17 @@ const born = (m: number) => births.filter((b) => b.month === m).toSorted((a, b) 
 const lent = folkNames.slice(5, 29).map(([n], i) => ({ n, what: ['投影機', '錄音筆', '延長線', '行動硬碟', '簡報筆', '測距儀'][(i * 5 + Math.floor(i / 6)) % 6]!, due: `2026-${i % 3 === 1 ? '12' : '01'}-${String(((i * 5) % 26) + 1).padStart(2, '0')}`.replace(/^2026-01/, '2027-01'), back: i % 6 === 1 ? '2026-12-26' : null }))
 const lateLent = lent.filter((l) => !l.back && l.due < now), longer = lateLent[1]!, stillLate = lateLent.filter((l) => l !== longer).toSorted((a, b) => (a.due < b.due ? -1 : 1))
 
+// 收費：有人帶家眷、有人只繳一部分，催繳時每個人要補的金額都不同。
+const FEE = 1650
+const fares = folkNames.slice(10, 46).map(([n, d], i) => { const heads = [1, 2, 1, 3, 2, 1, 4][(i * 5) % 7]!, owe = heads * FEE; return { n, d, heads, paid: i % 4 === 1 ? 0 : i % 6 === 2 ? FEE : i % 9 === 5 ? owe - 500 : owe } })
+const tripPaid = [fares[1]!, fares[9]!]
+const tripOwe = fares.filter((t) => !tripPaid.includes(t)).map((t) => ({ ...t, left: t.heads * FEE - t.paid })).filter((t) => t.left > 0)
+const tripBy = [...new Set(fares.map((t) => t.d))].map((d) => ({ d, left: tripOwe.filter((t) => t.d === d).reduce((n, t) => n + t.left, 0) })).toSorted((a, b) => b.left - a.left)
+
+// 分桌：同部門坐在一起、一桌固定幾個人，插隊或取消之後又要重排。
+const feast = folkNames.map(([n, d], i) => [n, d, ['葷', '葷', '素', '葷'][(i * 7) % 4]!] as const), SEATS = 10
+const feastDepts = [...new Set(feast.map((f) => f[1]))].toSorted((a, b) => a.localeCompare(b, 'zh-Hant'))
+
 export const HARDER: Task[] = [
   {
     id: '難題：零用金',
@@ -1023,5 +1034,36 @@ export const HARDER: Task[] = [
         unless(says(s.answer, stillLate.length) && s.answer!.includes(stillLate[0]!.n), `過期還沒還的 ${stillLate.length} 個，最久的是 ${stillLate[0]!.n}`))
     },
   },
+  {
+    id: '難題：旅遊收費',
+    goal: `「員工旅遊」記了每個人帶幾個人去、已經繳了多少。每人自付 ${FEE.toLocaleString('en-US')} 元，有人還沒繳、有人只繳一部分。(1) 每個人旁邊自動算出還要補多少錢。(2) ${tripPaid.map((t) => t.n).join('和')}剛才把錢全部補齊了，幫他們登記。(3) 還沒繳清的人，每個人旁邊要有一段可以直接傳給他的話，寫出他的名字和要補的金額。(4) 只列出還沒繳清的，下載成 Excel。做完在 done 後面寫：還有幾個人沒繳清、一共還差多少錢，哪個部門差最多、差多少。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '員工旅遊', fields: ['姓名', '部門', '人數', '已繳金額'], kinds: ['text', 'select', 'number', 'number'], rows: fares.map((t) => [t.n, t.d, String(t.heads), t.paid ? String(t.paid) : '']) }) },
+    limit: 40,
+    check: async (db, s) => {
+      const made = await wording(db, '員工旅遊'), { rows } = await db.query<{ n: string; v: string }>(`select "姓名" as n, "已繳金額"::text as v from public."員工旅遊"`)
+      const wrong = fares.find((t) => Number(rows.find((r) => r.n === t.n)?.v ?? 0) !== (tripPaid.includes(t) ? t.heads * FEE : t.paid)), sum = tripOwe.reduce((n, t) => n + t.left, 0)
+      return first(unless(!wrong, `${wrong?.n} 的已繳金額不對`), unless(made.some((t) => t.includes('【姓名】') && (t.match(/【/g) ?? []).length > 1), '沒有自動寫好的催繳'), unless(s.downloads.length, '沒有下載'),
+        unless([tripOwe.length, sum, tripBy[0]!.left].every((n) => says(s.answer, n)) && s.answer!.includes(tripBy[0]!.d), `${tripOwe.length} 個人差 ${sum}，${tripBy[0]!.d}差最多 ${tripBy[0]!.left}`))
+    },
+  },
+  {
+    id: '難題：尾牙分桌',
+    goal: `「尾牙名單」有 ${feast.length} 個人要來。(1) 照部門排在一起，每 ${SEATS} 個人坐一桌，幫每個人填上桌次（第 1 桌、第 2 桌…，最後一桌可以不滿）。(2) 餐廳要知道每一桌有幾份素食。(3) 印一份名單貼在門口，讓大家找得到自己坐哪一桌。做完在 done 後面寫：一共幾桌、最後一桌幾個人、哪一桌的素食最多。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '尾牙名單', fields: ['姓名', '部門', '葷素'], kinds: ['text', 'select', 'select'], rows: feast.map((f) => [...f]) }) },
+    limit: 34,
+    check: async (db, s) => {
+      const { rows } = (await find(db, '姓名', '葷素'))!, columns = Object.keys(rows[0]!)
+      const seat = columns.find((c) => /桌/.test(c)), at = (r: Record<string, unknown>) => /\d+/.exec(String(r[seat!] ?? ''))?.[0]
+      if (!seat) return '沒有桌次'
+      const by = new Map<string | undefined, typeof rows>(), tables = Math.ceil(feast.length / SEATS), last = feast.length - (tables - 1) * SEATS
+      for (const r of rows) by.set(at(r), [...by.get(at(r)) ?? [], r])
+      const veg = [...by].map(([k, v]) => ({ k, n: v.filter((r) => r['葷素'] === '素').length })).toSorted((a, b) => b.n - a.n)
+      // 同一個部門要連在一起：每個部門只會有頭尾兩桌和別人併。
+      const mixed = [...by.values()].filter((v) => new Set(v.map((r) => r['部門'])).size > 2)
+      return first(unless(!by.has(undefined), `還有 ${by.get(undefined)?.length} 個人沒有桌次`), unless(by.size === tables && [...by.values()].filter((v) => v.length === SEATS).length === tables - 1, `每桌人數不對：${[...by].map(([k, v]) => `${k} 桌 ${v.length}`).join('、')}`),
+        unless(!mixed.length, '同部門沒有坐在一起'), unless(s.printed, '沒有列印'),
+        unless(says(s.answer, tables) && says(s.answer, last) && veg.filter((v) => v.n === veg[0]!.n).some((v) => says(s.answer, v.k!)), `${tables} 桌，最後一桌 ${last} 人，素食最多第 ${veg[0]!.k} 桌`))
+    },
+  },
 ]
-export const HARDER_FACTS = { born: born(12).map((b) => `${b.n} ${b.at}`), next: born(1).length, late: stillLate.map((l) => `${l.n} ${l.what} ${l.due}`), longer, copies: copyShare, checkups: { left: checkupLeft, folk: checkupFolk.length, names: new Set([...checkupFolk, ...checkupNew].map((r) => r[0])).size }, meters: { late: meterLate.map((m) => `${m.no} ${m.due} ${m.who}`), back: meterBack }, medals, drag: { n: dragging.length, list: dragging.map((r) => r.no + r.who + r.at), slow: slowest, open: repairs.filter((r) => !r.done).length }, park: { parked: parked.length, list: parkList.length, dup: new Set(parkers.map((p) => p.name)).size }, cash: { end: cashEnd, low: cashLow, tight: tight.length, december, min: Math.min(...leftAfter.map((r) => r.left)), list: leftAfter.map((r) => r.left) }, judged: judged.map((r) => [...r, scoreOf(r), levelOf(scoreOf(r))].join(' ')), twiceC: twiceC.length, seats: { seatMoves, seatClash, seatTaken }, bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { fares: { n: tripOwe.length, sum: tripOwe.reduce((n, t) => n + t.left, 0), by: tripBy, paid: tripPaid }, feast: { n: feast.length, depts: feastDepts }, born: born(12).map((b) => `${b.n} ${b.at}`), next: born(1).length, late: stillLate.map((l) => `${l.n} ${l.what} ${l.due}`), longer, copies: copyShare, checkups: { left: checkupLeft, folk: checkupFolk.length, names: new Set([...checkupFolk, ...checkupNew].map((r) => r[0])).size }, meters: { late: meterLate.map((m) => `${m.no} ${m.due} ${m.who}`), back: meterBack }, medals, drag: { n: dragging.length, list: dragging.map((r) => r.no + r.who + r.at), slow: slowest, open: repairs.filter((r) => !r.done).length }, park: { parked: parked.length, list: parkList.length, dup: new Set(parkers.map((p) => p.name)).size }, cash: { end: cashEnd, low: cashLow, tight: tight.length, december, min: Math.min(...leftAfter.map((r) => r.left)), list: leftAfter.map((r) => r.left) }, judged: judged.map((r) => [...r, scoreOf(r), levelOf(scoreOf(r))].join(' ')), twiceC: twiceC.length, seats: { seatMoves, seatClash, seatTaken }, bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
