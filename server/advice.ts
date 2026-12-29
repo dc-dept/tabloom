@@ -20,7 +20,7 @@ const KEEP_DAYS = 30
 const SHORT = 12
 
 interface Owner { database: string; user: string }
-type Saved = Omit<Suggestion, 'key' | 'by' | 'labels' | 'see'> & { see: { table: string; id: string }[] }
+type Saved = Omit<Suggestion, 'key' | 'by' | 'labels' | 'see'> & { see: { table: string; id: string }[]; /** 有錯的是哪幾筆。 */ ids: string[] }
 export interface AdviceInput { item: string; do: Suggestion['do']; field?: string; value?: string | number | boolean | null; id?: string; basis: string; see?: { table: string; id: string }[] }
 
 export class AdviceBook {
@@ -50,7 +50,7 @@ export class AdviceBook {
     return new Set(rows.map((r) => r.key))
   }
 
-  /** 給本人看的，每張表一組。名稱現查，所以他後來看不到的不會出現。 */
+  /** 給本人看的，每張表一組。依據與有錯的那幾筆都現查，只要有一筆後來看不到，整個建議就不給，因為文字裡抄了它的內容。 */
   async all({ database, user }: Owner, target: Db, cat: Catalog): Promise<Record<string, Suggestion[]>> {
     const { rows } = await this.#db.query<{ oid: string; key: string; by: string; payload: Buffer }>('select table_oid::text as oid, key, key_name as by, payload from tabloom.advice where database_id = $1 and user_id = $2', [database, user])
     if (!rows.length) return {}
@@ -61,14 +61,15 @@ export class AdviceBook {
     })
     const called = new Map<string, string>()
     for (const t of cat.tables) {
-      const ids = [...new Set(list.flatMap(({ a }) => a.see.filter((s) => s.table === t.name).map((s) => s.id)))]
+      const ids = [...new Set(list.flatMap(({ table, a }) => [...(table === t ? a.ids.map((id) => ({ table: t.name, id })) : []), ...a.see].filter((s) => s.table === t.name).map((s) => s.id)))]
       if (ids.length) for (const r of await getRows(target, cat, t, ids)) called.set(`${t.name}\n${r.id}`, nameOf(t, r) ?? `#${r.id}`)
     }
+    const seen = list.filter(({ table, a }) => a.ids.every((id) => called.has(`${table.name}\n${id}`)) && a.see.every((s) => called.has(`${s.table}\n${s.id}`)))
     const done: Record<string, Suggestion[]> = {}
-    for (const table of new Set(list.map((x) => x.table))) {
-      const own = list.filter((x) => x.table === table).map(({ a }) => ({ a, edit: a.field ? { field: a.field, before: null, after: a.value ?? null, labels: {} } as FieldEdit : null }))
+    for (const table of new Set(seen.map((x) => x.table))) {
+      const own = seen.filter((x) => x.table === table).map(({ a }) => ({ a, edit: a.field ? { field: a.field, before: null, after: a.value ?? null, labels: {} } as FieldEdit : null }))
       await nameLinks(target, cat, table, own.flatMap((x) => x.edit ?? []))
-      done[table.name] = own.map(({ a, edit }) => ({ ...a, ...(edit && { labels: edit.labels }), see: a.see.flatMap((s) => { const name = called.get(`${s.table}\n${s.id}`); return name === undefined ? [] : [{ ...s, name }] }) }))
+      done[table.name] = own.map(({ a: { ids: _, ...a }, edit }) => ({ ...a, ...(edit && { labels: edit.labels }), see: a.see.map((s) => ({ ...s, name: called.get(`${s.table}\n${s.id}`)! })) }))
     }
     return done
   }
@@ -126,11 +127,11 @@ export async function readAdvice(tx: pg.PoolClient, cat: Catalog, table: Table, 
   for (const [n, a] of input.entries()) {
     const at = `第 ${n + 1} 項`, hit = items.get(a.item)
     if (!hit) throw new UserError(`${at}的 item「${a.item}」找不到，可能已經處理過，或內容剛改過。請用 list_doubts 再查一次。`, 404)
-    const { s, item } = hit, basis = a.basis.trim(), see = a.see ?? []
+    const { s, item } = hit, ids = item.rows.map((r) => r.id!), basis = a.basis.trim(), see = a.see ?? []
     if (!basis) throw new UserError(`${at}要寫 basis：${a.do === 'ask' ? '要問什麼' : '依據是什麼'}。`)
     const gone = see.find((x) => !rows.has(`${x.table}\n${x.id}`))
     if (gone) throw new UserError(`${at}的依據「${gone.table}」裡沒有 id 是「${gone.id}」的資料。`, 404)
-    if (a.do !== 'fix') { out.push({ key: item.key, saved: { do: a.do, basis, see } }); continue }
+    if (a.do !== 'fix') { out.push({ key: item.key, saved: { do: a.do, basis, see, ids } }); continue }
 
     const field = a.field ?? s.field
     if (field !== s.field && !(s.kind === 'order' && field === s.other)) throw new UserError(`${at}只能改「${s.field}」${s.kind === 'order' ? `或「${s.other}」` : ''}。`)
@@ -145,7 +146,7 @@ export async function readAdvice(tx: pg.PoolClient, cat: Catalog, table: Table, 
     const unseen = see.length > 0 && s.kind !== 'shape' && s.kind !== 'spelling' && !appears(f, value, String(a.value), see.flatMap((x) => rows.get(`${x.table}\n${x.id}`)!.texts))
     const code = codeField(table)?.name ?? table.labelField, own = code && item.rows.find((r) => r.id === row)?.values[code]
     const stray = own ? otherCode(String(own), value, see.filter((x) => x.table !== table.name).flatMap((x) => rows.get(`${x.table}\n${x.id}`)!.texts)) : undefined
-    out.push({ key: item.key, saved: { do: 'fix', field, value, ...(s.kind === 'repeat' && { row }), basis, see, ...(unseen && { unseen }), ...(stray && { stray }) } })
+    out.push({ key: item.key, saved: { do: 'fix', ids, field, value, ...(s.kind === 'repeat' && { row }), basis, see, ...(unseen && { unseen }), ...(stray && { stray }) } })
   }
   return out
 }

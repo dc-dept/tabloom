@@ -536,10 +536,12 @@ test('AI 看「要處理的」：只能提建議，要有依據；別人看不�
   const next = (await all('採購')).find((r) => r.values.金額 === '4012')!.id!
   expect((await advise({ ...price, value: 4012, see: [{ table: '採購', id: next }] })).body.message).toContain('別的編號')
   expect((await mineNow()).find((s) => s.field === '單價')).toMatchObject({ stray: 'EQ-00012' })
-  // 看不到依據的那張表之後，依據的名稱也不再顯示。
+  // 看不到依據的那一筆之後，抄了內容的整個建議都不給；有錯的那一筆看不到時也是。
   await advise({ ...price, see: [{ table: '採購', id: bill }] })
   await ok('PUT', at('members', ids.editor!, 'limits', '採購'), { match: 'all', filters: [{ field: '金額', op: 'is', value: '1' }] })
-  expect((await mineNow()).find((s) => s.field === '單價')!.see).toEqual([])
+  expect((await mineNow()).map((s) => s.field)).toEqual([undefined, '編號'])
+  await ok('PUT', at('members', ids.editor!, 'limits', '設備'), { match: 'all', filters: [{ field: '編號', op: 'is', value: 'EQ-00029' }] })
+  expect(await mineNow()).toEqual([])
   // 只能看的金鑰、公用的金鑰、只能看的人，都不能用。
   const only = await newKey('editor', { tables: ['設備'], write: false })
   expect([(await v1(only, 'GET', '/doubts')).status, (await v1(only, 'POST', '/tables/設備/suggestions', { suggestions: [price] })).status]).toEqual([403, 403])
