@@ -72,10 +72,20 @@ test('時間放進日期欄位、星期和日期對不上時要說', () => {
   expect(fillIn([['2026/3/5 14:30'], ['2026/3/6 00:00']], [{ name: '時間', kind: 'datetime' }]).notes).toEqual([])
 })
 
+test('型號、張數不當成負數或日期；猜的要說', () => {
+  expect(['6204-ZZ', '1688-', '(1,200)'].map((v) => normalizeCell(v, 'number'))).toEqual(['6204-ZZ', '-1688', '-1200'])
+  expect(['1-4/4', '115/3-5', '2026/3/5 晚上12:00'].map((v) => normalizeCell(v, 'date'))).toEqual(['1-4/4', '115/3-5', '2026/3/5 晚上12:00'])
+  expect(fillIn([['（2）', '46085']], [{ name: '數量', kind: 'number' }, { name: '日期', kind: 'date' }]).notes.map((n) => n.text)).toEqual([
+    '「數量」有 1 格的數字寫在括號裡，當成負數，例如「（2）」是 -2。', '「日期」有 1 格只有數字，當成 Excel 存的日期，例如「46085」是 2026-03-04。'])
+})
+
 test('直接貼在日期欄位上，日和月也要整欄一起看', () => {
   const { rows, notes } = fillIn([['04/03/2026'], ['13/03/2026'], ['']], [{ name: '日期', kind: 'date' }])
   expect(rows).toEqual([['2026-03-04'], ['2026-03-13'], ['']])
   expect(notes[0]!.text).toContain('日在前面')
   expect(fillIn([['04/03/2026']], [{ name: '日期', kind: 'date' }]).notes[0]!.text).toContain('請確認一下')
+  const mixed = fillIn([['13/03/2026'], ['03/14/2026'], ['05/06/2026']], [{ name: '日期', kind: 'date' }])
+  expect(mixed.rows).toEqual([['2026-03-13'], ['2026-03-14'], ['2026-05-06']])
+  expect(mixed.notes).toMatchObject([{ cells: ['05/06/2026 讀成 2026-05-06'] }])
   expect(fillIn([['04/03/2026']], [{ name: '備註', kind: 'text' }])).toEqual({ rows: [['04/03/2026']], notes: [] })
 })

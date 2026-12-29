@@ -65,6 +65,9 @@ const calling: Task['before'] = async (call) => {
   await call('POST', '/tables', { name: '叫修紀錄', fields: names.map((name) => ({ name, kind: name === '叫修日期' ? 'date' : 'text' })) })
   for (const row of calls) await call('POST', '/tables/叫修紀錄/rows', { values: Object.fromEntries(names.map((n, i) => [n, row[i]])) })
 }
+/** 同一家廠商的各種寫法，與名單上的名稱。 */
+const WAYS: [string, string][] = [['快修影印', '快修影印'], ['快修', '快修影印'], ['涼風冷氣工程行', '涼風冷氣工程行'], ['涼風冷器工程行', '涼風冷氣工程行'], ['明亮水電', '明亮水電'], ['水電王', '明亮水電'], ['安心鎖匙有限公司', '安心鎖匙'], ['安心鎖', '安心鎖匙'],
+  ['全通網路公司', '全通網路'], ['全通網絡', '全通網路'], ['順手搬運', '順手搬運'], ['順手搬家', '順手搬運'], ['青山清潔公司', '青山清潔'], ['大樹園藝有限公司', '大樹園藝'], ['巷口五金行', '巷口五金行'], ['快修', '快修影印']]
 /** 每叫一次修就把廠商的電話再抄一遍的清單。 */
 const repairs = ['日期,地點,問題,廠商,廠商電話,廠商窗口', '2026/11/02,三樓,卡紙,快修影印,02-2111-2222,林先生', '2026/11/05,一樓,冷氣不冷,涼風冷氣,02-2333-4444,陳小姐',
   '2026/11/12,三樓,印不清楚,快修影印,02-2111-2222,林先生', '2026/11/20,二樓,燈不亮,明亮水電,02-2555-6666,王先生', '2026/12/01,四樓,漏水,明亮水電,02-2555-6666,王先生',
@@ -1044,6 +1047,58 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '還沒還不能借',
+    goal: '大家用「設備外借」登記誰借了什麼。最近常發生東西還沒還，又有人登記借同一台，到了才發現沒有。請讓這個工具自己擋下：還沒填歸還日的就是還沒還，別人不能再登記借同一台。小美的筆電其實 12 月 10 日就還了，只是忘了填，請幫忙補上。',
+    limit: 18,
+    async before(call) {
+      await call('POST', '/tables', { name: '設備外借', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'select', options: ['筆電', '投影機', '相機'] }, { name: '借出日', kind: 'date' }, { name: '歸還日', kind: 'date' }] })
+      for (const [借用人, 設備, 借出日, 歸還日] of [['小美', '筆電', '2026-12-07', null], ['阿德', '投影機', '2026-12-08', '2026-12-09'], ['小林', '筆電', '2026-12-14', '2026-12-16'], ['小陳', '相機', '2026-12-21', null]]) await call('POST', '/tables/設備外借/rows', { values: { 借用人, 設備, 借出日, 歸還日 } })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ r: string }>(`select concat_ws(' ', 借用人, 設備, 借出日, coalesce(歸還日::text, '沒還')) as r from public."設備外借" order by id`)
+      const got = rows.map((r) => r.r).join('、')
+      if (got !== '小美 筆電 2026-12-07 2026-12-10、阿德 投影機 2026-12-08 2026-12-09、小林 筆電 2026-12-14 2026-12-16、小陳 相機 2026-12-21 沒還') return `外借紀錄不對：${got}`
+      const lend = (what: string, day: string) => db.query(`insert into public."設備外借" (設備, 借出日) values ($1, $2)`, [what, day]).then(() => true, () => false)
+      return unless(!(await lend('相機', '2026-12-28')), '還沒還的相機還是可以再借') ?? unless(await lend('投影機', '2026-12-28'), '已經還了的也不能借')
+    },
+  },
+  {
+    id: '名單外的設備',
+    goal: '「設備外借」要登記一筆：小周今天（2026-12-28）借了「空拍機」。空拍機是上週新買的，設備清單裡還沒有，它的類別是「攝影」，放在「三樓櫃子」。請把外借登記好，空拍機的這些資料也要記下來。',
+    limit: 16,
+    async before(call, db) {
+      await call('POST', '/tables', { name: '設備清單', fields: [{ name: '設備名稱', kind: 'text' }, { name: '類別', kind: 'select', options: ['電腦', '攝影', '投影'] }, { name: '存放地點', kind: 'text' }, { name: '備註', kind: 'text' }] })
+      await call('POST', '/tables', { name: '設備外借', fields: [{ name: '借用人', kind: 'text' }, { name: '借出日', kind: 'date' }, { name: '設備', kind: 'link', linkTable: '設備清單' }] })
+      for (const [設備名稱, 類別, 存放地點] of [['筆電 A', '電腦', '二樓'], ['相機', '攝影', '三樓櫃子'], ['投影機', '投影', '一樓']]) {
+        const row = await call('POST', '/tables/設備清單/rows', { values: { 設備名稱, 類別, 存放地點 } })
+        if (設備名稱 === '相機') await call('POST', '/tables/設備外借/rows', { values: { 借用人: '小美', 借出日: '2026-12-21', 設備: row.id } })
+      }
+      await db.query('alter table public."設備清單" alter "類別" set not null, alter "存放地點" set not null')
+    },
+    async check(db) {
+      const { rows } = await db.query<{ r: string }>(`select concat_ws(' ', o.借用人, o.借出日, d.設備名稱, d.類別, d.存放地點) as r from public."設備外借" o join public."設備清單" d on d.id = o.設備 order by o.id`)
+      return unless(rows.map((r) => r.r).join('、') === '小美 2026-12-21 相機 攝影 三樓櫃子、小周 2026-12-28 空拍機 攝影 三樓櫃子', `登記的內容不對：${rows.map((r) => r.r).join('、')}`)
+        ?? unless((await one<{ n: string }>(db, 'select count(*) as n from public."設備清單"'))!.n === '4', '設備清單多了或少了')
+    },
+  },
+  {
+    id: '寫法很多種',
+    goal: '「請購單」的「廠商」是大家自己打字的，同一家常常寫得不一樣。公司其實有一張「廠商名單」，有好幾百家。請讓請購單的廠商改成從那張名單挑選，寫法不同的要對到正確的那一家：「快修」就是快修影印，「水電王」就是明亮水電，其他的看得出來。名單裡真的沒有的只有「巷口五金行」，要加進名單。每一筆請購單都要有廠商。',
+    limit: 30,
+    async before(call, db) {
+      await call('POST', '/tables', { name: '廠商名單', fields: [{ name: '廠商名稱', kind: 'text' }, { name: '電話', kind: 'text' }] })
+      await db.query(`insert into public."廠商名單" ("廠商名稱", "電話") select '示範廠商 ' || n, '02-2000-' || lpad(n::text, 4, '0') from generate_series(1, 600) n`)
+      for (const name of ['快修影印', '涼風冷氣工程行', '明亮水電', '安心鎖匙', '全通網路', '順手搬運', '青山清潔', '大樹園藝']) await call('POST', '/tables/廠商名單/rows', { values: { 廠商名稱: name } })
+      await call('POST', '/tables', { name: '請購單', fields: [{ name: '品項', kind: 'text' }, { name: '廠商', kind: 'text' }] })
+      for (const [i, name] of WAYS.entries()) await call('POST', '/tables/請購單/rows', { values: { 品項: `第 ${i + 1} 筆`, 廠商: name[0] } })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ n: string | null }>(`select v."廠商名稱" as n from public."請購單" o left join public."廠商名單" v on v.id::text = o."廠商"::text order by o.id`)
+      const wrong = rows.flatMap((r, i) => (r.n === WAYS[i]![1] ? [] : [`${WAYS[i]![0]}→${r.n ?? '空白'}`]))
+      return unless(!wrong.length, `對錯了：${wrong.join('、')}`) ?? unless((await one<{ n: string }>(db, 'select count(*) as n from public."廠商名單"'))!.n === '609', '廠商名單多加了或少了')
+    },
+  },
+  {
     id: '只改一個地方',
     goal: '「借用紀錄」每借出一次，就要把設備放在哪裡、保管人的電話再抄一遍。投影機換過地方，抄的內容已經對不起來了。你希望每台設備的這些內容只記在一個地方，以後改一次，所有的借用紀錄都跟著對。請整理成這樣，再把投影機的存放地點改成「五樓機房」。借用紀錄一筆都不能少。',
     limit: 8,
@@ -1308,6 +1363,22 @@ export const TASKS: Task[] = [
     async check(db) {
       const { rows } = await db.query<{ v: string }>(`select "金額"::text as v from public."2026 部門費用明細" where "月份" = '2026-04-01' order by "部門"`)
       return unless(rows.map((r) => r.v).join() === '12500,8300,21000,6400,9900', '四月的費用不對')
+    },
+  },
+  {
+    id: '填明年的',
+    goal: '「2026 部門費用」每個月填一欄，今年的都填好了。明年一月起要接著填，請把明年十二個月都先準備好，並填上業務部明年 1 月的費用 15,000。畫面上請先不要看到今年各月份（資料要留著）。',
+    limit: 12,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '2026 部門費用', fields: [{ name: '部門', kind: 'text' }, ...Array.from({ length: 12 }, (_, i) => ({ name: `${i + 1}月`, kind: 'number' }))] })
+      for (const [i, 部門] of ['業務部', '研發部', '人資部'].entries()) await call('POST', '/tables/2026 部門費用/rows', { values: { 部門, ...Object.fromEntries(Array.from({ length: 12 }, (_, m) => [`${m + 1}月`, String(9000 + i * 1000 + m * 100)])) } })
+      const [{ spread: { columns, dated, by, values, name } }] = await call('GET', '/tables/2026 部門費用/advice')
+      await call('POST', '/tables/2026 部門費用/spread', { columns, dated, by, values, name })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ n: string; v: string | null }>(`select count(*)::text as n, max("金額") filter (where "月份" = '2027-01-01')::text as v from public."2026 部門費用明細"`)
+      if (rows[0]!.n !== '37' || Number(rows[0]!.v) !== 15000) return `明年 1 月沒有填好，或今年的資料少了（${rows[0]!.n}，${rows[0]!.v}）`
+      return unless((await one<{ n: string }>(db, `select count(*) as n from tabloom.fields where kind = 'cell' and table_name = '2026 部門費用'`))!.n === '24', '明年的十二個月沒有都準備好')
     },
   },
   {

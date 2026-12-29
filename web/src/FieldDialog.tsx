@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
 import { clock, useApi } from './api.ts'
-import { nextColumns, periodOf, placeIn, spreadsOf } from '../../shared/spread.ts'
+import { nextColumns, periodOf, placeIn, restOfYear, restText, spreadsOf } from '../../shared/spread.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver } from './amount.ts'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
@@ -10,6 +10,7 @@ import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
 import { FLOOR, happened, rollupName, usualRollup } from './names.ts'
 import { Dialog } from './ui.tsx'
+import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
 /** 類型很多，依「怎麼填」分開比較好找。 */
 const KIND_GROUPS: [string, FieldKind[]][] = [
@@ -34,9 +35,13 @@ interface Props {
   onDropped: (field: Field, dropped: string[]) => void
   /** 把幾種寫法改成同一個名稱：併成一種，資料也跟著改。 */
   onMerged: (field: Field, merged: { from: string; to: string }[]) => void
+  /** 接著攤開的月份，一次加到那一年的十二月。 */
+  onYear: (detail: string, months: { name: string; at: string; value: string }[]) => void
+  /** 還沒改成用挑的，先把這些寫法改好；many 是一格寫了好幾個。 */
+  onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ table, tables, field, connect, remove, onClose, onDone, onRules, onDropped, onMerged }: Props) {
+export function FieldDialog({ table, tables, field, connect, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear }: Props) {
   const api = useApi()
   const [name, setName] = useState(field?.name ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -132,7 +137,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
     return () => abort.abort()
   }, [api, table.name, field?.name, connecting, many, linkTable])
   /** 找不到的名稱其實是對方的哪一筆。 */
-  const [same, setSame] = useState<Record<string, string>>({})
+  const [same, setSame] = useState<Same>({})
   const matched = match?.to === linkTable && match.many === many ? match.found : null
   const left = matched?.missing.samples.filter((s) => !same[s.value]) ?? []
   const joined = matched?.missing.samples.filter((s) => same[s.value]) ?? []
@@ -201,7 +206,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
     if (together) return api.addCell(table.name, { detail: together.detail, name: name.trim(), at: together.at, value: together.value })
     if (connecting) {
       // 最可能被擋下的先做，失敗時什麼都還沒改。
-      await api.connect(table.name, field.name, { to: linkTable, add, many, acceptLoss: lost, same: joined.map((s) => ({ value: s.value, id: same[s.value]! })) })
+      await api.connect(table.name, field.name, { to: linkTable, add, many, acceptLoss: lost, same: joined.map((s) => ({ value: s.value, id: same[s.value]!.id })) })
       const saved = await api.changeField(table.name, field.name, { name })
       if (replace) for (const f of twins) await api.deleteField(table.name, f.name)
       if (shown.length && !many) await api.setLookups(table.name, saved.name, shown)
@@ -253,7 +258,11 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
     <Dialog use={field ? undefined : 'field'} title={guided ? `「${field!.name}」${connecting ? '改成用挑的' : releasing ? '改回自己打字' : '改成可以挑好幾個'}` : field ? '編輯欄位' : '新增欄位'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); submit() }}>
         {!guided && (kind !== 'lookup' || !via) && <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
-        {!field && !name && spreads.flatMap((s) => nextColumns(table, s.table)).map((n) => <button type="button" className="link" key={n.name} onClick={() => setName(n.name)}>接著加「{n.name}」</button>)}
+        {!field && !name && spreads.flatMap((s) => nextColumns(table, s.table).map((n) => ({ n, detail: s.table, rest: restOfYear(table, n) }))).map(({ n, detail, rest }) => (
+          <p className="next-cells" key={n.name}>
+            <button type="button" className="link" onClick={() => setName(n.name)}>接著加「{n.name}」</button>
+            {rest.length > 0 && <button type="button" className="link" onClick={() => onYear(detail, rest)}>{restText(rest)}</button>}
+          </p>))}
         {beside && <label className="toggle"><input type="checkbox" checked={!!together} onChange={(e) => setApart(!e.target.checked)} />
           <span>和「{beside.like.length > 2 ? `${beside.like[0]}、${beside.like[1]}…` : beside.like.join('、')}」放在一起<span className="hint">（一樣的填法，也會一起合計、篩選）</span></span></label>}
         {!guided && !together && !field?.cell && <label>類型
@@ -294,7 +303,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
           </label>
         )}
         {connecting && linkTable && <HowMany table={table.name} to={linkTable} many={many} onPick={(more) => { setChosen(more ? 'links' : 'link'); setSame({}); setError('') }} />}
-        {connecting && found && <Matched many={many} to={linkTable} found={found} all={matched!.missing.samples} same={same} onSame={(value, id) => setSame({ ...same, [value]: id })} add={add} onAdd={setAdding} />}
+        {connecting && found && <Matched many={many} to={linkTable} found={found} all={matched!.missing.samples} same={same} onSame={(next) => setSame({ ...same, ...next })} onLater={field!.kind === 'text' && joined.length > 0 && table.can.update ? () => { onClose(); onTidied(field!, joined.map((s) => ({ from: s.value, to: same[s.value]!.name })), many) } : undefined} add={add} onAdd={setAdding} />}
         {showable.length > 0 && <ShowFields from={linkTable} fields={showable} value={shown} onChange={setShown} />}
         {twins.length > 0 && (
           <fieldset className="fill-choice"><legend>這張表原本自己填的{twins.map((f) => `「${f.name}」`).join('、')}怎麼辦？</legend>
@@ -352,30 +361,46 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   )
 }
 
+/** 對不到的名稱（key）其實是對方的哪一筆。 */
+type Same = Record<string, { id: string; name: string } | null>
+/** 先列出幾個對不到的。 */
+const FEW = 8
+
 /** 原本打的字對應到哪些，對不到的怎麼辦。 */
-function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, names, several, cells }, all, same, onSame, add, onAdd }: {
+function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, several, cells }, all, same, onSame, onLater, add, onAdd }: {
   many: boolean; to: string; found: ConnectPreview; add: boolean; onAdd: (add: boolean) => void
   /** 一開始找不到的，包含已經指出是哪一筆的。 */
-  all: ConnectPreview['missing']['samples']; same: Record<string, string>; onSame: (value: string, id: string) => void
+  all: ConnectPreview['missing']['samples']; same: Same; onSame: (next: Same) => void
+  /** 這次先改好挑過的寫法，剩下的下次再弄。 */
+  onLater?: () => void
 }) {
+  const [every, setEvery] = useState(false)
+  // 還沒對到的排前面；對好的收在下面，還是可以改。
+  const todo = all.filter((m) => !same[m.value]), matched = all.filter((m) => same[m.value])
+  const likely = all.filter((m) => m.like && same[m.value] === undefined)
+  const alone = useMemo(() => ({ db: '', tables: [] }), [])
+  const pick = ({ value, rows, like }: (typeof all)[number]) => (
+    <li key={value}><label htmlFor={`same-${value}`}>「{value}」<span className="hint">{rows.toLocaleString()} 筆{!same[value] && (add ? '，沒挑會新加' : '，沒挑會空白')}</span>
+      {like && !same[value] && <button type="button" className="link" onClick={() => onSame({ [value]: like })}>是「{like.name}」嗎？</button>}</label>
+      <ValueInput id={`same-${value}`} field={{ name: value, kind: 'link', linkTable: to } as Field} value={same[value]?.id ?? null} label={same[value]?.name} onChange={(id, name) => onSame({ [value]: id ? { id: String(id), name: name ?? `#${id}` } : null })} /></li>
+  )
   return (
     <>
       <div className="notice" role="status">
         {found + missing.rows + ambiguous.rows === 0 ? '這個欄位還沒有資料，之後直接從那張表挑選。' : `${missing.rows + ambiguous.rows ? `${found.toLocaleString()} ${many ? '處' : '筆'}已經對到` : `${found.toLocaleString()} ${many ? '處' : '筆'}全部對到，沒有遺漏`}（用「${to}」的「${label}」，不看大小寫與前後的空格）。`}
-        {cells.length > 0 && <div className="cells-after" aria-hidden>{cells.map((c) => <p key={c}><span>{c}</span>→{(many ? c.split(/\s*[、,，;；\n]\s*/).filter(Boolean) : [c]).map((n) => <span className="linked" key={n}>{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && same[m.value]) ? names.find((x) => x.id === same[all.find((m) => m.value.toLowerCase() === n.toLowerCase())!.value])?.name : n}</span>)}</p>)}</div>}
+        {cells.length > 0 && <div className="cells-after" aria-hidden>{cells.map((c) => <p key={c}><span>{c}</span>→{(many ? c.split(/\s*[、,，;；\n]\s*/).filter(Boolean) : [c]).map((n) => <span className="linked" key={n}>{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && same[m.value]) ? same[all.find((m) => m.value.toLowerCase() === n.toLowerCase())!.value]!.name : n}{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && !same[m.value]) && '（還沒對到）'}</span>)}</p>)}</div>}
       </div>
       {several > 0 && <p className="notice" role="status">有 {several.toLocaleString()} 筆像是一格寫了好幾個。上面選「可能好幾個」，就會分開來對應。</p>}
       {all.length > 0 && (
         <div className={missing.rows && !add ? 'notice warn' : 'notice'} role="status">
           <strong>{missing.rows ? `「${to}」裡找不到這 ${missing.values.toLocaleString()} 個` : '寫法不同的都對好了'}</strong>
-          <ul className="same-as">{all.map(({ value, rows }) => (
-            <li key={value}><span>「{value}」<span className="hint">{rows.toLocaleString()} 筆</span></span>
-              {names.length > 0 && <select aria-label={`「${value}」是哪一筆`} value={same[value] ?? ''} onChange={(e) => onSame(value, e.target.value)}>
-                <option value="">{add ? `加到「${to}」` : '變成空白'}</option>
-                <optgroup label="寫法不同，其實就是">{names.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</optgroup>
-              </select>}</li>
-          ))}</ul>
-          {missing.values > missing.samples.length && <p>還有 {(missing.values - missing.samples.length).toLocaleString()} 個沒有列出來。</p>}
+          <p>有的可能只是寫法不同。在右邊找出是哪一筆，就會對上；沒有挑的{add ? `會加到「${to}」` : '會變成空白'}。</p>
+          {likely.length > 1 && <p><button type="button" className="link" onClick={() => onSame(Object.fromEntries(likely.map((m) => [m.value, m.like!])))}>有 {likely.length.toLocaleString()} 個猜得到是哪一筆，先全部對上</button>，再看對不對</p>}
+          <LinkedTables value={alone}><ul className="same-as">{(every ? todo : todo.slice(0, FEW)).map(pick)}</ul>
+            {!every && todo.length > FEW && <button type="button" onClick={() => setEvery(true)}>還有 {(todo.length - FEW).toLocaleString()} 個，全部列出來</button>}
+            {matched.length > 0 && <details open><summary>已經對好 {matched.length.toLocaleString()} 個，看看對不對</summary><ul className="same-as">{matched.map(pick)}</ul></details>}</LinkedTables>
+          {every && missing.values > missing.samples.length && <p>還有 {(missing.values - missing.samples.length).toLocaleString()} 個沒有列出來，先弄好這些再打開一次。</p>}
+          {onLater && missing.rows > 0 && <p className="same-later"><button type="button" onClick={onLater}>先存好挑過的 {Object.values(same).filter(Boolean).length.toLocaleString()} 個，剩下的下次再弄</button><span className="hint">只把這些改成「{to}」的寫法，這一欄還是用打字的</span></p>}
           {missing.rows > 0 && (canAdd
             ? <label className="toggle"><input type="checkbox" checked={add} onChange={(e) => onAdd(e.target.checked)} />把找不到的加到「{to}」（只有名稱，其他內容之後再補）</label>
             : <p>沒有指出是哪一筆的，會變成空白。想保留的話，先到「{to}」新增。</p>)}
