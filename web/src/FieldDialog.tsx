@@ -286,6 +286,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (
           <FillChoice table={table.name} field={name.trim()} to={asked.name} kind={kind} onPick={(next) => { setLinkTable(asked.name); setChosen(next); setShown([]) }} />
         )}
+        {!field && !chosen && !together && kind === 'text' && sources.length > 0 && <p className="hint">也可以從「{sources[0]!.table}」算過來：有幾筆、合計多少、最晚哪一天。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>看「{sources[0]!.table}」的統計</button></p>}
         {!field && !asked && !together && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
         {kind === 'rollup' && !together && <RollupEditor stock={table.fields.some((f) => FLOOR.test(f.name))} from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={(next) => {
           // 名稱是自動取的才跟著改，自己打的不動。

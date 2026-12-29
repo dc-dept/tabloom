@@ -1202,7 +1202,8 @@ export function TableView({ waiting, onReview, onFind, me, onInvite, canCreate, 
             <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆</button>
             <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
-        {news && <button className="link news" onClick={() => { setNews(false); void reload(); refresh() }}>有新的內容，按這裡更新</button>}
+        {/* 視窗或側邊開著時不說，關掉就會自己換上。 */}
+        {news && !panel && !modal && !adding && <button className="link news" onClick={() => { setNews(false); void reload(); refresh() }}>有新的內容，按這裡更新</button>}
         {cards && !layout && table.can.insert && (
           <button className="link" data-guide="add" onClick={() => setPanel({ row: null })}>＋ 新增一筆</button>
         )}
