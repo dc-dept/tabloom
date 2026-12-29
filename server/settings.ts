@@ -301,6 +301,61 @@ export async function ensureSettings(db: Db) {
     );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
+    -- 自動化：table_name 的某一筆變成符合條件時通知或在別張表新增，用 user_id 這個人的權限做。last 是上次做了什麼。
+    create table if not exists tabloom.automations (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      name text not null,
+      config jsonb not null,
+      user_id bigint references tabloom.users on delete set null,
+      active boolean not null default true,
+      last jsonb,
+      error text
+    );
+    create index if not exists automations_table on tabloom.automations (database_id, table_name);
+    -- 哪一筆讓它新增了哪一筆；新增的那筆還沒有人處理時，不會再新增一次。只存編號。
+    create table if not exists tabloom.automation_runs (
+      automation_id bigint not null references tabloom.automations on delete cascade,
+      row_id text not null,
+      made_oid bigint not null,
+      made_id text not null,
+      at timestamptz not null default now(),
+      primary key (automation_id, row_id)
+    );
+    -- 給每個人的通知；只存是哪一筆，內容用收到的人的權限現讀。
+    create table if not exists tabloom.notices (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      automation_id bigint references tabloom.automations on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      table_name text not null,
+      row_id text not null,
+      by_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now()
+    );
+    create unique index if not exists notices_row on tabloom.notices (user_id, automation_id, row_id);
+    -- 自動化要通知的網址與簽章用的密鑰，都加密。host 只用來顯示。
+    create table if not exists tabloom.hooks (
+      automation_id bigint primary key references tabloom.automations on delete cascade,
+      url bytea not null,
+      host text not null,
+      secret bytea not null
+    );
+    -- 要送給其他系統的內容；加密，送到之後就清掉。
+    create table if not exists tabloom.hook_sends (
+      id uuid primary key,
+      seq bigint generated always as identity,
+      automation_id bigint not null references tabloom.automations on delete cascade,
+      row_id text not null,
+      body bytea,
+      state text not null default 'waiting' check (state in ('waiting', 'sent', 'failed')),
+      tries int not null default 0,
+      next_at timestamptz not null default now(),
+      at timestamptz not null default now(),
+      error text
+    );
+    create index if not exists hook_sends_automation on tabloom.hook_sends (automation_id, state, next_at);
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)
