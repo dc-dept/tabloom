@@ -34,7 +34,7 @@ const FACTS = `
          (select coalesce(json_agg(x), '[]') from (select relname as name, size::float8 from t order by size desc, relname limit 5) x) as largest,
          (select coalesce(sum(numbackends), 0)::int from pg_stat_database) as used, current_setting('max_connections')::int as max,
          current_setting('server_version_num')::int / 10000 as version, (select rolsuper from pg_roles where rolname = current_user) as superuser,
-         json_build_object('xid', pg_snapshot_xmax(pg_current_snapshot())::text, 'tables', coalesce(json_agg(oid::bigint) filter (where relkind in ('r', 'p', 'f')), '[]')) as seal
+         json_build_object('xid', pg_snapshot_xmin(pg_current_snapshot())::text, 'tables', coalesce(json_agg(oid::bigint) filter (where relkind in ('r', 'p', 'f')), '[]')) as seal
     from t`
 
 /** 刪除時會一起刪掉的表；擴充套件的不算。 */
@@ -49,7 +49,9 @@ const TANGLED = `
     join pg_class p on p.oid = i.inhparent join pg_namespace pn on pn.oid = p.relnamespace
    where x.relkind in ('r', 'p', 'f') and (x.ns = $1 or pn.nspname = $1) and (x.ns <> pn.nspname or x.relkind = 'f' or not pg_has_role(x.relowner, 'usage')) order by 1`
 /** 同一份資料可以用不同的主機名稱加入，所以問伺服器自己是誰。 */
-const IDENTITY = `select concat_ws('/', pg_postmaster_start_time(), (select oid from pg_database where datname = current_database()), (select oid from pg_namespace where nspname = $1)) as id`
+const PLACE = `select pg_postmaster_start_time()::text as started, concat_ws('/', (select oid from pg_database where datname = current_database()), (select oid from pg_namespace where nspname = $1)) as place`
+/** 唯讀的複本啟動時間不同，但這個編號和主要的那台一樣。有些服務不開放。 */
+const SYSTEM = 'select system_identifier::text as id from pg_control_system()'
 
 /** 一台資料庫伺服器最多同時開幾條：連上後依它允許的總數取六成，其他留給 tabloom 的設定、其他程式與備份。PostgreSQL 預設總共 100 條。 */
 const MAX_CONNECTIONS = 60
@@ -362,7 +364,8 @@ export class Databases {
   }
 
   /** 移除連線與檢視，以及 tabloom 建立的帳號；不會動到資料。回傳刪不掉的帳號。 */
-  async remove(id: string, userId: string): Promise<string[]> {
+  remove(id: string, userId: string) { return this.#inLine(id, () => this.#remove(id, userId)) }
+  async #remove(id: string, userId: string): Promise<string[]> {
     const { owner } = await this.#get(id, userId)
     if (!owner) return this.#removeMember(id, userId)
     const { rows: keys } = await this.#db.query<{ username: string; user: null }>('select username, null as user from tabloom.keys where database_id = $1', [id])
@@ -704,15 +707,39 @@ export class Databases {
   async #twin(row: MemberRow, me: pg.Pool) {
     const { rows } = await this.#db.query<{ id: string; owner: string; schema: string; same: boolean }>(
       `select id::text, owner_id::text as owner, schema_name as schema, database = $2 and schema_name = $3 as same from tabloom.databases where id <> $1`, [row.id, row.database, row.schema])
-    const who = async (pool: pg.Pool, schema: string) => (await pool.query<{ id: string }>(IDENTITY, [schema])).rows[0]!.id
+    const who = async (pool: pg.Pool, schema: string) => ({
+      ...(await pool.query<{ started: string; place: string }>(PLACE, [schema])).rows[0]!,
+      system: await pool.query<{ id: string }>(SYSTEM).then((r) => r.rows[0]!.id, () => null),
+    })
     const mine = await who(me, row.schema)
     return (await Promise.all(rows.map(async (d) => {
-      try { return await who((await this.#admin(d.id, d.owner)).pool, d.schema) === mine } catch { return d.same }
+      try {
+        const its = await who((await this.#admin(d.id, d.owner)).pool, d.schema)
+        return its.place === mine.place && (its.started === mine.started || (its.system !== null && its.system === mine.system))
+      } catch { return d.same }
     }))).some(Boolean)
   }
 
+  /**
+   * 刪除全部資料，再移除連線。輪到時才用 check 重新確認能不能刪；刪完以前鎖住設定裡的這一筆，
+   * 狀態、負責人與保存規定都不能改，才不會一邊取回、一邊刪掉。
+   */
+  destroy(id: string, ownerId: string, seen: string[], check: () => Promise<Seal>, done: (gone: { tables: number; rows: number }) => Promise<void>) {
+    return this.#inLine(id, async () => {
+      const gone = await transaction(this.#db, async (tx) => {
+        // 表很大時會等比較久。
+        await tx.query('set local idle_in_transaction_session_timeout = 0')
+        await tx.query('select from tabloom.databases where id = $1 for update', [id])
+        return this.#dropTables(id, ownerId, seen, await check())
+      })
+      // 資料已經刪了，先留下紀錄，後面清理帳號沒做完也查得到。
+      await done(gone)
+      return this.#remove(id, ownerId)
+    })
+  }
+
   /** 刪除這個 schema 裡的每一張表。seen 是他看到的表名，seal 是封存時記下的。有任何一件事對不上時，一張都不刪。 */
-  async dropTables(id: string, ownerId: string, seen: string[], seal: Seal) {
+  async #dropTables(id: string, ownerId: string, seen: string[], seal: Seal) {
     const row = await this.#owned(id, ownerId)
     if (row.state !== 'archived') throw new UserError('要先封存才能刪除。', 409)
     // tabloom 自己的設定也是一個 schema，刪掉整個平台就不能用了。

@@ -323,16 +323,17 @@ export class Registrar {
 
   /** 真的刪除資料，不能復原。name 要一字不差，tables 是他看到的表。 */
   async destroy(id: string, me: { id: string; email: string }, name: string, tables: string[]) {
-    const [d, policy] = await Promise.all([this.#mine(id, me.id), this.policy()])
-    if (d.state !== 'archived') throw new UserError('要先停用、再封存，最後才能刪除。', 409)
-    const blocked = this.#blocked(d, policy)
-    if (blocked) throw new UserError(blocked, 409)
-    if (name !== d.name) throw new UserError('名稱不一樣，所以沒有刪除。')
-    if (!d.sealed) throw new UserError('封存之後還沒有連上過這個資料庫，看不出有沒有人寫入。請過一小時再試。', 409)
-    const gone = await this.#databases.dropTables(id, me.id, tables, d.sealed)
-    // 資料已經刪了，先留下紀錄，後面清理帳號沒做完也查得到。
-    await this.log(d, 'delete', me.email, `${gone.tables} 張表，約 ${gone.rows.toLocaleString('zh-TW')} 筆（${d.where}）`)
-    return { leftover: await this.#databases.remove(id, me.id) }
+    let d!: Row
+    const leftover = await this.#databases.destroy(id, me.id, tables, async () => {
+      d = await this.#mine(id, me.id)
+      if (d.state !== 'archived') throw new UserError('要先停用、再封存，最後才能刪除。', 409)
+      const blocked = this.#blocked(d, await this.policy())
+      if (blocked) throw new UserError(blocked, 409)
+      if (name !== d.name) throw new UserError('名稱不一樣，所以沒有刪除。')
+      if (!d.sealed) throw new UserError('封存之後還沒有連上過這個資料庫，看不出有沒有人寫入。請過一小時再試。', 409)
+      return d.sealed
+    }, (gone) => this.log(d, 'delete', me.email, `${gone.tables} 張表，約 ${gone.rows.toLocaleString('zh-TW')} 筆（${d.where}）`))
+    return { leftover }
   }
 
   // ---- 系統管理員 ----

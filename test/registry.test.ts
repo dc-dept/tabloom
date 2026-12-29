@@ -349,6 +349,16 @@ test('刪除要過了期限、名稱與張數都對、沒有別的程式在用�
   const again = async () => { await move('readonly'); await ago('state_at', 31); await move('archived'); await ago('state_at', 91) }
   await again()
 
+  // 封存以前就開始、封存之後才寫完的交易。
+  const early = new pg.Client({ connectionString: TEST_URL })
+  await early.connect()
+  await early.query('begin; select pg_current_xact_id()')
+  await again()
+  await early.query(`insert into ${SCHEMA}."密表" ("密欄") values ('密早'); commit`)
+  await early.end()
+  await refused(409, /封存之後還有別的程式寫入/, ...remove())
+  await again()
+
   // 表名一樣，其實換過一張。
   await pool.query(`alter table ${SCHEMA}."密表" rename to "密舊"; create table ${SCHEMA}."密表" (id int); drop table ${SCHEMA}."密舊"`)
   await refused(409, /新增或換過表格/, ...remove())
@@ -368,7 +378,18 @@ test('刪除要過了期限、名稱與張數都對、沒有別的程式在用�
   await refused(409, /和你剛才看到的不一樣/, ...remove())
   await pool.query(`drop table ${SCHEMA}.other; drop role tabloom_registry_other`)
 
-  expect(await ok(...remove())).toEqual({ leftover: [] })
+  // 同時取回與刪除：只有一邊成功，取回成功時資料一定還在。
+  for (let i = 0; i < 8; i++) {
+    const deleting = send(...remove())
+    await new Promise((r) => setTimeout(r, i * 4))
+    const back = await send('PUT', at('/state'), { state: 'readonly', note: '' }), gone = await deleting
+    expect([back.status, gone.status].filter((s) => s === 200), `${back.text} ${gone.text}`).toHaveLength(1)
+    expect(await count()).toBe(gone.status === 200 ? 0 : 1)
+    if (gone.status === 200) { expect(JSON.parse(gone.text)).toEqual({ leftover: [] }); expect([404, 409]).toContain(back.status); break }
+    await ago('state_at', 31); await move('archived'); await ago('state_at', 91)
+  }
+  // 每一輪都是取回先到時，最後再刪一次。
+  if (await count()) expect(await ok(...remove())).toEqual({ leftover: [] })
   expect(await count()).toBe(0)
   expect((await pool.query(`select from pg_namespace where nspname = $1`, [SCHEMA])).rowCount).toBe(1)
   expect(await ok('GET', '/api/databases')).toEqual([])
