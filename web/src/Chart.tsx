@@ -753,8 +753,8 @@ function Picked({ table, by, fields, query, name, picks, onOpen, onClose }: Layo
     try {
       do rows.push(...(await api.query(table.name, { match, filters, sorts, search: query.search, within: query.within ?? [], picks, limit: 500, offset: rows.length })).rows)
       while (rows.length < page!.total && rows.length % 500 === 0)
-      saveRows(`${table.name} - ${name}`, table.fields.filter((f) => !query.config.hidden.includes(f.name) && !(f.primaryKey && f.readonly)), rows)
-      setSaved(`已下載 ${rows.length.toLocaleString()} 筆`)
+      const file = saveRows(`${table.name} - ${name}`, table.fields.filter((f) => !query.config.hidden.includes(f.name) && !(f.primaryKey && f.readonly)), rows)
+      setSaved(`已下載「${file}」，共 ${rows.length.toLocaleString()} 筆`)
     } catch (e) { setSaved((e as Error).message) }
   }
   const paintRow = usePaint(table)

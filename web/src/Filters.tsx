@@ -29,6 +29,8 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
   // 填了從哪天起，接著多半要填到哪天。
   const from = isComplete(last) && !last.than && ['gt', 'gte'].includes(last.op) && ['date', 'datetime'].includes(byName(last.field).kind)
   const ended = byName(last.field).kind === 'select' ? byName(last.field).options!.find((o) => DONE.test(o)) : undefined
+  // 挑了誰，接著多半只要某一天以後的，例如換班。
+  const days = fields.filter((f) => f.kind === 'date'), since = !who && days.length === 1 && isComplete(last) && ['select', 'person', 'link'].includes(byName(last.field).kind) && !filters.some((f) => f.field === days[0]!.name) ? days[0] : undefined
   const blank = !isComplete(last) && OPS[byName(last.field).kind].includes('empty')
   return (
     <>
@@ -59,6 +61,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
       )}
       {blank && ended && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'isNot', value: ended }))}>只看還沒「{ended}」的</button>}
       {blank && (who || !OPS[byName(last.field).kind].includes('during')) && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
+      {since && <button type="button" className="link" onClick={() => set([...filters, { field: since.name, op: 'gte' }])}>＋ 從哪一天起</button>}
       {from && <button type="button" className="link" onClick={() => set([...filters, { field: last.field, op: 'lte' }])}>＋ 到哪一天為止</button>}
       <button type="button" className="link" onClick={() => setMore(!more)}>＋ 再加一個條件</button>
       {more && <FieldChoices text="再看哪個欄位？" fields={fields} onPick={(f) => { setMore(false); set([...filters, nextFilter(filters, f)]) }} />}

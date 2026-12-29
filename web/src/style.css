@@ -1296,3 +1296,9 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .hand { display: grid; gap: 6px; } .hand .hint { margin: 0; }
 .hand ul { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .hand li { padding: 6px 12px; } .hand li + li { border-top: 1px solid var(--line); }
+/* 有預覽的視窗比較長，幾個下拉並排，下面的選項才不會被切掉。 */
+@media (min-width: 640px) {
+  .dialog form:has(> .preview) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dialog form:has(> .preview) > * { grid-column: 1 / -1; }
+  .dialog form:has(> .preview) > label:has(> select) { grid-column: auto; }
+}
