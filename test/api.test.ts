@@ -2682,6 +2682,10 @@ test('改回自己打字可以整次復原：同名的接回原本那一筆，�
   const { back } = await ok('POST', url('tables', '訂單', 'fields', '客戶', 'disconnect'))
   expect(back).toMatchObject({ field: '客戶', to: '客戶', many: false, lookups: [{ name: '電話', field: '電話' }, { name: '等級', field: '等級' }] })
   const undo = () => send('POST', url('tables', '訂單', 'reconnect'), back)
+  // 原本那一筆刪掉以後只剩另一家同名的，不能接過去；救回來就可以。
+  const { undo: restore } = await change('客戶', { remove: [x!.id!] })
+  expect((await undo()).body.error).toContain('「客戶」有 1 筆原本挑的，已經從「客戶」刪掉了')
+  await change('客戶', restore!)
   // 之後打了名單上沒有的，或改了帶出來的內容，復原會弄丟，所以不給。
   await change('訂單', { update: [{ id: c!.id!, values: { 客戶: '沒有這家' } }] })
   expect((await undo()).body.error).toContain('「客戶」有 1 筆在「客戶」裡對不到')

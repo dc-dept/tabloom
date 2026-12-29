@@ -313,9 +313,13 @@ export async function reconnectField(tx: pg.PoolClient, cat: Catalog, table: Tab
   await tx.query(`lock table ${ref} in access exclusive mode`)
   await tx.query(`lock table ${cat.ref(target)} in share row exclusive mode`)
   // 後來改過名稱的，照新的名稱對；沒改的，接回原本那一筆。
-  const { rows: exact } = await tx.query<{ id: string; links: string[] }>(
-    `select c.id, c.links from jsonb_to_recordset($1::jsonb) c(id text, now text, links text[]) join ${ref} r on r.${pk}::text = c.id and r.${quote(field.name)}::text is not distinct from c.now
-      where cardinality(c.links) > 0 and not exists (select from unnest(c.links) l where not exists (select from ${cat.ref(target)} n where n.${quote(target.primaryKey)}::text = l))`, [JSON.stringify(back.cells)])
+  const { rows: picked } = await tx.query<{ id: string; links: string[]; gone: boolean }>(
+    `select c.id, c.links, exists (select from unnest(c.links) l where not exists (select from ${cat.ref(target)} n where n.${quote(target.primaryKey)}::text = l)) as gone from jsonb_to_recordset($1::jsonb) c(id text, now text, links text[]) join ${ref} r on r.${pk}::text = c.id and r.${quote(field.name)}::text is not distinct from c.now
+      where cardinality(c.links) > 0`, [JSON.stringify(back.cells)])
+  // 原本那一筆刪掉了，就算還有同名的也不是同一筆，不能改接過去。
+  const gone = picked.filter((c) => c.gone).length
+  if (gone) throw new UserError(`「${field.name}」有 ${gone} 筆原本挑的，已經從「${target.name}」刪掉了，所以不能復原。先到「${target.name}」救回來，或${other.slice(1)}`, 409)
+  const exact = picked.map(({ id, links }) => ({ id, links }))
   const { rows: [r] } = await tx.query<{ lost: string }>(
     `select count(*) as lost from (${mentions(ref, field, back.many)}) m left join (${named(cat, target, target.labelField)}) n using (k) where n.n is distinct from 1 and (m.t).${pk}::text <> all ($2::text[])`,
     ['[]', exact.map((c) => c.id)])
