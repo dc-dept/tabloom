@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { canGroupBy, columnField, columnSource, columnTitle, MAX_COLUMNS, MAX_STEPS, samePath, seenAcross, startsWith, statOps, walk, type AcrossColumn, type AcrossConfig, type AcrossGroups, type AcrossPage, type AcrossRow, type Step } from '../shared/across.ts'
+import { anchorOf, canGroupBy, columnField, columnSource, columnTitle, MAX_COLUMNS, MAX_STEPS, samePath, seenAcross, statOps, walk, type AcrossColumn, type AcrossConfig, type AcrossGroups, type AcrossPage, type AcrossRow, type Step } from '../shared/across.ts'
 import { comparable, isBorrowed, OPS, searchTerms, type Field, type Filter, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
@@ -83,10 +83,8 @@ class Plan {
     const column = this.config.columns.find((c) => c.id === id)!
     const { table: { name }, field } = columnSource(this.cat.tables, this.base.name, column)!, table = this.cat.table(name)
     if (!column.op) return { column, table, field: field!, node: this.node(column.path) }
-    const steps = walk(this.cat.tables, this.base.name, column.path)!
-    const own = steps.findIndex((s, i) => s.many && !startsWith(this.config.rows, column.path.slice(0, i + 1)))
-    const at = own < 0 ? steps.findLastIndex((s) => s.many) : own
-    return { column, table, field, op: column.op, anchor: this.node(column.path.slice(0, at)), tail: column.path.slice(at) }
+    const start = anchorOf(this.cat.tables, this.base.name, this.config.rows, column.path)
+    return { column, table, field, op: column.op, anchor: this.node(start), tail: column.path.slice(start.length) }
   }
 
   /** 從 anchor 走完 tail；p0 是開始的那一筆，last 是最後那一筆。 */
@@ -132,7 +130,7 @@ class Plan {
   #filter(f: Filter): string | null {
     const s = this.source(f.field), { tables } = this.cat
     const fields = this.config.columns.map((c) => columnField(tables, this.base.name, c)!), field = fields.find((x) => x.name === f.field)!
-    if (!OPS[field.kind].includes(f.op)) throw new UserError(`「${columnTitle(this.config.columns, s.column)}」不支援這種篩選方式。`)
+    if (!OPS[field.kind].includes(f.op)) throw new UserError(`「${columnTitle(this.cat.tables, this.base.name, this.config.columns, s.column)}」不支援這種篩選方式。`)
     const col = this.value(f.field)
     if (f.than) {
       if (!comparable(fields, f).some((x) => x.name === f.than!.field)) throw new UserError('這兩個欄位不能互相比。')
@@ -160,7 +158,7 @@ class Plan {
   /** 分組的那一欄；空白的那一組是空字串。 */
   group() {
     const s = this.source(this.config.group!), { cat } = this
-    if ('op' in s || !canGroupBy(s.column, s.field)) throw new UserError(`不能依「${columnTitle(this.config.columns, s.column)}」分組。`)
+    if ('op' in s || !canGroupBy(s.column, s.field)) throw new UserError(`不能依「${columnTitle(this.cat.tables, this.base.name, this.config.columns, s.column)}」分組。`)
     return { key: `coalesce(${Plan.here(s, groupKey(cat, s.table, s.field, s.node.alias))}, '')`, label: s.field.kind === 'link' ? textExpr(cat, s.table, s.field, s.node.alias) : 'null::text', order: () => sortExpr(cat, s.table, s.field, this.params, s.node.alias),
       desc: this.config.sorts.find((x) => x.field === s.column.id)?.desc }
   }
@@ -261,5 +259,5 @@ export async function groupAcross(db: Db, cat: Catalog, base: Table, q: AcrossQu
 export async function* exportAcross(tx: pg.PoolClient, cat: Catalog, base: Table, q: AcrossQuery, viewer: Viewer) {
   const { columns } = q.across
   const { params, sql } = pageSql(cat, base, q, viewer, null, (f, value, text) => (f.kind === 'datetime' ? `to_char(${value}, 'YYYY-MM-DD HH24:MI:SS')` : f.kind === 'checkbox' ? `upper((${value})::text)` : text()), false)
-  yield* streamCsv(tx, { sql, values: params.values, head: columns.map((c) => columnTitle(columns, c)), isText: columns.map((c) => isCsvText(columnField(cat.tables, base.name, c)!)) })
+  yield* streamCsv(tx, { sql, values: params.values, head: columns.map((c) => columnTitle(cat.tables, base.name, columns, c)), isText: columns.map((c) => isCsvText(columnField(cat.tables, base.name, c)!)) })
 }

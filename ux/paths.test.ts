@@ -60,6 +60,19 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('把這個畫面存起來'); await p.fill('名稱', '未完成'); await p.click('儲存')
     await p.page.locator('.views').getByText('未完成').waitFor()
   },
+  async 合起來看(p) {
+    await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('跨表畫面'))
+    await p.click(p.page.locator('.across-place').filter({ hasText: '客戶' })); await p.click(p.page.locator('.across-inside').getByText('產業'))
+    await p.click(p.page.locator('.across-place').filter({ hasText: '工作' })); await p.click(p.page.getByText('只看統計')); await p.click(p.page.locator('.across-stat').getByText('工時'))
+    await p.click('建立跨表畫面')
+    const { page } = p
+    await page.getByText('已建立「專案總表」').waitFor()
+    // 最上面那個專案有三件工作，還是只有一列；最下面是全部的合計。
+    await page.locator('.across tbody tr').filter({ hasText: '產線看板' }).filter({ hasText: '62' }).waitFor()
+    expect(await page.locator('.across tbody tr').count()).toBe(6)
+    await page.locator('.across tfoot').getByText('121').waitFor()
+  },
   async 從名單挑選(p) {
     await p.click('＋ 新增欄位'); await p.type('負責人'); await p.choose('類型', 'select')
     await p.fill('選項 1', '小安'); await p.press('Enter'); await p.type('小柏')

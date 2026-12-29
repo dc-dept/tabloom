@@ -712,7 +712,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   )
 }
 
-function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: React.ReactNode }) {
+export function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   const [at, setAt] = useState({ left: x, top: y })
   useLayoutEffect(() => {

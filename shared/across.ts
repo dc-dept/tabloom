@@ -72,6 +72,12 @@ export function manyPart(tables: Known[], base: string, path: Step[]): Step[] {
   return path.slice(0, steps.findLastIndex((s) => s.many) + 1)
 }
 
+/** 統計從哪裡開始算：一列展開到的地方之後，第一個會變成好幾筆的那一步。 */
+export function anchorOf(tables: Known[], base: string, rows: Step[], path: Step[]): Step[] {
+  const steps = walk(tables, base, path) ?? [], own = steps.findIndex((s, i) => s.many && !startsWith(rows, path.slice(0, i + 1)))
+  return path.slice(0, own < 0 ? Math.max(0, steps.findLastIndex((s) => s.many)) : own)
+}
+
 /** 這一欄在哪張表、是哪個欄位；看不到或已經不在時是 null。 */
 export function columnSource(tables: Known[], base: string, column: AcrossColumn): { table: Known; field: Field | null } | null {
   const steps = walk(tables, base, column.path), table = steps && (steps.at(-1)?.table ?? tables.find((t) => t.name === base))
@@ -86,15 +92,23 @@ export function columnSource(tables: Known[], base: string, column: AcrossColumn
 /** 可以怎麼合起來算。編號沒有意義；一筆一筆累加的欄位，最後一筆才是答案，不能再加起來。 */
 export const statOps = (f: Field): RollupOp[] => (f.primaryKey || f.formula?.running ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 const canStat = (f: Field, op: RollupOp) => statOps(f).includes(op)
+/** 條件寫在名稱後面，看得出只算了哪些。 */
+const said = (f: Filter) => {
+  const than = f.than ? f.than.field : f.value ?? ''
+  const sign = { isNot: '不是', notContains: '不含', gt: '＞', gte: '≥', lt: '＜', lte: '≤', notDuring: '不在' }[f.op as string]
+  return f.op === 'isTrue' ? f.field : f.op === 'isFalse' ? `沒有${f.field}` : f.op === 'empty' ? `沒有填${f.field}` : f.op === 'notEmpty' ? `有填${f.field}` : f.op === 'past' ? `${f.field}已過` : f.op === 'isMe' ? `${f.field}是我` : f.op === 'within' ? `${f.field}${than} 天內` : sign ? `${f.field}${sign}${than}` : f.than ? `${f.field}＝${than}` : than
+}
 /** 沒有取名字時怎麼稱呼這一欄。 */
-export function columnTitle(columns: AcrossColumn[], column: AcrossColumn): string {
+export function columnTitle(tables: Known[], base: string, columns: AcrossColumn[], column: AcrossColumn): string {
   if (column.title) return column.title
   const place = (s: Step) => (s.back ? s.table : s.link)
-  const plain = ({ path, field, op, title, only }: AcrossColumn, depth: number) => {
+  const plain = (c: AcrossColumn, depth: number) => {
+    const { path, field, op, title, only } = c
     if (title) return title
+    const kind = op === 'min' || op === 'max' ? columnSource(tables, base, c)?.field?.kind : undefined, dated = kind === 'date' || kind === 'datetime'
     const from = path.slice(-depth).map(place).join('的')
-    const what = !op ? field! : op === 'count' ? '有幾筆' : `${field}${{ sum: '加總', avg: '平均', min: '最小', max: '最大' }[op]}`
-    const which = only?.filters.map((f) => f.value ?? '').filter(Boolean).join('、')
+    const what = !op ? field! : op === 'count' ? '有幾筆' : `${field}${{ sum: '加總', avg: '平均', min: dated ? '最早' : '最小', max: dated ? '最晚' : '最大' }[op]}`
+    const which = only?.filters.map(said).join('、')
     return `${from}${from && op !== 'count' ? '的' : ''}${what}${which ? `（${which}）` : ''}`
   }
   // 兩欄的名稱一樣時多寫一層，才分得出是誰的。

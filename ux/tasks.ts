@@ -1,6 +1,7 @@
 import type pg from 'pg'
 import type { Person } from './person.ts'
 import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS } from './products.ts'
+import type { AcrossConfig } from '../shared/across.ts'
 import type { ViewConfig } from '../shared/types.ts'
 import { DATA } from './messy/data.ts'
 import { lay, MESS } from './messy/sheet.ts'
@@ -237,6 +238,15 @@ export const TASKS: Task[] = [
       return !v ? '沒有保存同時包含篩選與排序的檢視'
         : unless(v.config.filters.some((f) => f.field === '完成' && f.op === 'isFalse'), '篩選不是未完成')
           ?? unless(v.config.sorts[0]?.field === '工時' && v.config.sorts[0].desc, '排序不是工時由大到小')
+    },
+  },
+  {
+    id: '合起來看',
+    goal: '開會要看每個專案花了多少力氣：一列一個專案，寫出名稱、客戶是哪個產業、那個專案的工作總共幾小時。這些分別記在三張表裡。請做成一個之後點得到的畫面，內容要跟著資料變。',
+    limit: 14,
+    async check(db) {
+      const { rows } = await db.query<{ across: AcrossConfig }>(`select config->'across' as across from tabloom.views where kind = 'across' and table_name = '專案'`)
+      return !rows.length ? '沒有做出合起來的畫面' : unless(rows.some(({ across: { rows: each, columns } }) => !each.length && columns.some((c) => c.field === '名稱' && !c.path.length) && columns.some((c) => c.field === '產業') && columns.some((c) => c.field === '工時' && c.op === 'sum')), '欄位不對，或不是一列一個專案')
     },
   },
   {

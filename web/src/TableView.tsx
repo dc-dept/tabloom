@@ -3,6 +3,7 @@ import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { fillIn } from '../../shared/match.ts'
 import { ANNUALS, adviceKey, MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
+import { NewAcrossDialog } from './AcrossFields.tsx'
 import { AdviceBar, releasedKeys, wasDeclined, UNIT_WORD } from './Advice.tsx'
 import { ViewTabs } from './ViewTabs.tsx'
 import { CHANGED, clock, useApi, saving, account } from './api.ts'
@@ -14,7 +15,7 @@ import { clean } from './config.ts'
 import { betterName } from './Chart.tsx'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
-import { saveFile, saveRows, saveSheet } from './files.ts'
+import { excelFrom, saveFile, saveRows, saveSheet } from './files.ts'
 import { minutesOf } from '../../shared/minutes.ts'
 import { digitsOf } from './adjust.ts'
 import { savedText, sortLabel, conditionText, display, groupText, rowTitle, totalLabel, totalText, copyText, whyFixed } from './format.ts'
@@ -78,20 +79,18 @@ import { NotesDialog } from './NotesDialog.tsx'
 import { copyToClipboard, MenuItem, Popover, ViewIcon } from './ui.tsx'
 import { AddOption, LinkedTables } from './ValueInput.tsx'
 
-import { CODE_NAME, parseCsv, unescapeFormula } from '../../shared/csv.ts'
-import { writeXlsx } from '../../shared/writeXlsx.ts'
+import { CODE_NAME } from '../../shared/csv.ts'
 
 const seatsOf = (table?: Table) => table && seatsIn(table)?.name
 
 /** 匯出時加了單引號避免被當成公式的欄位。 */
-const isPlain = (f: Field) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind)
 
 const PAGE = 100
 /** 已經打開給他看過的確認。 */
 const greeted = new Set<string>()
 
 const same = (a: ViewConfig, b: ViewConfig) =>
-  a.match === b.match && a.by === b.by && a.group === b.group && a.subgroup === b.subgroup && !a.folded === !b.folded && ['chart', 'timeline', 'tiles', 'note'].every((k) => JSON.stringify(a[k as 'chart']) === JSON.stringify(b[k as 'chart'])) && ['filters', 'sorts', 'hidden'].every((k) => {
+  a.match === b.match && a.by === b.by && a.group === b.group && a.subgroup === b.subgroup && !a.folded === !b.folded && ['chart', 'timeline', 'tiles', 'note', 'across'].every((k) => JSON.stringify(a[k as 'chart']) === JSON.stringify(b[k as 'chart'])) && ['filters', 'sorts', 'hidden'].every((k) => {
     const key = k as 'filters' | 'sorts' | 'hidden'
     return JSON.stringify(a[key]) === JSON.stringify(b[key])
   })
@@ -403,7 +402,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     reshaped.current = false
     setNews(false); void reload(); refresh()
   }, [news, panel, modal, confirming, adding, printing, checked.size])
-  useFresh([table.name, ...(layout?.page ? (config.tiles ?? []).map((t) => t.table) : [])], (what) => {
+  useFresh([table.name, ...(layout?.page ? (config.tiles ?? []).map((t) => t.table) : []), ...(config.across?.columns ?? []).flatMap((c) => c.path.map((p) => p.table))], (what) => {
     if (isForm) return what === 'shape' && !occupied() ? void reload() : undefined
     // 勾選著的重新載入後還在，加了欄位就直接換上。
     if (what === 'shape' && busy()) reshaped.current = true
@@ -891,9 +890,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     const said = [...(dirty ? config.filters : []).flatMap((f) => (f.op === 'is' && f.value && ['text', 'select', 'person'].includes(table.fields.find((x) => x.name === f.field)?.kind ?? '') ? [f.value] : [])), search.trim()]
       .filter(Boolean).join('、').replace(/[\\/:*?"<>|\n]/g, ' ').slice(0, 40)
     api.exportCsv(table.name, layout ? { ...config, group: undefined } : config, search, fields.map((f) => f.name)).then(async (csv) => {
-      // 做成真正的 Excel 檔，工號開頭的 0 與日期打開時才不會變掉；很大的檔案留成 CSV，免得瀏覽器記憶體不夠。
-      const cells = csv.size < 30_000_000 ? parseCsv(await csv.text()) : null
-      const blob = cells && cells.length <= 1_000_000 ? writeXlsx(cells[0]!, fields.map((f) => f.kind), cells.slice(1).map((r) => r.map((c, i) => (isPlain(fields[i]!) ? unescapeFormula(c) : c)))) : csv
+      const blob = await excelFrom(csv, fields)
       const file = saveFile(blob, `${table.name}${view ? ` - ${view.name}` : ''}${dirty && config.filters.length || search.trim() ? said ? `（${said}）` : '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`)
       say(`已下載「${file}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}`, false)
     }, (e: Error) => setError(e.message))
@@ -1188,7 +1185,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               </Popover>
             )}
           </div>}
-          {dirty && !layout?.page && (
+          {dirty && (!layout?.page || layout.drafts) && (
             <span className="draft">
               <span title="資料改了就已經存好，這裡存的只是畫面的樣子，例如篩選與顏色">{layout ? '資料都已存好。' : ''}這樣的畫面要常用嗎？</span>
               {own && view && <button onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => {
@@ -1304,7 +1301,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         {layout && (layout.free !== undefined || by && layout.kinds.includes(by.kind) ? (
           <AddOption value={table.can.alter ? addOption : null}>
             <Again value={version}>
-            <layout.component onConfig={(patch) => (layout.page ? editPage(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} onVisit={(name, v) => go(db, name, v)}
+            <layout.component onConfig={(patch) => (layout.page && !layout.drafts ? editPage(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} dirty={dirty} onVisit={(name, v) => go(db, name, v)}
               onShare={(patch, said) => { if (!view || !own || dirty) return change({ ...config, ...patch }); return api.updateView(view.id, { config: { ...saved, ...arrangement, ...patch } }).then(reload).then(() => say(`${said ? `${said}，` : ''}已存到「${view.name}」${view.mine ? '' : '，大家看到的都是這樣'}`, false), fail) }}
               onNewField={table.can.alter ? async (field) => { try { const { name } = await api.addField(table.name, field); await reload(); return name } catch (e) { fail(e as Error); return null } } : null}
               onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
@@ -1646,7 +1643,13 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         if (modal.into) return say('計畫放進這一頁了。按「改資料」，就能點每個月來調整', false)
         go(db, to, id)
       }} />}
-      {modal?.type === 'layout' && (
+      {modal?.type === 'layout' && modal.kind === 'across' && <NewAcrossDialog table={table} tables={tables} onClose={() => setModal(null)} onCreated={async (id, name, mine) => {
+        await reload()
+        setDraft(null); setSearch('')
+        go(db, table.name, id)
+        say(`已建立「${name}」${mine ? '，只有你看得到' : ''}`, false)
+      }} />}
+      {modal?.type === 'layout' && modal.kind !== 'across' && (
         <NewViewDialog key={drawn.name} table={drawn} kind={modal.kind} by={drawn === table ? modal.by : undefined} measure={drawn === table ? undefined : drawnValue}
           about={modal.kind !== 'chart' ? undefined : details[0] ? (
             <fieldset className="fill-choice"><legend>要畫哪一種？</legend>

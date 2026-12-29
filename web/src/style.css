@@ -1417,3 +1417,34 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .form-sheet .my-row { margin-bottom: 14px; }
 /* 位子不夠兩個都放；同事說要改的比較急，上週的整理打開就看得到。 */
 .find-button:has(.count) .week-new { display: none; }
+
+/* 跨表畫面 */
+.across { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.content:has(> .across) { overflow: hidden; }
+.across > .toolbar { padding-inline: 18px; } .across > .error { padding: 0 18px 8px; }
+.across .grid { border-top: 1px solid var(--line); }
+.across [data-loading] { opacity: .6; }
+.across .grid td[data-opens] { cursor: pointer; }
+/* 和上一列是同一筆，淡一點，才看得出不是另外一筆。 */
+.across .grid td[data-same] > :not(.goto) { opacity: .58; }
+.across .grid tfoot td[data-kind=number], .across .grid tr.group td[data-kind=number] { text-align: right; }
+.across .grid tfoot small, .across .grid tr.group small { color: var(--muted); }
+.across-group { padding: 0; border: 0; background: none; }
+.across .grid tr.group td:first-child { overflow: visible; }
+.across > .status > span { flex: 1; }
+.across-pick { display: grid; gap: 10px; min-width: 0; }
+.across-picked { display: flex; flex-wrap: wrap; gap: 6px; }
+.across-picked li:not(.hint) { display: flex; align-items: center; padding: 1px 2px 1px 10px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+.across-picked .icon { padding: 2px 7px; color: inherit; }
+.across-tree, .across-found { max-height: 44dvh; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.across-tree h3 { margin: 0 0 6px; }
+.across-found { display: grid; gap: 8px; }
+.across-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; }
+.across-fields .toggle { min-width: 0; overflow-wrap: anywhere; }
+.across-stat { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; } .across-stat select { width: auto; padding-block: 2px; }
+.across-places { display: grid; gap: 4px; margin-top: 10px; }
+.across-place { display: flex; align-items: baseline; gap: 8px; width: 100%; white-space: normal; text-align: left; }
+.across-place > :first-child { color: var(--accent); } .across-place .count { margin-left: auto; color: var(--accent); }
+.across-inside { display: grid; gap: 8px; margin: 0 0 8px 11px; padding: 8px 0 4px 14px; border-left: 2px solid var(--accent-soft); }
+.across-mode { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+@media (max-width: 760px) { .across-inside { margin-left: 4px; padding-left: 10px; } .across-tree, .across-found { max-height: none; } .across > .status { flex-wrap: wrap; } }

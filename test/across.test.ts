@@ -336,8 +336,8 @@ test('表格、欄位與選項改名，畫面跟著改；刪掉的欄位只拿�
 
 test('名稱分得出是誰的；走不通的設定會整理掉', async () => {
   const columns: AcrossColumn[] = [{ id: 'a', path: [to('訂單')], field: '名稱' }, { id: 'b', path: [to('訂單'), to('專案')], field: '名稱' }, { id: 'c', path: [], field: '名稱' }, { id: 'd', path: [to('料號'), back('韌體', '料號')], op: 'count' }]
-  expect(columns.map((c) => columnTitle(columns, c))).toEqual(['訂單的名稱', '專案的名稱', '名稱', '韌體有幾筆'])
   const { tables } = await ok<DatabaseContents>('GET', url('tables'))
+  expect(columns.map((c) => columnTitle(tables, '明細', columns, c))).toEqual(['訂單的名稱', '專案的名稱', '名稱', '韌體有幾筆'])
   // 一列還是一筆明細時，韌體有好幾筆，放不下。
   expect(seenAcross(tables, '明細', config({ columns: [...columns, { id: 'e', path: [to('料號'), back('韌體', '料號')], field: '名稱' }] })).columns).toHaveLength(4)
 })
