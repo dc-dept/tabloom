@@ -39,7 +39,7 @@ export async function startFromEnv() {
   const pool = createPool({ connectionString: DATABASE_URL })
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
   const { app, auth, oidc } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(),
+    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), hostFile: process.env.HOST_FILE || null,
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(DATABASE_URL).hostname] : null,
   })
