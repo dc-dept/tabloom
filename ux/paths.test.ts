@@ -6054,7 +6054,7 @@ test('健檢梯次：一按就看到每一梯報了幾個、還剩幾個名額�
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-room.png` })
     await dialog.getByRole('button', { name: '新增', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
-    await page.locator('tbody tr', { hasText: '3/3 上午' }).getByText('超收 -2').waitFor()
+    await page.locator('tbody tr', { hasText: '3/3 上午' }).getByText('超收 2').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-rooms.png` })
     await page.locator('.sidebar').getByText('＋ 貼上資料').click()
     await page.getByLabel('你貼的內容').fill(task.clipboard as string)

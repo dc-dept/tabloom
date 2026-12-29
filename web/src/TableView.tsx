@@ -960,7 +960,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   // 新增欄位後，等讀到新的結構才知道多了什麼。
   const before = useRef<string[] | null>(null)
   /** 算出金額就是要知道一共多少，合計先放好，不用再自己找。 */
-  const addUp = (name: string) => { if (!arrangement.totals?.[name]) arrange({ totals: { ...arrangement.totals, [name]: 'sum' } }) }
+  const addUp = (...names: string[]) => { const more = names.filter((n) => !arrangement.totals?.[n]); if (more.length) arrange({ totals: { ...arrangement.totals, ...Object.fromEntries(more.map((n) => [n, 'sum' as const])) } }) }
   useEffect(() => {
     const was = before.current
     if (!was || table.fields.length <= was.length) return
@@ -968,7 +968,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     const next = gainsOf({ ...table, fields: table.fields.filter((f) => !was.includes(f.name)) }, false).find((g) => g.field)
     const beside = table.fields.find((f) => f.cell && !was.includes(f.name))
     const amount = table.fields.find((f) => f.formula && f.kind === 'number' && (isMoney(f) || f.formula.share !== undefined) && !was.includes(f.name))
-    if (amount) addUp(amount.name)
+    // 照比例分攤的，分母也一起加總，才好核對。
+    if (amount) addUp(amount.name, ...(amount.formula!.share !== undefined ? [amount.formula!.first] : []))
     setNotice({ text: beside ? `已經加上「${beside.name}」，直接填就好` : cards ? '欄位已經加好，打開任何一筆就能填寫' : '欄位已經加好，放在最右邊', undo: false, gain: next })
   }, [table])
 
