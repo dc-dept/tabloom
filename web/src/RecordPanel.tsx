@@ -6,6 +6,7 @@ import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './
 import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
 import { isInOut, PICTURES, stockOf } from './names.ts'
+import { pictureOf, Thumb } from './pictures.tsx'
 import { linkTo } from './place.ts'
 import { PinButton } from './Shelf.tsx'
 import { RowReports, toFix, useReports } from './Reports.tsx'
@@ -219,7 +220,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 {held(f.name) && <span className="hint">改了要等同意</span>}
               </label>
               {f.readonly || !canEdit
-                ? <output id={id}>{row && (href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
+                ? <output id={id}>{row && (pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
                 : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {

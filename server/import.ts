@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type pg from 'pg'
 import { unlike } from '../shared/identity.ts'
 import { similarFinder } from '../shared/match.ts'
+import { isPictureValue } from '../shared/pictures.ts'
 import { normalizeCell, splitCell } from '../shared/csv.ts'
 import { canAddName, canBeUnique, canMatch, MAX_CHANGES, ruleText, sortIds, splitMulti, type AddedNames, type EditableKind, type Field, type ImportResult, type NewNames, type Row, type Table } from '../shared/types.ts'
 import { wholePercent } from '../shared/values.ts'
@@ -110,6 +111,7 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
       (values[i] === null ? null : mentioned.every((m) => m.id) ? sortIds([...new Set(mentioned.map((m) => m.id!))]).join('\n') : undefined))
   }
   if (f.kind === 'person' || f.kind === 'select' && !f.fixedOptions) return values.map((v) => (v === null || f.options!.includes(v) ? v : undefined))
+  if (f.kind === 'image') return values.map((v) => (v === null || isPictureValue(v) ? v : undefined))
   if (f.kind === 'multi') return values.map((v) => (splitMulti(v).every((o) => f.options!.includes(o)) ? v : undefined))
   const { rows } = await tx.query<{ i: string }>(
     `select i from unnest($1::text[]) with ordinality as u(v, i) where v is not null and not pg_input_is_valid(v, $2)`, [values, f.pgType])

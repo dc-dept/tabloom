@@ -38,11 +38,16 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
       OIDC_TRUST_EMAIL: ${OIDC_TRUST_EMAIL}
       OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-}
-      # 較早安裝的設定檔裡沒有這三項。
+      # 較早安裝的設定檔裡沒有下面這些。
       AI_URL: ${AI_URL:-}
       AI_MODEL: ${AI_MODEL:-}
       AI_KEY: ${AI_KEY:-}
       AI_TIMEOUT: ${AI_TIMEOUT:-}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       # 和 VM 信任一樣的憑證機構，包含另外安裝的公司根憑證。
       NODE_EXTRA_CA_CERTS: /host-certs/ca-certificates.crt
       HOST_FILE: /state/host.json

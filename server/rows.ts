@@ -1,5 +1,6 @@
 import pg from 'pg'
 import { CODE_NAME, csvLine } from '../shared/csv.ts'
+import { PICTURE_VALUE } from '../shared/pictures.ts'
 import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Numbering, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
 import { formulaSql } from './formulaSql.ts'
@@ -184,6 +185,7 @@ export function textMatches(cat: Catalog, table: Table, f: Field, row: string, t
 export function searchSql(cat: Catalog, table: Table, f: Field, typed: string, params: Params) {
   // 畫面上的日期寫成 2026/11/04，資料庫裡是 2026-11-04；2026/1 也要找得到一月。
   const term = f.kind === 'date' || f.kind === 'datetime' ? typed.replace(/^(\d{4})[/-](\d{1,2})([/-]\d{1,2})?$/, (_, y: string, m: string, d?: string) => `${y}-${m.padStart(2, '0')}${d ? `-${d.slice(1).padStart(2, '0')}` : ''}`).replaceAll('/', '-') : typed
+  if (f.kind === 'image') return null
   if (['number', 'date', 'datetime'].includes(f.kind) && !NUMERIC.test(term)) return null
   return textMatches(cat, table, f, 'r', (sql) => hasText(sql, term, params))
 }
@@ -770,6 +772,7 @@ export async function saveCells(db: Db, cat: Catalog, table: Table, rows: { id: 
 export const oddValue = (f: Field, value: string) =>
   (f.kind === 'number' ? /^\s*[-+]?(nan|inf(inity)?)\s*$/i : /^date/.test(f.kind) ? /^\s*(\d{5,}|[-+]?infinity)/i : /(?!)/).test(value)
 const EXAMPLE: Partial<Record<Field['kind'], [RegExp, string]>> = {
+  image: [new RegExp(PICTURE_VALUE), '圖片，或圖片的網址'],
   number: [/^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i, '數字，例如 1200'], date: [/^\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}([T ].*)?$/, '日期，例如 2025/3/1'], datetime: [/^\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}([T ].*)?$/, '日期和時間，例如 2025/3/1 14:30'],
 }
 

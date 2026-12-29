@@ -345,6 +345,7 @@ async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
   if (f.kind === 'select' || f.kind === 'multi') return `可以填：${f.options!.join('、')}${f.kind === 'multi' ? '；好幾項用頓號隔開' : ''}。`
   if (f.kind === 'number') return '請填數字。'
   if (f.kind === 'date') return '請寫成 YYYY-MM-DD。'
+  if (f.kind === 'image') return '請填圖片的網址。'
   if (f.kind === 'person') return '請填成員的 email。'
   if (f.linkTable) {
     const to = cat.table(f.linkTable)

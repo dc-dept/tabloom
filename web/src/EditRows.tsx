@@ -23,7 +23,7 @@ export function nameOf(table: Table, row: Row) {
 export function EditCell({ table, field, row, mark, open, onEdit }: { table: Table; field: Field; row: Row; mark?: number; /** 一出現就能直接打。 */ open?: boolean; onEdit: Edit }) {
   const [draft, setDraft] = useState<{ value: CellValue; label: string | null } | null>(open && !field.readonly && !field.primaryKey ? { value: row.values[field.name] ?? null, label: row.labels[field.name] ?? null } : null)
   const done = useRef(false)
-  if (field.readonly || field.primaryKey) return <span className="edit-fixed" title="這一格是自動算出來的，不能直接改"><Cell field={field} row={row} terms={[]} due={false} mark={mark} /></span>
+  if (field.readonly || field.primaryKey || field.kind === 'image') return <span className="edit-fixed" title={field.kind === 'image' ? undefined : '這一格是自動算出來的，不能直接改'}><Cell field={field} row={row} terms={[]} due={false} mark={mark} /></span>
   const was = row.values[field.name] ?? null
   const finish = (save: boolean, value = draft?.value ?? null, label = draft?.label ?? null) => {
     if (done.current) return
@@ -73,7 +73,7 @@ export function EditRows({ table, query, picks, name, first, onEdit, onClose }: 
   const all = useRef(0)
   if (page && !find) all.current = page.total
   const wanted = [...new Set(first)].flatMap((n) => table.fields.find((f) => f.name === n && f.name !== table.labelField) ?? [])
-  const fields = [...wanted, ...table.fields.filter((f) => !wanted.includes(f) && !f.primaryKey && !f.readonly && f.name !== table.labelField && f.kind !== 'longtext')].slice(0, 5)
+  const fields = [...wanted, ...table.fields.filter((f) => !wanted.includes(f) && !f.primaryKey && !f.readonly && f.name !== table.labelField && f.kind !== 'longtext' && f.kind !== 'image')].slice(0, 5)
   const label = table.fields.find((f) => f.name === table.labelField && !f.primaryKey)
   return (
     <aside className="pick edit-rows" aria-label={`改「${name}」的資料`}>

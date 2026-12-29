@@ -27,7 +27,7 @@ export const LAYOUTS: Partial<Record<ViewKind, Layout>> = {
     starter: { name: '開始日', kind: 'date' }, paper: 'landscape', component: Timeline,
   },
   gallery: {
-    label: '圖庫', hint: '每筆一張卡片，可以顯示照片，適合設備、產品與樣品', kinds: ['text', 'longtext'], by: '圖片網址放在哪一欄',
-    free: '不放圖片', cards: true, starter: { name: '圖片網址', kind: 'text' }, paper: 'portrait', component: Gallery,
+    label: '圖庫', hint: '每筆一張卡片，可以顯示照片，適合設備、產品與樣品', kinds: ['image', 'text', 'longtext'], by: '照片放在哪一欄',
+    free: '不放圖片', cards: true, starter: { name: '照片', kind: 'image' }, paper: 'portrait', component: Gallery,
   },
 }
