@@ -22,7 +22,7 @@ import { Databases, type Credentials, type Target } from './databases.ts'
 import { restructure, transaction } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
-import { checkAnswers, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
+import { agree, checkAnswers, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
@@ -93,7 +93,7 @@ const look = object({
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
 const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: { type: 'string', enum: PERIODS } }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, numbers: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: { type: 'boolean' }, timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const numbering = object({ field: name, prefix: { type: 'string', maxLength: 100 }, width: { type: 'integer', minimum: 1, maximum: 15 } }, ['field', 'prefix', 'width'])
@@ -1495,7 +1495,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       // 只給自己看的不影響別人，看得到這張表就能存；表單是要給別人填的。
       const mine = !!req.body.mine && req.body.kind !== 'form'
       if (!mine) checkArrange(table)
-      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, anyone: undefined }, mine)
+      // 看不到的題目不能寫進來，之後開放時才不會帶出去。
+      const { form } = req.body.config, known = (name: string) => table.fields.some((f) => f.name === name)
+      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...form, fields: form.fields.filter(known), required: form.required.filter(known) }, anyone: undefined }, mine)
       return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
@@ -1623,7 +1625,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       // 頻道裡會出現哪些資料由管理者決定，不能靠改條件把別的資料送出去。
       const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
       if (config && await teams.read(req.params.id) && shown(keepUnseen(table, saved, config, cat.tables)) !== shown(saved)) await databases.requireOwner(req.params.db, req.me!.id)
-      const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) })
+      const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) }, true)
+      // 管理者自己改的題目，就是他同意給大家看的。
+      if (config && view?.config.anyone && await databases.isOwner(req.params.db, req.me!.id)) {
+        const { asked, leaks } = await openQuestions((await load(req)).target, cat, table, view.config)
+        view.config.anyone = agree(asked, leaks)
+        await meta.setAnyone(req.params.id, view.config.anyone, true)
+      }
       return view && { ...view, ...(mine && req.body.mine !== false && { mine }), config: seenOnly(table, view.config, cat.tables) }
     })
 
@@ -1640,13 +1648,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       await databases.requireOwner(req.params.db, req.me!.id)
       const { target } = await load(req)
       const { meta, cat, table, saved } = await viewMeta(req)
+      if (!req.body.anyone) { await meta.setAnyone(req.params.id, null); return {} }
       const kind = table.views.find((v) => v.id === req.params.id)?.kind
       if (kind !== 'form' || !saved.form) throw new UserError('只有表單可以開放給大家填。')
-      if (req.body.anyone) {
-        const { problem, drop } = await openQuestions(target, cat, table, saved)
-        if (problem) return { problem: `還不能開放。${problem}`, drop }
-      }
-      await meta.updateView(req.params.id, { config: { ...saved, anyone: req.body.anyone || undefined } })
+      const { asked, problem, drop, leaks } = await openQuestions(target, cat, table, saved)
+      if (problem) return { problem: `還不能開放。${problem}`, drop }
+      await meta.setAnyone(req.params.id, agree(asked, leaks))
       return {}
     })
 
@@ -1657,9 +1664,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const cat = await Catalog.load(manager.pool, manager.schema, new Meta(pool, db, manager.user)).catch(() => { throw new UserError('現在連不上存放資料的地方，請稍後再試。', 503) })
     const table = cat.tables.find((t) => t.name === view.table_name)
     if (!table) throw new UserError(NO_FORM, 404)
-    const questions = await openQuestions(manager.pool, cat, table, view.config)
-    // 開放之後才加了不能問的欄位時，先停下來，不說是哪一題。
-    if (questions.problem) throw new UserError('這份表單暫時不能填，請告訴給你連結的人。', 409)
+    const all = await openQuestions(manager.pool, cat, table, view.config)
+    const asked = onlyAgreed(all.asked, view.config.anyone!)
+    const questions = { ...all, asked: asked ?? [] }
+    // 同意過的題目後來有了會洩漏的規定，或少了一定要填的，就先停下來，不說是哪一題。
+    if (!asked || asked.some(all.leaks)) throw new UserError('這份表單暫時不能填，請告訴給你連結的人。', 409)
     return { view, manager, cat, table, questions }
   }
   const sendLimit = new SendLimit()

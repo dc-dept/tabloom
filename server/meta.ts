@@ -1,4 +1,4 @@
-import { emptyConfig, markFilters, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
@@ -56,7 +56,7 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Pick<Table, 'fields'>, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table)
   const seen = (name: string) => !unseen(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !uses(f, unseen))),
@@ -65,6 +65,7 @@ export function seenOnly(table: Pick<Table, 'fields'>, config: ViewConfig, table
     ...(order && { order: order.filter(seen) }), ...(widths && { widths: pickKeys(widths, seen) }), ...(totals && { totals: pickKeys(totals, seen) }),
     ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !marked(m, unseen)) }),
     ...(form && { form: { ...form, fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
+    ...(anyone && { anyone: anyone.filter((a) => seen(a.name)) }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
     ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
     ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
@@ -112,8 +113,9 @@ export function keepUnseenLayout(table: Pick<Table, 'fields'>, saved: Arrangemen
 export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table)
   const form = next.form && { ...next.form,
-    fields: [...next.form.fields, ...(saved.form?.fields ?? []).filter((f) => unseen(f) && !next.form!.fields.includes(f))],
-    required: [...next.form.required, ...(saved.form?.required ?? []).filter((f) => unseen(f) && !next.form!.required.includes(f))] }
+    // 看不到的不能自己寫進來，不然從表單就讀得到它的選項。
+    fields: [...next.form.fields.filter((f) => !unseen(f)), ...(saved.form?.fields ?? []).filter(unseen)],
+    required: [...next.form.required.filter((f) => !unseen(f)), ...(saved.form?.required ?? []).filter(unseen)] }
   const seen = { filters: next.filters.filter((f) => !uses(f, unseen)), sorts: next.sorts.filter((s) => !unseen(s.field)), hidden: next.hidden.filter((f) => !unseen(f)) }
   const { order: _, widths: __, totals: ___, anyone: ____, ...rest } = next
   const filters = saved.filters.filter((f) => uses(f, unseen))
@@ -129,7 +131,7 @@ export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next
       : next.group && next.group === saved.group && !next.subgroup && unseen(saved.subgroup) && { subgroup: saved.subgroup }),
     ...(form && { form }),
     // 要不要開放給每個人填，只有管理者能決定。
-    ...(saved.anyone && { anyone: true }),
+    ...(saved.anyone && { anyone: saved.anyone }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
     ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
     ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
@@ -359,6 +361,7 @@ export class Meta {
         total: c.chart.total?.field !== from ? c.chart.total : to === null ? undefined : { ...c.chart.total, field: to },
       },
       form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
+      anyone: c.anyone?.flatMap((a) => names([a.name]).map((name) => ({ ...a, name }))),
     }))
     await this.#eachTile((t) => {
       if (t.table !== table) return t
@@ -453,6 +456,7 @@ export class Meta {
   async renameOptions(table: string, field: string, names: Map<string, string>) {
     const to = (o: string) => names.get(o) ?? o
     await this.followValues(table, field, names)
+    await this.#eachView(table, (c) => (c.anyone ? { ...c, anyone: c.anyone.map((a) => (a.name === field && a.options ? { ...a, options: a.options.map(to) } : a)) } : c))
     await this.#eachView(table, (c) => {
       const colors = c.looks?.[field]?.colors
       return !colors ? c : {
@@ -496,11 +500,17 @@ export class Meta {
       [this.#database, table, { ...emptyConfig(), ...part }, part])
   }
 
-  async updateView(id: string, { name, config }: { name?: string; config?: ViewConfig }): Promise<View | undefined> {
+  async updateView(id: string, { name, config }: { name?: string; config?: ViewConfig }, /** 要不要開放照資料庫裡現在的，不照 config。 */ keepAnyone = false): Promise<View | undefined> {
     const { rows } = await this.#db.query<View>(
-      `update tabloom.views set name = coalesce($3, name), config = coalesce($4, config)
-        where id = $1 and database_id = $2 returning id::text, kind, name, config`, [id, this.#database, name ?? null, config ?? null])
+      `update tabloom.views set name = coalesce($3, name), config = case when $5 and $4::jsonb is not null then ($4::jsonb - 'anyone') || case when config ? 'anyone' then jsonb_build_object('anyone', config -> 'anyone') else '{}' end else coalesce($4, config) end
+        where id = $1 and database_id = $2 returning id::text, kind, name, config`, [id, this.#database, name ?? null, config ?? null, keepAnyone])
     return rows[0]
+  }
+
+  /** 開放或關閉；另外存，免得同時有人在改表單，把剛關掉的又打開。onlyOpen 是只更新還開著的。 */
+  async setAnyone(id: string, agreed: AgreedField[] | null, onlyOpen = false) {
+    await this.#db.query(`update tabloom.views set config = case when $3::jsonb is null then config - 'anyone' else jsonb_set(config, '{anyone}', $3::jsonb) end
+      where id = $1 and database_id = $2 and (not $4 or config ? 'anyone')`, [id, this.#database, agreed && JSON.stringify(agreed), onlyOpen])
   }
 
   /** 每張表自己的設定（base）也存在一起，但不是檢視，不能當成檢視修改或刪除。 */

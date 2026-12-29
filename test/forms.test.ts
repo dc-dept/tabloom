@@ -94,9 +94,9 @@ test('只有管理者能開放；能改畫面的同事不能順便打開', async
   const { id, config: saved } = await makeForm(['問題'])
   expect((await open(id, true, editor)).status).toBe(403)
   expect((await open(id, true, guest)).status).toBe(404)
-  await ok('PATCH', `/api/databases/${db}/views/${id}`, { config: { ...saved, anyone: true } }, editor)
+  await ok('PATCH', `/api/databases/${db}/views/${id}`, { config: { ...saved, anyone: [{ name: '問題', kind: 'text' }] } }, editor)
   expect((await read(id)).status).toBe(404)
-  const made = await ok<View>('POST', `/api/databases/${db}/tables/報修密單/views`, { kind: 'form', name: 'x', config: { ...saved, anyone: true } }, editor)
+  const made = await ok<View>('POST', `/api/databases/${db}/tables/報修密單/views`, { kind: 'form', name: 'x', config: { ...saved, anyone: [{ name: '問題', kind: 'text' }] } }, editor)
   expect((await read(made.id)).status).toBe(404)
   // 開放之後同事改說明，還是開著，也不能靠修改關掉或漏掉。
   expect((await open(id)).status).toBe(200)
@@ -112,16 +112,86 @@ test('會交出別張表、同事名單，或猜得出已有內容的欄位，�
     expect(JSON.parse(text)).toEqual({ problem: expect.stringContaining(why), drop: [field] })
     expect((await read(id)).status).toBe(404)
   }
-  // 開放之後才加上去的，整份先停下來，也不說是哪一題。
+  // 開放之後同事才加的，沒受邀的人看不到，也送不進來；其他題照樣能填。
   const { id, config: saved } = await makeForm(['問題'])
   expect((await open(id)).status).toBe(200)
-  for (const field of ['密設備', '密負責', '單號']) {
-    await ok('PATCH', `/api/databases/${db}/views/${id}`, { config: { ...saved, form: { intro: '', fields: ['問題', field], required: [] } } }, editor)
-    for (const { status, text } of [await read(id), await fill(id, { 問題: 'x', [field]: '1' })]) {
-      expect(status).toBe(409)
-      expect(text).not.toMatch(/密|單號/)
-    }
+  const only = [{ name: '問題', kind: 'text', required: false }]
+  for (const field of ['密設備', '密負責', '單號', '類別', '密處理']) {
+    await ok('PATCH', `/api/databases/${db}/views/${id}`, { config: { ...saved, form: { intro: '', fields: ['問題', field], required: [field] } } }, editor)
+    expect(JSON.parse((await read(id)).text).questions).toEqual(only)
+    expect((await fill(id, { 問題: 'x' })).status).toBe(200)
+    const refused = await fill(id, { 問題: 'x', [field]: '1' })
+    expect([refused.status, /密|單號|類別/.test(refused.text)]).toEqual([409, false])
   }
+  // 管理者自己加的就是同意了；會洩漏的還是不給。
+  await ok('PATCH', `/api/databases/${db}/views/${id}`, { config: { ...saved, form: { intro: '', fields: ['問題', '類別', '單號', '密設備'], required: [] } } })
+  expect(JSON.parse((await read(id)).text).questions.map((q: { name: string }) => q.name)).toEqual(['問題', '類別'])
+})
+
+test('換類型、新的選項、改名與後來加的規定', async () => {
+  const base = `/api/databases/${db}/tables/報修密單`
+  await ok('POST', `${base}/fields`, { name: '姓名', kind: 'text' })
+  await ok('POST', `${base}/rows`, { values: { 問題: 'x', 姓名: '密王小明' } })
+  const { id } = await makeForm(['問題', '姓名', '類別'])
+  expect((await open(id)).status).toBe(200)
+  const asked = async () => JSON.parse((await read(id)).text).questions as { name: string; options?: string[] }[]
+  // 改成單選時，選項是從已有的內容來的。
+  await ok('PATCH', `${base}/fields/姓名`, { kind: 'select' })
+  expect((await asked()).map((q) => q.name)).toEqual(['問題', '類別'])
+  await ok('PATCH', `${base}/fields/類別`, { options: [{ was: '電腦', name: '電腦' }, { was: '冷氣', name: '冷氣' }, { name: '密專案' }] })
+  expect((await asked())[1]!.options).toEqual(['電腦', '冷氣'])
+  const [secret, wrong] = [await fill(id, { 問題: 'x', 類別: '密專案' }), await fill(id, { 問題: 'x', 類別: '沒有的' })]
+  expect([secret.status, secret.text]).toEqual([400, wrong.text])
+  // 管理者再同意一次，就看得到了。
+  expect((await open(id)).status).toBe(200)
+  expect((await asked()).find((q) => q.name === '類別')!.options).toEqual(['電腦', '冷氣', '密專案'])
+  await ok('PATCH', `${base}/fields/類別`, { name: '種類' })
+  expect((await asked()).map((q) => q.name)).toContain('種類')
+  // 同意過的題目後來不能重複，整份先停下來，也不說是哪一題。
+  await pool.query(`create unique index late on ${SCHEMA}."報修密單" ("種類") where id > 100000`)
+  for (const got of [await read(id), await fill(id, { 問題: 'x' })]) expect([got.status, /種類|密/.test(got.text)]).toEqual([409, false])
+  await pool.query(`drop index ${SCHEMA}.late`)
+  // 資料庫規定要填、管理者還沒看過的，也先停下來。
+  await pool.query(`alter table ${SCHEMA}."報修密單" add column "密必填" text; update ${SCHEMA}."報修密單" set "密必填" = 'x'; alter table ${SCHEMA}."報修密單" alter column "密必填" set not null`)
+  const stopped = await read(id)
+  await pool.query(`alter table ${SCHEMA}."報修密單" drop column "密必填"`)
+  expect([stopped.status, stopped.text.includes('密')]).toEqual([409, false])
+  await ok('PATCH', `${base}/fields/種類`, { name: '類別' })
+})
+
+test('算出來的欄位不能重複，或資料庫另外規定要在別張表裡的，也不能開放', async () => {
+  const on = async (name: string, fields: string[]) => {
+    const { id } = await ok<View>('POST', `/api/databases/${db}/tables/${name}/views`, { kind: 'form', name: '表', config: { ...config, form: { intro: '', fields, required: [] } } })
+    return (await ok('PUT', `/api/databases/${db}/views/${id}/anyone`, { anyone: true })).drop
+  }
+  await ok('POST', `/api/databases/${db}/tables`, { name: '價', fields: [{ name: '品名', kind: 'text' }, { name: '單價', kind: 'number' }, { name: '量', kind: 'number' }] })
+  await ok('PUT', `/api/databases/${db}/tables/價/formulas`, { name: '總', formula: { first: '單價', steps: [{ op: '*', field: '量' }] } })
+  expect(await on('價', ['單價', '量'])).toBeUndefined()
+  await ok('POST', `/api/databases/${db}/tables/價/rules`, { kind: 'unique', fields: ['總'] })
+  expect(await on('價', ['品名', '單價', '量'])).toEqual(['單價', '量'])
+  await pool.query(`create table ${SCHEMA}.codes (id int generated always as identity primary key, code text unique, a text, b text, unique (a, b));
+    create table ${SCHEMA}.ext (id int generated always as identity primary key, near text references ${SCHEMA}.codes (code), a text, b text, note text, raw text,
+      up text generated always as (upper(raw)) stored references ${SCHEMA}.codes (code), foreign key (a, b) references ${SCHEMA}.codes (a, b))`)
+  expect(new Set(await on('ext', ['near', 'a', 'b', 'note', 'raw']))).toEqual(new Set(['near', 'a', 'b', 'raw']))
+  expect(await on('ext', ['note'])).toBeUndefined()
+})
+
+test('看不到某一欄的同事，不能靠表單讀到它或試出它存在', async () => {
+  const { id, config: saved } = await makeForm(['問題'])
+  expect((await open(id)).status).toBe(200)
+  const { rows: [m] } = await pool.query(`select m.username from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'fmember@example.com' and m.database_id = $1`, [db])
+  await pool.query(`revoke select on ${SCHEMA}."報修密單" from "${m.username}"; grant select (id, "問題") on ${SCHEMA}."報修密單" to "${m.username}"`)
+  try {
+    const said = new Set<string>()
+    for (const name of ['類別', '密設備', '不存在']) {
+      const got = await send('PATCH', `/api/databases/${db}/views/${id}`, { config: { ...saved, form: { intro: '', fields: ['問題', name], required: [name] } } }, editor)
+      said.add(`${got.status} ${(await read(id)).text}`)
+      expect((await pool.query('select config from tabloom.views where id = $1', [id])).rows[0].config.form).toEqual({ intro: '', fields: ['問題'], required: [] })
+      const made = await ok<View>('POST', `/api/databases/${db}/tables/報修密單/views`, { kind: 'form', name: 'x', config: { ...saved, form: { intro: '', fields: ['問題', name], required: [] } } }, editor)
+      expect((await pool.query('select config from tabloom.views where id = $1', [made.id])).rows[0].config.form.fields).toEqual(['問題'])
+    }
+    expect(said.size).toBe(1)
+  } finally { await pool.query(`grant select on ${SCHEMA}."報修密單" to "${m.username}"`) }
 })
 
 test('不能從別的欄位、別份表單或別的資料庫送進來，錯誤也不透露內容', async () => {

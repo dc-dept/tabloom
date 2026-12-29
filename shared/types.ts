@@ -193,8 +193,8 @@ export interface ViewConfig extends Arrangement {
   /** 版面依據的欄位，例如看板的狀態。表格檢視不使用。 */
   by?: string
   form?: FormConfig
-  /** 表單開放給每個登入的人填，不必先受邀；只有管理者能開關。 */
-  anyone?: boolean
+  /** 表單開放給每個登入的人填，不必先受邀。只有管理者能開關，存的是他當時同意給大家看的題目；後來加的不算。 */
+  anyone?: AgreedField[]
   /** 表格依這個欄位分組。 */
   group?: string
   /** 每一組裡面再依這個欄位分組。 */
@@ -271,6 +271,13 @@ export interface ChartPick { field: string; every?: Every; key: string | null }
 
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
 export interface FormConfig { intro: string; fields: string[]; required: string[] }
+
+/** 管理者同意給每個人看的一題；類型變了，或多出沒看過的選項，都要再同意一次。 */
+export interface AgreedField { name: string; kind: FieldKind; options?: string[] }
+export const isAgreed = (f: Pick<Field, 'name' | 'kind' | 'options'>, agreed: AgreedField[]) => {
+  const was = agreed.find((a) => a.name === f.name && a.kind === f.kind)
+  return !!was && (f.options ?? []).every((o) => was.options?.includes(o))
+}
 
 /** 開放給每個人填的表單；沒受邀的人只拿得到這些。 */
 export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[] }

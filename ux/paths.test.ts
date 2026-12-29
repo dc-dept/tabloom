@@ -2784,7 +2784,16 @@ test('開放表單時，擋住的那一題按一下就拿掉，並說之後在�
     expect(await page.getByLabel(/每個同事，用公司帳號登入就能填/).isChecked()).toBe(true)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-opened.png` })
     const { rows: [v] } = await world.pool.query(`select config from tabloom.views where name = '我要報修'`)
-    expect([v.config.anyone, v.config.form.fields]).toEqual([true, ['問題', '地點', '急不急']])
+    expect([v.config.anyone.map((a: { name: string }) => a.name), v.config.form.fields]).toEqual([['問題', '地點', '急不急'], ['問題', '地點', '急不急']])
+    // 同事後來加的題目，管理者同意後才給沒受邀的人看。
+    await world.pool.query(`update tabloom.views set config = jsonb_set(config, '{anyone}', (config -> 'anyone') - 1) where name = '我要報修'`)
+    await page.reload()
+    await page.getByText(/「地點」有新的內容，還沒受邀的同事看不到/).waitFor()
+    await page.getByRole('button', { name: '請同事填寫' }).click()
+    await page.getByText(/「地點」是開放之後才加的/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-late.png` })
+    await page.getByRole('button', { name: '也給同事看' }).click()
+    await page.getByText(/「地點」是開放之後才加的/).waitFor({ state: 'detached' })
   } finally { await page.close(); await world.close() }
 })
 

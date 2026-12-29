@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { emptyConfig, type CellValue, type Field, type FormConfig, type Member, type OpenForm, type Table, type View } from '../../shared/types.ts'
+import { emptyConfig, isAgreed, type CellValue, type Field, type FormConfig, type Member, type OpenForm, type Table, type View } from '../../shared/types.ts'
 import { account, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Logo } from './ui.tsx'
@@ -47,6 +47,7 @@ export function FormView<T>({ table, view, guest, onSubmit, onWithdraw }: {
   const { intro, fields: picked, required } = view.config.form ?? { intro: '', fields: [], required: [] }
   // 資料庫規定要填的欄位一定要出現，否則送不出去。
   const questions = answerable(table).filter((f) => f.required || picked.includes(f.name))
+  const pending = pendingOf(table.fields, view)
   const isRequired = (f: Field) => canRequire(f) && (f.required || required.includes(f.name))
   const [values, setValues] = useState<Record<string, CellValue>>({})
   const [labels, setLabels] = useState<Record<string, string | null>>({})
@@ -108,6 +109,7 @@ export function FormView<T>({ table, view, guest, onSubmit, onWithdraw }: {
               </div>
             )
           })}
+          {pending.length > 0 && <p className="notice warn">{pending.map((f) => `「${f.name}」`).join('')}有新的內容，還沒受邀的同事看不到；管理者按「請同事填寫」就能給他們看。</p>}
           {!questions.length && <p className="hint">這份表單還沒有問題，請按上方的「修改表單」選擇要問什麼。</p>}
           {error && <p className="error" role="alert">{error.startsWith('沒有送出') ? error : `沒有送出：${error}`}</p>}
           {questions.length > 0 && <div className="form-actions"><button className="primary" disabled={busy}>送出</button></div>}
@@ -118,8 +120,8 @@ export function FormView<T>({ table, view, guest, onSubmit, onWithdraw }: {
 }
 
 /** 建立或修改表單：名稱、說明，以及要問哪些問題。 */
-export function FormDialog({ table, view, onClose, onSaved }: {
-  table: Table; view?: View; onClose: () => void; onSaved: (id: string) => Promise<void>
+export function FormDialog({ table, view, owner, onClose, onSaved }: {
+  table: Table; view?: View; /** 管理這個資料庫的人。 */ owner?: boolean; onClose: () => void; onSaved: (id: string) => Promise<void>
 }) {
   const api = useApi()
   const fields = answerable(table)
@@ -145,6 +147,7 @@ export function FormDialog({ table, view, onClose, onSaved }: {
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。建好後按「請同事填寫」，就能決定誰可以填。</p>}
         <label>表單名稱<input autoFocus onFocus={(e) => { if (!view) e.currentTarget.select() }} value={name} onChange={(e) => setName(e.target.value)} /></label>
+        {view?.config.anyone && <p className="hint">這份表單開放給每個同事填。{owner ? '這裡改的，他們馬上就看得到。' : '新加的題目，要管理者再同意才會給他們看。'}</p>}
         <label>給填寫的人看的說明（可以不填）
           <textarea rows={2} value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} />
         </label>
@@ -173,8 +176,14 @@ export function FormDialog({ table, view, onClose, onSaved }: {
   )
 }
 
+/** 表單上有、但管理者還沒同意給每個人看的題目。 */
+const pendingOf = (fields: Field[], view: View) => {
+  const { form, anyone } = view.config
+  return form && anyone ? fields.filter((f) => !f.readonly && (f.required || form.fields.includes(f.name)) && !isAgreed(f, anyone)) : []
+}
+
 /** 顯示連結並說明誰能打開。不是 https 時瀏覽器不讓網頁複製，所以連結也要能自己選取。 */
-export function ShareFormDialog({ url, table, view, database, onChanged, onClose, onInvite }: { url: string; table: string; view: View; database: string; onChanged: () => Promise<void>; onClose: () => void; /** 可以邀請同事的人才有。 */ onInvite: (() => void) | null }) {
+export function ShareFormDialog({ url, table, tableFields, view, database, onChanged, onClose, onInvite }: { url: string; table: string; tableFields: Field[]; view: View; database: string; onChanged: () => Promise<void>; onClose: () => void; /** 可以邀請同事的人才有。 */ onInvite: (() => void) | null }) {
   const api = useApi()
   const [copied, setCopied] = useState(false)
   const link = useRef<HTMLInputElement>(null)
@@ -191,6 +200,8 @@ export function ShareFormDialog({ url, table, view, database, onChanged, onClose
   /** 哪幾題擋住了；拿掉就能開放。 */
   const [blocked, setBlocked] = useState<{ problem: string; drop: string[] } | null>(null)
   const nobody = !anyone && !blocked && people.length > 0 && !able.length
+  /** 開放之後，別人加的題目或選項；管理者還沒同意，同事看不到。 */
+  const late = pendingOf(tableFields, view)
   const [dropped, setDropped] = useState<string[]>([])
   const { error, busy, run } = useAction(async (next: boolean, without: string[] = []) => {
     setBlocked(null)
@@ -200,7 +211,7 @@ export function ShareFormDialog({ url, table, view, database, onChanged, onClose
       await api.updateView(view.id, { config: { ...view.config, form: { ...form, fields: keep(form.fields), required: keep(form.required) } } })
     } setAny(next); 
     const { problem, drop = [] } = await account.setAnyone(database, view.id, next).catch((e) => { setAny(!next); throw e })
-    if (problem) { setAny(false); setBlocked({ problem, drop }) }
+    if (problem) { setAny(!!view.config.anyone); setBlocked({ problem, drop }) }
     if (!problem || without.length) await onChanged()
   }, () => {})
   const list = (all: Member[]) => all.slice(0, 5).map((p) => p.email).join('、') + (all.length > 5 ? `等 ${all.length} 位` : '')
@@ -215,6 +226,7 @@ export function ShareFormDialog({ url, table, view, database, onChanged, onClose
         <label className="toggle"><input type="radio" name="who" checked={!anyone} onChange={() => run(false)} /><span>只有受邀的同事<span className="hint">也能看到與修改「{table}」</span></span></label>
         <label className="toggle"><input type="radio" name="who" checked={anyone} onChange={() => run(true)} /><span>{company ? '每個同事，用公司帳號登入就能填' : '每個有 tabloom 帳號的人，登入就能填'}<span className="hint">不必先邀請{!company && '；還沒有帳號的，要請系統管理員先給'}。只能填這份表單，看得到問題和選項，看不到別人填的</span></span></label>
         {blocked && <div className="notice warn" role="alert"><p>{blocked.problem}</p>{blocked.drop.length > 0 && <button type="button" className="primary" onClick={() => run(true, blocked.drop)}>不問{blocked.drop.map((f) => `「${f}」`).join('')}，開放給每個同事</button>}</div>}
+        {anyone && !busy && late.length > 0 && <div className="notice warn"><p>{late.map((f) => `「${f.name}」`).join('')}是開放之後才加的，或類型、選項改過，同事還看不到新的部分。</p><button type="button" className="primary" onClick={() => run(true)}>也給同事看</button></div>}
         {anyone && !busy && dropped.length > 0 && <p className="ok">已經不問{dropped.map((f) => `「${f}」`).join('')}，其他題目都還在。</p>}
         {anyone && !busy && <p className="hint">是誰填的會記下來：在「{table}」打開那一筆，按「誰改過這筆資料」就看得到。</p>}
         {error && <p className="error" role="alert">{error}</p>}

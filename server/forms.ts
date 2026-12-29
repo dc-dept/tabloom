@@ -1,4 +1,4 @@
-import { isBorrowed, type CellValue, type Field, type OpenForm, type Table, type ViewConfig } from '../shared/types.ts'
+import { isBorrowed, splitMulti, type AgreedField, type CellValue, type Field, type OpenForm, type Table, type ViewConfig } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -12,20 +12,29 @@ const REFUSED = '沒有送出：有些內容這張表不能收。請檢查一次
 
 export async function openForm(db: Db, database: string, id: string) {
   const { rows: [view] } = await db.query<{ name: string; table_name: string; config: ViewConfig }>(
-    `select name, table_name, config from tabloom.views where database_id::text = $1 and id::text = $2 and kind = 'form' and owner is null and (config ->> 'anyone')::boolean`, [database, id])
+    `select name, table_name, config from tabloom.views where database_id::text = $1 and id::text = $2 and kind = 'form' and owner is null and jsonb_typeof(config -> 'anyone') = 'array'`, [database, id])
   if (!view?.config.form) throw new UserError(NO_FORM, 404)
   return view
 }
 
-/** 不能重複或不能撞期的欄位：填的人試著送，就猜得出已經有哪些。包含在 tabloom 之外加上的。 */
+/**
+ * 從成功或失敗猜得出已有內容的欄位：不能重複、不能撞期，或要在別張表裡找得到的。包含在 tabloom 之外加上的。
+ * 算出來的欄位有這種規定時，它依據的每一欄也算。
+ */
 async function guessable(db: Db, cat: Catalog, table: Table) {
   const { rows } = await db.query<{ name: string }>(
-    `with own as (select indexrelid as id, indkey from pg_index where indrelid = $1::regclass and (indisunique or indisexclusion))
-     select distinct a.attname as name from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and (
-       exists (select from own where a.attnum = any(own.indkey))
-       or exists (select from own join pg_depend d on d.refclassid = 'pg_class'::regclass and d.refobjid = a.attrelid and d.refobjsubid = a.attnum
-            and ((d.classid = 'pg_class'::regclass and d.objid = own.id)
-              or (d.classid = 'pg_constraint'::regclass and d.objid in (select oid from pg_constraint where conindid = own.id)))))`, [cat.ref(table)])
+    `with recursive own as (select indexrelid as id, indkey::int2[] as keys from pg_index where indrelid = $1::regclass and (indisunique or indisexclusion)),
+     used as (
+       select a.attnum from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and (
+         exists (select from own where a.attnum = any(own.keys))
+         or exists (select from pg_constraint c where c.conrelid = a.attrelid and c.contype = 'f' and a.attnum = any(c.conkey))
+         or exists (select from own join pg_depend d on d.refclassid = 'pg_class'::regclass and d.refobjid = a.attrelid and d.refobjsubid = a.attnum
+              and ((d.classid = 'pg_class'::regclass and d.objid = own.id)
+                or (d.classid = 'pg_constraint'::regclass and d.objid in (select oid from pg_constraint where conindid = own.id)))))
+       union
+       select d.refobjsubid::int2 from used join pg_attrdef e on e.adrelid = $1::regclass and e.adnum = used.attnum
+         join pg_depend d on d.classid = 'pg_attrdef'::regclass and d.objid = e.oid and d.refclassid = 'pg_class'::regclass and d.refobjid = e.adrelid and d.refobjsubid > 0)
+     select a.attname as name from pg_attribute a join used on used.attnum = a.attnum where a.attrelid = $1::regclass`, [cat.ref(table)])
   return new Set(rows.map((r) => r.name))
 }
 
@@ -41,23 +50,47 @@ export async function openQuestions(db: Db, cat: Catalog, table: Table, config: 
   const wrong = asked.filter(reveals), twice = asked.filter((f) => !reveals(f) && unique.has(f.name))
   const problem = !asked.length ? '這份表單還沒有問題。'
     : wrong.length ? `${quoted(wrong)}擋住了：要從名單裡挑，每個人都會看到整份名單。`
-    : twice.length ? `${quoted(twice)}擋住了：不能重複或撞期，試著送就猜得出已經有哪些。` : null
+    : twice.length ? `${quoted(twice)}擋住了：它有不能重複、撞期這類規定，試著送就猜得出已經有哪些。` : null
   const blocked = [...wrong, ...twice], must = blocked.filter((f) => f.required)
   const drop = blocked.length < asked.length && !must.length ? blocked.map((f) => f.name) : []
-  return { asked, problem: problem && must.length ? `${problem}${quoted(must)}一定要填，不能從表單拿掉，所以這張表的表單不能開放。` : problem, drop, isRequired: (f: Field) => f.kind !== 'checkbox' && (f.required || required.includes(f.name)) }
+  return { asked, leaks: (f: Field) => reveals(f) || unique.has(f.name), problem: problem && must.length ? `${problem}${quoted(must)}一定要填，不能從表單拿掉，所以這張表的表單不能開放。` : problem, drop, isRequired: (f: Field) => f.kind !== 'checkbox' && (f.required || required.includes(f.name)) }
 }
 
+/** 記下管理者同意的是哪些題目、當時是什麼類型、有哪些選項。 */
+export const agree = (asked: Field[], leaks: (f: Field) => boolean): AgreedField[] => asked.filter((f) => !leaks(f)).map((f) => ({ name: f.name, kind: f.kind, ...(f.options && { options: f.options }) }))
+
+/**
+ * 只留下管理者同意過的：能改畫面的同事後來加的題目、換過類型的欄位與新的選項，等他再同意才給大家看。
+ * 資料庫規定要填的那一題還沒同意時，整份先停下來。
+ */
+export function onlyAgreed(asked: Field[], agreed: AgreedField[]) {
+  const kept = asked.flatMap((f) => {
+    const was = agreed.find((a) => a.name === f.name && a.kind === f.kind)
+    const options = f.options?.filter((o) => was?.options?.includes(o))
+    return was && (!f.options || options!.length) ? [{ ...f, ...(options && { options }) }] : []
+  })
+  const names = new Set(kept.map((f) => f.name))
+  return kept.length && asked.every((f) => names.has(f.name) || !f.required) ? kept : null
+}
+
+type Asked = Pick<Awaited<ReturnType<typeof openQuestions>>, 'asked' | 'isRequired'>
+
 /** 填的人看得到的只有這些：問題、選項與說明。表格的名稱、說明與其他欄位都不交出去。 */
-export function sheetOf(name: string, config: ViewConfig, { asked, isRequired }: Awaited<ReturnType<typeof openQuestions>>): OpenForm {
+export function sheetOf(name: string, config: ViewConfig, { asked, isRequired }: Asked): OpenForm {
   return { name, intro: config.form!.intro, questions: asked.map((f) => ({ name: f.name, kind: f.kind, required: isRequired(f), ...(f.options && { options: f.options }) })) }
 }
 
-export function checkAnswers({ asked, isRequired }: Awaited<ReturnType<typeof openQuestions>>, values: Record<string, CellValue>) {
+export function checkAnswers({ asked, isRequired }: Asked, values: Record<string, CellValue>) {
   // 不說是「沒有這一欄」還是「沒有問」，免得一個一個試出表格有哪些欄位。
   if (Object.keys(values).some((n) => !asked.some((f) => f.name === n))) throw new UserError('這份表單剛改過，請重新整理再填一次。', 409)
   const blank = (v: CellValue | undefined) => v === undefined || v === null || (typeof v === 'string' && !v.trim())
   const missing = asked.filter((f) => isRequired(f) && blank(values[f.name]))
   if (missing.length) throw new UserError(`請填寫「${missing[0]!.name}」。`)
+  // 還沒同意給大家看的選項，也不能從這裡試出有沒有。
+  for (const f of asked) {
+    const value = values[f.name]
+    if (f.options && !blank(value) && (f.kind === 'multi' ? splitMulti(value!) : [String(value)]).some((o) => !f.options!.includes(o))) throw new UserError(`「${f.name}」請從選項裡挑。`)
+  }
 }
 
 /** 資料庫的錯誤可能寫出已經有的內容，所以一律換成同一句。 */
