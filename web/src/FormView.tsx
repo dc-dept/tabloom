@@ -165,6 +165,7 @@ export function ShareFormDialog({ url, table, database, onClose, onInvite }: { u
   useEffect(() => { if (onInvite) account.members(database).then((r) => setPeople(r.members), () => {}) }, [database])
   const others = people.filter((p) => !p.owner), hiddenFrom = (p: Member) => p.limits.some((l) => l.table === table && l.hidden)
   const [able, unable] = [others.filter((p) => p.access && p.access !== 'view' && !hiddenFrom(p)), others.filter((p) => p.access === 'view' || p.access && hiddenFrom(p))]
+  const nobody = people.length > 0 && !able.length
   const list = (all: Member[]) => all.slice(0, 5).map((p) => p.email).join('、') + (all.length > 5 ? `等 ${all.length} 位` : '')
   const copy = async () => {
     link.current!.select()
@@ -172,17 +173,18 @@ export function ShareFormDialog({ url, table, database, onClose, onInvite }: { u
   }
   return (
     <Dialog title="請同事填寫" onClose={onClose}>
+      {nobody && <p className="notice warn">還沒有同事可以填。先按「邀請同事來填」，再把連結傳給他們。</p>}
       <p>把這個連結傳給同事，打開就是這份表單。</p>
       <div className="inline">
         <input ref={link} readOnly aria-label="表單的連結" value={url} onFocus={(e) => e.target.select()} />
-        {navigator.clipboard && <button className="primary" autoFocus onClick={copy}>{copied ? '已複製' : '複製連結'}</button>}
+        {navigator.clipboard && <button className={nobody ? '' : 'primary'} onClick={copy}>{copied ? '已複製' : '複製連結'}</button>}
       </div>
-      <p>同事要先受邀、有 tabloom 的帳號，而且可以新增資料，才能填寫。</p>
+      <p>同事要先受邀、有 tabloom 的帳號，而且可以新增資料，才能填寫。{onInvite && '從這裡邀請的，會自動可以新增。'}</p>
       {onInvite && people.length > 0 && <div className="hint">
-        <p>{able.length ? `已經可以填的：${list(able)}。` : '還沒有同事可以填。'}</p>
+        {able.length > 0 && <p>已經可以填的：{list(able)}。</p>}
         {unable.length > 0 && <p>還不能填的：{list(unable)}，到「邀請同事、設定權限」改成「可以改」就能填。</p>}
       </div>}
-      <div className="actions"><button onClick={onClose}>關閉</button>{onInvite && <button onClick={onInvite}>邀請同事來填</button>}</div>
+      <div className="actions"><button onClick={onClose}>關閉</button>{onInvite && <button className={nobody ? 'primary' : ''} title="邀請時已經選好可以新增資料" onClick={onInvite}>邀請同事來填</button>}</div>
     </Dialog>
   )
 }
