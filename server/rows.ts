@@ -1,6 +1,6 @@
 import pg from 'pg'
 import { CODE_NAME, csvLine } from '../shared/csv.ts'
-import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
+import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
 import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
@@ -90,7 +90,7 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
     return `(select c.${quote(value)} from ${cat.ref(detail)} c where c.${quote(link)} = ${row}.${quote(table.primaryKey!)} and c.${quote(by)} = ${pg.escapeLiteral(at)}::${cat.field(cat.table(detail), by).pgType})`
   }
   if (f.via) return linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => id, `E'\\n'`)
-  if (f.live) return `(${formulaSql(f.formula!, (name) => cat.field(table, name).kind, (name) => valueExpr(cat, table, cat.field(table, name), row))})`
+  if (f.live) return `(${liveFormula(cat, table, f.formula!, row)})`
   if (!f.lookup) return `${row}.${quote(f.name)}`
   const target = cat.table(cat.field(table, f.lookup.link).linkTable!)
   const field = cat.field(target, f.lookup.field)
@@ -98,6 +98,17 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
   const as = row === 'k' ? 'm' : 'k'
   const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, as) : `${as}.${quote(field.name)}`
   return `(select ${value} from ${cat.ref(target)} ${as} where ${as}.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
+}
+
+/** 讀取時才算的算式。累加時把這一筆以前的都加起來；同一天照編號，也就是登記的先後。 */
+export function liveFormula(cat: Catalog, table: Table, formula: Formula, row = 'r'): string {
+  const kindOf = (name: string) => cat.field(table, name).kind
+  const { running, ...each } = formula
+  if (!running) return formulaSql(formula, kindOf, (name) => valueExpr(cat, table, cat.field(table, name), row))
+  // 全部只算一次，再用編號查每一筆；一筆一筆各自加總的話，幾千筆就要等好幾秒。
+  const u = `${row}u`, value = (name: string) => valueExpr(cat, table, cat.field(table, name), u), pk = quote(table.primaryKey!), by = value(running.by)
+  const over = `${running.each ? `partition by ${value(running.each)} ` : ''}order by ${by}, ${u}.${pk}`
+  return `((select jsonb_object_agg(id, v) from (select ${u}.${pk}::text as id, (${running.start ? `(${running.start})::numeric + ` : ''}trim_scale(sum(${formulaSql(each, kindOf, value)}) over (${over})))::text as v from ${cat.ref(table)} ${u} where ${by} is not null) t) ->> ${row}.${pk}::text)::numeric`
 }
 
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
@@ -231,7 +242,7 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
 
 function sortExpr(cat: Catalog, table: Table, f: Field, params: Params) {
   return ['link', 'links', 'multi', 'other'].includes(f.kind) ? textExpr(cat, table, f)
-    : f.kind === 'select' && !f.fixedOptions ? `array_position(${params.add(f.options)}::text[], ${valueExpr(cat, table, f)}::text)`
+    : f.kind === 'select' && (!f.fixedOptions || f.formula) ? `array_position(${params.add(f.options)}::text[], ${valueExpr(cat, table, f)}::text)`
     : valueExpr(cat, table, f)
 }
 
@@ -260,7 +271,9 @@ const levelsOf = (cat: Catalog, table: Table, q: Pick<RowQuery, 'group' | 'subgr
 function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
   const col = f.kind === 'multi' ? `array_to_string(${valueExpr(cat, table, f)}, ',')` : valueExpr(cat, table, f)
   switch (total) {
-    case 'sum': return `sum(${col})::text`
+    case 'sum':
+      if (f.formula?.running) return `(array_agg(${col} order by ${valueExpr(cat, table, cat.field(table, f.formula.running.by))} desc, r.${quote(table.primaryKey!)} desc) filter (where ${col} is not null))[1]::text`
+      return `sum(${col})::text`
     case 'avg': return `trim_scale(round(avg(${col})::numeric, 2))::text`
     case 'min': case 'max': return f.kind === 'datetime' ? `to_json(${total}(${col})) #>> '{}'` : `${total}(${col})::text`
     case 'checked': return `(count(*) filter (where ${col}))::text`
@@ -318,6 +331,9 @@ export interface RowQuery {
 type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals' | 'folded' | 'toggled'>
 
 export function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
+  // 一筆一筆累加的表照那個日期排，補登的才會在對的位置，看起來才不會像算錯。
+  const running = q.sorts.length || q.search.trim() ? undefined : table.fields.find((f) => f.formula?.running)?.formula?.running
+  if (running) q = { ...q, sorts: [{ field: running.by, desc: false }] }
   const params = new Params()
   const conditions = q.filters.map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   const where = (q.within ?? []).map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)

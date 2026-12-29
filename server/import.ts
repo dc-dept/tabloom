@@ -118,6 +118,9 @@ export async function convert(tx: pg.PoolClient, cat: Catalog, f: Field, cells: 
   return values.map((v, i) => (bad.has(i) ? undefined : v))
 }
 
+/** A、B、C 或 1樓、2樓這種本來就有順序的選項，照順序排，不照檔案裡先出現的。 */
+const inOrder = (options: string[]) => (options.every((o) => /^[A-Z]級?$/.test(o)) || options.every((o) => /^\d{1,3}\D{0,4}$/.test(o)) ? options.toSorted((a, b) => a.localeCompare(b, 'zh-Hant', { numeric: true })) : options)
+
 export const isText = (f: Field) => ['text', 'longtext', 'select', 'person'].includes(f.kind)
 /** 把檔案裡的文字轉成欄位的型別。 */
 const cast = (f: Field, sql: string) => (f.kind === 'multi' ? `string_to_array(${sql}, E'\\n')` : `${sql}::${f.pgType}`)
@@ -401,7 +404,7 @@ export async function importTable(tx: pg.PoolClient, cat: Catalog, spec: NewTabl
     if (kind === 'link' || kind === 'links') throw new UserError('連結欄位請在匯入後另外建立。')
     // 選項取自檔案裡的值。
     const options = kind === 'select' || kind === 'multi'
-      ? [...new Set(spec.rows.flatMap((r) => { const v = normalizeCell(r[i] ?? '', kind); return kind === 'multi' ? splitMulti(v) : v ?? [] }))] : undefined
+      ? inOrder([...new Set(spec.rows.flatMap((r) => { const v = normalizeCell(r[i] ?? '', kind); return kind === 'multi' ? splitMulti(v) : v ?? [] }))]) : undefined
     await addField(tx, current, current.table(name), { name: field, kind, options })
   }
   current = await reload()

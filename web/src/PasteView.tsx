@@ -417,7 +417,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   }, () => {})
   const rules = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length > 1 && r.fields.every((n) => map.includes(n)) ? [r.fields] : []))
   const keys = [...rules, ...fields.filter((f) => canMatch(f) && f.kind !== 'longtext').map((f) => [f.name])]
-  const asking = count('ask')
+  /** 盤點貼回來卻不在帳上的，直接按最亮的按鈕會多出一筆，所以一定要先選。 */
+  const asking = count('ask') + (counting ? odd.length : 0)
   /** 只有一個可能的，可以一次回答。 */
   const alike = plans.flatMap((p, i) => (p.state === 'ask' && ready!.rows[i]!.matches.length === 1 ? [i] : []))
   const answer = (to: (i: number) => Choice) => setChoices({ ...choices, ...Object.fromEntries(alike.map((i) => [i, to(i)])) })
@@ -523,8 +524,9 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         )}
         {odd.length > 0 && (
           <div className="notice warn inline" role="group" aria-label="表裡沒有的">
-            <span>表裡沒有<strong>{odd.map((i) => `「${picked[i]![Math.max(0, fields.findIndex((f) => f.name === ready!.key[0]))]}」`).join('、')}</strong>，會新增 {odd.length} 筆。</span>
+            <span>表裡沒有<strong>{odd.map((i) => `「${picked[i]![Math.max(0, fields.findIndex((f) => f.name === ready!.key[0]))]}」`).join('、')}</strong>，{counting ? '要新增嗎？' : `會新增 ${odd.length} 筆。`}</span>
             <button onClick={() => skipAll(odd)}>不要新增</button>
+            {counting && <button onClick={() => setChoices({ ...choices, ...Object.fromEntries(odd.map((i) => [i, 'add' as const])) })}>要新增</button>}
           </div>
         )}
         {alike.length > 1 && (

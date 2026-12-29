@@ -43,8 +43,9 @@ export const dressLabel = (f: Field) => (f.options ? '標籤的顏色' : f.kind 
 export const noStars = (look: Look | undefined) => (look?.style === 'stars' ? { ...look, style: undefined } : look)
 
 const TOTAL_LABEL: Record<Total, string> = { sum: '加總', avg: '平均', min: '最小', max: '最大', checked: '已勾選', filled: '有填的', empty: '空白的' }
-export const totalLabel = (total: Total, kind: FieldKind) =>
-  kind === 'number' ? TOTAL_LABEL[total] : total === 'min' ? '最早' : total === 'max' ? '最晚' : TOTAL_LABEL[total]
+/** 一筆一筆累加的，加總沒有意思，看的是最後一筆。 */
+export const totalLabel = (total: Total, kind: FieldKind, field?: Field) =>
+  field?.formula?.running && total === 'sum' ? '最後是' : kind === 'number' ? TOTAL_LABEL[total] : total === 'min' ? '最早' : total === 'max' ? '最晚' : TOTAL_LABEL[total]
 
 export const totalText = (field: Field, total: Total, value: string | null | undefined) =>
   value === undefined ? '' : ['checked', 'filled', 'empty'].includes(total) ? `${groupDigits(value ?? '0')} 筆`

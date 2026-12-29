@@ -379,8 +379,8 @@ export class Meta {
     for (const [field, saved] of to === null ? [] : (await this.fields()).get(table) ?? []) {
       if (saved.kind === 'lookup' && saved.options.link === from) await this.saveComputed(table, field, { kind: 'lookup', options: { ...saved.options, link: to! } })
       if (saved.kind !== 'formula') continue
-      const { first, steps, ...rest } = saved.options
-      await this.saveComputed(table, field, { kind: 'formula', options: { ...rest, first: first === from ? to! : first, steps: steps.map((s) => (s.field === from ? { ...s, field: to! } : s)) } })
+      const { first, steps, running, ...rest } = saved.options, at = (name: string) => (name === from ? to! : name)
+      await this.saveComputed(table, field, { kind: 'formula', options: { ...rest, ...(running && { running: { ...running, by: at(running.by), ...(running.each && { each: at(running.each) }) } }), first: first === from ? to! : first, steps: steps.map((s) => (s.field === from ? { ...s, field: to! } : s)) } })
     }
     // 用到這個欄位的限制要先移除才能刪除欄位，所以這裡只會是改名。
     for (const { user, limit } of to === null ? [] : await this.limits(table)) await this.saveLimit(table, user, { ...limit, filters: swap(limit.filters) })

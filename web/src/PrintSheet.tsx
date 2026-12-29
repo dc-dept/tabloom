@@ -55,7 +55,7 @@ export function PrintSheet({ table, title, note, fields: all, groupBy, page, arr
   }, [])
   const sums = (totals: RowPage['totals']) => fields.map((f) => {
     const total = arrangement.totals?.[f.name]
-    return total ? `${f.name}${totalLabel(total, f.kind)} ${totalText(f, total, totals[f.name])}` : ''
+    return total ? `${f.name}${totalLabel(total, f.kind, f)} ${totalText(f, total, totals[f.name])}` : ''
   }).filter(Boolean).join('，')
   const head = ({ path, label, count, totals }: Group) => {
     const field = groupBy[path.length - 1]

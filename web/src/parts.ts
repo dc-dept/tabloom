@@ -7,7 +7,11 @@ const trimmed = (list: string[]) => list.map((x) => x.trim())
 const by = (key: string, label: string, separator: RegExp): Way => ({ key, label, cut: (t) => trimmed(t.split(separator)).filter(Boolean) })
 
 const WAYS: Way[] = [
-  { key: 'bracket', label: '括號裡外分開', cut: (t) => { const m = /^(.*?)[(（[【]([^)）\]】]*)[)）\]】](.*)$/s.exec(t); return m ? trimmed([`${m[1]!.trim()}${m[3]!.trim()}`, m[2]!]) : [t] } },
+  { key: 'bracket', label: '括號裡外分開', cut: (t) => {
+    // 「陳小美（代理）（A103）」有兩個括號時，要拆出來的是編號。
+    const all = [...t.matchAll(/[(（[【]([^)）\]】]*)[)）\]】]/g)], m = all.find((x) => new RegExp(`^${CODE}$`).test(x[1]!.trim())) ?? all[0]
+    return m ? trimmed([`${t.slice(0, m.index).trim()}${t.slice(m.index + m[0].length).trim()}`, m[1]!]) : [t]
+  } },
   { key: 'code', label: '文字和號碼分開', cut: (t) => { const a = new RegExp(`^([^\\dA-Za-z]*[^\\s\\dA-Za-z\\p{P}\\p{S}])\\s*(${CODE})$`, 'u').exec(t) ?? new RegExp(`^(\\d+(?:\\.\\d+)?|${CODE})\\s*([^\\w\\s.,:/()（）-].*)$`).exec(t); return a ? trimmed([a[1]!, a[2]!]) : [t] } },
   by('space', '用空格分開', /\s+/), by('slash', '用斜線分開', /[/／]/), by('dash', '用橫線分開', /[-－–—]/), by('comma', '用逗號、頓號分開', /[,，、;；]/), by('colon', '用冒號分開', /[:：]/), by('bar', '用直線分開', /[|｜]/),
 ]

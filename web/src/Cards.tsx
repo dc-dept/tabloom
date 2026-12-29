@@ -77,7 +77,7 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
   const sums = (totals: Totals) => {
     const list = fields.flatMap((f) => {
       const total = arrangement.totals?.[f.name]
-      return total ? [`${f.name}${totalLabel(total, f.kind)} ${totalText(f, total, totals[f.name])}`] : []
+      return total ? [`${f.name}${totalLabel(total, f.kind, f)} ${totalText(f, total, totals[f.name])}`] : []
     })
     return list.length > 0 && <p className="card-totals">{list.join('，')}</p>
   }
