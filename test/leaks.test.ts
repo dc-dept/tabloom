@@ -778,7 +778,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['list_tables', 'query_table', ...(access === 'view' ? [] : ['add_rows', 'update_rows', 'list_doubts']), ...(access === 'create' ? ['create_table'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['list_doubts', 'list_tables', 'query_table', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'create' ? ['create_table'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 

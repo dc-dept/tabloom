@@ -266,7 +266,7 @@ function describe({ table, suspect, item }: { table: Table; suspect: Suspect; it
   const code = (r: Row) => { const f = table.fields.find((x) => x.name !== table.labelField && x !== field && x.kind === 'text' && text(x, r)); return `${titleOf(table, r)}${f ? `（${f.name} ${text(f, r)}）` : ''}` }
   const row = item.rows[0]!, value = `「${field.name}」是「${text(field, row) || '空白'}」`
   const what = suspect.kind === 'repeat' ? `${item.rows.map(code).join('、')} 的${value}，重複了` : suspect.kind === 'order' && other ? `${code(row)} 的${value}，比「${other.name}」${text(other, row)} 還早` : suspect.kind === 'spelling' ? `「${field.name}」的「${item.from}」（${item.ids.length} 筆）和「${item.fix!.value}」是不是同一個` : suspect.kind === 'blank' ? `${code(row)} 沒有填「${field.name}」` : `${code(row)} 的${value}，${whyOf(suspect, field, item) || '看起來不對'}`
-  return `${table.name}：${what}${tip?.do === 'ask' ? `。${tip.basis}` : ''}`
+  return `${table.name}：${what}${tip?.do === 'ask' ? `。${tip.basis}` : tip?.unseen || tip?.stray ? '。查不到依據，請問正確的是什麼？' : ''}`
 }
 
 const tipText = (table: Table, t: Suggestion) => { const f = table.fields.find((x) => x.name === t.field)!; return textOf(f, t.value ?? null, { field: f.name, before: null, after: null, labels: t.labels ?? {} }) }
