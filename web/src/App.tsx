@@ -9,6 +9,7 @@ import { Boundary } from './Boundary.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, pointAt, type HelpAction } from './Help.tsx'
+import { HostNotice } from './HostNotice.tsx'
 import { draftsFor } from './drafts.ts'
 import { arrive, forgetAll, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
@@ -254,6 +255,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           </div>
         </nav>
         <main>
+          {me.admin && <HostNotice />}
           {error && <p className="banner error" role="alert">{error} <button className="link" onClick={() => void (databases ? reload() : reloadDatabases())}>重試</button></p>}
           <Boundary at={JSON.stringify([place, !!pasting, relating, asking])}>
           {databases?.length === 0 && (

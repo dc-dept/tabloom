@@ -30,11 +30,9 @@ export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   if (!items.length) return { rows: [], undo: [], skipped: 0 }
   const read = async (ids: string[], lock: boolean) => {
     const found = new Map((await getRows(tx, cat, table, ids, lock)).map((r) => [r.id!, r]))
-    return ids.map((id) => {
-      const row = found.get(id)
-      if (!row) throw new UserError('這筆資料已經不存在。', 404)
-      return row
-    })
+    const gone = ids.filter((id) => !found.has(id)).length
+    if (gone) throw new UserError(ids.length === 1 ? '這筆資料已經不存在。' : `這 ${ids.length} 筆裡有 ${gone} 筆已經不存在，可能剛被別人刪掉，所以全部都沒有改。請重新整理後再試一次。`, 404)
+    return ids.map((id) => found.get(id)!)
   }
   const before = await read(items.map((i) => i.id), true)
   const wanted = items.flatMap((item, i) => (Object.entries(item.expect ?? {}).some(([n, v]) => before[i]!.values[n] !== v) ? [] : [{ ...item, before: before[i]! }]))
