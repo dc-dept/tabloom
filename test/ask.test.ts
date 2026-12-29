@@ -96,6 +96,13 @@ test('問花多少、賣最好時，看的是實際支出與訂單，不是預�
   expect(await say('每個部門花了多少')).toEqual({ value: [['總務', 2200], ['資訊', 1700], ['人資', 800]], unsure: [] })
   expect(await say('總務花了多少')).toEqual({ value: '2200', unsure: [] })
   expect(await say('總務還剩多少錢')).toEqual({ value: '-200', unsure: [] })
+  // 用了幾趴是兩個合計相除；平均一個月是總數除以有資料的月數。
+  expect(await say('總務的預算用了幾趴')).toEqual({ value: '110', unsure: [] })
+  expect(await say('哪個部門的預算使用率最低')).toEqual({ value: [['人資', 26.67]], unsure: [] })
+  expect(await say('總務平均一個月花多少')).toEqual({ value: '1100', unsure: [] })
+  expect(await say('平均一個月花多少')).toEqual({ value: '1566.67', unsure: [] })
+  reply = { content: JSON.stringify({ table: '部門預算', filters: [{ field: '部門', op: 'is', value: '總務' }], calc: { op: 'sum', field: '實際支出', per: '預算', unit: '%' } }) }
+  expect(await ask('總務的預算用了幾趴', {}, smart)).toMatchObject({ value: '110', unsure: [] })
   // 一次都沒賣過的才是賣最差的，只看訂單看不出來。
   expect((await ask('賣最差的產品')).unsure).not.toEqual([])
   // 這裡沒有訂單，不能拿售價最高的當答案。

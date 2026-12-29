@@ -34,6 +34,9 @@ export const tableHref = (db: string, table: string) => `#${[db, table].map(enco
 export const linkTo = (db: string, table: string, row: string) =>
   `${location.origin}${location.pathname}#${[db, table].map(encodeURIComponent).join('/')}?row=${encodeURIComponent(row)}`
 
+/** 只有代號的短連結，傳到群組裡不會是一長串 %；打開後自己找到那張表。 */
+export const viewLink = (db: string, view: string) => `${location.origin}${location.pathname}#${encodeURIComponent(db)}//${encodeURIComponent(view)}`
+
 const lastKey = (db: string, table: string) => `tabloom:view:${JSON.stringify([db, table])}`
 /** 每張表記住上次看的檢視，從側欄回來時停在同一個地方。 */
 const SEEN = 'tabloom:first-seen'

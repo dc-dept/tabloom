@@ -2,7 +2,7 @@ import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import type { Access, AccessKey, AppAccount, AppConnection, Database, Member, MemberLimit, Members, SslMode } from '../shared/types.ts'
 import { Budget } from './budget.ts'
-import { createPool, quote, transaction } from './db.ts'
+import { createPool, prepare, quote, transaction } from './db.ts'
 import { explainConnectError, UserError } from './errors.ts'
 import { applyLimit, hiddenTables, limitedTables, type Managed } from './limits.ts'
 import { Catalog } from './catalog.ts'
@@ -66,8 +66,8 @@ export class Databases {
       // 看一看再按下一步時不必重新連線；別人需要時會先關掉閒置的。
       idleTimeoutMillis: 120_000,
       ...(budget && { onConnect: async (c: pg.ClientBase) => {
-        const { rows: [r] } = await c.query<{ allowed: number }>(`select set_config('jit', 'off', false), current_setting('max_connections')::int as allowed`)
-        budget.max = shareOf(r!.allowed)
+        const { direct, allowed } = await prepare(c)
+        budget.max = direct ? shareOf(allowed) : Math.min(shareOf(allowed), MAX_CONNECTIONS)
       } }),
       ssl: ssl === 'disable' ? false : { rejectUnauthorized: ssl === 'verify' },
       application_name: 'tabloom',
@@ -110,6 +110,8 @@ export class Databases {
     if (!row.owner) throw new UserError('只有加入這個資料庫的人可以管理它。', 403)
     return row
   }
+
+  async isOwner(id: string, userId: string) { return !!(await this.#get(id, userId)).owner }
 
   async requireOwner(id: string, userId: string) {
     await this.#owned(id, userId)

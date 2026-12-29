@@ -2821,7 +2821,7 @@ test('匯入留下是誰、從哪個檔案，也能整批改回；別人後來�
   await change('廠商', { update: [{ id: id('乙'), values: { 地區: '4' } }] })
   const batch = seen.imports[0].id
   const done = await ok('POST', url('tables', '廠商', 'history', 'revert'), { id: batch })
-  expect(done).toMatchObject({ removed: 2, reverted: 1, changed: 2, linked: 1 })
+  expect(done).toMatchObject({ removed: 2, reverted: 1, changed: 1, linked: 1, cells: 1, first: { name: '山海', field: '地區' } })
   expect((await query('廠商')).rows.map((r) => [r.values['名稱'], r.values['地區']])).toEqual([['山海', '101'], ['日日', '2'], ['甲', '33'], ['丙', '5']])
   // 復原之後，整批又回來。
   await change('廠商', done.undo)
