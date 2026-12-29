@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { formulaDepends, formulaFields, formulaKind, isBorrowed, isDaily, ruleFields, type Field, type Formula, type FormulaSample, type Table } from '../shared/types.ts'
+import { formulaDepends, formulaFields, formulaKind, isBorrowed, isDaily, isShared, ruleFields, type Field, type Formula, type FormulaSample, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -18,7 +18,7 @@ const LONGEST = 20_000
 
 function check(table: Table, formula: Formula) {
   const kind = formulaKind(table.fields, formula)
-  if (formula.running && !table.primaryKey) throw new UserError('這張表沒有編號欄位，分不出同一天的先後，不能一筆一筆累加。')
+  if (isShared(formula) && !table.primaryKey) throw new UserError('這張表沒有編號欄位，不能一筆一筆累加，也不能照比例分攤。')
   if (kind !== 'number' && kind !== 'date' && kind !== 'select') throw new UserError('這個算式還沒完成，或欄位的類型不能這樣計算。')
   return kind
 }
@@ -39,7 +39,7 @@ const short = (sql: string) => {
 const liveSql = (cat: Catalog, table: Table, formula: Formula) => short(liveFormula(cat, table, formula))
 /** 用到別張表的內容（例如帶出來的單價）時，要累加前面的每一筆，或要算到今天時，PostgreSQL 的產生欄位做不到，改成每次讀取時算；用到這種算式的算式也一樣。 */
 const uses = (table: Table, formula: Formula, test: (f: Field) => unknown) => [...formulaDepends(table.fields, formula)].some((name) => test(table.fields.find((f) => f.name === name)!))
-const isLive = (table: Table, formula: Formula) => !!formula.running || isDaily(formula) || uses(table, formula, (f) => f.formula?.running || (f.formula && isDaily(f.formula)) || (!f.formula && isBorrowed(f)))
+const isLive = (table: Table, formula: Formula) => isShared(formula) || isDaily(formula) || uses(table, formula, (f) => (f.formula && isShared(f.formula)) || (f.formula && isDaily(f.formula)) || (!f.formula && isBorrowed(f)))
 
 /** 拿現有的資料算幾筆，讓人確認算式對不對。 */
 export async function previewFormula(db: Db, cat: Catalog, table: Table, formula: Formula): Promise<FormulaSample[]> {

@@ -1,7 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { formulaDepends, formulaFields, formulaKind, formulaOps, formulaText, isBorrowed, type Band, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Running, type Table } from '../../shared/types.ts'
+import { formulaDepends, formulaFields, formulaKind, formulaOps, formulaText, isBorrowed, isShared, type Band, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Running, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { companions, gapOf, grades, MEASURED, runningOf, shares, zone } from './names.ts'
+import { companions, gapOf, grades, MEASURED, runningOf, shares, splitOf, zone } from './names.ts'
 import { display, rowTitle } from './format.ts'
 
 const OP_LABEL: Record<FormulaOp, string> = { '+': '＋ 加上', '-': '－ 減去', '*': '× 乘以', '/': '÷ 除以', to: '到哪一天，相差幾天' }
@@ -75,7 +75,7 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
   // 算到每一步之前是哪一種類型。
   const kinds = steps.map((_, i) => (steps.slice(0, i).some((s) => s.op === 'to') ? 'number' : kindOf(first)))
   const numbers = fields.filter((f) => f.kind === 'number')
-  const how = value.running ? 'run' : value.bands ? 'grade' : value.percent !== undefined ? 'share' : 'plain'
+  const how = value.share !== undefined ? 'split' : value.running ? 'run' : value.bands ? 'grade' : value.percent !== undefined ? 'share' : 'plain'
   const part = shares(fields), grade = grades(fields)
   const day = table.fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f)), money = numbers.find((f) => !f.formula) ?? numbers[0]
   const run: Formula | undefined = runningOf(table.fields) ?? (day && money && table.primaryKey ? { first: money.name, steps: [], running: { by: day.name } } : undefined)
@@ -83,13 +83,14 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
   const show = ({ row, kind, result }: FormulaSample) => {
     const field = (name: string) => table.fields.find((f) => f.name === name)!
     if (value.running) return `${display(field(value.running.by), row)} ${rowTitle(table, row)}：${[first, ...steps.map((s) => s.field!)].map((n, i) => (row.values[n] === null ? '' : `${i ? '－' : '＋'}${display(field(n), row)}`)).join(' ')} → 還有 ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
+    if (value.share !== undefined) return `${rowTitle(table, row)}：${display(field(first), row)} → ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
     if (value.bands) return `${rowTitle(table, row)}：${display(field(first), row)} → ${result}`
     return `${rowTitle(table, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}${steps.length === 1 && steps[0]!.op === 'to' ? (steps[0]!.unit ? (steps[0]!.unit === 'year' ? ' 年' : ' 個月') : kindOf(first) === 'date' ? ' 天' : ' 小時') : ''}`
   }
 
   const users = self ? table.fields.filter((f) => f.formula && formulaDepends(table.fields, f.formula).has(self)).map((f) => `「${f.name}」`) : []
 
-  const ways = [['plain', '相加減、乘除'], ...(part || how === 'share' ? [['share', '照比重算總分']] : []), ...(grade || how === 'grade' ? [['grade', '照數字分等級']] : []), ...(run || how === 'run' ? [['run', '一筆一筆往下累加']] : [])] as const
+  const ways = [['plain', '相加減、乘除'], ...(part || how === 'share' ? [['share', '照比重算總分']] : []), ...(grade || how === 'grade' ? [['grade', '照數字分等級']] : []), ...(run || how === 'run' ? [['run', '一筆一筆往下累加']] : []), ...(table.primaryKey && splitOf(numbers) || how === 'split' ? [['split', '照比例分攤']] : [])] as const
   const result = (
     typeof samples === 'string' ? <p className="error" role="alert">{samples}</p> : complete && (
       <div className="notice" role="status">
@@ -100,11 +101,22 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
   )
   const chooser = ways.length > 1 && (
     <div className="in-out" role="group" aria-label="怎麼算">
-      {ways.map(([w, text]) => <button key={w} type="button" aria-pressed={how === w} onClick={() => { if (w !== how) update(w === 'share' ? part! : w === 'grade' ? grade! : w === 'run' ? run! : guessFormula(numbers.length ? numbers : fields)) }}>{text}</button>)}
+      {ways.map(([w, text]) => <button key={w} type="button" aria-pressed={how === w} onClick={() => { if (w !== how) update(w === 'share' ? part! : w === 'grade' ? grade! : w === 'run' ? run! : w === 'split' ? splitOf(numbers)! : guessFormula(numbers.length ? numbers : fields)) }}>{text}</button>)}
     </div>
   )
   if (how === 'share') return <Shares fields={numbers} value={value} onChange={update}>{chooser}{result}{users.length > 0 && <p>{users.join('、')}用到這一欄，也會跟著重算。</p>}</Shares>
   if (how === 'run') return <Runs table={table} fields={numbers} value={value} onChange={update}>{chooser}{result}{users.length > 0 && <p>{users.join('、')}用到這一欄，也會跟著重算。</p>}</Runs>
+  if (how === 'split') return (
+    <div className="formula" role="group" aria-label="算式">
+      {chooser}
+      <div className="pair">
+        <label>一共要分多少<input aria-label="一共要分多少" inputMode="decimal" placeholder="例如 128450" value={value.share} onChange={(e) => update({ ...value, share: e.target.value.replace(/[,，\s]/g, '') })} /></label>
+        <label>照哪一欄的比例<select aria-label="照哪一欄的比例" value={first} onChange={(e) => update({ ...value, first: e.target.value })}>{numbers.filter((f) => !f.formula || !isShared(f.formula)).map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
+      </div>
+      {result}
+      <p className="hint">加起來會剛好等於總數，四捨五入差的那一點算在最多的那一筆。下個月總數不一樣時，回來改這個數字就好。</p>
+    </div>
+  )
   if (how === 'grade') return <Grades fields={numbers} value={value} onChange={update}>{chooser}{result}</Grades>
   return (
     <div className="formula" role="group" aria-label="算式">

@@ -6031,3 +6031,60 @@ test('年資獎：一按算出年資，再照滿幾年分成金銀銅', { timeou
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-medal.png` })
   } finally { await page.context().close(); await world.close() }
 })
+
+test('健檢梯次：一按就看到每一梯報了幾個、還剩幾個名額，貼上新報名的跟著變', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：健檢還剩幾個名額')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('健檢梯次').click()
+    await page.getByRole('button', { name: '看每一筆還剩幾個名額' }).click()
+    const dialog = page.getByRole('dialog')
+    expect(await dialog.getByLabel('名稱').inputValue()).toBe('剩餘名額')
+    await dialog.getByText('＝ 名額 − 健檢報名筆數').waitFor()
+    // 只想數有幾筆的，也可以。
+    await dialog.getByRole('button', { name: '只要數有幾筆' }).click()
+    await dialog.getByLabel('統計什麼').waitFor()
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    await dialog.getByLabel('名稱').fill('還剩幾個名額')
+    await dialog.getByText('65 筆都對得到').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-room.png` })
+    await dialog.getByRole('button', { name: '新增', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.locator('tbody tr', { hasText: '3/3 上午' }).getByText('-2').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-rooms.png` })
+    await page.locator('.sidebar').getByText('＋ 貼上資料').click()
+    await page.getByLabel('你貼的內容').fill(task.clipboard as string)
+    await page.getByRole('button', { name: '新增 4 筆' }).click()
+    await page.getByText('新增了 4 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-booked.png` })
+    expect(await task.check(world.pool, { answer: '3/2 上午、3/9 下午額滿，3/3 上午超收 2 個，3/10 上午還剩 7 個' } as never)).toBeNull()
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('影印費：照張數分攤，加起來剛好；改了一個部門，其他的跟著重算', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：影印費分攤')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('影印張數').click()
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('名稱').fill('分攤金額')
+    await dialog.getByLabel('一共要分多少').fill('23,457')
+    await dialog.getByText('行政部：1,180 → 437').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sharing.png` })
+    await dialog.getByRole('button', { name: '新增', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.locator('tfoot').getByText('23,457').waitFor()
+    await page.locator('tbody tr', { hasText: '倉儲部' }).getByRole('gridcell', { name: /^\d,\d{3}$/ }).first().dblclick()
+    await page.keyboard.press('Control+a'); await page.keyboard.type('6420'); await page.keyboard.press('Enter')
+    await page.locator('tbody tr', { hasText: '業務部' }).getByText('3,435').waitFor()
+    await page.locator('tfoot').getByText('23,457').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-shared.png` })
+  } finally { await page.context().close(); await world.close() }
+})

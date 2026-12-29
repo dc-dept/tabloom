@@ -103,7 +103,12 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
 /** 讀取時才算的算式。累加時把這一筆以前的都加起來；同一天照編號，也就是登記的先後。 */
 export function liveFormula(cat: Catalog, table: Table, formula: Formula, row = 'r'): string {
   const kindOf = (name: string) => cat.field(table, name).kind
-  const { running, ...each } = formula
+  const { running, share, ...each } = formula
+  if (share !== undefined) {
+    // 四捨五入的差額算在占最多的那一筆，加起來才會剛好。
+    const u = `${row}u`, pk = quote(table.primaryKey!), part = valueExpr(cat, table, cat.field(table, each.first), u), all = `(${share})::numeric`, places = /\.(\d+)/.exec(share)?.[1]?.length ?? 0
+    return `((select jsonb_object_agg(id, trim_scale(v + case when n = 1 then ${all} - s else 0 end)) from (select id, v, sum(v) over () as s, row_number() over (order by w desc, pk) as n from (select ${u}.${pk}::text as id, ${u}.${pk} as pk, ${part} as w, round(${all} * ${part} / nullif(sum(${part}) over (), 0), ${places}) as v from ${cat.ref(table)} ${u} where ${part} is not null) a) b) ->> ${row}.${pk}::text)::numeric`
+  }
   if (!running) return formulaSql(formula, kindOf, (name) => valueExpr(cat, table, cat.field(table, name), row))
   // 全部只算一次，再用編號查每一筆；一筆一筆各自加總的話，幾千筆就要等好幾秒。
   const u = `${row}u`, value = (name: string) => valueExpr(cat, table, cat.field(table, name), u), pk = quote(table.primaryKey!), by = value(running.by)

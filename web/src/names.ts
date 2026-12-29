@@ -122,6 +122,13 @@ export function runningOf(fields: Field[]): Formula | undefined {
 }
 export const RUNNING_NAME = /餘額|結餘|還剩|剩下|剩多少|累計|累積|帳面|目前剩/
 
+const SPLIT_NAME = /分攤|攤提|均攤|應分/
+/** 照哪一欄的比例分攤；總數先空著。 */
+export const splitOf = (fields: Field[]): Formula | undefined => {
+  const numbers = fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.formula), by = numbers.find((f) => /人數|坪數|面積|用量|度數|比例|占比|比重|權重|張數|台數/.test(f.name)) ?? numbers[0]
+  return by && { first: by.name, steps: [], share: '' }
+}
+
 export const SCORE_NAME = /總分|總成績|總評分|加權/, GRADE_NAME = /等級|級別|分級|評等|獎/
 const plainNumbers = (fields: Field[]) => fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.formula && !f.rollup && !/總分|滿分|編號|[工代]號|年度|[去前上]年/.test(f.name))
 /** 每一項占百分之幾；比重先空著，讓人自己填。 */
@@ -142,6 +149,7 @@ export const grades = (fields: Field[], from?: string): Formula | undefined => {
 export const scoring = (name: string, fields: Field[]): Formula | undefined => {
   const run = RUNNING_NAME.test(name) ? runningOf(fields) : undefined
   if (run) return run
+  if (SPLIT_NAME.test(name)) return splitOf(fields)
   if (GRADE_NAME.test(name)) return fields.some((f) => f.kind === 'number' && (SCORE_NAME.test(f.name) || /分$|分數|成績|年資/.test(f.name))) ? grades(fields) : undefined
   // 每一項占多少要自己填；只要相加的，那裡按一下就好。
   return SCORE_NAME.test(name) ? shares(fields) : undefined

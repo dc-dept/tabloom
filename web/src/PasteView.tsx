@@ -75,7 +75,10 @@ export function PasteView({ db, manager, contents, from, example = false, check 
     const timer = setTimeout(() => {
       api.match(rows, head, abort.signal).then((found) => {
         // 分數差不多時，優先放進剛才在看的表。
-        const score = (t: TableMatch) => t.score + (t.table === from ? 0.05 : 0)
+        const near = (t: TableMatch) => t.score + (t.table === from ? 0.05 : 0)
+        // 貼報名表時，梯次那張表只對得上一欄，報名那張三欄都放得進去：放得下比較多欄的先。
+        const holds = (a: TableMatch, b: TableMatch) => a.map.every((f, i) => !f || b.map[i]) && b.map.some((f, i) => f && !a.map[i])
+        const score = (t: TableMatch) => Math.min(near(t), ...found.tables.filter((u) => u.score >= GOOD_FIT && holds(t, u)).map((u) => near(u) - 0.01))
         const tables = found.tables.toSorted((a, b) => score(b) - score(a))
         const best = tables.find((t) => t.score >= GOOD_FIT && writable(contents.tables.find((x) => x.name === t.table)!))
         setData({ head: found.headed ? rows[0]! : null, rows: found.headed ? rows.slice(1) : rows, tables })

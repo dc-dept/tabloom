@@ -1,12 +1,12 @@
 import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type Formula, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
-import { amountOf, leftOver, type Amount } from './amount.ts'
+import { amountOf, leftOver, ROOM_NAME, seatsIn, type Amount } from './amount.ts'
 import { ageOf, companions, ENDS, gapOf, nextOf, yearsOf, runningOf, isMoney, lowOf, moneyIn, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
   | { type: 'remind'; date?: string } | { type: 'mark'; field: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string; /** 還要看金額，所以真的分組。 */ sum?: boolean; /** 直接列出這個月每一類的合計，不用先做報告。 */ month?: { by: string; total: string } }
-  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'gap'; formula: Formula; name?: string } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'only'; /** 只看這一欄空白的，照開始的日期排。 */ field: string; by: string } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
+  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'room'; name: string } | { type: 'gap'; formula: Formula; name?: string } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'only'; /** 只看這一欄空白的，照開始的日期排。 */ field: string; by: string } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
 
 /** 維護這份資料之後能得到的一件事。 */
 export interface Gain {
@@ -91,9 +91,13 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   // 週期記了、下次是哪天卻要自己數月份的。
   const coming = can.alter && !fields.some((f) => /下次|到期/.test(f.name)) ? nextOf(fields) : undefined
   const years = can.alter && !fields.some((f) => /年資|年齡/.test(f.name)) ? yearsOf(fields) : undefined
+  // 名額在這張表、報名在另一張表，中間要一筆一筆數。
+  const seats = can.alter && table.primaryKey && !fields.some((f) => f.kind === 'number' && ROOM_NAME.test(f.name)) ? seatsIn(table) : undefined
+  const room = seats && tables.find((t) => t !== table && t.fields.some((f) => (f.linkTable === table.name && !f.lookup) || (t.can.alter && f.name === table.labelField && ['text', 'select'].includes(f.kind) && !/^(名稱|姓名|標題|name)$/i.test(f.name))))
   return ([
     coming && { text: `算出「${coming.name}」`, why: `「${coming.formula.first}」加上「${coming.formula.steps[0]!.field}」。之後改了上次的日期，下一次自己往後排。`, field: coming.formula.first, action: { type: 'gap', ...coming } },
     years && { text: `算出每個人的${years.name}`, why: `從「${years.formula.first}」到今天滿幾年，每天自己更新。`, field: years.formula.first, action: { type: 'gap', ...years } },
+    room && seats && { text: `看每一筆還剩幾個${seats.name}`, why: `用「${seats.name}」減掉「${room.name}」裡已經有幾筆；之後有人登記，數字自己變。`, field: seats.name, action: { type: 'room', name: `剩餘${seats.name}` } },
     age && ended && { text: '看每一筆已經幾天', why: `從「${age.first}」算到「${ended}」；還沒有「${ended}」的算到今天，每天自己更新。`, field: ended, action: { type: 'gap', formula: age } },
     run && { text: '每一筆算出還剩多少', why: `照「${run.running!.by}」一筆一筆往下算：加上「${run.first}」、減去「${run.steps[0]!.field}」。之後補登或改金額，後面的也會跟著重算。`, field: run.first, action: { type: 'gap', formula: run } },
     sort && spent && dates[0] && { text: `這個月每個「${sort.name}」的「${spent.name}」`, why: '直接列出來看，不會多存什麼；也能換成上個月或今年。', field: spent.name, action: { type: 'group', field: sort.name, month: { by: dates[0].name, total: spent.name } } },

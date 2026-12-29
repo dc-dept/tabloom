@@ -6,7 +6,7 @@ import { saveSheet } from './files.ts'
 import { parseCsv } from '../../shared/csv.ts'
 import { nextColumns, periodOf, placeIn, restOfYear, restText, spreadsOf } from '../../shared/spread.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
-import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver } from './amount.ts'
+import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver, ROOM_NAME, seatsIn } from './amount.ts'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
@@ -29,6 +29,8 @@ interface Props {
   /** 打開時就先選好從另一張表挑選；空字串表示還不知道是哪張表。 */
   /** 直接問要不要刪除。 */
   remove?: boolean
+  /** 新增時先填好的名稱。 */
+  naming?: string
   connect?: { to: string; many?: boolean; /** 改回自己打字。 */ typed?: boolean }
   /** connected 是改成從另一張表挑選之後的說明。 */
   onDone: (connected?: string, released?: boolean, /** 改成從哪張表挑選。 */ to?: { table: string; field: string }, /** 改回自己打字之後，可以整次復原。 */ back?: LinkBack) => Promise<void>
@@ -44,9 +46,9 @@ interface Props {
   onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ table, tables, field, connect, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear }: Props) {
+export function FieldDialog({ table, tables, field, naming, connect, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear }: Props) {
   const api = useApi()
-  const [name, setName] = useState(field?.name ?? '')
+  const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
   const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? (connect.typed ? 'text' : connect.many ? 'links' : 'link') : field?.kind ?? null)
   // 新增欄位時，也可以從已經連結的表格帶出內容。
@@ -76,11 +78,15 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   }
   const [pickedRollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
   const rollup = pickedRollup ?? (sources[0] ? usual(sources[0]).rollup : null)
+  /** 問的是還剩幾個名額：先數已經有幾筆，再用名額去減，兩欄一起加。 */
+  const [counting, setCounting] = useState(false)
+  const seats = !field && !counting && rollup && !rollup.total && !rollup.during && !rollup.only && ROOM_NAME.test(name) ? seatsIn(table) : undefined
+  const taken = seats && (table.fields.find((f) => f.rollup && f.rollup.table === rollup!.table && f.rollup.link === rollup!.link && !f.rollup.total && !f.rollup.during && !f.rollup.only)?.name ?? rollupName(table, tables.find((t) => t.name === rollup!.table)!, rollup!))
   const joining = !!rollup && joinable.some((j) => j.table === rollup.table && j.link === rollup.link) ? rollup : null
   const operands = usable(table, field?.name)
   // 名稱正好是某張表裡的東西時，先當成從那裡挑，並問他要不要。
   const listed = field ? undefined : tableNamed(name, tables)
-  const counts = !field && sources.length > 0 && /^(剩|現有|目前)|庫存|[幾多]少?(次|筆|個|件|張|份|台|位)|次數$|筆數$|時數$|工時$/.test(name)
+  const counts = !field && sources.length > 0 && /^(剩|現有|目前)|庫存|[幾多]少?(次|筆|個|件|張|份|台|位)|次數$|筆數$|時數$|工時$/.test(name) || !field && sources.length > 0 && ROOM_NAME.test(name) && !!seatsIn(table) && !leftOver(table)
   // 名稱只是像的時候也問；別張表同樣的欄位對得上，才先選好。
   const hint = useHints(field ? [] : [name], tables)(name)
   const hinted = tables.find((t) => t.name === hint?.to)
@@ -267,6 +273,10 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
       return api.setLookups(table.name, source!.link.name, [...now, ...picked])
     }
     if (kind === 'rollup' && joining) await api.connect(joining.table, joining.link, { to: table.name, add: join!.missing.rows > 0, many: false, acceptLoss: 0, same: [] })
+    if (kind === 'rollup' && seats) {
+      if (!table.fields.some((f) => f.name === taken)) await api.saveRollup(table.name, taken!, rollup!)
+      return api.saveFormula(table.name, name, { first: seats.name, steps: [{ op: '-', field: taken! }] })
+    }
     if (kind === 'rollup') return api.saveRollup(table.name, name, rollup!, field?.name)
     if (whole) return addAmount(api, table, whole, name)
     if (kind === 'formula') return api.saveFormula(table.name, name, formula!, field?.name)
@@ -329,12 +339,17 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
         )}
         {!field && !chosen && !together && kind === 'text' && sources.length > 0 && <p className="hint">也可以從「{sources[0]!.table}」算過來：有幾筆、合計多少、最晚哪一天。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>看「{sources[0]!.table}」的統計</button></p>}
         {!field && !asked && !together && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
-        {kind === 'rollup' && !together && <RollupEditor stock={table.fields.some((f) => FLOOR.test(f.name))} from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={(next) => {
+        {kind === 'rollup' && !together && !seats && <RollupEditor stock={table.fields.some((f) => FLOOR.test(f.name))} from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={(next) => {
           // 名稱是自動取的才跟著改，自己打的不動。
           const from = tables.find((t) => t.name === next.table)!
           if (!name.trim() || name === rollupName(table, from, rollup!)) setName(rollupName(table, from, next))
           setRollup(next)
         }} />}
+        {seats && kind === 'rollup' && !together && (
+          <div className="notice" role="status"><strong>＝ {seats.name} − {taken}</strong>
+            <div className="hint">{table.fields.some((f) => f.name === taken) ? '' : `會一起加上「${taken}」，看得到已經有幾個。`}超過的會變成負的，例如 -2 就是多了 2 個。<button type="button" className="link" onClick={() => setCounting(true)}>只要數有幾筆</button></div>
+          </div>
+        )}
         {joining && !together && kind === 'rollup' && <p className={`notice ${blocked ? 'warn' : ''}`} role="status">{!join ? '正在比對…' : blocked ? `「${joining.table}」的「${joining.link}」有 ${(join.missing.rows + join.ambiguous.rows).toLocaleString()} 筆對不到這裡的資料。請先打開「${joining.table}」，把「${joining.link}」改成從「${table.name}」挑選。`
           : `「${joining.table}」的「${joining.link}」會改成從這張表挑選，才知道要算到哪一筆。${join.missing.rows ? `這裡還沒有的 ${join.missing.values.toLocaleString()} 種會一起加進來。` : `${join.found.toLocaleString()} 筆都對得到。`}`}</p>}
         {whole && !together && (
