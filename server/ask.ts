@@ -1,7 +1,7 @@
-import { OPS, opNeedsValue, PERIODS, type Answer, type AskFilter, type AskPlan, type Clock, type Field, type FilterOp, type Table } from '../shared/types.ts'
+import { annualMonth, OPS, opNeedsValue, periodRange, PERIODS, type Answer, type AskFilter, type AskPlan, type Clock, type Field, type FilterOp, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { checkName, emptyPlan, readQuestion, translate, type Understanding } from './askRules.ts'
-import { unitRate } from './askWords.ts'
+import { shift, unitRate } from './askWords.ts'
 import { runPlan } from './askRun.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -44,7 +44,7 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   if (q.plan) found = { ...q.plan, table: cat.table(q.table ?? '').name, unsure: [] }
   else if (ai && tables.length) {
     try {
-      found = lately(await askModel(ai, question, tables, q.clock), question, q.clock)
+      found = yearly(lately(await askModel(ai, question, tables, q.clock), question, q.clock), question, q.clock)
       by = 'ai'
       // 「取到小數兩位」只是格式，不是沒看懂的條件。
       found.unsure = found.unsure.filter((u) => !/^(?:四捨五入|取|保留|算)*到?小數(?:點)?(?:後)?[一二兩三\d]位$/.test(u.replace(/\s/g, '')))
@@ -55,7 +55,7 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
       by = 'fallback'
     }
   }
-  const rules = q.plan ? null : await readQuestion(db, cat, tables, question, q.clock)
+  const rules = q.plan ? null : yearly(await readQuestion(db, cat, tables, question, q.clock), question, q.clock)
   // 換單位、和連過來的合計比這兩種算法，規則只有整句都看懂才會用；模型說沒看懂時改用規則的。
   if (by === 'ai' && found?.unsure.length && rules && !rules.unsure.length && !rules.which && (rules.calc?.unit || rules.calc?.against) && found.table === rules.table) found = rules
   found ??= rules!
@@ -92,6 +92,29 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
     if (shape({ table: name, ...second }) !== shape(answer)) answer.other = { ...plan, table: name, unsure }
   }
   return answer
+}
+
+/** 「這個月生日的人」：生日記的是出生那一年，要不管哪一年、只看月份。只能照月份找，問的是某一天或某個星期時列出那個月的，並說出沒有照那一天找。 */
+function yearly(found: Understanding, question: string, clock?: Clock): Understanding {
+  if (!/生日|壽星|慶生/.test(question) || /出生|民國|年次|(?:19|20)\d\d/.test(question)) return found
+  const today = clock?.today ?? new Date().toISOString().slice(0, 10), unsure = [...found.unsure]
+  const month = (filters: AskFilter[]): AskFilter[] => {
+    const mine = filters.filter((f) => f.from === undefined && f.to === undefined && !f.than && /生日|出生|誕辰/.test(f.field) && ['is', 'gt', 'gte', 'lt', 'lte', 'during', 'past', 'within'].includes(f.op) && !f.value?.endsWith('（每年）'))
+    if (!mine.length) return filters
+    const range = mine.length === 1 && mine[0]!.op === 'during' ? periodRange(mine[0]!.value!, today) : null
+    const end = (ops: string[]) => mine.find((f) => ops.includes(f.op) && /^\d{4}-\d{2}-\d{2}/.test(f.value ?? ''))?.value?.slice(0, 10)
+    const from = range?.from ?? end(['is', 'gte']), last = range ? shift(range.to, -1) : end(['is', 'lte'])
+    const rest = filters.filter((f) => !mine.includes(f)), said = /(?:[今明後昨]天|[這本上下]一?個?(?:星期|禮拜|週)(?:[一二三四五六日天](?![月個]))?|\d+\s*[月/]\s*\d+\s*[日號]?|今年|明年|去年)/.exec(question)?.[0].trim() ?? '生日'
+    if (!from || !last || from.slice(0, 7) !== last.slice(0, 7)) { unsure.push(said); return rest }
+    if (from.slice(8) !== '01' || shift(last, 1).slice(8) !== '01') unsure.push(said)
+    const n = Number(from.slice(5, 7)), near = /(?:這個?|本|當)月/.test(question) ? '這個月' : /下個?月/.test(question) ? '下個月' : /上個?月/.test(question) ? '上個月' : ''
+    const value = near && annualMonth(`${near}（每年）`, today) === n ? `${near}（每年）` : `${n} 月（每年）`
+    return [...rest, { field: mine[0]!.field, op: 'during', value, ...(mine[0]!.link !== undefined && { link: mine[0]!.link }) }]
+  }
+  const filters = month(found.filters), versus = found.versus && { ...found.versus, sides: found.versus.sides.map((s) => ({ ...s, filters: month(s.filters) })) }
+  // 照幾號排，才看得出誰先過生日。
+  const added = filters.find((f) => f.op === 'during' && f.value?.endsWith('（每年）') && f.link === undefined)
+  return { ...found, filters, versus, unsure: [...new Set(unsure)], ...(added && !found.sorts.length && !found.calc && !versus && { sorts: [{ field: added.field, desc: false }] }) }
 }
 
 /** within 是「幾天後以前」，沒有往前算的意思；問的是最近幾天時換成真的一段日期。 */

@@ -290,8 +290,8 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   const mainDate = usual[0] ?? (dated.length === 1 ? dated[0] : undefined)
   /** 每個日期欄位可能的說法；「預計出貨日」要有「預計」「該」才算。 */
   const stems = (f: Field) => {
-    const stem = stemOf(f)
-    return [stem, ...(/單/.test(table.name) && /下單|訂|成立|接單/.test(stem) ? ['下單', '接單', '開單', '訂購', '成交', '[接下開訂](?:的|進來)', '(?<=[月日號就時])報(?!價中)', '[接下開訂](?:了|過)?(?:的|幾|多少)?[張筆]?(?:單|案)', '接', '開'] : []),
+    const stem = stemOf(f), next = /^下(?:一)?[次回](.{2,})$/.exec(stem)?.[1]
+    return [stem, ...(next && !dated.some((d) => d !== f && stemOf(d) === next) ? [next] : []), ...(/單/.test(table.name) && /下單|訂|成立|接單/.test(stem) ? ['下單', '接單', '開單', '訂購', '成交', '[接下開訂](?:的|進來)', '(?<=[月日號就時])報(?!價中)', '[接下開訂](?:了|過)?(?:的|幾|多少)?[張筆]?(?:單|案)', '接', '開'] : []),
       ...(SAME[stem] ?? []).map((x) => (x.length > 1 ? x : `${x}(?:了|過|的)`)), ...(stem.length > 1 ? [stem.slice(0, 1), stem.slice(-1)].filter((c) => /[借還訂買修驗交]/.test(c)) : [])].filter(Boolean)
   }
   const whens: When[] = dated.length ? dates(t, today) : []
@@ -1253,7 +1253,17 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   // ---- 日期的條件 ----
   const unsaid: { w: When; parts: AskFilter[] }[] = []
   for (const w of whens) {
-    const f = dateFor(w)
+    let f = dateFor(w)
+    // 「下星期要還的設備」：說的是應該還的那天，不是別的日期；已經還了的不必再還。
+    const owed = /^\s*(?:以?前|之前|內)?(?:的)?(?:就|都|應該|預計)*(?:要|該|得|會)(?:要)?(歸?還|繳|付|送修)(?!沒|有|是|想|可)(?:回來?|清|錢|款)?/.exec(t.all.slice(w.to))
+    if (owed && w.hi && w.hi >= today) {
+      const about = new RegExp(owed[1]!.slice(-1)), due = planned.find((d) => about.test(d.name)) ?? planned.find((d) => /到期|期限|截止/.test(d.name) && (!owed[1]!.endsWith('還') || /借/.test(table.name)))
+      const done = usual.filter((d) => about.test(d.name))
+      if (due) { f = due; for (const d of done) if (!filters.some((x) => x.field === d.name)) filters.push({ field: d.name, op: 'empty' }) }
+      else if (done.length === 1) f = done[0]!
+      else { extra.push(t.all.slice(w.from, w.to + owed[0].length).trim()); score -= 3; continue }
+      t.use(w.to, w.to + owed[0].length)
+    }
     if (!f) { extra.push(w.label); continue }
     // 「今年一張單都沒有的產品」：說的是別張表的日期，不是這張表的上市日。
     if (guessed.has(w) && filters.some((x) => x.from !== undefined) && !stems(f).some((s) => new RegExp(s).test(t.all))) { extra.push(w.label); continue }
@@ -1918,7 +1928,13 @@ async function readLinked(db: Db, cat: Catalog, tables: Table[], question: strin
 // 「花、用掉」說的是實際支出，不是預算；「使用、借用」的用不是花錢，「花蓮」是地名。
 const SPENDS = String.raw`(?:花費|開銷|燒(?:掉|了)+|花(?!蓮|紋|色|瓶|樣|時間)(?:掉|了|費)*|(?<![使借適有沒好耐信常不費作採公共])用(?:掉了?|了|(?=最[多少]|多少)))(?:的)?(?:錢)?(?:得)?`
 const SPENT = new RegExp(`(?:預算\\s*|錢\\s*)?(?:已經|總共|一共|平均|大概|各)*\\s*(${SPENDS})(?:的)?(?:錢|預算)?\\s*(最[多少高低大小兇]|多少|超過|大於|多於|不到|少於|低於)(?:(?:的)?(?:錢|元|塊|預算))?`)
-const spentField = (table: Table) => { const real = plainNumbers(table).filter((f) => /實際|實支|支出|花費|開銷/.test(f.name) && !/預算|預估|預計/.test(f.name)); return real.length === 1 ? real[0] : undefined }
+const spentField = (table: Table) => {
+  const numbers = plainNumbers(table), real = numbers.filter((f) => /實際|實支|支出|花費|開銷/.test(f.name) && !/預算|預估|預計/.test(f.name))
+  if (real.length) return real.length === 1 ? real[0] : undefined
+  // 「費用」表的金額、維修紀錄的費用，記的就是花了多少。
+  const money = numbers.filter((f) => /金額|費用|總價|總額/.test(f.name))
+  return money.length === 1 && !numbers.some((f) => /預算|單價|售價/.test(f.name)) && (/費用|支出|開銷|花費|報銷|報帳|請款/.test(table.name) || /費用$/.test(nameParts(money[0]!.name).base)) ? money[0] : undefined
+}
 
 /** 「哪個部門花最多錢」「平均每個部門花多少」：換成表格上記支出的那個欄位再讀。 */
 async function readSpent(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding | null> {
@@ -1929,9 +1945,11 @@ async function readSpent(db: Db, cat: Catalog, tables: Table[], question: string
     if (!real || question.includes(real.name)) continue
     const how = said[2]!.replace(/[高大兇]/, '多').replace(/[低小]$/, '少'), before = /(?:總共|一共|平均)/.exec(said[0])?.[0] ?? ''
     // 「花最多錢的部門」：同一組有好幾筆，先加起來再比，所以換成「哪個部門…最多」。
-    const spoken = question.replace(said[0], `${before}${real.name}${how}`)
+    // 「費用裡哪個部門」：說的是在哪張表找。
+    const inside = new RegExp(`${escape(table.name)}(?:這張)?表?(?:格)?(?:裡面?|當中|之中|中)`), asked = question.replace(inside, '')
+    const spoken = asked.replace(said[0], `${before}${real.name}${how}`)
     // 「總務花了多少」：沒有說怎麼算，就是總共。
-    for (const text of how === '多少' && !before && !/每|各/.test(question) ? [question.replace(said[0], `${real.name}總共多少`), spoken] : [spoken]) {
+    for (const text of how === '多少' && !before && !/每|各/.test(question) ? [asked.replace(said[0], `${real.name}總共多少`), spoken] : [spoken]) {
       const found = await readQuestion(db, cat, [table], text, clock)
       if (found.table !== table.name || found.unsure.length || found.aside?.length || found.which || !JSON.stringify([found.calc, found.sorts, found.filters]).includes(JSON.stringify(real.name))) continue
       // 「花超過 2000 的部門」：比的是每個部門加起來，不是單獨一筆。
@@ -2032,6 +2050,7 @@ function restate(question: string, tables: Table[]) {
     .replace(/預算(?:還|還有)?剩(?:下)?多少(?:錢)?沒(?:有)?(?:用|花)(?:掉|完)?|預算還有多少(?:錢)?沒(?:有)?(?:用|花)(?:掉|完)?/, '還有多少預算')
     .replace(/(?:分到|編到|拿到|編列|編)(?:的|了)?(?=預算|多少|最)/, '').replace(/總預算(?:有|是)?多少/, '預算總共多少').replace(/(總共)(多少)(?:的)?預算/, '預算$1$2')
   text = text.replace(SPENT_ASKED, '花最多錢')
+  if (tables.some((x) => x.fields.some((f) => f.kind === 'date' && /生日|出生/.test(f.name)))) text = text.replace(/的?壽星/, '生日的人')
   const sales = tables.filter((x) => /單|訂|銷|交易/.test(x.name) && plainNumbers(x).some((f) => /金額|總價/.test(f.name)))
   if (sales.length === 1 && !/破|超過|不到|以[上下]|至少/.test(question)) {
     const money = plainNumbers(sales[0]!).find((f) => /金額|總價/.test(f.name))!.name

@@ -210,6 +210,25 @@ test('連過去的表換了代表名稱的欄位，寫的還是以前那個名�
   expect(await seen('col')).toBe(1)
 })
 
+test('隔好幾層帶過來、統計上來的，最底下那一層看不到全部也算', async () => {
+  const make = (name: string, ...fields: object[]) => ok('POST', url('tables'), { name, fields: [{ name: '名稱', kind: 'text' }, ...fields] })
+  await make('底', { name: '密碼數', kind: 'number' })
+  await make('中', { name: '底', kind: 'link', linkTable: '底' })
+  await make('上', { name: '中', kind: 'link', linkTable: '中' })
+  await ok('PUT', url('tables', '中', 'fields', '底', 'lookups'), { fields: ['密碼數'] })
+  const brought = (await ok('GET', url('tables'))).tables.find((t: any) => t.name === '中').fields.find((f: any) => f.lookup).name
+  await ok('PUT', url('tables', '上', 'fields', '中', 'lookups'), { fields: [brought] })
+  const row = async (table: string, values: object) => (await ok<Row>('POST', url('tables', table, 'rows'), { values })).id!
+  const low = await row('底', { 名稱: '底一', 密碼數: '42' }), mid = await row('中', { 名稱: '中一', 底: low }), top = await row('上', { 名稱: '上一', 中: mid })
+  await limit('row', { filters: [{ field: '名稱', op: 'is', value: '別的' }] }, '底')
+  await ok('POST', on(top, '上'), { text: '是 42' }, 'seer')
+  const seen = async (who: Who) => (await ok('GET', on(top, '上'), undefined, who)).length
+  expect([await seen('row'), await seen('amy')]).toEqual([0, 1])
+  // 中間的連結清空，還是讀不到。
+  await change({ update: [{ id: mid, values: { 底: null } }] }, 'boss', '中')
+  expect(await seen('row')).toBe(0)
+})
+
 test('提到同事：只有他看到提醒，打開看過就消失', async () => {
   await add('A')
   const said = await say('A', '@amy 幫忙看一下', 'seer', to('amy'))

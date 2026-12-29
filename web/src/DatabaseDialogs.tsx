@@ -109,7 +109,7 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
   const [message, setMessage] = useState('')
   /** 剛移除的同事；他負責的資料可能還沒換人。 */
   const [left, setLeft] = useState('')
-  const [handing, setHanding] = useState(false)
+  const [handing, setHanding] = useState<string | boolean>(false)
   const [limiting, setLimiting] = useState<Member | null>(null)
   const invited = data?.members.find((m) => m.email === link?.email)
   const own = ownAccount || !data?.canCreateAccounts
@@ -161,7 +161,7 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
   useEffect(() => { list.run() }, [load])
 
   if (limiting) return <LimitDialog database={database.id} member={limiting} tables={tables} onDone={load} onClose={() => setLimiting(null)} />
-  if (handing && data) return <HandOverDatabase database={database} members={data.members} canStay={data.canCreateAccounts} onClose={() => setHanding(false)} onDone={onHanded} />
+  if (handing && data) return <HandOverDatabase start={typeof handing === 'string' ? handing : undefined} database={database} members={data.members} canStay={data.canCreateAccounts} onClose={() => setHanding(false)} onDone={onHanded} />
   return (
     <Dialog use="invite" wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
@@ -226,8 +226,9 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
                   title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : [l.filters.length ? '部分資料' : '', columnsText(l.columns)].filter(Boolean).join('，')}）`).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
                   {m.limits.some((l) => !l.active) ? '限制已失效，重新設定' : `${seesText(m, tables)}（更改）`}
                 </button>
-                <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => void change(m, e.target.value as Access)}>
+                <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => (e.target.value === 'owner' ? setHanding(m.userId) : void change(m, e.target.value as Access))}>
                   {Object.entries(ACCESS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                  {!m.pending && <option value="owner">管理者（交給他管理）</option>}
                 </select>
                 </>
               )}
@@ -248,16 +249,16 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
 }
 
 /** 換人管理整個資料庫；按下去之後只有對方能再交回來，所以先說清楚會變成怎樣。 */
-function HandOverDatabase({ database, members, canStay, onClose, onDone }: { database: Database; members: Member[]; /** 能替自己建立一個「可以改」的帳號。 */ canStay: boolean; onClose: () => void; onDone: () => void }) {
+function HandOverDatabase({ start, database, members, canStay, onClose, onDone }: { /** 已經選好的人。 */ start: string | undefined; database: Database; members: Member[]; /** 能替自己建立一個「可以改」的帳號。 */ canStay: boolean; onClose: () => void; onDone: () => void }) {
   const others = members.filter((m) => !m.owner), ready = others.filter((m) => !m.pending)
-  const [to, setTo] = useState(ready.length === 1 ? ready[0]!.userId : '')
+  const [to, setTo] = useState(start ?? (ready.length === 1 ? ready[0]!.userId : ''))
   const [done, setDone] = useState<{ kept: boolean; leftover: string[] } | null>(null)
   const { error, busy, run } = useAction(async () => setDone(await account.handOver(database.id, to)), () => {})
   const who = others.find((m) => m.userId === to)?.email
   if (done) return (
     <Dialog title="已經交給對方" onClose={onDone}>
       <p>{who} 現在是「{database.name}」的管理者。{done.kept ? '你還能看和修改資料。' : '你要再用的話，請輸入自己的 PostgreSQL 帳號。'}</p>
-      <p className="notice warn">你原本輸入的資料庫密碼仍然有效。離職或調職時，請資料庫管理者換掉密碼，再請 {who} 按左上角的「⋯」，從「更換我的資料庫帳號」填新的。</p>
+      <p className="notice warn">連到資料庫用的帳號和密碼沒有變，知道密碼的人還是連得進去。有人離職時，請管資料庫的人換掉密碼，再請 {who} 按左上角的「⋯」，從「更換我的資料庫帳號」填新的。平常不用做什麼。</p>
       {done.leftover.length > 0 && <p className="notice warn">{leftoverText(done.leftover)}</p>}
       <div className="actions"><button className="primary" onClick={onDone}>知道了</button></div>
     </Dialog>

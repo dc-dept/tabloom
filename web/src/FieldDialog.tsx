@@ -10,7 +10,7 @@ import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver, ROOM_NAME, seats
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
-import { companions, dating, MESSAGE_NAME, owing, textOf, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from './names.ts'
+import { companions, dating, deeperIn, MESSAGE_NAME, owing, textOf, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from './names.ts'
 import { useHints } from './hints.ts'
 import { Dialog } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -35,6 +35,8 @@ interface Props {
   naming?: string
   /** 打開時就先選好自動計算。 */
   computing?: boolean | undefined
+  /** 打開時就先選好從這個連結欄位帶出內容。 */
+  bringing?: string | undefined
   connect?: { to: string; many?: boolean; /** 改回自己打字。 */ typed?: boolean }
   /** connected 是改成從另一張表挑選之後的說明。 */
   onDone: (connected?: string, released?: boolean, /** 改成從哪張表挑選。 */ to?: { table: string; field: string }, /** 改回自己打字之後，可以整次復原。 */ back?: LinkBack) => Promise<void>
@@ -50,11 +52,11 @@ interface Props {
   onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ table, tables, seen, field, naming, computing, connect, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear }: Props) {
+export function FieldDialog({ table, tables, seen, field, naming, computing, bringing, connect, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear }: Props) {
   const api = useApi()
   const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
-  const [chosen, setChosen] = useState<Field['kind'] | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? (connect.typed ? 'text' : connect.many ? 'links' : 'link') : field?.kind ?? (computing ? 'formula' : null))
+  const [chosen, setChosen] = useState<Field['kind'] | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? (connect.typed ? 'text' : connect.many ? 'links' : 'link') : field?.kind ?? (computing ? 'formula' : bringing ? 'lookup' : null))
   // 新增欄位時，也可以從已經連結的表格帶出內容。
   const links = field ? [] : table.fields.flatMap((f) => {
     const from = tables.find((t) => t.name === f.linkTable)
@@ -62,7 +64,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
     return f.kind === 'link' && fields.length ? [{ link: f, fields }] : []
   })
   const named = links.find((l) => l.fields.some((f) => f.name === name.trim()))
-  const [via, setVia] = useState<string | null>(null)
+  const [via, setVia] = useState<string | null>(bringing ?? null)
   const source = links.find((l) => l.link.name === via) ?? named
   // 也可以統計別張表有哪些資料連過來。
   const incoming = tables.flatMap((t) => t.fields.flatMap((f) => (f.linkTable === table.name && !f.lookup ? [{ table: t.name, link: f.name }] : [])))
@@ -80,8 +82,15 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
     const date = one && !found.rollup.total && /日|期|到哪|多久/.test(name) ? from.fields.find((f) => f.kind === 'date' && !isBorrowed(f)) : undefined
     return { ...found, rollup: { ...found.rollup, ...(day && { during: { field: day.name, value: value!, timeZone: clock().timeZone } }), ...(one && { only: one }), ...(date && { total: { op: 'max' as const, field: date.name } }) } }
   }
+  // 問的是金額，連過來的那張表自己沒有，但再下一層有：經過它加上來。
+  const usualOf = (s: { table: string; link: string }) => {
+    const found = usual(s), from = tables.find((t) => t.name === s.table)!, deeper = found.rollup.total || !/金額|費|總額|合計|多少錢/.test(name) ? undefined : deeperIn(from, tables).find((d) => /金額|費|總額|小計/.test(d.of))
+    return deeper ? { ...found, rollup: { ...found.rollup, total: { op: 'sum' as const, field: deeper.name } } } : found
+  }
   const [pickedRollup, setRollup] = useState<Rollup | null>(field?.rollup ?? null)
-  const rollup = pickedRollup ?? (sources[0] ? usual(sources[0]).rollup : null)
+  const rollup = pickedRollup ?? (sources[0] ? usualOf(sources[0]).rollup : null)
+  /** 中間那張表還沒有的合計，存的時候先替它加上。 */
+  const midway = rollup?.total ? deeperIn(tables.find((t) => t.name === rollup.table)!, tables).find((d) => d.name === rollup.total!.field) : undefined
   /** 問的是還剩幾個名額：先數已經有幾筆，再用名額去減，兩欄一起加。 */
   const [counting, setCounting] = useState(false)
   const seats = !field && !counting && rollup && !rollup.total && !rollup.during && !rollup.only && ROOM_NAME.test(name) ? seatsIn(table) : undefined
@@ -244,7 +253,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
     else if (picked === 'formula' && formula?.text) setFormula(operands.length ? guessFormula(operands) : null)
     const next = value.startsWith('lookup:') ? 'lookup' : value as EditableKind | 'formula'
     if (value.startsWith('rollup:')) {
-      const from = usual(sources[Number(value.slice(7))]!)
+      const from = usualOf(sources[Number(value.slice(7))]!)
       setChosen('rollup')
       setRollup(from.rollup)
       if (!name.trim()) setName(from.name)
@@ -291,6 +300,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
       if (!table.fields.some((f) => f.name === taken)) await api.saveRollup(table.name, taken!, rollup!)
       return api.saveFormula(table.name, name, { first: seats.name, steps: [{ op: '-', field: taken! }] })
     }
+    if (kind === 'rollup' && midway) await api.saveRollup(rollup!.table, midway.name, midway.rollup)
     if (kind === 'rollup') return api.saveRollup(table.name, name, rollup!, field?.name)
     if (whole) return addAmount(api, table, whole, name)
     if (kind === 'formula') return api.saveFormula(table.name, name, formula!, field?.name)
@@ -349,8 +359,10 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
             {(field ? field.formula : textOf(table)) && <option value="text of">自動組成一段文字（例如給每個人的通知）</option>}
           </select>
         </label>}
-        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && (operands.length > 0 && !!formula || !!textOf(table)) && (
+        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && (operands.length > 0 && !!formula || !!textOf(table) || links.length > 0 || sources.length > 0) && (
           <div className="ideas" role="group" aria-label="不用自己填"><span className="hint">不用自己填的：</span>
+            {links.slice(0, 3).map(({ link }) => <button type="button" key={link.name} onClick={() => chooseKind(`lookup:${link.name}`)}>帶出「{link.name}」的內容</button>)}
+            {sources.slice(0, 2).map((s, i) => <button type="button" key={`${s.table} ${s.link}`} onClick={() => chooseKind(`rollup:${i}`)}>數「{s.table}」有幾筆、合計多少</button>)}
             {operands.length > 0 && formula && <button type="button" onClick={() => chooseKind('formula')}>自動計算</button>}
             {textOf(table) && <button type="button" onClick={() => chooseKind('text of')}>自動組成一段文字</button>}
           </div>
@@ -358,9 +370,9 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (
           <FillChoice table={table.name} field={name.trim()} to={asked.name} hint={hint} kind={kind} onPick={(next) => { setLinkTable(asked.name); setChosen(next); setShown([]) }} />
         )}
-        {!field && !chosen && !together && kind === 'text' && sources.length > 0 && <p className="hint">也可以從「{sources[0]!.table}」算過來：有幾筆、合計多少、最晚哪一天。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>看「{sources[0]!.table}」的統計</button></p>}
+        {!field && !chosen && !together && kind === 'number' && sources[0] && /金額|費|總額|合計|多少錢/.test(name) && usualOf(sources[0]).rollup.total && <p className="notice" role="status">不用自己填：「{midway?.rollup.table ?? sources[0].table}」裡有金額，可以自動加總過來。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>自動加總</button></p>}
         {!field && !asked && !together && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
-        {kind === 'rollup' && !together && !seats && <RollupEditor stock={table.fields.some((f) => FLOOR.test(f.name))} from={tables.find((t) => t.name === rollup!.table)!} value={rollup!} onChange={(next) => {
+        {kind === 'rollup' && !together && !seats && <RollupEditor stock={table.fields.some((f) => FLOOR.test(f.name))} from={tables.find((t) => t.name === rollup!.table)!} deeper={deeperIn(tables.find((t) => t.name === rollup!.table)!, tables)} value={rollup!} onChange={(next) => {
           // 名稱是自動取的才跟著改，自己打的不動。
           const from = tables.find((t) => t.name === next.table)!
           if (!name.trim() || name === rollupName(table, from, rollup!)) setName(rollupName(table, from, next))
@@ -462,7 +474,7 @@ type Same = Record<string, { id: string; name: string } | null>
 const FEW = 8
 
 /** 原本打的字對應到哪些，對不到的怎麼辦。 */
-function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, several, cells }, all, same, onSame, onLater, add, onAdd }: {
+function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, several, cells, names }, all, same, onSame, onLater, add, onAdd }: {
   many: boolean; to: string; found: ConnectPreview; add: boolean; onAdd: (add: boolean) => void
   /** 一開始找不到的，包含已經指出是哪一筆的。 */
   all: ConnectPreview['missing']['samples']; same: Same; onSame: (next: Same) => void
@@ -482,8 +494,8 @@ function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, 
   return (
     <>
       <div className="notice" role="status">
-        {found + missing.rows + ambiguous.rows === 0 ? '這個欄位還沒有資料，之後直接從那張表挑選。' : `${missing.rows + ambiguous.rows ? `${found.toLocaleString()} ${many ? '處' : '筆'}已經對到` : `${found.toLocaleString()} ${many ? '處' : '筆'}全部對到，沒有遺漏`}（用「${to}」的「${label}」，不看大小寫與前後的空格）。`}
-        {cells.length > 0 && <div className="cells-after" aria-hidden>{cells.map((c) => <p key={c}><span>{c}</span>→{(many ? c.split(/\s*[、,，;；\n]\s*/).filter(Boolean) : [c]).map((n) => <span className="linked" key={n}>{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && same[m.value]) ? same[all.find((m) => m.value.toLowerCase() === n.toLowerCase())!.value]!.name : n}{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && !same[m.value]) && '（還沒對到）'}</span>)}</p>)}</div>}
+        {found + missing.rows + ambiguous.rows === 0 ? '這個欄位還沒有資料，之後直接從那張表挑選。' : `${missing.rows + ambiguous.rows ? `${found.toLocaleString()} ${many ? '處' : '筆'}已經對到${names.length ? `：${names.join('、')}${names.length >= 8 ? "等" : ""}` : ''}` : `${found.toLocaleString()} ${many ? '處' : '筆'}全部對到，沒有遺漏`}（用「${to}」的「${label}」，不看大小寫與前後的空格）。`}
+        {cells.length > 0 && <div className="cells-after" aria-hidden>{cells.map((c) => <p key={c}><span>{c}</span>→{(many ? c.split(/\s*[、,，;；\n]\s*/).filter(Boolean) : [c]).map((n) => <span className="linked" key={n}>{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && same[m.value]) ? same[all.find((m) => m.value.toLowerCase() === n.toLowerCase())!.value]!.name : n}{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && !same[m.value]) && '（不在名單，看下面）'}</span>)}</p>)}</div>}
       </div>
       {several > 0 && <p className="notice" role="status">有 {several.toLocaleString()} 筆像是一格寫了好幾個。上面選「可能好幾個」，就會分開來對應。</p>}
       {all.length > 0 && (
@@ -550,8 +562,9 @@ function Rewritten({ preview: { read = [], units = [] } }: { preview: ConvertPre
 }
 
 /** 統計連過來的資料：有幾筆，或某個欄位的合計。 */
-function RollupEditor({ stock, from, value, onChange }: { /** 有寫安全存量的表。 */ stock: boolean; from: Table; value: Rollup; onChange: (value: Rollup) => void }) {
+function RollupEditor({ stock, from, deeper, value, onChange }: { /** 有寫安全存量的表。 */ stock: boolean; from: Table; /** 再下一層的合計，要經過 from。 */ deeper: ReturnType<typeof deeperIn>; value: Rollup; onChange: (value: Rollup) => void }) {
   const { total: _, ...via } = value
+  const through = deeper.find((d) => value.total?.op === 'sum' && d.name === value.total.field)
   const days = from.fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f))
   const kinds = from.fields.filter((f) => !isBorrowed(f) && (f.kind === 'checkbox' || f.kind === 'select' && !!f.options?.length))
   const [day] = useState(() => value.during?.field ?? (happened(days) ?? days[0])?.name)
@@ -564,6 +577,7 @@ function RollupEditor({ stock, from, value, onChange }: { /** 有寫安全存量
         }}>
           <option value="">有幾筆</option>
           {from.fields.flatMap((f) => rollupOps(f).map((op) => <option key={`${op}:${f.name}`} value={`${op}:${f.name}`}>{f.name}：{totalLabel(op, f.kind)}</option>))}
+          {[...new Set(deeper.map((d) => d.rollup.table))].map((t) => <optgroup key={t} label={`再下一層的「${t}」`}>{deeper.filter((d) => d.rollup.table === t).map((d) => <option key={d.name} value={`sum:${d.name}`}>{t}的{d.of}：{totalLabel('sum', 'number')}</option>)}</optgroup>)}
         </select>
       </label>
       {kinds.length > 0 && (
@@ -592,7 +606,8 @@ function RollupEditor({ stock, from, value, onChange }: { /** 有寫安全存量
           </select>
         </label>
       )}
-      <p className="hint">「{from.name}」新增或修改時會自動更新。{stock && value.total?.op === 'sum' && '領用要登記成負的，加起來才是剩下的數量。'}</p>
+      {through && <p className="notice" role="status">先把每一筆「{from.name}」的{through.rollup.table}加起來，再加總到這裡。「{from.name}」會一起多一欄「{through.name}」。</p>}
+      <p className="hint">「{through ? through.rollup.table : from.name}」新增或修改時會自動更新。{stock && value.total?.op === 'sum' && '領用要登記成負的，加起來才是剩下的數量。'}</p>
     </>
   )
 }
