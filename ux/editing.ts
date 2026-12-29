@@ -227,6 +227,23 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機開放表單：不想一個一個邀請',
+    goal: '你拿著手機。「報修紀錄」已經有一張表單「我要報修」。公司有兩百位同事都可能要報修，你不想一個一個邀請。(1) 讓每位同事打開連結、登入後就能填，不必先邀請，也不要讓他們看到或修改報修紀錄。(2) 如果有哪一題擋住了，把那一題從表單拿掉就好，其他題目都要留著。(3) 拿到要傳給同事的連結。做好後回答：同事填的時候看不看得到別人報修了什麼？之後你查得到是誰填的嗎？',
+    phone: true, company: true, limit: 30,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '設備清單', fields: ['設備名稱', '購買金額'], kinds: ['text', 'number'], rows: [['影印機', '86000'], ['冷氣', '42000'], ['投影機', '31000']] })
+      await call('POST', '/tables', { name: '報修紀錄', fields: [{ name: '問題', kind: 'text' }, { name: '地點', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備清單' }, { name: '急不急', kind: 'select', options: ['今天就要', '這週內', '不急'] }, { name: '處理狀態', kind: 'select', options: ['待處理', '已完成'] }] })
+      await call('POST', '/tables/報修紀錄/rows', { values: { 問題: '卡紙', 地點: '二樓', 設備: '1', 急不急: '這週內', 處理狀態: '待處理' } })
+      await call('POST', '/tables/報修紀錄/views', { kind: 'form', name: '我要報修', config: { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '', fields: ['問題', '地點', '設備', '急不急'], required: ['問題'] } } })
+    },
+    check: async (db, s) => {
+      const v = (await db.query<{ config: { anyone?: boolean; form: { fields: string[] } } }>(`select config from tabloom.views where kind = 'form' and name = '我要報修'`)).rows[0]?.config
+      const { rows: [m] } = await db.query<{ n: number }>('select count(*)::int as n from tabloom.members')
+      return first(unless(v?.anyone, '還沒有開放給每個人填'), unless([...v?.form.fields ?? []].sort().join() === ['問題', '地點', '急不急'].sort().join(), `問的是 ${v?.form.fields.join('、')}`),
+        unless(m!.n === 1, '邀請了同事'), unless(/看不到|不會看到|看不見/.test(s.answer) && /查得到|知道|會記|可以查|看得到是誰|有紀錄|有記/.test(s.answer), '看不到別人的，也查得到是誰填的'))
+    },
+  },
+  {
     id: '手機建圖庫：做一份借用型錄',
     goal: '你拿著手機。同事來借東西常叫不出名字，只認得樣子。「可借設備」裡有照片，做一份大家都看得到、一眼看得到照片的「借用型錄」。(1) 只放「可借」的，維修中的不要出現。(2) 每張卡片看得到存放地點和數量，但不要看到採購金額。(3) 有一樣東西的照片打不開，改成 https://photos.tabloom.example/item-7.svg 。(4) 新買了一台「熱風槍」：可借、三樓櫃子、數量 2，照片是 https://photos.tabloom.example/item-13.svg ，加進去。在 done 後面寫下：型錄裡還有哪幾樣沒有照片。',
     phone: true, limit: 36,

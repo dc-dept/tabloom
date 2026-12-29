@@ -1643,8 +1643,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const kind = table.views.find((v) => v.id === req.params.id)?.kind
       if (kind !== 'form' || !saved.form) throw new UserError('只有表單可以開放給大家填。')
       if (req.body.anyone) {
-        const { problem } = await openQuestions(target, cat, table, saved)
-        if (problem) throw new UserError(`還不能開放：${problem}`, 409)
+        const { problem, drop } = await openQuestions(target, cat, table, saved)
+        if (problem) return { problem: `還不能開放。${problem}`, drop }
       }
       await meta.updateView(req.params.id, { config: { ...saved, anyone: req.body.anyone || undefined } })
       return {}
@@ -1663,12 +1663,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return { view, manager, cat, table, questions }
   }
   const sendLimit = new SendLimit()
-  app.get<{ Params: ViewParams }>('/api/databases/:db/forms/:id', { schema: { params: viewParams } }, async (req) => {
+  /** 連結少貼或多貼了幾個字，也說打不開，不說格式不對。 */
+  const anyLink = object({ db: name, id: name }, ['db', 'id'])
+  app.get<{ Params: ViewParams }>('/api/databases/:db/forms/:id', { schema: { params: anyLink } }, async (req) => {
     const { view, questions } = await guestForm(req.params)
     return sheetOf(view.name, view.config, questions)
   })
   app.post<{ Params: ViewParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/forms/:id',
-    { bodyLimit: 200 * 1024, schema: { params: viewParams, body: object({ values }, ['values']) } }, async (req) => {
+    { bodyLimit: 200 * 1024, schema: { params: anyLink, body: object({ values }, ['values']) } }, async (req) => {
       const { manager, cat, table, questions } = await guestForm(req.params)
       checkAnswers(questions, req.body.values)
       sendLimit.check(req.me!.id)

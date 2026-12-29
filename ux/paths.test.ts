@@ -2765,6 +2765,29 @@ test('表單開放給每個同事填：沒受邀的人登入就能填，只看�
   } finally { await world.close() }
 })
 
+test('開放表單時，擋住的那一題按一下就拿掉，並說之後在哪裡看是誰填的', { timeout: 30_000 }, async () => {
+  const world = await newWorld({ oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } })
+  await EDITING.find((t) => t.id === '手機開放表單：不想一個一個邀請')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('報修紀錄', { exact: true }).first().click()
+    await page.getByRole('button', { name: '我要報修' }).click()
+    await page.getByRole('button', { name: '請同事填寫' }).click()
+    await page.getByLabel(/每個同事，用公司帳號登入就能填/).check({ force: true }).catch(() => {})
+    await page.getByText(/還不能開放。「設備」/).waitFor()
+    expect(await page.getByLabel(/只有受邀的同事/).isChecked()).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-blocked.png` })
+    await page.getByRole('button', { name: '不問「設備」，開放給每個同事' }).click()
+    await page.getByText(/是誰填的會記下來/).waitFor()
+    expect(await page.getByLabel(/每個同事，用公司帳號登入就能填/).isChecked()).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-opened.png` })
+    const { rows: [v] } = await world.pool.query(`select config from tabloom.views where name = '我要報修'`)
+    expect([v.config.anyone, v.config.form.fields]).toEqual([true, ['問題', '地點', '急不急']])
+  } finally { await page.close(); await world.close() }
+})
+
 test('手機看板欄位多時，上面列出每一欄有幾件，點了就跳過去', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機看板：現場更新進度')!.before!(world.call, world.pool)

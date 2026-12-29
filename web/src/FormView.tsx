@@ -175,6 +175,7 @@ export function FormDialog({ table, view, onClose, onSaved }: {
 
 /** 顯示連結並說明誰能打開。不是 https 時瀏覽器不讓網頁複製，所以連結也要能自己選取。 */
 export function ShareFormDialog({ url, table, view, database, onChanged, onClose, onInvite }: { url: string; table: string; view: View; database: string; onChanged: () => Promise<void>; onClose: () => void; /** 可以邀請同事的人才有。 */ onInvite: (() => void) | null }) {
+  const api = useApi()
   const [copied, setCopied] = useState(false)
   const link = useRef<HTMLInputElement>(null)
   /** 登入用的是不是公司帳號。 */
@@ -187,8 +188,19 @@ export function ShareFormDialog({ url, table, view, database, onChanged, onClose
   const [able, unable] = [others.filter((p) => p.access && p.access !== 'view' && !hiddenFrom(p)), others.filter((p) => p.access === 'view' || p.access && hiddenFrom(p))]
   // 按下去就先換，沒有成功再換回來。
   const [anyone, setAny] = useState(!!view.config.anyone)
-  const nobody = !anyone && people.length > 0 && !able.length
-  const { error, busy, run } = useAction(async (next: boolean) => { setAny(next); await account.setAnyone(database, view.id, next).catch((e) => { setAny(!next); throw e }); await onChanged() }, () => {})
+  /** 哪幾題擋住了；拿掉就能開放。 */
+  const [blocked, setBlocked] = useState<{ problem: string; drop: string[] } | null>(null)
+  const nobody = !anyone && !blocked && people.length > 0 && !able.length
+  const { error, busy, run } = useAction(async (next: boolean, without: string[] = []) => {
+    setBlocked(null)
+    if (without.length) {
+      const keep = (list: string[]) => list.filter((f) => !without.includes(f)), form = view.config.form!
+      await api.updateView(view.id, { config: { ...view.config, form: { ...form, fields: keep(form.fields), required: keep(form.required) } } })
+    } setAny(next); 
+    const { problem, drop = [] } = await account.setAnyone(database, view.id, next).catch((e) => { setAny(!next); throw e })
+    if (problem) { setAny(false); setBlocked({ problem, drop }) }
+    if (!problem || without.length) await onChanged()
+  }, () => {})
   const list = (all: Member[]) => all.slice(0, 5).map((p) => p.email).join('、') + (all.length > 5 ? `等 ${all.length} 位` : '')
   const copy = async () => {
     link.current!.select()
@@ -199,7 +211,9 @@ export function ShareFormDialog({ url, table, view, database, onChanged, onClose
       {onInvite && <fieldset className="who-fills" disabled={busy}>
         <legend>誰可以填？</legend>
         <label className="toggle"><input type="radio" name="who" checked={!anyone} onChange={() => run(false)} /><span>只有受邀的同事<span className="hint">也能看到與修改「{table}」</span></span></label>
-        <label className="toggle"><input type="radio" name="who" checked={anyone} onChange={() => run(true)} /><span>{company ? '每個同事，用公司帳號登入就能填' : '每個有 tabloom 帳號的人，登入就能填'}<span className="hint">不必先邀請。只能填這份表單，看得到問題和選項，看不到別人填的；是誰填的會記下來</span></span></label>
+        <label className="toggle"><input type="radio" name="who" checked={anyone} onChange={() => run(true)} /><span>{company ? '每個同事，用公司帳號登入就能填' : '每個有 tabloom 帳號的人，登入就能填'}<span className="hint">不必先邀請{!company && '；還沒有帳號的，要請系統管理員先給'}。只能填這份表單，看得到問題和選項，看不到別人填的</span></span></label>
+        {blocked && <div className="notice warn" role="alert"><p>{blocked.problem}</p>{blocked.drop.length > 0 && <button type="button" className="primary" onClick={() => run(true, blocked.drop)}>不問{blocked.drop.map((f) => `「${f}」`).join('')}，開放給每個同事</button>}</div>}
+        {anyone && !busy && <p className="hint">是誰填的會記下來：在「{table}」打開那一筆，按「誰改過這筆資料」就看得到。</p>}
         {error && <p className="error" role="alert">{error}</p>}
       </fieldset>}
       {nobody && <p className="notice warn">還沒有同事可以填。改成每個同事都能填，或按「邀請同事來填」。</p>}

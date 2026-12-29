@@ -32,7 +32,7 @@ async function guessable(db: Db, cat: Catalog, table: Table) {
 /** 會交出別張表的內容或同事 email 的，不能問。 */
 const reveals = (f: Field) => !!f.linkTable || !!f.via || f.kind === 'link' || f.kind === 'links' || f.kind === 'person' || isBorrowed(f)
 
-/** 每一題，以及為什麼不能開放；沒有問題時是 null。 */
+/** 每一題，以及為什麼不能開放；沒有問題時是 null。drop 是拿掉就能開放的那幾題。 */
 export async function openQuestions(db: Db, cat: Catalog, table: Table, config: ViewConfig) {
   const { fields: picked, required } = config.form!
   const asked = table.fields.filter((f) => !f.readonly && (f.required || picked.includes(f.name)))
@@ -40,9 +40,11 @@ export async function openQuestions(db: Db, cat: Catalog, table: Table, config: 
   const unique = await guessable(db, cat, table)
   const wrong = asked.filter(reveals), twice = asked.filter((f) => !reveals(f) && unique.has(f.name))
   const problem = !asked.length ? '這份表單還沒有問題。'
-    : wrong.length ? `${quoted(wrong)}要從別張表或同事名單裡挑，沒受邀的人就會看到那些內容。請先從表單拿掉，或改用文字欄位來問。`
-    : twice.length ? `${quoted(twice)}不能重複或不能撞期，沒受邀的人試著送，就猜得出已經有哪些。請先從表單拿掉。` : null
-  return { asked, problem, isRequired: (f: Field) => f.kind !== 'checkbox' && (f.required || required.includes(f.name)) }
+    : wrong.length ? `${quoted(wrong)}要從別張表或同事名單裡挑，沒受邀的人就會看到那些內容。`
+    : twice.length ? `${quoted(twice)}不能重複或不能撞期，沒受邀的人試著送，就猜得出已經有哪些。` : null
+  const blocked = [...wrong, ...twice], must = blocked.filter((f) => f.required)
+  const drop = blocked.length < asked.length && !must.length ? blocked.map((f) => f.name) : []
+  return { asked, problem: problem && must.length ? `${problem}${quoted(must)}一定要填，不能從表單拿掉，所以這張表的表單不能開放。` : problem, drop, isRequired: (f: Field) => f.kind !== 'checkbox' && (f.required || required.includes(f.name)) }
 }
 
 /** 填的人看得到的只有這些：問題、選項與說明。表格的名稱、說明與其他欄位都不交出去。 */

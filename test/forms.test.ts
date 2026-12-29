@@ -108,8 +108,8 @@ test('會交出別張表、同事名單，或猜得出已有內容的欄位，�
   for (const [field, why] of [['密設備', '從別張表'], ['密負責', '從別張表'], ['單號', '不能重複']] as const) {
     const { id } = await makeForm(['問題', field])
     const { status, text } = await open(id)
-    expect([field, status]).toEqual([field, 409])
-    expect(text).toContain(why)
+    expect([field, status]).toEqual([field, 200])
+    expect(JSON.parse(text)).toEqual({ problem: expect.stringContaining(why), drop: [field] })
     expect((await read(id)).status).toBe(404)
   }
   // 開放之後才加上去的，整份先停下來，也不說是哪一題。
@@ -150,7 +150,7 @@ test('不能從別的欄位、別份表單或別的資料庫送進來，錯誤�
     for (const got of [await read(view, guest, at), await fill(view, { 問題: 'x' }, guest, at)]) { expect(got.status).toBe(404); same.add(got.text) }
   }
   expect(same.size).toBe(1)
-  for (const bad of ['0x1', "1' or '1'='1", '-1', '1;drop']) expect((await read(encodeURIComponent(bad))).status).toBe(400)
+  for (const bad of ['0x1', "1' or '1'='1", '-1', '1;drop']) expect((await send('GET', `/api/databases/${db}/forms/${bad}`, undefined, guest)).status).toBe(404)
   expect(await rows()).toEqual(before)
 })
 

@@ -99,7 +99,7 @@ export const account = {
   databases: () => request<Database[]>('GET', '/databases'),
   openForm: (db: string, view: string) => request<OpenForm>('GET', path('databases', db, 'forms', view)),
   sendForm: (db: string, view: string, values: Record<string, CellValue>) => request('POST', path('databases', db, 'forms', view), { values }),
-  setAnyone: (db: string, view: string, anyone: boolean) => request('PUT', path('databases', db, 'views', view, 'anyone'), { anyone }),
+  setAnyone: (db: string, view: string, anyone: boolean) => request<{ problem?: string; drop?: string[] }>('PUT', path('databases', db, 'views', view, 'anyone'), { anyone }),
   addDatabase: (d: NewDatabase) => request<Database>('POST', '/databases', d),
   renameDatabase: (id: string, name: string) => request('PATCH', path('databases', id), { name }),
   removeDatabase: (id: string) => request<{ leftover: string[] }>('DELETE', path('databases', id)).then((r) => r.leftover),

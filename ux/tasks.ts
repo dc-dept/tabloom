@@ -21,6 +21,8 @@ export interface Task {
   first?: boolean
   /** 用手機大小的畫面。 */
   phone?: boolean
+  /** 公司已經設定好用公司帳號登入。 */
+  company?: boolean
   /** 在二十張表、最多十萬筆的資料裡做，見 ux/big.ts。 */
   big?: boolean
   /** 開始前先發生的事。 */
