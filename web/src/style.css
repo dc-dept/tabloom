@@ -628,7 +628,9 @@ html, body { overscroll-behavior-x: none; }
 .form-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .questions, .questions ul { width: 100%; }
 .questions ul { max-height: 34dvh; overflow: auto; } @media (max-width: 699px) { .questions ul { max-height: none; } }
-.questions li { display: flex; justify-content: space-between; gap: 14px; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+.questions li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+.questions li > .toggle:first-child { margin-right: auto; } .questions li > p, .form-rule { width: 100%; margin: 0; }
+.form-rule { display: grid; gap: 10px; padding: 10px 12px; border-radius: 8px; background: var(--panel); }
 .layouts button { display: grid; align-content: start; text-align: left; white-space: normal; }
 /* 手機上每一種只寫一行說明，才一眼看得完有哪些。 */
 @media (max-width: 699px) { .popover.layouts { position: fixed; z-index: 30; top: auto; right: 12px; bottom: 12px; left: 12px; max-height: 76dvh; gap: 5px; } .layouts button { padding-block: 5px; } .layouts button .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }

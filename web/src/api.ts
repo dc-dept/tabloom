@@ -207,7 +207,7 @@ export const databaseApi = (db: string) => {
 
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
-    insert: (table: string, values: Values, number?: Numbering) => changed(request<Row>('POST', at('tables', table, 'rows'), { values, number })),
+    insert: (table: string, values: Values, number?: Numbering, form?: string) => changed(request<Row>('POST', at('tables', table, 'rows'), { values, number, form })),
     mergeRows: (table: string, data: { keep: string; remove: string[]; values: Record<string, CellValue>; seen: Record<string, Values> }) => changed(request<ChangeResult>('POST', at('tables', table, 'merge'), data)),
     linkCounts: (table: string, ids: string[]) => request<LinkCounts>('POST', at('tables', table, 'links'), { ids }),
     change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),

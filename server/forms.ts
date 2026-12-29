@@ -1,3 +1,4 @@
+import { questionsNow, renameRules, ruleOf, type Rules } from '../shared/formRules.ts'
 import { isBorrowed, splitMulti, type AgreedField, type CellValue, type Field, type OpenForm, type Table, type ViewConfig } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
@@ -42,10 +43,11 @@ async function guessable(db: Db, cat: Catalog, table: Table) {
 /** 會交出別張表的內容或同事 email 的，不能問。 */
 const reveals = (f: Field) => !!f.linkTable || !!f.via || f.kind === 'link' || f.kind === 'links' || f.kind === 'person' || isBorrowed(f)
 
+export const askedIn = (table: Table, config: ViewConfig) => table.fields.filter((f) => !f.readonly && (f.required || config.form!.fields.includes(f.name)))
+
 /** 每一題，以及為什麼不能開放；沒有問題時是 null。drop 是拿掉就能開放的那幾題。 */
 export async function openQuestions(db: Db, cat: Catalog, table: Table, config: ViewConfig) {
-  const { fields: picked, required } = config.form!
-  const asked = table.fields.filter((f) => !f.readonly && (f.required || picked.includes(f.name)))
+  const asked = askedIn(table, config)
   const quoted = (list: Field[]) => list.map((f) => `「${f.name}」`).join('')
   const unique = await guessable(db, cat, table)
   const wrong = asked.filter(reveals), twice = asked.filter((f) => !reveals(f) && unique.has(f.name))
@@ -54,7 +56,7 @@ export async function openQuestions(db: Db, cat: Catalog, table: Table, config: 
     : twice.length ? `${quoted(twice)}擋住了：它有不能重複、撞期這類規定，試著送就猜得出已經有哪些。` : null
   const blocked = [...wrong, ...twice], must = blocked.filter((f) => f.required)
   const drop = blocked.length < asked.length && !must.length ? blocked.map((f) => f.name) : []
-  return { asked, leaks: (f: Field) => reveals(f) || unique.has(f.name), problem: problem && must.length ? `${problem}${quoted(must)}一定要填，不能從表單拿掉，所以這張表的表單不能開放。` : problem, drop, isRequired: (f: Field) => f.kind !== 'checkbox' && (f.required || required.includes(f.name)) }
+  return { asked, leaks: (f: Field) => reveals(f) || unique.has(f.name), problem: problem && must.length ? `${problem}${quoted(must)}一定要填，不能從表單拿掉，所以這張表的表單不能開放。` : problem, drop }
 }
 
 /** 記下管理者同意的是哪些題目、當時是什麼類型、有哪些選項。 */
@@ -74,20 +76,43 @@ export function onlyAgreed(asked: Field[], agreed: AgreedField[]) {
   return kept.length && asked.every((f) => names.has(f.name) || !f.required) ? kept : null
 }
 
-type Asked = Pick<Awaited<ReturnType<typeof openQuestions>>, 'asked' | 'isRequired'>
-
-/** 填的人看得到的只有這些：問題、選項與說明。表格的名稱、說明與其他欄位都不交出去。 */
-export function sheetOf(name: string, config: ViewConfig, { asked, isRequired }: Asked): OpenForm {
-  return { name, intro: config.form!.intro, questions: asked.map((f) => ({ name: f.name, kind: f.kind, required: isRequired(f), ...(f.options && { options: f.options }) })) }
+/** 條件也會寫出題目與選項的名稱，所以只留下這些題目裡有的。 */
+function rulesFor(asked: Field[], form: Rules): Rules {
+  const names = new Set(asked.map((f) => f.name))
+  const rules = renameRules(form, (name) => (names.has(name) ? name : null))
+  const trim = (key: 'when' | 'must') => Object.fromEntries(Object.keys(rules[key] ?? {}).flatMap((name) => {
+    const rule = ruleOf(asked, rules, name, key)
+    if (!rule) return []
+    const options = asked.find((f) => f.name === rule.field)!.options
+    return [[name, rule.op === 'is' ? { ...rule, values: rule.values?.filter((v) => options?.includes(v)) ?? [] } : rule]]
+  }))
+  return renameRules({ when: trim('when'), must: trim('must') }, (name) => name)
 }
 
-export function checkAnswers({ asked, isRequired }: Asked, values: Record<string, CellValue>) {
+/** 填的人看得到的只有這些：問題、選項與說明。表格的名稱、說明與其他欄位都不交出去。 */
+export function sheetOf(name: string, config: ViewConfig, asked: Field[]): OpenForm {
+  const { intro, required, ...form } = config.form!
+  return { name, intro, questions: asked.map((f) => ({ name: f.name, kind: f.kind, required: f.kind !== 'checkbox' && (f.required || required.includes(f.name)), ...(f.options && { options: f.options }) })), ...rulesFor(asked, form) }
+}
+
+/**
+ * 照表單檢查答案，回傳真正要存的：依答案藏起來的題目，送了什麼都不存，也不必填。
+ * 誰來填都用這一個；沒受邀的人另外要經過 checkOptions。
+ */
+export function checkAnswers(asked: Field[], config: ViewConfig, values: Record<string, CellValue>) {
   // 不說是「沒有這一欄」還是「沒有問」，免得一個一個試出表格有哪些欄位。
   if (Object.keys(values).some((n) => !asked.some((f) => f.name === n))) throw new UserError('這份表單剛改過，請重新整理再填一次。', 409)
-  const blank = (v: CellValue | undefined) => v === undefined || v === null || (typeof v === 'string' && !v.trim())
-  const missing = asked.filter((f) => isRequired(f) && blank(values[f.name]))
-  if (missing.length) throw new UserError(`請填寫「${missing[0]!.name}」。`)
-  // 還沒同意給大家看的選項，也不能從這裡試出有沒有。
+  // 「t」、「yes」資料庫也當成是，但條件看不懂，會繞過後面的必填。
+  for (const f of asked) if (f.kind === 'checkbox' && ![undefined, null, true, false].includes(values[f.name] as boolean)) throw new UserError(`「${f.name}」只能勾或不勾。`)
+  const shown = questionsNow(asked, config.form!, values)
+  const missing = shown.find((q) => q.must && blank(values[q.field.name]))
+  if (missing) throw new UserError(`請填寫「${missing.field.name}」。`)
+  return Object.fromEntries(shown.flatMap(({ field: { name } }) => (values[name] === undefined ? [] : [[name, values[name]]])))
+}
+const blank = (v: CellValue | undefined) => v === undefined || v === null || (typeof v === 'string' && !v.trim())
+
+/** 還沒同意給大家看的選項，也不能從這裡試出有沒有。 */
+export function checkOptions(asked: Field[], values: Record<string, CellValue>) {
   for (const f of asked) {
     const value = values[f.name]
     if (f.options && !blank(value) && (f.kind === 'multi' ? splitMulti(value!) : [String(value)]).some((o) => !f.options!.includes(o))) throw new UserError(`「${f.name}」請從選項裡挑。`)

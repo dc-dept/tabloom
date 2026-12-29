@@ -307,7 +307,15 @@ export interface ChartData {
 export interface ChartPick { field: string; every?: Every; key: string | null }
 
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
-export interface FormConfig { intro: string; fields: string[]; required: string[] }
+export interface FormConfig {
+  intro: string; fields: string[]; required: string[]
+  /** 符合時才問這一題；沒有列到的一直都問。判斷寫在 formRules.ts。 */
+  when?: Record<string, FormRule>
+  /** 符合時才必填；一直都必填的放在 required。 */
+  must?: Record<string, FormRule>
+}
+/** 看 field 那一題的答案：is 是其中一個選項，gte 是多少以上，lt 是不到多少，filled 是有填。 */
+export interface FormRule { field: string; op: 'is' | 'isTrue' | 'isFalse' | 'gte' | 'lt' | 'filled'; values?: string[] }
 
 /** 管理者同意給每個人看的一題；類型變了，或多出沒看過的選項，都要再同意一次。 */
 export interface AgreedField { name: string; kind: FieldKind; options?: string[] }
@@ -317,7 +325,7 @@ export const isAgreed = (f: Pick<Field, 'name' | 'kind' | 'options'>, agreed: Ag
 }
 
 /** 開放給每個人填的表單；沒受邀的人只拿得到這些。 */
-export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[] }
+export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[]; when?: Record<string, FormRule>; must?: Record<string, FormRule> }
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 

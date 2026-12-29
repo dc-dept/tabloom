@@ -1,8 +1,10 @@
 import { hosted, privateStorage } from './hosted.ts'
 import { useEffect, useRef, useState } from 'react'
+import { questionsNow, renameRules, withRules } from '../../shared/formRules.ts'
 import { emptyConfig, isAgreed, type CellValue, type Field, type FormConfig, type Member, type OpenForm, type Table, type View } from '../../shared/types.ts'
 import { account, useApi } from './api.ts'
 import { display } from './format.ts'
+import { deciders, RuleEditor, ruleText, unfinishedRule } from './FormRules.tsx'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Logo } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -24,14 +26,14 @@ function problemOf(f: Field, required: boolean, value: CellValue | undefined): s
 
 /** 沒受邀的人打開的表單：整個畫面只有這一份，看不到表格與其他人填的。 */
 export function GuestForm({ db, view, form, email, onSignOut, onHome }: { db: string; view: string; form: OpenForm; email: string; onSignOut: () => void; /** 自己有別的資料可以看時才有。 */ onHome: (() => void) | null }) {
-  const fields = form.questions.map((q): Field => ({ ...q, pgType: '', primaryKey: false, readonly: false }))
+  const fields = form.questions.map((q): Field => ({ ...q, /* 必填寫在表單設定裡；這裡寫了會變成一直都要問。 */ required: false, pgType: '', primaryKey: false, readonly: false }))
   const names = fields.map((f) => f.name)
   const [kept] = useState(() => keptAnswers(view, email))
   return (
     <main className="guest">
       <header><span className="brand"><Logo /> tabloom</span><span className="ellipsis hint" title={email}>{email}</span>
         {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}{!hosted && <button className="link" onClick={onSignOut}>登出</button>}</header>
-      <FormView guest kept={kept} view={{ id: view, kind: 'form', name: form.name, config: { ...emptyConfig(), form: { intro: form.intro, fields: names, required: form.questions.filter((q) => q.required).map((q) => q.name) } } }}
+      <FormView guest kept={kept} view={{ id: view, kind: 'form', name: form.name, config: { ...emptyConfig(), form: { intro: form.intro, fields: names, required: form.questions.filter((q) => q.required).map((q) => q.name), ...(form.when && { when: form.when }), ...(form.must && { must: form.must }) } } }}
         table={{ name: '', primaryKey: null, labelField: null, fields, views: [], rules: [], layout: {}, marks: [], can: { insert: true } } as unknown as Table}
         onSubmit={async (values) => { const sent = await account.sendForm(db, view, values); rememberForm(email, { name: form.name, at: location.hash }); return sent }} onWithdraw={null} />
     </main>
@@ -74,17 +76,20 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
   /** 收回剛送出的一筆；沒有權限或救不回來時是 null。 */
   onWithdraw: ((row: T) => Promise<unknown>) | null
 }) {
-  const { intro, fields: picked, required } = view.config.form ?? { intro: '', fields: [], required: [] }
+  const config = view.config.form ?? { intro: '', fields: [], required: [] }, { intro, fields: picked } = config
   // 資料庫規定要填的欄位一定要出現，否則送不出去。
-  const questions = answerable(table).filter((f) => f.required || picked.includes(f.name))
+  const all = answerable(table).filter((f) => f.required || picked.includes(f.name))
   const pending = pendingOf(table.fields, view)
-  const isRequired = (f: Field) => canRequire(f) && (f.required || required.includes(f.name))
   const [values, setValues] = useState<Record<string, CellValue>>(kept?.values ?? {})
+  // 依現在的答案，還要問的題目。藏起來的先留在畫面的記憶裡，點錯再點回來才不必重打，但不會送出，也不會暫存。
+  const shown = questionsNow(all, config, values), questions = shown.map((q) => q.field)
+  const visible = () => Object.fromEntries(questions.flatMap((f) => (f.name in values ? [[f.name, values[f.name]!]] : [])))
   const [labels, setLabels] = useState<Record<string, string | null>>({})
-  useEffect(() => kept?.save(values), [values])
   // 按過送出才開始提醒，之後邊改邊消失。
   const [checking, setChecking] = useState(false)
   const [sent, setSent] = useState<{ row: T } | null>(null)
+  // 送出後就不必再留。
+  useEffect(() => { if (!sent) kept?.save(visible()) }, [values])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const form = useRef<HTMLFormElement>(null)
@@ -95,13 +100,15 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
     action().catch((e: Error) => setError(e.message)).finally(() => setBusy(false))
   }
   const submit = () => {
-    const wrong = questions.findIndex((f) => problemOf(f, isRequired(f), values[f.name]))
+    const wrong = shown.findIndex(({ field: f, must }) => problemOf(f, must, values[f.name]))
     setChecking(wrong >= 0)
     if (wrong >= 0) return form.current!.querySelector<HTMLElement>(`#question-${wrong}`)?.focus()
     run(async () => {
       // 只送出現在還看得到的問題；沒勾的就是「否」。
       const answers = questions.flatMap((f) => (f.name in values ? [[f.name, values[f.name]!]] : f.kind === 'checkbox' ? [[f.name, false]] : []))
       setSent({ row: await onSubmit(Object.fromEntries(answers)) })
+      // 照著改一改再填時，藏起來的也不會跑回來。
+      setValues(visible())
       kept?.save({})
     })
   }
@@ -129,12 +136,12 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
           onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault() }}>
           <h2>{view.name}</h2>
           {intro && <p className="form-intro">{intro}</p>}
-          {questions.map((f, i) => {
+          {shown.map(({ field: f, must }, i) => {
             const id = `question-${i}`
-            const problem = checking ? problemOf(f, isRequired(f), values[f.name]) : null
+            const problem = checking ? problemOf(f, must, values[f.name]) : null
             return (
               <div className="record-field" key={f.name} data-wrong={problem !== null}>
-                <label htmlFor={id}>{f.name}{isRequired(f) && <span className="required">必填</span>}</label>
+                <label htmlFor={id}>{f.name}{must && <span className="required">必填</span>}</label>
                 <ValueInput id={id} field={f} value={values[f.name] ?? null} label={labels[f.name]}
                   onChange={(v, label) => {
                     setValues((all) => ({ ...all, [f.name]: v }))
@@ -145,7 +152,7 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
             )
           })}
           {pending.length > 0 && <p className="notice warn">{pending.map((f) => `「${f.name}」`).join('')}有新的內容，還沒受邀的同事看不到；管理者按「請同事填寫」就能給他們看。</p>}
-          {!questions.length && <p className="hint">這份表單還沒有問題，請按上方的「修改表單」選擇要問什麼。</p>}
+          {!all.length && <p className="hint">這份表單還沒有問題，請按上方的「修改表單」選擇要問什麼。</p>}
           {error && <p className="error" role="alert">{error.startsWith('沒有送出') ? error : `沒有送出：${error}`}</p>}
           {questions.length > 0 && <div className="form-actions"><button className="primary" disabled={busy}>送出</button></div>}
         </form>
@@ -166,20 +173,27 @@ export function FormDialog({ table, view, owner, onClose, onSaved }: {
   const [form, setForm] = useState<FormConfig>(view?.config.form
     // 沒有名稱的資料之後很難認出是哪一筆，所以預設必填。
     ?? { intro: '', fields: fields.filter((f) => !left.includes(f)).map((f) => f.name), required: fields.filter((f) => f.name === table.labelField).map((f) => f.name) })
+  const asks = (f: Field) => f.required || form.fields.includes(f.name)
+  // 按過儲存才提醒，補好就消失。
+  const wrong = unfinishedRule(fields.filter(asks), form), [tried, setTried] = useState(false)
   const { error, busy, run } = useAction(async () => {
     const known = (list: string[]) => fields.filter((f) => list.includes(f.name)).map((f) => f.name)
-    const asked = known(form.fields)
-    const config = { ...(view?.config ?? emptyConfig()), form: { intro: form.intro.trim(), fields: asked, required: known(form.required).filter((f) => asked.includes(f)) } }
+    const asked = known(form.fields), kept = fields.filter(asks).map((f) => f.name)
+    const config = { ...(view?.config ?? emptyConfig()), form: { ...withRules(form, renameRules(form, (f) => (kept.includes(f) ? f : null))), intro: form.intro.trim(), fields: asked, required: known(form.required).filter((f) => asked.includes(f)) } }
     const saved = view ? (await api.updateView(view.id, { name, config })) : await api.createView(table.name, 'form', name, config)
     await onSaved(saved.id)
   }, onClose)
-  const toggle = (key: 'fields' | 'required', field: string, on: boolean) =>
-    setForm({ ...form, [key]: on ? [...form[key], field] : form[key].filter((f) => f !== field) })
-  const asks = (f: Field) => f.required || form.fields.includes(f.name)
+  const toggle = (key: 'fields' | 'required', field: string, on: boolean) => {
+    // 改成一直都必填，或一直都不必填，原本依答案決定的就不用了。
+    const { [field]: _, ...must } = form.must ?? {}
+    setForm({ ...form, ...(key === 'required' && { must }), [key]: on ? [...form[key], field] : form[key].filter((f) => f !== field) })
+  }
+  /** 正在設定哪一題的條件。 */
+  const [ruling, setRuling] = useState<string | null>(null)
 
   return (
     <Dialog use={view ? undefined : 'view'} title={view ? '修改表單' : '新增表單'} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); run() }}>
+      <form onSubmit={(e) => { e.preventDefault(); setTried(true); if (!wrong) run() }}>
         {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。建好後按「請同事填寫」，就能決定誰可以填。</p>}
         <label>表單名稱<input autoFocus onFocus={(e) => { if (!view) e.currentTarget.select() }} value={name} onChange={(e) => setName(e.target.value)} /></label>
         {view?.config.anyone && <p className="hint">這份表單開放給每個同事填。{owner ? '這裡新加的題目，他們馬上就看得到。' : '新加的題目，要管理者再同意才會給他們看。'}</p>}
@@ -188,20 +202,26 @@ export function FormDialog({ table, view, owner, onClose, onSaved }: {
         </label>
         <fieldset className="questions">
           <legend>要問哪些問題？</legend>
+          {fields.filter(asks).length > 1 && <p className="hint">有些題目只有部分的人要填？按「依答案決定」，例如選了「其他」才問原因。</p>}
           {left.length > 0 && <p className="hint">{left.map((f) => `「${f.name}」`).join('')}看起來是收到以後自己填的，先沒有勾。</p>}
           <ul>
-            {fields.map((f) => (
+            {fields.map((f) => { const asked = fields.filter(asks), text = asks(f) ? ruleText(asked, form, f.name) : ''; return (
               <li key={f.name}>
                 <label className="toggle"><input type="checkbox" checked={asks(f)} disabled={f.required} onChange={(e) => toggle('fields', f.name, e.target.checked)} />{f.name}</label>
                 {asks(f) && canRequire(f) && (
                   <label className="toggle hint"><input type="checkbox" aria-label={`「${f.name}」必填`} checked={f.required || form.required.includes(f.name)} disabled={f.required}
                     onChange={(e) => toggle('required', f.name, e.target.checked)} />必填</label>
                 )}
+                {asks(f) && !f.required && (ruling === f.name || text || deciders(asked, form, f.name).length > 0) && (
+                  <button type="button" className="link" aria-expanded={ruling === f.name} aria-label={`「${f.name}」依答案決定`} onClick={() => setRuling(ruling === f.name ? null : f.name)}>{ruling === f.name ? '收起' : text ? '改條件' : '依答案決定'}</button>
+                )}
+                {text && ruling !== f.name && <p className="hint">{text}</p>}
+                {ruling === f.name && asks(f) && <RuleEditor field={f} asked={asked} form={form} onChange={setForm} />}
               </li>
-            ))}
+            ) })}
           </ul>
         </fieldset>
-        {error && <p className="error" role="alert">{error}</p>}
+        {(tried && wrong || error) && <p className="error" role="alert">{tried && wrong || error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
           <button className="primary" disabled={busy || !name.trim() || !fields.some(asks)}>{view ? '儲存' : '建立表單'}</button>
@@ -242,7 +262,7 @@ export function ShareFormDialog({ url, table, tableFields, view, database, onCha
     setBlocked(null)
     setDropped(without)
     if (without.length) {
-      const keep = (list: string[]) => list.filter((f) => !without.includes(f)), form = view.config.form!
+      const keep = (list: string[]) => list.filter((f) => !without.includes(f)), was = view.config.form!, form = withRules(was, renameRules(was, (f) => (without.includes(f) ? null : f)))
       await api.updateView(view.id, { config: { ...view.config, form: { ...form, fields: keep(form.fields), required: keep(form.required) } } })
     } setAny(next); 
     const { problem, drop = [] } = await account.setAnyone(database, view.id, next).catch((e) => { setAny(!next); throw e })
