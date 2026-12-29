@@ -150,8 +150,19 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   // 「會員系統更新」是專案的名稱，裡面的「系統」不是閒聊。
   for (const w of words) if (w.text.length > 2) for (const m of t.all.matchAll(pattern(w.text) ?? /(?!)/g)) t.rest = t.rest.slice(0, m.index) + m[0] + t.rest.slice(m.index + m[0].length)
   /** 只有一個字的選項（例如等級 A），要連著欄位名稱的字才算，例如「A 級」「等級 A」。 */
+  /** 「現行主機板」是欄位名稱，裡面的「主機板」不是在說那個選項。 */
+  const outsideNames = (text: string) => {
+    const spans = own.flatMap((f) => [...new Set([f.name, nameOf(f)])]).filter((n) => n.length > text.length && n.toLowerCase().includes(text.toLowerCase()))
+      .flatMap((n) => [...t.all.matchAll(new RegExp(escape(n), 'gi'))].map((m) => ({ from: m.index, to: m.index + m[0].length })))
+    if (!spans.length) return t.take(text)
+    const kept = spans.map(({ from, to }) => ({ from, text: t.rest.slice(from, to) }))
+    for (const { from, text: was } of kept) t.rest = t.rest.slice(0, from) + USED.repeat(was.length) + t.rest.slice(from + was.length)
+    const taken = t.take(text)
+    for (const { from, text: was } of kept) t.rest = t.rest.slice(0, from) + was + t.rest.slice(from + was.length)
+    return taken
+  }
   for (const w of words) {
-    if (w.text.length > 1) { for (const h of t.take(w.text).slice(0, 1)) hit(h, w.source, w.value, w.op, w.single); continue }
+    if (w.text.length > 1) { for (const h of outsideNames(w.text).slice(0, 1)) hit(h, w.source, w.value, w.op, w.single); continue }
     const name = nameOf(w.source.f)
     // 「等級是 A 或 B」「A、B 級的」
     if (!/各|每|分別/.test(t.all)) {
@@ -569,12 +580,14 @@ export async function readTable(db: Db, cat: Catalog, table: Table, question: st
   }
 
   // 「有寫備註的客戶」
-  for (const f of own.filter((x) => ['text', 'longtext', 'number', 'select', 'date'].includes(x.kind) && !/庫存|數量/.test(x.name))) {
+  for (const f of own.filter((x) => ['text', 'longtext', 'number', 'select', 'date', 'link'].includes(x.kind) && !/庫存|數量/.test(x.name))) {
     if (t.eat(new RegExp(`(?<![沒還])有(?:寫|填|留|註明)(?:了|任何)?${escape(nameOf(f))}(?:的)?|${escape(nameOf(f))}(?:欄)?有(?:寫|填|留)(?:東西|內容|字|資料)?(?:的|(?=[,，\\s]|$))`)).length) { filters.push({ field: f.name, op: 'notEmpty' }); score += 3 }
+    // 「有現行主機板的組合」：有連到就算。
+    else if (f.kind === 'link' && nameOf(f).length > 2 && t.eat(new RegExp(`(?<![沒還])有${escape(nameOf(f))}的`)).length) { filters.push({ field: f.name, op: 'notEmpty' }); score += 3 }
   }
   // 「沒有寫任何備註」
-  for (const f of own.filter((x) => ['text', 'longtext', 'number', 'select'].includes(x.kind) && !/庫存|數量/.test(x.name))) {
-    if (!t.eat(new RegExp(`(?:還沒有?|沒有?|未)(?:寫|填|留|有)?(?:任何|半點)?(?:的)?${escape(nameOf(f))}(?=的|[,，\\s\\u0000]|$|而且|又|也|但|跟|和|或)`)).length) continue
+  for (const f of own.filter((x) => ['text', 'longtext', 'number', 'select', 'link', 'person'].includes(x.kind) && !/庫存|數量/.test(x.name))) {
+    if (!t.eat(new RegExp(`(?:還沒有?|沒有?|未)(?:寫|填|留|有)?(?:任何|半點)?${f.kind === 'link' ? '' : '(?:的)?'}${escape(nameOf(f))}(?=的|[,，\\s\\u0000]|$|而且|又|也|但|跟|和|或)${f.kind === 'link' ? `|(?<!沒)缺(?:少)?${escape(nameOf(f))}(?=的|[,，\\s]|$)|${escape(nameOf(f))}沒有(?=的|[,，\\s]|$)` : ''}`)).length) continue
     filters.push({ field: f.name, op: 'empty' }); score += 3
   }
   // 「拜訪日跟備註兩個都空的」
@@ -2039,6 +2052,8 @@ function restate(question: string, tables: Table[]) {
 const SPENT_ASKED = /最(?:會|能|敢)花錢?/
 
 export async function readQuestion(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
+  // 還沒有表格時沒有東西可以查。
+  if (!tables.length) return { ...emptyPlan(), table: null, unsure: [], aside: [] }
   const found = await readVerbs(db, cat, tables, question, clock)
   if (found.table && !found.unsure.length && !found.which) return found
   const pace = await readPace(db, cat, tables, question, clock)
