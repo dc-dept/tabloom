@@ -130,7 +130,9 @@ export class Suspects {
         add({ kind: rule.kind, field: rule.field.name, other: rule.other?.name, usual: rule.usual, fixed: rule.fixed }, rows.flatMap((row) => {
           // 三個日期只錯一個時，不要說兩次。
           if (rule.kind === 'order') { if (ordered.has(row.id!)) return []; ordered.add(row.id!) }
-          return [{ key: this.#sign(database, rule.kind, rule.field.name, rule.other?.name, row.id, row.values[rule.field.name], rule.other && row.values[rule.other.name]), rows: [row], ids: [row.id!], ...rule.item?.(row.values) }]
+          // 數字依哪一欄分開比，會隨著別筆改好而變；決定過的不能因此又跑出來。
+          const other = rule.kind === 'order' ? rule.other : undefined
+          return [{ key: this.#sign(database, rule.kind, rule.field.name, other?.name, row.id, row.values[rule.field.name], other && row.values[other.name]), rows: [row], ids: [row.id!], ...rule.item?.(row.values) }]
         }))
       }
     }
@@ -141,10 +143,14 @@ export class Suspects {
       const kinds = new Set(values).size / values.length
       if (f.kind === 'text' && kinds > 0.995) {
         // 幾乎每一筆都不同，少數一樣的可能是同一筆登記了兩次。
-        const same = `lower(regexp_replace(normalize(${col(f)}, NFKC), '[[:space:]_./()#-]', '', 'g'))`
+        // 先只用整理過的寫法算出代號來找，絕大多數的表格到這裡就知道沒有重複，不必整理每一組有哪幾筆。
+        const same = `lower(translate(case when ${col(f)} is nfkc normalized then ${col(f)} else normalize(${col(f)}, NFKC) end, E' \\t\\n\\x0b\\f\\r\\u1680\\u2028\\u2029_./()#-', ''))`, code = `hashtextextended(${same}, 0)`
+        const { rows: twice } = await target.query<{ h: string }>(
+          `select ${code}::text as h from ${cat.ref(table)} r where ${col(f)} <> '' group by ${code} having count(*) > 1 and ${code} <> hashtextextended('', 0) limit ${most + 1}`)
+        if (!twice.length || twice.length > most) continue
         const { rows: groups } = await target.query<{ ids: string[] }>(
-          `select array_agg(r.${quote(pk)}::text order by r.${quote(pk)}) as ids from ${cat.ref(table)} r where ${col(f)} <> '' group by ${same} having count(*) > 1 and ${same} <> '' order by 1 limit ${most + 1}`)
-        if (!groups.length || groups.length > most || groups.some((g) => g.ids.length > 5)) continue
+          `select array_agg(r.${quote(pk)}::text order by r.${quote(pk)}) as ids from ${cat.ref(table)} r where ${col(f)} <> '' and ${code} = any($1::bigint[]) group by ${same} having count(*) > 1 order by 1`, [twice.map((t) => t.h)])
+        if (groups.some((g) => g.ids.length > 5)) continue
         const rows = new Map((await getRows(target, cat, table, groups.flatMap((g) => g.ids))).map((r) => [r.id, r]))
         add({ kind: 'repeat', field: f.name }, groups.map(({ ids }) => ({ key: this.#sign(database, 'repeat', f.name, ids, ids.map((id) => rows.get(id)?.values[f.name])), rows: ids.flatMap((id) => rows.get(id) ?? []), ids })))
       } else if (kinds < 0.5) {

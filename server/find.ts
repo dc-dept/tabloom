@@ -48,8 +48,12 @@ export async function findEverywhere(db: Db, cat: Catalog, typed: string, near: 
   }
   const exact = (table: Table): Match => (term, params) => orAll(searchable(table).map((f) => searchSql(cat, table, f, term, params)))
   /** 名稱在別張表的不比對，因為那張表自己就會找到；否則每一筆提到它的都會列出來。 */
-  const similar = (like: typeof soundsAlike) => (table: Table): Match => (term, params) =>
-    orAll([exact(table)(term, params), ...searchable(table).filter(isShort).map((f) => like(textExpr(cat, table, f), term, params))])
+  const similar = (like: typeof soundsAlike) => (table: Table): Match => (term, params) => {
+    const short = searchable(table).filter(isShort)
+    // 只有一個詞、而且剛才每張表都確定沒有完全符合的，就不必再比一次。
+    const known = !near && terms.length === 1 && !late.size
+    return orAll([known ? null : exact(table)(term, params), short.length ? like(joined(short.map((f) => textExpr(cat, table, f))), term, params) : null])
+  }
 
   if (!near) {
     found = await each(async (table) => {
@@ -140,35 +144,45 @@ const IGNORED = ' -._/()#、'
 const letters = (term: string) => [...term.toLowerCase()].filter((c) => !IGNORED.includes(c))
 const isAscii = (term: string) => /^[\x20-\x7e]+$/.test(term)
 const low = (sql: string) => `lower((${sql}) collate "C")`
+/** 中文字沒有大小寫，不必轉換。 */
+const isHan = (term: string) => letters(term).every((c) => /\p{Script=Han}/u.test(c))
+const fold = (sql: string, term: string) => (isHan(term) ? `(${sql}) collate "C"` : low(sql))
 const bare = (sql: string, params: Params) => `translate(${low(sql)}, ${params.add(`oil${IGNORED}`)}, '011')`
 const plain = (term: string) => letters(term).map((c) => ({ o: '0', i: '1', l: '1' })[c] ?? c)
 const safe = (list: string[]) => list.map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')
+
+/** 一筆的幾格接起來一次比對，比每一格各比一次快四倍。中間隔著打不出來的字，才不會跨兩格。 */
+const BETWEEN = '\u0001'
+const joined = (cells: string[]) => (cells.length > 1 ? `concat_ws(e'\\x01', ${cells.join(', ')})` : cells[0]!)
 
 /** 只差空格、連字號，或讀音一樣的字。 */
 export function soundsAlike(sql: string, term: string, params: Params) {
   const word = letters(term)
   if (word.length < 2) return 'false'
-  const same = `${bare(sql, params)} like ${params.add(likePattern(plain(term).join('')))}`
-  if (isAscii(term)) return same
-  const sound = word.map((c) => { const all = soundsLike(c); return all === c ? safe([c]) : `[${all}]` }).join('')
-  return `(${same} or ${low(sql)} ~ ${params.add(sound)})`
+  if (isAscii(term)) return `${bare(sql, params)} like ${params.add(likePattern(plain(term).join('')))}`
+  const sound = word.map((c) => {
+    const all = 'o0'.includes(c) ? 'o0' : 'il1'.includes(c) ? 'il1' : soundsLike(c)
+    return all === c ? safe([c]) : `[${all}]`
+  }).join(`[-${IGNORED.replace('-', '')}]*`)
+  return `${fold(sql, term)} ~ ${params.add(sound)}`
 }
 
 /** 差一個字，或相鄰兩個字打反。編號與電話差一個數字就是另一個，所以只看打反的。 */
 export function oneOff(sql: string, term: string, params: Params) {
   const word = letters(term), n = word.length, chars = plain(term)
   if (n < 3 || (n < 4 && isAscii(term))) return 'false'
-  const swapped = `${bare(sql, params)} like any(${params.add(chars.slice(1).map((_, i) => likePattern(chars.with(i, chars[i + 1]!).with(i + 1, chars[i]!).join(''))))})`
+  const swapped = `${isHan(term) ? fold(sql, term) : bare(sql, params)} like any(${params.add(chars.slice(1).map((_, i) => likePattern(chars.with(i, chars[i + 1]!).with(i + 1, chars[i]!).join(''))))})`
   if (isAscii(term) && /\d/.test(term)) return swapped
+  const other = `[^${BETWEEN}]`
   const off = word.flatMap((_, i) => [
-    `${safe(word.slice(0, i))}.${safe(word.slice(i + 1))}`,
-    ...(i ? [`${safe(word.slice(0, i))}.${safe(word.slice(i))}`] : []),
+    `${safe(word.slice(0, i))}${other}${safe(word.slice(i + 1))}`,
+    ...(i ? [`${safe(word.slice(0, i))}${other}${safe(word.slice(i))}`] : []),
     ...(n > 3 ? [safe(word.toSpliced(i, 1))] : []),
   ])
   // 差一個字時，前半或後半一定完全一樣；先這樣篩過，資料多時才快。
   const half = Math.floor(n / 2)
   const halves = params.add([word.slice(0, half), word.slice(half)].map((w) => likePattern(w.join(''))))
-  return `(${swapped} or (${low(sql)} like any(${halves}) and ${low(sql)} ~ ${params.add([...new Set(off)].join('|'))}))`
+  return `(${swapped} or (${fold(sql, term)} like any(${halves}) and ${fold(sql, term)} ~ ${params.add([...new Set(off)].join('|'))}))`
 }
 
 // ---- 縮小範圍 ----

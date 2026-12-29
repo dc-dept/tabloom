@@ -129,7 +129,7 @@ async function resolve(db: Db, cat: Catalog, table: Table, spread: Spread): Prom
 /** 內容剛好等於這幾欄加總的欄位（例如「合計」），之後改成自動加總。 */
 async function findTotals(db: Db, cat: Catalog, table: Table, { measures }: Plan) {
   const moved = new Set(measures.flatMap((m) => m.columns.map((c) => c.field)))
-  const candidates = table.fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.required && !f.lookup && !f.rollup && !f.cell && !moved.has(f.name) && (f.formula || !f.readonly))
+  const candidates = table.fields.filter((f) => f.kind === 'number' && !f.primaryKey && !f.required && !f.lookup && !f.rollup && !f.cell && !moved.has(f.name) && !f.live && (f.formula || !f.readonly))
   const tests = measures.filter((m) => m.kind === 'number').flatMap((m) => candidates.map((f) => ({ field: f.name, value: m.value, sum: `coalesce(${m.columns.filter((c) => c.f.kind === 'number').map((c) => `r.${quote(c.field)}`).join(', 0) + coalesce(')}, 0)` })))
   if (!tests.length) return []
   const { rows: [r] } = await db.query<boolean[]>({
@@ -165,7 +165,7 @@ export async function spreadTable(tx: pg.PoolClient, cat: Catalog, table: Table,
   const names = columns.map((c) => c.field)
   const totals = await findTotals(tx, cat, table, plan)
 
-  const counting = table.fields.find((f) => f.formula && !totals.some((t) => t.field === f.name) && formulaFields(f.formula).some((n) => names.includes(n)))
+  const counting = table.fields.find((f) => f.formula && !totals.some((t) => t.field === f.name) && formulaFields(f.formula).some((n) => names.includes(n) || totals.some((t) => t.field === n)))
   if (counting) throw new UserError(`「${counting.name}」是用這幾欄算出來的。請先刪除它，改好之後再加回來。`, 409)
   const gone = [...columns.map((c) => c.f), ...totals.map((t) => cat.field(table, t.field))]
   for (const f of gone) {
@@ -204,7 +204,7 @@ export async function spreadTable(tx: pg.PoolClient, cat: Catalog, table: Table,
     const now = await Catalog.load(tx, cat.schema, cat.meta)
     // 看不到寬表的人，也看不到明細表。
     for (const member of hidden) await limitDetails(tx, now, now.table(table.name), member)
-    const { rows } = await tx.query<{ role: string }>(`select k as role from unnest($1::name[]) k where has_table_privilege(k, $2::regclass, 'select')`, [roles, to])
+    const { rows } = await tx.query<{ role: string }>(`select k as role from unnest($1::name[]) k where has_any_column_privilege(k, $2::regclass, 'select')`, [roles, to])
     for (const { role } of rows) await shareCells(tx, now, role, now.table(table.name), new Set())
   }
   // 這幾欄現在排在最後，所以記下原本的順序。

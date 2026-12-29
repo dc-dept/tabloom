@@ -29,10 +29,18 @@ export class Person {
     })
   }
 
+  /** 每次列印時，瀏覽器真的排出來有幾頁。 */
+  readonly sheets: number[] = []
+
   /** 按下網頁的列印按鈕，或用瀏覽器列印；回傳紙上看得到的文字。 */
   async print() {
     await this.page.emulateMedia({ media: 'print' })
     this.printed.push(await this.page.locator('body').innerText())
+  }
+
+  /** 瀏覽器排完會當作印好了，畫面跟著恢復，所以最後才算。 */
+  async countSheets() {
+    this.sheets.push((await this.page.pdf({ preferCSSPageSize: true })).toString('latin1').match(/\/Type \/Page\b/g)!.length)
   }
 
   #find = (target: string | Locator) => (typeof target === 'string'
@@ -62,4 +70,15 @@ export class Person {
     await this.page.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(content) })
   }
   cell(row: number, column: number) { return this.page.locator(`[data-cell="${row}-${column}"]`) }
+}
+
+/** 用手指按住再拖過去，和真的手機一樣是觸控，不是滑鼠。stay 是停在終點多久才放開。 */
+export async function fingerDrag(page: Page, [x, y]: [number, number], [tx, ty]: [number, number], { hold = 500, stay = 200, before = async () => {} } = {}) {
+  const cdp = await page.context().newCDPSession(page), send = (type: 'touchStart' | 'touchMove' | 'touchEnd', at?: [number, number]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] })
+  await send('touchStart', [x, y])
+  await page.waitForTimeout(hold)
+  for (let i = 1; i <= 8; i++) { await send('touchMove', [x + (tx - x) * i / 8, y + (ty - y) * i / 8]); await page.waitForTimeout(16) }
+  await page.waitForTimeout(stay); await before()
+  await send('touchEnd')
+  await cdp.detach()
 }

@@ -111,10 +111,16 @@ step '備份'
 mkdir -p "$dir-copy"
 sed -i "s#^BACKUP_COPY=.*#BACKUP_COPY='$dir-copy'#" "$dir/.env"
 refuse tabloom backup
+same "$(api admin GET /host | jq 'has("backup")')" true '備份失敗時提醒管理員'
 mount -t tmpfs tmpfs "$dir-copy"
 tabloom backup
 backup=$(find "$dir/backups" -name '*.tar' | sort | tail -1)
 cmp "$backup" "$dir-copy/$(basename "$backup")"
+same "$(api admin GET /host | jq 'has("backup")')" false '備份成功後不再提醒'
+mkdir "$work/bin"; printf '#!/bin/sh\necho Avail; echo 100\n' > "$work/bin/df"; chmod +x "$work/bin/df"
+PATH="$work/bin:$PATH" refuse tabloom backup
+same "$(find "$dir/backups" -name '*.tar' | sort | tail -1)" "$backup" '空間不夠時沒有備份'
+tabloom backup
 
 step '還原'
 api admin POST "$roster/changes" "{\"update\":[{\"id\":\"$person\",\"values\":{\"phone\":\"999\"}}]}" >/dev/null
@@ -129,7 +135,10 @@ tar cf "$work/bad.tar" -C "$work/bad" env db.tar.gz
 refuse tabloom restore "$work/bad.tar" <<< yes
 same "$(names admin)" Ann,Later '還原失敗後的名冊'
 tabloom restore "$backup" <<< yes
+# 備份當時的登入不能再用。
+for who in admin colleague; do refuse api $who GET /databases; done
 check_restored() {
+  for who in admin colleague; do api $who POST /login "{\"email\":\"$who@example.com\",\"password\":\"correct horse battery\"}" >/dev/null; done
   same "$(names admin)" Ann '還原後的名冊'
   same "$(names colleague)" Ann '還原後同事看到的名冊'
   same "$(history "$roster" "$person")" "$edited" '還原後的修改紀錄'

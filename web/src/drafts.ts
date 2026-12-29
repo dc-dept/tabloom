@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { CellValue } from '../../shared/types.ts'
+import { privateStorage } from './hosted.ts'
 
 /** 單筆資料填到一半、還沒儲存的內容。關掉、上一頁、重新整理或換到別張表都留著，直到存好或說不要了。 */
 export interface Draft {
@@ -16,7 +17,7 @@ export interface Draft {
 
 // 只留在這個分頁，關掉分頁就沒有了。
 const KEY = 'tabloom:drafts'
-const read = (): Draft[] => { try { return JSON.parse(sessionStorage.getItem(KEY) ?? '[]') as Draft[] } catch { return [] } }
+const read = (): Draft[] => { try { return JSON.parse(privateStorage.getItem(KEY) ?? '[]') as Draft[] } catch { return [] } }
 let drafts = read()
 /** 按了「繼續填」，等那張表打開後接著填。 */
 let resuming: Draft | null = null
@@ -24,7 +25,7 @@ const listeners = new Set<() => void>()
 const save = (next: Draft[]) => {
   drafts = next
   // 空間不夠時還在記憶體裡，換頁面不會不見。
-  try { sessionStorage.setItem(KEY, JSON.stringify(next)) } catch { /* 存不下就算了 */ }
+  try { privateStorage.setItem(KEY, JSON.stringify(next)) } catch { /* 存不下就算了 */ }
   listeners.forEach((f) => f())
 }
 const same = (d: Draft, db: string, table: string, row: string | null) => d.db === db && d.table === table && d.row === row
@@ -35,7 +36,7 @@ export const dropDraft = (db: string, table: string, row: string | null) => { if
 /** 換人登入時，不能留給下一個人；同一個人重新整理就留著。 */
 export const draftsFor = (user: string) => {
   let last: string | null = null
-  try { last = sessionStorage.getItem(`${KEY}:user`); sessionStorage.setItem(`${KEY}:user`, user) } catch { /* 沒有暫存空間 */ }
+  try { last = privateStorage.getItem(`${KEY}:user`); privateStorage.setItem(`${KEY}:user`, user) } catch { /* 沒有暫存空間 */ }
   if (last !== user) { resuming = null; save([]) }
 }
 

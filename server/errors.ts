@@ -22,6 +22,7 @@ export function explainPgError(e: unknown): UserError | null {
     case '23505': return new UserError('已經有相同的值，這個欄位不允許重複。', 409)
     case '23P01': return new UserError('和另一筆資料衝突，資料庫不允許。', 409)
     case '23514': return new UserError('這個值不符合資料庫設定的限制條件。')
+    case '22000': return e.message.startsWith('range lower bound') ? new UserError('開始不能晚於結束。') : null
     case '22P02': case '22007': case '22008': return new UserError('值的格式不符合欄位類型。')
     case '22001': return new UserError('文字太長，超過欄位上限。')
     case '22003': return new UserError('數字超出欄位允許的範圍。')
@@ -35,6 +36,10 @@ export function explainPgError(e: unknown): UserError | null {
       : new UserError('目前的資料庫帳號沒有權限執行這個動作。', 403)
     case '55P03': return new UserError('有人正在大量修改或讀取這張表格，現在不能調整。請過一會兒再試。', 409)
     case '57014': return new UserError('查詢花太久時間，已經停止。請縮小篩選範圍再試。', 503)
+    case '40P01': case '40001': return new UserError('剛好有別人在改同一批資料，這次沒有存。請再試一次。', 409)
+    case '53100': return new UserError('資料庫的硬碟空間滿了，這次沒有做完，原本的資料都還在。請管理員空出空間後再試。', 503)
+    case '25006': return new UserError('資料庫目前只能看、不能改，可能正在維護或空間快滿了。請稍後再試，或告訴管理員。', 503)
+    case '53200': return new UserError('資料庫的記憶體不夠，這次沒有做完。請縮小範圍，或過一會兒再試。', 503)
     default: return null
   }
 }
@@ -48,6 +53,9 @@ export function explainConnectError(e: unknown): UserError | null {
   if (isUnanswered(e)) return new UserError('資料庫一直沒有回應，請稍後再試。', 503)
   const code = 'code' in e && typeof e.code === 'string' ? e.code : ''
   if (code === '28P01' || code === '28000') return new UserError('資料庫拒絕登入，請確認帳號、密碼與連線設定。', 409)
+  // 前面有連線池時，拒絕登入與沒有這個資料庫的代號都一樣，只能看說明。
+  if (code === '08P01' && /authentication failed|no such user|login rejected|not allowed to connect/i.test(e.message)) return new UserError('資料庫前面的連線池拒絕登入，請確認帳號與密碼。同事的帳號由 tabloom 建立，連線池要能向資料庫查詢帳號（auth_query）；做不到時請改用直接連到資料庫的位址。', 409)
+  if (code === '08P01' && /no such database/i.test(e.message)) return new UserError('伺服器上沒有這個名稱的資料庫。', 409)
   if (code === '3D000') return new UserError('伺服器上沒有這個名稱的資料庫。', 409)
   if (code === '53300') return new UserError('資料庫的連線數已滿，請稍後再試。', 503)
   if (code.startsWith('08') || code.startsWith('57P')) return new UserError('和資料庫的連線中斷，請稍後再試。', 503)

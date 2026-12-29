@@ -21,9 +21,12 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
   const shared = !!table && canArrange(table)
   // 手機上左邊的清單平常收著。
   const side = cards ? '按左上角的「☰ 所有表格」，再按' : '按左邊的'
+  const list = cards ? '「☰ 所有表格」裡' : '左邊'
+  // 手機上不常用的按鈕也收著。
+  const tucked = cards ? '（收在「排序、分組、隱藏…」裡）' : ''
   const editable = !!table && (table.can.insert || table.can.update)
   const find: (Guide | false)[] = !table ? [] : [
-    { title: '不知道在哪張表', open: { action: 'find', label: '找所有表格' }, steps: ['按左邊的「找所有表格」，打人名、編號或電話的一部分，會一次找遍你看得到的每張表。', '字聽錯或打錯也沒關係，沒有一模一樣的時候會列出很像的。', '按結果就打開那一筆；按瀏覽器的「上一頁」回到剛才的結果。', '常常要看的，打開後按「☆ 釘選」，就會一直留在左邊；最近看過的在這一頁，還沒打字時會列出來。'] },
+    { title: '不知道在哪張表', open: { action: 'find', label: '找所有表格' }, steps: [`${side}「找所有表格」，打人名、編號或電話的一部分，會一次找遍你看得到的每張表。`, '字聽錯或打錯也沒關係，沒有一模一樣的時候會列出很像的。', '按結果就打開那一筆；按瀏覽器的「上一頁」回到剛才的結果。', `常常要看的，打開後按「☆ 釘選」，就會一直留在${list}；最近看過的在這一頁，還沒打字時會列出來。`] },
     {
       title: '找一筆資料', point: '.search',
       steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」；或按上面列出來的條件，一下就少很多。', cards ? '點一下那張卡片，看完整的內容。' : editable ? '按那一列最左邊的「打開」，看完整的內容。' : '點一下那一列，看完整的內容。'],
@@ -31,17 +34,18 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     { title: '用一句話問', open: { action: 'ask', label: '打開「問問看」' }, steps: [`${side}「問問看」，像問同事一樣打出需求，例如「進行中的專案有哪些？」。`, '上面會列出它用了哪些條件，不對的按一下就拿掉；沒有用到的內容也會說出來。', '每個人的說法不一樣時，可以在表格的說明裡寫「也叫：」，例如「已下單也叫：成交、接單」，之後用哪一種說法問都聽得懂。', '也可以問數字，例如「每個客戶的預算加起來各是多少？」「上個月總共幾筆？」「哪一個最多？」。'] },
     {
       title: '只看其中一部分', point: guide('filter'),
-      steps: ['按「篩選」（或按欄位的名稱），挑一個欄位和條件，例如狀態是「進行中」。', shared ? '這時只有你的畫面會變。常常要看的話，按「把這個畫面存起來」取個名字，之後大家都能一點就看到。' : '只有你的畫面會變，不會影響別人。'],
+      steps: [`按「篩選」${cards ? '' : '（或按欄位的名稱）'}，挑一個欄位和條件，例如狀態是「進行中」。`, shared ? '這時只有你的畫面會變。常常要看的話，按「把這個畫面存起來」取個名字，之後大家都能一點就看到。' : '只有你的畫面會變，不會影響別人。'],
     },
-    { title: '看每一類有幾筆', point: guide('group'), steps: ['按「分組」，挑一個欄位，例如部門。', '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
+    { title: '看每一類有幾筆', point: guide('group'), steps: [`按「分組」${tucked}，挑一個欄位，例如部門。`, '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
     shared && { title: '畫成圖給主管看', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「圖表」，挑依哪個欄位分類、要算什麼，例如每個月的費用加總。', '按一下圖上的某一塊，旁邊會列出是哪些資料。', '要放進簡報的話，按圖下面的「下載圖片」。'] },
     shared && { title: '每個月要交報告', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「報告」。', '按「＋ 放進數字、圖或清單」，挑要放哪些：費用加總、畫好的圖，或存好的清單。數字可以只算「這個月」，會一起列出上個月的。', '只要設定一次，之後每次打開都是最新的，「這個月」也會自己換到下個月。要交出去時按「列印或存成 PDF」。'] },
-    shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「時間軸」，挑開始與結束的日期。', '「每一列」選負責人，同一個人的事就排在一起，時間重疊的會用紅色標出來。', editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', editable && !cards && '按「標出先後、里程碑、大項…」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。'].filter(Boolean) },
+    shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「時間軸」，挑開始與結束的日期。', '「每一列」選負責人，同一個人的事就排在一起，時間重疊的會用紅色標出來。', editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', editable && !cards && '按「標出先後、里程碑、大項」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。'].filter(Boolean) },
+    shared && { title: '在日曆上看哪天有什麼事', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「日曆」，挑日期的欄位。有開始和結束的，會畫成跨好幾天的長條。', editable && !cards && '點一件事可以修改，拖到別天就改日期。', table.can.insert && !cards && '滑鼠移到某一天會出現「＋」，按了就新增在那一天。', table.can.insert && cards && '點空白的日子，就新增在那一天。'].filter(Boolean) },
     shared && { title: '用照片找東西', point: guide('views'), steps: ['先在表格裡用一個文字欄位放照片的網址。', '按「＋ 圖表、報告、日曆、更多」，選「圖庫」，每一筆就會變成一張有照片的卡片。'] },
     shared && !cards && { title: '讓過期或重要的一眼看到', point: guide('mark'), steps: ['按「上色」，挑一個欄位和條件，例如截止日「已經過了」。', '挑顏色，再選只標那一格或標一整列。內容改了，顏色會自己跟著變。'] },
     shared && !cards && { title: '數字顯示成金額或百分比', steps: ['按欄位的名稱，選「顯示成金額、百分比…」。單選欄位在同一個地方可以換標籤的顏色，日期可以加上星期或改成民國年。', '只有顯示的樣子改變，資料本身不變，仍然可以加總。'] },
-    { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', '按「下載 Excel 檔」，下載的就是畫面上看到的內容。'] },
-    { title: '印在紙上', point: guide('print'), steps: ['用篩選留下要印的人，再用「隱藏欄位」拿掉不該印出來的內容，例如手機。', '按「列印」，只會印出表格，不會印出按鈕。'] },
+    { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', `按「下載 Excel 檔」${tucked}，下載的就是畫面上看到的內容。`] },
+    { title: '印在紙上', point: guide('print'), steps: [`用篩選留下要印的人，再用「隱藏欄位」${tucked}拿掉不該印出來的內容，例如手機。`, `按${cards ? '同一個地方的' : ''}「列印」，只會印出表格，不會印出按鈕。`] },
     { title: '傳一筆給同事', steps: [cards ? '點一下那張卡片打開它。' : editable ? '按那一列最左邊的「打開」。' : '點一下那一列打開它。', '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
     !editable && {
       title: '想修改內容',
@@ -49,7 +53,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     },
   ]
   const edit: (Guide | false)[] = !table || !editable ? [] : [
-    { title: '看今天要處理什麼', open: { action: 'todo', label: '打開「要處理的」' }, steps: ['按左邊的「要處理的」，所有表格快到期、漏填、同事回報的都在同一頁。', '下面會列出和其他筆不一樣、可能打錯的，並說明原因。直接在那裡改，或按「這是對的」，以後就不再提。', '最下面是上次來之後別人改了什麼。'] },
+    { title: '看今天要處理什麼', open: { action: 'todo', label: '打開「要處理的」' }, steps: [`${side}「要處理的」，所有表格快到期、漏填、同事回報的都在同一頁。`, '下面會列出和其他筆不一樣、可能打錯的，並說明原因。直接在那裡改，或按「這是對的」，以後就不再提。', '最下面是上次來之後別人改了什麼。'] },
     {
       title: '新增或修改一筆', point: table.can.insert ? guide('add') : '.grid, .cards',
       steps: cards ? [table.can.update && '點一下那張卡片，改好後按「儲存」。', table.can.insert && '要多一筆，按下面的「＋ 新增一筆」。'].filter(Boolean) : [table.can.update && '點一下格子直接打字，按 Enter 就存好了，不必另外存檔。', table.can.insert && '要多一筆，按上面的「＋ 新增一筆」，或在最下面空白的那一列打字。'].filter(Boolean),
@@ -57,15 +61,15 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     table.can.update && table.can.delete && !cards && { title: '一次改好幾筆', steps: ['在最左邊勾選要改的那幾筆，可以先用搜尋或篩選找出來。', '按下面的「一起修改」，挑一個欄位，填上新的內容。數字可以一起調高幾成，日期可以一起往後移。'] },
     {
       title: '改錯了、刪錯了', point: guide('undo'),
-      steps: ['按「復原」，或按 Ctrl+Z，可以一步一步退回。',
-        table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按表格名稱旁的「⋯」，選「最近刪除的資料」。別人刪除的，要由對方自己救回。',
+      steps: [`按「復原」${cards ? tucked : '，或按 Ctrl+Z'}，可以一步一步退回。`,
+        table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按表格名稱旁的「更多 ⋯」，選「最近刪除的資料」。別人刪除的，由對方自己或管理者救回。',
         `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的「打開」'}，按上面的「誰改過、改回」。`].filter(Boolean),
     },
-    shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「表單」，挑好要問哪些問題。', '按「請同事填寫」，把連結傳給同事。對方要先受邀，而且可以新增資料。'] },
-    shared && !!table?.primaryKey && { title: '請每個人確認自己的資料', point: '[aria-label=表格選項]', steps: ['表格裡要有「人員」欄位，或名稱是 email 的欄位，才知道每一筆是誰的。', '按表格名稱旁的「⋯」，選「請每個人確認自己的資料」，再把連結貼到群組。', '每個人打開連結先看到自己那幾筆，按「都對」或寫下哪裡要改；你在同一個地方看得到誰還沒回覆。'] },
-    shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', '到期時左邊的「提醒」會請他再看一遍，沒問題就按「內容都對」。', '來查的人在表格名稱旁看得到哪一天確認過。'] },
+    shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「表單」，挑好要問哪些問題。', `按「請同事填寫」，把連結傳給同事。${database.owner ? '在同一個地方選誰可以填：只有受邀的同事，或登入就能填。' : '對方要先受邀，而且可以新增資料。'}`] },
+    shared && !!table?.primaryKey && { title: '請每個人確認自己的資料', point: '[aria-label=表格選項]', steps: ['表格裡要有「人員」欄位，或名稱是 email 的欄位，才知道每一筆是誰的。', '按表格名稱旁的「更多 ⋯」，選「請每個人確認自己的資料」，再把連結貼到群組。', '每個人打開連結先看到自己那幾筆，按「都對」或寫下哪裡要改；你在同一個地方看得到誰還沒回覆。'] },
+    shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「更多 ⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', `到期時${list}的「提醒」會請他再看一遍，沒問題就按「內容都對」。`, '來查的人在表格名稱旁看得到哪一天確認過。'] },
     !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [cards ? '點一下那張卡片打開它。' : '在最左邊勾選做完的那幾筆。', `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`] },
-    shared && { title: '快到期時提醒我', point: guide('remind'), steps: ['按「提醒」，挑選日期欄位和幾天前要提醒。', '之後打開 tabloom，左上角就會寫著有幾筆快到期。', database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
+    shared && { title: '快到期時提醒我', point: guide('remind'), steps: [`按「提醒」${tucked}，挑選日期欄位和幾天前要提醒。`, `之後打開 tabloom，${cards ? list : '左上角'}就會寫著有幾筆快到期。`, database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
   ]
   const manage: (Guide | false)[] = [
     (canCreate || (editable && table.can.insert && table.can.update)) && {
@@ -74,8 +78,12 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
         `tabloom 會建議放進哪張表，並標出哪些是新的、哪些會修改。${canCreate ? '沒有合適的表就建立新表。' : ''}按下寫入之前都不會改到資料。`,
         canCreate && database.owner && '建立新表時會列出誰看得到，不想給誰看就先取消勾選。'].filter(Boolean),
     },
+    editable && table.can.insert && table.fields.some((f) => f.kind === 'date') && {
+      title: '值日、輪班：接著往下排',
+      steps: ['打開那張表，按表格名稱旁的「更多 ⋯」，選「照順序接著往下排」。', 'tabloom 會看出多久一次、誰接著誰，填再排幾次就好；要換人或對調，在預覽上直接改。', `已經排好的，${cards ? '勾選兩張卡片' : '在最左邊勾選兩筆'}，按下面的「對調」。`],
+    },
     editable && table.can.update && {
-      title: '盤點、點名：核對一份名單', steps: ['把掃到的編號或簽到的名字複製起來，一行一個。', '打開那張表，按表格名稱旁的「⋯」，選「拿一份名單來核對」，貼上。', 'tabloom 會列出誰在名單上、誰不在，按「標記」就一次寫好，並先只列出不在名單上的。'],
+      title: '盤點、點名：核對一份名單', steps: ['把掃到的編號或簽到的名字複製起來，一行一個。', '打開那張表，按表格名稱旁的「更多 ⋯」，選「拿一份名單來核對」，貼上。', 'tabloom 會列出誰在名單上、誰不在，按「標記」就一次寫好，並先只列出不在名單上的。'],
     },
     canCreate && {
       title: '從頭建立一張表', open: { action: 'newTable', label: '新增表格' },
@@ -83,13 +91,13 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     },
     !!table?.can.alter && {
       title: '多記一項內容', point: guide('add-field'),
-      steps: [`按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，取個名稱、選好類型。`, '類型選「單選」，之後就用挑的，不會打錯；也可以自動計算，或從另一張表挑選。原本打字的欄位也能改成從另一張表挑選。', `之後要改，${cards ? '先按下面的「改看表格」，再' : ''}按欄位的名稱，選「改名稱、類型或選項」。`],
+      steps: [`按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，取個名稱、選好類型。`, '類型選「單選」，之後就用挑的，不會打錯；也可以從另一張表挑選，或自動計算：表裡有數量、單價（在另一張表也可以），名稱打「金額」就會算好。原本打字的欄位也能改成從另一張表挑選。', `之後要改，${cards ? '先按下面的「改看表格」，再' : ''}按欄位的名稱，選「改名稱、類型或選項」。`],
     },
     !!table && {
       title: '看表格怎麼連在一起', open: { action: 'relations', label: '打開關係圖' },
-      steps: ['按左上角資料庫名稱旁的「⋯」，選「表格之間的關係」，看每張表記了什麼、和誰連在一起。',
+      steps: [`${cards ? '按左上角的「☰ 所有表格」，再按' : '按左上角'}資料庫名稱旁的「⋯」，選「表格之間的關係」，看每張表記了什麼、和誰連在一起。`,
         table.can.alter && '按「＋ 連起兩張表」，之後就能從另一張表挑選，不必重打。',
-        canCreate && table.can.alter && '同樣的內容一直重複時，按表格名稱旁的「⋯」，選「拆成另一張表」，以後只要改一次。'].filter(Boolean),
+        canCreate && table.can.alter && '同樣的內容一直重複時，按表格名稱旁的「更多 ⋯」，選「拆成另一張表」，以後只要改一次。'].filter(Boolean),
     },
     database.owner && {
       title: '讓同事一起用', open: { action: 'members', label: '邀請同事' },
@@ -101,14 +109,14 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     },
     {
       title: '讓我的 AI 助理查資料、幫忙改', open: { action: 'myKeys', label: '打開「讓我的 AI 幫忙」' },
-      steps: ['勾選它可以做什麼、可以用哪些表格，建立金鑰，再貼到 AI 助理的設定。它看得到、改得到的不會超過你自己。', '一次改很多筆時，左邊的「提醒」會請你先看過，同意了才會寫入。'],
+      steps: ['勾選它可以做什麼、可以用哪些表格，建立金鑰，再貼到 AI 助理的設定。它看得到、改得到的不會超過你自己。', `一次改很多筆時，${list}的「提醒」會請你先看過，勾起來的才會寫入，內容不對可以當場改。`, '把信件或會議紀錄交給它時，每一筆下面會附上原文，它用到的數字會標出來；不確定的排在最上面，信裡沒有處理到的句子也會列出來。', '請它「查一下要處理的」：它會到其他表格與備註找依據，建議寫在「要處理的」每一項下面，由你決定。', '整批都不算時，到「我的 AI 做了什麼」一起復原。'],
     },
     database.owner && {
       title: '讓公用的系統或 AI 讀資料', open: { action: 'accounts', label: '建立金鑰' },
       steps: ['選「AI 助理或其他系統」，勾選它看得到哪些表格。', '把金鑰交給管理那個 AI 助理或系統的人。它只能查，讀到的就是這裡最新的資料，不必另外匯出。',
-        '名稱看不出意思的欄位，按那一欄的名稱，選「寫說明」，AI 才不會猜錯。'],
+        `名稱看不出意思的欄位，按${cards ? '表格名稱旁的「更多 ⋯」' : '那一欄的名稱'}，選「寫說明」，AI 才不會猜錯。`],
     },
-    admin && { title: '同事忘記密碼', open: { action: 'users', label: '打開「使用者」' }, steps: ['在「使用者」輸入對方的 email，按「產生連結」。', '把連結傳給對方，重新設定密碼。'] },
+    admin && { title: '同事忘記密碼', open: { action: 'users', label: '打開「使用者」' }, steps: [`${cards ? '按左上角的「☰ 所有表格」，在最下面的' : '在左下角的'}「使用者」輸入對方的 email，按「產生連結」。`, '把連結傳給對方，重新設定密碼。'] },
   ]
   const kept = (list: (Guide | false)[]) => list.filter((g) => g !== false)
   const groups = [{ title: '查資料', list: kept(find) }, { title: '修改資料', list: kept(edit) }]

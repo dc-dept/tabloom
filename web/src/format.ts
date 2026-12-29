@@ -1,21 +1,24 @@
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
-import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Look, type Rollup, type Row, type Total } from '../../shared/types.ts'
+import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type Filter, type FilterOp, type Look, type Rollup, type Row, type Table, type Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
-  datetime: '日期時間', select: '單選（從自己列的選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（只能挑有 tabloom 帳號的同事）', link: '從另一張表挑一筆', links: '從另一張表挑好幾筆', other: '其他（唯讀）',
+  datetime: '日期時間', select: '單選（從自己列的選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（只能挑有 tabloom 帳號的同事）', link: '從另一張表挑一筆', links: '從另一張表挑好幾筆', other: '其他（唯讀）', masked: '管理者把內容遮住了，只看得到一部分',
 }
 
 const KIND_ICON: Record<FieldKind, string> = {
-  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', link: '⇄', links: '⇶', other: '…',
+  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', link: '⇄', links: '⇶', other: '…', masked: '▒',
 }
 
 /** 不是自己填的欄位，用不同的符號與說明。 */
 export const fieldIcon = (f: Field) => (f.formula ? '＝' : f.lookup ? '↗' : f.rollup ? 'Σ' : KIND_ICON[f.kind])
 export const fieldText = (f: Field) => (f.formula ? `自動計算：${formulaText(f.formula)}`
   : f.lookup ? `從「${f.lookup.link}」帶出來的「${f.lookup.field}」` : f.rollup ? rollupText(f.rollup, f.kind) : KIND_LABEL[f.kind])
-const rollupText = ({ table, total, during }: Rollup, kind: FieldKind) => (total ? `「${table}」裡${during?.value ?? ''}「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡${during?.value ?? ''}有幾筆`)
+const rollupText = ({ table, total, during, only }: Rollup, kind: FieldKind) => {
+  const which = `${during?.value ?? ''}${!only ? '' : only.value === 'true' || only.value === 'false' ? `${only.value === 'true' ? '勾了' : '沒有勾'}「${only.field}」的` : `「${only.field}」是「${only.value}」的`}`
+  return total ? `「${table}」裡${which}「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡${which}有幾筆`
+}
 
 export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link', 'links']
 
@@ -40,8 +43,9 @@ export const dressLabel = (f: Field) => (f.options ? '標籤的顏色' : f.kind 
 export const noStars = (look: Look | undefined) => (look?.style === 'stars' ? { ...look, style: undefined } : look)
 
 const TOTAL_LABEL: Record<Total, string> = { sum: '加總', avg: '平均', min: '最小', max: '最大', checked: '已勾選', filled: '有填的', empty: '空白的' }
-export const totalLabel = (total: Total, kind: FieldKind) =>
-  kind === 'number' ? TOTAL_LABEL[total] : total === 'min' ? '最早' : total === 'max' ? '最晚' : TOTAL_LABEL[total]
+/** 一筆一筆累加的，加總沒有意思，看的是最後一筆。 */
+export const totalLabel = (total: Total, kind: FieldKind, field?: Field) =>
+  field?.formula?.running && total === 'sum' ? '最後是' : kind === 'number' ? TOTAL_LABEL[total] : total === 'min' ? '最早' : total === 'max' ? '最晚' : TOTAL_LABEL[total]
 
 export const totalText = (field: Field, total: Total, value: string | null | undefined) =>
   value === undefined ? '' : ['checked', 'filled', 'empty'].includes(total) ? `${groupDigits(value ?? '0')} 筆`
@@ -90,6 +94,10 @@ export const copyText = (field: Field, row: Row) =>
   field.kind === 'checkbox' ? (row.values[field.name] === true ? 'TRUE' : 'FALSE')
     : field.kind === 'number' ? String(row.values[field.name] ?? '') : display({ ...field, look: undefined }, row)
 
+/** 這一欄為什麼不能改；內容遮住的和自動算的，原因不一樣。 */
+export const whyFixed = (f: Field) =>
+  f.kind === 'masked' ? `「${f.name}」的內容遮住了，你不能修改` : `「${f.name}」是自動產生的，不能直接改`
+
 /** timestamptz 轉成 <input type="datetime-local"> 要的本地時間。 */
 export function toLocalInput(v: CellValue): string {
   const d = new Date(String(v ?? ''))
@@ -125,19 +133,41 @@ export function personName(field: Field, email: string) {
   return field.options!.some((o) => o !== email && short(o) === short(email)) ? email : short(email)
 }
 
-export const rowTitle = (labelField: string | null, row: Row) =>
+/** 一張表只有備註是文字時（例如值班表），備註認不出是哪一筆，改用挑的那一欄，例如值班人。 */
+export const titleField = ({ labelField, fields }: Pick<Table, 'labelField' | 'fields'>) =>
+  labelField && !/^(備註|說明|備考|附註|註記)$/.test(labelField.trim()) ? labelField : fields.find((f) => f.kind === 'select' || f.kind === 'person')?.name ?? labelField
+
+/** 稱呼一筆資料；by 是畫面上已經看得到的日期欄位，不用再說一次。 */
+export const rowTitle = (table: Pick<Table, 'labelField' | 'fields'>, row: Row, by?: string) => {
+  const name = titleField(table), said = (f: Field | undefined) => (f ? display(f, row) : '')
+  const own = said(table.fields.find((f) => f.name === name))
+  if (own && name === table.labelField) return own
+  const day = said(table.fields.find((f) => f.kind === 'date' && f.name !== by && row.values[f.name]))
   // 沒填名稱的紀錄（領用人空白），用它連到的對象稱呼，才認得出是哪一筆。
-  (labelField && row.values[labelField] ? String(row.values[labelField]) : '') || Object.values(row.labels).find(Boolean) || '未命名'
+  return own ? [day, own].filter(Boolean).join(' ') : Object.values(row.labels).find(Boolean) || day || '未命名'
+}
 
 /** 一組的名稱；label 是連結對象的名稱。 */
 export const groupText = (field: Field, key: string | null, label: string | null) =>
-  field.kind === 'checkbox' ? (key === 'true' ? '已勾選' : '未勾選') : key === null ? '（空白）'
+  field.kind === 'checkbox' ? (key === 'true' ? '已勾選' : '未勾選') : key === null ? '（還沒填）'
     : display(field, { id: null, values: { [field.name]: key }, labels: { [field.name]: label } })
 
 /** 篩選或限制的條件，用一句話說明。 */
+/** 直接指定的那幾筆，例如剛改好的；不是就是 null。 */
+export const pickedCount = (f: Filter, fields: Field[]) => (f.op === 'oneOf' && f.value && fields.find((x) => x.name === f.field)?.primaryKey ? f.value.split('、').length : null)
 export const conditionText = ({ match, filters }: Condition, fields: Field[]) => filters.map((f) => {
-  const field = fields.find((x) => x.name === f.field)
+  const field = fields.find((x) => x.name === f.field), picked = pickedCount(f, fields)
+  if (picked) return `挑出來的 ${picked.toLocaleString()} 筆`
   if (f.than !== undefined) return `${f.field}${field ? opLabel(f.op, field.kind) : ''}「${f.than.field}」那一欄`
+  if (f.op === 'oneOf' && field?.kind === 'select') return `${f.field}是「${f.value!.split('、').join('」或「')}」`
+  if (f.op === 'within') return `${f.field} ${f.value} 天內到期`
+  if (f.op === 'past') return `${f.field}已經過了`
   if (f.op === 'during' || f.op === 'notDuring') return `${f.field}${f.op === 'during' ? '是' : '不是'}「${f.value}」`
   return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
 }).join(match === 'any' ? '，或 ' : '，而且 ')
+
+/** 存好一筆後的提示：說出哪一筆、改成什麼，不必再打開確認。 */
+export function savedText(title: string, changed: Field[], row: Row): string {
+  const said = changed.map((f) => { const now = display(f, row); return !now ? `「${f.name}」改成空白` : now.length > 20 ? `改了「${f.name}」` : `「${f.name}」改成 ${now}` })
+  return `已儲存${title ? `「${title}」` : ''}${!said.length ? '' : said.length > 2 ? `，改了 ${said.length} 個欄位` : `：${said.join('、')}`}`
+}

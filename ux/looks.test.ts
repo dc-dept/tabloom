@@ -5,9 +5,7 @@ import { fill, walk } from './looks.ts'
 import { launch, newWorld } from './world.ts'
 
 /** 已經知道、還沒修好的問題。修好就把那一行刪掉，不要為了通過而加新的。 */
-const KNOWN: Record<string, string[]> = {
-  '手機 月報': ['「NT$5,590,003」超出方塊', '「NT$1,200,002」超出方塊'],
-}
+const KNOWN: Record<string, string[]> = {}
 
 // 指定資料夾時，每個畫面也存成圖片，讓 compare-looks.ts 和 main 比對。
 const SHOTS = process.env.LOOKS_DIR

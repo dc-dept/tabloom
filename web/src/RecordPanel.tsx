@@ -5,7 +5,7 @@ import { clock, useApi } from './api.ts'
 import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './format.ts'
 import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
-import { isInOut, stockOf } from './names.ts'
+import { isInOut, PICTURES, stockOf } from './names.ts'
 import { linkTo } from './place.ts'
 import { PinButton } from './Shelf.tsx'
 import { RowHistory } from './RowHistory.tsx'
@@ -24,7 +24,7 @@ interface Props {
   preset?: Record<string, CellValue>
   presetLabels?: Record<string, string | null>
   /** 接著編的號碼，新增時先填好。 */
-  serial?: { field: string; value: string }
+  serial?: { field: string; at: (values: Record<string, CellValue>) => string | undefined }
   /** 可以連續新增好幾筆。 */
   more?: boolean
   /** 傳給同事的連結。 */
@@ -62,7 +62,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const { db, tables, onShow } = useContext(LinkedTables)
   /** 上次填到一半的；指定了內容的新增（例如在日曆上點某一天）是另一筆，不接著填。 */
   const [kept, setKept] = useState(() => (row || !preset ? draftOf(db, table.name, row?.id ?? null) : undefined))
-  const fresh = () => ({ ...(serial && { [serial.field]: serial.value }), ...preset })
+  const fresh = () => { const code = serial?.at(preset ?? {}); return { ...(serial && code && { [serial.field]: code }), ...preset } }
   const [draft, setDraft] = useState<Record<string, CellValue>>(() => ({ ...fresh(), ...(kept && Object.fromEntries(Object.entries(kept.values).filter(([n]) => table.fields.some((f) => f.name === n && !f.readonly)))) }))
   const [labels, setLabels] = useState<Record<string, string | null>>({ ...presetLabels, ...kept?.labels })
   const [error, setError] = useState('')
@@ -71,13 +71,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
   // 編到幾號更新了，還沒動過的號碼就跟著換。
-  const shown = useRef(serial?.value)
+  const code = serial?.at(draft), shown = useRef(code)
   useEffect(() => {
     const was = shown.current
-    shown.current = serial?.value
-    if (serial && !row) setDraft((now) => ((now[serial.field] ?? undefined) === was ? { ...now, [serial.field]: serial.value } : now))
-  }, [serial?.field, serial?.value])
-  const numbered = (name: string) => !!serial && !row && name === serial.field && draft[name] === serial.value
+    shown.current = code
+    if (serial && !row) setDraft((now) => ((now[serial.field] ?? undefined) === was ? { ...now, [serial.field]: code ?? null } : now))
+  }, [serial?.field, code])
+  const numbered = (name: string) => !!serial && !row && name === serial.field && (draft[name] ?? undefined) === code
   const dirty = Object.keys(draft).some((n) => !numbered(n))
   /** 連續新增時自動帶過來的日期，不算是填到一半。 */
   const [carried, setCarried] = useState<Record<string, CellValue>>({})
@@ -88,7 +88,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   useEffect(() => {
     if (finished.current || !canEdit) return
     if (!typed.length) return dropDraft(db, table.name, row?.id ?? null)
-    const title = row ? rowTitle(table.labelField, row) : ''
+    const title = row ? rowTitle(table, row) : ''
     keepDraft({ db, table: table.name, row: row?.id ?? null, title, values: { ...preset, ...carried, ...Object.fromEntries(typed) }, labels, was: kept?.was ?? Object.fromEntries(typed.map(([n]) => [n, row?.values[n] ?? null])) })
   }, [keeping, row?.id])
   /** 上次填到一半之後，別人又改過的欄位。 */
@@ -100,7 +100,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
 
   const [version, setVersion] = useState(0)
   useEffect(() => {
-    if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then(setBacklinks, (e: Error) => setError(e.message))
+    if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then((all) => setBacklinks(all.filter((b) => b.total > 0 || b.table !== table.name)), (e: Error) => setError(e.message))
   }, [api, table.name, row?.id, version])
 
   const form = useRef<HTMLFormElement>(null)
@@ -147,13 +147,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const source = adding && tables.find((t) => t.name === adding.table)
   if (row?.id && source) {
     return (
-      <RecordPanel key={`${adding.table}/${adding.field}`} manager={manager} table={source} row={null} preset={{ [adding.field]: row.id }} presetLabels={{ [adding.field]: rowTitle(table.labelField, row) }}
+      <RecordPanel key={`${adding.table}/${adding.field}`} manager={manager} table={source} row={null} preset={{ [adding.field]: row.id }} presetLabels={{ [adding.field]: rowTitle(table, row) }}
         link={link} onDelete={() => {}} onRevert={() => {}} onClose={() => setAdding(null)}
         onSave={async (values) => {
           const created = await api.insert(source.name, values)
           recordFor(db, source.name, { remove: [created.id!] })
           setVersion(version + 1)
-          onRelated?.(`已新增「${rowTitle(source.labelField, created)}」到「${source.name}」`)
+          onRelated?.(`已新增「${rowTitle(source, created)}」到「${source.name}」`)
         }} />
     )
   }
@@ -161,7 +161,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   return (
     <aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
       <header>
-        <h2 className="ellipsis">{row ? rowTitle(table.labelField, row) : `新增到「${table.name}」`}</h2>
+        <h2 className="ellipsis">{row ? rowTitle(table, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
       </header>
       {reply !== undefined && <p className="notice" role="note">{reply}</p>}
@@ -174,7 +174,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {related > 3 // 連到它的表很多時只留一個入口，免得把這一筆的內容擠到下面。
             ? <button className="link" onClick={() => scrollTo(backlinks.findIndex((b) => b.total > 0))}>↓ 相關的紀錄（{backlinks.reduce((n, b) => n + b.total, 0).toLocaleString()}）</button>
-            : backlinks.map((b, i) => (b.total > 0 || backlinks.length <= 3) && <button className="link" key={`${b.table}/${b.field}`} onClick={() => scrollTo(i)}>↓ {b.table}（{b.total}）</button>)}
+            : backlinks.map((b, i) => (b.total > 0 || backlinks.length <= 3) && <button className="link" key={`${b.table}/${b.field}`} onClick={() => scrollTo(i)}>↓ {b.table === table.name ? '同一張表裡連到它的' : b.table}（{b.total}）</button>)}
         </p>
       )}
       {kept && typed.length > 0 && (
@@ -198,13 +198,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             <div className="record-field" key={f.name}>
               <label htmlFor={id}>
                 <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>{f.name}
-                {(f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
+                {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
               </label>
               {f.readonly || !canEdit
                 ? <output id={id}>{row && (href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
-                : <ValueInput id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
+                : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
                       // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
@@ -213,7 +213,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                       setDraft((now) => ({ ...now, [f.name]: out ? `-${v}` : v }))
                       if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
-              {numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
+              {(f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name) && !f.readonly && canEdit && <Peek key={String(f.name in draft ? draft[f.name] : row?.values[f.name])} url={linkOf(f, f.name in draft ? draft[f.name] : row?.values[f.name])} />}
+              {code && numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
               {canEdit && isInOut(table, f, tables) && (() => {
                 const now = String(f.name in draft ? draft[f.name] ?? '' : row?.values[f.name] ?? '').trim(), out = now.startsWith('-')
                 return (
@@ -234,13 +235,16 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         })}
         {backlinks.map((b, i) => (
           <div className="record-field" id={`related-${i}`} key={`${b.table}/${b.field}`}>
-            <h3>相關的「{b.table}」{backlinks.some((x) => x !== b && x.table === b.table) && `，依「${b.field}」`}（{b.total}）
+            <h3>{b.table === table.name ? `「${b.field}」選了它的` : `相關的「${b.table}」`}{b.table !== table.name && backlinks.some((x) => x !== b && x.table === b.table) && `，依「${b.field}」`}（{b.total}）
               {tables.some((t) => t.name === b.table && t.can.insert && t.fields.some((f) => f.name === b.field && !f.readonly)) && (
-                <button type="button" className="link" title={`替「${rowTitle(table.labelField, row!)}」新增一筆「${b.table}」`} onClick={() => setAdding(b)}>＋ 新增一筆</button>
+                <button type="button" className="link" title={`替「${rowTitle(table, row!)}」新增一筆「${b.table}」`} onClick={() => setAdding(b)}>＋ 新增一筆</button>
               )}</h3>
             {b.total === 0 ? <p className="hint">還沒有資料。</p> : (
-              <ul className="backlinks">
-                {b.rows.map((r) => <li key={r.id}><a href={linkTo(db, b.table, r.id)} {...jump}>{r.label || `#${r.id}`}</a></li>)}
+              <ul className={b.sums ? 'backlinks sums' : 'backlinks'}>
+                {b.rows.map((r) => {
+                  const cell = (name: string | undefined) => { const f = tables.find((t) => t.name === b.table)?.fields.find((x) => x.name === name); return f ? display(f, { id: r.id, values: r.values ?? {}, labels: {} }) : '' }
+                  return <li key={r.id}>{b.sums?.day && <span className="hint">{cell(b.sums.day)}</span>}<a href={linkTo(db, b.table, r.id)} {...jump}>{b.about?.map(cell).filter(Boolean).join('、') || r.label || `#${r.id}`}</a>{b.sums && <span className="num">{cell(b.sums.amount) || '—'}</span>}</li>
+                })}
                 {b.total > b.rows.length && <li className="hint">還有 {(b.total - b.rows.length).toLocaleString()} 筆{!dirty && onShow && table.labelField && row!.values[table.labelField] && (
                   <button type="button" className="link" onClick={() => onShow(b.table, { match: 'all', filters: [{ field: b.field, op: 'is', value: String(row!.values[table.labelField!]) }] })}>看全部</button>)}</li>}
               </ul>
@@ -281,5 +285,12 @@ function Stock({ table, field, tables, id, change, round }: { table: Table; fiel
   if (!stock || !item || found?.item !== item) return null
   const now = Number(found.row.values[stock.left.name] ?? 0), unit = stock.unit ? ` ${display(stock.unit, found.row)}` : ''
   const text = (n: number) => `${Number(n.toFixed(6)).toLocaleString()}${unit}`
-  return <span className="hint" role="status">{rowTitle(stock.table.labelField, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
+  return <span className="hint" role="status">{rowTitle(stock.table, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
+}
+
+/** 照片欄貼上網址就先看到圖，不必存了才知道對不對。 */
+function Peek({ url }: { url: string | null }) {
+  const [failed, setFailed] = useState(false)
+  if (!url || !/^https?:/.test(url)) return <p className="hint">貼上圖片的網址，例如 https://…/a.jpg</p>
+  return failed ? <p className="hint">這個網址打不開圖片，請再看一下。</p> : <img className="peek" src={url} alt="照片" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
 }

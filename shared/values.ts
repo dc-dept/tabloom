@@ -41,6 +41,8 @@ function readDay(text: string, { dayFirst, sure }: DateOptions): string | null {
   m = NUMERIC.exec(s)
   if (m) {
     const digits = m[1]!.length
+    // 1-4/4 是第 1 到 4 之 4，不是日期。
+    if (digits < 4 && !/[年月]/.test(s) && new Set(s.match(/[-/.]/g)).size > 1) return null
     // 1.2.3 可能是版本，24/5/1 可能是別的順序；欄位確定是日期才算。
     if (digits < 3 && !roc && !sure && !s.includes('年')) return null
     if (digits === 3 && !roc && Number(m[1]) > 200) return null
@@ -51,6 +53,11 @@ function readDay(text: string, { dayFirst, sure }: DateOptions): string | null {
   if (!sure) return null
   // 沒有套用日期格式時，Excel 只留下從 1900 年起算的天數。
   if (/^[2-7]\d{4}$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Number(s) * 86400000).toISOString().slice(0, 10)
+  if (/^[2-7]\d{4}\.\d+$/.test(s)) {
+    // 小數是一天裡的時間：0.5 是中午。
+    const at = new Date(Date.UTC(1899, 11, 30) + Math.round(Number(s) * 1440) * 60000).toISOString()
+    return `${at.slice(0, 10)} ${at.slice(11, 16)}`
+  }
   if ((m = /^((?:19|20)\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]), Number(m[2]), Number(m[3]))
   if ((m = /^(0\d\d|[1-9]\d|1\d\d)(\d\d)(\d\d)$/.exec(s))) return ymd(Number(m[1]) + 1911, Number(m[2]), Number(m[3]))
   return null
@@ -71,6 +78,8 @@ export function readDate(value: string, options: DateOptions = {}): string | nul
   const [minute, second] = [Number(m[4] ?? 0), Number(m[5] ?? 0)]
   const half = (m[2] ?? m[6] ?? '').toLowerCase()
   if (hour > 23 || minute > 59 || second > 59) return null
+  // 晚上 12 點是當天開始還是結束，看不出來。
+  if (half === '晚上' && hour === 12) return null
   if (/下午|晚上|中午|^p/.test(half) && hour < 12 && !(half === '中午' && hour === 11)) hour += 12
   else if (/上午|早上|凌晨|^a/.test(half) && hour === 12) hour = 0
   return `${date} ${two(hour)}:${two(minute)}${second ? `:${two(second)}` : ''}`
@@ -91,10 +100,10 @@ export const yearLast = (v: string) => YEAR_LAST.test(plain(v).split(' ')[0]!)
 // ---- 數字 ----
 
 /** 只收數量的單位；3 樓、5 號這類是名稱，不是數字。 */
-const UNIT = /^(台|頂|下|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人次|人份|人|位|名|次|筆|天|日|小時|分鐘|分|秒|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|碼|斤|台斤|兩|尺|吋|大卡|毫克|堂|節|間|戶|棟|座|株|趟|場|杯|碗|桌|串|卷|捲|包裝|kcal|cc|mg\/dl|g\/dl|mmhg|bpm|ppm|rpm|hz|kwh|gb|mb|pcs?|hrs?|萬元|萬|千元|億元|億)$/i
+const UNIT = /^(台|頂|下|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人次|人份|人|票|噸|公噸|盤|位|名|次|筆|天|日|小時|分鐘|分|秒|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|碼|斤|台斤|兩|尺|吋|大卡|毫克|公頃|平方公尺|立方公尺|堂|節|間|戶|棟|座|株|趟|場|杯|碗|桌|串|卷|捲|包裝|kcal|cc|mg\/dl|g\/dl|mmhg|bpm|ppm|rpm|hz|kwh|gb|mb|pcs?|hrs?|百萬元?|千萬元?|萬元|萬|百元?|千元?|億元|億)$/i
 /** 沒看過的單位（48件/箱、2.1kg/cm²）；3 樓、5 號、2 年級這類是名稱。整欄都用同一個單位時才採用。 */
-const ANY_UNIT = /^(?![^/／]*(樓|車|號|級|班|鄰|里|巷|弄|段|期|月|日|年|點|時|區|室|排|代|版|折|星|等|街|路|村|廠|館|店|科|課|線|字)$)(?:[\u4e00-\u9fff]|[a-z]{2,5}|[^\d\s()（）:：,，/／]{1,4}[/／][^\d\s()（）:：,，]{1,6})$/i
-export const TIMES: Record<string, number> = { 萬: 4, 萬元: 4, 千元: 3, 億: 8, 億元: 8 }
+const ANY_UNIT = /^(?![^/／]*(樓|車|號|級|班|鄰|里|巷|弄|段|期|月|日|年|點|時|區|室|排|代|版|折|星|等|街|路|村|廠|館|店|科|課|線|字|成|多|餘|半|幾)$|dozen|doz$|dz$)(?:[\u4e00-\u9fff]|[a-z]{2,5}|[^\d\s()（）:：,，/／]{1,4}[/／][^\d\s()（）:：,，]{1,6})$/i
+export const TIMES: Record<string, number> = { 萬: 4, 萬元: 4, 千元: 3, 千: 3, 百: 2, 百元: 2, 百萬: 6, 百萬元: 6, 千萬: 7, 千萬元: 7, 億: 8, 億元: 8 }
 export interface Amount { value: string; /** 寫在數字旁邊、不會留下的字。 */ unit: string; /** 外幣不能和台幣加在一起。 */ money: string }
 
 /** 移動小數點，不經過浮點數。 */
@@ -111,6 +120,7 @@ export const wholePercent = (field: { look?: { style?: string } }, text: string)
   (['percent', 'bar'].includes(field.look?.style ?? '') ? /^(-?\d+(?:\.\d+)?)%$/.exec(plain(text).replace(/[\s,]/g, ''))?.[1] : undefined)
 
 export function readNumber(value: string, anyUnit = false): Amount | null {
+  value = value.replace('㎡', '平方公尺').replace('㎥', '立方公尺')
   // cm² 轉成半形會變成 cm2，和數字混在一起。
   let s = plain(value.replace(/(?<=[a-z\u4e00-\u9fff])²/gi, '平方').replace(/(?<=[a-z\u4e00-\u9fff])³/gi, '立方')).replace(/[−–]/g, '-').replace(/\s+/g, ' ')
   // 1億7,255萬
@@ -126,13 +136,15 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
   if (!m) return null
   const [, before, money = '', after, whole, part = '', tail, unit = ''] = m
   // 元/月、次/分：每一段都是單位；$9,500/月 省略了元。
-  if (unit && !(money && /^\/(月|年|日|天|週|時|小時|人|次|件|個|坪|台|kg|h)$/i.test(unit)) && unit !== '%' && unit !== '年' && !UNIT.test(unit.replace(/\/(月|年|日|天|週|時|小時|分|人|次|件|個|公斤|坪|台|kg|h)$/i, '')) && !(anyUnit && /^(?![a-z]$)/i.test(unit) && ANY_UNIT.test(unit))) return null
+  if (unit && !/^\/hr$/i.test(unit) && !(money && /^\/(月|年|日|天|週|時|小時|人|次|件|個|坪|台|kg|h)$/i.test(unit)) && unit !== '%' && unit !== '年' && !UNIT.test(unit.replace(/\/(月|年|日|天|週|時|小時|分|人|次|件|個|公斤|坪|台|kg|h)$/i, '')) && !(anyUnit && /^(?![a-z]$)/i.test(unit) && ANY_UNIT.test(unit))) return null
   // 耐用 5 年是數量，113 年是年份。
   if (unit === '年' && Number(whole) >= 100) return null
   if (/^0\d/.test(whole!)) return null
   // +20 是增加 20；很長的是電話。
   if (before === '+' && whole!.length > 7) return null
   if (/[-△▲]/.test(before! + after!) || tail === '-') minus = !minus
+  // 6204-ZZ 是型號，1688- 才是負數。
+  if (tail && unit) return null
   let digits = whole!.replaceAll(',', '') + part
   if (digits.replace('.', '').length > 30) return null
   const by = unit === '%' ? -2 : TIMES[unit] ?? 0
@@ -142,7 +154,7 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
 
 // ---- 勾選 ----
 
-const PAIRS = [['true', 'false'], ['yes', 'no'], ['y', 'n'], ['是', '否'], ['✓✔√☑vˇ★', '✗✘✕×╳xㄨ☐'], ['○◯〇●o', '×╳✗✕xㄨ'], ['■☑☒', '□☐']] as const
+const PAIRS = [['true', 'false'], ['yes', 'no'], ['y', 'n'], ['是', '否'], ['✓✔√☑✅vˇ★', '✗✘✕×╳xㄨ☐❌✖'], ['○◯〇●o', '×╳✗✕xㄨ'], ['■☑☒', '□☐']] as const
 const has = (set: string, v: string) => (set.length > 1 && /[^a-z]/.test(set) && set.length !== 1 ? [...set].includes(v) : set === v)
 const mark = (v: string) => plain(v).toLowerCase()
 

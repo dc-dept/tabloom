@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { dateText, matches, numberText } from '../shared/look.ts'
-import { OPS, opNeedsValue, PERIODS, periodRange, type ChartData, type Database, type DatabaseContents, type Field, type Filter, type RowPage } from '../shared/types.ts'
+import { OPS, opNeedsValue, ANNUALS, PERIODS, periodRange, type ChartData, type Database, type DatabaseContents, type Field, type Filter, type RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 
@@ -68,9 +68,9 @@ test('上色的條件和伺服器的篩選結果相同', async () => {
   let checked = 0
   for (const f of fields.filter((x) => !x.primaryKey)) {
     for (const op of OPS[f.kind]) {
-      for (const value of op === 'during' || op === 'notDuring' ? PERIODS : opNeedsValue(op) ? tries[f.kind]! : [undefined]) {
+      for (const value of op === 'during' || op === 'notDuring' ? [...PERIODS, ...ANNUALS] : opNeedsValue(op) ? tries[f.kind]! : [undefined]) {
         if (op === 'within' ? !/^\d$/.test(value!) : ['date', 'datetime'].includes(f.kind) && value === '7') continue
-        if ((op === 'during' || op === 'notDuring') !== PERIODS.includes(value!)) continue
+        if ((op === 'during' || op === 'notDuring') !== [...PERIODS, ...ANNUALS].includes(value!)) continue
         const filter: Filter = { field: f.name, op, ...(value !== undefined && { value }) }
         const wanted = (await query([filter])).rows.map((r) => r.id)
         expect([filter, rows.filter((r) => matches(f, r, filter, { today: clock.today, email: 'owner@example.com' })).map((r) => r.id)]).toEqual([filter, wanted])
@@ -120,6 +120,9 @@ test('不能用來分類或計算的欄位會說明原因', async () => {
   expect(await bad('狀態', { total: { op: 'sum', field: '品名' } })).toBe('「品名」不是數字，不能加總。')
 })
 
+/** 不該收下的，回傳狀態碼。 */
+const refused = async (method: 'POST' | 'PUT', path: string, payload: object) => (await app.inject({ method, url: encodeURI(`${base}${path}`), headers: { host: 'localhost:3000', cookie }, payload })).statusCode
+
 test('顯示方式、上色與圖表在改名、改選項與刪除欄位後保持一致', async () => {
   await ok('PUT', '/tables/訂單/fields/狀態/look', { colors: { 新: 7 } })
   await ok('PUT', '/tables/訂單/fields/金額/look', { style: 'plain', prefix: 'NT$', decimals: 0 })
@@ -140,10 +143,38 @@ test('顯示方式、上色與圖表在改名、改選項與刪除欄位後保�
   expect(t.marks).toEqual([{ field: '進度', op: 'is', value: '新增', color: 7, row: true }, { field: '總價', op: 'lt', value: '0', color: 1, row: false }])
   expect(t.views.find((v) => v.id === view.id)!.config).toMatchObject({ by: '進度', chart: { shape: 'bar', total: { op: 'sum', field: '總價' }, split: '客戶' } })
 
+  // 好幾個條件的顏色：改名與改選項跟著改；少了一個條件會標錯，所以整個拿掉。
+  const both = { field: '交期', op: 'past', and: [{ field: '進度', op: 'isNot', value: '完' }, { field: '總價', op: 'gt', value: '0' }], color: 7, row: true }
+  await ok('PUT', '/tables/訂單/marks', { marks: [...t.marks, both, { ...both, and: [both.and[0]!], color: 1 }] })
+  expect(await refused('PUT', '/tables/訂單/marks', { marks: [{ ...both, and: [{ field: '進度', op: 'gt', value: '1' }] }] })).toBe(400)
+  expect(await refused('PUT', '/tables/訂單/marks', { marks: [{ ...both, and: [{ field: '進度', op: 'is' }] }] })).toBe(400)
+  await ok('PATCH', '/tables/訂單/fields/進度', { options: [{ name: '新增', was: '新增' }, { name: '做', was: '做' }, { name: '完成', was: '完' }] })
+  t = await table('訂單')
+  expect(t.marks.slice(2).map((m) => m.and)).toEqual([[{ field: '進度', op: 'isNot', value: '完成' }, both.and[1]], [{ field: '進度', op: 'isNot', value: '完成' }]])
+
   await ok('DELETE', '/tables/訂單/fields/總價')
   t = await table('訂單')
-  expect(t.marks.map((m) => m.field)).toEqual(['進度'])
+  expect(t.marks.map((m) => [m.field, m.and?.length ?? 0])).toEqual([['進度', 0], ['交期', 1]])
   expect(t.views[0]!.config.chart).toEqual({ shape: 'bar', split: '客戶' })
+})
+
+test('圖上並排比的欄位跟著改名，刪掉或不再是數字就拿掉', async () => {
+  await ok('POST', '/tables', { name: '部門費用', fields: [{ name: '月份', kind: 'date' }, { name: '預算', kind: 'number' }, { name: '實際', kind: 'number' }, { name: '預估', kind: 'number' }] })
+  const view = await ok('POST', '/tables/部門費用/views', { kind: 'chart', name: '比', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '月份', chart: { shape: 'column', total: { op: 'sum', field: '預算' }, also: ['實際', '預估'] } } })
+  const also = async () => (await table('部門費用')).views.find((v) => v.id === view.id)!.config.chart!.also
+  await ok('PATCH', '/tables/部門費用/fields/實際', { name: '實際支出' })
+  expect(await also()).toEqual(['實際支出', '預估'])
+  await ok('PATCH', '/tables/部門費用/fields/預估', { kind: 'text' })
+  expect(await also()).toEqual(['實際支出'])
+  await ok('DELETE', '/tables/部門費用/fields/實際支出')
+  expect(await also()).toEqual([])
+  await ok('DELETE', '/tables/部門費用')
+})
+
+test('報告不收不認得的期間，不然之後打不開', async () => {
+  const config = { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '客戶', during: { field: '建立時間', value: 'month' } }] }
+  const res = await app.inject({ method: 'POST', url: base + encodeURI('/tables/客戶/views'), headers: { host: 'localhost:3000', cookie }, payload: { kind: 'overview', name: '月報二', config } })
+  expect([res.statusCode, res.json().error]).toEqual([400, expect.stringContaining('during')])
 })
 
 test('報告裡的內容跟著表格與欄位改名，看不到的表格維持原樣', async () => {
@@ -183,6 +214,9 @@ test('數字與日期的寫法', () => {
 
 test('這個月、上個星期這類時間範圍', () => {
   const range = (period: string, today: string, shift = 0) => { const r = periodRange(period, today, shift); return r && `${r.from} ${r.to}` }
+  expect(range('2026 年上半年', '2026-12-28')).toBe('2026-01-01 2026-07-01')
+  expect(range('2026 年下半年', '2026-12-28')).toBe('2026-07-01 2027-01-01')
+  expect(range('2026 年上半年', '2026-12-28', -1)).toBe('2025-07-01 2026-01-01')
   expect(range('這個月', '2026-12-28')).toBe('2026-12-01 2027-01-01')
   expect(range('上個月', '2027-01-31')).toBe('2026-12-01 2027-01-01')
   expect(range('這個月', '2026-03-31', -1)).toBe('2026-02-01 2026-03-01')
@@ -210,7 +244,6 @@ test('條件和同一筆的另一欄比：篩選與上色相同，欄位改名�
       .toEqual({ filter, ids: (await query([filter])).rows.map((r) => r.id) })
   }
   expect((await query([{ field: '剩', op: 'lt', than: { field: '安全' } }])).total).toBe(1)
-  const refused = async (method: 'POST' | 'PUT', path: string, payload: object) => (await app.inject({ method, url: encodeURI(`${base}${path}`), headers: { host: 'localhost:3000', cookie }, payload })).statusCode
   for (const f of [{ field: '剩', op: 'lt', than: { field: '到期' } }, { field: '剩', op: 'lt', than: { field: '剩' } }, { field: '剩', op: 'empty', than: { field: '安全' } }, { field: '品項', op: 'contains', than: { field: '剩' } }, { field: '剩', op: 'lt', than: { field: '沒有' } }]) {
     expect([f, await refused('POST', '/tables/耗材/query', { match: 'all', filters: [f], sorts: [], search: '', limit: 1, offset: 0, clock })]).toEqual([f, f.than.field === '沒有' ? 404 : 400])
     expect(await refused('PUT', '/tables/耗材/marks', { marks: [{ ...f, color: 1, row: true }] })).toBe(400)

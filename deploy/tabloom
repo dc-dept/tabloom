@@ -44,11 +44,23 @@ unpack() {
     gosu postgres pg_verifybackup --quiet /restore; rm /restore/backup_manifest'
 }
 
+# 留給 tabloom 讀，備份失敗、憑證快到期時管理員在畫面上就看得到。
+note() {
+  local last cert=null
+  last=$(find "$backups" -name 'tabloom-*.tar' -printf '%Ts\n' 2>/dev/null | sort -n | tail -1) || true
+  [ "$TLS" = internal ] || cert=$(date -d "$(openssl x509 -in certs/cert.pem -noout -enddate | cut -d= -f2)" +%s) || cert=null
+  mkdir -p state; chmod 755 state
+  echo "{\"failed\":$1,\"last\":${last:-null},\"cert\":$cert}" > state/host.new
+  chmod 644 state/host.new; mv state/host.new state/host.json
+}
+
 work=
 undo=
+backing_up=
 finish() {
   local code=$?
   trap - EXIT
+  [ -z "$backing_up" ] || note true || true
   [ "$code" = 0 ] || [ -z "$undo" ] || "$undo" || true
   [ -z "$work" ] || rm -rf "$work"
   exit "$code"
@@ -58,8 +70,13 @@ trap 'exit 130' INT TERM
 
 # 備份整個資料庫伺服器的檔案，而不是匯出 SQL：修改紀錄與救回資料要靠 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。
 backup() {
+  backing_up=yes
   [ -n "$(running db)" ] || fail '資料庫沒有在執行，無法備份。'
   mkdir -p "$backups"
+  # 備份、解開檢查與打包時要兩倍多的空間。和資料庫在同一個磁碟，塞滿了大家就不能改資料，所以不夠就不做。
+  local need free
+  need=$(($(du -sm db | cut -f1) * 5 / 2 + 1024)); free=$(df -m --output=avail "$dir" | tail -1)
+  [ "$free" -ge "$need" ] || fail "磁碟剩下 $((free / 1024)) GB，備份需要 $((need / 1024 + 1)) GB，所以沒有備份。請加大磁碟，或刪除 $dir/before-restore-… 與 $backups 裡不需要的檔案。"
   work=$(mktemp -d -p "$dir" tmp.XXXXXX)
   in_db pg_basebackup -D - -Ft -X fetch -c fast | gzip > "$work/db.tar.gz"
   cp .env "$work/env"
@@ -71,7 +88,7 @@ backup() {
   rm -rf "$work"; work=
   find "$backups" -name 'tabloom-*.tar' -mtime +30 -delete
   echo "已備份並檢查：$backups/$file"
-  [ -n "$BACKUP_COPY" ] || return 0
+  [ -n "$BACKUP_COPY" ] || { backing_up=; note false; return 0; }
   [ "$(stat -c %d "$BACKUP_COPY" 2>/dev/null)" != "$(stat -c %d "$dir")" ] && [ -d "$BACKUP_COPY" ] \
     || fail "「$BACKUP_COPY」沒有掛載其他機器或磁碟，備份只存在這台 VM。"
   cp "$backups/$file" "$BACKUP_COPY/$file.part"
@@ -79,6 +96,7 @@ backup() {
   mv "$BACKUP_COPY/$file.part" "$BACKUP_COPY/$file"
   find "$BACKUP_COPY" -maxdepth 1 -name 'tabloom-*.tar' -mtime +30 -delete
   echo "已複製到：$BACKUP_COPY/$file"
+  backing_up=; note false
 }
 
 undo_restore() {
@@ -116,8 +134,12 @@ restore() {
     [ -n "$value" ] || fail "備份檔裡沒有 $key。"
     set_env "$key" "$value"
   done
+  # 備份當時的登入一律失效，否則之後登出、停用或重設密碼的人，用舊的登入又能進來。
+  docker compose up -d --wait --wait-timeout 180 db
+  sql -d tabloom -c 'delete from tabloom.sessions' >/dev/null
   docker compose up -d --wait --wait-timeout 180
   undo=
+  echo '大家要重新登入。備份之後停用的帳號、收回的權限，以及刪除或換掉的金鑰與密碼都會恢復，請再檢查一次。'
   echo "已還原。還原前的內容保留在 $kept，確認沒問題後可以刪除。"
 }
 
@@ -187,6 +209,7 @@ cert() {
   mv "$work/cert.pem" "$work/key.pem" certs/
   set_env TLS '/certs/cert.pem /certs/key.pem'
   docker compose up -d --no-deps --force-recreate --wait caddy
+  note "$(grep -q '"failed":true' state/host.json 2>/dev/null && echo true || echo false)"
   echo "已換上新的憑證，有效到 $(date -d "$(openssl x509 -in certs/cert.pem -noout -enddate | cut -d= -f2)" +%F)。"
 }
 
@@ -245,41 +268,8 @@ move() {
   docker compose stop tabloom
   undo=undo_move
   work=$(mktemp -d -p "$dir" tmp.XXXXXX)
-  local here="database_id in (select id from tabloom.databases where host = 'db' and database = 'data')"
-  # 帳號連同密碼的驗證碼一起搬，同事與其他程式不必更換密碼。
-  sql -d tabloom > "$work/roles.sql" <<SQL
-select format('create role %I login password %L;', rolname, rolpassword) from pg_authid
- where rolname in (select username from tabloom.members where access is not null and $here union select username from tabloom.accounts where $here union select username from tabloom.keys where $here);
-select format('alter role %I set search_path to %s;', r.rolname, substr(c, 13)) from pg_db_role_setting s join pg_roles r on r.oid = s.setrole, unnest(s.setconfig) c
- where c like 'search\_path=%' and r.rolname in (select username from tabloom.accounts where $here);
-SQL
-  in_db pg_dump --no-owner data > "$work/data.sql"
-  # 較舊的 PostgreSQL 不認得這項設定；只處理檔頭，不會動到資料。
-  sed -i '1,40{/^SET transaction_timeout/d}' "$work/data.sql"
-  # 全部成功才會留下來。
-  cat "$work/roles.sql" "$work/data.sql" | remote --single-transaction -o /dev/null
-
-  # 修改紀錄用 PostgreSQL 內部的編號認表格與欄位。表格的編號換成新的；刪過欄位的表格，欄位編號也會變，舊紀錄對不起來，改成 0 不再顯示。
-  local tables="select format('%I.%I', relnamespace::regnamespace, relname), oid,
-      not exists (select from pg_attribute where attrelid = c.oid and attnum > 0 and attisdropped) from pg_class c
-    where relkind in ('r', 'p') and relnamespace::regnamespace::text !~ '^(pg_|information_schema)' order by 1"
-  { echo "begin; create temp table was (name text, oid bigint, kept boolean); create temp table now (name text, oid bigint, kept boolean);"
-    echo 'copy was from stdin csv;'; sql -d data --csv -c "$tables"; echo '\.'
-    echo 'copy now from stdin csv;'; remote --csv -c "$tables"; echo '\.'
-    cat <<SQL
-update tabloom.history h set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = h.table_oid and w.kept), 0) where $here;
-delete from tabloom.settled s where $here and not exists (select from was w join now n using (name) where w.oid = s.table_oid);
-update tabloom.settled s set table_oid = (select n.oid from was w join now n using (name) where w.oid = s.table_oid) where $here;
-delete from tabloom.pins p where $here and not exists (select from was w join now n using (name) where w.oid = p.table_oid);
-update tabloom.pins p set table_oid = (select n.oid from was w join now n using (name) where w.oid = p.table_oid) where $here;
-update tabloom.managers m set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = m.table_oid), 0) where $here;
-update tabloom.trash set table_oid = 0 where $here;
-update tabloom.key_changes c set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = c.table_oid), 0) where $here;
-update tabloom.member_keys k set tables = array(select n.oid from was w join now n using (name) where w.oid = any(k.tables)) where $here;
-update tabloom.databases set host = :'host', port = :'port', database = :'name', ssl = :'ssl' where host = 'db' and database = 'data';
-commit;
-SQL
-  } > "$work/settings.sql"
+  . "$dir/move.sh"
+  copy_data
   sql -d tabloom -v host="$PGHOST" -v port="$PGPORT" -v name="$PGDATABASE" -v ssl="$ssl" < "$work/settings.sql"
   undo=
   [[ ,$DATABASE_HOSTS, == *,$PGHOST,* ]] || set_env DATABASE_HOSTS "$DATABASE_HOSTS,$PGHOST"

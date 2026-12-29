@@ -132,7 +132,7 @@ function Section({ db, tables, table, total, rows, search, terms, onShow }: {
 
 const titleOf = (table: Table, row: Row) => {
   const f = table.fields.find((x) => x.name === table.labelField)
-  return (f && display(f, row)) || rowTitle(table.labelField, row)
+  return (f && display(f, row)) || rowTitle(table, row)
 }
 
 function Item({ db, tables, table, row, rows, terms }: { db: string; tables: Table[]; table: Table; row: Row; rows: Row[]; terms: string[] }) {

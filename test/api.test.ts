@@ -1,6 +1,7 @@
+import { existsSync, readdirSync } from 'node:fs'
 import http from 'node:http'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage, Table } from '../shared/types.ts'
+import { adviceKey, type Advice, type Change, type ChangeResult, type Database, type DatabaseContents, type Row, type RowPage, type Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -97,6 +98,41 @@ test('太長的名稱會被拒絕，不會被截斷', async () => {
   expect((await send('POST', url('tables'), { name: '  ' })).status).toBe(400)
 })
 
+test('每一頁說的總筆數都一樣，包含剛好滿一頁與超過最後一頁', async () => {
+  await table('t')
+  for (const n of ['一', '二', '三', '四']) await add('t', { 名稱: n })
+  for (const limit of [1, 2, 3, 4, 5]) for (const offset of [0, 2, 3, 4, 9]) {
+    const page = await query('t', { limit, offset })
+    expect([limit, offset, page.total, page.items, page.rows.length]).toEqual([limit, offset, 4, 4, Math.max(0, Math.min(limit, 4 - offset))])
+  }
+  expect(await query('t', { search: '五' })).toMatchObject({ total: 0, items: 0, rows: [] })
+})
+
+test('改過的表格，記號才會變；連到的那張表改了也算', { timeout: 40_000 }, async () => {
+  await table('部門'); await table('員工', { name: '單位', kind: 'link', linkTable: '部門' }); await table('別的')
+  const marks = async (...names: string[]) => ok('GET', `${url('fresh')}?${names.map((n) => `table=${encodeURIComponent(n)}`).join('&')}`)
+  const { id } = await add('部門', { 名稱: '研發' })
+  const before = await marks('員工'), other = await marks('別的')
+  expect(await marks('員工')).toEqual(before)
+  for (const 名稱 of ['研發部', '研發處']) await ok('POST', url('tables', '部門', 'changes'), { update: [{ id, values: { 名稱 } }] })
+  const after = await marks('員工')
+  expect([after.data === before.data, after.shape === before.shape]).toEqual([false, true])
+  expect(await marks('別的')).toEqual(other)
+  // 改一次只變一次，不然每個人的畫面都會多更新一次。PostgreSQL 自己最多晚十秒才數，所以要看這麼久。
+  for (let i = 0; i < 22; i++) { await new Promise((r) => setTimeout(r, 500)); expect(await marks('員工')).toEqual(after) }
+  // 其他程式直接改的，由 PostgreSQL 自己數。
+  await pool.query(`insert into ${SCHEMA}."別的" ("名稱") values ('外面來的')`)
+  await expect.poll(async () => (await marks('別的')).data, { timeout: 20_000, interval: 500 }).not.toBe(other.data)
+  await ok('POST', url('tables', '員工', 'fields'), { name: '分機', kind: 'text' })
+  await expect.poll(async () => (await marks('員工')).shape, { timeout: 10_000, interval: 500 }).not.toBe(before.shape)
+})
+
+test('網址裡有特別意思的名稱不能用，不然之後打不開', async () => {
+  for (const name of ['.', ' .. ']) expect((await send('POST', url('tables'), { name })).body.error).toBe(`表格名稱不能是「${name.trim()}」。`)
+  await ok('POST', url('tables'), { name: '...' })
+  await ok('POST', url('tables', '...', 'query'), all)
+})
+
 test('篩選、排序、搜尋與分頁', async () => {
   await table('t', { name: '分數', kind: 'number' }, { name: '級別', kind: 'select', options: ['高', '低'] }, { name: '日', kind: 'date' })
   await add('t', { 名稱: '50%折', 分數: 9, 級別: '低', 日: '2026-01-02' })
@@ -151,11 +187,34 @@ test('轉換類型：先告知會遺失的資料，同意後才轉換', async ()
   await table('t', { name: '數量', kind: 'text' })
   for (const v of ['3', ' 4 ', '五', '', null]) await add('t', { 數量: v })
   const field = url('tables', 't', 'fields', '數量')
-  expect(await ok('GET', field + '/conversion?to=number')).toEqual({ total: 3, failing: 1, samples: ['五'] })
+  expect(await ok('GET', field + '/conversion?to=number')).toMatchObject({ total: 3, failing: 1, samples: ['五'], read: [] })
   expect((await send('PATCH', field, { kind: 'number' })).status).toBe(409)
   expect((await meta('t')).fields.find((f) => f.name === '數量')!.kind).toBe('text')
   await ok('PATCH', field, { kind: 'number', acceptLoss: 1 })
   expect((await query('t')).rows.map((r) => r.values['數量'])).toEqual(['3', '4', null, null, null])
+})
+
+test('轉換類型：和匯入用同一套規則讀，看不懂的原文留在新的一欄', async () => {
+  const convert = async (to: string, values: string[], more: object = {}) => {
+    await table(`轉${to}${values.length}`, { name: '值', kind: 'text' })
+    for (const v of values) await add(`轉${to}${values.length}`, { 值: v })
+    const field = url('tables', `轉${to}${values.length}`, 'fields', '值')
+    const preview = await ok('GET', `${field}/conversion?to=${to}`)
+    await ok('PATCH', field, { kind: to, acceptLoss: 0, keepOriginal: true, timeZone: 'Asia/Taipei', ...more })
+    return { preview, rows: (await query(`轉${to}${values.length}`)).rows.map((r) => [r.values['值'], r.values['值（原文）']]) }
+  }
+  const dates = await convert('date', ['114/3/1', '民國114年3月5日', '2025-02-30', '2025-04-06', '無', '月底'])
+  expect(dates.preview).toMatchObject({ total: 6, failing: 2, read: [{ from: '114/3/1', to: '2025-03-01' }, { from: '民國114年3月5日', to: '2025-03-05' }] })
+  expect(dates.rows).toEqual([['2025-03-01', null], ['2025-03-05', null], [null, '2025-02-30'], ['2025-04-06', null], [null, null], [null, '月底']])
+  const numbers = await convert('number', ['NT$1,200', '1.5萬', '(300)', '3箱', '5', '待報價', "O'Neil?"])
+  expect(numbers.preview).toMatchObject({ total: 7, failing: 2, trimmed: 1, units: ['箱'] })
+  expect(numbers.rows).toEqual([['1200', null], ['15000', null], ['-300', null], ['3', '3箱'], ['5', null], [null, '待報價'], [null, "O'Neil?"]])
+  expect((await convert('checkbox', ['是', 'V', '否'])).rows).toEqual([[true, undefined], [true, undefined], [false, undefined]])
+  // 時間是使用者那裡的時間。
+  expect(new Date((await convert('datetime', ['114/3/1 下午3:00'])).rows[0]![0] as string).toISOString()).toBe('2025-03-01T07:00:00.000Z')
+  // 沒寫年份的，看星期幾是哪一年。
+  const short = (await convert('date', ['9/5(六)', '9/6(日)'])).rows.map((r) => String(r[0]))
+  expect(short.every((d) => /^20\d\d-09-0[56]/.test(d))).toBe(true)
 })
 
 test('文字轉單選會收集選項；選項改名與互換會更新資料', async () => {
@@ -442,6 +501,17 @@ test('替同事設定看得到哪些資料，由 PostgreSQL 執行', async () =>
   expect(await secured()).toEqual({ on: false, n: 0 })
   await ok('PUT', limits('amy@example.com'), sales)
   expect(await seen(amy)).toEqual(['a'])
+  // 分攤要看全部的資料才算得出來，只看得到一部分的人算出來會是錯的，所以空著。
+  await ok('PUT', url('tables', '名冊', 'formulas'), { name: '分攤', formula: { first: '薪資', steps: [], share: '600' } })
+  await ok('PUT', url('tables', '名冊', 'formulas'), { name: '通知', formula: { first: '名稱', steps: [], text: { timeZone: 'Asia/Taipei', parts: [{ field: '名稱' }, { text: ' 請找 ' }, { field: '窗口' }] } } })
+  const made = async (cookie?: string) => (await ok<RowPage>('POST', url('tables', '名冊', 'query'), all, cookie)).rows.find((r) => r.values['名稱'] === 'a')!.values
+  expect(await made()).toMatchObject({ 分攤: '100', 通知: 'a 請找 甲' })
+  expect(await made(amy)).toMatchObject({ 分攤: null, 通知: 'a 請找 甲' })
+  // 窗口那張表藏起來之後，組好的文字也不能說出來。
+  await ok('PUT', limits('amy@example.com', '窗口'), { match: 'all', filters: [], hidden: true })
+  expect(JSON.stringify(await made(amy))).not.toMatch(/請找 (甲|\d)/)
+  await ok('PUT', limits('amy@example.com', '窗口'), { match: 'all', filters: [] })
+  for (const f of ['分攤', '通知']) await ok('DELETE', url('tables', '名冊', 'fields', f))
   // 其他同事與管理者不受影響。
   expect(await seen(ben)).toEqual(['a', 'b', 'c'])
   expect(names(await query('名冊'))).toEqual(['a', 'b', 'c'])
@@ -516,6 +586,9 @@ test('自動計算由 PostgreSQL 產生，欄位改名後仍然有效', async ()
     [formula('數量', { op: '*', field: '單價' }), 'number', ['0.3', '20', null]],
     [formula('數量', { op: '*', field: '單價' }, { op: '+', field: '運費' }), 'number', ['60.3', '20', null]],
     [formula('單價', { op: '+', field: '運費' }, { op: '*', field: '數量' }), 'number', ['180.3', '20', null]],
+    // 有一格空白就不算：還沒數到的不會變成少很多。
+    [{ ...formula('單價', { op: '+', field: '運費' }), needAll: true }, 'number', ['60.1', null, null]],
+    [{ ...formula('數量', { op: '-', field: '單價' }), needAll: true }, 'number', ['2.9', '-8', null]],
     [formula('單價', { op: '/', number: '3' }), 'number', ['0.033333', '3.333333', null]],
     [formula('單價', { op: '/', number: '0' }), 'number', [null, null, null]],
     [formula('數量', { op: '-', number: '-5' }), 'number', ['8', '7', null]],
@@ -524,6 +597,10 @@ test('自動計算由 PostgreSQL 產生，欄位改名後仍然有效', async ()
     [formula('借出', { op: '+', number: '2' }), 'date', ['2026-03-01', null, null]],
     [formula('借出', { op: '-', field: '數量' }), 'date', ['2026-02-24', null, null]],
     [formula('開始', { op: 'to', field: '結束' }), 'number', ['1.67', null, null]],
+    // 照比重算總分；照分數分等級，剛好到了也算，名稱有引號也沒關係。
+    [{ first: '單價', percent: '50', steps: [{ op: '+', field: '運費', percent: '-10' }], needAll: true }, 'number', ['-5.95', null, null]],
+    [{ ...formula('單價'), bands: [{ from: '0.1', label: "普'通" }, { from: '10', label: 'A\\級' }], below: '' }, 'select', ["普'通", 'A\\級', null]],
+    [{ ...formula('數量'), bands: [{ from: '2.5', label: '多' }], below: '少' }, 'select', ['多', '少', null]],
   ]
   for (const [i, [f, kind, expected]] of cases.entries()) {
     await save(`算${i}`, f)
@@ -543,7 +620,29 @@ test('自動計算由 PostgreSQL 產生，欄位改名後仍然有效', async ()
   await save('小計', total)
   expect((await change('採購', { update: [{ id: a.id!, values: { 數量: '4' } }] })).rows[0]!.values['小計']).toBe('0.4')
   expect((await send('POST', url('tables', '採購', 'changes'), { update: [{ id: a.id!, values: { 小計: '1' } }] })).status).toBe(400)
-  expect(await refused(formula('小計', { op: '*', number: '2' }))).toBe(400)
+  // 算出來的還可以再算；改了裡面那個，外面的跟著重算，欄位也留在原位。
+  await save('含稅', formula('小計', { op: '*', number: '2' }, { op: '+', field: '運費' }))
+  await save('預計', formula('借出', { op: '+', field: '含稅' }))
+  await ok('PUT', url('tables', '採購', 'notes'), { fields: { 含稅: '開發票用' } })
+  await add('採購', { 名稱: 'd', 運費: '5' })
+  expect(await values('含稅')).toEqual(['60.8', '40', null, '5'])
+  expect(await values('預計')).toEqual(['2026-04-29', null, null, null])
+  await ok('POST', url('tables', '採購', 'fields'), { name: '備註', kind: 'text' })
+  const order = (await meta('採購')).fields.map((f) => f.name)
+  await save('小計', formula('數量', { op: '+', field: '單價' }), '小計')
+  expect(await values('含稅')).toEqual(['68.2', '24', null, '5'])
+  expect((await meta('採購')).layout.order).toEqual(order)
+  expect((await meta('採購')).fields.find((f) => f.name === '含稅')!.note).toBe('開發票用')
+  // 不能繞回自己，也不能改成讓外面的算不出來。
+  for (const [f, status, text] of [[formula('含稅', { op: '+', number: '1' }), 400, '自己'], [formula('借出', { op: '+', number: '1' }), 409, '「含稅」']] as const) {
+    const r = await send('PUT', url('tables', '採購', 'formulas'), { name: '小計', was: '小計', formula: f })
+    expect([r.status, r.body.error]).toEqual([status, expect.stringContaining(text)])
+  }
+  expect((await send('DELETE', url('tables', '採購', 'fields', '小計'))).body.error).toContain('「含稅」')
+  await save('小計', total, '小計')
+  await ok('DELETE', url('tables', '採購', 'fields', '預計'))
+  await ok('DELETE', url('tables', '採購', 'fields', '含稅'))
+  await change('採購', { remove: [(await query('採購')).rows.at(-1)!.id!] })
 
   // 用到的欄位不能刪除或換類型，但可以改名；算式與檢視都跟著改。
   expect((await send('DELETE', url('tables', '採購', 'fields', '單價'))).body.error).toContain('「小計」')
@@ -591,9 +690,8 @@ test('從連結對象帶出內容，能搜尋、篩選、分組與匯出，改�
   const csv = await app.inject({ method: 'POST', url: url('tables', '借用', 'export'), headers: { host: 'localhost:3000', cookie: owner }, payload: { match: 'all', filters: [], sorts: [], search: '', fields: ['名稱', '保管人', '可借', '更新'], timeZone: 'UTC' } })
   expect(csv.body.split('\r\n')[1]).toBe('a,林小姐,TRUE,2026-01-02 00:00:00')
 
-  // 只是顯示：不能修改、計算或當成限制條件；換了設備，帶出來的內容馬上跟著變。
+  // 只是顯示：不能修改或當成限制條件；換了設備，帶出來的內容馬上跟著變。
   expect((await send('POST', url('tables', '借用', 'changes'), { update: [{ id: a.id!, values: { 價格: '1' } }] })).status).toBe(400)
-  expect((await send('PUT', url('tables', '借用', 'formulas'), { name: 'x', formula: { first: '價格', steps: [{ op: '*', number: '2' }] } })).status).toBe(400)
   expect((await change('借用', { update: [{ id: a.id!, values: { 設備: tv.id! } }] })).rows[0]!.values['設備的地點']).toBe('三樓')
   expect((await send('POST', url('tables', '借用', 'fields'), { name: '保管人', kind: 'text' })).status).toBe(409)
   expect((await send('PATCH', url('tables', '借用', 'fields', '名稱'), { name: '保管人' })).status).toBe(409)
@@ -602,8 +700,13 @@ test('從連結對象帶出內容，能搜尋、篩選、分組與匯出，改�
   await ok('PATCH', url('tables', '設備', 'fields', '價格'), { name: '單價' })
   await ok('PATCH', url('tables', '借用', 'fields', '設備'), { name: '品項' })
   await ok('PATCH', url('tables', '設備'), { name: '資產' })
-  expect((await query('借用')).rows[1]!.values).toMatchObject({ 價格: '50', 設備的地點: '三樓' })
-  await ok('POST', url('tables', '借用', 'views'), { name: 'v', config: { match: 'all', filters: [], sorts: [{ field: '價格', desc: true }], hidden: [], group: '保管人' } })
+  expect((await query('借用')).rows[1]!.values).toMatchObject({ 單價: '50', 設備的地點: '三樓' })
+  // 來源改名時名稱跟著換；和自己的欄位撞名時，加上從哪裡來。
+  await ok('POST', url('tables', '借用', 'fields'), { name: '備註', kind: 'text' })
+  await ok('PATCH', url('tables', '資產', 'fields', '標籤'), { name: '分類' })
+  await ok('PATCH', url('tables', '資產', 'fields', '更新'), { name: '備註' })
+  expect((await shown()).map((f) => f[0])).toEqual(['設備的地點', '保管人', '單價', '可借', '購買日', '分類', '品項的備註'])
+  await ok('POST', url('tables', '借用', 'views'), { name: 'v', config: { match: 'all', filters: [], sorts: [{ field: '單價', desc: true }], hidden: [], group: '保管人' } })
   await ok('DELETE', url('tables', '資產', 'fields', '單價'))
   expect((await meta('借用')).views[0]!.config).toMatchObject({ sorts: [], group: '保管人' })
   await ok('PUT', url('tables', '借用', 'fields', '品項', 'lookups'), { fields: ['購買日'] })
@@ -937,10 +1040,10 @@ test('把一張表對某位同事完全藏起來，連直接連線也看不到',
 
   expect(JSON.stringify(await ok('GET', url('tables', '同仁', 'rows', amy.id!, 'history'), undefined, gil))).not.toMatch(/薪等|曾任|P5/)
   // 整張表最近的修改也一樣；自己看得到的才列出來，之後沒再改過的可以改回去。
-  const recent = await ok('GET', url('tables', '同仁', 'history'), undefined, gil)
+  const { edits: recent } = await ok('GET', url('tables', '同仁', 'history'), undefined, gil)
   expect(JSON.stringify(recent)).not.toMatch(/薪等|曾任|P5/)
   expect(recent).toMatchObject([{ row: amy.id, name: 'Amy L.', field: '名稱', before: 'Amy', after: 'Amy L.', by: 'gil@example.com', latest: true }])
-  expect((await ok('GET', url('tables', '同仁', 'history'))).map((e: { field: string }) => e.field)).toEqual(['名稱', '薪等', '曾任'])
+  expect((await ok('GET', url('tables', '同仁', 'history'))).edits.map((e: { field: string }) => e.field)).toEqual(['名稱', '薪等', '曾任'])
 
   // 對方儲存共用的檢視時，用到看不到的欄位的條件照舊。
   const view = await ok('POST', url('tables', '同仁', 'views'), { kind: 'grid', name: '高薪等', config: { match: 'all', filters: [{ field: '薪等', op: 'contains', value: 'P' }], sorts: [], hidden: [], group: '薪等' } })
@@ -1466,6 +1569,34 @@ test('刪除後可以復原，連結也一起恢復，改名與刪欄位都不�
   expect((await send('POST', url('tables', '顧客', 'changes'), { restore: [trash] })).status).toBe(404)
 })
 
+test('同事刪掉的資料，管理者也看得到、能救回，並記下是誰；其他同事不行', async () => {
+  await table('設備')
+  const [a, b] = [await add('設備', { 名稱: '筆電' }), await add('設備', { 名稱: '螢幕' })]
+  const people: Record<string, string> = {}
+  for (const [who, access] of [['gone', 'edit'], ['other', 'edit'], ['maker', 'create']] as const) {
+    people[who] = await signUp(`${who}@example.com`)
+    await ok('POST', url('members'), { email: `${who}@example.com`, access })
+  }
+  const trash = url('tables', '設備', 'trash')
+  await ok('POST', url('tables', '設備', 'changes'), { remove: [a.id] }, people.gone)
+  const [kept] = await ok('GET', trash) as { id: string; label: string; by?: string }[]
+  expect(kept).toMatchObject({ label: '筆電', by: 'gone@example.com' })
+  expect((await ok('GET', trash, undefined, people.gone))[0].by).toBeUndefined()
+  // 能建立新表的同事也不是管理者。
+  for (const who of ['other', 'maker']) {
+    expect(await ok('GET', trash, undefined, people[who])).toEqual([])
+    expect((await send('POST', url('tables', '設備', 'changes'), { restore: [kept!.id] }, people[who])).status).toBe(404)
+  }
+  await ok('POST', url('tables', '設備', 'changes'), { restore: [kept!.id] })
+  expect((await query('設備')).rows.map((r) => r.values['名稱']).sort()).toEqual(['筆電', '螢幕'].sort())
+  expect(await ok('GET', trash, undefined, people.gone)).toEqual([])
+  const history = await ok('GET', url('tables', '設備', 'rows', a.id!, 'history'))
+  expect((Object.values(history).flat() as { action?: string; by?: string }[]).filter((h) => h.action === 'restore').map((h) => h.by)).toEqual(['owner@example.com'])
+  // 管理者自己刪除的，同事看不到。
+  await ok('POST', url('tables', '設備', 'changes'), { remove: [b.id] })
+  expect(await ok('GET', trash, undefined, people.gone)).toEqual([])
+})
+
 test('合併重複的：單筆、多筆與同一張表的連結都歸過去，不能重複的內容能接手，復原與重做都完整', async () => {
   await table('廠商', { name: '統編', kind: 'text' })
   await ok('POST', url('tables', '廠商', 'fields'), { name: '母公司', kind: 'link', linkTable: '廠商' })
@@ -1588,6 +1719,29 @@ test('統計欄位只算今年的；一筆都沒有是 0；日期欄位改名、
   expect((await meta('廠商')).fields.find((f) => f.name === '今年')?.rollup?.during?.field).toBe('採購日')
   await ok('DELETE', url('tables', '採購', 'fields', '採購日'))
   expect((await meta('廠商')).fields.map((f) => f.name)).not.toContain('今年')
+})
+
+test('統計欄位只算某一種的；選項、欄位改名與刪除都跟著', async () => {
+  await table('同仁')
+  await table('證照', { name: '誰', kind: 'link', linkTable: '同仁' }, { name: '種類', kind: 'select', options: ['急救', "O'堆高"] }, { name: '期限', kind: 'date' }, { name: '正本', kind: 'checkbox' })
+  const [a, b] = [await add('同仁', { 名稱: '甲' }), await add('同仁', { 名稱: '乙' })]
+  await add('證照', { 誰: a.id, 種類: '急救', 期限: '2027-01-01', 正本: true })
+  await add('證照', { 誰: a.id, 種類: "O'堆高", 期限: '2029-01-01' })
+  await add('證照', { 誰: b.id, 種類: "O'堆高", 期限: '2028-01-01' })
+  const put = (name: string, only: object, total?: object) => send('PUT', url('tables', '同仁', 'rollups'), { name, rollup: { table: '證照', link: '誰', only, ...(total && { total }) } })
+  expect((await put('急救到期', { field: '種類', value: '急救' }, { op: 'max', field: '期限' })).body.error).toBeUndefined()
+  expect((await put('堆高張數', { field: '種類', value: "O'堆高" })).body.error).toBeUndefined()
+  expect((await put('正本張數', { field: '正本', value: 'true' })).body.error).toBeUndefined()
+  expect((await put('壞', { field: '期限', value: '2027-01-01' })).body.error).toContain('不能用來只算其中一種')
+  const seen = async (q: object = {}) => (await query('同仁', q)).rows.map((r) => ['名稱', '急救到期', '堆高張數', '正本張數'].map((n) => r.values[n]))
+  expect(await seen()).toEqual([['甲', '2027-01-01', '1', '1'], ['乙', null, '1', '0']])
+  expect(await seen({ filters: [{ field: '急救到期', op: 'empty' }] })).toEqual([['乙', null, '1', '0']])
+  expect((await seen({ sorts: [{ field: '正本張數', desc: false }] }))[0]![0]).toBe('乙')
+  await ok('PATCH', url('tables', '證照', 'fields', '種類'), { name: '證照別', options: [{ name: '急救人員', was: '急救' }, { name: "O'堆高", was: "O'堆高" }] })
+  expect((await meta('同仁')).fields.find((f) => f.name === '急救到期')?.rollup?.only).toEqual({ field: '證照別', value: '急救人員' })
+  expect((await seen())[0]).toEqual(['甲', '2027-01-01', '1', '1'])
+  await ok('DELETE', url('tables', '證照', 'fields', '證照別'))
+  expect((await meta('同仁')).fields.map((f) => f.name)).not.toContain('急救到期')
 })
 
 test('會讓合計出錯的數字與打錯的年份不收，並說明怎麼填；百分比貼上和打字一樣', async () => {
@@ -1746,9 +1900,9 @@ test('用新的檔案更新：找出同一筆，只改不一樣的格子，可�
 
   // 分不出是哪一筆時不猜。
   const bad = (body: object) => send('POST', url('tables', '名冊', 'import'), { fields, rows: newer, timeZone: TZ, check: true, match: '編號', ...body })
-  expect((await bad({ rows: [newer[1]!, ['a02 ', '', '', '', '', '']] })).body.error).toContain('檔案裡有好幾筆')
+  expect((await bad({ rows: [newer[1]!, ['a02 ', '', '', '', '', '']] })).body.error).toMatch(/檔案裡有 1 個「編號」各出現好幾次.*\n「A02」：第 1、2 筆$/s)
   await add('名冊', { 編號: 'A02' })
-  expect((await bad({})).body.error).toContain('表格裡有好幾筆')
+  expect((await bad({})).body.error).toMatch(/表格裡有 1 個「編號」各有好幾筆.*\n「A02」：表格裡有 2 筆$/s)
   expect((await bad({ match: '在職' })).status).toBe(400)
   expect((await bad({ match: '不存在' })).status).toBe(400)
 
@@ -1758,6 +1912,60 @@ test('用新的檔案更新：找出同一筆，只改不一樣的格子，可�
   const byName = { fields: ['名稱', '電話'], rows: [['王', '777'], ['李', '222']] }
   expect(await send2({ ...byName, check: true })).toMatchObject({ existing: { field: '名稱', count: 2 } })
   expect(await send2({ ...byName, check: true, match: '名稱' })).toMatchObject({ merge: { updated: 1, same: 1 } })
+})
+
+test('更新時編號一樣、內容卻不像同一筆的，另外列出來；只有幾筆重複也提醒', async () => {
+  await table('同仁名冊', { name: '工號', kind: 'text' }, { name: '電話', kind: 'text' })
+  for (const [工號, 名稱, 電話] of [['001', '王小明', '111'], ['002', '李大華', '222'], ['003', '張美玲', '333'], ['0044', '陳家豪', '444']]) await add('同仁名冊', { 工號, 名稱, 電話 })
+  const file = { fields: ['工號', '名稱', '電話'], rows: [['001', '王小明', '119'], ['002', '林志成', '555'], ['44', '陳家豪', '444'], ['008', '周', '8'], ['009', '吳', '9'], ['010', '鄭', '10'], ['003', '', '339']], timeZone: TZ, check: true }
+  const say = (body: object) => ok('POST', url('tables', '同仁名冊', 'import'), { ...file, ...body })
+  expect((await say({})).existing).toEqual({ field: '工號', count: 3 })
+  const { merge } = await say({ match: '工號' })
+  expect(merge.doubts).toEqual([{ at: 1, fields: ['名稱'] }])
+  expect(merge.changes.map((c: { at: number }) => c.at)).toEqual([1, 0, 6])
+  expect(merge.alike).toEqual([{ at: 2, name: '0044' }])
+  expect(merge.fresh).toEqual([2, 3, 4, 5])
+  // 本來就會一再出現的內容不算重複。
+  await add('同仁名冊', { 工號: '001', 名稱: '王小明' })
+  await add('同仁名冊', { 工號: '001', 名稱: '王小明' })
+  expect((await say({})).existing).toBeUndefined()
+})
+
+test('一再出現的「分組」不拿來認是哪一筆：改用每筆都不同的欄位，沒有的話只說整筆一樣的有幾筆', async () => {
+  await table('版本', { name: '料件', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '數量', kind: 'number' })
+  const file = { fields: ['名稱', '料件', '日期', '數量'], timeZone: TZ, rows: Array.from({ length: 8 }, (_, i) => [i < 4 ? '甲組' : '乙組', `P${i}`, `2026/1/${i + 1}`, `${i}.0`]) }
+  const say = async (body: object = {}) => ok('POST', url('tables', '版本', 'import'), { ...file, check: true, ...body })
+  expect((await say()).existing).toBeUndefined()
+  await say({ check: false })
+  expect((await say()).existing).toEqual({ field: '料件', count: 8 })
+  // 沒有一欄認得出來：同一份再匯入一次會變成兩份，還是要說。
+  const rows = file.rows.map(([a, , c, d]) => [a, c, d]), fields = ['名稱', '日期', '數量']
+  expect((await say({ fields, rows })).existing).toEqual({ count: 8 })
+  expect((await say({ fields, rows: rows.map(([a, , d]) => [a, '2026/2/1', d]) })).existing).toBeUndefined()
+})
+
+test('名稱是一再出現的「分組」時，整筆都找得到才算已經在表裡：下一張工作表不是同一份', async () => {
+  const rows = (from: number, date: string) => Array.from({ length: 12 }, (_, i) => [i < 6 ? '甲組' : '乙組', '一般', `V${from + i}`, `${date}/${i + 1}`, `${1000 + i}`])
+  const head = ['名稱', '類型', '版本', '日期', '數量']
+  await table('釋出', { name: '類型', kind: 'text' }, { name: '版本', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '數量', kind: 'number' })
+  await ok('POST', url('tables', '釋出', 'import'), { fields: head, rows: rows(0, '2026/1'), timeZone: TZ, check: false })
+  const known = async (cells: string[][], names = head) => (await ok('POST', `/api/databases/${db}/match`, { rows: [names, ...cells], headed: true })).tables.find((t: { table: string }) => t.table === '釋出').known
+  expect(await known(rows(100, '2026/2'))).toBe(0)
+  // 同一份換了欄位名稱，日期與數字的寫法不同，還是認得出來。
+  expect(await known(rows(0, '2026/1').map((r) => r.with(4, Number(r[4]).toLocaleString('en-US'))), ['組別', '類型', '版本', '日期', '數量'])).toBe(12)
+})
+
+test('用 Email 對不到、表裡卻有同名的，先問是不是同一筆', async () => {
+  await table('聯絡人', { name: 'Email', kind: 'text' }, { name: '電話', kind: 'text' })
+  await add('聯絡人', { 名稱: '王小明', Email: 'ming@example.com', 電話: '0912-000-101' })
+  await add('聯絡人', { 名稱: '李大華', Email: 'hua@example.com', 電話: '0912-000-102' })
+  const { key, rows } = await ok('POST', url('tables', '聯絡人', 'compare'), { fields: ['名稱', 'Email', '電話'], rows: [['王小明', 'wang@example.org', ''], ['李大華', '', '0912-000-109'], ['林志成', 'lin@example.com', ''], ['李大華', 'hua@example.com', '']], timeZone: TZ })
+  expect(key).toEqual(['Email'])
+  expect(rows[0]).toMatchObject({ exact: false, named: true, matches: [{ values: { Email: 'ming@example.com' } }] })
+  expect(rows[2]!.matches).toEqual([])
+  // 已經用 Email 對到的那一筆，不再拿來問。
+  expect(rows[1]!.matches).toEqual([])
+  expect(rows[3]).toMatchObject({ exact: true })
 })
 
 const rule = (name: string, r: object) => send('POST', url('tables', name, 'rules'), r)
@@ -1789,8 +1997,11 @@ test('不能重複：先列出現有的重複，改好才能開啟，之後每�
   const pasted = { fields: ['編號'], ids: [], rows: [['A003'], ['A001']], timeZone: 'Asia/Taipei' }
   expect((await send('POST', url('tables', '設備', 'paste'), pasted)).body.error).toBe(taken)
   const file = (rows: string[][]) => send('POST', url('tables', '設備', 'import'), { fields: ['編號'], rows, check: false, timeZone: 'Asia/Taipei' })
-  expect((await file([['A001']])).body.error).toBe(taken)
-  expect((await file([['X1'], ['x1']])).body.error).toBe('「編號」不能重複，這次的內容裡有相同的資料：x1。')
+  // 檔案裡全部的重複一次說完。
+  expect((await file([['A001'], ['X1'], ['x1 '], ['Y'], ['A002'], ['Z'], [''], ['z'], [''], ['Z']])).body.error).toBe(
+    '「編號」不能重複，請修改檔案。\n檔案裡有 2 個出現好幾次：\n「X1」：第 2、3 筆\n「Z」：第 6、8、10 筆')
+  expect((await file([['A001'], ['Y'], ['A002']])).body.error).toBe(
+    '「編號」不能重複，請修改檔案，或改成更新原有的資料。\n有 2 個已經在表格裡：\n「A001」：第 1 筆，表格裡是「筆電」\n「A002」：第 3 筆，表格裡是「投影機」')
   expect((await query('設備')).total).toBe(5)
   await add('設備', { 編號: '' })
 
@@ -1896,6 +2107,38 @@ test('日期的時段包含結束那一天；文字、數字與 enum 都能當�
   expect((await send('POST', url('tables', 'loans', 'rows'), { values: { what: 'y', s: '2026-12-02', e: '2026-12-02' } })).status).toBe(409)
 })
 
+test('還沒填歸還日的也算使用中：不能再借出，還了當天就可以', async () => {
+  for (const kind of ['date', 'datetime'] as const) {
+    const name = `鑰匙${kind}`, at = (d: string | null) => d && (kind === 'date' ? d : `${d}T09:00:00+08:00`)
+    await table(name, { name: '鑰匙', kind: 'text' }, { name: '借出 "日', kind }, { name: '歸還, 日', kind })
+    const lend = (名稱: string, key: string | null, s: string | null, e: string | null) => send('POST', url('tables', name, 'rows'), { values: { 名稱, 鑰匙: key, '借出 "日': at(s), '歸還, 日': at(e) } })
+    const open = { kind: 'overlap', resource: '鑰匙', start: '借出 "日', end: '歸還, 日', open: true }
+    const first = (await lend('甲', '倉庫', '2026-12-01', null)).body
+    await lend('乙', '倉庫', '2026-12-05', null)
+    await lend('丙', '機房', '2026-12-01', '2026-12-05')
+    await lend('丁', '機房', '2026-12-05', null)
+    const found = await checkRule(name, open)
+    expect(found).toMatchObject({ total: 1, reversed: { total: 0 } })
+    expect(found.groups[0].rows.map((r: Row) => r.values['名稱'])).toEqual(['甲', '乙'])
+    expect((await rule(name, open)).status).toBe(409)
+    await change(name, { update: [{ id: first.id, values: { '歸還, 日': at('2026-12-05') } }] })
+    expect((await rule(name, open)).status).toBe(200)
+    expect((await meta(name)).rules).toMatchObject([{ ...open, own: true }])
+    const again = await lend('戊', '機房', '2026-12-09', null)
+    expect(again.status).toBe(409)
+    expect(again.body.error).toMatch(/^「機房」2026\/12\/.* 登記的那一筆（丁）還沒填「歸還, 日」。先把它填好，才能再登記。$/)
+    expect((await lend('己', '頂樓', '2026-12-09', null)).status).toBe(200)
+    expect((await lend('庚', null, '2026-12-09', null)).status).toBe(200)
+    // 另一種規則分得出來。
+    const { open: _, ...closed } = open
+    expect((await rule(name, open)).status).toBe(409)
+    // 只差在這一點的直接換掉，不會有兩條。
+    expect((await rule(name, closed)).status).toBe(200)
+    expect((await meta(name)).rules).toHaveLength(1)
+    expect((await meta(name)).rules[0]).not.toHaveProperty('open')
+  }
+})
+
 test('資料庫原有的唯一限制也列出來，但不能在這裡移除；不是擁有者不能設定規則', async () => {
   await pool.query(`create table ${SCHEMA}.items (id serial primary key, code text unique, state text, n int);
     create unique index on ${SCHEMA}.items (n) where state = 'open'`)
@@ -1910,8 +2153,10 @@ test('資料庫原有的唯一限制也列出來，但不能在這裡移除；�
 
   const { token } = await ok('POST', url('members'), { email: 'amy@example.com', access: 'edit' })
   const amy = cookieOf(token ? await auth.acceptInvite(token, PASSWORD) : await auth.login('amy@example.com', PASSWORD, '::1'))
-  expect((await send('POST', url('tables', 'items', 'rules'), { kind: 'unique', fields: ['n'] }, amy)).status).toBe(403)
   const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'amy@example.com')
+  // 她以前有過限制，不在的時候新增的表格先藏起來，由管理者開放。
+  await ok('PUT', url('members', userId, 'limits', 'items'), { match: 'all', filters: [] })
+  expect((await send('POST', url('tables', 'items', 'rules'), { kind: 'unique', fields: ['n'] }, amy)).status).toBe(403)
   await ok('DELETE', url('members', userId))
 })
 
@@ -1947,6 +2192,17 @@ test('設定了不能重複的欄位時，用它判斷是同一筆', async () =>
   const { key, rows } = await ok('POST', url('tables', '設備', 'compare'), { fields: ['名稱', '地點', '櫃號'], rows: [['相機', 'a', '1.0'], ['相機', 'a', '2'], ['相機', '', '1']], timeZone: 'UTC' })
   expect(key).toEqual(['地點', '櫃號'])
   expect(rows.map((r: { matches: Row[] }) => r.matches.length)).toEqual([1, 0, 0])
+})
+
+test('一次改好幾筆，其中一筆剛被刪掉：說有幾筆不在了，全部不改', async () => {
+  await table('窗口二')
+  const [a, b] = [await add('窗口二', { 名稱: '甲' }), await add('窗口二', { 名稱: '乙' })]
+  const change = (body: object) => send('POST', url('tables', '窗口二', 'changes'), body)
+  await change({ remove: [b.id] })
+  const result = await change({ update: [a, b].map(({ id }) => ({ id, values: { 名稱: '丙' } })) })
+  expect(result.status).toBe(404)
+  expect(result.body.error).toContain('這 2 筆裡有 1 筆已經不存在')
+  expect((await query('窗口二')).rows.map((r) => r.values['名稱'])).toEqual(['甲'])
 })
 
 test('比對後寫入：空白不清掉內容，剛被別人改過的跳過，可以整批復原', async () => {
@@ -1985,14 +2241,15 @@ test('拆成另一張表：自動找出重複的內容，先說明會消失什�
   expect(preview).toEqual({
     rows: 6, groups: 2, link: '客戶名稱', orphans: 1, lost: 2, filled: 1, merged: ['C01、c01'],
     differing: { 名稱: 2, 客戶名稱: 0, 電話: 1, 等級: 0, 金額: 2 },
-    conflicts: [{ by: 'C01', field: '電話', choices: [{ value: '02-1', count: 2 }, { value: '02-9', count: 1 }] }],
+    conflicts: [{ key: 'c01', by: 'C01', field: '電話', choices: [{ value: '02-1', count: 2, last: true }, { value: '02-9', count: 1 }] }],
     samples: [['C01', '山海', '02-1', '重要'], ['C02', '日日', '02-2', '一般']],
+    keys: ['c01', 'c02'],
   })
   const before = await query('訂單')
   const split = (body: object) => send('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', ...body })
   expect((await split({})).body.error).toContain('2 處')
   expect((await tables()).map((t) => t.name)).toEqual(['訂單'])
-  expect(await ok('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', acceptLoss: 2 })).toEqual({ name: '客戶' })
+  expect(await ok('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', acceptLoss: 2 })).toMatchObject({ name: '客戶' })
 
   const customers = await query('客戶')
   expect(customers.rows.map((r) => [r.values['客戶編號'], r.values['客戶名稱'], r.values['電話'], r.values['等級']])).toEqual([['C01', '山海', '02-1', '重要'], ['C02', '日日', '02-2', '一般']])
@@ -2017,10 +2274,47 @@ test('拆成另一張表：自動找出重複的內容，先說明會消失什�
   expect(await ok('GET', url('splits'))).toEqual([])
 })
 
+test('拆開時逐筆挑要留下的內容，整次復原後和原本一模一樣', async () => {
+  await orders()
+  await ok('POST', url('tables', '訂單', 'views'), { kind: 'form', name: '填單', config: { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '', fields: ['名稱', '客戶編號', '電話', '金額'], required: ['客戶編號'] } } })
+  await add('訂單', { 名稱: '九', 客戶編號: 'C02', 電話: '02-2', 等級: '重要' })
+  const all = async () => (await pool.query(`select id, "名稱", "客戶編號", "客戶名稱", "電話", "等級", "金額" from ${SCHEMA}."訂單" order by id`)).rows
+  const shape = async () => { const t = await meta('訂單'); return { fields: t.fields.map((f) => [f.name, f.kind, f.pgType, f.options, f.required]).toSorted(), form: t.views[0]!.config.form, order: t.layout.order ?? t.fields.map((f) => f.name) } }
+  const [before, was] = [await all(), await shape()]
+  const split = (keep: object[]) => send('POST', url('tables', '訂單', 'split'), { ...byCode, name: '客戶', acceptLoss: 9, keep })
+  // 不是原本就有的選項、已經被改掉的、空白的都不行。
+  expect((await split([{ key: 'c02', field: '等級', value: '別的' }])).body.error).toContain('重新看一次')
+  expect((await split([{ key: 'c99', field: '電話', value: '1' }])).body.error).toContain('重新看一次')
+  expect((await split([{ key: 'c01', field: '電話', value: ' ' }])).body.error).toContain('還沒打')
+  const { body } = await split([{ key: 'c01', field: '電話', value: '02-1、02-9' }, { key: 'c02', field: '等級', value: '重要' }])
+  const customers = (await query('客戶')).rows
+  expect(customers.map((r) => [r.values['電話'], r.values['等級']])).toEqual([['02-1、02-9', '重要'], ['02-2', '重要']])
+
+  // 拆開後改過的內容留著，其他的都回到原本。
+  await change('客戶', { update: [{ id: customers[1]!.id!, values: { 電話: '03-3' } }] })
+  const undo = () => send('POST', url('tables', '訂單', 'split', 'undo'), body.back)
+  await add('客戶', { 客戶編號: 'C03' })
+  expect((await undo()).body.error).toContain('加了別的內容')
+  await change('客戶', { remove: [(await query('客戶')).rows.at(-1)!.id!] })
+  expect((await undo()).status).toBe(200)
+  expect(await all()).toEqual(before.map((r) => (r['電話'] === '02-2' ? { ...r, 電話: '03-3' } : r)))
+  expect(await shape()).toEqual(was)
+  expect((await tables()).map((t) => t.name)).toEqual(['訂單'])
+  expect((await undo()).status).toBe(404)
+})
+
 test('拆開 enum、複選、日期與必填的欄位時，型別與必填都保留', async () => {
   await pool.query(`set search_path to ${SCHEMA}; create type level as enum ('低', '高');
     create table loans (id int primary key, room varchar(20) not null, level level, seats int, tags text[], opened date, note text);
     insert into loans values (1, 'A', '高', 5, '{x,y}', '2026-01-02', 'n1'), (2, 'A', '高', 5, null, '2026-01-02', 'n2'), (3, 'B', '低', 8, '{z}', null, 'n3'); reset search_path`)
+  const table_ = async () => (await pool.query(`select a.attname, format_type(a.atttypid, a.atttypmod) as type, a.attnotnull from pg_attribute a where attrelid = '${SCHEMA}.loans'::regclass and attnum > 0 and not attisdropped order by 1`)).rows
+  const [first, was] = [await table_(), (await pool.query(`select * from ${SCHEMA}.loans order by id`)).rows]
+  for (const by of ['room', 'level']) {
+    const { back } = await ok('POST', url('tables', 'loans', 'split'), { by, fields: ['level', 'seats', 'opened', 'room'].filter((f) => f !== by), name: 'rooms', acceptLoss: 9 })
+    await ok('POST', url('tables', 'loans', 'split', 'undo'), back)
+    expect(await table_()).toEqual(first)
+    expect((await pool.query(`select * from ${SCHEMA}.loans order by id`)).rows).toEqual(was)
+  }
   await ok('POST', url('tables', 'loans', 'split'), { by: 'room', fields: ['level', 'seats', 'opened'], name: 'rooms' })
   const { rows } = await pool.query(`select column_name as c, data_type as t, is_nullable as n from information_schema.columns where table_schema = '${SCHEMA}' and table_name in ('rooms', 'loans') order by table_name, ordinal_position`)
   expect(rows.map((r) => `${r.c} ${r.t} ${r.n}`)).toEqual(['id integer NO', 'tags ARRAY YES', 'note text YES', 'room bigint NO', 'id bigint NO', 'room text YES', 'level USER-DEFINED YES', 'seats integer YES', 'opened date YES'])
@@ -2120,8 +2414,7 @@ test('把打字的欄位改成從已經有的表挑選：先說明對不到哪�
   await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶', desc: false }], hidden: [] } })
   const at = (...more: string[]) => url('tables', '訂單', 'fields', '客戶', 'connect', ...more)
   expect(await ok('POST', at('preview'), { to: '客戶' })).toEqual({
-    label: '名稱', found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, cells: ['新的A', '新的a'],
-    names: [{ id: expect.any(String), name: '山海' }, { id: expect.any(String), name: '日日' }].sort((a, b) => (a.name < b.name ? -1 : 1)) })
+    twins: [], label: '名稱', found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, seenBy: [], cells: ['新的A', '新的a'] })
   expect((await send('POST', at(), { to: '客戶' })).body.error).toContain('3 筆對不到')
   expect((await send('POST', at(), { to: '客戶', add: true })).body.error).toContain('1 筆對不到')
   expect((await query('客戶')).total).toBe(4)
@@ -2182,6 +2475,8 @@ test('改成連結時，寫法不同的可以指出是哪一筆，選項與長�
   await pool.query(`set search_path to ${SCHEMA}; create type c as enum ('山海', '日日', '別家'); create table q (id int primary key, a c default '山海', b varchar(4));
     insert into q values (1, '山海', '山海'), (2, '日日', '日日'), (3, '別家', '山海 '), (4, '山海', null); reset search_path`)
   const connect = (field: string, body: object) => send('POST', url('tables', 'q', 'fields', field, 'connect'), { to: '客戶', ...body })
+  // 簡稱可能是好幾家，不猜。
+  expect((await ok('POST', url('tables', 'q', 'fields', 'a', 'connect', 'preview'), { to: '客戶' })).missing.samples).toEqual([{ value: '山海', rows: 2 }, { value: '別家', rows: 1 }])
   const same = [{ value: '山海', id: ids[0]! }]
   expect((await connect('a', { same })).body.error).toContain('1 筆對不到')
   expect((await connect('b', { same: [{ value: '山海', id: '999' }] })).status).toBe(409)
@@ -2325,9 +2620,12 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   const propose = (changes: object[]) => send('POST', `${at}/answers`, { row: rows[0].id, ok: false, note: '', changes }, an)
   expect((await propose([{ field: 'id', value: '9' }])).status).toBe(400)
   expect((await propose([{ field: '沒有這欄', value: '9' }])).status).toBe(400)
-  expect((await propose([{ field: '分機', value: '109' }])).status).toBe(200)
-  expect((await mine() as any)[0].sent).toEqual(['分機改成 109'])
-  expect((await ok('GET', at)).fixes).toMatchObject([{ row: rows[0].id, note: '', changes: [{ field: '分機', before: '101', after: '109' }] }])
+  // 看不懂的日期當場說，不要等維護的人照著改才發現；民國日期換成表格的寫法。
+  await ok('POST', url('tables', '名冊', 'fields'), { name: '到職', kind: 'date' })
+  expect((await propose([{ field: '分機', value: '109' }, { field: '到職', value: '109/2/30' }])).body.error).toContain('「到職」寫的「109/2/30」不是看得懂的日期')
+  expect((await propose([{ field: '分機', value: '109' }, { field: '到職', value: '109/2/28' }])).status).toBe(200)
+  expect((await mine() as any)[0].sent).toEqual(['分機改成 109；到職改成 2020-02-28'])
+  expect((await ok('GET', at)).fixes).toMatchObject([{ row: rows[0].id, note: '', changes: [{ field: '分機', before: '101', after: '109' }, { field: '到職', before: null, after: '2020-02-28' }] }])
   expect((await query('名冊')).rows.map((r) => r.values['分機'])).toContain('101')
 
   // 欄位改名照舊；刪掉後就結束。
@@ -2410,6 +2708,84 @@ test('反悔時改回自己打字：名稱與帶出來的內容都留著，對�
   await ok('DELETE', url('members', id))
 })
 
+test('改回自己打字可以整次復原：同名的接回原本那一筆，之後打的照名稱對；會弄丟內容時不給復原', async () => {
+  await table('客戶', { name: '電話', kind: 'text' }, { name: '等級', kind: 'select', options: ['一般', '重要'] })
+  const [x, y, z] = [await add('客戶', { 名稱: '同名', 電話: '1', 等級: '一般' }), await add('客戶', { 名稱: '同名', 電話: '2' }), await add('客戶', { 名稱: '山海', 電話: '3', 等級: '重要' })]
+  await table('訂單', { name: '客戶', kind: 'link', linkTable: '客戶' })
+  await ok('PUT', url('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話', '等級'] })
+  const [a, , c] = [await add('訂單', { 名稱: 'A', 客戶: x!.id! }), await add('訂單', { 名稱: 'B', 客戶: y!.id! }), await add('訂單', { 名稱: 'C', 客戶: z!.id! }), await add('訂單', { 名稱: 'D' })]
+  const all = async () => (await query('訂單')).rows.map((r) => r.values)
+  const before = await all(), was = await meta('訂單')
+  const { back } = await ok('POST', url('tables', '訂單', 'fields', '客戶', 'disconnect'))
+  expect(back).toMatchObject({ field: '客戶', to: '客戶', many: false, lookups: [{ name: '電話', field: '電話' }, { name: '等級', field: '等級' }] })
+  const undo = () => send('POST', url('tables', '訂單', 'reconnect'), back)
+  // 原本那一筆刪掉以後只剩另一家同名的，不能接過去；救回來就可以。
+  const { undo: restore } = await change('客戶', { remove: [x!.id!] })
+  expect((await undo()).body.error).toContain('「客戶」有 1 筆原本挑的，已經從「客戶」刪掉了')
+  await change('客戶', restore!)
+  // 之後打了名單上沒有的，或改了帶出來的內容，復原會弄丟，所以不給。
+  await change('訂單', { update: [{ id: c!.id!, values: { 客戶: '沒有這家' } }] })
+  expect((await undo()).body.error).toContain('「客戶」有 1 筆在「客戶」裡對不到')
+  await change('訂單', { update: [{ id: c!.id!, values: { 客戶: '山海', 電話: '改過' } }] })
+  expect((await undo()).body.error).toContain('「電話」有 1 筆和「客戶」裡的不一樣')
+  await change('訂單', { update: [{ id: c!.id!, values: { 電話: '3' } }] })
+  const e = await add('訂單', { 名稱: 'E', 客戶: '山海', 電話: '3', 等級: '重要' })
+  expect((await undo()).status).toBe(200)
+  expect(await all()).toEqual([...before, { ...before[2], id: e.id, 名稱: 'E' }].map((v) => expect.objectContaining(Object.fromEntries(Object.entries(v!).filter(([k]) => k !== 'id')))))
+  const shape = (t: Table) => t.fields.map((f) => [f.name, f.kind, f.lookup]).toSorted((p, q) => String(p[0]).localeCompare(String(q[0])))
+  const now = await meta('訂單')
+  expect(shape(now)).toEqual(shape(was))
+  expect(now.layout.order).toEqual(was.fields.map((f) => f.name))
+  expect((await undo()).status).toBe(409)
+  expect(a.values['客戶']).toBe(x!.id!)
+
+  await table('會議', { name: '誰', kind: 'links', linkTable: '客戶' })
+  await add('會議', { 名稱: '一', 誰: `${x!.id!}\n${z!.id!}` }); await add('會議', { 名稱: '二', 誰: y!.id! })
+  const pairs = async () => (await query('會議')).rows.map((r) => r.values['誰'])
+  const linked = await pairs()
+  const many = await ok('POST', url('tables', '會議', 'fields', '誰', 'disconnect'))
+  expect(await pairs()).toEqual(['同名、山海', '同名'])
+  await ok('POST', url('tables', '會議', 'reconnect'), many.back)
+  expect(await pairs()).toEqual(linked)
+})
+
+test('名稱只是像的，依內容對得上多少來選；「先不要」與關係圖的位置跟著帳號', async () => {
+  await table('廠商名單', { name: '電話', kind: 'text' }); await table('備用廠商')
+  for (const 名稱 of ['順發', '冠宇', '安心', '明亮']) await add('廠商名單', { 名稱 })
+  for (const 名稱 of ['順發', '其他']) await add('備用廠商', { 名稱 })
+  await table('請購單', { name: '承辦廠商', kind: 'text' }, { name: '窗口', kind: 'text' })
+  const hint = (field: string) => ok('GET', `${url('hint')}?field=${encodeURIComponent(field)}`).then((r) => r.hint)
+  expect(await hint('承辦廠商')).toBeNull()
+  for (const v of ['順發', ' 冠宇', '安心', '沒有的', '順發']) await add('請購單', { 名稱: 'x', 承辦廠商: v, 窗口: v })
+  const matches = () => ok('GET', url('tables', '請購單', 'fields', '承辦廠商', 'matches'))
+  expect(await matches()).toEqual([{ to: '廠商名單', values: 4, found: 3 }, { to: '備用廠商', values: 4, found: 1 }])
+  // 名稱相近的有兩張，內容對得上的是廠商名單。
+  expect(await hint('承辦廠商')).toEqual({ table: '請購單', field: '承辦廠商', linked: false, to: '廠商名單', values: 4, found: 3 })
+  // 名稱完全不像的，光是內容相同不猜。
+  expect(await hint('窗口')).toBeNull()
+
+  const advice = () => ok('GET', url('tables', '請購單', 'advice')) as Promise<Advice[]>
+  const [first] = await advice()
+  expect(first).toMatchObject({ connect: { to: '廠商名單', values: 4, found: 3 } })
+  expect(first!.declined).toBeUndefined()
+  await ok('POST', url('tables', '請購單', 'advice', 'decline'), { keys: [adviceKey(first!)] })
+  expect((await advice())[0]!.declined).toBe(true)
+
+  await ok('POST', url('tables', '請購單', 'fields', '窗口', 'connect'), { to: '廠商名單', acceptLoss: 9 })
+  expect(await hint('窗口')).toMatchObject({ to: '廠商名單', linked: true, table: '請購單' })
+
+  await ok('PUT', url('diagram'), { 請購單: [40, 80], 廠商名單: [300, 0] })
+  await ok('PATCH', url('tables', '請購單'), { name: '採購單' })
+  expect(await ok('GET', url('diagram'))).toEqual({ 採購單: [40, 80], 廠商名單: [300, 0] })
+  expect((await send('PUT', url('diagram'), { 採購單: [-1, 0] })).status).toBe(400)
+  // 別人的不受影響。
+  const zoe = await signUp('zoe@example.com')
+  await ok('POST', url('members'), { email: 'zoe@example.com', access: 'edit' })
+  expect((await send('GET', url('diagram'), undefined, zoe)).body).toEqual({})
+  const id = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'zoe@example.com').userId
+  await ok('DELETE', url('members', id))
+})
+
 test('雜亂的檔案：畫面判斷的類型與內容，PostgreSQL 都收得下', async () => {
   for (const c of cases) {
     const got = await read(input(c))
@@ -2458,4 +2834,227 @@ test('匯入與貼上時，名單裡沒有的名稱可以一起加進去', async
   await pool.query(`alter table ${SCHEMA}."同仁" add column "部門" text not null default 'x'; alter table ${SCHEMA}."同仁" alter column "部門" drop default`)
   expect(await ok('POST', url('tables', '報價', 'import'), { fields: ['名稱', '參與'], rows: [['六', '新人']], check: true, addNames: true, timeZone: 'Asia/Taipei' }))
     .toMatchObject({ blanked: 1, newNames: [{ canAdd: false }] })
+})
+
+test('匯入留下是誰、從哪個檔案，也能整批改回；別人後來改的與連到的留著', async () => {
+  await table('廠商', { name: '地區', kind: 'text' })
+  await add('廠商', { 名稱: '山海', 地區: '1' })
+  await add('廠商', { 名稱: '日日', 地區: '2' })
+  const file = '廠商 12 月.xlsx', load = (rows: string[][], more: object = {}) => ok('POST', url('tables', '廠商', 'import'), { fields: ['名稱', '地區'], rows, match: '名稱', file, check: false, timeZone: 'Asia/Taipei', ...more })
+  const recent = (name = '廠商') => ok('GET', url('tables', name, 'history'))
+  const start = await query('廠商')
+  // 只是檢查時不留紀錄。
+  await load([['新的', '9']], { check: true })
+  expect((await recent()).imports).toEqual([])
+  await load([['山海', '100'], ['日日', '200'], ['甲', '3'], ['乙', '4'], ['丙', '5'], ['丁', '6']])
+
+  const seen = await recent()
+  // 整批列一次，不再逐筆列出。
+  expect(seen).toMatchObject({ edits: [], added: [{}, {}], imports: [{ by: 'owner@example.com', file, added: 4, updated: 2, names: [{ name: '甲' }, { name: '乙' }, { name: '丙' }, { name: '丁' }], edits: [{ field: '地區', before: '2', after: '200', latest: true }, { before: '1', after: '100' }] }] })
+  const all = (await query('廠商')).rows, id = (name: string) => all.find((r) => r.values['名稱'] === name)!.id!
+  expect(await ok('GET', url('tables', '廠商', 'rows', id('甲'), 'history'))).toMatchObject([{ action: 'insert', file, by: 'owner@example.com' }])
+  expect(await ok('GET', url('tables', '廠商', 'rows', id('山海'), 'history'))).toMatchObject([{ action: 'update', file, changes: [{ after: '100' }] }, { action: 'insert' }])
+
+  // 山海與甲後來有人改過；乙改了又改回來，不算；丙有訂單連到。
+  await table('訂單', { name: '廠商', kind: 'link', linkTable: '廠商' })
+  await add('訂單', { 名稱: 'S1', 廠商: id('丙') })
+  await change('廠商', { update: [{ id: id('山海'), values: { 地區: '101' } }, { id: id('甲'), values: { 地區: '33' } }, { id: id('乙'), values: { 地區: '44' } }] })
+  await change('廠商', { update: [{ id: id('乙'), values: { 地區: '4' } }] })
+  const batch = seen.imports[0].id
+  const done = await ok('POST', url('tables', '廠商', 'history', 'revert'), { id: batch })
+  expect(done).toMatchObject({ removed: 2, reverted: 1, changed: 1, linked: 1, cells: 1, first: { name: '山海', field: '地區' } })
+  expect((await query('廠商')).rows.map((r) => [r.values['名稱'], r.values['地區']])).toEqual([['山海', '101'], ['日日', '2'], ['甲', '33'], ['丙', '5']])
+  // 復原之後，整批又回來。
+  await change('廠商', done.undo)
+  expect((await query('廠商')).total).toBe(start.total + 4)
+  expect((await send('POST', url('tables', '廠商', 'history', 'revert'), { id: '1' })).status).toBe(404)
+  expect((await send('POST', url('tables', '訂單', 'history', 'revert'), { id: batch })).status).toBe(404)
+
+  // 順便加進別張表的名稱，那張表也看得到是從哪裡來的；建立新表時也一樣。
+  await ok('POST', url('tables', '訂單', 'import'), { fields: ['名稱', '廠商'], rows: [['S2', '戊']], addNames: true, file: '訂單.csv', check: false, timeZone: 'Asia/Taipei' })
+  expect((await recent()).imports[0]).toMatchObject({ file: '訂單.csv', added: 1, names: [{ name: '戊' }] })
+  await ok('POST', `/api/databases/${db}/import`, { name: '很多', fields: ['a'], kinds: ['text'], rows: Array.from({ length: 6000 }, (_, i) => [`x${i}`]), file: '很多.csv', check: false, timeZone: 'Asia/Taipei' })
+  const { imports: [big] } = await recent('很多')
+  expect(big).toMatchObject({ file: '很多.csv', added: 6000 })
+  expect(await ok('POST', url('tables', '很多', 'history', 'revert'), { id: big.id })).toMatchObject({ removed: 6000, undo: null })
+  expect((await query('很多')).total).toBe(0)
+  expect((await recent('很多')).imports).toEqual([])
+  expect((await send('POST', url('tables', '很多', 'history', 'revert'), { id: big.id })).status).toBe(404)
+})
+
+const dist = new URL('../web/dist/', import.meta.url)
+test.skipIf(!existsSync(dist))('程式檔可以一直留著，網頁每次都要問，更新後才拿得到新的', async () => {
+  const read = async (url: string) => (await app.inject({ url, headers: { host: 'localhost' } })).headers['cache-control']
+  const [js] = readdirSync(new URL('assets/', dist))
+  expect(await read(`/assets/${js}`)).toBe('public, max-age=31536000, immutable')
+  expect(await read('/')).toContain('max-age=0')
+  expect(await read('/assets/none.js') ?? '').not.toContain('immutable')
+})
+
+test('更新前看過的內容被別人改了，就先不寫入；整筆都一樣的重複只算一次', async () => {
+  await table('物料', { name: '庫存', kind: 'number' })
+  const [a, b] = [await add('物料', { 名稱: '甲', 庫存: '1' }), await add('物料', { 名稱: '乙', 庫存: '2' })]
+  const rows = [['甲', '10'], ['甲', '10 '], ['乙', '20'], ['丙', '30']]
+  const load = (more: object) => ok('POST', url('tables', '物料', 'import'), { fields: ['名稱', '庫存'], rows, match: '名稱', check: false, timeZone: 'Asia/Taipei', ...more })
+  const now = async () => (await query('物料')).rows.map((r) => [r.values['名稱'], r.values['庫存']])
+  const { merge } = await load({ check: true })
+  // 編號是檔案裡的第幾列，拿掉重複的也不會錯位。
+  expect(merge).toMatchObject({ updated: 2, added: 1, repeated: 1, changes: [{ at: 0 }, { at: 2 }], fresh: [3] })
+  expect(Object.keys(merge.seen)).toEqual(['0', '2'])
+  await change('物料', { update: [{ id: b.id!, values: { 庫存: '5' } }] })
+  await add('物料', { 名稱: '丙', 庫存: '3' })
+  const before = await now()
+  expect(await load({ seen: merge.seen })).toMatchObject({ moved: [2, 3], undo: null })
+  expect(await now()).toEqual(before)
+  // 不要的那幾列被改了沒有關係；沒有送出看過的內容時，和以前一樣直接寫入。
+  expect((await load({ seen: merge.seen, skip: [2, 3] })).moved).toBeUndefined()
+  expect(await now()).toEqual([['甲', '10'], ['乙', '5'], ['丙', '3']])
+  await remove('物料', a.id!)
+  expect(await load({ seen: merge.seen, skip: [2, 3] })).toMatchObject({ moved: [0] })
+  expect((await load({})).merge).toMatchObject({ updated: 2, added: 1 })
+  // 內容不同的重複還是要人決定。
+  expect((await send('POST', url('tables', '物料', 'import'), { fields: ['名稱', '庫存'], rows: [['甲', '1'], ['甲', '2']], match: '名稱', check: true, timeZone: 'Asia/Taipei' })).body.error).toContain('「甲」：第 1、2 筆')
+})
+
+test('一筆一筆往下累加：同一天照登記的先後，可以分開算，也能篩選', async () => {
+  await ok('POST', url('tables'), { name: '收支', fields: [{ name: '摘要', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '收入', kind: 'number' }, { name: '支出', kind: 'number' }, { name: '卡片', kind: 'text' }] })
+  const put = (摘要: string, 日期: string | null, 收入: string | null, 支出: string | null, 卡片: string) => add('收支', { 摘要, 日期, 收入, 支出, 卡片 })
+  await put('撥補', '2026-01-02', '1000', null, '甲')
+  const b = await put('郵資', '2026-01-05', null, '30.5', '甲')
+  await put('茶水', '2026-01-05', null, '100', '乙')
+  await put('補登', '2026-01-01', '50', null, '乙')
+  await put('沒日期', null, null, '999', '甲')
+  const base = { first: '收入', steps: [{ op: '-', field: '支出' }], running: { by: '日期' } }
+  const save = (name: string, formula: object, was?: string) => ok('PUT', url('tables', '收支', 'formulas'), { name, was, formula })
+  const values = async (name: string) => (await query('收支')).rows.toSorted((a, b) => Number(a.id) - Number(b.id)).map((r) => r.values[name])
+  await save('餘額', base)
+  // 沒有另外排序時照日期排，補登的在對的位置。
+  expect((await query('收支')).rows.map((r) => r.values['摘要'])).toEqual(['補登', '撥補', '郵資', '茶水', '沒日期'])
+  expect(await values('餘額')).toEqual(['1050', '1019.5', '919.5', '50', null])
+  expect((await ok('POST', url('tables', '收支', 'formulas', 'preview'), base)).map((x: { result: string }) => x.result)).toEqual(['50', '1050', '1019.5'])
+  // 改了前面的，後面跟著變；算出來的還能再拿去算。
+  await save('狀況', { first: '餘額', steps: [], bands: [{ from: '1000', label: '夠' }], below: '快沒了' })
+  await change('收支', { update: [{ id: b.id!, values: { 支出: '130.5' } }] })
+  expect(await values('餘額')).toEqual(['1050', '919.5', '819.5', '50', null])
+  expect(await values('狀況')).toEqual(['夠', '快沒了', '快沒了', '快沒了', null])
+  const low = await query('收支', { filters: [{ field: '餘額', op: 'lt', value: '900' }], sorts: [{ field: '餘額', desc: false }] })
+  expect(low.rows.map((r) => r.values['摘要'])).toEqual(['補登', '茶水'])
+  // 每張卡分開算，一開始就有 10；欄位改名後照樣算。
+  await save('餘額', { ...base, running: { by: '日期', each: '卡片', start: '10' } }, '餘額')
+  await ok('PATCH', url('tables', '收支', 'fields', '卡片'), { name: '哪張卡' })
+  await ok('PATCH', url('tables', '收支', 'fields', '日期'), { name: '哪天' })
+  expect(await values('餘額')).toEqual(['1010', '879.5', '-40', '60', null])
+  expect((await send('DELETE', url('tables', '收支', 'fields', '哪天'))).status).toBe(409)
+  for (const running of [{ by: '摘要' }, { by: '哪天', each: '沒有' }, { by: '哪天', start: '1); drop' }]) expect((await send('PUT', url('tables', '收支', 'formulas'), { name: 'x', formula: { ...base, running } })).status).toBe(400)
+  await ok('DELETE', url('tables', '收支'))
+})
+
+test('相差幾天：那一天還空白的算到今天，每次讀取都重算，也能再拿去算、排序與改名', async () => {
+  await ok('POST', url('tables'), { name: '報修單', fields: [{ name: '單號', kind: 'text' }, { name: '報修日期', kind: 'date' }, { name: '結案日期', kind: 'date' }] })
+  const ago = (days: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(Date.now() - days * 864e5)
+  await add('報修單', { 單號: '甲', 報修日期: '2026-01-02', 結案日期: '2026-01-05' })
+  const b = await add('報修單', { 單號: '乙', 報修日期: ago(40), 結案日期: null })
+  await add('報修單', { 單號: '丙', 報修日期: null, 結案日期: null })
+  const save = (name: string, formula: object, was?: string) => send('PUT', url('tables', '報修單', 'formulas'), { name, was, formula })
+  const values = async (name: string) => (await query('報修單')).rows.toSorted((a, b) => Number(a.id) - Number(b.id)).map((r) => r.values[name])
+  const age = { first: '報修日期', steps: [{ op: 'to', field: '結案日期', untilToday: 'Asia/Taipei' }] }
+  // 先看到還沒結案的，才確認得到有沒有算到今天。
+  expect((await ok('POST', url('tables', '報修單', 'formulas', 'preview'), age)).map((x: { result: string }) => x.result)).toEqual(['40', '3'])
+  expect((await save('已經幾天', age)).status).toBe(200)
+  expect(await values('已經幾天')).toEqual(['3', '40', null])
+  expect((await save('到今天', { first: '報修日期', steps: [{ op: 'to', untilToday: 'Asia/Taipei' }] })).status).toBe(200)
+  expect((await values('到今天'))[1]).toBe('40')
+  expect((await save('快慢', { first: '已經幾天', steps: [], bands: [{ from: '30', label: '太久' }], below: '正常' })).status).toBe(200)
+  expect(await values('快慢')).toEqual(['正常', '太久', null])
+  expect((await query('報修單', { sorts: [{ field: '已經幾天', desc: true }], filters: [{ field: '已經幾天', op: 'gt', value: '1' }] })).rows.map((r) => r.values['單號'])).toEqual(['乙', '甲'])
+  await ok('PATCH', url('tables', '報修單', 'fields', '結案日期'), { name: '修好日期' })
+  await change('報修單', { update: [{ id: b.id!, values: { 修好日期: ago(38) } }] })
+  expect(await values('已經幾天')).toEqual(['3', '2', null])
+  // 加幾個月停在月底；沒有寫幾個月的算不出來。滿幾年不到就不算。
+  await ok('POST', url('tables'), { name: '校驗', fields: [{ name: '儀器', kind: 'text' }, { name: '上次', kind: 'date' }, { name: '週期', kind: 'number' }] })
+  await add('校驗', { 儀器: '甲', 上次: '2026-01-31', 週期: '1' })
+  await add('校驗', { 儀器: '乙', 上次: '2024-02-29', 週期: '12' })
+  await add('校驗', { 儀器: '丙', 上次: '2026-01-31', 週期: null })
+  const put = (name: string, formula: object) => send('PUT', url('tables', '校驗', 'formulas'), { name, formula })
+  expect((await put('下次', { first: '上次', steps: [{ op: '+', field: '週期', unit: 'month' }] })).status).toBe(200)
+  expect((await put('滿幾年', { first: '上次', steps: [{ op: 'to', field: '下次', unit: 'year' }] })).status).toBe(200)
+  expect((await put('滿幾月', { first: '上次', steps: [{ op: 'to', field: '下次', unit: 'month' }] })).status).toBe(200)
+  expect((await query('校驗')).rows.map((r) => [r.values['下次'], r.values['滿幾年'], r.values['滿幾月']])).toEqual([['2026-02-28', '0', '0'], ['2025-02-28', '0', '11'], [null, null, null]])
+  expect((await put('不行', { first: '週期', steps: [{ op: '+', number: '1', unit: 'month' }] })).status).toBe(400)
+  await ok('DELETE', url('tables', '校驗'))
+  // 改回只算有結案的，就變成一般的欄位。
+  expect((await save('只算結案', { first: '報修日期', steps: [{ op: 'to', field: '修好日期' }] })).status).toBe(200)
+  for (const step of [{ op: 'to', untilToday: "x'); drop" }, { op: '+', number: '1', untilToday: 'Asia/Taipei' }, { op: 'to' }]) expect((await save('x', { first: '報修日期', steps: [step] })).status).toBe(400)
+  await ok('DELETE', url('tables', '報修單'))
+})
+
+test('組成一段文字：換成每一筆的內容，欄位改名、內容改了都跟著變，有空白的先不寫', async () => {
+  await ok('POST', url('tables'), { name: '通知', fields: [{ name: '姓名', kind: 'text' }, { name: '生日', kind: 'date' }, { name: '金額', kind: 'number' }] })
+  const a = await add('通知', { 姓名: "甲's", 生日: '1990-03-05', 金額: '1234.5' })
+  await add('通知', { 姓名: '乙', 生日: '1985-03-01', 金額: '2000' })
+  await add('通知', { 姓名: '丙', 生日: '2001-12-31', 金額: null })
+  const parts = [{ field: '姓名' }, { text: " 您好，'生日' " }, { field: '生日' }, { text: '，應繳 ' }, { field: '金額' }, { text: ' 元。' }]
+  const save = (name: string, formula: object, was?: string) => send('PUT', url('tables', '通知', 'formulas'), { name, was, formula })
+  const values = async (more = {}) => (await query('通知', more)).rows.toSorted((x, y) => Number(x.id) - Number(y.id)).map((r) => r.values['話'])
+  const text = { parts, timeZone: 'Asia/Taipei' }
+  expect((await save('話', { first: '姓名', steps: [], needAll: true, text })).status).toBe(200)
+  expect(await values()).toEqual(["甲's 您好，'生日' 1990/03/05，應繳 1,234.5 元。", "乙 您好，'生日' 1985/03/01，應繳 2,000 元。", null])
+  await change('通知', { update: [{ id: a.id!, values: { 金額: '10' } }] })
+  await ok('PATCH', url('tables', '通知', 'fields', '姓名'), { name: '名字' })
+  expect((await values())[0]).toBe("甲's 您好，'生日' 1990/03/05，應繳 10 元。")
+  expect((await query('通知', { filters: [{ field: '話', op: 'contains', value: '2,000' }] })).total).toBe(1)
+  expect((await save('話', { first: '名字', steps: [], text: { ...text, parts: parts.map((p) => (p.field === '姓名' ? { field: '名字' } : p)) } }, '話')).status).toBe(200)
+  expect((await values())[2]).toBe("丙 您好，'生日' 2001/12/31，應繳  元。")
+  // 只寫給還有錢沒繳的；條件的欄位改名也跟著改。
+  await ok('POST', url('tables', '通知', 'fields'), { name: '還差', kind: 'number' })
+  await change('通知', { update: [{ id: a.id!, values: { 還差: '0' } }] })
+  const late = (await query('通知')).rows.find((r) => r.values['名字'] === '乙')!
+  await change('通知', { update: [{ id: late.id!, values: { 還差: '5' } }] })
+  expect((await save('催', { first: '名字', steps: [], text: { ...text, parts: [{ field: '名字' }, { text: '還差錢' }], over: '還差' } })).status).toBe(200)
+  await ok('PATCH', url('tables', '通知', 'fields', '還差'), { name: '欠款' })
+  expect((await query('通知')).rows.map((r) => r.values['催']).filter(Boolean)).toEqual(['乙還差錢'])
+  expect((await send('DELETE', url('tables', '通知', 'fields', '欠款'))).status).toBe(409)
+  expect((await save('催二', { first: '名字', steps: [], text: { ...text, parts: [{ field: '名字' }], over: '生日' } })).status).toBeGreaterThanOrEqual(400)
+  // 用到的欄位不能刪掉，也不能拿自己來組。
+  expect((await send('DELETE', url('tables', '通知', 'fields', '金額'))).status).toBe(409)
+  for (const bad of [{ first: '名字', steps: [], text: { ...text, parts: [{ text: '大家好' }] } }, { first: '沒有', steps: [], text: { ...text, parts: [{ field: '沒有' }] } }, { first: '名字', steps: [], text: { timeZone: "x'; drop", parts: [{ field: '名字' }] } }]) expect((await save('x', bad)).status).toBe(400)
+  // 不管哪一年，三月的照幾號排。
+  const march = (await query('通知', { filters: [{ field: '生日', op: 'during', value: '3 月（每年）' }], sorts: [{ field: '生日', desc: false }] })).rows
+  expect(march.map((r) => r.values['名字'])).toEqual(['乙', "甲's"])
+  await ok('DELETE', url('tables', '通知'))
+})
+
+test('照比例分攤：加起來剛好等於總數，改了一筆其他的也跟著重算', async () => {
+  await ok('POST', url('tables'), { name: '分攤', fields: [{ name: '部門', kind: 'text' }, { name: '人數', kind: 'number' }] })
+  const a = await add('分攤', { 部門: '甲', 人數: '1' })
+  await add('分攤', { 部門: '乙', 人數: '1' })
+  await add('分攤', { 部門: '丙', 人數: '1' })
+  await add('分攤', { 部門: '丁', 人數: null })
+  const save = (name: string, formula: object, was?: string) => send('PUT', url('tables', '分攤', 'formulas'), { name, was, formula })
+  const values = async (name: string) => (await query('分攤')).rows.toSorted((x, y) => Number(x.id) - Number(y.id)).map((r) => r.values[name])
+  expect((await save('電費', { first: '人數', steps: [], share: '100' })).status).toBe(200)
+  expect(await values('電費')).toEqual(['34', '33', '33', null])
+  await change('分攤', { update: [{ id: a.id!, values: { 人數: '4' } }] })
+  expect(await values('電費')).toEqual(['66', '17', '17', null])
+  expect((await query('分攤', { totals: { 電費: 'sum' } })).totals['電費']).toBe('100')
+  expect((await save('電費', { first: '人數', steps: [], share: '100.01' }, '電費')).status).toBe(200)
+  expect(await values('電費')).toEqual(['66.67', '16.67', '16.67', null])
+  // 篩選後只列出其中幾筆，每一筆分到的還是照全部來算。
+  expect((await query('分攤', { filters: [{ field: '部門', op: 'is', value: '乙' }] })).rows[0]!.values['電費']).toBe('16.67')
+  for (const bad of [{ first: '部門', steps: [], share: '1' }, { first: '人數', steps: [], share: '1); drop' }, { first: '人數', steps: [{ op: '+', number: '1' }], share: '1' }]) expect((await save('x', bad)).status).toBe(400)
+  await ok('DELETE', url('tables', '分攤'))
+})
+
+test('名單裡有人同名時改用車號對人，換了車的仍然要問是不是同一位', async () => {
+  const kinds = ['text', 'text', 'select', 'text'], fields = ['證號', '姓名', '部門', '車號']
+  await ok('POST', url('import'), { check: false, timeZone: TZ, name: '車證', fields, kinds, rows: [['行-01', '王一', '行政', 'AAA-1111'], ['行-02', '李二', '行政', 'BBB-2222'], ['業-01', '陳三', '業務', 'CCC-3333'], ['業-02', '林四', '業務', 'DDD-4444'], ['業-03', '王一', '業務', 'EEE-5555']] })
+  const ask = (rows: string[][]) => ok('POST', url('tables', '車證', 'compare'), { fields: ['姓名', '部門', '車號'], rows, timeZone: TZ })
+  const { key, rows } = await ask([['李二', '行政', 'BBB-9999'], ['陳三', '業務', 'CCC-3333'], ['新人', '行政', 'FFF-6666'], ['王一', '行政', 'AAA-1111']])
+  expect(key).toEqual(['車號'])
+  expect(rows.map((r: { exact: boolean; matches: Row[] }) => [r.exact, r.matches.map((m) => m.values['證號'])])).toEqual([[false, ['行-02']], [true, ['業-01']], [true, []], [true, ['行-01']]])
+  await ok('DELETE', url('tables', '車證'))
+  // 紀錄裡同一個人本來就會出現很多次，不用每一筆都問。
+  await ok('POST', url('import'), { check: false, timeZone: TZ, name: '訪客', fields: ['單號', '姓名'], kinds: ['text', 'text'], rows: [['1', '甲'], ['2', '甲'], ['3', '甲'], ['4', '乙']] })
+  expect((await ok('POST', url('tables', '訪客', 'compare'), { fields: ['單號', '姓名'], rows: [['5', '甲']], timeZone: TZ })).rows[0].matches).toEqual([])
+  await ok('DELETE', url('tables', '訪客'))
 })

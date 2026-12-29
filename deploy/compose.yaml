@@ -44,12 +44,18 @@ services:
       AI_TIMEOUT: ${AI_TIMEOUT:-}
       # 和 VM 信任一樣的憑證機構，包含另外安裝的公司根憑證。
       NODE_EXTRA_CA_CERTS: /host-certs/ca-certificates.crt
+      HOST_FILE: /state/host.json
     volumes:
       - /etc/ssl/certs:/host-certs:ro
+      # 備份有沒有成功，讓管理員在畫面上看得到。
+      - ./state:/state:ro
     depends_on:
       db: { condition: service_healthy }
   db:
     image: ${IMAGE}:postgres-17
+    # 每位使用者用自己的帳號連線，tabloom 用其中六成（server/databases.ts）。
+    # 預設要改過兩成的資料才整理一次表格。十萬筆的表格一直有人改時，數筆數會先慢幾十倍，所以改過百分之一就整理。
+    command: postgres -c max_connections=200 -c autovacuum_vacuum_scale_factor=0.01
     restart: unless-stopped
     logging: *logging
     networks: [back]

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import type { Answer, AskFilter, AskPlan, Condition, Field, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { calcText, canShow, filterText, groupText, readingText, takeText, valueText } from './askText.ts'
+import { calcText, canShow, filterText, groupText, havingText, readingText, takeText, valueText } from './askText.ts'
 import { daysLeft, display, personName, rowTitle } from './format.ts'
 import { Cell } from './Grid.tsx'
 
@@ -16,6 +16,8 @@ const keeperOf = (table: Table, row: Row) =>
 /** 用表格真的有的選項組成問題，不必自己想怎麼開口；能問越多條件的表排越前面。 */
 const examples = (tables: Table[]) => tables.map((t) => [t.name, t.fields.flatMap((f) =>
   (f.kind === 'checkbox' ? [f.name] : f.kind === 'select' || f.kind === 'multi' ? f.options!.filter((o) => o.length > 1).slice(0, 1) : []))] as const)
+  // 「已驗收、待驗收的有哪些」：說的是同一件事的兩種答案，不能放在同一句。
+  .map(([name, words]) => [name, words.filter((w, i) => i === 0 || !words.slice(0, i).some((x) => [...w].some((_, k) => k > 0 && x.includes(w.slice(k - 1, k + 1)))))] as const)
   .filter(([, words]) => words.length).toSorted((a, b) => b[1].length - a[1].length)
   .slice(0, 3).map(([name, words]) => `${name}裡，${words.slice(0, 2).join('、')}的有哪些？`)
 
@@ -112,6 +114,9 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
         <div>{answer.which.map((name) => <button key={name} onClick={() => onTable(name)}>{name}</button>)}</div></div>
     )
   }
+  // 只看得到部分資料的人，「沒有符合」和合計都只算了看得到的；連結到的表也一樣。
+  const seen = table ? [table, ...tables.filter((t) => table.fields.some((f) => f.linkTable === t.name) || filters.some((f) => f.from !== undefined && f.field === t.name))] : tables
+  const limited = seen.some((t) => t.limit) && <p className="hint ask-limited">管理者設定你只看得到部分資料，這裡只用你看得到的回答。</p>
   const second = answer.other && tables.find((t) => t.name === answer.other!.table)
   const other = second && answer.other && (
     <div className="notice ask-other" role="status"><strong>這個問題有兩種讀法，結果不一樣。</strong>下面是其中一種，請看條件對不對。
@@ -124,7 +129,8 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
         {offline}
         {other}
         <div className="notice warn" role="status"><strong>看不懂這個問題，所以沒有列出資料。</strong>
-          {table ? `「${table.name}」可以問的有：${table.fields.filter((f) => !f.primaryKey).map((f) => f.name).join('、')}。` : '請說出想找的東西有什麼特徵，或先選要查哪張表。'}{didYouMean}</div>
+          {table ? `「${table.name}」可以問的有：${table.fields.filter((f) => !f.primaryKey && f.kind !== 'masked').map((f) => f.name).join('、')}。` : '請說出想找的東西有什麼特徵，或先選要查哪張表。'}{didYouMean}</div>
+        {limited}
         {pick}
       </>
     )
@@ -147,6 +153,7 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
       </div>
       {ignored}
       {background}
+      {limited}
       {total > 0 && calc && <Figure answer={answer} table={table} tables={tables} />}
       {versus ? null : total === 0 ? (
         <div className="ask-none" role="status">
@@ -155,7 +162,7 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
             {near.map((n) => <button key={n.without} onClick={() => onCondition(filters.toSpliced(n.without, 1))}>不管「{textOf(filters[n.without]!)}」：{n.count.toLocaleString()} 筆</button>)}</>}
         </div>
       ) : (
-        calc ? <details className="ask-from"><summary>看是哪 {total.toLocaleString()} 筆算出來的</summary><p>{more}</p>{list}</details>
+        calc ? <details className="ask-from"><summary>看是哪 {(total - (answer.skipped ?? 0)).toLocaleString()} 筆算出來的</summary><p>{more}</p>{list}</details>
         : <>
           <div className="ask-found"><h2>{unsure.length ? `符合其他條件的有 ${total.toLocaleString()} 筆` : `找到 ${total.toLocaleString()} 筆`}{taken && `：${taken}`}</h2>{more}</div>
           {list}
@@ -166,11 +173,17 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
 }
 
 /** 算出來的答案：一個數字、每一組各多少，或兩邊的比較。 */
-function Figure({ answer: { calc, value, groups, sides, unsure }, table, tables }: { answer: Answer; table: Table; tables: Table[] }) {
+function Figure({ answer: { calc, value, groups, sides, unsure, also, skipped }, table, tables }: { answer: Answer; table: Table; tables: Table[] }) {
   if (!calc) return null
   // 兩邊都只有一筆時（例如兩個型號比售價），不必說是合計。
   const what = sides && calc.field !== undefined && sides.items.every((s) => s.count <= 1) ? calc.field : calcText(table, calc, tables)
   const but = unsure.length > 0 && <p className="hint">只看得懂的條件算出來的，不一定是你要的。</p>
+  // 兩個數字並排時，一起寫出差多少。
+  const second = calc.also === undefined ? null : { ...calc, field: calc.also }
+  const gap = (a: string | null, b?: string | null) => (a === null || b == null ? '－' : valueText(table, calc, String(Number((Number(b) - Number(a)).toPrecision(12)))))
+  const partly = skipped ? <p className="hint">有 {skipped.toLocaleString()} 筆沒有同時填「{calc.field}」和「{calc.also ?? calc.minus ?? calc.per}」，沒有算進來。</p> : null
+  const head = second && calc.op === 'sum' ? calc.field : what
+  const both = second && <><th scope="col">{calc.op === 'sum' ? calc.also : calcText(table, second, tables)}</th><th scope="col">{calc.also} − {calc.field}</th></>
   if (sides) {
     return (
       <div className="ask-figure" role="status">
@@ -182,17 +195,27 @@ function Figure({ answer: { calc, value, groups, sides, unsure }, table, tables 
     )
   }
   if (groups && calc.by) {
-    const counted = calc.op === 'count'
+    const counted = calc.op === 'count' || !!second
     return (
       <div className="ask-figure" role="status">
-        <h2>{calc.top ? `${what}${calc.top.desc ? '最多' : '最少'}的${groupText(calc.by)}` : `每個${groupText(calc.by)}的${what}`}</h2>
-        <table><thead><tr><th scope="col">{groupText(calc.by)}</th><th scope="col">{what}</th>{!counted && <th scope="col">筆數</th>}</tr></thead>
-          <tbody>{groups.map((g) => <tr key={g.label ?? ''}><th scope="row">{g.label ?? '（沒有填）'}</th><td>{valueText(table, calc, g.value)}</td>{!counted && <td>{g.count.toLocaleString()}</td>}</tr>)}</tbody></table>
+        <h2>{calc.top ? `${what}${calc.top.desc ? '最多' : '最少'}的${groupText(calc.by)}` : `每個${groupText(calc.by)}的${what}`}{second && `和${calcText(table, second, tables)}`}{calc.having && !(calc.top && groups.length) && `（${havingText(calc)}）：${groups.length ? `共 ${groups.length.toLocaleString()} 個` : '沒有'}`}</h2>
+        <table><thead><tr><th scope="col">{groupText(calc.by)}</th><th scope="col">{head}</th>{both}{!counted && <th scope="col">筆數</th>}</tr></thead>
+          <tbody>{groups.map((g) => <tr key={g.label ?? ''}><th scope="row">{g.label ?? '（沒有填）'}</th><td>{valueText(table, calc, g.value)}</td>{second && <><td>{valueText(table, second, g.also ?? null)}</td><td>{gap(g.value, g.also)}</td></>}{!counted && <td>{g.count.toLocaleString()}</td>}</tr>)}</tbody></table>
+        {partly}
         {but}
       </div>
     )
   }
-  return <div className="ask-figure" role="status"><p>{what}</p><h2 className="ask-number">{valueText(table, calc, value)}</h2>{but}</div>
+  if (second) {
+    return (
+      <div className="ask-figure" role="status">
+        <table><thead><tr><th scope="col">{what}</th>{both}</tr></thead><tbody><tr><td>{valueText(table, calc, value)}</td><td>{valueText(table, second, also ?? null)}</td><td>{gap(value, also)}</td></tr></tbody></table>
+        {partly}
+        {but}
+      </div>
+    )
+  }
+  return <div className="ask-figure" role="status"><p>{what}</p><h2 className="ask-number">{valueText(table, calc, value)}</h2>{partly}{but}</div>
 }
 
 function Found({ table, row, filters, onOpen }: { table: Table; row: Row; filters: AskFilter[]; onOpen: (table: string, id: string) => void }) {
@@ -202,7 +225,7 @@ function Found({ table, row, filters, onOpen }: { table: Table; row: Row; filter
     .sort((a, b) => Number(asked.has(b.name)) - Number(asked.has(a.name)))
   const old = table.fields.filter(isConfirmed).map((f) => daysLeft(f, row.values[f.name])).filter((d) => d !== null && -d > STALE)[0]
   const keeper = keeperOf(table, row)
-  const title = rowTitle(table.labelField, row)
+  const title = rowTitle(table, row)
   return (
     <li className="ask-row">
       <h3>{row.id ? <button className="link" onClick={() => onOpen(table.name, row.id!)}>{title}</button> : title}</h3>

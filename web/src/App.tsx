@@ -1,20 +1,25 @@
 import { forgetRows, SidePins } from './Shelf.tsx'
 import { mergeText } from './MergeList.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Condition, Database, DatabaseContents, Me } from '../../shared/types.ts'
+import type { Condition, Database, DatabaseContents, Me, OpenForm } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT, FOLLOWED } from './api.ts'
 import { useAiChanged, useAiChanges } from './ai.ts'
 import { Ask } from './Ask.tsx'
+import { Boundary } from './Boundary.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, pointAt, type HelpAction } from './Help.tsx'
+import { BackupDialog } from './BackupDialog.tsx'
+import { HostNotice } from './HostNotice.tsx'
 import { draftsFor } from './drafts.ts'
+import { hosted, reload, takeTicket } from './hosted.ts'
 import { arrive, forgetAll, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { PlanDialog } from './PlanDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
 import { Todo } from './Todo.tsx'
 import { Find } from './Find.tsx'
+import { GuestForm } from './FormView.tsx'
 import { MyEmail } from './marks.ts'
 import { findHref, todoHref, go, lastView, linkTo, rememberView, usePlace } from './place.ts'
 import { PasteView } from './PasteView.tsx'
@@ -30,6 +35,11 @@ import { used, useUsage } from './usage.ts'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
 import { Dialog, Logo, MenuItem, Popover } from './ui.tsx'
 
+// 票只能用一次，所以在畫面開始前就取出並登入。
+const ticket = takeTicket()
+const entering = ticket === null ? null : account.launch(ticket)
+entering?.catch(() => {})
+
 export function App() {
   const place = usePlace()
   // undefined 表示還在確認登入狀態。
@@ -41,9 +51,14 @@ export function App() {
   }, [])
   const [company, setCompany] = useState(false)
   const [error, setError] = useState('')
+  const [refused, setRefused] = useState('')
 
   useEffect(() => {
-    account.me().then((r) => { setCompany(r.companySignIn); setMe(r.me) }, (e: Error) => setError(e.message))
+    if (hosted) {
+      setCompany(true)
+      if (entering) entering.then(setMe, (e: Error) => { setRefused(e.message); setMe(null) })
+      else setMe(null)
+    } else account.me().then((r) => { setCompany(r.companySignIn); setMe(r.me) }, (e: Error) => setError(e.message))
     const signedOut = () => setMe(null)
     addEventListener(SIGNED_OUT, signedOut)
     return () => removeEventListener(SIGNED_OUT, signedOut)
@@ -52,16 +67,16 @@ export function App() {
   // 登入用的網址只用一次，登入後不留在網址列。
   const signedIn = (user: Me | null) => { history.replaceState(null, '', '#'); dispatchEvent(new HashChangeEvent('hashchange')); setMe(user) }
 
-  if (error) return <p className="banner error" role="alert">{error} <button className="link" onClick={() => location.reload()}>重試</button></p>
+  if (error) return <p className="banner error" role="alert">{error} <button className="link" onClick={reload}>重試</button></p>
   if (place.db === 'invite') {
     return <AcceptInvite token={place.table} onSignedIn={signedIn} />
   }
   if (me === undefined) return null
-  if (me === null) return <Login company={company} problem={place.db === 'sign-in' ? place.table : undefined} onSignedIn={place.db === 'sign-in' ? signedIn : setMe} />
+  if (me === null) return <Login company={company} problem={hosted ? refused : place.db === 'sign-in' ? place.table : undefined} onSignedIn={place.db === 'sign-in' ? signedIn : setMe} />
   return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import'
+type Modal = 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import'
 
 function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -127,7 +142,34 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     addEventListener(FOLLOWED, again)
     return () => removeEventListener(FOLLOWED, again)
   }, [reload])
-  const waiting = useAiChanges(api)
+  // 短連結只有檢視的代號，找到是哪張表再打開。
+  useEffect(() => {
+    if (place.table || !place.view || contents?.db !== place.db) return
+    const table = contents.tables.find((t) => t.views.some((v) => v.id === place.view))
+    if (!table) {
+      let left = false
+      const at = JSON.stringify([place.db, place.view])
+      account.openForm(place.db, place.view).then((form) => { if (!left) setGuest({ at, form }) }, (e: Error) => {
+        if (left) return
+        go(place.db)
+        setError(e.message)
+      })
+      return () => { left = true }
+    }
+    history.replaceState(null, '', `#${[place.db, table.name, place.view].map(encodeURIComponent).join('/')}`)
+    dispatchEvent(new HashChangeEvent('hashchange'))
+  }, [place, contents])
+  // 開放給每個人填的表單：不是成員，或自己看不到那張表時，只打開那一份。
+  const [guest, setGuest] = useState<{ at: string; form: OpenForm } | null>(null)
+  const here = JSON.stringify([place.db, place.view])
+  const outside = !!place.view && !!databases && !(databases.find((d) => d.id === place.db)?.username != null)
+  // 看得到但不能新增的成員，也照沒受邀的人那樣填。
+  const lent = !outside && !!place.view && contents?.db === place.db && contents.tables.some((t) => !t.can.insert && t.views.some((v) => v.id === place.view && v.config.anyone))
+  useEffect(() => {
+    if (!outside && !lent) return
+    account.openForm(place.db, place.view).then((form) => setGuest({ at: here, form }), (e: Error) => setError(e.message))
+  }, [outside, lent, here])
+  const { waiting, used: aiUsed, advised } = useAiChanges(api)
   // AI 建了新表時，左邊的清單也要跟著出現。
   useAiChanged((all) => { if (all.some((c) => c.action === 'create')) void reload() })
 
@@ -193,6 +235,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   })
   const helpButton = database && ready && <button className="link help-button" data-use="help" aria-expanded={help} onClick={() => { setHelp(!help); setSmall(false) }}>怎麼用</button>
 
+  const signOut = () => void account.logout().then((next) => { forgetRows(); return next ? location.assign(next) : onSignOut() }, (e: Error) => setError(e.message))
+  if (guest?.at === here) return <GuestForm key={here} db={place.db} view={place.view} form={guest.form} email={me.email} onSignOut={signOut} onHome={databases?.length ? () => { setGuest(null); go(databases[0]!.id) } : null} />
   return (
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}>
       <div className="app" data-help={help}>
@@ -227,7 +271,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding && !doing ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding && !doing ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t)) }}>{t.name}</button>
               </li>
             ))}
           </ul>
@@ -235,17 +279,20 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
           {ready && database?.owner && <button className="link" onClick={() => { setInviting(undefined); setModal('members') }}>＋ 邀請同事、設定權限</button>}
-          {ready && !!current?.tables.length && <button className="link" onClick={() => setModal('myKeys')}>＋ 讓我的 AI 幫忙</button>}
+          {ready && !!current?.tables.length && <button className="link" onClick={() => setModal('myKeys')}>{aiUsed ? '我的 AI 做了什麼' : '＋ 讓我的 AI 幫忙'}</button>}
           <div className="account">
             <span className="ellipsis hint" title={me.email}>{me.email}</span>
             <button className="link" onClick={() => setModal('feedback')}>給意見</button>
             {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
             {me.admin && <button className="link" onClick={() => setModal('usage')}>使用狀況</button>}
-            <button className="link" onClick={() => account.logout().then((next) => { forgetRows(); return next ? location.assign(next) : onSignOut() }, (e: Error) => setError(e.message))}>登出</button>
+            {hosted?.backup && me.owner && <button className="link" onClick={() => setModal('backup')}>備份</button>}
+            {!hosted && <button className="link" onClick={signOut}>登出</button>}
           </div>
         </nav>
         <main>
+          {me.admin && <HostNotice />}
           {error && <p className="banner error" role="alert">{error} <button className="link" onClick={() => void (databases ? reload() : reloadDatabases())}>重試</button></p>}
+          <Boundary at={JSON.stringify([place, !!pasting, relating, asking])}>
           {databases?.length === 0 && (
             <div className="empty">
               {me.admin ? (
@@ -274,27 +321,29 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
           {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
-            onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, name)) }} />}
+            onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, current?.tables.find((t) => t.name === name) ?? name)) }} />}
           {current && askedOnce && <Ask onMyAi={() => setModal('myKeys')} key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
-          {doing && <Todo waiting={waiting} onReview={(c) => setReviewing(c.id)} key={id} db={id!} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} />}
+          {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
-          {table && !greeting && !pasting && !relating && !asking && !finding && !doing && <TableView waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} />}
+          {table && !greeting && !pasting && !relating && !asking && !finding && !doing && <TableView onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} />}
           {current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
               <h1>沒有可以顯示的表格</h1>
               <p>{database!.access ? `管理者（${database!.manager}）還沒有開放任何表格給你，請對方設定。` : `帳號「${database!.username}」還沒有讀取任何表格的權限，請資料庫的管理者開放。`}</p>
             </div>
           )}
+          </Boundary>
         </main>
         {help && current && <Help database={database!} table={table} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'feedback' && <FeedbackDialog onClose={close} />}
         {modal === 'usage' && <UsageDialog onClose={close} />}
+        {modal === 'backup' && <BackupDialog onClose={close} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onClose={close} />}
         {modal === 'members' && <MembersDialog start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onAccounts={() => setModal('accounts')} onClose={close} />}
         {modal === 'accounts' && <AccountsDialog onMine={() => setModal('myKeys')} database={database!} tables={current?.tables ?? []} onClose={close} />}
@@ -317,7 +366,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             text={database!.owner ? '所有成員都會失去這個連線，存好的畫面、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
             onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
-        {modal === 'import' && <ImportDialog into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [] }) => {
+        {modal === 'import' && <ImportDialog reload={reload} into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [] }) => {
           for (const l of linked) recordFor(id!, l.table, { remove: l.ids })
           const what = merge ? mergeText(merge) : `已匯入 ${rows.toLocaleString()} 筆`
           arrive(id!, name, undo ?? null, [what, ...linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].join('，'))

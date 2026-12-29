@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import type { CellValue, ChartPick, Field, Filter, Row, Table } from '../../shared/types.ts'
+import { useMemo, useRef, useState } from 'react'
+import { isBorrowed, type CellValue, type ChartPick, type Field, type Filter, type Row, type Table } from '../../shared/types.ts'
 import { display, rowTitle } from './format.ts'
 import { Cell } from './Grid.tsx'
 import { useRows, type Edit, type LayoutProps } from './layout.ts'
@@ -14,9 +14,9 @@ export const canEditHere = (table: Table) => table.can.update && !!table.primary
 /** 沒有名稱的（例如每月計畫）用日期說是哪一筆。 */
 export function nameOf(table: Table, row: Row) {
   const label = table.fields.find((f) => f.name === table.labelField)
-  if (label && !label.primaryKey && display(label, row)) return rowTitle(table.labelField, row)
+  if (label && !label.primaryKey && display(label, row)) return rowTitle(table, row)
   const day = table.fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && display(f, row))
-  return day ? display(day, row) : rowTitle(table.labelField, row)
+  return day ? display(day, row) : rowTitle(table, row)
 }
 
 /** 點一下就能改的一格：選好、按 Enter 或點別的地方就存，按 Esc 不改。 */
@@ -32,7 +32,7 @@ export function EditCell({ table, field, row, mark, open, onEdit }: { table: Tab
     const next = value === '' ? null : value
     if (!save || String(next ?? '') === String(was ?? '')) return
     const [old, now] = [row, { ...row, values: { ...row.values, [field.name]: next }, labels: { ...row.labels, [field.name]: label } }].map((r) => (field.kind === 'checkbox' ? (r.values[field.name] ? '勾選' : '沒有勾選') : display(field, r).replaceAll('\n', '、').slice(0, 30) || '空白'))
-    void onEdit(table, { update: [{ id: row.id!, values: { [field.name]: next } }] }, `「${nameOf(table, row)}」的「${field.name}」從 ${old} 改成 ${now}`)
+    void onEdit(table, { update: [{ id: row.id!, values: { [field.name]: next }, expect: { [field.name]: was } }] }, `「${nameOf(table, row)}」的「${field.name}」從 ${old} 改成 ${now}`)
   }
   if (!draft) {
     return (
@@ -65,7 +65,10 @@ export function EditCell({ table, field, row, mark, open, onEdit }: { table: Tab
 export function EditRows({ table, query, picks, name, first, onEdit, onClose }: { table: Table; query: LayoutProps['query']; picks?: ChartPick[]; name: string; first: (string | undefined)[]; onEdit: Edit; onClose: () => void }) {
   const [limit, setLimit] = useState(STEP)
   const [find, setFind] = useState('')
-  const { page, error } = useRows(table, { ...query, search: `${query.search} ${find}`.trim() }, query.within ?? NONE, limit, picks)
+  const amount = table.fields.find((f) => f.name === first[0] && f.kind === 'number')
+  /** 改的時候這裡看不到圖上的數字，所以把合計寫在上面。 */
+  const sum = useMemo(() => (amount ? { [amount.name]: 'sum' as const } : undefined), [amount?.name])
+  const { page, error } = useRows(table, { ...query, search: `${query.search} ${find}`.trim() }, query.within ?? NONE, limit, picks, sum)
   /** 沒有搜尋時共有幾筆；好幾筆才需要搜尋。 */
   const all = useRef(0)
   if (page && !find) all.current = page.total
@@ -74,7 +77,7 @@ export function EditRows({ table, query, picks, name, first, onEdit, onClose }: 
   const label = table.fields.find((f) => f.name === table.labelField && !f.primaryKey)
   return (
     <aside className="pick edit-rows" aria-label={`改「${name}」的資料`}>
-      <header><h2>{name}</h2><button className="icon" aria-label="關閉" onClick={onClose}>✕</button></header>
+      <header><div><h2>{name}</h2>{page && amount && !isBorrowed(amount) && page.total > 1 && <strong>「{amount.name}」合計 {Number(page.totals[amount.name] ?? 0).toLocaleString()}</strong>}</div><button className="link" aria-label="收起，關閉這份清單" onClick={onClose}>收起</button></header>
       {error && <p className="error" role="alert">{error}</p>}
       <p className="hint">{page ? `「${table.name}」裡的 ${page.total.toLocaleString()} 筆。點一下內容就能改，改完圖會跟著變。` : '讀取中…'}</p>
       {(all.current > 5 || find) && <input type="search" aria-label="找其中一筆" placeholder="找其中一筆" value={find} onChange={(e) => setFind(e.target.value)} />}

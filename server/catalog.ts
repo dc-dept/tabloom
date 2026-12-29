@@ -1,8 +1,10 @@
 import { CODE_NAME } from '../shared/csv.ts'
-import { canLookUp, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
+import { bandNames, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Formula, type MaskedField, type Rule, type Table, type View } from '../shared/types.ts'
+import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { seenOnly, type Meta, type SavedKind } from './meta.ts'
+import { unlessChanged } from './structure.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
 
@@ -35,9 +37,10 @@ interface ColumnRow {
   can_delete: boolean
   can_alter: boolean
   restorable: boolean
+  readable: boolean
 }
 
-/** 每個動作都會讀一次，所以整張表的事只算一次，不要逐欄重算；資料庫可能有好幾百張表。 */
+/** 整張表的事只算一次，不要逐欄重算；資料庫可能有好幾百張表。用到新的系統目錄時，structure.ts 的代號也要加上它。 */
 const COLUMNS = `
   with me as (select oid from pg_roles where rolname = current_user),
   -- 連帶刪除的其他資料與多欄位的連結無法一起保留。
@@ -55,7 +58,7 @@ const COLUMNS = `
          and not exists (select from pg_policy p where p.polrelid = j.oid and not p.polpermissive and not starts_with(p.polname, '${CELLS_PREFIX}') and (select oid from me) = any(p.polroles)))
        and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
        -- 連過來的資料有些看不到，就沒辦法把連結接回去。
-       or r.confdeltype = 'n' and not has_table_privilege(r.conrelid, 'select')
+       or r.confdeltype = 'n' and not has_column_privilege(r.conrelid, r.conkey[1], 'select')
        or r.conrelid in (select p.polrelid from pg_policy p where not p.polpermissive and (select oid from me) = any(p.polroles)))
   ),
   tables as materialized (
@@ -97,10 +100,10 @@ const COLUMNS = `
          end as enum_options,
          c.links -> a.attnum::text ->> 0 as link_table, c.links -> a.attnum::text ->> 1 as link_column,
          coalesce(has_column_privilege(c.oid, a.attnum, 'insert') or has_column_privilege(c.oid, a.attnum, 'update'), false) as writable,
-         c.can_insert, c.can_update, c.can_delete, c.can_alter, c.restorable
+         c.can_insert, c.can_update, c.can_delete, c.can_alter, c.restorable,
+         coalesce(has_column_privilege(c.oid, a.attnum, 'select'), true) as readable
     from tables c
     left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
-                              and has_column_privilege(c.oid, a.attnum, 'select')
     left join pg_type t on t.oid = a.atttypid
    order by c.relname, a.attnum`
 
@@ -112,6 +115,7 @@ interface RuleRow {
   key_fields: string[]
   used_fields: string[]
   first_key: string
+  condition: string | null
 }
 
 /** tabloom 建立的規則用名稱辨認，才不必在資料庫裡另外留記號。 */
@@ -127,7 +131,7 @@ const RULES = `
                  select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = i.oid
                     and d.refclassid = 'pg_class'::regclass and d.refobjid = c.oid and d.refobjsubid = a.attnum)
                 order by a.attnum) as used_fields,
-         pg_get_indexdef(i.oid, 1, false) as first_key
+         pg_get_indexdef(i.oid, 1, false) as first_key, pg_get_expr(x.indpred, x.indrelid) as condition
     from pg_index x
     join pg_class i on i.oid = x.indexrelid
     join pg_class c on c.oid = x.indrelid
@@ -144,7 +148,9 @@ function readRule(r: RuleRow): Rule | null {
   if (!start || !end) return null
   const plain = (s: string) => (s.startsWith('"') ? s.slice(1, -1).replaceAll('""', '"') : s)
   const period = [plain(start), plain(end)] as const
-  return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], resource: r.used_fields.find((f) => !period.includes(f)) ?? null }
+  return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], resource: r.used_fields.find((f) => !period.includes(f)) ?? null,
+    // 沒有要求填好結束，就是空白的也算使用中。
+    ...(!r.condition?.includes(`(${end} IS NOT NULL)`) && { open: true }) }
 }
 
 /**
@@ -171,11 +177,32 @@ function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): 
   return 'other'
 }
 
+/** 名稱裡的數字照大小排：「表2」在「表10」前面；其他的順序不變。 */
+export function byNumber(a: string, b: string): number {
+  const [x, y] = [a, b].map((s) => s.split(/(\d+)/)) as [string[], string[]]
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const [p, q] = [x[i]!, y[i]!]
+    if (p === q) continue
+    // 奇數的位置一定是數字；大小一樣時（01 與 1）再比寫法。
+    if (i % 2 && Number(p) !== Number(q)) return Number(p) - Number(q)
+    return p < q ? -1 : 1
+  }
+  return x.length - y.length
+}
+
 async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null): Promise<Table[]> {
   const saved = await meta.fields()
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
   const spread = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'cell' ? [{ table, name, cell: f.options }] : [])))
-  const { rows: all } = await db.query<ColumnRow>(COLUMNS, [schema, pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]])
+  const stored = [pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]]
+  const limits = await meta.myLimits()
+  const { all: columns, rules } = await unlessChanged(db, JSON.stringify([meta.database, stored]), schema, async () => ({
+    all: (await db.query<ColumnRow>(COLUMNS, [schema, ...stored])).rows,
+    rules: (await db.query<RuleRow>(RULES, [schema])).rows,
+  }))
+  // 看不到的欄位只用來判斷這張表是不是完整的，之後的每一步都當作沒有這一欄。設定要藏起來的，就算有人在別處開放了也不顯示。
+  const covered = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
+  const all = columns.filter((c) => !covered(c)), kept = columns.filter(covered)
   const paired = new Set(pairings.map((p) => p.via))
   // 個人金鑰只選了寬表時，明細表只留寬表用到的欄位，而且只能查；和公用金鑰的 shareCells 相同。
   const parts = new Map<string, Set<string>>()
@@ -221,15 +248,38 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       required: c.required && !c.has_default && !c.generated,
     }
     if (kind === 'select' || kind === 'multi') {
-      field.options = c.enum_options ?? (Array.isArray(extra?.options) ? extra.options : null) ?? []
+      field.options = c.enum_options?.slice() ?? (Array.isArray(extra?.options) ? extra.options : null) ?? []
       field.fixedOptions = c.enum_options !== null
     }
     if (kind === 'person') field.options = people
-    if (c.computed && extra?.kind === 'formula') field.formula = extra.options
+    if (c.computed && extra?.kind === 'formula') {
+      field.formula = extra.options
+      if (extra.options.bands) Object.assign(field, { kind: 'select' }, graded(extra.options))
+    }
     if (kind === 'link') field.linkTable = c.link_table!
     table.fields.push(field)
   }
   for (const table of tables.values()) table.labelField = labelFieldOf(table.fields)
+  for (const name of new Set(kept.map((c) => c.table_name))) {
+    const table = tables.get(name)
+    if (!table || paired.has(name)) continue
+    const whole = columns.filter((c) => c.table_name === name && c.field_name !== null), hidden = new Set(kept.filter((c) => c.table_name === name).map((c) => c.field_name!))
+    const kindIn = (c: ColumnRow) => kindOf(c, c.link_table !== null && !c.pk, saved.get(name)?.get(c.field_name!)?.kind)
+    table.partial = true
+    // 有一定要填的看不到，新增一定會失敗。
+    if (whole.some((c) => hidden.has(c.field_name!) && c.required && !c.has_default && !c.generated)) table.can.insert = false
+    // 換成另一欄代表的話，條件裡的名稱會對到不相干的內容。
+    const label = labelFieldOf(whole.map((c) => ({ name: c.field_name!, kind: kindIn(c) })))
+    if (label !== null && hidden.has(label)) {
+      table.labelField = null
+      table.unnamed = true
+    }
+    const masked = whole.flatMap((c, i): MaskedField[] => (limits.get(name)?.columns[c.field_name!] === 'mask' && hidden.has(c.field_name!) && canMask(kindIn(c))
+      ? [{ name: c.field_name!, kind: kindIn(c), ...(c.field_note && { note: c.field_note }), after: whole.slice(0, i).at(-1)?.field_name ?? null }] : []))
+    // 前面那一欄看不到時，再往前找，不能說出它的名稱。
+    for (const m of masked) while (m.after !== null && hidden.has(m.after) && !masked.some((x) => x.name === m.after)) m.after = whole[whole.findIndex((c) => c.field_name === m.after) - 1]?.field_name ?? null
+    if (masked.length && table.primaryKey) table.masked = masked
+  }
   // 連到好幾筆的欄位：配對的表格只用來存放，不另外列出來。
   for (const { table: name, name: field, via, was } of pairings) {
     const table = tables.get(name)
@@ -258,16 +308,17 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     for (const f of detail.fields) f.readonly = true
   }
   const looks = new Map(views.flatMap((v) => (v.kind === 'base' && v.config.looks ? [[v.table_name, v.config.looks]] : [])))
-  const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name] ?? (field.cell && looks.get(field.cell.table)?.[field.cell.value]); if (look) field.look = look }
+  // 顏色依選項的名稱設定；連結欄位沒有選項，存了的話會是那一筆的名稱，不給看。
+  const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name] ?? (field.cell && looks.get(field.cell.table)?.[field.cell.value]); if (look) field.look = field.linkTable && look.colors ? { ...look, colors: undefined } : look }
   for (const table of tables.values()) for (const field of table.fields) dress(table, field)
   // 帶出來與統計的欄位放在最後。對方的欄位不在了、沒有權限，或名稱被別的程式用掉時就不顯示。
-  const borrowed = [...tables.values()].filter((t) => !parts.has(t.name)).flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
-    if (table.fields.some((f) => f.name === name)) return []
+  const borrowed = (which: 'lookup' | 'rollup') => [...tables.values()].filter((t) => !parts.has(t.name)).flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
+    if (extra.kind !== which || table.fields.some((f) => f.name === name)) return []
     if (extra.kind === 'rollup') {
-      const { total, during, ...via } = extra.options
+      const { total, during, only, ...via } = extra.options
       const source = tables.get(via.table)
       const from = source?.fields.find((f) => f.name === total?.field)
-      if (!table.primaryKey || source?.fields.find((f) => f.name === via.link)?.linkTable !== table.name || (total && !(from && rollupOps(from).includes(total.op))) || (during && !source.fields.some((f) => f.name === during.field && ['date', 'datetime'].includes(f.kind)))) return []
+      if (!table.primaryKey || source?.fields.find((f) => f.name === via.link)?.linkTable !== table.name || (total && !(from && rollupOps(from).includes(total.op))) || (during && !source.fields.some((f) => f.name === during.field && ['date', 'datetime'].includes(f.kind))) || (only && !source.fields.some((f) => f.name === only.field && canSingleOut(f)))) return []
       const date = from && from.kind !== 'number'
       return [{ table, field: { name, kind: date ? from.kind : 'number', pgType: date ? from.pgType : 'numeric', primaryKey: false, readonly: true, required: false, rollup: extra.options, ...(from?.look && { look: from.look }) } satisfies Field }]
     }
@@ -279,9 +330,24 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     return [{ table, field: { name, ...(note && { note }), pgType, primaryKey: false, readonly: true, required: false, lookup: extra.options, ...(look && { look }),
       ...(kind === 'link' || kind === 'links' ? { kind: 'text' as const } : { kind, ...(options && { options, fixedOptions }) }) } satisfies Field }]
   }))
+  /** 用到帶出來的欄位的算式。統計可以再加總它，它又可以用統計的結果，所以分前後兩次。 */
+  const live = (how: 'near' | 'far') => [...tables.values()].flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
+    if (extra.kind !== 'formula' || table.fields.some((f) => f.name === name)) return []
+    const kind = formulaKind(table.fields, extra.options)
+    if (kind !== 'number' && kind !== 'date' && kind !== 'select' && kind !== 'text' && kind !== 'longtext') return []
+    return [{ table, field: { name, kind, pgType: kind === 'number' ? 'numeric' : kind === 'date' ? kind : 'text', ...(kind === 'select' && graded(extra.options)), primaryKey: false, readonly: true, required: false, formula: extra.options, live: how } }]
+  }))
   // 沒有另外設定時，和對方的欄位顯示得一樣。
-  for (const { table, field } of borrowed) { dress(table, field); table.fields.push(field) }
-  const { rows: rules } = await db.query<RuleRow>(RULES, [schema])
+  const put = (found: { table: Table; field: Field }[]) => { for (const { table, field } of found) { dress(table, field); table.fields.push(field) } return found.length }
+  put(borrowed('lookup'))
+  // 算式還能用到別的算式，所以加到沒有新的為止。
+  while (put(live('near')));
+  put(borrowed('rollup'))
+  while (put(live('far')));
+  for (const table of tables.values()) {
+    const order = [...saved.get(table.name)?.keys() ?? []], late = table.fields.filter((f) => f.lookup || f.rollup || f.live)
+    if (late.length > 1) table.fields = [...table.fields.filter((f) => !late.includes(f)), ...late.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))]
+  }
   for (const r of rules) {
     const table = tables.get(r.table_name)
     const rule = table && readRule(r)
@@ -290,7 +356,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   for (const { table: name, ...ask } of await meta.asks()) { const table = tables.get(name); if (table?.fields.some((f) => f.name === ask.field)) table!.ask = ask }
   for (const { table: name, ...check } of await meta.checks()) { const table = tables.get(name); if (table) table.check = check }
-  for (const [name, limit] of await meta.myLimits()) { const table = tables.get(name); if (table) table.limit = limit }
+  // 有沒有藏起來的欄位、叫什麼名稱，都不告訴他。
+  for (const [name, { match, filters }] of limits) { const table = tables.get(name); if (table && filters.length) table.limit = { match, filters } }
   for (const { table_name, config: whole, owner, ...rest } of views) {
     const table = tables.get(table_name)
     // 別人只給自己看的，不列出來。
@@ -300,11 +367,14 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     else {
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       // 已經不適用的條件就略過。
-      table.marks = (view.config.marks ?? []).filter((m) => { const f = table.fields.find((x) => x.name === m.field); return f && OPS[f.kind].includes(m.op) })
+      table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
     }
   }
-  return [...tables.values()]
+  return [...tables.values()].sort((a, b) => byNumber(a.name, b.name))
 }
+
+/** 照分數分出來的等級，和單選一樣用挑的來篩選；選項要改算式才會變。 */
+const graded = (formula: Formula) => ({ options: bandNames(formula), fixedOptions: true })
 
 export class Catalog {
   readonly schema: string
@@ -329,6 +399,7 @@ export class Catalog {
 
   field(table: Table, name: string): Field {
     const field = table.fields.find((f) => f.name === name)
+    if (!field && table.masked?.some((m) => m.name === name)) throw new UserError(`「${name}」的內容已經遮住，不能用來搜尋、篩選、排序、統計或修改。`, 403)
     if (!field) throw new UserError(`「${table.name}」沒有「${name}」這個欄位。`, 404)
     return field
   }

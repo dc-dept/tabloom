@@ -2,24 +2,17 @@ import { useEffect, useMemo, useState } from 'react'
 import type { SplitSuggestion, Table } from '../../shared/types.ts'
 import { HowMany } from './Advice.tsx'
 import { useApi } from './api.ts'
-import { arrange, BOX, routeAll, type Edge } from './diagram.ts'
+import { arrange, type Edge } from './diagram.ts'
+import { Diagram, End, keyOf, type Focus } from './RelationDiagram.tsx'
 import { useAction } from './dialogs.tsx'
-import { fieldIcon } from './format.ts'
 import { forgetFor } from './history.ts'
 import { SplitDialog } from './SplitDialog.tsx'
 import { Dialog } from './ui.tsx'
-
-const keyOf = (e: Edge) => JSON.stringify([e.from, e.field])
 
 /** 用一句話說明一條線，不必看懂圖上的符號。 */
 const explain = (e: Edge) => (e.many
   ? `一筆「${e.from}」可以挑好幾筆「${e.to}」，一筆「${e.to}」也可以被好幾筆「${e.from}」挑到`
   : `每一筆「${e.from}」挑一筆「${e.to}」，一筆「${e.to}」可以有好幾筆「${e.from}」`)
-
-/** 一端可以有很多筆時畫成叉開的樣子，只有一筆時畫一條短線。 */
-function End({ x, y, side, many }: { x: number; y: number; side: number; many: boolean }) {
-  return <path d={many ? `M${x + side * 12} ${y} L${x} ${y - 6} M${x + side * 12} ${y} L${x} ${y + 6}` : `M${x + side * 8} ${y - 6} V${y + 6}`} />
-}
 
 /** 畫出每張表記了什麼、怎麼連在一起，也在這裡連起兩張表或拆開重複的內容。 */
 export function Relations({ db, tables, canCreate, reload, onOpen, onClose }: {
@@ -27,9 +20,9 @@ export function Relations({ db, tables, canCreate, reload, onOpen, onClose }: {
   onOpen: (table: string) => void; onClose: () => void
 }) {
   const api = useApi()
-  const { boxes, edges, alone, width, height } = useMemo(() => arrange(tables), [tables])
-  const routes = useMemo(() => routeAll(boxes, edges), [boxes, edges])
-  const [focus, setFocus] = useState<{ table?: string; edge?: string } | null>(null)
+  const diagram = useMemo(() => arrange(tables), [tables])
+  const { boxes, edges, alone } = diagram
+  const [focus, setFocus] = useState<Focus>(null)
   const [connecting, setConnecting] = useState(false)
   const [splitting, setSplitting] = useState<SplitSuggestion | null>(null)
   const [done, setDone] = useState('')
@@ -44,8 +37,7 @@ export function Relations({ db, tables, canCreate, reload, onOpen, onClose }: {
   }, [api, tables, canCreate, editable])
   const suggestions = found.filter((s) => tables.some((t) => t.name === s.table))
 
-  const isOn = (e: Edge) => focus !== null && (focus.edge === keyOf(e) || focus.table === e.from || focus.table === e.to)
-  const watch = (at: { table?: string; edge?: string }) => ({ onMouseEnter: () => setFocus(at), onMouseLeave: () => setFocus(null), onFocus: () => setFocus(at), onBlur: () => setFocus(null) })
+  const watch = (at: NonNullable<Focus>) => ({ onMouseEnter: () => setFocus(at), onMouseLeave: () => setFocus(null), onFocus: () => setFocus(at), onBlur: () => setFocus(null) })
   const splitTable = tables.find((t) => t.name === splitting?.table)
 
   return (
@@ -75,29 +67,7 @@ export function Relations({ db, tables, canCreate, reload, onOpen, onClose }: {
             <svg width="66" height="14" aria-hidden><g className="edge"><path d="M2 7 H64" /><End x={2} y={7} side={1} many /><End x={64} y={7} side={-1} many={false} /></g></svg>
             叉開的那一端可以有很多筆。按表格名稱可以打開它。
           </p>
-          <div className="diagram">
-            <div style={{ width, height }}>
-              <svg width={width} height={height} aria-hidden>
-                {edges.map((e, i) => {
-                  const r = routes[i]!
-                  return (
-                    <g key={keyOf(e)} className="edge" data-on={isOn(e)}>
-                      <path d={r.path} /><End x={r.x1} y={r.y1} side={r.d1} many /><End x={r.x2} y={r.y2} side={r.d2} many={e.many} />
-                    </g>
-                  )
-                })}
-              </svg>
-              {boxes.map((b) => (
-                <div key={b.table.name} className="table-box" style={{ left: b.x, top: b.y, width: BOX.width, height: b.height }} data-on={focus?.table === b.table.name} {...watch({ table: b.table.name })}>
-                  <button className="ellipsis" title={`打開「${b.table.name}」`} style={{ height: BOX.head }} onClick={() => onOpen(b.table.name)}>{b.table.name}</button>
-                  <ul>
-                    {b.fields.map((f) => <li key={f.name} style={{ height: BOX.row }} data-link={!!f.linkTable} data-name={f.name === b.table.labelField}><span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span><span className="ellipsis" title={f.name}>{f.name}</span></li>)}
-                    {b.more > 0 && <li className="hint" style={{ height: BOX.row }}>還有 {b.more} 欄</li>}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </div>
+          <Diagram diagram={diagram} focus={focus} onFocus={setFocus} onOpen={onOpen} />
           <h2>怎麼連的</h2>
           <ul className="links">
             {edges.map((e) => <li key={keyOf(e)} tabIndex={0} {...watch({ edge: keyOf(e) })}>{explain(e)}<span className="hint">（{e.from}的「{e.field}」）</span></li>)}

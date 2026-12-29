@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { AiNews, Database, HistoryEntry, KeyChange, KeyPreview, MemberKey, Row, Table } from '../shared/types.ts'
+import type { AiNews, Database, HistoryEntry, KeyChange, KeyPreview, MemberKey, Row, Suggestion, Table, TableAdd } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
+import { backed, unusedLines } from '../server/assistant.ts'
 import { createPool } from '../server/db.ts'
 
 // 個人金鑰：AI 用本人的權限，再減去沒勾選的。會清空測試資料庫，說明見 api.test.ts。
@@ -119,7 +120,12 @@ test('只勾查詢時不能修改；硬要呼叫也不行，取消勾選馬上�
   await ok('PUT', at('my-keys', key!.id), { ...settings, write: false }, 'editor')
   expect((await v1(token, 'POST', '/tables/訂單/rows', add)).status).toBe(403)
   // 本人只能檢視時，勾了也不能改。
+  const refusedKey = await as('viewer', 'POST', at('my-keys'), allowed)
+  expect([refusedKey.status, refusedKey.body.error]).toEqual([403, '選的表格你自己只能檢視，所以金鑰也不能新增與修改。'])
+  // 開了之後權限才變小的，寫入時一樣會擋。
+  await ok('PATCH', at('members', ids.viewer!), { access: 'edit' })
   const viewer = await newKey('viewer')
+  await ok('PATCH', at('members', ids.viewer!), { access: 'view' })
   const refused = await v1(viewer, 'POST', '/tables/訂單/rows', add)
   expect([refused.status, refused.body.error]).toEqual([403, '本人不能新增「訂單」的資料，所以金鑰也不能。'])
   // 公用的金鑰一律只能查。
@@ -141,11 +147,18 @@ test('新增與修改：寫名稱與一般的文字就好，紀錄寫出是透�
   const [entry] = await ok<HistoryEntry[]>('GET', at('tables', '訂單', 'rows', first, 'history'))
   expect(entry).toMatchObject({ by: 'editor@example.com', via: '我的助理', action: 'update' })
   expect(entry!.changes.map((c) => c.field).toSorted()).toEqual(['客戶', '完成', '數量'].toSorted())
+  // 整張表最近新增的也看得到是誰、透過什麼；有人看不到的那幾筆，他的清單裡也沒有。
+  const recent = async (who?: string) => (await ok<{ added: TableAdd[] }>('GET', at('tables', '訂單', 'history'), undefined, who)).added
+  expect((await recent())[0]).toMatchObject({ row: id, name: '滑鼠', by: 'editor@example.com', via: '我的助理' })
+  expect((await recent('viewer')).map((a) => a.row)).toEqual([id, first])
+  await ok('PUT', at('members', ids.viewer!, 'limits', '訂單'), { match: 'all', filters: [{ field: '品名', op: 'isNot', value: '滑鼠' }] })
+  expect((await recent('viewer')).map((a) => a.row)).toEqual([first])
   const { changes } = await mine('editor')
   expect(changes).toMatchObject([{ action: 'update', rows: 1, state: 'done', undoable: true, table: '訂單', key: '我的助理' }, { action: 'insert', state: 'done', undoable: true }])
   for (const c of changes) await ok('POST', at('ai-changes', c.id, 'undo'), undefined, 'editor')
   expect((await as('editor', 'POST', at('ai-changes', changes[0]!.id, 'undo'))).status).toBe(409)
   expect(await all()).toMatchObject([{ id: first, values: { 數量: '3', 客戶: shan, 完成: null } }])
+  expect((await recent()).map((a) => a.row)).toEqual([first])
   expect((await v1(token, 'PATCH', '/tables/訂單/rows', { rows: [{ id: first, ...row({ 數量: '3' }) }] })).body).toMatchObject({ state: 'done', rows: [] })
 })
 
@@ -217,7 +230,7 @@ test('一小時超過 20 筆要本人確認，拆開送、同時送、多開幾�
   // 金鑰不能自己確認；別人看不到、也不能處理。
   for (const headers of [{ authorization: `Bearer ${fresh}` }]) expect((await call('POST', at('ai-changes', id, 'accept'), undefined, headers)).status).toBe(401)
   for (const who of ['owner', 'maker']) {
-    expect(await ok('GET', `${at('ai-changes')}?after=0`, undefined, who)).toEqual({ active: false, latest: '0', waiting: [], fresh: [] })
+    expect(await ok('GET', `${at('ai-changes')}?after=0`, undefined, who)).toEqual({ active: false, latest: '0', advised: null, waiting: [], fresh: [] })
     for (const [method, ...rest] of [['GET'], ['POST', 'accept'], ['POST', 'refuse'], ['POST', 'undo']] as [Method, ...string[]][]) {
       expect([404, 409]).toContain((await as(who, method, at('ai-changes', id, ...rest))).status)
     }
@@ -246,12 +259,102 @@ test('重複送出同一批時，AI 與本人都看得出表裡已經有了', as
   const one = (await v1(token, 'POST', '/tables/訂單/rows', again)).body
   expect(one.message).toContain('其中 1 筆和表裡原本就有的一樣')
   const { message, link } = (await v1(token, 'POST', '/tables/訂單/rows', { rows: [...again.rows, ...many(20)] })).body
-  expect(message).toMatch(/還沒有寫入.*其中 2 筆/)
+  expect(message).toMatch(/還沒有寫入.*其中 2 筆有疑問/)
   const shown = await ok<KeyPreview>('GET', at('ai-changes', new URL(link).hash.split('ai=')[1]!), undefined, 'editor')
-  expect(shown.rows.slice(0, 3).map((r) => r.repeat)).toEqual([true, true, undefined])
+  // 第一次送的有一筆已經有了，所以也在等確認，還沒寫進去。
+  expect(shown.rows.slice(0, 3).map((r) => [r.repeat, r.check])).toEqual([[true, undefined], [undefined, '表裡已經有「螢幕」'], [undefined, undefined]])
   // 看不到的那一筆不算，才不會透露它存在。
   await ok('PUT', at('members', ids.editor!, 'limits', '訂單'), { match: 'all', filters: [{ field: '數量', op: 'is', value: '4' }] })
   expect((await v1(token, 'POST', '/tables/訂單/rows', { rows: [row({ 品名: '螢幕', 數量: '3', 客戶: '山海' })] })).body.message ?? '').not.toContain('一樣')
+})
+
+test('有疑問的不管幾筆都要等本人：AI 說不確定、數字差十倍、已經有同名的；可以只同意其中幾筆', async () => {
+  const token = await newKey('editor')
+  const second = (await ok<Row>('POST', at('tables', '訂單', 'rows'), { values: { 品名: '鍵盤', 數量: '20' } })).id!
+  const send = async (method: Method, rows: object[]) => (await v1(token, method, '/tables/訂單/rows', { rows })).body
+  // 沒有疑問的照常直接寫入。
+  expect((await send('PATCH', [{ id: first, ...row({ 數量: '29' }) }])).state).toBe('done')
+  const sent = await send('PATCH', [{ id: first, ...row({ 數量: '290' }) }, { id: second, ...row({ 數量: '25' }), doubt: ' 信上寫「大概 25」 ' }])
+  expect(sent).toMatchObject({ state: 'waiting' })
+  expect(sent.message).toContain('其中 2 筆有疑問（「數量」和原本差了 10 倍）')
+  const id = new URL(sent.link).hash.split('ai=')[1]!
+  const shown = await ok<KeyPreview>('GET', at('ai-changes', id), undefined, 'editor')
+  expect(shown.rows).toMatchObject([{ name: '螢幕', check: '「數量」和原本差了 10 倍' }, { name: '鍵盤', doubt: '信上寫「大概 25」' }])
+  expect((await as('editor', 'POST', at('ai-changes', id, 'accept'), { skip: [0, 1] })).status).toBe(400)
+  // 寫入失敗時整批照舊等待，不會多出一批沒勾的。
+  expect((await as('editor', 'POST', at('ai-changes', id, 'accept'), { skip: [0], edit: [{ row: 1, values: { 數量: '很多' } }] })).status).toBe(400)
+  expect((await mine('editor')).changes.filter((c) => c.state === 'waiting')).toMatchObject([{ id, rows: 2 }])
+  expect(await ok('POST', at('ai-changes', id, 'accept'), { skip: [0] }, 'editor')).toMatchObject({ done: 1, skipped: 0 })
+  expect((await all()).map((r) => [r.values.品名, r.values.數量])).toEqual([['螢幕', '29'], ['鍵盤', '25']])
+  // 沒同意的留著等他決定；當場改成對的再寫入。
+  const [left, done] = (await mine('editor')).changes
+  expect([left, done]).toMatchObject([{ rows: 1, state: 'waiting' }, { rows: 1, state: 'done', undoable: true }])
+  expect((await ok<KeyPreview>('GET', at('ai-changes', left!.id), undefined, 'editor')).rows).toMatchObject([{ name: '螢幕', check: '「數量」和原本差了 10 倍' }])
+  expect((await as('editor', 'POST', at('ai-changes', left!.id, 'accept'), { edit: [{ row: 0, values: { 數量: '很多' } }] })).status).toBe(400)
+  await ok('POST', at('ai-changes', left!.id, 'accept'), { edit: [{ row: 0, values: { 數量: '30' } }] }, 'editor')
+  expect((await all()).map((r) => r.values.數量)).toEqual(['30', '25'])
+  expect((await mine('editor')).changes.filter((c) => c.state === 'waiting')).toEqual([])
+  // 名稱本來沒有重複時，再新增同名的要先問；本來就會重複的欄位不問。
+  const same = await send('POST', [row({ 品名: '鍵盤', 數量: '7' })])
+  expect(same.message).toContain('表裡已經有「鍵盤」')
+  await ok('POST', at('tables', '訂單', 'rows'), { values: { 品名: '鍵盤' } })
+  expect((await send('POST', [row({ 品名: '鍵盤', 數量: '7' })])).state).toBe('done')
+})
+
+test('抄下原文時，數字與日期對不上就請 AI 改正或說明；本人看得到原文', async () => {
+  const token = await newKey('editor')
+  const send = async (values: Record<string, string>, more: object) => v1(token, 'PATCH', '/tables/訂單/rows', { rows: [{ id: first, ...row(values), ...more }] })
+  const wrong = await send({ 交期: '2026-11-05' }, { source: '螢幕交期改為 11/15' })
+  expect([wrong.status, wrong.body.error]).toEqual([400, expect.stringContaining('「交期」是 2026-11-05，但你抄的原文裡沒有這個日期')])
+  expect((await send({ 交期: '2026-11-15', 數量: '4' }, { source: '螢幕改為 4 台，11/15 交' })).body.state).toBe('done')
+  const { body } = await send({ 交期: '2026-10-31' }, { source: '大概 10 月底', doubt: '沒有寫哪一天' })
+  const shown = await ok<KeyPreview>('GET', at('ai-changes', new URL(body.link).hash.split('ai=')[1]!), undefined, 'editor')
+  expect(shown.rows).toMatchObject([{ source: '大概 10 月底', doubt: '沒有寫哪一天' }])
+  // 填成改之前的，不直接寫入，請本人看。
+  const { body: old } = await send({ 交期: '2026-11-05' }, { source: '螢幕原訂 11/5 交，改為 11/15' })
+  expect((await ok<KeyPreview>('GET', at('ai-changes', new URL(old.link).hash.split('ai=')[1]!), undefined, 'editor')).rows).toMatchObject([{ check: '「交期」填的可能是改之前的內容，請對照原文' }])
+  expect((await send({ 交期: '2026-11-20' }, { source: '螢幕原訂 11/5 交，改為 11/20' })).body.state).toBe('done')
+  const says = (kind: 'number' | 'date', value: string, source: string) => backed({ kind }, value, source)
+  for (const [kind, value, source] of [['number', '1250', '單價 1,250 元'], ['number', '30000', '大約3萬'], ['number', '0.25', '折扣 25%'], ['number', '3000', '三千元'], ['number', '30000', '1/28 前完成，預算三萬'], ['date', '2026-12-01', '１２／１ 交'], ['date', '2027-01-08', '115 年 1 月 8 日'], ['date', '2026-12-15', '改到 15 號']] as const) expect([source, says(kind, value, source)]).toEqual([source, true])
+  for (const [kind, value, source] of [['number', '12500', '單價 1,250 元'], ['number', '1180', '118 元'], ['number', '500', '單價 48 元，一包 50 個'], ['date', '2026-12-10', '12/1 交'], ['date', '2026-01-11', '11/1 交，共 11 箱']] as const) expect([source, says(kind, value, source)]).toEqual([source, source.includes('箱')])
+})
+
+test('附上整份原文時，還沒處理的句子告訴 AI，也給本人看；分兩次送的合在一起算', async () => {
+  const token = await newKey('editor')
+  const original = '您好：\n1. 螢幕改為 30 台\n2. 滑鼠 5 個，下週交；鍵盤先不訂\n謝謝'
+  const { body } = await v1(token, 'PATCH', '/tables/訂單/rows', { original, rows: [{ id: first, ...row({ 數量: '30' }), source: '螢幕改為 30 台' }] })
+  expect([body.state, body.message]).toEqual(['waiting', expect.stringContaining('還沒有對應到任何一筆：「滑鼠 5 個，下週交」、「鍵盤先不訂」')])
+  const id = new URL(body.link).hash.split('ai=')[1]!
+  const missed = async () => (await ok<KeyPreview>('GET', at('ai-changes', id), undefined, 'editor')).missed
+  expect(await missed()).toEqual(['滑鼠 5 個，下週交', '鍵盤先不訂'])
+  const added = await v1(token, 'POST', '/tables/訂單/rows', { original, rows: [{ ...row({ 品名: '滑鼠', 數量: '5' }), source: '2. 滑鼠 5 個，下週交' }] })
+  expect([added.body.state, added.body.message]).toEqual(['done', expect.not.stringContaining('滑鼠')])
+  expect(await missed()).toEqual(['鍵盤先不訂'])
+  // 別把金鑰送的不算。
+  await v1(await newKey('editor'), 'POST', '/tables/訂單/rows', { rows: [{ ...row({ 品名: '鍵盤' }), source: '鍵盤先不訂' }] })
+  expect(await missed()).toEqual(['鍵盤先不訂'])
+  expect([unusedLines('您好\n1. 甲停用\n禾田材料', []), unusedLines('1. 甲停用\n媒體採訪取消', [])]).toEqual([['甲停用'], ['甲停用', '媒體採訪取消']])
+  expect(unusedLines('改為 1,250 元,停用', ['改為 1,250 元'])).toEqual([])
+  expect(unusedLines('A 案單價 1,250 元,B 案停用', ['A 案單價 1,250 元'])).toEqual(['B 案停用'])
+  expect(unusedLines('通知：1. 甲停用 2. 乙漲到 3.5 元 3. 丙不變', ['乙漲到 3.5 元'])).toEqual(['甲停用', '丙不變'])
+})
+
+test('原文說的是別筆時請本人看', async () => {
+  await ok('POST', at('import'), { name: '料件', fields: ['料號', '品名', '單價'], kinds: ['text', 'text', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [['R-101', '墊片', '45'], ['R-102', '墊片', '45'], ['R-103', '把手', '60']] })
+  const token = await newKey('owner', { tables: ['料件'] })
+  const rows = await all('料件')
+  const send = async (code: string) => (await v1(token, 'PATCH', '/tables/料件/rows', { rows: [{ id: rows.find((r) => r.values.料號 === code)!.id, ...row({ 單價: '48' }), source: 'R-101 墊片，單價調為 48 元' }] })).body
+  expect((await send('R-101')).state).toBe('done')
+  expect((await ok<KeyPreview>('GET', at('ai-changes', new URL((await send('R-102')).link).hash.split('ai=')[1]!))).rows).toMatchObject([{ code: 'R-102', check: '原文說的是 R-101，這一筆是 R-102' }])
+  // 本人換成對的那一筆，內容跟著改到那一筆。
+  const [waiting] = (await mine('owner')).changes, id = (code: string) => rows.find((r) => r.values.料號 === code)!.id!
+  const swap = async (to: string, who = 'owner') => (await as(who, 'POST', at('ai-changes', waiting!.id, 'retarget'), { row: 0, to })).status
+  expect([await swap('999999'), await swap('x'), await swap(id('R-101'), 'editor')]).toEqual([404, expect.any(Number), 404])
+  expect(await swap(id('R-103'))).toBe(200)
+  expect((await ok<KeyPreview>('GET', at('ai-changes', waiting!.id))).rows).toMatchObject([{ code: 'R-103', stale: false, edits: [{ field: '單價', before: '60', after: '48' }] }])
+  await ok('POST', at('ai-changes', waiting!.id, 'accept'), {})
+  expect((await all('料件')).map((r) => r.values.單價)).toEqual(['48', '45', '48'])
+  expect(await swap(id('R-102'))).toBe(409)
 })
 
 test('確認時列出改前改後；送來之後別人改過的會跳過，沒做成的可以再試', async () => {
@@ -316,7 +419,7 @@ test('管理者看得到誰開了哪些金鑰、可以停用；本人只看得�
   const [key] = (await mine('editor')).keys
   for (const [method, ...rest] of [['PUT'], ['DELETE'], ['POST', 'token']] as [Method, ...string[]][]) {
     const { days, ...settings } = allowed
-    expect((await as('viewer', method, at('my-keys', key!.id, ...rest), method === 'PUT' ? settings : method === 'POST' ? { days } : undefined)).status).toBe(404)
+    expect((await as('viewer', method, at('my-keys', key!.id, ...rest), method === 'PUT' ? { ...settings, write: false } : method === 'POST' ? { days } : undefined)).status).toBe(404)
   }
   expect((await as('editor', 'POST', at('my-keys'), { ...allowed, tables: ['沒有的'] })).status).toBe(404)
   expect((await as('editor', 'POST', at('my-keys'), { ...allowed, days: 9999 })).status).toBe(400)
@@ -380,4 +483,69 @@ test('AI 改名單上的名稱時，條件跟著改；會讓受限的同事看�
     await ok('POST', at('ai-changes', (await mine(who)).changes[0]!.id, 'undo'), undefined, who)
     expect([await seen(), await filter()]).toEqual([1, '山海'])
   }
+})
+
+test('AI 看「要處理的」：只能提建議，要有依據；別人看不到，權限變小或內容改過就不再出現', async () => {
+  await ok('POST', at('tables'), { name: '設備', fields: [{ name: '編號', kind: 'text' }, { name: '單價', kind: 'number' }, { name: '保管', kind: 'text' }, { name: '備註', kind: 'text' }] })
+  await ok('POST', at('tables'), { name: '採購', fields: [{ name: '說明', kind: 'text' }, { name: '金額', kind: 'number' }] })
+  await pool.query(`insert into ${SCHEMA}.設備 (編號, 單價, 保管) select 'EQ-' || lpad(i::text, 5, '0'), 4000 + i, '倉管' || i % 3 from generate_series(1, 400) i`)
+  await pool.query(`update ${SCHEMA}.設備 set 單價 = 40100 where 編號 = 'EQ-00010'; update ${SCHEMA}.設備 set 保管 = null where 編號 = 'EQ-00020'; update ${SCHEMA}.設備 set 編號 = 'EQ-00031' where 編號 = 'EQ-00030'`)
+  await pool.query(`insert into ${SCHEMA}.採購 (說明, 金額) values ('EQ-00010 一台', 4010), ('密件', 1)`)
+  const [bill, hidden] = (await all('採購')).map((r) => r.id!)
+  await ok('PUT', at('members', ids.editor!, 'limits', '採購'), { match: 'all', filters: [{ field: '說明', op: 'isNot', value: '密件' }] })
+  const data = await all('設備'), id = (code: string) => data.find((r) => r.values.編號 === code)!.id!
+  const token = await newKey('editor', { tables: ['設備', '採購', '訂單'] })
+  type Doubt = { item: string; table: string; field: string; problem: string; rows: { id: string }[] }
+  const list = async () => (await v1(token, 'GET', '/doubts')).body as { summary: string; items: Doubt[]; link: string }
+  const { items, link, summary } = await list()
+  expect([summary.includes('3 項可能有錯'), link.endsWith('?todo=1'), items.map((i) => i.field).toSorted()]).toEqual([true, true, ['保管', '單價', '編號'].toSorted()])
+  const of = (field: string) => items.find((i) => i.field === field)!.item
+  const advise = (...suggestions: object[]) => v1(token, 'POST', '/tables/設備/suggestions', { suggestions })
+  const said = async (...suggestions: object[]) => { const { status, body } = await advise(...suggestions); return [status, body.error as string] as const }
+  const price = { item: of('單價'), do: 'fix', value: 4010, basis: '採購單寫 4,010' }
+
+  // 沒有依據、依據看不到、代號不對、不相干的欄位，整批都不收。
+  expect(await said(price)).toEqual([400, expect.stringContaining('改用 ask')])
+  const [missing, unseen] = [await said({ ...price, see: [{ table: '採購', id: '999' }] }), await said({ ...price, see: [{ table: '採購', id: hidden }] })]
+  expect(unseen).toEqual([404, missing[1].replace('999', hidden!)])
+  expect((await said({ ...price, see: [{ table: '薪資', id: '1' }] }))[0]).toBe(404)
+  expect((await said({ ...price, item: 'x' }))[0]).toBe(404)
+  expect(await said({ ...price, field: '編號', see: [{ table: '採購', id: bill }] })).toEqual([400, expect.stringContaining('只能改「單價」')])
+  expect((await said({ ...price, value: '很多', see: [{ table: '採購', id: bill }] }))[0]).toBe(400)
+  expect(await said({ item: of('編號'), do: 'fix', value: 'EQ-00030', basis: '少了 30', see: [{ table: '設備', id: id('EQ-00029') }] })).toEqual([400, expect.stringContaining('用 id 說明')])
+  expect(await ok('GET', at('suggestions'), undefined, 'editor')).toEqual({})
+
+  const good = await advise({ ...price, see: [{ table: '採購', id: bill }] }, { item: of('保管'), do: 'ask', basis: '採購與備註都沒寫，請問倉管這台誰在用' }, { item: of('編號'), do: 'fix', id: items.find((i) => i.field === '編號')!.rows[0]!.id, value: 'EQ-00030', basis: '前後都有，只少這一號', see: [{ table: '設備', id: id('EQ-00029') }] })
+  expect([good.status, good.body.message]).toEqual([200, expect.stringMatching(/3 項建議.*還沒有改.*第 3 項/)])
+  // 只是建議，資料沒有變，也不再列給 AI。
+  expect((await all('設備')).find((r) => r.id === id('EQ-00010'))!.values.單價).toBe('40100')
+  expect((await list()).items).toEqual([])
+  const mineNow = async (who = 'editor') => (await ok<Record<string, Suggestion[]>>('GET', at('suggestions'), undefined, who))['設備'] ?? []
+  const shown = await mineNow()
+  expect(shown.find((s) => s.field === '單價')).toMatchObject({ by: '我的助理', do: 'fix', value: '4010', basis: '採購單寫 4,010', see: [{ table: '採購', id: bill }] })
+  expect(shown.find((s) => s.field === '編號')).toMatchObject({ unseen: true })
+  expect(shown.find((s) => s.field === '單價')!.unseen).toBeUndefined()
+  expect(shown.find((s) => s.do === 'ask')).toMatchObject({ see: [] })
+  expect((await ok<AiNews>('GET', at('ai-changes'), undefined, 'editor')).advised).toMatch(/^\d+$/)
+  for (const who of ['owner', 'maker', 'viewer']) expect(await mineNow(who)).toEqual([])
+  // 重新提同一項，換成新的。
+  expect((await advise({ item: of('單價'), do: 'right', basis: '備註寫含安裝' })).status).toBe(200)
+  expect((await mineNow()).length).toBe(3)
+  // 看錯隔壁那一筆時說出來。
+  await ok('POST', at('tables', '採購', 'rows'), { values: { 說明: 'EQ-00012 一台', 金額: '4012' } })
+  const next = (await all('採購')).find((r) => r.values.金額 === '4012')!.id!
+  expect((await advise({ ...price, value: 4012, see: [{ table: '採購', id: next }] })).body.message).toContain('別的編號')
+  expect((await mineNow()).find((s) => s.field === '單價')).toMatchObject({ stray: 'EQ-00012' })
+  // 看不到依據的那一筆之後，抄了內容的整個建議都不給；有錯的那一筆看不到時也是。
+  await advise({ ...price, see: [{ table: '採購', id: bill }] })
+  await ok('PUT', at('members', ids.editor!, 'limits', '採購'), { match: 'all', filters: [{ field: '金額', op: 'is', value: '1' }] })
+  expect((await mineNow()).map((s) => s.field)).toEqual([undefined, '編號'])
+  await ok('PUT', at('members', ids.editor!, 'limits', '設備'), { match: 'all', filters: [{ field: '編號', op: 'is', value: 'EQ-00029' }] })
+  expect(await mineNow()).toEqual([])
+  // 只能看的金鑰、公用的金鑰、只能看的人，都不能用。
+  const only = await newKey('editor', { tables: ['設備'], write: false })
+  expect([(await v1(only, 'GET', '/doubts')).status, (await v1(only, 'POST', '/tables/設備/suggestions', { suggestions: [price] })).status]).toEqual([403, 403])
+  // 沒選的表格不會列出來。
+  const other = await newKey('editor', { tables: ['訂單'] })
+  expect([(await v1(other, 'GET', '/doubts')).body.items, (await v1(other, 'GET', `/doubts?table=${'設備'}`)).status]).toEqual([[], 404])
 })

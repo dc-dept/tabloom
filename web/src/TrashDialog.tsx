@@ -6,7 +6,7 @@ import { Dialog } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 
-export function TrashDialog({ table, onClose, restore }: { table: Table; onClose: () => void; restore: (ids: string[]) => Promise<void> }) {
+export function TrashDialog({ table, keeper, onClose, restore }: { table: Table; /** 這個資料庫的管理者，看得到大家刪除的。 */ keeper: boolean; onClose: () => void; restore: (ids: string[]) => Promise<void> }) {
   const api = useApi()
   const [rows, setRows] = useState<DeletedRow[] | null>(null)
   const load = useCallback(() => api.trash(table.name).then(setRows), [api, table.name])
@@ -17,7 +17,7 @@ export function TrashDialog({ table, onClose, restore }: { table: Table; onClose
 
   return (
     <Dialog title={`「${table.name}」最近刪除的資料`} onClose={onClose}>
-      <p className="hint">你刪除的資料會保留 7 天，只有你看得到。</p>
+      <p className="hint">{keeper ? '大家刪除的資料都保留 7 天。只有刪除的人和你看得到，救回後會記下是誰救回的。' : '你刪除的資料會保留 7 天，只有你和管理者看得到。'}</p>
       {back && <p className="notice" role="status">{back}已經救回來了。</p>}
       {rows?.length === 0 && !back && <p>沒有可以復原的資料。</p>}
       {rows && rows.length > 1 && <p><button disabled={everything.busy} onClick={everything.run}>{rows.length >= 100 ? '最近的 100 筆' : `這 ${rows.length} 筆`}全部復原</button></p>}
@@ -36,7 +36,7 @@ function Item({ row, restore }: { row: DeletedRow; restore: () => Promise<void> 
   return (
     <li>
       <span className="ellipsis">{row.label || '未命名'}{error && <span className="error" role="alert"> {error}</span>}</span>
-      <span className="hint">{when.format(new Date(row.deletedAt))}</span>
+      <span className="hint">{row.by && `${row.by} 刪除，`}{when.format(new Date(row.deletedAt))}</span>
       <button className="link" disabled={busy} onClick={run}>復原</button>
     </li>
   )

@@ -106,9 +106,16 @@ test('打字、貼上、清空、復原、匯入都寫進明細，修改紀錄�
   expect(await cells()).toMatchObject({ 業務部: ['9', null, '9', '18'], 法務部: [null, null, '8', '8'] })
 
   const history = await ok('GET', url('tables', T, 'rows', ids[0]!, 'history'))
-  expect(history.at(-1).changes).toMatchObject([{ field: '1月', before: '100', after: '120' }, { field: '3月', before: null, after: '7' }])
-  // 明細表裡改的，寬表也看得到；同一格不能有兩筆。
+  expect(history.at(-1)).toMatchObject({ action: 'insert', changes: [] })
+  expect(history.at(-2).changes).toMatchObject([{ field: '1月', before: '100', after: '120' }, { field: '3月', before: null, after: '7' }])
+  // 從明細表那一筆，也查得到在寬表改過什麼，只列那個月的。
   const [first] = (await query(D)).rows
+  const from = history.flatMap((h: { changes: { field: string; before: string; after: string }[] }) => h.changes.filter((c) => c.field === '1月').map((c) => [c.before, c.after]))
+  expect(first!.values).toMatchObject({ 部門: ids[0], 月份: '2026-01-01' })
+  expect((await ok('GET', url('tables', D, 'rows', first!.id!, 'history'))).filter((h: { action: string }) => h.action === 'update').map((h: { changes: { field: string; before: string; after: string }[] }) => h.changes.map((c) => [c.field, c.before, c.after])))
+    .toEqual(from.map((x: string[]) => [['金額', ...x]]))
+  expect(from).toHaveLength(3)
+  // 明細表裡改的，寬表也看得到；同一格不能有兩筆。
   await change(D, { update: [{ id: first!.id, values: { 金額: 77 } }] })
   expect((await cells())['業務部']![0]).toBe('77')
   expect((await send('POST', url('tables', D, 'rows'), { values: { 部門: ids[0], 月份: '2026-01-01', 金額: 1 } })).body.error).toContain('已經有一筆')
@@ -421,6 +428,19 @@ test('給 AI 與其他系統的金鑰讀得到整張寬表', async () => {
   await spread()
   await ok('POST', url('tables', D, 'fields'), { name: '備註', kind: 'text' })
   expect(await seen()).toEqual(['id', '部門', '月份', '金額'])
+})
+
+test('別人直接改明細時，開著寬表的人會知道', async () => {
+  await wide()
+  await spread()
+  // 有合計時本來就會看明細；沒有合計的也要看。
+  await ok('DELETE', url('tables', T, 'fields', '合計'))
+  const mark = async () => (await ok('GET', `${url('fresh')}?table=${encodeURIComponent(T)}`)).data
+  const before = await mark()
+  expect(await mark()).toBe(before)
+  const [row] = (await query(D)).rows
+  await change(D, { update: [{ id: row!.id, values: { 金額: '101' } }] })
+  expect(await mark()).not.toBe(before)
 })
 
 test('合併成一筆：兩邊都填的格子先問，只有一邊填的一起搬過去', async () => {

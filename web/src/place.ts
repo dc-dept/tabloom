@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { LOOK_AGAIN } from './fresh.ts'
+import { HOME } from './hosted.ts'
 
 interface Place { db: string; table: string; view: string; /** 直接打開的那一筆。 */ row?: string; /** 正在所有表格裡找的字。 */ find?: string; /** 正在看要處理的。 */ todo?: string; /** 要確認的那一次修改，由 AI 給的連結帶過來。 */ ai?: string }
 
@@ -15,7 +17,9 @@ function read(): Place {
 }
 
 export const go = (...parts: (string | undefined)[]) => {
-  location.hash = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
+  const to = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
+  if (location.hash === `#${to}`) dispatchEvent(new Event(LOOK_AGAIN))
+  else location.hash = to
 }
 
 /** 在所有表格裡找；放在網址裡，看完一筆按「上一頁」就回到結果。 */
@@ -29,14 +33,25 @@ export const tableHref = (db: string, table: string) => `#${[db, table].map(enco
 
 /** 傳給同事的連結，打開就是那一筆。 */
 export const linkTo = (db: string, table: string, row: string) =>
-  `${location.origin}${location.pathname}#${[db, table].map(encodeURIComponent).join('/')}?row=${encodeURIComponent(row)}`
+  `${HOME}#${[db, table].map(encodeURIComponent).join('/')}?row=${encodeURIComponent(row)}`
+
+/** 只有代號的短連結，傳到群組裡不會是一長串 %；打開後自己找到那張表。 */
+export const viewLink = (db: string, view: string) => `${HOME}#${encodeURIComponent(db)}//${encodeURIComponent(view)}`
 
 const lastKey = (db: string, table: string) => `tabloom:view:${JSON.stringify([db, table])}`
 /** 每張表記住上次看的檢視，從側欄回來時停在同一個地方。 */
-export const lastView = (db: string, table: string) => localStorage.getItem(lastKey(db, table)) ?? undefined
+const SEEN = 'tabloom:first-seen'
+const seen = (): string[] => { try { return JSON.parse(localStorage.getItem(SEEN) ?? '[]') as string[] } catch { return [] } }
+/** 管理者指定先看到的畫面，每個人看過一次以後，就停在自己上次看的地方。 */
+export const lastView = (db: string, table: { name: string; views: { id: string; config: { first?: boolean } }[] } | string) => {
+  const first = typeof table === 'string' ? undefined : table.views.find((v) => v.config.first)?.id
+  if (first && !seen().includes(first)) return first
+  return localStorage.getItem(lastKey(db, typeof table === 'string' ? table : table.name)) ?? undefined
+}
 export function rememberView(db: string, table: string, view: string | undefined) {
-  if (view) localStorage.setItem(lastKey(db, table), view)
-  else localStorage.removeItem(lastKey(db, table))
+  if (!view) return localStorage.removeItem(lastKey(db, table))
+  localStorage.setItem(lastKey(db, table), view)
+  if (!seen().includes(view)) localStorage.setItem(SEEN, JSON.stringify([...seen(), view].slice(-300)))
 }
 
 export function usePlace() {

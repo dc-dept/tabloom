@@ -1,11 +1,13 @@
 import pg from 'pg'
-import { csvLine } from '../shared/csv.ts'
-import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals } from '../shared/types.ts'
+import { CODE_NAME, csvLine } from '../shared/csv.ts'
+import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
+import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
-import { quote, type Db } from './db.ts'
+import { isPooled, quote, type Db } from './db.ts'
 import { decidingColumns } from './deciding.ts'
 import { isPgError, UserError } from './errors.ts'
+import { covered } from './masks.ts'
 
 // SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
 export class Params {
@@ -25,6 +27,9 @@ export function hasText(sql: string, value: string, params: Params) {
   if (cased.every((c) => /[a-z]/i.test(c))) return `lower((${sql}) collate "C") like ${params.add(likePattern(value.toLowerCase()))}`
   return `(${sql}) ilike ${params.add(likePattern(value))}`
 }
+
+/** 代表名稱以外的代號，例如料號、工號。 */
+export const codeField = (table: Table) => table.fields.find((f) => f.name !== table.labelField && f.kind === 'text' && !isBorrowed(f) && CODE_NAME.test(f.name))
 
 export function labelOf(target: Table, alias: string) {
   return `${alias}.${quote(target.labelField ?? target.primaryKey!)}::text`
@@ -46,42 +51,85 @@ export const linksTo = (cat: Catalog, source: Table, link: Field, alias: string,
   ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${id})`
   : `${alias}.${quote(link.name)} = ${id}`)
 
-/** 只算某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
-function rollupPeriod(source: Table, { during }: Rollup) {
-  if (!during) return ''
+/** 只算某一種、某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
+function rollupWhere(cat: Catalog, source: Table, { during, only }: Rollup): string[] {
+  const one = only ? [`${valueExpr(cat, source, cat.field(source, only.field), 'k')}::text = ${pg.escapeLiteral(only.value)}`] : []
+  if (!during) return one
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: during.timeZone, dateStyle: 'short' }).format(new Date())
   const range = periodRange(during.value, today)!
   const at = (day: string) => `'${day}'::date${source.fields.find((f) => f.name === during.field)!.kind === 'date' ? '' : `::timestamp at time zone ${pg.escapeLiteral(during.timeZone)}`}`
-  return `k.${quote(during.field)} >= ${at(range.from)} and k.${quote(during.field)} < ${at(range.to)}`
+  return [...one, `k.${quote(during.field)} >= ${at(range.from)} and k.${quote(during.field)} < ${at(range.to)}`]
 }
 
 const blankTotal = (table: Table, from: string) => table.fields.some((f) => f.cell?.table === from)
 
 /** 統計的那個數字；連過來的資料在 SQL 裡叫 k。 */
-function rollupTotal(table: Table, { total, table: from }: Rollup) {
+function rollupTotal(cat: Catalog, table: Table, { total, table: from }: Rollup) {
   if (!total) return 'count(*)::numeric'
-  const inner = `k.${quote(total.field)}`
+  const source = cat.table(from), inner = valueExpr(cat, source, cat.field(source, total.field), 'k')
   // 一筆都沒有時，合計是 0，不是不知道；照寬表填的那幾格都空白時，合計也空白。
-  if (total.op === 'sum') return blankTotal(table, from) ? `sum(${inner})` : `coalesce(sum(${inner}), 0)`
+  if (total.op === 'sum') return blankTotal(table, from) ? `sum(${inner})` : `trim_scale(coalesce(sum(${inner}), 0)::numeric)`
   return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
+}
+
+/** 相差幾天。兩邊都是日期時是整數；都有時間時算到小數兩位，才不必猜是哪個時區的哪一天。 */
+function daysBetween(cat: Catalog, table: Table, { from, to }: NonNullable<Field['days']>, row: string) {
+  const timed = [from, to].some((p) => 'field' in p && cat.field(table, p.field).kind === 'datetime')
+  const [a, b] = [from, to].map((p) => ('field' in p ? valueExpr(cat, table, cat.field(table, p.field), row) : `${pg.escapeLiteral(p.at)}::${timed ? 'timestamptz' : 'date'}`))
+  return timed ? `trim_scale(round((extract(epoch from (${b}) - (${a})) / 86400)::numeric, 2))` : `((${b}) - (${a}))::numeric`
 }
 
 /** 欄位的內容；帶出來的欄位現查對方的資料，所以看不看得到由對方表格的權限決定。 */
 export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
+  if (f.days) return daysBetween(cat, table, f.days, row)
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
-    return `(select ${rollupTotal(table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
+    return `(select ${rollupTotal(cat, table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${rollupWhere(cat, source, f.rollup).map((w) => ` and ${w}`).join('')})`
   }
   if (f.cell) {
     const { table: detail, link, by, at, value } = f.cell
     return `(select c.${quote(value)} from ${cat.ref(detail)} c where c.${quote(link)} = ${row}.${quote(table.primaryKey!)} and c.${quote(by)} = ${pg.escapeLiteral(at)}::${cat.field(cat.table(detail), by).pgType})`
   }
   if (f.via) return linksExpr(cat, f, `${row}.${quote(table.primaryKey!)}`, (id) => id, `E'\\n'`)
+  if (f.live) return `(${liveFormula(cat, table, f.formula!, row)})`
   if (!f.lookup) return `${row}.${quote(f.name)}`
   const target = cat.table(cat.field(table, f.lookup.link).linkTable!)
   const field = cat.field(target, f.lookup.field)
-  const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, 'k') : `k.${quote(field.name)}`
-  return `(select ${value} from ${cat.ref(target)} k where k.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
+  // 統計時外層已經叫 k。
+  const as = row === 'k' ? 'm' : 'k'
+  const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, as) : `${as}.${quote(field.name)}`
+  return `(select ${value} from ${cat.ref(target)} ${as} where ${as}.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
+}
+
+/** 讀取時才算的算式。累加時把這一筆以前的都加起來；同一天照編號，也就是登記的先後。 */
+export function liveFormula(cat: Catalog, table: Table, formula: Formula, row = 'r'): string {
+  const kindOf = (name: string) => cat.field(table, name).kind
+  const { running, share, text, ...each } = formula
+  if (text) {
+    // 日期和數字照畫面上的寫法；有一格空白就照設定不寫，免得送出少了名字的通知。
+    const said = (name: string) => {
+      const f = cat.field(table, name), v = valueExpr(cat, table, f, row)
+      if (f.kind === 'number' && !CODE_NAME.test(f.name)) return `rtrim(to_char(${v}, 'FM999,999,999,999,999,990.999999'), '.')`
+      if (f.kind === 'date') return `to_char(${v}, 'YYYY/MM/DD')`
+      if (f.kind === 'datetime') return `to_char(${v} at time zone ${pg.escapeLiteral(text.timeZone)}, 'YYYY/MM/DD HH24:MI')`
+      if (f.kind === 'checkbox') return `case when ${v} then '是' else '否' end`
+      return textExpr(cat, table, f, row)
+    }
+    const used = text.parts.flatMap((p) => p.field ?? []), blank = [...new Set(used)].map((n) => `nullif(${textExpr(cat, table, cat.field(table, n), row)}, '')`).join(', ')
+    return `(case when ${formula.needAll ? `num_nulls(${blank}) = 0` : `num_nonnulls(${blank}) > 0`}${text.over ? ` and ${valueExpr(cat, table, cat.field(table, text.over), row)} > 0` : ''} then concat(${text.parts.map((p) => (p.field === undefined ? `${pg.escapeLiteral(p.text ?? '')}::text` : said(p.field))).join(', ')}) end)`
+  }
+  if (share !== undefined) {
+    // 只看得到一部分的人，分母不完整，算出來會是錯的。
+    if (table.limit) return 'null::numeric'
+    // 四捨五入的差額算在占最多的那一筆，加起來才會剛好。
+    const u = `${row}u`, pk = quote(table.primaryKey!), part = valueExpr(cat, table, cat.field(table, each.first), u), all = `(${share})::numeric`, places = /\.(\d+)/.exec(share)?.[1]?.length ?? 0
+    return `((select jsonb_object_agg(id, trim_scale(v + case when n = 1 then ${all} - s else 0 end)) from (select id, v, sum(v) over () as s, row_number() over (order by w desc, pk) as n from (select ${u}.${pk}::text as id, ${u}.${pk} as pk, ${part} as w, round(${all} * ${part} / nullif(sum(${part}) over (), 0), ${places}) as v from ${cat.ref(table)} ${u} where ${part} is not null) a) b) ->> ${row}.${pk}::text)::numeric`
+  }
+  if (!running) return formulaSql(formula, kindOf, (name) => valueExpr(cat, table, cat.field(table, name), row))
+  // 全部只算一次，再用編號查每一筆；一筆一筆各自加總的話，幾千筆就要等好幾秒。
+  const u = `${row}u`, value = (name: string) => valueExpr(cat, table, cat.field(table, name), u), pk = quote(table.primaryKey!), by = value(running.by)
+  const over = `${running.each ? `partition by ${value(running.each)} ` : ''}order by ${by}, ${u}.${pk}`
+  return `((select jsonb_object_agg(id, v) from (select ${u}.${pk}::text as id, (${running.start ? `(${running.start})::numeric + ` : ''}trim_scale(sum(${formulaSql(each, kindOf, value)}) over (${over})))::text as v from ${cat.ref(table)} ${u} where ${by} is not null) t) ->> ${row}.${pk}::text)::numeric`
 }
 
 /** 欄位顯示出來的文字；連結欄位是對方資料的名稱。 */
@@ -100,6 +148,15 @@ export function distinctText(cat: Catalog, table: Table, f: Field, test: (sql: s
   const target = cat.table(link.linkTable!)
   const text = f.lookup ? textExpr(cat, target, cat.field(target, f.lookup.field), 'm') : labelOf(target, 'm')
   return `select distinct ${text} as v from ${cat.ref(target)} m where m.${quote(target.primaryKey!)} in (select r.${quote(link.name)} from ${cat.ref(table)} r) and ${test(text)}`
+}
+
+/** 這一欄的每種內容各有幾筆。 */
+export function countedText(cat: Catalog, table: Table, f: Field, test: (sql: string) => string) {
+  const cell = textExpr(cat, table, f)
+  if (f.kind !== 'link' || isBorrowed(f)) return `select ${cell} as v, count(*) as n from ${cat.ref(table)} r where ${test(cell)} group by 1`
+  // 先算連到同一筆的有幾筆，每個名稱就只要查一次。
+  const target = cat.table(f.linkTable!), name = labelOf(target, 'm')
+  return `select ${name} as v, sum(g.n) as n from (select r.${quote(f.name)} as id, count(*) as n from ${cat.ref(table)} r group by 1) g join ${cat.ref(target)} m on m.${quote(target.primaryKey!)} = g.id where ${test(name)} group by 1`
 }
 
 /** 連到的那一筆叫什麼；id 是它的編號。 */
@@ -137,7 +194,8 @@ export interface Viewer { email: string; clock?: Clock }
 /** row 是這筆資料在 SQL 裡的名稱。 */
 export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params, viewer: Viewer, row = 'r'): string | null {
   const f = cat.field(table, filter.field)
-  if (!OPS[f.kind].includes(filter.op)) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
+  // 編號可以一次指定好幾筆，例如「剛改的這幾筆」。
+  if (!OPS[f.kind].includes(filter.op) && !(f.primaryKey && filter.op === 'oneOf')) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
   if (filter.than !== undefined) {
     const other = cat.field(table, filter.than.field)
     if (!comparable(table.fields, filter).includes(other)) throw new UserError(`「${f.name}」不能和「${other.name}」比。`)
@@ -160,6 +218,11 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   }
   if (filter.op === 'during' || filter.op === 'notDuring') {
     const { today, timeZone } = viewer.clock ?? { today: new Date().toISOString().slice(0, 10), timeZone: 'UTC' }
+    const month = annualMonth(value, today)
+    if (month) {
+      const inside = `extract(month from ${col}${f.kind === 'date' ? '' : ` at time zone ${params.add(timeZone)}`}) = ${params.add(String(month))}::int`
+      return filter.op === 'during' ? `(${inside})` : `(${inside}) is not true`
+    }
     const range = periodRange(value, today)
     if (!range) throw new UserError(`看不懂「${value}」這段時間。`)
     const at = (day: string) => `${params.add(day)}::date${f.kind === 'date' ? '' : `::timestamp at time zone ${params.add(timeZone)}`}`
@@ -205,7 +268,7 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
 
 function sortExpr(cat: Catalog, table: Table, f: Field, params: Params) {
   return ['link', 'links', 'multi', 'other'].includes(f.kind) ? textExpr(cat, table, f)
-    : f.kind === 'select' && !f.fixedOptions ? `array_position(${params.add(f.options)}::text[], ${valueExpr(cat, table, f)}::text)`
+    : f.kind === 'select' && (!f.fixedOptions || f.formula) ? `array_position(${params.add(f.options)}::text[], ${valueExpr(cat, table, f)}::text)`
     : valueExpr(cat, table, f)
 }
 
@@ -234,7 +297,9 @@ const levelsOf = (cat: Catalog, table: Table, q: Pick<RowQuery, 'group' | 'subgr
 function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
   const col = f.kind === 'multi' ? `array_to_string(${valueExpr(cat, table, f)}, ',')` : valueExpr(cat, table, f)
   switch (total) {
-    case 'sum': return `sum(${col})::text`
+    case 'sum':
+      if (f.formula?.running) return `(array_agg(${col} order by ${valueExpr(cat, table, cat.field(table, f.formula.running.by))} desc, r.${quote(table.primaryKey!)} desc) filter (where ${col} is not null))[1]::text`
+      return `sum(${col})::text`
     case 'avg': return `trim_scale(round(avg(${col})::numeric, 2))::text`
     case 'min': case 'max': return f.kind === 'datetime' ? `to_json(${total}(${col})) #>> '{}'` : `${total}(${col})::text`
     case 'checked': return `(count(*) filter (where ${col}))::text`
@@ -265,6 +330,14 @@ function selectList(cat: Catalog, table: Table) {
   return { sql: columns.join(', '), toRow }
 }
 
+/** 補上遮住的欄位。這幾筆是用對方的權限讀到的，所以不會多出他看不到的。 */
+async function cover<T extends Row>(cat: Catalog, table: Table, rows: T[]): Promise<T[]> {
+  if (!table.masked || !rows.length) return rows
+  const found = await covered(cat.meta.masks, table, rows.map((r) => r.id!))
+  for (const r of rows) for (const { name } of table.masked) r.values[name] = found.get(r.id!)?.[name] ?? null
+  return rows
+}
+
 export interface RowQuery {
   match: 'all' | 'any'
   filters: Filter[]
@@ -276,6 +349,8 @@ export interface RowQuery {
   picks?: ChartPick[]
   /** 其他模組組好的條件，例如「問問看」跨表的條件；資料在 SQL 裡叫 r。 */
   also?: (params: Params) => string[]
+  /** 一筆要算在好幾組時，把它展開成好幾列。 */
+  spread?: string
   group?: string
   subgroup?: string
   folded?: boolean
@@ -290,26 +365,31 @@ export interface RowQuery {
 type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals' | 'folded' | 'toggled'>
 
 export function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
+  // 一筆一筆累加的表照那個日期排，補登的才會在對的位置，看起來才不會像算錯。
+  const running = q.sorts.length || q.search.trim() ? undefined : table.fields.find((f) => f.formula?.running)?.formula?.running
+  if (running) q = { ...q, sorts: [{ field: running.by, desc: false }] }
   const params = new Params()
   const conditions = q.filters.map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   const where = (q.within ?? []).map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   for (const p of q.picks ?? []) where.push(`${chartKey(cat, table, cat.field(table, p.field), p.every, params, viewer)} is not distinct from ${params.add(p.key)}`)
   where.push(...(q.also?.(params) ?? []))
   if (conditions.length) where.push(`(${conditions.join(q.match === 'any' ? ' or ' : ' and ')})`)
-  const searchable = table.fields.filter((f) => f.kind !== 'checkbox')
+  const searchable = table.fields.filter((f) => f.kind !== 'checkbox' && !f.temporary)
   for (const term of searchTerms(q.search)) {
     where.push(`(${searchable.map((f) => searchSql(cat, table, f, term, params)).filter((c) => c !== null).join(' or ') || 'false'})`)
   }
   const filter = where.join(' and ') || 'true'
-  const from = `from ${cat.ref(table)} r where ${filter}`
+  const from = `from ${cat.ref(table)} r ${q.spread ?? ''} where ${filter}`
   /** 搜尋時，名稱完全相同的排在最前面，才不會抄到名稱很像的那一筆；自己挑過排序或分組就照那個。 */
   const exact = () => {
     const label = !q.sorts.length && !q.group && q.search.trim() && table.fields.find((f) => f.name === table.labelField && f.kind === 'text' && !isBorrowed(f))
     return label ? [`(r.${quote(label.name)} is not distinct from ${params.add(q.search.trim())}::text)`] : []
   }
+  /** 只看某個月的生日時，照幾號排才有用，不是照哪一年生的。 */
+  const sorted = (f: Field, sql: string) => ((q.filters ?? []).some((x) => x.field === f.name && x.op === 'during' && annualMonth(x.value ?? '', '2000-01-01')) ? `to_char(${sql}${f.kind === 'date' ? '' : ` at time zone ${params.add(viewer.clock?.timeZone ?? 'UTC')}`}, 'MMDD')` : sql)
   const orderBy = () => {
     const group = levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [`${ownOrder(cat, table, field, params)} ${direction(desc)}`, `${key} ${direction(desc)}`])
-    const order = [...group, ...q.sorts.map((s) => `${sortExpr(cat, table, cat.field(table, s.field), params)} ${direction(s.desc)}`)]
+    const order = [...group, ...q.sorts.map((s) => `${sorted(cat.field(table, s.field), sortExpr(cat, table, cat.field(table, s.field), params))} ${direction(s.desc)}`)]
     order.push(...exact().map((sql) => `${sql} desc`))
     if (table.primaryKey) order.push(`r.${quote(table.primaryKey)}`)
     return order.length ? `order by ${order.join(', ')}` : ''
@@ -325,17 +405,18 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
     /** 統計的內容一次算好每一筆的，不必逐筆查。 */
     const byRollup = (f: Field) => {
       const source = cat.table(f.rollup!.table), link = cat.field(source, f.rollup!.link), as = `s${joins.length}`
-      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(table, f.rollup!)} as v from ${cat.ref(source)} k${f.rollup!.during ? ` where ${rollupPeriod(source, f.rollup!)}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
+      const where = rollupWhere(cat, source, f.rollup!)
+      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(cat, table, f.rollup!)} as v from ${cat.ref(source)} k${where.length ? ` where ${where.join(' and ')}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
       return f.rollup!.total && (f.rollup!.total.op !== 'sum' || blankTotal(table, source.name)) ? `${as}.v` : `coalesce(${as}.v, 0)`
     }
     const sortBy = (f: Field) => (f.kind === 'link' ? byName(f) : f.rollup && !cat.field(cat.table(f.rollup.table), f.rollup.link).via ? byRollup(f) : sortExpr(cat, table, f, params))
     const order = [
       ...levelsOf(cat, table, q).flatMap(({ field, key, desc }) => [{ sql: field.kind === 'link' ? byName(field) : ownOrder(cat, table, field, params), desc }, { sql: key, desc }]),
-      ...q.sorts.map((s) => { const f = cat.field(table, s.field); return { sql: sortBy(f), desc: s.desc } }),
+      ...q.sorts.map((s) => { const f = cat.field(table, s.field); return { sql: sorted(f, sortBy(f)), desc: s.desc } }),
       ...exact().map((sql) => ({ sql, desc: true })),
       ...(table.primaryKey ? [{ sql: `r.${quote(table.primaryKey)}`, desc: false }] : []),
     ].map((o, i) => ({ ...o, as: `"tabloom ${i}"`, way: direction(o.desc) }))
-    const columns = table.fields.filter((f) => !f.lookup && !f.rollup && !f.via && !f.cell).map((f) => `r.${quote(f.name)}`)
+    const columns = table.fields.filter((f) => !isBorrowed(f) && !f.via).map((f) => `r.${quote(f.name)}`)
     const by = (sql: (o: typeof order[number]) => string) => (order.length ? `order by ${order.map((o) => `${sql(o)} ${o.way}`).join(', ')}` : '')
     return `(select ${[...columns, ...order.map((o) => `${o.sql} as ${o.as}`)].join(', ')} from ${cat.ref(table)} r ${joins.join(' ')}
       where ${filter} ${more} ${by((o) => o.as)} limit ${params.add(limit)} offset ${params.add(offset)}) r ${by((o) => `r.${o.as}`)}`
@@ -354,23 +435,32 @@ export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery, 
   const read = (cells: (string | null)[]) => ({
     count: Number(cells[0]), totals: Object.fromEntries(wanted.map((w, i) => [w.name, cells[i + 1]!])) as Totals,
   })
-  const { rows: [sums] } = await db.query<(string | null)[]>({ text: `select ${aggregates} ${from}`, values: [...params.values], rowMode: 'array' })
-  const { count: total, totals } = read(sums!)
   const list = selectList(cat, table)
   const levels = levelsOf(cat, table, q)
+  const readPage = async (shown: string, size: number, first: number) => (await db.query({
+    text: `select ${[list.sql, ...levels.map((l) => l.key)].join(', ')} from ${page(shown, size, first)}`, values: params.values, rowMode: 'array',
+  })).rows
+  // 讀一頁時會再加入別的參數，所以先把目前的留一份。
+  const counting = { text: `select ${aggregates} ${from}`, values: [...params.values], rowMode: 'array' as const }
+  const count = async () => read((await db.query<(string | null)[]>(counting)).rows[0]!)
+
+  if (!levels.length && !wanted.length) {
+    const rows = await readPage('', q.limit, q.offset)
+    // 沒有滿一頁就是最後一頁，不必為了筆數把整張表再讀一次；搜尋與篩選多半是這樣。
+    const total = rows.length < q.limit && (rows.length || !q.offset) ? q.offset + rows.length : (await count()).count
+    return { rows: await cover(cat, table, rows.map((r) => list.toRow(r))), total, totals: {}, groups: [], items: total, first: q.offset }
+  }
+
+  const { count: total, totals } = await count()
   const { groups, items, first, count: size, isOpen } = levels.length
     ? await listGroups(db, cat, table, q, viewer, levels, aggregates, read)
     : { groups: [], items: total, first: q.offset, count: q.limit, isOpen: null }
   if (!size) return { rows: [], total, totals, groups, items, first }
 
   const shown = isOpen ? `and ${isOpen(params)}` : ''
-  const { rows } = await db.query({
-    text: `select ${[list.sql, ...levels.map((l) => l.key)].join(', ')} from ${page(shown, size, first)}`,
-    values: params.values,
-    rowMode: 'array',
-  })
+  const rows = await readPage(shown, size, first)
   return {
-    rows: rows.map((r) => ({ ...list.toRow(r), ...(levels.length && { group: r.slice(-levels.length) }) })),
+    rows: await cover(cat, table, rows.map((r) => ({ ...list.toRow(r), ...(levels.length && { group: r.slice(-levels.length) }) }))),
     total, totals, groups, items, first,
   }
 }
@@ -505,34 +595,47 @@ export async function similarValues(db: Db, cat: Catalog, table: Table, name: st
   return rows.map((r) => r.v)
 }
 
+/** 一筆可以算在好幾組的欄位。 */
+export const canSpread = (f: Field) => f.kind === 'multi' || !!f.via
+/** 這一筆的每一項：id 用來分組，name 是顯示的名稱。連到的只算看得到的。 */
+function eachOf(cat: Catalog, table: Table, f: Field) {
+  if (!f.via) return `select distinct u as id, u as name from unnest(${valueExpr(cat, table, f)}::text[]) u where u <> ''`
+  const target = cat.table(f.linkTable!), id = `l.${quote(target.primaryKey!)}`
+  return `select ${id}::text as id, ${labelOf(target, 'l')} as name from ${cat.ref(f.via.table)} j join ${cat.ref(target)} l on ${id} = j.${quote(f.via.to)} where j.${quote(f.via.from)} = r.${quote(table.primaryKey!)}`
+}
+
 /**
  * 每一組有幾筆與各種合計，給 AI 助理與其他系統用；by 是 null 時全部算成一組。
  * 日期由早到晚，其他依第一個合計（沒有就是筆數）由大到小；空白的放最後。
  */
-export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }) {
+export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }): Promise<{ total: number; count: number; groups: { key: string | null; count: number; cells: (string | null)[] }[] }> {
   const viewer = { email: '' }
-  const { params, from } = selection(cat, table, q, viewer)
+  const by = q.by === null ? null : cat.field(table, q.by)
+  // 複選與連到好幾筆的，每一項各算一次；g 是其中一項。
+  const several = !!by && canSpread(by)
+  const { params, from } = selection(cat, table, several ? { ...q, spread: `left join lateral (${eachOf(cat, table, by)}) g on true` } : q, viewer)
   const measures = q.totals.map((t) => totalSql(cat, table, cat.field(table, t.field), t.op))
   const cells = measures.map((m) => `, ${m}`).join('')
-  if (q.by === null) {
+  if (!by) {
     const { rows: [all] } = await db.query<(string | null)[]>({ text: `select count(*)::text${cells} ${from}`, values: params.values, rowMode: 'array' })
     return { total: Number(all![0]), count: 1, groups: [{ key: null, count: Number(all![0]), cells: all!.slice(1) }] }
   }
-  const by = cat.field(table, q.by)
-  const key = chartKey(cat, table, by, q.every, params, viewer)
+  const key = several ? 'g.id' : chartKey(cat, table, by, q.every, params, viewer)
+  const named = by.kind === 'link' || several
   const [first] = q.totals
   // 合計轉成文字才不會失真，排序則要用原本的大小。
   const type = first && (['min', 'max'].includes(first.op) && cat.field(table, first.field).kind !== 'number' ? 'timestamptz' : 'numeric')
   const dated = by.kind === 'date' || by.kind === 'datetime'
   const { rows } = await db.query<(string | null)[]>({
     text: `with found as (
-        select ${by.kind === 'link' ? `any_value(${textExpr(cat, table, by)})` : 'null'} as label, ${key} as k, count(*) as n, ${first ? `(${measures[0]})::${type}` : 'count(*)'} as size, array[${measures.join(', ')}]::text[] as cells ${from} group by 2
+        select ${several ? 'any_value(g.name)' : by.kind === 'link' ? `any_value(${textExpr(cat, table, by)})` : 'null'} as label, ${key} as k, count(*) as n, ${first ? `(${measures[0]})::${type}` : 'count(*)'} as size, array[${measures.join(', ')}]::text[] as cells ${from} group by 2
       )
-      select ${by.kind === 'link' ? 'label' : 'k'}, n::text, (sum(n) over ())::text, (count(*) over ())::text, to_json(cells)::text from found
+      select ${named ? 'label' : 'k'}, n::text, (sum(n) over ())::text, (count(*) over ())::text, to_json(cells)::text from found
        order by k is null, ${dated ? '' : `size ${direction(!q.asc)}, `}k ${direction(dated && q.asc === false)} limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
     values: params.values, rowMode: 'array',
   })
-  return { total: Number(rows[0]?.[2] ?? 0), count: Number(rows[0]?.[3] ?? 0), groups: rows.map((r) => ({ key: r[0]!, count: Number(r[1]), cells: JSON.parse(r[4]!) as (string | null)[] })) }
+  const total = several ? (await groupTotals(db, cat, table, { ...q, by: null, totals: [] })).total : Number(rows[0]?.[2] ?? 0)
+  return { total, count: Number(rows[0]?.[3] ?? 0), groups: rows.map((r) => ({ key: r[0]!, count: Number(r[1]), cells: JSON.parse(r[4]!) as (string | null)[] })) }
 }
 
 /** 各個提醒目前有幾筆；讀不到的欄位或已經不適用的條件就略過那個提醒。 */
@@ -552,28 +655,37 @@ export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Prom
   return result
 }
 
-/** 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行；內容由資料庫存好後就提交，不會一直占著表格。 */
+/**
+ * 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行；內容由資料庫存好後就提交，不會一直占著表格。
+ * 經過連線池時，提交之後會換一條連線，接不下去，所以留在交易裡讀完；這段時間不能調整這張表格的結構。
+ */
 export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }, viewer: Viewer) {
-  const fields = q.fields.map((name) => cat.field(table, name))
-  if (!fields.length) throw new UserError('請至少顯示一個欄位再匯出。')
+  const masked = (table.masked ?? []).filter((m) => q.fields.includes(m.name))
+  const shown = q.fields.map((name) => masked.find((m) => m.name === name) ?? cat.field(table, name)), fields = shown.filter((f): f is Field => !masked.includes(f as typeof masked[number]))
+  if (!shown.length) throw new UserError('請至少顯示一個欄位再匯出。')
   const { params, from, orderBy } = selection(cat, table, q, viewer)
   const columns = fields.map((f) => {
     if (f.kind === 'datetime') return `to_char(${valueExpr(cat, table, f)}, 'YYYY-MM-DD HH24:MI:SS')`
     return f.kind === 'checkbox' ? `upper(${valueExpr(cat, table, f)}::text)` : textExpr(cat, table, f)
   })
-  await tx.query(`declare export no scroll cursor with hold for select ${columns.join(', ')} ${from} ${orderBy()}`, params.values)
-  await tx.query('commit')
-  const isText = fields.map((f) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))
+  const hold = !isPooled(tx)
+  await tx.query(`declare export no scroll cursor ${hold ? 'with' : 'without'} hold for select ${[...columns, ...(masked.length ? [`r.${quote(table.primaryKey!)}::text`] : [])].join(', ')} ${from} ${orderBy()}`, params.values)
+  if (hold) await tx.query('commit')
+  const isText = shown.map((f) => masked.includes(f as typeof masked[number]) || !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))
   // BOM 讓 Excel 正確辨認中文。
-  let chunk = '\uFEFF' + csvLine(fields.map((f) => f.name), fields.map(() => true))
+  let chunk = '\uFEFF' + csvLine(shown.map((f) => f.name), shown.map(() => true))
   for (;;) {
     const { rows } = await tx.query<(string | null)[]>({ text: 'fetch 1000 from export', rowMode: 'array' })
-    for (const row of rows) chunk += csvLine(row, isText)
+    const masks = masked.length && rows.length ? await covered(cat.meta.masks, table, rows.map((r) => r.at(-1)!)) : null
+    for (const row of rows) {
+      let at = 0
+      chunk += csvLine(masks ? shown.map((f) => (masked.includes(f as typeof masked[number]) ? masks.get(row.at(-1)!)?.[f.name] ?? null : row[at++]!)) : row, isText)
+    }
     yield chunk
     if (rows.length < 1000) break
     chunk = ''
   }
-  await tx.query('close export')
+  await tx.query(hold ? 'close export' : 'commit')
 }
 
 function writable(table: Table): string {
@@ -588,7 +700,7 @@ export async function getRow(db: Db, cat: Catalog, table: Table, id: string, loc
     text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = $1 ${lock ? 'for update of r' : ''}`, values: [id], rowMode: 'array',
   })
   if (!rows[0]) throw new UserError('這筆資料已經不存在。', 404)
-  return list.toRow(rows[0])
+  return (await cover(cat, table, [list.toRow(rows[0])]))[0]!
 }
 
 /** 依編號讀取多筆，順序和 ids 相同。 */
@@ -598,7 +710,7 @@ export async function getRows(db: Db, cat: Catalog, table: Table, ids: string[],
   const { rows } = await db.query({
     text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = any($1::text[]::${cat.field(table, pk).pgType}[]) ${lock ? `order by r.${quote(pk)} for update of r` : ''}`, values: [ids], rowMode: 'array',
   })
-  const found = new Map(rows.map(list.toRow).map((r) => [r.id, r]))
+  const found = new Map((await cover(cat, table, rows.map(list.toRow))).map((r) => [r.id, r]))
   return ids.flatMap((id) => found.get(id) ?? [])
 }
 
@@ -882,18 +994,50 @@ export async function linkChoices(db: Db, cat: Catalog, table: Table, search: st
   return rows
 }
 
+/** 有幾筆連到這幾筆；同一筆用兩個欄位連過來，或同時連到其中兩筆，都只算一次。 */
+export async function linkCounts(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<LinkCounts> {
+  const each = ids.map(() => 0), tables: LinkCounts['tables'] = []
+  const links = cat.incomingLinks(table.name).filter(({ table: source, field }) => source.primaryKey && !cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name))
+  for (const source of new Set(links.map((l) => l.table))) {
+    const hits = ids.map((_, i) => links.filter((l) => l.table === source).map((l) => linksTo(cat, source, l.field, 'l', `$${i + 1}`)).join(' or '))
+    const { rows: [n] } = await db.query<Record<string, string>>(
+      `select ${hits.map((h, i) => `count(*) filter (where ${h}) as n${i}`).join(', ')}, count(*) filter (where ${hits.join(' or ')}) as total from ${cat.ref(source)} l`, ids)
+    ids.forEach((_, i) => { each[i]! += Number(n![`n${i}`]) })
+    if (Number(n!['total'])) tables.push({ table: source.name, total: Number(n!['total']) })
+  }
+  return { each, tables }
+}
+
+/** 其中哪些有別的表格的資料連到；攤開的欄位是這一筆自己的內容，不算。 */
+export async function linkedFrom(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<Set<string>> {
+  const linked = new Set<string>()
+  if (ids.length) for (const { table: source, field } of cat.incomingLinks(table.name)) {
+    if (source.name === table.name || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
+    const [from, column] = field.via ? [cat.ref(field.via.table), quote(field.via.to)] : [cat.ref(source), quote(field.name)]
+    const { rows } = await db.query<{ id: string }>(`select distinct l.${column}::text as id from ${from} l where l.${column} = any($1::text[]::${cat.field(table, table.primaryKey!).pgType}[])`, [ids])
+    for (const r of rows) linked.add(r.id)
+  }
+  return linked
+}
+
 /** 哪些資料連到這一筆。 */
 export async function backlinks(db: Db, cat: Catalog, table: Table, id: string): Promise<Backlink[]> {
   const result: Backlink[] = []
   for (const { table: source, field } of cat.incomingLinks(table.name)) {
     // 攤開的欄位已經顯示在這一筆裡面。
     if (!source.primaryKey || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
-    const { rows } = await db.query<{ id: string; label: string | null; total: string }>(
-      `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total
+    const added = table.fields.find((f) => f.rollup?.table === source.name && f.rollup.link === field.name && f.rollup.total?.op === 'sum')?.rollup?.total?.field
+    const amount = source.fields.find((f) => f.name === added), day = source.fields.find((f) => f.kind === 'date')
+    // 沒有名稱可以叫的（例如名稱就是連到這裡的那一欄），改列出內容，只有編號認不出是哪一筆。
+    const about = amount || (source.labelField && source.labelField !== field.name) ? [] : source.fields.filter((f) => f !== field && !f.primaryKey && !isBorrowed(f) && ['text', 'select', 'date', 'number', 'datetime'].includes(f.kind)).slice(0, 3)
+    const cells = amount ? [amount, ...(day ? [day] : [])] : about
+    const { rows } = await db.query<{ id: string; label: string | null; total: string } & Record<string, CellValue>>(
+      `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total${cells.map((f, i) => `, ${valueExpr(cat, source, f, 'l')}::text as v${i}`).join('')}
          from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} desc limit 20`, [id])
     result.push({
       table: source.name, field: field.name, total: Number(rows[0]?.total ?? 0),
-      rows: rows.map((r) => ({ id: r.id, label: r.label })),
+      ...(amount && { sums: { amount: amount.name, ...(day && { day: day.name }) } }), ...(about.length && { about: about.map((f) => f.name) }),
+      rows: rows.map((r) => ({ id: r.id, label: r.label, ...(cells.length && { values: Object.fromEntries(cells.map((f, i) => [f.name, r[`v${i}`] ?? null])) }) })),
     })
   }
   return result

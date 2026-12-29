@@ -9,7 +9,8 @@ import { Secrets } from './secrets.ts'
 
 const DAYS = 7
 
-export interface Owner { database: string; user: string }
+/** every：這個資料庫的管理者，別人刪除的也看得到、能救回。 */
+export interface Owner { database: string; user: string; every?: boolean }
 
 interface Payload {
   label: string | null
@@ -26,7 +27,7 @@ interface Payload {
 }
 
 /**
- * 刪除的資料加密後保留在設定資料庫，只有刪除的人能復原，
+ * 刪除的資料加密後保留在設定資料庫，只有刪除的人和看得到整張表的管理者能復原，
  * 其他人不會因此看到原本沒有權限的內容。
  */
 export class Trash {
@@ -113,9 +114,10 @@ export class Trash {
   }
 
   async forget(ids: string[], owner: Owner) {
-    await this.#db.query('delete from tabloom.trash where id = any($1) and database_id = $2 and user_id = $3', [ids, owner.database, owner.user])
+    await this.#db.query('delete from tabloom.trash where id = any($1) and database_id = $2 and (user_id = $3 or $4)', [ids, owner.database, owner.user, !!owner.every])
   }
 
+  /** user 是刪除的那個人，內容用他的編號加密。 */
   #open(payload: Buffer, owner: Owner): Payload | null {
     try {
       return JSON.parse(this.#secrets.decrypt(payload, `${owner.database}/${owner.user}`))
@@ -125,13 +127,15 @@ export class Trash {
   }
 
   async list(target: Db, cat: Catalog, table: Table, owner: Owner, email: string): Promise<DeletedRow[]> {
-    const { rows } = await this.#db.query<{ id: string; payload: Buffer; deleted_at: string }>(
-      `select id::text, payload, to_json(deleted_at) #>> '{}' as deleted_at from tabloom.trash
-        where database_id = $1 and user_id = $2 and table_oid = $3 and expires_at > now() order by id desc limit 100`,
-      [owner.database, owner.user, await tableOid(target, cat, table)])
+    // 有欄位看不到的人不能復原；存下來的名稱是刪除當時的，可能是現在看不到的那一欄。
+    if (table.partial) return []
+    const { rows } = await this.#db.query<{ id: string; payload: Buffer; deleted_at: string; user_id: string; email: string }>(
+      `select t.id::text, t.payload, to_json(t.deleted_at) #>> '{}' as deleted_at, t.user_id::text, u.email from tabloom.trash t join tabloom.users u on u.id = t.user_id
+        where t.database_id = $1 and (t.user_id = $2 or $4) and t.table_oid = $3 and t.expires_at > now() order by t.id desc limit 100`,
+      [owner.database, owner.user, await tableOid(target, cat, table), !!owner.every && !table.limit?.filters.length])
     const kept = rows.flatMap((r) => {
-      const payload = this.#open(r.payload, owner)
-      return payload ? [{ payload, row: { id: r.id, label: payload.label, deletedAt: r.deleted_at } }] : []
+      const payload = this.#open(r.payload, { ...owner, user: r.user_id })
+      return payload ? [{ payload, row: { id: r.id, label: payload.label, deletedAt: r.deleted_at, ...(r.user_id !== String(owner.user) && { by: r.email }) } }] : []
     })
     if (!kept.length || !table.limit?.filters.length) return kept.map((k) => k.row)
     // 刪除之後才受到限制的人，只列出現在還看得到的。
@@ -144,13 +148,13 @@ export class Trash {
     return kept.flatMap((k, i) => (visible.has(i) ? [k.row] : []))
   }
 
-  /** 復原資料並回傳主鍵；交易完成後要用 forget 清掉保留的那一份。 */
-  async restore(tx: pg.PoolClient, cat: Catalog, table: Table, trash: string[], owner: Owner): Promise<string[]> {
-    const { rows } = await this.#db.query<{ payload: Buffer }>(
-      `select payload from tabloom.trash
-        where id = any($1) and database_id = $2 and user_id = $3 and table_oid = $4 and expires_at > now() order by id`,
-      [trash, owner.database, owner.user, await tableOid(tx, cat, table)])
-    const payloads = rows.flatMap((r) => this.#open(r.payload, owner) ?? [])
+  /** 復原資料並回傳主鍵與當時刪除的時間；交易完成後要用 forget 清掉保留的那一份。 */
+  async restore(tx: pg.PoolClient, cat: Catalog, table: Table, trash: string[], owner: Owner): Promise<{ id: string; deletedAt: string }[]> {
+    const { rows } = await this.#db.query<{ payload: Buffer; user_id: string; deleted_at: string }>(
+      `select payload, user_id::text, to_json(deleted_at) #>> '{}' as deleted_at from tabloom.trash
+        where id = any($1) and database_id = $2 and (user_id = $3 or $5) and table_oid = $4 and expires_at > now() order by id`,
+      [trash, owner.database, owner.user, await tableOid(tx, cat, table), !!owner.every && !table.limit?.filters.length])
+    const payloads = rows.flatMap((r) => this.#open(r.payload, { ...owner, user: r.user_id }) ?? [])
     if (payloads.length !== trash.length) throw new UserError('這筆資料已經復原，或超過保留期限。', 404)
 
     const current = await columnNames(tx, cat.ref(table))
@@ -233,7 +237,8 @@ export class Trash {
          select a::${cat.field(table, table.primaryKey!).pgType}, l.${side.otherKey} from unnest($1::text[], $2::text[]) as u(a, b) join ${cat.ref(side.target)} l on l.${side.otherKey}::text = u.b on conflict do nothing`,
         [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
     }
-    return restored.map((r) => r.id)
+    const deletedAt = new Map(payloads.map((p, i) => [idOf(p), rows[i]!.deleted_at]))
+    return restored.map((r) => ({ id: r.id, deletedAt: deletedAt.get(r.id)! }))
   }
 }
 

@@ -1,14 +1,19 @@
 import type { Gain } from './gains.ts'
+import { canPart } from './PartDialog.tsx'
 import { canReplace } from './ReplaceDialog.tsx'
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
+import { isRoom } from './amount.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
-import { canSpread, nextColumns } from '../../shared/spread.ts'
+import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { RETURN, settledBy, STARTS } from './names.ts'
+import { unitOf } from './PrintSheet.tsx'
+import { clock } from './api.ts'
 import { track } from './track.ts'
-import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
+import { Chip, copyToClipboard, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { linkTo } from './place.ts'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
@@ -27,6 +32,10 @@ interface Props {
   groupBy: Field[]
   /** 正在用「幾天內到期」篩選的欄位，旁邊顯示還剩幾天。 */
   due: ReadonlySet<string>
+  /** 只看每組的數字。 */
+  brief: boolean
+  /** 只看其中幾筆。 */
+  filtered?: boolean
   /** 收合或展開一組。 */
   onToggleGroup: (path: GroupPath) => void
   arrangement: Arrangement
@@ -43,18 +52,28 @@ interface Props {
   onCheckAll: (() => void) | null
   /** row 是 undefined 時新增一筆。 */
   onSave: (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => void
+  /** 把還差的補進已繳的那一欄。 */
+  onSettle: (row: Row) => void
   onClear: (rows: Row[], fields: Field[]) => void
+  /** 想改不能改的那一欄時，說出原因。 */
+  onFixed: (field: Field) => void
   onPaste: (row: number, column: number, cells: string[][]) => void
   /** 貼上時對不到、還沒放進來的內容，依「編號\n欄位」。 */
   unplaced?: ReadonlyMap<string, string>
   onOpen: (row: Row, showHistory?: boolean) => void
+  /** 在別的畫面剛新增的欄位。 */
+  added?: string[]
   onDuplicate: (row: Row) => void
+  /** 看得出順序的表，可以接著往下排。 */
+  onContinue: (() => void) | null
   onDelete: (rows: Row[]) => void
   onAddField: () => void
   onEditField: (field: Field) => void
+  onDeleteField: (field: Field) => void
   /** 欄位名稱的選單。 */
   onSort: (field: Field, desc: boolean) => void
   onReplace: ((field: Field) => void) | null
+  onPart: ((field: Field) => void) | null
   /** 選到的每一筆，這一欄一起改。 */
   onChangeAll: ((field: Field) => void) | null
   onFilter: (field: Field) => void
@@ -76,7 +95,8 @@ interface Props {
   /** 和別的欄位一起改成一格存一筆；不能調整時是 null。 */
   onSpread: ((field: Field) => void) | null
   /** 攤開的欄位再加一欄；next 是接下來的那個月，看不出來時沒有。 */
-  onNextCell: ((field: Field, next?: { name: string; at: string }) => void) | null
+  /** rest 是一次加到那一年十二月的每一欄。 */
+  onNextCell: ((field: Field, next?: { name: string; at: string }, rest?: { name: string; at: string }[]) => void) | null
   onUnspread: ((field: Field) => void) | null
 }
 
@@ -87,17 +107,21 @@ type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | nul
 const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210 }
 /** 內容通常只有幾個字的欄位，窄一點才放得下更多欄。 */
 const SHORT = /(姓名|部門|單位|類別|分類|地點|保管人|人|人員|窗口|職稱)$/
+/** 選項都很短的（葷、素），不必占一整欄；欄位名稱和右邊的 ▾ 要放得下。 */
+const tagWidth = (f: Field) => Math.max(112, Math.min(168, Math.max(wide(f.name) * 15 + 72, ...f.options!.map((o) => wide(o) * 14 + 58))))
+const wide = (s: string) => [...s].reduce((n, c) => n + (c < '\u0250' ? 0.6 : 1), 0)
 /** 有清單或日曆可以挑選的類型，選到格子時顯示 ▾。 */
 const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', 'date', 'datetime']
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onDelete, onAddField, onEditField, onSort, onReplace, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
   const jumpOf = (f: Field, row: Row) => (f.kind === 'link' && row.values[f.name] && !isBorrowed(f) && tables.some((t) => t.name === f.linkTable && t.primaryKey) ? linkTo(db, f.linkTable!, String(row.values[f.name])) : undefined)
   const paintRow = usePaint(table)
+  const settled = settledBy(table.fields)
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
   const [anchor, setAnchor] = useState<Pos | null>(null)
@@ -122,9 +146,32 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
   // 用 Tab 一路往右填，按 Enter 就回到開始的那一欄，接著填下一筆。
   const tabFrom = useRef<number | null>(null)
 
+  // 重新排列後，游標跟著原本那一筆走；那一筆不在畫面上了就放開，免得接著打字改到別筆。
+  const seen = useRef({ rows, sel, pos, from })
   useLayoutEffect(() => {
-    if (pos) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const was = seen.current
+    seen.current = { rows, sel, pos, from }
+    if (was.rows === rows || was.sel !== sel || !was.pos || !was.from) return
+    const known = new Set(was.rows.map(keyOf))
+    const find = (r: number) => {
+      const row = was.rows[r]
+      if (row) return rows[r] && keyOf(rows[r]) === keyOf(row) ? r : rows.findIndex((x) => keyOf(x) === keyOf(row))
+      // 原本在最下面空白的那一列：剛新增的是自己的就停在上面，別人新增的不算。
+      const mine = rows.findIndex((x) => x.key && !known.has(keyOf(x)))
+      return mine >= 0 ? mine : canAppend ? rows.length : -1
+    }
+    const [r, far] = [find(was.pos.r), find(was.from.r)]
+    if (r === was.pos.r && far === was.from.r) return
+    const next = r < 0 ? null : { r, c: was.pos.c }
+    setSel(next)
+    setAnchor(next && far - r === was.from.r - was.pos.r ? { r: far, c: was.from.c } : next)
+  })
+
+  useLayoutEffect(() => {
+    // 不是正在這裡操作時（例如剛按了排序），不要捲走。
+    if (pos && (document.activeElement === document.body || grid.current?.contains(document.activeElement))) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [pos?.r, pos?.c])
+  const [room, setRoom] = useState(0)
   // 右邊打開一筆時表格會變窄，正在看的那一欄不能被擠到畫面外。
   const looking = useRef(pos)
   looking.current = pos
@@ -132,7 +179,14 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     const el = grid.current
     if (!el) return
     let width = el.clientWidth
+    let screen = 0
+    const see = () => {
+      // 只有視窗變大變小才重新分配；右邊打開一筆時，欄寬不要跟著跳。
+      if (window.innerWidth !== screen) { screen = window.innerWidth; setRoom(el.clientWidth) } else setRoom((r) => Math.max(r, el.clientWidth))
+    }
+    see()
     const watch = new ResizeObserver(() => {
+      see()
       const was = width, at = looking.current
       width = el.clientWidth
       if (at && width < was) el.querySelector(`[data-cell="${at.r}-${at.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -144,17 +198,26 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
   // 編輯中的那一筆若已不在畫面上（換頁、篩選），結束編輯。
   useEffect(() => { setEdit(null); setSel(null) }, [table.name, offset])
   // 剛新增的欄位可能在畫面外，捲過去才看得出已經加好了。
-  const known = useRef({ table: table.name, names: fields.map((f) => f.name) })
+  const known = useRef({ table: table.name, names: fields.map((f) => f.name).filter((n) => !added?.includes(n)) })
+  const firstOfYear = useRef('')
   useEffect(() => {
     const was = known.current
     known.current = { table: table.name, names: fields.map((f) => f.name) }
-    const added = was.table === table.name && fields.length > was.names.length ? fields.filter((f) => !was.names.includes(f.name)).at(-1) : undefined
-    const head = added && grid.current?.querySelector<HTMLElement>(`th[data-field="${CSS.escape(added.name)}"]`)
+    const all = was.table === table.name && fields.length > was.names.length ? fields.filter((f) => !was.names.includes(f.name)) : []
+    // 一次藏起一年的月份後，也回到剩下的第一個月。
+    const fewer = was.table === table.name ? was.names.length - fields.length : 0
+    const hid = fewer > 0 && (fields.find((f) => f.name === firstOfYear.current) ?? (fewer > 2 && fields.find((f) => f.cell)))
+    // 一次加了好幾個月，從第一個月開始填。
+    const target = hid || (all[0]?.cell ? all[0] : all.at(-1))
+    if (all.length || hid) firstOfYear.current = all.length > 1 && target?.cell ? target.name : ''
+    const head = target && grid.current?.querySelector<HTMLElement>(`th[data-field="${CSS.escape(target.name)}"]`)
     if (!head) return
     // 加了下個月，最想看的是旁邊的合計有沒有跟著變，一起捲進來。
-    const after = added.cell && fields[fields.indexOf(added) + 1]
+    const after = target.cell && all.length === 1 && fields[fields.indexOf(target) + 1]
     if (after) grid.current!.querySelector(`th[data-field="${CSS.escape(after.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    // 本來就看得到的話不要捲，不然左邊的欄位會被蓋住，以為不見了。
+    const box = grid.current!.getBoundingClientRect(), at = head.getBoundingClientRect()
+    if (at.right > box.right || at.left < box.left) head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     head.setAttribute('data-pointed', '')
     setTimeout(() => head.removeAttribute('data-pointed'), 4000)
   }, [table.name, fields])
@@ -175,6 +238,9 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     const timer = setTimeout(() => row.removeAttribute('data-pointed'), 4000)
     return () => { clearTimeout(timer); row.removeAttribute('data-pointed') }
   }, [fresh, rows.some((x) => x.id === fresh)])
+
+  // 合計排到最前面了，原本捲在右邊的話會看不到。
+  useEffect(() => { if (brief) grid.current!.scrollLeft = 0 }, [brief])
 
   // 被固定的欄位蓋住的欄位，在旁邊寫出來，才不會以為不見了。
   const [passed, setPassed] = useState<string[]>([])
@@ -206,6 +272,8 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     return () => { box.removeEventListener('scroll', count); box.removeEventListener('scrollend', align) }
   }, [])
 
+  /** 借出去、還沒還的，按一下就填今天。 */
+  const back = useMemo(() => { const days = table.fields.filter((f) => f.kind === 'date' && !f.readonly), end = days.find((f) => RETURN.test(f.name)), start = days.find((f) => f !== end && STARTS.test(f.name)); return end && start ? { start, end } : null }, [table])
   const save = (at: Pos, row: Row | undefined, value: CellValue, label?: string | null) => {
     const field = fields[at.c]
     if (field && (row?.values[field.name] ?? null) !== (value === '' && !row ? null : value)) onSave(row, field, value, label)
@@ -214,23 +282,38 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
   const startEdit = (at: Pos, replace = false) => {
     const row = rows[at.r], field = fields[at.c]!
     // 不能改的格子，就打開整筆看完整內容。
-    if (field.readonly || !(row ? canEdit : canAppend)) { if (row && !replace) onOpen(row); return }
+    if (field.readonly || !(row ? canEdit : canAppend)) {
+      if (replace && field.readonly) onFixed(field)
+      else if (row && !replace) onOpen(row)
+      return
+    }
     if (field.kind === 'checkbox') return save(at, row, row?.values[field.name] !== true)
     // 選單保留原本的值，只打字搜尋而沒有挑選時才不會被清掉。
     const keep = !replace || ['select', 'multi', 'person', 'link', 'links'].includes(field.kind)
     setEdit({ ...at, row, value: keep ? row?.values[field.name] ?? null : '', label: row?.labels[field.name] })
   }
 
+  /** 清除選到的格子；全都不能改時說出原因，不要沒有反應。 */
+  const wipe = (picked: Row[], columns: Field[]) => {
+    const open = columns.filter((f) => !f.readonly)
+    if (open.length) onClear(picked, open)
+    else if (picked.length && columns.length) onFixed(columns.find((f) => f.kind === 'masked') ?? columns[0]!)
+  }
+
+  /** 打字挑選時按 Tab：選好以後往哪邊移。 */
+  const tabbing = useRef(0)
   const finish = (commit: boolean, dr = 0, dc = 0, picked?: Edit) => {
     const e = picked ?? edit
     if (!e) return
     if (commit) save(e, e.row, e.value, e.label)
     setEdit(null)
+    tabbing.current = 0
     if (dc) tabFrom.current ??= e.c
     const c = dr && tabFrom.current !== null ? tabFrom.current : e.c + dc
     if (!dc) tabFrom.current = null
     // 剛新增的那一筆還沒出現在 rows 裡，先不要限制範圍。
-    select({ r: e.r + dr, c: Math.max(0, Math.min(c, fields.length - 1)) })
+    const now = e.row ? rows.findIndex((x) => keyOf(x) === keyOf(e.row)) : e.r
+    select({ r: (now < 0 ? e.r : now) + dr, c: Math.max(0, Math.min(c, fields.length - 1)) })
     finishing.current = true
     grid.current?.focus({ preventScroll: true })
     finishing.current = false
@@ -271,7 +354,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
         return field.kind === 'checkbox' ? startEdit(pos) : onOpen(rows[pos.r]!)
       case 'Delete': case 'Backspace':
         e.preventDefault()
-        if (canEdit) onClear(rows.slice(range!.r1, range!.r2 + 1), fields.slice(range!.c1, range!.c2 + 1).filter((f) => !f.readonly))
+        if (canEdit) wipe(rows.slice(range!.r1, range!.r2 + 1), fields.slice(range!.c1, range!.c2 + 1))
         return
       case 'a': if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
@@ -289,7 +372,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     e.preventDefault()
     const picked = rows.slice(range.r1, range.r2 + 1), columns = fields.slice(range.c1, range.c2 + 1)
     e.clipboardData.setData('text/plain', toTsv(picked.map((row) => columns.map((f) => copyText(f, row)))))
-    if (cut && canEdit) onClear(picked, columns.filter((f) => !f.readonly))
+    if (cut && canEdit) wipe(picked, columns)
   }
 
   const onPasteCells = (e: ClipboardEvent) => {
@@ -323,8 +406,30 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     }
   })
 
-  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
+  // 整欄都空白的備註先窄一點，右邊的金額才看得到。打開時決定，填的時候不變寬。
+  const bare = useRef<ReadonlySet<string>>(new Set()), measured = useRef('')
+  if (rows.length > 4 && measured.current !== table.name) {
+    measured.current = table.name
+    bare.current = new Set(table.fields.filter((f) => ['text', 'longtext'].includes(f.kind) && rows.every((r) => !r.values[f.name])).map((f) => f.name))
+  }
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
+  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (settled?.owe === f ? 170 : f.formula?.text ? Math.max(220, Math.min(560, (longest.current.of.get(f.name) ?? 0) * (longest.current.of.get(f.name)! > 24 ? 7 : 15) + 90)) : f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
+  // 只差一點就放得下時，把多留的空白收起來，最右邊的金額不用捲動就看得到。內容不會因此被截掉。
+  const longest = useRef<{ key: string; of: Map<string, number> }>({ key: '', of: new Map() })
+  const key = JSON.stringify([table.name, offset, fields.map((f) => f.name), rows.length > 0, fields.some((f) => rows[0]?.values[f.name] === undefined)])
+  if (longest.current.key !== key) longest.current = { key, of: new Map(fields.map((f) => [f.name, rows.slice(0, 200).reduce((n, r) => Math.max(n, wide(String(r.values[f.name] ?? ''))), 0)])) }
+  const tightOf = (f: Field) => {
+    const natural = naturalOf(f), said = longest.current.of.get(f.name) ?? 0
+    if (arrangement.widths?.[f.name] || resizing?.name === f.name) return natural
+    const need = f.kind === 'text' || f.kind === 'longtext' ? said * 15 + 28 : f.kind === 'number' ? Math.max(said * 21 + 30, arrangement.totals?.[f.name] ? 128 : 92) : f.kind === 'select' ? Math.max(0, ...f.options!.map((o) => wide(o) * 14 + 48)) : f.kind === 'checkbox' ? 88 : natural
+    return Math.min(natural, Math.max(wide(f.name) * 15 + 62, need))
+  }
+  const sum = (of: (f: Field) => number) => fields.reduce((n, f) => n + of(f), 0)
+  const loose = sum(naturalOf), tight = sum(tightOf)
+  // 「＋ 新增欄位」固定在右邊，會蓋住最後一欄；真的放不下時縮成一個「＋」。
+  const slim = room > 0 && loose + 194 > room && tight + 194 > room && tight + 148 <= room, addWidth = slim ? 40 : 86, space = room - 108 - addWidth
+  const squeeze = room && loose > space && tight <= space ? (loose - space) / (loose - tight) : 0
+  const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n : Math.floor(n - (n - tightOf(f)) * squeeze) }
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
   const moved = useRef(false)
@@ -367,13 +472,14 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     const total = arrangement.totals?.[f.name]
     return (
       <td key={f.name} data-kind={f.kind} className={`total ${frozen(from + i)}`} style={place(from + i)}>
-        {total ? <><span className="hint">{totalLabel(total, f.kind)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
+        {/* 只看其中幾筆時，最後一筆不是現在剩多少，寫出來會被抄錯。 */}
+        {total && filtered && f.formula?.running && total === 'sum' ? null : total ? <><span className="hint">{totalLabel(total, f.kind, f)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
         <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
           const { [f.name]: _, ...rest } = arrangement.totals ?? {}
           onArrange({ totals: e.target.value ? { ...rest, [f.name]: e.target.value as Total } : rest })
         }}>
           <option value="">不顯示</option>
-          {totalsFor(f.kind).map((t) => <option key={t} value={t}>{totalLabel(t, f.kind)}</option>)}
+          {totalsFor(f.kind).map((t) => <option key={t} value={t}>{totalLabel(t, f.kind, f)}</option>)}
         </select>
       </td>
     )
@@ -402,7 +508,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
           <button className="group-label" aria-expanded={open} title={open ? '收合' : '展開，看這一組的資料'} onClick={() => onToggleGroup(path)}>
             <span className="fold" aria-hidden>{open ? '▾' : '▸'}</span>
             {key !== null && (field.kind === 'select' || field.kind === 'person') ? <Chip field={field} value={key} /> : <span className={key === null ? 'hint' : 'ellipsis'}>{text}</span>}
-            <span className="hint">{count.toLocaleString()} 筆</span>
+            <span className="hint">{count.toLocaleString()} {unitOf(table)}</span>
           </button>
         </td>
         {totalCells(totals, 1)}
@@ -437,9 +543,9 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
       <td className="rownum">
         {row && (
           <div>
-            {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table.labelField, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
+            {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
             <span>{page.first + r + 1}</span>
-            <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table.labelField, row)}」`} title="打開這筆資料">打開</button>
+            <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table, row)}」`} title="打開這筆資料">打開</button>
           </div>
         )}
       </td>
@@ -469,6 +575,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
             onDoubleClick={() => { if (!editing && (f.kind !== 'checkbox' || !editable)) startEdit({ r, c }) }}>
             {editing ? (
               <div className="editor"
+                onKeyDownCapture={(e) => { tabbing.current = e.key === 'Tab' && !isComposing(e) ? (e.shiftKey ? -1 : 1) : 0; if (tabbing.current) e.preventDefault() }}
                 onBlur={(e) => { if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.row, edit.value, edit.label); setEdit(null) } }}
                 onKeyDown={(e) => {
                   if (isComposing(e)) return
@@ -480,15 +587,18 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
                   onChange={(value, label) => {
                     const next = { ...edit, value, label }
                     // 選單類型選好就算完成。
-                    if (f.kind === 'link' || f.kind === 'select' || f.kind === 'person') finish(true, 0, 0, next)
+                    if (f.kind === 'link' || f.kind === 'select' || f.kind === 'person') finish(true, 0, tabbing.current, next)
                     else setEdit(next)
                   }} />
               </div>
             ) : (
               <>
-                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
+                {row && f.formula?.text && !!row.values[f.name] && <CopyText text={String(row.values[f.name])} />}
+                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
                 {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
+                {row?.id && settled?.owe === f && canEdit && !settled.paid.readonly && Number(row.values[f.name]) > 0 && <button type="button" className="link copy-text" tabIndex={-1} title={`把差的補進「${settled.paid.name}」`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSettle(row) }}>登記繳清</button>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
+                {row && editable && back && f === back.end && !row.values[f.name] && row.values[back.start.name] && String(row.values[back.start.name]) <= clock().today && <button type="button" className="link" tabIndex={-1} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSave(row, f, clock().today) }}>{/歸還/.test(f.name) ? '今天歸還' : '今天'}</button>}
                 {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}
@@ -508,7 +618,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
         <colgroup>
           <col style={{ width: 108 }} />
           {fields.map((f) => <col key={f.name} style={{ width: widthOf(f) }} />)}
-          <col style={{ width: 86 }} />
+          <col style={{ width: addWidth }} />
         </colgroup>
         <thead>
           <tr>
@@ -537,12 +647,12 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
                   <span className="caret" aria-hidden>▾</span>
                 </button>
                 {c === frozenTo && passed.length > 0 && (
-                  <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })}>◂ 左邊還有 {passed.length} 欄</button>
+                  <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })} aria-label={`左邊還有 ${passed.length} 欄，回到最左邊`}>◂ {passed.length} 欄</button>
                 )}
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
             ))}
-            <th className="add" data-loose={due.size > 0 || narrow || undefined}>{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
+            <th className="add" data-loose={due.size > 0 || narrow || undefined}>{table.can.alter && <button data-guide="add-field" aria-label="＋ 新增欄位" title={slim ? '新增欄位' : undefined} onClick={onAddField}>{slim ? '＋' : '＋ 新增欄位'}</button>}</th>
           </tr>
         </thead>
         <tbody>
@@ -563,17 +673,23 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
           <RowMenu x={headMenu.x} y={headMenu.y} onClose={closeMenu}>
             {f.note && <p className="hint note">{f.note}</p>}
             {onNextCell && f.cell && (() => { const next = nextColumns(table, f.cell.table).find((n) => n.value === f.cell!.value); return item(next ? `加上「${next.name}」` : '再加一欄', () => onNextCell(f, next)) })()}
-            {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
-            {item('篩選這一欄', onFilter)}
+            {onNextCell && f.cell && (() => {
+              const next = nextColumns(table, f.cell.table).find((n) => n.value === f.cell!.value), rest = next ? restOfYear(table, next) : []
+              return rest.length > 0 && item(restText(rest), () => onNextCell(f, next, rest))
+            })()}
+            {f.kind === 'masked' ? <p className="hint note">管理者把內容遮住了，所以不能用來排序、篩選或修改。</p> : <>{[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
+            {item('篩選這一欄', onFilter)}</>}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
-            {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(['number', 'date'].includes(f.kind) ? '這一欄一起修改、加減' : '這一欄一起修改', onChangeAll)}
+            {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(f.kind === 'number' ? '這一欄一起修改、加減、編號' : f.kind === 'date' ? '這一欄一起修改、加減' : f.kind === 'text' ? '這一欄一起修改、編號' : '這一欄一起修改', onChangeAll)}
             {onReplace && canReplace(f) && item('尋找與取代', onReplace)}
+            {onPart && canPart(f) && item('拆成好幾欄', onPart)}
             {gains.filter((g) => g.field === f.name && g.action.type !== 'group' && g.action.type !== 'rules').map((g) => <Fragment key={g.text}>{item(g.text, () => onGain(g))}</Fragment>)}
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
-            {onMark && item('上色', onMark)}
+            {onMark && f.kind !== 'masked' && item('上色', onMark)}
             {item('隱藏這一欄', onHide)}
-            {table.can.alter && item(f.formula || f.rollup || f.lookup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
-            {onNote && !isBorrowed(f) && !f.primaryKey && item(f.note ? '修改說明' : '寫說明', onNote)}
+            {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
+            {table.can.alter && !f.lookup && !f.primaryKey && !f.readonly && item('刪除這一欄', onDeleteField)}
+            {onNote && !isBorrowed(f) && !f.primaryKey && f.kind !== 'masked' && item(f.note ? '修改說明' : '寫說明', onNote)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}
             {onRelease && (f.kind === 'link' || f.kind === 'links') && !f.readonly && !f.lookup && !f.primaryKey && item('改回自己打字', onRelease)}
@@ -588,6 +704,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
           <button onClick={() => { closeMenu(); onOpen(menu.row) }}>打開這筆</button>
           <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {table.can.insert && <button onClick={() => { closeMenu(); onDuplicate(menu.row) }}>再製一筆相同的</button>}
+          {onContinue && <button onClick={() => { closeMenu(); onContinue() }}>照順序接著往下排</button>}
           {table.can.delete && <button className="danger-text" onClick={() => { closeMenu(); onDelete(menuRows) }}>{menuRows.length > 1 ? `刪除選取的 ${menuRows.length} 筆` : '刪除這筆'}</button>}
         </RowMenu>
       )}
@@ -620,8 +737,16 @@ function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: (
 const Jump = ({ to, name }: { to: string; name: string }) =>
   <a className="goto" href={to} tabIndex={-1} title={`打開「${name}」`} aria-label={`打開「${name}」`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} />
 
+/** 組好的文字多半要貼到別的地方傳出去。 */
+function CopyText({ text }: { text: string }) {
+  const [done, setDone] = useState(false)
+  useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 3000); return () => clearTimeout(timer) }, [done])
+  return <button type="button" className="link copy-text" tabIndex={-1} title="複製這段文字" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (copyToClipboard(text)) setDone(true) }}>{done ? '已複製' : '複製'}</button>
+}
+
 export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row; terms: string[]; due: boolean; /** 標籤的顏色 */ mark?: number }) {
   const v = row.values[field.name]
+  if (v === undefined && (field.formula || field.rollup)) return <span className="hint">計算中</span>
   if (field.kind === 'checkbox') return <span className="check" data-on={v === true}>{v === true ? '✓' : ''}</span>
   const text = display(field, row)
   if (!text) return null
@@ -633,5 +758,9 @@ export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row;
   if (field.kind === 'number' && field.look?.style === 'bar') return <span className="meter"><i aria-hidden><i style={{ width: `${Math.max(0, Math.min(100, Number(v)))}%` }} /></i>{text}</span>
   if (field.kind === 'number' && field.look?.style === 'stars' && text.includes('☆') || text === '★★★★★') return <span className="stars" title={String(v)} aria-label={`${v} 顆星`}>{text}</span>
   if (days !== null) return <span className="ellipsis"><Found text={text} terms={terms} /> <span className="due" data-late={days < 0}>{daysText(days)}</span></span>
-  return <span className="ellipsis"><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
+  // 證照、合約過了到期日，不用先篩選或上色就看得出來。
+  const expired = field.kind === 'date' && /到期|有效/.test(field.name) && !/實際|已/.test(field.name) && String(v) < clock().today
+  if (isRoom(field) && Number(v) <= 0) return <span className="ellipsis" data-minus>{Number(v) ? <span title={text}>超收 {text.replace('-', '')}</span> : `額滿 ${text}`}</span>
+  // 算出來是負的，就是超支或不夠了。
+  return <span className={field.formula?.text ? 'ellipsis both' : 'ellipsis'} title={expired ? '已經過了' : field.formula?.text ? text : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }

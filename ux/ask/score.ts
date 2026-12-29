@@ -1,7 +1,7 @@
 // 用題庫替「問問看」評分：node ux/ask/score.ts [檔名的一部分] [--all]
 // 五種結果：答對；反問要查哪張表；結果對但多提醒（另外說了某句沒看懂，不算進達標的答對）；老實（結果不對，但說出哪裡沒用到，或沒有給答案）；自信地答錯（最嚴重，目標是 0）。
 import type { Answer } from '../../shared/types.ts'
-import { batches, openBank, questions, type Question } from './bank.ts'
+import { batches, openBank, questions, unseen, type Question } from './bank.ts'
 
 export type Verdict = 'right' | 'noted' | 'asked' | 'honest' | 'wrong'
 type Sql = (text: string) => Promise<any[][]>
@@ -20,15 +20,22 @@ async function matches(q: Question, a: Answer, sql: Sql) {
   if (q.type === 'value') {
     const want = text(expected[0]?.[0])
     if (a.sides) return [a.sides.diff, a.sides.winner].some((v) => v !== null && text(v) === want)
+    // 「有幾家下過三張以上」：畫面上寫著共幾個。
+    if (a.groups && a.calc?.having && String(a.groups.length) === want) return true
     // 問的是哪一組最多：那一組的名稱。
     if (a.groups) return a.groups.length > 0 && a.groups.every((g) => g.label === want || text(g.value) === want)
     if (a.value !== null) return text(a.value) === want
     if (a.take || a.total === 1) return a.rows.length > 0 && a.rows.every((r) => [...Object.values(r.values), ...Object.values(r.labels)].some((v) => text(v) === want))
     return String(a.total) === want
   }
-  if (a.table !== q.table) return false
   const ids = expected.map((r) => String(r[0]))
-  if (a.sides) return ids.length === 1 && a.sides.winner !== null && (await sql(`select * from "${q.table}" where id = ${ids[0]}`))[0]!.some((v) => text(v) === a.sides!.winner)
+  // 問的是哪幾家：分組後列出的名稱剛好就是那幾家，也算列出來了。
+  if (a.groups?.length && a.groups.length === ids.length) {
+    const rows = await sql(`select * from "${q.table}" where id in (${ids.join(',')})`)
+    if (rows.length === ids.length && rows.every((r) => a.groups!.some((g) => r.some((v) => text(v) === g.label)))) return true
+  }
+  if (a.table !== q.table) return false
+  if (a.sides) return ids.length === 1 && a.sides.winner !== null && (await sql(`select * from "${q.table}" where id = ${ids[0]}`))[0]!.some((v) => text(v)?.toLowerCase() === a.sides!.winner!.toLowerCase())
   // 只給合計而沒有列出是哪幾筆，不算回答。
   if (a.groups || a.value !== null) return false
   return a.total === ids.length && a.rows.every((r) => ids.includes(r.id!))
@@ -56,7 +63,7 @@ if (process.argv[1]?.endsWith('score.ts')) {
   const [part = ''] = process.argv.slice(2).filter((x) => !x.startsWith('--'))
   const bank = await openBank(process.env.ASK_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_bank')
   const sum = { right: 0, noted: 0, asked: 0, honest: 0, wrong: 0 }
-  for (const file of batches().filter((f) => f.includes(part))) {
+  for (const file of [...batches(), ...(part.startsWith('fresh') ? unseen() : [])].filter((f) => f.includes(part))) {
     const count = { right: 0, noted: 0, asked: 0, honest: 0, wrong: 0 }
     for (const q of questions(file)) {
       // 出錯時使用者看到的是錯誤訊息，不是答案，所以算老實，但一定是沒答對。

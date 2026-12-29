@@ -1,16 +1,20 @@
+import { normalizeCell } from '../shared/csv.ts'
 import { fitness, looksHeaded, matchFields, sameName, similarFinder } from '../shared/match.ts'
 import { isBorrowed, type CellValue, type CompareResult, type CompareRow, type Field, type MatchResult, type Row, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { convert, findNewNames, isText, KEY_NAME, sameKey } from './import.ts'
+import { convert, findNamed, findNewNames, isText, KEY_NAME, sameKey, SIMILAR_LIMIT } from './import.ts'
 import { getRows, textExpr } from './rows.ts'
 import type pg from 'pg'
 
+/** 只讀看得到的欄位；有看不到的時，資料庫不接受 *。 */
+const stored = (table: Table) => table.fields.filter((f) => !isBorrowed(f) && !f.via && !f.cell).map((f) => quote(f.name)).join(', ') || 'null'
+
 /** 猜測適合哪張表時，每張表看最新的幾筆就夠。 */
 const SAMPLE = 5000
-/** 找很像的名稱要讀出整欄，太大的表只找完全相同的。 */
-const SIMILAR_LIMIT = 20_000
+/** 看內容的樣子，幾十筆就夠。 */
+const LOOK = 40
 const MATCHES = 5
 
 const fold = (s: string) => s.trim().toLowerCase()
@@ -19,14 +23,15 @@ const fold = (s: string) => s.trim().toLowerCase()
 export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed?: boolean): Promise<MatchResult> {
   const width = rows[0]?.length ?? 0
   if (!width || rows.some((r) => r.length !== width)) throw new UserError('每一列的欄數必須相同。')
-  const values = [...new Set(rows.flat().map(fold).filter(Boolean))]
+  // 檔案寫 2026/1/5、1,200，表格裡是 2026-01-05、1200：兩種寫法都找。
+  const values = [...new Set([...new Set(rows.flat().map(fold).filter(Boolean))].flatMap((v) => [v, ...(/\d/.test(v) ? [normalizeCell(v, 'date'), normalizeCell(v, 'number')].flatMap((x) => (x ? [fold(x)] : [])) : [])]))]
 
   const found = new Map<string, Map<string, Set<string>>>()
   for (const table of cat.tables) {
     const fields = table.fields.filter((f) => !isBorrowed(f) && !['checkbox', 'longtext', 'other', 'multi', 'links'].includes(f.kind))
     if (!fields.length) continue
     const { rows: hits } = await db.query<{ n: number; v: string }>(
-      `select distinct u.n, u.v from (select * from ${cat.ref(table)} ${table.primaryKey ? `order by ${quote(table.primaryKey)} desc` : ''} limit ${SAMPLE}) r
+      `select distinct u.n, u.v from (select ${stored(table)} from ${cat.ref(table)} ${table.primaryKey ? `order by ${quote(table.primaryKey)} desc` : ''} limit ${SAMPLE}) r
         cross join lateral (values ${fields.map((f, n) => `(${n}, lower(btrim(${textExpr(cat, table, f)})))`).join(', ')}) u(n, v) where u.v = any($1::text[])`, [values])
     const byField = new Map<string, Set<string>>(fields.map((f) => [f.name, new Set()]))
     for (const h of hits) byField.get(fields[h.n]!.name)!.add(h.v)
@@ -40,20 +45,44 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
   const columns = Array.from({ length: width }, (_, i) => body.map((r) => r[i]!))
   const folded = columns.map((c) => c.filter(Boolean).map(fold))
 
+  /** 每個欄位現在的內容長什麼樣子，用來分辨手機、編號和名字。 */
+  const samples = new Map<string, Map<string, string[]>>()
+  for (const table of cat.tables.filter((t) => t.primaryKey)) {
+    const fields = table.fields.filter((f) => !isBorrowed(f) && !['longtext', 'other', 'multi', 'links'].includes(f.kind))
+    if (!fields.length) continue
+    const { rows: some } = await db.query<Record<string, string | null>>(
+      `select ${fields.map((f, n) => `left(${textExpr(cat, table, f)}, 60) as "${n}"`).join(', ')} from (select ${stored(table)} from ${cat.ref(table)} order by ${quote(table.primaryKey!)} desc limit ${LOOK}) r`)
+    samples.set(table.name, new Map(fields.map((f, n) => [f.name, some.flatMap((r) => r[n] ?? [])])))
+  }
+
   const tables = cat.tables.filter((t) => t.primaryKey).map((table) => {
     const seen = (i: number, field: string) => {
       const set = found.get(table.name)?.get(field)
       return set?.size && folded[i]!.length ? folded[i]!.filter((v) => set.has(v)).length / folded[i]!.length : 0
     }
-    const map = matchFields(head, columns, { table, seen })
+    const map = matchFields(head, columns, { table, seen, samples: (field) => samples.get(table.name)?.get(field) ?? [] })
     const label = map.indexOf(table.labelField)
     const n = table.labelField && label >= 0 ? folded[label]!.filter((v) => found.get(table.name)?.get(table.labelField!)?.has(v)).length : 0
     // 同一個客戶出現好幾次，貼的就是往來紀錄，不是客戶名單。
     const named = label >= 0 ? folded[label]! : []
-    const repeats = named.length > 3 && new Set(named).size < named.length * 0.7
+    // 有一欄每筆都不同、又大多在表裡（例如財產編號），名稱重複只是同一種東西有好幾件。
+    const coded = map.some((f, i) => f && i !== label && folded[i]!.length > 1 && new Set(folded[i]).size === folded[i]!.length && seen(i, f) >= 0.5)
+    const repeats = !coded && named.length > 3 && new Set(named).size < named.length * 0.7
     // 一筆都沒見過，欄位名稱又大多不同，只是剛好長得像。
     const stranger = !!head && !n && head.filter((h, i) => map[i] && sameName(h, map[i]!, table) === 3).length < width / 2
-    return { table: table.name, map, known: n, score: fitness(map, n, Math.max(1, body.length), table) * (repeats ? 0.5 : stranger ? 0.8 : 1) }
+    // 只貼了編號和一個新的數字（盤點、抄表），編號大多在表裡，就是要更新這張表。
+    const codes = coded ? Math.max(...map.map((f, i) => (f && i !== label && new Set(folded[i]).size === folded[i]!.length ? Math.round(seen(i, f) * folded[i]!.length) : 0))) : 0
+    const known = codes >= 3 && codes >= body.length * 0.7 && map.filter(Boolean).length * 2 >= width ? Math.max(n, codes) : n
+    // 表格裡的名稱自己就一再出現（分組、類別），名稱在裡面不代表那一筆在裡面：整筆的每一格都找得到才算。
+    const now = label >= 0 ? (samples.get(table.name)?.get(table.labelField!) ?? []).map(fold).filter(Boolean) : []
+    const vague = now.length > 3 && new Set(now).size < now.length * 0.7
+    // 或是有一欄每筆都不同的文字（料號、單號）；數量和日期剛好一樣不算。
+    const codeAt = vague ? map.flatMap((f, i) => (f && i !== label && table.fields.find((x) => x.name === f)?.kind === 'text' && folded[i]!.length === body.length && body.length > 1 && new Set(folded[i]).size === body.length ? [i] : [])) : []
+    const inside = vague ? body.filter((r) => r.some(Boolean) && map.every((f, i) => {
+      const field = f && r[i] ? table.fields.find((x) => x.name === f) : undefined, set = field && field.kind !== 'datetime' && found.get(table.name)?.get(field.name)
+      return !field || !set || set.has(fold(r[i]!)) || (field.kind === 'number' || field.kind === 'date') && set.has(fold(normalizeCell(r[i]!, field.kind) ?? ''))
+    })).length : 0
+    return { table: table.name, map, known: vague ? Math.max(inside, ...codeAt.map((i) => folded[i]!.filter((v) => found.get(table.name)!.get(map[i]!)?.has(v)).length)) : known, score: fitness(map, known, Math.max(1, body.length), table) * (repeats ? 0.5 : stranger ? 0.8 : 1) }
   }).sort((a, b) => b.score - a.score)
   return { headed: hasHead, tables }
 }
@@ -70,7 +99,8 @@ async function guessKey(tx: Db, cat: Catalog, table: Table, fields: Field[]): Pr
   for (const f of texts) {
     const { rows: [r] } = await tx.query<{ n: number; d: number }>(
       `select count(v)::int as n, count(distinct v)::int as d from (select nullif(lower(btrim(${quote(f.name)})), '') as v from ${cat.ref(table)} limit ${SIMILAR_LIMIT}) x`)
-    if (r!.n ? r!.d >= r!.n * 0.9 : f.name === table.labelField) return [f.name]
+    // 編號偶爾有兩筆一樣，或只貼了這一欄時，也用它判斷；重複的那幾筆再讓人挑。
+    if (r!.n ? r!.d >= r!.n * (KEY_NAME.test(f.name) || fields.length === 1 ? 0.5 : 0.9) : f.name === table.labelField) return [f.name]
   }
   return []
 }
@@ -137,6 +167,17 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
         const like = similar(String(raw[at[0]!]![i])).slice(0, MATCHES)
         if (like.length) { ids.set(i, like); rows[i]!.exact = false }
       }
+    }
+  }
+
+  // 用 Email 或編號對不到，表裡卻有同名的，也要問；直接新增會變成兩個王小明。
+  // 名單裡難免有人同名，所以姓名不必幾乎都不同；紀錄裡同一個人出現很多次，才不問。
+  const person = req.fields.findIndex((n) => /^(姓名|名字|員工|同仁)$/.test(n)), own = req.fields.indexOf(table.labelField ?? ''), label = own >= 0 ? own : person
+  if (label >= 0 && !at.includes(label)) {
+    const left = rows.flatMap((r, i) => (!ids.has(i) && r.repeats === null ? [{ at: i, text: raw[label]![i] ?? '' }] : []))
+    for (const { at: i, ids: list } of await findNamed(tx, cat, table, left, [...ids.values()].flat(), MATCHES, req.fields[label], label === person ? 0.7 : 0.9)) {
+      ids.set(i, list)
+      Object.assign(rows[i]!, { exact: false, named: true })
     }
   }
 

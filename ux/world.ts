@@ -39,6 +39,12 @@ export const sent: string[] = []
 export async function newWorld({ port = 0, oidc, demo = true, big = false }: { port?: number; demo?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc'> = {}) {
   if (big) await copyTemplate()
   const pool = createPool({ connectionString: URL_ })
+  // 上一個測試關掉畫面時，伺服器可能還在查最後一次；等它的連線都結束再清空，不然兩邊會互相卡住。
+  for (let i = 0; !big && i < 50; i++) {
+    const { rows: [r] } = await pool.query<{ n: number }>('select count(*)::int as n from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()')
+    if (!r!.n) break
+    await new Promise((done) => setTimeout(done, 100))
+  }
   if (!big) await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
   const url = `http://${HOST}:${port || 3000}`
   const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
@@ -57,7 +63,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
   await app.listen({ port, host: '127.0.0.1' })
   const origin = `http://${HOST}:${(app.server.address() as AddressInfo).port}`
 
-  const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, /** 用金鑰從外面呼叫，像 AI 助理一樣。 */ key?: string) => {
+  const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, payload?: object, /** 用金鑰從外面呼叫，像 AI 助理一樣。 */ key?: string) => {
     const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
     const res = await app.inject({ method, url: encodeURI(key ? `/api/v1${path}` : `/api/databases/${d!.id}${path}`), payload, headers: { host: `${HOST}:3000`, ...(key ? { authorization: `Bearer ${key}` } : { cookie: `tabloom_session=${token}` }) } })
     if (res.statusCode >= 400) throw new Error(res.body)
@@ -80,8 +86,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
 
   // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
   const contexts: BrowserContext[] = []
-  const open = async (browser: Browser, { as, phone, first }: { as?: 'view' | 'edit'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
-    const session = as ? await addMember(as) : token
+  const open = async (browser: Browser, { as, phone, first }: { /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
+    const session = as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
       ...(phone ? { ...devices['iPhone 13'], defaultBrowserType: undefined } : { viewport: { width: 1200, height: 760 } }),
@@ -102,7 +108,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
     // 畫面自己壞掉時整頁空白，把原因留在測試紀錄裡。
     page.on('pageerror', (e) => console.error(e.stack))
     await page.goto(origin)
-    await page.locator('.grid, .cards, .welcome').waitFor()
+    await page.locator(as === 'guest' ? '.empty' : '.grid, .cards, .welcome').waitFor()
     return page
   }
   return { pool, origin, url: URL_, call, open, close: async () => {

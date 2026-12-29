@@ -1,7 +1,10 @@
 import { startFromEnv } from './config.ts'
 import { CALLBACK, explain } from './oidc.ts'
 
-const { app, auth, oidc, port, url } = await startFromEnv()
+const { app, auth, oidc, platform, port, url } = await startFromEnv(() => {
+  // 換成全新的程式，容器不會停。
+  void app.close().then(() => process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]))
+})
 await app.listen({ port, host: process.env.HOST ?? '127.0.0.1' })
 console.log(`tabloom 已啟動：${url}`)
 
@@ -13,7 +16,10 @@ oidc?.connect().then(
 // 第一位管理員由看得到伺服器輸出的人建立，之後都從介面邀請。
 if (!(await auth.hasUsers())) {
   const email = process.env.ADMIN_EMAIL
-  if (email) console.log(`建立第一位管理員（3 天內有效）：${url}/#invite/${await auth.invite(email, true)}`)
+  if (platform) {
+    if (email) await auth.invite(email, true)
+    console.log('第一位管理員是這個應用程式在平台上的負責人，或 ADMIN_EMAIL 的人；從平台打開 tabloom 就會建立。')
+  } else if (email) console.log(`建立第一位管理員（3 天內有效）：${url}/#invite/${await auth.invite(email, true)}`)
   else console.log('還沒有任何帳號。請設定 ADMIN_EMAIL 後重新啟動，取得管理員的設定連結。')
 }
 

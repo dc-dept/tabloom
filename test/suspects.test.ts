@@ -71,6 +71,9 @@ test('每一種打錯都找得到，並說出平常是什麼樣子；標成對�
   expect((await send('POST', `/databases/${db}/tables/設備/settle`, { keys: [price] }, reader)).status).toBe(403)
   await call('POST', `/databases/${db}/tables/設備/settle`, { keys: [price] }, editor)
   expect(brief(await suspects('設備'))['number 單價']).toBeUndefined()
+  // 比較的對象跟著別筆改變時，標過的也不會再出現。
+  await pool.query(`update ${SCHEMA}.設備 set 廠牌 = case when 類別 = '螢幕' then '山海精機' else '青田電子' end`)
+  expect(brief(await suspects('設備'))['number 單價']).toBeUndefined()
   await set(10, `單價 = 41000`)
   expect(brief(await suspects('設備'))['number 單價']).toEqual([['10', '4100']])
   await set(10, `單價 = 40300`)

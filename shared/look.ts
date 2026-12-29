@@ -1,5 +1,5 @@
 import type { Field, Filter, Look, Mark, Row } from './types.ts'
-import { periodRange, splitMulti } from './types.ts'
+import { annualMonth, markFilters, periodRange, splitMulti } from './types.ts'
 
 /** 誰在看、他的今天是哪一天。 */
 export interface Eyes { today: string; email: string }
@@ -40,6 +40,8 @@ export function matches(f: Field, row: Row, { op, value: fixed = '', than }: Fil
       return f.kind === 'date' ? String(v) < end : new Date(String(v)).getTime() < startOf(end)
     }
     case 'during': case 'notDuring': {
+      const month = annualMonth(value, today)
+      if (month) return (v !== null && (f.kind === 'date' ? Number(String(v).slice(5, 7)) : new Date(String(v)).getMonth() + 1) === month) === (op === 'during')
       const range = periodRange(value, today)
       if (!range) return false
       const at = v === null ? null : f.kind === 'date' ? String(v) : new Date(String(v)).getTime()
@@ -68,8 +70,7 @@ export function matches(f: Field, row: Row, { op, value: fixed = '', than }: Fil
 export function paint(fields: Field[], marks: Mark[], row: Row, eyes: Eyes): { row?: number; cells: Record<string, number> } {
   const result: { row?: number; cells: Record<string, number> } = { cells: {} }
   for (const m of marks) {
-    const f = fields.find((x) => x.name === m.field)
-    if (!f || !matches(f, row, m, eyes)) continue
+    if (!markFilters(m).every((c) => { const f = fields.find((x) => x.name === c.field); return !!f && matches(f, row, c, eyes) })) continue
     if (m.row) result.row ??= m.color
     else result.cells[m.field] ??= m.color
   }

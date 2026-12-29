@@ -17,6 +17,8 @@ interface Props {
   groupBy: Field[]
   due: ReadonlySet<string>
   arrangement: Arrangement
+  /** 已經依分組的欄位排序時，照他排的順序。 */
+  sortedByGroup: boolean
   onToggleGroup: (path: GroupPath) => void
   checked: ReadonlySet<string>
   /** 不能修改也不能刪除時，勾起來沒有用。 */
@@ -29,7 +31,7 @@ interface Props {
 }
 
 /** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
-export function Cards({ table, fields, page, terms, groupBy, due, arrangement, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField }: Props) {
+export function Cards({ table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField }: Props) {
   const paintRow = usePaint(table)
   const low = table.fields.some((f) => f.rollup) ? lowOf(table.fields) : null
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
@@ -49,21 +51,21 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, c
       <li key={row.key ?? row.id ?? i} className="card" {...tint(painted.row ?? (title && painted.cells[title.name]))} onClick={() => onOpen(row)}>
         {onCheck && row.id && (
           <label className="card-check" onClick={(e) => e.stopPropagation()}>
-            <input type="checkbox" aria-label={`選取「${name || rowTitle(null, row)}」`} checked={checked.has(row.id)}
+            <input type="checkbox" aria-label={`選取「${name || rowTitle(table, row)}」`} checked={checked.has(row.id)}
               onChange={(e) => { const ids = new Set(checked); if (e.target.checked) ids.add(row.id!); else ids.delete(row.id!); onCheck(ids) }} />
           </label>
         )}
-        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(null, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}</span></button>
+        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(table, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}</span></button>
         {shown.length > 0 && (
           <dl className={brief ? 'brief' : undefined}>{shown.map((f) => {
             const href = linkOf(f, row.values[f.name])
             return (
-              <Fragment key={f.name}>
+              <div className="pair" key={f.name}>
                 <dt>{f.name}</dt>
                 <dd data-kind={f.kind} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
                   : f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
-              </Fragment>
+              </div>
             )
           })}</dl>
         )}
@@ -75,7 +77,7 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, c
   const sums = (totals: Totals) => {
     const list = fields.flatMap((f) => {
       const total = arrangement.totals?.[f.name]
-      return total ? [`${f.name}${totalLabel(total, f.kind)} ${totalText(f, total, totals[f.name])}`] : []
+      return total ? [`${f.name}${totalLabel(total, f.kind, f)} ${totalText(f, total, totals[f.name])}`] : []
     })
     return list.length > 0 && <p className="card-totals">{list.join('，')}</p>
   }
@@ -96,17 +98,34 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, c
     )
   }
 
+  // 分了組又有加總時，先把每一組的合計列在一起，不必一張一張捲著比；組太多、這一頁放不下時不列。
+  const summed = fields.find((f) => arrangement.totals?.[f.name] === 'sum'), tops = page.groups.filter((g) => g.path.length === 1)
+  const inOrder = groupBy[0]?.kind === 'date' || groupBy[0]?.kind === 'datetime' || sortedByGroup
+  const compared = summed && groupBy[0] && tops.length > 1 && tops.length <= 12 && tops.reduce((n, g) => n + g.count, 0) === total
+    ? tops.map((g) => ({ g, sum: Number(g.totals[summed.name] ?? 0) })) : null
+  // 日期照先後看才看得出變化，其他的把大的排前面；全部都在這一頁時，下面的卡片也照同樣的順序。
+  const ranked = compared && !inOrder && page.first === 0 && page.items === page.rows.length + page.groups.filter((g) => !g.open).length
+  if (compared && !inOrder) compared.sort((a, b) => b.sum - a.sum)
+  const order = ranked ? compared.map((c) => c.g) : tops
+  const top = compared && Math.max(...compared.map((c) => Math.abs(c.sum)))
   let r = 0
   const groups = page.groups.map((g) => {
     const from = r
     if (g.path.length === groupBy.length) while (page.rows[r]?.group?.every((k, i) => k === g.path[i])) r++
-    return <Fragment key={JSON.stringify(g.path)}>{head(g)}{r > from && <ul>{page.rows.slice(from, r).map(card)}</ul>}</Fragment>
-  })
+    return { at: ranked ? order.findIndex((o) => o.path[0] === g.path[0]) : 0, node: <Fragment key={JSON.stringify(g.path)}>{head(g)}{r > from && <ul>{page.rows.slice(from, r).map(card)}</ul>}</Fragment> }
+  }).toSorted((a, b) => a.at - b.at).map((g) => g.node)
   return (
     <div className="cards" aria-label={table.name}>
       {onCheck && page.rows.length > 1 && (onCheckAll || total === page.rows.length) && (
         <label className="check-all"><input type="checkbox" checked={checked.size >= total} onChange={(e) => { if (!e.target.checked) onCheck(new Set()); else if (onCheckAll) onCheckAll(); else onCheck(new Set(page.rows.flatMap((r) => r.id ?? []))) }} />
           全選這 {total.toLocaleString()} 筆，一起修改</label>
+      )}
+      {compared && (
+        <ol className="group-sums" aria-label={`每個${groupBy[0]!.name}的${summed!.name}合計`}>
+          <li className="hint">每個「{groupBy[0]!.name}」的{summed!.name}合計{!inOrder && '，大的在前'}</li>
+          {compared.map(({ g, sum }) => <li key={JSON.stringify(g.path)}><button title="捲到這一組" onClick={(e) => e.currentTarget.closest('.cards')!.querySelectorAll('.card-group:not(.inner)')[order.indexOf(g)]?.scrollIntoView({ block: 'start' })}>
+            <span className="ellipsis">{groupText(groupBy[0]!, g.path[0]!, g.label)}</span><span className="bar" aria-hidden><span style={{ width: `${top ? Math.max(0, sum) / top * 100 : 0}%` }} /></span><b>{totalText(summed!, 'sum', g.totals[summed!.name])}</b></button></li>)}
+        </ol>
       )}
       {groups}
       {r < page.rows.length && <ul>{page.rows.slice(r).map(card)}</ul>}

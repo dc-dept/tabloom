@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { sessionHeader } from './hosted.ts'
 import { CLICKS, type UsageItem } from '../../shared/usage.ts'
 
 // 記下哪個功能用了幾次、每個畫面停留多久，隔一陣子一起送出；不包含是誰，也不包含資料內容。
@@ -18,7 +19,7 @@ export async function send() {
   const items = [...waiting.values()]
   waiting.clear()
   // 統計失敗不能影響使用。離開頁面時也要送得出去。
-  await fetch('/api/usage', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }) }).catch(() => {})
+  await fetch('api/usage', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', ...sessionHeader() }, body: JSON.stringify({ items }) }).catch(() => {})
 }
 
 const TICK = 5

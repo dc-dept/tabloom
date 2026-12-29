@@ -3,6 +3,7 @@ import { unescapeFormula } from '../shared/csv.ts'
 import type { CellValue, Change, ChangeResult, PasteResult, Row, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { transaction } from './db.ts'
+import { assignNumbers } from './serial.ts'
 import { UserError } from './errors.ts'
 import { addNewNames, convert, findNewNames } from './import.ts'
 import { getRows, insertRows, writeRows } from './rows.ts'
@@ -29,11 +30,9 @@ export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   if (!items.length) return { rows: [], undo: [], skipped: 0 }
   const read = async (ids: string[], lock: boolean) => {
     const found = new Map((await getRows(tx, cat, table, ids, lock)).map((r) => [r.id!, r]))
-    return ids.map((id) => {
-      const row = found.get(id)
-      if (!row) throw new UserError('這筆資料已經不存在。', 404)
-      return row
-    })
+    const gone = ids.filter((id) => !found.has(id)).length
+    if (gone) throw new UserError(ids.length === 1 ? '這筆資料已經不存在。' : `這 ${ids.length} 筆裡有 ${gone} 筆已經不存在，可能剛被別人刪掉，所以全部都沒有改。請重新整理後再試一次。`, 404)
+    return ids.map((id) => found.get(id)!)
   }
   const before = await read(items.map((i) => i.id), true)
   const wanted = items.flatMap((item, i) => (Object.entries(item.expect ?? {}).some(([n, v]) => before[i]!.values[n] !== v) ? [] : [{ ...item, before: before[i]! }]))
@@ -46,6 +45,8 @@ export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   log.push(...wanted.map(({ id, before }, i) => ({ id: ids[i]!, was: id, action: 'update' as const, before, after: rows[i]! })))
   return { rows, undo, skipped: items.length - wanted.length }
 }
+
+export const CHANGED = '這幾筆剛被別人改過，還沒有合併。請再看一次要留哪個。'
 
 /** 整批在一個交易裡完成，任何一筆失敗就全部不改。 */
 export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change, owner: Owner, log: Entry[], /** 提交之前檢查改名會不會動到權限。 */ guard: (tx: pg.PoolClient, table: Table, log: Entry[]) => Promise<void>, /** 一起改到的其他表格。 */ elsewhere: { table: Table; log: Entry[] }[] = []): Promise<ChangeResult> {
@@ -73,14 +74,17 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       const merging = remove.length > 0 && !!change.update?.length
       const drop = async () => { if (remove.length) kept = await trash.remove(tx, cat, table, remove, owner) }
       if (merging) { await carry(); await drop() }
+      // 每個部門各編各的時，各自接著自己的最後一號。
+      for (const n of change.number ?? []) await assignNumbers(tx, cat, table, n, change.update?.map((u) => u.values).filter((v) => { const code = String(v[n.field] ?? ''); return code.startsWith(n.prefix) && /^\d+$/.test(code.slice(n.prefix.length)) }) ?? [])
       const { rows, undo, skipped } = await updateRows(tx, cat, table, change.update ?? [], log)
+      if (merging && skipped) throw new UserError(CHANGED, 409)
       const restored = change.restore?.length ? await trash.restore(tx, cat, table, change.restore, owner) : []
-      rows.push(...await getRows(tx, cat, table, restored))
+      rows.push(...await getRows(tx, cat, table, restored.map((r) => r.id)))
       await guard(tx, table, log)
       if (!merging) { await carry(); await drop() }
-      log.push(...restored.map((id) => ({ id, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const })))
+      log.push(...restored.map((r) => ({ ...r, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const })))
       logged.push(...await history.save(tx, cat, table, log, owner))
-      return { rows, skipped, undo: kept && { update: undo, remove: restored, restore: kept, ...(others.length && { others }), ...(change.same && { same: change.same }) } }
+      return { rows, skipped, undo: kept && { update: undo, remove: restored.map((r) => r.id), restore: kept, ...(others.length && { others }), ...(change.same && { same: change.same }) } }
     })
   } catch (e) {
     if (kept?.length) await trash.forget(kept, owner)
