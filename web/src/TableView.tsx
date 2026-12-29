@@ -865,8 +865,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     const parts = looksJoined(page?.rows.map((r) => String(r.values[field.name] ?? '')) ?? [])
     return parts ? [{ text: `把「${field.name}」拆成「${parts[0]}」和「${parts[1]}」兩欄`, why: '一格寫了兩件事，拆開以後才能各自查、排序和對照別的名單。', field: field.name, action: { type: 'part', field } }] : []
   }), [table, page])
-  const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].map((g) => (g.action.type === 'yearly' && config.filters.some((f) => f.op === 'during' && f.value === ANNUALS[0]) ? { ...g, text: '看下個月的壽星', action: { ...g.action, value: ANNUALS[1]! } } : g))
-    .filter(({ action: a }) => a.type !== 'overdue' || !config.filters.some((f) => f.field === a.back)).filter(({ action: a }) => a.type !== 'only' || !config.filters.some((f) => f.field === a.field))
+  const already = (fs: Filter[]) => fs.every((f) => config.filters.some((x) => x.field === f.field && x.op === f.op && x.value === f.value))
+  const nextMonth = (g: Gain): Gain => (g.action.type === 'look' && g.action.filters[0]!.value === ANNUALS[0] && already(g.action.filters) ? { ...g, text: '看下個月的壽星', action: { ...g.action, filters: [{ ...g.action.filters[0]!, value: ANNUALS[1]! }] } } : g)
+  const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].map(nextMonth).filter(({ action: a }) => a.type !== 'look' || !already(a.filters))
   // 篩選之後才最需要的：先篩交期再挑最便宜的；篩出還沒結案的，再看誰手上最多。
   const once = (by: string) => !!page && total <= page.rows.length && new Set(page.rows.map((r) => JSON.stringify(r.values[by]))).size === page.rows.length
   const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []
@@ -911,9 +912,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     else if (action.type === 'mark') setModal({ type: 'marks', field: table.fields.find((f) => f.name === action.field) })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
     else if (action.type === 'group') void (action.month ? countBy(action.field, { ...action.month, during: '這個月' }) : action.sum ? groupAll(action.field) : countBy(action.field))
-    else if (action.type === 'yearly') { setSearch(''); change({ ...config, filters: [{ field: action.field, op: 'during', value: action.value }], sorts: [{ field: action.field, desc: false }] }); setLasting(true) }
-    else if (action.type === 'overdue') { setSearch(''); change({ ...config, match: 'all', filters: [{ field: action.field, op: 'past' }, { field: action.back, op: 'empty' }], sorts: [{ field: action.field, desc: false }] }); setLasting(true) }
-    else if (action.type === 'only') { setSearch(''); change({ ...config, filters: [{ field: action.field, op: 'empty' }], sorts: [{ field: action.by, desc: false }] }); setLasting(true) }
+    else if (action.type === 'look') { setSearch(''); change({ ...config, match: 'all', filters: action.filters, sorts: [{ field: action.by, desc: false }] }); setLasting(true) }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
     else if (action.type === 'askPeople') setModal({ type: 'askPeople' })
     else if (action.type === 'check') setModal({ type: 'check' })
@@ -1254,7 +1253,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           <div className="none-found" role="status">
             <p>{search.trim() ? `沒有找到「${search.trim()}」。${config.filters.length ? '目前還有篩選條件，可能把它藏起來了。' : '可以少打幾個字，或換個說法。'}` : '沒有符合篩選條件的資料。'}</p>
             {/^(壽星|生日|(這個|本|下個)月(的)?(壽星|生日))$/.test(search.trim()) && table.fields.filter((f) => OPS[f.kind].includes('during') && /生日|出生/.test(f.name)).map((f) => (
-              <button key={f.name} onClick={() => gain({ type: 'yearly', field: f.name, value: ANNUALS[/^下/.test(search.trim()) ? 1 : 0]! })}>只看{/^下/.test(search.trim()) ? '下個月' : '這個月'}生日的</button>
+              <button key={f.name} onClick={() => gain({ type: 'look', filters: [{ field: f.name, op: 'during', value: ANNUALS[/^下/.test(search.trim()) ? 1 : 0]! }], by: f.name })}>只看{/^下/.test(search.trim()) ? '下個月' : '這個月'}生日的</button>
             ))}
             {PERIODS.includes(search.trim()) && table.fields.filter((f) => OPS[f.kind].includes('during')).map((f) => (
               <button key={f.name} onClick={() => { setSearch(''); change({ ...config, filters: [...config.filters, { field: f.name, op: 'during', value: search.trim() }] }) }}>只看「{f.name}」是{search.trim()}的</button>

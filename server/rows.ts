@@ -118,6 +118,8 @@ export function liveFormula(cat: Catalog, table: Table, formula: Formula, row = 
     return `(case when ${formula.needAll ? `num_nulls(${blank}) = 0` : `num_nonnulls(${blank}) > 0`} then concat(${text.parts.map((p) => (p.field === undefined ? `${pg.escapeLiteral(p.text ?? '')}::text` : said(p.field))).join(', ')}) end)`
   }
   if (share !== undefined) {
+    // 只看得到一部分的人，分母不完整，算出來會是錯的。
+    if (table.limit) return 'null::numeric'
     // 四捨五入的差額算在占最多的那一筆，加起來才會剛好。
     const u = `${row}u`, pk = quote(table.primaryKey!), part = valueExpr(cat, table, cat.field(table, each.first), u), all = `(${share})::numeric`, places = /\.(\d+)/.exec(share)?.[1]?.length ?? 0
     return `((select jsonb_object_agg(id, trim_scale(v + case when n = 1 then ${all} - s else 0 end)) from (select id, v, sum(v) over () as s, row_number() over (order by w desc, pk) as n from (select ${u}.${pk}::text as id, ${u}.${pk} as pk, ${part} as w, round(${all} * ${part} / nullif(sum(${part}) over (), 0), ${places}) as v from ${cat.ref(table)} ${u} where ${part} is not null) a) b) ->> ${row}.${pk}::text)::numeric`

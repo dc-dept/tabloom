@@ -501,6 +501,17 @@ test('替同事設定看得到哪些資料，由 PostgreSQL 執行', async () =>
   expect(await secured()).toEqual({ on: false, n: 0 })
   await ok('PUT', limits('amy@example.com'), sales)
   expect(await seen(amy)).toEqual(['a'])
+  // 分攤要看全部的資料才算得出來，只看得到一部分的人算出來會是錯的，所以空著。
+  await ok('PUT', url('tables', '名冊', 'formulas'), { name: '分攤', formula: { first: '薪資', steps: [], share: '600' } })
+  await ok('PUT', url('tables', '名冊', 'formulas'), { name: '通知', formula: { first: '名稱', steps: [], text: { timeZone: 'Asia/Taipei', parts: [{ field: '名稱' }, { text: ' 請找 ' }, { field: '窗口' }] } } })
+  const made = async (cookie?: string) => (await ok<RowPage>('POST', url('tables', '名冊', 'query'), all, cookie)).rows.find((r) => r.values['名稱'] === 'a')!.values
+  expect(await made()).toMatchObject({ 分攤: '100', 通知: 'a 請找 甲' })
+  expect(await made(amy)).toMatchObject({ 分攤: null, 通知: 'a 請找 甲' })
+  // 窗口那張表藏起來之後，組好的文字也不能說出來。
+  await ok('PUT', limits('amy@example.com', '窗口'), { match: 'all', filters: [], hidden: true })
+  expect(JSON.stringify(await made(amy))).not.toMatch(/請找 (甲|\d)/)
+  await ok('PUT', limits('amy@example.com', '窗口'), { match: 'all', filters: [] })
+  for (const f of ['分攤', '通知']) await ok('DELETE', url('tables', '名冊', 'fields', f))
   // 其他同事與管理者不受影響。
   expect(await seen(ben)).toEqual(['a', 'b', 'c'])
   expect(names(await query('名冊'))).toEqual(['a', 'b', 'c'])
