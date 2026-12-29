@@ -4825,7 +4825,10 @@ test('手機上改月報：設預算、放進清單與別張表的圖、拿掉�
     page.setDefaultTimeout(5000)
     await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
     await page.getByText('維修紀錄', { exact: true }).first().click()
-    await /* 看不到的只有一個時，按鈕上只寫它的名稱。 */ page.locator('.more-tabs > button').click(); await page.locator('.more-tabs .popover').getByText('維修月報').click()
+    // 字型不同時，月報可能放得下，也可能收在最右邊的按鈕裡。
+    const report = page.locator('.views').getByRole('button', { name: '維修月報' }).first(), tucked = page.locator('.more-tabs > button')
+    await report.or(tucked).first().waitFor(); await page.waitForTimeout(200)
+    if (await tucked.isVisible()) { await tucked.click(); await page.locator('.more-tabs .popover').getByText('維修月報').click() } else await report.click()
     await page.locator('.tile-number .tile-menu button').first().click(); await page.getByText('改標題、時間、單位或預算').click()
     await page.getByLabel('目標或預算').selectOption('預算或上限：不能超過'); await page.getByLabel('不能超過多少').fill('40000')
     await page.getByRole('button', { name: '儲存', exact: true }).click()
