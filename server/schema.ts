@@ -8,7 +8,8 @@ import { checkUnused } from './formulas.ts'
 import { sameContent } from './follow.ts'
 import { checkUnlimited, limitPairing, limitsOn, renameLimitValues } from './limits.ts'
 import { sharePairing } from './roles.ts'
-import { columnNames } from './trash.ts'
+import { renameCovered } from './comments.ts'
+import { columnNames, tableOid } from './trash.ts'
 
 export const PG_TYPE: Record<Exclude<EditableKind, 'link' | 'links'>, string> = {
   text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text',
@@ -81,6 +82,7 @@ export async function renameField(db: Db, cat: Catalog, table: Table, field: Fie
   checkFree(table, name)
   if (!field.via && !isBorrowed(field)) await db.query(`alter table ${cat.ref(table)} rename column ${quote(field.name)} to ${quote(name)}`)
   await cat.meta.renameField(table.name, field.name, name)
+  await renameCovered(cat.meta.db, cat.meta.database, await tableOid(db, cat, table), field.name, name)
   const now = (n: string) => (n === field.name ? name : n)
   await cat.meta.renameCells((c) => (c.table === table.name && [c.link, c.by, c.value].includes(field.name) ? { ...c, link: now(c.link), by: now(c.by), value: now(c.value) } : c))
   for (const { table: source, field: shown } of lookupsOf(cat, table, field)) {
@@ -113,7 +115,7 @@ export const rollupsOf = (cat: Catalog, table: Table, field?: Field) => cat.tabl
 const isTimeZone = (timeZone: string) => { try { new Intl.DateTimeFormat('sv', { timeZone }); return true } catch { return false } }
 
 /** was 是要修改的欄位；沒有就新增。 */
-export async function saveRollup(cat: Catalog, table: Table, was: Field | null, rawName: string, rollup: Rollup) {
+export async function saveRollup(db: Db, cat: Catalog, table: Table, was: Field | null, rawName: string, rollup: Rollup) {
   checkCanAlter(table)
   const name = checkName(rawName, '欄位')
   const source = cat.table(rollup.table)
@@ -128,7 +130,10 @@ export async function saveRollup(cat: Catalog, table: Table, was: Field | null, 
   if (was && !was.rollup) throw new UserError(`「${was.name}」不是統計的欄位。`)
   if (name !== was?.name) {
     checkFree(table, name)
-    if (was) await cat.meta.renameField(table.name, was.name, name)
+    if (was) {
+      await cat.meta.renameField(table.name, was.name, name)
+      await renameCovered(cat.meta.db, cat.meta.database, await tableOid(db, cat, table), was.name, name)
+    }
   }
   const kindOf = (r: Rollup) => (r.total ? cat.field(cat.table(r.table), r.total.field).kind : 'number')
   if (was && kindOf(was.rollup!) !== kindOf(rollup)) await cat.meta.dropFilters(table.name, name)

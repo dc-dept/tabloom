@@ -1417,3 +1417,18 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .form-sheet .my-row { margin-bottom: 14px; }
 /* 位子不夠兩個都放；同事說要改的比較急，上週的整理打開就看得到。 */
 .find-button:has(.count) .week-new { display: none; }
+
+/* 一筆資料上的留言。 */
+.comments { display: grid; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.comments h3 { margin: 0; font-size: 15px; }
+.comments ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.comments li > p { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comments li > .link + .link { margin-left: 12px; }
+.comments textarea { width: 100%; }
+.comments .actions { margin-top: 0; }
+.comments .at { color: var(--accent); font-weight: 600; }
+.comments .at-list { gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.comments .at-list button { width: 100%; padding: 8px 10px; border: 0; border-radius: 0; text-align: left; }
+.comments .at-list [aria-selected=true] { background: var(--accent-soft); }
+.comments .unsaid { display: flex; gap: 8px; align-items: flex-start; margin: 0; }
+.comments .unsaid input { flex: none; margin-top: 4px; }

@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type {
   OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
-  Numbering, PastQuery, PastTable, Report, Table,
+  Commenter, CommentTo, Mention, Numbering, PastQuery, PastTable, Report, RowComment, Table,
 } from '../../shared/types.ts'
 
 import { sessionHeader, startSession } from './hosted.ts'
@@ -250,6 +250,13 @@ export const databaseApi = (db: string) => {
     reports: () => request<Report[]>('GET', at('reports')),
     report: (table: string, row: string, note: string) => changed(request<object>('POST', at('tables', table, 'reports'), { row, note })),
     settleReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'))),
+    comments: (table: string, row: string) => request<RowComment[]>('GET', at('tables', table, 'rows', row, 'comments')),
+    commenters: (table: string, row: string) => request<Commenter[]>('GET', at('tables', table, 'rows', row, 'readers')),
+    comment: (table: string, row: string, text: string, to: CommentTo[]) => request<RowComment>('POST', at('tables', table, 'rows', row, 'comments'), { text, to }),
+    removeComment: (id: string) => request<object>('DELETE', at('comments', id)),
+    /** 同事在留言裡提到我、還沒看過的。 */
+    mentions: () => request<Mention[]>('GET', at('mentions')),
+    seenMentions: (ids: string[]) => changed(request<object>('POST', at('mentions', 'seen'), { ids })),
     pins: () => request<Pin[]>('GET', at('pins')),
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
     shelf: (recent: Pin[]) => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', at('shelf'), { recent }),

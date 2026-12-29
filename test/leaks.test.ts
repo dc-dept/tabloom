@@ -140,6 +140,11 @@ async function build() {
   await ok('POST', url('tables', '訂單', 'reports'), { row: at.密C, note: '密回報' }, cookie.fview)
   at.report密 = (await pool.query('select id::text from tabloom.reports where row_id = $1 order by id desc limit 1', [at.密C])).rows[0].id
 
+  // 留言可能抄了別人看不到的欄位；就算提到了他，也不能讓他看到。
+  for (const [row, text] of [[at.密C, '密留言：密備註 9876'], [at.A, '密留言：薪等是密P5，金額 7777，備註密三']] as const) await ok('POST', url('tables', '訂單', 'rows', row!, 'comments'), { text }, cookie.fedit)
+  at.comment密 = (await pool.query('select max(id)::text as id from tabloom.comments')).rows[0].id
+  await pool.query('insert into tabloom.comment_readers (comment_id, user_id, mentioned) select c.id, u, true from tabloom.comments c, unnest($1::bigint[]) u', [Object.values(ids)])
+
   // 限制之前先用自己的身分刪除，之後就不該再看到。
   for (const who of ['ledit', 'lcreate']) {
     const id = await add('訂單', { ...order, 名稱: `密刪${who}`, 部門: '研發' })
@@ -349,6 +354,12 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/ask/settle': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row }]])),
   'GET /api/databases/:db/reports': () => [[[]]],
   'POST /api/databases/:db/tables/:table/reports': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, note: '這筆有錯' }]])),
+  'GET /api/databases/:db/tables/:table/rows/:id/comments': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t, row]]])),
+  'GET /api/databases/:db/tables/:table/rows/:id/readers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t, row]]])),
+  'POST /api/databases/:db/tables/:table/rows/:id/comments': () => each(TABLES, (t) => each([at.A!, at.密C!], (row) => [[[t, row], { text: '看一下' }], ...each(people(), (user): Attempt[] => [[[t, row], { text: '看一下', to: [{ user, mention: true, fields: [] }] }]])])),
+  'DELETE /api/databases/:db/comments/:id': () => [[[at.comment密!]]],
+  'GET /api/databases/:db/mentions': () => [[[]]],
+  'POST /api/databases/:db/mentions/seen': () => [[[], { ids: [at.comment密!] }]],
   'POST /api/databases/:db/reports/:id/done': () => [[[at.report密!]]],
   'PUT /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => each(['負責人', '名稱', '薪等'], (field) => [[[t], { field, message: 'x' }]])),
   'DELETE /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]]]),
@@ -461,6 +472,7 @@ async function guarded(who: string) {
     fields: await all(`select table_name, field_name, kind, options from tabloom.fields where database_id = $1 and (table_name in ('訂單', '客戶', '薪資') or field_name like '%薪%') order by 1, 2`, [db]),
     asks: limited ? await all('select a.table_name, a.field_name, r.row_id, r.ok, r.note from tabloom.asks a join tabloom.answers r on r.ask_id = a.id where r.row_id = $1', [at.密C]) : [],
     reports: await all('select id, done_at from tabloom.reports where note = $1', ['密回報']),
+    comments: await all('select id, row_id, covered from tabloom.comments where id = $1', [who === 'fedit' ? null : at.comment密]),
     checks: limited ? await all(`select table_name, every, user_id, at from tabloom.checks where table_name in ('訂單', '客戶', '薪資')`) : [],
     // 共用的檢視裡，和看不到的欄位有關的部分。
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪" || exists (@.and[*] ? (@.field like_regex "薪")))') as marks,
@@ -471,7 +483,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過了與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|shelf|news\/seen|weekly|weekly\/seen|past)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|shelf|news\/seen|weekly|weekly\/seen|mentions\/seen|past)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
@@ -554,8 +566,8 @@ test('fview：看得到全部，但什麼都不能改', async () => {
   const before = await guarded('fview')
   const view = await sweep('fview', null)
   expect.soft(view.found).toEqual([])
-  // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯，只留下他寫的話，資料不變。
-  expect.soft(view.allowed.filter((r) => !isRead(r) && !r.endsWith('/my-keys') && r !== 'POST /api/databases/:db/tables/:table/reports')).toEqual([])
+  // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯、留言，只留下他寫的話，資料不變。
+  expect.soft(view.allowed.filter((r) => !isRead(r) && !r.endsWith('/my-keys') && !['POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
   expect(await guarded('fview')).toEqual(before)
 }, LONG)
 
@@ -565,7 +577,7 @@ test('fedit：看得到全部，能改資料，但不能改結構、權限', asy
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料與大家共用的畫面。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'changes', 'check', 'done', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'changes', 'check', 'comments', 'done', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 

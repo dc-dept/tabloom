@@ -7,7 +7,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { periodRange, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
+import type { CommentTo, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -50,6 +50,7 @@ import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unsp
 import { ensureSettings } from './settings.ts'
 import { adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
+import { Comments } from './comments.ts'
 import { Reports } from './reports.ts'
 import { Prefs } from './prefs.ts'
 import { Trash, tableOid } from './trash.ts'
@@ -208,6 +209,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
   const reports = new Reports(pool)
+  const comments = new Comments(pool, secret)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
   const teams = new Teams(pool, secret, url, async (db, user) => {
@@ -217,7 +219,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }, post)
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await usage.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge() }
   await purgeAll()
   const purge = setInterval(() => { purgeAll().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
@@ -812,10 +814,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const table = own(req, mine)
       if (req.body.was !== undefined) mine.field(table, req.body.was)
       for (const f of [link, ...(total ? [total.field] : []), ...(during ? [during.field] : []), ...(only ? [only.field] : [])]) mine.field(mine.table(from), f)
-    }, async (_tx, cat) => {
+    }, async (tx, cat) => {
       const table = cat.table(req.params.table)
       const { was } = req.body
-      return { name: await schemaOps.saveRollup(cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.rollup) }
+      return { name: await schemaOps.saveRollup(tx, cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.rollup) }
     }))
 
   app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field',
@@ -1853,6 +1855,52 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: object({ ...answered, note: { type: 'string', maxLength: 1000 } }, ['row', 'note']) } },
     async (req) => { const { target, cat } = await load(req); await reports.add(target, cat, owner(req), req.params.table, req.body.row, req.body.note.trim()); return {} })
   app.post<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/reports/:id/done', async (req) => { const { cat } = await load(req); await reports.settle(cat, owner(req), req.params.id); return {} })
+
+  // ---- 在一筆資料上留言、提到同事 ----
+
+  /** 用某個人自己的帳號看。 */
+  const seatOf = (db: string) => async (user: string) => {
+    const { pool: target, schema } = await databases.connect(db, user)
+    return { db: target, cat: await Catalog.load(target, schema, metaOf(pool, db, user)) }
+  }
+  /** all 是管理者看到的，用來比對他少看到哪些；他就是管理者時是同一個。 */
+  const seats = async (req: DbRequest) => {
+    const { db } = req.params as DatabaseParams
+    const { target, cat } = await load(req)
+    const mine = { db: target, cat }
+    const all = async () => {
+      const m = await databases.manager(db)
+      return m.user === req.me!.id ? mine : { db: m.pool, cat: await Catalog.load(m.pool, m.schema, metaOf(pool, db, m.user)) }
+    }
+    return { mine, all, open: seatOf(db) }
+  }
+  app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/comments', async (req) => {
+    const { mine, all } = await seats(req)
+    return comments.list(mine, await all(), owner(req), req.params.table, req.params.id)
+  })
+  app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/readers', async (req) => {
+    const { mine, all, open } = await seats(req)
+    return comments.people(mine, await all(), open, owner(req), req.params.table, req.params.id)
+  })
+  app.post<{ Params: RowParams; Body: { text: string; to?: CommentTo[] } }>('/api/databases/:db/tables/:table/rows/:id/comments',
+    { schema: { body: object({ text: { type: 'string', maxLength: 2000 }, to: list(object({ user: id, mention: { type: 'boolean' }, fields: list(name, 2000) }, ['user', 'mention', 'fields']), 50) }, ['text']) } },
+    async (req) => {
+      const { mine, all, open } = await seats(req)
+      return comments.add(mine, await all(), open, owner(req), req.params.table, req.params.id, req.body.text.trim(), req.body.to ?? [])
+    })
+  app.delete<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/comments/:id', async (req) => {
+    const { mine, all } = await seats(req)
+    const whole = await all()
+    await comments.remove({ ...owner(req), every: whole === mine }, req.params.id)
+    return {}
+  })
+  app.get<{ Params: DatabaseParams }>('/api/databases/:db/mentions', async (req) => {
+    if (!await comments.anyMention(owner(req))) return []
+    const { mine, all } = await seats(req)
+    return comments.mentions(mine, all, owner(req))
+  })
+  app.post<{ Params: DatabaseParams; Body: { ids: string[] } }>('/api/databases/:db/mentions/seen', { schema: { body: object({ ids: list(id, 500) }, ['ids']) } },
+    async (req) => { await load(req); await comments.seen(owner(req), req.body.ids); return {} })
 
   /** 看不到那張表的人也不能動它的檢視。 */
   const viewMeta = async (req: { params: unknown; me: Me | null }) => {

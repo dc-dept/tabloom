@@ -1,6 +1,7 @@
 import type pg from 'pg'
 import { seesAll, splitMulti, type CellValue, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport, type WeekTable } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
+import { bringBack, followRows } from './comments.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { codeField, getRow, getRows, labelOf } from './rows.ts'
@@ -11,7 +12,7 @@ const DAYS = 365
 
 /**
  * 一筆資料的一次變動；link 是別張表刪除或救回資料時，連過去的欄位跟著變，不是有人改了它，所以只用來回看某一天。
- * 刪除時 before 是刪掉的內容。was 是主鍵被修改前的編號，deletedAt 是復原的這一筆當時刪除的時間。
+ * 刪除時 before 是刪掉的內容。was 是主鍵被修改前的編號，deletedAt 是這一筆刪除的時間，復原時用來認出是哪一次刪除的。
  */
 export interface Entry { id: string; action: HistoryEntry['action'] | 'link'; was?: string; deletedAt?: string; before?: Row; after?: Row }
 
@@ -157,6 +158,8 @@ export class RowHistory {
     // 匯入時新增的編號記在一起，要另外改；新增的資料由 #starts 分辨，不必逐次檢查。
     const [taken, since] = [[...moved.values(), ...back.map((k) => k.id)], back.map((k) => k.deletedAt).sort()[0]]
     if (taken.length) await this.#renumber(this.#db, owner.database, oid, taken, moved, moved.size ? undefined : since)
+    const timed = (action: Entry['action']) => kept.filter((k) => k.action === action).map((k) => ({ id: k.id, at: k.deletedAt ?? null }))
+    await followRows(this.#db, owner.database, oid, { taken: timed('insert').map((k) => k.id), moved, gone: timed('delete'), back: timed('restore') })
     const { rows } = await this.#db.query<{ id: string }>(
       `insert into tabloom.history (database_id, user_id, table_oid, via, row_id, action, payload)
        select $1, $2, $3, $7, * from unnest($4::text[], $5::text[], $6::bytea[]) returning id::text`,
@@ -209,6 +212,7 @@ export class RowHistory {
     const oid = await tableOid(tx, cat, table)
     await this.#release(db, owner.database, oid, added)
     if (added.length) await this.#renumber(db, owner.database, oid, added)
+    await followRows(db, owner.database, oid, { taken: added })
     const payload = this.#secrets.encrypt(JSON.stringify({ file, added: pack(added), edits: pack(edits) }), owner.database)
     const { rows } = await db.query<{ id: string }>(
       `insert into tabloom.history (database_id, user_id, table_oid, row_id, action, payload) values ($1, $2, $3, $4, $5, $6) returning id::text`,
@@ -280,6 +284,11 @@ export class RowHistory {
     const now = new Map((await getRows(target, cat, table, [...first.keys()])).map((r) => [r.id, r.values]))
     const changed = new Set([...first].filter(([row, was]) => [...was].some(([f, v]) => f in (now.get(row) ?? {}) && (now.get(row)![f] ?? null) !== v)).map(([row]) => row))
     return { added: added.filter((x) => !changed.has(x)), changed, edits }
+  }
+
+  /** 刪除沒有完成，留言還在原本那一筆上。 */
+  async undelete(target: Db, cat: Catalog, table: Table, owner: Owner, ids: string[], at: string) {
+    await bringBack(this.#db, owner.database, await tableOid(target, cat, table), ids.map((id) => ({ id, at })))
   }
 
   async forget(ids: string[]) {

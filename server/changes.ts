@@ -78,6 +78,8 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
   if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，只能檢視。`, 409)
   let kept: string[] | null = []
   let logged: string[] = []
+  /** 這幾筆刪除的時間。 */
+  let deletedAt: string | undefined
   let result: ChangeResult
   try {
     result = await transaction(target, async (tx) => {
@@ -103,6 +105,8 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
         gone = new Map((await getRows(tx, cat, ownOf(table), remove)).map((r) => [r.id!, r]))
         const loose = await loosen(tx, cat, table, remove, 'remove')
         kept = await trash.remove(tx, cat, table, remove, owner)
+        // 不能復原的也記時間，沒有刪成時才接得回來。
+        deletedAt = kept?.length ? await trash.timeOf(kept[0]!) : new Date().toISOString()
         for (const l of loose) logged.push(...await history.save(tx, cat, l.table, l.log, owner))
       }
       if (merging) { await carry(); await drop() }
@@ -114,7 +118,7 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       rows.push(...await getRows(tx, cat, table, restored.map((r) => r.id)))
       await guard(tx, table, log)
       if (!merging) { await carry(); await drop() }
-      log.push(...restored.map((r) => ({ ...r, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const, before: gone.get(id) })))
+      log.push(...restored.map((r) => ({ ...r, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const, before: gone.get(id), deletedAt })))
       for (const l of await loosen(tx, cat, table, restored.map((r) => r.id), 'restore')) logged.push(...await history.save(tx, cat, l.table, l.log, owner))
       logged.push(...await history.save(tx, cat, table, log, owner))
       return { rows, skipped, undo: kept && { update: undo, remove: restored.map((r) => r.id), restore: kept, ...(others.length && { others }), ...(change.same && { same: change.same }) } }
@@ -122,6 +126,7 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
   } catch (e) {
     if (kept?.length) await trash.forget(kept, owner)
     await history.forget(logged)
+    if (deletedAt) await history.undelete(target, cat, table, owner, [...new Set(change.remove)], deletedAt)
     throw e
   }
   if (change.restore?.length) await trash.forget(change.restore, owner)

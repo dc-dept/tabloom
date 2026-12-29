@@ -47,6 +47,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', `按「下載 Excel 檔」${tucked}，下載的就是畫面上看到的內容。`] },
     { title: '印在紙上', point: guide('print'), steps: [`用篩選留下要印的人，再用「隱藏欄位」${tucked}拿掉不該印出來的內容，例如手機。`, `按${cards ? '同一個地方的' : ''}「列印」，只會印出表格，不會印出按鈕。`] },
     { title: '傳一筆給同事', steps: [cards ? '點一下那張卡片打開它。' : editable ? '按那一列最左邊的「打開」。' : '點一下那一列打開它。', '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
+    !!table?.primaryKey && { title: '在一筆資料上和同事討論', steps: [cards ? '點一下那張卡片打開它。' : editable ? '按那一列最左邊的「打開」。' : '點一下那一列打開它。', '拉到下面的「留言」，寫下要說的。輸入 @ 再挑一位同事，他的左邊會出現提醒。', '只挑得到看得到這一筆的同事。他有看不到的欄位時會先告訴你，確認沒有寫到才送得出去。'] },
     !editable && !!table?.primaryKey && { title: '看到有錯的資料', steps: [cards ? '點一下那張卡片打開它。' : '點一下那一列打開它。', '拉到最下面按「這筆有錯」，寫下哪裡不對。維護的人會看到；他處理好了，你再打開這一筆就知道。'] },
     !editable && {
       title: '想修改內容',

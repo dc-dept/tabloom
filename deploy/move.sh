@@ -32,6 +32,8 @@ delete from tabloom.advice a where $here and not exists (select from was w join 
 update tabloom.advice a set table_oid = (select n.oid from was w join now n using (name) where w.oid = a.table_oid) where $here;
 delete from tabloom.pins p where $here and not exists (select from was w join now n using (name) where w.oid = p.table_oid);
 update tabloom.pins p set table_oid = (select n.oid from was w join now n using (name) where w.oid = p.table_oid) where $here;
+delete from tabloom.comments c where $here and not exists (select from was w join now n using (name) where w.oid = c.table_oid);
+update tabloom.comments c set table_oid = (select n.oid from was w join now n using (name) where w.oid = c.table_oid) where $here;
 delete from tabloom.prefs p where $here and key like 'declined:%' and not exists (select from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2));
 update tabloom.prefs p set key = (select 'declined:' || n.oid || substr(p.key, length('declined:' || w.oid) + 1) from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2)) where $here and key like 'declined:%';
 update tabloom.prefs p set value = coalesce((select jsonb_object_agg(n.oid::text, v.value) from jsonb_each(p.value) v join was w on w.oid::text = v.key join now n using (name)), '{}') where $here and key = 'diagram';
