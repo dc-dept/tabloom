@@ -1931,6 +1931,19 @@ test('更新時編號一樣、內容卻不像同一筆的，另外列出來；�
   expect((await say({})).existing).toBeUndefined()
 })
 
+test('一再出現的「分組」不拿來認是哪一筆：改用每筆都不同的欄位，沒有的話只說整筆一樣的有幾筆', async () => {
+  await table('版本', { name: '料件', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '數量', kind: 'number' })
+  const file = { fields: ['名稱', '料件', '日期', '數量'], timeZone: TZ, rows: Array.from({ length: 8 }, (_, i) => [i < 4 ? '甲組' : '乙組', `P${i}`, `2026/1/${i + 1}`, `${i}.0`]) }
+  const say = async (body: object = {}) => ok('POST', url('tables', '版本', 'import'), { ...file, check: true, ...body })
+  expect((await say()).existing).toBeUndefined()
+  await say({ check: false })
+  expect((await say()).existing).toEqual({ field: '料件', count: 8 })
+  // 沒有一欄認得出來：同一份再匯入一次會變成兩份，還是要說。
+  const rows = file.rows.map(([a, , c, d]) => [a, c, d]), fields = ['名稱', '日期', '數量']
+  expect((await say({ fields, rows })).existing).toEqual({ count: 8 })
+  expect((await say({ fields, rows: rows.map(([a, , d]) => [a, '2026/2/1', d]) })).existing).toBeUndefined()
+})
+
 test('用 Email 對不到、表裡卻有同名的，先問是不是同一筆', async () => {
   await table('聯絡人', { name: 'Email', kind: 'text' }, { name: '電話', kind: 'text' })
   await add('聯絡人', { 名稱: '王小明', Email: 'ming@example.com', 電話: '0912-000-101' })

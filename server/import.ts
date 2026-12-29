@@ -377,21 +377,41 @@ async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fields: F
 /** 通常不會重複、可以代表一筆資料的欄位名稱。 */
 export const KEY_NAME = /編號|代號|工號|料號|統編|帳號|email|信箱/i
 
-/** 已經在表格裡的有幾筆。半數以上時，多半是同一份檔案的新版本。 */
-async function findExisting(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells) {
-  const usable = fields.filter(canMatch)
+/**
+ * 已經在表格裡的有幾筆。半數以上時，多半是同一份檔案的新版本。
+ * 「分組」「類別」這種一再出現的欄位認不出是哪一筆，往下找別的欄位；都沒有時，只說整筆一樣的有幾筆。
+ */
+async function findExisting(tx: pg.PoolClient, cat: Catalog, table: Table, fields: Field[], columns: Cells): Promise<ImportResult['existing'] | null> {
+  if (!table.primaryKey || !table.can.update) return null
   const unique = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length === 1 ? r.fields : []))
-  const f = usable.find((x) => unique.includes(x.name)) ?? usable.find((x) => KEY_NAME.test(x.name)) ?? usable.find((x) => x.name === table.labelField)
-  if (!f || !table.primaryKey || !table.can.update) return null
-  const cells = columns[fields.indexOf(f)]!.map((v) => v ?? '')
+  const rank = (f: Field) => (unique.includes(f.name) ? 0 : KEY_NAME.test(f.name) ? 1 : f.name === table.labelField ? 2 : 3)
+  const candidates = fields.filter((f) => canMatch(f) && (rank(f) < 3 || f.kind === 'text')).sort((a, b) => rank(a) - rank(b)).slice(0, 6)
+  /** 前面有欄位因為一再重複而不能用。 */
+  let repeats = false
+  for (const f of candidates) {
+    if (rank(f) === 3 && !repeats) return null
+    const cells = columns[fields.indexOf(f)]!.map((v) => v ?? '')
+    const keys = cells.map((v) => v.trim().toLowerCase()).filter(Boolean), kinds = new Set(keys).size
+    // 編號偶爾有幾筆重複，還是用它，比對時會列出是哪幾筆。
+    const least = [0, 0.5, 0.7, 1][rank(f)]!
+    if (kinds < keys.length * least || rank(f) === 3 && keys.length < cells.length) { repeats = true; continue }
+    const { rows: [r] } = await tx.query<{ n: string }>(
+      `select count(*) as n from unnest($1::text[]) as u(k) where k <> '' and exists (select from ${cat.ref(table)} r where ${sameKey(f, `r.${quote(f.name)}`, 'u.k')})`, [cells])
+    const count = Number(r!.n), half = count * 2 >= cells.length
+    // 只有幾筆重複時，要這一欄本來就幾乎不重複才算：訂單裡的客戶本來就會一再出現。
+    if (!half && (!count || kinds < keys.length)) { if (rank(f) < 3) return null; continue }
+    if (rank(f) === 0 || await isDistinct(tx, cat, table, f, half ? Math.min(least, 0.9) : 0.9)) return { field: f.name, count }
+    if (!half) return null
+    repeats = true
+  }
+  if (!repeats) return null
+  const old = fields.map((f) => `coalesce(${valueExpr(cat, table, f)}::text, '')`)
+  const now = fields.map((f, i) => `coalesce(${isText(f) ? `u.c${i}` : `(${cast(f, `u.c${i}`)})::text`}, '')`)
   const { rows: [r] } = await tx.query<{ n: string }>(
-    `select count(*) as n from unnest($1::text[]) as u(k) where k <> '' and exists (select from ${cat.ref(table)} r where ${sameKey(f, `r.${quote(f.name)}`, 'u.k')})`, [cells])
+    `select count(*) as n from unnest(${fields.map((_, i) => `$${i + 1}::text[]`).join(', ')}) as u(${fields.map((_, i) => `c${i}`).join(', ')})
+      where array[${now.join(', ')}] in (select array[${old.join(', ')}] from ${cat.ref(table)} r)`, columns.map((c) => c.map((v) => v ?? null)))
   const count = Number(r!.n)
-  if (count * 2 >= cells.length) return { field: f.name, count }
-  // 只有幾筆重複時，要這一欄本來就幾乎不重複才算：訂單裡的客戶本來就會一再出現。
-  const keys = cells.map((v) => v.trim().toLowerCase()).filter(Boolean)
-  if (!count || new Set(keys).size < keys.length) return null
-  return await isDistinct(tx, cat, table, f) ? { field: f.name, count } : null
+  return count ? { count } : null
 }
 
 /** reload 重新讀取交易裡剛建立的表格。 */

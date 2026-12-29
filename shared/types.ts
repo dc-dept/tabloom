@@ -807,7 +807,7 @@ export interface ImportResult {
   newNames?: NewNames[]
   linked?: AddedNames[]
   /** 直接新增時，檔案裡有幾筆看起來已經在表格裡。 */
-  existing?: { field: string; count: number }
+  existing?: { /** 沒有時，是整筆都一樣，而且沒有欄位認得出是哪一筆。 */ field?: string; count: number }
   /** 依某個欄位更新原有資料時的結果。 */
   merge?: {
     added: number; updated: number; same: number

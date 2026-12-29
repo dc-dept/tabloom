@@ -25,7 +25,7 @@ export interface Grid {
 }
 
 /** 可以改回來的判斷。 */
-export type Guess = 'repeats' | 'totals' | 'foot' | 'sections' | 'fill' | 'stack' | 'turn' | 'split' | 'year'
+export type Guess = 'repeats' | 'totals' | 'foot' | 'sections' | 'fill' | 'stack' | 'turn' | 'split' | 'year' | 'hidden'
 export interface Note { text: string; /** 沒有放進資料的內容。 */ cells?: string[]; /** 可以改回來的判斷，與按鈕上的字。 */ guess?: Guess; undo?: string }
 export interface TidyOptions {
   /** 使用者指定欄位名稱在哪一列；null 是沒有欄位名稱。 */
@@ -1565,9 +1565,17 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   /** 「單位：生產課」「單位：品保課」：同一個名稱、不同的內容，是組名。 */
   const labels = new Map<string, Set<string>>()
   for (const b of body) if (b.type === 'single') { const m = LABELLED.exec(b.cells.find(Boolean)!); if (m) labels.set(m[1]!, (labels.get(m[1]!) ?? new Set()).add(m[2]!)) }
+  // 每一段都有標題與重複的欄位名稱時，前面空一列、下面緊接著資料的小標題只是省略了欄位名稱，也是另一段。
+  const titleAt = new Set(body.flatMap((b, i) => (b.type === 'single' && body[i + 1]?.type === 'repeat' ? [filledOf(b.cells)[0]!] : [])))
+  const everyTitled = titleAt.size > 0 && body.every((b, i) => b.type !== 'repeat' || body[i - 1]?.type === 'single')
+  const subtitles = new Set(everyTitled ? body.filter((b, i) => {
+    if (b.type !== 'single' || !titleAt.has(filledOf(b.cells)[0]!) || body[i + 1]?.type !== 'data' || !i) return false
+    const v = b.cells.find(Boolean)!, line = (x: Body) => reader.lines[x.at]!
+    return line(b) - line(body[i - 1]!) > 1 && line(body[i + 1]!) - line(b) === 1 && !PAGE.test(v) && !STAMP.test(v) && !REMARK.test(v) && !RULE.test(v) && !/[。；]/.test(v)
+  }) : [])
   /** 下面緊接著又印了一次欄位名稱：是下一段的標題，寫得再長也是。頁碼、完整的一句話不是。 */
   const opensNext = (b: Body, v: string) => body[body.indexOf(b as (typeof body)[number]) + 1]?.type === 'repeat' && !PAGE.test(v) && !STAMP.test(v) && !/^[-─—═]{2,}\s.*\s[-─—═]{2,}$/.test(v) && !/第\s*\d+\s*頁/.test(v) && (v.length < 21 || !/[。；]$/.test(v) && !(REMARK.test(v) && /[。；，：:]/.test(v)))
-  const isAside = (b: Body) => { const v = b.cells.find(Boolean)!; if (v.length < 21 && (labels.get(LABELLED.exec(v)?.[1] ?? '')?.size ?? 0) > 1 && !PAGE.test(v)) return false; if (opensNext(b, v)) return false; return PAGE.test(v) || STAMP.test(v) || /第\s*\d+\s*頁/.test(v) || /^[-─—═]{2,}\s.*\s[-─—═]{2,}$/.test(v) || v.length > 20 || /[。；]/.test(v) || REMARK.test(v) || /^[（(].*(續|接)(上|前|下|次)頁|^(續|接)(上|前|下|次)頁/.test(v) }
+  const isAside = (b: Body) => { const v = b.cells.find(Boolean)!; if (v.length < 21 && (labels.get(LABELLED.exec(v)?.[1] ?? '')?.size ?? 0) > 1 && !PAGE.test(v)) return false; if (opensNext(b, v) || subtitles.has(b as (typeof body)[number])) return false; return PAGE.test(v) || STAMP.test(v) || /第\s*\d+\s*頁/.test(v) || /^[-─—═]{2,}\s.*\s[-─—═]{2,}$/.test(v) || v.length > 20 || /[。；]/.test(v) || REMARK.test(v) || /^[（(].*(續|接)(上|前|下|次)頁|^(續|接)(上|前|下|次)頁/.test(v) }
   if (does('foot')) for (const [i, b] of body.entries()) if (b.type === 'single' && !foot.includes(i) && isAside(b)) foot.push(i)
 
   // 單獨一列的組名：「業務部」底下是業務部的人。
@@ -1581,14 +1589,18 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   const leads = (i: number) => { let k = i + 1; while (body[k]?.type === 'single' || body[k]?.type === 'repeat') k++; if (body[k]?.type === 'total' && k === i + 1) k++; return body[k]?.type === 'data' && !foot.includes(k) }
   const isRepeat = (i: number) => body[i + 1]?.type === 'repeat'
   // 每一段都有標題，另外夾了一兩列只寫一格的：不是組名，不能讓它蓋掉那一段的標題。
-  const again = body.flatMap((b, i) => (b.type === 'repeat' ? [i] : [])), loose = singles.filter((i) => !isRepeat(i) && body[i + 1]?.type === 'data' && body[i - 1]?.type === 'data')
-  if (does('foot') && again.length && loose.length && loose.length < again.length && again.every((i) => singles.includes(i - 1)) && singles.length === again.length + loose.length) for (const i of loose) { foot.push(i); singles.splice(singles.indexOf(i), 1) }
+  const again = body.flatMap((b, i) => (b.type === 'repeat' ? [i] : [])), loose = singles.filter((i) => !isRepeat(i) && !subtitles.has(body[i]!) && body[i + 1]?.type === 'data' && body[i - 1]?.type === 'data')
+  if (does('foot') && again.length && loose.length && loose.length < again.length && again.every((i) => singles.includes(i - 1)) && singles.every((i) => isRepeat(i) || loose.includes(i) || subtitles.has(body[i]!))) {
+    const under = loose.map((i) => body[i]!.cells).filter((c) => titleAt.has(filledOf(c)[0]!)).map((c) => `「${c.find(Boolean)!}」`)
+    if (under.length && does('sections')) notes.push({ text: `${under.slice(0, 5).join('、')}看不出是不是另一段的標題，底下的資料仍然算在上一段。` })
+    for (const i of loose) { foot.push(i); singles.splice(singles.indexOf(i), 1) }
+  }
   const titleLast = above.at(-1)
   // 每一段的標題和欄位名稱之間都空了一列時，第一段也一樣。
-  const usualDrop = singles.length > 0 && singles.every(isRepeat) ? Math.max(...singles.map((i) => reader.lines[body[i + 1]!.at]! - reader.lines[body[i]!.at]!)) : 1
+  const usualDrop = singles.some(isRepeat) && singles.every((i) => isRepeat(i) || subtitles.has(body[i]!)) ? Math.max(...singles.filter(isRepeat).map((i) => reader.lines[body[i + 1]!.at]! - reader.lines[body[i]!.at]!)) : 1
   const single = (r: number) => filledOf(reader.cells(r, part)).length === 1 && reader.lines[top]! - reader.lines[r]! <= usualDrop
   // 每一組各有欄位名稱時，第一組的組名在最上面的欄位名稱之上。
-  const first = titleLast !== undefined && single(titleLast) && singles.length > 0 && (singles.every(isRepeat) || !headed && singles.every(leads) || singles.every((i) => leads(i) && !!LABELLED.exec(body[i]!.cells.find(Boolean)!)?.[1] && LABELLED.exec(body[i]!.cells.find(Boolean)!)![1] === LABELLED.exec(reader.cells(titleLast, part).find(Boolean)!)?.[1])) ? titleLast : undefined
+  const first = titleLast !== undefined && single(titleLast) && singles.length > 0 && (singles.every((i) => isRepeat(i) || subtitles.has(body[i]!)) || !headed && singles.every(leads) || singles.every((i) => leads(i) && !!LABELLED.exec(body[i]!.cells.find(Boolean)!)?.[1] && LABELLED.exec(body[i]!.cells.find(Boolean)!)![1] === LABELLED.exec(reader.cells(titleLast, part).find(Boolean)!)?.[1])) ? titleLast : undefined
   // 每一頁都印一次的標題，不是組名。
   const titles = [...first !== undefined ? [first] : above].flatMap((r) => reader.cells(r, part).filter(Boolean))
   const plainTitle = (i: number) => body[i]!.cells.find(Boolean)!.replace(/\s*[（(]?(續|接續|續頁|續前頁)[)）]?$/, '')
@@ -1844,7 +1856,14 @@ function arrangeRows(grid: Grid, { head: picked, keep = [], part: wanted }: Tidy
   if (struck.length) notes.push({ text: `有 ${struck.length.toLocaleString()} 格畫了刪除線（劃掉），仍然當成一般的內容放進來`, cells: [...new Set(struck.map((a) => a.text))] })
   if (grid.images) notes.push({ text: `工作表裡有 ${grid.images.toLocaleString()} 個圖片或圖表，不會帶進來。` })
   const hidden = [grid.hiddenRows?.some((r) => rowOf.has(r)) && `${grid.hiddenRows.filter((r) => rowOf.has(r)).length.toLocaleString()} 列`, grid.hiddenColumns?.some((c) => c >= part.left && c <= part.right) && `${grid.hiddenColumns.length.toLocaleString()} 欄`].filter(Boolean)
-  if (hidden.length) notes.push({ text: `在 Excel 裡隱藏的 ${hidden.join('、')}也一起放進來了。` })
+  // 很多人把舊版的列藏起來：看得到的才是現在的，不記下來就分不出來。
+  const folded = new Set(grid.hiddenRows?.flatMap((r) => rowOf.get(r) ?? [])), HIDDEN = '原本隱藏'
+  const mark = folded.size > 0 && folded.size < rows.length && !names.includes(HIDDEN)
+  if (mark && does('hidden')) {
+    names = [...names, HIDDEN]
+    rows = rows.map((r, i) => [...r, folded.has(i) ? '是' : ''])
+  }
+  if (hidden.length) notes.push({ text: `在 Excel 裡隱藏的 ${hidden.join('、')}也一起放進來了。${mark && does('hidden') ? `哪幾筆原本是隱藏的，記在最後一欄「${HIDDEN}」。` : ''}`, ...(mark && does('hidden') && { guess: 'hidden' as const, undo: '不要這一欄' }) })
 
   // ---- 組名變成一欄 ----
   if (sections && many) {

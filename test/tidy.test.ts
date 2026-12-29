@@ -163,3 +163,28 @@ test('只有一格有字的列，不補成一筆資料，也不蓋掉那一段�
   // 寫在名稱那一欄的，可能是還沒填完的一筆。
   expect(tidy(segments({ extra: ['新料號', 1] })).rows.filter((r) => r.includes('新料號'))).toEqual([['AB1234 - Beta B2 dTLC', '', '新料號', '', '', '', '']])
 })
+
+test('小標題底下沒有重複的欄位名稱：前面空一列、後面接著資料的，也是另一段', () => {
+  const names = ['類型', '料號', '版本', '容量', '日期'], rows: string[][] = [], lines: number[] = []
+  let line = 0
+  const add = (...cells: string[]) => { rows.push(names.map((_, i) => cells[i] ?? '')); lines.push(line++) }
+  const item = (code: string) => add('一般', code, 'V1', '64GB', '2026/01/05')
+  add('AB1234 - Alpha A1 Grade'); add(...names); line++; item('a1'); line++; item('a2'); line++; add('特殊用途'); item('s1'); line++
+  add('AB1234 - Beta B2 dTLC'); add(...names); line++; item('b1'); add('待查'); item('b2'); line++; add('AB1234 - Special build for customers'); item('t1'); line++; item('t2'); line++
+  add('AB5678 - Gamma'); add(...names); line++; item('c1'); item('c2')
+  const read = tidy({ rows, lines, columns: names.map((_, i) => i) })
+  expect(read.rows.map((r) => `${r[2]} ${r[0]}`)).toEqual(['a1 AB1234 - Alpha A1 Grade', 'a2 AB1234 - Alpha A1 Grade', 's1 特殊用途', 'b1 AB1234 - Beta B2 dTLC', 'b2 AB1234 - Beta B2 dTLC',
+    't1 AB1234 - Special build for customers', 't2 AB1234 - Special build for customers', 'c1 AB5678 - Gamma', 'c2 AB5678 - Gamma'])
+  // 緊接在上一筆後面的看不出來，要說清楚底下的資料算在哪裡。
+  expect(told(read)).toMatch(/「待查」.*仍然算在上一段/)
+})
+
+test('原本隱藏的列記在新的一欄，不要的話可以拿掉', () => {
+  const versions = { ...grid('料號|版本\nA1|1.0\nA1|1.1\nA2|1.0\nA2|1.1'), hiddenRows: [1, 3] }
+  const read = tidy(versions)
+  expect(read).toMatchObject({ header: ['料號', '版本', '原本隱藏'], rows: [['A1', '1.0', '是'], ['A1', '1.1', ''], ['A2', '1.0', '是'], ['A2', '1.1', '']] })
+  expect(read.notes).toMatchObject([{ guess: 'hidden', undo: '不要這一欄' }])
+  expect(tidy(versions, { keep: ['hidden'] }).header).toEqual(['料號', '版本'])
+  // 全部都隱藏時分不出什麼。
+  expect(tidy({ ...versions, hiddenRows: [1, 2, 3, 4] }).header).toEqual(['料號', '版本'])
+})
