@@ -6191,8 +6191,17 @@ test('尾牙分桌：同部門排在一起、每十個人編一桌，照桌次�
     const { rows } = await world.pool.query<{ t: string; n: number; d: number }>(`select "桌次" as t, count(*)::int as n, count(distinct "部門")::int as d from public."尾牙名單" group by 1 order by 1`)
     expect(rows.map((r) => r.n)).toEqual([10, 10, 10, 10, 10, 10, 3])
     expect(Math.max(...rows.map((r) => r.d))).toBeLessThanOrEqual(2)
+    // 新加的那一欄，也要真的分得開；提示不會自己消失。
     await page.getByRole('button', { name: '照「桌次」分開看' }).click()
-    await page.getByText('第 7 桌').first().waitFor()
+    await page.locator('button.group-label', { hasText: '第 1 桌' }).waitFor()
+    await page.getByRole('button', { name: '每桌的「葷素」各有幾份' }).click()
+    await page.locator('button.group-label', { hasText: '素' }).first().waitFor()
+    // 只看數字的時候也印得出每一個人。
+    await page.getByRole('button', { name: '列印', exact: true }).click()
+    await dialog.getByLabel('印什麼').selectOption('true')
+    await dialog.getByText('印出63 筆', { exact: false }).or(dialog.getByText('印出 63 筆', { exact: false })).first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/lots-print.png` })
+    await dialog.getByRole('button', { name: '取消' }).click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/lots-by.png` })
   } finally { await world.close() }
 })

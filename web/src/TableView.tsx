@@ -771,10 +771,11 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const narrowed = [search.trim() && `搜尋「${search.trim()}」`, config.filters.length > 0 && conditionText(config, table.fields)].filter(Boolean).join('，')
 
   /** 印出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
-  const printAll = async ({ by, each, sign, named }: PrintChoice) => {
-    const asked = { ...JSON.parse(queryKey), ...(by !== (group ?? '') && { group: by || undefined, subgroup: undefined, folded: undefined, toggled: undefined }), ...(named && { sorts: [{ field: table.labelField, desc: false }] }) }
+  const printAll = async ({ by, each, sign, named, whole }: PrintChoice) => {
+    const asked = { ...JSON.parse(queryKey), ...(by !== (group ?? '') && { group: by || undefined, subgroup: undefined, folded: undefined, toggled: undefined }), ...(whole && { folded: undefined, toggled: undefined }), ...(named && { sorts: [{ field: table.labelField, desc: false }] }) }
     try {
-      if (items > 2000) return setError(`一次最多列印 2,000 筆，這裡有 ${items.toLocaleString()} 筆。先用搜尋或篩選縮小範圍，或改成下載 Excel 檔。`)
+      const size = whole || by !== (group ?? '') ? total : items
+      if (size > 2000) return setError(`一次最多列印 2,000 筆，這裡有 ${size.toLocaleString()} 筆。先用搜尋或篩選縮小範圍，或改成下載 Excel 檔。`)
       const first = await api.query(table.name, { ...asked, offset: 0, limit: 500 })
       const pages = [first]
       for (let at = 500; at < first.items; at += 500) pages.push(await api.query(table.name, { ...asked, offset: at, limit: 500 }))
@@ -870,7 +871,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   }), [table, page])
   const already = (fs: Filter[]) => fs.every((f) => config.filters.some((x) => x.field === f.field && x.op === f.op && x.value === f.value))
   const nextMonth = (g: Gain): Gain => (g.action.type === 'look' && g.action.filters[0]!.value === ANNUALS[0] && already(g.action.filters) ? { ...g, text: '看下個月的壽星', action: { ...g.action, filters: [{ ...g.action.filters[0]!, value: ANNUALS[1]! }] } } : g)
-  const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].map(nextMonth).filter(({ action: a }) => a.type !== 'look' || !already(a.filters))
+  const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].map(nextMonth).filter(({ action: a }) => (a.type !== 'look' || !already(a.filters)) && !(a.type === 'cross' && config.group === a.field && config.subgroup === a.sub))
   // 篩選之後才最需要的：先篩交期再挑最便宜的；篩出還沒結案的，再看誰手上最多。
   const once = (by: string) => !!page && total <= page.rows.length && new Set(page.rows.map((r) => JSON.stringify(r.values[by]))).size === page.rows.length
   const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []
@@ -915,6 +916,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     else if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
     else if (action.type === 'mark') setModal({ type: 'marks', field: table.fields.find((f) => f.name === action.field) })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
+    else if (action.type === 'cross') { setSearch(''); change({ ...config, group: action.field, subgroup: action.sub, folded: action.sub ? true : undefined }); setLasting(true) }
     else if (action.type === 'group') void (action.month ? countBy(action.field, { ...action.month, during: '這個月' }) : action.sum ? groupAll(action.field) : countBy(action.field))
     else if (action.type === 'look') { setSearch(''); change({ ...config, match: 'all', filters: action.filters, sorts: [{ field: action.by, desc: false }] }); setLasting(true) }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
@@ -966,6 +968,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       }, fail)
     } else onInvite?.()
   }
+  /** 提示上的按鈕晚一點才按，要用加好欄位之後的那一份。 */
+  const gainNow = useRef(gain)
+  gainNow.current = gain
   // 新增欄位後，等讀到新的結構才知道多了什麼。
   const before = useRef<string[] | null>(null)
   /** 算出金額就是要知道一共多少，合計先放好，不用再自己找。 */
@@ -1419,11 +1424,11 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           if (old.length) { holding.current = kept; change({ ...config, match: 'all', filters: [{ field: table.primaryKey!, op: 'oneOf', value: modal.rows.map((r) => r.id!).join('、') }] }); setTool(null) }
           say(`已改好 ${done.length} 筆的${changed.map((f) => `「${f.name}」`).join('、')}${old.length ? `，現在只列出這 ${modal.rows.length.toLocaleString()} 筆` : config.filters.some((f) => changed.some((c) => c.name === f.field)) ? '。不再符合篩選的，已經不在這個畫面上' : ''}${missed.length ? `。${missed.slice(0, 3).map((t) => `「${t}」`).join('')}${missed.length > 3 ? `等 ${missed.length} 筆` : ''}剛被別人改過，沒有動` : ''}`, true,
             // 新增一欄做記號，多半接著就要一份只有這幾筆的清單。
-            by ? { text: `照「${by}」分開看`, run: async () => gain({ type: 'group', field: by }) } : mark && !old.length ? { text: `只看標了「${mark}」的`, run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: added!, op: 'is', value: mark }] }); setTool('filter') } } : undefined)
+            by ? { text: `照「${by}」分開看`, stay: true, run: async () => gainNow.current({ type: 'cross', field: by }) } : mark && !old.length ? { text: `只看標了「${mark}」的`, run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: added!, op: 'is', value: mark }] }); setTool('filter') } } : undefined)
           refresh()
         }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
-      {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
+      {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} total={total} folded={!!group && !!config.folded} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
       {modal?.type === 'part' && <PartDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (rows, parts) => {
         const from = modal.field.name, added = parts.filter((p) => p.name !== from)
         for (const p of added) await api.addField(table.name, { name: p.name, kind: p.kind })

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import type { CellValue, Field, Row, Table } from '../../shared/types.ts'
 import { adjusted, amountOf, digitsOf, type Adjust } from './adjust.ts'
 import { FieldChoices } from './Filters.tsx'
@@ -106,7 +106,7 @@ export function BulkDialog({ table, fields, rows, first, adding, onClose, onSave
                 </label>
                 {made.length > 0 && each && (
                   <ul className="next-list" aria-label="編好的樣子">
-                    {made.map((l, i) => ({ l, i })).filter(({ i }) => i < 4 || i === made.length - 1).map(({ l, i }) => <li key={i}><b>{lotText(lots.start.trim(), i)}</b><span className="ellipsis">{l.length} 筆：{rowTitle(table, l[0]!)}{l.length > 1 && ` 到 ${rowTitle(table, l.at(-1)!)}`}</span></li>)}
+                    {made.map((l, i) => ({ l, i })).filter(({ i }) => i < 4 || i === made.length - 1).map(({ l, i }) => <Fragment key={i}>{i > 4 && i === made.length - 1 && <li className="hint">⋯ 中間還有 {i - 4} 組</li>}<li><b>{lotText(lots.start.trim(), i)}</b><span className="ellipsis">{l.length} 筆：{rowTitle(table, l[0]!)}{l.length > 1 && ` 到 ${rowTitle(table, l.at(-1)!)}`}</span></li></Fragment>)}
                     <li className="hint">一共 {made.length.toLocaleString()} 組{made.at(-1)!.length < size && `，最後一組 ${made.at(-1)!.length} 筆`}</li>
                   </ul>
                 )}

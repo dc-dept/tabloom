@@ -6,23 +6,27 @@ import { Dialog } from './ui.tsx'
 import { display, groupText, totalLabel, totalText } from './format.ts'
 
 /** 怎麼印：依哪一欄分開、每一組是不是換一張紙、要不要留簽名的空格。 */
-export interface PrintChoice { by: string; each: boolean; sign: boolean; /** 改依名稱排，不照畫面上的順序。 */ named: boolean }
+export interface PrintChoice { by: string; each: boolean; sign: boolean; /** 改依名稱排，不照畫面上的順序。 */ named: boolean; /** 畫面上只有每組的數字，紙上要每一筆。 */ whole: boolean }
 
 /** 只印「1」看不出是第幾桌，數字前面要有欄位名稱；名單數的是人。 */
 const headText = (field: Field, text: string) => (/^[\d.,]+$/.test(text) ? `${field.name} ${text}` : text)
 export const unitOf = (table: Table) => (/^(姓名|名字)$/.test(table.labelField ?? '') && /名單|名冊|報名|分組|分桌/.test(table.name) ? '人' : '筆')
 
-export function PrintDialog({ order, name, fields, items, by: now, onClose, onPrint }: { /** 目前怎麼排序；沒有排序時是空的。 */ order: string; /** 名稱那一欄。 */ name: string | null; fields: Field[]; items: number; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
+export function PrintDialog({ order, name, fields, items, total, folded, by: now, onClose, onPrint }: { /** 目前怎麼排序；沒有排序時是空的。 */ order: string; /** 名稱那一欄。 */ name: string | null; fields: Field[]; items: number; /** 一共幾筆；只看每組的數字時，和印出來的列數不同。 */ total: number; folded: boolean; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
   const [by, setBy] = useState(now)
   const [each, setEach] = useState(false)
   const [sign, setSign] = useState(false)
   const [named, setNamed] = useState(false)
+  const [whole, setWhole] = useState(false)
   const [busy, setBusy] = useState(false)
   const groups = fields.filter((f) => canGroup(f.kind) && !f.primaryKey)
   return (
     <Dialog title="列印" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onPrint({ by, each: each && by !== '', sign, named }).finally(() => setBusy(false)) }}>
-        <p className="hint">印出現在看到的 {items.toLocaleString()} 筆，共 {fields.length} 欄。不想印的欄位，先用「隱藏欄位」拿掉。</p>
+      <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onPrint({ by, each: each && by !== '', sign, named, whole }).finally(() => setBusy(false)) }}>
+        {folded && by === now && <label>印什麼
+          <select value={String(whole)} onChange={(e) => setWhole(e.target.value === 'true')}><option value="false">只印每組的筆數與合計，沒有每一筆的內容</option><option value="true">每一筆都印出來</option></select>
+        </label>}
+        {folded && by === now && !whole ? null : <p className="hint">印出{folded ? ' ' : '現在看到的 '}{(folded ? total : items).toLocaleString()} 筆，共 {fields.length} 欄。不想印的欄位，先用「隱藏欄位」拿掉。</p>}
         <label>依哪一欄分開
           <select value={by} onChange={(e) => setBy(e.target.value)}>
             <option value="">不分開</option>
@@ -30,11 +34,11 @@ export function PrintDialog({ order, name, fields, items, by: now, onClose, onPr
           </select>
         </label>
         {by && <label className="toggle"><input type="checkbox" checked={each} onChange={(e) => setEach(e.target.checked)} />每個「{by}」印在新的一頁</label>}
-        {order && (name ? (
+        {name ? (!folded || whole || by !== now) && (
           <label>順序
-            <select value={String(named)} onChange={(e) => setNamed(e.target.value === 'true')}><option value="false">照畫面上的，依{order}</option><option value="true">依「{name}」排</option></select>
+            <select value={String(named)} onChange={(e) => setNamed(e.target.value === 'true')}><option value="false">照畫面上的{order && `，依${order}`}</option><option value="true">依「{name}」排</option></select>
           </label>
-        ) : <p className="hint">順序和畫面上一樣，依{order}。</p>)}
+        ) : order && <p className="hint">順序和畫面上一樣，依{order}。</p>}
         <label className="toggle"><input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} />最後加一欄空白，讓人簽名</label>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
