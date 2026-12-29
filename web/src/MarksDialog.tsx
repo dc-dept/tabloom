@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
-import { isComplete, markFilters, OPS, type Field, type Mark, type Table } from '../../shared/types.ts'
+import { isComplete, markFilters, OPS, type Field, type Filter, type Mark, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { ConditionInputs, FieldChoices, newFilter } from './Filters.tsx'
@@ -37,7 +37,7 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
         {!marks.length ? <FieldChoices text="符合條件的會自動標上顏色，內容改了，顏色也跟著變。要看哪個欄位？" fields={fields} onPick={(f) => setMarks([newMark(f)])} /> : (
           <>
             {marks.map((m, i) => (
-              <div className="mark" data-hue={m.color} key={i}>
+              <Fragment key={i}>{i === 1 && <p className="hint">同一筆符合好幾個顏色時，用上面的顏色。</p>}<div className="mark" data-hue={m.color}>
                 <div className="condition">
                   <ConditionInputs fields={fields} value={m} onChange={({ field, op, value, than }) => setMarks(marks.with(i, { field, op, ...(value !== undefined && { value }), ...(than !== undefined && { than }), ...(m.and && { and: m.and }), color: m.color, row: m.row }))} />
                   <button type="button" className="icon" aria-label="移除這個顏色" onClick={() => setMarks(marks.toSpliced(i, 1))}>✕</button>
@@ -55,12 +55,11 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
                     <option value="false">{marksChip(fields.find((f) => f.name === m.field)!) ? `只標「${m.field}」的標籤` : `只標「${m.field}」這一格`}</option>
                     <option value="true">標一整列</option>
                   </select>
-                  <Matching table={table} mark={m} />
+                  <Matching table={table} mark={m} above={marks.slice(0, i).filter((x) => x.row === m.row && (m.row || x.field === m.field))} />
                 </div>
-              </div>
+              </div></Fragment>
             ))}
             <button type="button" className="link" onClick={() => setMarks([...marks, another(marks, fields)])}>＋ 再加一個顏色</button>
-            {marks.length > 1 && <p className="hint">同一格符合好幾個條件時，用上面的那一個。</p>}
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}
@@ -73,19 +72,27 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
   )
 }
 
-/** 現在有幾筆會上色，設錯條件時馬上看得出來。 */
-function Matching({ table, mark }: { table: Table; mark: Mark }) {
+/** 現在有幾筆會上色，設錯條件時馬上看得出來；above 是排在前面的顏色，已經被它們標走的另外算。 */
+function Matching({ table, mark, above }: { table: Table; mark: Mark; above: Mark[] }) {
   const api = useApi()
-  const [count, setCount] = useState<number | null>(null)
-  const filters = JSON.stringify(markFilters(mark))
+  const [count, setCount] = useState<{ all: number; taken: number } | null>(null)
+  const filters = JSON.stringify(markFilters(mark)), before = JSON.stringify(above.filter(ready).map(markFilters))
   useEffect(() => {
     setCount(null)
     if (!ready(mark)) return
     const abort = new AbortController()
-    const timer = setTimeout(() => api.query(table.name, { match: 'all', filters: JSON.parse(filters), sorts: [], search: '', limit: 1, offset: 0 }, abort.signal).then((p) => setCount(p.total), () => {}), 250)
+    const find = (all: Filter[], limit: number) => api.query(table.name, { match: 'all', filters: all, sorts: [], search: '', limit, offset: 0 }, abort.signal)
+    const timer = setTimeout(async () => {
+      try {
+        const mine = JSON.parse(filters) as Filter[]
+        const [{ total }, ...both] = await Promise.all([find(mine, 1), ...(JSON.parse(before) as Filter[][]).map((b) => find([...mine, ...b], 500))])
+        // 同一筆可能符合好幾個前面的顏色，只算一次。
+        setCount({ all: total, taken: both.length === 1 ? both[0]!.total : new Set(both.flatMap((p) => p.rows.map((r) => r.id))).size })
+      } catch { /* 關掉或正在改條件。 */ }
+    }, 250)
     return () => { clearTimeout(timer); abort.abort() }
-  }, [api, table.name, filters])
-  return <span className="hint" role="status">{count === null ? '' : count ? `現在有 ${count.toLocaleString()} 筆會上色` : '現在沒有符合的資料'}</span>
+  }, [api, table.name, filters, before])
+  return <span className="hint" role="status">{count === null ? '' : !count.all ? '現在沒有符合的資料' : `現在有 ${(count.all - count.taken).toLocaleString()} 筆會上色${count.taken ? `，另外 ${count.taken.toLocaleString()} 筆用上面的顏色` : ''}`}</span>
 }
 
 /** 每種顏色代表什麼；按一下只看那些資料。 */

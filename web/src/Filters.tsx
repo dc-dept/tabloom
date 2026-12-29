@@ -75,7 +75,7 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
       <select aria-label="欄位" value={f.field} onChange={(e) => setFilter(newFilter(byName(e.target.value)))}>
         {fields.map((x) => <option key={x.name}>{x.name}</option>)}
       </select>
-      <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
+      <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} data-long={opLabel(f.op, field.kind).length > 6 || undefined} value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
         {OPS[field.kind].filter((op) => !who || !['within', 'past', 'during', 'notDuring'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
       {spans(f.op) ? (

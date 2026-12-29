@@ -811,6 +811,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const gain = (action: GainAction) => {
     setNotice(null)
     if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
+    else if (action.type === 'mark') setModal({ type: 'marks', field: table.fields.find((f) => f.name === action.field) })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
     else if (action.type === 'group') { setSearch(''); change({ ...config, group: action.field, subgroup: undefined, folded: true }); setTool('group') }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })

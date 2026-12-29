@@ -2531,10 +2531,8 @@ test('手機上色：好幾個條件都符合才上色，接著先備好快到�
   try {
     page.setDefaultTimeout(5000)
     await page.getByText('合約清單', { exact: true }).first().click()
-    await page.getByRole('button', { name: '其他工具' }).click()
-    await page.getByRole('button', { name: '上色', exact: true }).click()
+    await page.getByRole('button', { name: '過期的標成紅色' }).click()
     const box = page.locator('dialog[open]')
-    await box.getByRole('button', { name: /到期日/ }).click()
     await box.getByText('現在有 4 筆會上色').waitFor()
     await box.getByRole('button', { name: '＋ 而且還要符合…' }).click()
     // 先選好「處理狀態」，挑一個就好。
@@ -2544,7 +2542,7 @@ test('手機上色：好幾個條件都符合才上色，接著先備好快到�
     await box.getByText('現在有 2 筆會上色').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mark.png` })
     await box.getByRole('button', { name: '＋ 再加一個顏色' }).click()
-    await box.getByText('現在有 4 筆會上色').waitFor()
+    await box.getByText('現在有 2 筆會上色，另外 2 筆用上面的顏色').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mark2.png` })
     await box.getByRole('button', { name: '儲存' }).click()
     await box.waitFor({ state: 'detached' })
