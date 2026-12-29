@@ -33,7 +33,7 @@ export function DisplayDialog({ onClose }: { onClose: () => void }) {
       <Choices label="字的大小" value={display.size} options={SIZES.map((s) => [s, SIZE_NAMES[s]!] as const)} onPick={(size) => pick({ size })} />
       <Choices label="疏密" value={display.density} options={[['compact', '緊湊'], ['normal', '標準'], ['roomy', '寬鬆']]} onPick={(density) => pick({ density })} />
       <fieldset className="look-choices"><legend>主題色</legend>
-        <div className="swatches">
+        <div className="themes">
           {[[null, { name: brand.color ? '公司的' : '原本的', color: brand.color ?? THEMES.teal!.color }] as const, ...themes].map(([key, { name, color }]) => {
             const { light, dark } = accentsOf(color)
             return <button type="button" key={key ?? ''} aria-pressed={(display.theme && THEMES[display.theme] ? display.theme : null) === key} onClick={() => pick({ theme: key })}><i style={{ '--light': light.accent, '--dark': dark.accent } as CSSProperties} aria-hidden />{name}</button>

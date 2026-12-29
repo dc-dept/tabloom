@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { canChartTotal, canGroup, emptyConfig, type ChartConfig, type Field, type Filter, type Table, type ViewConfig, type ViewKind, isBorrowed } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { OnlyMe, useAction } from './dialogs.tsx'
@@ -31,6 +31,19 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const pair = kind === 'chart' && !wanted && measure === undefined && !config.group && dated && plan && actual
   const guess = kind === 'chart' ? usable.find((f) => f.name === config.group) ?? (sum && dated) ?? sorts[0] ?? dated ?? usable.find((f) => f.name !== table.labelField) ?? usable[0] : kind === 'timeline' ? named(usable, STARTS) ?? usable.find((f) => !ENDS.test(f.name)) ?? usable[0] : kind === 'calendar' ? named(usable, STARTS) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : kind === 'kanban' ? usable.find((f) => f.name === config.group) ?? named(usable, /狀態|進度|階段/) ?? usable[0] : usable[0]
   const [by, setBy] = useState(wanted ?? guess?.name ?? (layout.free !== undefined ? '' : table.can.alter && layout.starter ? NEW : ''))
+  // 好幾欄都能放照片時，先選放得最多的，不然建好整頁都沒有照片。
+  const pictures = kind === 'gallery' && !wanted ? usable.filter((f) => f.kind === 'image' || PICTURES.test(f.name)) : [], several = pictures.length > 1 ? pictures.map((f) => f.name).join('\n') : ''
+  const touched = useRef(false)
+  useEffect(() => {
+    if (!several) return
+    let live = true
+    const names = several.split('\n')
+    void Promise.all(names.map((name) => api.query(table.name, { match: 'all', filters: [{ field: name, op: 'notEmpty' }], sorts: [], search: '', limit: 1, offset: 0 }).then((p) => p.total))).then((counts) => {
+      const most = Math.max(...counts)
+      if (live && !touched.current && most > 0) setBy(names[counts.indexOf(most)]!)
+    }, () => {})
+    return () => { live = false }
+  }, [api, table.name, several])
   const ends = kind === 'timeline' ? usable.filter((f) => f.name !== by) : []
   const [endPicked, setEnd] = useState<string | null>(null)
   const end = endPicked ?? (by === NEW ? NEW : (named(ends, ENDS) ?? ends[0])?.name ?? '')
@@ -134,7 +147,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
         )}
         {layout.page ? null : by || layout.free !== undefined ? (
           <label>{layout.by}
-            <select value={by} onChange={(e) => { setBy(e.target.value); setSplit('') }}>
+            <select value={by} onChange={(e) => { touched.current = true; setBy(e.target.value); setSplit('') }}>
               {layout.free !== undefined && <option value="">{layout.free}</option>}
               {usable.map((f) => <option key={f.name}>{f.name}</option>)}
               {table.can.alter && starter && (

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import type { SavedQuestion, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { toFix, useReports } from './Reports.tsx'
+import { toApprove, useWaiting } from './Gate.tsx'
 import { useFewer, type Duty } from './Reminders.tsx'
 import { Shelf } from './Shelf.tsx'
 
@@ -15,7 +16,7 @@ export function Home({ db, tables, opened, viewOf, duties, week, onTable, onTodo
   onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; onAsk: (q: SavedQuestion) => void
 }) {
   const [text, setText] = useState('')
-  const wrong = toFix(useReports()).length
+  const wrong = toFix(useReports()).length, approve = toApprove(useWaiting().list).length
   const { shown: todo, tools } = useFewer(duties.filter((d) => d.count > 0))
   const shown = [...opened, ...tables.filter((t) => !opened.includes(t))].slice(0, opened.length ? TABLES : TABLES * 2)
   return (
@@ -28,11 +29,12 @@ export function Home({ db, tables, opened, viewOf, duties, week, onTable, onTodo
         </form>
       </header>
       <div className="find-body">
-        {(duties.length > 0 || wrong > 0 || week) && (
+        {(duties.length > 0 || wrong > 0 || approve > 0 || week) && (
           <section aria-label="要你做的"><h2>要你做的</h2>
-            {todo.length > 0 || wrong > 0 || week ? (
+            {todo.length > 0 || wrong > 0 || approve > 0 || week ? (
               <ul className="shelf home-duties">
                 {todo.map((d) => <Fragment key={d.key}><li><button onClick={d.open}><strong>{d.text}</strong>{d.title && <span className="hint">{d.title}</span>}</button></li>{tools(d)}</Fragment>)}
+                {approve > 0 && <li><button onClick={onTodo}><strong>同事的修改等你同意</strong><span className="hint">有 {approve} 件</span></button></li>}
                 {wrong > 0 && <li><button onClick={onTodo}><strong>同事說有資料要改</strong><span className="hint">有 {wrong} 筆</span></button></li>}
                 {week && <li><button onClick={onTodo}><strong>上週整理好了</strong><span className="hint">{week}</span></button></li>}
               </ul>

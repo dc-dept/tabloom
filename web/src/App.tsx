@@ -11,7 +11,7 @@ import { Archived, FrozenNotice, OwnerQuestion } from './LifeNotice.tsx'
 import { Platform } from './Platform.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
-import { Help, pointAt, type HelpAction } from './Help.tsx'
+import { Help, onScreen, pointAt, type HelpAction } from './Help.tsx'
 import { BackupDialog } from './BackupDialog.tsx'
 import { HostNotice } from './HostNotice.tsx'
 import { draftsFor } from './drafts.ts'
@@ -245,14 +245,14 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   // 手機上說明會蓋住整個畫面，要看指的地方時縮到下面，只留正在看的步驟。
   const [small, setSmall] = useState(false)
   const leaveHelp = () => { setListOpen(false); setSmall(true) }
-  const point = (selector: string) => {
+  const point = (selectors: string[]) => {
     leaveHelp()
     setPasting(null)
     setRelating(false)
     setAsking(false)
-    // 開始的畫面、首頁、找所有表格、表單、看板沒有這些按鈕，回到表格再指。
-    if (table && (greeting || homing || away || view && view.kind !== 'grid')) go(id, table.name)
-    pointAt(selector)
+    // 開始的畫面、首頁、找所有表格、表單、看板多半沒有這些按鈕，回到表格再指；報告、表單自己的按鈕就在眼前，不必離開。
+    if (table && !onScreen(selectors[0]!) && (greeting || homing || away || view && view.kind !== 'grid')) go(id, table.name)
+    pointAt(selectors)
   }
   const openFromHelp = (action: HelpAction) => {
     leaveHelp()
@@ -349,7 +349,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {!overall && database?.state === 'readonly' && <FrozenNotice key={decided} database={database} onOpen={() => setModal('about')} />}
           {error && <p className="banner error" role="alert">{error} <button className="link" onClick={() => void (databases ? reload() : reloadDatabases())}>重試</button></p>}
           <Boundary at={JSON.stringify([place, !!pasting, relating, asking])}>
-          {overall && <Platform onClose={() => go(id ?? '')} onUsers={() => setModal('users')} />}
+          {overall && !asking && !pasting && !relating && <Platform onClose={() => go(id ?? '')} onUsers={() => setModal('users')} />}
           {!overall && archived && <Archived database={database!} onOpen={() => setModal('about')} />}
           {!overall && databases?.length === 0 && (
             <div className="empty">
@@ -386,7 +386,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
           {homing && <Home key={id} db={id!} tables={current!.tables} opened={openedTables(current!.tables)} viewOf={lastView} duties={duties} week={week}
             onTable={(t) => go(id, t.name, lastView(t))} onTodo={startTodo} onFind={startFind} onAsk={(q) => { setQuestion({ ...q }); startAsk() }} />}
-          {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); history.replaceState(null, '', findHref(id!, text)) }}
+          {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); /* 按了「首頁」要離開時還會閃過一次，不能把網址改回來。 */ if (location.hash.includes('?find=')) history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
           {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => setModal('templates')}
@@ -401,7 +401,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           </Boundary>
         </main>
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
-        {help && current && <Help database={database!} table={table} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
+        {help && current && <Help database={database!} table={table} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'display' && <DisplayDialog onClose={close} />}
         {modal === 'brand' && <BrandDialog onClose={close} />}

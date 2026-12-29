@@ -1,3 +1,4 @@
+import { photo } from './photo.ts'
 import type { Task } from './tasks.ts'
 
 const zone = { check: false, timeZone: 'Asia/Taipei' }
@@ -36,6 +37,19 @@ export const office: Task['before'] = async (call, db) => {
 /** 同事傳來的連結，開始之後才知道。 */
 const links = { form: '', ask: '' }
 
+/** 再加上照片欄位、要先同意的修改、留言與申請，後來加的說明才有東西可以試。 */
+export const more: Task['before'] = async (call, db, colleague) => {
+  await office(call, db, colleague)
+  await call('POST', '/tables/設備/fields', { name: '現況照片', kind: 'image' })
+  await call('PUT', '/tables/設備/gate', { fields: ['單價'], add: false, del: false, only: null, people: [] })
+  const chen = await colleague!('chen@example.com'), { rows } = await db.query<{ id: string }>(`select id::text from public."設備" where "編號" = 'E-003'`)
+  await chen('POST', '/tables/設備/changes', { update: [{ id: rows[0]!.id, values: { 單價: '30500' } }] })
+  const { rows: people } = await db.query<{ id: string }>(`select id::text from tabloom.users where email = 'me@example.com'`)
+  await chen('POST', `/tables/設備/rows/${rows[0]!.id}/comments`, { text: '@me@example.com 相機的鏡頭有刮痕，要送修嗎？', to: [{ user: people[0]!.id, mention: true, fields: [] }] })
+  await db.query(`with u as (insert into tabloom.users (email, active, password_hash) values ('lin@example.com', true, 'x') returning id)
+    insert into tabloom.requests (database_id, user_id, access, note) select d.id, u.id, 'view', '想查設備在哪裡' from u, tabloom.databases d`)
+}
+
 const look: Pick<Task, 'before' | 'limit' | 'check'> = { before: office, limit: 0, check: async () => null }
 const follow = '打開畫面上的使用說明，照著每一則真的做一次，記下哪裡對不上、看不懂或做不到。'
 
@@ -50,4 +64,8 @@ export const GUIDES: Task[] = [
   { ...look, id: '教學：查資料，手機', as: 'view', phone: true, goal: `你偶爾用手機來查設備和分機。${follow}` },
   { ...look, id: '教學：提供資料', as: 'edit', get goal() { return `你是陳怡君。平常不用這個系統，今天收到兩個連結。(1) 總務說要借投影機先填這張：${links.form} （用 open 打開）。12/30 借、1/2 還，教育訓練用。(2) 群組裡說請確認自己的資料：${links.ask} 。你的分機其實已經換成 208，其他都對。做完之後，再看看你剛剛填的在哪裡看得到、填錯了怎麼改。` } },
   { ...look, id: '教學：提供資料，手機', as: 'view', phone: true, get goal() { return `你是陳怡君，手邊只有手機，只能看資料。今天收到兩個連結。(1) 總務說要借投影機先填這張：${links.form} （用 open 打開）。12/30 借、1/2 還，教育訓練用。(2) 群組裡說請確認自己的資料：${links.ask} 。你的分機其實已經換成 208，其他都對。(3) 你還發現「設備」裡相機的數量其實是 2 台，想告訴維護的人。` } },
+  { ...look, before: more, files: { '相機.png': photo(3), '投影機.png': photo(5) }, id: '教學：新功能，維護者', goal: `你管理部門的設備、名冊與費用，也是這個工具的系統管理員。${follow}` },
+  { ...look, before: more, files: { '相機.png': photo(3) }, id: '教學：新功能，協助維護', as: 'edit', goal: `同事請你幫忙維護這些資料。${follow}` },
+  { ...look, before: more, files: { '相機.png': photo(3) }, id: '教學：新功能，維護者，手機', phone: true, goal: `你管理部門的設備、名冊與費用，手邊只有手機。${follow}` },
+  { ...look, before: more, id: '教學：新功能，查資料，手機', as: 'view', phone: true, goal: `你偶爾用手機來查設備和分機。${follow}` },
 ]
