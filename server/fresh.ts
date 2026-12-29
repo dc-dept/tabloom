@@ -49,8 +49,16 @@ export class Fresh {
       if (known.at > now - SHARE || names.every((n) => tables.has(n))) return tables
     }
     for (const [k, v] of this.#related) if (v.at <= now - KEEP) this.#related.delete(k)
-    const tables = load().then((cat) => new Map(cat.tables.map((t) =>
-      [t.name, [...new Set([t.name, ...t.fields.flatMap((f) => [f.linkTable, f.rollup?.table, f.cell?.table].filter((x) => x !== undefined && x !== null))])]])))
+    // 統計與帶出來的內容可能隔好幾層，最底下那張改了，上面也要跟著變。
+    const tables = load().then((cat) => { const near = new Map(cat.tables.map((t) =>
+      [t.name, [...new Set([t.name, ...t.fields.flatMap((f) => [f.linkTable, f.rollup?.table, f.cell?.table].filter((x) => x !== undefined && x !== null))])]]))
+      const far = new Set(cat.tables.filter((t) => t.fields.some((f) => f.rollup || f.lookup)).map((t) => t.name))
+      return new Map([...near].map(([name, list]) => {
+        const all = new Set(list)
+        for (const x of all) if (far.has(x)) for (const y of near.get(x) ?? []) all.add(y)
+        return [name, [...all]]
+      }))
+    })
     this.#related.set(key, { at: now, tables })
     tables.catch(() => { if (this.#related.get(key)?.tables === tables) this.#related.delete(key) })
     return tables

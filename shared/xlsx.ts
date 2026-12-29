@@ -1,11 +1,14 @@
 // 讀取 Excel 活頁簿（.xlsx）裡的文字；沒有相依套件，前後端都能用。
 // 內容照 Excel 儲存的值：公式用上次算好的結果，日期寫成 2026-12-28。
 
+import { cellPictures, placeholder, placePictures, readDrawing, readSizes, wpsPictures, type Floating, type Sizes } from './sheetPictures.ts'
 import type { Grid } from './tidy.ts'
 
 export interface SheetData extends Grid {
   /** 沒有存下計算結果的公式有幾格；這些格子是空白的。 */
   uncalculated: number
+  /** 格子裡的圖片：代號對到怎麼讀出圖檔。 */
+  pictures?: Map<string, () => Promise<Uint8Array<ArrayBuffer>>>
 }
 export interface Sheet { name: string; /** 在 Excel 裡藏起來的工作表。 */ hidden?: boolean; read: () => Promise<SheetData> }
 
@@ -13,6 +16,8 @@ export const DAMAGED = '這個檔案打不開，可能已經損壞。請在 Exce
 const NOT_XLSX = '這不是 Excel 活頁簿（.xlsx）。請在 Excel 打開並另存成「Excel 活頁簿 (.xlsx)」，再匯入一次。'
 /** 解壓縮後的上限，避免很小的檔案展開後用光記憶體。 */
 const MAX_CHARS = 300_000_000
+/** 一張圖解壓縮後的上限。 */
+const MAX_FILE = 60_000_000
 
 export const isZip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b
 /** 舊版 .xls 與設了開啟密碼的 .xlsx 用同一種外層格式，無法直接分辨。 */
@@ -20,8 +25,10 @@ export const isOldExcel = (b: Uint8Array) => b[0] === 0xd0 && b[1] === 0xcf && b
 
 // ---- 壓縮檔 ----
 
+export interface Zip { (path: string): Promise<string | null>; raw: (path: string) => Promise<Uint8Array<ArrayBuffer>> }
+
 /** 回傳依路徑讀取文字的函式；沒有這個檔案時是 null。 */
-export function openZip(bytes: Uint8Array<ArrayBuffer>) {
+export function openZip(bytes: Uint8Array<ArrayBuffer>): Zip {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let end = bytes.length - 22
   while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--
@@ -35,11 +42,30 @@ export function openZip(bytes: Uint8Array<ArrayBuffer>) {
     files.set(name.replaceAll('\\', '/').toLowerCase(), { method: view.getUint16(at + 10, true), size: view.getUint32(at + 20, true), offset: view.getUint32(at + 42, true) })
     at += 46 + nameLength + extra + comment
   }
-  return async (path: string) => {
+  const stored = (path: string) => {
     const file = files.get(path.toLowerCase())
     if (!file) return null
     const start = file.offset + 30 + view.getUint16(file.offset + 26, true) + view.getUint16(file.offset + 28, true)
-    const data = bytes.subarray(start, start + file.size)
+    return { method: file.method, data: bytes.subarray(start, start + file.size) }
+  }
+  /** 圖檔這類不是文字的內容。 */
+  const raw = async (path: string): Promise<Uint8Array<ArrayBuffer>> => {
+    const file = stored(path)
+    if (!file || file.method !== 0 && file.method !== 8) throw new Error(DAMAGED)
+    if (file.method === 0) return file.data
+    const parts: Uint8Array<ArrayBuffer>[] = []
+    let size = 0
+    const reader = new Blob([file.data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader()
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      parts.push(part.value as Uint8Array<ArrayBuffer>)
+      if ((size += part.value.length) > MAX_FILE) { void reader.cancel(); throw new Error('檔案裡有一張圖片太大，讀不進來。') }
+    }
+    return new Uint8Array(await new Blob(parts).arrayBuffer())
+  }
+  const read = async (path: string) => {
+    const file = stored(path)
+    if (!file) return null
+    const { data } = file
     if (file.method === 0) return new TextDecoder().decode(data)
     if (file.method !== 8) throw new Error(DAMAGED)
     const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader()
@@ -54,6 +80,7 @@ export function openZip(bytes: Uint8Array<ArrayBuffer>) {
     }
     return text + decoder.decode()
   }
+  return Object.assign(read, { raw })
 }
 
 // ---- XML ----
@@ -68,7 +95,7 @@ export const unescapeXml = (s: string) => (s.includes('&')
   : s)
 
 type Attribute = (name: RegExp) => string | undefined
-export const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904', 'hidden', 'min', 'max', 'fillId', 'fontId', 'patternType', 'rgb', 'theme', 'tint', 'indexed', 'val', 'location', 'display']
+export const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904', 'hidden', 'min', 'max', 'fillId', 'fontId', 'patternType', 'rgb', 'theme', 'tint', 'indexed', 'val', 'location', 'display', 'ht', 'width', 'defaultColWidth', 'defaultRowHeight', 'cx', 'cy', 'embed', 'v', 'i', 'vm']
   .map((n) => [n, new RegExp(`\\s(?:\\w+:)?${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)])) as Record<string, RegExp>
 
 /** 依序走過每個標籤；忽略命名空間的前綴。text 與 before() 是前一個標籤之後的文字。 */
@@ -204,7 +231,13 @@ function position(ref: string) {
 }
 
 /** 格子以外的內容：附註、超連結的網址與圖片。 */
-interface Attached { notes: { ref: string; text: string }[]; links: Map<string, string>; images: number }
+interface Attached {
+  notes: { ref: string; text: string }[]; links: Map<string, string>; images: number
+  /** 浮在格子上面的圖片。 */
+  floating: Floating[]
+  /** 放在儲存格裡的圖片，依 vm 編號或 WPS 的名稱。 */
+  inCells: Map<number | string, string>
+}
 
 function readNotes(xml: string) {
   const notes: Attached['notes'] = []
@@ -217,7 +250,7 @@ function readNotes(xml: string) {
   return notes.filter((n) => n.text)
 }
 
-function readSheet(xml: string, strings: string[], styles: Style[], date1904: boolean, { notes, links, images }: Attached): SheetData {
+function readSheet(xml: string, strings: string[], styles: Style[], date1904: boolean, { notes, links, images, floating, inCells }: Attached): SheetData {
   const rows = new Map<number, string[]>()
   const merges: string[] = []
   const aside: RawSheet['aside'] = []
@@ -226,7 +259,7 @@ function readSheet(xml: string, strings: string[], styles: Style[], date1904: bo
   let uncalculated = 0
   let [row, column] = [0, -1]
   let cells: string[] = []
-  let [type, style, value, formula, phonetic] = ['n', 0, '', false, false]
+  let [type, style, value, formula, phonetic, picture] = ['n', 0, '', false, false, '']
   walk(xml, (tag, attr) => {
     if (tag === 'c') {
       column = position(attr(ATTR.r!) ?? '')?.column ?? column + 1
@@ -234,6 +267,7 @@ function readSheet(xml: string, strings: string[], styles: Style[], date1904: bo
       style = Number(attr(ATTR.s!) ?? 0)
       value = ''
       formula = false
+      picture = inCells.get(Number(attr(ATTR.vm!))) ?? ''
     } else if (tag === 'row') {
       row = Number(attr(ATTR.r!) ?? row + 1)
       column = -1
@@ -251,11 +285,13 @@ function readSheet(xml: string, strings: string[], styles: Style[], date1904: bo
     }
   }, (tag, text) => {
     if (tag === 'v') value = text
+    else if (tag === 'f' && inCells.size) picture ||= inCells.get(/DISPIMG\(\s*"([^"]+)"/i.exec(text)?.[1] ?? '') ?? ''
     else if (tag === 't' && !phonetic) value += text
     else if (tag === 'rPh') phonetic = false
     else if (tag === 'row') {
       rows.set(row, cells)
     } else if (tag === 'c') {
+      if (picture) { cells[column] = placeholder(picture); return }
       if (formula && value === '' && type !== 'str') uncalculated++
       const look = styles[style]
       const shown = type === 's' ? strings[Number(value)] ?? ''
@@ -275,13 +311,13 @@ function readSheet(xml: string, strings: string[], styles: Style[], date1904: bo
     const at = position(n.ref)
     if (at) aside.push({ ...at, kind: 'note', text: n.text })
   }
-  return arrange({
-    rows, aside, hiddenRows, hiddenColumns, uncalculated, images,
-    merges: merges.flatMap((m) => {
-      const [from, to] = m.split(':').map(position)
-      return from && to ? [{ top: from.row, left: from.column, bottom: to.row, right: to.column }] : []
-    }),
+  const joined = merges.flatMap((m) => {
+    const [from, to] = m.split(':').map(position)
+    return from && to ? [{ top: from.row, left: from.column, bottom: to.row, right: to.column }] : []
   })
+  // 全部放好才去掉空白的列與欄，只有圖片的那一欄才留得下來。
+  const unplaced = placePictures({ rows, merges: joined }, floating)
+  return arrange({ rows, aside, hiddenRows, hiddenColumns, uncalculated, images: images + unplaced, merges: joined })
 }
 
 /** 從檔案讀出來的一張工作表，列與欄都是原本的編號。 */
@@ -368,6 +404,11 @@ export async function openXlsx(bytes: Uint8Array<ArrayBuffer>): Promise<Sheet[]>
       return (path && await zip(path)) || ''
     }
     let shared: Promise<[string[], Style[]]> | undefined
+    let inside: Promise<Map<number | string, string>> | undefined
+    const picturesInCells = async () => {
+      const wps = [...parts.values()].find((p) => /cellimages?(\.xml)?$/i.test(p.path) || /^cellimage$/i.test(p.type))?.path
+      return new Map<number | string, string>([...await cellPictures(zip, links, [...parts.values()]), ...(wps ? wpsPictures(await zip(wps) ?? '', await links(wps)) : [])])
+    }
     return sheets.map(({ name, path, hidden }) => ({
       name, hidden,
       read: () => safely(async () => {
@@ -375,13 +416,18 @@ export async function openXlsx(bytes: Uint8Array<ArrayBuffer>): Promise<Sheet[]>
         const xml = await zip(path)
         if (xml === null) throw new Error(DAMAGED)
         const attached = await links(path)
+        let sizes: Sizes | undefined
         const more = async (type: string) => Promise.all([...attached.values()].filter((l) => l.type === type).map(async (l) => await zip(l.path) ?? ''))
-        const drawings = await more('drawing')
-        return readSheet(xml, strings, styles, date1904, {
+        const drawn = await Promise.all([...attached.values()].filter((l) => l.type === 'drawing').map(async (l) => readDrawing(await zip(l.path) ?? '', await links(l.path), sizes ??= readSizes(xml))))
+        const floating = drawn.flatMap((d) => d.pictures), inCells = await (inside ??= picturesInCells())
+        const sheet = readSheet(xml, strings, styles, date1904, {
           notes: (await more('comments')).flatMap(readNotes),
           links: new Map([...attached].flatMap(([id, l]) => (l.type === 'hyperlink' ? [[id, l.url] as const] : []))),
-          images: drawings.reduce((n, d) => n + (d.match(/<(?:\w+:)?(pic|graphicFrame)[\s>]/g)?.length ?? 0), 0),
+          images: drawn.reduce((n, d) => n + d.others, 0), floating, inCells,
         })
+        const paths = new Map([...floating.map((p) => p.path), ...inCells.values()].map((path) => [placeholder(path), path]))
+        const pictures = new Map(sheet.rows.flat().flatMap((c) => { const path = paths.get(c); return path ? [[c, () => safely(() => zip.raw(path))] as const] : [] }))
+        return pictures.size ? { ...sheet, pictures } : sheet
       }),
     }))
   })

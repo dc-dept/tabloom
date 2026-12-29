@@ -41,7 +41,8 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     shared && { title: '每個月要交報告', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「報告」。', '按「＋ 放進數字、圖或清單」，挑要放哪些：費用加總、畫好的圖，或存好的清單。數字可以只算「這個月」，會一起列出上個月的。', '只要設定一次，之後每次打開都是最新的，「這個月」也會自己換到下個月。要交出去時按「列印或存成 PDF」。'] },
     shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「時間軸」，挑開始與結束的日期。', '「每一列」選負責人，同一個人的事就排在一起，時間重疊的會用紅色標出來。', editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', editable && !cards && '按「標出先後、里程碑、大項」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。'].filter(Boolean) },
     shared && { title: '在日曆上看哪天有什麼事', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「日曆」，挑日期的欄位。有開始和結束的，會畫成跨好幾天的長條。', editable && !cards && '點一件事可以修改，拖到別天就改日期。', table.can.insert && !cards && '滑鼠移到某一天會出現「＋」，按了就新增在那一天。', table.can.insert && cards && '點空白的日子，就新增在那一天。'].filter(Boolean) },
-    shared && { title: '用照片找東西', point: guide('views'), steps: ['先在表格裡用一個文字欄位放照片的網址。', '按「＋ 圖表、報告、日曆、更多」，選「圖庫」，每一筆就會變成一張有照片的卡片。'] },
+    editable && { title: '放照片', steps: [table.can.alter && '還沒有放照片的欄位時，按「＋ 新增欄位」，類型選「圖片」。', cards ? '點一下那張卡片，按「拍照或選圖片」，再按「儲存」。' : '點那一格的 ▾ 選檔案；也可以把圖片直接拖到格子上，或複製圖片後選格子按 Ctrl+V。', '點一下小圖就會放大。匯入有照片的 Excel 檔（.xlsx），照片會跟著放進同一筆。'].filter((s) => s !== false) },
+    shared && { title: '用照片找東西', point: guide('views'), steps: ['先新增一個「圖片」欄位，把照片放進去；放網址也可以。', '按「＋ 圖表、報告、日曆、更多」，選「圖庫」，每一筆就會變成一張有照片的卡片。'] },
     shared && !cards && { title: '讓過期或重要的一眼看到', point: guide('mark'), steps: ['按「上色」，挑一個欄位和條件，例如截止日「已經過了」。', '挑顏色，再選只標那一格或標一整列。內容改了，顏色會自己跟著變。'] },
     shared && !cards && { title: '數字顯示成金額或百分比', steps: ['按欄位的名稱，選「顯示成金額、百分比…」。單選欄位在同一個地方可以換標籤的顏色，日期可以加上星期或改成民國年。', '只有顯示的樣子改變，資料本身不變，仍然可以加總。'] },
     { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', `按「下載 Excel 檔」${tucked}，下載的就是畫面上看到的內容。`] },
@@ -72,6 +73,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「更多 ⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', `到期時${list}的「提醒」會請他再看一遍，沒問題就按「內容都對」。`, '來查的人在表格名稱旁看得到哪一天確認過。'] },
     !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [cards ? '點一下那張卡片打開它。' : '在最左邊勾選做完的那幾筆。', `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`] },
     shared && { title: '快到期時提醒我', point: guide('remind'), steps: [`按「提醒」${tucked}，挑選日期欄位和幾天前要提醒。`, `之後打開 tabloom，${cards ? list : '左上角'}就會寫著有幾筆快到期。`, database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
+    shared && database.owner && { title: '固定把報告送給同事', point: guide('views'), steps: ['打開一份報告，按上面的「定時送到 Teams 或 email」。還沒有報告的話，按「＋ 圖表、報告、日曆、更多」，選「報告」。', '選每週或每月、哪一天、幾點，再選 Teams 頻道或要寄給誰。下面看得到會送出什麼，只有摘要和連結。', '「要處理的」裡的每週整理也能這樣送：按「定時送出」。'] },
   ]
   const manage: (Guide | false)[] = [
     (canCreate || (editable && table.can.insert && table.can.update)) && {

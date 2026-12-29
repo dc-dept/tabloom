@@ -1,3 +1,4 @@
+import { fakeMail } from './smtp.ts'
 import type { AddressInfo } from 'node:net'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { chromium, devices } from 'playwright-core'
@@ -47,7 +48,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
   }
   if (!big) await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
   const url = `http://${HOST}:${port || 3000}`
-  const tabloom = await createApp({ pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
+  const mail = await fakeMail()
+  const tabloom = await createApp({ mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
   if (!big) await auth.acceptInvite(await auth.invite('me@example.com', true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
@@ -86,8 +88,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
 
   // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
   const contexts: BrowserContext[] = []
-  const open = async (browser: Browser, { as, phone, first }: { /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
-    const session = as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as) : token
+  const open = async (browser: Browser, { as, phone, first, like }: { /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
+    const session = like ? (await like.context().cookies()).find((c) => c.name === 'tabloom_session')!.value : as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
       ...(phone ? { ...devices['iPhone 13'], defaultBrowserType: undefined } : { viewport: { width: 1200, height: 760 } }),
@@ -114,6 +116,6 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
   return { pool, origin, url: URL_, call, open, close: async () => {
     // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
     for (const c of contexts) await c.close().catch(() => {})
-    await dropMembers(); await app.close(); await pool.end()
+    await dropMembers(); await app.close(); await pool.end(); await mail.close()
   } }
 }

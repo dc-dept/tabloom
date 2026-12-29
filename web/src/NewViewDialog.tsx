@@ -161,7 +161,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
             </select>
           </label>
         )}
-        {kind === 'gallery' && by && by !== NEW && !PICTURES.test(by) && <p className="hint">這一欄要放圖片的網址，例如 https://…/a.jpg。不是網址的會顯示名稱的第一個字。</p>}
+        {kind === 'gallery' && by && by !== NEW && !PICTURES.test(by) && table.fields.find((f) => f.name === by)?.kind !== 'image' && <p className="hint">這一欄要放圖片的網址，例如 https://…/a.jpg。不是網址的會顯示名稱的第一個字。</p>}
         {faces.length > 0 && !kept && (
           <fieldset className="faces">
             <legend>卡片上放什麼</legend>

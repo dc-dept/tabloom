@@ -1,7 +1,7 @@
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
 import type {
-  OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
+  Channel, DeliveryInfo, DeliveryPlan, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
   Numbering, PastQuery, PastTable, Report, Table,
 } from '../../shared/types.ts'
 
@@ -44,7 +44,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (signal?.aborted) throw e
     throw new Unreachable()
   }
-  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/gzip)/)) return await res.blob() as T
+  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/gzip|image\/)/)) return await res.blob() as T
   const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
@@ -110,6 +110,7 @@ export const account = {
 
   databases: () => request<Database[]>('GET', '/databases'),
   openForm: (db: string, view: string) => request<OpenForm>('GET', path('databases', db, 'forms', view)),
+  handOver: (db: string, user: string) => request<{ kept: boolean; leftover: string[] }>('PUT', path('databases', db, 'owner'), { user }),
   sendForm: (db: string, view: string, values: Record<string, CellValue>) => request('POST', path('databases', db, 'forms', view), { values }),
   setAnyone: (db: string, view: string, anyone: boolean) => request<{ problem?: string; drop?: string[] }>('PUT', path('databases', db, 'views', view, 'anyone'), { anyone }),
   addDatabase: (d: NewDatabase) => request<Database>('POST', '/databases', d),
@@ -166,6 +167,9 @@ export const databaseApi = (db: string) => {
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),
 
+    /** 圖檔用 base64 傳；回傳要存進格子的代號。 */
+    saveImage: (data: string, thumb?: string) => request<{ value: string }>('POST', at('images'), { data, thumb }),
+    image: (hash: string, small: boolean) => request<Blob>('GET', at('images', hash) + (small ? '?small=1' : '')),
     saveNotes: (table: string, notes: { table?: string; fields: Record<string, string> }) => request('PUT', at('tables', table, 'notes'), notes),
     addField: (table: string, field: NewField) =>
       request<{ name: string }>('POST', at('tables', table, 'fields'), field),
@@ -256,7 +260,9 @@ export const databaseApi = (db: string) => {
     settleReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'))),
     pins: () => request<Pin[]>('GET', at('pins')),
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
-    shelf: (recent: Pin[]) => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', at('shelf'), { recent }),
+    shelf: (only?: 'pins') => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('GET', at('shelf') + (only ? `?only=${only}` : '')),
+    sawRow: (pin: Pin) => request<object>('POST', at('recent'), pin),
+    sawView: (table: string, view: string | null) => request<object>('PUT', at('tables', table, 'last'), { view }),
     /** 我的 AI 對可疑的資料提的建議，每張表一組。 */
     suggestions: () => request<Record<string, Suggestion[]>>('GET', at('suggestions')),
     settle: (table: string, keys: string[], undo = false) => request<object>('POST', at('tables', table, 'settle'), { keys, undo }),
@@ -272,6 +278,12 @@ export const databaseApi = (db: string) => {
     stopAsk: (table: string) => request<object>('DELETE', at('tables', table, 'ask')),
     answerAsk: (table: string, answer: { row: string; ok: boolean; note: string; changes?: Proposal[] }) => changed(request<object>('POST', at('tables', table, 'ask', 'answers'), answer)),
     settleAsk: (table: string, row: string) => request<object>('POST', at('tables', table, 'ask', 'settle'), { row }),
+    delivery: (what: string) => request<DeliveryInfo>('GET', at('deliveries', what)),
+    previewDelivery: (what: string, plan: Pick<DeliveryPlan, 'span' | 'detail' | 'channel'>) => request<{ preview: TeamsPreview | null }>('POST', at('deliveries', what, 'preview'), { ...plan, timeZone: clock().timeZone }),
+    saveDelivery: (what: string, plan: DeliveryPlan) => request<object>('PUT', at('deliveries', what), { ...plan, timeZone: clock().timeZone }),
+    removeDelivery: (what: string) => request<object>('DELETE', at('deliveries', what)),
+    addChannel: (name: string, url: string) => request<Channel>('POST', at('channels'), { name, url }),
+    removeChannel: (id: string) => request<object>('DELETE', at('channels', id)),
     teams: (view: string) => request<{ notice: TeamsNotice | null; preview: TeamsPreview }>('GET', at('views', view, 'teams')),
     saveTeams: (view: string, notice: { url?: string; hour: number }) => request<object>('PUT', at('views', view, 'teams'), { ...notice, timeZone: clock().timeZone }),
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),

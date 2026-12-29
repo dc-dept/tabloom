@@ -4,6 +4,8 @@ import type { AcrossConfig } from './across.ts'
 
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
+  /** 一張圖：上傳的代號或網址，見 pictures.ts。 */
+  | 'image'
   /** 連到好幾筆：編號用換行隔開，和複選一樣。 */
   | 'links'
   /** 認不得的 PostgreSQL 型別（json、陣列…）：以文字顯示，不能編輯。 */
@@ -97,11 +99,11 @@ export const canSingleOut = (f: Field) => !isBorrowed(f) && ['select', 'text', '
 /** 統計時可以只算哪一段。 */
 export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
-export const rollupOps = (f: Field): RollupOp[] => ((isBorrowed(f) && f.live !== 'near') || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
+export const rollupOps = (f: Field): RollupOp[] => (f.cell || f.days || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
 export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live || f.days)
-/** 可以從連結對象帶出來的欄位；再往外一層的不行。 */
-export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other' && f.kind !== 'masked'
+/** 可以從連結對象帶出來的欄位。對方也是帶出來或統計來的也可以，所以能一層一層往外接。 */
+export const canLookUp = (f: Field) => !f.primaryKey && !f.cell && !f.days && f.kind !== 'other' && f.kind !== 'masked'
 
 /** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
@@ -136,7 +138,7 @@ export const isShared = (f: Formula) => !!f.running || f.share !== undefined
 export const isDaily = (f: Formula) => f.steps.some((s) => s.untilToday !== undefined)
 export function formulaKind(fields: Field[], { first, steps, percent, bands, running, share, text }: Formula): FieldKind | null {
   const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
-  if (text) return !steps.length && !bands && !running && share === undefined && text.parts.some((p) => p.field === first) && (text.over === undefined || kindOf(text.over) === 'number') && text.parts.every((p) => p.field === undefined || ![null, 'other', 'masked'].includes(kindOf(p.field))) ? (text.parts.some((p) => p.text?.includes('\n')) ? 'longtext' : 'text') : null
+  if (text) return !steps.length && !bands && !running && share === undefined && text.parts.some((p) => p.field === first) && (text.over === undefined || kindOf(text.over) === 'number') && text.parts.every((p) => p.field === undefined || ![null, 'image', 'other', 'masked'].includes(kindOf(p.field))) ? (text.parts.some((p) => p.text?.includes('\n')) ? 'longtext' : 'text') : null
   let kind = kindOf(first)
   if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && !NUMBER.test(p)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
   for (const { op, field, number, untilToday, unit } of steps) {
@@ -212,7 +214,7 @@ export const totalsFor = (kind: FieldKind): Total[] => [
 ]
 
 /** 可以用來分組的欄位；多行文字和精確的時間幾乎每筆都不同。 */
-export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'links', 'other', 'masked'].includes(kind)
+export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'links', 'image', 'other', 'masked'].includes(kind)
 
 /** 表格的排版。調整後直接存起來，不必按儲存。 */
 export interface Arrangement {
@@ -325,10 +327,30 @@ export interface OpenForm { name: string; intro: string; questions: { name: stri
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form' | 'across'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
 /** 現在送出的話，頻道裡會看到的內容。 */
 export interface TeamsPreview { title: string; lines: string[] }
+/** 一個加過的 Teams 頻道；網址不會傳回畫面。 */
+export interface Channel { id: string; name: string }
+/** 每週或每月幾點，把一份報告（或每週整理）送到哪裡。 */
+export interface DeliveryPlan {
+  every: 'week' | 'month'
+  /** 每週是星期幾（1 到 7，7 是星期日），每月是幾號（1 到 28）。 */
+  day: number
+  hour: number
+  /** 每一塊改算哪段時間；null 是照報告原本的。 */
+  span: '上個星期' | '上個月' | null
+  /** 也列出是哪幾筆的名稱。 */
+  detail: boolean
+  channel: string | null
+  /** 寄給哪些同事，是帳號的編號。 */
+  people: string[]
+}
+/** sent 是上次送出幾份；error 是哪裡沒有送成功，一行一個。 */
+export interface Delivery extends DeliveryPlan { at: string | null; sent: number | null; error: string | null }
+/** mail 是有沒有設定郵件伺服器。 */
+export interface DeliveryInfo { saved: Delivery | null; channels: Channel[]; people: { id: string; email: string }[]; mail: boolean }
 export interface TeamsNotice { hour: number; at: string; count: number | null; error: string | null }
 
 /** 由資料庫擋下的規則：內容不能重複，或同一個對象的時段不能重疊。 */
@@ -444,7 +466,9 @@ export const seesAll = (table: Table) => !table.limit && !table.partial
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
-export interface DatabaseContents { tables: Table[]; canCreateTables: boolean }
+export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews> }
+/** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
+export interface LastViews { view: string | null; seen: string[] }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
@@ -904,6 +928,8 @@ export interface ConnectPreview {
   /** 用對方的哪一欄對應。 */
   label: string
   found: number
+  /** 對到的名稱，舉幾個。 */
+  names: string[]
   /** 對方沒有的；values 是不同的名稱有幾個。 */
   missing: { rows: number; values: number; samples: { value: string; rows: number; /** 寫法很像的那一筆。 */ like?: { id: string; name: string } }[] }
   /** 對方有好幾筆同名，不知道是哪一筆。 */
@@ -1006,6 +1032,7 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   link: ['contains', 'notContains', 'is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   links: ['contains', 'notContains', 'empty', 'notEmpty'],
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
+  image: ['empty', 'notEmpty'],
   masked: [],
 }
 
@@ -1021,7 +1048,7 @@ export const isComplete = (f: Filter) => !opNeedsValue(f.op) || !!f.value || f.t
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)
 
 /** 可以互相轉換的欄位類型。改成連結要對應到另一張表，見 canConnect。 */
-export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person']
+export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'image']
 
 type PeriodUnit = 'day' | 'week' | 'month' | 'quarter' | 'year'
 const PERIOD_OF: Record<string, [PeriodUnit, number]> = {

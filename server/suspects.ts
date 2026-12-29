@@ -206,7 +206,7 @@ export class Suspects {
     const rules: Rule[] = []
     const c = col(f)
     const text = !['number', 'date', 'datetime', 'link'].includes(f.kind)
-    if (f.kind !== 'checkbox' && f.kind !== 'multi' && f.kind !== 'longtext' && all.length >= 50 && values.length / all.length > 0.985) {
+    if (f.kind !== 'checkbox' && f.kind !== 'multi' && f.kind !== 'longtext' && f.kind !== 'image' && all.length >= 50 && values.length / all.length > 0.985) {
       rules.push({ kind: 'blank', field: f, when: () => (text ? `coalesce(${c}::text, '') = ''` : `${c} is null`) })
     }
     if (values.length < 30) return rules

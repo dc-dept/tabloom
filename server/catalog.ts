@@ -168,7 +168,7 @@ export function labelFieldOf(fields: Pick<Field, 'name' | 'kind'>[]): string | n
 function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): FieldKind {
   if (linkable) return 'link'
   if (c.enum_options) return 'select'
-  if (['text', 'varchar', 'bpchar'].includes(c.base_type)) return saved === 'longtext' || saved === 'select' || saved === 'person' ? saved : 'text'
+  if (['text', 'varchar', 'bpchar'].includes(c.base_type)) return saved === 'longtext' || saved === 'select' || saved === 'person' || saved === 'image' ? saved : 'text'
   if (c.base_type === '_text' && saved === 'multi') return 'multi'
   if (['int2', 'int4', 'int8', 'numeric', 'float4', 'float8'].includes(c.base_type)) return 'number'
   if (c.base_type === 'bool') return 'checkbox'
@@ -342,8 +342,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   put(borrowed('lookup'))
   // 算式還能用到別的算式，所以加到沒有新的為止。
   while (put(live('near')));
-  put(borrowed('rollup'))
-  while (put(live('far')));
+  // 統計的結果還能再往上統計、再帶到別張表，所以加到沒有新的為止。繞圈的永遠湊不齊，不會出現。
+  while (put(borrowed('rollup')) + put(live('far')) + put(borrowed('lookup')));
   for (const table of tables.values()) {
     const order = [...saved.get(table.name)?.keys() ?? []], late = table.fields.filter((f) => f.lookup || f.rollup || f.live)
     if (late.length > 1) table.fields = [...table.fields.filter((f) => !late.includes(f)), ...late.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))]

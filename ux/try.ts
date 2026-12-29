@@ -1,6 +1,6 @@
 // 盲測：試用者只看得到截圖，用這個指令操作瀏覽器。
 //   node ux/try.ts serve <成績檔.jsonl>     在背景執行
-//   node ux/try.ts start <任務>             開始，印出目標
+//   node ux/try.ts start <任務> [手機]      開始，印出目標；加上「手機」就用手機大小的畫面做
 //   node ux/try.ts click <x> <y>            另有 doubleclick、rightclick、drag、type、key、scroll、choose、file、look
 //   node ux/try.ts ai <要說的話>            跟任務裡的 AI 助理說話；話裡寫「（貼上）」就會換成剪貼簿的內容
 //   node ux/try.ts open <網址>             點 AI 助理給的連結
@@ -17,11 +17,12 @@ import { BIG } from './big.ts'
 import { EDITING } from './editing.ts'
 import { HARDER } from './harder.ts'
 import { MESSY } from './messy.ts'
+import { ROLES } from './roles.ts'
 import { SCENARIOS } from './scenarios.ts'
 import { TASKS as SHORT, type Task } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
-const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG]
+const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES]
 
 const PORT = Number(process.env.UX_TRY_PORT ?? 4555)
 const [command = '', ...args] = process.argv.slice(2)
@@ -37,8 +38,29 @@ const shots = join(tmpdir(), 'tabloom-ux', String(PORT))
 rmSync(shots, { recursive: true, force: true }); mkdirSync(shots, { recursive: true })
 const browser: Browser = await launch()
 process.on('SIGTERM', () => process.exit())
-let now: { task: Task; world: Awaited<ReturnType<typeof newWorld>>; person: Person; page: Page; log: string[]; chooser: FileChooser | null; started: number } | null = null
+let now: { task: Task; world: Awaited<ReturnType<typeof newWorld>>; person: Person; page: Page; log: string[]; chooser: FileChooser | null; started: number; /** 每一步按下去到畫面不再變動，花了幾毫秒。 */ waits: number[]; typed: number } | null = null
 let shot = 0
+
+// 數畫面變動了幾次。畫面裡的時鐘停在固定的日子，所以時間在這裡量。
+const watch = () => {
+  const w = window as { changed?: number }
+  w.changed = 0
+  const start = () => new MutationObserver(() => { w.changed!++ }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+  if (document.documentElement) start(); else document.addEventListener('readystatechange', start, { once: true })
+}
+/** 等到畫面停下來，回傳從 since 到最後一次變動花了幾毫秒；誤差約 50 毫秒。 */
+async function settle(page: Page, since: number) {
+  let last = since, seen = -1
+  for (const end = since + 10_000; Date.now() < end;) {
+    const changed = await page.evaluate(() => (window as { changed?: number }).changed ?? 0).catch(() => -2)
+    if (changed !== seen) { if (seen !== -1 || changed) last = Date.now(); seen = changed }
+    if (Date.now() - last > 400 && !busy.size) break
+    await page.waitForTimeout(40)
+  }
+  return last - since
+}
+/** 還沒回來的查詢；一直開著等通知的那種不算。 */
+const busy = new Set<object>()
 
 const look = async () => {
   await now!.page.waitForTimeout(350)
@@ -47,8 +69,8 @@ const look = async () => {
   return `畫面：${path}`
 }
 
-async function start(id: string) {
-  const task = TASKS.find((t) => t.id === id)
+async function start(id: string, device?: string) {
+  const found = TASKS.find((t) => t.id === id), task = found && device === '手機' ? { ...found, phone: true } : found
   if (!task) return `沒有這個任務。可以選：${TASKS.map((t) => t.id).join('、')}`
   const old = now
   now = null
@@ -57,7 +79,11 @@ async function start(id: string) {
   const world = await newWorld({ big: task.big, ...(task.company && { oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } }) })
   await task.before?.(world.call, world.pool)
   const page = await world.open(browser, task)
-  now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now() }
+  now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now(), waits: [], typed: 0 }
+  busy.clear()
+  page.on('request', (r) => { if (['fetch', 'xhr'].includes(r.resourceType())) busy.add(r) })
+  page.on('requestfinished', (r) => { busy.delete(r) }).on('requestfailed', (r) => { busy.delete(r) })
+  await page.addInitScript(watch); await page.evaluate(watch)
   if (task.phone) {
     // 真的手機會跳出系統的日期選單，這裡的瀏覽器畫不出來，改成念給試用者聽。
     const stub = () => { HTMLInputElement.prototype.showPicker = function () { (window as { picker?: HTMLInputElement }).picker = this } }
@@ -73,7 +99,8 @@ async function act(name: string, a: string[]): Promise<string> {
   const { page, person, task } = now
   const [x, y] = a.map(Number) as [number, number]
   const seen = person.downloads.length
-  let note = ''
+  await page.evaluate(() => { (window as { changed?: number }).changed = 0 }).catch(() => {})
+  let note = '', since = Date.now()
   switch (name) {
     case 'look': return look()
     case 'click': {
@@ -108,7 +135,7 @@ async function act(name: string, a: string[]): Promise<string> {
       await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move((x + tx) / 2, (y + ty) / 2, { steps: 5 }); await page.mouse.move(tx, ty, { steps: 5 }); await page.mouse.up()
       break
     }
-    case 'type': await typeText(page, a.join(' ')); break
+    case 'type': await typeText(page, a.join(' ')); now.typed += a.join(' ').length; since = Date.now(); break
     case 'key': await page.keyboard.press(a[0]!); break
     case 'scroll': await page.mouse.move(x, y); await page.mouse.wheel(Number(a[3] ?? 0), Number(a[2])); break
     case 'rightclick': await page.mouse.click(x, y, { button: 'right' }); break
@@ -140,12 +167,14 @@ async function act(name: string, a: string[]): Promise<string> {
     case 'done': case 'giveup': {
       person.answer = a.join(' ')
       const problem = await task.check(now.world.pool, person)
-      const result = { task: task.id, 完成: !problem, 自認完成: name === 'done', 原因: problem, 步數: person.steps, 秒: Math.round((Date.now() - now.started) / 1000), 感想: a.join(' '), 操作: now.log }
+      const result = { task: task.id, 手機: !!task.phone, 完成: !problem, 自認完成: name === 'done', 原因: problem, 步數: person.steps, 秒: Math.round((Date.now() - now.started) / 1000), 反應: now.waits, 字數: now.typed, 感想: a.join(' '), 操作: now.log }
       appendFileSync(args[0]!, JSON.stringify(result) + '\n')
       return '已記錄。'
     }
     default: return `沒有「${name}」這個操作。`
   }
+  // 拖曳本來就要花時間按住，選檔案的視窗也不算畫面的反應。
+  if (!['scroll', 'drag', 'ai', 'file', 'open'].includes(name)) now.waits.push(await settle(page, since))
   if (name !== 'scroll') person.steps++
   now.log.push([name, ...a].join(' '))
   // 報告要先把清單讀完才會印。
@@ -179,7 +208,7 @@ createServer((req, res) => {
     queue = queue.then(async () => {
       const [name, ...a] = JSON.parse(body) as string[]
       try {
-        res.end(await (name === 'start' ? start(a[0]!) : act(name!, a)))
+        res.end(await (name === 'start' ? start(a[0]!, a[1]) : act(name!, a)))
       } catch (e) {
         res.statusCode = 500
         res.end(`操作失敗：${(e as Error).message.split('\n')[0]}`)

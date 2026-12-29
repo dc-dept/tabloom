@@ -1,5 +1,6 @@
 import pg from 'pg'
 import { normalizeCell } from '../shared/csv.ts'
+import { PICTURE_VALUE } from '../shared/pictures.ts'
 import type { ConvertPreview, EditableKind } from '../shared/types.ts'
 import { dayComesFirst, readDate, readNumber, yearLast } from '../shared/values.ts'
 import { addYears, isShort, isPast } from '../shared/years.ts'
@@ -8,6 +9,7 @@ import type { Db } from './db.ts'
 /** 資料庫自己就看得懂、不會看錯的寫法；其他的用匯入的規則讀。 */
 const PLAIN: Partial<Record<EditableKind, string>> = {
   number: String.raw`^-?(0|[1-9]\d*)(\.\d+)?$`,
+  image: PICTURE_VALUE,
   checkbox: '^(true|false)$',
   date: String.raw`^\d{4}-\d\d-\d\d( \d\d:\d\d(:\d\d(\.\d+)?)?([+-]\d\d(:?\d\d)*)?)?$`,
   datetime: String.raw`^\d{4}-\d\d-\d\d( \d\d:\d\d(:\d\d(\.\d+)?)?([+-]\d\d(:?\d\d)*)?)?$`,

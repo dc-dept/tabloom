@@ -4,6 +4,7 @@ import { lowOf } from './names.ts'
 import { display, groupText, linkOf, rowTitle, totalLabel, totalText } from './format.ts'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
+import { pictureOf } from './pictures.tsx'
 import { Found } from './ui.tsx'
 
 /** 一張卡片最多先列出幾項；搜尋找到的與電話一定列出來。 */
@@ -39,11 +40,11 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
 
   const card = (row: Row, i: number) => {
     const painted = paintRow(row)
-    const filled = fields.filter((f) => f !== title && row.values[f.name] !== false && display(f, row))
+    const filled = fields.filter((f) => f !== title && (f.kind === 'checkbox' || display(f, row)))
     // 在手機上多半是要打電話，所以能撥的一定列出來。
     const shown = filled.filter((f, n) => n < SHOWN || found(display(f, row)) || linkOf(f, row.values[f.name])?.startsWith('tel:'))
     // 內容都很短時排成一行，一個畫面多看幾筆。
-    const brief = shown.length <= 4 && shown.every((f) => f.name.length + display(f, row).length <= 14)
+    const brief = shown.length <= 4 && shown.every((f) => !pictureOf(f, row.values[f.name]) && f.name.length + display(f, row).length <= 14)
     // 照安全存量看得出不夠的，不用自己比。
     const short = low && Number(row.values[low.level[0]!.name] ?? 0) < Number(row.values[low.floor[0]!.name] ?? 0)
     const name = title ? display(title, row) : ''
@@ -62,14 +63,14 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
             return (
               <div className="pair" key={f.name}>
                 <dt>{f.name}</dt>
-                <dd data-kind={f.kind} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href
+                <dd data-kind={f.kind} data-picture={!!pictureOf(f, row.values[f.name]) || undefined} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href && !pictureOf(f, row.values[f.name])
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
-                  : f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
+                  : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
               </div>
             )
           })}</dl>
         )}
-        {filled.length > shown.length && <p className="hint">還有 {filled.length - shown.length} 項，點一下看全部</p>}
+        {filled.length > shown.length && <p className="hint">還有{filled.filter((f) => !shown.includes(f)).slice(0, 4).map((f) => f.name).join('、')}{filled.length - shown.length > 4 && `等 ${filled.length - shown.length} 項`}，點一下看全部</p>}
       </li>
     )
   }
