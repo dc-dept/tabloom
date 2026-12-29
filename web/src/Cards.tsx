@@ -96,6 +96,11 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, c
     )
   }
 
+  // 分了組又有加總時，先把每一組的合計列在一起，不必一張一張捲著比；組太多、這一頁放不下時不列。
+  const summed = fields.find((f) => arrangement.totals?.[f.name] === 'sum'), tops = page.groups.filter((g) => g.path.length === 1)
+  const compared = summed && groupBy[0] && tops.length > 1 && tops.length <= 12 && tops.reduce((n, g) => n + g.count, 0) === total
+    ? tops.map((g) => ({ g, sum: Number(g.totals[summed.name] ?? 0) })).toSorted((a, b) => b.sum - a.sum) : null
+  const top = compared && Math.max(...compared.map((c) => Math.abs(c.sum)))
   let r = 0
   const groups = page.groups.map((g) => {
     const from = r
@@ -107,6 +112,13 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, c
       {onCheck && page.rows.length > 1 && (onCheckAll || total === page.rows.length) && (
         <label className="check-all"><input type="checkbox" checked={checked.size >= total} onChange={(e) => { if (!e.target.checked) onCheck(new Set()); else if (onCheckAll) onCheckAll(); else onCheck(new Set(page.rows.flatMap((r) => r.id ?? []))) }} />
           全選這 {total.toLocaleString()} 筆，一起修改</label>
+      )}
+      {compared && (
+        <ol className="group-sums" aria-label={`每個${groupBy[0]!.name}的${summed!.name}合計`}>
+          <li className="hint">每個「{groupBy[0]!.name}」的{summed!.name}合計，大的在前</li>
+          {compared.map(({ g, sum }) => <li key={JSON.stringify(g.path)}><button title="捲到這一組" onClick={(e) => e.currentTarget.closest('.cards')!.querySelectorAll('.card-group:not(.inner)')[tops.indexOf(g)]?.scrollIntoView({ block: 'start' })}>
+            <span className="ellipsis">{groupText(groupBy[0]!, g.path[0]!, g.label)}</span><span className="bar" aria-hidden><span style={{ width: `${top ? Math.max(0, sum) / top * 100 : 0}%` }} /></span><b>{totalText(summed!, 'sum', g.totals[summed!.name])}</b></button></li>)}
+        </ol>
       )}
       {groups}
       {r < page.rows.length && <ul>{page.rows.slice(r).map(card)}</ul>}

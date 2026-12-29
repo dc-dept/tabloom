@@ -109,7 +109,7 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
         )}
       </div>
       {layout?.cards && hide}
-      {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起其他' : '其他工具'}</button>}
+      {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : layout?.summary ? '其他工具' : layout ? '排序、其他工具' : '排序、分組、隱藏…'}</button>}
       {!layout?.summary && <div className="anchor">
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (

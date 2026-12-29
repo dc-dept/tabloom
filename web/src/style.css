@@ -827,6 +827,9 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .card-group { padding: 12px 2px 8px; }
 .card-group.inner { padding-left: 18px; }
 .card-group .group-label { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 0; border: 0; background: none; text-align: left; font-weight: 600; }
+.cards .group-sums { display: grid; gap: 2px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); list-style: none; font-size: 14px; } .group-sums .hint { margin-bottom: 4px; }
+.group-sums button { display: grid; grid-template-columns: minmax(0, 6em) minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0; border: 0; background: none; text-align: left; } .group-sums b { font-variant-numeric: tabular-nums; }
+.group-sums .bar { height: 8px; border-radius: 4px; background: var(--panel); } .group-sums .bar > span { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
 .card-totals { margin: 4px 0 0; color: var(--muted); }
 .cards > .link { margin-top: 12px; }
 
