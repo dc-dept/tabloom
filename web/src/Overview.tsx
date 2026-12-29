@@ -107,7 +107,9 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
     const timer = setTimeout(() => setFresh(null), 2500)
     return () => clearTimeout(timer)
   }, [fresh])
-  const seen = useRef<Record<number, string[]>>({})
+  /** 每份清單實際列出來的欄位；內容讀到之後才知道。 */
+  const [seen, setSeen] = useState<Record<number, string[]>>({})
+  const saw = (i: number, names: string[]) => setSeen((now) => (now[i]?.join('\n') === names.join('\n') ? now : { ...now, [i]: names }))
   const [choosing, setChoosing] = useState<number | null>(null)
   const chosen = tiles.find((x) => x.i === choosing)
   // 只換自己現在看的，不改大家看到的報告；印出來也照這個。
@@ -146,7 +148,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
         { text: isNumber({ tile, i, t, view }) ? '改標題、時間、單位或預算' : dates(t).length ? '改標題或時間' : '改標題', run: () => setLabelling(i) },
         { text: '從這一頁拿掉', hint: '原本的資料與圖都還在', run: () => save(saved.toSpliced(i, 1)) },
       ]} />}
-      {view?.kind === 'chart' ? <ChartTile version={version} onEdit={onEdit} editing={editing} numbers={tile.numbers} during={tile.during} span={span} day={dayOf(t)} title={tile.title} table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile version={version} onEdit={editFor(t)} during={tile.during} span={span} day={dayOf(t)} title={tile.title} table={t} view={view} picked={tile.fields} seen={(names) => { seen.current[i] = names }} limit={printing ? paper?.rows ?? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile version={version} onRows={editFor(t) && ((config, within, title) => setRows({ table: t, config, within, name: title, first: [tile.total?.field, tile.during?.field] }))} span={span} usualDay={dayOf(t)} tile={tile} table={t} view={view} total={tile.total} during={tile.during} whole={!view && saved.some((x) => x.table === tile.table && x.during)} onVisit={onVisit} />}
+      {view?.kind === 'chart' ? <ChartTile version={version} onEdit={onEdit} editing={editing} numbers={tile.numbers} during={tile.during} span={span} day={dayOf(t)} title={tile.title} table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile version={version} onEdit={editFor(t)} during={tile.during} span={span} day={dayOf(t)} title={tile.title} table={t} view={view} picked={tile.fields} seen={(names) => saw(i, names)} limit={printing ? paper?.rows ?? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile version={version} onRows={editFor(t) && ((config, within, title) => setRows({ table: t, config, within, name: title, first: [tile.total?.field, tile.during?.field] }))} span={span} usualDay={dayOf(t)} tile={tile} table={t} view={view} total={tile.total} during={tile.during} whole={!view && saved.some((x) => x.table === tile.table && x.during)} onVisit={onVisit} />}
     </section>
   )
 
@@ -179,7 +181,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
     </div>
     {editing && rows && <EditRows key={rows.name} table={rows.table} query={{ config: rows.config, search: '', version, within: rows.within }} name={rows.name} first={rows.first} onEdit={onEdit!} onClose={() => setRows(null)} />}
     {paper?.look && <ReportPrint page={() => page.current} lists={tiles.some(({ tile }) => tile.list)} rows={paper.rows} onRows={(rows) => setPaper({ ...paper, rows })} onClose={() => setPaper(null)} onPrint={(zoom) => { setPaper({ ...paper, zoom, look: false }); print() }} />}
-    {chosen && <FieldsDialog table={chosen.t} view={chosen.view} picked={chosen.tile.fields ?? seen.current[chosen.i]} onClose={() => setChoosing(null)} onSave={(fields) => save(saved.with(chosen.i, { ...chosen.tile, fields }))} />}
+    {chosen && (chosen.tile.fields ?? seen[chosen.i]) && <FieldsDialog table={chosen.t} view={chosen.view} picked={chosen.tile.fields ?? seen[chosen.i]} onClose={() => setChoosing(null)} onSave={(fields) => save(saved.with(chosen.i, { ...chosen.tile, fields }))} />}
     {labelled && <LabelDialog days={dates(labelled.t)} tile={labelled.tile} number={isNumber(labelled)} usual={usualTitle(labelled.t, labelled.view, labelled.tile.total)} onClose={() => setLabelling(null)} onSave={(tile) => save(saved.with(labelled.i, tile))} />}
     {editable && adding && (
       <aside className="tile-picker" aria-label="放進數字、圖或清單">
@@ -313,7 +315,7 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
   const fields = listFields(table, view, picked)
   // 沒有特別挑的時候，列出來的每一筆都沒填的欄位只是空白，不列。
   const shown = page && !picked ? fields.filter((f) => f.name === table.labelField || page.rows.some((r) => ![null, undefined, ''].includes(r.values[f.name] as null))) : fields
-  useEffect(() => seen(shown.map((f) => f.name)))
+  useEffect(() => { if (page || error) seen(shown.map((f) => f.name)) })
   const open = () => onVisit(table.name, view?.id)
   const loading = !page || page.rows.length < Math.min(page.total, limit)
   return (

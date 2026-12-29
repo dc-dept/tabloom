@@ -16,7 +16,7 @@ import { RowReports, toFix, useReports } from './Reports.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink } from './ui.tsx'
-import { LinkedTables, ValueInput } from './ValueInput.tsx'
+import { AddOption, LinkedTables, ValueInput } from './ValueInput.tsx'
 
 interface Props {
   /** 欄位的順序，和表格上看到的一樣。 */
@@ -73,6 +73,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const [labels, setLabels] = useState<Record<string, string | null>>({ ...presetLabels, ...kept?.labels })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // 新增選項要等伺服器；還沒填進來就存，會少掉這一格。
+  const addOption = useContext(AddOption)
+  const [making, setMaking] = useState(0)
+  const makeOption = addOption && (async (field: Field, option: string) => {
+    setMaking((n) => n + 1)
+    try { await addOption(field, option) } finally { setMaking((n) => n - 1) }
+  })
   const [copied, setCopied] = useState(false)
   const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
@@ -179,7 +186,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   }
 
   return (
-    <aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
+    <AddOption value={makeOption}><aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
       <header>
         <h2 className="ellipsis">{row ? rowTitle(table, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
@@ -288,13 +295,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           <div className="actions">
             {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆{table.restorable && <small aria-hidden>可復原</small>}</button>}
             {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
-            {canEdit && !row && more && <button disabled={busy} onClick={() => { if (form.current!.reportValidity()) save('again') }}>新增後再填一筆</button>}
-            {onNext && <button disabled={busy} onClick={() => { if (!dirty) next(); else if (form.current!.reportValidity()) save('next') }}>{dirty ? '存好，看下一筆' : '下一筆'}</button>}
-            {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{asks ? '送出，請負責人同意' : row ? '儲存' : '新增'}</button>}
+            {canEdit && !row && more && <button disabled={busy || making > 0} onClick={() => { if (form.current!.reportValidity()) save('again') }}>新增後再填一筆</button>}
+            {onNext && <button disabled={busy || making > 0} onClick={() => { if (!dirty) next(); else if (form.current!.reportValidity()) save('next') }}>{dirty ? '存好，看下一筆' : '下一筆'}</button>}
+            {canEdit && <button className="primary" form="record" disabled={busy || making > 0 || (row !== null && !dirty)}>{asks ? '送出，請負責人同意' : row ? '儲存' : '新增'}</button>}
           </div>
         </footer>
       )}
-    </aside>
+    </aside></AddOption>
   )
 }
 
