@@ -111,6 +111,8 @@ export class Databases {
     return row
   }
 
+  async isOwner(id: string, userId: string) { return !!(await this.#get(id, userId)).owner }
+
   async requireOwner(id: string, userId: string) {
     await this.#owned(id, userId)
   }

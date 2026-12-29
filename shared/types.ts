@@ -67,6 +67,8 @@ export const COLORS = ['藍', '橘', '青', '黃', '粉紅', '綠', '紫', '紅'
 
 /** 符合條件的資料標上顏色。 */
 export interface Mark extends Filter {
+  /** 還要同時符合的條件，例如過期了「而且」還沒處理。 */
+  and?: Filter[]
   color: number
   /** 整列上色；否則只有這一格。 */
   row: boolean
@@ -195,6 +197,8 @@ export interface ViewConfig extends Arrangement {
   /** 版面依據的欄位，例如看板的狀態。表格檢視不使用。 */
   by?: string
   form?: FormConfig
+  /** 表單開放給每個登入的人填，不必先受邀。只有管理者能開關，存的是他當時同意給大家看的題目；後來加的不算。 */
+  anyone?: AgreedField[]
   /** 表格依這個欄位分組。 */
   group?: string
   /** 每一組裡面再依這個欄位分組。 */
@@ -217,7 +221,7 @@ export interface ViewConfig extends Arrangement {
 
 export type ChartShape = 'bar' | 'column' | 'line' | 'pie' | 'table'
 /** 日期依多長的時間合在一起。 */
-export type Every = 'day' | 'week' | 'month' | 'year'
+export type Every = 'day' | 'week' | 'month' | 'quarter' | 'year'
 /** 依 by 分組；沒有 total 就是算筆數。 */
 export interface ChartConfig {
   shape: ChartShape
@@ -273,6 +277,16 @@ export interface ChartPick { field: string; every?: Every; key: string | null }
 
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
 export interface FormConfig { intro: string; fields: string[]; required: string[] }
+
+/** 管理者同意給每個人看的一題；類型變了，或多出沒看過的選項，都要再同意一次。 */
+export interface AgreedField { name: string; kind: FieldKind; options?: string[] }
+export const isAgreed = (f: Pick<Field, 'name' | 'kind' | 'options'>, agreed: AgreedField[]) => {
+  const was = agreed.find((a) => a.name === f.name && a.kind === f.kind)
+  return !!was && (f.options ?? []).every((o) => was.options?.includes(o))
+}
+
+/** 開放給每個人填的表單；沒受邀的人只拿得到這些。 */
+export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[] }
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
 
@@ -530,7 +544,7 @@ export interface AskCalc {
   /** 答案換成這個單位，例如欄位是「重量（公斤）」、要看公克。 */
   unit?: string
   /** 每一種各多少。 */
-  by?: { field: string; link?: string; every?: Every | 'quarter' }
+  by?: { field: string; link?: string; every?: Every }
   /** 只要最多或最少的幾組。 */
   top?: { desc: boolean; n: number }
   /** 只要算出來符合的那幾組，例如「超過 100 萬的客戶」。 */
@@ -918,6 +932,8 @@ export const comparable = <T extends Pick<Field, 'name' | 'kind'>>(fields: T[], 
   const kind = fields.find((f) => f.name === field)?.kind
   return ['is', 'isNot', 'gt', 'gte', 'lt', 'lte'].includes(op) && ['number', 'date', 'datetime'].includes(kind!) ? fields.filter((f) => f.kind === kind && f.name !== field) : []
 }
+/** 一個顏色的全部條件，都符合才上色。 */
+export const markFilters = ({ field, op, value, than, and = [] }: Mark): Filter[] => [{ field, op, ...(value !== undefined && { value }), ...(than !== undefined && { than }) }, ...and]
 /** 條件填完了沒有。 */
 export const isComplete = (f: Filter) => !opNeedsValue(f.op) || !!f.value || f.than !== undefined
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)

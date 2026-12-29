@@ -19,8 +19,8 @@ const changeOp = (f: Filter, op: FilterOp): Filter =>
     : op === 'within' ? { ...f, op, value: '7' } : spans(op) ? { ...f, op, value: spans(f.op) ? f.value : '這個月' } : f.op === 'within' || spans(f.op) || f.op === 'oneOf' ? { field: f.field, op } : { ...f, op }
 
 /** 一組條件。who 有值時是替別人設定範圍：「是我自己」指的是他，也不能用每天會變的條件。 */
-export function Filters({ text, fields, value: { match, filters }, who, onChange }: {
-  text: string; fields: Field[]; value: Condition; who?: string; onChange: (value: Condition) => void
+export function Filters({ text, fields, value: { match, filters }, who, onDone, onChange }: {
+  onDone?: () => void; text: string; fields: Field[]; value: Condition; who?: string; onChange: (value: Condition) => void
 }) {
   const byName = (name: string) => fields.find((f) => f.name === name)!
   const [more, setMore] = useState(false)
@@ -47,7 +47,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
       {filters.map((f, i) => {
         return (
           <div className="condition" key={i}>
-            <ConditionInputs fields={fields} value={f} who={who} onChange={(next) => set(filters.with(i, next))} />
+            <ConditionInputs fields={fields} value={f} who={who} onDone={onDone} onChange={(next) => set(filters.with(i, next))} />
             <button type="button" className="icon" aria-label="移除條件" onClick={() => set(filters.toSpliced(i, 1))}>✕</button>
           </div>
         )
@@ -78,19 +78,22 @@ export const HandTo = createContext<((field: string, name: string, since?: strin
 export const CheckAgainst = createContext<((text: string) => void) | null>(null)
 
 /** 一個條件：哪個欄位、怎麼比、比什麼。 */
-export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: { fields: Field[]; value: Filter; who?: string; onChange: (value: Filter) => void }) {
+export function ConditionInputs({ fields, value: f, who, onDone, onChange: setFilter }: { fields: Field[]; value: Filter; who?: string; /** 勾好選項、按了「完成」以後。 */ onDone?: () => void; onChange: (value: Filter) => void }) {
   const byName = (name: string) => fields.find((x) => x.name === name)!
   const field = byName(f.field)
   // 每個人看得到哪些資料的條件只能比固定的內容。
   const others = who ? [] : comparable(fields, f)
-  const check = useContext(CheckAgainst), many = f.op === 'oneOf' && !who ? (f.value ?? '').split('、').filter((v) => v.trim()) : []
+  // 選項可以直接勾好幾個，一個是「是」，好幾個是「是其中一個」；選項名稱裡有頓號的分不開，照原本的。
+  const tick = field.kind === 'select' && ['is', 'oneOf'].includes(f.op) && !field.options!.some((o) => o.includes('、'))
+  const ticked = tick ? (f.op === 'oneOf' ? (f.value ?? '').split('、').map((v) => v.trim()).filter(Boolean) : f.value ? [f.value] : []) : []
+  const check = useContext(CheckAgainst), many = f.op === 'oneOf' && !who && !tick ? (f.value ?? '').split('、').filter((v) => v.trim()) : []
   return (
     <>
       <select aria-label="欄位" title={f.field} value={f.field} onChange={(e) => setFilter(newFilter(byName(e.target.value)))}>
         {fields.map((x) => <option key={x.name}>{x.name}</option>)}
       </select>
-      <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} value={f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
-        {[...OPS[field.kind], ...(OPS[field.kind].includes(f.op) ? [] : [f.op])].filter((op) => !who || !['within', 'past', 'during', 'notDuring'].includes(op)).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
+      <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} data-long={opLabel(tick ? 'is' : f.op, field.kind).length > 6 || undefined} value={tick ? 'is' : f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
+        {[...OPS[field.kind], ...(OPS[field.kind].includes(f.op) ? [] : [f.op])].filter((op) => (op !== 'oneOf' || !tick) && (!who || !['within', 'past', 'during', 'notDuring'].includes(op))).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
       {spans(f.op) ? (
         <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter({ ...f, value: e.target.value })}>
@@ -110,10 +113,11 @@ export function ConditionInputs({ fields, value: f, who, onChange: setFilter }: 
           e.preventDefault()
           setFilter({ field: f.field, op: 'oneOf', value: [...new Set([...(f.op === 'oneOf' ? f.value ?? '' : '').split('、').map((v) => v.trim()).filter(Boolean), ...lines])].join('、') })
         }}>
-          {/* 連結是用名稱篩選，所以輸入文字就好。 */}
-          <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
+          {tick ? <ValueInput autoFocus={!f.value} field={{ ...field, kind: 'multi', fixedOptions: true }} value={ticked.join('\n')} onDone={onDone}
+            onChange={(v) => { const next = v === null ? [] : String(v).split('\n').filter(Boolean); setFilter(next.length > 1 ? { field: f.field, op: 'oneOf', value: next.join('、') } : { field: f.field, op: 'is', ...(next[0] && { value: next[0] }) }) }} />
+            : /* 連結是用名稱篩選，所以輸入文字就好。 */ <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
             autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
-            value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />
+            value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />}
           {check && many.length >= 5 && <button type="button" className="link" onClick={() => check(many.join('\n'))}>看這 {many.length} 個裡面誰沒找到</button>}
           {!f.value && others.length > 0 && <button type="button" className="link" onClick={() => setFilter({ field: f.field, op: f.op, than: { field: others[0]!.name } })}>和另一欄比</button>}
         </div>

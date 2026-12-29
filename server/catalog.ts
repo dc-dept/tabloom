@@ -1,5 +1,5 @@
 import { CODE_NAME } from '../shared/csv.ts'
-import { canLookUp, canSingleOut, formulaKind, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
+import { canLookUp, formulaKind, markFilters, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View, canSingleOut } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { seenOnly, type Meta, type SavedKind } from './meta.ts'
@@ -336,7 +336,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     else {
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       // 已經不適用的條件就略過。
-      table.marks = (view.config.marks ?? []).filter((m) => { const f = table.fields.find((x) => x.name === m.field); return f && OPS[f.kind].includes(m.op) })
+      table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
     }
   }
   return [...tables.values()].sort((a, b) => byNumber(a.name, b.name))

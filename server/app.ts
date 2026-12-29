@@ -22,6 +22,7 @@ import { Databases, type Credentials, type Target } from './databases.ts'
 import { begin, restructure, transaction } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
+import { agree, checkAnswers, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { Suspects } from './suspects.ts'
 import { RowHistory, type Entry } from './history.ts'
@@ -41,7 +42,7 @@ import * as schemaOps from './schema.ts'
 import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
-import { adviceKey, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
+import { adviceKey, markFilters, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Prefs } from './prefs.ts'
 import { Trash, tableOid } from './trash.ts'
@@ -73,7 +74,7 @@ const totals = { type: 'object', additionalProperties: { type: 'string', enum: [
 const arrangement = {
   widths: { type: 'object', additionalProperties: { type: 'integer', minimum: 40, maximum: 2000 } }, order: list(name, 2000), totals,
 }
-const every = { type: 'string', enum: ['day', 'week', 'month', 'year'] }
+const every = { type: 'string', enum: ['day', 'week', 'month', 'quarter', 'year'] }
 const chartParts = { total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']), split: name, every }
 // 「問問看」的查詢；欄位與條件在 askRun.ts 檢查。null 會被轉成預設值，所以要明白允許。
 const askFilters = list(object({ field: name, op: name, value: str, link: name, to: name, from: name, than: object({ field: name, link: name, times: name, rate: { type: 'number', minimum: 0.01, maximum: 1000 } }, ['field']), where: list(object({ field: name, op: name, value: str, link: name }, ['field', 'op'])), sum: name }, ['field', 'op']))
@@ -82,7 +83,7 @@ const askPlan = object({
   match, filters: askFilters, sorts: list(object({ field: name, desc: { type: 'boolean' }, to: name, times: name }, ['field', 'desc'])), take: maybe({ type: 'integer', minimum: 1, maximum: 500 }),
   calc: maybe(object({
     op: { type: 'string', enum: ['count', 'distinct', 'spread', 'sum', 'avg', 'min', 'max'] }, field: name, to: name, per: name, copies: { type: 'number', minimum: 0.01, maximum: 1000000 }, days: { type: 'string', enum: ['since', 'until'] }, times: object({ field: name, link: name }, ['field']), share: askFilters, minus: name, also: name, unit: name, against: object({ field: name, from: name, sum: name, where: list(object({ field: name, op: name, value: str, link: name }, ['field', 'op'])), as: { type: 'string', enum: ['left', 'over', 'times', 'cover'] } }, ['field', 'from', 'sum', 'as']),
-    by: object({ field: name, link: name, every: { type: 'string', enum: [...every.enum, 'quarter'] } }, ['field']), top: object({ desc: { type: 'boolean' }, n: { type: 'integer', minimum: 1, maximum: 500 } }, ['desc', 'n']),
+    by: object({ field: name, link: name, every }, ['field']), top: object({ desc: { type: 'boolean' }, n: { type: 'integer', minimum: 1, maximum: 500 } }, ['desc', 'n']),
     having: object({ op: { type: 'string', enum: ['is', 'gt', 'gte', 'lt', 'lte'] }, value: { type: 'string', pattern: '^-?\\d{1,15}(\\.\\d{1,6})?$' } }, ['op', 'value']),
   }, ['op'])),
   versus: maybe(object({ sides: list(object({ label: str, filters: askFilters }, ['label', 'filters']), 20), desc: { type: 'boolean' } }, ['sides', 'desc'])),
@@ -93,7 +94,7 @@ const look = object({
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
 const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: { type: 'string', enum: PERIODS } }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, numbers: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const numbering = object({ field: name, prefix: { type: 'string', maxLength: 100 }, width: { type: 'integer', minimum: 1, maximum: 15 } }, ['field', 'prefix', 'width'])
@@ -1584,7 +1585,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       // 只給自己看的不影響別人，看得到這張表就能存；表單是要給別人填的。
       const mine = !!req.body.mine && req.body.kind !== 'form'
       if (!mine) checkArrange(table)
-      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), req.body.config, mine)
+      // 看不到的題目不能寫進來，之後開放時才不會帶出去。
+      const { form } = req.body.config, known = (name: string) => table.fields.some((f) => f.name === name)
+      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...form, fields: form.fields.filter(known), required: form.required.filter(known) }, anyone: undefined }, mine)
       return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
@@ -1607,12 +1610,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   app.put<{ Params: TableParams; Body: { marks: Mark[] } }>('/api/databases/:db/tables/:table/marks',
-    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
+    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, and: list(object({ field: name, op: name, value: str, than }, ['field', 'op']), 5), color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
       checkArrange(table)
-      for (const m of req.body.marks) {
+      for (const m of req.body.marks.flatMap(markFilters)) {
         const f = cat.field(table, m.field)
         if (!OPS[f.kind].includes(m.op)) throw new UserError(`「${f.name}」不支援這種條件。`)
         if (m.than !== undefined && !comparable(table.fields, m).some((x) => x.name === m.than!.field)) throw new UserError(`「${f.name}」不能和「${m.than.field}」比。`)
@@ -1712,7 +1715,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       // 頻道裡會出現哪些資料由管理者決定，不能靠改條件把別的資料送出去。
       const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
       if (config && await teams.read(req.params.id) && shown(keepUnseen(table, saved, config, cat.tables)) !== shown(saved)) await databases.requireOwner(req.params.db, req.me!.id)
-      const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) })
+      const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: config && keepUnseen(table, saved, config, cat.tables) }, true)
+      // 管理者這次自己加的題目，就是他同意給大家看的；別人加的、改過類型的仍然等他按「也給同事看」。
+      if (config && view?.config.anyone && await databases.isOwner(req.params.db, req.me!.id)) {
+        const { asked, leaks } = await openQuestions((await load(req)).target, cat, table, view.config)
+        const added = asked.filter((f) => !saved.form?.fields.includes(f.name) && view.config.form?.fields.includes(f.name))
+        view.config.anyone = [...view.config.anyone.filter((a) => asked.some((f) => f.name === a.name) && !added.some((f) => f.name === a.name)), ...agree(added, leaks)]
+        await meta.setAnyone(req.params.id, view.config.anyone, true)
+      }
       return view && { ...view, ...(mine && req.body.mine !== false && { mine }), config: seenOnly(table, view.config, cat.tables) }
     })
 
@@ -1720,6 +1730,65 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await (await viewMeta(req)).meta.deleteView(req.params.id)
     return {}
   })
+
+  // ---- 開放給每個人填的表單 ----
+
+  /** 沒受邀的人也能填，所以只有管理者能開放。 */
+  app.put<{ Params: ViewParams; Body: { anyone: boolean } }>('/api/databases/:db/views/:id/anyone',
+    { schema: { params: viewParams, body: object({ anyone: { type: 'boolean' } }, ['anyone']) } }, async (req) => {
+      await databases.requireOwner(req.params.db, req.me!.id)
+      const { target } = await load(req)
+      const { meta, cat, table, saved } = await viewMeta(req)
+      if (!req.body.anyone) { await meta.setAnyone(req.params.id, null); return {} }
+      const kind = table.views.find((v) => v.id === req.params.id)?.kind
+      if (kind !== 'form' || !saved.form) throw new UserError('只有表單可以開放給大家填。')
+      const { asked, problem, drop, leaks } = await openQuestions(target, cat, table, saved)
+      if (problem) return { problem: `還不能開放。${problem}`, drop }
+      await meta.setAnyone(req.params.id, agree(asked, leaks))
+      return {}
+    })
+
+  /** 用管理者的帳號打開；填的人不必是成員，也不會因此變成成員。 */
+  const guestForm = async ({ db, id }: { db: string; id: string }) => {
+    const view = await openForm(pool, db, id)
+    const manager = await databases.manager(db).catch(() => { throw new UserError(NO_FORM, 404) })
+    const cat = await Catalog.load(manager.pool, manager.schema, new Meta(pool, db, manager.user)).catch(() => { throw new UserError('現在連不上存放資料的地方，請稍後再試。', 503) })
+    const table = cat.tables.find((t) => t.name === view.table_name)
+    if (!table) throw new UserError(NO_FORM, 404)
+    const all = await openQuestions(manager.pool, cat, table, view.config)
+    const asked = onlyAgreed(all.asked, view.config.anyone!)
+    const questions = { ...all, asked: asked ?? [] }
+    // 同意過的題目後來有了會洩漏的規定，或少了一定要填的，就先停下來，不說是哪一題。
+    if (!asked || asked.some(all.leaks)) throw new UserError('這份表單暫時不能填，請告訴給你連結的人。', 409)
+    return { view, manager, cat, table, questions }
+  }
+  const sendLimit = new SendLimit()
+  /** 連結少貼或多貼了幾個字，也說打不開，不說格式不對。 */
+  const anyLink = object({ db: name, id: name }, ['db', 'id'])
+  app.get<{ Params: ViewParams }>('/api/databases/:db/forms/:id', { schema: { params: anyLink } }, async (req) => {
+    const { view, questions } = await guestForm(req.params)
+    return sheetOf(view.name, view.config, questions)
+  })
+  app.post<{ Params: ViewParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/forms/:id',
+    { bodyLimit: 200 * 1024, schema: { params: anyLink, body: object({ values }, ['values']) } }, async (req) => {
+      const { manager, cat, table, questions } = await guestForm(req.params)
+      checkAnswers(questions, req.body.values)
+      sendLimit.check(req.me!.id)
+      let logged: string[] = []
+      try {
+        await transaction(manager.pool, async (tx) => {
+          const row = await rows.insertRow(tx, cat, table, req.body.values)
+          // 紀錄上寫的是填的人，不是管理者。
+          logged = await history.save(tx, cat, table, [{ id: row.id!, action: 'insert' }], owner(req))
+        })
+      } catch (e) {
+        await history.forget(logged)
+        req.log.warn(e)
+        throw hideReason(e)
+      }
+      fresh.touch(req.params.db)
+      return {}
+    })
 
   /** 頻道裡的人不一定有權限看這張表，所以只有管理者能決定要不要送。 */
   const teamsView = async (req: DbRequest) => {
