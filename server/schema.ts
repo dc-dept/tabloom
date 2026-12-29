@@ -11,7 +11,7 @@ import { sharePairing } from './roles.ts'
 import { columnNames } from './trash.ts'
 
 export const PG_TYPE: Record<Exclude<EditableKind, 'link' | 'links'>, string> = {
-  text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text',
+  text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text', image: 'text',
   number: 'numeric', checkbox: 'boolean', date: 'date', datetime: 'timestamptz',
 }
 

@@ -57,7 +57,7 @@ export async function ensureSettings(db: Db) {
       name text not null,
       config jsonb not null
     );
-    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links', 'cell'));
+    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links', 'cell', 'image'));
     -- 帶出來與統計的欄位依建立的先後排列。
     alter table tabloom.fields add column if not exists id bigint generated always as identity;
     -- 公司帳號的身分。登入服務保證 subject 不會改變，email 則可能換人使用。
@@ -289,6 +289,16 @@ export async function ensureSettings(db: Db) {
     );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
+    -- 上傳的圖檔。表格裡只存代號（tabloom:image/ 加上 hash），同一張只留一份。
+    create table if not exists tabloom.images (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      hash text not null,
+      data bytea storage external not null,
+      thumb bytea storage external,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      primary key (database_id, hash)
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)
