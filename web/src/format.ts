@@ -1,6 +1,9 @@
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
-import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type Filter, type FilterOp, type Look, type Rollup, type Row, type Table, type Total } from '../../shared/types.ts'
+import { noStars, totalLabel } from '../../shared/report.ts'
+import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type Filter, type FilterOp, type Rollup, type Row, type Table, type Total } from '../../shared/types.ts'
+
+export { noStars, totalLabel }
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
@@ -38,14 +41,6 @@ export const opLabel = (op: FilterOp, kind: FieldKind) =>
 /** 可以選顯示方式的欄位。 */
 export const canDress = (f: Field) => ['number', 'date', 'datetime', 'select', 'multi'].includes(f.kind) && !f.primaryKey
 export const dressLabel = (f: Field) => (f.options ? '標籤的顏色' : f.kind === 'number' ? '顯示成金額、百分比…' : '日期的寫法')
-
-/** 加總與平均不適合畫成星星。 */
-export const noStars = (look: Look | undefined) => (look?.style === 'stars' ? { ...look, style: undefined } : look)
-
-const TOTAL_LABEL: Record<Total, string> = { sum: '加總', avg: '平均', min: '最小', max: '最大', checked: '已勾選', filled: '有填的', empty: '空白的' }
-/** 一筆一筆累加的，加總沒有意思，看的是最後一筆。 */
-export const totalLabel = (total: Total, kind: FieldKind, field?: Field) =>
-  field?.formula?.running && total === 'sum' ? '最後是' : kind === 'number' ? TOTAL_LABEL[total] : total === 'min' ? '最早' : total === 'max' ? '最晚' : TOTAL_LABEL[total]
 
 export const totalText = (field: Field, total: Total, value: string | null | undefined) =>
   value === undefined ? '' : ['checked', 'filled', 'empty'].includes(total) ? `${groupDigits(value ?? '0')} 筆`
