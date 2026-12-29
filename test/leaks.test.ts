@@ -133,6 +133,9 @@ async function build() {
   const { rows: [asked] } = await pool.query('select id from tabloom.asks')
   for (const row of [at.B, at.密C]) await pool.query('insert into tabloom.answers (ask_id, row_id, user_id, ok, note) values ($1, $2, $3, false, $4)', [asked.id, row, ids.fedit, row === at.密C ? '密回覆' : '改一下'])
   await ok('PUT', url('tables', '訂單', 'check'), { every: 90, who: 'owner@example.com' })
+  // 看得到全部的人說哪一筆有錯，看不到那一筆的人不該讀到，也不能結案。
+  await ok('POST', url('tables', '訂單', 'reports'), { row: at.密C, note: '密回報' }, cookie.fview)
+  at.report密 = (await pool.query('select id::text from tabloom.reports where row_id = $1 order by id desc limit 1', [at.密C])).rows[0].id
 
   // 限制之前先用自己的身分刪除，之後就不該再看到。
   for (const who of ['ledit', 'lcreate']) {
@@ -336,6 +339,9 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]], ...each(['負責人', '名稱', '薪等'], (f): Attempt[] => [[[t, `?field=${encodeURIComponent(f)}`]]])]),
   'POST /api/databases/:db/tables/:table/ask/answers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, ok: false, note: '不是我的' }], [[t], { row, ok: false, note: '', changes: [{ field: '薪等', value: 'x' }] }], [[t], { row, ok: false, note: '', changes: [{ field: '名稱', value: 'x' }] }]])),
   'POST /api/databases/:db/tables/:table/ask/settle': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row }]])),
+  'GET /api/databases/:db/reports': () => [[[]]],
+  'POST /api/databases/:db/tables/:table/reports': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, note: '這筆有錯' }]])),
+  'POST /api/databases/:db/reports/:id/done': () => [[[at.report密!]]],
   'PUT /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => each(['負責人', '名稱', '薪等'], (field) => [[[t], { field, message: 'x' }]])),
   'DELETE /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]]]),
   'PUT /api/databases/:db/views/:id/anyone': () => each([at.view!, at.board!, at.mine!], (v) => [[[v], { anyone: true }]]),
@@ -446,6 +452,7 @@ async function guarded(who: string) {
     limits: await all(`select * from tabloom.limits where database_id = $1 order by user_id, table_name`, [db]),
     fields: await all(`select table_name, field_name, kind, options from tabloom.fields where database_id = $1 and (table_name in ('訂單', '客戶', '薪資') or field_name like '%薪%') order by 1, 2`, [db]),
     asks: limited ? await all('select a.table_name, a.field_name, r.row_id, r.ok, r.note from tabloom.asks a join tabloom.answers r on r.ask_id = a.id where r.row_id = $1', [at.密C]) : [],
+    reports: await all('select id, done_at from tabloom.reports where note = $1', ['密回報']),
     checks: limited ? await all(`select table_name, every, user_id, at from tabloom.checks where table_name in ('訂單', '客戶', '薪資')`) : [],
     // 共用的檢視裡，和看不到的欄位有關的部分。
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪" || exists (@.and[*] ? (@.field like_regex "薪")))') as marks,

@@ -914,7 +914,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   }, [api, table.name, asked])
   const joined = useMemo(() => (table.can.alter && table.can.update && table.primaryKey ? table.fields.filter(canPart) : []).flatMap((field): Gain[] => {
     const parts = looksJoined(page?.rows.map((r) => String(r.values[field.name] ?? '')) ?? [])
-    return parts ? [{ text: `把「${field.name}」拆成「${parts[0]}」和「${parts[1]}」兩欄`, why: '一格寫了兩件事，拆開以後才能各自查、排序和對照別的名單。', field: field.name, action: { type: 'part', field } }] : []
+    return parts ? [{ text: `把「${field.name}」拆成「${parts[0]}」和「${parts[1]}」兩欄`, why: parts[0] === '開始日' ? '起訖寫在同一格，拆開以後才能在快到期時提醒，也能排成時間軸。' : '一格寫了兩件事，拆開以後才能各自查、排序和對照別的名單。', field: field.name, action: { type: 'part', field } }] : []
   }), [table, page])
   const already = (fs: Filter[]) => fs.every((f) => config.filters.some((x) => x.field === f.field && x.op === f.op && x.value === f.value))
   const nextMonth = (g: Gain): Gain => (g.action.type === 'look' && g.action.filters[0]!.value === ANNUALS[0] && already(g.action.filters) ? { ...g, text: '看下個月的壽星', action: { ...g.action, filters: [{ ...g.action.filters[0]!, value: ANNUALS[1]! }] } } : g)

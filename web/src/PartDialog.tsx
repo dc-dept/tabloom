@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { type Field, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
-import { cutAll, isCount, namesFor, waysFor } from './parts.ts'
+import { areDays, cutAll, isCount, namesFor, waysFor } from './parts.ts'
 import { Dialog } from './ui.tsx'
 
 export const canPart = (f: Field) => (f.kind === 'text' || f.kind === 'longtext') && !f.readonly && !f.primaryKey
 const MOST = 2000
-export interface Parted { name: string; kind: 'text' | 'number'; values: (string | null)[] }
+export interface Parted { name: string; kind: 'text' | 'number' | 'date'; values: (string | null)[] }
 
 /** 一格寫了兩件事，拆成各自一欄。原本的欄位留下其中一段，其他的放進新的欄位。 */
 export function PartDialog({ table, field, onClose, onSave }: { table: Table; field: Field; onClose: () => void; onSave: (rows: Row[], parts: Parted[]) => Promise<void> }) {
@@ -42,8 +42,9 @@ export function PartDialog({ table, field, onClose, onSave }: { table: Table; fi
   const kept = names.filter(Boolean)
   const { error, busy, run } = useAction(async () => {
     await onSave(rows!, names.flatMap((name, i): Parted[] => {
-      const list = cut!.parts.map((p) => p[i] || null)
-      return name ? [{ name, kind: name !== field.name && isCount(list.filter((v) => v !== null)) && !/號|分機|電話/.test(name) ? 'number' : 'text', values: list }] : []
+      // 看不出起訖的（例如「永久」）留在原本那一欄，不放進日期。
+      const days = way!.key === 'span', list = cut!.parts.map((p) => (days && name !== field.name && p.length < 2 ? null : p[i] || null))
+      return name ? [{ name, kind: name === field.name ? 'text' : areDays(list.filter((v) => v !== null)) ? 'date' : isCount(list.filter((v) => v !== null)) && !/號|分機|電話/.test(name) ? 'number' : 'text', values: list }] : []
     }))
   }, onClose)
   const odd = cut ? values.filter((_, i) => cut.parts[i]!.length < 2) : []
@@ -62,7 +63,7 @@ export function PartDialog({ table, field, onClose, onSave }: { table: Table; fi
                 <span className="hint">{!n ? '不留下' : n === field.name ? '原本這一欄' : '新的欄位'}</span></th>)}</tr></thead>
               <tbody>{shown.map(({ v, parts }, i) => <tr key={i}><td className="hint">{v}</td>{names.map((n, j) => <td key={j}>{n ? parts[j] : <del>{parts[j]}</del>}</td>)}</tr>)}</tbody>
             </table></div>
-            {odd.length > 0 && <p className="notice warn" role="status">有 {odd.length.toLocaleString()} 筆拆不開，會整個留在第一段：{odd.slice(0, 5).map((v) => `「${v}」`).join('、')}{odd.length > 5 && '…'}</p>}
+            {odd.length > 0 && <p className="notice warn" role="status">有 {odd.length.toLocaleString()} 筆拆不開，{way.key === 'span' ? '開始與結束會空著' : '會整個留在第一段'}：{odd.slice(0, 5).map((v) => `「${v}」`).join('、')}{odd.length > 5 && '…'}</p>}
             <p className="hint">{kept.includes(field.name) ? '' : `「${field.name}」原本的內容不會動。`}改完可以按「復原」，內容會回到原本的樣子。</p>
           </>
         )}

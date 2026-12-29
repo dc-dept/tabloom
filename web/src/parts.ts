@@ -1,12 +1,30 @@
 // 一格裡寫了兩件事，例如「王小明（A101）」「3 箱」，拆成各自一欄。
 
+import { normalizeCell } from '../../shared/csv.ts'
+
 export interface Way { key: string; label: string; cut: (text: string) => string[] }
 
 const CODE = String.raw`[A-Za-z]{0,4}-?\d[\w-]*`
 const trimmed = (list: string[]) => list.map((x) => x.trim())
 const by = (key: string, label: string, separator: RegExp): Way => ({ key, label, cut: (t) => trimmed(t.split(separator)).filter(Boolean) })
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+/** 「2026/1/1~2026/12/31」是從哪天到哪天；後面沒寫年份的，接著前面的年份。 */
+function span(text: string): string[] {
+  const at = [...text.matchAll(/\s*(?:[~～〜→]|至|到|\s[-－–—]\s|[–—])\s*|(?<=\d)[-－](?=\d)/g)]
+  for (const m of at) {
+    const from = normalizeCell(text.slice(0, m.index).replace(/^自|起$/g, ''), 'date') ?? '', rest = text.slice(m.index + m[0].length).replace(/[止迄]$/, '').trim()
+    if (!DAY.test(from)) continue
+    const short = /^(\d{1,2})[/.月-](\d{1,2})日?$/.exec(rest), year = Number(from.slice(0, 4))
+    let to = normalizeCell(short ? `${year}/${short[1]}/${short[2]}` : rest, 'date') ?? ''
+    if (short && DAY.test(to) && to < from) to = normalizeCell(`${year + 1}/${short[1]}/${short[2]}`, 'date') ?? ''
+    if (DAY.test(to) && to >= from) return [from, to]
+  }
+  return [text]
+}
+
 const WAYS: Way[] = [
+  { key: 'span', label: '開始與結束的日期分開', cut: span },
   { key: 'bracket', label: '括號裡外分開', cut: (t) => {
     // 「陳小美（代理）（A103）」有兩個括號時，要拆出來的是編號。
     const all = [...t.matchAll(/[(（[【]([^)）\]】]*)[)）\]】]/g)], m = all.find((x) => new RegExp(`^${CODE}$`).test(x[1]!.trim())) ?? all[0]
@@ -37,6 +55,10 @@ export function waysFor(values: string[]): Way[] {
 /** 看內容猜每一段叫什麼；看不出來的接著原本的名稱編號。 */
 export function namesFor(field: string, parts: string[][], width: number, taken: string[]): string[] {
   const used = new Set(taken.filter((n) => n !== field))
+  // 起訖日期各自一欄，之後才排得成日曆、到期前才提醒得到；原本的寫法留著。
+  if (width === 2 && parts.some((p) => p.length === 2) && parts.every((p) => p.length < 2 || p.every((d) => DAY.test(d)))) {
+    return ['開始日', /合約|契約|有效|效期|保固|租|授權|證|保險/.test(field) ? '到期日' : '結束日'].map((name) => { let n = name; for (let i = 2; used.has(n); i++) n = `${name} ${i}`; return n })
+  }
   const all = Array.from({ length: width }, (_, i) => parts.flatMap((p) => p[i] || []))
   const most = (list: string[], test: RegExp) => list.length > 0 && list.filter((v) => test.test(v)).length * 10 >= list.length * 8
   const person = /人|姓名|員|誰|窗口/.test(field)
@@ -55,7 +77,10 @@ export function namesFor(field: string, parts: string[][], width: number, taken:
 export function looksJoined(values: string[]): string[] | null {
   const filled = values.filter((v) => v.trim())
   if (filled.length < 5) return null
-  const { parts, whole } = cutAll(WAYS[0]!, filled), inner = parts.flatMap((p) => p[1] || [])
+  const days = cutAll(WAYS[0]!, filled)
+  if (days.width > 1 && days.whole * 5 <= filled.length) return ['開始日', '結束日']
+  const { parts, whole } = cutAll(WAYS[1]!, filled), inner = parts.flatMap((p) => p[1] || [])
   return whole * 5 <= filled.length && new Set(inner).size * 2 > inner.length ? parts.find((p) => p.length > 1)! : null
 }
+export const areDays = (list: string[]) => list.length > 0 && list.every((v) => DAY.test(v))
 export const isCount = (list: string[]) => list.length > 0 && list.every((v) => /^(0|[1-9]\d{0,14})(\.\d+)?$/.test(v))
