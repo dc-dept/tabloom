@@ -24,7 +24,7 @@ const PATHS: Record<string, (p: Person) => Promise<string>> = {
   async 看整個平台(p) {
     await p.click('平台總覽')
     await p.page.getByText('負責人 chen@example.com 的帳號已經停用').waitFor()
-    await p.page.getByText('還沒有實際還原過備份。').waitFor()
+    await p.page.getByText('這裡沒有實際還原過備份的紀錄。').waitFor()
     const row = p.page.locator('.registry > li').filter({ hasText: '教育訓練報名' }).first()
     await p.click(row.locator('li').filter({ hasText: '沒有人用了' }).getByRole('button'))
     await p.page.getByText('已經複製，直接貼給 lin@example.com：').waitFor()

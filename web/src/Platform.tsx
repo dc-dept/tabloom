@@ -31,7 +31,7 @@ const linkOf = (d: RegistryRow) => `${HOME}#${encodeURIComponent(d.id)}`
 function backupProblems({ backup, policy }: Registry) {
   return [
     backup.by === 'host' && (backup.failed || !backup.last || Date.parse(backup.last) < Date.now() - 2 * DAY) && { text: backup.last ? `最近一次成功的備份是${ago(backup.last)}` : '還沒有成功備份過', todo: '請維護主機的人執行 sudo tabloom status 看原因。' },
-    (!backup.drill || Date.parse(backup.drill) < Date.now() - policy.drill * DAY) && { text: backup.drill ? `上一次實際還原備份是${ago(backup.drill)}` : '還沒有實際還原過備份', todo: `沒有還原過，就不知道備份能不能用。${backup.by === 'host' ? '主機每週會自動做一次；要馬上確認，請維護主機的人執行 sudo tabloom drill。' : '請還原到另一個地方確認，再到下面的「備份與還原」記下來。'}` },
+    (!backup.drill || Date.parse(backup.drill) < Date.now() - policy.drill * DAY) && { text: backup.drill ? `上一次還原備份的紀錄是${ago(backup.drill)}` : '這裡沒有實際還原過備份的紀錄', todo: `沒有還原過，就不知道備份能不能用。${backup.by === 'host' ? '主機每週會自動做一次；要馬上確認，請維護主機的人執行 sudo tabloom drill。' : '先問資料庫管理者有沒有做過；做過就到下面的「備份與還原」記下來，沒有就請他還原到另一個地方確認。'}` },
   ].filter((x) => !!x)
 }
 
@@ -111,7 +111,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
           <section aria-label="備份與還原">
             <h2>備份與還原</h2>
             <p>{data.backup.by === 'host' ? (data.backup.last ? `最近一次備份：${day(data.backup.last)}。` : '還沒有成功備份過。') : data.backup.by === 'screen' ? '備份從左下角的「備份」下載。' : '備份由資料庫服務負責，tabloom 看不到有沒有成功，請向資料庫管理者確認。'}
-              最近一次實際還原：{data.backup.drill ? `${day(data.backup.drill)}（${ago(data.backup.drill)}）` : '還沒有'}。</p>
+              最近一次實際還原：{data.backup.drill ? `${day(data.backup.drill)}（${ago(data.backup.drill)}）` : '還沒有紀錄'}。</p>
             <p><button onClick={() => setModal('drill')}>記下一次還原演練</button></p>
           </section>
 

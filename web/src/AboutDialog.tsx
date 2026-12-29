@@ -225,7 +225,7 @@ function DeleteDialog({ about, onBack, onDone }: { about: About; onBack: () => v
 function Objection({ about, onDone }: { about: About; onDone: (message: string) => Promise<void> }) {
   const [note, setNote] = useState(about.mine ?? '')
   const [editing, setEditing] = useState(!about.mine)
-  const { error, busy, run } = useAction(async (text: string) => { await account.object(about.id, text); if (!text) setNote(''); await onDone(text ? `已經記下來。${about.manager} 打開 tabloom 就會看到，封存之前也一定會先看到。他決定之後，你打開這裡就知道；擔心的話，可以先到表格上按「下載 Excel 檔」留一份。` : '好，已經收回。'); setEditing(!text) }, () => {})
+  const { error, busy, run } = useAction(async (text: string) => { await account.object(about.id, text); if (!text) setNote(''); await onDone(text ? `已經記下來。${about.manager} 打開 tabloom 就會看到，封存之前也一定會先看到。tabloom 不會另外通知你們，急的話直接告訴他；也可以先到表格上按「下載 Excel 檔」留一份。` : '好，已經收回。'); setEditing(!text) }, () => {})
   if (!editing) {
     return (
       <section>
