@@ -48,7 +48,7 @@ import { addAmount, seatsIn } from './amount.ts'
 import { toTsv } from '../../shared/csv.ts'
 import { CheckAgainst, HandTo, newFilter } from './Filters.tsx'
 import { HandOver } from './HandOver.tsx'
-import { isOccupied, useFresh } from './fresh.ts'
+import { isOccupied, SOON, useFresh } from './fresh.ts'
 import { go, linkTo, tableHref, viewLink } from './place.ts'
 import { PrintDialog, PrintSheet, unitOf, type PrintChoice } from './PrintSheet.tsx'
 import { canPart, PartDialog } from './PartDialog.tsx'
@@ -409,8 +409,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     if (what === 'shape' && busy()) reshaped.current = true
     if (what === 'shape' || layout) return (what === 'shape' ? busy() : occupied()) ? setNews(true) : void (what === 'shape' ? reload() : refresh())
     // 沒讀到就等下一次有人改，不打擾正在做的事。
-    catchUp().catch(() => {})
-  }, { version, table })
+    return catchUp().catch(() => {})
+  }, { version, table }, { table: table.name, every: layout?.page ? 5000 : SOON })
 
   // 沒讀到的內容，連上後再讀一次。
   useEffect(() => {

@@ -70,18 +70,31 @@ const report = setInterval(() => {
   minute = new Times()
 }, 60_000)
 
-// 畫面開著時每 10 秒問一次有沒有改過，有的話重新讀一頁。
-const marks = new Map<Person, string>()
-const looking = setInterval(() => {
-  for (const p of people) {
-    setTimeout(() => void measure('看有沒有新內容', false, async () => {
-      const { data } = await p.browser.send('GET', `/databases/${p.db}/fresh?table=${encodeURIComponent('設備')}`)
-      const was = marks.get(p)
-      marks.set(p, data)
-      if (was && was !== data) await measure('同事改了就更新', false, () => p.browser.send('POST', `/databases/${p.db}/tables/${encodeURIComponent('設備')}/query`, { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 }))
-    }), Math.random() * 10_000)
+// 畫面開著時一直問有沒有改過、同事在哪一格，順便說自己在哪一格；改過就重新讀一頁。和 web/src/fresh.ts 相同。
+const EVERY = Number(process.env.LOAD_EVERY ?? 1500)
+/** 每個人實際隔多久看一次；同事改的最晚這麼久才出現。 */
+const arrived = new Times()
+const together = (p: Person, i: number) => {
+  const row = p.rows[i % p.rows.length]
+  return p.browser.send('POST', `/databases/${p.db}/fresh`, { tables: ['設備'], here: { tab: `t${i}`, table: '設備', ...(p.editor && row && { row: row.id, field: '備註', editing: i % 2 === 0 }) } })
+}
+let looking = true
+const watching = people.map(async (p, i) => {
+  await sleep(Math.random() * EVERY)
+  let was = ''
+  while (looking) {
+    const start = performance.now()
+    await measure('看有沒有新內容', false, async () => {
+      const { data } = await together(p, i)
+      const before = was
+      was = data
+      if (before && before !== data) await measure('同事改了就更新', false, () => p.browser.send('POST', `/databases/${p.db}/tables/${encodeURIComponent('設備')}/query`, { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 }))
+    })
+    const took = performance.now() - start
+    await sleep(Math.max(EVERY, Math.min(10_000, 10 * took)))
+    arrived.add(performance.now() - start)
   }
-}, 10_000)
+})
 
 await Promise.all(people.map(async (p) => {
   const actions = Object.entries(ACTIONS).filter(([, a]) => p.editor || !a.edits)
@@ -95,8 +108,10 @@ await Promise.all(people.map(async (p) => {
   }
 }))
 clearInterval(report)
-clearInterval(looking)
+looking = false
+await Promise.all(watching)
 
+console.log(`每個人隔多久看一次：中位數 ${Math.round(arrived.at(0.5))} ms，95% 在 ${Math.round(arrived.at(0.95))} ms 內`)
 console.log('操作　　　　　　　次數   中位數   95%   最久（ms）')
 for (const [name, t] of [...each].sort((a, b) => b[1].at(0.95) - a[1].at(0.95))) {
   console.log(`${name.padEnd(8, '　')}${String(t.count).padStart(6)}${[t.at(0.5), t.at(0.95), t.max].map((n) => String(Math.round(n)).padStart(8)).join('')}`)
