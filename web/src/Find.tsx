@@ -4,9 +4,10 @@ import { useApi } from './api.ts'
 import { aboutPeople, finished, HandOver, holds, placesOf } from './HandOver.tsx'
 import { display, linkedNames, personName, rowTitle } from './format.ts'
 import { linkTo } from './place.ts'
+import { PICTURES } from './names.ts'
 import { usePhone } from './phone.ts'
 import { Shelf } from './Shelf.tsx'
-import { Found } from './ui.tsx'
+import { Chip, Found } from './ui.tsx'
 
 /** 一個搜尋框找遍看得到的每一張表。不必先知道資料放在哪裡。 */
 export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
@@ -143,9 +144,14 @@ function Item({ db, tables, table, row, rows, terms }: { db: string; tables: Tab
   const weight = (f: Field) => (has(display(f, row)) ? 0 : has(f.name) ? 1 : f.kind === 'longtext' ? 4 : rows.length > 1 && rows.some((r) => text(f, r) !== text(f)) ? 2 : 3)
   const fields = table.fields.filter((f) => f.name !== table.labelField && !(f.primaryKey && f.readonly) && f.kind !== 'checkbox' && text(f) )
   const shown = fields.toSorted((a, b) => weight(a) - weight(b)).slice(0, phone ? 5 : 8)
+    // 挑出來以後照表格的順序排，每一筆同一格都是同一欄，往下看才快。
+    .toSorted((a, b) => fields.indexOf(a) - fields.indexOf(b))
   const title = titleOf(table, row)
   const visible = (f: Field) => !f.lookup && !!f.linkTable && tables.some((t) => t.name === f.linkTable && t.primaryKey)
   const value = (f: Field) => {
+    // 整串網址看不出是什麼，說有圖片就好。
+    if (f.kind === 'select') return <Chip field={f} value={text(f)} terms={terms} />
+    if (PICTURES.test(f.name) && /^https?:/.test(text(f)) && !terms.some((t) => text(f).toLowerCase().includes(t.toLowerCase()))) return '有'
     if (!visible(f)) return <Found text={text(f)} terms={terms} />
     // 人名、設備可以直接點過去，不必先打開這一筆。
     const ids = f.kind === 'links' ? splitMulti(row.values[f.name]) : [String(row.values[f.name])]

@@ -127,6 +127,23 @@ test('改過的表格，記號才會變；連到的那張表改了也算', { tim
   await expect.poll(async () => (await marks('員工')).shape, { timeout: 10_000, interval: 500 }).not.toBe(before.shape)
 })
 
+test('自己剛建立的表格、剛加的欄位，不會過一陣子才變一次記號', { timeout: 40_000 }, async () => {
+  const marks = async (name: string) => ok('GET', `${url('fresh')}?table=${encodeURIComponent(name)}`)
+  await table('舊的')
+  await marks('舊的')
+  // 剛看過別張表，馬上建一張新的來看。
+  await table('新的')
+  const first = await marks('新的')
+  await new Promise((r) => setTimeout(r, 4000))
+  expect(await marks('新的')).toEqual(first)
+  // 新的欄位連到另一張表，那張表改了，這張也要馬上知道。
+  await ok('POST', url('tables', '新的', 'fields'), { name: '挑一筆', kind: 'link', linkTable: '舊的' })
+  const linked = await marks('新的')
+  await add('舊的', { 名稱: '甲' })
+  const after = await marks('新的')
+  expect([after.data === linked.data, after.shape === linked.shape]).toEqual([false, true])
+})
+
 test('網址裡有特別意思的名稱不能用，不然之後打不開', async () => {
   for (const name of ['.', ' .. ']) expect((await send('POST', url('tables'), { name })).body.error).toBe(`表格名稱不能是「${name.trim()}」。`)
   await ok('POST', url('tables'), { name: '...' })
@@ -292,11 +309,14 @@ test('除了登入與邀請，所有 API 都要先登入', async () => {
 })
 
 test('邀請連結只能用一次，也能用來重設密碼；停用後立即失效', async () => {
-  const { token } = await ok('POST', '/api/users/invite', { email: 'New@example.com', admin: false })
+  const { token, existing } = await ok('POST', '/api/users/invite', { email: 'New@example.com', admin: false })
+  expect(existing).toBe(false)
   expect(await ok('POST', '/api/invite/check', { token }, '')).toEqual({ email: 'new@example.com' })
   expect((await send('POST', '/api/invite/accept', { token, password: 'short' }, '')).status).toBe(400)
   await ok('POST', '/api/invite/accept', { token, password: PASSWORD }, '')
   expect((await send('POST', '/api/invite/accept', { token, password: PASSWORD }, '')).status).toBe(404)
+  // 已經有帳號的人，畫面要說得出這個連結是用來重設密碼。
+  expect((await ok('POST', '/api/users/invite', { email: 'NEW@example.com', admin: false })).existing).toBe(true)
 
   const old = await signUp('new@example.com')
   const cookie = await signUp('new@example.com')
@@ -2612,7 +2632,7 @@ test('提醒送到 Teams：只有管理者能設定，工作天送一次，頻�
     expect((await call('DELETE', at, undefined, amy)).status).toBe(403)
     const config = { match: 'all', remind: true, hidden: [], filters: [], sorts: [] }
     expect((await call('PATCH', url('views', view.id), { config }, amy)).status).toBe(403)
-    expect((await call('PATCH', url('views', view.id), { name: '保養' }, amy)).status).toBe(200)
+    expect((await call('PATCH', url('views', view.id), { name: '保養' }, amy)).status).toBe(403)
     expect((await call('DELETE', at)).status).toBe(200)
     expect((await call('PATCH', url('views', view.id), { config }, amy)).status).toBe(200)
   } finally { await other.app.close() }

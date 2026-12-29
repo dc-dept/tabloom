@@ -4,7 +4,7 @@ import { RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { saveFile } from './files.ts'
 import { reload } from './hosted.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, FilePick } from './ui.tsx'
 
 /** 平台不備份，由負責人下載到自己的電腦；出事時用同一個檔案還原。 */
 export function BackupDialog({ onClose }: { onClose: () => void }) {
@@ -24,7 +24,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
       <h3>還原</h3>
       <p className="hint">所有人的資料都會回到備份的時候，之後的修改會不見；還原時大家會暫時不能使用。要保留現在的內容，請先下載備份。</p>
       <p className="hint">停用的帳號、收回的權限，以及刪除或換掉的金鑰與密碼也會恢復，還原後請再檢查一次。</p>
-      <label>備份檔<input type="file" accept=".gz" disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+      <label>備份檔<FilePick accept=".gz" disabled={busy} name={file?.name} onPick={setFile} /></label>
       {restore.busy ? <p role="status">還原中，請不要關閉…</p>
         : file && !make.busy && <div className="actions"><RemoveButton label="還原備份" text="還原" confirm={`回到「${file.name}」的時候，確定？`} action={async () => { restore.run() }} /></div>}
       {(make.error || restore.error) && <p className="error" role="alert">{make.error || restore.error}</p>}

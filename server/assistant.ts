@@ -347,6 +347,7 @@ async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
   if (f.kind === 'number') return '請填數字。'
   if (f.kind === 'date') return '請寫成 YYYY-MM-DD。'
   if (f.kind === 'image') return '請填圖片的網址。'
+  if (f.kind === 'file') return '檔案要在畫面上放，不能用寫的。'
   if (f.kind === 'person') return '請填成員的 email。'
   if (f.linkTable) {
     const to = cat.table(f.linkTable)

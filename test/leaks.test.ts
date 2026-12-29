@@ -437,7 +437,9 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/proposals/decide': () => [[[], { items: [{ id: at.提案!, version: at.提案版本! }], ok: true }], [[], { items: [{ id: at.提案!, version: at.提案版本! }], ok: false, reason: 'x' }]],
   'DELETE /api/databases/:db/proposals/:id': () => [[[at.提案!]]],
   'POST /api/databases/:db/images': () => [[[], { data: Buffer.from('密').toString('base64') }]],
-  'GET /api/databases/:db/images/:hash': () => [[['a'.repeat(64)]]],
+  'POST /api/databases/:db/files': () => [[[], { data: Buffer.from('密').toString('base64') }]],
+  'GET /api/databases/:db/files/:hash': () => [[['a'.repeat(64)]]],
+  'POST /api/databases/:db/images/read': () => [[[], { small: false, images: [{ hash: 'a'.repeat(64) }, ...TABLES.map((table) => ({ hash: 'a'.repeat(64), table, row: '1', past: true }))] }]],
   'POST /api/databases/:db/tables/:table/reports': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, note: '這筆有錯' }]])),
   'GET /api/databases/:db/tables/:table/rows/:id/comments': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t, row]]])),
   'GET /api/databases/:db/tables/:table/rows/:id/readers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t, row]]])),
@@ -594,7 +596,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過的、停在哪個畫面、自己在哪一格與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
@@ -688,7 +690,7 @@ test('fedit：看得到全部，能改資料，但不能改結構、權限', asy
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料、大家共用的畫面與自動化；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'comments', 'done', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'comments', 'done', 'files', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 

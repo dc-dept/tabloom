@@ -9,6 +9,8 @@ export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
   /** 一張圖：上傳的代號或網址，見 pictures.ts。 */
   | 'image'
+  /** 附件：一行一個，寫著代號與檔名，見 files.ts。 */
+  | 'file'
   /** 連到好幾筆：編號用換行隔開，和複選一樣。 */
   | 'links'
   /** 認不得的 PostgreSQL 型別（json、陣列…）：以文字顯示，不能編輯。 */
@@ -219,7 +221,7 @@ export const totalsFor = (kind: FieldKind): Total[] => [
 ]
 
 /** 可以用來分組的欄位；多行文字和精確的時間幾乎每筆都不同。 */
-export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'links', 'image', 'other', 'masked'].includes(kind)
+export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'links', 'image', 'file', 'other', 'masked'].includes(kind)
 
 /** 表格的排版。調整後直接存起來，不必按儲存。 */
 export interface Arrangement {
@@ -455,7 +457,7 @@ export interface Decided { done: number; left: { id: string; why: string }[]; fo
 export interface AskProgress {
   /** 有幾位要確認。 */
   total: number
-  waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; left: number }[]
+  waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; /** 是同事，但這張表沒有給他看。 */ blind?: true; left: number }[]
   /** 本人說哪裡不對，還沒改好的。 */
   fixes: { row: string; label: string; note: string; email: string; /** 他直接填好的新內容。 */ changes: { field: string; before: CellValue; after: CellValue }[] }[]
   /** 不知道是誰的有幾筆。 */
@@ -1118,6 +1120,8 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   links: ['contains', 'notContains', 'empty', 'notEmpty'],
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
   image: ['empty', 'notEmpty'],
+  // 用檔名找。
+  file: ['contains', 'notContains', 'empty', 'notEmpty'],
   masked: [],
 }
 

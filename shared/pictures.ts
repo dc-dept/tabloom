@@ -1,18 +1,22 @@
 // 圖片欄位：格子裡只存一小段代號（或網址），圖檔另外放在 tabloom 的設定資料庫。前後端共用。
 
-/** 代號是圖檔內容的 SHA-256，所以同一張圖只存一份，也猜不到。 */
+import { FILE_REF } from './files.ts'
+
+/** 代號是圖檔與小圖內容的 SHA-256，所以同一張圖只存一份。 */
 const REF = /^tabloom:image\/([0-9a-f]{64})$/
 /** 欄位收得下的內容；PostgreSQL 與 JavaScript 都看得懂的寫法。 */
 export const PICTURE_VALUE = String.raw`^(tabloom:image/[0-9a-f]{64}|https?://\S+)$`
 
 export const pictureRef = (hash: string) => `tabloom:image/${hash}`
 export const refHash = (v: unknown) => (typeof v === 'string' ? REF.exec(v)?.[1] ?? null : null)
-/** 寫成文字時，代號對人沒有意義。 */
-export const withoutRefs = (text: string) => text.replaceAll(/tabloom:image\/[0-9a-f]{64}/g, '（圖片）')
+/** 寫成文字時，代號對人沒有意義；附件只留檔名。 */
+export const withoutRefs = (text: string) => text.replaceAll(/tabloom:image\/[0-9a-f]{64}/g, '（圖片）').replaceAll(new RegExp(FILE_REF, 'g'), '')
 export const isPictureValue = (v: string) => new RegExp(PICTURE_VALUE).test(v)
 
 /** 一張圖最多多大；手機拍的照片在瀏覽器裡先縮小，所以通常只有幾百 KB。 */
 export const MAX_PICTURE = 2 * 1024 * 1024
+/** 一次最多問幾張。 */
+export const MAX_READ = 24
 /** 格子裡的小圖。 */
 export const MAX_THUMB = 200 * 1024
 /** 縮小後，長的那一邊最多幾個像素。 */

@@ -168,7 +168,7 @@ export function labelFieldOf(fields: Pick<Field, 'name' | 'kind'>[]): string | n
 function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): FieldKind {
   if (linkable) return 'link'
   if (c.enum_options) return 'select'
-  if (['text', 'varchar', 'bpchar'].includes(c.base_type)) return saved === 'longtext' || saved === 'select' || saved === 'person' || saved === 'image' ? saved : 'text'
+  if (['text', 'varchar', 'bpchar'].includes(c.base_type)) return saved === 'longtext' || saved === 'select' || saved === 'person' || saved === 'image' || saved === 'file' ? saved : 'text'
   if (c.base_type === '_text' && saved === 'multi') return 'multi'
   if (['int2', 'int4', 'int8', 'numeric', 'float4', 'float8'].includes(c.base_type)) return 'number'
   if (c.base_type === 'bool') return 'checkbox'

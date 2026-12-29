@@ -71,7 +71,7 @@ test('選檔案、貼上、拖進來都能放圖片，點一下放大，復原�
   await drop(2, 0, 'a.png', 'image/png', photo(4))
   await page.getByText('「車型」不是圖片欄位').waitFor()
   await drop(2, PHOTO, 'a.pdf', 'application/pdf', Buffer.from('x'))
-  await page.getByText('拖進來的不是圖片').waitFor()
+  await page.getByText('這一欄放的是圖片，這個檔案不是').waitFor()
   await drop(2, PHOTO, 'a.png', 'image/png', Buffer.from('壞掉的圖'))
   await page.getByText('這不是看得懂的圖片').waitFor()
   await shot(page, 'grid')
@@ -108,8 +108,9 @@ test('選檔案、貼上、拖進來都能放圖片，點一下放大，復原�
 test('圖片打不開時說清楚，不影響其他格', { timeout: 40_000 }, async () => {
   await makeTable()
   const ref = await upload(1), { rows } = await world.call('POST', '/tables/車子規格/query', { match: 'all', filters: [], sorts: [], search: '', limit: 10, offset: 0 })
-  const values = [ref, `tabloom:image/${'0'.repeat(64)}`, 'https://gone.tabloom.example/a.jpg']
+  const lost = await upload(77), values = [ref, lost, 'https://gone.tabloom.example/a.jpg']
   await world.call('POST', '/tables/車子規格/changes', { update: rows.map((r: { id: string }, i: number) => ({ id: r.id, values: { 照片: values[i] } })) })
+  await world.pool.query('delete from tabloom.images where hash = $1', [lost.split('/')[1]])
   const page = await world.open(browser)
   page.setDefaultTimeout(8000)
   await page.route('https://gone.tabloom.example/**', (route) => route.fulfill({ status: 404, body: '' }))
@@ -185,7 +186,7 @@ test('三百張照片：捲到才讀，一次不會全部下載', { timeout: 90_
   const page = await world.open(browser)
   page.setDefaultTimeout(8000)
   let read = 0
-  page.on('request', (r) => { if (/\/images\/[0-9a-f]{64}/.test(r.url())) read++ })
+  page.on('request', (r) => { if (r.url().endsWith('/images/read')) read += r.postDataJSON().images.length })
   await go(page)
   await cell(page, 0, PHOTO).locator('img').waitFor()
   await page.waitForTimeout(800)

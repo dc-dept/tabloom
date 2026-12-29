@@ -1,5 +1,6 @@
 // CSV 的解析、輸出與欄位類型判斷；沒有相依套件，前後端都能用。
 import { refHash } from './pictures.ts'
+import { fileNames } from './files.ts'
 import type { EditableKind } from './types.ts'
 import { TIMES, isNothing, markPair, readDate, readMark, readNumber } from './values.ts'
 
@@ -129,6 +130,7 @@ export function guessKind(values: string[], name = ''): EditableKind {
   const written = values.map((v) => v.trim()).filter((v) => v && !FORMULA_ERROR.test(v))
   const filled = written.filter((v) => !isNothing(v))
   if (filled.length > 0) {
+    if (filled.every((v) => fileNames(v))) return 'file'
     // 大多是圖片，偶爾寫「待補」，還是圖片欄位。
     if (filled.filter((v) => refHash(v)).length * 2 > filled.length) return 'image'
     // 「手機 購入價」說的是購入價，不是手機號碼。

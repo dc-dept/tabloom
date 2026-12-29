@@ -28,7 +28,7 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
 
   const found = new Map<string, Map<string, Set<string>>>()
   for (const table of cat.tables) {
-    const fields = table.fields.filter((f) => !isBorrowed(f) && !['checkbox', 'longtext', 'other', 'multi', 'links', 'image'].includes(f.kind))
+    const fields = table.fields.filter((f) => !isBorrowed(f) && !['checkbox', 'longtext', 'other', 'multi', 'links', 'image', 'file'].includes(f.kind))
     if (!fields.length) continue
     const { rows: hits } = await db.query<{ n: number; v: string }>(
       `select distinct u.n, u.v from (select ${stored(table)} from ${cat.ref(table)} ${table.primaryKey ? `order by ${quote(table.primaryKey)} desc` : ''} limit ${SAMPLE}) r
@@ -48,7 +48,7 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
   /** 每個欄位現在的內容長什麼樣子，用來分辨手機、編號和名字。 */
   const samples = new Map<string, Map<string, string[]>>()
   for (const table of cat.tables.filter((t) => t.primaryKey)) {
-    const fields = table.fields.filter((f) => !isBorrowed(f) && !['longtext', 'other', 'multi', 'links', 'image'].includes(f.kind))
+    const fields = table.fields.filter((f) => !isBorrowed(f) && !['longtext', 'other', 'multi', 'links', 'image', 'file'].includes(f.kind))
     if (!fields.length) continue
     const { rows: some } = await db.query<Record<string, string | null>>(
       `select ${fields.map((f, n) => `left(${textExpr(cat, table, f)}, 60) as "${n}"`).join(', ')} from (select ${stored(table)} from ${cat.ref(table)} order by ${quote(table.primaryKey!)} desc limit ${LOOK}) r`)

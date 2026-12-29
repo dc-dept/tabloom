@@ -1,7 +1,7 @@
-import { useContext, useEffect, useRef, useState } from 'react'
-import { MAX_PICTURE, MAX_THUMB, PICTURE_SIDE, pictureRef, pictureType, refHash, sha256, THUMB_SIDE } from '../../shared/pictures.ts'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { MAX_PICTURE, MAX_READ, MAX_THUMB, PICTURE_SIDE, pictureRef, pictureType, refHash, sha256, THUMB_SIDE } from '../../shared/pictures.ts'
 import type { CellValue, Field } from '../../shared/types.ts'
-import { ApiContext, useApi, type DatabaseApi } from './api.ts'
+import { ApiContext, useApi, type DatabaseApi, type Spot } from './api.ts'
 import { saveFile } from './files.ts'
 import { PICTURES } from './names.ts'
 import { usePhone } from './phone.ts'
@@ -15,15 +15,27 @@ export interface Prepared { ref: string; data: Blob; thumb: Blob | null }
 
 // ---- 讀圖 ----
 
-/** 讀過的圖，依代號記著；內容不會變，所以不用重讀。 */
-const loaded = new Map<string, Promise<string>>()
+/** 現在畫的是哪張表的哪一筆。 */
+const SpotContext = createContext<Spot>({})
+export const useSpot = () => useContext(SpotContext)
+/** 裡面的圖片與檔案都是這一筆的；沒有寫的沿用外面的。 */
+export function At({ table, row, past, children }: { table?: string; row?: string | null; past?: boolean; children: ReactNode }) {
+  const outside = useSpot()
+  return <SpotContext value={{ ...outside, ...(table !== undefined && { table, row: undefined, past: undefined }), ...(row != null && { row }), ...(past && { past }) }}>{children}</SpotContext>
+}
+
+/** 自己剛挑的圖，本來就在手上，不必再問伺服器。 */
+const mine = new Map<string, Promise<string>>()
+/** 讀過的小圖；捲來捲去時不必一直重讀，過一會兒就要重新問還看不看得到。 */
+const loaded = new Map<string, { at: number; url: Promise<string> }>()
+const KEEP = 60_000
 const keyOf = (hash: string, small: boolean) => `${hash}${small ? ' small' : ''}`
-/** 剛挑好、或還在匯入檔裡的圖，不必再從伺服器讀一次。 */
+/** 剛挑好、或還在匯入檔裡的圖。 */
 export function remember({ ref, data, thumb }: Prepared) {
   const hash = refHash(ref)!
-  if (loaded.has(keyOf(hash, false)) && loaded.has(keyOf(hash, true))) return
-  loaded.set(keyOf(hash, false), Promise.resolve(URL.createObjectURL(data)))
-  loaded.set(keyOf(hash, true), Promise.resolve(URL.createObjectURL(thumb ?? data)))
+  if (mine.has(keyOf(hash, false))) return
+  mine.set(keyOf(hash, false), Promise.resolve(URL.createObjectURL(data)))
+  mine.set(keyOf(hash, true), Promise.resolve(URL.createObjectURL(thumb ?? data)))
 }
 /** 還在匯入檔裡的圖：看得到的才解開、縮小。 */
 const inFile = new Map<string, { read: () => Promise<Uint8Array<ArrayBuffer>>; ready?: Promise<Prepared> }>()
@@ -57,18 +69,52 @@ export async function sendPictures(api: DatabaseApi, refs: string[], tell: (done
   }))
 }
 
-function load(api: DatabaseApi, hash: string, small: boolean) {
-  const waiting = readyOf(pictureRef(hash))
-  if (waiting) return waiting.then((p) => { remember(p); return loaded.get(keyOf(refHash(p.ref)!, small))! })
-  const key = keyOf(hash, small), known = loaded.get(key)
-  if (known) return known
-  const reading = api.image(hash, small).then((blob) => URL.createObjectURL(blob))
-  loaded.set(key, reading)
-  // 斷線讀不到的不要記著，下次再試。
-  reading.catch(() => loaded.delete(key))
-  return reading
+interface Asked { hash: string; spot: Spot; done: (url: string) => void; fail: (e: Error) => void }
+/** 同一時間要的小圖湊成一次問。 */
+const asking = new Map<DatabaseApi, Asked[]>()
+function ask(api: DatabaseApi, hash: string, spot: Spot) {
+  return new Promise<string>((done, fail) => {
+    const waiting = asking.get(api)
+    if (waiting) return void waiting.push({ hash, spot, done, fail })
+    const all: Asked[] = [{ hash, spot, done, fail }]
+    asking.set(api, all)
+    setTimeout(() => {
+      asking.delete(api)
+      for (let i = 0; i < all.length; i += MAX_READ) void read(api, all.slice(i, i + MAX_READ), true)
+    }, 20)
+  })
+}
+async function read(api: DatabaseApi, asked: Asked[], small: boolean) {
+  try {
+    const { images } = await api.readImages(asked.map((a) => ({ hash: a.hash, ...a.spot })), small)
+    for (const [i, a] of asked.entries()) { const data = images[i]; if (data) a.done(urlOf(data)); else a.fail(new Error('圖片打不開')) }
+  } catch (e) { for (const a of asked) a.fail(e as Error) }
+}
+function urlOf(encoded: string) {
+  const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+  return URL.createObjectURL(new Blob([bytes], { type: pictureType(bytes) ?? 'application/octet-stream' }))
 }
 
+function load(api: DatabaseApi, hash: string, small: boolean, spot: Spot): Promise<string> {
+  const waiting = readyOf(pictureRef(hash))
+  if (waiting) return waiting.then((p) => { remember(p); return mine.get(keyOf(refHash(p.ref)!, small))! })
+  const own = mine.get(keyOf(hash, small))
+  if (own) return own
+  // 放大看的每次都重新問。
+  if (!small) return new Promise((done, fail) => void read(api, [{ hash, spot, done, fail }], false))
+  const known = loaded.get(hash)
+  if (known && Date.now() - known.at < KEEP) return known.url
+  // 畫面上的圖已經讀進來了，網址收掉也還在。
+  known?.url.then((url) => setTimeout(() => URL.revokeObjectURL(url), 10_000), () => {})
+  const url = ask(api, hash, spot)
+  loaded.set(hash, { at: Date.now(), url })
+  // 斷線或看不到的不要記著，下次再試。
+  url.catch(() => { if (loaded.get(hash)?.url === url) loaded.delete(hash) })
+  return url
+}
+
+/** 內容是傳上來的，不能打字。 */
+export const isUpload = (kind: Field['kind']) => kind === 'image' || kind === 'file'
 const isUrl = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\/\S+$/i.test(v.trim())
 /** 這一格放的是不是圖片：圖片欄位，或名稱看得出來、放網址的文字欄位。 */
 export const pictureOf = (field: Field, v: CellValue | undefined): string | null =>
@@ -76,7 +122,7 @@ export const pictureOf = (field: Field, v: CellValue | undefined): string | null
 
 /** 捲到了才讀，很多張時才不會一次全部下載。now 是列印時，馬上讀。 */
 export function Photo({ value, small = true, now = false, alt = '', onFail }: { value: string; small?: boolean; now?: boolean; alt?: string; onFail?: () => void }) {
-  const api = useContext(ApiContext)
+  const api = useContext(ApiContext), { table, row, past } = useSpot()
   const hash = refHash(value)
   const [src, setSrc] = useState(hash ? null : value)
   const [failed, setFailed] = useState(false)
@@ -87,12 +133,12 @@ export function Photo({ value, small = true, now = false, alt = '', onFail }: { 
     if (!hash) return setSrc(value)
     setSrc(null)
     let live = true
-    const read = () => { if (api) load(api, hash, small).then((url) => { if (live) setSrc(url) }, () => { if (live) fail() }); else fail() }
+    const read = () => { if (api) load(api, hash, small, { table, row, past }).then((url) => { if (live) setSrc(url) }, () => { if (live) fail() }); else fail() }
     if (now || !box.current) { read(); return () => { live = false } }
     const watch = new IntersectionObserver((all) => { if (all.some((e) => e.isIntersecting)) { watch.disconnect(); read() } }, { rootMargin: '300px' })
     watch.observe(box.current)
     return () => { live = false; watch.disconnect() }
-  }, [api, value, small, now])
+  }, [api, value, small, now, table, row, past])
   if (failed) return <span className="no-picture" data-failed>圖片打不開</span>
   if (!src) return <span className="no-picture" data-waiting ref={box} aria-label="圖片讀取中" />
   return <img src={src} alt={alt} loading={hash || now ? 'eager' : 'lazy'} decoding="async" draggable={false} referrerPolicy="no-referrer" onError={fail} />
@@ -102,27 +148,29 @@ export function Photo({ value, small = true, now = false, alt = '', onFail }: { 
 
 const OPEN = 'tabloom:picture'
 /** 放大看一張圖。 */
-export const enlarge = (value: string, title: string) => dispatchEvent(new CustomEvent(OPEN, { detail: { value, title } }))
+export const enlarge = (value: string, title: string, spot: Spot) => dispatchEvent(new CustomEvent(OPEN, { detail: { value, title, spot } }))
+
+interface Shown { value: string; title: string; spot: Spot }
 
 /** 整個畫面只有一個，誰都可以請它打開。 */
 export function PictureViewer() {
   const api = useApi()
-  const [shown, setShown] = useState<{ value: string; title: string } | null>(null)
+  const [shown, setShown] = useState<Shown | null>(null)
   useEffect(() => {
-    const open = (e: Event) => setShown((e as CustomEvent<{ value: string; title: string }>).detail)
+    const open = (e: Event) => setShown((e as CustomEvent<Shown>).detail)
     addEventListener(OPEN, open)
     return () => removeEventListener(OPEN, open)
   }, [])
   if (!shown) return null
-  const { value, title } = shown, hash = refHash(value)
+  const { value, title, spot } = shown, hash = refHash(value)
   const download = async () => {
-    const blob = await fetch(await load(api, hash!, false)).then((r) => r.blob())
+    const blob = await fetch(await load(api, hash!, false, spot)).then((r) => r.blob())
     const type = pictureType(new Uint8Array(await blob.slice(0, 16).arrayBuffer()))
     saveFile(blob, `${title}.${type === 'image/jpeg' || !type ? 'jpg' : type.slice(6)}`)
   }
   return (
     <Dialog wide title={title} onClose={() => setShown(null)}>
-      <div className="big-picture"><Photo key={value} value={value} small={false} now alt={title} /></div>
+      <div className="big-picture"><SpotContext value={spot}><Photo key={value} value={value} small={false} now alt={title} /></SpotContext></div>
       <div className="actions">
         {hash ? <button onClick={() => void download().catch(() => {})}>存到電腦</button> : <a className="link" href={value} target="_blank" rel="noopener noreferrer">在新分頁打開</a>}
         <button className="primary" autoFocus onClick={() => setShown(null)}>關閉</button>
@@ -133,11 +181,12 @@ export function PictureViewer() {
 
 /** 格子與卡片裡的小圖，點一下放大。放在按鈕裡時，點下去是那個按鈕的事。 */
 export function Thumb({ value, title, now }: { value: string; title: string; now?: boolean }) {
+  const spot = useSpot()
   const [failed, setFailed] = useState(false)
   useEffect(() => setFailed(false), [value])
   return (
     <span className="thumb" data-failed={failed || undefined} title={failed ? '圖片打不開，可能已經移走，或網址不對' : '點一下放大'}
-      onClick={(e) => { if (failed || e.currentTarget.closest('button')) return; e.stopPropagation(); enlarge(value, title) }}>
+      onClick={(e) => { if (failed || e.currentTarget.closest('button')) return; e.stopPropagation(); enlarge(value, title, spot) }}>
       <Photo value={value} now={now} alt={title} onFail={() => setFailed(true)} />
     </span>
   )
@@ -176,10 +225,12 @@ export async function preparePicture(file: Blob): Promise<Prepared> {
   let thumb = data!.size > 30_000 ? await toBlob(shrink(image, THUMB_SIDE), .8) : null
   if (thumb && (thumb.size > MAX_THUMB || thumb.size >= data!.size)) thumb = null
   image.close()
-  return { ref: pictureRef(sha256(new Uint8Array(await data!.arrayBuffer()))), data: data!, thumb }
+  const sha = async (b: Blob) => sha256(new Uint8Array(await b.arrayBuffer())), whole = await sha(data!)
+  // 和伺服器算的一樣，見 server/pictures.ts。
+  return { ref: pictureRef(thumb ? sha256(new TextEncoder().encode(whole + await sha(thumb))) : whole), data: data!, thumb }
 }
 
-const base64 = (blob: Blob) => new Promise<string>((done, fail) => {
+export const base64 = (blob: Blob) => new Promise<string>((done, fail) => {
   const reader = new FileReader()
   reader.onload = () => done((reader.result as string).split(',')[1]!)
   reader.onerror = () => fail(new Error('讀不到這個檔案，請再試一次。'))

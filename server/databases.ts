@@ -1056,6 +1056,7 @@ export class Databases {
     const { rows: gone } = await tx.query<{ database: string; who: string; share: string }>(`with ${BEST} delete from tabloom.members m where m.share_id is not null and ($1::bigint is null or m.database_id = $1) and ($2::bigint is null or m.user_id = $2)
       and not exists (select from best b where b.database_id = m.database_id and b.user_id = m.user_id)
       returning m.database_id::text as database, m.user_id::text as who, m.share_id::text as share`, [database, user, ending])
+    for (const g of gone) await this.#stopMail(tx, g.database, g.who)
     const aside = await this.#asideOf(tx, gone)
     await tx.query(`with ${BEST} insert into tabloom.members (database_id, user_id, share_id) select database_id, user_id, share_id from best
       on conflict (database_id, user_id) do update set share_id = excluded.share_id where members.share_id <> excluded.share_id`, [database, user, ending])
@@ -1126,8 +1127,15 @@ export class Databases {
       `delete from tabloom.members m using tabloom.databases d
         where d.id = m.database_id and m.database_id = $1 and m.user_id = $2
         returning m.username, m.access, d.owner_id::text as "ownerId"`, [id, memberId])
+    await this.#stopMail(this.#db, id, memberId)
     this.#forget(`${id}/${memberId}`)
     return gone?.access && gone.username ? this.#dropRoles(id, gone.ownerId, [{ username: gone.username, user: memberId }]) : []
+  }
+
+  /** 離開的人不再收到定時寄的報告；之後再加回來，也要由管理者重新選，不會自己恢復。 */
+  async #stopMail(db: pg.Pool | pg.PoolClient, id: string, who: string) {
+    await db.query('update tabloom.deliveries set people = array_remove(people, $2::bigint) where database_id = $1 and $2::bigint = any(people)', [id, who])
+    await db.query(`delete from tabloom.deliveries where database_id = $1 and channel_id is null and people = '{}'`, [id])
   }
 
   /** 移除之前記下他的限制；資料庫連不上也要能移除，那時加回來會全部先藏起來。 */

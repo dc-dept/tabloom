@@ -165,7 +165,7 @@ const sharedIn = (user: string) => (user.startsWith(KEY) ? 'keys' : user.startsW
 const idOf = (user: string) => (sharedIn(user) ? user.slice(user.indexOf(':') + 1) : user)
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
-export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'cell' | 'longtext' | 'select' | 'multi' | 'person' | 'image'
+export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'cell' | 'longtext' | 'select' | 'multi' | 'person' | 'image' | 'file'
 
 export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup' | 'rollup' | 'links' | 'cell'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup } | { kind: 'rollup'; options: Rollup }
   /** via 是存放配對的表格。 */
@@ -368,7 +368,7 @@ export class Meta {
 
   async saveField(table: string, field: string, kind: FieldKind, options: string[] = []) {
     await this.#db.query('delete from tabloom.fields where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, field])
-    if (kind === 'longtext' || kind === 'select' || kind === 'multi' || kind === 'person' || kind === 'image') {
+    if (kind === 'longtext' || kind === 'select' || kind === 'multi' || kind === 'person' || kind === 'image' || kind === 'file') {
       await this.#db.query('insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, $4, $5)',
         [this.#database, table, field, kind, JSON.stringify(options)])
     }
@@ -665,8 +665,8 @@ export class Meta {
 
   /** 每張表自己的設定（base）也存在一起，但不是檢視，不能當成檢視修改或刪除。 */
   async view(id: string) {
-    const { rows } = await this.#db.query<{ table_name: string; config: ViewConfig; mine: boolean }>(
-      'select table_name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and kind <> \'base\' and (owner is null or owner = $3)', [id, this.#database, this.#user])
+    const { rows } = await this.#db.query<{ table_name: string; name: string; config: ViewConfig; mine: boolean }>(
+      'select table_name, name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and kind <> \'base\' and (owner is null or owner = $3)', [id, this.#database, this.#user])
     return rows[0]
   }
 

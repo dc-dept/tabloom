@@ -82,7 +82,9 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
       return onCreated(same.id)
     }
     const name = type === 'due' ? `快到期的${table.name}` : type === 'low' ? `該補的${table.name}` : `沒填${missing}的${table.name}`
-    await onCreated((await api.createView(table.name, 'grid', name, config)).id)
+    // 同一張表有兩個日期要提醒時，名稱要分得出是哪一個。
+    const which = config.filters[0]?.field, taken = (n: string) => table.views.some((v) => v.name === n)
+    await onCreated((await api.createView(table.name, 'grid', taken(name) && which ? `${name}（${which}）` : name, config)).id)
   }, onClose)
 
   return (

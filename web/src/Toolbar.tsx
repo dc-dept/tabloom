@@ -7,7 +7,7 @@ import { sortLabel } from './format.ts'
 import type { History, Stepped } from './history.ts'
 import type { Layout } from './layout.ts'
 import { usePhone } from './phone.ts'
-import { Popover } from './ui.tsx'
+import { MenuItem, Popover } from './ui.tsx'
 
 export type Tool = 'filter' | 'sort' | 'group' | 'hide'
 
@@ -35,6 +35,9 @@ interface Props {
   onRemind: (() => void) | null
   /** 依條件上色，同樣是大家共用的。 */
   onMark: (() => void) | null
+  /** 這張表已經有上色的條件、有提醒。 */
+  marked: boolean
+  reminded: boolean
   /** 只能看的人沒有東西可以復原。 */
   editable: boolean
   /** 不能新增，或畫面上已經有別的入口時是 null。 */
@@ -44,7 +47,7 @@ interface Props {
   onStep: (step: () => Promise<Stepped | null>) => void
 }
 
-export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onMark, editable }: Props) {
+export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onMark, marked, reminded, editable }: Props) {
   const phone = usePhone()
   // 手機畫面小，只留搜尋與篩選，其他的按一下才列出來。
   const [more, setMore] = useState(false)
@@ -60,6 +63,15 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
   // 可以加總的欄位；分機、年份這類代號加起來沒有意義。
   const summable = listed.filter((f) => f.kind === 'number' && !CODE_NAME.test(f.name) && !hidden.includes(f.name))
   const unsorted = usable.filter((f) => !sorts.some((s) => s.field === f.name))
+
+  const marking = layout?.summary ? null : onMark
+  const download = byGroup ? '下載每組的數字' : narrowed === null ? '下載 Excel 檔' : `下載這 ${narrowed.toLocaleString()} 筆`
+  const rest = [
+    ...(marking && !marked ? [{ use: 'mark', name: '上色', text: '上色', hint: '例如過期的標成紅色', run: marking }] : []),
+    ...(onRemind && !reminded ? [{ use: 'remind', name: '提醒', text: '提醒', hint: '快到期、漏填的，打開就看到有幾筆', run: onRemind }] : []),
+    { use: 'download', name: '下載', text: download, hint: '下載畫面上看到的內容，可以用 Excel 打開', run: onDownload },
+    ...(onPrint ? [{ use: 'print', name: '列印', text: '列印', hint: '只印內容，不會印出選單與按鈕', run: onPrint }] : []),
+  ]
 
   const button = (key: Tool, text: string, n: number) => (
     <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
@@ -111,7 +123,7 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
         )}
       </div>
       {layout?.cards && hide}
-      {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : layout?.summary ? '其他工具' : layout ? '排序、其他工具' : '排序、分組、隱藏…'}</button>}
+      {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : layout ? '其他工具' : '排序、分組、隱藏…'}</button>}
       {!layout?.summary && <div className="anchor">
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (
@@ -166,15 +178,22 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
         </div>
       )}
       {!layout?.cards && hide}
-      {onMark && !layout?.summary && <div className="anchor"><button className="tool" data-guide="mark" title="例如過期的標成紅色" onClick={onMark}>上色</button></div>}
-      {onRemind && <div className="anchor"><button className="tool" data-guide="remind" onClick={onRemind}>提醒</button></div>}
+      {/* 用到了才留在外面，看得出正在生效；沒用到的收在後面那一顆。 */}
+      {marking && (phone || marked) && <div className="anchor"><button className="tool" data-guide="mark" data-active={marked} title="例如過期的標成紅色" onClick={marking}>上色</button></div>}
+      {onRemind && (phone || reminded) && <div className="anchor"><button className="tool" data-guide="remind" data-active={reminded} onClick={onRemind}>提醒</button></div>}
       <div className="steps">
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title={history.undoes ? `${history.undoes}（Ctrl+Z）` : 'Ctrl+Z'} onClick={() => onStep(history.undo!)}>↶ 復原</button>
-        <button className="tool" disabled={!history.redo} title="重做（Ctrl+Shift+Z）" aria-label="重做" onClick={() => onStep(history.redo!)}>↷</button></>}
-        <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ {byGroup ? '下載每組的數字' : narrowed === null ? '下載 Excel 檔' : `下載這 ${narrowed.toLocaleString()} 筆`}</button>
-        {onPrint && <button className="tool" data-guide="print" title="只印內容，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
+        {(phone || history.redo) && <button className="tool" disabled={!history.redo} title="重做（Ctrl+Shift+Z）" aria-label="重做" onClick={() => onStep(history.redo!)}>↷</button>}</>}
+        {phone ? <>
+          <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ {download}</button>
+          {onPrint && <button className="tool" data-guide="print" title="只印內容，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
+        </> : <div className="anchor">
+          {/* 裡面有什麼直接寫在按鈕上，不用打開來找。 */}
+          <button className="tool" data-use="tools" data-guide={rest.map((r) => r.use).join(' ')} aria-expanded={more} onClick={() => setMore(!more)}>{rest.map((r) => r.name).join('、')} ▾</button>
+          {more && <Popover className="menu" onClose={() => setMore(false)}>{rest.map((r) => <MenuItem key={r.use} use={r.use} text={r.text} hint={r.hint} onClick={() => { setMore(false); r.run() }} />)}</Popover>}
+        </div>}
       </div>
-      <input type="search" className="search" placeholder={phone ? '搜尋這張表，用空格隔開幾個詞' : '搜尋這張表'} title="用空格隔開幾個詞，可以找得更準" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
+      <input type="search" className="search" placeholder={phone ? '搜尋' : '搜尋這張表'} title="用空格隔開幾個詞，可以找得更準" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
     </div>
   )
 }

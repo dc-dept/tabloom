@@ -41,7 +41,7 @@ async function guessable(db: Db, cat: Catalog, table: Table) {
 }
 
 /** 會交出別張表的內容或同事 email 的，不能問。 */
-const reveals = (f: Field) => f.kind === 'image' || !!f.linkTable || !!f.via || f.kind === 'link' || f.kind === 'links' || f.kind === 'person' || isBorrowed(f)
+const reveals = (f: Field) => f.kind === 'image' || f.kind === 'file' || !!f.linkTable || !!f.via || f.kind === 'link' || f.kind === 'links' || f.kind === 'person' || isBorrowed(f)
 
 export const askedIn = (table: Table, config: ViewConfig) => table.fields.filter((f) => !f.readonly && (f.required || config.form!.fields.includes(f.name)))
 

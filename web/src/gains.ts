@@ -31,6 +31,7 @@ export const KIND_GIVES: Partial<Record<FieldKind | 'formula' | 'lookup' | 'roll
   multi: '一筆可以屬於好幾類，都能篩選出來。',
   person: '每個人只看到自己負責的，快到期時提醒本人。',
   image: '照片直接看得到，按一下放大，也能排成圖庫。',
+  file: '規格書、合約跟著這一筆走，點檔名就能下載。',
   link: '不必重複輸入對方的內容，還能統計每一筆被用了幾次。',
   links: '兩邊都看得到彼此，還能統計有幾個。',
 }
