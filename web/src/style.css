@@ -963,14 +963,17 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .tidy li { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .diagram-legend { display: flex; align-items: center; gap: 8px; }
 .diagram-legend svg { flex: none; }
-.diagram { overflow: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
-.diagram > div { position: relative; }
+.diagram-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.diagram-tools > [aria-live] { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.diagram { max-height: 74vh; overflow: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); cursor: grab; }
+.diagram:active { cursor: grabbing; user-select: none; }
+.diagram-canvas { position: relative; transform-origin: 0 0; }
 .diagram svg { position: absolute; inset: 0; }
 .edge path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .edge[data-on=true] path { stroke: var(--accent); stroke-width: 2.5; }
 .table-box { position: absolute; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .table-box[data-on=true] { border-color: var(--accent); }
-.table-box > button { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--accent-soft); color: var(--accent); font-weight: 600; text-align: left; }
+.table-box > button { touch-action: none; user-select: none; display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--accent-soft); color: var(--accent); font-weight: 600; text-align: left; }
 .table-box li { display: flex; align-items: center; gap: 6px; padding: 0 12px; }
 .table-box .kind { flex: none; }
 .table-box li[data-link=true] { color: var(--accent); }
