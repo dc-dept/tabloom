@@ -786,7 +786,7 @@ export interface ConnectPreview {
   label: string
   found: number
   /** 對方沒有的；values 是不同的名稱有幾個。 */
-  missing: { rows: number; values: number; samples: { value: string; rows: number }[] }
+  missing: { rows: number; values: number; samples: { value: string; rows: number; /** 寫法很像的那一筆。 */ like?: { id: string; name: string } }[] }
   /** 對方有好幾筆同名，不知道是哪一筆。 */
   ambiguous: { rows: number; samples: string[] }
   /** 目前填的內容，用來畫改完的樣子。 */
@@ -795,8 +795,6 @@ export interface ConnectPreview {
   several: number
   /** 能不能把沒有的直接加到對方那張表。 */
   canAdd: boolean
-  /** 對方現有而且不重複的名稱，用來指出寫法不同的其實是哪一筆；太多時是空的。 */
-  names: { id: string; name: string }[]
   /** 兩邊都有的欄位（例如部門），自己填的和對方的有幾筆不一樣。 */
   twins: { field: string; differ: number; samples: { name: string; mine: string; theirs: string | null }[] }[]
 }

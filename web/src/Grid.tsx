@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
-import { canSpread, nextColumns } from '../../shared/spread.ts'
+import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
 import { RETURN, STARTS } from './names.ts'
 import { clock } from './api.ts'
@@ -85,7 +85,8 @@ interface Props {
   /** 和別的欄位一起改成一格存一筆；不能調整時是 null。 */
   onSpread: ((field: Field) => void) | null
   /** 攤開的欄位再加一欄；next 是接下來的那個月，看不出來時沒有。 */
-  onNextCell: ((field: Field, next?: { name: string; at: string }) => void) | null
+  /** rest 是一次加到那一年十二月的每一欄。 */
+  onNextCell: ((field: Field, next?: { name: string; at: string }, rest?: { name: string; at: string }[]) => void) | null
   onUnspread: ((field: Field) => void) | null
 }
 
@@ -154,14 +155,21 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
   useEffect(() => { setEdit(null); setSel(null) }, [table.name, offset])
   // 剛新增的欄位可能在畫面外，捲過去才看得出已經加好了。
   const known = useRef({ table: table.name, names: fields.map((f) => f.name).filter((n) => !added?.includes(n)) })
+  const firstOfYear = useRef('')
   useEffect(() => {
     const was = known.current
     known.current = { table: table.name, names: fields.map((f) => f.name) }
-    const last = was.table === table.name && fields.length > was.names.length ? fields.filter((f) => !was.names.includes(f.name)).at(-1) : undefined
-    const head = last && grid.current?.querySelector<HTMLElement>(`th[data-field="${CSS.escape(last.name)}"]`)
+    const all = was.table === table.name && fields.length > was.names.length ? fields.filter((f) => !was.names.includes(f.name)) : []
+    // 一次藏起一年的月份後，也回到剩下的第一個月。
+    const fewer = was.table === table.name ? was.names.length - fields.length : 0
+    const hid = fewer > 0 && (fields.find((f) => f.name === firstOfYear.current) ?? (fewer > 2 && fields.find((f) => f.cell)))
+    // 一次加了好幾個月，從第一個月開始填。
+    const target = hid || (all[0]?.cell ? all[0] : all.at(-1))
+    if (all.length || hid) firstOfYear.current = all.length > 1 && target?.cell ? target.name : ''
+    const head = target && grid.current?.querySelector<HTMLElement>(`th[data-field="${CSS.escape(target.name)}"]`)
     if (!head) return
     // 加了下個月，最想看的是旁邊的合計有沒有跟著變，一起捲進來。
-    const after = last.cell && fields[fields.indexOf(last) + 1]
+    const after = target.cell && all.length === 1 && fields[fields.indexOf(target) + 1]
     if (after) grid.current!.querySelector(`th[data-field="${CSS.escape(after.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     head.setAttribute('data-pointed', '')
@@ -579,6 +587,10 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
           <RowMenu x={headMenu.x} y={headMenu.y} onClose={closeMenu}>
             {f.note && <p className="hint note">{f.note}</p>}
             {onNextCell && f.cell && (() => { const next = nextColumns(table, f.cell.table).find((n) => n.value === f.cell!.value); return item(next ? `加上「${next.name}」` : '再加一欄', () => onNextCell(f, next)) })()}
+            {onNextCell && f.cell && (() => {
+              const next = nextColumns(table, f.cell.table).find((n) => n.value === f.cell!.value), rest = next ? restOfYear(table, next) : []
+              return rest.length > 0 && item(restText(rest), () => onNextCell(f, next, rest))
+            })()}
             {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}

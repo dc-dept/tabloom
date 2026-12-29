@@ -1,6 +1,7 @@
 import type pg from 'pg'
 import { canAddName, canConnect, canLookUp, isBorrowed, ruleFields, ruleText, type ConnectPreview, type Field, type ConnectSuggestion, type SameAs, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
+import { similarFinder } from '../shared/match.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
@@ -11,8 +12,10 @@ import { addLinks, checkNoCells, lookupsOf, rollupsOf, setNote } from './schema.
 // 原本用打字的欄位（例如客戶名稱），改成從已經有的表裡挑。用名稱對應，不分大小寫，也不看前後的空白。
 
 const SAMPLES = 8
-/** 名單太長就不列出來挑。 */
-const NAMES = 500
+/** 找不到的最多列出幾個。 */
+const MISSING = 500
+/** 名單再長就不猜是哪一筆，用搜尋的挑。 */
+const NAMES = 20_000
 const keyOf = (column: string) => `lower(btrim(${quote(column)}::text))`
 const filled = (column: string) => `btrim(${quote(column)}::text) <> ''`
 
@@ -48,11 +51,17 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
           both_ as (select v, rows, coalesce(n, 0) as n from mine left join theirs using (k))
      select coalesce(sum(rows) filter (where n = 1), 0) as found, coalesce(sum(rows) filter (where n = 0), 0) as missing, coalesce(sum(rows) filter (where n > 1), 0) as ambiguous,
             count(*) filter (where n = 0) as "values", coalesce(sum(rows) filter (where n = 0 and v ~ '${SEPARATOR}'), 0) as several,
-            (select json_agg(json_build_object('value', v, 'rows', rows) order by rows desc, v) from (select v, rows from both_ where n = 0 order by rows desc, v limit ${SAMPLES}) s) as "missingSamples",
+            (select json_agg(json_build_object('value', v, 'rows', rows) order by rows desc, v) from (select v, rows from both_ where n = 0 order by rows desc, v limit ${MISSING}) s) as "missingSamples",
             (select array_agg(v) from (select left(v, 40) as v from both_ where n > 1 order by rows desc, v limit ${SAMPLES}) s) as "ambiguousSamples"
        from both_`, [JSON.stringify(same)])
-  const { rows: names } = await db.query<{ id: string; name: string }>(
+  const missing: ConnectPreview['missing']['samples'] = r!.missingSamples ?? []
+  const { rows: names } = !missing.length ? { rows: [] } : await db.query<{ id: string; name: string }>(
     `select min(${quote(target.primaryKey!)}::text) as id, min(${quote(label)}::text collate "C") as name from ${cat.ref(target)} where ${filled(label)} group by ${keyOf(label)} having count(*) = 1 order by 2 limit ${NAMES + 1}`)
+  if (names.length && names.length <= NAMES) {
+    const near = similarFinder(names.map((n) => ({ text: n.name, item: n })))
+    // 像好幾筆時不猜。
+    for (const m of missing) { const like = near(m.value); if (like.length === 1) m.like = like[0]! }
+  }
   // 寫得最多的最能看出會變怎樣。
   const { rows: cells } = await db.query<{ v: string }>(`select btrim(${quote(field.name)}::text) as v from ${cat.ref(table)} where ${filled(field.name)} group by 1 order by length(btrim(${quote(field.name)}::text)) desc, btrim(${quote(field.name)}::text) collate "C" limit 2`)
   const both = many || table.limit || target.limit ? [] : target.fields.filter((f) => canLookUp(f) && f.name !== label && table.fields.some((x) => x !== field && x.name === f.name && !x.primaryKey && !isBorrowed(x)))
@@ -66,8 +75,8 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
     twins.push({ field: f.name, differ: Number(rows[0]?.total ?? 0), samples: rows.map(({ name, mine, theirs }) => ({ name, mine, theirs })) })
   }
   return {
-    twins, cells: cells.map((c) => c.v), names: names.length > NAMES ? [] : names, label, found: Number(r!.found), several: Number(r!.several),
-    missing: { rows: Number(r!.missing), values: Number(r!.values), samples: r!.missingSamples ?? [] },
+    twins, cells: cells.map((c) => c.v), label, found: Number(r!.found), several: Number(r!.several),
+    missing: { rows: Number(r!.missing), values: Number(r!.values), samples: missing },
     ambiguous: { rows: Number(r!.ambiguous), samples: r!.ambiguousSamples ?? [] },
     // 其他欄位一定要填時，只有名稱加不進去。
     canAdd: canAddName(target),
