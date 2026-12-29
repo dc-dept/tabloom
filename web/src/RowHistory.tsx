@@ -7,6 +7,9 @@ import { display } from './format.ts'
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 const ACTION: Record<HistoryEntry['action'], string> = { insert: '新增了這筆', update: '', delete: '刪除了這筆', restore: '救回了這筆' }
 
+/** 從哪個檔案匯入；沒有檔名時只說是匯入的。 */
+export const fileText = (file: string) => (file ? `匯入自「${file}」` : '匯入的')
+
 export function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
   if (field.kind === 'checkbox') return v === true ? '已勾選' : '未勾選'
   const label = v === null ? null : field.via ? splitMulti(v).map((id) => labels[id] ?? '').join('\n') : labels[String(v)] ?? null
@@ -39,7 +42,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
         {entries?.map((e) => {
           const back = e.changes.filter((c) => table.can.update && !table.fields.find((f) => f.name === c.field)!.readonly)
           return (<li key={e.id}>
-            <span className="hint">{when.format(new Date(e.at))}　{e.by === me ? '你' : `同事 ${e.by}`}{e.via && `　透過「${e.via}」`}</span>
+            <span className="hint">{when.format(new Date(e.at))}　{e.by === me ? '你' : `同事 ${e.by}`}{e.via && `　透過「${e.via}」`}{e.file !== undefined && `　${fileText(e.file)}`}</span>
             {ACTION[e.action] && <span>{ACTION[e.action]}</span>}
             {e.changes.map((c) => {
               const field = table.fields.find((f) => f.name === c.field)!
@@ -58,7 +61,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
           </li>)
         })}
       </ol>
-      {entries && <p className="hint">只包含最近一年在 tabloom 裡的修改，不含匯入與其他程式的修改。</p>}
+      {entries && <p className="hint">只包含最近一年在 tabloom 裡的修改，不含其他程式的修改。</p>}
     </details>
   )
 }
