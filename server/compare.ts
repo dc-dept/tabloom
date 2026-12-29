@@ -157,10 +157,11 @@ export async function compareRows(tx: pg.PoolClient, cat: Catalog, table: Table,
   }
 
   // 用 Email 或編號對不到，表裡卻有同名的，也要問；直接新增會變成兩個王小明。
-  const label = req.fields.indexOf(table.labelField ?? '')
+  // 名單裡難免有人同名，所以姓名不必幾乎都不同；紀錄裡同一個人出現很多次，才不問。
+  const person = req.fields.findIndex((n) => /^(姓名|名字|員工|同仁)$/.test(n)), own = req.fields.indexOf(table.labelField ?? ''), label = own >= 0 ? own : person
   if (label >= 0 && !at.includes(label)) {
     const left = rows.flatMap((r, i) => (!ids.has(i) && r.repeats === null ? [{ at: i, text: raw[label]![i] ?? '' }] : []))
-    for (const { at: i, ids: list } of await findNamed(tx, cat, table, left, [...ids.values()].flat(), MATCHES)) {
+    for (const { at: i, ids: list } of await findNamed(tx, cat, table, left, [...ids.values()].flat(), MATCHES, req.fields[label], label === person ? 0.7 : 0.9)) {
       ids.set(i, list)
       Object.assign(rows[i]!, { exact: false, named: true })
     }
