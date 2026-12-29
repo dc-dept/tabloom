@@ -1,6 +1,7 @@
 import { emptyConfig, markFilters, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
+import { outdate } from './past.ts'
 import type { MaskReader } from './masks.ts'
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
@@ -232,9 +233,13 @@ export class Meta {
   async limitFilters() {
     const { rows } = await this.#db.query<{ filters: RowLimit['filters'] | null }>(
       `select config -> 'filters' as filters from tabloom.limits where database_id = $1
-       union all select t.value -> 'filters' from tabloom.keys, jsonb_each(limits) t where database_id = $1`, [this.#database])
+       union all select t.value -> 'filters' from tabloom.keys, jsonb_each(limits) t where database_id = $1
+       union all select config -> 'filters' from tabloom.past_limits where database_id = $1`, [this.#database])
     return rows.map((r) => r.filters ?? [])
   }
+
+  /** 名稱或選項改了，移除的同事與金鑰收起來的條件不會跟著改，記下不能照用。 */
+  async outdate(names: string[]) { await outdate(this.#db, this.#database, names) }
 
   async limitsOf(user: string) {
     const { rows } = await this.#db.query<{ name: string; limit: RowLimit }>(user.startsWith(KEY)

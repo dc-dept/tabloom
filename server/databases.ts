@@ -8,7 +8,7 @@ import { applyLimit, dropLimits, hiddenTables, limitedTables, openColumns, type 
 import { Catalog } from './catalog.ts'
 import { KEY, Meta } from './meta.ts'
 import { changeAccess, changePassword, createReader, createRole, dropRole, grant, myRole, readableBy, setReadable, takeOver, useSchema } from './roles.ts'
-import { attempt, forget, forKey, putAway, revive, snapshots, type Past } from './past.ts'
+import { attempt, forget, putAway, reviveKey, reviveMember, shapes } from './past.ts'
 import { Secrets } from './secrets.ts'
 
 export interface Target { host: string; port: number; database: string; schema: string; ssl: SslMode }
@@ -359,7 +359,7 @@ export class Databases {
       const exists = (await pool.query('select from pg_roles where rolname = $1', [username])).rowCount
       const tables = exists ? await readableBy(pool, cat, username) : []
       keys.push({ ...key, tables, limits: exists ? await this.#limits(pool, cat.schema, username, Object.entries(limits).filter(([table]) => tables.includes(table)).map(([table, limit]) => ({ ...limit, table }))) : [],
-        past: (await revive(this.#db, pool, cat, id, KEY + key.id)).map(({ table, limit }) => ({ ...forKey(cat, table, limit), table, active: true })).filter((l) => !tables.includes(l.table)) })
+        past: [...await reviveKey(this.#db, id, KEY + key.id, cat, () => shapes(pool, cat))].map(([table, limit]) => ({ ...limit, table, active: true })).filter((l) => !tables.includes(l.table)) })
     }
     return keys
   }
@@ -397,14 +397,13 @@ export class Databases {
       const { rows: [saved] } = await settings.query<{ name: string; limits: Record<string, RowLimit> }>('select name, limits from tabloom.keys where id = $1 for update', [keyId])
       const user = KEY + keyId, meta = new Meta(settings, id, userId)
       const cat = await Catalog.load(tx, schema, meta)
-      const dropped = Object.keys(saved!.limits).filter((name) => !tables.includes(name)), kept = await snapshots(tx, cat, dropped)
-      const before = Object.fromEntries((await revive(settings, tx, cat, id, user)).map((p) => [p.table, { ...p, limit: forKey(cat, p.table, p.limit) }]))
-      await putAway(settings, id, user, dropped.map((table) => ({ table, limit: saved!.limits[table]!, snapshot: kept.get(table) ?? null })))
+      const now = await shapes(tx, cat), before = await reviveKey(settings, id, user, cat, async () => now)
+      await putAway(settings, id, user, Object.entries(saved!.limits).flatMap(([table, limit]) => (tables.includes(table) ? [] : [{ table, limit }])), now)
       for (const name of new Set([...Object.keys(saved!.limits), ...tables])) {
-        const { hidden: _, ...limit } = (tables.includes(name) ? limits?.[name] ?? saved!.limits[name] ?? before[name]?.limit : null) ?? { match: 'all', filters: [] }
+        const { hidden: _, ...limit } = (tables.includes(name) ? limits?.[name] ?? saved!.limits[name] ?? before.get(name) : null) ?? { match: 'all', filters: [] }
         await meta.saveLimit(name, user, limit)
       }
-      await forget(settings, id, user, tables.flatMap((name) => [name, ...(before[name] ? [before[name].name] : [])]).filter((name) => !dropped.includes(name)))
+      await forget(settings, id, user, tables.flatMap((name) => now.get(name)?.oid ?? []))
       // 先全部拿掉再重新設定，換過好幾次也不會留下舊的條件。
       await dropLimits(tx, username)
       await setReadable(tx, cat, username, tables)
@@ -544,7 +543,7 @@ export class Databases {
     if (!(await settings.query('select from tabloom.past_limits where database_id = $1 and who = $2 limit 1', [id, member.user])).rowCount) return []
     const meta = new Meta(settings, id, ownerId)
     return transaction(pool, async (tx) => {
-      const cat = await Catalog.load(tx, schema, meta), past = await revive(settings, tx, cat, id, member.user)
+      const cat = await Catalog.load(tx, schema, meta), past = await reviveMember(settings, id, member.user, cat, tx)
       // 條件可能互相參照，所以先全部存好再套用。
       for (const { table, limit } of past) await meta.saveLimit(table, member.user, limit)
       for (const { table, limit } of past) {
@@ -584,13 +583,16 @@ export class Databases {
     return gone?.access && gone.username ? this.#dropRoles(id, gone.ownerId, [{ username: gone.username, user: memberId }]) : []
   }
 
-  /** 移除之前記下他的限制；資料庫連不上也要能移除，那時加回來會整張表先藏起來。 */
+  /** 移除之前記下他的限制；資料庫連不上也要能移除，那時加回來會全部先藏起來。 */
   async #keepLimits(id: string, memberId: string) {
-    const ownerId = await this.owner(id), meta = new Meta(this.#db, id, ownerId), saved = await meta.limitsOf(memberId)
+    const { rows: [m] } = await this.#db.query<{ access: Access | null }>('select access from tabloom.members where database_id = $1 and user_id = $2', [id, memberId])
+    // 用自己帳號的人沒有這裡的限制，以前收起來的還留著。
+    if (!m?.access) return
+    const ownerId = await this.owner(id), saved = await new Meta(this.#db, id, ownerId).limitsOf(memberId)
     await forget(this.#db, id, memberId)
     if (!saved.length) return
-    const found: Awaited<ReturnType<typeof snapshots>> = await this.#catalog(id, ownerId).then(({ pool, cat }) => snapshots(pool, cat, saved.map((l) => l.name))).catch(() => new Map())
-    await putAway(this.#db, id, memberId, saved.map(({ name, match, filters, hidden, columns }): Past => ({ table: name, limit: hidden ? { match, filters, hidden } : { match, filters, ...(Object.keys(columns).length && { columns }) }, snapshot: found.get(name) ?? null })))
+    const now = await this.#catalog(id, ownerId).then(({ pool, cat }) => shapes(pool, cat)).catch(() => null)
+    await putAway(this.#db, id, memberId, saved.map(({ name, match, filters, hidden, columns }) => ({ table: name, limit: hidden ? { match, filters, hidden } : { match, filters, ...(Object.keys(columns).length && { columns }) } })), now)
   }
 
   #forget(key: string) {

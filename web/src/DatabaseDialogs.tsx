@@ -138,7 +138,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
     }
     if (made.length === 1) setLink(made[0]!)
     else setLinks(made)
-    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} 登入後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 位` : before.join('、')} 以前加入過，沿用當時看得到的範圍，在下面的清單可以更改。`, unshared([...notShared])].filter(Boolean).join(''))
+    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} 登入後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 位` : before.join('、')} 以前加入過，沿用當時看得到的範圍；這段時間新增或改過的表格先藏起來，請在下面的清單確認。`, unshared([...notShared])].filter(Boolean).join(''))
     setTyped(failed.length ? failed.map((f) => f.split('：')[0]).join('\n') : '')
     setOwnAccount(false)
     await load()

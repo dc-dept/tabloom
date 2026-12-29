@@ -560,7 +560,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (!moved.length) return {}
     try {
       const names = new Set(moved.flatMap(([, m]) => [...m.values()].map((x) => x.from)))
-      if (!await isUsed(metaOf(pool, db, req.me!.id), names)) return {}
+      const meta = metaOf(pool, db, req.me!.id)
+      if (!await isUsed(meta, names)) return {}
+      await meta.outdate(moved.flatMap(([, m]) => [...m].flatMap(([key, x]) => [String(key), x.from])))
       const manager = await databases.manager(db)
       await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
         const all = await Catalog.load(tx, manager.schema, metaOf(settings, db, manager.user))
@@ -587,6 +589,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const label = table.labelField
     if (!label || !log.some((e) => e.action === 'update' && e.before?.values[label] !== e.after?.values[label])) return
     if (!(await cat.meta.limitFilters()).some((f) => f.length)) return
+    await metaOf(pool, (req.params as DatabaseParams).db, req.me!.id).outdate(log.flatMap((e) => [e.before?.values[label], e.after?.values[label]]).flatMap((v) => (v === null || v === undefined ? [] : [String(v)])))
     const { db } = req.params as DatabaseParams
     const manager = await databases.manager(db)
     // 管理者自己改的，用同一個連線就看得到全部。

@@ -1,7 +1,7 @@
 import pg from 'pg'
 import { groupBy } from '../shared/spread.ts'
 import { canMask } from '../shared/mask.ts'
-import { isBorrowed, type Access, type ColumnLimit, type Field, type Filter, type RowLimit, type Table } from '../shared/types.ts'
+import { formulaDepends, isBorrowed, type Access, type ColumnLimit, type Field, type Filter, type RowLimit, type Table } from '../shared/types.ts'
 import { CELLS_PREFIX, ROWS_PREFIX as PREFIX, type Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { isPgError, UserError } from './errors.ts'
@@ -79,7 +79,12 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
     await limitDetails(tx, cat, table, member)
     return tryOthers(tx, cat, table, member)
   }
-  if (closed.length) await showColumns(tx, cat, table, closed, member)
+  if (closed.length) {
+    // 在 tabloom 之外建立的計算欄位也可能用到藏起來的欄位，那時一樣不能拿來當條件。
+    const { hidden } = await splitColumns(tx, ref, closed), by = limit.filters.find((f) => hidden.includes(f.field))
+    if (by) throw new UserError(`「${by.field}」是用看不到的欄位算出來的，不能同時用來決定看得到哪幾筆。請先改掉條件。`)
+    await showColumns(tx, cat, table, closed, member)
+  }
   else if (!now!.whole) {
     // 收回整張表的權限時，每一欄各自的權限也一併收回。
     await tx.query(`revoke all on ${ref} from ${role}`)
@@ -117,6 +122,8 @@ function checkClosable(cat: Catalog, table: Table, name: string, limit: RowLimit
   if (isBorrowed(f)) throw new UserError(`「${name}」的內容來自別的欄位，請到原本的那一欄設定，這裡會跟著一樣。`)
   if (f.cell) throw new UserError(`「${name}」存在「${f.cell.table}」裡，不能只藏其中幾欄。`)
   if (cat.cellsIn(table.name).length) throw new UserError(`「${table.name}」存的是「${cat.cellsIn(table.name)[0]!.table.name}」的每一格，不能只藏其中幾欄。`)
+  const drawn = limit.filters.find((x) => { const by = table.fields.find((o) => o.name === x.field)?.formula; return by && formulaDepends(table.fields, by).has(name) })
+  if (drawn) throw new UserError(`「${drawn.field}」用「${name}」算出來，又用來決定看得到哪幾筆，所以「${name}」不能藏起來或遮住。請先改掉條件。`)
   if (limit.filters.some((x) => x.field === name)) throw new UserError(`「${name}」用來決定看得到哪幾筆，不能同時藏起來或遮住。請先改掉條件。`)
   if (masked && !canMask(f.kind)) throw new UserError(`「${name}」這種欄位沒辦法遮住一部分，請選看不到。`)
   if (masked && !table.primaryKey) throw new UserError(`「${table.name}」沒有主鍵，不能遮住一部分，請選看不到。`)
@@ -152,13 +159,18 @@ async function showColumns(tx: Db, cat: Catalog, table: Table, closed: string[],
  * 一條規則同時用到看得到與看不到的欄位時，改看得到的那一欄、看會不會被擋，就猜得出看不到的內容。
  * 例如起訖日期不能重疊、兩欄合起來不能重複。只能看的人不會碰到。
  */
-async function checkRulesClosed(tx: Db, ref: string, hidden: string[], email: string) {
-  const { rows } = await tx.query<{ names: string[] }>(
-    `select array_agg(distinct a.attname::text) as names from pg_depend d join pg_attribute a on a.attrelid = d.refobjid and a.attnum = d.refobjsubid
+async function mixedRules(tx: Db, ref: string, hidden: string[]) {
+  const { rows } = await tx.query<{ id: string; names: string[] }>(
+    `select d.classid || '/' || d.objid as id, array_agg(distinct a.attname::text) as names from pg_depend d join pg_attribute a on a.attrelid = d.refobjid and a.attnum = d.refobjsubid
        left join pg_constraint c on d.classid = 'pg_constraint'::regclass and c.oid = d.objid and c.conrelid = d.refobjid and c.contype in ('u', 'x', 'c', 'p', 'f')
        left join pg_index i on d.classid = 'pg_class'::regclass and i.indexrelid = d.objid and (i.indisunique or i.indisexclusion)
       where d.refclassid = 'pg_class'::regclass and d.refobjid = $1::regclass and d.refobjsubid > 0 and (c.oid is not null or i.indexrelid is not null) group by d.classid, d.objid`, [ref])
-  const split = rows.find((r) => r.names.some((n) => hidden.includes(n)) && r.names.some((n) => !hidden.includes(n)))
+  return rows.filter((r) => r.names.some((n) => hidden.includes(n)) && r.names.some((n) => !hidden.includes(n))).map((r) => ({ id: r.id, names: r.names }))
+}
+
+/** known 是原本就有的，不重複擋：在 tabloom 之外加的規則不該讓無關的調整都做不了。 */
+async function checkRulesClosed(tx: Db, ref: string, hidden: string[], email: string, known: string[] = []) {
+  const split = (await mixedRules(tx, ref, hidden)).find((r) => !known.includes(r.id))
   if (!split) return
   const say = (names: string[]) => names.map((n) => `「${n}」`).join('、')
   throw new UserError(`${say(split.names)}一起用在同一條規則裡，例如不能重複或不能重疊。${email} 看不到${say(split.names.filter((n) => hidden.includes(n)))}，但改其他幾欄、看會不會被擋下，就猜得出內容。請把這幾欄一起藏起來、移除那條規則，或讓對方只能看。`, 409)
@@ -185,8 +197,13 @@ export async function keepColumns<T>(tx: pg.PoolClient, cat: Catalog, reload: ()
   const names = await cat.meta.columnLimited()
   const tables = cat.tables.filter((t) => names.includes(t.name))
   if (!tables.length) return run()
+  const mixed = async (table: string, limit: RowLimit) => mixedRules(tx, `${quote(cat.schema)}.${quote(table)}`, (await splitColumns(tx, `${quote(cat.schema)}.${quote(table)}`, Object.keys(limit.columns!))).hidden)
   const saved = []
-  for (const [name, was] of await columnNumbers(tx, cat, tables)) saved.push({ ...was, limits: (await cat.meta.limits(name)).filter((l) => l.limit.columns) })
+  for (const [name, was] of await columnNumbers(tx, cat, tables)) {
+    const limits = []
+    for (const l of (await cat.meta.limits(name)).filter((l) => l.limit.columns)) limits.push({ ...l, known: l.access === 'view' ? [] : (await mixed(name, l.limit)).map((r) => r.id) })
+    saved.push({ ...was, limits })
+  }
   const result = await run()
   const now = await reload()
   const after = new Map([...(await columnNumbers(tx, now, now.tables))].map(([name, t]) => [t.oid, { name, fields: t.fields }]))
@@ -197,7 +214,7 @@ export async function keepColumns<T>(tx: pg.PoolClient, cat: Catalog, reload: ()
     const table = now.table(next.name)
     // 欄位沒變也可能多了一條規則，所以一律重新確認。
     if (shape(old) === shape(next.fields)) {
-      for (const { limit, access, email } of limits) if (access !== 'view') await checkRulesClosed(tx, now.ref(table), (await splitColumns(tx, now.ref(table), Object.keys(limit.columns!))).hidden, email)
+      for (const { limit, access, email, known } of limits) if (access !== 'view') await checkRulesClosed(tx, now.ref(table), (await splitColumns(tx, now.ref(table), Object.keys(limit.columns!))).hidden, email, known)
       continue
     }
     for (const { user } of limits) {

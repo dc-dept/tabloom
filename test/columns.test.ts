@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { AccessKey, DatabaseContents, Member, Row, RowPage, Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -446,4 +446,98 @@ test('移除的同事加回來時沿用原本的限制；對不上的寧可整�
   for (const l of await limitsOf('cview')) await limit('cview', l.table, {})
   expect((await again('cview', 'view')).restored).toBeUndefined()
   expect(await limitsOf('cview')).toEqual([])
+})
+
+describe('不在的時候有人改了資料或結構', () => {
+  const make = async (name: string) => {
+    await ok('POST', url('tables'), { name, fields: [{ name: '名', kind: 'text' }, { name: '區', kind: 'select', options: ['北', '南'] }, { name: '薪', kind: 'number' }, { name: '電', kind: 'text' }] })
+    await add(name, { 名: '甲', 區: '北', 薪: '1', 電: '0922000111' })
+    await add(name, { 名: '機密人', 區: '南', 薪: '7777', 電: '0912345678' })
+  }
+  const put = (name: string, change: object) => ok('PATCH', url('tables', name), change)
+  const field = (name: string, f: string, change: object) => ok('PATCH', url('tables', name, 'fields', f), change)
+  const only = { match: 'all', filters: [{ field: '區', op: 'is', value: '北' }], columns: { 薪: 'hide', 電: 'mask' } }
+  const swap = { options: [{ name: '南', was: '北' }, { name: '北', was: '南' }] }
+  const out = (who = 'cedit') => ok('DELETE', url('members', ids[who]!))
+  const back = (access: string | null = 'edit', who = 'cedit') => ok<{ restored?: string[] }>('POST', url('members'), { email: `${who}@example.com`, ...(access && { access }) })
+  const visible = async (who = 'cedit') => (await ok<DatabaseContents>('GET', url('tables'), undefined, who)).tables.map((t) => t.name)
+  const clear = async () => {
+    for (const l of await limitsOf('cedit')) await limit('cedit', l.table, {})
+    // 被別張表連著的要晚一點才刪得掉。
+    for (let i = 0; i < 3; i++) for (const t of await visible('cowner')) if (/^回/.test(t)) await send('DELETE', url('tables', t))
+    expect((await visible('cowner')).filter((t) => /^回/.test(t))).toEqual([])
+  }
+  beforeEach(async () => { await clear(); await make('回一') })
+
+  test('條件裡的選項或連結名稱換了意思，就先藏起來', async () => {
+    await limit('cedit', '回一', { filters: only.filters })
+    await out()
+    await field('回一', '區', swap)
+    expect((await back()).restored).toContain('回一')
+    expect(await visible()).not.toContain('回一')
+
+    await limit('cedit', '回一', {})
+    await ok('POST', url('tables'), { name: '回單', fields: [{ name: '題', kind: 'text' }, { name: '誰', kind: 'link', linkTable: '回一' }] })
+    await limit('cedit', '回單', { filters: [{ field: '誰', op: 'is', value: '甲' }] })
+    await out()
+    await ok('POST', url('tables', '回一', 'changes'), { update: [{ id: '1', values: { 名: '丙' } }, { id: '2', values: { 名: '甲' } }] })
+    await back()
+    expect(await visible()).not.toContain('回單')
+  })
+
+  test('藏起來的內容搬到新的表格時，新的也看不到', async () => {
+    await limit('cedit', '回一', { columns: { 薪: 'hide', 電: 'hide' } })
+    await out()
+    await ok('POST', url('tables', '回一', 'split'), { by: '電', fields: ['薪'], name: '回新', acceptLoss: 99 })
+    expect((await back()).restored).toEqual(expect.arrayContaining(['回一', '回新']))
+    const mine = await visible()
+    expect([mine.includes('回新'), mine.includes('回一')]).toEqual([false, false])
+    expect(await direct(await roleOf('cedit'), `select * from ${SCHEMA}."回新"`)).toBe('42501')
+  })
+
+  test('中間用自己的帳號加入過、移除時連不上資料庫，都不會變成全部看得到', async () => {
+    await limit('cedit', '回一', only)
+    await out()
+    await back(null)
+    await out()
+    await back()
+    expect(names(await seen('回一', 'cedit'))).toEqual(['id', '名', '區'])
+
+    await out()
+    await pool.query(`update tabloom.past_limits set snapshot = null, table_oid = 0 where who = $1 and table_name = '回一'`, [ids.cedit])
+    await put('回一', { name: '回二' })
+    expect((await back()).restored).toContain('回二')
+    expect(await visible()).not.toContain('回二')
+  })
+
+  test('金鑰拿掉的兩張表互換名稱後，一張一張選回來仍各自沿用', async () => {
+    await make('回二')
+    const all = Object.fromEntries(['名', '薪', '電'].map((f) => [f, 'hide']))
+    const { token } = await ok<{ token: string }>('POST', url('keys'), { name: '互換', tables: ['回一', '回二', '假單'], limits: { 回一: only, 回二: { match: 'all', filters: [], columns: all } } })
+    const key = (await ok<AccessKey[]>('GET', url('keys'))).find((k) => k.name === '互換')!
+    const pick = (...tables: string[]) => ok('PUT', url('keys', key.id), { tables: [...tables, '假單'] })
+    await pick()
+    await put('回一', { name: '回三' })
+    await put('回二', { name: '回一' })
+    await put('回三', { name: '回二' })
+    await pick('回一')
+    await pick('回一', '回二')
+    const rows = async (name: string) => JSON.parse((await app.inject({ method: 'POST', url: encodeURI(`/api/v1/tables/${name}/query`), payload: {}, headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })).body).rows.map((r: { values: object }) => r.values)
+    expect(await rows('回二')).toEqual([{ id: 1, 名: '甲', 區: '北', 電: expect.stringContaining('*') }])
+    expect(await rows('回一')).toEqual([{ id: 1, 區: '北' }, { id: 2, 區: '南' }])
+    await ok('DELETE', url('keys', key.id))
+  })
+
+  test('用看不到的欄位算出來的，不能當條件', async () => {
+    await ok('PUT', url('tables', '回一', 'formulas'), { name: '年薪', formula: { first: '薪', steps: [{ op: '*', number: '12' }] } })
+    expect(await refused('PUT', url('members', ids.cedit!, 'limits', '回一'), { match: 'all', filters: [{ field: '年薪', op: 'gt', value: '1' }], columns: { 薪: 'hide' } })).toContain('算出來')
+  })
+
+  test('在 tabloom 之外加了混用的規則，別張表還是可以調整', async () => {
+    await limit('cedit', '回一', { columns: { 薪: 'hide' } })
+    await pool.query(`alter table ${SCHEMA}."回一" add check ("薪" > 0 or "名" <> '')`)
+    await ok('POST', url('tables'), { name: '回二', fields: [{ name: '名', kind: 'text' }] })
+    await ok('POST', url('tables', '回二', 'fields'), { name: '新', kind: 'text' })
+    expect(await refused('POST', url('tables', '回一', 'rules'), { kind: 'unique', fields: ['名', '薪'] })).toContain('猜得出內容')
+  })
 })
