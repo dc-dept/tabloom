@@ -37,6 +37,9 @@ function normalizeEmail(raw: string) {
   return email
 }
 
+/** 平台的負責人只有這一次登入是系統管理員，所以寫在登入代碼裡；資料庫存的是整段代碼的雜湊，自己加上去不會有用。 */
+const OWNER = 'owner.'
+
 export class Auth {
   readonly #db: Db
   readonly #failures = new Map<string, { count: number; until: number }>()
@@ -68,16 +71,16 @@ export class Auth {
     return this.startSession(user.id)
   }
 
-  async startSession(userId: string, days = SESSION_DAYS) {
-    const token = newToken()
+  async startSession(userId: string, days = SESSION_DAYS, owner = false) {
+    const token = (owner ? OWNER : '') + newToken()
     await this.#db.query(`insert into tabloom.sessions values ($1, $2, now() + make_interval(days => $3))`, [hashToken(token), userId, days])
     return { token, maxAge: days * 86400 }
   }
 
   /** 用公司帳號登入；第一次會建立帳號，或連結到同一個 email 的帳號。登入本身不會得到任何資料庫。 */
-  async loginWith({ issuer, subject, email: rawEmail }: Identity, /** 平台上的負責人，要能管理帳號。 */ owner = false) {
-    const find = async () => (await this.#db.query<{ id: string; active: boolean }>(
-      'select id::text, active from tabloom.users where oidc_issuer = $1 and oidc_subject = $2', [issuer, subject])).rows[0]
+  async loginWith({ issuer, subject, email: rawEmail }: Identity, { owner = false, sameEmail = false }: { /** 平台上的負責人，這次登入能管理帳號；換人後就不再是。 */ owner?: boolean; /** 識別碼可能重新發給別人，所以 email 也要和當初一樣。 */ sameEmail?: boolean } = {}) {
+    const find = async () => (await this.#db.query<{ id: string; email: string; active: boolean }>(
+      'select id::text, email, active from tabloom.users where oidc_issuer = $1 and oidc_subject = $2', [issuer, subject])).rows[0]
     let user = await find()
     if (!user) {
       const email = rawEmail?.trim().toLowerCase()
@@ -97,8 +100,12 @@ export class Auth {
       }
     }
     if (!user.active) throw new SignInError('inactive')
-    if (owner) await this.#db.query('update tabloom.users set admin = true where id = $1 and not admin', [user.id])
-    return this.startSession(user.id, COMPANY_SESSION_DAYS)
+    if (sameEmail && rawEmail?.trim().toLowerCase() !== user.email) {
+      // 分不出是換了 email，還是帳號給了別人，所以先擋下；AI 那邊看不到 email，也要一起停。
+      await this.#db.query('with s as (delete from tabloom.sessions where user_id = $1) update tabloom.member_keys set expires_at = now() where user_id = $1 and expires_at > now()', [user.id])
+      throw new SignInError('changed')
+    }
+    return this.startSession(user.id, COMPANY_SESSION_DAYS, owner)
   }
 
   /** 公司登入服務認出來的人；還沒用過 tabloom 或已經停用時是 null。 */
@@ -111,7 +118,7 @@ export class Auth {
     const { rows } = await this.#db.query<Me>(
       `select u.id::text, u.email, u.admin from tabloom.sessions s join tabloom.users u on u.id = s.user_id
         where s.token_hash = $1 and s.expires_at > now() and u.active`, [hashToken(token)])
-    return rows[0] ?? null
+    return rows[0] ? { ...rows[0], admin: rows[0].admin || token.startsWith(OWNER) } : null
   }
 
   async logout(token: string) {

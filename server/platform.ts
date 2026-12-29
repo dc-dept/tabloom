@@ -12,7 +12,7 @@ export interface PlatformOptions {
   authority: string
   clientId: string
   clientSecret: string
-  /** 使用者的票上寫的發行者；沒有提供就不檢查。 */
+  /** 使用者的票上寫的發行者；沒有設定就不檢查。 */
   issuer?: string
   /** 把一次性的票換成身分的網址。 */
   redeem: string
@@ -48,7 +48,8 @@ export function platformFromEnv(env: Env): PlatformOptions | null {
   if (!/^\w+$/.test(options.launch)) throw new Error('PLATFORM 的「launch」只能用英文、數字與底線。')
   for (const key of ['authority', 'redeem'] as const) if (!URL.canParse(options[key])) throw new Error(`PLATFORM 的「${key}」要是完整的網址。`)
   return { ...options, authority: options.authority.replace(/\/+$/, ''), userToken: options.userToken.toLowerCase(), requestId: options.requestId.toLowerCase(),
-    ...(given.issuer !== undefined && env[text('issuer')] && { issuer: env[text('issuer')] }) }
+    // 寫了卻沒有內容時不啟動，免得以為有檢查。
+    ...(given.issuer !== undefined && { issuer: variable('issuer') }) }
 }
 
 const headerOf = (headers: IncomingHttpHeaders, name: string) => { const v = headers[name]; return typeof v === 'string' ? v : '' }
@@ -102,8 +103,19 @@ export class Platform {
     return this.#service.token
   }
 
-  /** 用打開 tabloom 時的一次性的票，問平台這是誰。owner 是這個應用程式的負責人。 */
-  async redeem(ticket: string): Promise<{ identity: Identity; owner: boolean }> {
+  /** 問登入服務這張票是誰的；失效、別處發的或不是真人時是 null。 */
+  async #holder(token: string) {
+    const { status, body } = await this.#ask('token/introspect', { token })
+    if (status !== 200) throw new SignInError('unavailable', new Error(`登入服務沒有回答這張票是誰的（${status}）`))
+    const account = accountOf(body.preferred_username ?? body.username)
+    if (body.active !== true || !account || account.startsWith('service-account-')) return null
+    if (this.#options.issuer && body.iss !== this.#options.issuer) return null
+    // sub 是登入服務給的編號，帳號重新發給別人時會不同；沒有時只好用帳號認人。
+    return { account, id: typeof body.sub === 'string' && body.sub ? body.sub : null }
+  }
+
+  /** 用打開 tabloom 時的一次性的票，問平台這是誰。owner 是這個應用程式的負責人；byName 是只能用帳號認人。 */
+  async redeem(ticket: string): Promise<{ identity: Identity; owner: boolean; byName: boolean }> {
     const ask = async () => this.#post(this.#options.redeem, JSON.stringify({ [this.#options.launch]: ticket }),
       { 'content-type': 'application/json', authorization: `Bearer ${await this.#serviceToken()}` })
     let answer = await ask()
@@ -112,21 +124,21 @@ export class Platform {
     if (status === 429 || status >= 500 || status === 401) throw new SignInError('unavailable', new Error(`平台沒有回答這是誰（${status}）`))
     if (status !== 200) throw new SignInError('expired', new Error(`票不能用（${status}）`))
     const person = record(body.ad)
-    const subject = accountOf(body.username)
-    if (!subject) throw new SignInError('failed', new Error('平台沒有提供帳號'))
-    const email = ['email', 'mail', 'userPrincipalName', 'upn'].map((k) => person[k]).find((v): v is string => typeof v === 'string' && v.includes('@')) ?? null
-    return { identity: { issuer: this.#options.authority, subject, email }, owner: Array.isArray(body.roles) && body.roles.includes('owner') }
+    const account = accountOf(body.username)
+    if (!account) throw new SignInError('failed', new Error('平台沒有提供帳號'))
+    // 平台同時給了他自己的票時，用裡面的編號認人，之後 AI 帶著同一種票來才對得上。
+    const holder = typeof body.access_token === 'string' && body.access_token ? await this.#holder(body.access_token) : undefined
+    if (holder === null || (holder && holder.account !== account)) throw new SignInError('failed', new Error('平台給的帳號和票對不上'))
+    // 不用 UPN：它長得像 email，卻可能和別人的 email 相同。
+    const email = ['email', 'mail'].map((k) => person[k]).find((v): v is string => typeof v === 'string' && v.includes('@')) ?? null
+    return { identity: { issuer: this.#options.authority, subject: holder?.id ?? account, email }, owner: Array.isArray(body.roles) && body.roles.includes('owner'), byName: !holder?.id }
   }
 
   /** 平台的 AI 正在替誰做事；沒有帶票、票失效或不是真人時是 null。每次都問，所以在公司登出後馬上失效。 */
   async person(headers: IncomingHttpHeaders): Promise<Pick<Identity, 'issuer' | 'subject'> | null> {
     const token = headerOf(headers, this.#options.userToken)
     if (!token) return null
-    const { status, body } = await this.#ask('token/introspect', { token }).catch(() => ({ status: 0, body: {} as Record<string, unknown> }))
-    if (status !== 200) throw new UserError('現在連不上平台的登入服務，請稍後再試。', 503)
-    const subject = accountOf(body.preferred_username ?? body.username)
-    if (body.active !== true || !subject || subject.startsWith('service-account-')) return null
-    if (this.#options.issuer && body.iss !== this.#options.issuer) return null
-    return { issuer: this.#options.authority, subject }
+    const holder = await this.#holder(token).catch(() => { throw new UserError('現在連不上平台的登入服務，請稍後再試。', 503) })
+    return holder && { issuer: this.#options.authority, subject: holder.id ?? holder.account }
   }
 }

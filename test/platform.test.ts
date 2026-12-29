@@ -162,8 +162,17 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   for (const token of ['gone', 'other', 'robot']) expect((await ask(token)).structuredContent.code, token).toBe('apps.tabloom.NOT_SIGNED_IN')
   expect((await ask('new')).structuredContent.userMessage).toContain('還沒有用過 tabloom')
   // 平台不會把金鑰轉過來；直接送來的也不收。
-  const direct = await send('GET', '/api/v1/tables', undefined, { authorization: `Bearer ${key.json().token}` })
-  expect(direct.statusCode).toBe(401)
+  expect(key.json()).toEqual({})
+  await pool.query(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, expires_at) select database_id, user_id, 'x', sha256('tabloom_me_x'), tables, expires_at from tabloom.member_keys`)
+  expect((await send('GET', '/api/v1/tables', undefined, { authorization: 'Bearer tabloom_me_x' })).statusCode).toBe(401)
+
+  // 重新開放就取代以前的；到期或刪除後，不會退回以前比較大的範圍。
+  const mine = `/api/databases/${id}/my-keys`
+  await send('POST', mine, { name: '大', tables: ['open', 'closed'], write: true, create: false, days: 365 }, me)
+  await send('POST', mine, { name: '小', tables: ['open'], write: false, create: false, days: 30 }, me)
+  expect((await send('GET', mine, undefined, me)).json().keys.map((k: { name: string }) => k.name)).toEqual(['小'])
+  await pool.query('update tabloom.member_keys set expires_at = now()')
+  expect((await ask('amy')).structuredContent.userMessage).toContain('讓我的 AI 幫忙')
 })
 
 test('邀請同事時不產生設定密碼的連結', async () => {
@@ -174,12 +183,54 @@ test('邀請同事時不產生設定密碼的連結', async () => {
   expect((await launch({ username: 'cat', ad: { email: 'cat@example.com' } })).json().me.email).toBe('cat@example.com')
 })
 
+test('負責人換人後，再登入就不是管理員；指定的管理員不受影響', async () => {
+  const eve = { username: 'eve', ad: { email: 'eve@example.com' } }
+  const before = await launch({ ...eve, roles: ['owner'] })
+  expect((await send('GET', '/api/users', undefined, as(before))).statusCode).toBe(200)
+  const after = await launch({ ...eve, roles: [] })
+  expect([after.json().me.admin, (await send('GET', '/api/users', undefined, as(after))).statusCode]).toEqual([false, 403])
+  expect((await send('GET', '/api/users', undefined, { 'x-tabloom-session': `owner.${as(after)['x-tabloom-session']}` })).statusCode).toBe(401)
+  await tabloom.auth.invite('fay@example.com', true)
+  expect((await launch({ username: 'fay', ad: { email: 'fay@example.com' }, roles: [] })).json().me.admin).toBe(true)
+})
+
+test('帳號重新發給別人時，不會接手前一個人的', async () => {
+  // 登入服務沒有給編號：email 不同就擋下，開放給 AI 的也一起停。
+  const amyNow = as(await launch(amy))
+  await pool.query(`update tabloom.member_keys set expires_at = now() + interval '1 day'`)
+  const blocked = await launch({ username: 'amy', ad: { email: 'newperson@example.com' }, roles: [] })
+  expect([blocked.statusCode, blocked.json().error]).toEqual([403, expect.stringContaining('不能確定是同一個人')])
+  expect((await send('GET', '/api/databases', undefined, amyNow)).statusCode).toBe(401)
+  expect((await rpc('tools/call', { name: 'list_tables', arguments: {} }, { 'x-person': 'amy' })).json().result.isError).toBe(true)
+  expect((await launch({ username: 'amy', ad: {} })).statusCode).toBe(403)
+
+  // 有編號：同一個帳號、不同編號就是另一個人。
+  const zoe = (sub: string, email: string) => {
+    people.set(sub, { active: true, preferred_username: 'zoe', iss: 'https://sso.example.com', sub })
+    return launch({ username: 'zoe', ad: { email }, access_token: sub })
+  }
+  const old = (await zoe('id-1', 'zoe@example.com')).json().me
+  expect((await zoe('id-1', 'zoe.new@example.com')).json().me).toEqual(old)
+  expect((await zoe('id-2', 'zoe2@example.com')).json().me.id).not.toBe(old.id)
+  expect((await zoe('id-3', 'zoe@example.com')).json().error).toContain('另一個公司帳號')
+  expect((await rpc('tools/call', { name: 'list_tables', arguments: {} }, { 'x-person': 'id-3' })).json().result.structuredContent.userMessage).toContain('還沒有用過')
+  // 平台說的帳號和票不是同一個人。
+  expect((await launch({ username: 'ben', ad: { email: 'ben@example.com' }, access_token: 'id-1' })).statusCode).toBe(403)
+})
+
+test('只有 UPN 時不能用來連結帳號', async () => {
+  expect((await launch({ username: 'upn', ad: { userPrincipalName: 'fay@example.com' } })).json().error).toContain('沒有 email')
+})
+
 test('設定少了什麼會說清楚', () => {
   expect(platformFromEnv({})).toBeNull()
   expect(() => platformFromEnv({ PLATFORM: '{' })).toThrow('不是正確的 JSON')
   expect(() => platformFromEnv({ PLATFORM: '{"launch":"t"}' })).toThrow('少了「userToken」')
   const names = JSON.stringify({ launch: 't', userToken: 'a', requestId: 'b', errorPrefix: 'c', errorSource: 'd', authority: 'A', clientId: 'B', clientSecret: 'C', redeem: 'D' })
   expect(() => platformFromEnv({ PLATFORM: names })).toThrow('環境變數 A')
+  const url = 'https://a.example.com', given = { A: url, B: 'b', C: 'c', D: url }
+  expect(platformFromEnv({ PLATFORM: names, ...given })).toMatchObject({ authority: url })
+  expect(() => platformFromEnv({ PLATFORM: names.replace('{', '{"issuer":"E",'), ...given })).toThrow('環境變數 E')
 })
 
 test('沒有設定平台時和以前一樣', async () => {

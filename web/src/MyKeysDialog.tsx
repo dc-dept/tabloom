@@ -58,7 +58,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
     <Dialog title="讓我的 AI 幫忙" onClose={onClose} wide>
       {!shown && data && (adding || editing || !data.keys.length) && (
         <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-          <p className="hint">{hosted ? `平台上的 AI 助理替你做事時，可以使用「${database.name}」裡你在這裡勾選的，不用另外複製金鑰。你在其他資料庫也開過時，用最新的那一個。` : `把金鑰交給你的 AI 助理，它就能用你的身分使用「${database.name}」。`}它看得到、改得到的不會超過你自己。</p>
+          <p className="hint">{hosted ? `平台上的 AI 助理替你做事時，可以使用「${database.name}」裡你在這裡勾選的，不用另外複製金鑰。每個人只有一份，在這裡開放就會取代你以前開放的，其他資料庫的也一樣。` : `把金鑰交給你的 AI 助理，它就能用你的身分使用「${database.name}」。`}它看得到、改得到的不會超過你自己。</p>
           <label>給哪個 AI 用<input autoFocus required maxLength={100} placeholder="例如：我的助理" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
           <fieldset className="rule-kinds">
             <legend>它可以做什麼？</legend>
@@ -125,7 +125,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
           </li>
         ))}
       </ul>
-      <div className="actions">{!!data?.keys.length && !editing && !adding && <button onClick={() => { setShown(null); setMessage(''); setAdding(true) }}>{hosted ? '另外開放' : '再開一把'}</button>}<button onClick={onClose}>關閉</button></div>
+      <div className="actions">{!!data?.keys.length && !editing && !adding && <button onClick={() => { setShown(null); setMessage(''); setAdding(true) }}>{hosted ? '重新開放' : '再開一把'}</button>}<button onClick={onClose}>關閉</button></div>
     </Dialog>
   )
 }

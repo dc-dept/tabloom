@@ -147,6 +147,7 @@ const LAUNCH_PROBLEMS: Record<string, string> = {
   email: '你的公司帳號沒有 email，所以認不出你是誰，請通知管理員。',
   conflict: '這個 email 已經由另一個公司帳號使用，請通知管理員。',
   inactive: '這個帳號已經停用，請聯絡管理員。',
+  changed: '你的 email 和上次不同，tabloom 不能確定是同一個人，請通知管理員。',
   failed: '從平台登入沒有成功，請重新整理瀏覽器的頁面；還是不行時請通知管理員。',
 }
 
@@ -340,8 +341,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     app.get('/health', async () => ({ ok: true }))
     app.post<{ Body: { ticket: string } }>('/api/auth/launch', { config: open, schema: { body: object({ ticket: { type: 'string', minLength: 1, maxLength: 10_000 } }, ['ticket']) } }, async (req) => {
       try {
-        const { identity, owner } = await platform.redeem(req.body.ticket)
-        const { token } = await auth.loginWith(identity, owner)
+        const { identity, owner, byName } = await platform.redeem(req.body.ticket)
+        const { token } = await auth.loginWith(identity, { owner, sameEmail: byName })
         return { me: await auth.user(token), token }
       } catch (e) {
         if (!(e instanceof SignInError)) throw e
@@ -1029,7 +1030,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   /**
    * 平台確認過是誰，就不用金鑰；但平台上別的應用程式也可能拿著他的票來問，
-   * 所以只能用本人在「讓我的 AI 幫忙」勾選過的表格與動作，沒有勾選過就什麼都不能做。
+   * 所以只能用本人在「讓我的 AI 幫忙」最後一次勾選的表格與動作；沒有勾選過或已經到期，就什麼都不能做。
    */
   const fromPlatform = async (req: FastifyRequest, reply: FastifyReply) => {
     const who = await platform!.person(req.headers)
@@ -1230,7 +1231,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return { keys: await memberKeys.list(req.params.db, req.me!.id, names), changes: (await memberKeys.changes(owner(req), names)).map(({ payload: _, ...c }) => c), canCreate: await canCreate(target, cat, access) }
   })
   app.post<Params & { Body: KeySettings & { days: number } }>('/api/databases/:db/my-keys', { schema: { body: object({ ...settings, days }, ['name', 'tables', 'write', 'create', 'days']) } },
-    async (req) => memberKeys.add(owner(req), req.body, await chosen(req), req.body.days))
+    async (req) => {
+      const oids = await chosen(req)
+      if (!platform) return memberKeys.add(owner(req), req.body, oids, req.body.days)
+      await memberKeys.replace(owner(req), req.body, oids, req.body.days)
+      return {}
+    })
   app.put<KeyRequest & { Body: KeySettings }>('/api/databases/:db/my-keys/:id', { schema: { ...accountParams.schema, body: object(settings, ['name', 'tables', 'write', 'create']) } },
     async (req) => { await memberKeys.change(owner(req), req.params.id, req.body, await chosen(req)); return {} })
   app.post<KeyRequest & { Body: { days: number } }>('/api/databases/:db/my-keys/:id/token', { schema: { ...accountParams.schema, body: object({ days }, ['days']) } },
