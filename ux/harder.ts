@@ -869,7 +869,7 @@ export const HARDER: Task[] = [
     goal: `「停車證」是今年的 ${parked.length} 張，都到 2026/12/31。明年要續用的和新申請的，都在你剪貼簿裡的名單（姓名、部門、車號）。(1) 名單上的人，有效期限改成 2027/12/31；有人換了車，車號要改成名單上的，證號不變。(2) 名單上有、原本沒有證的是新申請的，也要登記進去，狀態「使用中」，證號接著自己部門的最後一號往下編。(3) 原本有證、名單上沒有的人不續了，狀態改成「不續」，其他的都不要改。做完在 done 後面寫：幾個人換了車、幾個人不續，新申請的每一位各是幾號。`,
     clipboard: tsv(['姓名', '部門', '車號'], parkList),
     before: async (call) => { await call('POST', '/import', { ...zone, name: '停車證', fields: ['證號', '姓名', '部門', '車號', '有效期限', '狀態'], kinds: ['text', 'text', 'select', 'text', 'date', 'select'], rows: parked }) },
-    limit: 60,
+    limit: 20,
     check: async (db, s) => {
       const { rows } = await db.query<Record<string, string>>(`select "證號", "姓名", "部門", "車號", "有效期限"::text as "有效期限", "狀態" from public."停車證"`)
       const want = new Map(parked.map((r, i) => [r[1]!, parkGone.includes(i) ? [...r.slice(0, 5), '不續'] : [r[0]!, r[1]!, r[2]!, parkSwap[i] ?? r[3]!, '2027-12-31', '使用中']]))
@@ -886,7 +886,7 @@ export const HARDER: Task[] = [
     id: '難題：還沒結案的拖了幾天',
     goal: `「設備報修」有 ${repairs.length} 筆，主管每週都問「現在還沒修好的，各拖了幾天」。(1) 每一筆旁邊要自動算出花了幾天：已經結案的，從報修日期算到結案日期；還沒結案的，算到今天，明天打開要自己多一天，不用再改。(2) 把還沒結案、已經超過 30 天的，拖最久的排最前面，存成一個畫面給主管看。做完在 done 後面寫：還沒結案又超過 30 天的有幾筆、拖最久的是哪一單、誰負責；已經結案的裡面，花最多天的是哪一單、花了幾天。`,
     before: async (call) => { await call('POST', '/import', { ...zone, name: '設備報修', fields: ['單號', '問題', '負責人', '報修日期', '結案日期'], kinds: ['text', 'text', 'select', 'date', 'date'], rows: repairs.map((r) => [r.no, r.what, r.who, r.at, r.done]) }) },
-    limit: 50,
+    limit: 18,
     check: async (db, s) => {
       const { rowCount } = await db.query(`select from tabloom.fields where kind = 'formula' and table_name = '設備報修' and options::text like '%untilToday%'`)
       const { rows } = await db.query(`select "單號", "報修日期"::text, "結案日期"::text from public."設備報修"`)

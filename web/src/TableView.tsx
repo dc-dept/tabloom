@@ -41,7 +41,7 @@ import { SeriesDialog } from './SeriesDialog.tsx'
 import { doneText, renews, repeating } from './next.ts'
 import { dropDraft, resume, resumed, useDrafts, useResuming } from './drafts.ts'
 import { untilSaved, useUnsaved } from './unsaved.ts'
-import { byKind, codeAt, codeFor, groupedOf, isSerialName, numberingOf, serialOf, used as usedUp, type Numbered } from './serial.ts'
+import { byKind, codeAt, codeFor, isSerialName, numberedOf, numberingOf, used as usedUp, type Numbered } from './serial.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { addAmount } from './amount.ts'
 import { CheckAgainst, HandTo, newFilter } from './Filters.tsx'
@@ -300,8 +300,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     if (!coded) return null
     const ask = (filters: Filter[], desc: boolean, limit: number) => api.query(table.name, { match: 'all', filters, sorts: [{ field: table.primaryKey!, desc }], search: '', offset: 0, limit })
     const [used, empty] = await Promise.all([ask([{ field: coded, op: 'notEmpty' }], true, 200), ask([{ field: coded, op: 'empty' }], false, 500)])
-    const { today } = clock(), plain = serialOf(used.rows.map((r) => String(r.values[coded])), today)
-    const found: Numbered | null = groupedOf(used.rows, coded, table.fields, today) ?? (plain && { field: coded, codes: { '': plain } })
+    const found = numberedOf(used.rows, coded, table.fields, clock().today)
     // 比較早的資料用過這個號碼，就是看錯規律了。
     if (!found || (await ask([{ field: coded, op: 'oneOf', value: JSON.stringify(Object.values(found.codes).map((c) => codeAt(c))) }], true, 1)).total > 0) return null
     return { ...found, blanks: empty.rows.filter((r) => codeFor(found, r.values) && Object.entries(r.values).some(([n, v]) => n !== table.primaryKey && v !== null && v !== false && v !== '')) }

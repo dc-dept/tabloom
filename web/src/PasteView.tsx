@@ -5,7 +5,7 @@ import { fillIn, GOOD_FIT, planRow, readPasted, type Choice, type Plan, type Row
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
 import { canMatch, isBorrowed, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { widen } from './widen.ts'
-import { useApi } from './api.ts'
+import { clock, useApi } from './api.ts'
 import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
@@ -15,6 +15,7 @@ import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { canTally, useTally } from './Tally.tsx'
 import { MEASURED } from './names.ts'
+import { codeAt, isSerialName, numberedOf } from './serial.ts'
 import { copyToClipboard } from './ui.tsx'
 import { used } from './usage.ts'
 
@@ -406,7 +407,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const [constant, setConstant] = useState<{ name: string; at: number }[]>([])
   const fixable = ready && plans.length > 0 && plans.every((p) => p.state === 'add' || p.state === 'skip') ? table.fields.filter((f) => f.kind === 'select' && !f.readonly && f.options!.length > 1 && (constant.some((s) => s.name === f.name) || !map.includes(f.name))).slice(0, 3) : []
   /** 名單上每一筆都要一樣的，例如有效期限都改成明年底。 */
-  const common = ready && plans.length > 1 ? table.fields.filter((f) => !f.readonly && !isBorrowed(f) && ['select', 'date', 'text'].includes(f.kind) && !fixable.includes(f) && f.name !== table.labelField && (constant.some((s) => s.name === f.name) || !map.includes(f.name))) : []
+  const common = ready && plans.length > 1 ? table.fields.filter((f) => !f.readonly && !isBorrowed(f) && ['select', 'date', 'text'].includes(f.kind) && !fixable.includes(f) && f.name !== table.labelField && !isSerialName(f.name) && (constant.some((s) => s.name === f.name) || !map.includes(f.name))) : []
   const fill = (f: Field, value: string) => {
     const at = constant.find((s) => s.name === f.name)?.at
     if (at !== undefined) return setCells(cells.map((r) => r.with(at, value)))
@@ -439,6 +440,9 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   /** 最怕的是原本的內容被蓋掉，所以和補上空白的分開說。 */
   const over = fields.flatMap((f, c) => { const rows = asGiven.filter((p) => p.changes.includes(c) && covers(p, c)); return rows.length ? [{ name: f.name, rows }] : [] })
   // 會蓋掉原本的那幾欄，按之前就列在上面了，不用再停一次。
+  /** 新增的還沒有證號、單號：先說會編到幾號，才不會以為漏了。 */
+  const coded = count('add') > 0 && current ? table.fields.find((f) => f.kind === 'text' && !f.readonly && !f.primaryKey && !map.includes(f.name) && isSerialName(f.name)) : undefined
+  const codes = coded && !table.limit ? numberedOf(current!.toReversed().filter((r) => r.values[coded.name]), coded.name, table.fields, clock().today) : null
   const calm = !asking && !wrong && !odd.length && !clashes.length && !newOptions.some((l) => l.length) && !ready?.newNames.length
   useEffect(() => {
     if (going !== 'soon' || !ready || addable.length || busy || adding.busy || ((whole || changing) && !current && !big)) return
@@ -514,7 +518,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
                 ? <select value={value} onChange={(e) => fill(f, e.target.value)}><option value="">先空著</option>{f.options!.map((o) => <option key={o}>{o}</option>)}</select>
                 : <input type={f.kind === 'date' ? 'date' : 'text'} value={value} onChange={(e) => fill(f, e.target.value)} />}</label>
             })}
-            {common.some((f) => !constant.some((s) => s.name === f.name)) && <label>名單上每一筆都要填一樣的 <select value="" onChange={(e) => { const f = common.find((x) => x.name === e.target.value); if (f) fill(f, '') }}><option value="">選一欄…</option>{common.filter((f) => !constant.some((s) => s.name === f.name)).map((f) => <option key={f.name}>{f.name}</option>)}</select></label>}
+            {common.some((f) => !constant.some((s) => s.name === f.name)) && <label>名單上每一筆都要改成一樣的{common.some((f) => f.kind === 'date') && `，例如「${common.find((f) => f.kind === 'date')!.name}」`} <select value="" onChange={(e) => { const f = common.find((x) => x.name === e.target.value); if (f) fill(f, '') }}><option value="">選一欄…</option>{common.filter((f) => !constant.some((s) => s.name === f.name)).map((f) => <option key={f.name}>{f.name}</option>)}</select></label>}
           </div>
         )}
         {made.length > 0 && <p className="hint" role="status">已經在「{table.name}」新增{made.map((n) => `「${n}」`).join('、')}欄位，現在取消也會留著。</p>}
@@ -541,6 +545,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
             )}
           </div>
         )}
+        {codes && <p className="notice" role="status">新增的 {count('add').toLocaleString()} 筆還沒有「{codes.field}」。寫入後，表格上方按一下就會{codes.by ? `照「${codes.by}」` : ''}接著編，例如 {Object.values(codes.codes).slice(0, 3).map((c) => codeAt(c)).join('、')}。</p>}
         {over.length > 0 && (
           <div className="sides" role="group" aria-label="兩邊不一樣的">
             {over.map(({ name, rows }) => (

@@ -68,6 +68,12 @@ export function groupedOf(rows: Pick<Row, 'values'>[], field: string, fields: Fi
   return null
 }
 
+/** 分開編的優先看；都一起編的就是一種。rows 是新的在前面。 */
+export function numberedOf(rows: Pick<Row, 'values'>[], field: string, fields: Field[], today: string): Numbered | null {
+  const plain = serialOf(rows.map((r) => String(r.values[field])), today)
+  return groupedOf(rows, field, fields, today) ?? (plain && { field, codes: { '': plain } })
+}
+
 const kindOf = (s: Numbered, values: Record<string, CellValue>) => (s.by === undefined ? '' : String(values[s.by] ?? ''))
 /** 這一筆要用哪一種編法；還沒填部門時不知道，就先不編。 */
 export const codeFor = (s: Numbered | null, values: Record<string, CellValue>): Serial | undefined => s?.codes[kindOf(s, values)]
