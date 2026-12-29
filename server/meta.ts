@@ -1,4 +1,4 @@
-import { emptyConfig, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 
@@ -8,6 +8,8 @@ const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig 
 
 /** 條件有沒有用到這個欄位，包含拿來比的那一欄。 */
 const uses = (f: Pick<Filter, 'field' | 'than'>, test: (name: string) => boolean) => test(f.field) || (f.than !== undefined && test(f.than.field))
+/** 這個顏色的任何一個條件用到。 */
+const marked = (m: Mark, test: (name: string) => boolean) => markFilters(m).some((f) => uses(f, test))
 
 /**
  * 條件裡的名稱換成新的。merged 是舊的併進原本就有的另一種：兩個名稱都留著，復原以後條件仍然找得到原本那些，
@@ -61,7 +63,7 @@ export function seenOnly(table: Pick<Table, 'fields'>, config: ViewConfig, table
     sorts: rest.sorts.filter((s) => seen(s.field)), hidden: rest.hidden.filter(seen),
     ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
     ...(order && { order: order.filter(seen) }), ...(widths && { widths: pickKeys(widths, seen) }), ...(totals && { totals: pickKeys(totals, seen) }),
-    ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !uses(m, unseen)) }),
+    ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !marked(m, unseen)) }),
     ...(form && { form: { ...form, fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
     ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
@@ -347,7 +349,8 @@ export class Meta {
       widths: keys(c.widths),
       totals: keys(c.totals),
       looks: keys(c.looks),
-      marks: c.marks && swap(c.marks),
+      // 少了一個條件會標到不該標的，整個顏色拿掉。
+      marks: c.marks && swap(c.marks).flatMap((m) => { const and = m.and && swap(m.and); return and?.length === m.and?.length ? [and ? { ...m, and } : m] : [] }),
       timeline: c.timeline && Object.fromEntries(Object.entries(c.timeline).flatMap(([k, f]) => (f !== from ? [[k, f]] : to === null ? [] : [[k, to]]))),
       chart: c.chart && {
         ...c.chart, also: c.chart.also && names(c.chart.also), split: c.chart.split === from ? to ?? undefined : c.chart.split,
@@ -396,7 +399,7 @@ export class Meta {
     await this.#eachView(table, (c) => ({
       ...withFilters(c, c.filters.filter((f) => !uses(f, (x) => x === field))),
       looks: c.looks && Object.fromEntries(Object.entries(c.looks).filter(([f]) => f !== field)),
-      marks: c.marks?.filter((m) => !uses(m, (x) => x === field)),
+      marks: c.marks?.filter((m) => !marked(m, (x) => x === field)),
       chart: c.chart && { ...c.chart, ...(c.chart.total?.field === field && { total: undefined }), ...(c.chart.also && { also: c.chart.also.filter((f) => f !== field) }) },
     }))
   }
@@ -439,7 +442,7 @@ export class Meta {
   async followValues(table: string, field: string, names: ReadonlyMap<string, string>, merged = false) {
     await this.#eachView(table, (c) => {
       const filters = followFilters(c.filters, field, names, merged && (c.match === 'all' ? 'all' : 'any'))
-      const marks = c.marks && followFilters(c.marks, field, names, merged && 'any')
+      const marks = c.marks && followFilters(c.marks, field, names, merged && 'any').map((m) => (m.and ? { ...m, and: followFilters(m.and, field, names, merged && 'all') } : m))
       return JSON.stringify([filters, marks]) === JSON.stringify([c.filters, c.marks]) ? c : { ...c, filters, marks }
     })
   }
@@ -466,7 +469,7 @@ export class Meta {
 
   /** 看不到的欄位的條件照舊，因為設定的人不知道它們存在。 */
   async saveMarks(table: string, marks: Mark[], seen: (field: string) => boolean) {
-    await this.#saveBase(table, { marks: [...marks, ...((await this.#base(table))?.marks ?? []).filter((m) => !seen(m.field))] })
+    await this.#saveBase(table, { marks: [...marks, ...((await this.#base(table))?.marks ?? []).filter((m) => marked(m, (f) => !seen(f)))] })
   }
 
   async #base(table: string) {

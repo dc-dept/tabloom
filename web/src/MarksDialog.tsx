@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { isComplete, OPS, type Field, type Filter, type Mark, type Table } from '../../shared/types.ts'
+import { Fragment, useEffect, useState } from 'react'
+import { isComplete, markFilters, OPS, type Field, type Mark, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { ConditionInputs, FieldChoices, newFilter } from './Filters.tsx'
@@ -11,8 +11,17 @@ import { Dialog } from './ui.tsx'
 const RED = 7
 /** 最常標的是過期的日期，而且要整列才醒目。 */
 const newMark = (f: Field): Mark => ({ ...(OPS[f.kind].includes('past') ? { field: f.name, op: 'past' } : newFilter(f)), color: RED, row: OPS[f.kind].includes('past') })
-const ready = (m: Filter) => isComplete(m)
-export const markText = (m: Mark, fields: Field[]) => conditionText({ match: 'all', filters: [m] }, fields)
+const ready = (m: Mark) => markFilters(m).every(isComplete)
+export const markText = (m: Mark, fields: Field[]) => conditionText({ match: 'all', filters: markFilters(m) }, fields)
+
+/** 過期的標好了，接著要標的多半是快到期的。 */
+const another = (marks: Mark[], fields: Field[]): Mark => {
+  const last = marks.at(-1)!, f = fields.find((x) => x.name === last.field)!
+  return last.op === 'past' ? { field: last.field, op: 'within', value: '30', ...(last.and && { and: last.and }), color: 1, row: last.row } : { ...newMark(f), color: (last.color + 2) % 8 }
+}
+
+/** 第二個條件多半是狀態：過期了，而且還沒處理。 */
+const nextField = (fields: Field[], m: Mark) => { const left = fields.filter((f) => !markFilters(m).some((c) => c.field === f.name)); return left.find((f) => f.kind === 'select' && /狀態|進度|階段|結果/.test(f.name)) ?? left.find((f) => f.kind === 'select' || f.kind === 'checkbox') ?? left[0] ?? fields[0]! }
 
 /** 符合條件的資料自動標上顏色；存在表格上，每個檢視都一樣。 */
 export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /** 從欄位名稱的選單打開時，直接加一條。 */ field?: Field; onClose: () => void; onDone: (count: number) => Promise<void> }) {
@@ -30,9 +39,16 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
             {marks.map((m, i) => (
               <div className="mark" data-hue={m.color} key={i}>
                 <div className="condition">
-                  <ConditionInputs fields={fields} value={m} onChange={({ field, op, value, than }) => setMarks(marks.with(i, { field, op, ...(value !== undefined && { value }), ...(than !== undefined && { than }), color: m.color, row: m.row }))} />
+                  <ConditionInputs fields={fields} value={m} onChange={({ field, op, value, than }) => setMarks(marks.with(i, { field, op, ...(value !== undefined && { value }), ...(than !== undefined && { than }), ...(m.and && { and: m.and }), color: m.color, row: m.row }))} />
                   <button type="button" className="icon" aria-label="移除這個顏色" onClick={() => setMarks(marks.toSpliced(i, 1))}>✕</button>
                 </div>
+                {m.and?.map((c, n) => (
+                  <Fragment key={n}><p className="hint">而且</p><div className="condition also">
+                    <ConditionInputs fields={fields} value={c} onChange={(next) => set(i, { and: m.and!.with(n, next) })} />
+                    <button type="button" className="icon" aria-label="移除這個條件" onClick={() => set(i, { and: m.and!.length > 1 ? m.and!.toSpliced(n, 1) : undefined })}>✕</button>
+                  </div></Fragment>
+                ))}
+                {fields.length > 1 && (m.and?.length ?? 0) < 5 && <button type="button" className="link more" title="例如過期了，而且狀態不是完成" onClick={() => set(i, { and: [...(m.and ?? []), newFilter(nextField(fields, m))] })}>＋ 而且還要符合…</button>}
                 <div className="mark-how">
                   <Swatches label="顏色" value={m.color} onChange={(color) => set(i, { color })} />
                   <select aria-label="標在哪裡" value={String(m.row)} onChange={(e) => set(i, { row: e.target.value === 'true' })}>
@@ -43,7 +59,7 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
                 </div>
               </div>
             ))}
-            <button type="button" className="link" onClick={() => setMarks([...marks, { ...newMark(fields.find((f) => f.name === marks.at(-1)!.field)!), color: (marks.at(-1)!.color + 2) % 8 }])}>＋ 再加一個顏色</button>
+            <button type="button" className="link" onClick={() => setMarks([...marks, another(marks, fields)])}>＋ 再加一個顏色</button>
             {marks.length > 1 && <p className="hint">同一格符合好幾個條件時，用上面的那一個。</p>}
           </>
         )}
@@ -61,14 +77,14 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
 function Matching({ table, mark }: { table: Table; mark: Mark }) {
   const api = useApi()
   const [count, setCount] = useState<number | null>(null)
-  const { field, op, value, than } = mark
+  const filters = JSON.stringify(markFilters(mark))
   useEffect(() => {
     setCount(null)
-    if (!ready({ field, op, value, than })) return
+    if (!ready(mark)) return
     const abort = new AbortController()
-    const timer = setTimeout(() => api.query(table.name, { match: 'all', filters: [{ field, op, value, than }], sorts: [], search: '', limit: 1, offset: 0 }, abort.signal).then((p) => setCount(p.total), () => {}), 250)
+    const timer = setTimeout(() => api.query(table.name, { match: 'all', filters: JSON.parse(filters), sorts: [], search: '', limit: 1, offset: 0 }, abort.signal).then((p) => setCount(p.total), () => {}), 250)
     return () => { clearTimeout(timer); abort.abort() }
-  }, [api, table.name, field, op, value, than])
+  }, [api, table.name, filters])
   return <span className="hint" role="status">{count === null ? '' : count ? `現在有 ${count.toLocaleString()} 筆會上色` : '現在沒有符合的資料'}</span>
 }
 

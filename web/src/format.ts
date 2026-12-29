@@ -138,6 +138,8 @@ export const groupText = (field: Field, key: string | null, label: string | null
 export const conditionText = ({ match, filters }: Condition, fields: Field[]) => filters.map((f) => {
   const field = fields.find((x) => x.name === f.field)
   if (f.than !== undefined) return `${f.field}${field ? opLabel(f.op, field.kind) : ''}「${f.than.field}」那一欄`
+  if (f.op === 'within') return `${f.field} ${f.value} 天內到期`
+  if (f.op === 'past') return `${f.field}已經過了`
   if (f.op === 'during' || f.op === 'notDuring') return `${f.field}${f.op === 'during' ? '是' : '不是'}「${f.value}」`
   return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`
 }).join(match === 'any' ? '，或 ' : '，而且 ')

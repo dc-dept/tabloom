@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, markFilters, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
 import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -1472,12 +1472,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   app.put<{ Params: TableParams; Body: { marks: Mark[] } }>('/api/databases/:db/tables/:table/marks',
-    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
+    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, and: list(object({ field: name, op: name, value: str, than }, ['field', 'op']), 5), color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
       checkArrange(table)
-      for (const m of req.body.marks) {
+      for (const m of req.body.marks.flatMap(markFilters)) {
         const f = cat.field(table, m.field)
         if (!OPS[f.kind].includes(m.op)) throw new UserError(`「${f.name}」不支援這種條件。`)
         if (m.than !== undefined && !comparable(table.fields, m).some((x) => x.name === m.than!.field)) throw new UserError(`「${f.name}」不能和「${m.than.field}」比。`)

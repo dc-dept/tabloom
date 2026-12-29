@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import type { CellValue, Field, Filter, Table, ViewConfig } from '../shared/types.ts'
+import { markFilters, type CellValue, type Field, type Filter, type Table, type ViewConfig } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -46,7 +46,7 @@ export function movedIn(field: string, log: Entry[]) {
 
 const uses = (items: { value?: string }[] = [], names: ReadonlySet<string>) =>
   items.some((f) => f.value !== undefined && (names.has(f.value) || f.value.split('、').some((v) => names.has(v.trim()))))
-export const viewsUse = (views: { config: ViewConfig }[], names: ReadonlySet<string>) => views.some((v) => uses(v.config.filters, names) || uses(v.config.marks, names))
+export const viewsUse = (views: { config: ViewConfig }[], names: ReadonlySet<string>) => views.some((v) => uses(v.config.filters, names) || uses(v.config.marks?.flatMap(markFilters), names))
 
 /** 有沒有任何條件用到這些名稱；多半沒有，不必再往下查。 */
 export async function isUsed(meta: Meta, names: ReadonlySet<string>) {

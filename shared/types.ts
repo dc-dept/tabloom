@@ -67,6 +67,8 @@ export const COLORS = ['藍', '橘', '青', '黃', '粉紅', '綠', '紫', '紅'
 
 /** 符合條件的資料標上顏色。 */
 export interface Mark extends Filter {
+  /** 還要同時符合的條件，例如過期了「而且」還沒處理。 */
+  and?: Filter[]
   color: number
   /** 整列上色；否則只有這一格。 */
   row: boolean
@@ -867,6 +869,8 @@ export const comparable = <T extends Pick<Field, 'name' | 'kind'>>(fields: T[], 
   const kind = fields.find((f) => f.name === field)?.kind
   return ['is', 'isNot', 'gt', 'gte', 'lt', 'lte'].includes(op) && ['number', 'date', 'datetime'].includes(kind!) ? fields.filter((f) => f.kind === kind && f.name !== field) : []
 }
+/** 一個顏色的全部條件，都符合才上色。 */
+export const markFilters = ({ field, op, value, than, and = [] }: Mark): Filter[] => [{ field, op, ...(value !== undefined && { value }), ...(than !== undefined && { than }) }, ...and]
 /** 條件填完了沒有。 */
 export const isComplete = (f: Filter) => !opNeedsValue(f.op) || !!f.value || f.than !== undefined
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)

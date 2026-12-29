@@ -268,6 +268,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .look-sample > span { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-variant-numeric: tabular-nums; }
 .look-parts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .mark { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; border-left: 5px solid var(--c); }
+.mark > p { margin: 0; } .mark .more { justify-self: start; }
 .mark-how { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .mark-how select { width: auto; }
 .mark-how .hint { margin-left: auto; }

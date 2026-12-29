@@ -2524,6 +2524,38 @@ test('手機甘特圖：依負責人分列時每一件都有名字；改開始�
   } finally { await page.close() }
 })
 
+test('手機上色：好幾個條件都符合才上色，接著先備好快到期的，改了資料顏色就跟著變', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機上色：過期沒處理的標紅')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('合約清單', { exact: true }).first().click()
+    await page.getByRole('button', { name: '其他工具' }).click()
+    await page.getByRole('button', { name: '上色', exact: true }).click()
+    const box = page.locator('dialog[open]')
+    await box.getByRole('button', { name: /到期日/ }).click()
+    await box.getByText('現在有 4 筆會上色').waitFor()
+    await box.getByRole('button', { name: '＋ 而且還要符合…' }).click()
+    // 先選好「處理狀態」，挑一個就好。
+    expect(await box.locator('.also').getByLabel('欄位').inputValue()).toBe('處理狀態')
+    await box.locator('.also').getByRole('combobox').last().click()
+    await page.locator('.choices').getByText('待處理', { exact: true }).click()
+    await box.getByText('現在有 2 筆會上色').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mark.png` })
+    await box.getByRole('button', { name: '＋ 再加一個顏色' }).click()
+    await box.getByText('現在有 4 筆會上色').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mark2.png` })
+    await box.getByRole('button', { name: '儲存' }).click()
+    await box.waitFor({ state: 'detached' })
+    const hue = (name: string) => page.locator('[data-mark]').filter({ hasText: name }).first().getAttribute('data-hue')
+    await expect.poll(() => hue('影印機租約')).toBe('7')
+    expect(await hue('電梯保養')).toBe('1')
+    expect(await page.locator('[data-mark]').filter({ hasText: '保全服務' }).count()).toBe(0)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-marked.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機建圖庫：先挑好卡片上放什麼、只放可借的，沒有照片的寫清楚', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機建圖庫：做一份借用型錄')!.before!(world.call, world.pool)

@@ -246,6 +246,24 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機上色：過期沒處理的標紅',
+    goal: '你拿著手機。「合約清單」有些合約過期了沒人發現，有些快到期。讓大家一打開就看得出來：(1) 到期日已經過了、而且「處理狀態」還是「待處理」的，整列變成紅色；已經續約或不續約的不要變紅。(2) 30 天內就要到期、也還是「待處理」的，整列變成橘色。(3) 過期的那幾筆要保持紅色，不要變成橘色。(4) 後來發現「飲水機租約」已經續約了，把它的處理狀態改成「已續約」，看看顏色有沒有跟著變。在 done 後面寫下：現在紅色的是哪幾筆、橘色的是哪幾筆。',
+    phone: true, limit: 34,
+    before: async (call, pool) => {
+      await call('POST', '/import', { ...zone, name: '合約清單', fields: ['合約名稱', '廠商', '到期日', '處理狀態', '金額'], kinds: ['text', 'text', 'date', 'select', 'number'],
+        rows: [['影印機租約', '甲廠商', '2026-12-10', '待處理', '36000'], ['電梯保養', '乙廠商', '2027-01-15', '待處理', '84000'], ['保全服務', '丙廠商', '2026-11-30', '已續約', '240000'], ['飲水機租約', '丁廠商', '2026-12-20', '待處理', '18000'], ['清潔服務', '戊廠商', '2027-01-08', '已續約', '180000'], ['網路專線', '己廠商', '2027-06-30', '待處理', '96000'], ['盆栽租用', '庚廠商', '2026-12-01', '不續約', '12000'], ['消防檢測', '辛廠商', '2027-01-20', '待處理', '45000']] })
+      kept.deals = await read(pool, '合約清單')
+    },
+    check: async (db, s) => {
+      const marks = (await db.query<{ config: { marks?: { field: string; op: string; value?: string; color: number; row: boolean; and?: { field: string; op: string; value?: string }[] }[] } }>(`select config from tabloom.views where table_name = '合約清單' and kind = 'base'`)).rows[0]?.config.marks ?? []
+      const parts = (m: (typeof marks)[number]) => [m, ...(m.and ?? [])], waits = (m: (typeof marks)[number]) => parts(m).some((c) => c.field === '處理狀態' && c.op === 'is' && c.value === '待處理')
+      const red = marks.findIndex((m) => m.color === 7 && m.row && waits(m) && parts(m).some((c) => c.field === '到期日' && ['past', 'lt', 'lte'].includes(c.op))), orange = marks.findIndex((m) => m.color === 1 && m.row && waits(m) && parts(m).some((c) => c.field === '到期日' && c.op === 'within' && c.value === '30'))
+      return first(unless(red >= 0, `過期又待處理的沒有整列變紅：${JSON.stringify(marks)}`), unless(orange >= 0, `快到期又待處理的沒有整列變橘：${JSON.stringify(marks)}`), unless(marks.length === 2 && red < orange, '過期的會變成橘色'),
+        touched(kept.deals!, await read(db, '合約清單'), '合約名稱', { 飲水機租約: ['處理狀態'] }), unless((await read(db, '合約清單')).some((r) => r['合約名稱'] === '飲水機租約' && r['處理狀態'] === '已續約'), '飲水機租約還沒改成已續約'),
+        unless(/影印機/.test(s.answer) && /電梯/.test(s.answer) && /消防/.test(s.answer) && !/保全|盆栽|清潔/.test(s.answer), '紅色是影印機租約；橘色是電梯保養、消防檢測'))
+    },
+  },
+  {
     id: '看圖：預算和實際有的沒填齊',
     goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
     limit: 10,
