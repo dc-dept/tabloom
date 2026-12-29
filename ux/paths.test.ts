@@ -465,7 +465,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 補交上上個月月報(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('維修月報')
-    await p.choose('整份改看別段時間', '2026 年 10 月')
+    await p.choose('只看某段時間', '2026 年 10 月')
     const money = p.page.locator('.tile-number').first()
     await expect.poll(() => money.innerText()).toMatch(/2026 年 10 月[^]*32,010[^]*比 9 月多/)
     // 圖也只算那個月，三個地方加起來和上面的數字一樣。
@@ -488,7 +488,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 打字延後兩週(p) {
     await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
-    await p.click('工程進度'); await p.click('延後或提前幾天')
+    await p.click('工程進度'); await p.click('挑幾件延後或提前')
     await p.choose('哪一件', '油漆（2027/01/04 到 2027/01/08）')
     await p.click(p.page.getByLabel('幾天', { exact: true })); await p.type('14')
     await p.page.getByText('時間重疊').last().waitFor()
@@ -1442,7 +1442,7 @@ test('手機上的卡片能修改、新增、分組與多加欄位', { timeout: 
     await page.keyboard.type('備註')
     await page.locator('dialog .primary').click()
     await page.getByText('欄位已經加好').waitFor()
-    await page.getByRole('button', { name: '其他工具' }).click()
+    await page.getByRole('button', { name: /^排序、|其他工具/ }).click()
     await page.getByRole('button', { name: '分組', exact: true }).click()
     expect(await page.locator('.popover').evaluate((e) => e.getBoundingClientRect().right <= innerWidth)).toBe(true)
     await page.locator('.field-choices').getByText('產業').click()
@@ -1951,7 +1951,7 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
     // 連續按不會互相蓋掉。
     await picker.getByText('還沒修好的：總共幾筆').click()
     await picker.locator('.tile-lists').getByText('專案的全部資料').click()
-    await p.choose(picker.locator('.tile-new select').first(), '專案'); await p.click('放進來')
+    await p.choose(picker.getByLabel('哪一張表'), '專案'); await p.click(picker.locator('.tile-new', { has: p.page.getByLabel('哪一張表') }).getByRole('button', { name: '放進來' }))
     await p.page.getByLabel('說明', { exact: true }).fill('八月換了冷氣')
     await p.click(picker.getByText('＋ 用「維修紀錄」畫一張新的圖')); await p.click('建立圖表')
     await expect.poll(() => tiles.count()).toBe(8)
@@ -2315,7 +2315,7 @@ test('報告裡直接放進「還沒完成」的清單，不必先回表格篩�
     await page.getByRole('button', { name: '建立報告' }).click()
     await page.getByText('＋ 放進數字、圖或清單').click()
     await page.getByLabel('只列哪一種').selectOption({ label: '狀態是「處理中」' })
-    await page.locator('.tile-lists, .tile-new').getByRole('button', { name: '放進來' }).last().click()
+    await page.locator('.tile-new', { has: page.getByLabel('只列哪一種') }).getByRole('button', { name: '放進來' }).click()
     await page.locator('.tile-list').getByText('5 筆').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-list.png` })
   } finally {
@@ -2383,13 +2383,15 @@ test('手機上只先列出篩選，挑好就收起來；報告預設放一份�
     await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
     await page.getByText('滅火器', { exact: true }).first().click()
     await page.getByRole('button', { name: '篩選' }).click()
-    expect(await page.getByRole('button', { name: '排序' }).isVisible()).toBe(false)
+    expect(await page.getByRole('button', { name: /^排序( \d+)?$/ }).isVisible()).toBe(false)
     await page.locator('.field-choices').getByRole('button', { name: '狀態' }).click()
+    // 可以勾好幾個，按「完成」才收起來。
     await page.locator('.choices').getByText('還沒檢查', { exact: true }).click()
+    await page.locator('.choices').getByRole('button', { name: '完成' }).click()
     await page.locator('.toolbar .popover').waitFor({ state: 'detached' })
     await page.getByText('共 8 筆').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-small.png` })
-    await page.getByRole('button', { name: '其他工具' }).click()
+    await page.getByRole('button', { name: /^排序、|其他工具/ }).click()
     await page.getByRole('button', { name: '排序' }).waitFor()
 
     await wide.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
@@ -2486,7 +2488,7 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     expect(rows[0].plan).toBe(1000); expect(rows[0].real).toBeGreaterThan(900); expect(rows.slice(1)).toEqual([{ plan: 1000, real: 1300 }, { plan: 1000, real: null }])
     await page.getByRole('button', { name: '改好了' }).click()
     await page.getByLabel('和哪個比').selectOption({ label: '不比' })
-    await page.getByLabel('再細分').waitFor()
+    await page.getByLabel('分開看').waitFor()
   } finally { await page.context().close(); await world.close() }
 })
 
@@ -2548,9 +2550,12 @@ test('手機上的日曆，按住一件事拖到別天就改日期，停在換�
     await day('2026/12/22').locator('.entry', { hasText: '冷氣清洗' }).waitFor()
     await page.waitForTimeout(300)
     // 目標那一格有一半捲到上面去了，照樣放得進去；放到月曆外面會說沒有改到。
-    await page.locator('.calendar').evaluate((el) => { el.scrollTop = 170 }); await page.waitForTimeout(400)
+    await page.locator('.calendar').evaluate((el) => {
+      // 字型不同，高度就不同，所以照星期那一列的下緣算；捲兩次是因為捲了它才會黏在上面。
+      for (let i = 0; i < 2; i++) { const cell = el.querySelector('[data-day="2026-12-09"]')!.getBoundingClientRect(); el.scrollTop += cell.top + cell.height / 2 - el.querySelector('.weekdays')!.getBoundingClientRect().bottom }
+    }); await page.waitForTimeout(400)
     const half = (await day('2026/12/09').boundingBox())!, box = (await page.locator('.calendar').boundingBox())!
-    await fingerDrag(page, await middle(entry('冷氣清洗')), [half.x + half.width / 2, Math.max(half.y + half.height / 2, box.y + 6)])
+    await fingerDrag(page, await middle(entry('冷氣清洗')), [half.x + half.width / 2, half.y + half.height * 0.75])
     await page.getByText('已把「冷氣清洗」改到 2026/12/09').waitFor(); await day('2026/12/09').locator('.entry').waitFor(); await page.waitForTimeout(300)
     await fingerDrag(page, await middle(entry('冷氣清洗')), [box.width / 2, 20])
     await page.getByText('沒有改到日期').waitFor(); if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-miss.png` }); await page.getByRole('button', { name: '知道了' }).click()
@@ -2595,7 +2600,7 @@ test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變�
     const cdp = await page.context().newCDPSession(page), send = (type: 'touchStart' | 'touchMove' | 'touchEnd', p?: [number, number]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p[0], y: p[1] }] : [] })
     await send('touchStart', from); await page.locator('.held').waitFor()
     await send('touchMove', [from[0] + 28, from[1]])
-    await page.locator('.held', { hasText: '放開就改成 2026/12/27 到 2026/12/30（延後 2 天）' }).waitFor()
+    await page.locator('.held', { hasText: '放開就改成 12/27（日）到 12/30（三），延後 2 天' }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt.png` })
     await send('touchEnd'); await cdp.detach()
     await page.getByText('已把「簽約」改成 2026/12/27 到 2026/12/30').waitFor()
@@ -2609,7 +2614,7 @@ test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變�
     await fingerDrag(page, [330, far], [150, far]); await page.waitForTimeout(400)
     expect((await world.pool.query('select * from "搬遷" order by 1')).rows).toEqual(before.rows)
     // 一次改好幾件。
-    await page.getByRole('button', { name: '延後或提前幾天' }).click()
+    await page.getByRole('button', { name: '挑幾件延後或提前' }).click()
     const later = page.getByRole('button', { name: '「打包」延後一天' }), sooner = page.getByRole('button', { name: '「驗收」提前一天' })
     await later.click(); await later.click(); await sooner.click()
     // 提前的那件直接打天數，方向不變。
@@ -2695,7 +2700,11 @@ test('甘特圖連動後落在週末的，按一下改排到平日，工作天�
     await page.getByRole('button', { name: '時程', exact: true }).click()
     const card = page.locator('.bar-card')
     await page.locator('.time-bar button[aria-label^="甲，"]').click(); await card.waitFor()
-    await card.getByLabel('結束').fill('2027/01/03'); await card.locator('header').click(); await card.getByRole('button', { name: '儲存' }).click()
+    await card.getByText('12/28（一）到 12/30（三），3 天', { exact: true }).waitFor()
+    await card.getByLabel('結束').fill('2027/01/03'); await card.locator('header').click()
+    await card.getByText('12/28（一）到 1/3（日），7 天，平日 5 天').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-card.png` })
+    await card.getByRole('button', { name: '儲存' }).click()
     await expect.poll(days).toEqual(['甲 12-28 01-03', '乙 01-04 01-08', '丙 01-09 01-10', '丁 01-09 01-09'])
     await page.getByRole('button', { name: '改排到平日' }).click()
     // 乙原本是四、五、一共三個平日；自己排在週六的丁不動。
@@ -2777,6 +2786,307 @@ test('手機上內容只多出一點點時也捲得下去，不會彈回最上�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('手機日曆上點空白的日子就能新增，換頁回來還在同一個月', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機建日曆：從頭到開始用')!.before!(world.call, world.pool)
+  await world.call('POST', '/tables/搬遷工作/views', { kind: 'calendar', name: '搬遷日曆', config: { ...emptyConfig(), by: '開始日', timeline: { end: '結束日', color: '負責人' } } })
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('搬遷工作', { exact: true }).first().click()
+    await page.getByRole('button', { name: '搬遷日曆' }).click()
+    await page.getByText('點空白日子新增').waitFor()
+    // 設定收起來，月曆一進來就看得到。
+    expect(await page.getByLabel('一次看幾個月').count()).toBe(0)
+    await page.getByRole('button', { name: '下個月' }).click()
+    await page.getByRole('heading', { name: '2027 年 1 月' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-calendar.png` })
+    // 往下捲以後，還看得到是哪個月。
+    await page.locator('.calendar').evaluate((e) => { e.scrollTop = e.scrollHeight })
+    const [title, box] = [(await page.getByRole('heading', { name: '2027 年 1 月' }).boundingBox())!, (await page.locator('.calendar').boundingBox())!]
+    expect(title.y).toBeGreaterThanOrEqual(box.y)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-calendar-down.png` })
+    await page.locator('[data-day="2027-01-18"]').click()
+    await page.locator('.panel').getByLabel(/工作/).first().fill('舊辦公室清潔')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-calendar-add.png` })
+    await page.getByRole('button', { name: '新增', exact: true }).click()
+    await page.locator('[data-day="2027-01-18"] .span').waitFor()
+    expect((await world.pool.query(`select "開始日"::text as a, "結束日"::text as b from public."搬遷工作" where "工作" = '舊辦公室清潔'`)).rows).toEqual([{ a: '2027-01-18', b: '2027-01-18' }])
+    await page.getByRole('button', { name: '全部資料' }).click()
+    await page.getByRole('button', { name: '搬遷日曆' }).click()
+    await page.getByRole('heading', { name: '2027 年 1 月' }).waitFor()
+  } finally { await page.close() }
+})
+
+test('手機甘特圖：依負責人分列時每一件都有名字；改開始日，結束日跟著走', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機建甘特圖：從頭到開始用')!.before!(world.call, world.pool)
+  await world.call('POST', '/tables/搬遷工作/views', { kind: 'timeline', name: '搬遷進度', config: { ...emptyConfig(), by: '開始日', timeline: { end: '結束日', lane: '負責人', color: '狀態' } } })
+  const page = await world.open(browser, { phone: true })
+  const dates = async () => (await world.pool.query(`select "開始日"::text as a, "結束日"::text as b from public."搬遷工作" where "工作" = '網路安裝'`)).rows[0]
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('搬遷工作', { exact: true }).first().click()
+    await page.getByRole('button', { name: '搬遷進度' }).click()
+    for (const name of ['找搬家公司', '簽約', '打包', '搬運', '網路安裝', '驗收']) await page.locator('.time-name, .time-bar .ellipsis', { hasText: name }).first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt.png` })
+    const set = (label: string, day: string) => page.locator('.bar-card').getByLabel(label, { exact: true }).fill(day)
+    await page.locator('.time-bar > button[aria-label^="網路安裝"]').click()
+    await set('開始日', '2027-01-11')
+    await page.getByText('「結束日」跟著延後 2 天。').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt-card.png` })
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await expect.poll(dates).toEqual({ a: '2027-01-11', b: '2027-01-14' })
+    // 不想跟著動時按一下就好。
+    await page.locator('.time-bar > button[aria-label^="網路安裝"]').click()
+    await set('開始日', '2027-01-12')
+    await page.getByRole('button', { name: '「結束日」不要動' }).click()
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await expect.poll(dates).toEqual({ a: '2027-01-12', b: '2027-01-14' })
+    // 沒填狀態的是灰色，顏色說明也寫出來。
+    await world.pool.query(`update public."搬遷工作" set "狀態" = null where "工作" = '搬運'`)
+    await page.reload()
+    await page.getByText('沒填「狀態」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt-blank.png` })
+  } finally { await page.close() }
+})
+
+test('手機上色：好幾個條件都符合才上色，接著先備好快到期的，改了資料顏色就跟著變', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機上色：過期沒處理的標紅')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('合約清單', { exact: true }).first().click()
+    await page.getByRole('button', { name: '過期的標成紅色' }).click()
+    const box = page.locator('dialog[open]')
+    await box.getByText('現在有 4 筆會上色').waitFor()
+    await box.getByRole('button', { name: '＋ 而且還要符合…' }).click()
+    // 先選好「處理狀態」，挑一個就好。
+    expect(await box.locator('.also').getByLabel('欄位').inputValue()).toBe('處理狀態')
+    await box.locator('.also').getByRole('combobox').last().click()
+    await page.locator('.choices').getByText('待處理', { exact: true }).click(); await page.locator('.choices').getByRole('button', { name: '完成' }).click()
+    await box.getByText('現在有 2 筆會上色').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mark.png` })
+    await box.getByRole('button', { name: '＋ 再加一個顏色' }).click()
+    await box.getByText('現在有 2 筆會上色，另外 2 筆已經是上面的顏色').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mark2.png` })
+    await box.getByRole('button', { name: '儲存' }).click()
+    await box.waitFor({ state: 'detached' })
+    const hue = (name: string) => page.locator('[data-mark]').filter({ hasText: name }).first().getAttribute('data-hue')
+    await expect.poll(() => hue('影印機租約')).toBe('7')
+    expect(await hue('電梯保養')).toBe('1')
+    expect(await page.locator('[data-mark]').filter({ hasText: '保全服務' }).count()).toBe(0)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-marked.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('手機整理清單：篩選直接勾好幾個，點條件的文字是打開來改，數字先排大的', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機整理清單：各部門還沒到貨多少錢')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('採購清單', { exact: true }).first().click()
+    await page.getByRole('button', { name: '篩選' }).click()
+    await page.locator('.field-choices').getByRole('button', { name: '到貨狀態' }).click()
+    const pick = (o: string) => page.locator('.choices').getByText(o, { exact: true }).click()
+    await pick('已下單'); await pick('部分到貨')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tick.png` })
+    await page.locator('.choices').getByRole('button', { name: '完成' }).click()
+    await page.getByText('共 17 筆').waitFor()
+    // 點文字是打開來改，不會拿掉；勾掉一個就剩一種。
+    await page.getByRole('button', { name: '到貨狀態：已下單 或 部分到貨' }).click()
+    await page.locator('.popover').getByRole('combobox').last().click(); await page.locator('.choices li', { hasText: '部分到貨' }).click()
+    await page.locator('.choices').getByRole('button', { name: '完成' }).click()
+    await page.getByRole('button', { name: '到貨狀態：已下單', exact: true }).waitFor()
+    await page.getByRole('button', { name: /^排序、|其他工具/ }).click(); await page.getByRole('button', { name: '排序' }).click()
+    await page.locator('.field-choices').getByRole('button', { name: '金額' }).click()
+    expect(await page.getByLabel('方向').inputValue()).toBe('true')
+    // 分組後，每一組的合計先列在一起，大的在前；存好後說大家在哪裡看，也能複製連結。
+    await page.getByRole('button', { name: '分組' }).click(); await page.locator('.field-choices').getByRole('button', { name: '部門' }).click()
+    await page.getByRole('button', { name: '收起工具' }).click(); await page.getByRole('button', { name: '收起', exact: true }).click()
+    await page.locator('.group-sums').waitFor()
+    const sums = (await page.locator('.group-sums b').allInnerTexts()).map((t) => Number(t.replaceAll(',', '')))
+    expect(sums).toHaveLength(4); expect(sums).toEqual(sums.toSorted((a, b) => b - a))
+    expect(await page.locator('.card-group .group-label .ellipsis').allInnerTexts()).toEqual(await page.locator('.group-sums .ellipsis').allInnerTexts())
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sums.png` })
+    await page.getByRole('button', { name: '把這個畫面存起來' }).click(); await page.keyboard.type('還沒到貨'); await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await page.getByText('大家打開「採購清單」，按「還沒到貨」就看得到').waitFor(); await page.locator('.toast').getByRole('button', { name: '複製連結' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-saved.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('手機建圖庫：先挑好卡片上放什麼、只放可借的，沒有照片的寫清楚', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機建圖庫：做一份借用型錄')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('可借設備', { exact: true }).first().click()
+    await page.getByRole('button', { name: '看照片找東西' }).click()
+    await page.keyboard.type('借用型錄')
+    await page.getByLabel('採購金額').uncheck()
+    await page.getByLabel('放哪些').selectOption('可借')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gallery-new.png` })
+    await page.getByRole('button', { name: '建立圖庫' }).click()
+    const card = (name: string) => page.locator('.gallery .card').filter({ hasText: name })
+    await card('投影機').waitFor()
+    expect(await page.locator('.gallery .card').count()).toBe(10)
+    expect(await card('投影機').innerText()).toContain('存放地點')
+    expect(await card('投影機').innerText()).not.toContain('採購金額')
+    expect(await card('白板').innerText()).toContain('還沒有照片')
+    await card('麥克風').scrollIntoViewIfNeeded()
+    await expect.poll(() => card('麥克風').innerText()).toContain('圖片打不開')
+    // 補照片的人一按就只看缺的；貼上網址就看到照片，新增的先填好「可借」。
+    await page.getByText('2 筆還沒有照片').waitFor()
+    await page.getByRole('button', { name: '只看這些' }).click()
+    await expect.poll(() => page.locator('.gallery .card').count()).toBe(2)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gallery-none.png` })
+    await page.getByRole('button', { name: '看全部' }).click()
+    await expect.poll(() => page.locator('.gallery .card').count()).toBe(10)
+    await page.getByRole('button', { name: '＋ 新增一筆' }).click()
+    await expect.poll(() => page.locator('.panel').getByLabel('狀態').inputValue()).toBe('可借')
+    await page.locator('.panel').getByLabel('照片').fill('https://photos.tabloom.example/item-13.svg')
+    await page.locator('.panel .peek').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gallery-add.png` })
+    await page.locator('.panel').getByLabel('名稱').fill('熱風槍')
+    await page.locator('.panel').getByRole('button', { name: /^(新增|儲存)$/ }).click()
+    await card('熱風槍').waitFor()
+    // 建好以後，不必打開「其他工具」就能改卡片上放什麼。
+    await page.getByRole('button', { name: '卡片上放什麼' }).click()
+    await page.locator('.popover').getByLabel('採購金額').check()
+    await expect.poll(() => card('投影機').innerText()).toContain('採購金額')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gallery.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('手機做表單：自己填的欄位先不勾，名稱直接打，改完回到新的表單，也能直接邀請同事', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機做表單：讓同事自己報修')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('報修紀錄', { exact: true }).first().click()
+    await page.getByText('＋ 圖表、報告、日曆、更多').click()
+    // 不用捲就看得到「表單」。
+    const box = (await page.locator('.layouts').getByText('表單', { exact: true }).boundingBox())!, menu = (await page.locator('.layouts').boundingBox())!
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-menu.png` })
+    expect(box.y + box.height).toBeLessThanOrEqual(menu.y + menu.height)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '做成表單請同事填' }).click()
+    await page.keyboard.type('我要報修')
+    expect(await page.getByLabel('表單名稱').inputValue()).toBe('我要報修')
+    for (const name of ['處理狀態', '處理人', '完成日']) expect(await page.getByLabel(name, { exact: true }).isChecked()).toBe(false)
+    for (const name of ['設備', '地點', '問題', '報修人', '希望日期']) expect(await page.getByLabel(name, { exact: true }).isChecked()).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-form.png` })
+    await page.getByLabel('希望日期', { exact: true }).uncheck()
+    await page.getByRole('button', { name: '建立表單' }).click()
+    await page.locator('.form-sheet').getByLabel(/^設備/).fill('飲水機')
+    await page.getByRole('button', { name: '送出' }).click()
+    await page.getByRole('heading', { name: '已送出' }).waitFor()
+    await page.getByRole('button', { name: '修改表單' }).click()
+    await page.getByLabel('希望日期', { exact: true }).check()
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await page.getByText('表單改好了').waitFor()
+    await page.locator('.form-sheet').getByLabel(/^希望日期/).waitFor()
+    await page.getByRole('button', { name: '請同事填寫' }).click()
+    await page.getByText('還沒有同事可以填').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-share.png` })
+    // 連結沒有 %，重新打開就是這份表單。
+    const url = await page.getByLabel('表單的連結').inputValue()
+    expect(url).not.toContain('%')
+    await page.getByRole('button', { name: '邀請同事來填' }).click()
+    await page.getByRole('heading', { name: /邀請同事使用/ }).waitFor()
+    expect(await page.getByLabel(/對方可以做什麼/).inputValue()).toBe('edit')
+    await page.goto('about:blank'); await page.goto(url)
+    await page.locator('.form-sheet').getByLabel(/^希望日期/).waitFor()
+    await page.goto('about:blank'); await page.goto(`${url}x`)
+    await page.getByText('打不開這個連結').waitFor()
+  } finally { await page.close() }
+})
+
+test('表單開放給每個同事填：沒受邀的人登入就能填，只看得到這一份', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '報修紀錄', fields: [{ name: '設備', kind: 'text' }, { name: '問題', kind: 'longtext' }, { name: '急不急', kind: 'select', options: ['今天就要', '這週內'] }, { name: '處理狀態', kind: 'select', options: ['待處理', '已完成'] }] })
+  await world.call('POST', '/tables/報修紀錄/rows', { values: { 設備: '別人報的機器' } })
+  const page = await world.open(browser, { phone: true })
+  const shot = async (p: typeof page, name: string) => { if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('報修紀錄', { exact: true }).first().click()
+    await page.getByRole('button', { name: '做成表單請同事填' }).click()
+    await page.keyboard.type('我要報修')
+    await page.getByRole('button', { name: '建立表單' }).click()
+    await page.getByRole('button', { name: '請同事填寫' }).click()
+    const url = await page.getByLabel('表單的連結').inputValue()
+    const guest = await world.open(browser, { as: 'guest', phone: true })
+    guest.setDefaultTimeout(5000)
+    await guest.goto('about:blank'); await guest.goto(url)
+    await guest.getByText('打不開這個連結').waitFor()
+    await page.getByLabel(/每個有 tabloom 帳號的人/).check()
+    await page.getByText('還沒有同事可以填').waitFor({ state: 'detached' })
+    await page.waitForTimeout(200)
+    await shot(page, 'who')
+    await guest.goto('about:blank'); await guest.goto(url)
+    await guest.getByLabel(/^設備/).fill('飲水機')
+    await shot(guest, 'guest')
+    expect(await guest.getByText('處理狀態').count() + await guest.getByText('報修紀錄').count() + await guest.getByText('所有表格').count()).toBe(0)
+    await guest.getByRole('button', { name: '送出' }).click()
+    await guest.getByText('已經收到你填的內容').waitFor()
+    await shot(guest, 'sent')
+    await guest.getByRole('button', { name: '再填一筆' }).click()
+    await guest.getByLabel(/^設備/).waitFor()
+    await page.getByRole('button', { name: '關閉', exact: true }).click()
+    await page.getByRole('button', { name: '全部資料' }).click()
+    await page.getByText('飲水機').first().click()
+    await page.getByText(/^誰改過這筆資料/).click()
+    await page.getByText(/guest@example.com/).first().waitFor()
+    await shot(page, 'history')
+    // 只能看的成員也能填；自己還有別的資料可以看。
+    const viewer = await world.open(browser, { as: 'view' })
+    viewer.setDefaultTimeout(5000)
+    await viewer.goto('about:blank'); await viewer.goto(url)
+    await viewer.getByLabel(/^設備/).fill('印表機')
+    await viewer.getByRole('button', { name: '送出' }).click()
+    await viewer.getByText('已經收到你填的內容').waitFor()
+    expect((await world.pool.query('select "設備" from "報修紀錄" order by id')).rows.map((r) => r.設備)).toEqual(['別人報的機器', '飲水機', '印表機'])
+  } finally { await world.close() }
+})
+
+test('開放表單時，擋住的那一題按一下就拿掉，並說之後在哪裡看是誰填的', { timeout: 30_000 }, async () => {
+  const world = await newWorld({ oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } })
+  await EDITING.find((t) => t.id === '手機開放表單：不想一個一個邀請')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('報修紀錄', { exact: true }).first().click()
+    await page.getByRole('button', { name: '我要報修' }).click()
+    await page.getByRole('button', { name: '請同事填寫' }).click()
+    await page.getByLabel(/每個同事，用公司帳號登入就能填/).check({ force: true }).catch(() => {})
+    await page.getByText(/還不能開放。「設備」/).waitFor()
+    expect(await page.getByLabel(/只有受邀的同事/).isChecked()).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-blocked.png` })
+    await page.getByRole('button', { name: '不問「設備」，開放給每個同事' }).click()
+    await page.getByText('已經不問「設備」，其他題目都還在').waitFor(); await page.getByText(/是誰填的會記下來/).waitFor()
+    expect(await page.getByLabel(/每個同事，用公司帳號登入就能填/).isChecked()).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-opened.png` })
+    const { rows: [v] } = await world.pool.query(`select config from tabloom.views where name = '我要報修'`)
+    expect([v.config.anyone.map((a: { name: string }) => a.name), v.config.form.fields]).toEqual([['問題', '地點', '急不急'], ['問題', '地點', '急不急']])
+    // 同事後來加的題目，管理者同意後才給沒受邀的人看。
+    await world.pool.query(`update tabloom.views set config = jsonb_set(config, '{anyone}', (config -> 'anyone') - 1) where name = '我要報修'`)
+    await page.reload()
+    await page.getByText(/「地點」有新的內容，還沒受邀的同事看不到/).waitFor()
+    await page.getByRole('button', { name: '請同事填寫' }).click()
+    await page.getByText(/「地點」是開放之後才加的/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-late.png` })
+    await page.getByRole('button', { name: '也給同事看' }).click()
+    await page.getByText(/「地點」是開放之後才加的/).waitFor({ state: 'detached' })
+  } finally { await page.close(); await world.close() }
+})
+
 test('手機看板欄位多時，上面列出每一欄有幾件，點了就跳過去', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機看板：現場更新進度')!.before!(world.call, world.pool)
@@ -2804,6 +3114,33 @@ test('手機看板欄位多時，上面列出每一欄有幾件，點了就跳�
     await page.locator('[data-column=":待驗收"] li', { hasText: '門禁更換' }).locator('select.move-to').selectOption({ label: '完成' })
     await columns.getByRole('button', { name: '待驗收 1' }).waitFor(); await columns.getByRole('button', { name: '完成 2' }).waitFor()
   } finally { await page.context().close(); await world.close() }
+})
+
+test('手機上建看板：建議看得到「看板」，先照進度分，名稱直接打，沒填的日期會寫出來', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機建看板：從頭到開始用')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('裝修工作', { exact: true }).first().click()
+    const chip = page.getByRole('button', { name: '排成「進度」看板' })
+    await chip.waitFor()
+    // 整顆都要在畫面裡，不能只看到一半。
+    const box = (await chip.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+    await page.getByText('＋ 圖表、報告、日曆、更多').click()
+    await page.locator('.layouts').getByText('看板', { exact: true }).click()
+    expect(await page.getByLabel('照什麼分欄').inputValue()).toBe('進度')
+    await page.keyboard.type('工地看板')
+    expect(await page.getByLabel('名稱', { exact: true }).inputValue()).toBe('工地看板')
+    await page.getByRole('button', { name: '建立看板' }).click()
+    const column = page.locator('section[data-column=":待排程"]')
+    await column.getByRole('button', { name: '＋ 新增' }).click()
+    await page.locator('.panel input[type=text], .panel textarea, .panel input:not([type])').first().fill('陽台防水')
+    await page.getByRole('button', { name: '新增', exact: true }).click()
+    await column.locator('li', { hasText: '陽台防水' }).getByText('還沒填').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-kanban.png` })
+  } finally { await page.close() }
 })
 
 test('手機上在看板卡片下方選要移到哪一欄，也能復原', { timeout: 30_000 }, async () => {
@@ -3184,7 +3521,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     await page.getByText(/2 件晚了（大項不另外算），最多的是「找廠商、簽約」晚 2 天；全部做完的日子不變/).waitFor()
     await shot('late')
     // 打天數時，寫清楚底下哪幾件會一起動。
-    await page.getByRole('button', { name: '延後或提前幾天' }).click()
+    await page.getByRole('button', { name: '挑幾件延後或提前' }).click()
     await page.getByLabel('哪一件').selectOption({ label: '準備（2026/12/23 到 2026/12/30）' })
     await page.getByLabel('幾天').fill('1')
     await page.getByText('底下的 2 件（找廠商、簽約）一起延後 1 天。').waitFor()
@@ -4390,7 +4727,7 @@ test('不知道在哪張表：找遍所有表格，看一筆再回來；結果�
     const bar = page.getByRole('region', { name: '縮小範圍' })
     await bar.getByRole('button', { name: /^進行中/ }).click()
     await page.getByText('共 20 筆').waitFor()
-    await bar.getByRole('button', { name: /狀態：進行中/ }).click()
+    await bar.locator('.picked', { hasText: '狀態：進行中' }).getByRole('button', { name: '拿掉這個條件' }).click()
     await page.getByText('共 60 筆').waitFor()
 
     // 找到的內容在右邊看不到的欄位時，說出是哪一欄。
@@ -4761,6 +5098,7 @@ test('鑰匙借用：打字選好按 Tab 不會不見；還沒還的不能再借
     await page.locator('.sidebar').getByText('鑰匙借用', { exact: true }).click()
     await page.getByRole('button', { name: '還沒還的不能再借出去' }).click()
     await page.getByLabel(/還沒填「歸還日」的，也算還在使用中/).waitFor()
+    expect(await page.locator('.between').count()).toBe(0)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-open.png` })
     await page.getByRole('button', { name: '開始擋下' }).click()
     await page.getByText('同一個「鑰匙」，還沒填「歸還日」之前不能再登記，以後這樣登記會被擋下').waitFor()
@@ -5292,4 +5630,130 @@ test('貼上實盤數量：認得出是庫存表，沒有的品號先問，沒�
     await page.context().close()
     await world.close()
   }
+})
+
+test('手機上從頭做一份報告，往前移之後停在搬過去的那一張；還沒有資料的說清楚', { timeout: 40_000 }, async () => {
+  const task = EDITING.find((t) => t.id === '手機做月報：從頭到放好')!, world = await newWorld()
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('部門費用', { exact: true }).first().click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
+    await page.locator('.layouts').getByText('報告', { exact: true }).click()
+    await page.locator('dialog input:not([type=checkbox])').first().fill('費用月報')
+    // 建立時就能決定哪一張在前；再按一次換回來。
+    const order = () => page.locator('.toggle-line').allInnerTexts()
+    await page.getByRole('button', { name: '把「各部門實際支出」放前面' }).click()
+    expect((await order())[0]).toContain('各部門實際支出')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-new-report.png` })
+    await page.getByRole('button', { name: '把「每月實際支出」放前面' }).click()
+    await page.getByRole('button', { name: '建立報告' }).click()
+    await page.locator('.tile-number', { hasText: '這個月' }).getByText('還沒有資料').waitFor()
+    await page.getByText('2026/11、2026/12 還沒有填「實際支出」。').first().waitFor()
+    await page.locator('[aria-label="2026/12：還沒填"]').first().waitFor({ state: 'attached' })
+    const charts = page.locator('.tiles > .tile'), team = charts.filter({ hasText: '各部門實際支出' })
+    await team.scrollIntoViewIfNeeded()
+    await team.getByRole('button', { name: /的選項$/ }).click()
+    const menu = page.locator('.tile-menu .popover'); await menu.waitFor(); await page.waitForTimeout(200)
+    const box = (await menu.boundingBox())!, height = page.viewportSize()!.height
+    expect(box.y + box.height).toBeLessThanOrEqual(height)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-menu.png` })
+    await menu.getByText('往上移', { exact: true }).click()
+    await expect.poll(() => charts.first().getAttribute('aria-label')).toBe('各部門實際支出')
+    await page.waitForTimeout(900)
+    const at = (await charts.first().boundingBox())!
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-moved.png` })
+    expect(at.y).toBeGreaterThanOrEqual(0); expect(at.y + at.height).toBeLessThanOrEqual(height)
+    await page.evaluate(() => scrollTo(0, 0)); await page.locator('.tile-number').first().scrollIntoViewIfNeeded()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-top.png` })
+    expect(await task.check(world.pool, { answer: '資訊部' } as never)).toBeNull()
+    // 往下移時，從跟它對調的那一張開始看，看得出新的順序。
+    await charts.first().getByRole('button', { name: /的選項$/ }).click(); await menu.getByText('往下移', { exact: true }).click()
+    await expect.poll(() => charts.first().getAttribute('aria-label')).toBe('每月實際支出'); await page.waitForTimeout(900)
+    const [up, down] = [(await charts.nth(0).boundingBox())!, (await charts.nth(1).boundingBox())!]
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-down.png` })
+    expect(up.y).toBeGreaterThan(80); expect(down.y).toBeLessThan(height - 60)
+  } finally { await page.context().close() }
+})
+
+test('建立報告時把第二張圖放前面，做好的報告就照這個順序', async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機做月報：從頭到放好')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('部門費用', { exact: true }).click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
+    await page.locator('.layouts').getByText('報告', { exact: true }).click()
+    await page.getByRole('button', { name: '把「各部門實際支出」放前面' }).click()
+    await page.getByRole('button', { name: '建立報告' }).click()
+    await expect.poll(() => page.locator('.tiles > .tile').evaluateAll((l) => l.map((t) => t.getAttribute('aria-label')))).toEqual(['各部門實際支出', '每月實際支出'])
+  } finally { await page.context().close() }
+})
+
+test('手機上改圖：每季一格、分部門、直接選到哪一天，存好後順手把名稱改對', { timeout: 40_000 }, async () => {
+  const task = EDITING.find((t) => t.id === '手機改圖：換成每季、分部門')!, world = await newWorld()
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('部門費用', { exact: true }).first().click()
+    await page.getByRole('button', { name: '每月支出' }).click()
+    await page.getByRole('button', { name: '折線' }).click()
+    await page.getByRole('button', { name: '調整這張圖' }).click()
+    await page.getByLabel('多久一格').selectOption('每季')
+    await page.getByLabel('分開看').selectOption('部門')
+    await page.getByLabel('畫哪段時間').selectOption('自己選日期')
+    const until = page.locator('.between label').nth(1).locator('input').first()
+    await until.fill('2026/09/30'); await until.blur()
+    await page.getByRole('heading', { name: /每季的「實際支出」加總，依「部門」/ }).getByText('（2026 第 1 季 到 2026 第 3 季）').waitFor()
+    // 不必自己選兩次日期。
+    await page.getByLabel('畫哪段時間').selectOption('全部'); await page.getByLabel('畫哪段時間').selectOption('2026 年 1 月到 9 月底')
+    await page.getByRole('heading', { name: /每季/ }).getByText('（2026 第 1 季 到 2026 第 3 季）').waitFor()
+    expect(await page.locator('.between').count()).toBe(0)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-open.png` })
+    await page.getByRole('button', { name: '收起設定' }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-quarter.png` })
+    await page.getByRole('button', { name: '更新「每月支出」，大家都會看到' }).click()
+    await expect.poll(async () => task.check(world.pool, { answer: `資訊部 ${await sum(world.pool)}` } as never)).toBeNull()
+    await page.getByRole('button', { name: '改名「每季支出」' }).click()
+    await page.getByRole('button', { name: '每季支出', exact: true }).waitFor()
+    // 換回全部時，條件就拿掉。
+    await page.getByRole('button', { name: '調整這張圖' }).click()
+    await page.getByLabel('畫哪段時間').selectOption('全部')
+    await page.getByRole('heading', { name: /2026 第 4 季/ }).waitFor()
+  } finally { await page.context().close() }
+})
+const sum = async (pool: import('pg').Pool) => Number((await pool.query(`select sum("實際支出") as n from "部門費用" where "部門" = '資訊部' and "月份" between '2026-07-01' and '2026-09-30'`)).rows[0].n)
+
+test('手機上改月報：設預算、放進清單與別張表的圖、拿掉一張，「放好了」一直看得到', { timeout: 40_000 }, async () => {
+  const task = EDITING.find((t) => t.id === '手機改月報：預算、清單、別張表的圖')!, world = await newWorld()
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('維修紀錄', { exact: true }).first().click()
+    // 字型不同時，月報可能放得下，也可能收在最右邊的按鈕裡。
+    const report = page.locator('.views').getByRole('button', { name: '維修月報' }).first(), tucked = page.locator('.more-tabs > button')
+    await report.or(tucked).first().waitFor(); await page.waitForTimeout(200)
+    if (await tucked.isVisible()) { await tucked.click(); await page.locator('.more-tabs .popover').getByText('維修月報').click() } else await report.click()
+    await page.locator('.tile-number .tile-menu button').first().click(); await page.getByText('改標題、時間、單位或預算').click()
+    await page.getByLabel('目標或預算').selectOption('預算或上限：不能超過'); await page.getByLabel('不能超過多少').fill('40000')
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await page.locator('.goal', { hasText: '還剩 20,850' }).waitFor()
+    await page.getByRole('button', { name: '＋ 放進數字、圖或清單' }).click()
+    const picker = page.locator('.tile-picker'), done = picker.getByRole('button', { name: '放好了' })
+    await picker.getByLabel('每月支出').check(); await picker.getByLabel('各地點費用').uncheck()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-picker.png` })
+    await picker.locator('.tile-lists').getByLabel('還沒完成的').check()
+    await picker.evaluate((el) => el.scrollTo(0, el.scrollHeight)); await page.waitForTimeout(200)
+    const [bar, panel] = [(await done.boundingBox())!, (await picker.boundingBox())!]
+    expect(bar.y).toBeGreaterThanOrEqual(panel.y); expect(bar.y).toBeLessThan(panel.y + 60)
+    await done.click()
+    await expect.poll(() => task.check(world.pool, { answer: '20850' } as never)).toBeNull()
+  } finally { await page.context().close() }
 })
