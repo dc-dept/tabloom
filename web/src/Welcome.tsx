@@ -8,9 +8,9 @@ const GIVES: [string, string][] = [
 ]
 
 /** 第一次進來時看到的畫面：先說能得到什麼，再給一個不會做錯的開始。 */
-export function Welcome({ owner, onPaste, onExample, onImport, onNew, onSkip }: {
+export function Welcome({ owner, onPaste, onExample, onTemplate, onImport, onNew, onSkip }: {
   owner: boolean
-  onPaste: () => void; onExample: () => void; onImport: () => void; onNew: () => void
+  onPaste: () => void; onExample: () => void; onTemplate: () => void; onImport: () => void; onNew: () => void
   /** 已經有表格時可以直接去看。 */
   onSkip: (() => void) | null
 }) {
@@ -21,12 +21,13 @@ export function Welcome({ owner, onPaste, onExample, onImport, onNew, onSkip }: 
       <p>從 Excel 複製貼上就好。寫入之前會先給你看結果。</p>
       <div className="welcome-start">
         <button className="primary" data-use="welcome-paste" onClick={onPaste}>貼上我的清單</button>
-        <button data-use="welcome-example" onClick={onExample}>先用範例試一次</button>
+        <button data-use="welcome-template" onClick={onTemplate}>沒有清單？挑一個範本</button>
       </div>
+      <p className="hint">範本是做好的表格，裡面有範例可以看，例如設備借用、專案進度、客戶、預算。看完一按就清掉範例，換成自己的。</p>
       <p className="hint">{onlyInvited}</p>
       <h2>你的清單裡有這些，就能得到：</h2>
       <dl>{GIVES.map(([have, get]) => <div key={have}><dt>{have}</dt><dd>{get}</dd></div>)}</dl>
-      <p className="hint">也可以<button className="link" onClick={onImport}>匯入 Excel 檔</button>、<button className="link" onClick={onNew}>從空白的表格開始</button>
+      <p className="hint">也可以<button className="link" onClick={onImport}>匯入 Excel 檔</button>、<button className="link" onClick={onNew}>從空白的表格開始</button>、<button className="link" data-use="welcome-example" onClick={onExample}>先試貼一份範例清單</button>
         {onSkip && <>，或<button className="link" data-use="welcome-skip" onClick={onSkip}>先看看現有的表格</button></>}。</p>
     </section>
   )

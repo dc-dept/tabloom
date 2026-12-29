@@ -195,23 +195,33 @@ export class Comments {
   async people(mine: Seat, all: Seat, open: Open, owner: Owner, name: string, row: string, only?: string[]): Promise<Commenter[]> {
     const { table, id } = await this.#row(mine, name, row)
     const shown = [...await shownTo(mine, all, table.name)]
-    const { rows: members } = await this.#db.query<{ id: string; email: string; username: string; plain: boolean }>(
-      `select u.id::text, u.email, m.username, u.id <> d.owner_id and m.access is not null and not exists (select from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id) as plain
+    const { rows: members } = await this.#db.query<{ id: string; email: string; username: string | null; share: string | null; plain: boolean }>(
+      `select u.id::text, u.email, m.username, m.share_id::text as share, u.id <> d.owner_id and m.access is not null and not exists (select from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id) as plain
          from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id
-        where m.database_id = $1 and u.id <> $2 and u.active and m.username is not null and ($3::text[] is null or u.id::text = any($3)) order by u.email`, [owner.database, owner.user, only ?? null])
+        where m.database_id = $1 and u.id <> $2 and u.active and (u.id = d.owner_id or m.until is null or m.until > now())
+          and case when m.share_id is null then m.username is not null
+                   else exists (select from tabloom.shares s join tabloom.group_people p on p.group_id = s.group_id where s.id = m.share_id and p.user_id = m.user_id)
+                    and not exists (select from tabloom.blocked b where b.database_id = m.database_id and b.user_id = m.user_id) end
+          and ($3::text[] is null or u.id::text = any($3)) order by u.email`, [owner.database, owner.user, only ?? null])
     // 沒有任何限制的同事都看得到一樣的內容，問一次就好，不必每位都連線。
     const { rows: roles } = await all.db.query<{ name: string }>(`select rolname as name from pg_roles where rolname = any($1) and has_table_privilege(oid, $2::regclass, 'select')`,
       [members.filter((m) => m.plain).map((m) => m.username), all.cat.ref(all.cat.table(table.name))])
     const plain = new Set(roles.map((r) => r.name)), found = new Map<string, string[]>()
-    const left = members.filter((m) => { if (m.plain && plain.has(m.username)) found.set(m.id, []); return !m.plain })
+    // 透過同一個群組使用的人共用一個帳號，看到的都一樣，問其中一位就好。
+    const team = (m: { id: string; share: string | null }) => (m.share === null ? m.id : `group:${m.share}`), asked = new Set<string>()
+    const left = members.filter((m) => {
+      if (m.plain && plain.has(m.username!)) found.set(m.id, [])
+      if (m.plain || asked.has(team(m))) return false
+      return asked.add(team(m))
+    })
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
       for (let m = left.shift(); m; m = left.shift()) {
         // 帳號連不上的人現在也看不到，不列出來就好。
         const sight = await open(m.id).then(async (seat) => ((await read(seat.db, seat.cat, [{ table: table.name, row: id }])).length ? sightOf(seat, all, table.name) : null)).catch(() => null)
-        if (sight) found.set(m.id, shown.flatMap(([n, key]) => (!sight || sight.keys.has(key) ? [] : [n])))
+        if (sight) found.set(team(m), shown.flatMap(([n, key]) => (!sight || sight.keys.has(key) ? [] : [n])))
       }
     }))
-    return members.flatMap((m) => { const missing = found.get(m.id); return missing ? [{ id: m.id, email: m.email, missing }] : [] })
+    return members.flatMap((m) => { const missing = found.get(team(m)); return missing ? [{ id: m.id, email: m.email, missing }] : [] })
   }
 
   async add(mine: Seat, all: Seat, open: Open, owner: Owner, name: string, row: string, text: string, to: CommentTo[]): Promise<RowComment> {

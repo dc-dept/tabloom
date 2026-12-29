@@ -30,7 +30,7 @@ const seenBy = async (who: string, where?: Partial<Here>) => (await here(who, wh
 const email = (who: string) => `${who}@example.com`
 
 const drop = async () => {
-  const { rows } = await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(ann|bob|low|hid)_'`)
+  const { rows } = await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(ann|bob|low|hid|group)_'`)
   await pool.query(`drop schema if exists ${SCHEMA} cascade`)
   for (const r of rows) await dropRole(pool, r.rolname)
 }
@@ -100,6 +100,22 @@ test('改了權限馬上算數；不是成員的人問不到', async () => {
   expect(status).toBe(404)
   // 看不到這張表的人說自己在這裡，也只是一個名字。
   expect((await seenBy('bob')).filter((o) => o.row)).toEqual([])
+})
+
+test('透過群組使用的人也看得到同事在哪；群組的限制一改、換了人，馬上算數', async () => {
+  const who = email('bob')
+  const { id: group } = await ok('POST', '/api/groups', { name: '業務部' })
+  await ok('POST', `/api/groups/${group}/people`, { emails: [email('out')] })
+  await ok('POST', url('groups'), { group, access: 'view' })
+  const { rows: [{ id: share }] } = await pool.query('select id::text from tabloom.shares where group_id = $1', [group])
+  await here('bob', { row: at.B, field: '名稱' })
+  expect(await seenBy('out')).toContainEqual({ who, row: at.B, field: '名稱' })
+  await here('out', { row: at.A, field: '名稱' })
+  expect(await seenBy('bob', { row: at.B, field: '名稱' })).toContainEqual({ who: email('out'), row: at.A, field: '名稱' })
+  await ok('PUT', url('members', `group:${share}`, 'limits', '訂單'), { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
+  expect(await seenBy('out')).toContainEqual({ who })
+  await ok('DELETE', `/api/groups/${group}/people/${ids.out}`)
+  expect((await send('POST', url('fresh'), { tables: ['訂單'], here: { tab: 'a', table: '訂單' } }, 'out')).status).toBe(404)
 })
 
 test('同事一存好，下一次問就知道改過了', async () => {

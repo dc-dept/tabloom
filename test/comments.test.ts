@@ -15,7 +15,7 @@ let app: Awaited<ReturnType<typeof createApp>>['app']
 let db: string
 const cookie: Record<string, string> = {}, ids: Record<string, string> = {}
 /** amy 看得到全部；row 只看得到公開的；col 看不到薪水、內部連絡遮住；out 看不到這張表。 */
-const WHO = { boss: null, amy: 'edit', seer: 'view', row: 'edit', col: 'edit', out: 'edit' } as const
+const WHO = { boss: null, amy: 'edit', seer: 'view', row: 'edit', col: 'edit', out: 'edit', /* 沒有個別邀請，從群組進來。 */ g1: null, g2: null } as const
 type Who = keyof typeof WHO
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 const url = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
@@ -40,7 +40,7 @@ const limit = (who: Who, body: object, table = '人員') => ok('PUT', url('membe
 
 const drop = async () => {
   await pool.query(`drop schema if exists ${SCHEMA} cascade`)
-  for (const { rolname } of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(amy|seer|row|col|out)_'`)).rows) await dropRole(pool, rolname).catch(() => {})
+  for (const { rolname } of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(amy|seer|row|col|out|group)_'`)).rows) await dropRole(pool, rolname).catch(() => {})
 }
 beforeAll(async () => {
   await pool.query('drop schema if exists tabloom cascade')
@@ -286,4 +286,46 @@ test('沒有刪成的，留言還在', async () => {
     expect((await send('POST', url('tables', '人員', 'changes'), { remove: ['A'] })).status).toBeGreaterThanOrEqual(400)
     expect(await read('A')).toEqual(['還在'])
   } finally { await pool.query(`drop table ${SCHEMA}."鎖"`) }
+})
+
+test('透過群組使用的同事也能被提到，看不到的欄位照群組的設定；移出群組就提不到', async () => {
+  const joined: Record<string, string> = {}
+  const { id: group } = await ok('POST', '/api/groups', { name: '業務部' })
+  await ok('POST', `/api/groups/${group}/people`, { emails: ['g1@example.com', 'g2@example.com'] })
+  await ok('POST', url('groups'), { group, access: 'view' })
+  const { rows } = await pool.query(`select s.id::text as share, u.id::text as user, u.email from tabloom.shares s, tabloom.users u where s.group_id = $1 and u.email ~ '^g[12]@'`, [group])
+  for (const r of rows) joined[r.email.split('@')[0]] = r.user
+  Object.assign(ids, joined)
+  await add('A')
+  expect(await people('A')).toMatchObject({ g1: [], g2: [] })
+  await ok('PUT', url('members', `group:${rows[0].share}`, 'limits', '人員'), { match: 'all', filters: [{ field: '級', op: 'is', value: '公開' }], columns: { 薪水: 'hide' } })
+  await add('B', { 級: '機密' })
+  expect(await people('A')).toMatchObject({ g1: ['薪水'], g2: ['薪水'] })
+  expect(Object.keys(await people('B'))).not.toContain('g1')
+  await say('A', '密薪水 7777')
+  expect(await read('A', 'g1')).toEqual([])
+  await say('A', '請看電話', 'boss', to('g1', ['薪水']))
+  expect(await read('A', 'g1')).toEqual(['請看電話'])
+  expect(await read('A', 'g2')).toEqual([])
+  expect(await mentions('g1')).toHaveLength(1)
+  await ok('DELETE', `/api/groups/${group}/people/${joined.g1}`)
+  const left = await people('A')
+  expect(left).toHaveProperty('g2')
+  expect(left).not.toHaveProperty('g1')
+  // 期限到了的同事也提不到。
+  await pool.query(`update tabloom.members set until = now() - interval '1 minute' where user_id = $1`, [ids.amy])
+  expect(await people('A')).not.toHaveProperty('amy')
+  await pool.query('update tabloom.members set until = null where user_id = $1', [ids.amy])
+})
+
+test('停用之後讀得到留言，但不能再加、再刪', async () => {
+  await add('A')
+  const { id } = await say('A', '停用前')
+  const state = (state: string) => pool.query('update tabloom.databases set state = $1 where id = $2', [state, db])
+  await state('readonly')
+  try {
+    expect(await read('A')).toEqual(['停用前'])
+    expect((await send('POST', on('A'), { text: '停用後' })).status).toBe(409)
+    expect((await send('DELETE', url('comments', id))).status).toBe(409)
+  } finally { await state('active') }
 })

@@ -34,8 +34,8 @@ export class Fresh {
   /** 經由 tabloom 改過：下一次問要重新讀。改一次記號只變一次，畫面才不會多更新一次。 */
   touch(db: string) { this.#states.delete(db) }
 
-  /** 改了誰看得到什麼，或改了結構：馬上重新讀。 */
-  forget(db: string) { for (const key of this.#related.keys()) if ((JSON.parse(key) as string[])[0] === db) this.#related.delete(key) }
+  /** 改了誰看得到什麼，或改了結構：馬上重新讀；沒有寫是哪個資料庫時，全部都重新讀。 */
+  forget(db?: string) { if (db === undefined) return this.#related.clear(); for (const key of this.#related.keys()) if ((JSON.parse(key) as string[])[0] === db) this.#related.delete(key) }
 
   #state(db: string, connect: () => Promise<{ pool: pg.Pool; schema: string }>) {
     const now = Date.now(), known = this.#states.get(db)

@@ -327,6 +327,157 @@ export async function ensureSettings(db: Db) {
     );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
+    -- 公司帳號帶來的部門或群組，每次登入整份換掉；太久沒登入就不再算數，因為人可能已經調走。
+    alter table tabloom.users add column if not exists company_groups text[] not null default '{}', add column if not exists company_at timestamptz;
+    -- 群組由系統管理員維護。claim 有值的跟著公司帳號，不能自己加人。
+    create table if not exists tabloom.groups (
+      id bigint generated always as identity primary key,
+      name text not null unique,
+      claim text unique
+    );
+    create table if not exists tabloom.group_members (
+      group_id bigint not null references tabloom.groups on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      primary key (group_id, user_id)
+    );
+    create or replace view tabloom.group_people as
+      select m.group_id, m.user_id from tabloom.group_members m join tabloom.groups g on g.id = m.group_id where g.claim is null
+      union select g.id, u.id from tabloom.groups g join tabloom.users u on g.claim = any(u.company_groups) and u.company_at > now() - interval '14 days';
+    -- 分享給整個群組：同一個群組共用一個 PostgreSQL 帳號，所以有人離開時不必動到資料庫。limits 的格式和 keys 相同。
+    create table if not exists tabloom.shares (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      group_id bigint not null references tabloom.groups,
+      username text not null,
+      password_encrypted bytea not null,
+      access text not null check (access in ('view', 'edit')),
+      limits jsonb not null default '{}',
+      unique (database_id, group_id)
+    );
+    -- share_id 有值的是透過群組進來的，username 與 access 都空白，照 shares 的；until 是個別邀請的期限。
+    alter table tabloom.members add column if not exists share_id bigint references tabloom.shares, add column if not exists until timestamptz;
+    alter table tabloom.members drop constraint if exists members_share_check, add constraint members_share_check check (share_id is null or (username is null and password_encrypted is null and access is null and until is null));
+    create index if not exists members_share on tabloom.members (share_id);
+    -- 移除過的同事：之後就算在群組裡，也要管理者再同意一次。以前移除時有留下限制的也算。
+    do $$ begin
+      if to_regclass('tabloom.blocked') is null then
+        create table tabloom.blocked (
+          database_id bigint not null references tabloom.databases on delete cascade,
+          user_id bigint not null references tabloom.users on delete cascade,
+          primary key (database_id, user_id)
+        );
+        insert into tabloom.blocked select distinct p.database_id, u.id from tabloom.past_limits p join tabloom.users u on u.id::text = p.who
+         where not exists (select from tabloom.members m where m.database_id = p.database_id and m.user_id = u.id);
+      end if;
+    end $$;
+    -- 沒有權限的人自己申請，由管理者決定。
+    create table if not exists tabloom.requests (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      access text not null check (access in ('view', 'edit')),
+      note text not null,
+      state text not null default 'waiting' check (state in ('waiting', 'approved', 'refused')),
+      reply text not null default '',
+      at timestamptz not null default now(),
+      done_at timestamptz,
+      by_id bigint references tabloom.users on delete set null
+    );
+    create unique index if not exists requests_waiting on tabloom.requests (database_id, user_id) where state = 'waiting';
+    -- 每個資料庫的負責人資料與狀態；負責人就是 owner_id。state 不是 active 時，tabloom 的連線都是唯讀。
+    alter table tabloom.databases
+      add column if not exists purpose text not null default '',
+      add column if not exists secrecy text check (secrecy in ('public', 'internal', 'secret', 'top')),
+      add column if not exists keep text check (keep in ('none', 'until', 'forever')),
+      add column if not exists keep_until date,
+      add column if not exists deputy_id bigint references tabloom.users on delete set null,
+      add column if not exists state text not null default 'active' check (state in ('active', 'readonly', 'archived')),
+      add column if not exists state_at timestamptz not null default now(),
+      -- 負責人最近一次確認還要留著；這個功能出現以前的資料庫從更新那天開始算。
+      add column if not exists kept_at timestamptz not null default now(),
+      add column if not exists used_at timestamptz,
+      add column if not exists changed_at timestamptz,
+      -- 最近一次發現有人不經過 tabloom 寫入。
+      add column if not exists outside_at timestamptz,
+      add column if not exists down_at timestamptz,
+      add column if not exists down_why text,
+      -- 封存時的交易編號與有哪些表（databases.ts 的 Seal）。
+      add column if not exists sealed jsonb;
+    alter table tabloom.databases drop constraint if exists databases_keep_until, add constraint databases_keep_until check (coalesce(keep = 'until', false) = (keep_until is not null));
+    -- 只記哪一天用過，用來算最近有幾個人在用。
+    alter table tabloom.members add column if not exists used_on date;
+    create table if not exists tabloom.policy (id boolean primary key default true check (id), days jsonb not null);
+    -- 資料庫刪除後紀錄還要在，所以不連到 tabloom.databases。
+    create table if not exists tabloom.events (
+      id bigint generated always as identity primary key,
+      database_id bigint,
+      name text not null,
+      action text not null,
+      who text,
+      note text not null default '',
+      at timestamptz not null default now()
+    );
+    create index if not exists events_database on tabloom.events (database_id, id);
+    -- 停用期間還要用的人說的話。
+    create table if not exists tabloom.objections (
+      database_id bigint not null,
+      user_id bigint not null,
+      note text not null,
+      at timestamptz not null default now(),
+      primary key (database_id, user_id),
+      -- 移除成員時，他說的話也一起消失，才不會一直擋著。
+      foreign key (database_id, user_id) references tabloom.members on delete cascade
+    );
+    -- 每小時檢查一次，每天留一筆。writes 是 PostgreSQL 自己數的修改筆數。
+    create table if not exists tabloom.sizes (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      day date not null,
+      at timestamptz not null,
+      facts jsonb not null,
+      primary key (database_id, day)
+    );
+    -- 每小時各類操作的次數與快慢；kind 是 up 的那一筆數的是執行了幾分鐘。
+    create table if not exists tabloom.health (
+      hour timestamptz not null,
+      kind text not null,
+      n int not null,
+      failed int not null,
+      buckets int[] not null,
+      primary key (hour, kind)
+    );
+    -- 誰下載了幾筆。
+    create table if not exists tabloom.exports (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint references tabloom.users on delete set null,
+      table_name text not null,
+      rows int not null,
+      at timestamptz not null default now()
+    );
+    create index if not exists exports_database on tabloom.exports (database_id, at);
+    -- 哪些修改要負責人同意才會生效；擋下的是使用者的資料庫裡的觸發程序（gates.ts），這裡是設定。
+    create table if not exists tabloom.gates (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      config jsonb not null,
+      primary key (database_id, table_name)
+    );
+    -- 等同意的修改。payload 加密，存要改成什麼與送出當時的內容；新增的還沒有 row_id。
+    create table if not exists tabloom.proposals (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      row_id text,
+      action text not null,
+      payload bytea not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      state text not null default 'waiting',
+      reason text,
+      decided_by bigint references tabloom.users on delete set null,
+      decided_at timestamptz
+    );
+    create index if not exists proposals_waiting on tabloom.proposals (database_id, state);
     -- 上傳的圖檔。表格裡只存代號（tabloom:image/ 加上 hash），同一張只留一份。
     create table if not exists tabloom.images (
       database_id bigint not null references tabloom.databases on delete cascade,
@@ -337,6 +488,61 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       primary key (database_id, hash)
     );
+    -- 自動化：table_name 的某一筆變成符合條件時通知或在別張表新增，用 user_id 這個人的權限做。last 是上次做了什麼。
+    create table if not exists tabloom.automations (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      name text not null,
+      config jsonb not null,
+      user_id bigint references tabloom.users on delete set null,
+      active boolean not null default true,
+      last jsonb,
+      error text
+    );
+    create index if not exists automations_table on tabloom.automations (database_id, table_name);
+    -- 哪一筆讓它新增了哪一筆；新增的那筆還沒有人處理時，不會再新增一次。只存編號。
+    create table if not exists tabloom.automation_runs (
+      automation_id bigint not null references tabloom.automations on delete cascade,
+      row_id text not null,
+      made_oid bigint not null,
+      made_id text not null,
+      at timestamptz not null default now(),
+      primary key (automation_id, row_id)
+    );
+    -- 給每個人的通知；只存是哪一筆，內容用收到的人的權限現讀。
+    create table if not exists tabloom.notices (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      automation_id bigint references tabloom.automations on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      table_name text not null,
+      row_id text not null,
+      by_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now()
+    );
+    create unique index if not exists notices_row on tabloom.notices (user_id, automation_id, row_id);
+    -- 自動化要通知的網址與簽章用的密鑰，都加密。host 只用來顯示。
+    create table if not exists tabloom.hooks (
+      automation_id bigint primary key references tabloom.automations on delete cascade,
+      url bytea not null,
+      host text not null,
+      secret bytea not null
+    );
+    -- 要送給其他系統的內容；加密，送到之後就清掉。
+    create table if not exists tabloom.hook_sends (
+      id uuid primary key,
+      seq bigint generated always as identity,
+      automation_id bigint not null references tabloom.automations on delete cascade,
+      row_id text not null,
+      body bytea,
+      state text not null default 'waiting' check (state in ('waiting', 'sent', 'failed')),
+      tries int not null default 0,
+      next_at timestamptz not null default now(),
+      at timestamptz not null default now(),
+      error text
+    );
+    create index if not exists hook_sends_automation on tabloom.hook_sends (automation_id, state, next_at);
     -- 一筆資料上的留言，內容加密。shown 是寫的人當時看得到的欄位（代號），free 是當時沒有任何限制的人；gone 是那一筆刪除的時間，編號換成別筆用的是 -infinity。
     create table if not exists tabloom.comments (
       id bigint generated always as identity primary key,

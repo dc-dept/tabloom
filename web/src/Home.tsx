@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import type { SavedQuestion, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { toFix, useReports } from './Reports.tsx'
-import type { Duty } from './Reminders.tsx'
+import { useFewer, type Duty } from './Reminders.tsx'
 import { Shelf } from './Shelf.tsx'
 
 /** 常用的表列幾張；其他的在左邊的清單。 */
@@ -16,7 +16,7 @@ export function Home({ db, tables, opened, viewOf, duties, week, onTable, onTodo
 }) {
   const [text, setText] = useState('')
   const wrong = toFix(useReports()).length
-  const todo = duties.filter((d) => d.count > 0)
+  const { shown: todo, tools } = useFewer(duties.filter((d) => d.count > 0))
   const shown = [...opened, ...tables.filter((t) => !opened.includes(t))].slice(0, opened.length ? TABLES : TABLES * 2)
   return (
     <section className="find home" aria-label="首頁">
@@ -32,7 +32,7 @@ export function Home({ db, tables, opened, viewOf, duties, week, onTable, onTodo
           <section aria-label="要你做的"><h2>要你做的</h2>
             {todo.length > 0 || wrong > 0 || week ? (
               <ul className="shelf home-duties">
-                {todo.map((d) => <li key={d.key}><button onClick={d.open}><strong>{d.text}</strong>{d.title && <span className="hint">{d.title}</span>}</button></li>)}
+                {todo.map((d) => <Fragment key={d.key}><li><button onClick={d.open}><strong>{d.text}</strong>{d.title && <span className="hint">{d.title}</span>}</button></li>{tools(d)}</Fragment>)}
                 {wrong > 0 && <li><button onClick={onTodo}><strong>同事說有資料要改</strong><span className="hint">有 {wrong} 筆</span></button></li>}
                 {week && <li><button onClick={onTodo}><strong>上週整理好了</strong><span className="hint">{week}</span></button></li>}
               </ul>

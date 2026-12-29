@@ -79,7 +79,7 @@ export class Auth {
   }
 
   /** 用公司帳號登入；第一次會建立帳號，或連結到同一個 email 的帳號。登入本身不會得到任何資料庫。 */
-  async loginWith({ issuer, subject, email: rawEmail }: Identity, { owner = false, sameEmail = false }: { /** 平台上的負責人，這次登入能管理帳號；換人後就不再是。 */ owner?: boolean; /** 識別碼可能重新發給別人，所以 email 也要和當初一樣。 */ sameEmail?: boolean } = {}) {
+  async loginWith({ issuer, subject, email: rawEmail, groups }: Identity, { owner = false, sameEmail = false }: { /** 平台上的負責人，這次登入能管理帳號；換人後就不再是。 */ owner?: boolean; /** 識別碼可能重新發給別人，所以 email 也要和當初一樣。 */ sameEmail?: boolean } = {}) {
     const find = async () => (await this.#db.query<{ id: string; email: string; active: boolean }>(
       'select id::text, email, active from tabloom.users where oidc_issuer = $1 and oidc_subject = $2', [issuer, subject])).rows[0]
     let user = await find()
@@ -106,6 +106,8 @@ export class Auth {
       await this.#db.query('with s as (delete from tabloom.sessions where user_id = $1) update tabloom.member_keys set expires_at = now() where user_id = $1 and expires_at > now()', [user.id])
       throw new SignInError('changed')
     }
+    // 沒有帶來任何部門時也要記下來，調走的人才會離開原本的群組。
+    if (groups) await this.#db.query('update tabloom.users set company_groups = $2, company_at = now() where id = $1', [user.id, groups])
     return this.startSession(user.id, COMPANY_SESSION_DAYS, owner)
   }
 

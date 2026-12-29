@@ -1,4 +1,7 @@
 // 前後端共用的型別與欄位規則。
+import type { DbState } from './registry.ts'
+
+import type { AcrossConfig } from './across.ts'
 
 import type { Display } from './theme.ts'
 
@@ -102,6 +105,8 @@ export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
 export const rollupOps = (f: Field): RollupOp[] => (f.cell || f.days || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
 export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live || f.days)
+/** 可以設定要負責人同意才能改的欄位；算出來與帶出來的跟著原本的那一欄。 */
+export const canGate = (f: Field) => !!f.cell || (!isBorrowed(f) && !f.formula)
 /** 可以從連結對象帶出來的欄位。對方也是帶出來或統計來的也可以，所以能一層一層往外接。 */
 export const canLookUp = (f: Field) => !f.primaryKey && !f.cell && !f.days && f.kind !== 'other' && f.kind !== 'masked'
 
@@ -249,10 +254,15 @@ export interface ViewConfig extends Arrangement {
   /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */
   tiles?: Tile[]
   note?: string
+  /** 跨表畫面挑了哪些表的哪些欄位；它的條件與排序也放在裡面。 */
+  across?: AcrossConfig
   /** 只存在「全部資料」：各欄位的顯示方式與上色的條件，每個檢視都相同。 */
   looks?: Record<string, Look>
   marks?: Mark[]
+  /** 只存在「全部資料」：從範本建立時放進來的範例是哪幾筆；group 相同的是同一次建立的。 */
+  sample?: Sample
 }
+export interface Sample { template: string; group: string; ids: string[] }
 
 export type ChartShape = 'bar' | 'column' | 'line' | 'pie' | 'table'
 /** 日期依多長的時間合在一起。 */
@@ -311,7 +321,15 @@ export interface ChartData {
 export interface ChartPick { field: string; every?: Every; key: string | null }
 
 /** 表單要問哪些欄位，以及哪些一定要填。之後新增的欄位不會自動出現在表單上。 */
-export interface FormConfig { intro: string; fields: string[]; required: string[] }
+export interface FormConfig {
+  intro: string; fields: string[]; required: string[]
+  /** 符合時才問這一題；沒有列到的一直都問。判斷寫在 formRules.ts。 */
+  when?: Record<string, FormRule>
+  /** 符合時才必填；一直都必填的放在 required。 */
+  must?: Record<string, FormRule>
+}
+/** 看 field 那一題的答案：is 是其中一個選項，gte 是多少以上，lt 是不到多少，filled 是有填。 */
+export interface FormRule { field: string; op: 'is' | 'isTrue' | 'isFalse' | 'gte' | 'lt' | 'filled'; values?: string[] }
 
 /** 管理者同意給每個人看的一題；類型變了，或多出沒看過的選項，都要再同意一次。 */
 export interface AgreedField { name: string; kind: FieldKind; options?: string[] }
@@ -321,9 +339,9 @@ export const isAgreed = (f: Pick<Field, 'name' | 'kind' | 'options'>, agreed: Ag
 }
 
 /** 開放給每個人填的表單；沒受邀的人只拿得到這些。 */
-export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[] }
+export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[]; when?: Record<string, FormRule>; must?: Record<string, FormRule> }
 
-export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form' | 'across'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
@@ -409,6 +427,31 @@ export interface RowComment { id: string; by: string | null; at: string; text: s
 export interface Commenter { id: string; email: string; missing: string[] }
 /** 有人在留言裡提到我，還沒看過。 */
 export interface Mention { id: string; table: string; row: string; label: string; by: string | null; at: string }
+/** 哪些修改要負責人同意。only 是 null 表示每個人改都要，否則只有這些人；people 是管理者與建立這張表的人以外，可以同意的人。 */
+export interface GateConfig { fields: 'all' | string[]; add: boolean; del: boolean; only: string[] | null; people: string[] }
+/** 對目前這個人來說：holds 表示他改的要先經過同意，approve 表示他可以同意別人改的。who 是可以同意的人。 */
+export interface Gate { fields: string[]; add: boolean; del: boolean; holds: boolean; approve: boolean; who: string[] }
+/** why 是不能同意的原因；always 是一定可以同意的人。 */
+export interface GateMember { id: string; email: string; always: boolean; why: string | null }
+export interface GateSetup { config: GateConfig | null; members: GateMember[]; /** 給其他程式用、能修改的帳號有幾個。 */ accounts: number }
+/** 送出、等負責人同意的修改。不是我送的、我也不能同意的，只看得到是哪幾格，不列出內容（open 是 false）。 */
+export interface Awaiting {
+  id: string; /** 對方再改內容就會不同；決定時要附上看到的是哪一版。 */ version: string; table: string; action: 'edit' | 'add' | 'del'
+  /** 新增的還沒有編號。 */
+  row: string | null
+  label: string | null
+  /** before 是現在的內容；was 是送出當時的，和現在不同時才有。 */
+  edits: (FieldEdit & { was?: CellValue })[]
+  by: string | null; at: string; mine: boolean; approve: boolean; open: boolean
+  /** 要改的那一筆已經刪除。 */
+  gone?: true
+  state: 'waiting' | 'done' | 'refused'; reason: string | null; decider: string | null
+}
+/** 經過同意的修改，紀錄上寫「誰 同意」。 */
+export const AGREED = ' 同意'
+/** 沒有做成的那幾件，以及為什麼。 */
+export interface Decided { done: number; left: { id: string; why: string }[]; followed?: boolean; automated?: Automated[] }
+
 export interface AskProgress {
   /** 有幾位要確認。 */
   total: number
@@ -454,6 +497,10 @@ export interface Table {
   check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
   /** 正在請每個人確認自己的資料。 */
   ask?: Ask
+  /** 這張表有些修改要負責人同意才會生效。 */
+  gate?: Gate
+  /** 從範本建立的，可能還有範例。 */
+  sampled?: true
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
@@ -497,6 +544,12 @@ export interface Database {
   /** 自己用來連線的 PostgreSQL 帳號；null 表示還沒設定。 */
   username: string | null
   access: Access | null
+  /** 可以用到什麼時候。 */
+  until?: string | null
+  /** 有幾個人申請使用，只有管理者看得到。 */
+  asking: number
+  /** 停用之後只能看，封存之後打不開。 */
+  state: DbState
 }
 
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
@@ -513,7 +566,21 @@ export interface Member {
   pending: boolean
   /** 只看得到部分資料的表格。 */
   limits: MemberLimit[]
+  /** 個別邀請的期限；沒有就是一直可以用。 */
+  until: string | null
+  /** 也在這個分享到的群組裡，但照個別的設定。 */
+  group: string | null
 }
+/** 分享給整個群組，裡面的人看到的都一樣。company 是跟著公司帳號的；removed 是在群組裡、但以前移除過的人。 */
+export interface GroupShare { id: string; name: string; company: boolean; access: 'view' | 'edit'; limits: MemberLimit[]; people: { id: string; email: string }[]; removed: { id: string; email: string }[]; /** 也在別的群組，照那邊的設定。 */ elsewhere: { email: string; group: string }[] }
+/** 系統管理員維護的群組。claim 有值的，成員跟著公司帳號裡的這個部門或群組。used 是分享了幾個資料庫。 */
+export interface PeopleGroup { id: string; name: string; claim: string | null; size: number; used: number }
+/** company 是大家用公司帳號登入時帶來的部門或群組，還沒有設定時是空的。 */
+export interface PeopleGroups { groups: PeopleGroup[]; company: { value: string; size: number }[] }
+/** 有人申請使用資料庫。has 是他現在的權限。 */
+export interface AccessRequest { id: string; email: string; access: 'view' | 'edit'; note: string; at: string; has: Access | null }
+/** 自己申請到哪裡了。member 表示已經可以用。 */
+export interface MyRequest { state: 'none' | 'waiting' | 'refused' | 'member'; reply: string }
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
 export interface AppAccount { id: string; name: string; username: string; access: Exclude<Access, 'create'> }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
@@ -538,7 +605,7 @@ export interface KeyPreview { change: KeyChange; fields: string[]; rows: { name:
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
 /** superuser 是管理者的連線用了超級使用者帳號。 */
-export interface Members { members: Member[]; canCreateAccounts: boolean; superuser: boolean }
+export interface Members { members: Member[]; groups: GroupShare[]; canCreateAccounts: boolean; superuser: boolean }
 /** unshared 是目前的帳號沒有資格分享的表格。 */
 /** restored 是沿用他上次被移除時的限制的表格。 */
 export interface Shared { token: string | null; unshared: string[]; restored?: string[] }
@@ -767,6 +834,10 @@ export interface ChangeResult {
   skipped: number
   /** 改了名單上的名稱，用到它的條件也跟著改了。 */
   followed?: boolean
+  /** 有幾件送給負責人，同意之後才會改。 */
+  proposed?: number
+  /** 因為這次修改，自動做了什麼。 */
+  automated?: Automated[]
 }
 
 export interface PasteResult extends ChangeResult {
@@ -883,6 +954,8 @@ export const canAddName = (t: Table) => t.can.insert && !t.limit && !!t.primaryK
 
 /** 匯入前檢查與匯入完成後的結果。 */
 export interface ImportResult {
+  /** 送出、等負責人同意的筆數。 */
+  proposed?: number
   table: string
   rows: number
   /** 格式不符、會變成空白的格數。 */
@@ -1177,8 +1250,61 @@ export interface Week { from: string; to: string; seen: boolean; tables: WeekTab
 export interface HostProblems {
   /** 昨晚沒有備份成功；last 是最近一次成功的時間。 */
   backup?: { last: string | null }
+  /** 最近一次還原演練沒有成功，備份可能不能用。 */
+  drill?: true
   /** 磁碟剩下幾 GB。 */
   free?: number
   /** 網站的憑證到什麼時候。 */
   cert?: string
 }
+
+// ---- 自動化 ----
+
+/** 自動新增的一筆裡，這一欄要填什麼：來源那一筆的欄位、固定的內容、連回來源那一筆、今天起幾天後，或接著編號。 */
+export interface Fill { field: string; from?: string; value?: string; self?: true; days?: number; serial?: true }
+export interface AutomationConfig extends Condition {
+  /** fields 是這張表的人員欄位，people 是固定的同事。 */
+  notify?: { fields: string[]; people: string[] }
+  create?: { table: string; values: Fill[] }
+  /** 通知其他系統時送出哪些欄位；網址另外存，只有管理者能設定。 */
+  send?: { fields: string[] }
+  /** 算「今天」用的時區。 */
+  zone: string
+  /** 會因此看到原本看不到的內容的人；設定的人同意過。 */
+  seenBy?: string[]
+}
+/** config 是 null 表示它會新增到讀的人看不到的表。 */
+export interface Automation {
+  id: string; name: string; config: AutomationConfig | null; active: boolean
+  /** 用誰的權限做；已經離開的是 null。 */
+  by: string | null
+  /** 看不到新增到哪裡的人，沒有 made。 */
+  last: { at: string; made?: number; told: number; sent?: number; note?: string } | null
+  error: string | null
+  /** 要通知其他系統的，有幾筆沒送到。 */
+  unsent?: number
+}
+export interface HookSend { id: string; row: string; /** 看得到時才有名稱。 */ label?: string; state: 'waiting' | 'sent' | 'failed'; tries: number; at: string; error: string | null }
+/** host 是網址的主機；secret 是對方用來驗證簽章的密鑰。 */
+export interface HookInfo { host: string; secret: string; sends: HookSend[] }
+/** 儲存前先看會怎樣。now 是現在就符合的筆數；sample 是拿其中一筆當例子，會新增什麼。 */
+export interface AutomationCheck { seenBy: string[]; now: number; sample: { label: string; values: { field: string; text: string }[] } | null }
+/** 一次修改之後自動做了什麼。 */
+export interface Automated { name: string; made?: { table: string; ids: string[] }; /** 通知了幾個人。 */ told: number; /** 要通知的就是改的人自己。 */ self?: true; /** 有幾筆會通知其他系統。 */ sent?: number; note?: string }
+export interface Notice { id: string; /** 看不到條件用的欄位時是 null。 */ name: string | null; table: string; row: string; label: string; by: string | null; at: string }
+
+/** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
+export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'
+/** 能送給其他系統的欄位。 */
+export const canSend = (f: Field) => f.kind !== 'other' && f.kind !== 'masked'
+/** 每天都會變的，沒有人修改就不會觸發；那種用提醒。 */
+export const TRIGGER_OPS = (kind: FieldKind) => OPS[kind].filter((op) => !['within', 'past', 'during', 'notDuring', 'isMe'].includes(op))
+/** 自動新增時填得進去的欄位。 */
+export const canFill = (f: Field) => !f.readonly && !isBorrowed(f) && !f.formula && f.kind in FILLS
+const words: FieldKind[] = ['text', 'longtext', 'number', 'date', 'select', 'multi', 'person', 'link']
+const FILLS: Partial<Record<FieldKind, FieldKind[]>> = {
+  text: words, longtext: words, number: ['number'], checkbox: ['checkbox'], date: ['date'], datetime: ['datetime'],
+  select: ['select', 'text'], multi: ['multi', 'select'], person: ['person'], link: ['link'], links: ['link', 'links'],
+}
+/** 來源的這一欄能不能填進去。 */
+export const fitsFill = (to: Field, from: Field) => !isBorrowed(from) && !!FILLS[to.kind]?.includes(from.kind) && (!to.linkTable || to.linkTable === from.linkTable)

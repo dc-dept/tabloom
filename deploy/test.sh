@@ -122,6 +122,18 @@ PATH="$work/bin:$PATH" refuse tabloom backup
 same "$(find "$dir/backups" -name '*.tar' | sort | tail -1)" "$backup" '空間不夠時沒有備份'
 tabloom backup
 
+step '還原演練'
+platform() { api admin GET /registry | jq -r "$1"; }
+same "$(platform .backup.drill)" null '還沒演練過'
+cp "$backup" "$dir/backups/tabloom-99990101-000000.tar"; truncate -s 5000 "$dir/backups/tabloom-99990101-000000.tar"
+refuse tabloom drill
+same "$(api admin GET /host | jq .drill)" true '演練失敗時提醒管理員'
+rm "$dir/backups/tabloom-99990101-000000.tar"
+tabloom drill
+same "$(api admin GET /host | jq 'has("drill")')" false '演練成功後不再提醒'
+[ "$(platform .backup.drill)" != null ] || fail '平台總覽沒有演練的時間'
+same "$(names admin)" Ann '演練後的名冊不變'
+
 step '還原'
 api admin POST "$roster/changes" "{\"update\":[{\"id\":\"$person\",\"values\":{\"phone\":\"999\"}}]}" >/dev/null
 api admin DELETE "$db/tables/theirs" >/dev/null

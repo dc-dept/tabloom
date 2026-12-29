@@ -9,13 +9,13 @@ import { platformFromEnv } from './platform.ts'
 import { setUpTrial } from './trial.ts'
 
 function oidcFromEnv(): OidcOptions | null {
-  const { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret, OIDC_TRUST_EMAIL } = process.env
+  const { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret, OIDC_TRUST_EMAIL, OIDC_GROUPS_CLAIM } = process.env
   if (!issuer && !clientId && !clientSecret) return null
   if (!issuer || !clientId || !clientSecret) {
     console.error('要用公司帳號登入，OIDC_ISSUER、OIDC_CLIENT_ID 與 OIDC_CLIENT_SECRET 三項都要設定。')
     process.exit(1)
   }
-  return { issuer, clientId, clientSecret, trustEmail: OIDC_TRUST_EMAIL === 'true' }
+  return { issuer, clientId, clientSecret, trustEmail: OIDC_TRUST_EMAIL === 'true', ...(OIDC_GROUPS_CLAIM && { groupsClaim: OIDC_GROUPS_CLAIM }) }
 }
 
 function aiFromEnv(): AiOptions | null {
@@ -73,7 +73,7 @@ export async function startFromEnv(restart?: () => void) {
   const data = DATA_URL || DATABASE_URL
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
   const { app, auth, oidc } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null,
+    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname] : null,
   })

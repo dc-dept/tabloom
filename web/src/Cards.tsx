@@ -2,6 +2,7 @@ import { Fragment } from 'react'
 import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
 import { lowOf } from './names.ts'
 import { display, groupText, linkOf, rowTitle, totalLabel, totalText } from './format.ts'
+import { useWaitingCells, WaitingMark } from './Gate.tsx'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { PeerNote } from './Peers.tsx'
@@ -34,16 +35,16 @@ interface Props {
 
 /** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
 export function Cards({ table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField }: Props) {
-  const paintRow = usePaint(table)
+  const paintRow = usePaint(table), waiting = useWaitingCells(table)
   const low = table.fields.some((f) => f.rollup) ? lowOf(table.fields) : null
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
   const found = (text: string) => terms.some((t) => text.toLowerCase().includes(t.toLowerCase()))
 
   const card = (row: Row, i: number) => {
     const painted = paintRow(row)
-    const filled = fields.filter((f) => f !== title && (f.kind === 'checkbox' || display(f, row)))
+    const filled = fields.filter((f) => f !== title && (f.kind === 'checkbox' || display(f, row) || waiting.has(`${row.id}\n${f.name}`)))
     // 在手機上多半是要打電話，所以能撥的一定列出來。
-    const shown = filled.filter((f, n) => n < SHOWN || found(display(f, row)) || linkOf(f, row.values[f.name])?.startsWith('tel:'))
+    const shown = filled.filter((f, n) => n < SHOWN || found(display(f, row)) || waiting.has(`${row.id}\n${f.name}`) || linkOf(f, row.values[f.name])?.startsWith('tel:'))
     // 內容都很短時排成一行，一個畫面多看幾筆。
     const brief = shown.length <= 4 && shown.every((f) => !pictureOf(f, row.values[f.name]) && f.name.length + display(f, row).length <= 14)
     // 照安全存量看得出不夠的，不用自己比。
@@ -57,7 +58,7 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
               onChange={(e) => { const ids = new Set(checked); if (e.target.checked) ids.add(row.id!); else ids.delete(row.id!); onCheck(ids) }} />
           </label>
         )}
-        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(table, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}</span></button>
+        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(table, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}<WaitingMark at={waiting.get(row.id ?? '')} />{title && <WaitingMark at={waiting.get(`${row.id}\n${title.name}`)} />}</span></button>
         {row.id && <PeerNote row={row.id} />}
         {shown.length > 0 && (
           <dl className={brief ? 'brief' : undefined}>{shown.map((f) => {
@@ -67,7 +68,7 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
                 <dt>{f.name}</dt>
                 <dd data-kind={f.kind} data-picture={!!pictureOf(f, row.values[f.name]) || undefined} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href && !pictureOf(f, row.values[f.name])
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
-                  : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
+                  : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}<WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} /></dd>
               </div>
             )
           })}</dl>

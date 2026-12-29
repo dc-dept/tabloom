@@ -6,6 +6,7 @@ import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
 import { canMatch, isBorrowed, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { widen } from './widen.ts'
 import { clock, useApi } from './api.ts'
+import { sentText } from './Gate.tsx'
 import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
@@ -315,7 +316,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
       rows: order.map((i) => picked[i]!.map((v, c) => (plans[i]!.changes.includes(c) ? v : ''))),
     })
     const added = result.undo?.remove?.length ?? 0
-    const changed = updates.length - result.skipped
+    const changed = result.proposed ? result.undo?.update?.length ?? 0 : updates.length - result.skipped
     if (extra.some((l) => l.length)) await reload()
     for (const l of result.linked) recordFor(db, l.table, { remove: l.ids })
     const removed = drop && gone.length ? await api.change(table.name, { remove: gone.map((r) => r.id!) }) : null
@@ -332,7 +333,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     const codedRows = coding?.codes.length ? (await api.change(table.name, coding.change)).rows : []
     if (usual && asUsual && news.length) await api.change(table.name, { update: news.map((r) => ({ id: r.id!, values: { [usual.field]: usual.value } })) })
     const undo = removed?.undo ? { ...result.undo, restore: removed.undo.restore } : noted?.undo ? { ...result.undo, update: [...result.undo?.update ?? [], ...noted.undo.update ?? []] } : result.undo
-    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆${codedRows.length ? `（${codedRows.slice(0, 5).map((r) => `${r.id && coding!.codes.find((c) => c.row.id === r.id) ? nameOf(r) : ''} ${String(r.values[codes!.field])}`).join('、')}${codedRows.length > 5 ? '…' : ''}）` : ''}`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('；')}）` : ''}`,
+    arrive(db, table.name, undo, [result.proposed && sentText(result.proposed, !!(changed || added), table.gate), added && `新增了 ${added.toLocaleString()} 筆${codedRows.length ? `（${codedRows.slice(0, 5).map((r) => `${r.id && coding!.codes.find((c) => c.row.id === r.id) ? nameOf(r) : ''} ${String(r.values[codes!.field])}`).join('、')}${codedRows.length > 5 ? '…' : ''}）` : ''}`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('；')}）` : ''}`,
       removed && `刪除了 ${gone.length.toLocaleString()} 筆`, noted && `不在名單上的 ${gone.length.toLocaleString()} 筆改成「${marking}」`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`,
       left.length && `沒有放進來的：${left.slice(0, 5).join('、')}${left.length > 5 ? ` 等 ${left.length} 筆` : ''}`,
       (counting || made.length > 0) && gone.length > 0 && !drop && !noted && `表裡還有 ${gone.length.toLocaleString()} 筆不在這份名單上：${nameGone(5)}`,

@@ -88,7 +88,7 @@ export class Teams {
   async tick(now = new Date(), pauses = [5_000, 30_000]) {
     const { rows } = await this.#db.query<Saved & { sent_on: string }>(
       `select t.view_id::text as view, v.database_id::text as database, d.owner_id::text as owner, t.url, t.hour, t.zone, t.sent_on::text
-         from tabloom.teams t join tabloom.views v on v.id = t.view_id join tabloom.databases d on d.id = v.database_id`)
+         from tabloom.teams t join tabloom.views v on v.id = t.view_id join tabloom.databases d on d.id = v.database_id where d.state <> 'archived'`)
     for (const r of rows) {
       const { today, hour, workday } = localTime(now, r.zone)
       if (!workday || hour < r.hour || r.sent_on >= today) continue

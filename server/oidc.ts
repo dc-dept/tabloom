@@ -8,10 +8,16 @@ export interface OidcOptions {
   clientSecret: string
   /** 登入服務沒有標示 email 已驗證時也相信它。只有使用者不能自己改 email 時才能開啟。 */
   trustEmail?: boolean
+  /** 登入服務把部門或群組放在哪個欄位，例如 groups。沒有設定就不讀。 */
+  groupsClaim?: string
 }
 
 /** 登入服務確認過的身分；email 是 null 表示沒有提供，或不能相信。 */
-export interface Identity { issuer: string; subject: string; email: string | null }
+export interface Identity { issuer: string; subject: string; email: string | null; /** 所屬的部門或群組；沒有設定要讀時是 undefined。 */ groups?: string[] }
+
+/** 有的服務給一段文字，有的給一份清單；其他寫法一律當成沒有。 */
+const groupsIn = (value: unknown) =>
+  [...new Set((Array.isArray(value) ? value : [value]).flatMap((v) => (typeof v === 'string' && v.trim() && v.length <= 200 ? [v.trim()] : [])))].slice(0, 500)
 
 /** 畫面依代碼顯示說明；不把文字放進網址，才不會被人用來顯示假訊息。 */
 type SignInProblem = 'unavailable' | 'cancelled' | 'expired' | 'failed' | 'email' | 'conflict' | 'inactive' | 'changed'
@@ -99,10 +105,11 @@ export class Oidc {
       })
       const claims = tokens.claims()!
       // 有些服務只在 userinfo 提供 email。
-      const { email, email_verified: verified } = claims.email === undefined && config.serverMetadata().userinfo_endpoint
-        ? await client.fetchUserInfo(config, tokens.access_token, claims.sub) : claims
+      const { groupsClaim } = this.#options, lacks = claims.email === undefined || (groupsClaim !== undefined && claims[groupsClaim] === undefined)
+      const more: Record<string, unknown> = lacks && config.serverMetadata().userinfo_endpoint ? await client.fetchUserInfo(config, tokens.access_token, claims.sub) : {}
+      const { email, email_verified: verified } = claims.email === undefined ? more : claims
       const usable = typeof email === 'string' && (verified === true || this.#options.trustEmail)
-      return { identity: { issuer: claims.iss, subject: claims.sub, email: usable ? email as string : null }, to: flow.to, idToken: tokens.id_token! }
+      return { identity: { issuer: claims.iss, subject: claims.sub, email: usable ? email as string : null, ...(groupsClaim !== undefined && { groups: groupsIn(claims[groupsClaim] ?? more[groupsClaim]) }) }, to: flow.to, idToken: tokens.id_token! }
     } catch (e) {
       throw new SignInError(e instanceof client.AuthorizationResponseError && e.error === 'access_denied' ? 'cancelled' : 'failed', e)
     }

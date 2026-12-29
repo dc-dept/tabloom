@@ -1,6 +1,9 @@
-import { emptyConfig, markFilters, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
+import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
+import { readGates, renameGated } from './gates.ts'
 import { outdate } from './past.ts'
 import type { MaskReader } from './masks.ts'
 
@@ -33,7 +36,7 @@ export function followFilters<T extends { field: string; op: FilterOp; value?: s
   })
 }
 
-type Shown = Pick<Table, 'fields' | 'masked'>
+type Shown = Pick<Table, 'name' | 'fields' | 'masked'>
 /** 看不到的欄位，或已經不存在的。 */
 const unseenIn = (table: Shown) => (name: string | undefined) => name !== undefined && !table.fields.some((f) => f.name === name)
 /** 排版的順序與寬度：遮住的欄位也會顯示，所以算看得到。 */
@@ -48,7 +51,7 @@ const blindMark = (table: Shown, tables: Seen) => { const blind = blindTo(table,
 
 const pickKeys = <T>(items: Record<string, T>, keep: (name: string) => boolean) => Object.fromEntries(Object.entries(items).filter(([name]) => keep(name)))
 
-type Seen = Pick<Table, 'name' | 'fields' | 'unnamed'>[]
+type Seen = Pick<Table, 'name' | 'fields' | 'unnamed' | 'primaryKey'>[]
 
 /** 報告的一格用到的表格與欄位都看得到，才給他看；少了條件的數字會誤導。 */
 const seesTile = (tables: Seen) => (t: Tile) => {
@@ -69,7 +72,7 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, across, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
@@ -77,10 +80,11 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
     ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
     ...(order && { order: order.filter(shown) }), ...(widths && { widths: pickKeys(widths, shown) }), ...(totals && { totals: pickKeys(totals, seen) }),
     ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !blindMark(table, tables)(m)) }),
-    ...(form && { form: { ...form, fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
+    ...(form && { form: { ...withRules(form, renameRules(form, (name) => (seen(name) ? name : null))), fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(anyone && { anyone: anyone.filter((a) => !blind({ field: a.name, ...(a.options && { value: '' }) })) }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
     ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
+    ...(across && { across: seenAcross(tables, table.name, across) }),
     ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
       const left = tileFields(tables, { ...t, fields }, 'seen')
       return { ...t, ...(left.length > 0 && { fields: left }) }
@@ -125,7 +129,7 @@ export function keepUnseenLayout(table: Shown, saved: Arrangement, next: Arrange
 /** 儲存的人看不到的欄位，原本的設定照舊，不能因此影響別人的畫面。 */
 export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
-  const form = next.form && { ...next.form,
+  const form = next.form && { ...withRules(next.form, mergeRules(saved.form ?? {}, next.form, unseen)),
     // 看不到的不能自己寫進來，不然從表單就讀得到它的選項。
     fields: [...next.form.fields.filter((f) => !unseen(f)), ...(saved.form?.fields ?? []).filter(unseen)],
     required: [...next.form.required.filter((f) => !unseen(f)), ...(saved.form?.required ?? []).filter(unseen)] }
@@ -147,13 +151,18 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
     ...(saved.anyone && { anyone: saved.anyone }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
     ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
+    ...(next.across && { across: saved.across ? keepUnseenAcross(tables, table.name, saved.across, next.across) : seenAcross(tables, table.name, next.across) }),
     ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
   }
 }
 
 /** 共用金鑰和同事用同一套限制，用這個開頭區分。 */
 export const KEY = 'key:'
-const idOf = (user: string) => (user.startsWith(KEY) ? user.slice(KEY.length) : user)
+/** 分享給整個群組的，後面是 tabloom.shares 的編號。 */
+export const GROUP = 'group:'
+/** 不是某一位同事：限制和角色存在哪一張表。 */
+const sharedIn = (user: string) => (user.startsWith(KEY) ? 'keys' : user.startsWith(GROUP) ? 'shares' : null)
+const idOf = (user: string) => (sharedIn(user) ? user.slice(user.indexOf(':') + 1) : user)
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
 export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'cell' | 'longtext' | 'select' | 'multi' | 'person' | 'image'
@@ -177,6 +186,8 @@ export class Meta {
   readonly database: string
   /** 替遮住的欄位產生顯示的內容。 */
   readonly masks: MaskReader | null
+  /** 資料庫已經停用：每張表都只能看。 */
+  frozen = false
   /** key 是共用金鑰的編號；它不屬於任何人，但有自己的限制。 */
   constructor(db: Db, database: string, user: string, key: string | null = null, masks: MaskReader | null = null) {
     this.masks = masks
@@ -191,6 +202,9 @@ export class Meta {
   get db() { return this.#db }
 
   isMe = (user: string) => user === String(this.#user)
+
+  /** 哪些表格的修改要同意，以及誰可以同意。 */
+  async gates() { return readGates(this.#db, this.#database) }
 
   async fields() {
     const { rows } = await this.#db.query<{ table_name: string; field_name: string } & SavedField>(
@@ -216,13 +230,14 @@ export class Meta {
     return rows.map((r) => r.email)
   }
 
-  /** 這張表限制了哪些同事與共用金鑰。 */
+  /** 這張表限制了哪些同事、群組與共用金鑰。 */
   async limits(table: string) {
     const { rows } = await this.#db.query<Managed & { limit: RowLimit }>(
       `select * from (select l.user_id::text as user, u.email, m.username, m.access, l.config as limit
          from tabloom.limits l join tabloom.members m using (database_id, user_id) join tabloom.users u on u.id = l.user_id
         where l.database_id = $1 and l.table_name = $2 and m.access is not null and m.username is not null
-       union all select '${KEY}' || id, '金鑰「' || name || '」', username, 'view', limits -> $2 from tabloom.keys where database_id = $1 and limits ? $2) l order by email`, [this.#database, table])
+       union all select '${KEY}' || id, '金鑰「' || name || '」', username, 'view', limits -> $2 from tabloom.keys where database_id = $1 and limits ? $2
+       union all select '${GROUP}' || s.id, '群組「' || g.name || '」', s.username, s.access, s.limits -> $2 from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.limits ? $2) l order by email`, [this.#database, table])
     return rows
   }
 
@@ -230,7 +245,8 @@ export class Meta {
   async columnLimited() {
     const { rows } = await this.#db.query<{ name: string }>(
       `select table_name as name from tabloom.limits where database_id = $1 and config ? 'columns'
-       union select t.key from tabloom.keys, jsonb_each(limits) t where database_id = $1 and t.value ? 'columns'`, [this.#database])
+       union select t.key from tabloom.keys, jsonb_each(limits) t where database_id = $1 and t.value ? 'columns'
+       union select t.key from tabloom.shares, jsonb_each(limits) t where database_id = $1 and t.value ? 'columns'`, [this.#database])
     return rows.map((r) => r.name)
   }
 
@@ -239,6 +255,7 @@ export class Meta {
     const { rows } = await this.#db.query<{ filters: RowLimit['filters'] | null }>(
       `select config -> 'filters' as filters from tabloom.limits where database_id = $1
        union all select t.value -> 'filters' from tabloom.keys, jsonb_each(limits) t where database_id = $1
+       union all select t.value -> 'filters' from tabloom.shares, jsonb_each(limits) t where database_id = $1
        union all select config -> 'filters' from tabloom.past_limits where database_id = $1`, [this.#database])
     return rows.map((r) => r.filters ?? [])
   }
@@ -246,10 +263,13 @@ export class Meta {
   /** 名稱或選項改了，移除的同事與金鑰收起來的條件不會跟著改，記下不能照用。 */
   async outdate(names: string[]) { await outdate(this.#db, this.#database, names) }
 
+  /** 透過群組進來的同事，照群組的限制。 */
   async limitsOf(user: string) {
-    const { rows } = await this.#db.query<{ name: string; limit: RowLimit }>(user.startsWith(KEY)
-      ? `select t.key as name, t.value as limit from tabloom.keys, jsonb_each(limits) t where database_id = $1 and id = $2`
-      : 'select table_name as name, config as limit from tabloom.limits where database_id = $1 and user_id = $2', [this.#database, idOf(user)])
+    const from = sharedIn(user)
+    const { rows } = await this.#db.query<{ name: string; limit: RowLimit }>(from
+      ? `select t.key as name, t.value as limit from tabloom.${from}, jsonb_each(limits) t where database_id = $1 and id = $2`
+      : `select table_name as name, config as limit from tabloom.limits where database_id = $1 and user_id = $2
+         union all select t.key, t.value from tabloom.members m join tabloom.shares s on s.id = m.share_id, jsonb_each(s.limits) t where m.database_id = $1 and m.user_id = $2`, [this.#database, idOf(user)])
     return rows.map(({ name, limit }) => ({ name, match: limit.match, filters: limit.filters, hidden: !!limit.hidden, columns: limit.columns ?? {} }))
   }
 
@@ -267,7 +287,7 @@ export class Meta {
   }
 
   async manages(user: string, table: string) {
-    if (user.startsWith(KEY)) return false
+    if (sharedIn(user)) return false
     return !!(await this.#db.query('select from tabloom.managers where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])).rowCount
   }
 
@@ -284,8 +304,9 @@ export class Meta {
   async saveLimit(table: string, user: string, { columns, ...rest }: RowLimit) {
     const limit: RowLimit = { ...rest, ...(!rest.hidden && columns && Object.keys(columns).length && { columns }) }
     const kept = limit.hidden || limit.filters.length || limit.columns
-    if (user.startsWith(KEY)) {
-      await this.#db.query(`update tabloom.keys set limits = (limits - $3) ${kept ? '|| jsonb_build_object($3::text, $4::jsonb)' : ''} where database_id = $1 and id = $2`,
+    const at = sharedIn(user)
+    if (at) {
+      await this.#db.query(`update tabloom.${at} set limits = (limits - $3) ${kept ? '|| jsonb_build_object($3::text, $4::jsonb)' : ''} where database_id = $1 and id = $2`,
         [this.#database, idOf(user), table, ...(kept ? [limit] : [])])
       return
     }
@@ -314,8 +335,8 @@ export class Meta {
   /** 能修改這張表的成員。 */
   async checkers(table: string) {
     const { rows } = await this.#db.query<{ id: string; email: string }>(
-      `select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id
-        where m.database_id = $1 and u.active and m.access is distinct from 'view'
+      `select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id left join tabloom.shares s on s.id = m.share_id
+        where m.database_id = $1 and u.active and coalesce(s.access, m.access) is distinct from 'view' and coalesce(s.limits ? $2, false) = false
           and not exists (select from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id and l.table_name = $2)
         order by u.email`, [this.#database, table])
     return rows
@@ -376,24 +397,29 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
-    await this.#db.query('update tabloom.keys set limits = limits - $2 where database_id = $1 and limits ? $2', [this.#database, table])
+    for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
     await this.#eachTile((t) => (t.table === table ? null : t))
+    await this.#eachAutomation((_, c) => (c.create?.table === table ? `「${table}」已經刪除` : c))
+    await this.#eachAcross((c) => renameTableIn(c, table, null))
   }
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
-    await this.#db.query('update tabloom.keys set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2', [this.#database, from, to])
+    for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
+    await this.#eachAutomation((_, c) => (c.create?.table === from ? { ...c, create: { ...c.create, table: to } } : c))
+    await this.#eachAcross((c) => renameTableIn(c, from, to))
   }
 
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
   async rewriteViews(table: string, from: string, to: string | null) {
+    await renameGated(this.#db, this.#database, table, from, to)
     await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
       : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string; than?: { field: string } }>(items: T[]) =>
@@ -419,7 +445,7 @@ export class Meta {
         ...c.chart, also: c.chart.also && names(c.chart.also), split: c.chart.split === from ? to ?? undefined : c.chart.split,
         total: c.chart.total?.field !== from ? c.chart.total : to === null ? undefined : { ...c.chart.total, field: to },
       },
-      form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
+      form: c.form && { ...withRules(c.form, renameRules(c.form, (name) => (name === from ? to : name))), fields: names(c.form.fields), required: names(c.form.required) },
       anyone: c.anyone?.flatMap((a) => names([a.name]).map((name) => ({ ...a, name }))),
     }))
     await this.#eachTile((t) => {
@@ -428,6 +454,16 @@ export class Meta {
       if (t.total?.field !== from && t.during?.field !== from) return t
       return to === null ? null : { ...t, ...(t.total?.field === from && { total: { ...t.total, field: to } }), ...(t.during?.field === from && { during: { ...t.during, field: to } }) }
     })
+    // 少了一個條件或一欄會做錯事，所以刪除時整個停下來。
+    await this.#eachAutomation((source, c) => {
+      const here = source === table, there = c.create?.table === table
+      const used = (here && (c.filters.some((f) => uses(f, (x) => x === from)) || c.notify?.fields.includes(from) || c.send?.fields.includes(from) || c.create?.values.some((v) => v.from === from))) || (there && c.create!.values.some((v) => v.field === from))
+      if (!used) return c
+      if (to === null) return `用到的欄位「${from}」已經刪除`
+      return { ...c, ...(here && { filters: swap(c.filters) }), ...(here && c.notify && { notify: { ...c.notify, fields: names(c.notify.fields) } }), ...(here && c.send && { send: { fields: names(c.send.fields) } }),
+        ...(c.create && { create: { ...c.create, values: c.create.values.map((v) => ({ ...v, ...(there && v.field === from && { field: to }), ...(here && v.from === from && { from: to }) })) } }) }
+    })
+    await this.#eachAcross((c, base) => renameFieldIn(c, base, table, from, to))
     // 算式用到的欄位要先改掉算式才能刪除，所以這裡只會是改名。
     for (const [field, saved] of to === null ? [] : (await this.fields()).get(table) ?? []) {
       if (saved.kind === 'lookup' && saved.options.link === from) await this.saveComputed(table, field, { kind: 'lookup', options: { ...saved.options, link: to! } })
@@ -442,7 +478,7 @@ export class Meta {
   /** 拆成另一張表之後，表單改問連結的那一欄，搬走的欄位不再問。 */
   async splitForms(table: string, by: string, link: string, moved: string[]) {
     const names = (fields: string[]) => [...new Set(fields.map((f) => (f === by ? link : f)))].filter((f) => f === link || !moved.includes(f))
-    await this.#eachView(table, (c) => (c.form ? { ...c, form: { ...c.form, fields: names(c.form.fields), required: names(c.form.required) } } : c))
+    await this.#eachView(table, (c) => (c.form ? { ...c, form: { ...withRules(c.form, renameRules(c.form, (name) => (name === by ? link : moved.includes(name) ? null : name))), fields: names(c.form.fields), required: names(c.form.required) } } : c))
   }
 
   /** 拆開復原後，表單問的欄位也回到原本的。 */
@@ -454,12 +490,13 @@ export class Meta {
       if (!form || !saved || !table.views.some((v) => v.id === id && v.kind === 'form')) continue
       // 他看不到的題目不會在 forms 裡，留在原本的位置。
       const merge = (was: string[], next: string[]) => mergeOrder(was, next.filter((f) => !unseen(f)), unseen)!
-      await this.updateView(id, { config: { ...config, form: { ...form, fields: merge(saved.fields, form.fields), required: merge(saved.required, form.required) } } })
+      await this.updateView(id, { config: { ...config, form: { ...withRules(form, mergeRules(saved, form, unseen)), fields: merge(saved.fields, form.fields), required: merge(saved.required, form.required) } } })
     }
   }
 
   /** 換了類型之後，舊的篩選條件、顯示方式與上色多半不再適用，直接移除。 */
   async dropFilters(table: string, field: string) {
+    await this.#eachAcrossFilter(table, field, (filters, name) => filters.filter((f) => !uses(f, (x) => x === name)))
     await this.#eachView(table, (c) => ({
       ...withFilters(c, c.filters.filter((f) => !uses(f, (x) => x === field))),
       looks: c.looks && Object.fromEntries(Object.entries(c.looks).filter(([f]) => f !== field)),
@@ -470,6 +507,7 @@ export class Meta {
 
   /** 文字改成連結之後，名稱的比對仍然適用，只移除連結沒有的條件。 */
   async keepLinkFilters(table: string, field: string, kind: 'link' | 'links' | 'text') {
+    await this.#eachAcrossFilter(table, field, (filters, name) => filters.filter((f) => f.field !== name || OPS[kind].includes(f.op)))
     await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS[kind].includes(f.op))))
   }
 
@@ -480,6 +518,44 @@ export class Meta {
       const tiles = config.tiles.flatMap((t) => change(t) ?? [])
       if (JSON.stringify(tiles) !== JSON.stringify(config.tiles)) await this.updateView(id, { config: { ...config, tiles } })
     }
+  }
+
+  /** 自動化可能新增到別張表，所以要找過全部的。回傳文字表示不能再用，寫下原因並停下來。 */
+  async #eachAutomation(change: (table: string, config: AutomationConfig) => AutomationConfig | string) {
+    const { rows } = await this.#db.query<{ id: string; table: string; config: AutomationConfig }>('select id::text, table_name as table, config from tabloom.automations where database_id = $1', [this.#database])
+    for (const { id, table, config } of rows) {
+      const next = change(table, config)
+      if (typeof next === 'string') await this.#db.query('update tabloom.automations set active = false, error = $2 where id = $1', [id, next])
+      else if (next !== config) await this.#db.query('update tabloom.automations set config = $2 where id = $1', [id, next])
+    }
+  }
+
+  /** 自動化用到的條件與固定內容，改名時要跟著改。 */
+  async automationFilters() {
+    const { rows } = await this.#db.query<{ config: AutomationConfig }>('select config from tabloom.automations where database_id = $1', [this.#database])
+    return rows.map(({ config: c }): Filter[] => [...c.filters, ...(c.create?.values ?? []).flatMap((v) => (v.value === undefined ? [] : [{ field: v.field, op: 'is' as const, value: v.value }]))])
+  }
+
+  /** 跨表畫面用得到每張表的欄位，所以也要找過全部的檢視。 */
+  async #eachAcross(change: (config: AcrossConfig, base: string) => AcrossConfig) {
+    for (const { id, table_name, config } of await this.views()) {
+      const across = config.across && change(config.across, table_name)
+      if (across && across !== config.across) await this.updateView(id, { config: { ...config, across } })
+    }
+  }
+
+  /** 跨表畫面裡，用到這個欄位的條件一起改；any 是符合任一項。 */
+  async #eachAcrossFilter(table: string, field: string, change: (filters: Filter[], field: string, any: boolean) => Filter[]) {
+    const { rows } = await this.#db.query<{ any: boolean }>(`select exists (select from tabloom.views where database_id = $1 and kind = 'across') as any`, [this.#database])
+    if (!rows[0]!.any) return
+    await this.#eachAcross((config, base) => {
+      const at = (c: AcrossConfig['columns'][number]) => (c.path.at(-1)?.table ?? base) === table
+      const next = {
+        ...config, filters: config.columns.filter((c) => at(c) && c.field === field && !c.op).reduce((all, c) => change(all, c.id, config.match === 'any'), config.filters),
+        columns: config.columns.map((c) => (c.only && at(c) ? { ...c, only: { ...c.only, filters: change(c.only.filters, field, c.only.match === 'any') } } : c)),
+      }
+      return JSON.stringify(next) === JSON.stringify(config) ? config : next
+    })
   }
 
   async #eachView(table: string, change: (config: ViewConfig) => ViewConfig) {
@@ -504,10 +580,17 @@ export class Meta {
 
   /** 內容改了名稱，篩選、提醒與上色的條件跟著改。merged 是併進原本就有的另一種。 */
   async followValues(table: string, field: string, names: ReadonlyMap<string, string>, merged = false) {
+    await this.#eachAcrossFilter(table, field, (filters, name, any) => followFilters(filters, name, names, merged && (any ? 'any' : 'all')))
     await this.#eachView(table, (c) => {
       const filters = followFilters(c.filters, field, names, merged && (c.match === 'all' ? 'all' : 'any'))
       const marks = c.marks && followFilters(c.marks, field, names, merged && 'any').map((m) => (m.and ? { ...m, and: followFilters(m.and, field, names, merged && 'all') } : m))
-      return JSON.stringify([filters, marks]) === JSON.stringify([c.filters, c.marks]) ? c : { ...c, filters, marks }
+      const form = c.form && withRules(c.form, renameAnswers(c.form, field, names, merged))
+      return JSON.stringify([filters, marks, form]) === JSON.stringify([c.filters, c.marks, c.form]) ? c : { ...c, filters, marks, ...(form && { form }) }
+    })
+    await this.#eachAutomation((source, c) => {
+      const filters = source === table ? followFilters(c.filters, field, names, merged && (c.match === 'all' ? 'all' : 'any')) : c.filters
+      const values = c.create?.table === table ? c.create.values.map((v) => (v.field === field && names.has(v.value ?? '') ? { ...v, value: names.get(v.value!)! } : v)) : c.create?.values
+      return JSON.stringify([filters, values]) === JSON.stringify([c.filters, c.create?.values]) ? c : { ...c, filters, ...(c.create && { create: { ...c.create, values: values! } }) }
     })
   }
 
@@ -549,6 +632,14 @@ export class Meta {
 
   async saveLayout(table: string, layout: Arrangement) {
     await this.#saveBase(table, layout)
+  }
+
+  /** 記下哪幾筆是範本的範例。 */
+  async saveSample(table: string, sample: Sample) { await this.#saveBase(table, { sample }) }
+
+  /** 每張表的範例；只有從範本建立的才有。 */
+  async samples() {
+    return new Map((await this.views()).flatMap((v) => (v.kind === 'base' && v.config.sample ? [[v.table_name, v.config.sample] as const] : [])))
   }
 
   /** 只換掉給的部分，欄寬、顯示方式與上色才不會互相蓋掉。 */

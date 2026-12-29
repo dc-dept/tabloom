@@ -8,7 +8,7 @@ import { quote, transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { nameLinks, type Entry } from './history.ts'
 import { convert } from './import.ts'
-import { codeField, getRows, insertRows, similarValues } from './rows.ts'
+import { codeField, getRows, holdAdd, holdsAdd, insertRows, similarValues } from './rows.ts'
 import { Secrets } from './secrets.ts'
 
 // 個人金鑰：AI 助理用本人的資料庫帳號做事，能做的是本人當下的權限，再減去沒勾選的。
@@ -359,10 +359,14 @@ async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
 /** 真正寫入，用本人的權限。回傳寫好的資料與怎麼復原。 */
 export async function writeItems(tx: pg.PoolClient, cat: Catalog, table: Table, items: Item[], log: Entry[]) {
   const updated = await updateRows(tx, cat, table, items.filter((i) => i.id !== undefined).map((i) => ({ id: i.id!, values: i.values, expect: i.expect })), log)
-  const added = await getRows(tx, cat, table, await insertRows(tx, cat, table, items.flatMap((i) => (i.id === undefined ? [i.values] : []))))
+  const fresh = items.flatMap((i) => (i.id === undefined ? [i.values] : [])), wait = holdsAdd(table)
+  if (wait) for (const values of fresh) await holdAdd(tx, cat, table, values)
+  const added = await getRows(tx, cat, table, wait ? [] : await insertRows(tx, cat, table, fresh))
   log.push(...added.map((r) => ({ id: r.id!, action: 'insert' as const })))
   const undo: Change = { update: updated.undo, remove: added.map((r) => r.id!) }
-  return { rows: [...updated.rows, ...added], undo, skipped: updated.skipped }
+  // 整筆都在等負責人同意的還沒有改，不算在內。
+  const changed = new Set(updated.undo.map((u) => u.id))
+  return { rows: [...(table.gate?.holds ? updated.rows.filter((r) => changed.has(r.id!)) : updated.rows), ...added], undo, skipped: updated.skipped }
 }
 
 /** 要新增的哪幾筆，表裡已經有內容一樣的；AI 沒收到結果時常會再送一次。 */
