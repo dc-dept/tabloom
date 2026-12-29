@@ -5,7 +5,7 @@ import type { Owner } from './trash.ts'
 
 /** 每個人最多記幾件「先不要」；更早的會再問一次。 */
 const MAX_DECLINED = 500
-const DECLINED = 'declined:', DIAGRAM = 'diagram'
+const DECLINED = 'declined:', DIAGRAM = 'diagram', WEEKLY = 'weekly'
 
 /** 每個人自己的習慣，換一台電腦也一樣。只存表格的編號與欄位名稱，不存資料。 */
 export class Prefs {
@@ -41,6 +41,13 @@ export class Prefs {
   async place(target: Db, cat: Catalog, owner: Owner, places: DiagramPlaces) {
     const oids = await this.#oids(target, cat)
     await this.#save(owner, DIAGRAM, Object.fromEntries(Object.entries(places).map(([name, at]) => [oids.get(cat.table(name).name)!, at])))
+  }
+
+  /** 每週整理看到哪一週，記那一週的星期一。 */
+  async sawWeek(owner: Owner, monday?: string): Promise<string | null> {
+    if (monday) { await this.#save(owner, WEEKLY, monday); return monday }
+    const { rows: [saved] } = await this.#db.query<{ value: string }>('select value from tabloom.prefs where database_id = $1 and user_id = $2 and key = $3', [owner.database, owner.user, WEEKLY])
+    return saved?.value ?? null
   }
 
   /** 用編號記，改名後位置還在。 */

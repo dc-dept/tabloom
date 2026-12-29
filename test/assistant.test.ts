@@ -550,6 +550,18 @@ test('AI 看「要處理的」：只能提建議，要有依據；別人看不�
   expect([(await v1(other, 'GET', '/doubts')).body.items, (await v1(other, 'GET', `/doubts?table=${'設備'}`)).status]).toEqual([[], 404])
 })
 
+test('AI 看到被清空的，也看得到原本是什麼；建議改回原本的不必另外找依據，改成別的要', async () => {
+  await ok('POST', at('tables'), { name: '料號', fields: [{ name: '編號', kind: 'text' }, { name: '窗口', kind: 'text' }] })
+  await pool.query(`insert into ${SCHEMA}.料號 (編號, 窗口) select 'P-' || lpad(i::text, 3, '0'), '窗口' || i % 5 from generate_series(1, 100) i`)
+  await ok('POST', at('tables', '料號', 'changes'), { update: [{ id: '7', values: { 窗口: null } }] })
+  const token = await newKey('editor', { tables: ['料號'] })
+  const { items } = (await v1(token, 'GET', '/doubts')).body
+  expect(items).toMatchObject([{ field: '窗口', problem: expect.stringContaining('被清空'), tabloomGuess: '窗口2', recentChanges: [{ before: '窗口2', after: null, by: 'owner@example.com' }] }])
+  const advise = (value: string) => v1(token, 'POST', '/tables/料號/suggestions', { suggestions: [{ item: items[0].item, do: 'fix', value, basis: '修改紀錄寫原本是這個' }] })
+  expect((await advise('窗口9')).status).toBe(400)
+  expect((await advise('窗口2')).status).toBe(200)
+})
+
 // ---- 某段時間改了什麼 ----
 
 const DAY = '2026-12-20T00:00:00+08:00'

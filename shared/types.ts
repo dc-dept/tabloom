@@ -1046,7 +1046,8 @@ export function periodRange(period: string, today: string, shift = 0): { from: s
  * blank 平常都會填；number 差很多；date 年份不對；order 比 other 早；shape 樣子不同；spelling 同一個東西兩種寫法；repeat 可能登記了兩次。
  */
 export interface Suspect {
-  kind: 'blank' | 'number' | 'date' | 'order' | 'shape' | 'spelling' | 'repeat'
+  /** 後四種是從最近兩週的修改看出來的：被清空、差一個零、兩個人改來改去、新增時漏填。 */
+  kind: 'blank' | 'number' | 'date' | 'order' | 'shape' | 'spelling' | 'repeat' | 'cleared' | 'zeros' | 'tug' | 'missing'
   field: string
   /** order 是應該比較早的那一欄；number 是依哪一欄分開看。 */
   other?: string
@@ -1065,7 +1066,9 @@ export interface SuspectItem {
   ids: string[]
   usual?: [string, string]
   /** 建議改成什麼；sure 是可以整批照改的。 */
-  fix?: { field: string; value: string; sure: boolean }
+  fix?: { field: string; value: string; sure: boolean; /** 連結欄位對方的名稱。 */ label?: string }
+  /** 這一格最近是怎麼改的，由早到晚。 */
+  past?: (FieldEdit & { at: string; by: string })[]
   /** spelling：現在的寫法，以及建議的寫法有幾筆。 */
   from?: string
   count?: number
@@ -1089,6 +1092,18 @@ export interface Suggestion {
 
 /** 別人在 since 之後改了什麼，每張表一項；at 是查的時間，看完後從這裡接著算。 */
 export interface News { since: string; at: string; tables: { table: string; edits: TableEdit[] }[] }
+
+/** 一張表在一週裡的變化。edits 是每一格這週開始和結束時的內容，中間改了又改回的不算；removed 只有看得到整張表的人才有。 */
+export interface WeekTable {
+  table: string
+  added: number; names: { row: string; name: string | null }[]
+  changed: number; fields: { field: string; rows: number }[]; edits: (FieldEdit & { row: string; name: string | null; at: string; by: string })[]
+  removed: number; people: string[]
+  /** 改得太多，沒有整理。 */
+  tooMany?: true
+}
+/** from 到 to 都是日期，包含頭尾。seen 是這個人看過了。 */
+export interface Week { from: string; to: string; seen: boolean; tables: WeekTable[] }
 
 /** 正式站的 VM 需要管理員處理的事；沒有問題的就沒有那一項。 */
 export interface HostProblems {
