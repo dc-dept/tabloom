@@ -45,7 +45,7 @@ export class Proposals {
   #open = (payload: Buffer, database: string) => JSON.parse(this.#secrets.decrypt(payload, database)) as Payload
 
   /** 送出。同一個人對同一筆還在等的合在一起；改回現在的內容就不必再等。回傳還在等的件數。 */
-  async add(target: Db, cat: Catalog, held: Held[], { database, user }: Owner): Promise<number> {
+  async add(target: Db, cat: Catalog, held: Held[], { database, user }: Owner, /** 收下新送出的編號。 */ fresh: string[] = []): Promise<number> {
     let count = 0
     const tx = await this.#db.connect()
     try {
@@ -71,7 +71,7 @@ export class Proposals {
           count++
           const payload = this.#seal({ cells, ...(h.number && { number: h.number }) }, database)
           if (was) await tx.query('update tabloom.proposals set payload = $2, at = now() where id = $1', [was.id, payload])
-          else await tx.query('insert into tabloom.proposals (database_id, table_name, row_id, action, payload, user_id) values ($1, $2, $3, $4, $5, $6)', [database, table.name, h.row ?? null, h.action, payload, user])
+          else fresh.push((await tx.query<{ id: string }>('insert into tabloom.proposals (database_id, table_name, row_id, action, payload, user_id) values ($1, $2, $3, $4, $5, $6) returning id::text', [database, table.name, h.row ?? null, h.action, payload, user])).rows[0]!.id)
         }
       }
       await tx.query('commit')

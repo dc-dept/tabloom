@@ -371,7 +371,8 @@ export async function newlySeen(cat: Catalog, source: Table, field: string, targ
   return (await limitsOn(cat, source)).filter(({ user, limit }) => {
     if (!limit.hidden && !limit.filters.length && !limit.columns?.[field]) return false
     const at = there.find((l) => l.user === user)?.limit
-    return !at?.hidden && !at?.columns?.[label]
+    // 遮住的還看得到一部分。
+    return !at?.hidden && at?.columns?.[label] !== 'hide'
   }).map((l) => l.email).filter((email, i, all) => all.indexOf(email) === i)
 }
 

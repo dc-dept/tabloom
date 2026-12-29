@@ -1,19 +1,19 @@
 import type pg from 'pg'
 import { withoutRefs } from '../shared/pictures.ts'
 import { codeAt, serialOf } from '../shared/serial.ts'
-import { canFill, canKeep, canSend, canTrigger, fitsFill, isComplete, splitMulti, TRIGGER_OPS, type Automated, type Automation, type AutomationCheck, type AutomationConfig, type CellValue, type Field, type Fill, type Notice, type Row, type HookInfo, type Table } from '../shared/types.ts'
-import type { Catalog } from './catalog.ts'
+import { canFill, canKeep, canSend, canTrigger, fitsFill, formulaDepends, isBorrowed, isComplete, splitMulti, TRIGGER_OPS, type Automated, type Automation, type AutomationCheck, type AutomationConfig, type CellValue, type Field, type Fill, type Notice, type Numbering, type Row, type HookInfo, type Table } from '../shared/types.ts'
+import type { Catalog, Held } from './catalog.ts'
 import { quote, transaction, type Db } from './db.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { nameOf, type Entry, type RowHistory } from './history.ts'
-import type { Hooks } from './hooks.ts'
-import { newlySeen } from './limits.ts'
+import { HANDED, type Hooks } from './hooks.ts'
+import { limitsOn } from './limits.ts'
 import { read } from './pins.ts'
-import { filterSql, getRows, insertRows, Params } from './rows.ts'
+import { filterSql, getRows, holdAdd, insertRows, Params } from './rows.ts'
 import { explainViolation } from './rules.ts'
 import { assignNumbers } from './serial.ts'
 import { localTime } from './teams.ts'
-import { tableOid } from './trash.ts'
+import { tableOid, type Owner } from './trash.ts'
 
 // 某一筆變成符合條件時，通知負責的人、在另一張表新增一筆，或通知其他系統（hooks.ts）。
 // 在修改提交之後才做，用設定的人的權限，所以做不到他自己做不到的事；沒做成也不影響剛才的修改。
@@ -75,12 +75,34 @@ export function checkAutomation(cat: Catalog, table: Table, { filters, notify, c
   if (lacking.length) throw new UserError(`「${to.name}」的${quoted(lacking)}一定要填，請選要填什麼。`)
 }
 
-/** 誰會因為自動新增，看到原本看不到的內容；條件用到的也算，因為新增了就猜得出來。 */
+/** 哪些人看不到這一欄的全部內容；named 是連到別筆時，連那一筆的名稱也算。 */
+async function unseenBy(cat: Catalog, table: Table, name: string, named: boolean, passed: string[] = []) {
+  const field = cat.field(table, name), found = new Map<string, string>()
+  // 算出來的看得到結果就推得回去；不知道怎麼算的（在 tabloom 之外建立的、帶出來的），任何一欄看不到都算。
+  const known = !isBorrowed(field) && (!field.readonly || field.primaryKey || !!field.formula)
+  const needs = new Set([name, ...(field.formula ? formulaDepends(table.fields, field.formula) : [])])
+  for (const { user, email, limit } of await limitsOn(cat, table)) if (limit.hidden || limit.filters.length) found.set(user, email)
+  // 欄位只看這張表自己的；寬表的欄位只是同名。
+  for (const { user, email, limit } of await cat.meta.limits(table.name)) if (Object.keys(limit.columns ?? {}).some((c) => !known || needs.has(c))) found.set(user, email)
+  if (!named || !field.linkTable || passed.includes(field.linkTable)) return found
+  const target = cat.tables.find((t) => t.name === field.linkTable), label = target && (target.labelField ?? target.primaryKey)
+  if (target && label) for (const [user, email] of await unseenBy(cat, target, label, true, [...passed, table.name])) found.set(user, email)
+  // 設定的人自己也看不到那張表。
+  else for (const { user, email } of await cat.meta.limits(field.linkTable)) found.set(user, email)
+  return found
+}
+
+/** 誰會因為自動新增，看到原本看不到的內容。條件用到的也算：只要看得到多了一筆，就猜得出來。 */
 async function whoSees(cat: Catalog, table: Table, { filters, create }: AutomationConfig) {
-  if (!create || !(await cat.meta.limits(table.name)).length) return []
-  const to = cat.table(create.table), found = new Set<string>()
-  const pairs = [...create.values.filter((v) => v.from !== undefined).map((v) => [v.from!, v.field] as const), ...filters.map((f) => [f.field, create.values[0]!.field] as const)]
-  for (const [from, field] of pairs) for (const who of await newlySeen(cat, table, from, to, field)) found.add(who)
+  if (!create) return []
+  const to = cat.table(create.table), there = await limitsOn(cat, to), own = await cat.meta.limits(to.name), found = new Set<string>()
+  const reads = (user: string, field?: string) => !there.some((l) => l.user === user && l.limit.hidden) && !(field !== undefined && own.some((l) => l.user === user && l.limit.columns?.[field] === 'hide'))
+  for (const { field } of filters) for (const [user, email] of await unseenBy(cat, table, field, true)) if (reads(user)) found.add(email)
+  for (const { from, field } of create.values) {
+    if (from === undefined) continue
+    // 填進連結欄位時只存編號，名稱由看的人用自己的權限讀。
+    for (const [user, email] of await unseenBy(cat, table, from, !cat.field(to, field).linkTable)) if (reads(user, field)) found.add(email)
+  }
   return [...found].sort()
 }
 
@@ -137,15 +159,18 @@ function dayAfter(field: Field, days: number, zone: string, at: Date) {
   return field.kind === 'date' ? localTime(then, zone).today : then.toISOString()
 }
 
-/** 接著最後一號編；看不出規律的留空白。 */
-async function number(tx: Db, cat: Catalog, to: Table, fills: Fill[], list: Record<string, CellValue>[], zone: string, at: Date) {
+/** 接著最後一號編；看不出規律的留空白。回傳怎麼編，等同意時才排隊決定的要用。 */
+async function number(tx: Db, cat: Catalog, to: Table, fills: Fill[], list: Record<string, CellValue>[], zone: string, at: Date, assign = true) {
+  let last: Numbering | undefined
   for (const { field } of fills.filter((v) => v.serial)) {
     const { rows } = await tx.query<{ v: string }>(`select ${quote(field)} as v from ${cat.ref(to)} where coalesce(${quote(field)}, '') <> '' order by ${quote(to.primaryKey!)} desc limit 50`)
     const code = serialOf(rows.map((r) => r.v), localTime(at, zone).today)
     if (!code) continue
     for (const [i, values] of list.entries()) values[field] = codeAt(code, i)
-    await assignNumbers(tx, cat, to, { field, prefix: code.prefix, width: code.width }, list)
+    last = { field, prefix: code.prefix, width: code.width }
+    if (assign) await assignNumbers(tx, cat, to, last, list)
   }
+  return last
 }
 
 /** 連到別筆的欄位送編號與名稱，複選送清單，其他照原本的內容。 */
@@ -166,13 +191,20 @@ const seesCondition = (cat: Catalog, table: string, { filters }: Pick<Automation
   })
 }
 
+/** 送給負責人，同意後才新增；回傳每一件的編號。 */
+type Propose = (db: Db, cat: Catalog, held: Held[], by: Owner) => Promise<string[]>
+/** 等同意的那一筆還沒有編號，先記是哪一件。 */
+const ASKED = 'ask:'
+
 export class Automations {
   readonly #db: pg.Pool
   readonly #history: RowHistory
   readonly #open: (database: string, user: string) => Promise<Target>
   readonly #touch: (database: string) => void
   readonly #hooks: Hooks
-  constructor(db: pg.Pool, history: RowHistory, hooks: Hooks, open: (database: string, user: string) => Promise<Target>, touch: (database: string) => void) {
+  readonly #propose: Propose
+  constructor(db: pg.Pool, history: RowHistory, hooks: Hooks, open: (database: string, user: string) => Promise<Target>, touch: (database: string) => void, propose: Propose) {
+    this.#propose = propose
     this.#db = db
     this.#history = history
     this.#hooks = hooks
@@ -190,13 +222,13 @@ export class Automations {
   /** 會新增到他看不到的表時，只說有這一個，不說內容。 */
   async list(cat: Catalog, database: string, table: Table): Promise<Automation[]> {
     const { rows } = await this.#db.query<Omit<Automation, 'config'> & { config: AutomationConfig }>(
-      `select a.id::text, a.name, a.config, a.active, a.last, a.error, u.email as by, (select nullif(count(*), 0)::int from tabloom.hook_sends s where s.automation_id = a.id and s.state = 'failed') as unsent from tabloom.automations a left join tabloom.users u on u.id = a.user_id
-        where a.database_id = $1 and a.table_name = $2 order by a.id`, [database, table.name])
+      `select a.id::text, a.name, a.config, a.active, a.last, coalesce(a.error, case when a.config ? 'send' and a.user_id is distinct from d.owner_id then $3 end) as error, u.email as by, (select nullif(count(*), 0)::int from tabloom.hook_sends s where s.automation_id = a.id and s.state = 'failed') as unsent from tabloom.automations a join tabloom.databases d on d.id = a.database_id left join tabloom.users u on u.id = a.user_id
+        where a.database_id = $1 and a.table_name = $2 order by a.id`, [database, table.name, HANDED])
     return rows.map((r) => {
       const { config: { seenBy: _, ...config } } = r, to = config.create && cat.tables.find((t) => t.name === config.create!.table)
       const whole = !config.create || (to && !to.partial && config.create.values.every((v) => to.fields.some((f) => f.name === v.field)))
       // 表已經刪除的，停下來的原因裡有寫。
-      return whole ? { ...r, config } : { ...r, config: null, error: r.error && (r.active ? '沒有做成。內容和你看不到的表格有關，請設定的人或管理者處理' : r.error.startsWith('用到的欄位') ? '用到的欄位已經刪除' : r.error) }
+      return whole ? { ...r, config } : { ...r, config: null, last: r.last && { at: r.last.at, told: r.last.told }, error: r.error && (r.active ? '沒有做成。內容和你看不到的表格有關，請設定的人或管理者處理' : r.error.startsWith('用到的欄位') ? '用到的欄位已經刪除' : r.error) }
     })
   }
 
@@ -224,7 +256,7 @@ export class Automations {
     checkAutomation(cat, table, config)
     const seenBy = await whoSees(cat, table, config), news = seenBy.filter((who) => !config.seenBy?.includes(who))
     if (seenBy.length && !owner) throw new UserError(HIDDEN, 403)
-    if (news.length) throw new UserError(`${news.join('、')} 原本看不到「${table.name}」的部分內容，自動新增到「${config.create!.table}」後就會看到。請確認後再試一次。`, 409)
+    if (news.length) throw new UserError(`${news.join('、')} 原本看不到條件或要填的部分內容，自動新增到「${config.create!.table}」後就會看到。請確認後再試一次。`, 409)
     if (config.send && !owner) throw new UserError(OUTSIDE, 403)
     const people = new Set(await cat.meta.people()), gone = config.notify?.people.filter((p) => !people.has(p)) ?? []
     if (gone.length) throw new UserError(`${gone.join('、')} 已經不在這個資料庫，請換成別人。`)
@@ -319,7 +351,7 @@ export class Automations {
           const told = rule.config.notify ? await this.#tell(database, actor, rule, pool, cat, table, ids, notes) : { told: 0 }
           let created: { ids: string[] } = { ids: [] }
           try {
-            if (rule.config.create) created = await this.#make(database, rule, pool, cat, table, ids, added, MOST_IN_ALL - made, notes)
+            if (rule.config.create) created = await this.#make(database, actor, rule, pool, cat, table, ids, added, MOST_IN_ALL - made, notes)
           } catch (e) { error = await this.#why(e, pool, cat, rule) }
           made += created.ids.length
           const sent = rule.config.send ? await this.#send(rule, owner, pool, cat, table, ids, notes) : 0
@@ -371,14 +403,14 @@ export class Automations {
 
   /** 送出的是這個時候的內容，之後再改也不會變。 */
   async #send(rule: Saved, owner: boolean, db: Db, cat: Catalog, table: Table, ids: string[], notes: string[]) {
-    if (!owner) throw new UserError('設定的人已經不是管理者。要繼續通知其他系統，請管理者打開它再儲存一次。')
+    if (!owner) throw new UserError(HANDED)
     if (ids.length > MOST_SENT) { notes.push(`一次有 ${ids.length.toLocaleString()} 筆，超過 ${MOST_SENT} 筆，所以沒有通知其他系統`); return 0 }
     const at = new Date().toISOString()
     await this.#hooks.add(rule.id, (await getRows(db, cat, table, ids)).map((row) => ({ row: row.id!, body: payload(rule, table, row, 'row.matched', at) })))
     return ids.length
   }
 
-  async #make(database: string, rule: Saved, pool: pg.Pool, cat: Catalog, table: Table, ids: string[], added: ReadonlySet<string>, left: number, notes: string[]) {
+  async #make(database: string, actor: Actor, rule: Saved, pool: pg.Pool, cat: Catalog, table: Table, ids: string[], added: ReadonlySet<string>, left: number, notes: string[]) {
     const { create, zone, seenBy = [] } = rule.config, to = cat.table(create!.table)
     // 儲存之後才改了權限，或換了欄位。
     if ((await whoSees(cat, table, rule.config)).some((who) => !seenBy.includes(who))) throw new UserError(`有人的權限改過，自動新增會讓他看到原本看不到的內容，所以先不做。請管理者打開這個自動化，確認後再儲存一次。`)
@@ -390,6 +422,20 @@ export class Automations {
     if (!wanted.length) return { ids: [] }
     let logged: string[] = []
     const at = new Date()
+    const remember = (rows: string[], made: string[]) => this.#db.query(`insert into tabloom.automation_runs (automation_id, row_id, made_oid, made_id) select $1, x.row, $2, x.made from unnest($3::text[], $4::text[]) as x(row, made)
+        on conflict (automation_id, row_id) do update set made_oid = excluded.made_oid, made_id = excluded.made_id, at = now()`, [rule.id, oid, rows, made])
+    const asker = await this.#asker(cat, to, rule, actor)
+    if (asker !== null) {
+      const rows = await getRows(pool, cat, table, wanted), values = rows.map((r) => valuesOf(table, to, create!.values, r, zone, at))
+      const numbering = await number(pool, cat, to, create!.values, values, zone, at, false)
+      cat.held = []
+      try {
+        for (const v of values) await holdAdd(pool, cat, to, v, numbering)
+        await remember(rows.map((r) => r.id!), (await this.#propose(pool, cat, cat.held, { database, user: asker })).map((id) => ASKED + id))
+      } finally { cat.held = null }
+      notes.push(`有 ${rows.length.toLocaleString()} 筆先送給負責人，同意後才會新增到「${to.name}」`)
+      return { ids: [] }
+    }
     try {
       const made = await transaction(pool, async (tx) => {
         const rows = await getRows(tx, cat, table, wanted), values = rows.map((r) => valuesOf(table, to, create!.values, r, zone, at))
@@ -398,8 +444,7 @@ export class Automations {
         logged = await this.#history.save(tx, cat, to, made.map((id) => ({ id, action: 'insert' as const })), { database, user: rule.user! }, VIA)
         return { rows: rows.map((r) => r.id!), made }
       })
-      await this.#db.query(`insert into tabloom.automation_runs (automation_id, row_id, made_oid, made_id) select $1, x.row, $2, x.made from unnest($3::text[], $4::text[]) as x(row, made)
-        on conflict (automation_id, row_id) do update set made_oid = excluded.made_oid, made_id = excluded.made_id, at = now()`, [rule.id, oid, made.rows, made.made])
+      await remember(made.rows, made.made)
       return { ids: made.made }
     } catch (e) {
       await this.#history.forget(logged)
@@ -407,12 +452,30 @@ export class Automations {
     }
   }
 
+  /**
+   * 新增要先經過同意時，由誰送出；null 是不用。設定的人可以直接新增，但改資料的人自己不行時也要同意，才不會繞過。
+   * 這時用改資料的人的名義送，設定的人才能同意。
+   */
+  async #asker(cat: Catalog, to: Table, rule: Saved, actor: Actor) {
+    if (!to.gate?.add) return null
+    const gate = (await cat.meta.gates()).find((g) => g.table === to.name)
+    if (!gate || (!gate.approvers.some((a) => a.user === actor.id) && (gate.held === null || gate.held.users.includes(actor.id)))) return actor.id
+    return to.gate.holds ? rule.user! : null
+  }
+
+  /** 同意之後新增了：把等著的那一件換成新增的那一筆。 */
+  async made(asked: string, id: string) {
+    await this.#db.query('update tabloom.automation_runs set made_id = $2, at = now() where made_id = $1', [ASKED + asked, id])
+  }
+
   /** 按錯又改回來、再改一次時，不要重複新增：上次新增的還在，而且新增後沒有人改過，就是還沒處理。 */
   async #open1(database: string, rule: string, db: Db, cat: Catalog, to: Table, oid: number, ids: string[], added: ReadonlySet<string>) {
     const { rows } = await this.#db.query<{ row: string; made: string }>(
       `select r.row_id as row, r.made_id as made from tabloom.automation_runs r where r.automation_id = $1 and r.row_id = any($2) and r.made_oid = $3
           and not exists (select from tabloom.history h where h.database_id = $4 and h.table_oid = $3 and h.row_id = r.made_id and h.action = 'update' and h.at >= r.at)`, [rule, ids.filter((id) => !added.has(id)), oid, database])
-    const there = new Set((await getRows(db, cat, to, rows.map((r) => r.made))).map((r) => r.id))
+    const asked = rows.flatMap((r) => (r.made.startsWith(ASKED) ? [r.made.slice(ASKED.length)] : []))
+    const { rows: still } = asked.length ? await this.#db.query<{ id: string }>(`select id::text from tabloom.proposals where id = any($1) and state = 'waiting'`, [asked]) : { rows: [] }
+    const there = new Set([...still.map((p) => ASKED + p.id), ...(await getRows(db, cat, to, rows.filter((r) => !r.made.startsWith(ASKED)).map((r) => r.made))).map((r) => r.id)])
     const waiting = new Set(rows.filter((r) => there.has(r.made)).map((r) => r.row))
     return ids.filter((id) => !waiting.has(id))
   }

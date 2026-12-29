@@ -125,7 +125,7 @@ export class Deliveries {
 
   /** 每分鐘執行一次。停機錯過的，啟動後補送最近的一次。 */
   async tick(now = new Date(), pauses = [5_000, 30_000]) {
-    const { rows } = await this.#db.query<Row>(`select ${COLUMNS} ${FROM}`)
+    const { rows } = await this.#db.query<Row>(`select ${COLUMNS} ${FROM} where d.state <> 'archived'`)
     for (const r of rows) {
       const due = lastDue(r, localTime(now, r.zone))
       if (r.sent_on >= due) continue

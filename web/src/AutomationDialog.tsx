@@ -43,7 +43,7 @@ export function AutomationDialog({ table, tables, owner, onClose, onDone }: Prop
                 <p>{a.config ? `變成${conditionText(a.config, table.fields)}時，${doingText(a.config)}` : '內容和你看不到的表格有關。'}</p>
                 {a.error && <p className="error">{a.active ? '上次沒有做成：' : '已經停下來：'}{a.error}</p>}
                 {!!a.unsent && <p className="error">有 {a.unsent} 筆沒有通知到其他系統{owner ? '' : '，請管理者處理'}。</p>}
-                <p className="hint">{a.last ? `上次在 ${when.format(new Date(a.last.at))}，${[a.last.told && `通知 ${a.last.told} 人`, a.last.made && `新增 ${a.last.made} 筆`, a.last.sent && `送出 ${a.last.sent} 筆`].filter(Boolean).join('、') || '沒有要做的'}${a.last.note ? `。${a.last.note}` : ''}` : '還沒有遇到符合的'}{a.by && `　用 ${personName(a.by)} 的權限做`}</p>
+                <p className="hint">{a.last ? `上次在 ${when.format(new Date(a.last.at))}，${[a.last.told && `通知 ${a.last.told} 人`, a.last.made && `新增 ${a.last.made} 筆`, a.last.sent && `送出 ${a.last.sent} 筆`].filter(Boolean).join('、') || (a.config ? '沒有要做的' : '做過一次')}${a.last.note ? `。${a.last.note}` : ''}` : '還沒有遇到符合的'}{a.by && `　用 ${personName(a.by)} 的權限做`}</p>
               </div>
               <div className="automation-tools">
                 <label className="toggle"><input type="checkbox" checked={a.active} disabled={busy || (!a.active && (locked || !!a.error))} onChange={(e) => { const on = e.target.checked; run(() => api.turnAutomation(a.id, on)) }} />啟用</label>
@@ -168,7 +168,7 @@ function Edit({ table, tables, owner, people, was, title, onClose, onDone }: Omi
         {whole && <label>名稱（通知裡會看到）<input value={name} maxLength={100} onChange={(e) => setNamed(e.target.value)} /></label>}
         {checked?.result && <Preview config={config} check={checked.result} />}
         {seenBy.length > 0 && <label className="notice warn"><input type="checkbox" checked={agreed === seenBy.join()} onChange={(e) => setAgreed(e.target.checked ? seenBy.join() : '')} />
-          <span>{seenBy.map(personName).join('、')}原本看不到「{table.name}」的部分內容，自動新增到「{create?.table}」後就會看到。這樣沒關係</span></label>}
+          <span>{seenBy.map(personName).join('、')}原本看不到條件或要填的部分內容，自動新增到「{create?.table}」後就會看到。這樣沒關係</span></label>}
         {(save.error || checked?.error) && <p className="error" role="alert">{save.error || checked?.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

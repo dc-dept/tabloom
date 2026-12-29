@@ -226,6 +226,104 @@ test('用設定的人的權限做，不會讓人看到或做到權限以外的�
   expect((await notices('part')).map((n) => n.name)).toEqual([null, null])
 })
 
+test('連結的名稱、算出來的內容與條件，也算會讓別人多看到', async () => {
+  const limit = (table: string, l: object) => ok('PUT', url('members', user.part!, 'limits', table), { match: 'all', filters: [], ...l })
+  const sees = async (config: object) => {
+    const { seenBy } = await ok<AutomationCheck>('POST', url('tables', '案子', 'automations', 'check'), { ...done, ...config })
+    if (seenBy.length) await no(403, '請管理者設定', 'POST', url('tables', '案子', 'automations'), { name: 'x', config: { ...done, ...config } }, 'keeper')
+    return seenBy
+  }
+  const part = ['part@example.com'], plain = [{ field: '名稱', from: '名稱' }]
+  const newTable = (name: string, fields: object[] = []) => ok('POST', url('tables'), { name, fields: [{ name: '名稱', kind: 'text' }, ...fields] })
+  await newTable('客戶')
+  const c = (await add({ 名稱: '密客戶' }, 'boss', '客戶')).id!
+  await ok('POST', url('tables', '案子', 'fields'), { name: '客戶', kind: 'link', linkTable: '客戶' })
+  await ok('POST', url('tables', '驗收', 'fields'), { name: '客戶', kind: 'link', linkTable: '客戶' })
+  await ok('POST', url('tables', '驗收', 'fields'), { name: '內部', kind: 'text' })
+  const named = { create: { table: '驗收', values: [...plain, { field: '單號', from: '客戶' }] } }
+  const byLink = { filters: [{ field: '客戶', op: 'is', value: c }], create: { table: '驗收', values: plain } }
+  expect([await sees(named), await sees(byLink)]).toEqual([[], []])
+  // 整張看不到、只看得到幾筆，或只藏名稱那一欄，都一樣。
+  for (const l of [{ hidden: true }, { filters: [{ field: '名稱', op: 'is', value: '別的' }] }, { columns: { 名稱: 'hide' } }, { columns: { 名稱: 'mask' } }]) {
+    await limit('客戶', l)
+    expect([await sees(named), await sees(byLink)], JSON.stringify(l)).toEqual([part, part])
+    // 填進連結欄位只存編號，名稱照對方的權限顯示；沒用到的欄位不算。
+    expect(await sees({ create: { table: '驗收', values: [...plain, { field: '客戶', from: '客戶' }] } })).toEqual([])
+    expect(await sees({ create: { table: '驗收', values: plain } })).toEqual([])
+  }
+  await limit('客戶', {})
+  // 條件看不到時，不管先填哪一欄都要說。
+  await limit('案子', { columns: { 狀態: 'hide' } })
+  await limit('驗收', { columns: { 內部: 'hide' } })
+  const two = [...plain, { field: '內部', value: 'x' }]
+  expect([await sees({ create: { table: '驗收', values: two } }), await sees({ create: { table: '驗收', values: [...two].reverse() } })]).toEqual([part, part])
+  // 只填到他看不到的欄位時不算；遮住的還看得到一部分，所以算。
+  await limit('案子', { columns: { 區: 'hide' } })
+  const secret = { create: { table: '驗收', values: [...plain, { field: '內部', from: '區' }] } }
+  expect(await sees(secret)).toEqual([])
+  await limit('驗收', { columns: { 內部: 'mask' } })
+  expect(await sees(secret)).toEqual(part)
+  await limit('驗收', { hidden: true })
+  expect(await sees(secret)).toEqual([])
+  // 算式用到看不到的欄位。
+  await limit('驗收', {})
+  await ok('PUT', url('tables', '案子', 'formulas'), { name: '加倍', formula: { first: '金額', steps: [{ op: '*', number: '2' }] } })
+  await ok('POST', url('tables', '驗收', 'fields'), { name: '數量', kind: 'number' })
+  await limit('案子', { columns: { 金額: 'hide' } })
+  expect(await sees({ create: { table: '驗收', values: [...plain, { field: '數量', from: '加倍' }] } })).toEqual(part)
+})
+
+test('明細表的欄位和寬表同名時，寬表藏起來的不算', async () => {
+  const wide = '2026 費用', months = ['1月', '2月', '3月', '合計']
+  await ok('POST', url('import'), { name: wide, fields: ['部門', '負責人', ...months], kinds: ['text', 'text', ...months.map(() => 'number')], check: false, timeZone: zone, rows: [['業務部', '林', '100', '0', '5', '105'], ['研發部', '陳', '50', '7', '', '57'], ['人資部', '王', '', '3', '', '3']] })
+  const { table: _, unit: __, ...body } = (await ok('GET', url('tables', wide, 'advice')))[0].spread
+  await ok('POST', url('tables', wide, 'spread'), body)
+  await ok('POST', url('tables', body.name, 'fields'), { name: '負責人', kind: 'text' })
+  await ok('POST', url('tables', '案子', 'fields'), { name: '部', kind: 'link', linkTable: wide })
+  await ok('PUT', url('members', user.part!, 'limits', '案子'), { match: 'all', filters: [], columns: { 區: 'hide' } })
+  const config = { match: 'all', filters: [{ field: '名稱', op: 'notEmpty' }], zone, create: { table: body.name, values: [{ field: '部門', from: '部' }, { field: '月份', days: 365 }, { field: '負責人', from: '區' }] } }
+  const seenBy = async () => (await ok<AutomationCheck>('POST', url('tables', '案子', 'automations', 'check'), config)).seenBy
+  expect(await seenBy()).toEqual(['part@example.com'])
+  await ok('PUT', url('members', user.part!, 'limits', wide), { match: 'all', filters: [], columns: { 負責人: 'hide' } })
+  expect(await seenBy()).toEqual(['part@example.com'])
+  // 整張寬表看不到時，明細也看不到。
+  await ok('PUT', url('members', user.part!, 'limits', wide), { match: 'all', filters: [], hidden: true })
+  expect(await seenBy()).toEqual([])
+})
+
+test('看不到新增到哪裡的人，也看不到做了什麼', async () => {
+  await rule({ create: make })
+  const { id } = await add({ 名稱: '甲', 狀態: '完成' })
+  await set(id!, { 狀態: '進行' })
+  await set(id!, { 狀態: '完成' })
+  expect((await rules())[0]!.last).toMatchObject({ made: 0, note: expect.stringContaining('驗收') })
+  await ok('PUT', url('members', user.keeper!, 'limits', '驗收'), { match: 'all', filters: [], hidden: true })
+  const [seen] = await rules('keeper')
+  expect([seen!.config, seen!.last]).toEqual([null, { at: expect.any(String), told: 0 }])
+  expect(JSON.stringify(seen)).not.toContain('驗收')
+})
+
+test('交接後，還沒送的先停下來，等新的管理者儲存', async () => {
+  const { id } = await rule({ send: { fields: ['名稱'] } }, 'boss', '外送', '案子', { url: hookUrl })
+  answer = 503
+  await add({ 名稱: '甲', 狀態: '完成' })
+  await hooks.settled()
+  expect(got).toHaveLength(1)
+  answer = 200
+  const due = async () => { await pool.query(`update tabloom.hook_sends set next_at = now()`); await hooks.tick(); await hooks.settled() }
+  await ok('PUT', url('owner'), { user: user.keeper })
+  try {
+    await due()
+    expect(got).toHaveLength(1)
+    expect((await rules('keeper'))[0]!.error).toContain('已經不是管理者')
+    await no(409, '已經不是管理者', 'POST', url('automations', id, 'retry'), {}, 'keeper')
+    await ok('PUT', url('automations', id), { name: '外送', config: { ...done, send: { fields: ['名稱'] } }, url: hookUrl }, 'keeper')
+    await due()
+    expect(got).toHaveLength(2)
+    expect((await rules('keeper'))[0]!.error).toBeNull()
+  } finally { await ok('PUT', url('owner'), { user: user.boss }, 'keeper') }
+})
+
 test('改權限後會讓別人多看到時先停下來', async () => {
   await rule({ create: make })
   await ok('PUT', url('members', user.part!, 'limits', '案子'), { match: 'all', filters: [{ field: '區', op: 'is', value: '北' }] })
@@ -333,4 +431,77 @@ test('網址不能連到沒有開放的內部位址', async () => {
   expect(await send(new URL(hookUrl.replace('127.0.0.1', 'localhost')), {}, '{}', false)).toBe(0)
   expect(got).toEqual([])
   expect(await send(new URL(hookUrl), {}, '{}', true)).toBe(200)
+})
+
+test('目標表新增要先經過同意時不能繞過；同意後才新增，狀態改變也照常觸發', async () => {
+  const gate = (table: string, config: object) => ok('PUT', url('tables', table, 'gate'), { fields: [], add: false, del: false, only: null, people: [], ...config })
+  const waiting = async (who: Who = 'boss') => (await ok('GET', url('proposals'), undefined, who)).list.filter((p: any) => p.state === 'waiting')
+  const agree = (...items: any[]) => ok('POST', url('proposals', 'decide'), { items: items.map((p) => ({ id: p.id, version: p.version })), ok: true })
+  await gate('驗收', { add: true })
+  // 管理者設定的，但改資料的人自己不能直接新增：先送給負責人，用他的名義。
+  await rule({ create: { table: '驗收', values: [...make.values, { field: '單號', serial: true }] }, notify: { fields: ['負責'], people: [] } })
+  for (const 單號 of ['A-05', 'A-06', 'A-07']) await ok('POST', url('tables', '驗收', 'rows'), { values: { 名稱: '舊的', 單號 } })
+  const a = await add({ 名稱: '甲', 狀態: '進行', 負責: 'part@example.com' }, 'keeper')
+  const { automated } = await set(a.id!, { 狀態: '完成' }, 'keeper')
+  expect(automated).toMatchObject([{ note: expect.stringContaining('先送給負責人') }])
+  expect(automated![0]!.made).toBeUndefined()
+  expect(await rowsIn('驗收')).toHaveLength(3)
+  const [asked] = await waiting()
+  expect(asked).toMatchObject({ table: '驗收', action: 'add', by: 'keeper@example.com', approve: true })
+  // 改回去又改一次，不會送出兩件。
+  await set(a.id!, { 狀態: '進行' }, 'keeper')
+  await set(a.id!, { 狀態: '完成' }, 'keeper')
+  expect(await waiting()).toHaveLength(1)
+  // 等的時候別人先用掉下一號，同意時再接著編。
+  await ok('POST', url('tables', '驗收', 'rows'), { values: { 名稱: '插隊', 單號: 'A-08' } })
+  expect(await agree(asked)).toMatchObject({ done: 1, left: [] })
+  expect((await rowsIn('驗收')).at(-1)).toMatchObject({ 名稱: '甲', 結果: '待驗收', 單號: 'A-09' })
+  await set(a.id!, { 狀態: '進行' }, 'keeper')
+  await set(a.id!, { 狀態: '完成' }, 'keeper')
+  expect(await waiting()).toHaveLength(0)
+  // 可以同意的人自己改的直接新增。
+  await add({ 名稱: '乙', 狀態: '完成' })
+  expect((await rowsIn('驗收')).at(-1)).toMatchObject({ 名稱: '乙' })
+  // 設定的人不能直接新增時，誰改的都要同意。
+  await pool.query('delete from tabloom.automations')
+  await rule({ create: make }, 'keeper')
+  await add({ 名稱: '丙', 狀態: '完成' })
+  expect((await rowsIn('驗收')).at(-1)).toMatchObject({ 名稱: '乙' })
+  expect(await waiting()).toMatchObject([{ by: 'keeper@example.com' }])
+  await agree(...await waiting())
+  expect((await rowsIn('驗收')).at(-1)).toMatchObject({ 名稱: '丙' })
+
+  // 改狀態本身要同意：送出時什麼都不做，同意後才通知與新增。
+  await pool.query('delete from tabloom.automations')
+  await gate('驗收', {})
+  await gate('案子', { fields: ['狀態'] })
+  await rule({ create: make, notify: { fields: ['負責'], people: [] } })
+  await pool.query('delete from tabloom.notices')
+  const before = (await rowsIn('驗收')).length
+  const d = await add({ 名稱: '丁', 負責: 'part@example.com' })
+  expect(await set(d.id!, { 狀態: '完成' }, 'keeper')).toMatchObject({ proposed: 1 })
+  expect([(await rowsIn('驗收')).length, await notices('part')]).toEqual([before, []])
+  const out = await agree(...await waiting())
+  expect(out.automated).toMatchObject([{ told: 1, made: { table: '驗收' } }])
+  expect((await rowsIn('驗收')).length).toBe(before + 1)
+  expect(await notices('part')).toMatchObject([{ label: '丁' }])
+  await gate('案子', {})
+})
+
+test('停用期間不通知其他系統，恢復後才送', async () => {
+  await rule({ send: { fields: ['名稱'] } }, 'boss', '外送', '案子', { url: hookUrl })
+  const state = (s: string) => pool.query('update tabloom.databases set state = $1 where id = $2', [s, db])
+  answer = 503
+  await add({ 名稱: '甲', 狀態: '完成' })
+  await hooks.settled()
+  expect(got).toHaveLength(1)
+  answer = 200
+  await pool.query('update tabloom.hook_sends set next_at = now()')
+  try {
+    await state('readonly')
+    await hooks.tick(); await hooks.settled()
+    expect(got).toHaveLength(1)
+  } finally { await state('active') }
+  await hooks.tick(); await hooks.settled()
+  expect(got).toHaveLength(2)
 })

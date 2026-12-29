@@ -246,7 +246,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const automations = new Automations(pool, history, hooks, async (db, user) => {
     const { pool: target, schema } = await databases.connect(db, user)
     return { pool: target, cat: await Catalog.load(target, schema, metaOf(pool, db, user)), owner: await databases.isOwner(db, user) }
-  }, (db) => fresh.touch(db))
+  }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
   const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
@@ -863,9 +863,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   /** 送出要負責人同意的修改之前先試寫一次，有問題的馬上說。 */
-  const tryHeld = async (req: DbRequest, held: Held[] | null) => {
+  const tryHeld = async (db: string, held: Held[] | null) => {
     if (!held?.length) return
-    const { db } = req.params as DatabaseParams
     const manager = await databases.manager(db)
     const cat = await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user))
     class Enough extends Error {}
@@ -888,7 +887,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         const check = () => guard(req, tx, cat, table, log, via !== null)
         const result = await run(tx, cat, table, log, check)
         await check()
-        await tryHeld(req, cat.held)
+        await tryHeld((req.params as DatabaseParams).db, cat.held)
         logged = await history.save(tx, cat, table, log, by, via)
         if (also) for await (const more of also(tx, cat, table, [...logged])) logged.push(...more)
         return { result, table, cat }
@@ -1732,7 +1731,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (req.body.revive) await schemaOps.reviveOptions(cat, table, req.body.update?.map((u) => u.values) ?? [])
       const log: Entry[] = [], others: Touched = []
       cat.held = []
-      const done = await applyChange(target, trash, history, cat, table, req.body, req.body.restore?.length ? await rescuer(req) : owner(req), log, async (tx, at, entries) => { await guard(req, tx, cat, at, entries); await tryHeld(req, cat.held) }, others)
+      const done = await applyChange(target, trash, history, cat, table, req.body, req.body.restore?.length ? await rescuer(req) : owner(req), log, async (tx, at, entries) => { await guard(req, tx, cat, at, entries); await tryHeld((req.params as DatabaseParams).db, cat.held) }, others)
       return { ...done, ...await followAll(req, cat, [{ table, log, same: req.body.same }, ...others]), ...await automate(req, cat, changed([{ table, log }, ...others])), ...await propose(req, target, cat) }
     })
 
@@ -1905,7 +1904,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         const result = await importRows(tx, cat, table, req.body, log, added)
         linked = result.linked ?? []
         await check()
-        if (req.body.check) await tryHeld(req, cat.held)
+        if (req.body.check) await tryHeld((req.params as DatabaseParams).db, cat.held)
         return done(result)
       }, null, async function* (tx, cat, table, edits) {
         const file = req.body.file ?? ''
@@ -2284,7 +2283,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const row = await rows.insertRow(tx, cat, table, asked.values)
       log.push({ id: row.id!, action: 'insert' })
       return row
-    }, via, undefined, undefined, by)
+    }, via, undefined, undefined, by).then(async (row) => { await automations.made(asked.id, row.id!); return row })
     const log: Entry[] = []
     if (asked.action === 'del') {
       if (!(await rows.getRows(target, cat, table, [asked.row!])).length) throw new UserError('這筆資料已經不存在。', 404)
@@ -2392,7 +2391,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (mine && rows.holdsAdd(mine)) {
         cat.held = [{ table, action: 'add', values: req.body.values, expect: {} }]
         try {
-          await tryHeld(req, cat.held)
+          await tryHeld((req.params as DatabaseParams).db, cat.held)
           await propose(req, manager.pool, cat)
         } catch (e) { req.log.warn(e); throw hideReason(e) }
         return { proposed: 1 }
