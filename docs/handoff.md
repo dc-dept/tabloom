@@ -7,6 +7,8 @@
 使用者看得到的功能見[功能清單](roadmap.md)，這裡只寫接手時需要知道的做法。
 
 - 匯入：Excel 由 `shared/xlsx.ts` 自己解析，沒有相依套件。
+- 圖片（`shared/pictures.ts`、`server/pictures.ts`、`web/src/pictures.tsx`）：格子裡只存代號 `tabloom:image/<內容的 SHA-256>` 或網址，PostgreSQL 裡是一般的 `text`；圖檔放在設定資料庫的 `tabloom.images`，不在使用者的資料庫裡加東西。權限因此跟著格子走：看不到那一格就拿不到代號；復原、修改紀錄、回看與複製都不用另外處理。讀圖一律用 `Photo` 或 `Thumb`（平台上登入靠標頭，`<img src>` 帶不過去）。顯示一格的新畫面，記得代號要畫成圖，寫成文字時用 `withoutRefs`。
+- Excel 裡的圖片（`shared/sheetPictures.ts`）：先把圖片當成格子的文字放進去，再交給 `tidy`，所以橫著排、合併的格子都不用另外處理；匯入前才縮小、換成正式的代號（`readyPictures`），同一份檔案再匯入一次才比得出沒有改。
 - 雜亂的檔案（`shared/tidy.ts`、`shared/values.ts`）：`tidy` 從工作表找出清單（欄位名稱、合併、小計、組名、另一份表格），匯入與貼上共用；`values.ts` 看懂一格的各種寫法（民國日期、金額、打勾），伺服器的 `normalizeCell` 也用它。放不進清單的內容一定要寫進 `notes`，畫面由 `ReadNotes.tsx` 列出來；猜的整理要能用 `keep` 改回來。`ux/messy/` 是虛構的雜亂檔案與標準答案，`node ux/messy/run.ts` 量讀對的比例。遇到讀錯的檔案，先在 `cases.ts` 加一份同樣亂法的虛構檔案再改。 緊接在重複欄位名稱上面的一列一律是那一段的標題，不看長短；只寫了一格、其他筆第一欄都有內容的列不往下補。原本隱藏的列記在新的一欄「原本隱藏」。
 - 表單（`FormView.tsx`）給成員填；管理者可以開放給每個登入的人（檢視設定的 `anyone`，`server/forms.ts`）。沒受邀的人只拿得到名稱、說明與問題（`OpenForm`），由管理者的連線代為新增，紀錄上寫填的人；`anyone` 存的是管理者同意過的題目、類型與選項，後來由別人加的要再同意才給出去。連結、人員，以及有不能重複、外鍵這類規定的欄位（算出來的欄位要連它依據的一起看）會交出或猜得出內容，所以不能問；使用者自己在資料庫寫的觸發程序看不出來，擋不了。改這裡時先看 `test/forms.test.ts`。開放給沒有帳號的人之前，先問使用者。
 - 排版（欄寬、順序、合計）調整後直接存；「全部資料」的排版存在 `tabloom.views` 的 `base`。
@@ -98,6 +100,8 @@
 - 沒寫年份的日期（`shared/years.ts`）：購入、借出這種已經發生的（`isPast`），不會補成以後。
 - 日期時間（`ValueInput.tsx` 的 `parseDateTime`）：直接打字，一律 24 小時制，也看得懂「12/1 下午3點」。
 - 還能幫你（`gains.ts` 的 `gainsOf`）：依欄位列出還沒用過的好處，顯示在表格上方、欄位的選單，以及剛新增欄位時的訊息；`KIND_GIVES` 是新增欄位時的說明。新增檢視或功能時在這裡加一項。關掉後記在那個瀏覽器。
+- 送出 tabloom 的訊息一律走 `server/deliver.ts` 的 `Sender`（Teams 與 email 共用一種 `Message`，都是純文字，附重試），要送別的東西時沿用它，不要另外呼叫 `fetch` 或郵件套件。Teams 的頻道存在 `tabloom.channels`，網址加密、只接受 Microsoft 的網域，存之前先送一則確定收得到。email 用 `nodemailer`，伺服器由 `MAIL_*` 設定，沒有設定時 `Sender.mails` 是 false。
+- 定時送出報告（`server/deliveries.ts`、`digest.ts`、`DeliveryDialog.tsx`）：每份報告（`view_id`）或每週整理（空的）最多一個設定，只有管理者能設定。頻道的內容用管理者的權限產生，所以會送到頻道的報告與裡面用到的檢視，別人不能改內容（`toChannel`）；新增會影響報告數字的檢視設定時，要加進 `app.ts` 的 `reported`。email 只寄給成員，每個人用自己的權限各自產生、各寄一封。`sent_on` 是最近一次輪到的日期，停機錯過的補送一次，並以那一天當作今天。畫面與摘要共用 `shared/report.ts` 的標題與說法，改報告的算法時兩邊都要改。測試用假的郵件伺服器 `ux/smtp.ts`。
 - 送到 Teams（`server/teams.ts`、`TeamsDialog.tsx`）：每分鐘看一次哪些提醒輪到了，用管理者的帳號查詢，送到 Teams「工作流程」給的網址。頻道裡的人不一定有權限，所以只有管理者能設定；設定後，別人也不能改那個檢視的條件。網址加密保存，只接受 Microsoft 的網域。伺服器要能連到外部網路。還沒用真的 Teams 試過。
 - 做完排下一次（`next.ts`、`NextDialog.tsx`）：只看欄位名稱與內容，沒有另外的設定。`repeating` 找出下次、上次與週期的欄位；`gapOf` 先讀週期，再看上次與下次差多久；到期日這類續約的從原本的日期接下去。寫入走 `history.apply`。
 - 和同一筆的另一欄比（`Filter.than`）：`comparable` 決定能比哪些欄位，伺服器（`filterSql`）與畫面（`look.ts` 的 `matches`）結果要一樣，`test/look.test.ts` 會核對。欄位改名、刪除時由 `meta.ts` 的 `uses` 一起處理。每個人看得到哪些資料的條件不能這樣比。「問問看」的 `than` 多一個 `link`，只用來查詢。

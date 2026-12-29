@@ -15,6 +15,15 @@ import { line, xlsx } from './xlsx.ts'
 
 /** 每個任務的最短路徑：做得到，而且步數不超過上限。 */
 const PATHS: Record<string, (p: Person) => Promise<void>> = {
+  async 放車子照片(p) {
+    await p.click(p.page.locator('.sidebar').getByText('車子規格', { exact: true }))
+    await p.click('＋ 新增欄位'); await p.type('照片')
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByRole('columnheader', { name: '照片' }).waitFor()
+    await p.click(p.cell(1, 3)); await p.click(p.cell(1, 3).locator('.arrow'))
+    await p.upload('休旅車.png', TASKS.find((t) => t.id === '放車子照片')!.files!['休旅車.png']!)
+    await p.cell(1, 3).locator('img').waitFor()
+  },
   async 建清單(p) {
     await p.click('＋ 新增表格')
     await p.type('設備借用'); await p.press('Enter')
@@ -1235,6 +1244,24 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('馬上送一則到頻道，之後工作天自動送')
     await p.page.getByText('已經送出第一則').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-teams2.png` })
+  },
+  async 月初送月報(p) {
+    const shot = async (name: string) => { if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
+    await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
+    await p.click('維修月報')
+    await shot('delivery-tip')
+    await p.click('定時送到 Teams 或 email')
+    await p.choose('多久送一次', 'month'); await p.choose('幾點', '9')
+    await p.choose('送到 Teams 頻道', 'new'); await p.press('Control+V')
+    await p.click('這是哪個頻道'); await p.type('總務')
+    await shot('delivery-channel')
+    await p.click('先送一則過去，確定收得到')
+    await p.page.getByText('頻道裡的每個人都看得到').waitFor()
+    await p.page.getByLabel('會送出的內容').getByText(/^上個月（/).first().waitFor()
+    await shot('delivery')
+    await p.click('每月 1 號早上 9 點自動送')
+    await p.page.getByText('每月 1 號早上 9 點會自動送出這份報告的摘要，下次是').waitFor()
+    await shot('delivery-done')
   },
   async 看得出是最新的(p) {
     await p.click('讓大家看得出內容是最新的')

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { emptyConfig, periodRange, PERIODS, type Arrangement, type Field, type Filter, type RowPage, type Table, type Goal, type Tile, type View, type ViewConfig } from '../../shared/types.ts'
-import { noStars, totalLabel } from './format.ts'
+import { noStars } from './format.ts'
 import { numberText } from '../../shared/look.ts'
+import { BEFORE, datesOf as dates, goalText, isMoneyTile, spelled as spelledOn, usualTitle } from '../../shared/report.ts'
 import { Chart, MeasureSelect } from './Chart.tsx'
 import { clean } from './config.ts'
 import { canEditHere, EditCell, EditRows } from './EditRows.tsx'
@@ -9,11 +10,12 @@ import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { useRows, type Edit, type LayoutProps } from './layout.ts'
 import { dayKey, parseDay } from './Calendar.tsx'
-import { isMoney } from './names.ts'
 import { usePhone } from './phone.ts'
 import { usePrinting } from './printing.ts'
 import { ReportPrint, type PaperChoice } from './ReportPrint.tsx'
 import { Dialog, MenuItem, Popover } from './ui.tsx'
+
+const spelled = (period: string) => spelledOn(period, dayKey(new Date()))
 
 /** 整份報告一起看的時間；before 是拿來比的前一段。 */
 interface Span { from: string; to: string; text: string; before: { from: string; to: string; text: string }; months: number }
@@ -233,16 +235,12 @@ function ChartTile({ version, onEdit, editing, numbers, during, span, day, title
   )
 }
 
-const usualTitle = (table: Table, view?: View, total?: Tile['total']) => `${view?.name ?? table.name}${total ? `的${total.field}${totalLabel(total.op, 'number')}` : ''}`
-
 /** 離目標或上限還有多少，直接寫出來。 */
 function GoalLine({ goal, now, money, text }: { /** 錢的上限叫預算。 */ money: boolean; goal: Goal; now: number; text: (v: number) => string }) {
-  const left = Number((goal.value - now).toFixed(2)), over = goal.kind === 'most' && left < 0, most = money ? '預算' : '上限'
   return (
-    <span className="goal" data-over={over || undefined}>
+    <span className="goal" data-over={goal.kind === 'most' && now > goal.value || undefined}>
       {goal.value > 0 && <span className="goal-bar" aria-hidden><i style={{ width: `${Math.min(100, Math.max(0, now / goal.value * 100))}%` }} /></span>}
-      {goal.kind === 'least' ? (left > 0 ? `目標 ${text(goal.value)}，還差 ${text(left)}` : `已經達到目標 ${text(goal.value)}`)
-        : over ? `⚠ 超過${most} ${text(goal.value)}，多了 ${text(-left)}` : left === 0 ? `剛好到${most} ${text(goal.value)}` : `${most} ${text(goal.value)}，還剩 ${text(left)}`}
+      {goalText(goal, now, money, text)}
     </span>
   )
 }
@@ -345,19 +343,9 @@ function ownTime(table: Table, during: Tile['during']) {
   return day && range ? { day, ...range, text: spelled(during.value) } : null
 }
 
-const dates = (table: Table) => table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime')
 /** 都是每月 1 日，不會碰到閏年的 2 月 29 日。 */
 const yearBack = (d: string) => `${Number(d.slice(0, 4)) - 1}${d.slice(4)}`
-/** 拿來比的前一段，叫法照一般人的說法。 */
-const BEFORE: Record<string, string> = { 今天: '昨天', 這個星期: '上個星期', 這個月: '上個月', 上個月: '再前一個月', 這一季: '上一季', 今年: '去年' }
-
 type Amount = string | number | null
-/** 「這個月」是幾月，印在紙上才看得懂。 */
-const spelled = (period: string) => {
-  const { from } = periodRange(period, dayKey(new Date()))!
-  return /月$/.test(period) ? `${period}（${Number(from.slice(5, 7))} 月）` : /年$/.test(period) ? `${period}（${from.slice(0, 4)}）` : period
-}
-
 function NumberTile({ version, onRows, span, usualDay, tile, table, view, total, during, whole, onVisit }: { version: number; /** 改資料時，按下去列出底下的那幾筆。 */ onRows?: (config: ViewConfig, within: Filter[], title: string) => void; span: Span | null; usualDay?: Field; tile: Tile; /** 旁邊有只算一段時間的，這個要寫明是全部。 */ whole?: boolean; table: Table; view?: View; total?: Tile['total']; during?: Tile['during']; onVisit: LayoutProps['onVisit'] }) {
   const field = total && table.fields.find((f) => f.name === total.field)
   const config = { ...(view ? clean(view.config, table) : emptyConfig()), sorts: [] }
@@ -382,7 +370,7 @@ function NumberTile({ version, onRows, span, usualDay, tile, table, view, total,
       <span className="hint">{tile.title ? `${tile.title}${day ? /（.*）$/.exec(period)?.[0] ?? (span ? `（${period}）` : '') : ''}` : <>{day ? `${period}　` : (whole || span) && '全部　'}{usualTitle(table, view, field && total)}</>}</span>
       <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : field && amount(page) === null ? <b className="no-value">還沒有資料</b> : fitted(written(amount(page)))}{page && !error && (tile.unit || !field) && <small> {tile.unit ?? '筆'}</small>}</strong>
       {onRows && <span className="tile-lists-it">列出這幾筆來改 ›</span>}
-      {tile.goal && fair && page && <GoalLine goal={tile.goal} now={Number(amount(page) ?? 0)} money={!!tile.unit?.includes('元') || !!field && isMoney(field) && !/數/.test(field.name)} text={(v) => `${written(v)}${tile.unit ? ` ${tile.unit}` : field ? '' : ' 筆'}`} />}
+      {tile.goal && fair && page && <GoalLine goal={tile.goal} now={Number(amount(page) ?? 0)} money={isMoneyTile(tile, field)} text={(v) => `${written(v)}${tile.unit ? ` ${tile.unit}` : field ? '' : ' 筆'}`} />}
       {before && day && <Before {...{ table, config, totals, day, version }} range={before} before={before.text} now={page && amount(page)} amount={amount} text={written} />}
       {lastYear && day && <Before {...{ table, config, totals, day, version }} quiet range={lastYear} before={lastYear.text} now={page && amount(page)} amount={amount} text={written} />}
     </button>

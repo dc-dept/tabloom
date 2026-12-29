@@ -4,6 +4,7 @@ import { lowOf } from './names.ts'
 import { display, groupText, linkOf, rowTitle, totalLabel, totalText } from './format.ts'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
+import { pictureOf } from './pictures.tsx'
 import { Found } from './ui.tsx'
 
 /** 一張卡片最多先列出幾項；搜尋找到的與電話一定列出來。 */
@@ -43,7 +44,7 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
     return { filled, shown: filled.filter((f, n) => n < SHOWN || found(display(f, row)) || linkOf(f, row.values[f.name])?.startsWith('tel:')) }
   }
   // 內容都很短時排成一行，一個畫面多看幾筆；有一筆放不下就全部照欄位排，往下看時位置才一樣。
-  const brief = page.rows.every((row) => { const { shown } = listed(row); return shown.length <= 4 && shown.every((f) => f.name.length + display(f, row).length <= 14) })
+  const brief = page.rows.every((row) => { const { shown } = listed(row); return shown.length <= 4 && shown.every((f) => !pictureOf(f, row.values[f.name]) && f.name.length + display(f, row).length <= 14) })
   const card = (row: Row, i: number) => {
     const painted = paintRow(row)
     const { filled, shown } = listed(row)
@@ -65,9 +66,9 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
             return (
               <div className="pair" key={f.name}>
                 <dt>{f.name}</dt>
-                <dd data-kind={f.kind} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href
+                <dd data-kind={f.kind} data-picture={!!pictureOf(f, row.values[f.name]) || undefined} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href && !pictureOf(f, row.values[f.name])
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
-                  : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
+                  : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
               </div>
             )
           })}</dl>

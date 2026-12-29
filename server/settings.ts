@@ -57,7 +57,7 @@ export async function ensureSettings(db: Db) {
       name text not null,
       config jsonb not null
     );
-    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links', 'cell'));
+    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links', 'cell', 'image'));
     -- 帶出來與統計的欄位依建立的先後排列。
     alter table tabloom.fields add column if not exists id bigint generated always as identity;
     -- 公司帳號的身分。登入服務保證 subject 不會改變，email 則可能換人使用。
@@ -209,6 +209,32 @@ export async function ensureSettings(db: Db) {
       count int,
       error text
     );
+    -- 管理者加過的 Teams 頻道。知道網址的人就能在頻道發言，所以加密保存。
+    create table if not exists tabloom.channels (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      name text not null,
+      url bytea not null
+    );
+    -- 每週或每月送出的報告；view_id 是 null 表示每週整理。sent_on 是最近一次輪到的日期。
+    create table if not exists tabloom.deliveries (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      view_id bigint references tabloom.views on delete cascade,
+      every text not null check (every in ('week', 'month')),
+      day smallint not null check (day between 1 and 28),
+      hour smallint not null check (hour between 0 and 23),
+      span text,
+      detail boolean not null,
+      channel_id bigint references tabloom.channels,
+      people bigint[] not null,
+      zone text not null,
+      sent_on date not null,
+      at timestamptz,
+      sent int,
+      error text,
+      unique nulls not distinct (database_id, view_id)
+    );
     -- 每張表約定多久確認一次內容。負責的人離開後，由管理者負責。
     create table if not exists tabloom.checks (
       database_id bigint not null references tabloom.databases on delete cascade,
@@ -301,6 +327,16 @@ export async function ensureSettings(db: Db) {
     );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
+    -- 上傳的圖檔。表格裡只存代號（tabloom:image/ 加上 hash），同一張只留一份。
+    create table if not exists tabloom.images (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      hash text not null,
+      data bytea storage external not null,
+      thumb bytea storage external,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      primary key (database_id, hash)
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

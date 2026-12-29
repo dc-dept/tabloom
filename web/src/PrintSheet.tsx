@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { canGroup, type Arrangement, type Field, type Group, type RowPage, type Table } from '../../shared/types.ts'
 import { tint, usePaint } from './marks.ts'
 import { LOT_NAME } from './lots.ts'
+import { pictureOf, Thumb } from './pictures.tsx'
 import { Dialog } from './ui.tsx'
 import { display, groupText, totalLabel, totalText } from './format.ts'
 
@@ -60,8 +61,15 @@ export function PrintSheet({ table, title, note, fields: all, groupBy, page, arr
   useEffect(() => {
     // 列印視窗關閉後才拿掉，否則紙上會是空白。
     addEventListener('afterprint', onDone)
-    print()
-    return () => removeEventListener('afterprint', onDone)
+    // 照片還沒讀完就印，紙上會是空白；讀不到的不要一直等。
+    let waited = 0
+    const timer = setInterval(() => {
+      waited += 100
+      if (waited < 10_000 && [...document.querySelectorAll('.print-sheet .thumb')].some((t) => t.querySelector('[data-waiting]') || t.querySelector('img')?.complete === false)) return
+      clearInterval(timer)
+      print()
+    }, 100)
+    return () => { clearInterval(timer); removeEventListener('afterprint', onDone) }
   }, [])
   const sums = (totals: RowPage['totals']) => fields.map((f) => {
     const total = arrangement.totals?.[f.name]
@@ -75,7 +83,7 @@ export function PrintSheet({ table, title, note, fields: all, groupBy, page, arr
   const paintRow = usePaint(table)
   const row = (i: number) => {
     const painted = paintRow(page.rows[i]!)
-    return <tr key={page.rows[i]!.id ?? i}>{fields.map((f) => <td key={f.name} {...tint(painted.cells[f.name] ?? painted.row)} data-kind={f.kind}>{f.kind === 'checkbox' ? (page.rows[i]!.values[f.name] ? '✓' : '') : display(f, page.rows[i]!)}</td>)}{sign && <td />}</tr>
+    return <tr key={page.rows[i]!.id ?? i}>{fields.map((f) => <td key={f.name} {...tint(painted.cells[f.name] ?? painted.row)} data-kind={f.kind}>{f.kind === 'checkbox' ? (page.rows[i]!.values[f.name] ? '✓' : '') : pictureOf(f, page.rows[i]!.values[f.name]) ? <Thumb value={pictureOf(f, page.rows[i]!.values[f.name])!} title="" now /> : display(f, page.rows[i]!)}</td>)}{sign && <td />}</tr>
   }
   return createPortal(
     <div className="print-sheet" data-each={each || undefined}>
