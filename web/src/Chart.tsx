@@ -143,17 +143,21 @@ function Between({ day, condition: { match, filters }, onChange }: { day?: Field
   if (!day || match === 'any' && rest.length > 0 || mine.length > 0 && !during && !range) return null
   const own = day.kind === 'date', set = (next: Filter[]) => onChange([...rest, ...next])
   const end = (op: 'gte' | 'lte', value: CellValue) => set((['gte', 'lte'] as const).flatMap((o) => { const v = o === op ? value : at(o)?.value; return v ? [{ field: day.name, op: o, value: String(v) }] : [] }))
-  const custom = range || open
   // 主管最常要的是「今年到現在，但不要沒過完的那一段」；選了就填好兩個日期。
-  const today = dayKey(new Date()), upTo = [['今年到上個月', '上個月'], ['今年到上一季', '上一季']].flatMap(([text, last]) => { const { to } = periodRange(last!, today)!, end = dayKey(plusDays(parseDay(to), -1)); return own && end.slice(0, 4) === today.slice(0, 4) ? [{ text: text!, from: `${today.slice(0, 4)}-01-01`, to: end }] : [] })
+  const today = dayKey(new Date()), year = today.slice(0, 4)
+  const upTo = !own ? [] : ['上一季', '上個月'].flatMap((last) => {
+    const to = dayKey(plusDays(parseDay(periodRange(last, today)!.to), -1)), month = Number(to.slice(5, 7))
+    return to.startsWith(year) ? [{ text: `${year} 年 1 月到 ${month} 月底`, from: `${year}-01-01`, to }] : []
+  }).filter((u, i, all) => all.findIndex((o) => o.to === u.to) === i)
+  // 剛好是上面列的，就寫那一個，不必再列出兩個日期。
+  const usual = open ? undefined : upTo.find((u) => at('gte')?.value === u.from && at('lte')?.value === u.to), custom = !usual && (range || open)
   return <>
     <label title={`依「${day.name}」；從和到可以只填一邊`}>畫哪段時間
-      <select value={during || (custom ? 'own' : '')} onChange={(e) => { const v = e.target.value, ready = upTo.find((u) => u.text === v); setOpen(v === 'own'); set(ready ? [{ field: day.name, op: 'gte', value: ready.from }, { field: day.name, op: 'lte', value: ready.to }] : v && v !== 'own' ? [{ field: day.name, op: 'during', value: v }] : []) }}>
+      <select value={during || usual?.text || (custom ? 'own' : '')} onChange={(e) => { const v = e.target.value, ready = upTo.find((u) => u.text === v); setOpen(v === 'own'); if (v === 'own') { if (during) set([]); return } set(ready ? [{ field: day.name, op: 'gte', value: ready.from }, { field: day.name, op: 'lte', value: ready.to }] : v ? [{ field: day.name, op: 'during', value: v }] : []) }}>
         <option value="">全部</option>
-        {upTo.map((u) => <option key={u.text}>{u.text}</option>)}
-        {own && <option value="own">自己選日期</option>}
+        {own && <optgroup label="固定的日期">{upTo.map((u) => <option key={u.text}>{u.text}</option>)}<option value="own">自己選日期</option></optgroup>}
         {!own && range && <option value="own">篩選裡設定的</option>}
-        {[...new Set(['今年', '去年', '這一季', '上一季', '這個月', '上個月', ...(during ? [during] : [])])].map((p) => <option key={p}>{p}</option>)}
+        <optgroup label="跟著今天走">{[...new Set(['今年', '去年', '這一季', '上一季', '這個月', '上個月', ...(during ? [during] : [])])].map((p) => <option key={p}>{p}</option>)}</optgroup>
       </select>
     </label>
     {custom && own && <span className="between" role="group" aria-label="自己選日期">
@@ -358,7 +362,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   return (
     <>
       <div className="chart-page">
-        <div className="chart-tools" data-folded={phone && !tuning && !editing || undefined}>
+        <div className="chart-tools" data-tuning={phone && tuning || undefined} data-folded={phone && !tuning && !editing || undefined}>
           <span className="shapes" role="group" aria-label="圖的種類">
             {SHAPES.map(([k, label]) => <button key={k} aria-pressed={chart.shape === k} onClick={() => set({ shape: k, ...(k === 'table' && !split && !versus && { split: crossable[0]?.name }) })}>{label}</button>)}
           </span>

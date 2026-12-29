@@ -4317,6 +4317,7 @@ test('鑰匙借用：打字選好按 Tab 不會不見；還沒還的不能再借
     await page.locator('.sidebar').getByText('鑰匙借用', { exact: true }).click()
     await page.getByRole('button', { name: '還沒還的不能再借出去' }).click()
     await page.getByLabel(/還沒填「歸還日」的，也算還在使用中/).waitFor()
+    expect(await page.locator('.between').count()).toBe(0)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-open.png` })
     await page.getByRole('button', { name: '開始擋下' }).click()
     await page.getByText('同一個「鑰匙」，還沒填「歸還日」之前不能再登記，以後這樣登記會被擋下').waitFor()
@@ -4433,8 +4434,9 @@ test('手機上改圖：每季一格、分部門、直接選到哪一天，存�
     await until.fill('2026/09/30'); await until.blur()
     await page.getByRole('heading', { name: /每季的「實際支出」加總，依「部門」/ }).getByText('（2026 第 1 季 到 2026 第 3 季）').waitFor()
     // 不必自己選兩次日期。
-    await page.getByLabel('畫哪段時間').selectOption('全部'); await page.getByLabel('畫哪段時間').selectOption('今年到上一季')
+    await page.getByLabel('畫哪段時間').selectOption('全部'); await page.getByLabel('畫哪段時間').selectOption('2026 年 1 月到 9 月底')
     await page.getByRole('heading', { name: /每季/ }).getByText('（2026 第 1 季 到 2026 第 3 季）').waitFor()
+    expect(await page.locator('.between').count()).toBe(0)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-open.png` })
     await page.getByRole('button', { name: '收起設定' }).click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-quarter.png` })
