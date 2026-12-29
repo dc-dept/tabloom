@@ -2,6 +2,7 @@ import { withoutRefs } from '../../shared/pictures.ts'
 import { parseCsv, unescapeFormula } from '../../shared/csv.ts'
 import { type Field, type FieldKind, type Row } from '../../shared/types.ts'
 import { display, toLocalInput } from './format.ts'
+import { isUpload } from './pictures.tsx'
 import { writeXlsx } from '../../shared/writeXlsx.ts'
 
 /** 檔名不能有的字先拿掉，再讓瀏覽器下載。 */

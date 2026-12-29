@@ -665,8 +665,8 @@ export class Meta {
 
   /** 每張表自己的設定（base）也存在一起，但不是檢視，不能當成檢視修改或刪除。 */
   async view(id: string) {
-    const { rows } = await this.#db.query<{ table_name: string; config: ViewConfig; mine: boolean }>(
-      'select table_name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and kind <> \'base\' and (owner is null or owner = $3)', [id, this.#database, this.#user])
+    const { rows } = await this.#db.query<{ table_name: string; name: string; config: ViewConfig; mine: boolean }>(
+      'select table_name, name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and kind <> \'base\' and (owner is null or owner = $3)', [id, this.#database, this.#user])
     return rows[0]
   }
 

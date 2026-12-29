@@ -2612,7 +2612,7 @@ test('提醒送到 Teams：只有管理者能設定，工作天送一次，頻�
     expect((await call('DELETE', at, undefined, amy)).status).toBe(403)
     const config = { match: 'all', remind: true, hidden: [], filters: [], sorts: [] }
     expect((await call('PATCH', url('views', view.id), { config }, amy)).status).toBe(403)
-    expect((await call('PATCH', url('views', view.id), { name: '保養' }, amy)).status).toBe(200)
+    expect((await call('PATCH', url('views', view.id), { name: '保養' }, amy)).status).toBe(403)
     expect((await call('DELETE', at)).status).toBe(200)
     expect((await call('PATCH', url('views', view.id), { config }, amy)).status).toBe(200)
   } finally { await other.app.close() }
