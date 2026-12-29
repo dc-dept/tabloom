@@ -55,6 +55,7 @@ import { canPart, PartDialog } from './PartDialog.tsx'
 import { looksJoined } from './parts.ts'
 import { canReplace, ReplaceDialog } from './ReplaceDialog.tsx'
 import { RulesDialog } from './RulesDialog.tsx'
+import { SamplesBar } from './Templates.tsx'
 import { RecordPanel } from './RecordPanel.tsx'
 import { ReminderDialog } from './ReminderDialog.tsx'
 import { periodOf, spreadsOf } from '../../shared/spread.ts'
@@ -255,6 +256,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     void saveTiles(patch).then((ok) => { if (ok && patch.tiles) say('已經改好，大家看到的都是這樣', () => saveTiles({ tiles: before })) })
   }
   const refresh = () => setVersion((v) => v + 1)
+  /** 範例還在時，先不建議怎麼整理編造的內容。 */
+  const [sampling, setSampling] = useState(!!table.sampled && table.can.delete)
   // 在別張表剛按下儲存就換過來時，先查到的筆數可能還沒算進那一筆。
   useEffect(() => {
     if (!saving.size) return
@@ -1252,8 +1255,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         <p className="banner" role="status">輪到你確認「{table.name}」了。看過一遍，內容都對就按一下；有錯的直接改。
           <button className="primary" onClick={() => { api.confirmCheck(table.name).then(reload).then(() => say('謝謝，大家會看到你今天確認過了', false), fail) }}>內容都對</button></p>
       )}
+      {table.sampled && table.can.delete && <SamplesBar table={table} tables={tables} db={db} version={version} onChanged={async (text, undo) => { await reload(); refresh(); say(text, async () => { await undo(); refresh() }, { text: '貼上我的清單', run: async () => onPasteData() }) }} reload={reload} onError={fail} onFound={setSampling} />}
       {source && !view && <p className="tip">這裡是「{source.name}」的每一格，在那裡一列一列填比較快，這裡會自動更新。<a href={tableHref(db, source.name)}>打開「{source.name}」</a></p>}
-      {question && !gainsHidden && !view && !fixing && !dirty && !tool && (
+      {question && !sampling && !gainsHidden && !view && !fixing && !dirty && !tool && (
         <AdviceBar advice={question} seats={'connect' in question ? seatsOf(tables.find((t) => t.name === question.connect.to)) : undefined} sums={moneyIn(table)?.name} onDecline={() => { setAdvice(advice.map((a) => (a === question ? { ...a, declined: true } : a))); api.decline(table.name, [adviceKey(question)]).catch(fail) }}
           onLook={() => setModal('connect' in question ? { type: 'field', field: table.fields.find((f) => f.name === question.connect.field)!, connect: question.connect } : 'spread' in question ? { type: 'spread', start: question.spread } : { type: 'split', start: question.split })} />
       )}
@@ -1268,7 +1272,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         <p className="tip">{typeof view.teams === 'number' ? `每個工作天${clockText(view.teams)}也會送到 Teams。` : '不想自己打開來看？'}
           {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{typeof view.teams === 'number' ? '修改或停止' : '自動送到 Teams'}</button>}</p>
       )}
-      {!question && !(counts && counts.key === `${queryKey} ${version}`) && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
+      {!question && !sampling && !(counts && counts.key === `${queryKey} ${version}`) && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
         <section className="gains" aria-label="這張表還能幫你">
           <strong>{phone ? '還可以' : '這張表還能幫你'}</strong>
           {gains.slice(0, 3).map((g) => <button key={g.text} data-use="gain" title={g.why} onClick={() => gain(g.action)}>{g.text}</button>)}

@@ -52,6 +52,8 @@ import { adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, typ
 import { Pins, read as readPins } from './pins.ts'
 import { Reports } from './reports.ts'
 import { Prefs } from './prefs.ts'
+import { buildTemplate, findSamples, findTemplate } from './templates.ts'
+import { mainTable } from '../shared/templates.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Teams, type Post } from './teams.ts'
@@ -580,7 +582,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   /** 建立表格，並記下由誰負責調整；hiddenFrom 是看不到這張表的同事，只有管理者能指定。 */
-  const create = async <T>(req: DbRequest & { body: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<{ result: T; name: string }>) => {
+  const create = async <T>(req: DbRequest & { body: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<{ result: T; /** 建立了哪一張，或哪幾張。 */ name: string | string[] }>) => {
     const { db } = req.params as DatabaseParams
     const hidden: Managed[] = []
     for (const user of new Set((req.body as { hiddenFrom?: string[] }).hiddenFrom)) hidden.push(await databases.managedMember(db, req.me!.id, user))
@@ -588,14 +590,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (access === 'view' || access === 'edit') throw new UserError('你不能建立新表，請管理者建立或開放。', 403)
     return alter(req, check, async (tx, cat) => {
       const { result, name } = await run(tx, cat)
-      if (access === 'create') await cat.meta.addManager(name, await tableOid(tx, cat, name), req.me!.id)
+      const made = [name].flat()
+      if (access === 'create') for (const one of made) await cat.meta.addManager(one, await tableOid(tx, cat, one), req.me!.id)
       // 和建立表格在同一個交易裡，所以對方從頭到尾都看不到。
       if (hidden.length) {
         const now = await Catalog.load(tx, cat.schema, cat.meta)
         const limit: RowLimit = { match: 'all', filters: [], hidden: true }
-        for (const member of hidden) {
-          await now.meta.saveLimit(name, member.user, limit)
-          await applyLimit(tx, now, now.table(name), limit, member)
+        for (const member of hidden) for (const one of made) {
+          await now.meta.saveLimit(one, member.user, limit)
+          await applyLimit(tx, now, now.table(one), limit, member)
         }
       }
       return result
@@ -731,6 +734,25 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
   app.post<Params & { Body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[] } }>('/api/databases/:db/tables',
     { schema: { body: object({ name, fields: list(newField), hiddenFrom: list(name) }, ['name']) } }, newTable)
+
+  // ---- 範本 ----
+
+  app.post<Params & { Body: { template: string; clock: Clock; hiddenFrom?: string[] } }>('/api/databases/:db/templates',
+    { schema: { body: object({ template: name, clock, hiddenFrom: list(name) }, ['template', 'clock']) } }, async (req) => {
+      checkClock(req.body.clock)
+      const template = findTemplate(req.body.template)
+      return create(req, () => {}, async (tx, cat) => {
+        await useTimeZone(tx, req.body.clock.timeZone)
+        const names = await buildTemplate(tx, cat, template, req.body.clock, req.me!.email, history, owner(req))
+        return { result: { table: names.get(mainTable(template).name)!, tables: [...names.values()] }, name: [...names.values()] }
+      })
+    })
+
+  /** 還剩哪些範例；edited 是改過的要留著還是一起刪。 */
+  app.get<{ Params: TableParams; Querystring: { edited: 'keep' | 'remove' } }>('/api/databases/:db/tables/:table/samples', { schema: { querystring: object({ edited: { type: 'string', enum: ['keep', 'remove'] } }, ['edited']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return { samples: await findSamples(pool, target, cat, req.params.table, req.query.edited === 'keep') }
+  })
 
   app.patch<{ Params: TableParams; Body: { name: string } }>('/api/databases/:db/tables/:table', { schema: { body: object({ name }, ['name']) } },
     (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => ({ name: await schemaOps.renameTable(tx, cat, cat.table(req.params.table), req.body.name) })))

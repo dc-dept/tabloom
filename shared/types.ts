@@ -248,7 +248,10 @@ export interface ViewConfig extends Arrangement {
   /** 只存在「全部資料」：各欄位的顯示方式與上色的條件，每個檢視都相同。 */
   looks?: Record<string, Look>
   marks?: Mark[]
+  /** 只存在「全部資料」：從範本建立時放進來的範例是哪幾筆；group 相同的是同一次建立的。 */
+  sample?: Sample
 }
+export interface Sample { template: string; group: string; ids: string[] }
 
 export type ChartShape = 'bar' | 'column' | 'line' | 'pie' | 'table'
 /** 日期依多長的時間合在一起。 */
@@ -422,6 +425,8 @@ export interface Table {
   check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
   /** 正在請每個人確認自己的資料。 */
   ask?: Ask
+  /** 從範本建立的，可能還有範例。 */
+  sampled?: true
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */

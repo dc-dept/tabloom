@@ -1219,7 +1219,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     const shot = async (name: string) => { if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
     await p.page.getByRole('heading', { name: /把手上的清單貼進來/ }).waitFor()
     await shot('welcome')
-    await p.click('先用範例試一次'); await p.click(p.page.getByRole('button', { name: /^建立/ }).last())
+    await p.click('先試貼一份範例清單'); await p.click(p.page.getByRole('button', { name: /^建立/ }).last())
     await p.page.getByText('這張表還能幫你').waitFor()
     await shot('gains')
     await p.click('「下次保養日」快到時提醒我'); await p.click('開始提醒')

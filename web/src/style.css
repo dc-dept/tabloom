@@ -1417,3 +1417,27 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .form-sheet .my-row { margin-bottom: 14px; }
 /* 位子不夠兩個都放；同事說要改的比較急，上週的整理打開就看得到。 */
 .find-button:has(.count) .week-new { display: none; }
+
+/* 範本：左邊只列名稱，右邊看選到的那一個。 */
+.dialog:has(.templates) { width: min(860px, calc(100vw - 32px)); }
+.templates { display: grid; gap: 20px; align-content: start; }
+.template-list { display: grid; gap: 12px; align-content: start; }
+.template-list section { display: grid; gap: 2px; }
+.template-list section button { border: 0; background: none; text-align: left; padding: 8px 10px; }
+.template-list section button:hover { background: var(--panel); }
+.template-list section button[aria-pressed=true] { background: var(--accent-soft); font-weight: 600; }
+.template-detail { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.template-detail > h3 { margin: 0; font-size: 17px; color: var(--text); }
+.template-detail > .link { justify-self: start; }
+.template-detail > ul { display: grid; gap: 4px; }
+.template-detail > ul li::before { content: '✓'; margin-right: 8px; color: var(--accent); }
+.template-peek { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.template-peek table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.template-peek caption { padding: 6px 10px; text-align: left; color: var(--muted); background: var(--panel); }
+.template-peek :is(th, td) { padding: 6px 10px; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.template-peek th { font-weight: 600; color: var(--muted); }
+.template-peek .num { text-align: right; }
+@media (min-width: 700px) { .templates { grid-template-columns: 210px minmax(0, 1fr); min-height: 470px; } .template-list { padding-right: 16px; border-right: 1px solid var(--line); } }
+@media (max-width: 699px) { .templates[data-open=true] .template-list { display: none; } .template-list section button { padding: 11px 10px; } }
+.banner.samples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.banner.samples > span { flex: 1 1 320px; }

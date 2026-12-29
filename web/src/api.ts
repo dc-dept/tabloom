@@ -4,6 +4,7 @@ import type {
   Numbering, PastQuery, PastTable, Report, Table,
 } from '../../shared/types.ts'
 
+import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { Unreachable } from './unsaved.ts'
 import type { UsageReport } from '../../shared/usage.ts'
@@ -162,6 +163,9 @@ export const databaseApi = (db: string) => {
   return {
     tables: () => request<DatabaseContents>('GET', at('tables')).then((c) => ({ ...c, tables: c.tables.map(withMasked) })),
     createTable: (name: string, fields: NewField[], hiddenFrom: string[]) => request<{ name: string }>('POST', at('tables'), { name, fields, hiddenFrom }),
+    useTemplate: (template: string, hiddenFrom: string[]) => changed(request<{ table: string; tables: string[] }>('POST', at('templates'), { template, clock: clock(), hiddenFrom })),
+    /** 還剩哪些範例；keep 是改過的也留著。 */
+    samples: (table: string, keep: boolean, signal?: AbortSignal) => request<{ samples: Samples | null }>('GET', `${at('tables', table, 'samples')}?edited=${keep ? 'keep' : 'remove'}`, undefined, signal).then((r) => r.samples),
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),
 
