@@ -955,3 +955,13 @@ export interface Suggestion {
 
 /** 別人在 since 之後改了什麼，每張表一項；at 是查的時間，看完後從這裡接著算。 */
 export interface News { since: string; at: string; tables: { table: string; edits: TableEdit[] }[] }
+
+/** 正式站的 VM 需要管理員處理的事；沒有問題的就沒有那一項。 */
+export interface HostProblems {
+  /** 昨晚沒有備份成功；last 是最近一次成功的時間。 */
+  backup?: { last: string | null }
+  /** 磁碟剩下幾 GB。 */
+  free?: number
+  /** 網站的憑證到什麼時候。 */
+  cert?: string
+}

@@ -44,11 +44,23 @@ unpack() {
     gosu postgres pg_verifybackup --quiet /restore; rm /restore/backup_manifest'
 }
 
+# 留給 tabloom 讀，備份失敗、憑證快到期時管理員在畫面上就看得到。
+note() {
+  local last cert=null
+  last=$(find "$backups" -name 'tabloom-*.tar' -printf '%Ts\n' 2>/dev/null | sort -n | tail -1) || true
+  [ "$TLS" = internal ] || cert=$(date -d "$(openssl x509 -in certs/cert.pem -noout -enddate | cut -d= -f2)" +%s) || cert=null
+  mkdir -p state; chmod 755 state
+  echo "{\"failed\":$1,\"last\":${last:-null},\"cert\":$cert}" > state/host.new
+  chmod 644 state/host.new; mv state/host.new state/host.json
+}
+
 work=
 undo=
+backing_up=
 finish() {
   local code=$?
   trap - EXIT
+  [ -z "$backing_up" ] || note true || true
   [ "$code" = 0 ] || [ -z "$undo" ] || "$undo" || true
   [ -z "$work" ] || rm -rf "$work"
   exit "$code"
@@ -58,8 +70,13 @@ trap 'exit 130' INT TERM
 
 # 備份整個資料庫伺服器的檔案，而不是匯出 SQL：修改紀錄與救回資料要靠 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。
 backup() {
+  backing_up=yes
   [ -n "$(running db)" ] || fail '資料庫沒有在執行，無法備份。'
   mkdir -p "$backups"
+  # 備份、解開檢查與打包時要兩倍多的空間。和資料庫在同一個磁碟，塞滿了大家就不能改資料，所以不夠就不做。
+  local need free
+  need=$(($(du -sm db | cut -f1) * 5 / 2 + 1024)); free=$(df -m --output=avail "$dir" | tail -1)
+  [ "$free" -ge "$need" ] || fail "磁碟剩下 $((free / 1024)) GB，備份需要 $((need / 1024 + 1)) GB，所以沒有備份。請加大磁碟，或刪除 $dir/before-restore-… 與 $backups 裡不需要的檔案。"
   work=$(mktemp -d -p "$dir" tmp.XXXXXX)
   in_db pg_basebackup -D - -Ft -X fetch -c fast | gzip > "$work/db.tar.gz"
   cp .env "$work/env"
@@ -71,7 +88,7 @@ backup() {
   rm -rf "$work"; work=
   find "$backups" -name 'tabloom-*.tar' -mtime +30 -delete
   echo "已備份並檢查：$backups/$file"
-  [ -n "$BACKUP_COPY" ] || return 0
+  [ -n "$BACKUP_COPY" ] || { backing_up=; note false; return 0; }
   [ "$(stat -c %d "$BACKUP_COPY" 2>/dev/null)" != "$(stat -c %d "$dir")" ] && [ -d "$BACKUP_COPY" ] \
     || fail "「$BACKUP_COPY」沒有掛載其他機器或磁碟，備份只存在這台 VM。"
   cp "$backups/$file" "$BACKUP_COPY/$file.part"
@@ -79,6 +96,7 @@ backup() {
   mv "$BACKUP_COPY/$file.part" "$BACKUP_COPY/$file"
   find "$BACKUP_COPY" -maxdepth 1 -name 'tabloom-*.tar' -mtime +30 -delete
   echo "已複製到：$BACKUP_COPY/$file"
+  backing_up=; note false
 }
 
 undo_restore() {
@@ -187,6 +205,7 @@ cert() {
   mv "$work/cert.pem" "$work/key.pem" certs/
   set_env TLS '/certs/cert.pem /certs/key.pem'
   docker compose up -d --no-deps --force-recreate --wait caddy
+  note "$(grep -q '"failed":true' state/host.json 2>/dev/null && echo true || echo false)"
   echo "已換上新的憑證，有效到 $(date -d "$(openssl x509 -in certs/cert.pem -noout -enddate | cut -d= -f2)" +%F)。"
 }
 
