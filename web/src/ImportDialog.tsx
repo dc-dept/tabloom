@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, kindsForNew } from '../../shared/csv.ts'
 import { fillIn, matchFields } from '../../shared/match.ts'
@@ -65,14 +65,22 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const alike = table || twin || !file || file.header.length < 2 ? undefined
     : tables.find((t) => t.can.insert && file.header.every((h) => writableIn(t).some((f) => f.name === h.trim())))
 
+  const samples = useSamples(table)
+  /** 自己改過去處以後，不再重新對應。 */
+  const [moved, setMoved] = useState(false)
+  const placed = (header: string[], rows: string[][], to: Table) =>
+    matchFields(header, header.map((_, i) => rows.map((r) => r[i]!)), { table: { ...to, fields: writableIn(to) }, seen: () => 0, samples: (field) => columnOf(samples, field) }).map((f) => f ?? SKIP)
+  // 表裡現在的內容要讀一下才有，讀到後再對一次會更準。
+  useEffect(() => {
+    if (table && file && samples && !moved && !checked) setTargets(placed(file.header, file.rows, table))
+  }, [samples])
   const reread = (data: SheetData, next: TidyOptions, to = table) => {
+    setMoved(false)
     const { header, rows } = readSheet(data, next, source?.name ?? '')
     setOptions(next)
     setChecked(null)
     setMatch('')
-    setTargets(to
-      ? matchFields(header, header.map((_, i) => rows.map((r) => r[i]!)), { table: { ...to, fields: writableIn(to) }, seen: () => 0 }).map((f) => f ?? SKIP)
-      : kindsForNew(header, rows))
+    setTargets(to ? placed(header, rows, to) : kindsForNew(header, rows))
   }
   const show = ({ name: fileName, sheets }: Source, index: number, data: SheetData) => {
     if (data.rows.length < 2) throw new Error(`「${sheets[index]!.name}」裡沒有資料。`)
@@ -95,7 +103,6 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
   const doubts = useDoubts(file?.header ?? [], targets as EditableKind[], table ? NONE : file?.rows ?? NONE)
   const [addNames, setAddNames] = useState(true)
   // 放進日期欄位的「3/5」要補上年份，編號少掉的 0 也補回來。
-  const samples = useSamples(table)
   const dated = useMemo(() => file && table && fillIn(file.rows, file.header.map((h, i) => ({ name: h, kind: table.fields.find((f) => f.name === targets[i])?.kind, old: columnOf(samples, targets[i]!) }))), [file, table, targets, samples])
   const send = (check: boolean, by = match, names = addNames) => {
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
@@ -163,7 +170,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
               </select>
             </label>
             <Preview header={file.header} rows={file.rows} />
-            <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...dated?.notes ?? [], ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind)))]}
+            <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...dated?.notes ?? [], ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind, !!table)))]}
               keep={options.keep} disabled={busy} onKeep={(keep) => reread(sheet!.data, { ...options, keep })} />
             {!table && <fieldset className="plain" disabled={busy || !!checked}>{doubts.note}</fieldset>}
             <div className="mapping">
@@ -176,7 +183,7 @@ export function ImportDialog({ into, db, manager, tables = [], onClose, onDone }
                       <td className="hint">{file.rows.slice(0, 20).map((r) => r[i]!).filter(Boolean).slice(0, 2).join('、')}</td>
                       <td>
                         <select aria-label={`「${h}」${table ? '匯入到' : '的類型'}`} value={targets[i]}
-                          onChange={(e) => { setTargets(targets.with(i, e.target.value)); setChecked(null); setMatch('') }}>
+                          onChange={(e) => { setMoved(true); setTargets(targets.with(i, e.target.value)); setChecked(null); setMatch('') }}>
                           <option value={SKIP}>不匯入</option>
                           {table
                             ? writable.map((f) => <option key={f.name}>{f.name}</option>)

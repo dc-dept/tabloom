@@ -751,7 +751,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-reviewed.png` })
     await p.page.getByRole('button', { name: '復原', exact: true }).first().waitFor()
     await p.click(p.page.locator('.reminders').getByText('等你確認：「我的助理」想在「工作」新增 21 筆'))
-    await p.click('不要寫入')
+    await p.click('全部不要')
     await p.page.getByText('沒有寫入，「工作」維持原樣').waitFor()
     await p.page.getByText('等你確認').first().waitFor({ state: 'detached' })
     await p.page.getByLabel('資料庫選項').click()
