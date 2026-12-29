@@ -121,6 +121,8 @@ create database roster owner tabloom_admin;
 
 帳號名稱一定要是 `tabloom_admin`，也一定要有 `CREATEROLE`，否則 tabloom 不能替同事建立帳號。資料庫要是空的，VM 要連得到它。
 
+有些服務在資料庫前面多一層連線池（PgBouncer，連接埠常是 6432），請管理者給**直接連到資料庫**的位址，搬移時一定要用它。平常也用它最好；只能經過連線池時 tabloom 也能用，但連線池要設定 `auth_query`，才認得 tabloom 替同事建立的帳號，而且有人在下載大表時，那張表格暫時不能調整欄位。
+
 1. 選沒有人使用的時間，在 VM 執行 `sudo tabloom move`，依序回答主機、連接埠、資料庫名稱、密碼與加密方式。會先備份，任何一步失敗都會繼續使用原本的資料庫。
 2. 用管理者登入 tabloom，在資料庫的選單按「更換我的資料庫帳號」，輸入 `tabloom_admin` 與新的密碼。完成前打不開資料。
 
