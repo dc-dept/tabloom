@@ -195,7 +195,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 /* 手機看板與日曆的下面是內容，改資料的面板也在下半部，所以放在標題那一行，不蓋住「所有表格」。 */
 @media (max-width: 699px) { body:has(.kanban, .calendar, .timeline, .edit-rows, .tile-picker) .toast { inset: 54px 8px auto; } }
 /* 名稱放到最上面那一排時，不要蓋住分頁。 */
-@media (max-width: 699px) { body:has(.kanban, .calendar, .timeline, .edit-rows, .tile-picker):has(.table-head[data-short]) .toast { top: 103px; } }
+@media (max-width: 699px) { body:has(.kanban, .calendar, .timeline):has(.table-head[data-short]):not(:has(.edit-rows, .tile-picker)) .toast { top: 103px; } }
 /* 勾選資料時，下面那一排按鈕不能被蓋住。 */
 @media (min-width: 700px) { .status:has(.selected-rows) ~ .toast { bottom: 52px; } }
 .status .news { margin-right: auto; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft, color-mix(in srgb, currentColor 12%, transparent)); font-weight: 600; }
@@ -1564,3 +1564,5 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
   .form-actions > .primary:only-child { width: 100%; padding-block: 11px; }
   .numbers button.plain { min-height: 30px; }
 }
+/* 拖著一件事時，換月的按鈕不能被剛才的訊息蓋住。 */
+@media (max-width: 760px) { body:has(div.turns) .toast { display: none; } }

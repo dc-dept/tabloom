@@ -2556,6 +2556,7 @@ test('只看每組的數字時，下載的也是每組的數字；圖表的數�
     await page.getByRole('button', { name: '各地點' }).click()
     // 打開選單時，旁邊的按鈕和下面的表格都不能動。
     const tools = page.locator('[data-use=tools]'), undo = page.locator('[data-guide=undo]'), at = async () => [await undo.boundingBox(), await page.locator('.grid').boundingBox()]
+    await undo.waitFor(); await page.locator('.grid').waitFor()
     const still = await at()
     await tools.click()
     expect(await at()).toEqual(still)
