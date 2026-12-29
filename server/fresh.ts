@@ -67,11 +67,17 @@ export class Fresh {
       const { rows } = await target.query<{ name: string }>(
         `select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relkind in ('r', 'p') and row_security_active(c.oid)`, [cat.schema])
       const limited = new Set(rows.map((r) => r.name))
-      return new Map(cat.tables.map((t): [string, Sight] => [t.name, {
-        reads: [...new Set([t.name, ...t.fields.flatMap((f) => [f.linkTable, f.rollup?.table, f.cell?.table].filter((x) => x !== undefined && x !== null))])],
-        fields: new Set(t.fields.map((f) => f.name)), limited: !!t.limit || limited.has(t.name),
-        key: t.primaryKey === null ? null : { name: t.primaryKey, type: cat.field(t, t.primaryKey).pgType },
-      }]))
+      // 統計與帶出來的內容可能隔好幾層，最底下那張改了，上面也要跟著變。
+      const near = new Map(cat.tables.map((t) => [t.name, [t.name, ...t.fields.flatMap((f) => [f.linkTable, f.rollup?.table, f.cell?.table].filter((x) => x !== undefined && x !== null))]]))
+      const far = new Set(cat.tables.filter((t) => t.fields.some((f) => f.rollup || f.lookup)).map((t) => t.name))
+      return new Map(cat.tables.map((t): [string, Sight] => {
+        const reads = new Set(near.get(t.name))
+        for (const x of reads) if (far.has(x)) for (const y of near.get(x) ?? []) reads.add(y)
+        return [t.name, {
+          reads: [...reads], fields: new Set(t.fields.map((f) => f.name)), limited: !!t.limit || limited.has(t.name),
+          key: t.primaryKey === null ? null : { name: t.primaryKey, type: cat.field(t, t.primaryKey).pgType },
+        }]
+      }))
     })
     this.#related.set(key, { at: now, tables })
     tables.catch(() => { if (this.#related.get(key)?.tables === tables) this.#related.delete(key) })

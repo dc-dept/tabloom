@@ -1,7 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
-  Here, Numbering, Other, PastQuery, PastTable, Report, Table,
+  OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Here, Numbering, Other, PastQuery, PastTable, Report, Table, Channel, DeliveryInfo, DeliveryPlan,
 } from '../../shared/types.ts'
 
 import { sessionHeader, startSession } from './hosted.ts'
@@ -110,6 +109,7 @@ export const account = {
 
   databases: () => request<Database[]>('GET', '/databases'),
   openForm: (db: string, view: string) => request<OpenForm>('GET', path('databases', db, 'forms', view)),
+  handOver: (db: string, user: string) => request<{ kept: boolean; leftover: string[] }>('PUT', path('databases', db, 'owner'), { user }),
   sendForm: (db: string, view: string, values: Record<string, CellValue>) => request('POST', path('databases', db, 'forms', view), { values }),
   setAnyone: (db: string, view: string, anyone: boolean) => request<{ problem?: string; drop?: string[] }>('PUT', path('databases', db, 'views', view, 'anyone'), { anyone }),
   addDatabase: (d: NewDatabase) => request<Database>('POST', '/databases', d),
@@ -277,6 +277,12 @@ export const databaseApi = (db: string) => {
     stopAsk: (table: string) => request<object>('DELETE', at('tables', table, 'ask')),
     answerAsk: (table: string, answer: { row: string; ok: boolean; note: string; changes?: Proposal[] }) => changed(request<object>('POST', at('tables', table, 'ask', 'answers'), answer)),
     settleAsk: (table: string, row: string) => request<object>('POST', at('tables', table, 'ask', 'settle'), { row }),
+    delivery: (what: string) => request<DeliveryInfo>('GET', at('deliveries', what)),
+    previewDelivery: (what: string, plan: Pick<DeliveryPlan, 'span' | 'detail' | 'channel'>) => request<{ preview: TeamsPreview | null }>('POST', at('deliveries', what, 'preview'), { ...plan, timeZone: clock().timeZone }),
+    saveDelivery: (what: string, plan: DeliveryPlan) => request<object>('PUT', at('deliveries', what), { ...plan, timeZone: clock().timeZone }),
+    removeDelivery: (what: string) => request<object>('DELETE', at('deliveries', what)),
+    addChannel: (name: string, url: string) => request<Channel>('POST', at('channels'), { name, url }),
+    removeChannel: (id: string) => request<object>('DELETE', at('channels', id)),
     teams: (view: string) => request<{ notice: TeamsNotice | null; preview: TeamsPreview }>('GET', at('views', view, 'teams')),
     saveTeams: (view: string, notice: { url?: string; hour: number }) => request<object>('PUT', at('views', view, 'teams'), { ...notice, timeZone: clock().timeZone }),
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),

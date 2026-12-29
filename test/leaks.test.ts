@@ -102,6 +102,9 @@ async function build() {
   await ok('PUT', url('tables', '訂單', 'formulas'), { name: '毛利', formula: { first: '金額', steps: [{ op: '-', field: '成本' }] } })
   await ok('PUT', url('tables', '客戶', 'rollups'), { name: '筆數', rollup: { table: '訂單', link: '客戶' } })
   await ok('PUT', url('tables', '客戶', 'rollups'), { name: '合計', rollup: { table: '訂單', link: '客戶', total: { op: 'max', field: '金額' } } })
+  // 隔兩層：統計「帶出來的薪資」、把統計的結果帶到另一張表。
+  await ok('PUT', url('tables', '客戶', 'rollups'), { name: '薪總', rollup: { table: '訂單', link: '客戶', total: { op: 'sum', field: '薪等的金額' } } })
+  await ok('PUT', url('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話', '合計', '薪總'] })
   const order = { 日期: '2026-12-28', 時間: '2026-12-28T01:00:00Z', 完成: false }
   at.A = await add('訂單', { ...order, 名稱: 'A', 部門: '業務', 客戶: at.甲, 參與: `${at.甲}\n${at.密客}`, 薪等: at.薪資, 薪級: at.薪資, 金額: '100', 成本: '40', 負責人: 'ledit@example.com' })
   at.B = await add('訂單', { ...order, 名稱: 'B', 部門: '業務', 客戶: at.密客, 金額: '200', 成本: '50' })
@@ -231,6 +234,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/members': () => [[[]]],
   'POST /api/databases/:db/members': () => [[[], { email: 'stranger@example.com', access: 'edit' }], [[], { email: 'lview@example.com', access: 'create' }]],
   'PATCH /api/databases/:db/members/:user': () => each(people(), (p) => [[[p], { access: 'create' }]]),
+  'PUT /api/databases/:db/owner': () => each(people(), (p) => [[[], { user: p }]]),
   'DELETE /api/databases/:db/members/:user': () => each(people(), (p) => [[[p]]]),
   'GET /api/databases/:db/accounts': () => [[[]]],
   'POST /api/databases/:db/accounts': () => [[[], { name: 'x', access: 'edit' }]],
@@ -363,6 +367,12 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/views/:id/teams': () => each([at.view!, at.board!], (v) => [[[v]]]),
   'PUT /api/databases/:db/views/:id/teams': () => each([at.view!, at.board!], (v) => [[[v], { url: 'https://a.logic.azure.com/x', hour: 8, ...zone }]]),
   'DELETE /api/databases/:db/views/:id/teams': () => each([at.view!, at.board!], (v) => [[[v]]]),
+  'GET /api/databases/:db/deliveries/:what': () => each([at.report!, 'weekly'], (v) => [[[v]]]),
+  'POST /api/databases/:db/deliveries/:what/preview': () => each([at.report!, 'weekly'], (v) => [[[v], { span: null, detail: true, channel: null, ...zone }], [[v], { span: '上個月', detail: true, channel: '1', ...zone }]]),
+  'PUT /api/databases/:db/deliveries/:what': () => each([at.report!, 'weekly'], (v) => [[[v], { every: 'week', day: 1, hour: 8, span: null, detail: true, channel: '1', people: [], ...zone }]]),
+  'DELETE /api/databases/:db/deliveries/:what': () => each([at.report!, 'weekly'], (v) => [[[v]]]),
+  'POST /api/databases/:db/channels': () => [[[], { name: 'x', url: 'https://a.logic.azure.com/x' }]],
+  'DELETE /api/databases/:db/channels/:id': () => [[['1']]],
   // 會讓後面的試不下去，放在最後。
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
 }

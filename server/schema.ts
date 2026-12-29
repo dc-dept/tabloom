@@ -5,6 +5,7 @@ import { inJson, readTexts } from './convertible.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
+import { checkNoLoop } from './chain.ts'
 import { sameContent } from './follow.ts'
 import { checkUnlimited, limitPairing, limitsOn, renameLimitValues } from './limits.ts'
 import { sharePairing } from './roles.ts'
@@ -113,7 +114,7 @@ export const rollupsOf = (cat: Catalog, table: Table, field?: Field) => cat.tabl
 const isTimeZone = (timeZone: string) => { try { new Intl.DateTimeFormat('sv', { timeZone }); return true } catch { return false } }
 
 /** was 是要修改的欄位；沒有就新增。 */
-export async function saveRollup(cat: Catalog, table: Table, was: Field | null, rawName: string, rollup: Rollup) {
+export async function saveRollup(db: Db, cat: Catalog, table: Table, was: Field | null, rawName: string, rollup: Rollup) {
   checkCanAlter(table)
   const name = checkName(rawName, '欄位')
   const source = cat.table(rollup.table)
@@ -126,12 +127,17 @@ export async function saveRollup(cat: Catalog, table: Table, was: Field | null, 
   }
   if (rollup.only && !canSingleOut(cat.field(source, rollup.only.field))) throw new UserError(`「${rollup.only.field}」不能用來只算其中一種。`)
   if (was && !was.rollup) throw new UserError(`「${was.name}」不是統計的欄位。`)
+  checkNoLoop(cat, table, was, { rollup })
   if (name !== was?.name) {
     checkFree(table, name)
-    if (was) await cat.meta.renameField(table.name, was.name, name)
+    if (was) await renameField(db, cat, table, was, name)
   }
   const kindOf = (r: Rollup) => (r.total ? cat.field(cat.table(r.table), r.total.field).kind : 'number')
-  if (was && kindOf(was.rollup!) !== kindOf(rollup)) await cat.meta.dropFilters(table.name, name)
+  if (was && kindOf(was.rollup!) !== kindOf(rollup)) {
+    // 原本是金額、改成日期時，別的地方拿它來加總就算不出來了。
+    checkNotShown(cat, table, was)
+    await cat.meta.dropFilters(table.name, name)
+  }
   await cat.meta.saveComputed(table.name, name, { kind: 'rollup', options: rollup })
   return name
 }
@@ -146,7 +152,20 @@ function checkUnusedElsewhere(cat: Catalog, table: Table, field: Field) {
   for (const l of lookupsOf(cat, table, field)) checkUnused(l.table, l.field.name)
 }
 
+/** 別張表還在帶出或統計這一欄。 */
+export function checkNotShown(cat: Catalog, table: Table, field: Field) {
+  const by = [...lookupsOf(cat, table, field).map((l) => ({ table: l.table.name, name: l.field.name })), ...rollupsOf(cat, table, field)][0]
+  if (by) throw new UserError(`「${by.table}」的「${by.name}」用到「${field.name}」，請先移除那個欄位。`, 409)
+}
+
+/** 拿掉帶出來或統計的欄位；再從它帶出或統計的也一起拿掉，不然之後有同名的欄位時會突然跑回來。 */
 async function forgetBorrowed(cat: Catalog, table: string, name: string) {
+  const at = cat.tables.find((t) => t.name === table), field = at?.fields.find((f) => f.name === name)
+  if (at && field) {
+    at.fields = at.fields.filter((f) => f !== field)
+    for (const l of lookupsOf(cat, at, field)) await forgetBorrowed(cat, l.table.name, l.field.name)
+    for (const r of rollupsOf(cat, at, field)) await forgetBorrowed(cat, r.table, r.name)
+  }
   await cat.meta.saveField(table, name, 'text')
   await cat.meta.rewriteViews(table, name, null)
 }
@@ -157,12 +176,13 @@ export async function setLookups(cat: Catalog, table: Table, link: Field, fields
   if (link.kind !== 'link') throw new UserError(`「${link.name}」不是連結欄位。`)
   const target = cat.table(link.linkTable!)
   const shown = table.fields.filter((f) => f.lookup?.link === link.name)
-  for (const f of shown) if (!fields.includes(f.lookup!.field)) checkUnused(table, f.name)
+  for (const f of shown) if (!fields.includes(f.lookup!.field)) { checkUnused(table, f.name); checkNotShown(cat, table, f) }
   for (const f of shown) if (!fields.includes(f.lookup!.field)) await forgetBorrowed(cat, table.name, f.name)
   const taken = new Set(table.fields.filter((f) => !shown.includes(f) || fields.includes(f.lookup!.field)).map((f) => f.name))
   for (const field of new Set(fields)) {
     if (shown.some((f) => f.lookup!.field === field)) continue
     if (!canLookUp(cat.field(target, field))) throw new UserError(`「${field}」不能帶出來。`)
+    checkNoLoop(cat, table, null, { lookup: { link: link.name, field } })
     // 名稱已經有人用時，加上是從哪個連結來的。
     let name = [field, `${link.name}的${field}`].find((n) => !taken.has(n) && Buffer.byteLength(n) <= 63)
     for (let i = 2; !name; i++) if (!taken.has(`${link.name.slice(0, 15)} ${i}`)) name = `${link.name.slice(0, 15)} ${i}`
@@ -321,6 +341,7 @@ export async function dropField(db: Db, cat: Catalog, table: Table, field: Field
   if (isBorrowed(field)) {
     checkCanAlter(table)
     checkUnused(table, field.name)
+    checkNotShown(cat, table, field)
     return forgetBorrowed(cat, table.name, field.name)
   }
   checkUnused(table, field.name)

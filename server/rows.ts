@@ -53,21 +53,21 @@ export const linksTo = (cat: Catalog, source: Table, link: Field, alias: string,
   : `${alias}.${quote(link.name)} = ${id}`)
 
 /** 只算某一種、某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
-function rollupWhere(cat: Catalog, source: Table, { during, only }: Rollup): string[] {
-  const one = only ? [`${valueExpr(cat, source, cat.field(source, only.field), 'k')}::text = ${pg.escapeLiteral(only.value)}`] : []
+function rollupWhere(cat: Catalog, source: Table, { during, only }: Rollup, as = 'k'): string[] {
+  const one = only ? [`${valueExpr(cat, source, cat.field(source, only.field), as)}::text = ${pg.escapeLiteral(only.value)}`] : []
   if (!during) return one
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: during.timeZone, dateStyle: 'short' }).format(new Date())
   const range = periodRange(during.value, today)!
   const at = (day: string) => `'${day}'::date${source.fields.find((f) => f.name === during.field)!.kind === 'date' ? '' : `::timestamp at time zone ${pg.escapeLiteral(during.timeZone)}`}`
-  return [...one, `k.${quote(during.field)} >= ${at(range.from)} and k.${quote(during.field)} < ${at(range.to)}`]
+  return [...one, `${as}.${quote(during.field)} >= ${at(range.from)} and ${as}.${quote(during.field)} < ${at(range.to)}`]
 }
 
 const blankTotal = (table: Table, from: string) => table.fields.some((f) => f.cell?.table === from)
 
-/** 統計的那個數字；連過來的資料在 SQL 裡叫 k。 */
-function rollupTotal(cat: Catalog, table: Table, { total, table: from }: Rollup) {
+/** 統計的那個數字；as 是連過來的資料在 SQL 裡的名稱。 */
+function rollupTotal(cat: Catalog, table: Table, { total, table: from }: Rollup, as = 'k') {
   if (!total) return 'count(*)::numeric'
-  const source = cat.table(from), inner = valueExpr(cat, source, cat.field(source, total.field), 'k')
+  const source = cat.table(from), inner = valueExpr(cat, source, cat.field(source, total.field), as)
   // 一筆都沒有時，合計是 0，不是不知道；照寬表填的那幾格都空白時，合計也空白。
   if (total.op === 'sum') return blankTotal(table, from) ? `sum(${inner})` : `trim_scale(coalesce(sum(${inner}), 0)::numeric)`
   return total.op === 'avg' ? `trim_scale(round(avg(${inner})::numeric, 2))` : `${total.op}(${inner})`
@@ -84,8 +84,8 @@ function daysBetween(cat: Catalog, table: Table, { from, to }: NonNullable<Field
 export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
   if (f.days) return daysBetween(cat, table, f.days, row)
   if (f.rollup) {
-    const source = cat.table(f.rollup.table)
-    return `(select ${rollupTotal(cat, table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${rollupWhere(cat, source, f.rollup).map((w) => ` and ${w}`).join('')})`
+    const source = cat.table(f.rollup.table), as = row === 'k' ? 'm' : 'k'
+    return `(select ${rollupTotal(cat, table, f.rollup, as)} from ${cat.ref(source)} ${as} where ${linksTo(cat, source, cat.field(source, f.rollup.link), as, `${row}.${quote(table.primaryKey!)}`)}${rollupWhere(cat, source, f.rollup, as).map((w) => ` and ${w}`).join('')})`
   }
   if (f.cell) {
     const { table: detail, link, by, at, value } = f.cell
@@ -96,9 +96,9 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
   if (!f.lookup) return `${row}.${quote(f.name)}`
   const target = cat.table(cat.field(table, f.lookup.link).linkTable!)
   const field = cat.field(target, f.lookup.field)
-  // 統計時外層已經叫 k。
+  // 一層一層往外接時，每一層只會用到緊鄰的外面那一層，所以兩個名稱輪流用就不會弄混。
   const as = row === 'k' ? 'm' : 'k'
-  const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, as) : `${as}.${quote(field.name)}`
+  const value = field.kind === 'link' || field.via ? textExpr(cat, target, field, as) : valueExpr(cat, target, field, as)
   return `(select ${value} from ${cat.ref(target)} ${as} where ${as}.${quote(target.primaryKey!)} = ${row}.${quote(f.lookup.link)})`
 }
 

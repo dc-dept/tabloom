@@ -455,3 +455,33 @@ test('模型把表格與連結寫反、漏寫連結、換了單位又說沒看�
   expect(names(await say({ table: '買家', filters: [{ field: '附註', op: 'contains', value: '下午' }] }))).toEqual(['甲店'])
   for (const name of ['單據', '貨品', '買家']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`)
 })
+
+test('生日不管哪一年；要還的只看應該還的那天；費用表的金額就是花了多少', async () => {
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '同仁', fields: [{ name: '姓名', kind: 'text' }, { name: '生日', kind: 'date' }, { name: '到職日', kind: 'date' }] })
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '器材', fields: [{ name: '器材', kind: 'text' }, { name: '下次校驗日', kind: 'date' }] })
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '花費', fields: [{ name: '項目', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '研發'] }, { name: '金額', kind: 'number' }, { name: '日期', kind: 'date' }] })
+  const add = async (table: string, values: object) => (await call(rules, 'POST', `/databases/${db}/tables/${table}/rows`, { values })).id
+  for (const [姓名, 生日] of [['甲', '1985-12-30'], ['乙', '1990-12-05'], ['丙', '1992-01-08']]) await add('同仁', { 姓名, 生日, 到職日: '2026-12-01' })
+  const camera = await add('器材', { 器材: '相機', 下次校驗日: '2027-01-05' })
+  for (const [項目, 部門, 金額] of [['出差', '業務', '5000'], ['高鐵', '業務', '2000'], ['聚餐', '研發', '6000']]) await add('花費', { 項目, 部門, 金額, 日期: '2026-12-02' })
+  const say = (q: string, table?: string) => ask(q, { ...(table && { table }), clock: { today: '2026-12-29', timeZone: 'Asia/Taipei' } })
+  const names = (a: Answer) => [a.unsure, a.rows.map((r) => r.values['姓名'] ?? r.values['單號'] ?? r.values['器材'])]
+  // 照幾號排，不是照哪一年生的。
+  for (const q of ['這個月生日的人有誰？', '12 月生日的人', '這個月的壽星有誰']) expect(names(await say(q, '同仁')), q).toEqual([[], ['乙', '甲']])
+  expect(names(await say('下個月生日的人', '同仁'))).toEqual([[], ['丙']])
+  // 不能照某一天找，要說出來。
+  expect(names(await say('今天生日的人', '同仁'))).toEqual([['今天'], ['乙', '甲']])
+  expect((await say('這個月到職的人', '同仁')).total).toBe(3)
+  // 沒有記什麼時候要還，不能拿校驗日代替。
+  const back = await say('下星期要還的器材', '器材')
+  expect([back.filters, back.rows, back.unsure]).toEqual([[], [], ['下星期要還']])
+  expect(names(await say('下星期要校驗的器材', '器材'))).toEqual([[], ['相機']])
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '借出紀錄', fields: [{ name: '單號', kind: 'text' }, { name: '器材', kind: 'link', linkTable: '器材' }, { name: '預計歸還日', kind: 'date' }, { name: '歸還日', kind: 'date' }] })
+  for (const [單號, 預計歸還日, 歸還日] of [['B1', '2027-01-06'], ['B2', '2026-12-30'], ['B3', '2027-01-06', '2026-12-20']]) await add('借出紀錄', { 單號, 器材: camera, 預計歸還日, ...(歸還日 && { 歸還日 }) })
+  expect(names(await say('下星期要還的', '借出紀錄'))).toEqual([[], ['B1']])
+  for (const q of ['花費裡哪個部門花最多', '哪個部門花最多錢']) expect((await say(q, '花費')).groups?.map((g) => [g.label, g.value]), q).toEqual([['業務', '7000']])
+  // 模型把生日寫成今年的日期時也一樣。
+  reply = { content: JSON.stringify({ table: '同仁', filters: [{ field: '生日', op: 'gte', value: '2026-12-01' }, { field: '生日', op: 'lte', value: '2026-12-31' }] }) }
+  expect(names(await ask('這個月生日的人有誰', { clock: { today: '2026-12-29', timeZone: 'Asia/Taipei' } }, smart))).toEqual([[], ['乙', '甲']])
+  for (const name of ['借出紀錄', '花費', '器材', '同仁']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`)
+})

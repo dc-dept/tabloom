@@ -127,6 +127,12 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
     await page.locator('main').getByText(view, { exact: true }).first().click()
     await page.waitForLoadState('networkidle')
     await look(view)
+    if (view === '月報') {
+      await page.getByRole('button', { name: '定時送到 Teams 或 email' }).click()
+      await page.getByLabel('會送出的內容').waitFor()
+      await look('定時送出')
+      await close()
+    }
     if (!phone && !['看板', '登記表單'].includes(view)) await each(`${view}（列印）`, await onPaper(page), page)
   }
   // 更新前的比對、所有表格的搜尋與要處理的。

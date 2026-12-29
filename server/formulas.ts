@@ -2,11 +2,12 @@ import type pg from 'pg'
 import { formulaDepends, formulaFields, formulaKind, isBorrowed, isDaily, isShared, ruleFields, type Field, type Formula, type FormulaSample, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
+import { checkNoLoop } from './chain.ts'
 import { UserError } from './errors.ts'
 import { checkUnlimited } from './limits.ts'
 import { formulaSql } from './formulaSql.ts'
 import { getRow, liveFormula, valueExpr } from './rows.ts'
-import { checkCanAlter, checkFree, checkName, renameField, rollupsOf, setNote } from './schema.ts'
+import { checkCanAlter, checkFree, checkName, checkNotShown, renameField, setNote } from './schema.ts'
 
 // 自動計算是 PostgreSQL 的產生欄位（generated column），其他程式讀到的也是算好的結果。
 // 用到帶出來或統計的欄位時例外：只記下算式，讀取時才算，所以另一張表的單價改了，金額就跟著變。
@@ -70,6 +71,7 @@ export async function saveFormula(tx: pg.PoolClient, cat: Catalog, table: Table,
       if (formulaDepends(table.fields, formula).has(field.name)) throw new UserError(`這樣算會用到「${field.name}」自己，請換一個欄位。`)
       // 用到它的其他算式也要跟著重新建立。
       const users = table.fields.filter((f) => f !== field && f.formula && formulaDepends(table.fields, f.formula).has(field.name))
+      checkNoLoop(cat, table, field, { formula })
       field.formula = formula
       const was = field.kind
       field.kind = kind
@@ -82,9 +84,6 @@ export async function saveFormula(tx: pg.PoolClient, cat: Catalog, table: Table,
       checkCanAlter(table)
       const drops = again.filter((f) => !f.live).map((f) => `drop column ${quote(f.name)}`)
       for (const f of again) {
-        // 統計的結果不能再被統計，才不會繞圈。
-        const [by] = uses(table, f.formula!, (x) => x.rollup) ? rollupsOf(cat, table, f) : []
-        if (by) throw new UserError(`「${by.table}」的「${by.name}」統計了「${f.name}」，所以「${f.name}」不能用到統計來的欄位。`, 409)
         f.live = isLive(table, f.formula!) ? 'near' : undefined
       }
       const stored = again.filter((f) => !f.live)
@@ -92,7 +91,7 @@ export async function saveFormula(tx: pg.PoolClient, cat: Catalog, table: Table,
       const parts = [...drops, ...stored.map((f) => add(f.name, f.kind as typeof kind, f.formula!))]
       if (parts.length) await tx.query(`alter table ${ref} ${parts.join(', ')}`)
       for (const f of stored) if (f.note) await setNote(tx, cat, table.name, f, f.note)
-      if (was !== kind) await cat.meta.dropFilters(table.name, field.name)
+      if (was !== kind) { checkNotShown(cat, table, field); await cat.meta.dropFilters(table.name, field.name) }
       // 重新建立的欄位會排到最後，所以記下原本的順序。
       if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
     }
