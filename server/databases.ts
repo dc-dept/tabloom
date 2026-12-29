@@ -24,7 +24,7 @@ const SYNC = 7_140_231
 /** 停止分享時收起來的限制記在群組名下，再分享給同一個群組時沿用。 */
 const TEAM = 'team:'
 /** 剛離開的人（或停止的分享）當時的限制。 */
-interface Aside { database: string; who: string; limits: { table: string; limit: RowLimit }[] }
+interface Aside { database: string; who: string; /** 哪一次離開記下的。 */ mark: string; limits: { table: string; limit: RowLimit }[] }
 /** 每個人照哪一個群組的分享；$3 是正要停止的那一個。 */
 const BEST = `best as (select distinct on (s.database_id, p.user_id) s.database_id, p.user_id, s.id as share_id
     from tabloom.shares s join tabloom.group_people p on p.group_id = s.group_id join tabloom.databases d on d.id = s.database_id
@@ -774,7 +774,9 @@ export class Databases {
       await forget(tx, database, who)
       if (!limits.length) continue
       await putAway(tx, database, who, limits, null)
-      aside.push({ database, who, limits })
+      const mark = randomBytes(8).toString('hex')
+      await tx.query(`update tabloom.past_limits set config = config || jsonb_build_object('mark', $4::text) where database_id = $1 and who = $2 and table_oid = $3`, [database, who, UNKNOWN, mark])
+      aside.push({ database, who, mark, limits })
     }
     return aside
   }
@@ -784,10 +786,10 @@ export class Databases {
     await Promise.all([...new Set(aside.map((a) => a.database))].map(async (database) => {
       const now = await this.owner(database).then((owner) => this.#catalog(database, owner)).then(({ pool, cat }) => shapes(pool, cat)).catch(() => null)
       if (!now) return
-      for (const { who, limits } of aside.filter((a) => a.database === database)) {
+      for (const { who, mark, limits } of aside.filter((a) => a.database === database)) {
         await transaction(this.#db, async (tx) => {
-          // 這段時間已經加回來的話就沒有了，不要再補上。
-          if ((await tx.query('delete from tabloom.past_limits where database_id = $1 and who = $2 and table_oid = $3', [database, who, UNKNOWN])).rowCount) await putAway(tx, database, who, limits, now)
+          // 這段時間已經加回來的話就沒有了，不要再補上；又離開一次的話，由那一次來換。
+          if ((await tx.query(`delete from tabloom.past_limits where database_id = $1 and who = $2 and table_oid = $3 and config ->> 'mark' = $4`, [database, who, UNKNOWN, mark])).rowCount) await putAway(tx, database, who, limits, now)
         })
       }
     }))
