@@ -1885,9 +1885,9 @@ test('用新的檔案更新：找出同一筆，只改不一樣的格子，可�
 
   // 分不出是哪一筆時不猜。
   const bad = (body: object) => send('POST', url('tables', '名冊', 'import'), { fields, rows: newer, timeZone: TZ, check: true, match: '編號', ...body })
-  expect((await bad({ rows: [newer[1]!, ['a02 ', '', '', '', '', '']] })).body.error).toContain('檔案裡有好幾筆')
+  expect((await bad({ rows: [newer[1]!, ['a02 ', '', '', '', '', '']] })).body.error).toMatch(/檔案裡有 1 個「編號」各出現好幾次.*\n「A02」：第 1、2 筆$/s)
   await add('名冊', { 編號: 'A02' })
-  expect((await bad({})).body.error).toContain('表格裡有好幾筆')
+  expect((await bad({})).body.error).toMatch(/表格裡有 1 個「編號」各有好幾筆.*\n「A02」：表格裡有 2 筆$/s)
   expect((await bad({ match: '在職' })).status).toBe(400)
   expect((await bad({ match: '不存在' })).status).toBe(400)
 
@@ -1958,8 +1958,11 @@ test('不能重複：先列出現有的重複，改好才能開啟，之後每�
   const pasted = { fields: ['編號'], ids: [], rows: [['A003'], ['A001']], timeZone: 'Asia/Taipei' }
   expect((await send('POST', url('tables', '設備', 'paste'), pasted)).body.error).toBe(taken)
   const file = (rows: string[][]) => send('POST', url('tables', '設備', 'import'), { fields: ['編號'], rows, check: false, timeZone: 'Asia/Taipei' })
-  expect((await file([['A001']])).body.error).toBe(taken)
-  expect((await file([['X1'], ['x1']])).body.error).toBe('「編號」不能重複，這次的內容裡有相同的資料：x1。')
+  // 檔案裡全部的重複一次說完。
+  expect((await file([['A001'], ['X1'], ['x1 '], ['Y'], ['A002'], ['Z'], [''], ['z'], [''], ['Z']])).body.error).toBe(
+    '「編號」不能重複，請修改檔案。\n檔案裡有 2 個出現好幾次：\n「X1」：第 2、3 筆\n「Z」：第 6、8、10 筆')
+  expect((await file([['A001'], ['Y'], ['A002']])).body.error).toBe(
+    '「編號」不能重複，請修改檔案，或改成更新原有的資料。\n有 2 個已經在表格裡：\n「A001」：第 1 筆，表格裡是「筆電」\n「A002」：第 3 筆，表格裡是「投影機」')
   expect((await query('設備')).total).toBe(5)
   await add('設備', { 編號: '' })
 
@@ -2714,6 +2717,52 @@ test('匯入與貼上時，名單裡沒有的名稱可以一起加進去', async
     .toMatchObject({ blanked: 1, newNames: [{ canAdd: false }] })
 })
 
+test('匯入留下是誰、從哪個檔案，也能整批改回；別人後來改的與連到的留著', async () => {
+  await table('廠商', { name: '地區', kind: 'text' })
+  await add('廠商', { 名稱: '山海', 地區: '1' })
+  await add('廠商', { 名稱: '日日', 地區: '2' })
+  const file = '廠商 12 月.xlsx', load = (rows: string[][], more: object = {}) => ok('POST', url('tables', '廠商', 'import'), { fields: ['名稱', '地區'], rows, match: '名稱', file, check: false, timeZone: 'Asia/Taipei', ...more })
+  const recent = (name = '廠商') => ok('GET', url('tables', name, 'history'))
+  const start = await query('廠商')
+  // 只是檢查時不留紀錄。
+  await load([['新的', '9']], { check: true })
+  expect((await recent()).imports).toEqual([])
+  await load([['山海', '100'], ['日日', '200'], ['甲', '3'], ['乙', '4'], ['丙', '5'], ['丁', '6']])
+
+  const seen = await recent()
+  // 整批列一次，不再逐筆列出。
+  expect(seen).toMatchObject({ edits: [], added: [{}, {}], imports: [{ by: 'owner@example.com', file, added: 4, updated: 2, names: [{ name: '甲' }, { name: '乙' }, { name: '丙' }, { name: '丁' }], edits: [{ field: '地區', before: '2', after: '200', latest: true }, { before: '1', after: '100' }] }] })
+  const all = (await query('廠商')).rows, id = (name: string) => all.find((r) => r.values['名稱'] === name)!.id!
+  expect(await ok('GET', url('tables', '廠商', 'rows', id('甲'), 'history'))).toMatchObject([{ action: 'insert', file, by: 'owner@example.com' }])
+  expect(await ok('GET', url('tables', '廠商', 'rows', id('山海'), 'history'))).toMatchObject([{ action: 'update', file, changes: [{ after: '100' }] }, { action: 'insert' }])
+
+  // 山海與甲後來有人改過；乙改了又改回來，不算；丙有訂單連到。
+  await table('訂單', { name: '廠商', kind: 'link', linkTable: '廠商' })
+  await add('訂單', { 名稱: 'S1', 廠商: id('丙') })
+  await change('廠商', { update: [{ id: id('山海'), values: { 地區: '101' } }, { id: id('甲'), values: { 地區: '33' } }, { id: id('乙'), values: { 地區: '44' } }] })
+  await change('廠商', { update: [{ id: id('乙'), values: { 地區: '4' } }] })
+  const batch = seen.imports[0].id
+  const done = await ok('POST', url('tables', '廠商', 'history', 'revert'), { id: batch })
+  expect(done).toMatchObject({ removed: 2, reverted: 1, changed: 2, linked: 1 })
+  expect((await query('廠商')).rows.map((r) => [r.values['名稱'], r.values['地區']])).toEqual([['山海', '101'], ['日日', '2'], ['甲', '33'], ['丙', '5']])
+  // 復原之後，整批又回來。
+  await change('廠商', done.undo)
+  expect((await query('廠商')).total).toBe(start.total + 4)
+  expect((await send('POST', url('tables', '廠商', 'history', 'revert'), { id: '1' })).status).toBe(404)
+  expect((await send('POST', url('tables', '訂單', 'history', 'revert'), { id: batch })).status).toBe(404)
+
+  // 順便加進別張表的名稱，那張表也看得到是從哪裡來的；建立新表時也一樣。
+  await ok('POST', url('tables', '訂單', 'import'), { fields: ['名稱', '廠商'], rows: [['S2', '戊']], addNames: true, file: '訂單.csv', check: false, timeZone: 'Asia/Taipei' })
+  expect((await recent()).imports[0]).toMatchObject({ file: '訂單.csv', added: 1, names: [{ name: '戊' }] })
+  await ok('POST', `/api/databases/${db}/import`, { name: '很多', fields: ['a'], kinds: ['text'], rows: Array.from({ length: 6000 }, (_, i) => [`x${i}`]), file: '很多.csv', check: false, timeZone: 'Asia/Taipei' })
+  const { imports: [big] } = await recent('很多')
+  expect(big).toMatchObject({ file: '很多.csv', added: 6000 })
+  expect(await ok('POST', url('tables', '很多', 'history', 'revert'), { id: big.id })).toMatchObject({ removed: 6000, undo: null })
+  expect((await query('很多')).total).toBe(0)
+  expect((await recent('很多')).imports).toEqual([])
+  expect((await send('POST', url('tables', '很多', 'history', 'revert'), { id: big.id })).status).toBe(404)
+})
+
 const dist = new URL('../web/dist/', import.meta.url)
 test.skipIf(!existsSync(dist))('程式檔可以一直留著，網頁每次都要問，更新後才拿得到新的', async () => {
   const read = async (url: string) => (await app.inject({ url, headers: { host: 'localhost' } })).headers['cache-control']
@@ -2721,4 +2770,29 @@ test.skipIf(!existsSync(dist))('程式檔可以一直留著，網頁每次都要
   expect(await read(`/assets/${js}`)).toBe('public, max-age=31536000, immutable')
   expect(await read('/')).toContain('max-age=0')
   expect(await read('/assets/none.js') ?? '').not.toContain('immutable')
+})
+
+test('更新前看過的內容被別人改了，就先不寫入；整筆都一樣的重複只算一次', async () => {
+  await table('物料', { name: '庫存', kind: 'number' })
+  const [a, b] = [await add('物料', { 名稱: '甲', 庫存: '1' }), await add('物料', { 名稱: '乙', 庫存: '2' })]
+  const rows = [['甲', '10'], ['甲', '10 '], ['乙', '20'], ['丙', '30']]
+  const load = (more: object) => ok('POST', url('tables', '物料', 'import'), { fields: ['名稱', '庫存'], rows, match: '名稱', check: false, timeZone: 'Asia/Taipei', ...more })
+  const now = async () => (await query('物料')).rows.map((r) => [r.values['名稱'], r.values['庫存']])
+  const { merge } = await load({ check: true })
+  // 編號是檔案裡的第幾列，拿掉重複的也不會錯位。
+  expect(merge).toMatchObject({ updated: 2, added: 1, repeated: 1, changes: [{ at: 0 }, { at: 2 }], fresh: [3] })
+  expect(Object.keys(merge.seen)).toEqual(['0', '2'])
+  await change('物料', { update: [{ id: b.id!, values: { 庫存: '5' } }] })
+  await add('物料', { 名稱: '丙', 庫存: '3' })
+  const before = await now()
+  expect(await load({ seen: merge.seen })).toMatchObject({ moved: [2, 3], undo: null })
+  expect(await now()).toEqual(before)
+  // 不要的那幾列被改了沒有關係；沒有送出看過的內容時，和以前一樣直接寫入。
+  expect((await load({ seen: merge.seen, skip: [2, 3] })).moved).toBeUndefined()
+  expect(await now()).toEqual([['甲', '10'], ['乙', '5'], ['丙', '3']])
+  await remove('物料', a.id!)
+  expect(await load({ seen: merge.seen, skip: [2, 3] })).toMatchObject({ moved: [0] })
+  expect((await load({})).merge).toMatchObject({ updated: 2, added: 1 })
+  // 內容不同的重複還是要人決定。
+  expect((await send('POST', url('tables', '物料', 'import'), { fields: ['名稱', '庫存'], rows: [['甲', '1'], ['甲', '2']], match: '名稱', check: true, timeZone: 'Asia/Taipei' })).body.error).toContain('「甲」：第 1、2 筆')
 })

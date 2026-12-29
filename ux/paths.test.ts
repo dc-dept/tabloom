@@ -1,6 +1,6 @@
 import { DOUBTS } from './doubts.ts'
 import { readFile } from 'node:fs/promises'
-import type { Browser } from 'playwright-core'
+import type { Browser, Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { openXlsx } from '../shared/xlsx.ts'
 import { emptyConfig } from '../shared/types.ts'
@@ -10,6 +10,7 @@ import { HARDER, HARDER_FACTS } from './harder.ts'
 import { MESSY } from './messy.ts'
 import { TASKS } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
+import { line, xlsx } from './xlsx.ts'
 
 /** 每個任務的最短路徑：做得到，而且步數不超過上限。 */
 const PATHS: Record<string, (p: Person) => Promise<void>> = {
@@ -1492,6 +1493,155 @@ test('在表格上直接貼上沒有標題的清單：帶到比對畫面，並�
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-headless.png` })
     await page.getByRole('button', { name: '新增 2 筆' }).click()
     await page.getByRole('gridcell', { name: '周小姐' }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+/** 每個月同一份檔案，從選檔案一路到比對。 */
+const monthly = (page: Page) => {
+  const press = (name: string | RegExp) => page.getByRole('button', { name }).first().click()
+  return {
+    press,
+    pick: async (name: string, rows: (string | number)[][]) => {
+      await press('＋ 匯入 Excel 或 CSV')
+      await page.locator('dialog input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(xlsx([{ name: '工作表1', rows: rows.map((r) => line(...r)).join('') }])) })
+    },
+    compare: async () => { await press(/^檢查$/); await press('更新原有的資料'); await page.getByRole('button', { name: /^更新表格/ }).waitFor() },
+    undo: async () => {
+      await press('表格選項')
+      await page.getByText('最近改了什麼', { exact: true }).click()
+      await press('整批改回'); await press('確定整批改回')
+      await page.getByText(/^已.*改回原本的內容/).first().waitFor()
+    },
+  }
+}
+
+test('同一份檔案連續更新三個月：欄位改名換位置、多一欄、有人同時在改，每一步資料都對', { timeout: 60_000 }, async () => {
+  const world = await newWorld({ demo: false })
+  const page = await world.open(browser)
+  const { press, pick, compare, undo } = monthly(page)
+  const read = async () => (await world.pool.query(`select "料號" as k, "庫存"::int as n, "盤點日期"::text as d, to_jsonb(t) ->> '備註' as m from "庫存表" t order by 1`)).rows.map((r) => [r.k, r.n, r.d, r.m])
+  try {
+    page.setDefaultTimeout(8000)
+    await pick('2026年10月庫存表.xlsx', [['2026年10月 庫存表', '', '', '', ''], ['料號', '品名', '供應商', '庫存', '盤點日期'], ...['00101', '00102', '00103', '00104'].map((k, i) => [k, `品名${'甲乙丙丁'[i]}`, '大成五金', 10 + i, `2026/10/0${i + 1}`]), ['合計', '', '', 46, '']])
+    // 名稱不寫月份，下個月才放得進同一張。
+    await expect.poll(() => page.getByLabel('表格名稱').inputValue()).toBe('庫存表')
+    await press(/^檢查$/); await press('匯入 4 筆')
+    await page.getByRole('gridcell', { name: '品名丁' }).waitFor()
+    const first = await read()
+    expect(first).toEqual([['00101', 10, '2026-10-01', null], ['00102', 11, '2026-10-02', null], ['00103', 12, '2026-10-03', null], ['00104', 13, '2026-10-04', null]])
+
+    // 第二個月：名稱與順序都變了，日期改寫民國年，少一筆、多一筆、多一欄，其中一筆貼了兩次。檔名也不同，仍然認得出來。
+    const second = [['盤點日', '料件編號', '名稱', '廠商', '現有數量', '備註'], ['115/11/1', '00101', '品名甲', '大成五金', 20, ''], ['115/11/2', '00102', '品名乙', '大成五金', 11, '外箱破損'], ['115/11/3', '00103', '品名丙', '大成五金', 12, ''], ['115/11/3', '00103', '品名丙', '大成五金', 12, ''], ['115/11/9', '00200', '品名戊', '永豐電料', 50, '']]
+    await pick('倉庫盤點 11 月.xlsx', second)
+    await page.getByText('像是同一份').waitFor()
+    await press('放進「庫存表」')
+    await press('在「庫存表」加上「備註」')
+    await compare()
+    await page.getByText('只算一次').waitFor()
+    // 新舊內容用同樣的寫法。
+    await page.getByText('2026/11/02').waitFor()
+    await press(/^更新表格/)
+    await page.getByText('已更新 3 筆').waitFor()
+    const next = [['00101', 20, '2026-11-01', null], ['00102', 11, '2026-11-02', '外箱破損'], ['00103', 12, '2026-11-03', null], ['00104', 13, '2026-10-04', null], ['00200', 50, '2026-11-09', null]]
+    expect(await read()).toEqual(next)
+
+    // 第三個月：比對之後，同事改了一筆、刪了一筆、先加了一筆。
+    await pick('2026年12月庫存表.xlsx', [['料號', '品名', '供應商', '庫存', '盤點日期'], ['00101', '品名甲', '大成五金', 30, '2026/12/1'], ['00102', '品名乙', '大成五金', 31, '2026/12/2'], ['00103', '品名丙', '大成五金', 32, '2026/12/3'], ['00300', '品名己', '大成五金', 60, '2026/12/4']])
+    await press('放進「庫存表」')
+    await compare()
+    const id = async (k: string) => (await world.pool.query('select id::text from "庫存表" where "料號" = $1', [k])).rows[0].id
+    await world.call('POST', '/tables/庫存表/changes', { update: [{ id: await id('00101'), values: { 庫存: '777' } }], remove: [await id('00102')] })
+    await world.call('POST', '/tables/庫存表/rows', { values: { 料號: '00300', 品名: '品名己', 庫存: '42' } })
+    const meanwhile = await read()
+    await press(/^更新表格/)
+    await page.getByText('有 3 筆被別人改了，所以還沒有寫入：「00101」、「00102」、「00300」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-moved.png` })
+    expect(await read()).toEqual(meanwhile)
+    // 看過之後，同事改的那一筆不要動。
+    await page.getByLabel('放進「品名甲」').uncheck()
+    await press(/^更新表格/)
+    await page.getByText('已更新 2 筆').waitFor()
+    expect(await read()).toEqual([['00101', 777, '2026-11-01', null], ['00102', 31, '2026-12-02', null], ['00103', 32, '2026-12-03', null], ['00104', 13, '2026-10-04', null], ['00200', 50, '2026-11-09', null], ['00300', 60, '2026-12-04', null]])
+    await undo()
+    expect(await read()).toEqual(meanwhile)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('每月一欄的表用新的檔案更新：多出來的月份也存進明細，改回後兩邊都一樣', { timeout: 60_000 }, async () => {
+  const world = await newWorld({ demo: false })
+  const page = await world.open(browser)
+  const { press, pick, compare, undo } = monthly(page)
+  const cells = async () => (await world.pool.query(`select p."部門" || ' ' || to_char(d."月份", 'FMMM') || ' ' || d."金額" as x from "部門費用明細" d join "部門費用" p on p.id = d."部門" order by 1`)).rows.map((r) => r.x)
+  try {
+    page.setDefaultTimeout(8000)
+    await pick('2026-10 部門費用.xlsx', [['部門', '1月', '2月', '3月'], ['業務部', 1, 2, 3], ['研發部', 4, 5, 6]])
+    await press(/^檢查$/); await press('匯入 2 筆')
+    await press('看看會變怎樣')
+    await page.getByRole('button', { name: '就這樣改' }).click()
+    await page.getByText('改好了').waitFor()
+    const start = await cells()
+    expect(start).toEqual(['業務部 1 1', '業務部 2 2', '業務部 3 3', '研發部 1 4', '研發部 2 5', '研發部 3 6'])
+    await pick('2026-11 部門費用.xlsx', [['部門', '4月', '3月', '2月', '1月'], ['業務部', 7, 3, 2, 9], ['研發部', 8, 6, 5, 4]])
+    await press('放進「部門費用」')
+    await press('在「部門費用」加上「4月」')
+    await compare()
+    await press(/^更新表格/)
+    await page.getByText('已更新 2 筆').waitFor()
+    expect(await cells()).toEqual(['業務部 1 9', '業務部 2 2', '業務部 3 3', '業務部 4 7', '研發部 1 4', '研發部 2 5', '研發部 3 6', '研發部 4 8'])
+    await undo()
+    expect(await cells()).toEqual(start)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('匯入錯檔案時，從「最近改了什麼」整批改回；重複的一次全部列出來', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '料件', fields: [{ name: '料號', kind: 'text' }, { name: '品名', kind: 'text' }, { name: '庫存', kind: 'number' }] })
+  for (const [料號, 品名, 庫存] of [['A-1', '螺絲', '10'], ['A-2', '螺帽', '20']]) await world.call('POST', '/tables/料件/rows', { values: { 料號, 品名, 庫存 } })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('料件', { exact: true }).click()
+    await page.getByRole('gridcell', { name: '螺帽' }).waitFor()
+    const upload = async (text: string) => {
+      await page.getByRole('button', { name: '＋ 匯入 Excel 或 CSV' }).click()
+      await page.locator('dialog input[type=file]').setInputFiles({ name: '盤點.csv', mimeType: 'text/csv', buffer: Buffer.from(text) })
+      await page.getByRole('button', { name: '放進「料件」' }).click()
+      await page.getByRole('button', { name: '檢查', exact: true }).click()
+      await page.getByRole('button', { name: '更新原有的資料' }).click()
+    }
+    await upload('料號,品名,庫存\nA-1,螺絲,1\nA-2,螺帽,2\na-1,螺絲,3\nB-1,墊片,4\nA-2,螺帽,5\n')
+    await page.getByText('「A-1」：第 1、3 筆').waitFor()
+    await page.getByText('「A-2」：第 2、5 筆').waitFor()
+    // 不必自己往下捲，就看得到列出來的內容。
+    await expect.poll(() => page.locator('dialog p.error').evaluate((e) => e.getBoundingClientRect().bottom <= document.querySelector('dialog .actions')!.getBoundingClientRect().top)).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-twice.png` })
+    await page.getByRole('button', { name: '取消' }).click()
+
+    await upload('料號,品名,庫存\nA-1,螺絲,999\nA-2,螺帽,888\nB-1,墊片,4\nB-2,彈簧,5\n')
+    await page.getByRole('button', { name: '更新表格' }).click()
+    await page.getByRole('gridcell', { name: '彈簧' }).waitFor()
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText('最近改了什麼', { exact: true }).click()
+    await page.getByText('匯入「盤點.csv」').waitFor()
+    await page.getByText('看改了哪些').click()
+    await page.getByText('999').last().waitFor()
+    await page.getByRole('button', { name: '整批改回', exact: true }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-batch.png` })
+    await page.getByRole('button', { name: '確定整批改回' }).click()
+    await page.getByText('已刪除匯入的 2 筆，把 2 筆改回原本的內容').waitFor()
+    await expect.poll(async () => (await world.pool.query('select 庫存::text as n from 料件 order by 料號')).rows.map((r) => r.n)).toEqual(['10', '20'])
+    // 改錯了也能復原。
+    await page.getByRole('button', { name: '復原', exact: true }).first().click()
+    await expect.poll(async () => (await world.pool.query('select 庫存::text as n from 料件 order by 料號')).rows.map((r) => r.n)).toEqual(['999', '888', '4', '5'])
   } finally {
     await page.context().close()
     await world.close()
@@ -2992,13 +3142,14 @@ test('校驗完按「做好了」，照每一台自己的週期排下一次；�
     await page.getByRole('button', { name: '看整張表最近改了什麼，一次改回' }).waitFor()
     await page.getByRole('button', { name: '這 2 項一起改回' }).click()
     await page.getByText('改回原本的內容').waitFor()
-    await expect.poll(() => page.locator('.history li').count()).toBe(2)
+    // 匯入、排下一次、改回，一共三次。
+    await expect.poll(() => page.locator('.history li').count()).toBe(3)
     await shot('history')
     // 按之前就看得到會退掉哪一步，按完說得出退了什麼，也能反悔。
     expect(await page.locator('[data-guide=undo]').getAttribute('title')).toContain('1 筆的「上次校驗日」「下次校驗日」改回原本的內容')
     await page.locator('[data-guide=undo]').click()
     await page.getByText('已復原：1 筆的').waitFor()
-    await expect.poll(() => page.locator('.history li').count()).toBe(3)
+    await expect.poll(() => page.locator('.history li').count()).toBe(4)
     await shot('undone')
     await page.getByRole('button', { name: '不要復原' }).waitFor()
     await expect.poll(() => world.pool.query(`select "下次校驗日"::text d from public."儀器校驗" order by id limit 3`).then((r) => r.rows[2].d)).toBe('2027-12-28')

@@ -282,7 +282,7 @@ export function fillIn(rows: string[][], columns: { name: string; kind?: string;
     if (kind) notes.push(...losses(name, rows.map((r) => r[i] ?? ''), kind))
     if (kind === 'date' || kind === 'datetime') {
       // 直接貼在表格上的還沒整欄看過：13/04 看得出日在前面，04/03 也要跟著。已經讀過的不會再變。
-      const given = rows.map((r) => r[i] ?? ''), settled = settleDates(name, settleYears(name, given))
+      const given = rows.map((r) => r[i] ?? ''), settled = settleDates(name, settleYears(name, given), true)
       if (settled.note) notes.push(settled.note)
       if (settled.cells.some((c, n) => c !== given[n])) return settled.cells
     }
