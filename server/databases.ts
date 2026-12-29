@@ -640,6 +640,7 @@ export class Databases {
       this.#forget(`${id}/${ownerId}`)
       this.#forget(`${id}/${memberId}`)
     }
+    await this.#syncGates(id)
     return { kept: !!mine, leftover: old.access && old.username ? await this.#dropRoles(id, memberId, [{ username: old.username, user: memberId }]) : [] }
   }
 

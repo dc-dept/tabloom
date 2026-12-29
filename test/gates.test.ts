@@ -380,6 +380,23 @@ test('能建新表的人把自己的欄位連過來時，也不能順便新增',
   await gate({}, '我的')
 })
 
+test('資料庫交給別人管理後，由新的管理者同意，原本的管理者也要先問', async () => {
+  await clear()
+  await gate({ fields: ['版本'] })
+  const { rows } = await pool.query<{ id: string }>(`select id::text from tabloom.users where email = 'gate_boss@example.com'`)
+  await ok('own', 'PUT', url('owner'), { user: rows[0]!.id })
+  expect((await set('boss', first, { 版本: '新管理者' })).proposed).toBeUndefined()
+  expect((await set('own', first, { 版本: '原管理者' })).proposed).toBe(1)
+  const [p] = await waiting('boss')
+  expect((await decide('boss', [{ id: p!.id }])).body).toEqual({ done: 1, left: [] })
+  const { rows: [own] } = await pool.query<{ id: string }>(`select id::text from tabloom.users where email = 'gate_own@example.com'`)
+  await ok('boss', 'PUT', url('owner'), { user: own!.id })
+  expect((await set('own', first, { 版本: 'v9' })).proposed).toBeUndefined()
+  // 指定的人裡有他，所以交回去之後他還是可以同意。
+  expect((await set('boss', first, { 版本: 'v10' })).proposed).toBeUndefined()
+  await clear()
+})
+
 test('關掉之後照常修改，也不在資料庫留下東西', async () => {
   await clear()
   await gate({})
