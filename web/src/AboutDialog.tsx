@@ -68,7 +68,7 @@ function Facts({ about, owner }: { about: About; owner: NonNullable<About['owner
     <>
       <dt>最近打開</dt><dd>{owner.usedAt ? ago(owner.usedAt) : '還沒有紀錄'}</dd>
       {owner.changedAt && <><dt>最近修改</dt><dd>{ago(owner.changedAt)}{about.state !== 'active' && '（停用以前）'}</dd></>}
-      {owner.size !== null && <><dt>大小</dt><dd>{sizeText(owner.size)}{owner.largest[0] && `，最大的是「${owner.largest[0].name}」（${sizeText(owner.largest[0].size)}）`}</dd></>}
+      {owner.size !== null && <><dt>大小</dt><dd>{sizeText(owner.size)}{owner.largest[0] && `，最大的是「${owner.largest[0].name}」（${sizeText(owner.largest[0].size)}）`}{owner.stored > 0 && `；另外有圖片與附件 ${sizeText(owner.stored)}`}</dd></>}
       {owner.outsideAt && <><dt>別的程式</dt><dd>{ago(owner.outsideAt)}發現有別的程式直接寫入，沒有經過 tabloom。停用擋不住它，要請資料庫管理者處理。</dd></>}
       {owner.own.length > 0 && about.state !== 'active' && <><dt>自己的帳號</dt><dd>{ownText(owner.own, about.state)}</dd></>}
     </>
@@ -217,7 +217,7 @@ function DeleteDialog({ about, onBack, onDone }: { about: About; onBack: () => v
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p>這一步<b>不能復原</b>。{tables && `會刪掉這 ${tables.length} 張表和裡面的全部內容：`}</p>
         {tables && <ul className="doomed">{tables.map((t) => <li key={t}>{t}</li>)}</ul>}
-        <p className="hint">在 tabloom 裡的看板、提醒、修改紀錄與設定，也會一起刪除。</p>
+        <p className="hint">在 tabloom 裡的看板、提醒、修改紀錄與設定{about.owner!.stored > 0 && `，還有圖片與附件（${sizeText(about.owner!.stored)}）`}，也會一起刪除。</p>
         <label>確定要刪除的話，請打一次名稱「{about.name}」<input autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} /></label>
         {(error || problem) && <p className="error" role="alert">{error || problem}</p>}
         <div className="actions"><button type="button" autoFocus onClick={onBack}>取消</button><button className="danger" disabled={busy || !tables || name.trim() !== about.name}>{busy ? '刪除中…' : '刪除全部資料'}</button></div>
