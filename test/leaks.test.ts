@@ -280,6 +280,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/members/:user/limits/:table': () => each(people(), (p) => each(TABLES, (t) => [[[p, t], limitBody]])),
   'GET /api/databases/:db/tables': () => [[[]]],
   'POST /api/databases/:db/tables': () => [[[], { name: '新的' }], [[], { name: '新的2', fields: [{ name: 'x', kind: 'link', linkTable: '薪資' }] }], [[], { name: '新的3', hiddenFrom: people() }], [[], { name: '新的4', fields: [{ name: 'x', kind: 'links', linkTable: '客戶' }] }]],
+  'POST /api/databases/:db/templates': () => [[[], { template: 'equipment', clock: { today: '2026-12-29', timeZone: 'UTC' } }], [[], { template: 'equipment', clock: { today: '2026-12-29', timeZone: 'UTC' }, hiddenFrom: people() }], [[], { template: '薪資', clock: { today: '2026-12-29', timeZone: 'UTC' } }]],
+  'GET /api/databases/:db/tables/:table/samples': () => each(TABLES, (t) => each(['keep', 'remove'], (e) => [[[t, `?edited=${e}`]]])),
   'PATCH /api/databases/:db/tables/:table': () => each(TABLES, (t) => (t === '活動' ? [] : [[[t], { name: '改名' }]])),
   'PUT /api/databases/:db/tables/:table/notes': () => each(TABLES, (t) => [[[t], { table: '偷改說明' }], ...each(FIELDS, (f): Attempt[] => [[[t], { fields: { [f]: '偷改說明' } }]])]),
   'POST /api/databases/:db/tables/:table/fields': () => each(TABLES, (t) => [[[t], { name: '新欄', kind: 'link', linkTable: '薪資' }], [[t], { name: '新欄2', kind: 'links', linkTable: '客戶' }], [[t], { name: '新欄3', kind: 'link', linkTable: '客戶' }], [[t], { name: '薪等', kind: 'text' }]]),
@@ -399,7 +401,7 @@ const SEPARATE = ['DELETE /api/databases/:db', 'DELETE /api/databases/:db/views/
 
 const routes = () => {
   const dir = new URL('../server/', import.meta.url)
-  return readdirSync(dir).flatMap((f) => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bapp\.(get|post|put|patch|delete)\b(?:(?!\bapp\.)[\s\S])*?\(\s*'(\/[^']+)'/g)].map((m) => `${m[1]!.toUpperCase()} ${m[2]}`))
+  return readdirSync(dir).filter((f) => f.endsWith('.ts')).flatMap((f) => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bapp\.(get|post|put|patch|delete)\b(?:(?!\bapp\.)[\s\S])*?\(\s*'(\/[^']+)'/g)].map((m) => `${m[1]!.toUpperCase()} ${m[2]}`))
 }
 test('每一個資料庫的 API 都有試到', () => {
   expect(routes().length).toBeGreaterThan(50)

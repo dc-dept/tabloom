@@ -7,13 +7,13 @@ export const SCREENS: Record<string, string> = {
 
 /** 打開後要做完才算數的功能；沒做完的比例高，表示卡住了。 */
 export const TASKS: Record<string, string> = {
-  import: '放進清單（貼上、匯入）', table: '從頭建立表格', field: '新增欄位', view: '建立看板、日曆、圖表、表單', remind: '設定提醒', teams: '送到 Teams', delivery: '定時送出報告', check: '定期確認內容', 'ask-people': '請每個人確認自己的資料', answer: '本人確認自己的資料', report: '說這筆有錯', rule: '避免重複與撞期', invite: '邀請同事', ask: '問問看',
+  import: '放進清單（貼上、匯入）', table: '從頭建立表格', template: '從範本開始', samples: '清掉範本的範例', field: '新增欄位', view: '建立看板、日曆、圖表、表單', remind: '設定提醒', teams: '送到 Teams', delivery: '定時送出報告', check: '定期確認內容', 'ask-people': '請每個人確認自己的資料', answer: '本人確認自己的資料', report: '說這筆有錯', rule: '避免重複與撞期', invite: '邀請同事', ask: '問問看',
 }
 
 /** 按一下就完成的功能，值是按鈕上的 data-guide 或 data-use。 */
 export const CLICKS: Record<string, string> = {
   add: '新增一筆', next: '做好了，排下一次', filter: '篩選', sort: '排序', group: '分組', hide: '隱藏欄位', undo: '復原', download: '下載 Excel 檔', print: '列印', help: '怎麼用',
-  narrow: '縮小範圍的條件', gain: '「還能幫你」的建議', 'gain-close': '關掉「還能幫你」', 'welcome-paste': '第一次進來：貼上我的清單', 'welcome-example': '第一次進來：用範例試', 'welcome-skip': '第一次進來：先看現有的表格',
+  narrow: '縮小範圍的條件', gain: '「還能幫你」的建議', 'gain-close': '關掉「還能幫你」', 'welcome-paste': '第一次進來：貼上我的清單', 'welcome-example': '第一次進來：用範例試', 'welcome-template': '第一次進來：挑範本', 'welcome-skip': '第一次進來：先看現有的表格',
 }
 
 /** 畫面可以回報的事；完成與失敗由伺服器自己數。 */

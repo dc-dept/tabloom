@@ -41,6 +41,13 @@ export interface Task {
 const one = async <T extends pg.QueryResultRow>(db: pg.Pool, sql: string, values: unknown[] = []) => (await db.query<T>(sql, values)).rows[0]
 const unless = (ok: unknown, why: string) => (ok ? null : why)
 
+/** 從範本建立、範例也算數的那一組裡，設了提醒的表格；沒有用範本就沒有。 */
+async function fromTemplate(db: pg.Pool) {
+  const r = await one<{ t: string }>(db, `select b.table_name as t from tabloom.views b
+    where b.kind = 'base' and b.config ? 'sample' order by exists (select 1 from tabloom.views v where v.database_id = b.database_id and v.table_name = b.table_name and v.config->>'remind' = 'true') desc limit 1`)
+  return r?.t ?? null
+}
+
 /** 找出內容包含所有指定文字的表格。 */
 async function tableWith(db: pg.Pool, texts: string[]) {
   const { rows } = await db.query<{ name: string }>(`select tablename as name from pg_tables where schemaname = 'public'`)
@@ -1502,6 +1509,7 @@ export const TASKS: Task[] = [
     goal: '你第一次打開這個工具，聽說可以把手上的清單變成一張表，想先看看是怎麼回事。但你現在手邊沒有任何清單，也不想自己編內容。請弄出一張有內容的新表來玩玩看。',
     limit: 3,
     async check(db) {
+      if (await fromTemplate(db)) return null
       const t = await tableWith(db, ['投影機 A', '標籤機'])
       return t ? unless((await columnTypes(db, t)).includes('date'), '保養日不是日期欄位') : '沒有多出一張有內容的表'
     },
@@ -1512,10 +1520,23 @@ export const TASKS: Task[] = [
     first: true,
     limit: 8,
     async check(db, { answer }) {
-      const t = await tableWith(db, ['投影機 A', '標籤機'])
+      const t = await fromTemplate(db) ?? await tableWith(db, ['投影機 A', '標籤機'])
       if (!t) return '沒有試一份清單'
       const reminder = await one(db, `select 1 as ok from tabloom.views where table_name = $1 and config->>'remind' = 'true'`, [t])
       return unless(reminder, '沒有設定提醒') ?? unless(/2|兩|二/.test(answer), '沒有說出有幾台快到了')
+    },
+  },
+  {
+    id: '用現成的開始',
+    goal: '你開始負責保管公司借出去的設備，手邊沒有任何清單，也不知道該記哪些內容，聽說這個工具有做好的可以直接用。請弄一份起來看看裡面長什麼樣子，看完把那些編造的內容清乾淨，換成你自己的：先登記第一台設備「投影機 C」。',
+    first: true,
+    limit: 10,
+    async check(db) {
+      const t = await fromTemplate(db)
+      if (!t) return '沒有弄一份現成的'
+      const r = await db.query('select "設備名稱" as n from public."設備清單"').catch(() => null)
+      if (!r) return '弄的不是管設備的'
+      return unless(!r.rows.some((x) => x.n === '示波器 A'), '編造的內容還在') ?? unless(r.rows.length === 1 && r.rows[0].n === '投影機 C', '投影機 C 沒有登記')
     },
   },
   {

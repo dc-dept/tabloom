@@ -1,4 +1,4 @@
-import { emptyConfig, markFilters, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Db } from './db.ts'
@@ -582,6 +582,14 @@ export class Meta {
 
   async saveLayout(table: string, layout: Arrangement) {
     await this.#saveBase(table, layout)
+  }
+
+  /** 記下哪幾筆是範本的範例。 */
+  async saveSample(table: string, sample: Sample) { await this.#saveBase(table, { sample }) }
+
+  /** 每張表的範例；只有從範本建立的才有。 */
+  async samples() {
+    return new Map((await this.views()).flatMap((v) => (v.kind === 'base' && v.config.sample ? [[v.table_name, v.config.sample] as const] : [])))
   }
 
   /** 只換掉給的部分，欄寬、顯示方式與上色才不會互相蓋掉。 */
