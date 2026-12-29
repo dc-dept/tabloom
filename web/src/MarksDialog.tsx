@@ -26,7 +26,7 @@ const nextField = (fields: Field[], m: Mark) => { const left = fields.filter((f)
 /** 符合條件的資料自動標上顏色；存在表格上，每個檢視都一樣。 */
 export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /** 從欄位名稱的選單打開時，直接加一條。 */ field?: Field; onClose: () => void; onDone: (count: number) => Promise<void> }) {
   const api = useApi()
-  const fields = table.fields.filter((f) => !(f.primaryKey && f.readonly))
+  const fields = table.fields.filter((f) => !(f.primaryKey && f.readonly) && f.kind !== 'masked')
   const [marks, setMarks] = useState<Mark[]>(() => (field && !table.marks.some((m) => m.field === field.name) ? [...table.marks, newMark(field)] : table.marks))
   const { error, busy, run } = useAction(async () => { await api.saveMarks(table.name, marks); await onDone(marks.length) }, onClose)
   const set = (i: number, patch: Partial<Mark>) => setMarks(marks.with(i, { ...marks[i]!, ...patch }))

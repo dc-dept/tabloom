@@ -78,7 +78,7 @@ export function listTables({ cat, link, write }: Reader) {
         ...(f.linkTable && !isBorrowed(f) && { linksTo: f.linkTable }),
         ...(write && (f.readonly ? { readOnly: true } : f.required && { required: true })),
       }
-    }),
+    }).concat((t.masked ?? []).map((m) => ({ name: m.name, type: 'masked', ...describe([m.note, '內容已經遮住一部分，只能照樣顯示，不能拿來查詢、排序或統計']) }))),
   }))
   return { tables, filterOps: Object.fromEntries([...kinds].map((k) => [k, opsFor(k)])) }
 }
@@ -141,9 +141,13 @@ export const queryInput = (max: number, lenient = false) => ({
   },
 })
 
+/** 遮住的欄位只能照樣顯示。 */
+const coveredIn = (table: Table) => (table.masked ?? []).map((m): Field => ({ name: m.name, kind: 'masked', pgType: 'text', primaryKey: false, readonly: true, required: false }))
+
 /** 說出有哪些可以用，對方才改得對。 */
 function field(table: Table, name: string) {
   const f = table.fields.find((x) => x.name === name)
+  if (!f && table.masked?.some((m) => m.name === name)) throw new UserError(`「${name}」的內容已經遮住，只能顯示，不能拿來查詢、排序、統計或修改。`, 403)
   if (!f) throw new UserError(`「${table.name}」沒有「${name}」這個欄位。有的欄位：${table.fields.map((x) => x.name).join('、')}。`, 404)
   return f
 }
@@ -299,7 +303,8 @@ export async function queryTable(reader: Reader, name: string, q: DataQuery) {
   const related = (q.related ?? []).map((r) => relatedOf(reader, whole, r))
   const filters = (q.filters ?? []).map((f) => filterOf(table, f))
   const sorts: Sort[] = (q.sorts ?? []).map((s) => ({ field: field(table, s.field).name, desc: s.desc ?? false }))
-  const fields = q.fields?.length ? q.fields.map((f) => field(table, f)) : [...whole.fields, ...table.fields.filter((f) => f.days)]
+  const covered = coveredIn(whole)
+  const fields = q.fields?.length ? q.fields.map((f) => covered.find((m) => m.name === f) ?? field(table, f)) : [...whole.fields, ...covered, ...table.fields.filter((f) => f.days)]
   for (const { field: f, op: total } of totals) {
     const able = totalsFor(field(table, f).kind)
     if (!able.includes(total)) throw new UserError(`「${f}」不能算 ${total}，可以用：${able.join('、')}。`)
@@ -340,7 +345,7 @@ export async function queryTable(reader: Reader, name: string, q: DataQuery) {
 
 export async function getRecord({ db, cat, link }: Reader, name: string, id: string) {
   const table = find(cat, name)
-  return record(table, table.fields, await getRow(db, cat, table, id), link)
+  return record(table, [...table.fields, ...coveredIn(table)], await getRow(db, cat, table, id), link)
 }
 
 // ---- 說明：給 AI 看的功能清單，以及給系統匯入的 OpenAPI ----

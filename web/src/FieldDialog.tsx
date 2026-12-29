@@ -54,7 +54,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, con
   const api = useApi()
   const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
-  const [chosen, setChosen] = useState<EditableKind | 'other' | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? (connect.typed ? 'text' : connect.many ? 'links' : 'link') : field?.kind ?? (computing ? 'formula' : null))
+  const [chosen, setChosen] = useState<Field['kind'] | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? (connect.typed ? 'text' : connect.many ? 'links' : 'link') : field?.kind ?? (computing ? 'formula' : null))
   // 新增欄位時，也可以從已經連結的表格帶出內容。
   const links = field ? [] : table.fields.flatMap((f) => {
     const from = tables.find((t) => t.name === f.linkTable)

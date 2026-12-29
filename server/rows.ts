@@ -7,6 +7,7 @@ import type { Catalog } from './catalog.ts'
 import { isPooled, quote, type Db } from './db.ts'
 import { decidingColumns } from './deciding.ts'
 import { isPgError, UserError } from './errors.ts'
+import { covered } from './masks.ts'
 
 // SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
 export class Params {
@@ -329,6 +330,14 @@ function selectList(cat: Catalog, table: Table) {
   return { sql: columns.join(', '), toRow }
 }
 
+/** 補上遮住的欄位。這幾筆是用對方的權限讀到的，所以不會多出他看不到的。 */
+async function cover<T extends Row>(cat: Catalog, table: Table, rows: T[]): Promise<T[]> {
+  if (!table.masked || !rows.length) return rows
+  const found = await covered(cat.meta.masks, table, rows.map((r) => r.id!))
+  for (const r of rows) for (const { name } of table.masked) r.values[name] = found.get(r.id!)?.[name] ?? null
+  return rows
+}
+
 export interface RowQuery {
   match: 'all' | 'any'
   filters: Filter[]
@@ -439,7 +448,7 @@ export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery, 
     const rows = await readPage('', q.limit, q.offset)
     // 沒有滿一頁就是最後一頁，不必為了筆數把整張表再讀一次；搜尋與篩選多半是這樣。
     const total = rows.length < q.limit && (rows.length || !q.offset) ? q.offset + rows.length : (await count()).count
-    return { rows: rows.map((r) => list.toRow(r)), total, totals: {}, groups: [], items: total, first: q.offset }
+    return { rows: await cover(cat, table, rows.map((r) => list.toRow(r))), total, totals: {}, groups: [], items: total, first: q.offset }
   }
 
   const { count: total, totals } = await count()
@@ -451,7 +460,7 @@ export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery, 
   const shown = isOpen ? `and ${isOpen(params)}` : ''
   const rows = await readPage(shown, size, first)
   return {
-    rows: rows.map((r) => ({ ...list.toRow(r), ...(levels.length && { group: r.slice(-levels.length) }) })),
+    rows: await cover(cat, table, rows.map((r) => ({ ...list.toRow(r), ...(levels.length && { group: r.slice(-levels.length) }) }))),
     total, totals, groups, items, first,
   }
 }
@@ -651,22 +660,27 @@ export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Prom
  * 經過連線池時，提交之後會換一條連線，接不下去，所以留在交易裡讀完；這段時間不能調整這張表格的結構。
  */
 export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }, viewer: Viewer) {
-  const fields = q.fields.map((name) => cat.field(table, name))
-  if (!fields.length) throw new UserError('請至少顯示一個欄位再匯出。')
+  const masked = (table.masked ?? []).filter((m) => q.fields.includes(m.name))
+  const shown = q.fields.map((name) => masked.find((m) => m.name === name) ?? cat.field(table, name)), fields = shown.filter((f): f is Field => !masked.includes(f as typeof masked[number]))
+  if (!shown.length) throw new UserError('請至少顯示一個欄位再匯出。')
   const { params, from, orderBy } = selection(cat, table, q, viewer)
   const columns = fields.map((f) => {
     if (f.kind === 'datetime') return `to_char(${valueExpr(cat, table, f)}, 'YYYY-MM-DD HH24:MI:SS')`
     return f.kind === 'checkbox' ? `upper(${valueExpr(cat, table, f)}::text)` : textExpr(cat, table, f)
   })
   const hold = !isPooled(tx)
-  await tx.query(`declare export no scroll cursor ${hold ? 'with' : 'without'} hold for select ${columns.join(', ')} ${from} ${orderBy()}`, params.values)
+  await tx.query(`declare export no scroll cursor ${hold ? 'with' : 'without'} hold for select ${[...columns, ...(masked.length ? [`r.${quote(table.primaryKey!)}::text`] : [])].join(', ')} ${from} ${orderBy()}`, params.values)
   if (hold) await tx.query('commit')
-  const isText = fields.map((f) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))
+  const isText = shown.map((f) => masked.includes(f as typeof masked[number]) || !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))
   // BOM 讓 Excel 正確辨認中文。
-  let chunk = '\uFEFF' + csvLine(fields.map((f) => f.name), fields.map(() => true))
+  let chunk = '\uFEFF' + csvLine(shown.map((f) => f.name), shown.map(() => true))
   for (;;) {
     const { rows } = await tx.query<(string | null)[]>({ text: 'fetch 1000 from export', rowMode: 'array' })
-    for (const row of rows) chunk += csvLine(row, isText)
+    const masks = masked.length && rows.length ? await covered(cat.meta.masks, table, rows.map((r) => r.at(-1)!)) : null
+    for (const row of rows) {
+      let at = 0
+      chunk += csvLine(masks ? shown.map((f) => (masked.includes(f as typeof masked[number]) ? masks.get(row.at(-1)!)?.[f.name] ?? null : row[at++]!)) : row, isText)
+    }
     yield chunk
     if (rows.length < 1000) break
     chunk = ''
@@ -686,7 +700,7 @@ export async function getRow(db: Db, cat: Catalog, table: Table, id: string, loc
     text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = $1 ${lock ? 'for update of r' : ''}`, values: [id], rowMode: 'array',
   })
   if (!rows[0]) throw new UserError('這筆資料已經不存在。', 404)
-  return list.toRow(rows[0])
+  return (await cover(cat, table, [list.toRow(rows[0])]))[0]!
 }
 
 /** 依編號讀取多筆，順序和 ids 相同。 */
@@ -696,7 +710,7 @@ export async function getRows(db: Db, cat: Catalog, table: Table, ids: string[],
   const { rows } = await db.query({
     text: `select ${list.sql} from ${cat.ref(table)} r where r.${quote(pk)} = any($1::text[]::${cat.field(table, pk).pgType}[]) ${lock ? `order by r.${quote(pk)} for update of r` : ''}`, values: [ids], rowMode: 'array',
   })
-  const found = new Map(rows.map(list.toRow).map((r) => [r.id, r]))
+  const found = new Map((await cover(cat, table, rows.map(list.toRow))).map((r) => [r.id, r]))
   return ids.flatMap((id) => found.get(id) ?? [])
 }
 

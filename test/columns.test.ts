@@ -1,0 +1,301 @@
+import { afterAll, beforeAll, expect, test } from 'vitest'
+import type { AccessKey, DatabaseContents, Member, Row, RowPage, Table } from '../shared/types.ts'
+import { createApp } from '../server/app.ts'
+import { createPool } from '../server/db.ts'
+import { dropRole } from '../server/roles.ts'
+
+// 每位同事、每把共用金鑰看得到哪幾欄。看不到與遮住的原文，從任何地方都不能拿到，直接連資料庫也不行。
+
+const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
+const pool = createPool({ connectionString: TEST_URL })
+const SCHEMA = 'tabloom_columns'
+const { hostname, port, pathname, username, password } = new URL(TEST_URL)
+const target = { name: '測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password }
+
+let app: Awaited<ReturnType<typeof createApp>>['app']
+let db: string
+const cookie: Record<string, string> = {}, ids: Record<string, string> = {}, at: Record<string, string> = {}
+const url = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
+async function send(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, payload?: object, who = 'cowner') {
+  const res = await app.inject({ method, url: path, payload, headers: { host: 'localhost:3000', cookie: cookie[who]! } })
+  return { status: res.statusCode, text: res.body }
+}
+async function ok<T = any>(...args: Parameters<typeof send>): Promise<T> {
+  const { status, text } = await send(...args)
+  expect([status, status === 200 ? '' : text], `${args[0]} ${decodeURIComponent(args[1])}`).toEqual([200, ''])
+  return JSON.parse(text)
+}
+const refused = async (...args: Parameters<typeof send>) => {
+  const { status, text } = await send(...args)
+  expect(status, text).toBeGreaterThanOrEqual(400)
+  expect(status, text).toBeLessThan(500)
+  return JSON.parse(text).error as string
+}
+const add = async (name: string, values: object, who?: string) => (await ok<Row>('POST', url('tables', name, 'rows'), { values }, who)).id!
+const everything = { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 }
+const query = (name: string, q: object = {}, who = 'cview') => ok<RowPage>('POST', url('tables', name, 'query'), { ...everything, ...q }, who)
+const seen = async (name: string, who = 'cview') => (await ok<DatabaseContents>('GET', url('tables'), undefined, who)).tables.find((t) => t.name === name)!
+const names = (t: Table) => t.fields.map((f) => f.name)
+const limit = (who: string, name: string, body: object) => ok('PUT', url('members', ids[who]!, 'limits', name), { match: 'all', filters: [], ...body })
+const limitsOf = async (who: string) => (await ok<{ members: Member[] }>('GET', url('members'))).members.find((m) => m.userId === ids[who])!.limits
+const SECRET = /0912345678|345|7777|93324|機密/
+
+/** 用對方的角色直接連資料庫。 */
+async function direct(role: string, sql: string) {
+  const c = await pool.connect()
+  try {
+    await c.query(`begin; grant "${role}" to current_user with inherit false, set true; set local role "${role}"`)
+    return (await c.query(sql)).rows
+  } catch (e) {
+    return (e as { code: string }).code
+  } finally {
+    await c.query('rollback'); c.release()
+  }
+}
+const roleOf = async (who: string) => (await pool.query('select username from tabloom.members where user_id = $1', [ids[who]])).rows[0].username as string
+const T = `${SCHEMA}."員工"`
+
+const drop = async () => {
+  await pool.query(`drop schema if exists ${SCHEMA} cascade`)
+  for (const { rolname } of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(cview|cedit|cmake|key)_'`)).rows) await dropRole(pool, rolname).catch(() => {})
+}
+beforeAll(async () => {
+  await pool.query('drop schema if exists tabloom cascade')
+  await drop()
+  await pool.query(`create schema ${SCHEMA}`)
+  const created = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
+  app = created.app
+  for (const who of ['cowner', 'cview', 'cedit', 'cmake']) cookie[who] = `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(`${who}@example.com`, who === 'cowner'), 'correct horse battery')).token}`
+  db = (await ok('POST', '/api/databases', target)).id
+  for (const [who, access] of [['cview', 'view'], ['cedit', 'edit'], ['cmake', 'create']] as const) await ok('POST', url('members'), { email: `${who}@example.com`, access })
+  for (const m of (await ok('GET', url('members'))).members) ids[m.email.split('@')[0]] = m.userId
+  await ok('POST', url('tables'), { name: '員工', fields: [{ name: '名稱', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '研發'] }, { name: '手機', kind: 'text' }, { name: '薪資', kind: 'number' }, { name: '評語', kind: 'longtext' }] })
+  await ok('PUT', url('tables', '員工', 'formulas'), { name: '年薪', formula: { first: '薪資', steps: [{ op: '*', number: '12' }] } })
+  at.A = await add('員工', { 名稱: '王小明', 部門: '業務', 手機: '0912345678', 薪資: '7777', 評語: '機密一' })
+  at.B = await add('員工', { 名稱: '李大華', 部門: '研發', 手機: '0922000111', 薪資: '8888', 評語: '機密二' })
+  await ok('POST', url('tables'), { name: '假單', fields: [{ name: '事由', kind: 'text' }, { name: '誰', kind: 'link', linkTable: '員工' }, { name: '代理', kind: 'links', linkTable: '員工' }] })
+  await ok('PUT', url('tables', '假單', 'fields', '誰', 'lookups'), { fields: ['手機', '部門', '薪資'] })
+  at.L = await add('假單', { 事由: '特休', 誰: at.A, 代理: at.B })
+  await ok('PUT', url('tables', '員工', 'rollups'), { name: '請假', rollup: { table: '假單', link: '誰' } })
+  await ok('POST', url('tables', '員工', 'changes'), { update: [{ id: at.A, values: { 手機: '0912345600', 薪資: '7000' } }] })
+  await ok('POST', url('tables', '員工', 'changes'), { update: [{ id: at.A, values: { 手機: '0912345678', 薪資: '7777' } }] })
+  await ok('POST', url('tables', '員工', 'views'), { name: '共用', config: { match: 'all', filters: [{ field: '薪資', op: 'gt', value: '7777' }], sorts: [{ field: '手機', desc: true }], hidden: ['手機'], group: '部門' } })
+  for (const who of ['cview', 'cedit']) await limit(who, '員工', { columns: { 手機: 'mask', 薪資: 'hide', 評語: 'mask' } })
+}, 60_000)
+afterAll(async () => { await drop(); await app.close(); await pool.end() })
+
+test('看不到的欄位連名稱都沒有，遮住的只看得到一部分', async () => {
+  const t = await seen('員工')
+  expect(names(t)).not.toEqual(expect.arrayContaining(['薪資']))
+  for (const n of ['薪資', '年薪', '手機', '評語']) expect(names(t)).not.toContain(n)
+  expect(t.masked).toEqual([{ name: '手機', kind: 'text', after: '部門' }, { name: '評語', kind: 'longtext', after: '手機' }])
+  expect(t).toMatchObject({ partial: true, restorable: false, labelField: '名稱' })
+  expect(t.limit).toBeUndefined()
+  expect(JSON.stringify(t)).not.toMatch(/薪資|年薪|7777/)
+  expect(t.views[0]!.config).toMatchObject({ filters: [], sorts: [], hidden: ['手機'], group: '部門' })
+  const { rows } = await query('員工')
+  expect(rows[0]!.values).toMatchObject({ 名稱: '王小明', 手機: '0912-***-678', 評語: '•••', 請假: '1' })
+  expect(rows[0]!.values).not.toHaveProperty('薪資')
+  // 帶到別張表的也跟著看不到。
+  expect(names(await seen('假單'))).toEqual(['id', '事由', '誰', '代理', '部門'])
+})
+
+test('遮住與看不到的欄位不能拿來搜尋、篩選、排序、分組、統計與畫圖', async () => {
+  for (const search of ['0912345678', '345', '0912', '7777', '機密']) expect((await query('員工', { search })).total, search).toBe(0)
+  for (const field of ['手機', '薪資', '年薪', '評語']) {
+    await refused('POST', url('tables', '員工', 'query'), { ...everything, filters: [{ field, op: 'notEmpty' }] }, 'cview')
+    await refused('POST', url('tables', '員工', 'query'), { ...everything, sorts: [{ field, desc: false }] }, 'cview')
+    await refused('POST', url('tables', '員工', 'query'), { ...everything, group: field }, 'cview')
+    expect((await query('員工', { totals: { [field]: 'filled' } })).totals).toEqual({})
+    await refused('POST', url('tables', '員工', 'chart'), { match: 'all', filters: [], search: '', by: field, chart: {} }, 'cview')
+    await refused('POST', url('tables', '員工', 'chart'), { match: 'all', filters: [], search: '', by: '部門', chart: { total: { op: 'max', field } } }, 'cview')
+    await refused('POST', url('tables', '員工', 'formulas', 'preview'), { first: field, steps: [{ op: '*', number: '1' }] }, 'cview')
+    await refused('POST', url('tables', '員工', 'rules', 'check'), { kind: 'unique', fields: [field] }, 'cedit')
+  }
+  const { text } = await send('POST', url('ask'), { question: '手機是 0912345678 的員工薪資最高多少', clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } }, 'cview')
+  expect(JSON.parse(text).value ?? null).toBeNull()
+  expect((await ok('POST', url('find'), { text: '0912345678' }, 'cview')).tables).toEqual([])
+  expect((await ok('POST', url('find'), { text: '王小明' }, 'cview')).tables[0].rows[0].values.手機).toBe('0912-***-678')
+  await ok('POST', url('match'), { rows: [['王小明', '0912345678']] }, 'cview')
+})
+
+test('下載、修改紀錄、最近刪除也看不到原文', async () => {
+  const csv = await send('POST', url('tables', '員工', 'export'), { ...everything, limit: undefined, offset: undefined, fields: ['名稱', '手機', '評語', '部門'], timeZone: 'Asia/Taipei' }, 'cview')
+  expect(csv.text.trim().split('\r\n').slice(0, 2)).toEqual(['名稱,手機,評語,部門', '王小明,0912-***-678,•••,業務'])
+  await refused('POST', url('tables', '員工', 'export'), { ...everything, limit: undefined, offset: undefined, fields: ['薪資'], timeZone: 'Asia/Taipei' }, 'cview')
+  for (const path of [url('tables', '員工', 'history'), url('tables', '員工', 'rows', at.A!, 'history'), url('tables', '員工', 'trash'), url('news'), url('tables', '假單', 'rows', at.L!, 'history')]) {
+    const { status, text } = await send('GET', path, undefined, 'cview')
+    expect(status, path).toBe(200)
+    expect(text, path).not.toMatch(SECRET)
+    expect(text, path).not.toMatch(/手機|薪資/)
+  }
+})
+
+test('直接連資料庫也讀不到', async () => {
+  const role = await roleOf('cview')
+  for (const c of ['手機', '薪資', '年薪', '評語', '*']) expect(await direct(role, `select ${c === '*' ? c : `"${c}"`} from ${T}`), c).toBe('42501')
+  expect(await direct(role, `select e from ${T} e`)).toBe('42501')
+  expect(await direct(role, `select 1 from ${T} order by "薪資"`)).toBe('42501')
+  expect(await direct(role, `select "名稱" from ${T} order by "id"`)).toEqual([{ 名稱: '王小明' }, { 名稱: '李大華' }])
+  expect(await direct(role, `select * from pg_stats where schemaname = '${SCHEMA}' and attname in ('手機', '薪資')`)).toEqual([])
+  const edit = await roleOf('cedit')
+  for (const sql of [`update ${T} set "薪資" = 1`, `delete from ${T}`, `insert into ${T} ("薪資") values (1)`, `update ${T} set "名稱" = "手機"`, `update ${T} set "名稱" = '' returning "薪資"`, `truncate ${T}`]) expect(await direct(edit, sql), sql).toBe('42501')
+})
+
+test('可以改的人只能改看得到的欄位，也不能刪除整筆', async () => {
+  expect((await seen('員工', 'cedit')).can).toMatchObject({ insert: true, update: true, delete: false })
+  const id = await add('員工', { 名稱: '新人' }, 'cedit')
+  const done = await ok('POST', url('tables', '員工', 'changes'), { update: [{ id: at.A, values: { 部門: '研發' } }] }, 'cedit')
+  expect(done.rows[0].values.手機).toBe('0912-***-678')
+  await ok('POST', url('tables', '員工', 'changes'), { update: [{ id: at.A, values: { 部門: '業務' } }] }, 'cedit')
+  expect(await refused('POST', url('tables', '員工', 'changes'), { update: [{ id: at.A, values: { 手機: '1' } }] }, 'cedit')).toContain('遮住')
+  await refused('POST', url('tables', '員工', 'changes'), { update: [{ id: at.A, values: { 薪資: '1' } }] }, 'cedit')
+  await refused('POST', url('tables', '員工', 'changes'), { remove: [id] }, 'cedit')
+  await refused('POST', url('tables', '員工', 'merge'), { keep: at.A, remove: [id], values: {} }, 'cedit')
+  await ok('POST', url('tables', '員工', 'changes'), { remove: [id] })
+  expect((await query('員工', {}, 'cowner')).rows[0]!.values).toMatchObject({ 手機: '0912345678', 薪資: '7777' })
+  // 看不到全部的人不能替整張表負責。
+  await refused('PUT', url('tables', '員工', 'check'), { every: 30, who: 'cedit@example.com' }, 'cedit')
+})
+
+test('改名、換類型、新增欄位之後仍然看不到；新的欄位先不給看', async () => {
+  await ok('PATCH', url('tables', '員工', 'fields', '薪資'), { name: '月薪' })
+  await ok('PATCH', url('tables', '員工', 'fields', '手機'), { name: '電話' })
+  await ok('POST', url('tables', '員工', 'fields'), { name: '獎金', kind: 'number' })
+  await ok('PATCH', url('tables', '員工', 'fields', '評語'), { kind: 'text' })
+  let t = await seen('員工')
+  expect(names(t)).toEqual(['id', '名稱', '部門', '請假'])
+  expect(t.masked!.map((m) => m.name)).toEqual(['電話', '評語'])
+  expect((await limitsOf('cview'))[0]).toMatchObject({ active: true, columns: { 月薪: 'hide', 電話: 'mask', 獎金: 'hide', 評語: 'mask' } })
+  expect((await query('員工')).rows[0]!.values.評語).toBe('機○一')
+  // 表格改名、變更權限之後也一樣。
+  await ok('PATCH', url('tables', '員工'), { name: '人員' })
+  await ok('PATCH', url('members', ids.cview!), { access: 'edit' })
+  expect(await direct(await roleOf('cview'), `select "月薪" from ${SCHEMA}."人員"`)).toBe('42501')
+  expect((await seen('人員')).can).toMatchObject({ update: true, delete: false })
+  await ok('PATCH', url('members', ids.cview!), { access: 'view' })
+  expect((await seen('人員')).can).toMatchObject({ insert: false, update: false, delete: false })
+  await ok('PATCH', url('tables', '人員'), { name: '員工' })
+  await ok('DELETE', url('tables', '員工', 'fields', '獎金'))
+  await ok('PATCH', url('tables', '員工', 'fields', '月薪'), { name: '薪資' })
+  await ok('PATCH', url('tables', '員工', 'fields', '電話'), { name: '手機' })
+  await ok('PATCH', url('tables', '員工', 'fields', '評語'), { kind: 'longtext' })
+  t = await seen('員工')
+  expect(names(t)).toEqual(['id', '名稱', '部門', '請假'])
+})
+
+test('沒有設定的欄位拿來算的，不會透露看不到的那一欄', async () => {
+  await limit('cview', '假單', { columns: { 代理: 'hide' } })
+  expect(names(await seen('假單'))).toEqual(['id', '事由', '誰', '部門'])
+  expect(await direct(await roleOf('cview'), `select * from ${SCHEMA}."假單的代理"`)).toBe('42501')
+  await limit('cview', '假單', {})
+  expect(names(await seen('假單'))).toContain('代理')
+})
+
+test('名稱被遮住時，連到它的只顯示編號，條件裡的名稱也不給看', async () => {
+  await ok('POST', url('tables', '假單', 'views'), { name: '小明的', config: { match: 'all', filters: [{ field: '誰', op: 'is', value: '王小明' }], sorts: [], hidden: [], remind: true } })
+  await limit('cview', '員工', { columns: { 名稱: 'mask', 薪資: 'hide' } })
+  const t = await seen('員工')
+  expect(t).toMatchObject({ unnamed: true, labelField: null })
+  expect((await query('員工')).rows[0]!.values.名稱).toBe('王○明')
+  const { rows } = await query('假單')
+  expect(rows[0]!.labels).toEqual({ 誰: at.A, 代理: at.B })
+  expect((await send('GET', url('tables'), undefined, 'cview')).text).not.toContain('王小明')
+  expect((await query('假單', { search: '王小明' })).total).toBe(0)
+  await limit('cview', '員工', { columns: { 手機: 'mask', 薪資: 'hide', 評語: 'mask' } })
+})
+
+test('不能設定的情形會說原因', async () => {
+  const put = (name: string, body: object) => refused('PUT', url('members', ids.cview!, 'limits', name), { match: 'all', filters: [], ...body })
+  expect(await put('員工', { columns: { id: 'hide' } })).toContain('不能藏起來')
+  expect(await put('假單', { columns: { 誰: 'mask' } })).toContain('請選看不到')
+  expect(await put('假單', { columns: { 部門: 'hide' } })).toContain('原本的那一欄')
+  expect(await put('員工', { filters: [{ field: '部門', op: 'is', value: '業務' }], columns: { 部門: 'mask' } })).toContain('不能同時')
+  expect(await put('員工', { columns: { 沒有: 'hide' } })).toContain('沒有')
+  // 沒有成功的不會留下一半。
+  expect((await limitsOf('cview'))[0]).toMatchObject({ active: true, filters: [], columns: { 手機: 'mask' } })
+})
+
+test('列和欄可以一起限制；拿掉之後全部看得到', async () => {
+  await limit('cedit', '員工', { filters: [{ field: '部門', op: 'is', value: '業務' }], columns: { 薪資: 'hide' } })
+  const page = await query('員工', {}, 'cedit')
+  expect([page.total, 'x' in page.rows[0]!.values, page.rows[0]!.values.手機]).toEqual([1, false, '0912345678'])
+  expect(names(await seen('員工', 'cedit'))).not.toContain('年薪')
+  await limit('cedit', '員工', {})
+  expect(names(await seen('員工', 'cedit'))).toEqual(expect.arrayContaining(['薪資', '年薪', '手機']))
+  expect((await seen('員工', 'cedit')).can.delete).toBe(true)
+  expect(await direct(await roleOf('cedit'), `select count(*)::int as n from ${T}`)).toEqual([{ n: 2 }])
+  expect((await pool.query('select count(*)::int as n from pg_policy where polrelid = $1::regclass', [T])).rows[0].n).toBe(0)
+})
+
+test('有人在 tabloom 之外開放了，也不會顯示，並且說限制已經失效', async () => {
+  const role = await roleOf('cview')
+  await pool.query(`grant select on ${T} to "${role}"`)
+  expect((await limitsOf('cview'))[0]!.active).toBe(false)
+  expect(names(await seen('員工'))).not.toContain('薪資')
+  await limit('cview', '員工', { columns: { 手機: 'mask', 薪資: 'hide', 評語: 'mask' } })
+  expect((await limitsOf('cview'))[0]!.active).toBe(true)
+  await pool.query(`grant select on ${T} to public`)
+  expect(await refused('PUT', url('members', ids.cview!, 'limits', '員工'), { match: 'all', filters: [], columns: { 薪資: 'hide' } })).toContain('另外開放')
+  await pool.query(`revoke select on ${T} from public`)
+})
+
+test('共用金鑰也能限制哪幾筆與哪幾欄', async () => {
+  const limits = { 員工: { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }], columns: { 手機: 'mask', 薪資: 'hide' } } }
+  expect(await ok('POST', url('keys', 'preview', '員工'), { match: 'all', filters: limits.員工.filters })).toEqual({ total: 2, visible: 1 })
+  const { token } = await ok('POST', url('keys'), { name: '客服的 AI', tables: ['員工', '假單'], limits })
+  const [key] = await ok<AccessKey[]>('GET', url('keys'))
+  expect(key).toMatchObject({ tables: ['假單', '員工'], limits: [{ table: '員工', active: true, ...limits.員工 }] })
+  const ai = async (path: string, payload?: object) => app.inject({ method: payload ? 'POST' : 'GET', url: encodeURI(path), payload, headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })
+  const listed = (await ai('/api/v1/tables')).json().tables.find((t: { name: string }) => t.name === '員工')
+  expect(listed.fields.map((f: { name: string }) => f.name)).toEqual(['id', '名稱', '部門', '評語', '請假', '手機'])
+  const all = (await ai('/api/v1/tables/員工/query', {})).json()
+  expect([all.total, all.rows[0].values.手機]).toEqual([1, '0912-***-678'])
+  expect((await ai('/api/v1/tables/員工/query', { fields: ['手機'] })).json().rows[0].values).toEqual({ 手機: '0912-***-678' })
+  expect((await ai(`/api/v1/tables/員工/rows/${at.A}`)).json().values.手機).toBe('0912-***-678')
+  expect((await ai(`/api/v1/tables/員工/rows/${at.B}`)).statusCode).toBe(404)
+  for (const q of [{ filters: [{ field: '手機', op: 'contains', value: '345' }] }, { sorts: [{ field: '薪資' }] }, { groupBy: { field: '手機' } }, { totals: [{ field: '薪資', op: 'sum' }] }, { totals: [{ field: '手機', op: 'filled' }] }]) {
+    const res = await ai('/api/v1/tables/員工/query', q)
+    expect(res.statusCode).toBeGreaterThanOrEqual(400)
+    expect(res.body).not.toMatch(SECRET)
+  }
+  expect((await ai('/api/v1/tables/員工/query', { search: '345' })).json().total).toBe(0)
+  const lent = (await ai('/api/v1/tables/假單/query', {})).json().rows[0].values
+  expect(lent).toEqual({ id: 1, 事由: '特休', 誰: '王小明', 代理: [], 部門: '業務' })
+  const { rows: [{ username: role }] } = await pool.query('select username from tabloom.keys')
+  expect(await direct(role, `select "手機" from ${T}`)).toBe('42501')
+  expect(await direct(role, `select "名稱" from ${T}`)).toEqual([{ 名稱: '王小明' }])
+  expect(await direct(role, `select * from ${SCHEMA}."假單的代理"`)).toEqual([])
+
+  // 只改表格時照原本的限制；欄位改名、選項改名、新增欄位也跟著。
+  await ok('PUT', url('keys', key!.id), { tables: ['員工'] })
+  await ok('PATCH', url('tables', '員工', 'fields', '薪資'), { name: '月薪' })
+  await ok('POST', url('tables', '員工', 'fields'), { name: '獎金', kind: 'number' })
+  await ok('PATCH', url('tables', '員工', 'fields', '部門'), { options: [{ name: '業務部', was: '業務' }, { name: '研發', was: '研發' }] })
+  const after = (await ai('/api/v1/tables/員工/query', {})).json()
+  expect([after.total, Object.keys(after.rows[0].values)]).toEqual([1, ['id', '名稱', '部門', '評語', '手機']])
+  expect((await ok<AccessKey[]>('GET', url('keys')))[0]!.limits[0]).toMatchObject({ filters: [{ value: '業務部' }], columns: { 月薪: 'hide', 獎金: 'hide', 手機: 'mask' } })
+  expect(await refused('PUT', url('keys', key!.id), { tables: ['員工'], limits: { 員工: { match: 'all', filters: [{ field: '名稱', op: 'isMe' }] } } })).toBeTruthy()
+  expect(await refused('DELETE', url('tables', '員工', 'fields', '部門'))).toContain('金鑰「客服的 AI」')
+
+  // 不再開放的表格，限制一併拿掉。
+  await ok('PUT', url('keys', key!.id), { tables: ['假單'] })
+  expect((await ok<AccessKey[]>('GET', url('keys')))[0]).toMatchObject({ tables: ['假單'], limits: [] })
+  await ok('PUT', url('keys', key!.id), { tables: ['員工'], limits: {} })
+  expect((await ai('/api/v1/tables/員工/query', {})).json().total).toBe(2)
+  for (const method of ['POST', 'PUT'] as const) await refused(method, method === 'POST' ? url('keys') : url('keys', key!.id), { ...(method === 'POST' && { name: 'x' }), tables: ['員工'], limits: {} }, 'cedit')
+  await refused('POST', url('keys', 'preview', '員工'), { match: 'all', filters: [] }, 'cedit')
+  await ok('DELETE', url('keys', key!.id))
+  await ok('PATCH', url('tables', '員工', 'fields', '月薪'), { name: '薪資' })
+})
+
+test('一定要填的欄位看不到時不能新增；不能拆開或攤開有人看不到的表', async () => {
+  await ok('PATCH', url('tables', '員工', 'fields', '部門'), { options: [{ name: '業務', was: '業務部' }, { name: '研發', was: '研發' }] })
+  await limit('cedit', '員工', { columns: { 薪資: 'hide' } })
+  await pool.query(`alter table ${T} alter column "薪資" set not null`)
+  expect((await seen('員工', 'cedit')).can.insert).toBe(false)
+  await pool.query(`alter table ${T} alter column "薪資" drop not null`)
+  expect((await seen('員工', 'cedit')).can.insert).toBe(true)
+  await ok('PUT', url('tables', '假單', 'fields', '誰', 'lookups'), { fields: [] })
+  expect(await refused('POST', url('tables', '員工', 'split'), { by: '部門', fields: ['手機'], name: '部門表', acceptLoss: 99 })).toContain('cedit')
+})

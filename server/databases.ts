@@ -1,12 +1,12 @@
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
-import type { Access, AccessKey, AppAccount, AppConnection, Database, Member, MemberLimit, Members, SslMode } from '../shared/types.ts'
+import type { Access, AccessKey, AppAccount, AppConnection, Database, Member, MemberLimit, Members, RowLimit, SslMode } from '../shared/types.ts'
 import { Budget } from './budget.ts'
 import { createPool, prepare, quote, transaction } from './db.ts'
 import { explainConnectError, UserError } from './errors.ts'
-import { applyLimit, hiddenTables, limitedTables, type Managed } from './limits.ts'
+import { applyLimit, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from './limits.ts'
 import { Catalog } from './catalog.ts'
-import { Meta } from './meta.ts'
+import { KEY, Meta } from './meta.ts'
 import { changeAccess, changePassword, createReader, createRole, dropRole, grant, myRole, readableBy, setReadable, takeOver, useSchema } from './roles.ts'
 import { Secrets } from './secrets.ts'
 
@@ -220,15 +220,22 @@ export class Databases {
     const { pool, schema } = await this.connect(id, userId)
     const failed: string[] = []
     for (const m of await this.#managed(id)) {
-      await this.#changeAccess(id, pool, schema, m.username, m.access).catch(() => failed.push(m.name))
+      await this.#changeAccess(id, pool, schema, m, m.access).catch(() => failed.push(m.name))
     }
     if (failed.length) throw new UserError(`帳號已經更換，但新帳號無法更新這些帳號的權限：${failed.join('、')}。`, 409)
   }
 
   /** 重新授權；對這個人藏起來的表格維持看不到。 */
-  async #changeAccess(id: string, pool: pg.Pool, schema: string, username: string, access: Access) {
+  async #changeAccess(id: string, pool: pg.Pool, schema: string, { username, user }: { username: string; user: string | null }, access: Access) {
     const { rows } = await this.#db.query<{ via: string }>(`select options ->> 'via' as via from tabloom.fields where database_id = $1 and kind = 'links'`, [id])
-    return changeAccess(pool, schema, username, access, await this.#hidden(id, username), rows.map((r) => r.via))
+    return changeAccess(pool, schema, username, access, await this.#hidden(id, username), rows.map((r) => r.via), async (tx) => {
+      const meta = new Meta(this.#db, id, await this.owner(id))
+      if (!user || !(await meta.limitsOf(user)).some((l) => Object.keys(l.columns).length)) return
+      const cat = await Catalog.load(tx, schema, meta)
+      for (const table of cat.tables) {
+        for (const { limit, ...member } of await meta.limits(table.name)) if (member.user === user && limit.columns) await applyLimit(tx, cat, table, limit, { ...member, access })
+      }
+    })
   }
 
   /** 對這個人藏起來的表格。 */
@@ -341,21 +348,22 @@ export class Databases {
 
   async keys(id: string, userId: string): Promise<AccessKey[]> {
     await this.#owned(id, userId)
-    const { rows } = await this.#db.query<{ id: string; name: string; username: string; usedAt: string | null }>(
-      `select id::text, name, username, to_json(used_at) #>> '{}' as "usedAt" from tabloom.keys where database_id = $1 order by tabloom.keys.id`, [id])
+    const { rows } = await this.#db.query<{ id: string; name: string; username: string; usedAt: string | null; limits: Record<string, RowLimit> }>(
+      `select id::text, name, username, limits, to_json(used_at) #>> '{}' as "usedAt" from tabloom.keys where database_id = $1 order by tabloom.keys.id`, [id])
     if (!rows.length) return []
     const { pool, cat } = await this.#catalog(id, userId)
     const keys: AccessKey[] = []
-    for (const { username, ...key } of rows) {
+    for (const { username, limits, ...key } of rows) {
       // 有人在 tabloom 之外刪掉角色時，讀不到任何表格。
       const exists = (await pool.query('select from pg_roles where rolname = $1', [username])).rowCount
-      keys.push({ ...key, tables: exists ? await readableBy(pool, cat, username) : [] })
+      const tables = exists ? await readableBy(pool, cat, username) : []
+      keys.push({ ...key, tables, limits: exists ? await this.#limits(pool, cat.schema, username, Object.entries(limits).filter(([table]) => tables.includes(table)).map(([table, limit]) => ({ ...limit, table }))) : [] })
     }
     return keys
   }
 
   /** 金鑰只在建立或更換時出現一次。 */
-  async addKey(id: string, userId: string, rawName: string, tables: string[]): Promise<{ token: string }> {
+  async addKey(id: string, userId: string, rawName: string, tables: string[], limits: Record<string, RowLimit> = {}): Promise<{ token: string }> {
     const target = await this.#owned(id, userId)
     const name = rawName.trim()
     if (!name) throw new UserError('請輸入給誰用，例如「公司的 AI 助理」。')
@@ -365,21 +373,49 @@ export class Databases {
     const token = newToken()
     try {
       await this.#test(target, { username, password })
-      await this.#db.query('insert into tabloom.keys (database_id, name, token_hash, username, password_encrypted) values ($1, $2, $3, $4, $5)',
+      const { rows: [key] } = await this.#db.query<{ id: string }>('insert into tabloom.keys (database_id, name, token_hash, username, password_encrypted) values ($1, $2, $3, $4, $5) returning id::text',
         [id, name, hashToken(token), username, this.#secrets.encrypt(password, `${id}/${username}`)])
+      // 金鑰還沒交給任何人，所以分兩步也不會有人先看到。
+      if (Object.keys(limits).length) await this.setKeyTables(id, userId, key!.id, tables, limits)
     } catch (e) {
+      await this.#db.query('delete from tabloom.keys where username = $1 and database_id = $2', [username, id])
       await dropRole(pool, username).catch(() => {})
       throw e
     }
     return { token }
   }
 
-  async setKeyTables(id: string, userId: string, keyId: string, tables: string[]) {
+  /** limits 是每張表看得到哪幾筆、哪幾欄；沒有給就照原本的，不再開放的表格則一併拿掉。 */
+  async setKeyTables(id: string, userId: string, keyId: string, tables: string[], limits?: Record<string, RowLimit>) {
     await this.#owned(id, userId)
     if (!tables.length) throw new UserError('請至少選一張表格；不再使用的話，請刪除這把金鑰。')
     const { username } = await this.#key(id, keyId)
-    const { pool, cat } = await this.#catalog(id, userId)
-    await transaction(pool, (tx) => setReadable(tx, cat, username, tables))
+    const { pool, schema } = await this.connect(id, userId)
+    await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
+      const { rows: [saved] } = await settings.query<{ name: string; limits: Record<string, RowLimit> }>('select name, limits from tabloom.keys where id = $1 for update', [keyId])
+      const user = KEY + keyId, meta = new Meta(settings, id, userId)
+      const cat = await Catalog.load(tx, schema, meta)
+      for (const name of Object.keys({ ...saved!.limits, ...limits })) {
+        const { hidden: _, ...limit } = (limits ?? saved!.limits)[name] ?? { match: 'all', filters: [] }
+        await meta.saveLimit(name, user, tables.includes(name) ? limit : { match: 'all', filters: [] })
+      }
+      // 先全部拿掉再重新設定，換過好幾次也不會留下舊的條件。
+      await dropLimits(tx, username)
+      await setReadable(tx, cat, username, tables)
+      for (const { name, match, filters, columns } of await meta.limitsOf(user)) await applyLimit(tx, cat, cat.table(name), { match, filters, columns }, { user, username, email: `金鑰「${saved!.name}」`, access: 'view' })
+    }))
+  }
+
+  /** 每個限制現在是不是真的有效；可能有人在 tabloom 之外移除了。 */
+  async #limits(pool: pg.Pool, schema: string, username: string, saved: Omit<MemberLimit, 'active'>[]): Promise<MemberLimit[]> {
+    if (!saved.length) return []
+    const rows = await limitedTables(pool, schema, username), tables = await hiddenTables(pool, schema, username)
+    const found: MemberLimit[] = []
+    for (const l of saved) {
+      const columns = Object.keys(l.columns ?? {})
+      found.push({ ...l, active: l.hidden ? tables.has(l.table) : (!l.filters.length || rows.has(l.table)) && (!columns.length || !(await openColumns(pool, schema, username, l.table, columns)).length) })
+    }
+    return found
   }
 
   async renewKey(id: string, userId: string, keyId: string): Promise<{ token: string }> {
@@ -440,10 +476,7 @@ export class Databases {
     const { pool, schema } = await this.connect(id, userId)
     try {
       const members: Member[] = []
-      for (const { username, saved, ...m } of rows) {
-        const active = saved.length ? await { rows: await limitedTables(pool, schema, username!), tables: await hiddenTables(pool, schema, username!) } : null
-        members.push({ ...m, limits: saved.map((l) => ({ ...l, active: (l.hidden ? active!.tables : active!.rows).has(l.table) })) })
-      }
+      for (const { username, saved, ...m } of rows) members.push({ ...m, limits: saved.length ? await this.#limits(pool, schema, username!, saved) : [] })
       return { members, ...await myRole(pool) }
     } catch (e) {
       throw explainConnectError(e) ?? e
@@ -473,7 +506,7 @@ export class Databases {
     }
     const { pool, schema } = await this.connect(id, ownerId)
     if (current?.access && current.username) {
-      const unshared = await this.#changeAccess(id, pool, schema, current.username, access)
+      const unshared = await this.#changeAccess(id, pool, schema, { username: current.username, user: member.id }, access)
       await this.#db.query('update tabloom.members set access = $3 where database_id = $1 and user_id = $2', [id, member.id, access])
       // 降級後，原本由他調整的表格改由管理者負責。
       if (access !== 'create') await this.#db.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, member.id])

@@ -7,6 +7,9 @@ import { convert, findNamed, findNewNames, isText, KEY_NAME, sameKey, SIMILAR_LI
 import { getRows, textExpr } from './rows.ts'
 import type pg from 'pg'
 
+/** 只讀看得到的欄位；有看不到的時，資料庫不接受 *。 */
+const stored = (table: Table) => table.fields.filter((f) => !isBorrowed(f) && !f.via && !f.cell).map((f) => quote(f.name)).join(', ') || 'null'
+
 /** 猜測適合哪張表時，每張表看最新的幾筆就夠。 */
 const SAMPLE = 5000
 /** 看內容的樣子，幾十筆就夠。 */
@@ -26,7 +29,7 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
     const fields = table.fields.filter((f) => !isBorrowed(f) && !['checkbox', 'longtext', 'other', 'multi', 'links'].includes(f.kind))
     if (!fields.length) continue
     const { rows: hits } = await db.query<{ n: number; v: string }>(
-      `select distinct u.n, u.v from (select * from ${cat.ref(table)} ${table.primaryKey ? `order by ${quote(table.primaryKey)} desc` : ''} limit ${SAMPLE}) r
+      `select distinct u.n, u.v from (select ${stored(table)} from ${cat.ref(table)} ${table.primaryKey ? `order by ${quote(table.primaryKey)} desc` : ''} limit ${SAMPLE}) r
         cross join lateral (values ${fields.map((f, n) => `(${n}, lower(btrim(${textExpr(cat, table, f)})))`).join(', ')}) u(n, v) where u.v = any($1::text[])`, [values])
     const byField = new Map<string, Set<string>>(fields.map((f) => [f.name, new Set()]))
     for (const h of hits) byField.get(fields[h.n]!.name)!.add(h.v)
@@ -46,7 +49,7 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
     const fields = table.fields.filter((f) => !isBorrowed(f) && !['longtext', 'other', 'multi', 'links'].includes(f.kind))
     if (!fields.length) continue
     const { rows: some } = await db.query<Record<string, string | null>>(
-      `select ${fields.map((f, n) => `left(${textExpr(cat, table, f)}, 60) as "${n}"`).join(', ')} from (select * from ${cat.ref(table)} order by ${quote(table.primaryKey!)} desc limit ${LOOK}) r`)
+      `select ${fields.map((f, n) => `left(${textExpr(cat, table, f)}, 60) as "${n}"`).join(', ')} from (select ${stored(table)} from ${cat.ref(table)} order by ${quote(table.primaryKey!)} desc limit ${LOOK}) r`)
     samples.set(table.name, new Map(fields.map((f, n) => [f.name, some.flatMap((r) => r[n] ?? [])])))
   }
 

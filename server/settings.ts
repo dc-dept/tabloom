@@ -113,6 +113,8 @@ export async function ensureSettings(db: Db) {
       used_at timestamptz
     );
     create index if not exists keys_database on tabloom.keys (database_id);
+    -- 每張表看得到哪幾筆、哪幾欄，格式和 limits.config 相同。
+    alter table tabloom.keys add column if not exists limits jsonb not null default '{}';
     -- 個人金鑰：用本人的資料庫帳號連線，所以能做的不會超過本人；離開資料庫時跟著刪除。tables 是表格的編號，改名後不變。
     create table if not exists tabloom.member_keys (
       id bigint generated always as identity primary key,

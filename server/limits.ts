@@ -1,10 +1,11 @@
 import pg from 'pg'
 import { groupBy } from '../shared/spread.ts'
-import { isBorrowed, type Access, type Field, type Filter, type RowLimit, type Table } from '../shared/types.ts'
+import { canMask } from '../shared/mask.ts'
+import { isBorrowed, type Access, type ColumnLimit, type Field, type Filter, type RowLimit, type Table } from '../shared/types.ts'
 import { CELLS_PREFIX, ROWS_PREFIX as PREFIX, type Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { isPgError, UserError } from './errors.ts'
-import { followFilters } from './meta.ts'
+import { followFilters, KEY } from './meta.ts'
 import { filterSql, Params } from './rows.ts'
 
 // 每位同事看得到哪些資料，由 PostgreSQL 的資料列權限（RLS）執行，連直接連線也繞不過。
@@ -46,17 +47,23 @@ export async function previewLimit(db: Db, cat: Catalog, table: Table, limit: Ro
   return { total: Number(r!.total), visible: Number(r!.visible) }
 }
 
-/** 換上新的條件；沒有條件就是全部都看得到，hidden 是整張表都看不到。要在交易裡執行。 */
+/**
+ * 換上新的設定；沒有條件就是每一筆都看得到，hidden 是整張表都看不到，columns 是看不到或遮住的欄位。
+ * 要在交易裡執行，而且設定要先存好：配對與明細會看存好的內容。
+ */
 export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, limit: RowLimit, member: Managed) {
   const ref = cat.ref(table)
   const role = quote(member.username)
   const policy = quote(PREFIX + member.username)
-  const { rows: [now] } = await tx.query<{ mine: boolean; on: boolean; readable: boolean }>(
-    `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on, has_table_privilege($2::name, oid, 'select') as readable
+  const closed = limit.hidden ? [] : Object.keys(limit.columns ?? {})
+  const { rows: [now] } = await tx.query<{ mine: boolean; on: boolean; whole: boolean }>(
+    `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on, has_table_privilege($2::name, oid, 'select') as whole
        from pg_class where oid = $1::regclass`, [ref, member.username])
   if (!now!.mine) throw new UserError(`「${table.name}」不是用你的資料庫帳號建立的，不能設定誰看得到哪些資料。請資料庫管理者處理。`, 403)
   await tx.query(`drop policy if exists ${policy} on ${ref}`)
-  if ((limit.hidden || limit.filters.length) && await cat.meta.manages(member.user, table.name)) throw new UserError(`「${table.name}」由對方管理，他一定看得到全部。要限制的話，請先把他的權限改成「可以改」。`, 409)
+  if ((limit.hidden || limit.filters.length || closed.length) && await cat.meta.manages(member.user, table.name)) throw new UserError(`「${table.name}」由對方管理，他一定看得到全部。要限制的話，請先把他的權限改成「可以改」。`, 409)
+  if (member.user.startsWith(KEY) && limit.filters.some((f) => f.op === 'isMe')) throw new UserError('金鑰不屬於任何人，所以不能用「是他本人」決定看得到哪些資料。')
+  for (const name of closed) checkClosable(cat, table, name, limit)
   // 只限制明細的幾筆時，寬表上那幾格看起來會和空白一樣，對方填了才發現存不進去。
   const [cell] = limit.filters.length ? cat.cellsIn(table.name) : []
   if (cell) throw new UserError(`「${table.name}」存的是「${cell.table.name}」的每一格，請到「${cell.table.name}」設定對方看得到哪幾列，這裡會跟著一樣。`, 409)
@@ -70,19 +77,19 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
     await hide(tx, ref, table.name, member.username)
     await limitPairings(tx, cat, table, member)
     await limitDetails(tx, cat, table, member)
-    // 別張表的條件可能要查這張表，那樣對方會連那張表也打不開。
-    for (const { name, filters } of await cat.meta.limitsOf(member.user)) {
-      if (name !== table.name && filters.length && cat.tables.some((t) => t.name === name)) await tryAs(tx, role, cat.ref(name), name)
-    }
-    return
+    return tryOthers(tx, cat, table, member)
   }
-  if (!now!.readable) {
+  if (closed.length) await showColumns(tx, cat, table, closed, member)
+  else if (!now!.whole) {
+    // 收回整張表的權限時，每一欄各自的權限也一併收回。
+    await tx.query(`revoke all on ${ref} from ${role}`)
     await show(tx, ref, member)
   }
   if (!limit.filters.length) {
     await tidy(tx, [ref])
     await limitPairings(tx, cat, table, member)
-    return limitDetails(tx, cat, table, member)
+    await limitDetails(tx, cat, table, member)
+    return closed.length ? tryOthers(tx, cat, table, member) : undefined
   }
 
   if (!now!.on) await openToEveryone(tx, ref)
@@ -90,6 +97,106 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
   await limitPairings(tx, cat, table, member)
   await limitDetails(tx, cat, table, member)
   await tryAs(tx, role, ref, table.name)
+  if (closed.length) await tryOthers(tx, cat, table, member)
+}
+
+/** 別張表的條件可能要查這張表，那樣對方會連那張表也打不開。 */
+async function tryOthers(tx: Db, cat: Catalog, table: Table, member: Managed) {
+  for (const { name, filters } of await cat.meta.limitsOf(member.user)) {
+    if (name !== table.name && filters.length && cat.tables.some((t) => t.name === name)) await tryAs(tx, quote(member.username), cat.ref(name), name)
+  }
+}
+
+/** 哪些欄位可以藏起來或遮住。 */
+function checkClosable(cat: Catalog, table: Table, name: string, limit: RowLimit) {
+  const f = cat.field(table, name), masked = limit.columns![name] === 'mask'
+  if (f.primaryKey) throw new UserError(`「${name}」用來分辨每一筆，不能藏起來。`)
+  if (isBorrowed(f)) throw new UserError(`「${name}」的內容來自別的欄位，請到原本的那一欄設定，這裡會跟著一樣。`)
+  if (f.cell) throw new UserError(`「${name}」存在「${f.cell.table}」裡，不能只藏其中幾欄。`)
+  if (cat.cellsIn(table.name).length) throw new UserError(`「${table.name}」存的是「${cat.cellsIn(table.name)[0]!.table.name}」的每一格，不能只藏其中幾欄。`)
+  if (limit.filters.some((x) => x.field === name)) throw new UserError(`「${name}」用來決定看得到哪幾筆，不能同時藏起來或遮住。請先改掉條件。`)
+  if (masked && !canMask(f.kind)) throw new UserError(`「${name}」這種欄位沒辦法遮住一部分，請選看不到。`)
+  if (masked && !table.primaryKey) throw new UserError(`「${table.name}」沒有主鍵，不能遮住一部分，請選看不到。`)
+}
+
+/**
+ * 只開放一部分的欄位。遮住的和看不到的一樣，資料庫都不讓他讀原文；遮住的樣子由 tabloom 另外產生（masks.ts）。
+ * 不能刪除整筆：看不到的內容會跟著消失，而他救不回來。
+ */
+async function showColumns(tx: Db, cat: Catalog, table: Table, closed: string[], { username, access, email }: Managed) {
+  const ref = cat.ref(table), to = quote(username)
+  // 照別的欄位算出來的，看得到結果就推得回去，所以一起藏。
+  const { rows } = await tx.query<{ name: string; needs: string[] }>(
+    `select a.attname::text as name, array(select b.attname::text from pg_attrdef e join pg_depend p on p.classid = 'pg_attrdef'::regclass and p.objid = e.oid and p.refclassid = 'pg_class'::regclass and p.refobjid = a.attrelid
+              join pg_attribute b on b.attrelid = a.attrelid and b.attnum = p.refobjsubid where e.adrelid = a.attrelid and e.adnum = a.attnum and a.attgenerated <> '' and b.attnum <> a.attnum) as needs
+       from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped order by a.attnum`, [ref])
+  const hidden = rows.filter((c) => closed.includes(c.name) || c.needs.some((n) => closed.includes(n))).map((c) => c.name)
+  const open = rows.filter((c) => !hidden.includes(c.name)).map((c) => quote(c.name)).join(', ')
+  await tx.query(`revoke all on ${ref} from ${to}`)
+  await tx.query(`grant ${PRIVILEGES[access].filter((p) => p !== 'delete').map((p) => `${p} (${open})`).join(', ')} on ${ref} to ${to}`)
+  if (access !== 'view') for (const sequence of await sequencesOf(tx, ref)) await tx.query(`grant usage on sequence ${sequence} to ${to}`)
+  const { rows: left } = await tx.query<{ name: string }>(
+    `select n as name from unnest($2::text[]) n where has_column_privilege($1::name, $3::regclass, n, 'select, insert, update')`, [username, hidden, ref])
+  if (left.length) throw new UserError(`資料庫另外開放了「${table.name}」的「${left.map((l) => l.name).join('」、「')}」，沒辦法對 ${email} 藏起來。請資料庫管理者調整。`, 409)
+}
+
+/** 每張表有哪些欄位，用改名也不會變的代號記著。 */
+const keyed = (table: Table, numbers: Map<string, string>) => table.fields.map((f) => ({ field: f, key: f.via ? `via ${f.via.table}` : numbers.get(f.name) ?? `name ${f.name}` }))
+
+async function columnNumbers(tx: Db, cat: Catalog, tables: Table[]) {
+  const { rows } = await tx.query<{ oid: string; table: string; name: string | null; num: number }>(
+    `select c.oid::text as oid, c.relname as table, a.attname::text as name, a.attnum::int as num from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped where n.nspname = $1 and c.relname = any($2)`, [cat.schema, tables.map((t) => t.name)])
+  return new Map(tables.map((t) => {
+    const own = rows.filter((r) => r.table === t.name)
+    return [t.name, { oid: own[0]!.oid, fields: keyed(t, new Map(own.flatMap((r) => (r.name === null ? [] : [[r.name, `column ${r.num}`]])))) }]
+  }))
+}
+
+/**
+ * 調整結構之後，看不到的欄位仍然看不到：改名的跟著走，換類型而重建的照舊。
+ * 新增的欄位先當作看不到，因為管理的人還沒決定要不要給他看。
+ */
+export async function keepColumns<T>(tx: pg.PoolClient, cat: Catalog, reload: () => Promise<Catalog>, run: () => Promise<T>): Promise<T> {
+  const names = await cat.meta.columnLimited()
+  const tables = cat.tables.filter((t) => names.includes(t.name))
+  if (!tables.length) return run()
+  const saved = []
+  for (const [name, was] of await columnNumbers(tx, cat, tables)) saved.push({ ...was, limits: (await cat.meta.limits(name)).filter((l) => l.limit.columns) })
+  const result = await run()
+  const now = await reload()
+  const after = new Map([...(await columnNumbers(tx, now, now.tables))].map(([name, t]) => [t.oid, { name, fields: t.fields }]))
+  const shape = (fields: ReturnType<typeof keyed>) => JSON.stringify(fields.filter(({ field: f }) => !isBorrowed(f)).map(({ field: f, key }) => [key, f.name, f.kind, f.formula]))
+  for (const { oid, fields: old, limits } of saved) {
+    const next = after.get(oid)
+    if (!next || shape(old) === shape(next.fields)) continue
+    const table = now.table(next.name)
+    for (const { user } of limits) {
+      // 執行時條件可能跟著改了，所以重新讀一次；欄位照原本的。
+      const found = (await now.meta.limits(table.name)).find((l) => l.user === user)
+      if (!found) continue
+      const { limit, ...member } = found, columns: Record<string, ColumnLimit> = {}
+      const { columns: closed = {} } = limits.find((l) => l.user === user)!.limit
+      for (const { field: f, key } of next.fields) {
+        if (f.primaryKey || isBorrowed(f) || f.cell) continue
+        const was = old.find((o) => o.key === key) ?? old.find((o) => o.field.name === f.name)
+        const how = was ? closed[was.field.name] : 'hide'
+        if (how) columns[f.name] = how === 'mask' && !canMask(f.kind) ? 'hide' : how
+      }
+      const to = { ...limit, columns }
+      await now.meta.saveLimit(table.name, user, to)
+      await applyLimit(tx, now, table, to, member)
+    }
+  }
+  return result
+}
+
+/** 設定成看不到、但實際上讀得到的欄位；可能有人在 tabloom 之外開放了。 */
+export async function openColumns(db: Db, schema: string, role: string, table: string, columns: string[]) {
+  const { rows } = await db.query<{ name: string }>(
+    `select a.attname::text as name from pg_class c join pg_namespace n on n.oid = c.relnamespace join pg_attribute a on a.attrelid = c.oid
+      where n.nspname = $1 and c.relname = $2 and a.attname = any($3) and not a.attisdropped and has_column_privilege($4::name, c.oid, a.attnum, 'select')`, [schema, table, columns, role])
+  return rows.map((r) => r.name)
 }
 
 /** 重新開放整張表。 */
@@ -120,7 +227,7 @@ async function tryAs(tx: Db, role: string, ref: string, name: string) {
   try {
     await tx.query(`grant ${role} to current_user with inherit false, set true; set local role ${role}; select count(*) from ${ref}; reset role`)
   } catch (e) {
-    if (isPgError(e) && e.code === '42501') throw new UserError(`「${name}」的條件要用到一張對方看不到的表，這樣對方會打不開「${name}」。請先改掉其中一個設定。`, 409)
+    if (isPgError(e) && e.code === '42501') throw new UserError(`「${name}」的條件要用到對方看不到的表或欄位，這樣對方會打不開「${name}」。請先改掉其中一個設定。`, 409)
     if (isPgError(e) && e.code === '42P17') throw new UserError('兩張表的條件互相參照，沒辦法判斷。請改用這張表自己的欄位。', 409)
     throw e
   }
@@ -140,20 +247,21 @@ async function limitPairings(tx: Db, cat: Catalog, table: Table, member: Managed
  * 重新開放時一起還回去，除非明細表自己另外設定成藏起來。明細表不能再攤開，所以只有一層。
  */
 export async function limitDetails(tx: Db, cat: Catalog, table: Table, member: Managed) {
-  const { username } = member
+  const { username } = member, key = member.user.startsWith(KEY)
   const own = new Set((await cat.meta.limitsOf(member.user)).filter((l) => l.hidden).map((l) => l.name))
   const details = new Map(table.fields.flatMap(({ cell }) => (cell ? [[cell.table, cell.link] as const] : [])))
   for (const [detail, link] of details) {
     const ref = cat.ref(detail)
     const { rows: [now] } = await tx.query<{ mine: boolean; on: boolean; limited: boolean; hidden: boolean; readable: boolean }>(
-      `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on, not has_table_privilege($2::name, $3::regclass, 'select') as hidden, has_table_privilege($2::name, oid, 'select') as readable,
+      `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on, not has_any_column_privilege($2::name, $3::regclass, 'select') as hidden, has_any_column_privilege($2::name, oid, 'select') as readable,
               exists (select from pg_policy where polname = $4 and polrelid = $3::regclass) as limited
          from pg_class where oid = $1::regclass`, [ref, username, cat.ref(table), PREFIX + username])
     if (!now!.mine) throw new UserError(`「${detail}」不是用你的資料庫帳號建立的，不能設定誰看得到哪些資料。請資料庫管理者處理。`, 403)
     const policy = quote(CELLS_PREFIX + username)
     await tx.query(`drop policy if exists ${policy} on ${ref}`)
     if (now!.hidden) await hide(tx, ref, detail, username)
-    else if (!now!.readable && !own.has(detail)) await show(tx, ref, member)
+    // 金鑰的明細表只開放寬表用到的欄位，由 shareCells 處理。
+    else if (!now!.readable && !own.has(detail) && !key) await show(tx, ref, member)
     if (!now!.limited && !now!.hidden) {
       await tidy(tx, [ref])
       await limitPairings(tx, cat, cat.table(detail), member)
@@ -168,18 +276,21 @@ export async function limitDetails(tx: Db, cat: Catalog, table: Table, member: M
 }
 
 /** 連到好幾筆的配對：兩邊都看得到，才看得到這一對。兩張表都沒有限制這個人時就不必加。 */
-export async function limitPairing(tx: Db, cat: Catalog, via: NonNullable<Field['via']>, source: Table, target: Table, { username, access }: Pick<Managed, 'username' | 'access'>) {
+export async function limitPairing(tx: Db, cat: Catalog, via: NonNullable<Field['via']>, source: Table, target: Table, { user, username, access }: Pick<Managed, 'user' | 'username' | 'access'>) {
   const ref = cat.ref(via.table)
   const name = PREFIX + username
   const { rows: [now] } = await tx.query<{ mine: boolean; on: boolean; limited: boolean; hidden: boolean; readable: boolean }>(
     `select pg_has_role(relowner, 'usage') as mine, relrowsecurity as on,
             exists (select from pg_policy where polname = any($5) and polrelid in ($3::regclass, $4::regclass)) as limited,
-            not has_table_privilege($2::name, $3::regclass, 'select') or not has_table_privilege($2::name, $4::regclass, 'select') as hidden,
+            not has_any_column_privilege($2::name, $3::regclass, 'select') or not has_any_column_privilege($2::name, $4::regclass, 'select') as hidden,
             has_table_privilege($2::name, oid, 'select') as readable
        from pg_class where oid = $1::regclass`, [ref, username, cat.ref(source), cat.ref(target), [name, CELLS_PREFIX + username]])
   if (!now!.mine) throw new UserError(`「${via.table}」不是用你的資料庫帳號建立的，不能設定誰看得到哪些資料。請資料庫管理者處理。`, 403)
   await tx.query(`drop policy if exists ${quote(name)} on ${ref}`)
-  if (now!.hidden) {
+  // 這一欄對他藏起來時，配對也要讀不到；從對方那張表也看不出來。
+  const field = source.fields.find((f) => f.via?.table === via.table)?.name
+  const closed = field !== undefined && (await cat.meta.limitsOf(user)).some((l) => l.name === source.name && Object.hasOwn(l.columns, field))
+  if (now!.hidden || closed) {
     await tidy(tx, [ref])
     return hide(tx, ref, via.table, username)
   }

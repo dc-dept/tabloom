@@ -98,7 +98,7 @@ export async function sharePairing(db: Db, cat: Catalog, via: string, source: st
   const roles = await cat.meta.keyRoles()
   if (!roles.length) return
   const { rows } = await db.query<{ name: string }>(
-    `select rolname as name from pg_roles where rolname = any($1) and has_table_privilege(oid, $2::regclass, 'select') and has_table_privilege(oid, $3::regclass, 'select')`,
+    `select rolname as name from pg_roles where rolname = any($1) and has_any_column_privilege(oid, $2::regclass, 'select') and has_any_column_privilege(oid, $3::regclass, 'select')`,
     [roles, cat.ref(source), cat.ref(target)])
   for (const { name } of rows) await db.query(`grant select on ${cat.ref(via)} to ${quote(name)}`)
 }
@@ -118,9 +118,9 @@ export async function changePassword(pool: pg.Pool, role: string) {
 /** 直接連線的程式不必在每張表前面加上 schema。 */
 export const useSchema = (pool: pg.Pool, role: string, schema: string) => pool.query(`alter role ${quote(role)} set search_path to ${quote(schema)}`)
 
-/** hidden 是對這個人藏起來的表格，pairings 是存放配對的表格；藏起來的以及和它有關的配對都不重新授權。 */
-export const changeAccess = (pool: pg.Pool, schema: string, role: string, access: Access, hidden: string[], pairings: string[]) =>
-  transaction(pool, (tx) => grant(tx, schema, role, access, hidden, pairings))
+/** hidden 是對這個人藏起來的表格，pairings 是存放配對的表格；藏起來的以及和它有關的配對都不重新授權。after 在同一個交易裡收回他看不到的欄位。 */
+export const changeAccess = (pool: pg.Pool, schema: string, role: string, access: Access, hidden: string[], pairings: string[], after: (tx: pg.PoolClient) => Promise<void>) =>
+  transaction(pool, async (tx) => { const unshared = await grant(tx, schema, role, access, hidden, pairings); await after(tx); return unshared })
 
 /** 授權目前與之後建立的表格；回傳自己沒有資格分享的表格。 */
 export async function grant(tx: Db, schema: string, role: string, access: Access, hidden: string[] = [], pairings: string[] = []): Promise<string[]> {

@@ -1,6 +1,7 @@
 import { emptyConfig, markFilters, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
+import type { MaskReader } from './masks.ts'
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
 const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
@@ -31,11 +32,22 @@ export function followFilters<T extends { field: string; op: FilterOp; value?: s
   })
 }
 
+type Shown = Pick<Table, 'fields' | 'masked'>
 /** 看不到的欄位，或已經不存在的。 */
-const unseenIn = (table: Pick<Table, 'fields'>) => (name: string | undefined) => name !== undefined && !table.fields.some((f) => f.name === name)
+const unseenIn = (table: Shown) => (name: string | undefined) => name !== undefined && !table.fields.some((f) => f.name === name)
+/** 排版的順序與寬度：遮住的欄位也會顯示，所以算看得到。 */
+const absentIn = (table: Shown) => (name: string | undefined) => unseenIn(table)(name) && !table.masked?.some((m) => m.name === name)
+/** 條件用到看不到的欄位，或寫著看不到的名稱。 */
+const blindTo = (table: Shown, tables: Seen) => {
+  const unseen = unseenIn(table)
+  const unnamed = (name: string) => { const to = table.fields.find((f) => f.name === name)?.linkTable; return to !== undefined && !!tables.find((t) => t.name === to)?.unnamed }
+  return (f: Pick<Filter, 'field' | 'than' | 'value'>) => uses(f, unseen) || (f.value !== undefined && unnamed(f.field))
+}
+const blindMark = (table: Shown, tables: Seen) => { const blind = blindTo(table, tables); return (m: Mark) => markFilters(m).some(blind) }
+
 const pickKeys = <T>(items: Record<string, T>, keep: (name: string) => boolean) => Object.fromEntries(Object.entries(items).filter(([name]) => keep(name)))
 
-type Seen = Pick<Table, 'name' | 'fields'>[]
+type Seen = Pick<Table, 'name' | 'fields' | 'unnamed'>[]
 
 /** 報告的一格用到的表格與欄位都看得到，才給他看；少了條件的數字會誤導。 */
 const seesTile = (tables: Seen) => (t: Tile) => {
@@ -53,19 +65,19 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
  * 檢視是大家共用的，但條件的內容、欄位的名稱可能來自某個人看不到的表格，所以給他之前先拿掉。
  * 少了條件的提醒會多算，所以不提醒他。
  */
-export function seenOnly(table: Pick<Table, 'fields'>, config: ViewConfig, tables: Seen): ViewConfig {
-  const unseen = unseenIn(table)
-  const seen = (name: string) => !unseen(name)
+export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
+  const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
+  const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
   const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
-    ...withFilters(rest, rest.filters.filter((f) => !uses(f, unseen))),
-    sorts: rest.sorts.filter((s) => seen(s.field)), hidden: rest.hidden.filter(seen),
+    ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
+    sorts: rest.sorts.filter((s) => seen(s.field)), hidden: rest.hidden.filter(shown),
     ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
-    ...(order && { order: order.filter(seen) }), ...(widths && { widths: pickKeys(widths, seen) }), ...(totals && { totals: pickKeys(totals, seen) }),
-    ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !marked(m, unseen)) }),
+    ...(order && { order: order.filter(shown) }), ...(widths && { widths: pickKeys(widths, shown) }), ...(totals && { totals: pickKeys(totals, seen) }),
+    ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !blindMark(table, tables)(m)) }),
     ...(form && { form: { ...form, fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
-    ...(anyone && { anyone: anyone.filter((a) => seen(a.name)) }),
+    ...(anyone && { anyone: anyone.filter((a) => !blind({ field: a.name, ...(a.options && { value: '' }) })) }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
     ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
     ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
@@ -98,32 +110,32 @@ function mergeOrder(saved: string[] | undefined, next: string[] | undefined, uns
 }
 
 /** 調整排版的人看不到的欄位，原本的排版照舊。 */
-export function keepUnseenLayout(table: Pick<Table, 'fields'>, saved: Arrangement, next: Arrangement): Arrangement {
-  const unseen = unseenIn(table)
-  const order = mergeOrder(saved.order, next.order, unseen)
-  const both = <T>(was?: Record<string, T>, now?: Record<string, T>) => {
+export function keepUnseenLayout(table: Shown, saved: Arrangement, next: Arrangement): Arrangement {
+  const absent = absentIn(table)
+  const order = mergeOrder(saved.order, next.order, absent)
+  const both = <T>(unseen: ReturnType<typeof unseenIn>, was?: Record<string, T>, now?: Record<string, T>) => {
     const kept = pickKeys(was ?? {}, unseen)
     return Object.keys(kept).length ? { ...pickKeys(now ?? {}, (n) => !unseen(n)), ...kept } : now
   }
-  const [widths, totals] = [both(saved.widths, next.widths), both(saved.totals, next.totals)]
+  const [widths, totals] = [both(absent, saved.widths, next.widths), both(unseenIn(table), saved.totals, next.totals)]
   return { ...(order && { order }), ...(widths && { widths }), ...(totals && { totals }) }
 }
 
 /** 儲存的人看不到的欄位，原本的設定照舊，不能因此影響別人的畫面。 */
-export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next: ViewConfig, tables: Seen): ViewConfig {
-  const unseen = unseenIn(table)
+export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, tables: Seen): ViewConfig {
+  const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const form = next.form && { ...next.form,
     // 看不到的不能自己寫進來，不然從表單就讀得到它的選項。
     fields: [...next.form.fields.filter((f) => !unseen(f)), ...(saved.form?.fields ?? []).filter(unseen)],
     required: [...next.form.required.filter((f) => !unseen(f)), ...(saved.form?.required ?? []).filter(unseen)] }
-  const seen = { filters: next.filters.filter((f) => !uses(f, unseen)), sorts: next.sorts.filter((s) => !unseen(s.field)), hidden: next.hidden.filter((f) => !unseen(f)) }
+  const seen = { filters: next.filters.filter((f) => !uses(f, unseen)), sorts: next.sorts.filter((s) => !unseen(s.field)), hidden: next.hidden.filter((f) => !absent(f)) }
   const { order: _, widths: __, totals: ___, anyone: ____, ...rest } = next
-  const filters = saved.filters.filter((f) => uses(f, unseen))
+  const filters = saved.filters.filter(blind)
   return {
     ...rest, ...keepUnseenLayout(table, saved, next),
     filters: [...seen.filters, ...filters],
     sorts: [...seen.sorts, ...saved.sorts.filter((s) => unseen(s.field))],
-    hidden: [...seen.hidden, ...saved.hidden.filter(unseen)],
+    hidden: [...seen.hidden, ...saved.hidden.filter(absent)],
     // 他看不到這個檢視有提醒，所以不是他取消的。
     ...(filters.length && saved.remind && { remind: true }),
     ...(!next.by && unseen(saved.by) && { by: saved.by }),
@@ -137,6 +149,10 @@ export function keepUnseen(table: Pick<Table, 'fields'>, saved: ViewConfig, next
     ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
   }
 }
+
+/** 共用金鑰和同事用同一套限制，用這個開頭區分。 */
+export const KEY = 'key:'
+const idOf = (user: string) => (user.startsWith(KEY) ? user.slice(KEY.length) : user)
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
 export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'cell' | 'longtext' | 'select' | 'multi' | 'person'
@@ -155,9 +171,15 @@ export class Meta {
   readonly #db: Db
   readonly #database: string
   readonly #user: string
+  readonly #key: string | null
   /** 是哪一個資料庫。 */
   readonly database: string
-  constructor(db: Db, database: string, user: string) {
+  /** 替遮住的欄位產生顯示的內容。 */
+  readonly masks: MaskReader | null
+  /** key 是共用金鑰的編號；它不屬於任何人，但有自己的限制。 */
+  constructor(db: Db, database: string, user: string, key: string | null = null, masks: MaskReader | null = null) {
+    this.masks = masks
+    this.#key = key
     this.database = database
     this.#db = db
     this.#database = database
@@ -188,25 +210,37 @@ export class Meta {
     return rows.map((r) => r.email)
   }
 
-  /** 這張表限制了哪些同事。 */
+  /** 這張表限制了哪些同事與共用金鑰。 */
   async limits(table: string) {
     const { rows } = await this.#db.query<Managed & { limit: RowLimit }>(
-      `select l.user_id::text as user, u.email, m.username, m.access, l.config as limit
+      `select * from (select l.user_id::text as user, u.email, m.username, m.access, l.config as limit
          from tabloom.limits l join tabloom.members m using (database_id, user_id) join tabloom.users u on u.id = l.user_id
-        where l.database_id = $1 and l.table_name = $2 and m.access is not null and m.username is not null order by u.email`, [this.#database, table])
+        where l.database_id = $1 and l.table_name = $2 and m.access is not null and m.username is not null
+       union all select '${KEY}' || id, '金鑰「' || name || '」', username, 'view', limits -> $2 from tabloom.keys where database_id = $1 and limits ? $2) l order by email`, [this.#database, table])
     return rows
+  }
+
+  /** 哪些表格有人只看得到部分的欄位；多半沒有，結構改變時就不必往下查。 */
+  async columnLimited() {
+    const { rows } = await this.#db.query<{ name: string }>(
+      `select table_name as name from tabloom.limits where database_id = $1 and config ? 'columns'
+       union select t.key from tabloom.keys, jsonb_each(limits) t where database_id = $1 and t.value ? 'columns'`, [this.#database])
+    return rows.map((r) => r.name)
   }
 
   /** 這個資料庫所有權限用到的條件。 */
   async limitFilters() {
-    const { rows } = await this.#db.query<{ filters: RowLimit['filters'] | null }>(`select config -> 'filters' as filters from tabloom.limits where database_id = $1`, [this.#database])
+    const { rows } = await this.#db.query<{ filters: RowLimit['filters'] | null }>(
+      `select config -> 'filters' as filters from tabloom.limits where database_id = $1
+       union all select t.value -> 'filters' from tabloom.keys, jsonb_each(limits) t where database_id = $1`, [this.#database])
     return rows.map((r) => r.filters ?? [])
   }
 
   async limitsOf(user: string) {
-    const { rows } = await this.#db.query<{ name: string; filters: RowLimit['filters']; hidden: boolean }>(
-      `select table_name as name, config -> 'filters' as filters, coalesce(config ->> 'hidden' = 'true', false) as hidden from tabloom.limits where database_id = $1 and user_id = $2`, [this.#database, user])
-    return rows
+    const { rows } = await this.#db.query<{ name: string; limit: RowLimit }>(user.startsWith(KEY)
+      ? `select t.key as name, t.value as limit from tabloom.keys, jsonb_each(limits) t where database_id = $1 and id = $2`
+      : 'select table_name as name, config as limit from tabloom.limits where database_id = $1 and user_id = $2', [this.#database, idOf(user)])
+    return rows.map(({ name, limit }) => ({ name, match: limit.match, filters: limit.filters, hidden: !!limit.hidden, columns: limit.columns ?? {} }))
   }
 
   /** 給 AI 與其他系統的金鑰用的角色。 */
@@ -223,6 +257,7 @@ export class Meta {
   }
 
   async manages(user: string, table: string) {
+    if (user.startsWith(KEY)) return false
     return !!(await this.#db.query('select from tabloom.managers where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])).rowCount
   }
 
@@ -231,16 +266,21 @@ export class Meta {
       on conflict (database_id, table_name) do update set user_id = excluded.user_id, table_oid = excluded.table_oid`, [this.#database, user, table, oid])
   }
 
-  /** 目前這個人在各張表的限制。 */
+  /** 目前這個人或這把金鑰在各張表的限制。 */
   async myLimits() {
-    const { rows } = await this.#db.query<{ table: string; limit: RowLimit }>(
-      'select table_name as table, config as limit from tabloom.limits where database_id = $1 and user_id = $2', [this.#database, this.#user])
-    return new Map(rows.map((r) => [r.table, r.limit]))
+    return new Map((await this.limitsOf(this.#key === null ? this.#user : KEY + this.#key)).map((l) => [l.name, l]))
   }
 
-  async saveLimit(table: string, user: string, limit: RowLimit) {
+  async saveLimit(table: string, user: string, { columns, ...rest }: RowLimit) {
+    const limit: RowLimit = { ...rest, ...(!rest.hidden && columns && Object.keys(columns).length && { columns }) }
+    const kept = limit.hidden || limit.filters.length || limit.columns
+    if (user.startsWith(KEY)) {
+      await this.#db.query(`update tabloom.keys set limits = (limits - $3) ${kept ? '|| jsonb_build_object($3::text, $4::jsonb)' : ''} where database_id = $1 and id = $2`,
+        [this.#database, idOf(user), table, ...(kept ? [limit] : [])])
+      return
+    }
     await this.#db.query('delete from tabloom.limits where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])
-    if (limit.hidden || limit.filters.length) await this.#db.query('insert into tabloom.limits values ($1, $2, $3, $4)', [this.#database, user, table, limit])
+    if (kept) await this.#db.query('insert into tabloom.limits values ($1, $2, $3, $4)', [this.#database, user, table, limit])
   }
 
   /** 負責的人已經不是成員時，由管理者負責。 */
@@ -328,6 +368,7 @@ export class Meta {
     for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
+    await this.#db.query('update tabloom.keys set limits = limits - $2 where database_id = $1 and limits ? $2', [this.#database, table])
     await this.#eachTile((t) => (t.table === table ? null : t))
   }
 
@@ -336,6 +377,7 @@ export class Meta {
     for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
+    await this.#db.query('update tabloom.keys set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2', [this.#database, from, to])
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
   }
 
@@ -382,7 +424,7 @@ export class Meta {
       const { first, steps, running, text, ...rest } = saved.options, at = (name: string) => (name === from ? to! : name)
       await this.saveComputed(table, field, { kind: 'formula', options: { ...rest, ...(text && { text: { ...text, ...(text.over && { over: at(text.over) }), parts: text.parts.map((p) => (p.field === from ? { field: to! } : p)) } }), ...(running && { running: { ...running, by: at(running.by), ...(running.each && { each: at(running.each) }) } }), first: first === from ? to! : first, steps: steps.map((s) => (s.field === from ? { ...s, field: to! } : s)) } })
     }
-    // 用到這個欄位的限制要先移除才能刪除欄位，所以這裡只會是改名。
+    // 用到這個欄位的限制要先移除才能刪除欄位，所以這裡只會是改名。看不到與遮住的欄位由 keepColumns 處理。
     for (const { user, limit } of to === null ? [] : await this.limits(table)) await this.saveLimit(table, user, { ...limit, filters: swap(limit.filters) })
   }
 
@@ -480,8 +522,8 @@ export class Meta {
   }
 
   /** 看不到的欄位的條件照舊，因為設定的人不知道它們存在。 */
-  async saveMarks(table: string, marks: Mark[], seen: (field: string) => boolean) {
-    await this.#saveBase(table, { marks: [...marks, ...((await this.#base(table))?.marks ?? []).filter((m) => marked(m, (f) => !seen(f)))] })
+  async saveMarks(table: Pick<Table, 'name' | 'fields'>, marks: Mark[], tables: Seen) {
+    await this.#saveBase(table.name, { marks: [...marks, ...((await this.#base(table.name))?.marks ?? []).filter(blindMark(table, tables))] })
   }
 
   async #base(table: string) {

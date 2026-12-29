@@ -6,8 +6,10 @@ export type FieldKind =
   | 'links'
   /** 認不得的 PostgreSQL 型別（json、陣列…）：以文字顯示，不能編輯。 */
   | 'other'
+  /** 管理的人把內容遮住的欄位：只有畫面用來顯示，不能搜尋、篩選、排序或修改。 */
+  | 'masked'
 
-export type EditableKind = Exclude<FieldKind, 'other'>
+export type EditableKind = Exclude<FieldKind, 'other' | 'masked'>
 
 export interface Field {
   name: string
@@ -97,7 +99,7 @@ export const rollupOps = (f: Field): RollupOp[] => ((isBorrowed(f) && f.live !==
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
 export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live || f.days)
 /** 可以從連結對象帶出來的欄位；再往外一層的不行。 */
-export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other'
+export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other' && f.kind !== 'masked'
 
 /** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
@@ -132,7 +134,7 @@ export const isShared = (f: Formula) => !!f.running || f.share !== undefined
 export const isDaily = (f: Formula) => f.steps.some((s) => s.untilToday !== undefined)
 export function formulaKind(fields: Field[], { first, steps, percent, bands, running, share, text }: Formula): FieldKind | null {
   const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
-  if (text) return !steps.length && !bands && !running && share === undefined && text.parts.some((p) => p.field === first) && (text.over === undefined || kindOf(text.over) === 'number') && text.parts.every((p) => p.field === undefined || ![null, 'other'].includes(kindOf(p.field))) ? (text.parts.some((p) => p.text?.includes('\n')) ? 'longtext' : 'text') : null
+  if (text) return !steps.length && !bands && !running && share === undefined && text.parts.some((p) => p.field === first) && (text.over === undefined || kindOf(text.over) === 'number') && text.parts.every((p) => p.field === undefined || ![null, 'other', 'masked'].includes(kindOf(p.field))) ? (text.parts.some((p) => p.text?.includes('\n')) ? 'longtext' : 'text') : null
   let kind = kindOf(first)
   if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && !NUMBER.test(p)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
   for (const { op, field, number, untilToday, unit } of steps) {
@@ -204,11 +206,11 @@ export interface Sort { field: string; desc: boolean }
 export type Total = 'sum' | 'avg' | 'min' | 'max' | 'checked' | 'filled' | 'empty'
 export const totalsFor = (kind: FieldKind): Total[] => [
   ...(kind === 'number' ? ['sum', 'avg', 'min', 'max'] as const : kind === 'date' || kind === 'datetime' ? ['min', 'max'] as const : kind === 'checkbox' ? ['checked'] as const : []),
-  ...(kind === 'checkbox' ? [] : ['filled', 'empty'] as const),
+  ...(kind === 'checkbox' || kind === 'masked' ? [] : ['filled', 'empty'] as const),
 ]
 
 /** 可以用來分組的欄位；多行文字和精確的時間幾乎每筆都不同。 */
-export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'links', 'other'].includes(kind)
+export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'links', 'other', 'masked'].includes(kind)
 
 /** 表格的排版。調整後直接存起來，不必按儲存。 */
 export interface Arrangement {
@@ -357,10 +359,17 @@ export interface RuleCheck {
 /** 某位同事在一張表裡只看得到符合條件的資料。 */
 export interface Condition { match: 'all' | 'any'; filters: Filter[] }
 
+/** mask 是只看得到遮住一部分的內容，hide 是連有這個欄位都不知道。 */
+export type ColumnLimit = 'mask' | 'hide'
+
 export interface RowLimit extends Condition {
   /** 整張表都看不到。 */
   hidden?: boolean
+  /** 看不到或遮住的欄位；沒有寫的都看得到。 */
+  columns?: Record<string, ColumnLimit>
 }
+/** 內容已經遮住的欄位；after 是它前面那一欄，null 表示放在最前面。 */
+export interface MaskedField { name: string; kind: FieldKind; note?: string; after: string | null }
 
 /** 請每個人確認自己那一筆；field 是用來找到本人的欄位，by 是發起的人。 */
 export interface Ask { id: string; field: string; message: string; by: string | null }
@@ -388,8 +397,14 @@ export interface Table {
   name: string
   /** 這張表記了什麼。 */
   note?: string
-  /** 管理者替目前這個人設定的範圍；沒有就是全部看得到。 */
-  limit?: RowLimit
+  /** 管理者替目前這個人設定的範圍；沒有就是每一筆都看得到。 */
+  limit?: Condition
+  /** 有些欄位看不到；不說是哪幾欄。 */
+  partial?: true
+  /** 代表每一筆的那一欄看不到，所以連過來的只顯示編號。 */
+  unnamed?: true
+  /** 遮住的欄位不在 fields 裡，所以篩選、排序、統計等都用不到；只在顯示時補上。 */
+  masked?: MaskedField[]
   /** 單一欄位的主鍵；沒有的話整張表唯讀。 */
   primaryKey: string | null
   /** 其他表連過來時，用哪個欄位代表這筆資料。 */
@@ -415,7 +430,10 @@ export interface Table {
 export const canArrange = ({ can }: Table) => can.update || can.alter
 
 /** 能替整張表負責：說內容都對、請大家確認。只看得到一部分的人不知道其他的對不對。 */
-export const canKeep = (table: Table) => canArrange(table) && !table.limit
+export const canKeep = (table: Table) => canArrange(table) && seesAll(table)
+
+/** 每一筆的每一欄都看得到。 */
+export const seesAll = (table: Table) => !table.limit && !table.partial
 
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
@@ -464,7 +482,7 @@ export interface AppAccount { id: string; name: string; username: string; access
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
 
 /** 給 AI 助理或其他系統查詢用的金鑰，只能讀選好的表格。usedAt 是最近一次使用。 */
-export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null }
+export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null; /** 只開放一部分的表格。 */ limits: MemberLimit[] }
 
 /** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
 export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
@@ -732,7 +750,7 @@ export interface CompareResult {
 }
 
 /** 可以跟著搬到新表的欄位；連結與算出來的不行。 */
-export const canSplit = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && !f.cell && f.kind !== 'other'
+export const canSplit = (f: Field) => !f.primaryKey && !f.readonly && !f.linkTable && !f.cell && f.kind !== 'other' && f.kind !== 'masked'
 /** 可以用來代表新表每一筆的欄位，例如客戶名稱。 */
 export const canSplitBy = (f: Field) => canSplit(f) && (f.kind === 'text' || f.kind === 'select')
 
@@ -956,6 +974,7 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   link: ['contains', 'notContains', 'is', 'isNot', 'oneOf', 'empty', 'notEmpty'],
   links: ['contains', 'notContains', 'empty', 'notEmpty'],
   other: ['contains', 'notContains', 'empty', 'notEmpty'],
+  masked: [],
 }
 
 /** 可以拿來和這個條件比的其他欄位：同樣是數字或同樣是日期。 */
