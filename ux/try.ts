@@ -156,9 +156,10 @@ async function act(name: string, a: string[]): Promise<string> {
     await person.print()
     const paper = join(shots, `${String(++shot).padStart(4, '0')}-print.png`)
     // 只拍紙的範圍，旁邊的空白不是紙的一部分。
-    const width = await page.evaluate(() => document.querySelector('[data-printing]')?.getBoundingClientRect().width)
+    const { x = 0, width } = await page.evaluate(() => { const r = document.querySelector('[data-printing]')?.getBoundingClientRect(); return r ? { x: r.x, width: r.width } : {} as { x?: number; width?: number } })
     const height = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))
-    await page.screenshot({ path: paper, fullPage: true, scale: 'css', ...(width && { clip: { x: 0, y: 0, width: Math.ceil(width), height } }) })
+    await page.screenshot({ path: paper, fullPage: true, scale: 'css', ...(width && { clip: { x, y: 0, width: Math.ceil(width), height } }) })
+    await person.countSheets()
     await page.emulateMedia({ media: null })
     await page.evaluate(() => dispatchEvent(new Event('afterprint')))
     // 印完畫面會恢復原狀，要重新看一次。
