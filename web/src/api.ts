@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion,
+  SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, DiagramPlaces, FieldHint, LinkBack, NameMatch,
 } from '../../shared/types.ts'
 
 import { Unreachable } from './unsaved.ts'
@@ -156,7 +156,13 @@ export const databaseApi = (db: string) => {
     previewConnect: (table: string, field: string, to: string, many: boolean, signal?: AbortSignal) =>
       request<ConnectPreview>('POST', at('tables', table, 'fields', field, 'connect', 'preview'), { to, many }, signal),
     connect: (table: string, field: string, body: { to: string; add: boolean; acceptLoss: number; same: SameAs[]; many: boolean }) => request('POST', at('tables', table, 'fields', field, 'connect'), body),
-    disconnect: (table: string, field: string) => request('POST', at('tables', table, 'fields', field, 'disconnect')),
+    disconnect: (table: string, field: string) => request<{ back?: LinkBack }>('POST', at('tables', table, 'fields', field, 'disconnect')),
+    reconnect: (table: string, back: LinkBack) => followed(request('POST', at('tables', table, 'reconnect'), back)),
+    decline: (table: string, keys: string[][]) => request<object>('POST', at('tables', table, 'advice', 'decline'), { keys }),
+    matches: (table: string, field: string) => request<NameMatch[]>('GET', at('tables', table, 'fields', field, 'matches')),
+    hint: (field: string) => request<{ hint: FieldHint | null }>('GET', `${at('hint')}?field=${encodeURIComponent(field)}`).then((r) => r.hint),
+    places: () => request<DiagramPlaces>('GET', at('diagram')),
+    place: (places: DiagramPlaces) => request<object>('PUT', at('diagram'), places),
     advice: (table: string) => request<Advice[]>('GET', at('tables', table, 'advice')),
     fresh: (tables: string[]) => request<Freshness>('GET', at('fresh') + `?${tables.map((t) => `table=${encodeURIComponent(t)}`).join('&')}`),
     splits: () => request<SplitSuggestion[]>('GET', at('splits')),

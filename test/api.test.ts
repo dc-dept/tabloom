@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import http from 'node:http'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage, Table } from '../shared/types.ts'
+import { adviceKey, type Advice, type Change, type ChangeResult, type Database, type DatabaseContents, type Row, type RowPage, type Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -2668,6 +2668,80 @@ test('反悔時改回自己打字：名稱與帶出來的內容都留著，對�
   await ok('PUT', url('members', id, 'limits', '同仁'), { match: 'all', filters: [], hidden: true })
   expect((await send('POST', url('tables', '會議', 'fields', '誰', 'disconnect'))).body.error).toContain('看不到')
   expect((await send('POST', url('tables', '會議', 'fields', '誰', 'disconnect'), undefined, zoe)).status).toBe(403)
+  await ok('DELETE', url('members', id))
+})
+
+test('改回自己打字可以整次復原：同名的接回原本那一筆，之後打的照名稱對；會弄丟內容時不給復原', async () => {
+  await table('客戶', { name: '電話', kind: 'text' }, { name: '等級', kind: 'select', options: ['一般', '重要'] })
+  const [x, y, z] = [await add('客戶', { 名稱: '同名', 電話: '1', 等級: '一般' }), await add('客戶', { 名稱: '同名', 電話: '2' }), await add('客戶', { 名稱: '山海', 電話: '3', 等級: '重要' })]
+  await table('訂單', { name: '客戶', kind: 'link', linkTable: '客戶' })
+  await ok('PUT', url('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話', '等級'] })
+  const [a, , c] = [await add('訂單', { 名稱: 'A', 客戶: x!.id! }), await add('訂單', { 名稱: 'B', 客戶: y!.id! }), await add('訂單', { 名稱: 'C', 客戶: z!.id! }), await add('訂單', { 名稱: 'D' })]
+  const all = async () => (await query('訂單')).rows.map((r) => r.values)
+  const before = await all(), was = await meta('訂單')
+  const { back } = await ok('POST', url('tables', '訂單', 'fields', '客戶', 'disconnect'))
+  expect(back).toMatchObject({ field: '客戶', to: '客戶', many: false, lookups: [{ name: '電話', field: '電話' }, { name: '等級', field: '等級' }] })
+  const undo = () => send('POST', url('tables', '訂單', 'reconnect'), back)
+  // 之後打了名單上沒有的，或改了帶出來的內容，復原會弄丟，所以不給。
+  await change('訂單', { update: [{ id: c!.id!, values: { 客戶: '沒有這家' } }] })
+  expect((await undo()).body.error).toContain('「客戶」有 1 筆在「客戶」裡對不到')
+  await change('訂單', { update: [{ id: c!.id!, values: { 客戶: '山海', 電話: '改過' } }] })
+  expect((await undo()).body.error).toContain('「電話」有 1 筆和「客戶」裡的不一樣')
+  await change('訂單', { update: [{ id: c!.id!, values: { 電話: '3' } }] })
+  const e = await add('訂單', { 名稱: 'E', 客戶: '山海', 電話: '3', 等級: '重要' })
+  expect((await undo()).status).toBe(200)
+  expect(await all()).toEqual([...before, { ...before[2], id: e.id, 名稱: 'E' }].map((v) => expect.objectContaining(Object.fromEntries(Object.entries(v!).filter(([k]) => k !== 'id')))))
+  const shape = (t: Table) => t.fields.map((f) => [f.name, f.kind, f.lookup]).toSorted((p, q) => String(p[0]).localeCompare(String(q[0])))
+  const now = await meta('訂單')
+  expect(shape(now)).toEqual(shape(was))
+  expect(now.layout.order).toEqual(was.fields.map((f) => f.name))
+  expect((await undo()).status).toBe(409)
+  expect(a.values['客戶']).toBe(x!.id!)
+
+  await table('會議', { name: '誰', kind: 'links', linkTable: '客戶' })
+  await add('會議', { 名稱: '一', 誰: `${x!.id!}\n${z!.id!}` }); await add('會議', { 名稱: '二', 誰: y!.id! })
+  const pairs = async () => (await query('會議')).rows.map((r) => r.values['誰'])
+  const linked = await pairs()
+  const many = await ok('POST', url('tables', '會議', 'fields', '誰', 'disconnect'))
+  expect(await pairs()).toEqual(['同名、山海', '同名'])
+  await ok('POST', url('tables', '會議', 'reconnect'), many.back)
+  expect(await pairs()).toEqual(linked)
+})
+
+test('名稱只是像的，依內容對得上多少來選；「先不要」與關係圖的位置跟著帳號', async () => {
+  await table('廠商名單', { name: '電話', kind: 'text' }); await table('備用廠商')
+  for (const 名稱 of ['順發', '冠宇', '安心', '明亮']) await add('廠商名單', { 名稱 })
+  for (const 名稱 of ['順發', '其他']) await add('備用廠商', { 名稱 })
+  await table('請購單', { name: '承辦廠商', kind: 'text' }, { name: '窗口', kind: 'text' })
+  const hint = (field: string) => ok('GET', `${url('hint')}?field=${encodeURIComponent(field)}`).then((r) => r.hint)
+  expect(await hint('承辦廠商')).toBeNull()
+  for (const v of ['順發', ' 冠宇', '安心', '沒有的', '順發']) await add('請購單', { 名稱: 'x', 承辦廠商: v, 窗口: v })
+  const matches = () => ok('GET', url('tables', '請購單', 'fields', '承辦廠商', 'matches'))
+  expect(await matches()).toEqual([{ to: '廠商名單', values: 4, found: 3 }, { to: '備用廠商', values: 4, found: 1 }])
+  // 名稱相近的有兩張，內容對得上的是廠商名單。
+  expect(await hint('承辦廠商')).toEqual({ table: '請購單', field: '承辦廠商', linked: false, to: '廠商名單', values: 4, found: 3 })
+  // 名稱完全不像的，光是內容相同不猜。
+  expect(await hint('窗口')).toBeNull()
+
+  const advice = () => ok('GET', url('tables', '請購單', 'advice')) as Promise<Advice[]>
+  const [first] = await advice()
+  expect(first).toMatchObject({ connect: { to: '廠商名單', values: 4, found: 3 } })
+  expect(first!.declined).toBeUndefined()
+  await ok('POST', url('tables', '請購單', 'advice', 'decline'), { keys: [adviceKey(first!)] })
+  expect((await advice())[0]!.declined).toBe(true)
+
+  await ok('POST', url('tables', '請購單', 'fields', '窗口', 'connect'), { to: '廠商名單', acceptLoss: 9 })
+  expect(await hint('窗口')).toMatchObject({ to: '廠商名單', linked: true, table: '請購單' })
+
+  await ok('PUT', url('diagram'), { 請購單: [40, 80], 廠商名單: [300, 0] })
+  await ok('PATCH', url('tables', '請購單'), { name: '採購單' })
+  expect(await ok('GET', url('diagram'))).toEqual({ 採購單: [40, 80], 廠商名單: [300, 0] })
+  expect((await send('PUT', url('diagram'), { 採購單: [-1, 0] })).status).toBe(400)
+  // 別人的不受影響。
+  const zoe = await signUp('zoe@example.com')
+  await ok('POST', url('members'), { email: 'zoe@example.com', access: 'edit' })
+  expect((await send('GET', url('diagram'), undefined, zoe)).body).toEqual({})
+  const id = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'zoe@example.com').userId
   await ok('DELETE', url('members', id))
 })
 
