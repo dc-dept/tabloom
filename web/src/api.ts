@@ -209,7 +209,8 @@ export const databaseApi = (db: string) => {
     /** AI 送來、等本人確認的修改。 */
     aiChanges: (after?: string) => request<AiNews>('GET', `${at('ai-changes')}${after ? `?after=${after}` : ''}`),
     aiChange: (id: string) => request<KeyPreview>('GET', at('ai-changes', id)),
-    acceptAiChange: (id: string) => changed(request<{ done: number; skipped: number; undo: Change }>('POST', at('ai-changes', id, 'accept'))),
+    acceptAiChange: (id: string, skip: number[], edit: { row: number; values: Record<string, CellValue> }[]) => changed(request<{ done: number; skipped: number; undo: Change }>('POST', at('ai-changes', id, 'accept'), { skip, edit })),
+    retargetAiChange: (id: string, row: number, to: string) => request('POST', at('ai-changes', id, 'retarget'), { row, to }),
     refuseAiChange: (id: string) => changed(request('POST', at('ai-changes', id, 'refuse'))),
     suspects: (table: string) => request<Suspect[]>('POST', at('tables', table, 'suspects')),
     pins: () => request<Pin[]>('GET', at('pins')),

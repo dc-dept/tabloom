@@ -2,7 +2,7 @@ import type pg from 'pg'
 import { splitMulti, type CellValue, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
-import { getRow, getRows, labelOf } from './rows.ts'
+import { codeField, getRow, getRows, labelOf } from './rows.ts'
 import { Secrets } from './secrets.ts'
 import { columnNames, tableOid, type Owner } from './trash.ts'
 
@@ -13,7 +13,12 @@ export interface Entry { id: string; action: HistoryEntry['action']; was?: strin
 
 interface Change { attnum: number; before: CellValue; after: CellValue }
 
-const nameOf = (table: Table, row: Row) => (table.labelField ? row.labels[table.labelField] ?? (row.values[table.labelField] === null ? null : String(row.values[table.labelField])) : null)
+/** 這一筆叫什麼；有代號的一起寫，名稱相像的才分得出來。 */
+const nameOf = (table: Table, row: Row) => {
+  const label = table.labelField ? row.labels[table.labelField] ?? (row.values[table.labelField] === null ? null : String(row.values[table.labelField])) : null
+  const code = codeField(table)
+  return [code && row.values[code.name], label].filter(Boolean).join(' ') || null
+}
 
 /** 欄位的編號，改名後不變。連到好幾筆的欄位沒有自己的編號，用配對表格的，並加上負號。 */
 async function fieldKeys(db: Db, cat: Catalog, table: Table) {

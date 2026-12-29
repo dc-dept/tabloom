@@ -38,9 +38,15 @@ export interface Field {
   lookup?: Lookup
   /** 統計有哪些資料連過來。 */
   rollup?: Rollup
+  /** 只為這次查詢算的：從 from 到 to 相差幾天，兩邊是欄位名稱或固定的日期（at）。不會存起來。 */
+  days?: { from: DayPoint; to: DayPoint }
+  /** 只為這次查詢加上的欄位，搜尋文字時不看。 */
+  temporary?: true
   /** 管理的人選的顯示方式；資料本身不變。 */
   look?: Look
 }
+
+export type DayPoint = { field: string } | { at: string }
 
 /** 數字怎麼顯示：ratio 是 0.25 顯示成 25%，percent 是 25 顯示成 25%。bar 是 0 到 100 的進度條。 */
 export type NumberStyle = 'plain' | 'percent' | 'ratio' | 'bar' | 'stars'
@@ -83,7 +89,7 @@ export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '�
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
 export const rollupOps = (f: Field): RollupOp[] => ((isBorrowed(f) && f.live !== 'near') || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
-export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live)
+export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live || f.days)
 /** 可以從連結對象帶出來的欄位；再往外一層的不行。 */
 export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other'
 
@@ -421,8 +427,8 @@ export const FREE_ROWS = 20
 export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }
 /** 畫面定時來問的。active 是有沒有還能用的金鑰，沒有就不必一直問；fresh 是上次問過之後，AI 直接改好的。 */
 export interface AiNews { active: boolean; latest: string; waiting: KeyChange[]; fresh: KeyChange[] }
-/** 等確認的內容。name 是哪一筆，新增的沒有；stale 是送來之後有人改過，確認時會跳過；repeat 是要新增的，表裡已經有一樣的。 */
-export interface KeyPreview { change: KeyChange; fields: string[]; rows: { name: string | null; stale: boolean; repeat?: boolean; edits: FieldEdit[] }[] }
+/** 等確認的內容。name 是哪一筆，新增的沒有；stale 是送來之後有人改過，確認時會跳過；repeat 是要新增的，表裡已經有一樣的；doubt 是 AI 說哪裡不確定，check 是 tabloom 覺得要留意的，都要本人決定。 */
+export interface KeyPreview { change: KeyChange; fields: string[]; rows: { name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; edits: FieldEdit[] }[] }
 
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
