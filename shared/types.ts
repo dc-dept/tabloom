@@ -203,6 +203,8 @@ export interface ViewConfig extends Arrangement {
   folded?: boolean
   /** 在側欄提醒有幾筆。 */
   remind?: boolean
+  /** 第一次打開這張表的人，先看到這個畫面。 */
+  first?: boolean
   chart?: ChartConfig
   timeline?: TimelineConfig
   /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */

@@ -1,3 +1,4 @@
+import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { fillIn } from '../../shared/match.ts'
 import { MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
@@ -96,7 +97,7 @@ type Next = { text: string; href: string } | { text: string; run: () => Promise<
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
+type Modal = { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
 /** 剛好同時改到的不蓋掉，但要說出來。 */
 const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
@@ -609,6 +610,18 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     }
     return all
   }
+  /** 一張表只有一個先看到的畫面。 */
+  const showFirst = async (to: View | null) => {
+    for (const v of table.views) if (v.config.first && v.id !== to?.id) await api.updateView(v.id, { config: { ...v.config, first: undefined } })
+    if (to) await api.updateView(to.id, { config: { ...to.config, first: true } })
+  }
+  const pickLowest = async (by: string, price: string, fits = (_: Row) => true, said = '') => {
+    const all = await everyRow(), best = lowestOf(all.filter(fits), by, price), within = [said, filters.length || search.trim() ? '在篩出來的裡面' : ''].filter(Boolean).join('、')
+    setFar(all)
+    setChecked(new Set(best.map((r) => r.id!)))
+    const kinds = new Set(best.map((r) => JSON.stringify(r.values[by]))).size, every = new Set(all.map((r) => JSON.stringify(r.values[by]))).size
+    say(best.length ? `已選好 ${best.length} 筆：每個「${by}」${within ? `${within}，` : ''}「${price}」最低的${best.length > kinds ? '，一樣低的都選' : ''}${every > kinds ? `。有 ${every - kinds} 種沒有符合的` : ''}。按「一起修改」可以一次標記` : '沒有符合的', false)
+  }
   /** 還有別頁時，選到的每一筆一起選。 */
   const chooseAll = async () => {
     const all = await everyRow()
@@ -859,15 +872,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         say(`已經加上「${action.amount.name}」，每一筆都算好了${action.amount.from ? `。「${action.amount.from.table}」的「${action.amount.from.field}」改了，這裡會跟著變` : ''}`, false)
       }, fail)
     } else if (action.type === 'lowest') {
-      everyRow().then((all) => {
-        const least = new Map<string, number>(), of = (r: Row) => JSON.stringify(r.values[action.by])
-        const priced = all.filter((r) => r.id && (r.values[action.by] ?? '') !== '' && (r.values[action.price] ?? '') !== '')
-        for (const r of priced) least.set(of(r), Math.min(least.get(of(r)) ?? Infinity, Number(r.values[action.price])))
-        const best = priced.filter((r) => Number(r.values[action.price]) === least.get(of(r)))
-        setFar(all)
-        setChecked(new Set(best.map((r) => r.id!)))
-        say(best.length ? `已選好 ${best.length} 筆：每個「${action.by}」${filters.length || search.trim() ? '在篩出來的裡面' : ''}「${action.price}」最低的${best.length > least.size ? '，一樣低的都選' : ''}。${filters.length || search.trim() ? '按「一起修改」可以一次標記' : '還有別的條件（像是幾天內要到貨）的話，先按「篩選」再挑一次'}` : '沒有可以比的', false)
-      }, fail)
+      const limits = limitsOf(table, action.price).filter((f) => !filters.some((x) => x.field === f.name))
+      if (limits.length) setModal({ type: 'lowest', by: action.by, price: action.price, limits })
+      else pickLowest(action.by, action.price).catch(fail)
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
         await reload()
@@ -978,6 +985,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
                 {table.can.alter && <MenuItem text="寫說明" hint="每一欄是什麼意思，讓同事與 AI 助理看得懂" onClick={() => { setMenu(false); setModal({ type: 'notes' }) }} />}
                 {table.can.alter && <MenuItem text="重新命名表格" onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }} />}
                 {view?.mine && shared && <MenuItem text="讓大家也看得到這個畫面" hint="現在只有你看得到" onClick={() => { setMenu(false); api.updateView(view.id, { mine: false }).then(reload).then(() => say(`大家都看得到「${view.name}」了`, false), fail) }} />}
+                {view && shared && !view.mine && !view.config.remind && view.kind !== 'form' && (view.config.first
+                  ? <MenuItem text="第一次打開改成先看全部資料" hint={`現在同事第一次打開會先看到「${view.name}」`} onClick={() => { setMenu(false); showFirst(null).then(reload).then(() => say('同事第一次打開這張表，會先看到全部資料', false), fail) }} />
+                  : <MenuItem text="讓同事打開時先看到這個畫面" hint="第一次打開這張表的人，不用自己找" onClick={() => { setMenu(false); showFirst(view).then(reload).then(() => say(`同事第一次打開「${table.name}」，會先看到「${view.name}」`, false), fail) }} />)}
                 {view && own && <MenuItem text="這個畫面改名" onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }} />}
                 {view && own && <MenuItem text="刪除這個畫面" hint="只刪除這個畫面，資料都還在" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
                 {table.can.alter && <MenuItem danger text="刪除表格" hint="連同裡面的資料一起刪除，無法復原" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }} />}
@@ -1289,6 +1299,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         say(`已合併成「${name}」，少了 ${remove.length} 筆重複的`)
         refresh()
       }} />}
+      {modal?.type === 'lowest' && <LowestDialog by={modal.by} price={modal.price} limits={modal.limits} onClose={() => setModal(null)} onPick={(fits, said) => { setModal(null); pickLowest(modal.by, modal.price, fits, said).catch(fail) }} />}
       {modal?.type === 'copy' && <AddOption value={table.can.alter ? addOption : null}><CopyDialog table={table} rows={modal.rows} onClose={() => setModal(null)} onSave={addMany} /></AddOption>}
       {modal?.type === 'series' && <SeriesDialog table={table} onClose={() => setModal(null)} onSave={addMany} />}
       {modal?.type === 'bulk' && <AddOption value={table.can.alter ? addOption : null}><BulkDialog table={table} rows={modal.rows} first={modal.field} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
@@ -1310,9 +1321,12 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
             if (modal.rows.some((r) => changed.some((f) => { const was = display(f, r).toLowerCase(); return words.some((w) => was.includes(w)) }))) setSearch('')
           }
           // 篩著舊的內容，改完會變成一張空表，看起來像資料不見了；自己臨時加的條件換成「剛改的這幾筆」，存好的畫面不動。
+          const mark = added ? String(update[0]?.values[added] ?? '') : ''
           const old = config.filters.filter((f) => changed.some((c) => c.name === f.field) && !saved.filters.some((s) => JSON.stringify(s) === JSON.stringify(f)))
           if (old.length) { holding.current = kept; change({ ...config, match: 'all', filters: [{ field: table.primaryKey!, op: 'oneOf', value: modal.rows.map((r) => r.id!).join('、') }] }); setTool(null) }
-          say(`已改好 ${done.length} 筆的${changed.map((f) => `「${f.name}」`).join('、')}${old.length ? `，現在只列出這 ${modal.rows.length.toLocaleString()} 筆` : config.filters.some((f) => changed.some((c) => c.name === f.field)) ? '。不再符合篩選的，已經不在這個畫面上' : ''}${missed.length ? `。${missed.slice(0, 3).map((t) => `「${t}」`).join('')}${missed.length > 3 ? `等 ${missed.length} 筆` : ''}剛被別人改過，沒有動` : ''}`)
+          say(`已改好 ${done.length} 筆的${changed.map((f) => `「${f.name}」`).join('、')}${old.length ? `，現在只列出這 ${modal.rows.length.toLocaleString()} 筆` : config.filters.some((f) => changed.some((c) => c.name === f.field)) ? '。不再符合篩選的，已經不在這個畫面上' : ''}${missed.length ? `。${missed.slice(0, 3).map((t) => `「${t}」`).join('')}${missed.length > 3 ? `等 ${missed.length} 筆` : ''}剛被別人改過，沒有動` : ''}`, true,
+            // 新增一欄做記號，多半接著就要一份只有這幾筆的清單。
+            mark && !old.length ? { text: `只看標了「${mark}」的`, run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: added!, op: 'is', value: mark }] }); setTool('filter') } } : undefined)
           refresh()
         }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
@@ -1435,7 +1449,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               <label className="toggle"><input type="radio" checked={drawn !== table} onChange={() => setModal({ ...modal, own: false })} />比較{spreadsOf(table)[0]!.columns.slice(0, 2).map((c) => `「${c.name}」`).join('、')}…每一{UNIT_WORD[periodOf(spreadsOf(table)[0]!.columns[0]!.name)?.unit ?? ''] ?? '個'}</label>
               <label className="toggle"><input type="radio" checked={drawn === table} onChange={() => setModal({ ...modal, own: true })} />用這張表的其他欄位</label></fieldset>
           ) : suggested ? <p className="notice">想比較{suggested.columns.slice(0, 2).map((c) => `「${c.field}」`).join('、')}…每一{UNIT_WORD[suggested.unit] ?? '個'}？要先整理一下，大家填的表不變。<button type="button" className="link" onClick={() => setModal({ type: 'spread', start: suggested })}>看看會變怎樣</button></p> : undefined}
-          config={drawn === table ? { ...config, remind: undefined, chart: undefined, timeline: undefined, tiles: undefined, note: undefined } : emptyConfig()} onClose={() => setModal(null)}
+          config={drawn === table ? { ...config, remind: undefined, first: undefined, chart: undefined, timeline: undefined, tiles: undefined, note: undefined } : emptyConfig()} onClose={() => setModal(null)}
           into={modal.into ? view?.mine ? 'mine' : 'shared' : undefined}
           onCreated={async (id, name, mine) => {
             if (modal.into) {
@@ -1463,7 +1477,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} />}
       {modal?.type === 'newView' && (
         <SaveViewDialog shared={shared} onClose={() => setModal(null)}
-          onSubmit={async (name, mine) => { const v = await api.createView(table.name, layout ? view!.kind : 'grid', name, { ...config, ...arrangement, remind: undefined }, mine); await reload(); go(db, table.name, v.id) }} />
+          onSubmit={async (name, mine, first) => { const v = await api.createView(table.name, layout ? view!.kind : 'grid', name, { ...config, ...arrangement, remind: undefined, first: undefined }, mine); if (first) await showFirst(v); await reload(); go(db, table.name, v.id) }} />
       )}
       {modal?.type === 'renameView' && (
         <NameDialog title="這個畫面改名" action="儲存" initial={view!.name} onClose={() => setModal(null)}

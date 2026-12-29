@@ -36,10 +36,11 @@ export const linkTo = (db: string, table: string, row: string) =>
 
 const lastKey = (db: string, table: string) => `tabloom:view:${JSON.stringify([db, table])}`
 /** 每張表記住上次看的檢視，從側欄回來時停在同一個地方。 */
-export const lastView = (db: string, table: string) => localStorage.getItem(lastKey(db, table)) ?? undefined
+/** 還沒看過的表先看管理者指定的畫面；看過「全部資料」的記成空白，不會再跳過去。 */
+export const lastView = (db: string, table: { name: string; views: { id: string; config: { first?: boolean } }[] } | string) =>
+  localStorage.getItem(lastKey(db, typeof table === 'string' ? table : table.name)) ?? (typeof table === 'string' ? undefined : table.views.find((v) => v.config.first)?.id)
 export function rememberView(db: string, table: string, view: string | undefined) {
-  if (view) localStorage.setItem(lastKey(db, table), view)
-  else localStorage.removeItem(lastKey(db, table))
+  localStorage.setItem(lastKey(db, table), view ?? '')
 }
 
 export function usePlace() {

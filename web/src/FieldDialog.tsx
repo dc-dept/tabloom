@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { emptyConfig, canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
 import { clock, useApi } from './api.ts'
@@ -151,6 +151,13 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const add = !!found?.canAdd && found.missing.rows > 0 && adding !== false
   const lost = found ? found.ambiguous.rows + (add ? 0 : found.missing.rows) : 0
   const differ = matched?.twins.filter((t) => t.differ && twins.some((f) => f.name === t.field)) ?? []
+  // 名稱一樣、內容幾乎都不同（價目表的「單位」是支、包，這裡的「單位」是部門），多半是兩回事，先不要勾。
+  const foreign = matched ? differ.filter((t) => t.differ >= 5 && t.differ >= matched.found * 0.9).map((t) => t.field) : [], parted = useRef('')
+  useEffect(() => {
+    if (!foreign.length || parted.current === linkTable) return
+    parted.current = linkTable
+    setShown((now) => now.filter((n) => !foreign.includes(n)))
+  }, [foreign.join('\n'), linkTable])
   const changed = differ.reduce((n, t) => n + t.differ, 0), shownDiffer = differ.reduce((n, t) => n + t.samples.length, 0)
   // 不一樣的另外留著，都一樣的才直接換掉，所以不會少東西。
   const replace = chose ?? !!matched?.twins.length
