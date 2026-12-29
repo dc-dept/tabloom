@@ -858,7 +858,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   // 篩選之後才最需要的：先篩交期再挑最便宜的；篩出還沒結案的，再看誰手上最多。
   const once = (by: string) => !!page && total <= page.rows.length && new Set(page.rows.map((r) => JSON.stringify(r.values[by]))).size === page.rows.length
   const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []
-    : gains.filter(({ action: a }) => a.type === 'amount' || (a.type === 'lowest' && !once(a.by)) || (a.type === 'group' && !config.group && /負責|承辦|擔當|經辦|處理人|業務員/.test(a.field) && !config.filters.some((f) => f.field === a.field)))
+    : gains.filter(({ action: a }) => a.type === 'amount' || (a.type === 'lowest' && !once(a.by)) || (a.type === 'group' && !config.group && (/負責|承辦|擔當|經辦|處理人|業務員/.test(a.field) || table.fields.find((f) => f.name === a.field)?.formula?.bands) && !config.filters.some((f) => f.field === a.field)))
   /** 只是想知道每一類幾筆，不必離開現在的畫面。 */
   const [counts, setCounts] = useState<{ field: string; key: string; groups: Group[]; month?: Month } | null>(null)
   const groupAll = (by: string) => { setSearch(''); change({ ...config, group: by, subgroup: undefined, folded: true }); setTool('group') }
@@ -918,7 +918,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       const [step] = action.formula.steps, ended = step?.untilToday && !step.unit ? step.field : undefined
       let name = action.name ?? (run ? '還剩多少' : ended ? '已經幾天' : '差異')
       while (table.fields.some((f) => f.name === name)) name += ' 2'
-      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) addUp(name); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else if (action.name) say(`已經加上「${name}」，${step!.untilToday ? '每天自己更新' : `改了「${action.formula.first}」就跟著往後排`}`, false); else if (ended) say(`已經加上「${name}」，還沒有「${ended}」的算到今天，每天自己更新`, false, { text: `只看還沒有「${ended}」的，最久的在前面`, run: async () => {
+      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) addUp(name); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else if (action.name) say(`已經加上「${name}」，${step!.untilToday ? '每天自己更新' : `改了「${action.formula.first}」就跟著往後排`}`, false, step!.untilToday ? undefined : { text: '只看已經過了的，最久的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'past' }], sorts: [{ field: name, desc: false }] }) } }); else if (ended) say(`已經加上「${name}」，還沒有「${ended}」的算到今天，每天自己更新`, false, { text: `只看還沒有「${ended}」的，最久的在前面`, run: async () => {
         const open: ViewConfig = { ...config, match: 'all', filters: [...config.filters, { field: ended, op: 'empty' }], sorts: [{ field: name, desc: true }] }
         change(open)
         say(`只列出還沒有「${ended}」的，最久的在前面`, false, { text: '只看超過 30 天的', run: async () => { change({ ...open, filters: [...open.filters, { field: name, op: 'gt', value: '30' }] }) } })

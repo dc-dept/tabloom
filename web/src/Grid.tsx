@@ -186,7 +186,9 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     // 加了下個月，最想看的是旁邊的合計有沒有跟著變，一起捲進來。
     const after = target.cell && all.length === 1 && fields[fields.indexOf(target) + 1]
     if (after) grid.current!.querySelector(`th[data-field="${CSS.escape(after.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    // 本來就看得到的話不要捲，不然左邊的欄位會被蓋住，以為不見了。
+    const box = grid.current!.getBoundingClientRect(), at = head.getBoundingClientRect()
+    if (at.right > box.right || at.left < box.left) head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     head.setAttribute('data-pointed', '')
     setTimeout(() => head.removeAttribute('data-pointed'), 4000)
   }, [table.name, fields])
