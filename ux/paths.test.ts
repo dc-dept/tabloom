@@ -647,6 +647,18 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('送出')
     await p.page.getByRole('heading', { name: '已送出' }).waitFor()
   },
+  async 選了其他才問原因(p) {
+    await p.click(p.page.locator('.sidebar').getByText('採購申請', { exact: true })); await p.click('我要採購'); await p.click('修改表單')
+    await p.click(p.page.getByRole('button', { name: '「說明」依答案決定' })); await p.choose('什麼時候問「說明」？', '看「用途」的答案')
+    await p.click(p.page.locator('.form-rule').getByRole('button', { name: '其他' })); await p.choose('問的時候，一定要填嗎？', '一定要填')
+    await p.click(p.page.getByRole('button', { name: '「報價單號」依答案決定' })); await p.choose('一定要填嗎？', '看「金額」的答案')
+    await p.click(p.page.getByLabel('「金額」多少必填')); await p.type('5000'); await p.click('儲存')
+    const sheet = p.page.locator('.form-sheet')
+    await p.click(sheet.getByLabel(/^用途/)); await p.click(p.page.locator('.choices').getByText('設備'))
+    await p.click(sheet.getByLabel(/^金額/)); await p.type('6000'); await p.press('Tab'); await p.type('Q-77'); await p.click('送出')
+    await p.page.getByRole('heading', { name: '已送出' }).waitFor()
+    p.answer = '不會看到'
+  },
   async 各部門人數(p) {
     await p.click(p.page.locator('.sidebar').getByText('通訊錄', { exact: true }))
     await p.click('分組'); await p.click(p.page.locator('.field-choices').getByText('部門'))
