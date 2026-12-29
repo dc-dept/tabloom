@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { isNothing } from '../shared/values.ts'
 import { Readable } from 'node:stream'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -49,6 +50,7 @@ import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unsp
 import { ensureSettings } from './settings.ts'
 import { adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
+import { Reports } from './reports.ts'
 import { Prefs } from './prefs.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
@@ -205,6 +207,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const fresh = new Fresh()
   const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
+  const reports = new Reports(pool)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
   const teams = new Teams(pool, secret, url, async (db, user) => {
@@ -1591,6 +1594,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const added: string[] = []
       const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta), added))
       const table = (await Catalog.load(tx, cat.schema, cat.meta)).table(result.table)
+      // 檔案寫 60%，存成 0.6；畫面照檔案的樣子顯示成 60%。
+      for (const [i, name] of req.body.fields.entries()) {
+        const f = table.fields.find((x) => x.name === name.trim()), cells = req.body.rows.map((r) => r[i]?.trim()).filter((v): v is string => !!v && !isNothing(v))
+        if (f?.kind === 'number' && cells.length && cells.every((v) => /\d\s*[%％]$/.test(v))) await cat.meta.saveLook(table.name, f.name, { style: 'ratio' })
+      }
       await history.saveImport(tx, cat, table, { file: req.body.file ?? '', added, edits: [] }, owner(req), cat.meta.db)
       return { result, name: result.table }
     })))
@@ -1837,6 +1845,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
   app.post<{ Params: TableParams; Body: { row: string } }>('/api/databases/:db/tables/:table/ask/settle', { schema: { body: object(answered, ['row']) } },
     async (req) => { const { asks, table } = await keeperOf(req); await asks.settle(table, req.body.row); return {} })
+
+  // ---- 看的人說哪一筆有錯 ----
+
+  app.get<{ Params: DatabaseParams }>('/api/databases/:db/reports', async (req) => { const { target, cat } = await load(req); return reports.list(target, cat, owner(req)) })
+  app.post<{ Params: TableParams; Body: { row: string; note: string } }>('/api/databases/:db/tables/:table/reports',
+    { schema: { body: object({ ...answered, note: { type: 'string', maxLength: 1000 } }, ['row', 'note']) } },
+    async (req) => { const { target, cat } = await load(req); await reports.add(target, cat, owner(req), req.params.table, req.body.row, req.body.note.trim()); return {} })
+  app.post<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/reports/:id/done', async (req) => { const { cat } = await load(req); await reports.settle(cat, owner(req), req.params.id); return {} })
 
   /** 看不到那張表的人也不能動它的檢視。 */
   const viewMeta = async (req: { params: unknown; me: Me | null }) => {

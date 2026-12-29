@@ -69,7 +69,8 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const sort = pick(fields.filter((f) => !/（原本填的）\d*$/.test(f.name)).filter((f) => f.kind === 'select' || (f.kind === 'text' && /類別|部門|分類|單位|地點/.test(f.name))), /類別|部門|分類/)
   // 比價表：同一種東西問了好幾家。
   const price = fields.find((f) => f.kind === 'number' && /單價|報價|價格|售價/.test(f.name)), item = fields.find((f) => (f.kind === 'select' || f.kind === 'text' || f.kind === 'link') && /品項|品名|項目|物品|產品|商品|料號/.test(f.name))
-  const compared = price && item && fields.some((f) => f !== item && /廠商|供應商|店家|賣家/.test(f.name)) && can.update && table.primaryKey ? { price, item } : undefined
+  // 幣別不同的單價不能直接比誰便宜。
+  const compared = price && item && !fields.some((f) => /幣別|幣種|currency/i.test(f.name)) && fields.some((f) => f !== item && /廠商|供應商|店家|賣家/.test(f.name)) && can.update && table.primaryKey ? { price, item } : undefined
   // 剛算好金額，接著多半是問每個單位一共多少。
   const owed = fields.find((f) => f.formula && f.kind === 'number' && /金額|小計|費用|總[價額]/.test(f.name))
   const graded = fields.find((f) => f.formula?.bands)

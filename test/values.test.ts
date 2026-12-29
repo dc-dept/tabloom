@@ -77,3 +77,10 @@ test('沒寫年份的日期：星期幾、標題寫的年份、離今天最近�
   const tidied = (name: string) => tidyValues({ header: [name], rows: [['3/5'], ['3/6']] }, { today }).rows[0]![0]
   expect([tidied('借出日'), tidied('回覆交期'), tidied('生日'), tidied('進度')]).toEqual(['2026/3/5', '2027/3/5', '3/5', '3/5'])
 })
+
+test('英文縮寫的金額、科學記號、英文月份與口語的時間', () => {
+  expect([normalizeCell('3.2M', 'number'), normalizeCell('950K', 'number'), normalizeCell('1.2E-02', 'number'), normalizeCell('-1.5E+3', 'number')]).toEqual(['3200000', '950000', '0.012', '-1500'])
+  expect([guessKind(['3.2M', '950K'], '預算'), guessKind(['4K', '8K'], '解析度'), guessKind(['1E5', '2E7'], '料號')]).toEqual(['number', 'text', 'text'])
+  expect([normalizeCell('3-Dec-26', 'date'), normalizeCell('12-Jan-27', 'date')]).toEqual(['2026-12-03', '2027-01-12'])
+  expect([normalizeCell('2026/12/3 九點半', 'datetime'), normalizeCell('2026/12/3 下午3點半', 'datetime')].map((t) => String(t).replace('T', ' ').slice(0, 16))).toEqual(['2026-12-03 09:30', '2026-12-03 15:30'])
+})

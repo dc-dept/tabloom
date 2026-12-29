@@ -8,6 +8,7 @@ import { recordFor } from './history.ts'
 import { isInOut, PICTURES, stockOf } from './names.ts'
 import { linkTo } from './place.ts'
 import { PinButton } from './Shelf.tsx'
+import { RowReports } from './Reports.tsx'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -164,6 +165,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         <h2 className="ellipsis">{row ? rowTitle(table, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
       </header>
+      {row?.id && table.primaryKey && canEdit && <RowReports key={`to fix ${row.id}`} table={table} row={row.id} canEdit />}
       {reply !== undefined && <p className="notice" role="note">{reply}</p>}
       {row?.id && table.primaryKey && (
         <p className="panel-tools">
@@ -251,9 +253,10 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             )}
           </div>
         ))}
+        {row?.id && table.primaryKey && !canEdit && <RowReports key={row.id} table={table} row={row.id} canEdit={false} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form>
-      {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}內容要更正時，請找管理者（{manager}）。</footer>}
+      {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}{row && table.primaryKey ? '內容有錯時，按上面的「這筆有錯」，或' : '內容要更正時，請'}找管理者（{manager}）。</footer>}
       {(canEdit || (row && table.can.delete)) && (
         <footer>
           {error && <p className="error" role="alert">{error}</p>}

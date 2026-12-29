@@ -68,6 +68,8 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
     // 有一欄每筆都不同、又大多在表裡（例如財產編號），名稱重複只是同一種東西有好幾件。
     const coded = map.some((f, i) => f && i !== label && folded[i]!.length > 1 && new Set(folded[i]).size === folded[i]!.length && seen(i, f) >= 0.5)
     const repeats = !coded && named.length > 3 && new Set(named).size < named.length * 0.7
+    // 好幾欄裡只有名稱對得上，同一個人又出現好幾次：是另一種紀錄（工時、領用），放進名單會少掉重複的那幾筆。
+    const another = !!head && !coded && width >= 4 && label >= 0 && map.filter(Boolean).length === 1 && new Set(named).size < named.length
     // 一筆都沒見過，欄位名稱又大多不同，只是剛好長得像。
     const stranger = !!head && !n && head.filter((h, i) => map[i] && sameName(h, map[i]!, table) === 3).length < width / 2
     // 只貼了編號和一個新的數字（盤點、抄表），編號大多在表裡，就是要更新這張表。
@@ -82,7 +84,7 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
       const field = f && r[i] ? table.fields.find((x) => x.name === f) : undefined, set = field && field.kind !== 'datetime' && found.get(table.name)?.get(field.name)
       return !field || !set || set.has(fold(r[i]!)) || (field.kind === 'number' || field.kind === 'date') && set.has(fold(normalizeCell(r[i]!, field.kind) ?? ''))
     })).length : 0
-    return { table: table.name, map, known: vague ? Math.max(inside, ...codeAt.map((i) => folded[i]!.filter((v) => found.get(table.name)!.get(map[i]!)?.has(v)).length)) : known, score: fitness(map, known, Math.max(1, body.length), table) * (repeats ? 0.5 : stranger ? 0.8 : 1) }
+    return { table: table.name, map, known: vague ? Math.max(inside, ...codeAt.map((i) => folded[i]!.filter((v) => found.get(table.name)!.get(map[i]!)?.has(v)).length)) : known, score: fitness(map, known, Math.max(1, body.length), table) * (repeats || another ? 0.5 : stranger ? 0.8 : 1) }
   }).sort((a, b) => b.score - a.score)
   return { headed: hasHead, tables }
 }
