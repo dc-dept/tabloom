@@ -127,6 +127,23 @@ test('改過的表格，記號才會變；連到的那張表改了也算', { tim
   await expect.poll(async () => (await marks('員工')).shape, { timeout: 10_000, interval: 500 }).not.toBe(before.shape)
 })
 
+test('自己剛建立的表格、剛加的欄位，不會過一陣子才變一次記號', { timeout: 40_000 }, async () => {
+  const marks = async (name: string) => ok('GET', `${url('fresh')}?table=${encodeURIComponent(name)}`)
+  await table('舊的')
+  await marks('舊的')
+  // 剛看過別張表，馬上建一張新的來看。
+  await table('新的')
+  const first = await marks('新的')
+  await new Promise((r) => setTimeout(r, 4000))
+  expect(await marks('新的')).toEqual(first)
+  // 新的欄位連到另一張表，那張表改了，這張也要馬上知道。
+  await ok('POST', url('tables', '新的', 'fields'), { name: '挑一筆', kind: 'link', linkTable: '舊的' })
+  const linked = await marks('新的')
+  await add('舊的', { 名稱: '甲' })
+  const after = await marks('新的')
+  expect([after.data === linked.data, after.shape === linked.shape]).toEqual([false, true])
+})
+
 test('網址裡有特別意思的名稱不能用，不然之後打不開', async () => {
   for (const name of ['.', ' .. ']) expect((await send('POST', url('tables'), { name })).body.error).toBe(`表格名稱不能是「${name.trim()}」。`)
   await ok('POST', url('tables'), { name: '...' })

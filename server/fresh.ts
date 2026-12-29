@@ -18,10 +18,14 @@ export class Fresh {
   // 用亂數的金鑰打散，看不出表格實際改了幾筆：可能有他看不到的資料。
   readonly #key = randomBytes(32)
   readonly #states = new Map<string, { at: number; state: Promise<State> }>()
-  readonly #related = new Map<string, { at: number; tables: Promise<Map<string, string[]>> }>()
+  readonly #related = new Map<string, { at: number; db: string; asked: Set<string>; tables: Promise<Map<string, string[]>> }>()
 
-  /** 經由 tabloom 改過：下一次問要重新讀。改一次記號只變一次，畫面才不會多更新一次。 */
-  touch(db: string) { this.#states.delete(db) }
+  /** 經由 tabloom 改過：下一次問要重新讀。改一次記號只變一次，畫面才不會多更新一次。
+   *  加了表格或欄位時，會帶出哪些表也要重新讀，不然之後才讀到，會說成別人改的。 */
+  touch(db: string, shape = false) {
+    this.#states.delete(db)
+    if (shape) for (const [k, v] of this.#related) if (v.db === db) this.#related.delete(k)
+  }
 
   #state(db: string, connect: () => Promise<{ pool: pg.Pool; schema: string }>) {
     const now = Date.now(), known = this.#states.get(db)
@@ -45,8 +49,8 @@ export class Fresh {
     const now = Date.now(), key = JSON.stringify([db, user]), known = this.#related.get(key)
     if (known && known.at > now - KEEP) {
       const tables = await known.tables
-      // 剛建立或剛改名的表格還不在裡面。
-      if (known.at > now - SHARE || names.every((n) => tables.has(n))) return tables
+      // 剛建立或剛改名的表格還不在裡面，要重新讀；剛讀過還是沒有的，就是他看不到。
+      if (names.every((n) => tables.has(n) || (known.at > now - SHARE && known.asked.has(n)))) return tables
     }
     for (const [k, v] of this.#related) if (v.at <= now - KEEP) this.#related.delete(k)
     // 統計與帶出來的內容可能隔好幾層，最底下那張改了，上面也要跟著變。
@@ -59,7 +63,7 @@ export class Fresh {
         return [name, [...all]]
       }))
     })
-    this.#related.set(key, { at: now, tables })
+    this.#related.set(key, { at: now, db, asked: new Set([...(known && known.at > now - SHARE ? known.asked : []), ...names]), tables })
     tables.catch(() => { if (this.#related.get(key)?.tables === tables) this.#related.delete(key) })
     return tables
   }

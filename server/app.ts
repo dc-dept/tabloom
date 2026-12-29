@@ -240,7 +240,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 回覆之前就記下來，改完馬上問的人才會知道。欄位改了也算，不然十秒後會把自己加的欄位說成別人改的。
   app.addHook('onSend', async (req, reply) => {
     const { db, table } = (req.params ?? {}) as Partial<TableParams>
-    if (db && table && reply.statusCode === 200 && (/\/(rows|changes|paste|import|merge|fields|formulas|cells|links|connect|disconnect|notes|rules|split|undo|spread|unspread)$/.test(req.routeOptions.url ?? '') || /^(PATCH|DELETE)$/.test(req.method))) fresh.touch(db)
+    if (!db || reply.statusCode !== 200) return
+    const url = req.routeOptions.url ?? '', made = req.method === 'POST' && /\/:db\/(tables|import)$/.test(url)
+    const content = /\/(rows|changes|paste|import|merge|cells)$/.test(url) && !made
+    if (made || table && (content || /\/(fields|formulas|links|connect|disconnect|notes|rules|split|undo|spread|unspread)$/.test(url) || /^(PATCH|DELETE)$/.test(req.method))) fresh.touch(db, !content)
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>
