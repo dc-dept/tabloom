@@ -52,6 +52,9 @@ export function explainConnectError(e: unknown): UserError | null {
   if (isUnanswered(e)) return new UserError('資料庫一直沒有回應，請稍後再試。', 503)
   const code = 'code' in e && typeof e.code === 'string' ? e.code : ''
   if (code === '28P01' || code === '28000') return new UserError('資料庫拒絕登入，請確認帳號、密碼與連線設定。', 409)
+  // 前面有連線池時，拒絕登入與沒有這個資料庫的代號都一樣，只能看說明。
+  if (code === '08P01' && /authentication failed|no such user|login rejected|not allowed to connect/i.test(e.message)) return new UserError('資料庫前面的連線池拒絕登入，請確認帳號與密碼。同事的帳號由 tabloom 建立，連線池要能向資料庫查詢帳號（auth_query）；做不到時請改用直接連到資料庫的位址。', 409)
+  if (code === '08P01' && /no such database/i.test(e.message)) return new UserError('伺服器上沒有這個名稱的資料庫。', 409)
   if (code === '3D000') return new UserError('伺服器上沒有這個名稱的資料庫。', 409)
   if (code === '53300') return new UserError('資料庫的連線數已滿，請稍後再試。', 503)
   if (code.startsWith('08') || code.startsWith('57P')) return new UserError('和資料庫的連線中斷，請稍後再試。', 503)
