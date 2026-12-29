@@ -449,7 +449,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 }
 .tile-empty { max-width: 420px; padding: 34px; border-style: dashed; color: var(--accent); }
 .tile-picker { flex: none; display: grid; align-content: start; gap: 8px; width: 340px; padding: 14px 16px 24px; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
-.tile-picker header { display: flex; align-items: center; justify-content: space-between; } .tile-picker h2 { margin: 0; font-size: 16px; } .tile-picker > strong { margin-top: 8px; } .tile-picker > .link { justify-self: start; }
+.tile-picker header { position: sticky; top: -14px; z-index: 1; margin: -14px -16px 0; padding: 12px 16px 8px; background: var(--panel); display: flex; align-items: center; justify-content: space-between; } .tile-picker h2 { margin: 0; font-size: 16px; } .tile-picker > strong { margin-top: 8px; } .tile-picker > .link { justify-self: start; }
 .tile[data-new=true] { box-shadow: 0 0 0 3px var(--accent); }
 .tile-picker .toggle .hint { margin-left: 6px; }
 @media (hover: none), (max-width: 700px) { .mouse-only { display: none; } }
@@ -472,6 +472,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 @media (max-width: 700px) {
   .tiles { grid-template-columns: minmax(0, 1fr); } .tile-number { flex: 1 1 140px; min-width: 0; } .tile-number:has(b[data-long]) { flex-basis: 100%; }
   .gallery ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tile-picker .toggle { min-height: 34px; } .tile-picker .toggle input { width: 20px; height: 20px; } body:has(.tile-picker) .toast { display: none; }
   .tile-picker { position: fixed; inset: auto 0 0; z-index: 30; width: auto; max-height: 55dvh; border: 0; border-top: 1px solid var(--line); box-shadow: var(--shadow); } .content:has(.tile-picker) .overview { padding-bottom: 58dvh; }
   /* 手機上先看圖，怎麼排在電腦上調整。 */
   .timeline .chart-tools label { display: none; }

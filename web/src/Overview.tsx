@@ -427,19 +427,12 @@ function Picker({ table, tables, tiles, onToggle, onNewChart, onNewPlan, onNewLi
       <strong>圖表</strong>
       {charts}
       <button className="link" onClick={onNewChart}>＋ 用「{table.name}」畫一張新的圖</button>
-      {onNewPlan && <button className="link" onClick={onNewPlan}>＋ 在圖上畫一份每月計畫</button>}
-      <strong>一個數字</strong>
-      <div className="tile-new">
-        <select aria-label="哪一張表" value={of} onChange={(e) => { setOf(e.target.value); setTotal(undefined); setWhen('') }}>{sorted.map((t) => <option key={t.name}>{t.name}</option>)}</select>
-        <MeasureSelect table={chosen} value={total} onChange={setTotal} />
-        {days.length > 0 && <select aria-label="哪段時間" value={when} onChange={(e) => setWhen(e.target.value)}>
-          <option value="">全部時間</option>
-          {days.map((f) => <optgroup key={f.name} label={`依「${f.name}」`}>{PERIODS.map((p) => <option key={p} value={`${p}:${f.name}`}>{p}{days.length > 1 && `（${f.name}）`}</option>)}</optgroup>)}
-        </select>}
-        <button disabled={there} onClick={() => onToggle([...tiles, { table: of, ...(total && { total }), ...(during && { during }) }])}>{there ? '已經放了' : '放進來'}</button>
-      </div>
-      {saved.length > 0 && saved.map(([t, v]) => box(t, v))}
+      {onNewPlan && <button className="link" onClick={onNewPlan}>＋ 還沒有資料，直接在圖上拖出每個月的數字</button>}
       <strong>一份清單</strong>
+      <div className="tile-lists">
+        {saved.map(([t, v]) => box(t, v, true))}
+        {sorted.map((t) => box(t, undefined, true))}
+      </div>
       {parts.length > 0 && (
         <div className="tile-new">
           <select aria-label="只列哪一種" value={part} onChange={(e) => setPart(e.target.value)}>
@@ -456,10 +449,17 @@ function Picker({ table, tables, tiles, onToggle, onNewChart, onNewPlan, onNewLi
           }}>放進來</button>
         </div>
       )}
-      <div className="tile-lists">
-        {saved.map(([t, v]) => box(t, v, true))}
-        {sorted.map((t) => box(t, undefined, true))}
+      <strong>一個數字</strong>
+      <div className="tile-new">
+        <select aria-label="哪一張表" value={of} onChange={(e) => { setOf(e.target.value); setTotal(undefined); setWhen('') }}>{sorted.map((t) => <option key={t.name}>{t.name}</option>)}</select>
+        <MeasureSelect table={chosen} value={total} onChange={setTotal} />
+        {days.length > 0 && <select aria-label="哪段時間" value={when} onChange={(e) => setWhen(e.target.value)}>
+          <option value="">全部時間</option>
+          {days.map((f) => <optgroup key={f.name} label={`依「${f.name}」`}>{PERIODS.map((p) => <option key={p} value={`${p}:${f.name}`}>{p}{days.length > 1 && `（${f.name}）`}</option>)}</optgroup>)}
+        </select>}
+        <button disabled={there} onClick={() => onToggle([...tiles, { table: of, ...(total && { total }), ...(during && { during }) }])}>{there ? '已經放了' : '放進來'}</button>
       </div>
+      {saved.length > 0 && saved.map(([t, v]) => box(t, v))}
     </>
   )
 }

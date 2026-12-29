@@ -1667,7 +1667,7 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
     // 連續按不會互相蓋掉。
     await picker.getByText('還沒修好的：總共幾筆').click()
     await picker.locator('.tile-lists').getByText('專案的全部資料').click()
-    await p.choose(picker.locator('.tile-new select').first(), '專案'); await p.click('放進來')
+    await p.choose(picker.getByLabel('哪一張表'), '專案'); await p.click('放進來')
     await p.page.getByLabel('說明', { exact: true }).fill('八月換了冷氣')
     await p.click(picker.getByText('＋ 用「維修紀錄」畫一張新的圖')); await p.click('建立圖表')
     await expect.poll(() => tiles.count()).toBe(8)
@@ -4451,3 +4451,29 @@ test('手機上改圖：每季一格、分部門、直接選到哪一天，存�
   } finally { await page.context().close() }
 })
 const sum = async (pool: import('pg').Pool) => Number((await pool.query(`select sum("實際支出") as n from "部門費用" where "部門" = '資訊部' and "月份" between '2026-07-01' and '2026-09-30'`)).rows[0].n)
+
+test('手機上改月報：設預算、放進清單與別張表的圖、拿掉一張，「放好了」一直看得到', { timeout: 40_000 }, async () => {
+  const task = EDITING.find((t) => t.id === '手機改月報：預算、清單、別張表的圖')!, world = await newWorld()
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('維修紀錄', { exact: true }).first().click()
+    await page.getByRole('button', { name: /^還有 \d+ 個|等 \d+ 個/ }).click(); await page.locator('.more-tabs .popover').getByText('維修月報').click()
+    await page.locator('.tile-number .tile-menu button').first().click(); await page.getByText('改標題、時間、單位或預算').click()
+    await page.getByLabel('目標或預算').selectOption('預算或上限：不能超過'); await page.getByLabel('不能超過多少').fill('40000')
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await page.locator('.goal', { hasText: '還剩 20,850' }).waitFor()
+    await page.getByRole('button', { name: '＋ 放進數字、圖或清單' }).click()
+    const picker = page.locator('.tile-picker'), done = picker.getByRole('button', { name: '放好了' })
+    await picker.getByLabel('每月支出').check(); await picker.getByLabel('各地點費用').uncheck()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-picker.png` })
+    await picker.locator('.tile-lists').getByLabel('還沒完成的').check()
+    await picker.evaluate((el) => el.scrollTo(0, el.scrollHeight)); await page.waitForTimeout(200)
+    const [bar, panel] = [(await done.boundingBox())!, (await picker.boundingBox())!]
+    expect(bar.y).toBeGreaterThanOrEqual(panel.y); expect(bar.y).toBeLessThan(panel.y + 60)
+    await done.click()
+    await expect.poll(() => task.check(world.pool, { answer: '20850' } as never)).toBeNull()
+  } finally { await page.context().close() }
+})
