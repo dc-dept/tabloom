@@ -7,7 +7,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { DeliveryPlan, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
+import type { DeliveryPlan, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, AutomationConfig } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -48,7 +48,7 @@ import * as schemaOps from './schema.ts'
 import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
-import { AGREED, canGate, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
+import { AGREED, canGate, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Pictures } from './pictures.ts'
 import { Reports } from './reports.ts'
@@ -64,6 +64,8 @@ import { POLICY, SECRECY, type AboutInput, type DbState, type Policy } from '../
 import { Teams } from './teams.ts'
 import { Channels, Sender, type MailOptions, type Post } from './deliver.ts'
 import { Deliveries } from './deliveries.ts'
+import { Automations, type Actor, type Touched as Changed } from './automate.ts'
+import { Hooks, type Send } from './hooks.ts'
 import { SCREENS, type UsageItem } from '../shared/usage.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
@@ -195,6 +197,9 @@ export interface AppOptions {
   ai?: AiOptions | null
   /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
   hostFile?: string | null
+  /** 自動化可以通知的內部主機（WEBHOOK_HOSTS）。 */
+  hookHosts?: string[]
+  sendHook?: Send
   /** 送出 Teams 訊息的方法；測試時換掉。 */
   post?: Post
   /** 公司的郵件伺服器；null 表示不能寄 email。 */
@@ -202,7 +207,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, backup = null, restart, ai = null, hostFile = null, post, mail = null, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, backup = null, restart, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -237,9 +242,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   const teams = new Teams(pool, secret, url, openAs, sender)
   const deliveries = new Deliveries(pool, url, openAs, sender, channels, history)
+  const hooks = new Hooks(pool, secret, hookHosts, sendHook)
+  const automations = new Automations(pool, history, hooks, async (db, user) => {
+    const { pool: target, schema } = await databases.connect(db, user)
+    return { pool: target, cat: await Catalog.load(target, schema, metaOf(pool, db, user)), owner: await databases.isOwner(db, user) }
+  }, (db) => fresh.touch(db))
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await usage.purge(); await registrar.purge(); await proposals.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
   await purgeAll()
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
   const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
@@ -250,6 +260,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const firstLook = setTimeout(inspect, 30_000).unref(), nextLook = setInterval(inspect, 3_600_000).unref()
   let sending: Promise<unknown> | null = null
   const notify = setInterval(() => { sending ??= Promise.allSettled([teams.tick(), deliveries.tick()]).finally(() => { sending = null }) }, 60_000).unref()
+  const deliver = setInterval(() => { hooks.tick().catch(() => {}) }, 60_000).unref()
   const { hostname: publicHost, protocol } = new URL(url)
   const secure = protocol === 'https:'
 
@@ -258,7 +269,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
-  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await usage.flush().catch(() => {}); await registrar.flush().catch(() => {}); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await registrar.flush().catch(() => {}); await databases.close() })
   app.addHook('onResponse', async (req, reply) => {
     // 只算畫面送出的；加入示範資料時也會呼叫這些 API。
     const route = req.routeOptions.url ?? ''
@@ -829,6 +840,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return followed
   }
 
+  /** 已經存好了才做；用的是設定的人的權限，回傳的只有改的人看得到的部分。 */
+  const automate = async (req: DbRequest, cat: Catalog | null, touched: Changed[]) => {
+    const actor: Actor = { id: req.me!.id, cat }
+    const automated = await automations.run((req.params as DatabaseParams).db, actor, touched)
+    return automated.length ? { automated } : {}
+  }
+  const changed = (touched: Touched): Changed[] => touched.map((t) => ({ table: t.table.name, log: t.log }))
+
   /** 改名會不會讓受限的同事看到不一樣的資料；多半沒有設定限制，不必往下查。 */
   const guard = async (req: DbRequest, tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[], /** 說明會交給 AI，不能寫出是誰受限制。 */ outside = false) => {
     const label = table.labelField
@@ -860,7 +879,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   /** 修改資料並留下紀錄。by 是紀錄上寫誰改的，沒有就是本人。check 讓還沒提交就要知道結果的人先檢查。 */
   const writeLogged = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[], check: () => Promise<void>) => Promise<T>, via: string | null = null,
-    /** 另外要留的紀錄；edits 是這次修改記在哪幾筆。 */ also?: (tx: pg.PoolClient, cat: Catalog, table: Table, edits: string[]) => AsyncIterable<string[]>, by = owner(req)) => {
+    /** 另外要留的紀錄；edits 是這次修改記在哪幾筆。 */ also?: (tx: pg.PoolClient, cat: Catalog, table: Table, edits: string[]) => AsyncIterable<string[]>, /** 整批新增、不在 log 裡的。 */ came: () => { table: string; ids: string[] }[] = () => [], by = owner(req)) => {
     let logged: string[] = []
     const log: Entry[] = []
     try {
@@ -874,12 +893,90 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         if (also) for await (const more of also(tx, cat, table, [...logged])) logged.push(...more)
         return { result, table, cat }
       })
-      return { ...done.result, ...await follow(req, done.cat, done.table, log), ...(done.cat.held?.length && await propose(req, (await databases.connect((req.params as DatabaseParams).db, req.me!.id)).pool, done.cat)) }
+      const followed = await follow(req, done.cat, done.table, log)
+      return { ...done.result, ...followed, ...await automate(req, done.cat, [{ table: done.table.name, log }, ...came().map((c) => ({ table: c.table, log: [], came: c.ids }))]), ...(done.cat.held?.length && await propose(req, (await databases.connect((req.params as DatabaseParams).db, req.me!.id)).pool, done.cat)) }
     } catch (e) {
       await history.forget(logged)
       throw e
     }
   }
+
+  // ---- 自動化 ----
+
+  const viewParams = object({ db: name, id }, ['db', 'id'])
+  const automation = object({ match, filters: fixedFilters, notify: object({ fields: list(name, 20), people: list(name, 50) }, ['fields', 'people']),
+    create: object({ table: name, values: list(object({ field: name, from: name, value: { type: 'string', minLength: 1, maxLength: 1000 }, self: { const: true }, days: { type: 'integer', minimum: -3650, maximum: 3650 }, serial: { const: true } }, ['field']), 100) }, ['table', 'values']),
+    send: object({ fields: list(name, 100) }, ['fields']), zone: name, seenBy: list(name, 2000) }, ['match', 'filters', 'zone'])
+  const automationBody = object({ name: { type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' }, config: automation, url: { type: 'string', minLength: 1, maxLength: 2000 } }, ['name', 'config'])
+  const isManager = (req: DbRequest) => databases.isOwner((req.params as DatabaseParams).db, req.me!.id)
+  const kept = async (req: DbRequest, tableName: string) => {
+    const { target, cat } = await load(req)
+    const table = cat.table(tableName)
+    if (!canKeep(table)) throw new UserError(`只有可以修改「${table.name}」、也看得到全部資料的人能設定自動化。`, 403)
+    return { target, cat, table }
+  }
+  /** 只有管理者能碰的部分：通知其他系統的網址、密鑰與送出的紀錄。 */
+  const outside = async (req: DbRequest) => {
+    const { db, id } = req.params as ViewParams
+    await databases.requireOwner(db, req.me!.id)
+    return kept(req, (await automations.find(db, id)).table)
+  }
+  type AutomationBody = { name: string; config: AutomationConfig; url?: string }
+  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/automations', async (req) => {
+    const { cat, table } = await kept(req, req.params.table)
+    return { automations: await automations.list(cat, req.params.db, table), people: await cat.meta.people() }
+  })
+  app.post<{ Params: TableParams; Body: AutomationConfig }>('/api/databases/:db/tables/:table/automations/check', { schema: { body: automation } }, async (req) => {
+    const { target, cat, table } = await kept(req, req.params.table)
+    checkZone(req.body.zone)
+    return automations.check(target, cat, table, req.body, await isManager(req))
+  })
+  app.post<{ Params: TableParams; Body: AutomationBody }>('/api/databases/:db/tables/:table/automations', { schema: { body: automationBody } }, async (req) => {
+    const { cat, table } = await kept(req, req.params.table)
+    checkZone(req.body.config.zone)
+    return automations.save(cat, req.params.db, req.me!.id, await isManager(req), table, req.body.name.trim(), req.body.config, null, req.body.url)
+  })
+  app.put<{ Params: ViewParams; Body: AutomationBody }>('/api/databases/:db/automations/:id', { schema: { params: viewParams, body: automationBody } }, async (req) => {
+    const { db, id } = req.params
+    const { cat, table } = await kept(req, (await automations.find(db, id)).table)
+    checkZone(req.body.config.zone)
+    return automations.save(cat, db, req.me!.id, await isManager(req), table, req.body.name.trim(), req.body.config, id, req.body.url)
+  })
+  app.patch<{ Params: ViewParams; Body: { active: boolean } }>('/api/databases/:db/automations/:id', { schema: { params: viewParams, body: object({ active: { type: 'boolean' } }, ['active']) } }, async (req) => {
+    const { db, id } = req.params, { table, sends } = await automations.find(db, id)
+    await kept(req, table)
+    if (req.body.active && sends) await databases.requireOwner(db, req.me!.id)
+    await automations.turn(id, req.body.active)
+    return {}
+  })
+  app.delete<{ Params: ViewParams }>('/api/databases/:db/automations/:id', { schema: { params: viewParams } }, async (req) => {
+    await kept(req, (await automations.find(req.params.db, req.params.id)).table)
+    await automations.remove(req.params.id)
+    return {}
+  })
+  app.get<{ Params: ViewParams }>('/api/databases/:db/automations/:id/hook', { schema: { params: viewParams } }, async (req) => {
+    const { target, cat, table } = await outside(req)
+    return { hook: await automations.hook(target, cat, req.params.id, table.name) }
+  })
+  app.post<{ Params: ViewParams }>('/api/databases/:db/automations/:id/test', { schema: { params: viewParams } }, async (req) => {
+    const { target, cat, table } = await outside(req)
+    await automations.test(target, cat, req.params.db, table, req.params.id)
+    return {}
+  })
+  app.post<{ Params: ViewParams }>('/api/databases/:db/automations/:id/retry', { schema: { params: viewParams } }, async (req) => {
+    await outside(req)
+    await hooks.retry(req.params.id)
+    return {}
+  })
+  app.get<Params>('/api/databases/:db/notices', async (req) => {
+    const { target, cat } = await load(req)
+    return { notices: await automations.notices(target, cat, req.params.db, req.me!.id) }
+  })
+  app.post<Params & { Body: { ids: string[] } }>('/api/databases/:db/notices/seen', { schema: { body: object({ ids: { type: 'array', items: id, maxItems: 1000 } }, ['ids']) } }, async (req) => {
+    await load(req)
+    await automations.seen(req.params.db, req.me!.id, req.body.ids)
+    return {}
+  })
 
   // ---- 每位同事看得到哪些資料 ----
 
@@ -1549,8 +1646,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     let rest: string | null = null
     try {
       if (left.length) rest = await memberKeys.leave(owner(req), change.id, left, payload)
-      const { rows, skipped, undo, followed, proposed } = await perform(req.params.db, req.me!, change.id, table.name, items, change.key, payload.sources, true)
-      return { done: rows.length, skipped, undo, ...(followed && { followed }), ...(proposed && { proposed }) }
+      const { rows, skipped, undo, followed, proposed, automated } = await perform(req.params.db, req.me!, change.id, table.name, items, change.key, payload.sources, true)
+      return { done: rows.length, skipped, undo, ...(followed && { followed }), ...(proposed && { proposed }), ...(automated && { automated }) }
     } catch (e) {
       if (rest) await memberKeys.forget(rest)
       await memberKeys.putBack(owner(req), change.id, 'waiting', payload)
@@ -1636,7 +1733,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const log: Entry[] = [], others: Touched = []
       cat.held = []
       const done = await applyChange(target, trash, history, cat, table, req.body, req.body.restore?.length ? await rescuer(req) : owner(req), log, async (tx, at, entries) => { await guard(req, tx, cat, at, entries); await tryHeld(req, cat.held) }, others)
-      return { ...done, ...await followAll(req, cat, [{ table, log, same: req.body.same }, ...others]), ...await propose(req, target, cat) }
+      return { ...done, ...await followAll(req, cat, [{ table, log, same: req.body.same }, ...others]), ...await automate(req, cat, changed([{ table, log }, ...others])), ...await propose(req, target, cat) }
     })
 
   app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
@@ -1656,7 +1753,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const table = cat.table(req.params.table)
       const log: Entry[] = [], others: Touched = []
       const done = await applyChange(target, trash, history, cat, table, await mergeChange(target, cat, table, req.body), owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries), others)
-      return { ...done, ...await followAll(req, cat, [{ table, log }, ...others]) }
+      return { ...done, ...await followAll(req, cat, [{ table, log }, ...others]), ...await automate(req, cat, changed([{ table, log }, ...others])) }
     })
 
   /** 合併之前先看有幾筆連到其中任何一筆；同一筆用兩個欄位連過來只算一次。 */
@@ -1814,7 +1911,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         const file = req.body.file ?? ''
         yield await history.saveImport(tx, cat, table, { file, added, edits }, owner(req))
         for (const l of linked) yield await history.saveImport(tx, cat, cat.table(l.table), { file, added: l.ids, edits: [] }, owner(req))
-      }))
+      }, () => [{ table: req.params.table, ids: added }, ...linked.map((l) => ({ table: l.table, ids: l.ids }))]))
     })
 
   app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
@@ -2150,6 +2247,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (!req.body.ok && !reason) throw new UserError('請寫下為什麼退回，對方才知道要怎麼改。')
       if ((await databases.connect(db, req.me!.id)).frozen) throw new UserError('這個資料庫已經停用，要先恢復使用才能處理等著的修改。', 409)
       const left: Decided['left'] = []
+      const automated: Automated[] = []
       let done = 0, followed = false
       for (const { id, version, seen } of req.body.items) {
         const { target, cat, access } = await load(req)
@@ -2157,7 +2255,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         try {
           const asked = await proposals.take(target, cat, owner(req), id, version, req.body.ok ? 'done' : 'refused', reason)
           taken = true
-          if (req.body.ok) followed = !!(await carryOut(req, target, cat, access, asked, seen)).followed || followed
+          if (req.body.ok) {
+            const out: { followed?: unknown; automated?: Automated[] } = await carryOut(req, target, cat, access, asked, seen)
+            followed ||= !!out.followed
+            automated.push(...out.automated ?? [])
+          }
           done++
         } catch (e) {
           if (taken) await proposals.putBack(db, id)
@@ -2169,7 +2271,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
           left.push({ id, why: why.message })
         }
       }
-      return { done, left, ...(followed && { followed }) }
+      return { done, left, ...(followed && { followed }), ...(automated.length && { automated }) }
     })
 
   /** 照送出的內容寫入，用同意的人的帳號；紀錄上寫的是送出的人，並寫著經過誰同意。 */
@@ -2182,7 +2284,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const row = await rows.insertRow(tx, cat, table, asked.values)
       log.push({ id: row.id!, action: 'insert' })
       return row
-    }, via, undefined, by)
+    }, via, undefined, undefined, by)
     const log: Entry[] = []
     if (asked.action === 'del') {
       if (!(await rows.getRows(target, cat, table, [asked.row!])).length) throw new UserError('這筆資料已經不存在。', 404)
@@ -2191,7 +2293,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const change: Change = asked.action === 'del' ? { remove: [asked.row!] } : { update: [{ id: asked.row!, values: asked.values, expect: seen ? Object.fromEntries(Object.keys(asked.values).map((n) => [n, seen[n] ?? null])) : asked.expect }] }
     const { skipped } = await applyChange(target, trash, history, cat, table, change, by, log, (tx, t, entries) => guard(at, tx, cat, t, entries), [], via)
     if (skipped) throw new UserError('送出之後，這幾格又被別人改過。請再看一次現在的內容。', 409)
-    return follow(at, cat, table, log)
+    return { ...await follow(at, cat, table, log), ...await automate(at, cat, [{ table: table.name, log }]) }
   }
 
   app.get<{ Params: DatabaseParams }>('/api/databases/:db/reports', async (req) => { const { target, cat } = await load(req); return reports.list(target, cat, owner(req)) })
@@ -2211,7 +2313,6 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   type ViewParams = DatabaseParams & { id: string }
-  const viewParams = object({ db: name, id }, ['db', 'id'])
 
   app.patch<{ Params: ViewParams; Body: { name?: string; config?: ViewConfig; mine?: false } }>('/api/databases/:db/views/:id',
     { schema: { params: viewParams, body: object({ name, config: viewConfig, mine: { type: 'boolean', const: false } }) } },
@@ -2296,12 +2397,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         } catch (e) { req.log.warn(e); throw hideReason(e) }
         return { proposed: 1 }
       }
-      let logged: string[] = []
+      let logged: string[] = [], made = ''
       try {
         await transaction(manager.pool, async (tx) => {
           const row = await rows.insertRow(tx, cat, table, req.body.values)
           // 紀錄上寫的是填的人，不是管理者。
           logged = await history.save(tx, cat, table, [{ id: row.id!, action: 'insert' }], owner(req))
+          made = row.id!
         })
       } catch (e) {
         await history.forget(logged)
@@ -2310,6 +2412,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       }
       fresh.touch(req.params.db)
       registrar.opened(req.params.db, null, '', true)
+      // 填的人看不到表格，所以不說做了什麼。
+      await automate(req, null, [{ table: table.name, log: [{ id: made, action: 'insert' }] }])
       return {}
     })
 
@@ -2386,5 +2490,5 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, oidc, teams, registrar, deliveries }
+  return { app, auth, oidc, teams, registrar, deliveries, hooks }
 }

@@ -155,6 +155,13 @@ async function build() {
   const { rows: [sent] } = await pool.query<{ id: string; payload: Buffer }>('select id::text, payload from tabloom.proposals order by id desc limit 1')
   at.提案 = sent!.id
   at.提案版本 = createHash('sha256').update(sent!.payload).digest('base64url').slice(0, 16)
+  // 管理者設定的自動化：會新增到薪資、會通知大家，也會送到別的系統；別人改資料觸發時，都不能透露內容。
+  const auto = (table: string, name: string, more: object, url?: string) => ({ name, config: { match: 'all', zone: 'Asia/Taipei', ...more }, url, table })
+  for (const [key, { table: t, ...body }] of Object.entries({
+    rule密: auto('訂單', '密規則', { filters: [{ field: '薪等', op: 'contains', value: '密' }], notify: { fields: [], people: Object.keys(ids).filter((who) => who !== 'gone').map((who) => `${who}@example.com`) }, create: { table: '薪資', values: [{ field: '名稱', from: '備註' }] } }),
+    rule外: auto('訂單', '密外送', { filters: [{ field: '備註', op: 'contains', value: '密' }], send: { fields: ['名稱', '薪等'] } }, 'https://密hook.example.com/'),
+  })) at[key] = (await ok('POST', url('tables', t, 'automations'), body)).id
+  await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.密C, values: { 薪等: at.薪資 } }] })
 
   // 限制之前先用自己的身分刪除，之後就不該再看到。
   for (const who of ['ledit', 'lcreate']) {
@@ -243,6 +250,13 @@ const spreadOf = (...fields: string[]) => ({ columns: fields.map((f) => ({ field
 /** 匯入的檔案；有的資料看得到、有的看不到。 */
 let batches: string[] = []
 const people = () => [...Object.values(ids), at['share gview']!, at['share gedit']!]
+
+/** 條件、通知、新增與送出的欄位，各試一次看不到的。 */
+const AUTOMATIONS = [
+  ...FILTERS.map((f) => ({ match: 'all', filters: [f], zone: 'Asia/Taipei', notify: { fields: [], people: ['ledit@example.com'] } })),
+  ...['薪資', '客戶', '訂單'].flatMap((table) => ['薪等', '備註', '名稱', '客戶'].map((from) => ({ match: 'all', filters: [FILTERS[0]!], zone: 'Asia/Taipei', create: { table, values: [{ field: '名稱', from }] } }))),
+  { match: 'all', filters: [FILTERS[0]!], zone: 'Asia/Taipei', send: { fields: ['名稱', '薪等'] } },
+]
 
 /** 參數依序填進網址的 :db 以外的位置。 */
 const ATTEMPTS: Record<string, () => Attempt[]> = {
@@ -412,6 +426,17 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'DELETE /api/databases/:db/deliveries/:what': () => each([at.report!, 'weekly'], (v) => [[[v]]]),
   'POST /api/databases/:db/channels': () => [[[], { name: 'x', url: 'https://a.logic.azure.com/x' }]],
   'DELETE /api/databases/:db/channels/:id': () => [[['1']]],
+  'GET /api/databases/:db/tables/:table/automations': () => each(TABLES, (t) => [[[t]]]),
+  'POST /api/databases/:db/tables/:table/automations/check': () => each(TABLES, (t) => AUTOMATIONS.map((c): Attempt => [[t], c])),
+  'POST /api/databases/:db/tables/:table/automations': () => each(TABLES, (t) => AUTOMATIONS.map((config): Attempt => [[t], { name: 'x', config, url: 'https://hook.example.com/x' }])),
+  'PUT /api/databases/:db/automations/:id': () => each([at.rule密!, at.rule外!], (r) => AUTOMATIONS.map((config): Attempt => [[r], { name: 'x', config, url: 'https://hook.example.com/x' }])),
+  'PATCH /api/databases/:db/automations/:id': () => each([at.rule密!, at.rule外!], (r) => [[[r], { active: true }]]),
+  'DELETE /api/databases/:db/automations/:id': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
+  'GET /api/databases/:db/automations/:id/hook': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
+  'POST /api/databases/:db/automations/:id/test': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
+  'POST /api/databases/:db/automations/:id/retry': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
+  'GET /api/databases/:db/notices': () => [[[]]],
+  'POST /api/databases/:db/notices/seen': () => [[[], { ids: ['1', '2', '3'] }]],
   // 會讓後面的試不下去，放在最後。
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
 }
@@ -534,7 +559,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過的、停在哪個畫面與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/tables/:table/last'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|recent|news\/seen|weekly|weekly\/seen|past)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/tables/:table/last'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|past)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
@@ -627,8 +652,8 @@ test('fedit：看得到全部，能改資料，但不能改結構、權限', asy
   const { policies, acl, columns, rules, members, limits, fields } = await guarded('fedit')
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
-  // 能改的只有資料與大家共用的畫面。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'changes', 'check', 'done', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
+  // 能改的只有資料、大家共用的畫面與自動化；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'done', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 

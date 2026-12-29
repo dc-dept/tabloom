@@ -10,7 +10,9 @@ const ACTION: Record<HistoryEntry['action'], string> = { insert: '新增了這�
 
 /** 從哪個檔案匯入；沒有檔名時只說是匯入的。 */
 /** 經過誰：AI 的金鑰，或同意的負責人。 */
-export const viaText = (via: string) => (isAgreed(via) ? `${via.slice(0, -AGREED.length).split('@')[0]}同意` : `透過「${via}」`)
+/** 自動化新增的（server/automate.ts 的 VIA）。 */
+export const AUTOMATIC = '自動新增'
+export const viaText = (via: string) => (via === AUTOMATIC ? via : isAgreed(via) ? `${via.slice(0, -AGREED.length).split('@')[0]}同意` : `透過「${via}」`)
 export const isAgreed = (via: string | null | undefined) => !!via?.endsWith(AGREED)
 export const fileText = (file: string) => (file ? `匯入自「${file}」` : '匯入的')
 

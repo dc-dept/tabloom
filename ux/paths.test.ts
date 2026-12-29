@@ -1169,6 +1169,23 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-unique3.png` })
     await p.page.getByText('共 4 筆').waitFor()
   },
+  async 自動接下一步(p) {
+    const shot = async (name: string) => { if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
+    await p.click(p.page.locator('.sidebar').getByText('採購申請', { exact: true }))
+    await p.click(p.page.getByLabel('表格選項')); await p.click('自動通知、自動新增')
+    await p.click(p.page.locator('.automate-when .field-choices').getByText('狀態'))
+    await p.click(p.page.locator('.automate-when').getByText('已到貨'))
+    await p.click(p.page.getByLabel(/^通知同事/))
+    await p.click(p.page.getByLabel(/^在另一張表新增一筆/))
+    await p.page.getByText('現在已經有 1 筆是這樣，不會補做').waitFor()
+    await shot('automate')
+    await p.click('開始自動做')
+    await p.page.getByText('已經開始').waitFor()
+    await p.click(p.cell(0, 1)); await p.press('Enter')
+    await p.click(p.page.locator('.grid').getByText('已到貨', { exact: true }).first())
+    await p.page.getByText('自動：在「驗收」新增了 1 筆').waitFor()
+    await shot('automated')
+  },
   async 擋撞期(p) {
     await p.click(p.page.locator('.sidebar').getByText('會議室預約'))
     const open = async () => { await p.click(p.page.getByLabel('表格選項')); await p.click('避免重複或撞期'); await p.click(p.page.getByLabel(/^重疊的時段/)) }

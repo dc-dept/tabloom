@@ -4,7 +4,7 @@ import type { Change, Table, TableAdd, TableEdit, TableImport, ImportReverted } 
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { linkTo } from './place.ts'
-import { isAgreed, textOf, viaText } from './RowHistory.tsx'
+import { AUTOMATIC, isAgreed, textOf, viaText } from './RowHistory.tsx'
 import { Dialog } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -110,7 +110,7 @@ export function RecentDialog({ db, table, onMyAi, onClose, onRevert, onRevertImp
       {edits && edits.length + added.length + imports.length > 0 && (
         <>
           <p className="hint">最新的在最上面。{all.length > 0 && `勾起來就能一次改回原本的內容${removable.length ? '，新增的會刪掉' : ''}。`}刪掉的在「最近刪除的資料」。</p>
-          {[...edits, ...added].some((e) => e.via && !isAgreed(e.via)) && <p className="hint">AI 一次改了好幾張表時，到<button type="button" className="link" onClick={onMyAi}>我的 AI 做了什麼</button>一起復原。</p>}
+          {[...edits, ...added].some((e) => e.via && e.via !== AUTOMATIC && !isAgreed(e.via)) && <p className="hint">AI 一次改了好幾張表時，到<button type="button" className="link" onClick={onMyAi}>我的 AI 做了什麼</button>一起復原。</p>}
           <div className="recent-tools">
             {people.length > 1 && <select aria-label="誰改的" value={who} onChange={(e) => setWho(e.target.value)}><option value="">所有人改的</option>{people.map((p) => <option key={p}>{p}</option>)}</select>}
             {fields.length > 1 && <select aria-label="改了哪一欄" value={field} onChange={(e) => setField(e.target.value)}><option value="">每一欄</option>{fields.map((f) => <option key={f}>{f}</option>)}</select>}

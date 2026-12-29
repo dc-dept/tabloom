@@ -425,7 +425,7 @@ export interface Awaiting {
 /** 經過同意的修改，紀錄上寫「誰 同意」。 */
 export const AGREED = ' 同意'
 /** 沒有做成的那幾件，以及為什麼。 */
-export interface Decided { done: number; left: { id: string; why: string }[]; followed?: boolean }
+export interface Decided { done: number; left: { id: string; why: string }[]; followed?: boolean; automated?: Automated[] }
 
 export interface AskProgress {
   /** 有幾位要確認。 */
@@ -803,6 +803,8 @@ export interface ChangeResult {
   followed?: boolean
   /** 有幾件送給負責人，同意之後才會改。 */
   proposed?: number
+  /** 因為這次修改，自動做了什麼。 */
+  automated?: Automated[]
 }
 
 export interface PasteResult extends ChangeResult {
@@ -1222,3 +1224,53 @@ export interface HostProblems {
   /** 網站的憑證到什麼時候。 */
   cert?: string
 }
+
+// ---- 自動化 ----
+
+/** 自動新增的一筆裡，這一欄要填什麼：來源那一筆的欄位、固定的內容、連回來源那一筆、今天起幾天後，或接著編號。 */
+export interface Fill { field: string; from?: string; value?: string; self?: true; days?: number; serial?: true }
+export interface AutomationConfig extends Condition {
+  /** fields 是這張表的人員欄位，people 是固定的同事。 */
+  notify?: { fields: string[]; people: string[] }
+  create?: { table: string; values: Fill[] }
+  /** 通知其他系統時送出哪些欄位；網址另外存，只有管理者能設定。 */
+  send?: { fields: string[] }
+  /** 算「今天」用的時區。 */
+  zone: string
+  /** 會因此看到原本看不到的內容的人；設定的人同意過。 */
+  seenBy?: string[]
+}
+/** config 是 null 表示它會新增到讀的人看不到的表。 */
+export interface Automation {
+  id: string; name: string; config: AutomationConfig | null; active: boolean
+  /** 用誰的權限做；已經離開的是 null。 */
+  by: string | null
+  last: { at: string; made: number; told: number; sent?: number; note?: string } | null
+  error: string | null
+  /** 要通知其他系統的，有幾筆沒送到。 */
+  unsent?: number
+}
+export interface HookSend { id: string; row: string; /** 看得到時才有名稱。 */ label?: string; state: 'waiting' | 'sent' | 'failed'; tries: number; at: string; error: string | null }
+/** host 是網址的主機；secret 是對方用來驗證簽章的密鑰。 */
+export interface HookInfo { host: string; secret: string; sends: HookSend[] }
+/** 儲存前先看會怎樣。now 是現在就符合的筆數；sample 是拿其中一筆當例子，會新增什麼。 */
+export interface AutomationCheck { seenBy: string[]; now: number; sample: { label: string; values: { field: string; text: string }[] } | null }
+/** 一次修改之後自動做了什麼。 */
+export interface Automated { name: string; made?: { table: string; ids: string[] }; /** 通知了幾個人。 */ told: number; /** 要通知的就是改的人自己。 */ self?: true; /** 有幾筆會通知其他系統。 */ sent?: number; note?: string }
+export interface Notice { id: string; /** 看不到條件用的欄位時是 null。 */ name: string | null; table: string; row: string; label: string; by: string | null; at: string }
+
+/** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
+export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'
+/** 能送給其他系統的欄位。 */
+export const canSend = (f: Field) => f.kind !== 'other' && f.kind !== 'masked'
+/** 每天都會變的，沒有人修改就不會觸發；那種用提醒。 */
+export const TRIGGER_OPS = (kind: FieldKind) => OPS[kind].filter((op) => !['within', 'past', 'during', 'notDuring', 'isMe'].includes(op))
+/** 自動新增時填得進去的欄位。 */
+export const canFill = (f: Field) => !f.readonly && !isBorrowed(f) && !f.formula && f.kind in FILLS
+const words: FieldKind[] = ['text', 'longtext', 'number', 'date', 'select', 'multi', 'person', 'link']
+const FILLS: Partial<Record<FieldKind, FieldKind[]>> = {
+  text: words, longtext: words, number: ['number'], checkbox: ['checkbox'], date: ['date'], datetime: ['datetime'],
+  select: ['select', 'text'], multi: ['multi', 'select'], person: ['person'], link: ['link'], links: ['link', 'links'],
+}
+/** 來源的這一欄能不能填進去。 */
+export const fitsFill = (to: Field, from: Field) => !isBorrowed(from) && !!FILLS[to.kind]?.includes(from.kind) && (!to.linkTable || to.linkTable === from.linkTable)

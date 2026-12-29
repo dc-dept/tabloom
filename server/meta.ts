@@ -1,4 +1,4 @@
-import { emptyConfig, markFilters, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 import { readGates, renameGated } from './gates.ts'
@@ -393,20 +393,22 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
     await this.#eachTile((t) => (t.table === table ? null : t))
+    await this.#eachAutomation((_, c) => (c.create?.table === table ? `「${table}」已經刪除` : c))
   }
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
+    await this.#eachAutomation((_, c) => (c.create?.table === from ? { ...c, create: { ...c.create, table: to } } : c))
   }
 
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
@@ -445,6 +447,15 @@ export class Meta {
       if (t.fields?.includes(from)) { const fields = names(t.fields); return { ...t, fields: fields.length ? fields : undefined } }
       if (t.total?.field !== from && t.during?.field !== from) return t
       return to === null ? null : { ...t, ...(t.total?.field === from && { total: { ...t.total, field: to } }), ...(t.during?.field === from && { during: { ...t.during, field: to } }) }
+    })
+    // 少了一個條件或一欄會做錯事，所以刪除時整個停下來。
+    await this.#eachAutomation((source, c) => {
+      const here = source === table, there = c.create?.table === table
+      const used = (here && (c.filters.some((f) => uses(f, (x) => x === from)) || c.notify?.fields.includes(from) || c.send?.fields.includes(from) || c.create?.values.some((v) => v.from === from))) || (there && c.create!.values.some((v) => v.field === from))
+      if (!used) return c
+      if (to === null) return `用到的欄位「${from}」已經刪除`
+      return { ...c, ...(here && { filters: swap(c.filters) }), ...(here && c.notify && { notify: { ...c.notify, fields: names(c.notify.fields) } }), ...(here && c.send && { send: { fields: names(c.send.fields) } }),
+        ...(c.create && { create: { ...c.create, values: c.create.values.map((v) => ({ ...v, ...(there && v.field === from && { field: to }), ...(here && v.from === from && { from: to }) })) } }) }
     })
     // 算式用到的欄位要先改掉算式才能刪除，所以這裡只會是改名。
     for (const [field, saved] of to === null ? [] : (await this.fields()).get(table) ?? []) {
@@ -500,6 +511,22 @@ export class Meta {
     }
   }
 
+  /** 自動化可能新增到別張表，所以要找過全部的。回傳文字表示不能再用，寫下原因並停下來。 */
+  async #eachAutomation(change: (table: string, config: AutomationConfig) => AutomationConfig | string) {
+    const { rows } = await this.#db.query<{ id: string; table: string; config: AutomationConfig }>('select id::text, table_name as table, config from tabloom.automations where database_id = $1', [this.#database])
+    for (const { id, table, config } of rows) {
+      const next = change(table, config)
+      if (typeof next === 'string') await this.#db.query('update tabloom.automations set active = false, error = $2 where id = $1', [id, next])
+      else if (next !== config) await this.#db.query('update tabloom.automations set config = $2 where id = $1', [id, next])
+    }
+  }
+
+  /** 自動化用到的條件與固定內容，改名時要跟著改。 */
+  async automationFilters() {
+    const { rows } = await this.#db.query<{ config: AutomationConfig }>('select config from tabloom.automations where database_id = $1', [this.#database])
+    return rows.map(({ config: c }): Filter[] => [...c.filters, ...(c.create?.values ?? []).flatMap((v) => (v.value === undefined ? [] : [{ field: v.field, op: 'is' as const, value: v.value }]))])
+  }
+
   async #eachView(table: string, change: (config: ViewConfig) => ViewConfig) {
     for (const view of await this.views(table)) {
       const config = change(view.config)
@@ -526,6 +553,11 @@ export class Meta {
       const filters = followFilters(c.filters, field, names, merged && (c.match === 'all' ? 'all' : 'any'))
       const marks = c.marks && followFilters(c.marks, field, names, merged && 'any').map((m) => (m.and ? { ...m, and: followFilters(m.and, field, names, merged && 'all') } : m))
       return JSON.stringify([filters, marks]) === JSON.stringify([c.filters, c.marks]) ? c : { ...c, filters, marks }
+    })
+    await this.#eachAutomation((source, c) => {
+      const filters = source === table ? followFilters(c.filters, field, names, merged && (c.match === 'all' ? 'all' : 'any')) : c.filters
+      const values = c.create?.table === table ? c.create.values.map((v) => (v.field === field && names.has(v.value ?? '') ? { ...v, value: names.get(v.value!)! } : v)) : c.create?.values
+      return JSON.stringify([filters, values]) === JSON.stringify([c.filters, c.create?.values]) ? c : { ...c, filters, ...(c.create && { create: { ...c.create, values: values! } }) }
     })
   }
 
