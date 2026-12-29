@@ -1,3 +1,4 @@
+import { withoutRefs } from '../shared/pictures.ts'
 import { BEFORE, clean, datesOf, goalText, isMoneyTile, noStars, spelled, usualTitle } from '../shared/report.ts'
 import { groupDigits, numberText } from '../shared/look.ts'
 import { emptyConfig, periodRange, type Clock, type Field, type Filter, type RowPage, type Table, type Tile, type View } from '../shared/types.ts'
@@ -24,7 +25,7 @@ export interface DigestOptions {
 }
 
 const NAMES = 5, TOP = 3
-const nameOf = (table: Table, r: RowPage['rows'][number]) => String((table.labelField && (r.labels[table.labelField] ?? r.values[table.labelField])) || '未命名')
+const nameOf = (table: Table, r: RowPage['rows'][number]) => withoutRefs(String((table.labelField && (r.labels[table.labelField] ?? r.values[table.labelField])) || '未命名'))
 const day = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`
 
 /** 看不到這份報告，或裡面的每一塊都看不到時是 null。 */

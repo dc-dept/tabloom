@@ -98,7 +98,7 @@ export function RecentDialog({ db, table, onMyAi, onClose, onRevert, onRevertImp
         <label className="toggle">
           {mine.length ? <input type="checkbox" checked={mine.every((x) => picked.has(keyOf(x)))} onChange={(x) => toggle(x.target.checked)} /> : <span className="no-check" />}
           <span><strong>{e.name || '未命名'}</strong>的{g.map((x) => <span key={x.field} className="edit">「{x.field}」<del>{textOf(fieldOf(x), x.before, x)}</del> → {textOf(fieldOf(x), x.after, x)}{!x.latest && mine.length > 0 && <span className="later">　後來又改過</span>}</span>)}
-            <span className="hint">{when.format(new Date(e.at))}　{e.by.split('@')[0]}{e.via && `　透過「${e.via}」`}{!mine.length && !e.latest && '　後來又改過'}</span></span>
+            <span className="hint">{when.format(new Date(e.at))}　{e.by.split('@')[0]}{e.via && (e.via === '自動新增' ? '　自動新增' : `　透過「${e.via}」`)}{!mine.length && !e.latest && '　後來又改過'}</span></span>
         </label>
       </li>
     )
@@ -110,7 +110,7 @@ export function RecentDialog({ db, table, onMyAi, onClose, onRevert, onRevertImp
       {edits && edits.length + added.length + imports.length > 0 && (
         <>
           <p className="hint">最新的在最上面。{all.length > 0 && `勾起來就能一次改回原本的內容${removable.length ? '，新增的會刪掉' : ''}。`}刪掉的在「最近刪除的資料」。</p>
-          {[...edits, ...added].some((e) => e.via) && <p className="hint">AI 一次改了好幾張表時，到<button type="button" className="link" onClick={onMyAi}>我的 AI 做了什麼</button>一起復原。</p>}
+          {[...edits, ...added].some((e) => e.via && e.via !== '自動新增') && <p className="hint">AI 一次改了好幾張表時，到<button type="button" className="link" onClick={onMyAi}>我的 AI 做了什麼</button>一起復原。</p>}
           <div className="recent-tools">
             {people.length > 1 && <select aria-label="誰改的" value={who} onChange={(e) => setWho(e.target.value)}><option value="">所有人改的</option>{people.map((p) => <option key={p}>{p}</option>)}</select>}
             {fields.length > 1 && <select aria-label="改了哪一欄" value={field} onChange={(e) => setField(e.target.value)}><option value="">每一欄</option>{fields.map((f) => <option key={f}>{f}</option>)}</select>}

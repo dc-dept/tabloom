@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  Channel, DeliveryInfo, DeliveryPlan, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
+  Channel, DeliveryInfo, DeliveryPlan, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice,
   Numbering, PastQuery, PastTable, Report, Table,
 } from '../../shared/types.ts'
 
@@ -15,12 +15,16 @@ export const SIGNED_OUT = 'tabloom:signed-out'
 export const CHANGED = 'tabloom:changed'
 /** 存好的條件跟著改了名稱，要重新讀取。 */
 export const FOLLOWED = 'tabloom:followed'
+/** 剛才的修改自動做了什麼，內容在 detail。 */
+export const AUTOMATED = 'tabloom:automated'
 /** 還沒存完的修改。存檔途中就換到別張表時，那張表要等存完再查一次。 */
 export const saving = new Set<Promise<unknown>>()
 const changed = <T>(done: Promise<T>) => {
   saving.add(done)
   return done.finally(() => saving.delete(done)).then((r) => {
     dispatchEvent(new Event(CHANGED))
+    const automated = (r as { automated?: Automated[] } | null)?.automated
+    if (automated) dispatchEvent(new CustomEvent(AUTOMATED, { detail: automated }))
     if ((r as { followed?: boolean } | null)?.followed) dispatchEvent(new Event(FOLLOWED))
     return r
   })
@@ -208,6 +212,18 @@ export const databaseApi = (db: string) => {
     checkRule: (table: string, rule: NewRule, signal?: AbortSignal) => request<RuleCheck>('POST', at('tables', table, 'rules', 'check'), rule, signal),
     addRule: (table: string, rule: NewRule) => request('POST', at('tables', table, 'rules'), rule),
     deleteRule: (table: string, name: string) => request('DELETE', at('tables', table, 'rules', name)),
+
+    automations: (table: string) => request<{ automations: Automation[]; people: string[] }>('GET', at('tables', table, 'automations')),
+    checkAutomation: (table: string, config: AutomationConfig, signal?: AbortSignal) => request<AutomationCheck>('POST', at('tables', table, 'automations', 'check'), config, signal),
+    saveAutomation: (table: string, id: string | null, body: { name: string; config: AutomationConfig; url?: string }) =>
+      request<{ id: string }>(id === null ? 'POST' : 'PUT', id === null ? at('tables', table, 'automations') : at('automations', id), body),
+    turnAutomation: (id: string, active: boolean) => request('PATCH', at('automations', id), { active }),
+    deleteAutomation: (id: string) => request('DELETE', at('automations', id)),
+    hook: (id: string) => request<{ hook: HookInfo | null }>('GET', at('automations', id, 'hook')).then((r) => r.hook),
+    testHook: (id: string) => request('POST', at('automations', id, 'test')),
+    retryHook: (id: string) => request('POST', at('automations', id, 'retry')),
+    notices: () => request<{ notices: Notice[] }>('GET', at('notices')).then((r) => r.notices),
+    sawNotices: (ids: string[]) => request('POST', at('notices', 'seen'), { ids }),
 
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
