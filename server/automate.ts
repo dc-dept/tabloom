@@ -156,6 +156,15 @@ function payload({ name, config }: Pick<Saved, 'name'> & { config: AutomationCon
   return { type, timestamp: at, data: { automation: name, table: table.name, id: row?.id ?? null, values } }
 }
 
+/** 看得到條件用的每一欄，才能告訴他是什麼條件；連到的那張表只看得到一部分時，也可能猜出看不到的名稱。 */
+const seesCondition = (cat: Catalog, table: string, { filters }: Pick<AutomationConfig, 'filters'>) => {
+  const fields = cat.tables.find((t) => t.name === table)?.fields
+  return !!fields && filters.every((f) => {
+    const field = fields.find((x) => x.name === f.field), to = field?.linkTable && cat.tables.find((t) => t.name === field.linkTable)
+    return !!field && (!field.linkTable || (!!to && !to.partial))
+  })
+}
+
 export class Automations {
   readonly #db: pg.Pool
   readonly #history: RowHistory
@@ -328,8 +337,8 @@ export class Automations {
 
   /** 告訴剛才修改的人做了什麼；條件用到他看不到的欄位時不說，否則猜得出內容。 */
   #say(done: Automated[], { cat }: Actor, { name, table, config }: Saved, { ids, note, sent, ...told }: { told: number; self?: true; sent: number; note: string; ids: string[] }) {
-    const source = cat?.tables.find((t) => t.name === table), to = config.create && cat?.tables.find((t) => t.name === config.create!.table)
-    if (!source || config.filters.some((f) => !source.fields.some((x) => x.name === f.field))) return
+    const to = config.create && cat?.tables.find((t) => t.name === config.create!.table)
+    if (!cat || !seesCondition(cat, table, config)) return
     if (config.create && !to && !told.told && !sent) return
     done.push({ name, ...told, ...(sent && { sent }), ...(note && (!config.create || to) && { note }), ...(ids.length && to && { made: { table: to.name, ids } }) })
   }
@@ -409,18 +418,18 @@ export class Automations {
 
   // ---- 通知 ----
 
-  /** 用收到的人的權限現讀；看不到那一筆，或看不到條件用的欄位時就不列出來。 */
+  /** 用收到的人的權限現讀；看不到那一筆就不列，看不到條件用的欄位時不說是什麼條件。 */
   async notices(db: Db, cat: Catalog, database: string, user: string): Promise<Notice[]> {
-    const { rows } = await this.#db.query<Omit<Notice, 'label'> & { filters: AutomationConfig['filters'] }>(
+    const { rows } = await this.#db.query<Omit<Notice, 'label' | 'name'> & { name: string } & { filters: AutomationConfig['filters'] }>(
       `select n.id::text, a.name, n.table_name as table, n.row_id as row, u.email as by, n.at, a.config -> 'filters' as filters
          from tabloom.notices n join tabloom.automations a on a.id = n.automation_id left join tabloom.users u on u.id = n.by_id
         where n.database_id = $1 and n.user_id = $2 order by n.at desc, n.id desc limit ${MOST_NOTICES}`, [database, user])
-    const open = rows.filter((r) => { const t = cat.tables.find((x) => x.name === r.table); return !!t && r.filters.every((f) => t.fields.some((x) => x.name === f.field)) })
+    const open = rows.filter((r) => cat.tables.some((t) => t.name === r.table))
     if (!open.length) return []
     const seen = new Map((await read(db, cat, open)).map((s) => [JSON.stringify([s.table, s.row.id]), s.row]))
-    return open.flatMap(({ filters: _, ...n }) => {
+    return open.flatMap(({ filters, name, ...n }) => {
       const row = seen.get(JSON.stringify([n.table, n.row]))
-      return row ? [{ ...n, label: nameOf(cat.table(n.table), row) ?? `第 ${n.row} 筆` }] : []
+      return row ? [{ ...n, name: seesCondition(cat, n.table, { filters }) ? name : null, label: nameOf(cat.table(n.table), row) ?? `第 ${n.row} 筆` }] : []
     })
   }
 

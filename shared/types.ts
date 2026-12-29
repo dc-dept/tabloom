@@ -1174,7 +1174,7 @@ export interface HookInfo { host: string; secret: string; sends: HookSend[] }
 export interface AutomationCheck { seenBy: string[]; now: number; sample: { label: string; values: { field: string; text: string }[] } | null }
 /** 一次修改之後自動做了什麼。 */
 export interface Automated { name: string; made?: { table: string; ids: string[] }; /** 通知了幾個人。 */ told: number; /** 要通知的就是改的人自己。 */ self?: true; /** 有幾筆會通知其他系統。 */ sent?: number; note?: string }
-export interface Notice { id: string; name: string; table: string; row: string; label: string; by: string | null; at: string }
+export interface Notice { id: string; /** 看不到條件用的欄位時是 null。 */ name: string | null; table: string; row: string; label: string; by: string | null; at: string }
 
 /** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
 export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'

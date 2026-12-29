@@ -220,10 +220,10 @@ test('用設定的人的權限做，不會讓人看到或做到權限以外的�
   expect(await notices('part')).toEqual([])
   const id = (await add({ 名稱: '北案', 狀態: '完成', 區: '北', 負責: 'part@example.com' })).id!
   expect((await notices('part')).map((n) => n.label)).toEqual(['北案'])
-  // 看不到條件用的欄位，就不說有通知。
+  // 看不到條件用的欄位，就不說是什麼條件。
   await ok('PUT', url('members', user.part!, 'limits', '案子'), { match: 'all', filters: [], columns: { 狀態: 'hide' } })
   expect(await ok('GET', url('tables', '案子', 'rows', id, 'history'), undefined, 'part')).toBeTruthy()
-  expect(await notices('part')).toEqual([])
+  expect((await notices('part')).map((n) => n.name)).toEqual([null, null])
 })
 
 test('改權限後會讓別人多看到時先停下來', async () => {
@@ -330,6 +330,7 @@ test('網址不能連到沒有開放的內部位址', async () => {
   // 名稱看起來是公開的，查到內部的位址時也不連；沒有寫進 WEBHOOK_HOSTS 就不能用。
   await no(400, 'WEBHOOK_HOSTS', 'POST', url('tables', '案子', 'automations'), { name: 'x', config: { ...done, send: { fields: ['名稱'] } }, url: 'http://127.0.0.1:5432/' })
   const { send } = await import('../server/hooks.ts')
-  expect(await send(new URL(hookUrl.replace('127.0.0.1', 'localhost')), {}, '{}', false)).toBe(-1)
+  expect(await send(new URL(hookUrl.replace('127.0.0.1', 'localhost')), {}, '{}', false)).toBe(0)
   expect(got).toEqual([])
+  expect(await send(new URL(hookUrl), {}, '{}', true)).toBe(200)
 })

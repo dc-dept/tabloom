@@ -26,6 +26,7 @@ import { MyEmail } from './marks.ts'
 import { findHref, todoHref, go, lastView, linkTo, rememberView, usePlace } from './place.ts'
 import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
+import { AutomatedNote } from './AutomationDialog.tsx'
 import { Reminders } from './Reminders.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
 import { MyKeysDialog, ReviewDialog } from './MyKeysDialog.tsx'
@@ -266,7 +267,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               )}
             </div>
           )}
-          {current && <Reminders waiting={waiting} contents={current} current={view?.id} onReview={(c) => { setListOpen(false); setReviewing(c.id) }} onOpen={(r) => { setListOpen(false); go(id, r.table, r.view) }} />}
+          {current && <Reminders waiting={waiting} contents={current} current={view?.id} onReview={(c) => { setListOpen(false); setReviewing(c.id) }} onRow={(n) => { setListOpen(false); setModal(null); location.hash = new URL(linkTo(id!, n.table, n.row)).hash }} onOpen={(r) => { setListOpen(false); go(id, r.table, r.view) }} />}
           {keeps && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}><span aria-hidden>✓</span> 要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} /></button>}
           {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}><span aria-hidden>⌕</span> 找所有表格</button>}
           {!!current?.tables.length && <button className="ask-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
@@ -343,6 +344,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           )}
           </Boundary>
         </main>
+        <AutomatedNote key={`a${id}`} db={id ?? ''} />
         {help && current && <Help database={database!} table={table} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'feedback' && <FeedbackDialog onClose={close} />}

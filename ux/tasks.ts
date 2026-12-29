@@ -1044,6 +1044,22 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '自動接下一步',
+    goal: '「採購申請」每次有東西到貨，都要有人記得到「驗收」加一筆，也常常忘了告訴申請人。以後只要把狀態改成「已到貨」，就自動在「驗收」新增那一筆，並讓申請人知道。設定好之後，把「投影機」改成「已到貨」，確認真的有用。',
+    limit: 14,
+    async before(call) {
+      await call('POST', '/tables', { name: '採購申請', fields: [{ name: '品項', kind: 'text' }, { name: '狀態', kind: 'select', options: ['申請中', '已訂購', '已到貨'] }, { name: '申請人', kind: 'person' }, { name: '數量', kind: 'number' }] })
+      await call('POST', '/tables', { name: '驗收', fields: [{ name: '品項', kind: 'text' }, { name: '採購', kind: 'link', linkTable: '採購申請' }, { name: '驗收結果', kind: 'select', options: ['待驗收', '合格', '退貨'] }, { name: '數量', kind: 'number' }] })
+      for (const [品項, 狀態, 數量] of [['投影機', '已訂購', '2'], ['白板', '申請中', '1'], ['延長線', '已到貨', '5']]) await call('POST', '/tables/採購申請/rows', { values: { 品項, 狀態, 數量, 申請人: 'me@example.com' } })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ item: string; from: string | null; n: string }>('select "品項" as item, "採購"::text as "from", "數量"::text as n from public."驗收"')
+      if (rows.length !== 1 || rows[0]!.item !== '投影機' || !rows[0]!.from || Number(rows[0]!.n) !== 2) return `驗收裡應該剛好有投影機那一筆，現在是 ${JSON.stringify(rows)}`
+      const rule = await one<{ config: { notify?: { fields: string[] } } }>(db, 'select config from tabloom.automations where active')
+      return unless(rule?.config.notify?.fields.includes('申請人'), '申請人不會收到通知')
+    },
+  },
+  {
     id: '擋撞期',
     goal: '大家用「會議室預約」登記要用哪間會議室。最近常有人訂到別人已經訂好的時間，到了現場才發現。請讓這個工具自己擋下這種情況，不同間會議室同時使用沒有關係。如果現在就有撞在一起的，把「面試」改到同一天下午 4 點到 5 點。',
     limit: 18,

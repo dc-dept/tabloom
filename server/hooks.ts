@@ -28,7 +28,8 @@ export function isPublic(address: string) {
 const TIMEOUT = 10_000
 /** 沒送到時，隔多久再試；都試過就停下來，等人按「重送」。 */
 const PAUSES = [1, 5, 30, 120, 720]
-const TROUBLE = '連不到這個網址，或對方太久沒有回應。'
+/** 內部的位址與連不到說的一樣，才不會被拿來問內網有哪些主機。 */
+const TROUBLE = '連不到這個網址，或對方太久沒有回應。如果是內部的系統，請伺服器的管理員確認 WEBHOOK_HOSTS。'
 const INSIDE = '這個網址在內部網路，或不是公開的 https 網址。要通知內部的系統，請伺服器的管理員把主機名稱加進 WEBHOOK_HOSTS。'
 
 /** 列在 WEBHOOK_HOSTS 的可以是內部的主機，也可以用 http；沒寫連接埠時只開放 80 與 443。 */
@@ -55,21 +56,21 @@ export function checkUrl(given: string, hosts: string[]) {
 const publicOnly: LookupFunction = (host, options, done) => {
   resolve(host, { ...options, all: true }, (e, found) => {
     if (e) return done(e, '')
-    if (!found.length || !found.every((a) => isPublic(a.address))) return done(Object.assign(new Error('內部位址'), { code: 'EINSIDE' }), '')
+    if (!found.length || !found.every((a) => isPublic(a.address))) return done(new Error('內部位址'), '')
     if (options.all) return done(null, found)
     done(null, found[0]!.address, found[0]!.family)
   })
 }
 
 export type Send = (url: URL, headers: Record<string, string>, body: string, open: boolean) => Promise<number>
-/** 不跟著轉址，也不讀對方回了什麼。回傳 0 表示連不到，-1 表示是內部的位址。 */
+/** 不跟著轉址，也不讀對方回了什麼。回傳 0 表示連不到。 */
 export const send: Send = (url, headers, body, open) => new Promise((done) => {
   const { request, Agent } = url.protocol === 'https:' ? https : http
   const req = request(url, { method: 'POST', headers: { ...headers, 'content-length': String(Buffer.byteLength(body)) }, agent: new Agent({ keepAlive: false }), signal: AbortSignal.timeout(TIMEOUT), ...(!open && { lookup: publicOnly }) }, (res) => {
     done(res.statusCode ?? 0)
     res.destroy()
   })
-  req.on('error', (e: NodeJS.ErrnoException) => done(e.code === 'EINSIDE' ? -1 : 0))
+  req.on('error', () => done(0))
   req.end(body)
 })
 
@@ -77,7 +78,7 @@ export function sign(secret: string, id: string, at: number, body: string) {
   return `v1,${createHmac('sha256', Buffer.from(secret.replace(/^whsec_/, ''), 'base64')).update(`${id}.${at}.${body}`).digest('base64')}`
 }
 
-const why = (status: number) => (status === -1 ? INSIDE : status === 0 ? TROUBLE : status >= 300 && status < 400 ? `對方要求轉到別的網址（${status}），請改填最後的網址。` : `對方沒有接受（${status}）。`)
+const why = (status: number) => (status === 0 ? TROUBLE : status >= 300 && status < 400 ? `對方要求轉到別的網址（${status}），請改填最後的網址。` : `對方沒有接受（${status}）。`)
 
 interface Hook { url: string; secret: string }
 

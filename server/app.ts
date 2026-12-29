@@ -731,7 +731,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   type AutomationBody = { name: string; config: AutomationConfig; url?: string }
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/automations', async (req) => {
     const { cat, table } = await kept(req, req.params.table)
-    return { automations: await automations.list(cat, req.params.db, table) }
+    return { automations: await automations.list(cat, req.params.db, table), people: await cat.meta.people() }
   })
   app.post<{ Params: TableParams; Body: AutomationConfig }>('/api/databases/:db/tables/:table/automations/check', { schema: { body: automation } }, async (req) => {
     const { target, cat, table } = await kept(req, req.params.table)
