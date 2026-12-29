@@ -109,6 +109,7 @@ export const account = {
 
   databases: () => request<Database[]>('GET', '/databases'),
   openForm: (db: string, view: string) => request<OpenForm>('GET', path('databases', db, 'forms', view)),
+  handOver: (db: string, user: string) => request<{ kept: boolean; leftover: string[] }>('PUT', path('databases', db, 'owner'), { user }),
   sendForm: (db: string, view: string, values: Record<string, CellValue>) => request('POST', path('databases', db, 'forms', view), { values }),
   setAnyone: (db: string, view: string, anyone: boolean) => request<{ problem?: string; drop?: string[] }>('PUT', path('databases', db, 'views', view, 'anyone'), { anyone }),
   addDatabase: (d: NewDatabase) => request<Database>('POST', '/databases', d),
