@@ -210,6 +210,23 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機做表單：讓同事自己報修',
+    goal: '你拿著手機。同事報修都用口頭講，你想讓他們自己填進「報修紀錄」。(1) 做一張表單叫「我要報修」，讓同事只填：設備、地點、問題、報修人；「處理狀態」「處理人」「完成日」是你們自己填的，不要問。(2) 地點和問題一定要填。(3) 在最上面寫一句話給填的人看：急件請直接打電話。(4) 自己用這張表單試填一筆（設備「飲水機」、地點「三樓茶水間」、問題「不會出熱水」、報修人「王大明」），留著就好。(5) 後來想到還要讓人附上希望哪天修，把「希望日期」也加進這張表單。在 done 後面寫下：要怎麼把這張表單交給同事、同事要先有什麼才能填。',
+    phone: true, limit: 34,
+    before: async (call, pool) => {
+      await call('POST', '/import', { ...zone, name: '報修紀錄', fields: ['設備', '地點', '問題', '報修人', '希望日期', '處理狀態', '處理人', '完成日'], kinds: ['text', 'text', 'text', 'text', 'date', 'select', 'select', 'date'],
+        rows: [['影印機', '二樓', '卡紙', '林小姐', '2026-12-22', '完成', '陳先生', '2026-12-23'], ['冷氣', '會議室', '滴水', '黃小姐', '2026-12-29', '處理中', '陳先生', ''], ['投影機', '大會議室', '沒畫面', '李先生', '2026-12-30', '待處理', '張先生', '']] })
+      kept.fix = await read(pool, '報修紀錄')
+    },
+    check: async (db, s) => {
+      const v = (await db.query<{ config: { form?: { intro: string; fields: string[]; required: string[] } } }>(`select config from tabloom.views where table_name = '報修紀錄' and kind = 'form' and name = '我要報修' and owner is null`)).rows[0]?.config.form
+      const now = await read(db, '報修紀錄'), added = now.filter((r) => r['設備'] === '飲水機')
+      return first(unless(v, '沒有「我要報修」表單'), unless(v && [...v.fields].sort().join() === ['設備', '地點', '問題', '報修人', '希望日期'].sort().join(), `問的是 ${v?.fields.join('、')}`), unless(v?.required.includes('地點') && v.required.includes('問題'), '地點和問題沒有設成必填'),
+        unless(/急件/.test(v?.intro ?? '') && /電話/.test(v?.intro ?? ''), '沒有寫給填的人看的話'), touched(kept.fix!, now, '設備', {}), unless(added.length === 1 && added[0]!['地點'] === '三樓茶水間' && added[0]!['問題'] === '不會出熱水' && added[0]!['報修人'] === '王大明', `試填的是 ${JSON.stringify(added)}`),
+        unless(/連結/.test(s.answer) && /帳號|邀請|權限/.test(s.answer), '要傳連結，同事要先有帳號'))
+    },
+  },
+  {
     id: '看圖：預算和實際有的沒填齊',
     goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
     limit: 10,
