@@ -109,6 +109,9 @@ test('改名稱、改算式、改成只用自己的欄位再改回來，都算�
   await call('DELETE', '/tables/訂購/fields/加運費')
   await call('PUT', '/tables/員工/formulas', { name: '含稅', was: '含稅', formula: { first: '一共', steps: [{ op: '+', number: '1' }] } })
   await call('DELETE', '/tables/員工/fields/含稅')
+  // 別張表還在統計它時先擋下，不會連那一欄一起不見。
+  expect((await call('DELETE', '/tables/訂購/fields/小計', undefined, 409)).error).toContain('一共')
+  await call('DELETE', '/tables/員工/fields/一共')
   await call('DELETE', '/tables/訂購/fields/小計')
-  expect(await field('員工', '一共')).toBeUndefined()
+  expect(await field('訂購', '小計')).toBeUndefined()
 })

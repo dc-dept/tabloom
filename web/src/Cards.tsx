@@ -39,7 +39,7 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
 
   const card = (row: Row, i: number) => {
     const painted = paintRow(row)
-    const filled = fields.filter((f) => f !== title && row.values[f.name] !== false && display(f, row))
+    const filled = fields.filter((f) => f !== title && (f.kind === 'checkbox' || display(f, row)))
     // 在手機上多半是要打電話，所以能撥的一定列出來。
     const shown = filled.filter((f, n) => n < SHOWN || found(display(f, row)) || linkOf(f, row.values[f.name])?.startsWith('tel:'))
     // 內容都很短時排成一行，一個畫面多看幾筆。
@@ -64,12 +64,12 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
                 <dt>{f.name}</dt>
                 <dd data-kind={f.kind} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
-                  : f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
+                  : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}</dd>
               </div>
             )
           })}</dl>
         )}
-        {filled.length > shown.length && <p className="hint">還有 {filled.length - shown.length} 項，點一下看全部</p>}
+        {filled.length > shown.length && <p className="hint">還有{filled.filter((f) => !shown.includes(f)).slice(0, 4).map((f) => f.name).join('、')}{filled.length - shown.length > 4 && `等 ${filled.length - shown.length} 項`}，點一下看全部</p>}
       </li>
     )
   }

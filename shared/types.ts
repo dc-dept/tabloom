@@ -95,11 +95,11 @@ export const canSingleOut = (f: Field) => !isBorrowed(f) && ['select', 'text', '
 /** 統計時可以只算哪一段。 */
 export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
-export const rollupOps = (f: Field): RollupOp[] => ((isBorrowed(f) && f.live !== 'near') || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
+export const rollupOps = (f: Field): RollupOp[] => (f.cell || f.days || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
 export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live || f.days)
-/** 可以從連結對象帶出來的欄位；再往外一層的不行。 */
-export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other' && f.kind !== 'masked'
+/** 可以從連結對象帶出來的欄位。對方也是帶出來或統計來的也可以，所以能一層一層往外接。 */
+export const canLookUp = (f: Field) => !f.primaryKey && !f.cell && !f.days && f.kind !== 'other' && f.kind !== 'masked'
 
 /** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
@@ -902,6 +902,8 @@ export interface ConnectPreview {
   /** 用對方的哪一欄對應。 */
   label: string
   found: number
+  /** 對到的名稱，舉幾個。 */
+  names: string[]
   /** 對方沒有的；values 是不同的名稱有幾個。 */
   missing: { rows: number; values: number; samples: { value: string; rows: number; /** 寫法很像的那一筆。 */ like?: { id: string; name: string } }[] }
   /** 對方有好幾筆同名，不知道是哪一筆。 */

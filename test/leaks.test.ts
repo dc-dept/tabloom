@@ -102,6 +102,9 @@ async function build() {
   await ok('PUT', url('tables', '訂單', 'formulas'), { name: '毛利', formula: { first: '金額', steps: [{ op: '-', field: '成本' }] } })
   await ok('PUT', url('tables', '客戶', 'rollups'), { name: '筆數', rollup: { table: '訂單', link: '客戶' } })
   await ok('PUT', url('tables', '客戶', 'rollups'), { name: '合計', rollup: { table: '訂單', link: '客戶', total: { op: 'max', field: '金額' } } })
+  // 隔兩層：統計「帶出來的薪資」、把統計的結果帶到另一張表。
+  await ok('PUT', url('tables', '客戶', 'rollups'), { name: '薪總', rollup: { table: '訂單', link: '客戶', total: { op: 'sum', field: '薪等的金額' } } })
+  await ok('PUT', url('tables', '訂單', 'fields', '客戶', 'lookups'), { fields: ['電話', '合計', '薪總'] })
   const order = { 日期: '2026-12-28', 時間: '2026-12-28T01:00:00Z', 完成: false }
   at.A = await add('訂單', { ...order, 名稱: 'A', 部門: '業務', 客戶: at.甲, 參與: `${at.甲}\n${at.密客}`, 薪等: at.薪資, 薪級: at.薪資, 金額: '100', 成本: '40', 負責人: 'ledit@example.com' })
   at.B = await add('訂單', { ...order, 名稱: 'B', 部門: '業務', 客戶: at.密客, 金額: '200', 成本: '50' })
