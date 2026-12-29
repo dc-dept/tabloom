@@ -524,6 +524,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   const owner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
+  /** 救回刪除的資料時：管理者本來就看得到整張表，同事刪錯又不在時也能幫忙。能建立新表的同事不算管理者。 */
+  const rescuer = async (req: DbRequest) => ({ ...owner(req), every: await databases.owner((req.params as DatabaseParams).db) === req.me!.id })
 
   /**
    * 名單上的名稱改了，或同一種內容換了寫法（same 是哪一欄），存好的條件跟著改。
@@ -703,14 +705,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return {}
     }))
 
-  const rollup = object({ table: name, link: name, total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']), during: object({ field: name, value: name, timeZone: { type: 'string', maxLength: 64 } }, ['field', 'value', 'timeZone']) }, ['table', 'link'])
+  const rollup = object({ table: name, link: name, total: object({ op: { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }, field: name }, ['op', 'field']), during: object({ field: name, value: name, timeZone: { type: 'string', maxLength: 64 } }, ['field', 'value', 'timeZone']), only: object({ field: name, value: { type: 'string', minLength: 1, maxLength: 1000 } }, ['field', 'value']) }, ['table', 'link'])
   app.put<{ Params: TableParams; Body: { name: string; was?: string; rollup: Rollup } }>('/api/databases/:db/tables/:table/rollups',
     { schema: { body: object({ name, was: name, rollup }, ['name', 'rollup']) } },
     (req) => alter(req, (mine) => {
-      const { table: from, link, total, during } = req.body.rollup
+      const { table: from, link, total, during, only } = req.body.rollup
       const table = own(req, mine)
       if (req.body.was !== undefined) mine.field(table, req.body.was)
-      for (const f of [link, ...(total ? [total.field] : []), ...(during ? [during.field] : [])]) mine.field(mine.table(from), f)
+      for (const f of [link, ...(total ? [total.field] : []), ...(during ? [during.field] : []), ...(only ? [only.field] : [])]) mine.field(mine.table(from), f)
     }, async (_tx, cat) => {
       const table = cat.table(req.params.table)
       const { was } = req.body
@@ -1193,7 +1195,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       await checkRemoval(req, target, access, table, req.body.remove ?? [])
       if (req.body.revive) await schemaOps.reviveOptions(cat, table, req.body.update?.map((u) => u.values) ?? [])
       const log: Entry[] = [], others: Touched = []
-      const done = await applyChange(target, trash, history, cat, table, req.body, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries), others)
+      const done = await applyChange(target, trash, history, cat, table, req.body, req.body.restore?.length ? await rescuer(req) : owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries), others)
       return { ...done, ...await followAll(req, cat, [{ table, log, same: req.body.same }, ...others]) }
     })
 
@@ -1247,7 +1249,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {
     const { target, cat } = await load(req)
-    return trash.list(target, cat, cat.table(req.params.table), owner(req), req.me!.email)
+    return trash.list(target, cat, cat.table(req.params.table), await rescuer(req), req.me!.email)
   })
 
   // ---- CSV ----

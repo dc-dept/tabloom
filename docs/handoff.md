@@ -74,7 +74,11 @@
 - 做完排下一次（`next.ts`、`NextDialog.tsx`）：只看欄位名稱與內容，沒有另外的設定。`repeating` 找出下次、上次與週期的欄位；`gapOf` 先讀週期，再看上次與下次差多久；到期日這類續約的從原本的日期接下去。寫入走 `history.apply`。
 - 和同一筆的另一欄比（`Filter.than`）：`comparable` 決定能比哪些欄位，伺服器（`filterSql`）與畫面（`look.ts` 的 `matches`）結果要一樣，`test/look.test.ts` 會核對。欄位改名、刪除時由 `meta.ts` 的 `uses` 一起處理。每個人看得到哪些資料的條件不能這樣比。「問問看」的 `than` 多一個 `link`，只用來查詢。
 - 還剩多少（`names.ts` 的 `usualRollup`、`FLOOR`、`isInOut`）：有「安全存量」這類欄位的表，統計時預設加總數量；還沒連起來的表由 `FieldDialog.tsx` 的 `joinable` 找出來，新增欄位時一起連好。
-- 一次改一批（`BulkDialog.tsx`、`adjust.ts`）：都改成一樣，或照各自原本的數字、日期加減；用整數計算，四捨五入和 Excel 相同。勾選在 `TableView.tsx` 的 `far` 記著別頁的資料，換搜尋或篩選就清掉。改掉的正是篩選或搜尋的內容時，臨時的條件會拿掉，才不會剩一張空表。
+- 一次改一批（`BulkDialog.tsx`、`adjust.ts`）：都改成一樣，或照各自原本的數字、日期加減；用整數計算，四捨五入和 Excel 相同。勾選在 `TableView.tsx` 的 `far` 記著別頁的資料，換搜尋或篩選就清掉。改掉的正是臨時篩選的內容時，條件換成「剛改的這幾筆」（主鍵的 `oneOf`，只有主鍵可以這樣用），勾選也留著，才不會剩一張空表；存好的畫面不動。加減和改成一樣可以一起做，也能順手新增一欄做記號。
+- 一格寫了兩件事（`parts.ts`、`PartDialog.tsx`）：`waysFor` 從內容猜怎麼拆（括號、斜線、空白），拆不開的整個留在第一段並先列出來。只在畫面上拆，寫入走一般的新增欄位與 `history.apply`，所以可以復原。
+- 會議紀錄（`shared/minutes.ts`）：大部分的行都寫了人和期限才算，在 `plain.ts` 的 `readText` 裡比一般的分欄先試。
+- 統計只算某一種（`Rollup.only`）：條件由 `rows.ts` 的 `rollupWhere` 組成；欄位或選項改名時在 `schema.ts` 跟著改。
+- 同名的手打欄位（`connect.ts` 的 `twins`）：改成用挑的時，不一樣的另外留成「（原本填的）」，一樣的才刪掉。
 - 統計只算一段時間（`Rollup.during`）：時區存在欄位設定裡，每次查詢時用那個時區的今天算出起訖。日期欄位改名時跟著改，刪除時統計欄位一起拿掉
 - 接著編號（`web/src/serial.ts`）：從最近 200 筆看出規律，看不出來就不猜；只看得到部分資料的人不提供。存之前再查一次編到幾號
 - 填到一半的內容（`web/src/drafts.ts`）：放在這個分頁的 sessionStorage，換人登入就清掉。`RecordPanel` 每次修改都存一份，`TableView` 上方提醒還有哪一筆沒儲存

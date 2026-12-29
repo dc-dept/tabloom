@@ -1,12 +1,15 @@
 import type { Gain } from './gains.ts'
+import { canPart } from './PartDialog.tsx'
 import { canReplace } from './ReplaceDialog.tsx'
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { RETURN, STARTS } from './names.ts'
+import { clock } from './api.ts'
 import { track } from './track.ts'
 import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { linkTo } from './place.ts'
@@ -27,6 +30,8 @@ interface Props {
   groupBy: Field[]
   /** 正在用「幾天內到期」篩選的欄位，旁邊顯示還剩幾天。 */
   due: ReadonlySet<string>
+  /** 只看每組的數字。 */
+  brief: boolean
   /** 收合或展開一組。 */
   onToggleGroup: (path: GroupPath) => void
   arrangement: Arrangement
@@ -60,6 +65,7 @@ interface Props {
   /** 欄位名稱的選單。 */
   onSort: (field: Field, desc: boolean) => void
   onReplace: ((field: Field) => void) | null
+  onPart: ((field: Field) => void) | null
   /** 選到的每一筆，這一欄一起改。 */
   onChangeAll: ((field: Field) => void) | null
   onFilter: (field: Field) => void
@@ -98,7 +104,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -189,6 +195,9 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     return () => { clearTimeout(timer); row.removeAttribute('data-pointed') }
   }, [fresh, rows.some((x) => x.id === fresh)])
 
+  // 合計排到最前面了，原本捲在右邊的話會看不到。
+  useEffect(() => { if (brief) grid.current!.scrollLeft = 0 }, [brief])
+
   // 被固定的欄位蓋住的欄位，在旁邊寫出來，才不會以為不見了。
   const [passed, setPassed] = useState<string[]>([])
   // 往右捲停下來時對齊欄位的邊緣：被固定的欄位蓋住、只露出一條的欄位，看起來像不見了。
@@ -219,6 +228,8 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
     return () => { box.removeEventListener('scroll', count); box.removeEventListener('scrollend', align) }
   }, [])
 
+  /** 借出去、還沒還的，按一下就填今天。 */
+  const back = useMemo(() => { const days = table.fields.filter((f) => f.kind === 'date' && !f.readonly), end = days.find((f) => RETURN.test(f.name)), start = days.find((f) => f !== end && STARTS.test(f.name)); return end && start ? { start, end } : null }, [table])
   const save = (at: Pos, row: Row | undefined, value: CellValue, label?: string | null) => {
     const field = fields[at.c]
     if (field && (row?.values[field.name] ?? null) !== (value === '' && !row ? null : value)) onSave(row, field, value, label)
@@ -453,9 +464,9 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
       <td className="rownum">
         {row && (
           <div>
-            {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table.labelField, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
+            {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
             <span>{page.first + r + 1}</span>
-            <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table.labelField, row)}」`} title="打開這筆資料">打開</button>
+            <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table, row)}」`} title="打開這筆資料">打開</button>
           </div>
         )}
       </td>
@@ -503,9 +514,10 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
               </div>
             ) : (
               <>
-                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
+                {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
                 {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
+                {row && editable && back && f === back.end && !row.values[f.name] && row.values[back.start.name] && String(row.values[back.start.name]) <= clock().today && <button type="button" className="link" tabIndex={-1} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSave(row, f, clock().today) }}>{/歸還/.test(f.name) ? '今天歸還' : '今天'}</button>}
                 {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
               </>
             )}
@@ -589,6 +601,7 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
             {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(['number', 'date'].includes(f.kind) ? '這一欄一起修改、加減' : '這一欄一起修改', onChangeAll)}
             {onReplace && canReplace(f) && item('尋找與取代', onReplace)}
+            {onPart && canPart(f) && item('拆成好幾欄', onPart)}
             {gains.filter((g) => g.field === f.name && g.action.type !== 'group' && g.action.type !== 'rules').map((g) => <Fragment key={g.text}>{item(g.text, () => onGain(g))}</Fragment>)}
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
             {onMark && item('上色', onMark)}
@@ -656,6 +669,8 @@ export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row;
   if (field.kind === 'number' && field.look?.style === 'bar') return <span className="meter"><i aria-hidden><i style={{ width: `${Math.max(0, Math.min(100, Number(v)))}%` }} /></i>{text}</span>
   if (field.kind === 'number' && field.look?.style === 'stars' && text.includes('☆') || text === '★★★★★') return <span className="stars" title={String(v)} aria-label={`${v} 顆星`}>{text}</span>
   if (days !== null) return <span className="ellipsis"><Found text={text} terms={terms} /> <span className="due" data-late={days < 0}>{daysText(days)}</span></span>
+  // 證照、合約過了到期日，不用先篩選或上色就看得出來。
+  const expired = field.kind === 'date' && /到期|有效/.test(field.name) && !/實際|已/.test(field.name) && String(v) < clock().today
   // 算出來是負的，就是超支或不夠了。
-  return <span className="ellipsis" data-minus={(!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
+  return <span className="ellipsis" title={expired ? '已經過了' : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }

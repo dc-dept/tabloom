@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { formulaDepends, formulaKind, formulaOps, formulaText, isBorrowed, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { companions } from './names.ts'
 import { display, rowTitle } from './format.ts'
 
 const OP_LABEL: Record<FormulaOp, string> = { '+': '＋ 加上', '-': '－ 減去', '*': '× 乘以', '/': '÷ 除以', to: '到哪一天，相差幾天' }
@@ -16,6 +17,8 @@ export const usable = (table: Table, self?: string) => {
 export function guessFormula(all: Field[]): Formula {
   const plain = all.filter((f) => !f.formula)
   const fields = plain.length ? plain : all
+  const others = companions(all)
+  if (others) return { first: others.name, steps: [{ op: '+', number: '1' }] }
   const [a, b] = fields.filter((f) => f.kind === 'number')
   const price = fields.find((f) => f.kind === 'number' && /單價|價格|售價|定價|費率|時薪/.test(f.name))
   const count = price && fields.find((f) => f.kind === 'number' && f !== price && /數/.test(f.name))
@@ -61,7 +64,7 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
   const last = steps.some((s) => s.op === 'to') ? 'number' : kindOf(first)
   const show = ({ row, kind, result }: FormulaSample) => {
     const field = (name: string) => table.fields.find((f) => f.name === name)!
-    return `${rowTitle(table.labelField, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
+    return `${rowTitle(table, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
   }
 
   const users = self ? table.fields.filter((f) => f.formula && formulaDepends(table.fields, f.formula).has(self)).map((f) => `「${f.name}」`) : []

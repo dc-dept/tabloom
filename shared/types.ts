@@ -83,7 +83,11 @@ export interface Rollup {
   total?: { op: RollupOp; field: string }
   /** 只算這段時間的，例如今年；時區決定今天是哪一天。 */
   during?: { field: string; value: string; timeZone: string }
+  /** 只算某一欄是這個內容的，例如「證照」是「急救人員」；勾選欄位的內容是 true 或 false。 */
+  only?: { field: string; value: string }
 }
+/** 可以拿來只算其中一種的欄位。 */
+export const canSingleOut = (f: Field) => !isBorrowed(f) && ['select', 'text', 'checkbox', 'person'].includes(f.kind)
 /** 統計時可以只算哪一段。 */
 export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
@@ -592,12 +596,12 @@ export interface Narrowing {
 }
 
 /** 這一筆有加總對方的欄位時，sums 是加總的欄位與日期，每一筆的 values 就是那兩格，看得出合計怎麼來的。 */
-export interface Backlink { table: string; field: string; total: number; sums?: { amount: string; day?: string }; rows: { id: string; label: string | null; values?: Record<string, CellValue> }[] }
+export interface Backlink { table: string; field: string; total: number; sums?: { amount: string; day?: string }; /** 用這幾欄的內容認出是哪一筆。 */ about?: string[]; rows: { id: string; label: string | null; values?: Record<string, CellValue> }[] }
 
 /** 好幾筆各有幾筆連過來，和每張表一共幾筆（不重複算）。 */
 export interface LinkCounts { each: number[]; tables: { table: string; total: number }[] }
 
-export interface DeletedRow { id: string; label: string | null; deletedAt: string }
+export interface DeletedRow { id: string; label: string | null; deletedAt: string; /** 別人刪除的才有；只有管理者看得到。 */ by?: string }
 
 /** 一次可以復原的修改。套用後會得到另一個 Change，用來還原。 */
 export interface Change {
@@ -791,6 +795,8 @@ export interface ConnectPreview {
   several: number
   /** 能不能把沒有的直接加到對方那張表。 */
   canAdd: boolean
+  /** 兩邊都有的欄位（例如部門），自己填的和對方的有幾筆不一樣。 */
+  twins: { field: string; differ: number; samples: { name: string; mine: string; theirs: string | null }[] }[]
 }
 /** 這一欄打的內容，大多已經在另一張表裡；values 是不同的內容有幾個。 */
 export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string; /** 一格裡寫了好幾個。 */ many?: boolean }
